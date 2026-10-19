@@ -1,11 +1,13 @@
 # ADR-018: M4 runtime interfaces — structured execution: grants and borrows, allocation leases, compound acceptance, task scopes, parallel collections and reductions, cheaper children
 
-Status: Proposed. Written as the design round of milestone M4 (2026-10-18) and revised twice the
-same day after an independent review of the specification and the code and its re-check ("Review
-and revision" at the end); defaults apply until the owner decides. The questions that are
-genuinely the owner's are marked in "Open questions". Built by the M4 streams and verified at M4's
-close on 2026-10-19 ("Verification at M4's close", at the end, collects the streams' owner
-questions for the acceptance review).
+Status: Accepted (owner approval 2026-10-19 after the acceptance review: "ADR-018 accepted as
+built, with the departures in its implementation notes and the amendments made at M4's close;
+open questions as recommended; reissuing retired tags and the in-image compiler's
+parallelCollect: in M7"). Written as the design round of milestone M4 (2026-10-18) and revised
+twice the same day after an independent review of the specification and the code and its
+re-check ("Review and revision"), implemented by its streams (see the implementation notes, whose
+departures are part of the accepted record) and closed with M4 on 2026-10-19 (see "Verification
+at M4's close", which also records the decisions on the streams' questions).
 Date: 2026-10-18
 Spec: §4.7–4.8 and §4.11 (borrowing and the minimum protocol), §4.13.4 (disjointness),
 §4.15–4.16 (ordinary grants: requests, establishment, exclusive and read-only borrows,
@@ -1825,25 +1827,32 @@ the test alone passed), and this slice does not touch it.
   actor's unsealed regions are retired without changing a verdict (G.3); a spawn reserves its home
   region's tag with its record (G.3).
 
-## Open questions (defaults apply until the owner decides)
+## Open questions (answered at the acceptance review, 2026-10-19)
 
 The owner's questions:
 
 1. **The exit criterion's number** (G.5): 10 µs bodies at least 8× on 15 workers from one invoking
    process, and at most 1 µs of overhead per invocation on one worker. If the measurement falls
    short, the owner decides as at M2's close.
+   *Closed (acceptance review, 2026-10-19; roadmap D18):* met — one `parallelCollect:` of 10 µs
+   bodies 10.2× on 15 workers and 0.60 µs per invocation on one; `parallelDo:` 10.3× and 0.67 µs.
 2. **Borrowed bindings of lexical cells** (B.9): rejected in M4, as §6.8.5 permits. Supporting
    them needs a registered footprint over a `Context` slot.
+   *Closed:* rejected with `InvalidCapture`, as built; a registered footprint over a `Context` slot
+   would be a later addition.
 3. **Inheritable dynamic bindings** (E.9): a binding is inherited when its value may cross to the
    child, otherwise the child sees the default; the alternative is to reject the creation that
    would carry an inadmissible binding.
+   *Closed:* as built — inherited when admissible, otherwise the default.
 4. **A `Pool` class** (deferred from ADR-011 to M4's scopes): deferred again. No stage-4 row or
    corpus pattern creates a pool, structured children take the scope's pool by §6.2, and creating
    pools at run time needs dynamic worker sets in `mt-sched` whose design should follow a use
    (§27.4: an unsatisfiable configuration must be rejected). `#default` and `#secondary` stay the
    designators.
+   *Deferred again:* until a use needs pools created at run time.
 5. **The in-image compiler with `parallelCollect:`** moves from M4's corpus row to M7, where the
    in-image compiler appears (F.7).
+   *Assigned to M7* (acceptance review, 2026-10-19; roadmap D18).
 6. **The tag space** (G.3): an image lineage issues at most 2³² − 2 tags, never reissued — about
    one to twelve hours of sustained bulk allocation at 10⁶ to 10⁵ allocating children per second;
    M4 makes exhaustion a `ResourceExhausted` and nothing more. Default remedy, assigned to M7
@@ -1855,26 +1864,35 @@ The owner's questions:
    records) with the caches flushed; recycling renumbers nothing live. Reissuing a tag before such
    a proof is unsound — a retained alias would gain its new owner's authority — and widening H1's
    tag is a header change (ADR-001). The owner decides whether M7 is soon enough.
+   *Assigned to M7* (acceptance review, 2026-10-19; roadmap D18): reissue retired tags that a full
+   collection proves absent.
 
 Questions with defaults that need no decision unless a stream raises them:
 
 7. **Cell ranges of shared storage** (B.5): whole storage only; per-cell `Granted` orecs make ranges
    a registration change, not a layout change.
+   *Closed:* whole storage only, as built.
 8. **Endpoint capacity and transfer collections** (F.5): one endpoint record per position;
    compacting them like invocations if a use needs more than `--ledger-endpoints`.
+   *Closed:* one record per position, as built.
 9. **Persisting subdivision trees** (L): refused saves until a boot-time actor needs one.
+   *Closed:* as built.
 10. **The associative tree** (F.6): the fixed tree; regrouping within the contract when a
     measurement shows a benefit.
+    *Closed:* the fixed tree, as built.
 11. **Showing the accepted plan per task** (ADR-013 open question 2): not shown; the leases, which
     carry the authority, are (K).
+    *Closed:* not shown; the inspector shows the leases.
 12. **Writes under a lease take the slow path** (B.4 step 5, C.3): filling a large fresh Array,
     by bytecode or by a primitive, costs a table lookup and a store check per write. A cache whose
     hit admits stores of immediates and reference-free values only would remove most of it; built
     when a corpus pattern shows the cost.
+    *Closed:* as built; the cache comes when a corpus pattern shows the cost.
 13. **Lendable storage lives in explicit regions**: a process's default region has no control, so
     nothing in it can be registered or lent; the corpus teaches building lendable data in an
     `OwnedRegion` and lending `wholeRegionFootprint` read-only. A control for the default region
     would be a later addition.
+    *Closed:* as built.
 
 ## Review and revision (2026-10-18)
 
@@ -3987,6 +4005,21 @@ The owner questions, beside the open questions above (defaults apply):
   answered by G.3), WS-K2's (ADR-017 "Fix notes (WS-K2)": constant-time `at:` on long ASCII
   strings; the value classes a soak defines per seed) and WS-K3's (ADR-011 "Fix notes (WS-K3)":
   a cancelled sleep dropping its timer; a virtual-clock flag for `manytalk run`).
+
+*Decided at the acceptance review (2026-10-19; roadmap D18), with the record as built and the
+amendments made at M4's close:* the six open questions as recommended — the G.5 number met,
+borrowed lexical cells rejected, the inheritance rule of dynamic bindings kept, `Pool` deferred,
+the in-image compiler's `parallelCollect:` and the reissue of retired tags in M7; an empty
+operation judges only what its plan declares; `TestRunner isolated` keeps a `Task`-owned scope per
+test; plans are made in the process's own region and containers allocated under a lease stay
+refused; a lease record is freed at its return; a callback's unhandled error keeps its report,
+revisited with the debugger in M7; the test runner's clean-up, the handshake's yielding waits
+(ADR-011) and the second retirement batch (G.3) are accepted; the `RuntimeTablesTest` failure is
+watched in M5's soaks. From the earlier records: the runner keeps closing a test's idle actors,
+endpoints keep their hold on actor records, `actorCounts` stays beside `ledgerCounts`, and G.3
+answered region records (WS-A5); constant-time string indexing goes to M7's performance baseline,
+the per-seed value classes are accepted (WS-K2); a cancelled sleep will drop its timer in a later
+small fix, and `manytalk run` gets no virtual-clock flag (WS-K3).
 
 **After the specification's revision of 2026-10-19.** The owner's editorial revision of the
 Foundation added eleven bullets to §34.3 (F-34.3-189 to F-34.3-199; `tools/spec_matrix.py` now

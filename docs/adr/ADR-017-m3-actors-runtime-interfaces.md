@@ -1535,6 +1535,10 @@ actors spawned.
    two more elements of `ledgerCounts`, whose equality before and after an operation is a footprint
    check that a reclamation on another worker would disturb. Acceptable?
 
+*Decided at ADR-018's acceptance review (2026-10-19; roadmap D18):* the runner keeps closing the
+idle actors a test leaves; ADR-018 G.3 retires the region records; endpoints keep their hold on
+actor records; `actorCounts` stays beside `ledgerCounts`.
+
 ## Fix notes (WS-K2, M4): the soak's quadratic growth (2026-10-18)
 
 The integrator measured on fd163e2 (release build, 16-core Apple Silicon) that the stage-3 soak
@@ -1682,6 +1686,9 @@ checkpoint trace included; `manytalk verify`, `lint corpus` (no finding) and `co
    (`WebSocketFrameTest` 0.4 s).
 3. **Class growth in the soak** (above): accept the remainder — about 200 s of a 1000-seed soak,
    extrapolated — or let the run-time value-class tests share their classes across seeds?
+
+*Decided at ADR-018's acceptance review (2026-10-19; roadmap D18):* constant-time string indexing
+goes to M7's §34.4 performance baseline; the class growth is accepted.
 
 ## Amendment (ADR-018, 2026-10-18)
 

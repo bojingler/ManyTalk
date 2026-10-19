@@ -2872,7 +2872,12 @@ needed: the page is unchanged.
 2. **A clock flag.** Should `manytalk run` offer the virtual clock (`--virtual-clock`), so that a
    program that sleeps replays its whole interleaving from its seed, as under `manytalk test`?
 
+*Decided at ADR-018's acceptance review (2026-10-19; roadmap D18):* a cancelled sleep will drop
+its timer in a later small fix; `manytalk run` gets no virtual-clock flag.
+
 ## Amendment (M4 close, 2026-10-19): the handshake's waits yield after spinning
+
+*Accepted with ADR-018 at its acceptance review (2026-10-19; roadmap D18).*
 
 A.2's waiters — a worker parked at a safepoint until the round's release, the leader until every
 other worker is parked and again until each has left `PARKED`, a requester until it may lead, an

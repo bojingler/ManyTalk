@@ -25,6 +25,7 @@ and the production VM must agree on every row.
 | D15 | Failure export stays strictly declarative in the baseline (§19.11): reference-free completed values cross every boundary without a walk (FORMAT bit 14); classes may declare export projections that the trusted encoder turns into bounded `ProjectedDescription` values; application describers are an optional, off-by-default extension outside conformance that runs contained in the failing execution, never inside the encoder (ADR-016; requested and accepted 2026-10-18) |
 | D16 | The records of M0–M2 bind: ADR-001 to ADR-005, ADR-007, ADR-008 and ADR-011 are accepted, and ADR-006 in part (its instrumentation rule and day-one hooks; the transaction design stays Proposed until M5). Every open question of these records is answered or assigned to the milestone that decides it (acceptance review, accepted 2026-10-18) |
 | D17 | The record of M3 binds: ADR-017 is accepted as built, with the departures in its implementation notes, and its open questions are answered as recommended; freeing actor records is M4's first slice; no priority band is reserved for system services (acceptance review, accepted 2026-10-18) |
+| D18 | The record of M4 binds: ADR-018 is accepted as built, with the departures in its implementation notes and the amendments made at M4's close (the test runner's clean-up, the handshake's yielding waits, the second retirement batch), and its open questions are answered as recommended; reissuing retired tags and the in-image compiler's `parallelCollect:` go to M7 (acceptance review, accepted 2026-10-19) |
 
 ## Milestones
 
@@ -646,9 +647,9 @@ machine: 10 µs callbacks of one `parallelCollect:` reach 10.2× on 15 workers (
 10.3×), with 0.60 µs (0.67 µs) of overhead per invocation on one worker. The browser checks — one
 tab, two tabs (the second answering in 22 ms while the first evaluated for 3.4 s), an actor
 cycle, the region and lease inspector — pass, and the seed-7 scheduler trace is unchanged
-(`docs/conformance.md`, "At M4's close"). ADR-018 stays Proposed until the owner's acceptance
-review; its open questions' defaults apply, and the streams' owner questions are collected in its
-"Verification at M4's close". After the close, the specification's editorial revision of
+(`docs/conformance.md`, "At M4's close"). ADR-018 was accepted as built on 2026-10-19 (D18); its
+open questions and the streams' questions are answered in the record ("Open questions",
+"Verification at M4's close"). After the close, the specification's editorial revision of
 2026-10-19 added eleven required tests to §34.3 (F-34.3-189 to F-34.3-199, no other identifier
 moved): the four of stages 1–4 have tests that pass under both executors over 1000 seeds, so the
 stage-4 gate passes with all 177 rows of stages 1 to 4; the others wait for stages 5, 6, 7 and 9.
@@ -692,7 +693,10 @@ workspace, class browser with edit classification, inspectors); staged-conforman
 in-image compiler at the bootstrap fixpoint; packaging; release documentation (README quickstart
 verified on a clean machine, CHANGELOG 0.1.0, getting-started walkthrough, web-tools guide). The
 §34.4 baseline also decides the access barrier's cache placement and a per-method home-tag flag
-(ADR-002, assigned at the ADR acceptance review).
+(ADR-002, assigned at the ADR acceptance review), and constant-time indexing of long strings
+(D18). From M4 (D18): reissuing retired tags that a full collection proves absent (ADR-018 G.3,
+open question 6), the in-image compiler's `parallelCollect:` (F.7), and a look at the report a
+callback's unhandled error prints, with the debugger.
 
 ### After the first outcome
 

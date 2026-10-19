@@ -1090,6 +1090,13 @@ once 0.1.0 is cut at milestone M7.
 
 ### Changed
 
+- ADR-018 is accepted as built, with the departures in its implementation notes and the
+  amendments made at M4's close, after the acceptance review of 2026-10-19 (roadmap decision
+  D18). Its open questions are answered as recommended: the G.5 number is met, borrowed lexical
+  cells stay rejected, dynamic bindings are inherited when admissible, `Pool` is deferred again,
+  and reissuing retired tags and the in-image compiler's `parallelCollect:` go to M7. The
+  questions of M4's first slice and its fix streams are decided in ADR-017 and ADR-011, and
+  ADR-011's amendment of the handshake's waits is accepted with ADR-018.
 - Value identity and the numeric domain follow the specification's revision of 2026-10-19
   (ADR-001 amended). `==` on a value is representation identity
   (`mt_values::representation_identical`): `1 == 1.0`, `0.0 == -0.0` and `1 == (Fraction

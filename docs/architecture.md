@@ -310,27 +310,26 @@ generation its next actor takes, so a saved reference to a terminated or reclaim
 terminated. Idle actors nobody can reach are not reclaimed (that needs weak references); `manytalk
 test` closes the idle actors a finished test leaves behind.
 
-**M4 interfaces (ADR-018, Proposed; built and verified at M4's close, 2026-10-19).** The design
-round of milestone M4 fixes structured execution. Borrow and allocation requests are values in the
-one `under:` plan of a fork or a collection; an accepted request is a lease record in the ledger and
-a grant in the authority tables, which the barrier's slow path consults (subtree grants are cached
-like ownership, range grants are checked per access, writes under a lease are boundary validated
-against the target's domain), accepted under the tables' lock with the issuer's caches flushed and
-returned without a world stop or an allocation. An allocation lease owns a fresh subdivision of its
-destination region, parented under its issuing lease, so a return consolidates by ending.
-`TaskScope` forks are child records of a scope record whose inline aggregate keeps K = 16 failures
-in aggregation order; parallel collections and reductions are compact operations whose invocations
-materialise lazily on the workers that run them, started by scheduler drivers. Every structured
-child polls its scope's sticky cancellation word, settles its leases before its outcome, and every
-join accepts the owner's cancellation without abandoning settlement (§8.9, §10.7). No structured
-obligation ends abruptly: an owner that ends in a fatal error settles its structured children before
-it settles, and exhaustion under a lease is a catchable `ResourceExhausted`. Primitive fills of
-storage under a lease validate what they store, and a child's result is judged by the invoker's
-authority, fresh storage by lease ancestry. The regions of forgotten processes and reclaimed actors
-are retired, one kind bit per tag keeping every verdict unchanged. Tags stay 32-bit and are never
-reissued, so the tag space bounds a long-running image: admission secures a tag credit for every
-child, so exhausting it is a `ResourceExhausted`, and reissuing retired tags that a full collection
-proves absent is left to M7.
+**M4 interfaces (ADR-018, accepted 2026-10-19).** The design round of milestone M4 fixes structured
+execution. Borrow and allocation requests are values in the one `under:` plan of a fork or a
+collection; an accepted request is a lease record in the ledger and a grant in the authority tables,
+which the barrier's slow path consults (subtree grants are cached like ownership, range grants are
+checked per access, writes under a lease are boundary validated against the target's domain),
+accepted under the tables' lock with the issuer's caches flushed and returned without a world stop
+or an allocation. An allocation lease owns a fresh subdivision of its destination region, parented
+under its issuing lease, so a return consolidates by ending. `TaskScope` forks are child records of
+a scope record whose inline aggregate keeps K = 16 failures in aggregation order; parallel
+collections and reductions are compact operations whose invocations materialise lazily on the
+workers that run them, started by scheduler drivers. Every structured child polls its scope's sticky
+cancellation word, settles its leases before its outcome, and every join accepts the owner's
+cancellation without abandoning settlement (§8.9, §10.7). No structured obligation ends abruptly: an
+owner that ends in a fatal error settles its structured children before it settles, and exhaustion
+under a lease is a catchable `ResourceExhausted`. Primitive fills of storage under a lease validate
+what they store, and a child's result is judged by the invoker's authority, fresh storage by lease
+ancestry. The regions of forgotten processes and reclaimed actors are retired, one kind bit per tag
+keeping every verdict unchanged. Tags stay 32-bit and are never reissued, so the tag space bounds a
+long-running image: admission secures a tag credit for every child, so exhausting it is a
+`ResourceExhausted`, and reissuing retired tags that a full collection proves absent is left to M7.
 
 **Slice M4.0 (ADR-018 A, built 2026-10-18).** The vocabulary every M4 stream compiles against:
 48-bit pids, `LeaseIdx` and `ScopeIdx` (`mt-core`); runtime layout version 5 with the structured
