@@ -41,20 +41,26 @@ use crate::support::{
     rt_set_slot, rt_slot, slot_index_of, small, sym, symbol_is,
 };
 
+/// The runtime-internal checkpoint a future's observer arrives at before it parks (ADR-011 B.2).
+const AWAIT_PARKED: Option<&str> = Some("awaitOutcomeParked");
+
 fn is_future(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     is_well_known(interp, heap, oop, w::FUTURE) && heap.len(oop) >= fo::SLOT_COUNT
 }
 
-/// Parks the observer on a pending `future` (B.2): `Some(result)` when the primitive must park
-/// (or fail: a process outside the scheduler cannot wait), `None` when the handle is terminal
-/// and the caller reads it. A child that settled between the state read and the registration
-/// is terminal too.
-fn park_while_pending(
+/// Parks the observer on a pending `future` (B.2) — or on a pending `ScopedResult`, whose first
+/// four slots are a future's (ADR-018 A.2, E.7 as amended) —: `Some(result)` when the primitive
+/// must park (or fail: a process outside the scheduler cannot wait), `None` when the handle is
+/// terminal and the caller reads it. A child that settled between the state read and the
+/// registration is terminal too. `checkpoint` names the runtime-internal checkpoint the
+/// observer arrives at before it parks, if any.
+pub(crate) fn park_while_pending(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
     future: Oop,
+    checkpoint: Option<&str>,
 ) -> Result<Option<PrimResult>, VmError> {
     let symbols = interp.outcome_symbols();
     let state = handle_state(heap, future)?;
@@ -79,7 +85,9 @@ fn park_while_pending(
     if !is_scheduled(interp, process) {
         return Ok(Some(PrimResult::Fail));
     }
-    if let Some(out) = interp.runtime_checkpoint(heap, process, call, "awaitOutcomeParked", false) {
+    if let Some(name) = checkpoint
+        && let Some(out) = interp.runtime_checkpoint(heap, process, call, name, false)
+    {
         return out.map(Some);
     }
     if interp.ledger.push_waiter(idx, Pid(process.pid)) {
@@ -93,7 +101,7 @@ fn park_while_pending(
 /// release fence (`Interpreter::publish_outcome`), so a terminal state read here comes with
 /// the `OUTCOME` and every write the producer made before settling, whichever worker settled
 /// it (ADR-011 A.2).
-fn handle_state(heap: &Heap, future: Oop) -> Result<Oop, VmError> {
+pub(crate) fn handle_state(heap: &Heap, future: Oop) -> Result<Oop, VmError> {
     let state = rt_slot(heap, future, fo::STATE)?;
     fence(Ordering::Acquire);
     Ok(state)
@@ -334,7 +342,7 @@ pub fn future_value(
     if !is_future(interp, heap, future) {
         return fail();
     }
-    if let Some(out) = park_while_pending(interp, heap, process, call, future)? {
+    if let Some(out) = park_while_pending(interp, heap, process, call, future, AWAIT_PARKED)? {
         return Ok(out);
     }
     let symbols = interp.outcome_symbols();
@@ -365,7 +373,7 @@ pub fn future_exception(
     if !is_future(interp, heap, future) {
         return fail();
     }
-    if let Some(out) = park_while_pending(interp, heap, process, call, future)? {
+    if let Some(out) = park_while_pending(interp, heap, process, call, future, AWAIT_PARKED)? {
         return Ok(out);
     }
     let symbols = interp.outcome_symbols();
@@ -401,7 +409,7 @@ pub fn future_await_outcome(
     if !is_future(interp, heap, future) || process.txn.is_some() {
         return fail();
     }
-    if let Some(out) = park_while_pending(interp, heap, process, call, future)? {
+    if let Some(out) = park_while_pending(interp, heap, process, call, future, AWAIT_PARKED)? {
         return Ok(out);
     }
     match outcome_of_receiver(interp, heap, process, call)? {

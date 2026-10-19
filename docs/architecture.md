@@ -549,6 +549,14 @@ subdivisions that never escaped, so a long-lived destination keeps only the stor
 graph. Redelegation has no depth: an owner restricts a lease with `AllocationRequest >>
 nondelegable`, through which a descendant request is `OwnershipError`.
 
+**Scoped results observed per fork, slice A10 (ADR-018 E.7 as amended; Foundation §10.3 as
+revised on 2026-10-19).** A fork's `ScopedResult` answers once that fork has settled, before or
+after its scope settles: before, `value` and `outcome` park the owner on the fork's record as a
+future's observer parks (the handle's first four slots are a future's), and the fork's
+settlement — authority returned first — wakes it. The scope stays open meanwhile, its
+arbitration unchanged, so an owner consumes results while siblings run and forks more children
+with them; `state` and `isSettled` answer without waiting.
+
 ## 5. Transactions (ADR-006)
 
 Instrumentation follows authority: only storage that two executions can hold authority over at

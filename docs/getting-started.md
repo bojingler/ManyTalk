@@ -268,7 +268,8 @@ snippet below in a file and run it with `target/release/manytalk run --eval "$(c
 
 **A task scope with forks.** `TaskScope run:` evaluates its block with a scope owned by the
 current process; `fork:` admits a child and answers its `ScopedResult`, whose `value` is the
-child's result once the scope has settled; `join` waits for every child (§10):
+child's result once that child has settled — before the join it waits for that child alone;
+`join` waits for every child (§10):
 
 ```smalltalk
 TaskScope run: [ :scope |
@@ -279,6 +280,10 @@ TaskScope run: [ :scope |
     first value + second value ]
 "500542"
 ```
+
+So the owner may use one child's result while the others still run, and fork more children
+with it — `second value` before the join above would wait for the second child only.
+`isSettled` tells without waiting.
 
 A failing child cancels its unfinished siblings, and the join signals a `ScopeFailure` whose
 `failures` describe the children's failures by fork position — safe descriptions, never the

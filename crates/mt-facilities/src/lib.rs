@@ -178,13 +178,18 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("scopeState", E::ProcessState, structured::SCOPE_STATE),
     entry(
         "scopedResultValue",
-        E::ProcessState,
+        E::Suspension,
         structured::SCOPED_RESULT_VALUE,
     ),
     entry(
         "scopedResultOutcome",
-        E::ProcessState,
+        E::Suspension,
         structured::SCOPED_RESULT_OUTCOME,
+    ),
+    entry(
+        "scopedResultState",
+        E::ProcessState,
+        structured::SCOPED_RESULT_STATE,
     ),
     entry("collectionRun", E::Suspension, structured::COLLECTION_RUN),
     entry("reductionRun", E::Suspension, structured::REDUCTION_RUN),
@@ -259,9 +264,10 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), PRIMITIVES.len(), "no duplicate names");
-        // 39 since M3, the 19 rows of structured execution (ADR-018 J) since M4.0, and
-        // `callbackLeaseGranted` since WS-F3.6.
-        assert_eq!(PRIMITIVES.len(), 59);
+        // 39 since M3, the 19 rows of structured execution (ADR-018 J) since M4.0,
+        // `callbackLeaseGranted` since WS-F3.6, and `scopedResultState` since the scoped results
+        // observed per fork (E.7 as amended).
+        assert_eq!(PRIMITIVES.len(), 60);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());

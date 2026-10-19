@@ -8,23 +8,21 @@
 //! `actors` is for ADR-017. Slice M4.0 registered every row failing into its method body (A.6,
 //! N); the streams fill the implementations without changing a row.
 //!
-//! The two observations of a `ScopedResult` (E.7) are implemented here rather than in
-//! `mt_interp::structured` (WS-F3's departure from J): they share the future observation's
-//! materialisation of packed minimal records and its `Outcome` (`futures`), which need the
+//! The observations of a `ScopedResult` (E.7) are implemented here rather than in
+//! `mt_interp::structured` (WS-F3's departure from J): they share the future observation's wait,
+//! its materialisation of packed minimal records and its `Outcome` (`futures`), which need the
 //! facilities' encoder. A `ScopedResult`'s first four slots are a `Future`'s (A.2), so the same
-//! code reads both.
-
-use std::sync::atomic::{Ordering, fence};
+//! code reads both — and parks on both: since the Foundation revision of 2026-10-19 a fork's
+//! result is observed once that fork has settled, before or after its scope settles (§10.3).
 
 use mt_core::Pid;
 use mt_core::layout::{scoped_result as sr, well_known_classes as w};
 use mt_heap::Heap;
 use mt_interp::{Interpreter, PrimCall, PrimResult, VmError, primitives, structured};
-use mt_ledger::ScopeState;
 use mt_process::{FaultCompletion, Process};
 
 use crate::PrimFn;
-use crate::futures::outcome_of_receiver;
+use crate::futures::{handle_state, outcome_of_receiver, park_while_pending};
 use crate::support::{
     Out, Pins, fail, is_well_known, ret, rt_set_slot, rt_slot, signal_well_known, slot_index_of,
     sym,
@@ -42,6 +40,8 @@ pub(crate) const SCOPE_STATE: PrimFn = structured::prim_scope_state;
 pub(crate) const SCOPED_RESULT_VALUE: PrimFn = scoped_result_value;
 /// `ScopedResult >> outcome` (E.7).
 pub(crate) const SCOPED_RESULT_OUTCOME: PrimFn = scoped_result_outcome;
+/// `ScopedResult >> state` (E.7 as amended).
+pub(crate) const SCOPED_RESULT_STATE: PrimFn = scoped_result_state;
 /// `privateParallel:kind:plan:` of `Collection` and `ValueSequence` (F.2–F.5).
 pub(crate) const COLLECTION_RUN: PrimFn = structured::prim_collection_run;
 /// `privateReduce:initial:structure:plan:` of `Collection` and `ValueSequence` (F.6).
@@ -73,11 +73,10 @@ pub(crate) const ARRAY_AS_READ_ONLY_COPY: PrimFn = structured::prim_array_as_rea
 /// arrives at `#leaseGranted` as it starts.
 pub(crate) const CALLBACK_LEASE_GRANTED: PrimFn = structured::prim_callback_lease_granted;
 
-/// The checks both observations of a `ScopedResult` make first (E.7, §10.3, §10.9): the owner
-/// only — `OwnershipError` before anything is inspected —, then a scope that has settled
-/// (`ScopeStateError` before: a successful result is observed only after the scope settled).
-/// `None` when the observation may proceed.
-fn checked_observation(
+/// The owner check every observation of a `ScopedResult` makes first (E.7, §10.9):
+/// `OwnershipError` before anything is inspected for any other process. `None` when the
+/// observation may proceed.
+fn owner_check(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -101,35 +100,33 @@ fn checked_observation(
         )
         .map(Some);
     }
-    let scope_handle = rt_slot(heap, handle, sr::SCOPE)?;
-    let settled = match structured::scope_index(heap, scope_handle) {
-        // Exited: settled and gone.
-        None => true,
-        Some(idx) => interp
-            .ledger
-            .scope_state(idx)
-            .is_none_or(|state| matches!(state, ScopeState::Settled | ScopeState::Exited)),
-    };
-    if !settled {
-        return signal_well_known(
-            interp,
-            heap,
-            process,
-            call,
-            w::SCOPE_STATE_ERROR,
-            "the scope has not settled yet: a scoped result is observed after its join (§10.3)",
-        )
-        .map(Some);
-    }
-    // The fork's publication precedes its scope's settlement (D.3); the acquire pairs with the
-    // release of `publish_outcome`.
-    fence(Ordering::Acquire);
     Ok(None)
 }
 
-/// `ScopedResult >> value` (`scopedResultValue`, ADR-018 E.7): the fork's result once the scope
-/// has settled; for a failed or cancelled fork a `NoResult` carrying its `Outcome` is signalled —
-/// an observation error, never a new child failure and never the aggregate again (§10.3).
+/// The checks both result requests of a `ScopedResult` make first (E.7 as amended; §10.3 as
+/// revised on 2026-10-19): the owner only, then the fork's own settlement — a request before it
+/// parks the owner on the fork's record, a managed wait and so a cancellation point (§8.4), which
+/// neither closes the scope nor begins its settlement; the fork's settlement wakes it, its
+/// authority returned before its outcome became visible (D.3, §4.22.7), and the primitive runs
+/// again. `None` when the observation may proceed: the fork is terminal, and the handle's state
+/// was read with acquire ordering, pairing with the release of `publish_outcome`.
+fn checked_observation(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<Option<PrimResult>, VmError> {
+    if let Some(out) = owner_check(interp, heap, process, call)? {
+        return Ok(Some(out));
+    }
+    let handle = call.receiver(process);
+    park_while_pending(interp, heap, process, call, handle, None)
+}
+
+/// `ScopedResult >> value` (`scopedResultValue`, ADR-018 E.7 as amended): the fork's result once
+/// the fork has settled, waiting for it before; for a failed or cancelled fork a `NoResult`
+/// carrying its `Outcome` is signalled — an observation error, never a new child failure and
+/// never the aggregate again (§10.3).
 fn scoped_result_value(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -178,8 +175,9 @@ fn scoped_result_value(
     )))
 }
 
-/// `ScopedResult >> outcome` (`scopedResultOutcome`, ADR-018 E.7, §9.8): the fork's `Outcome` as
-/// data once the scope has settled — a fresh read-only wrapper over the same payload identity.
+/// `ScopedResult >> outcome` (`scopedResultOutcome`, ADR-018 E.7 as amended, §9.8): the fork's
+/// `Outcome` as data once the fork has settled, waiting for it before — a fresh read-only wrapper
+/// over the same payload identity.
 fn scoped_result_outcome(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -193,6 +191,21 @@ fn scoped_result_outcome(
         Some(outcome) => ret(outcome),
         None => fail(),
     }
+}
+
+/// `ScopedResult >> state` (`scopedResultState`, ADR-018 E.7 as amended; §10.3: the owner may
+/// inspect whether a child has settled without waiting): `#pending` until the fork has settled,
+/// then `#completed`, `#failed` or `#cancelled`. Owner only.
+fn scoped_result_state(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    if let Some(out) = owner_check(interp, heap, process, call)? {
+        return Ok(out);
+    }
+    ret(handle_state(heap, call.receiver(process))?)
 }
 
 #[cfg(test)]

@@ -1090,7 +1090,8 @@ testServesScriptsAndStylesWithoutAToken` had spent their time indexing long stri
 
 Milestone M4 (`docs/roadmap.md`) turns the 75 stage-4 rows green (ADR-018 M.1; 77 since the
 specification's revision of 2026-10-19 added F-34.3-193 and F-34.3-197, 86 since its
-default-allocation revision of the same day, below): the borrow
+default-allocation revision of the same day, below, and 89 since the revision observing scoped
+results per child): the borrow
 bullets of §34.3 (F-34.3-018 to F-34.3-024), its §6.8 and §11.9 bullets (F-34.3-005, F-34.3-039,
 F-34.3-040, F-34.3-044 to F-34.3-046), the structured-outcome bullets (F-34.3-012, F-34.3-067 to
 F-34.3-077, F-34.3-079), "Delegated allocation" (F-34.3-092 to F-34.3-101, F-34.3-104), the
@@ -1179,6 +1180,9 @@ also claim the stage-6 pattern R-4.22.11-02).
 | F-34.3-075 | task-scopes | sunit | `ConformanceScopeTest` (1) | WS-F3, WS-D4 |
 | F-34.3-076 | task-scopes | sunit | `ConformanceScopeTest` (2) | WS-F3, WS-A6, WS-D4 |
 | F-34.3-193 | task-scopes | sunit | `ConformanceScopeTest` (1; the revision of 2026-10-19) | WS-F3, WS-D4 |
+| F-34.3-210 | task-scopes | sunit | `ConformanceScopeTest` (1; slice A10) | WS-F3, WS-D4 |
+| F-34.3-211 | task-scopes | sunit | `ConformanceScopeTest` (1; slice A10) | WS-F3, WS-D4 |
+| F-34.3-212 | task-scopes | sunit | `ConformanceScopeTest` (1; slice A10) | WS-F3, WS-D4 |
 | F-34.3-197 | borrowing | sunit | `ConformanceScopeTest` (1; the revision of 2026-10-19) | WS-F3, WS-A6, WS-D4 |
 | F-34.3-067 | parallel-collections | sunit | `ConformanceCollectionTest` (1) | WS-F3, WS-D4 |
 | F-34.3-068 | parallel-collections | sunit | `ConformanceCollectionTest` (1) | WS-F3, WS-D4 |
@@ -1248,7 +1252,7 @@ also claim the stage-6 pattern R-4.22.11-02).
 | R-4.22.12.5-01 | redelegation | sunit | — (withdrawn 2026-10-19, ADR-018 A9.5) | WS-C5, WS-A8, WS-F3 |
 | R-4.23.9-01 | temporary-footprints | sunit | `Example23PartitionedInitialization` (1) | WS-C5, WS-A8, WS-A6, WS-F3 |
 
-Counts: 8 `fault-injection`, 15 `interleaving`, 63 `sunit` (nine of them withdrawn, without tests)
+Counts: 8 `fault-injection`, 15 `interleaving`, 66 `sunit` (nine of them withdrawn, without tests)
 
 Stage-2 rows with an M4 leg (ADR-018 M.2), skeletons in round 1 (a skip leaves a `passing` row as
 it is) that run since WS-F3.6 and pass:
@@ -1464,6 +1468,17 @@ rows `passing`). The packages of the slice pass under `MANYTALK_GC_STRESS` 3 in 
 over 20 parallel seeds at 3 and 7, and the seed-7 scheduler trace is unchanged. The run was
 repeated after two contention fixes that ADR-018's notes on A9.6 record (the default lease ended
 under the read lock, no sealed lookup for a live lease's storage); both runs passed.
+
+**Slice A10: scoped results observed per fork** (integrator, 2026-10-19; the Foundation revision
+of that day, ADR-018's amendment of E.7). §34.3 gained F-34.3-210 to F-34.3-212 (stage 4), whose
+tests are in `ConformanceScopeTest`; F-34.3-193's test and F-34.3-166's builder now expect a
+result request before the join to wait for its fork. The stage-4 plan has 89 entries. The whole
+suite is 906 tests, 878 passing and 28 skipped, under each executor, all 906 passing in the
+fault-injection build. The gate above — the soak selection now 518 tests (490 passing, 28
+skipped) over 1000 parallel seeds in 864 s with a 230 MB peak, the fault-injection build's 78
+tests over 1000 seeds in 47 s, the Rust rows and companion with `MT_SOAK_SEEDS=1000` — passed
+with all 182 rows of stages 1 to 4 and was ingested; the changed suites pass under
+`MANYTALK_GC_STRESS` 3 and 7, and the seed-7 scheduler trace is unchanged.
 
 ## Adding a requirement test
 

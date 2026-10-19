@@ -62,23 +62,24 @@ class CommittedStage4PlanTests(unittest.TestCase):
     1) planned every row with its test skeletons. The counts are ADR-018 M.1's, the two rows the
     specification's revision of 2026-10-19 added (F-34.3-193, F-34.3-197) and the nine of its
     default-allocation revision (F-34.3-202 to F-34.3-209, E-33.6-30; slice A9), which withdrew
-    nine rows that keep their entries without tests."""
+    nine rows that keep their entries without tests, and the three of the revision observing
+    scoped results per child (F-34.3-210 to F-34.3-212)."""
 
     def test_the_committed_plan_matches_the_committed_matrix(self):
         rows = stage_plan.load_plan(REPO / "conformance" / "stage4-plan.toml")
         reqs = stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")
         stage4 = stage_plan.vocabulary(4)
         stage_ids = [r.id for r in reqs if r.stage == 4]
-        self.assertEqual(len(stage_ids), 86)
+        self.assertEqual(len(stage_ids), 89)
         tests = {r.id: list(r.tests) for r in reqs if r.stage == 4}
         self.assertEqual(stage_plan.check_plan(rows, stage_ids, stage4, tests), [])
-        self.assertEqual(len(rows), 86)
+        self.assertEqual(len(rows), 89)
         self.assertEqual(Counter(r["form"] for r in rows),
-                         {"sunit": 63, "interleaving": 15, "fault-injection": 8})
+                         {"sunit": 66, "interleaving": 15, "fault-injection": 8})
         self.assertEqual(Counter(r["streams"][0] for r in rows),
-                         {"WS-A6": 8, "WS-A8": 38, "WS-F3": 26, "WS-C5": 14})
+                         {"WS-A6": 8, "WS-A8": 38, "WS-F3": 29, "WS-C5": 14})
         self.assertEqual(Counter(r["package"] for r in rows),
-                         {"Conformance-Allocation": 37, "Conformance-Structured": 19,
+                         {"Conformance-Allocation": 37, "Conformance-Structured": 22,
                           "Examples-ProgrammingModel": 14, "Conformance-Exhaustion": 7,
                           "Conformance-Borrowing": 7, "Conformance-Closures": 2})
         # Every row has its tests linked: the conformance packages' since WS-D4's round 1, the
@@ -89,11 +90,11 @@ class CommittedStage4PlanTests(unittest.TestCase):
         unlinked = sorted(r["id"] for r in rows if not tests[r["id"]])
         self.assertEqual(unlinked, withdrawn)
         report = stage_plan.render_report(rows, stage4)
-        self.assertIn("86 stage-4 rows planned", report)
+        self.assertIn("89 stage-4 rows planned", report)
         self.assertIn("By runtime checkpoint", report)
         code, out, err = ToolCase.run_main(stage_plan.main, ["--stage", "4", "--check"])
         self.assertEqual(code, 0, err)
-        self.assertIn("86 plan entries match the 86 stage-4 rows", out)
+        self.assertIn("89 plan entries match the 89 stage-4 rows", out)
 
     def test_the_stage4_vocabulary(self):
         stage4 = stage_plan.vocabulary(4)

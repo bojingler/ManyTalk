@@ -1,8 +1,16 @@
-"I am the result handle of one fork of a TaskScope (spec §10.3; ADR-018 E.7): what fork: and
-fork:under: answer. value before the scope has settled signals ScopeStateError; after it, a
-succeeded child answers its result, and a failed or cancelled one signals NoResult — an
-observation error carrying the child's outcome, never a new child failure and never the
-aggregate again. outcome answers the child's Outcome as data (§9.8).
+"I am the result handle of one fork of a TaskScope (spec §10.3; ADR-018 E.7 as amended): what
+fork: and fork:under: answer. Once my fork has settled — it has a terminal outcome and its
+authority has returned, whether or not the scope has begun settling —, value answers a succeeded
+fork's result, and a failed or cancelled fork signals NoResult: an observation error carrying the
+fork's outcome, never a new child failure and never the aggregate again. outcome answers the
+fork's Outcome as data (§9.8). Before my fork has settled, both wait for it — a cancellation
+point, which neither closes the scope nor begins its settlement, so the owner may consume a
+result while the fork's siblings still run and fork more children afterwards (the Foundation
+revision of 2026-10-19). state and isSettled tell without waiting. An early observation changes
+nothing of the scope's arbitration: a later sibling failure still fails the scope at its join,
+and what the owner did with an observed result stays done. A result observed early may refer to
+storage another fork still borrows; the owner reaches it once that fork has returned its
+authority.
 
 A child's result was validated at its result assembly for the scope's owner (validate_result,
 ADR-018 B.4): values, shareable and protocol objects, and references into storage the owner may
@@ -27,16 +35,29 @@ ScopedResult class >> new [
 
 { #category : #observing }
 ScopedResult >> value [
-	"The child's result once the scope has settled; ScopeStateError before, NoResult for a
-	failed or cancelled child (§10.3)."
+	"The fork's result once the fork has settled, waiting for it before (a cancellation point);
+	NoResult for a failed or cancelled fork (§10.3)."
 	<primitive: #scopedResultValue>
 	^ self primitiveFailed
 ]
 
 { #category : #observing }
 ScopedResult >> outcome [
-	"The child's Outcome as data once the scope has settled (§9.8, §10.3); ScopeStateError
-	before."
+	"The fork's Outcome as data once the fork has settled, waiting for it before (§9.8, §10.3)."
 	<primitive: #scopedResultOutcome>
 	^ self primitiveFailed
+]
+
+{ #category : #testing }
+ScopedResult >> state [
+	"Without waiting: #pending until the fork has settled, then #completed, #failed or
+	#cancelled (§10.3)."
+	<primitive: #scopedResultState>
+	^ self primitiveFailed
+]
+
+{ #category : #testing }
+ScopedResult >> isSettled [
+	"Whether the fork has settled, so that value and outcome answer without waiting."
+	^ self state ~~ #pending
 ]

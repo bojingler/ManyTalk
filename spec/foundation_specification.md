@@ -4193,7 +4193,7 @@ Each fork creates a distinct logical child process.
 
 A scope has the following lifecycle:
 
-- **Open** — may accept children;
+- **Open** — may accept children, and its owner may observe the results of children that have settled (§10.3);
 - **Settling** — closed to further forks; children are being settled;
 - **Settled** — every accepted child has a terminal outcome and all required authority has returned;
 - **Exited** — the enclosing scope invocation has completed its exit protocol.
@@ -4212,15 +4212,25 @@ In the baseline:
 
 - it identifies one child;
 - it cannot detach that child;
-- a successful result is observed only after the scope has settled;
+- a successful result is observed once that child has settled, before or after the scope settles;
 - failed and cancelled child outcomes participate in scope arbitration;
 - use after scope exit requires a completed, boundary-valid result.
+
+A child has settled when it has a terminal outcome and its required authority has returned (§4.16.2, §4.22.6). A child settles when it ends, whether or not the scope has begun settling.
+
+A result request for a child that has not settled waits for that child’s settlement. The wait is a cancellation point. It neither closes the scope nor begins scope settlement, and the scope remains open to further forks.
+
+The scope owner may also inspect whether a child has settled without waiting.
 
 A result request for a failed or cancelled child signals a defined no-result condition. It does not independently re-deliver the scope aggregate or initiate cancellation.
 
 The no-result condition identifies whether the child failed or was cancelled and may provide safe outcome information. It is an observation error, not a newly established child failure.
 
 A successful child’s result may be observed after a caught scope-join failure, subject to the result’s authority and boundary rules.
+
+Observing a child’s result before the scope has settled does not change scope arbitration. The scope still records one child settlement outcome after all accepted children settle (§10.5), a later failure of another child still fails the scope, and effects performed with an observed result are not undone.
+
+A result observed before the scope has settled may refer to storage still borrowed by another child. The owner reaches that storage once the borrowing child’s authority has returned (§4.15.6).
 
 Borrowed authority must not escape through a result handle.
 
@@ -8212,7 +8222,10 @@ Required interaction tests additionally include:
 - unauthorized scope operations by a child failing before observation or effect;
 - cancellation-only transfer collection settlement discarding unclaimed successful units;
 - provisional transactional cancellation producing no established sibling-cancellation effect;
-- empty structured operations distinguishing pending requests from accepted cancellation.
+- empty structured operations distinguishing pending requests from accepted cancellation;
+- a child’s result observed before `join` once that child has settled, while its siblings still run, with the scope remaining open to further forks;
+- a result request waiting for an unsettled child, with owner cancellation accepted during the wait settling the scope before delivery;
+- a later sibling failure failing the scope after an earlier child’s result was observed, without undoing what the owner did with that result.
 
 Conformance testing must additionally cover:
 

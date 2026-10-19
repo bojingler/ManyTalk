@@ -218,9 +218,38 @@ form = "sunit"
 package = "Conformance-Structured"
 blocked_by = ["outcome-mediated cancellation and outcome observation (ADR-011, §8.8, §9.8.3)", "scoped result handles (ADR-018 E.7)"]
 streams = ["WS-F3", "WS-D4"]
-assertion = "ConformanceScopeTest: a cancelled task's future answers an Outcome that isCancelled to awaitOutcome; asked for its value inside another task it cancels that task, which never reaches the statement after value, runs its ensure: block and ends cancelled, not failed. A fork's scoped result signals ScopeStateError for value and outcome before the join and answers both after it."
+assertion = "ConformanceScopeTest: a cancelled task's future answers an Outcome that isCancelled to awaitOutcome; asked for its value inside another task it cancels that task, which never reaches the statement after value, runs its ensure: block and ends cancelled, not failed. A fork's scoped result asked for its value and outcome before the join waits for the fork and answers both (§10.3 as revised by the Foundation revision of 2026-10-19), and answers both again after the join."
 ambiguity = "Added by the specification's revision of 2026-10-19 and written by the integrator after M4's close. The two observations are one bullet; one test method covers both."
 
+
+[[row]]
+id = "F-34.3-210"
+facility = "task-scopes"
+form = "sunit"
+package = "Conformance-Structured"
+blocked_by = ["scoped results observed per fork, waiting for it (ADR-018 E.7 as amended)", "task scopes with fork: (E.1-E.3)"]
+streams = ["WS-F3", "WS-D4"]
+assertion = "ConformanceScopeTest: the owner forks a child waiting for a flag and one answering at once, reads the second's result (42) while the first still waits (#pending, isSettled false), forks a third child over the value read (43) and only then releases the first; the join observes all three, the first answering #waited."
+ambiguity = "Added by the Foundation revision of 2026-10-19 (scoped results observed per child) with its tests, by the integrator."
+
+[[row]]
+id = "F-34.3-211"
+facility = "task-scopes"
+form = "sunit"
+package = "Conformance-Structured"
+blocked_by = ["scoped results observed per fork, waiting for it (ADR-018 E.7 as amended)", "scope exit settling the children of a cancelled owner (E.4-E.6)", "RuntimeDiagnostics processes wait kinds (K)"]
+streams = ["WS-F3", "WS-D4"]
+assertion = "ConformanceScopeTest: an owner Task asks for the value of a child that runs until cancelled and, parked on the fork (wait kind #future), is cancelled: the statement after value never runs, the owner's ensure: block and the child's cleanup both run, and the task ends cancelled, not failed."
+ambiguity = "Whether the owner's ensure: block runs before the child's cleanup depends on when the runtime requests the children's cancellation at the owner's acceptance; the test asserts both and the delivery after them, not their order."
+
+[[row]]
+id = "F-34.3-212"
+facility = "task-scopes"
+form = "sunit"
+package = "Conformance-Structured"
+blocked_by = ["scoped results observed per fork, waiting for it (ADR-018 E.7 as amended)", "scope failure delivery and NoResult (E.5, E.7)"]
+streams = ["WS-F3", "WS-D4"]
+assertion = "ConformanceScopeTest: the owner reads one child's result (10) and stores it in an Array of its own while a sibling waits; released, the sibling fails with ZeroDivide: the join signals a ScopeFailure with that one entry, the owner's store keeps 10, the first result still answers after the caught failure and the failed sibling's result request is NoResult."
 [[row]]
 id = "F-34.3-197"
 facility = "borrowing"
@@ -615,9 +644,9 @@ id = "F-34.3-166"
 facility = "redelegation"
 form = "sunit"
 package = "Conformance-Allocation"
-blocked_by = ["authority returned before the outcome is visible (ADR-018 D.3, C.4)", "ScopedResult before settlement is ScopeStateError (E.7)", "collections with descendant leases (F.1-F.4)", "#leaseReturned in the checkpoint trace (I)"]
+blocked_by = ["authority returned before the outcome is visible (ADR-018 D.3, C.4)", "scoped results observed per fork, waiting for it (E.7 as amended)", "collections with descendant leases (F.1-F.4)", "#leaseReturned in the checkpoint trace (I)"]
 streams = ["WS-A8", "WS-F3", "WS-D4"]
-assertion = "While a descendant waits on a flag its ScopedResult signals ScopeStateError for value and outcome; joined, its #leaseReturned precedes the builder's #parentConsumes in the trace and the builder writes the answered node at once, the outcome succeeded; the nodes a parallelCollect: under fromLease: answers are reachable as soon as it answers."
+assertion = "While a descendant waits on a flag its ScopedResult has not settled (isSettled false); released, the builder asks for the result before its scope's join: the request waits for the descendant, whose #leaseReturned precedes the builder's #parentConsumes in the trace, and the builder writes the answered node at once, the outcome succeeded; the nodes a parallelCollect: under fromLease: answers are reachable as soon as it answers (E.7 as amended)."
 
 [[row]]
 id = "F-34.3-167"

@@ -7,9 +7,10 @@ parallelCollect: in M7"). Written as the design round of milestone M4 (2026-10-1
 twice the same day after an independent review of the specification and the code and its
 re-check ("Review and revision"), implemented by its streams (see the implementation notes, whose
 departures are part of the accepted record) and closed with M4 on 2026-10-19 (see "Verification
-at M4's close", which also records the decisions on the streams' questions). One amendment is
+at M4's close", which also records the decisions on the streams' questions). Two amendments are
 Proposed: "Amendment: default allocation leases and redelegation without a depth" (2026-10-19),
-which changes C.1–C.5, C.7 and G.3.
+which changes C.1–C.5, C.7 and G.3, and "Amendment: scoped results observed per fork"
+(2026-10-19), which changes E.7.
 Date: 2026-10-18
 Spec: §4.7–4.8 and §4.11 (borrowing and the minimum protocol), §4.13.4 (disjointness),
 §4.15–4.16 (ordinary grants: requests, establishment, exclusive and read-only borrows,
@@ -840,7 +841,9 @@ The frame waits for settlement like a join (`WaitReason::Scope`). The scope reac
 afterwards `fork:`, `join` and the other control operations signal `ScopeStateError`, and owner
 inspection reads the recorded outcome (§10.9).
 
-**E.7 Scoped result handles** (§10.3): `aScopedResult value` before the scope has settled signals
+**E.7 Scoped result handles** (§10.3; *amended 2026-10-19*: a result is observed once its fork
+has settled, waiting for it before — see "Amendment: scoped results observed per fork" at the
+end of this record): `aScopedResult value` before the scope has settled signals
 `ScopeStateError`; after it, a succeeded child answers its result, a failed or cancelled one
 signals `NoResult` (`isFailed`, `isCancelled`, `failureDescription`, `cancellationDescription`) —
 an observation error, never a new child failure and never the aggregate again; `outcome` answers
@@ -4333,3 +4336,82 @@ and was ingested: the nine new stage-4 rows and R-4.22.11-02 are `passing`, the 
 kernel's structured tests pass in reference mode and over 20 parallel seeds at 3 and at 7. The
 seed-7 scheduler trace is unchanged. The first build had passed the same gate (its soak in 865 s)
 before the two fixes.
+
+## Amendment: scoped results observed per fork (Proposed, 2026-10-19)
+
+Status: Proposed, built as the integrator's slice A10 after the owner's question of 2026-10-19
+and the Foundation revision drafted with it, which the owner approved (2026-10-19: "Foundation
+edits approved"; §10.2, §10.3; §34.3 F-34.3-210 to F-34.3-212). The owner's acceptance of this
+amendment as built is open.
+
+**Context.** E.7 read §10.3's "a successful result is observed only after the scope has
+settled" as Java's rule for `Subtask.get()` before `join()`: `value` and `outcome` before the
+scope settled signal `ScopeStateError`. A waiting reading would deadlock the owner, whose own
+join begins scope settlement. The rule kept the model strictly bulk-synchronous — no result is
+consumed before every child has finished — although what it protects is per child here: a
+fork's authority returns before its outcome becomes visible (D.3, §4.22.7), its default storage
+joins its owner's (A9.1), and its result is validated for the owner when it is assembled (E.7,
+B.4). For a task scope, which §10.6 keeps out of transactions, §4.22.9's "ordered child-outcome
+establishment" is that fork's settlement.
+
+**Decision (E.7 as amended).**
+
+- `aScopedResult value` and `outcome` answer once the fork has settled — a terminal outcome, its
+  authority returned —, before or after the scope settles. Before, they park the owner on the
+  fork's record (`WaitReason::Future`, through `futures::park_while_pending`: the handle's first
+  four slots are a future's), a managed wait and so a cancellation point (§8.4), with no
+  runtime-internal checkpoint; the fork's settlement wakes the owner (`Ledger::settle_child`'s
+  waiters) and the primitive runs again. The wait neither closes the scope nor begins its
+  settlement: the scope stays open to further forks.
+- `aScopedResult state` (`scopedResultState`) answers `#pending`, `#completed`, `#failed` or
+  `#cancelled` without waiting; `isSettled` is `state ~~ #pending`. Owner only, like every
+  observation (§10.9, `OwnershipError` first).
+- `scopedResultValue` and `scopedResultOutcome` are suspensions (§30.1), `scopedResultState`
+  process state; the facilities' table has 60 rows.
+- Unchanged: `NoResult` for a failed or cancelled fork, never the aggregate again; the scope's
+  arbitration, recorded outcome and delivery (E.4–E.6); `ScopeStateError` for control operations
+  on a closed or exited scope (E.3, E.6).
+
+**Consequences.** An owner may consume one fork's result while its siblings run and fork more
+children afterwards — work lists and pipelines without nested scopes. An early observation does
+not change arbitration: a later sibling failure still fails the scope at its join, and what the
+owner did with an observed result stays done. A result observed early may refer to storage
+another fork still borrows; the owner's access to it faults until that fork returns its
+authority (§4.15.6), which cannot happen after the join. Waiting for one fork is a special case
+of the join's wait for all of them, and a fork never needs its owner's join to settle, so no
+new kind of deadlock arises. A transactional task-scope extension (§10.6) would have to define
+result visibility itself; collections keep their ordered establishment.
+
+**Rows.** F-34.3-193's test expects the wait; F-34.3-166's builder consumes its descendant's
+result before its join (the lease still returns first); F-34.3-210 to F-34.3-212 are new at
+stage 4, in `ConformanceScopeTest`; `TaskScopeTest >> testAResultIsObservedOnceItsForkHasSettled`
+replaces `testAResultIsObservedOnlyAfterSettlement`.
+
+### Implementation notes (slice A10, integrator, 2026-10-19)
+
+- **`mt-facilities`.** `futures::park_while_pending` serves both handles (its runtime-internal
+  checkpoint a parameter: a future's observer arrives at `#awaitOutcomeParked`, a scoped
+  result's owner at none); `structured::checked_observation` is the owner check followed by
+  that wait, where it was the owner check followed by the scope-state test; `scoped_result_state`
+  is the new primitive. The scope's own state no longer enters an observation.
+- **Corpus.** `ScopedResult >> state` and `isSettled`; the comments of `ScopedResult`,
+  `TaskScope` and `ScopeStateError`; `PRIMITIVES.md` (the two observations are suspensions,
+  `scopedResultState` process state).
+- **Tests.** `ConformanceScopeTest` gains the three rows' tests; F-34.3-193's test reads its
+  fork's value and outcome before the join; F-34.3-166's builder asks for its descendant's
+  result before its join and finds the descendant's `#leaseReturned` before its own
+  `#parentConsumes`; `TaskScopeTest >> testAResultIsObservedOnceItsForkHasSettled` reads one
+  fork while another waits, forks a third over the value read and checks `state` and
+  `isSettled`. The stage-4 plan has 89 entries.
+
+**Verification** (the M4 Max, other sessions open, one-minute load 3.5–7.6). The whole suite is
+906 tests, 878 passing and 28 skipped, under each executor, all 906 passing in the
+fault-injection build. The stage-4 gate: the soak selection — 518 tests, 490 passing and 28
+skipped — passed 1000 parallel seeds in 864 s with a 230 MB peak; the fault-injection build's 78
+tests passed 1000 seeds in 47 s; the Rust rows and the companion passed with
+`MT_SOAK_SEEDS=1000`. The gate passed with all 182 rows of stages 1 to 4 at `--require-soak
+1000` and was ingested (the three new rows `passing`). `ConformanceScopeTest`,
+`ConformanceRedelegationTest` and `TaskScopeTest` pass 300 seeds of each executor and, under
+`MANYTALK_GC_STRESS`, in reference mode at 3 and over 20 parallel seeds at 3 and at 7, as does
+the GC-stress selection of slice A9; the seed-7 scheduler trace is unchanged.
+

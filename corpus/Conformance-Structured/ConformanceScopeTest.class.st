@@ -25,8 +25,13 @@ of §34.3 that a TaskScope carries.
   owner lent it gets OwnershipError from fork:, join and state (§10.9).
 - F-34.3-193 ('observing a cancelled future; observing a scope handle before join', from the
   specification's revision of 2026-10-19): a cancelled future answers its cancellation as data
-  and delivers it to whoever asks for its value; a scoped result read before the scope settled
-  signals ScopeStateError.
+  and delivers it to whoever asks for its value; a scoped result read before the join waits for
+  its fork and answers (§10.3 as revised the same day).
+- F-34.3-210 to F-34.3-212 (that revision, ADR-018 E.7 as amended): a result read before the join
+  while a sibling still runs, the scope open to a further fork over the value read; a result
+  request waiting for its fork as a cancellation point, the owner's cancellation settling the
+  scope before its delivery; a later sibling failure failing the scope after an early read,
+  which the owner's store keeps.
 - F-34.3-197 ('actor termination with pending transfers and children holding borrows of actor
   storage', same revision): closing a ConformanceStructuredActor whose turn lends actor storage
   to a child and waits for a pending transfer settles the child and returns the borrow before
@@ -433,8 +438,10 @@ ConformanceScopeTest >> testACancelledFutureAndAResultBeforeTheJoinAreObservedAs
 	specification's revision of 2026-10-19). A cancelled future answers its cancellation as data
 	to awaitOutcome (§9.8.3) and delivers it to whoever asks for its value (§8.8): the observing
 	task ends cancelled, not failed, without reaching the statement after value, and its ensure:
-	block runs. A scoped result read before its scope has settled signals ScopeStateError for its
-	value and its outcome (§10.3; ADR-018 E.7), and answers both after the join."
+	block runs. A scoped result read before the join answers its value and its outcome once its
+	fork has settled — the request waits for that fork, not for the scope (§10.3 as revised by
+	the Foundation revision of 2026-10-19; ADR-018 E.7 as amended) —, and answers both again
+	after the join."
 	log := self newLog.
 	task := Task execute: [ ConformanceStructuredCase spinUntilCancelled ].
 	task cancel.
@@ -451,8 +458,9 @@ ConformanceScopeTest >> testACancelledFutureAndAResultBeforeTheJoinAreObservedAs
 	TaskScope run: [ :scope |
 		| result |
 		result := scope fork: [ 7 ].
-		self should: [ result value ] raise: ScopeStateError.
-		self should: [ result outcome ] raise: ScopeStateError.
+		self assert: 7 equals: result value.
+		self assert: result outcome isSucceeded.
+		self assert: result isSettled.
 		scope join.
 		self assert: 7 equals: result value.
 		self assert: result outcome isSucceeded ]
@@ -494,4 +502,98 @@ ConformanceScopeTest >> testClosingAnActorSettlesItsBorrowersAndAbandonsItsPendi
 	after := self ledgerFootprint.
 	self assert: (self discardedUnitsOf: after) equals: (self discardedUnitsOf: before) + 1.
 	self assert: (self abandonedEndpointsOf: after) equals: (self abandonedEndpointsOf: before)
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testAResultIsObservedBeforeJoinWhileSiblingsRun [
+	<conforms: 'F-34.3-210'>
+	| log flag |
+	"§34.3 'a child's result observed before join once that child has settled, while its siblings
+	still run, with the scope remaining open to further forks' (the Foundation revision of
+	2026-10-19); §10.2, §10.3; ADR-018 E.7 as amended. The owner forks a child that waits for a
+	flag and one that answers at once, reads the second's result while the first still waits —
+	the request waited for that fork alone —, forks a third child over the value it read and only
+	then releases the first; the join observes all three settled."
+	log := self newLog.
+	flag := self newFlag.
+	TaskScope run: [ :scope |
+		| waiting quick answer later |
+		waiting := scope fork: [ ConformanceStructuredCase waitForFlag: flag. #waited ].
+		quick := scope fork: [ 6 * 7 ].
+		answer := quick value.
+		self log: answer in: log.
+		self log: quick isSettled in: log.
+		self log: waiting state in: log.
+		later := scope fork: [ answer + 1 ].
+		self log: later value in: log.
+		self log: waiting isSettled in: log.
+		flag at: 1 put: 1.
+		scope join.
+		self log: waiting value in: log ].
+	self assert: #(42 true #pending 43 false #waited) equals: (self entriesOf: log)
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testARequestWaitingForAForkIsACancellationPoint [
+	<conforms: 'F-34.3-211'>
+	| log task outcome entries |
+	"§34.3 'a result request waiting for an unsettled child, with owner cancellation accepted
+	during the wait settling the scope before delivery' (the revision of 2026-10-19); §10.3,
+	§10.8, §8.4; ADR-018 E.7 as amended. The owner — a Task — forks a child that runs until it is
+	cancelled and asks for its value; parked on the fork (wait kind #future), it is cancelled. The
+	cancellation is accepted at the wait: the statement after value never runs, the owner's
+	ensure: block runs, the scope's exit cancels the child, whose cleanup runs, and only then is
+	the owner's cancellation delivered — the task ends cancelled, with both cleanups logged."
+	log := self newLog.
+	task := Task execute: [
+		Processor activeProcess name: 'owner211'.
+		TaskScope run: [ :scope |
+			| child |
+			child := scope fork: [
+				[ ConformanceStructuredCase spinUntilCancelled ]
+					ensure: [ ConformanceStructuredCase logEntry: #childCleanup in: log ] ].
+			[ child value.
+			  ConformanceStructuredCase logEntry: #afterValue in: log ]
+				ensure: [ ConformanceStructuredCase logEntry: #ownerUnwound in: log ] ] ].
+	self waitUntil: [ self isProcessNamed: 'owner211' waitingOn: #future ].
+	task cancel.
+	outcome := (self settle: task observation) awaitOutcome.
+	self assert: outcome isCancelled.
+	self deny: outcome isFailed.
+	entries := self entriesOf: log.
+	self assert: 2 equals: entries size.
+	self assert: (entries includes: #ownerUnwound).
+	self assert: (entries includes: #childCleanup)
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testALaterSiblingFailureFailsTheScopeAfterAnEarlyObservation [
+	<conforms: 'F-34.3-212'>
+	| log flag box |
+	"§34.3 'a later sibling failure failing the scope after an earlier child's result was
+	observed, without undoing what the owner did with that result' (the revision of 2026-10-19);
+	§10.3, §10.5, §10.7; ADR-018 E.7 as amended. The owner reads one child's result and stores it
+	in an Array of its own while a sibling still waits; released, the sibling fails. The join
+	signals a ScopeFailure naming that failure alone, the owner's store stays, the first result
+	still answers after the caught failure, and the failed sibling's result request is NoResult."
+	log := self newLog.
+	flag := self newFlag.
+	box := Array new: 1.
+	TaskScope run: [ :scope |
+		| first second |
+		first := scope fork: [ 10 ].
+		second := scope fork: [ ConformanceStructuredCase waitForFlag: flag. 1 / 0 ].
+		box at: 1 put: first value.
+		flag at: 1 put: 1.
+		[ scope join.
+		  self log: #joined in: log ]
+			on: ScopeFailure
+			do: [ :failure |
+				self log: failure failures size in: log.
+				self log: failure failures first className in: log.
+				failure return: nil ].
+		self log: first value in: log.
+		self log: (self class faultOf: [ second value ]) in: log ].
+	self assert: #(1 #ZeroDivide 10 #NoResult) equals: (self entriesOf: log).
+	self assert: 10 equals: (box at: 1)
 ]

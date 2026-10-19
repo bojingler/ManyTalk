@@ -21,6 +21,11 @@ when I was created, those whose values may cross to it (§6.2, §10.4); it polls
 word (§8.6, §10.5): a child failure or cancellation, an accepted cancellation of my owner and a
 failure of the body cancel the unfinished children.
 
+Each child settles when it ends, its authority returned before its outcome is visible: its
+ScopedResult answers then, waiting for it before, while I stay open — the owner may consume one
+child's result while its siblings run and fork more children afterwards (§10.3 as revised on
+2026-10-19). Such an early observation changes nothing of my arbitration.
+
 join closes me and waits until every child has settled, then delivers the recorded outcome —
 failure over cancellation over success (§8.9, §10.5): myself, a ScopeFailure, or
 outcome-mediated cancellation (§8.8). An unmasked owner's cancellation arriving meanwhile is

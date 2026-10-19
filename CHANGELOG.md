@@ -1118,6 +1118,15 @@ once 0.1.0 is cut at milestone M7.
   allocating 10 µs callbacks on 15 workers: 163 ms, against 146 ms with a region per callback before
   the revision), after the default lease's end moved under the read lock and instantiation stopped
   looking up whether a live lease's fresh storage is sealed (ADR-018 A9.6; the rest goes to M7).
+- **Scoped results observed per fork, slice A10 (2026-10-19; ADR-018 E.7 as amended, Proposed,
+  built; the Foundation revision of 2026-10-19)**: `ScopedResult >> state` and `isSettled`
+  (primitive `scopedResultState`) tell without waiting whether a fork has settled. Tests:
+  `ConformanceScopeTest` (F-34.3-210 to F-34.3-212: a result read before the join while a sibling
+  runs, with a further fork over it; a result request as a cancellation point; a later sibling
+  failure after an early read), `TaskScopeTest >> testAResultIsObservedOnceItsForkHasSettled`.
+  The suite: 906 tests, 878 passing and 28 skipped under each executor, all 906 passing in the
+  fault-injection build; the stage-4 gate passes with all 182 rows of stages 1 to 4 over the
+  1000-seed soak.
 
 ### Changed
 
@@ -1282,6 +1291,12 @@ once 0.1.0 is cut at milestone M7.
 - The objects the runtime allocates for a child with a default lease — closures, exceptions, a
   `doesNotUnderstand:` message, capture templates, descriptors, the reserved `ResourceExhausted` —
   are its default storage and never charged to a quota (`AllocRequest::for_runtime`).
+- `ScopedResult >> value` and `outcome` answer once their fork has settled, before or after the
+  scope settles, and wait for the fork before — a cancellation point that neither closes the
+  scope nor begins its settlement — instead of signalling `ScopeStateError` until the scope had
+  settled (slice A10; Foundation §10.3 as revised). An owner may consume results while siblings
+  run and fork more children afterwards; the scope's arbitration is unchanged. The two
+  primitives are suspensions now (§30.1). F-34.3-193's and F-34.3-166's tests expect the wait.
 
 ### Removed
 
@@ -1515,3 +1530,13 @@ once 0.1.0 is cut at milestone M7.
   §2.1. §34.3 gained F-34.3-202 to F-34.3-209 (stage 4) and withdrew F-34.3-095, F-34.3-140,
   F-34.3-141, F-34.3-158 and F-34.3-159; R-4.22.11-02 replaces R-4.22.11-01, and R-4.22.12.5-01
   is withdrawn. ADR-018's amendment A9 records the design (roadmap D20).
+- 2026-10-19 (fifth revision, drafted with the owner, approved by them): scoped results observed
+  per child. §10.3: a successful result is observed once its child has settled — it has a
+  terminal outcome and its required authority has returned, which happens when it ends, whether
+  or not the scope has begun settling —; a result request before that waits for the child, a
+  cancellation point that neither closes the scope nor begins scope settlement; the owner may
+  inspect whether a child has settled without waiting; an early observation does not change
+  scope arbitration, its effects are not undone, and it may refer to storage still borrowed by
+  another child. §10.2: an open scope's owner may observe settled children's results. §34.3
+  gained F-34.3-210 to F-34.3-212 (stage 4). Recorded as ADR-018's amendment of E.7 (roadmap
+  D21).

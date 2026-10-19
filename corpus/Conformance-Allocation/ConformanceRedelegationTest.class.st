@@ -304,9 +304,9 @@ ConformanceRedelegationTest class >> installConsolidatedNodeFrom: authority in: 
 
 { #category : #builders }
 ConformanceRedelegationTest class >> consumeAfterSettlementFrom: growth flag: aFlag log: aLog [
-	"F-34.3-166's builder: a descendant's result is not observable before its scope
-	has settled; once it is, the builder reaches it at once, as it reaches a collection's
-	results."
+	"F-34.3-166's builder: a descendant's result is observed once the descendant has settled —
+	before the scope's join, the request waiting for it —, its lease returned first; the builder
+	reaches the answered node at once, as it reaches a collection's results."
 	^ TaskScope run: [ :scope |
 		| pending node nodes |
 		pending := scope
@@ -316,18 +316,17 @@ ConformanceRedelegationTest class >> consumeAfterSettlementFrom: growth flag: aF
 				[ (aFlag at: 1) = 0 ] whileTrue: [ Processor yield ].
 				own allocateDuring: [ ConformanceGraphNode payload: #late ] ]
 			under: (AllocationRequest fromLease: growth named: #growth).
-		ConformanceAllocationCase logEntry: ([ pending value. #early ] on: ScopeStateError do: [ :e | e return: #ScopeStateError ]) in: aLog.
-		ConformanceAllocationCase logEntry: ([ pending outcome. #early ] on: ScopeStateError do: [ :e | e return: #ScopeStateError ]) in: aLog.
+		ConformanceAllocationCase logEntry: pending isSettled in: aLog.
 		aFlag at: 1 put: 1.
-		scope join.
-		Checkpoint reach: #parentConsumes.
 		node := pending value.
+		Checkpoint reach: #parentConsumes.
 		ConformanceAllocationCase logEntry: (ConformanceAllocationCase faultOf: [ node payload: #consumed ]) in: aLog.
 		ConformanceAllocationCase logEntry: pending outcome isSucceeded in: aLog.
 		nodes := (1 to: 3)
 			parallelCollect: [ :i :authority | (authority allocationNamed: #growth) allocateDuring: [ ConformanceGraphNode payload: i ] ]
 			under: (AllocationRequest fromLease: growth named: #growth).
 		ConformanceAllocationCase logEntry: (nodes collect: [ :each | each payload ]) asArray = #(1 2 3) in: aLog.
+		scope join.
 		#consumed ]
 ]
 
@@ -693,12 +692,12 @@ ConformanceRedelegationTest >> testParentConsumesResultsOnlyAfterSettlement [
 	"§34.3 'parent result consumption waiting for settlement and outcome establishment'; §4.22.7:
 	result delivery must not precede the required authority transition, and result handles do not
 	extend a lease's lifetime; §10.3, §11.4 (ADR-018 C.4, D.3: authority returns before the outcome
-	becomes visible; E.7: value before settlement is ScopeStateError). A builder forks a
-	descendant that waits on a flag: its ScopedResult answers ScopeStateError for value and outcome
-	while it runs. Released and joined, the descendant's lease has returned (#leaseReturned passes
-	before the builder's #parentConsumes) and the builder writes the answered node at once, the
-	outcome succeeded; the nodes of a parallelCollect: under fromLease: are reachable as soon as
-	it answers."
+	becomes visible; E.7 as amended: a result request waits for its fork's settlement). A builder
+	forks a descendant that waits on a flag: its ScopedResult has not settled while it runs.
+	Released, the builder asks for the result before its scope's join: the request waits until the
+	descendant has settled, its lease returned (#leaseReturned passes before the builder's
+	#parentConsumes), and the builder writes the answered node at once, the outcome succeeded; the
+	nodes of a parallelCollect: under fromLease: are reachable as soon as it answers."
 	region := OwnedRegion create.
 	log := self newLog.
 	flag := self newFlag.
@@ -708,7 +707,7 @@ ConformanceRedelegationTest >> testParentConsumesResultsOnlyAfterSettlement [
 			under: (AllocationRequest into: region named: #growth).
 		scope join ].
 	trace := RuntimeDiagnostics checkpointTrace.
-	self assert: #(#ScopeStateError #ScopeStateError #ok true true) equals: (self entriesOf: log).
+	self assert: #(false #ok true true) equals: (self entriesOf: log).
 	self assert: (trace includes: #leaseReturned).
 	self assert: (trace includes: #parentConsumes).
 	self assert: (trace indexOf: #leaseReturned) < (trace indexOf: #parentConsumes)

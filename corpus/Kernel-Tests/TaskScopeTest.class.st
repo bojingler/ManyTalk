@@ -84,17 +84,29 @@ TaskScopeTest >> testRunAnswersOnlyAfterItsChildrenSettled [
 ]
 
 { #category : #tests }
-TaskScopeTest >> testAResultIsObservedOnlyAfterSettlement [
-	"§10.3, E.7: ScopeStateError before the scope settled; the result and its Outcome after."
+TaskScopeTest >> testAResultIsObservedOnceItsForkHasSettled [
+	"§10.3 as revised on 2026-10-19, E.7 as amended: a result request waits for its fork, not for
+	the scope; state and isSettled tell without waiting; the scope stays open to further forks."
+	| flag |
+	flag := SharedStorage size: 1 initial: 0.
 	TaskScope run: [ :scope |
-		| result |
-		result := scope fork: [ 1 ].
-		self should: [ result value ] raise: ScopeStateError.
-		self should: [ result outcome ] raise: ScopeStateError.
+		| waiting quick answer later |
+		waiting := scope fork: [ [ (flag at: 1) = 0 ] whileTrue: [ Processor yield ]. #waited ].
+		quick := scope fork: [ 1 ].
+		answer := quick value.
+		self assert: 1 equals: answer.
+		self assert: quick outcome isSucceeded.
+		self assert: quick isSettled.
+		self assert: #completed equals: quick state.
+		self deny: waiting isSettled.
+		self assert: #pending equals: waiting state.
+		later := scope fork: [ answer + 1 ].
+		self assert: 2 equals: later value.
+		flag at: 1 put: 1.
+		self assert: #waited equals: waiting value.
 		scope join.
-		self assert: 1 equals: result value.
-		self assert: result outcome isSucceeded.
-		self assert: 1 equals: result outcome result ]
+		self assert: 1 equals: quick value.
+		self assert: 1 equals: quick outcome result ]
 ]
 
 { #category : #tests }
