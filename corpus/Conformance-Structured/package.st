@@ -1,12 +1,14 @@
 "Conformance tests for structured execution (spec §8.6–8.10, §10–12, §11.9, §27.6.6; Companion
 §2, §4; ADR-018 E, F, M.1; docs/conformance.md 'Stage 4 plan'): the seventeen stage-4 rows of
-the §34.3 structured-outcome and transfer-collection bullets. ConformanceScopeTest covers task
-scopes — mandatory settlement when the owner is cancelled while its children run or while it
+the §34.3 structured-outcome and transfer-collection bullets, and two the specification's revision
+of 2026-10-19 added. ConformanceScopeTest covers task scopes — mandatory settlement when the owner is cancelled while its children run or while it
 joins (F-34.3-012), failure over an enclosing cancellation (F-34.3-071), a failure arising in a
 cleanup during cancellation settlement (F-34.3-072), a caught join failure not signalled again
 at exit (F-34.3-073), repeated joins over one recorded outcome (F-34.3-074), a new body failure
-after a caught join failure (F-34.3-075) and scope operations refused to everyone but the owner
-(F-34.3-076). ConformanceCollectionTest covers the parallel collections and reductions — one
+after a caught join failure (F-34.3-075), scope operations refused to everyone but the owner
+(F-34.3-076), a cancelled future and a scoped result observed before the join (F-34.3-193), and
+closing an actor whose turn lends actor storage to a child while a transfer is pending, with
+the fixture ConformanceStructuredActor (F-34.3-197). ConformanceCollectionTest covers the parallel collections and reductions — one
 distinct, stable logical process per callback (F-34.3-005), outcome-mediated cancellation from
 a callback (F-34.3-067), cancellation-only parallelCollect: and parallelDo: (F-34.3-068,
 F-34.3-069), cancelled reduction nodes substituting nothing (F-34.3-070) and empty operations
@@ -23,4 +25,4 @@ bind the runtime-internal checkpoints of ADR-018 I (#scopeJoinParked, #collectio
 test checkpoints to roles, one method per order, with occurrence-qualified bindings where
 several processes share a name. WS-D4 wrote them as skeletons in its round 1; every test runs
 since WS-F3.6 (ADR-018 N)."
-Package { #name : #'Conformance-Structured', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Concurrency', #'Kernel-Shared', #'Kernel-Transfer', #'Kernel-Ownership' ] }
+Package { #name : #'Conformance-Structured', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Concurrency', #'Kernel-Shared', #'Kernel-Transfer', #'Kernel-Ownership', #'Kernel-Actors' ] }

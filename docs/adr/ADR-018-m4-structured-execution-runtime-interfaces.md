@@ -3988,3 +3988,12 @@ The owner questions, beside the open questions above (defaults apply):
   strings; the value classes a soak defines per seed) and WS-K3's (ADR-011 "Fix notes (WS-K3)":
   a cancelled sleep dropping its timer; a virtual-clock flag for `manytalk run`).
 
+**After the specification's revision of 2026-10-19.** The owner's editorial revision of the
+Foundation added eleven bullets to §34.3 (F-34.3-189 to F-34.3-199; `tools/spec_matrix.py` now
+keeps every existing identifier). Two belong to stage 4 and join M.1's rows, which are 77 now:
+F-34.3-193 (a cancelled future and a scoped result observed before the join) and F-34.3-197 (an
+actor terminating while its turn's child borrows actor storage and a transfer is pending),
+tested in `ConformanceScopeTest` with the fixture `ConformanceStructuredActor`. The gate passes
+with all 177 rows of stages 1 to 4 (`docs/conformance.md`, "After the specification's revision
+of 2026-10-19", which also records a rare leaked endpoint record its first soak met).
+

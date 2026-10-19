@@ -44,7 +44,7 @@ A staged implementation may expose a declared subset. It must:
 
 Replay, unrestricted native integration, public `become:`, and graph-promotion facilities are optional extensions unless explicitly identified otherwise.
 
-ull baseline conformance includes:
+Full baseline conformance includes:
 
 - the minimum ownership protocols in §§4.11–4.22 and their boundary rules in §7.5;
 - closure boundary invocation under §6.8;
@@ -56,11 +56,6 @@ ull baseline conformance includes:
 An implementation may provide additional protocols, but those protocols do not replace the required minimum.
 
 Allocation leases are nondelegable by default. A separately accepted, owner-authorized bounded redelegation policy under §4.22 is part of the baseline. Possessing an allocation lease without that policy does not authorize redelegation.
-
-Add to the required facilities in **§4.11.1**:
-
-- explicitly authorized, depth-bounded redelegation of allocation authority;
-- settlement of allocation-lease trees without changing destination ownership.
 
 ---
 
@@ -143,11 +138,9 @@ Each concrete value class has a runtime-established **value descriptor** definin
 
 Ordinary application classes establish these properties through the declarative mechanism in §1.7. Exceptional domains use the privileged mechanism in §1.8.
 
-An application assertion that comparison or hashing code obeys the value laws is not sufficient. Ordinary method replacement cannot install the semantic equality, hashing, or completion erations of a value class.
+An application assertion that comparison or hashing code obeys the value laws is not sufficient. Ordinary method replacement cannot install the semantic equality, hashing, or completion operations of a value class.
 
 Equality may cross class or representation boundaries only through a protected equality domain. For example, an integer and an exactly equivalent fraction may belong to the same protected numeric domain.
-
-Equality may cross class or representation boundaries. For example, an integer and an exactly equivalent fraction may belong to the same equality domain.
 
 Consequently:
 
@@ -803,6 +796,8 @@ The baseline provides:
 - protected temporary footprints over allocation-lease fresh storage;
 - structured borrowing of those footprints without permanent registration;
 - mandatory invalidation and settlement of temporary-footprint lifetimes.
+- explicitly authorized, depth-bounded redelegation of allocation authority;
+- settlement of allocation-lease trees without changing destination ownership.
 
 These facilities need not support every object layout or native-storage representation. Unsupported representations must be identified and rejected before effect.
 
@@ -865,7 +860,6 @@ An operation must not wait for an incompatible **ordinary grant** to expire unle
 A conflict caused solely by a transaction-local grant is governed by §4.16.6. An external establishment operation may transparently suspend or cause internal transaction recovery instead of reporting `BorrowConflict`.
 
 This exception does not permit partial establishment. After coordination, the operation must validate its complete requirements before its original all-or-none acceptance point.
-
 
 ### 4.11.4 Error categories
 
@@ -2420,7 +2414,7 @@ The corpus must also demonstrate:
 - ordinary partial progress after failure;
 - the corresponding transactional rollback behavior.
 
-4.22.12 — Choosing and exhausting a delegation bound
+## 4.22.12 — Choosing and exhausting a delegation bound
 
 ### 4.22.12.1 Meaning of the bound
 
@@ -4204,8 +4198,6 @@ Each fork creates a distinct logical child process.
 
 `TaskScope run:` invokes its body locally in the invoking logical process. That process is the **scope owner**.
 
-Each fork creates a distinct logical child process.
-
 A scope has the following lifecycle:
 
 - **Open** — may accept children;
@@ -5037,33 +5029,6 @@ A supervisor does not acquire protected access merely because the actor terminat
 
 Actor identity remains stable. Later sends fail before acceptance.
 
----
-
-# Part V — Transactions
-
-## 16. Transaction semantics and tentative consistency
-
-### 16.1 Explicit transactions
-
-```smalltalk
-atomic: [
-    sharedCounter increment.
-    sharedCollection add: item
-].
-```
-
-A successful outer transaction:
-
-- publishes shared managed-memory changes atomically;
-- retains its valid execution-state changes;
-- returns its result or completes its valid control transfer.
-
-A discarded attempt contributes no application-state changes except the explicitly specified reporting and irreversible identity-reservation effects of this document.
-
-Runtime coordination performed for an attempt may affect scheduling and delay external operations. In particular, transaction-local borrowing follows §§4.16.6–4.16.7.
-
-Such coordination must not publish tentative contents or turn a transaction-local exclusion into an external application-visible authority failure. It is not commitment of the attempt’s application state.
-
 ## 15.9 — Request composition and turn boundaries
 
 ### 15.9.1 Dependency hazards
@@ -5165,27 +5130,33 @@ The baseline examples must distinguish:
 - the result of the initiating turn;
 - a later computation’s completion notification.
 
-## Insert §31.1 — Actor wait-chain diagnostics
+---
 
-A conforming diagnostic facility must be able to present known actor wait dependencies, including:
+# Part V — Transactions
 
-- the actor and active turn;
-- the logical operation on which the turn waits;
-- an associated request and destination actor where known;
-- whether that request is queued or active;
-- the fact that the waiting actor retains turn exclusion.
+## 16. Transaction semantics and tentative consistency
 
-Where known dependencies form a cycle, the diagnostic presentation must identify the cycle.
+### 16.1 Explicit transactions
 
-The runtime need not infer dependencies hidden in application logic, external services, or unsupported native operations. A diagnostic report must distinguish known edges from inferred or unknown dependencies.
+```smalltalk
+atomic: [
+    sharedCounter increment.
+    sharedCollection add: item
+].
+```
 
-Wait-chain inspection:
+A successful outer transaction:
 
-- is implementation diagnostics;
-- does not grant access to actor-owned contents;
-- does not expose resumable turn contexts;
-- does not authorize a debugger to break isolation without a separate control protocol;
-- does not make automatic deadlock resolution part of baseline semantics.
+- publishes shared managed-memory changes atomically;
+- retains its valid execution-state changes;
+- returns its result or completes its valid control transfer.
+
+A discarded attempt contributes no application-state changes except the explicitly specified reporting and irreversible identity-reservation effects of this document.
+
+Runtime coordination performed for an attempt may affect scheduling and delay external operations. In particular, transaction-local borrowing follows §§4.16.6–4.16.7.
+
+Such coordination must not publish tentative contents or turn a transaction-local exclusion into an external application-visible authority failure. It is not commitment of the attempt’s application state.
+
 
 ### 16.2 Covered state
 
@@ -5873,7 +5844,7 @@ Encoding and reconstruction:
 - invoke no application constructor, accessor, equality, hash, printer, or serializer;
 - apply protected completion validation before exposing the reconstructed value.
 
-The derived encoding does not authorize export of otherwise forbidden references. In particular, an identity reference to a discarded allocation remains forbidden even when embedded in an mutable value or used only as an equality-key component.
+The derived encoding does not authorize export of otherwise forbidden references. In particular, an identity reference to a discarded allocation remains forbidden even when embedded in an immutable value or used only as an equality-key component.
 
 If faithful reconstruction is unavailable, the enclosing failure export follows §19.8. It must not silently omit representation fields and present the result as the original value.
 
@@ -5977,7 +5948,7 @@ They must not contain unrestricted receivers, locals, operand stacks, live conti
 
 Selected variable descriptions use the same export rules as other payloads.
 
-19.11 — Declarative exception escape schemas
+## 19.11 — Declarative exception escape schemas
 
 ### 19.11.1 Purpose and required mechanism
 
@@ -6359,7 +6330,7 @@ If they fail validation, recovery invalidates or revalidates the affected outcom
 
 ### 20.7 Cancellation
 
-stablished child failure or cancellation triggers cancellation of unfinished siblings, after the validation required for that outcome’s establishment.
+established child failure or cancellation triggers cancellation of unfinished siblings, after the validation required for that outcome’s establishment.
 
 Already accepted successful children are not retroactively cancelled.
 
@@ -7849,6 +7820,26 @@ Editing first establishes a valid logical debugging state and invalidates affect
 
 Debugger mutation requires its own authority and synchronization protocol.
 
+A conforming diagnostic facility must be able to present known actor wait dependencies, including:
+
+- the actor and active turn;
+- the logical operation on which the turn waits;
+- an associated request and destination actor where known;
+- whether that request is queued or active;
+- the fact that the waiting actor retains turn exclusion.
+
+Where known dependencies form a cycle, the diagnostic presentation must identify the cycle.
+
+The runtime need not infer dependencies hidden in application logic, external services, or unsupported native operations. A diagnostic report must distinguish known edges from inferred or unknown dependencies.
+
+Wait-chain inspection:
+
+- is implementation diagnostics;
+- does not grant access to actor-owned contents;
+- does not expose resumable turn contexts;
+- does not authorize a debugger to break isolation without a separate control protocol;
+- does not make automatic deadlock resolution part of baseline semantics.
+
 ---
 
 # Part VIII — Optional Replay
@@ -8197,6 +8188,17 @@ Conformance testing must cover combinations, including:
 - disappearance of stale candidate failure without aggregation or sibling cancellation;
 - removal of attempt-local derived cancellation on retry while preserving external cancellation requests;
 - joint validation of successful contributions, retained failures, and parent recovery at outer publication.
+- cross-class value equality (`1 = 1/1`) with class-sensitive and reflective operations (non-substitution);
+- NaN reflexivity of `=` and hash consistency for `-0.0`/`0.0`;
+- identity hash observed inside a speculative attempt, then validated at acceptance;
+- borrow revocation racing an in-flight speculative access;
+- observing a cancelled future; observing a scope handle before `join`;
+- nested parallel collections inside a transaction (once §3.1 item 3 is resolved);
+- cancellation delivered during transaction retry, with `ensure:` blocks (pinning the §16.5 asymmetry);
+- `ensure:` signaling during final-abort unwinding;
+- actor termination with pending transfers and children holding borrows of actor storage;
+- transactional captured cell written by another process between snapshot and abort (§17.2's no-physical-snapshot rule);
+- replay divergence handling and cancellation-observation-point fidelity
 
 Full baseline conformance should explicitly include §6.8, §11.9, and the required corpus helper.
 
@@ -8302,7 +8304,7 @@ the required behavior is:
 
 B may observe elapsed time or a different permitted interleaving. It cannot record an ordinary ownership failure whose sole cause was A’s discarded transaction-local grant.
 
-Required interaction tests additionally include:
+Required interaction tests additionally include further:
 
 - whole-candidate validation followed by interference before suffix publication;
 - recovery preserving an already published ordinary prefix;

@@ -287,6 +287,21 @@ ParallelCollectionTest >> discardedUnits [
 	^ RuntimeDiagnostics ledgerCounts at: 8
 ]
 
+{ #category : #support }
+ParallelCollectionTest >> assertNoEndpointRecordIsLeft [
+	"No endpoint record lives once a transfer collection has answered: the operation's records
+	are freed, and none is left from an earlier test, since the run shares one ledger. Should one
+	be, the description gives the states of the live records (RuntimeDiagnostics ledgerCounts
+	elements 3 and 5-7)."
+	| counts |
+	counts := RuntimeDiagnostics ledgerCounts.
+	self
+		assert: (counts at: 3) = 0
+		description: 'endpoint records live: ' , (counts at: 3) printString , ' (pending ',
+			(counts at: 5) printString , ', ready ' , (counts at: 6) printString , ', abandoned ',
+			(counts at: 7) printString , ')'
+]
+
 { #category : #tests }
 ParallelCollectionTest >> testCollectTransferHandsEveryUnitToTheInvoker [
 	"F-34.3-044's shape (§11.9.1–11.9.3, F.5): the roots in input order, every unit the
@@ -297,7 +312,7 @@ ParallelCollectionTest >> testCollectTransferHandsEveryUnitToTheInvoker [
 	self assert: #(1 2 3) equals: (roots collect: [ :root | root first ]).
 	(roots at: 2) at: 1 put: 99.
 	self assert: 99 equals: (roots at: 2) first.
-	self assert: 0 equals: (RuntimeDiagnostics ledgerCounts at: 3).
+	self assertNoEndpointRecordIsLeft.
 	self assert: #() equals: (#() parallelCollectTransfer: [ :i | 1 / 0 ])
 ]
 
@@ -318,7 +333,7 @@ ParallelCollectionTest >> testAFailedTransferCollectionDiscardsEverySuccessfulUn
 	self assert: #collectTransfer equals: failure kind.
 	self assert: #(3) equals: failure positions.
 	self assert: before + 3 equals: self discardedUnits.
-	self assert: 0 equals: (RuntimeDiagnostics ledgerCounts at: 3)
+	self assertNoEndpointRecordIsLeft
 ]
 
 { #category : #tests }
@@ -372,5 +387,5 @@ ParallelCollectionTest >> testAHandoffThatCannotBeAssembledDiscardsEveryUnit [
 	self assert: failure operationFailures first isMinimal.
 	self assert: #resultAssemblyExhaustion equals: failure operationFailures first reason.
 	self assert: before + 3 equals: self discardedUnits.
-	self assert: 0 equals: (RuntimeDiagnostics ledgerCounts at: 3)
+	self assertNoEndpointRecordIsLeft
 ]

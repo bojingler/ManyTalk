@@ -23,6 +23,14 @@ of §34.3 that a TaskScope carries.
 - F-34.3-076 ('unauthorized scope operations by a child failing before observation or effect'):
   the scope and its results cross no boundary; a child that reads the scope out of storage the
   owner lent it gets OwnershipError from fork:, join and state (§10.9).
+- F-34.3-193 ('observing a cancelled future; observing a scope handle before join', from the
+  specification's revision of 2026-10-19): a cancelled future answers its cancellation as data
+  and delivers it to whoever asks for its value; a scoped result read before the scope settled
+  signals ScopeStateError.
+- F-34.3-197 ('actor termination with pending transfers and children holding borrows of actor
+  storage', same revision): closing a ConformanceStructuredActor whose turn lends actor storage
+  to a child and waits for a pending transfer settles the child and returns the borrow before
+  the actor terminates, abandons the transfer, and discards its unit when it arrives late.
 
 Written by WS-D4 (round 1) as skeletons; every test runs since WS-F3.6 (ADR-018 N)."
 Class {
@@ -415,4 +423,75 @@ ConformanceScopeTest >> testAChildReachingTheScopeThroughLentStorageIsRefused [
 		self assert: scope == scope join.
 		self assert: #settled equals: scope state ].
 	self assert: #(#OwnershipError #OwnershipError #OwnershipError) equals: (self entriesOf: log)
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testACancelledFutureAndAResultBeforeTheJoinAreObservedAsSuch [
+	<conforms: 'F-34.3-193'>
+	| log task cancelled observer outcome |
+	"§34.3 'observing a cancelled future; observing a scope handle before join' (the
+	specification's revision of 2026-10-19). A cancelled future answers its cancellation as data
+	to awaitOutcome (§9.8.3) and delivers it to whoever asks for its value (§8.8): the observing
+	task ends cancelled, not failed, without reaching the statement after value, and its ensure:
+	block runs. A scoped result read before its scope has settled signals ScopeStateError for its
+	value and its outcome (§10.3; ADR-018 E.7), and answers both after the join."
+	log := self newLog.
+	task := Task execute: [ ConformanceStructuredCase spinUntilCancelled ].
+	task cancel.
+	cancelled := self settle: task observation.
+	self assert: cancelled awaitOutcome isCancelled.
+	observer := Task execute: [
+		[ cancelled value.
+		  ConformanceStructuredCase logEntry: #afterTheValue in: log ]
+			ensure: [ ConformanceStructuredCase logEntry: #observerUnwound in: log ] ].
+	outcome := (self settle: observer observation) awaitOutcome.
+	self assert: outcome isCancelled.
+	self deny: outcome isFailed.
+	self assert: #(#observerUnwound) equals: (self entriesOf: log).
+	TaskScope run: [ :scope |
+		| result |
+		result := scope fork: [ 7 ].
+		self should: [ result value ] raise: ScopeStateError.
+		self should: [ result outcome ] raise: ScopeStateError.
+		scope join.
+		self assert: 7 equals: result value.
+		self assert: result outcome isSucceeded ]
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testClosingAnActorSettlesItsBorrowersAndAbandonsItsPendingTransfer [
+	<conforms: 'F-34.3-197'>
+	| log lent release control actor before atTermination after |
+	"§34.3 'actor termination with pending transfers and children holding borrows of actor
+	storage' (the specification's revision of 2026-10-19; §15.7 step 6, §15.4, §10.7, §4.20.4,
+	§4.20.1; ADR-018 H). A ConformanceStructuredActor's turn lends a range of a region the actor
+	owns to a child and waits for a transfer still pending; closing the actor settles the child
+	first — its cleanup still reads the borrowed slot —, returns the borrow, abandons the pending
+	transfer when the turn's process terminates and only then terminates the actor; nothing after
+	the join runs. Released afterwards, the producer's unit arrives at an abandoned endpoint and
+	goes to managed discard, and the endpoint record goes with its producer. Transfers sent to a
+	closing actor in envelopes stay with their senders (C-6-009's ActorTest)."
+	log := self newLog.
+	lent := self newFlag.
+	release := self newFlag.
+	before := self ledgerFootprint.
+	control := Actor spawn: ConformanceStructuredActor with: (ActorSpec build: [ :spec |
+		spec name: 'closedWhileLending'; arguments: log ]).
+	actor := control reference.
+	actor send: #lendUntilClosed:releasing: with: lent with: release.
+	self waitUntil: [ (lent at: 1) = 1 and: [ self isProcessNamed: 'closedWhileLending' waitingOn: #scope ] ].
+	self assert: (self liveLeasesOf: self ledgerFootprint) equals: (self liveLeasesOf: before) + 1.
+	self assert: (self pendingEndpointsOf: self ledgerFootprint) equals: (self pendingEndpointsOf: before) + 1.
+	control close.
+	self waitUntil: [ actor isTerminated ].
+	atTermination := self ledgerFootprint.
+	self assert: #(#lending #borrowed) equals: (self entriesOf: log).
+	self assert: (self liveLeasesOf: atTermination) equals: (self liveLeasesOf: before).
+	self assert: (self pendingEndpointsOf: atTermination) equals: (self pendingEndpointsOf: before).
+	self assert: (self abandonedEndpointsOf: atTermination) equals: (self abandonedEndpointsOf: before) + 1.
+	release at: 1 put: 1.
+	self waitUntil: [ (self endpointsOf: self ledgerFootprint) = (self endpointsOf: before) ].
+	after := self ledgerFootprint.
+	self assert: (self discardedUnitsOf: after) equals: (self discardedUnitsOf: before) + 1.
+	self assert: (self abandonedEndpointsOf: after) equals: (self abandonedEndpointsOf: before)
 ]

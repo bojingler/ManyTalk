@@ -13,7 +13,12 @@ The specification is turned into tests through a matrix of stable requirement id
 | `R-<section>-nn` | Hand-selected normative statements elsewhere ("must", "must not") that need a direct test | `R-4.16.3-01` |
 
 Identifiers never change meaning. If the specification is revised, a withdrawn bullet keeps its
-ID with status `withdrawn`; new bullets get new numbers.
+ID with status `withdrawn`; new bullets get new numbers. `tools/spec_matrix.py` holds to this
+(`stabilize`): the extractors number the `F-34.3`, `C-6` and `X-27.6.10` families by position,
+and a generated bullet then keeps the ID of the matrix row that carries its text, while a bullet
+the matrix does not know yet takes its family's next free number. The specification's revision of
+2026-10-19 inserted eleven bullets in the middle of §34.3; they are F-34.3-189 to F-34.3-199, in
+document order between F-34.3-066 and F-34.3-067, and no other row moved.
 
 ## The matrix
 
@@ -1083,7 +1088,8 @@ testServesScriptsAndStylesWithoutAToken` had spent their time indexing long stri
 
 ## Stage 4 plan
 
-Milestone M4 (`docs/roadmap.md`) turns the 75 stage-4 rows green (ADR-018 M.1): the borrow
+Milestone M4 (`docs/roadmap.md`) turns the 75 stage-4 rows green (ADR-018 M.1; 77 since the
+specification's revision of 2026-10-19 added F-34.3-193 and F-34.3-197): the borrow
 bullets of §34.3 (F-34.3-018 to F-34.3-024), its §6.8 and §11.9 bullets (F-34.3-005, F-34.3-039,
 F-34.3-040, F-34.3-044 to F-34.3-046), the structured-outcome bullets (F-34.3-012, F-34.3-067 to
 F-34.3-077, F-34.3-079), "Delegated allocation" (F-34.3-092 to F-34.3-101, F-34.3-104), the
@@ -1167,6 +1173,8 @@ tests in examples 23 and 28).
 | F-34.3-074 | task-scopes | sunit | `ConformanceScopeTest` (1) | WS-F3, WS-D4 |
 | F-34.3-075 | task-scopes | sunit | `ConformanceScopeTest` (1) | WS-F3, WS-D4 |
 | F-34.3-076 | task-scopes | sunit | `ConformanceScopeTest` (2) | WS-F3, WS-A6, WS-D4 |
+| F-34.3-193 | task-scopes | sunit | `ConformanceScopeTest` (1; the revision of 2026-10-19) | WS-F3, WS-D4 |
+| F-34.3-197 | borrowing | sunit | `ConformanceScopeTest` (1; the revision of 2026-10-19) | WS-F3, WS-A6, WS-D4 |
 | F-34.3-067 | parallel-collections | sunit | `ConformanceCollectionTest` (1) | WS-F3, WS-D4 |
 | F-34.3-068 | parallel-collections | sunit | `ConformanceCollectionTest` (1) | WS-F3, WS-D4 |
 | F-34.3-069 | parallel-collections | sunit | `ConformanceCollectionTest` (1) | WS-F3, WS-D4 |
@@ -1404,6 +1412,23 @@ more problems, fixed before this run (ADR-018 "Implementation notes (integrator,
 `manytalk test` now cancels what a test that did not settle leaves running ("Preemption and
 deadlock" above), the handshake's waits yield after spinning, a second retirement batch may run
 beside one whose worker was descheduled, and one mailbox test raced its own message.
+
+**After the specification's revision of 2026-10-19** (integrator; the editorial revision of
+`foundation_specification.md`, CHANGELOG "Specification"). The revision added eleven bullets to
+§34.3, F-34.3-189 to F-34.3-199 (see "Identifiers never change meaning" above); four of them
+belong to stages 1–4 and have tests: F-34.3-189 and F-34.3-190 in `ValueEqualityTest`,
+F-34.3-193 and F-34.3-197 in `ConformanceScopeTest`. The gate above, run again on the changed
+corpus: the reference runs' 900 tests, the soak selection — now 503 tests — over 1000 parallel
+seeds in 813 s with a 234 MB peak, the fault-injection build's 78 tests over 1000 seeds in 46 s;
+it passed with all 177 rows of stages 1 to 4 and was ingested (the four rows `passing`). In that
+soak two tests outside the matrix, `ParallelCollectionTest >>
+testCollectTransferHandsEveryUnitToTheInvoker` and `testAFailedTransferCollectionDiscardsEverySuccessfulUnit`,
+failed at every seed: they assert that no endpoint record is live at all, and one was left by an
+earlier test at some seed. Every test that runs before them passed 1000 seeds again without
+leaving one (in four separate runs), and a second soak of the whole selection passed every test
+(503, 475 passing and 28 skipped, in 866 s). The leak is rare and not yet explained; the two
+tests' assertion now names the live records' states (pending, ready, abandoned) for the run that
+meets it again.
 
 ## Adding a requirement test
 

@@ -1,7 +1,9 @@
-"Conformance tests for the value block of spec §34.3 (rows F-34.3-047 to F-34.3-054): nominal
-domains, derived hashing, identity-bearing values, replaceable behaviour versus the protected
-semantic core, descriptor immutability, completion validation and the privileged numeric domain.
-Each test names its row with a <conforms: 'ID'> pragma."
+"Conformance tests for the value block of spec §34.3 (rows F-34.3-047 to F-34.3-054, with
+F-34.3-189 and F-34.3-190 from the specification's revision of 2026-10-19): nominal domains,
+derived hashing, identity-bearing values, replaceable behaviour versus the protected semantic
+core, descriptor immutability, completion validation and the privileged numeric domain, whose
+equal values of different classes stay distinguishable. Each test names its rows with
+<conforms: 'ID'> pragmas."
 Class {
 	#name : #ValueEqualityTest,
 	#superclass : #TestCase,
@@ -149,6 +151,7 @@ ValueEqualityTest >> testConstructionRejections [
 { #category : #tests }
 ValueEqualityTest >> testNumericRepresentationsAgree [
 	<conforms: 'F-34.3-054'>
+	<conforms: 'F-34.3-190'>
 	| representations large nan |
 	large := 2 raisedTo: 64.
 	self assert: large class == LargeInteger.
@@ -172,4 +175,28 @@ ValueEqualityTest >> testNumericRepresentationsAgree [
 	self assert: nan = nan.
 	self deny: (nan ieeeEquals: nan).
 	self assert: (0.0 ieeeEquals: -0.0)
+]
+
+{ #category : #tests }
+ValueEqualityTest >> testEqualValuesOfOtherClassesAreNotSubstitutable [
+	<conforms: 'F-34.3-189'>
+	| pairs |
+	"§34.3 'cross-class value equality (1 = 1/1) with class-sensitive and reflective operations
+	(non-substitution)' (§1.1: value equality does not imply equal classes or interchangeable
+	reflective representations; §1.8: the protected numeric domain). 1 / 1 is the integer 1 in the
+	kernel, so the cross-class pairs are an integer and the exactly equal Float, a Fraction and the
+	exactly equal Float, and a LargeInteger and its exact Float: each pair is equal and equally
+	hashed, and its class, its class tests and its printed form still tell the two apart."
+	self assert: 1 = (1 / 1).
+	self assert: (1 / 1) class == SmallInteger.
+	pairs := Array with: 4 -> 4.0 with: (1 / 2) -> 0.5 with: (2 raisedTo: 64) -> (2 raisedTo: 64) asFloat.
+	pairs do: [ :pair |
+		self assert: pair key = pair value.
+		self assert: pair key hash = pair value hash.
+		self deny: pair key class == pair value class.
+		self deny: pair key printString = pair value printString ].
+	self assert: (4 isKindOf: Integer).
+	self deny: (4.0 isKindOf: Integer).
+	self assert: ((1 / 2) isKindOf: Fraction).
+	self deny: (0.5 isKindOf: Fraction)
 ]

@@ -1076,8 +1076,26 @@ once 0.1.0 is cut at milestone M7.
   one `parallelCollect:` 10.2× on 15 workers), the region and lease inspector, and the §33.6
   examples and corpus patterns of stage 4; every stage-1 to stage-4 conformance row passing in
   reference mode and over a 1000-seed parallel soak (ADR-018, "Verification at M4's close").
+- Tests for the four rows of stages 1–4 that the specification's revision of 2026-10-19 added:
+  `ValueEqualityTest >> testEqualValuesOfOtherClassesAreNotSubstitutable` (F-34.3-189) and
+  `testNumericRepresentationsAgree`, which already asserted NaN reflexivity and equal hashes for
+  0.0 and −0.0 (F-34.3-190); `ConformanceScopeTest >>
+  testACancelledFutureAndAResultBeforeTheJoinAreObservedAsSuch` (F-34.3-193) and
+  `testClosingAnActorSettlesItsBorrowersAndAbandonsItsPendingTransfer` (F-34.3-197) with the
+  fixture `ConformanceStructuredActor`. Each passes 1000 seeds under both executors and under
+  `MANYTALK_GC_STRESS` 3 and 7; the stage-4 plan has 77 rows. The stage-4 gate passes with all
+  177 rows of stages 1 to 4. `ParallelCollectionTest`'s check that no endpoint record is left
+  now names the live records' states: its first soak after the revision met one record left by an
+  earlier test at some seed, which no rerun reproduced (docs/conformance.md).
 
 ### Changed
+
+- `tools/spec_matrix.py` keeps requirement identifiers stable across revisions of the
+  specification (docs/conformance.md: "Identifiers never change meaning"): a bullet keeps the ID
+  of the matrix row that carries its text, and a bullet a revision adds gets its family's next
+  free number. The extractors number by position, so the specification's revision of 2026-10-19,
+  which inserted eleven bullets in the middle of §34.3, would otherwise have renumbered 122 rows
+  and every pragma naming them. Five tool tests (`StableIdTests`).
 
 - Conformance matrix (ADR-018 review): F-34.3-142 is re-staged from 4 to 8, since every scenario
   of §27.6.10 includes rows 3 and 6 (its stage-4 rows are X-27.6.10-04, -05 and -07), and
@@ -1356,3 +1374,18 @@ once 0.1.0 is cut at milestone M7.
 
 - 2026-10-17: `foundation_specification.md`, `companion.md` and `mission_statement.md` moved
   unchanged into `spec/`.
+- 2026-10-19: an editorial revision of `foundation_specification.md` by its owner. Typos fixed
+  ("Full baseline conformance", "completion operations", "an immutable value", "established
+  child failure"); §4.22.12 and §19.11 became headings; the two notes that asked for an
+  insertion were carried out — the bullets on depth-bounded redelegation and lease-tree
+  settlement are now part of §4.11.1's list, and the actor wait-chain diagnostics are now part
+  of §31 (without a heading of their own; this repository cites them as §31.1, as the note
+  did); the start of Part V, which stood inside §15, now follows §15.9; a weaker duplicate of
+  the protected equality-domain sentence in §1 and a duplicate of §10.1's "Each fork creates a
+  distinct logical child process" in §10.2 were removed. §34.3 gained eleven required interaction
+  tests, F-34.3-189 to F-34.3-199: cross-class equality without substitution and NaN/−0.0 (stage
+  1), a cancelled future and a scoped result observed before the join, and an actor terminating
+  while children borrow its storage and a transfer is pending (stage 4), three transaction cases
+  (stage 5), nested parallel collections in a transaction (stage 6, conditional on §3.1 item 3),
+  two speculation cases (stage 7) and replay fidelity (stage 9). No requirement changed its
+  identifier.

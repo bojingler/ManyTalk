@@ -10,6 +10,10 @@ normative test bullet into a stable requirement identifier (see ``docs/conforman
 * ``E-33.6-nn``     Foundation §33.6 required executable programming-model examples
 * ``R-<section>-nn`` normative examples seeded below, plus any hand-added entries in the matrix
 
+The first three are numbered in document order once; after that a bullet keeps its number and a
+bullet a revision adds gets its family's next free number (``stabilize``), so the identifiers
+stay stable as the documents change.
+
 Usage:
     tools/spec_matrix.py            regenerate conformance/matrix.toml (preserving the hand-maintained
                                     fields stage, tests, status, notes) and docs/coverage.md
@@ -195,6 +199,42 @@ def generate() -> list[Requirement]:
             + examples_33_6(foundation) + seeded(foundation))
 
 
+# The families the extractors number in document order, with their digits. `E-33.6` takes the
+# specification's own example numbers and `R-` rows are seeded, so neither depends on position.
+NUMBERED = {"F-34.3": 3, "C-6": 3, "X-27.6.10": 2}
+
+
+def stabilize(generated: list[Requirement], existing: dict[str, dict]) -> list[Requirement]:
+    """Identifiers never change meaning (docs/conformance.md): a generated bullet keeps the ID of
+    the matrix row of its family that carries its text, and a bullet the matrix does not know yet
+    gets its family's next free number, in document order. The extractors number by position, so
+    a revision that inserts a bullet would otherwise renumber every bullet after it. A row whose
+    text the specification no longer has keeps its ID, and `--check` reports it until it is marked
+    `withdrawn`."""
+    known: dict[tuple[str, str], list[str]] = {}
+    top: dict[str, int] = {}
+    for id_ in sorted(existing):
+        family, _, number = id_.rpartition("-")
+        if family in NUMBERED and number.isdigit():
+            known.setdefault((family, existing[id_].get("text", "")), []).append(id_)
+            top[family] = max(top.get(family, 0), int(number))
+    fresh: list[Requirement] = []
+    for req in generated:
+        family = req.id.rpartition("-")[0]
+        if family not in NUMBERED:
+            continue
+        ids = known.get((family, req.text))
+        if ids:
+            req.id = ids.pop(0)
+        else:
+            fresh.append(req)
+    for req in fresh:
+        family = req.id.rpartition("-")[0]
+        top[family] = top.get(family, 0) + 1
+        req.id = f"{family}-{top[family]:0{NUMBERED[family]}d}"
+    return generated
+
+
 def load_existing() -> dict[str, dict]:
     return load_entries(MATRIX)
 
@@ -256,8 +296,8 @@ def main(argv: list[str]) -> int:
     if "--help" in argv or "-h" in argv:
         print(__doc__.strip())
         return 0
-    generated = generate()
     existing = load_existing()
+    generated = stabilize(generate(), existing)
     if "--check" in argv:
         return check(generated, existing)
     merged = merge(generated, existing)

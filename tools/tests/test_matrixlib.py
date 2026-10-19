@@ -77,5 +77,42 @@ class SpecMatrixCompatibilityTests(unittest.TestCase):
         self.assertEqual((merged[1].group, merged[1].stage, merged[1].status), ("manual", 2, "missing"))
 
 
+class StableIdTests(unittest.TestCase):
+    """Identifiers never change meaning: a revision that inserts a bullet gives it a new number."""
+
+    @staticmethod
+    def bullets(*texts: str, family: str = "F-34.3", width: int = 3) -> list[matrixlib.Requirement]:
+        return [matrixlib.Requirement(f"{family}-{n:0{width}d}", "general", t, f"spec:{n}")
+                for n, t in enumerate(texts, start=1)]
+
+    def test_an_inserted_bullet_takes_the_next_free_number(self):
+        existing = {r.id: {"id": r.id, "text": r.text} for r in self.bullets("a", "b", "c")}
+        stable = spec_matrix.stabilize(self.bullets("a", "new", "b", "c"), existing)
+        self.assertEqual([(r.id, r.text) for r in stable],
+                         [("F-34.3-001", "a"), ("F-34.3-004", "new"), ("F-34.3-002", "b"), ("F-34.3-003", "c")])
+
+    def test_repeated_texts_keep_their_numbers_in_order(self):
+        existing = {r.id: {"id": r.id, "text": r.text} for r in self.bullets("x", "x", "y")}
+        stable = spec_matrix.stabilize(self.bullets("x", "x", "y"), existing)
+        self.assertEqual([r.id for r in stable], ["F-34.3-001", "F-34.3-002", "F-34.3-003"])
+
+    def test_a_removed_bullet_leaves_its_number_unused(self):
+        existing = {r.id: {"id": r.id, "text": r.text} for r in self.bullets("a", "gone", "c")}
+        stable = spec_matrix.stabilize(self.bullets("a", "c", "added"), existing)
+        self.assertEqual([r.id for r in stable], ["F-34.3-001", "F-34.3-003", "F-34.3-004"])
+
+    def test_each_family_counts_apart_and_positional_families_only(self):
+        existing = {"X-27.6.10-01": {"id": "X-27.6.10-01", "text": "row"},
+                    "F-34.3-007": {"id": "F-34.3-007", "text": "other"}}
+        generated = (self.bullets("new row", "row", family="X-27.6.10", width=2)
+                     + [matrixlib.Requirement("E-33.6-05", "programming-model", "example", "spec:9")])
+        stable = spec_matrix.stabilize(generated, existing)
+        self.assertEqual([r.id for r in stable], ["X-27.6.10-02", "X-27.6.10-01", "E-33.6-05"])
+
+    def test_without_a_matrix_the_numbers_follow_the_document(self):
+        stable = spec_matrix.stabilize(self.bullets("a", "b"), {})
+        self.assertEqual([r.id for r in stable], ["F-34.3-001", "F-34.3-002"])
+
+
 if __name__ == "__main__":
     unittest.main()

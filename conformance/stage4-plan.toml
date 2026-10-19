@@ -212,6 +212,26 @@ assertion = "ConformanceScopeTest: an independent future or a fork capturing the
 ambiguity = "'Lent storage' is a buffer in an explicit OwnedRegion whose subregion the child borrows: a process's default region has no control, so nothing in it can be lent (ADR-018 open question 13)."
 
 [[row]]
+id = "F-34.3-193"
+facility = "task-scopes"
+form = "sunit"
+package = "Conformance-Structured"
+blocked_by = ["outcome-mediated cancellation and outcome observation (ADR-011, §8.8, §9.8.3)", "scoped result handles (ADR-018 E.7)"]
+streams = ["WS-F3", "WS-D4"]
+assertion = "ConformanceScopeTest: a cancelled task's future answers an Outcome that isCancelled to awaitOutcome; asked for its value inside another task it cancels that task, which never reaches the statement after value, runs its ensure: block and ends cancelled, not failed. A fork's scoped result signals ScopeStateError for value and outcome before the join and answers both after it."
+ambiguity = "Added by the specification's revision of 2026-10-19 and written by the integrator after M4's close. The two observations are one bullet; one test method covers both."
+
+[[row]]
+id = "F-34.3-197"
+facility = "borrowing"
+form = "sunit"
+package = "Conformance-Structured"
+blocked_by = ["borrow plans in fork:under: over actor storage (ADR-018 B.3, H)", "a turn's join accepting the actor's closing (E.5, H)", "recipient termination abandoning pending endpoints (§4.20.4)", "RuntimeDiagnostics ledgerCounts"]
+streams = ["WS-F3", "WS-A6", "WS-D4"]
+assertion = "ConformanceScopeTest with ConformanceStructuredActor: the actor's turn lends a range of a region the actor owns to a scope child and waits for a transfer still pending. Closing the actor settles the child first (its cleanup reads #borrowed from the slot), returns the lease, abandons the pending endpoint and terminates the actor; nothing after the join runs. Released afterwards, the producer's unit goes to managed discard (discarded units +1) and the endpoint record goes with it."
+ambiguity = "Added by the specification's revision of 2026-10-19 and written by the integrator after M4's close. 'Pending transfers' is read as the turn's own pending transfer, which the actor's termination abandons; transfers sent to a closing actor in envelopes stay with their senders, which C-6-009's ActorTest covers."
+
+[[row]]
 id = "F-34.3-067"
 facility = "parallel-collections"
 form = "sunit"

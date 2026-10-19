@@ -648,7 +648,10 @@ tab, two tabs (the second answering in 22 ms while the first evaluated for 3.4 s
 cycle, the region and lease inspector — pass, and the seed-7 scheduler trace is unchanged
 (`docs/conformance.md`, "At M4's close"). ADR-018 stays Proposed until the owner's acceptance
 review; its open questions' defaults apply, and the streams' owner questions are collected in its
-"Verification at M4's close".
+"Verification at M4's close". After the close, the specification's editorial revision of
+2026-10-19 added eleven required tests to §34.3 (F-34.3-189 to F-34.3-199, no other identifier
+moved): the four of stages 1–4 have tests that pass under both executors over 1000 seeds, so the
+stage-4 gate passes with all 177 rows of stages 1 to 4; the others wait for stages 5, 6, 7 and 9.
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
