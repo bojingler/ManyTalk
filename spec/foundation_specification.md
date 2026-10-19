@@ -3056,15 +3056,15 @@ The baseline default is:
 
 > A captured mutable lexical cell without an explicit admissible capture policy causes boundary validation to fail before invocation acceptance.
 
-The required policies are:
+The policies are:
 
-| Policy | Receiving environment |
-|---|---|
-| **Snapshot** | A new invocation-private binding initialized from a valid read of the source cell |
-| **Live shared binding** | The same logical cell, accessible through an explicit shared-cell protocol |
-| **Borrowed binding** | The same logical cell, accessible only under an accepted scoped lease covering it |
+| Policy | Receiving environment | Minimum protocol |
+|---|---|---|
+| **Snapshot** | A new invocation-private binding initialized from a valid read of the source cell | Required |
+| **Live shared binding** | The same logical cell, accessible through an explicit shared-cell protocol | Extension |
+| **Borrowed binding** | The same logical cell, accessible only under an accepted scoped lease covering it | Extension |
 
-A facility need not support every live-cell representation. Unsupported representations are rejected before acceptance.
+The minimum protocol requires snapshot capture only. Live shared binding and borrowed binding are extensions. A facility that does not provide one rejects a request for it before acceptance. A facility that provides one need not support every live-cell representation, and rejects an unsupported representation before acceptance.
 
 The minimum model does not implicitly relocate a lexical cell out of a live source activation. Moving mutable data referenced by a cell uses the applicable ownership-transfer protocol; it is not transfer of the lexical binding itself.
 
@@ -3104,7 +3104,32 @@ A borrowed binding requires:
 - the corresponding restrictions on source and sibling access;
 - settlement and return before the borrowing lifetime ends.
 
+In the minimum protocol a lexical cell is not registrable storage: registration (§4.13) describes objects and ranges of their slots, not activation state. An extension that provides borrowed bindings must also define:
+
+- the region and subdivision that hold a lendable cell, and when a cell becomes lendable;
+- how the source activation’s own accesses to the cell are suspended while the lease is live (§4.15.6);
+- how the cell’s lifetime relates to its activation’s, including non-local return and termination;
+- how the cell takes part in rollback (§17.2, §6.8.10).
+
 Borrowing an object referenced by a cell does not also borrow the cell. Borrowing the cell does not also borrow the referenced object.
+
+To lend mutable state to a structured child, the minimum protocol holds that state in an object allocated in registrable storage and borrows the object’s footprint; the child reaches the object through an immutable binding or a snapshot of the cell that refers to it:
+
+```smalltalk
+region := OwnedRegion create.
+tally := region allocateDuring: [ Array with: 0 ].
+tallyFootprint := region registerSubregionContaining: { tally }.
+
+TaskScope run: [ :scope |
+    scope
+        fork: [ tally at: 1 put: (tally at: 1) + 1 ]
+        snapshotting: #(tally)
+        borrowing: {
+            BorrowRequest exclusive: tallyFootprint
+        }.
+    scope join
+]
+```
 
 ### 6.8.6 Capture plans
 
@@ -3233,7 +3258,7 @@ For transaction-compatible structured invocation:
 - invocation-private mutable cells belong to the child’s transactional execution state;
 - child rollback discards their tentative mutations;
 - parent retry discards environments and snapshots from the discarded attempt;
-- shared and borrowed cells remain subject to transaction tracking and authority validation.
+- live shared and borrowed cells, where an extension provides them (§6.8.5), remain subject to transaction tracking and authority validation.
 
 Internal retry must not leave an application-visible closure capable of accessing discarded bindings or activations.
 

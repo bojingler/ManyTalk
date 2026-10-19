@@ -557,6 +557,11 @@ A cell lives in a runtime-protected `Context` slot that no registration can desc
 mutable cells rare, and snapshot capture plus `SharedStorage` cover the uses. F-34.3-040 tests the
 distinction this leaves: borrowing the object a cell refers to authorizes its contents, while the
 child's binding is a snapshot (open question, the owner's).
+*Note (2026-10-19, roadmap D28):* the Foundation's revision of that day makes live shared and
+borrowed bindings extensions of §6.8.5 and requires snapshot capture only, so this rejection is
+the minimum protocol rather than a use of "need not support"; an extension lending cells would
+have to define their region and subdivision, the suspension of the activation's own accesses,
+their lifetime and their rollback. ManyTalk provides neither extension.
 
 ### C. Allocation leases, redelegation and temporary footprints (§4.21–4.23)
 

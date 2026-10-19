@@ -1660,3 +1660,13 @@ once 0.1.0 is cut at milestone M7.
   objects a use of §4.14.5 instead of an extension; §4.14.1 points to it; the boundary tables of
   §6.8.7, §6.9 and §7.5 gain rows for shared-region objects and the allocation capability.
   §34.3 gained F-34.3-224 to F-34.3-228 (stage 5, built in M5; roadmap D25).
+- 2026-10-19 (eleventh revision, after the owner's review of borrowed lexical cells, approved by
+  them): live-cell policies are extensions. §6.8.5 required three capture policies for a mutable
+  lexical cell but let a facility support none of the live ones, and never said how a cell
+  becomes registrable storage. It now requires snapshot capture only; live shared and borrowed
+  bindings are extensions, rejected before acceptance where a facility does not provide them. An
+  extension providing borrowed bindings must define the region and subdivision of a lendable
+  cell, how the source activation's own accesses are suspended while it is lent, its lifetime
+  against its activation's and its rollback; the minimum's idiom — state in an object of
+  registrable storage, its footprint borrowed — is shown. §6.8.10 follows. No §34.3 bullet
+  changed; F-34.3-040 still distinguishes a borrowed referent from the cell (roadmap D28).

@@ -253,9 +253,10 @@ CapturePlan >> asStructuredPlanFor: anOperation [
 	it takes my borrow requests' assignments: exclusiveEach: lends one footprint per child, so a
 	single fork refuses it; sequential: lends in input order, so only a collection takes it, and
 	at most once. InvalidArgument otherwise, before any effect. A borrowing entry that names a
-	lexical cell — a Symbol, or a request whose footprint is one — is InvalidCapture: M4 lends
-	objects, never a cell (B.9, §6.8.5); the cell's referent is borrowed through its footprint and
-	the cell itself snapshotted. The runtime validates the rest at the operation's compound
+	lexical cell — a Symbol, or a request whose footprint is one — is InvalidCapture: borrowed
+	bindings are an extension of §6.8.5 that ManyTalk does not provide (B.9); the state to lend
+	lives in an object of a registered region, borrowed through its footprint, and the cell itself
+	is snapshotted. The runtime validates the rest at the operation's compound
 	acceptance: footprints, authority, overlaps, live grants, the number of footprints of an
 	exclusiveEach: (B.3)."
 	| sequentials leases |
@@ -263,7 +264,7 @@ CapturePlan >> asStructuredPlanFor: anOperation [
 		^ InvalidArgument signal: 'a structured operation is #fork, #forkAll or #collection, not ', anOperation printString ].
 	borrowing do: [ :each |
 		(self namesABinding: each) ifTrue: [
-			^ InvalidCapture signal: 'borrowed bindings of lexical cells are not supported (spec §6.8.5, ADR-018 B.9): borrow the object the cell refers to through its footprint, or snapshot the cell; not ', each printString ].
+			^ InvalidCapture signal: 'borrowed bindings of lexical cells are an extension ManyTalk does not provide (spec §6.8.5, ADR-018 B.9): hold the state in an object of a registered region and borrow its footprint, or snapshot the cell; not ', each printString ].
 		(each isKindOf: BorrowRequest) ifFalse: [
 			^ InvalidArgument signal: 'a plan borrows with BorrowRequests, not ', each printString ] ].
 	(anOperation == #fork and: [ borrowing anySatisfy: [ :each | each assignment == #each ] ]) ifTrue: [

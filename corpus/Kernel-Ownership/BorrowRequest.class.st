@@ -25,9 +25,9 @@ values, derived at creation), not by the identity of the Array that holds them.
 I answer the one-element plan that holds me (asCapturePlan, ADR-013 §2), so an operation takes
 me as its under: argument and a composition as an element: #(total) asCapturePlan ,
 (BorrowRequest readOnly: aFootprint); , composes from me too, (BorrowRequest exclusive: slots) ,
-(AllocationRequest into: region named: #growth) (WS-C5). A lexical cell is never lent (ADR-018 B.9): a footprint
-that is a Symbol names a binding, and the operation refuses it with InvalidCapture before
-acceptance."
+(AllocationRequest into: region named: #growth) (WS-C5). A lexical cell is never lent (ADR-018 B.9; borrowed bindings
+are an extension of §6.8.5 that ManyTalk does not provide): a footprint that is a Symbol names a
+binding, and the operation refuses it with InvalidCapture before acceptance."
 Class {
 	#name : #BorrowRequest,
 	#superclass : #ValueObject,

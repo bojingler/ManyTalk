@@ -1746,7 +1746,7 @@ impl Interpreter {
         // B.9: a Symbol names a binding; a lexical cell is never borrowed (§6.8.5 permits it).
         let is_symbol =
             |oop: Oop| self.is_instance_of_well_known(heap, oop, well_known_classes::SYMBOL);
-        const BORROWED_BINDING: &str = "borrowed bindings of lexical cells are not supported: borrow the object the cell refers to through its footprint, or snapshot the cell (ADR-018 B.9)";
+        const BORROWED_BINDING: &str = "borrowed bindings of lexical cells are an extension ManyTalk does not provide (spec §6.8.5, ADR-018 B.9): hold the state in an object of a registered region and borrow its footprint, or snapshot the cell";
         let mut sequential_named = false;
         for index in 0..heap.len(requests) {
             let request = rt_slot(heap, requests, index).unwrap_or(Oop::NULL);
