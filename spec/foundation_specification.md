@@ -7886,6 +7886,23 @@ Collection must not force a deferred computation or bypass validation.
 
 A stop-the-world moving collector is sufficient for baseline conformance.
 
+### 29.1 Collection cost under parallel execution
+
+A stop-the-world collection stops every worker. Its pause grows with the live heap and with the root set, not with the number of workers, while collections become more frequent as the aggregate allocation rate grows with the workers. Collection therefore acts as a serial fraction that bounds parallel speedup. Conformance requires no concurrent, parallel, or incremental collector; a parallel implementation should nevertheless measure and account for this cost (§34.4).
+
+Runtime structures are roots, and their retention lengthens every pause:
+
+- records of accepted obligations (§27.6.2), including accepted actor messages (§15.10);
+- grant, lease, footprint, and endpoint state (§§4.15–4.23);
+- transaction logs, checkpoints, read records, and witnesses (§§16.7, 17);
+- deferred references and speculative state (Part VI).
+
+An implementation should keep their contribution proportional to live obligations rather than to declared capacities or past peaks: a released record, a settled lease, a discarded attempt’s log, or evidence no longer required should not be traced.
+
+Witness retention follows the obligations it justifies. An outer transaction family retains its children’s evidence until its publication or abort (§16.7.13), so a long transaction with many children keeps that evidence reachable for its whole duration.
+
+Bounded admission capacities (§27.6.2, §15.10) bound these roots as well as the obligations they record.
+
 ---
 
 ## 30. External effects and effect declarations
@@ -8566,7 +8583,8 @@ Implementations should measure separately:
 - speculative bookkeeping;
 - conflict recovery;
 - fallback progress;
-- result and failure publication.
+- result and failure publication;
+- garbage collection: pause length against live heap, root set, and worker count, and collection frequency against the aggregate allocation rate (§29.1).
 
 No conformance requirement promises that Level 0 improves performance.
 

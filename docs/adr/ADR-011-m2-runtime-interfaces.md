@@ -2951,6 +2951,25 @@ parallel seeds and was fixed; and an abandoned endpoint record leaked once, as a
 specification's editorial revision. Two soaks since, the second with `MANYTALK_LEDGER_WATCH`
 naming any test that leaves a record live, met no leak; its cause remains open.
 
+## Note (2026-10-19): collection cost under parallel execution (roadmap D31)
+
+The Foundation's revision of 2026-10-19 adds §29.1: a stop-the-world pause grows with the live
+heap and the root set, not with the workers, while collections grow more frequent with the
+aggregate allocation rate, so collection bounds parallel speedup; runtime structures are roots
+whose contribution should follow live obligations; §34.4 measures collection apart. For this
+record's collector (the stop-the-world semispace copy above, one collector while the other workers
+park: 80 MB live copied in 65 ms under 16 workers, the stop itself 4.9 µs):
+
+- **Ledger roots follow the peak, not the live records.** `Ledger::trace_roots` visits every slot
+  of every slab up to its high-water mark, free ones included: after a burst of 65 536 children
+  every later collection still visits 65 536 slots. A follow-up slice traces live records only (a
+  free list or live bitmap per slab) and tests that the traced roots fall back after a burst.
+  Queued actor messages are roots too; the default mailbox bound (D30) bounds them per actor.
+- **Measurement.** Collection enters M7's §34.4 baseline: pause length against live heap, root
+  set and worker count, frequency against the aggregate allocation rate.
+- **A parallel copying collector** — work-stealing copy over the workers the stop already holds —
+  is considered after M7, only if that baseline shows collection limiting speedup.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

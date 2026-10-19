@@ -1709,3 +1709,14 @@ once 0.1.0 is cut at milestone M7.
   §6 requires three tests. Row 1 of §27.6.10 keeps its wording (a reworded row would have
   withdrawn X-27.6.10-01; the message case is the new row). New rows C-6-017 to C-6-019 and
   X-27.6.10-08 (stage 3, built as slice A14; roadmap D30).
+- 2026-10-19 (fourteenth revision, after the owner's review of the stop-the-world collector,
+  approved by them): collection cost under parallel execution. The new §29.1 notes that a
+  stop-the-world pause grows with the live heap and the root set, not with the workers, while
+  collections grow more frequent with the aggregate allocation rate, so collection bounds
+  parallel speedup; conformance requires no concurrent, parallel or incremental collector, but a
+  parallel implementation should measure the cost. Runtime structures are roots — accepted
+  obligations including actor messages, grant, lease, footprint and endpoint state, transaction
+  logs, checkpoints, read records and witnesses, speculative state — and their contribution
+  should follow live obligations, not declared capacities or past peaks; a transaction family
+  keeps its evidence until publication or abort; bounded admission capacities bound these roots.
+  §34.4 measures collection apart. No §34.3 bullet changed (roadmap D31).
