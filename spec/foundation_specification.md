@@ -942,7 +942,7 @@ An implementation may suspend before acceptance to coordinate in-flight accesses
 
 Suspension does not confer authority.
 
-An operation must not wait for an incompatible **ordinary grant** to expire unless it is explicitly a settlement or return operation. Conflicting establishment attempts against such grants fail with `BorrowConflict`.
+An operation must not wait for an incompatible **ordinary grant** to expire unless it is explicitly a settlement or return operation, or an explicitly waiting shared-storage access (§4.14.2). Conflicting establishment attempts against such grants fail with `BorrowConflict`.
 
 A conflict caused solely by a transaction-local grant is governed by §4.16.6. An external establishment operation may transparently suspend or cause internal transaction recovery instead of reporting `BorrowConflict`.
 
@@ -953,6 +953,7 @@ This exception does not permit partial establishment. After coordination, the op
 The minimum protocol distinguishes at least:
 
 - `OwnershipError` — missing or revoked authority;
+- `AccessSuspended` — a refinement of `OwnershipError`: authority that is present but suspended by a live ordinary grant (§4.15.6), which a handler of `OwnershipError` also receives;
 - `InvalidFootprint` — unsupported, malformed, stale, or overlapping registration;
 - `BorrowConflict` — incompatible live grant;
 - `RegionSealed` — attempted structural change to a sealed unit;
@@ -1259,6 +1260,8 @@ The required interface includes:
 ```smalltalk
 shared at: index
 shared at: index put: value
+shared awaitAt: index
+shared awaitAt: index put: value
 shared readOnly
 ```
 
@@ -1273,6 +1276,19 @@ Stored values must satisfy the repeated-sharing boundary contract. A write valid
 **Suspension:** Access may suspend for transaction or authority coordination. Outside a transaction, cancellation accepted before the access leaves that access unperformed. After the access, cancellation does not undo it.
 
 **Failure:** Invalid bounds, insufficient capability, or invalid stored data leave the slot unchanged.
+
+**Suspended access:** An access whose authority is suspended by a live ordinary grant (§§4.15.4–4.15.6) signals `AccessSuspended` before accessing protected contents.
+
+The waiting forms `awaitAt:` and `awaitAt:put:` instead wait until no ordinary grant suspends the access:
+
+- the wait is a managed wait and a cancellation point; cancellation accepted before the access leaves it unperformed;
+- waiting accesses to the same storage proceed in the order in which they began waiting;
+- before its linearization point, the access revalidates its capability, its bounds, the admissibility of a stored value, and the grants then live, as §4.16.6 requires after suspension;
+- an access whose suspending grant is held by the waiting execution or by one of its structured ancestors signals `AccessSuspended` at once, because that grant cannot return before the waiting execution settles.
+
+The wait ends when the ordinary grants that suspend the access have returned. It promises no progress against ordinary grants that keep the storage borrowed: unlike a transaction-local exclusion (§4.16.6), an ordinary grant returns only when its holder settles, and the runtime does not preempt it.
+
+A conflict caused solely by a transaction-local grant is coordinated under §4.16.6 for both forms. Inside a transaction, a waiting access follows the transaction’s coordination and recovery rules.
 
 Compound operations are not atomic unless performed in a transaction or through another specified synchronization protocol.
 
@@ -1410,7 +1426,7 @@ The implementation must not implement this guarantee merely by checking whether 
 
 An ordinary grant suspends conflicting authority under the rules of §§4.15.4–4.15.5.
 
-An attempted ordinary access whose authority is suspended by an ordinary grant fails with `OwnershipError` before accessing protected contents.
+An attempted ordinary access whose authority is suspended by an ordinary grant fails with `AccessSuspended`, a refinement of `OwnershipError`, before accessing protected contents. An explicitly waiting shared-storage access waits instead (§4.14.2).
 
 Transaction-local grants require a further distinction:
 
@@ -7840,6 +7856,8 @@ A conforming diagnostic facility must be able to present known actor wait depend
 - whether that request is queued or active;
 - the fact that the waiting actor retains turn exclusion.
 
+It must likewise present a waiting shared-storage access (§4.14.2) as a known dependency on the holders of the ordinary grants that suspend it.
+
 Where known dependencies form a cycle, the diagnostic presentation must identify the cycle.
 
 The runtime need not infer dependencies hidden in application logic, external services, or unsupported native operations. A diagnostic report must distinguish known edges from inferred or unknown dependencies.
@@ -8249,7 +8267,11 @@ Conformance testing must additionally cover:
 - revalidation detecting an independent authority change after transparent suspension;
 - repeated transaction-local reacquisition not permanently starving an eligible external access;
 - internal conflict recovery producing no application exception, cancellation, or conflict callback in another execution;
-- diagnostic grant observations remaining distinct from ordinary authority inspection.
+- diagnostic grant observations remaining distinct from ordinary authority inspection;
+- an ordinary access suspended by an ordinary grant signaling `AccessSuspended`, distinguishable from missing authority and received by an `OwnershipError` handler;
+- a waiting shared-storage write suspended by an ordinary read-only borrow proceeding, revalidated, once the borrow returns, waiting writes proceeding in the order they began waiting;
+- a waiting access whose suspending grant is held by the waiting execution or one of its structured ancestors signaling `AccessSuspended` at once;
+- cancellation of a waiting access leaving the slot unchanged and the suspending grant unaffected.
 
 ### Delegated allocation
 

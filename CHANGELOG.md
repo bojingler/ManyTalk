@@ -1583,3 +1583,13 @@ once 0.1.0 is cut at milestone M7.
   independent producer's cancellation is not among its sources. §4.19.3: a claim of a cancelled
   endpoint signals the condition. §9.8.1 follows. §34.3 gained F-34.3-213 and F-34.3-214 (stage
   2). Recorded as ADR-011's amendment (roadmap D22).
+- 2026-10-19 (seventh revision, drafted with the owner after their review of the fail-fast and
+  wait asymmetry between ordinary and transaction-local grants, approved by them): suspended and
+  waiting shared-storage access. §4.11.4 adds `AccessSuspended`, a refinement of `OwnershipError`
+  for authority suspended by a live ordinary grant; §4.15.6 signals it. §4.14.2 adds `awaitAt:`
+  and `awaitAt:put:`, which wait instead — a managed wait and cancellation point, in waiting
+  order, revalidated before linearization, at once `AccessSuspended` when the suspending grant is
+  held by the waiter or one of its structured ancestors, and without a progress promise against
+  ordinary grants, which the runtime does not preempt; §4.11.3 admits that wait. §31 presents a
+  waiting access as a known wait dependency. §34.3 gained F-34.3-215 to F-34.3-218 (stage 5,
+  built in M5; roadmap D23).

@@ -30,6 +30,7 @@ and the production VM must agree on every row.
 | D20 | Default allocation leases: a structured child allocates without an allocation plan under a default allocation lease in the allocation domain its invoker selected when the child was accepted, reached by the invoker after the child settles; private allocation becomes the request `AllocationRequest private`; redelegation has no depth bound — structured lifetimes bound it — and an owner may make a lease nondelegable (the Foundation and Companion revision of 2026-10-19, approved 2026-10-19; ADR-018 amendment A9, built as M4's follow-up slice A9 and accepted as built on 2026-10-19) |
 | D21 | Scoped results observed per child: a fork's result is readable once that fork has settled, before or after its scope settles — a result request before waits for the fork, a cancellation point that leaves the scope open — instead of only after the scope settled; scope arbitration unchanged (Foundation §10.3 as revised, approved 2026-10-19; ADR-018 amendment of E.7, built as slice A10 and accepted as built on 2026-10-19) |
 | D22 | Observing a cancelled producer: `value`, `join`, a request future's observation and a transfer claim on a cancelled independent producer signal the cancelled-producer condition (`ProducerCancelled`), an ordinary failure of the observer, instead of cancelling it; the observer's own pending cancellation is delivered first; outcome-mediated cancellation stays for structured observation only (Foundation §8.8, §9.3, §4.19.3 as revised, approved 2026-10-19; ADR-011 amendment, Proposed, built as slice A11) |
+| D23 | Suspended and waiting shared-storage access: an access whose authority a live ordinary grant suspends signals `AccessSuspended`, a refinement of `OwnershipError`; `awaitAt:` and `awaitAt:put:` wait instead — a cancellation point, in waiting order, revalidated, at once `AccessSuspended` when the grant is held by the waiter or a structured ancestor, with no progress promise against ordinary grants — while transaction-local conflicts keep §4.16.6 (Foundation §4.11.3, §4.11.4, §4.14.2, §4.15.6, §31 as revised, approved 2026-10-19; built in M5 beside §4.16.6's transparent suspension) |
 
 ## Milestones
 
@@ -709,7 +710,9 @@ left to it (2026-10-18): ADR-006's transaction design and its four open question
 conflict default, whole-outer-attempt retry, transactional `var` class variables, the commit
 clock), the reserved failure pool (ADR-011), and the region-0 orecs and handler interception of
 ADR-006's hooks 1 and 3, and (D19) how the first store of a `once` binding and the fills of a
-`SharedCache` behave inside a transaction.
+`SharedCache` behave inside a transaction. M5 also builds the waiting shared-storage access and
+`AccessSuspended` (D23; F-34.3-215 to F-34.3-218) with the same wait queue on a grant that
+§4.16.6's transparent suspension needs.
 
 Exit: every stage-5 matrix row green — §17.2 example; §34.3 transactional-state and
 transaction-local-grant groups and the "Required illustrative outcome"; the remaining escape-schema

@@ -244,6 +244,17 @@ The hooks as built on 2026-10-18:
   orecs of region 0 and the padding of frequently written class-side state (part of 1), and
   handler interception at the abort boundary (part of 3), with M5.
 
+## Note (2026-10-19): specification revisions for M5's and M6's design rounds
+
+The Foundation revisions of 2026-10-19 add three baseline facilities whose design rounds are M5's
+and M6's; this record's transaction design takes them up when it is completed:
+
+- **Suspended and waiting shared-storage access** (§4.11.3, §4.11.4, §4.14.2, §4.15.6, §31;
+  roadmap D23, F-34.3-215 to F-34.3-218, stage 5): `AccessSuspended` for an access an ordinary
+  grant suspends, and `awaitAt:` / `awaitAt:put:`, which wait on the suspending grants with the
+  wait queue, wake-up and revalidation that §4.16.6's transparent suspension of external
+  operations needs — one mechanism for both.
+
 ## Open questions (decision queue items 6–8, plus the commit clock)
 
 *Assigned to M5's design round (acceptance review, 2026-10-18); the defaults below apply until
