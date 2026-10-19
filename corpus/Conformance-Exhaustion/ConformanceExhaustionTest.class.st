@@ -222,3 +222,47 @@ ConformanceExhaustionTest >> testResourceFailureBeforeEscrowPublicationFailsSafe
 	self assert: (before at: 6) equals: (self footprint at: 6).
 	self assert: (before at: 8) equals: (self footprint at: 8)
 ]
+
+{ #category : #tests }
+ConformanceExhaustionTest >> testASendAtExhaustionIsAResourceFailureBeforeAcceptance [
+	<conforms: 'C-6-018'>
+	<conforms: 'X-27.6.10-08'>
+	| actor envelope before var refused |
+	"Foundation §15.10, §27.6.10, Companion §3.7 (slice A14): an admission failure at a send
+	(operation #actorSend) signals ResourceExhausted, never MailboxFull: no message is accepted,
+	the footprint is unchanged and the transfer envelope the send carried stays the sender's."
+	actor := (Actor spawn: OrderedCollection) reference.
+	(actor request: #yourself) value.
+	envelope := TransferResult build: [ Array with: #stays ].
+	before := self footprint.
+	self failAt: #beforeCompoundAcceptance class: #admission operation: #actorSend during: [
+		refused := [ actor send: #value: with: envelope. #accepted ]
+			on: ResourceExhausted
+			do: [ :e | e return: #exhausted ] ].
+	self assert: refused == #exhausted.
+	self assert: before equals: self footprint.
+	self assert: envelope unit isSealed.
+	envelope unit unseal.
+	self assert: #stays equals: (envelope root at: 1).
+	self assert: actor == (actor request: #yourself) value
+]
+
+{ #category : #tests }
+ConformanceExhaustionTest >> testAWaitingSendDoesNotWaitForRuntimeResources [
+	<conforms: 'C-6-019'>
+	<conforms: 'X-27.6.10-08'>
+	| actor before var refused |
+	"Foundation §15.10, Companion §3.6–3.7 (slice A14): a waiting mailbox waits for capacity,
+	never for runtime admission resources — an admission failure at the send ends it at once with
+	ResourceExhausted, nothing accepted."
+	actor := (Actor spawn: OrderedCollection with: (ActorSpec build: [ :spec | spec capacity: 4; admission: #wait ])) reference.
+	(actor request: #yourself) value.
+	before := self footprint.
+	self failAt: #beforeCompoundAcceptance class: #admission operation: #actorSend during: [
+		refused := [ (actor request: #yourself) value. #accepted ]
+			on: ResourceExhausted
+			do: [ :e | e return: #exhausted ] ].
+	self assert: refused == #exhausted.
+	self assert: before equals: self footprint.
+	self assert: actor == (actor request: #yourself) value
+]

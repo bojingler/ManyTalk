@@ -1731,6 +1731,52 @@ failure of the requester, instead of cancelling it (ADR-011, "Amendment (2026-10
 cancelled producer"). Withdrawal before the turn starts and cooperative delivery after it
 (§15.6) are unchanged.
 
+## Amendment: default-bounded mailboxes (slice A14, 2026-10-19) — Proposed, built
+
+Status: Proposed, built as the integrator's slice A14 after the owner's review of mailbox
+admission (2026-10-19: option (a), "I follow your recommendation for (a)"), against the draft of
+the Foundation and Companion revision D30 (§15.10, §27.6.2, §27.6.10; Companion §3.1, §3.6, §3.7,
+§6), which the owner approves separately.
+
+**Context.** Companion §3 specified bounded mailboxes, rejecting and waiting, but a mailbox spawned
+without a declaration was unbounded, and every accepted message is a child record of the one
+admission ledger (A.2: 65 536 by default) that futures, tasks, forks and collections share. One
+flooded actor could make unrelated work fail with `ResourceExhausted`. The send path already
+signalled `ResourceExhausted` before acceptance and never waited for the ledger (B.2–B.5: the
+capacity step precedes the reservation, and `refuse_send` returns a slot handed to a woken waiter),
+but nothing required it.
+
+**Decision.**
+
+- `Capacities::mailbox_default` (default 1024; VM flag `--mailbox-capacity N`, positive) is the
+  published default capacity. `actorSpawn` gives a spec whose capacity is `nil` — and a `nil`
+  spec — that capacity with rejecting admission; `#unbounded` declares a mailbox bounded by the
+  ledger alone (`Option::None`, as `nil` meant before); a positive Integer is a declared bound.
+- `Actor class >> defaultMailboxCapacity` (primitive `actorDefaultMailboxCapacity`, facilities
+  table 61 rows) answers the default; `ActorSpecBuilder >> unbounded` declares `#unbounded`.
+- Unchanged: the send path (B.2–B.5), `MailboxFull` for a full rejecting mailbox, the waiting
+  protocol; the services keep their declared `capacity: 1024; admission: #wait`.
+
+**Consequences.** An actor spawned without a spec — the web listener, a test's helper — has a bound
+of 1024 queued messages; a program that floods one gets `MailboxFull` where it used to grow the
+mailbox until the ledger ran out. The actor inspector shows the default where it showed
+`unbounded`. B.4's footnote on the services ("100 000 one-way sends never filled an unbounded
+mailbox") now concerns actors declared `#unbounded`.
+
+### Implementation notes (slice A14, integrator, 2026-10-19)
+
+- **`mt-ledger`**: `Capacities::mailbox_default`. **`mt-interp`**: `actor_spec_fields` (nil →
+  the default, `#unbounded` → none), `prim_default_mailbox_capacity`. **`mt-facilities`**: the
+  table row. **`manytalk`**: `--mailbox-capacity`.
+- **Corpus**: `Actor class >> defaultMailboxCapacity`, `ActorSpecBuilder >> unbounded`, the
+  comments of `Actor`, `ActorSpec`, `ActorSpecBuilder` and `Kernel-Actors`.
+- **Tests**: `ActorMailboxTest >> testAMailboxWithoutADeclarationIsBoundedByTheDefault` (the
+  default bound reached is `MailboxFull`; `#unbounded` accepts beyond it);
+  `ConformanceExhaustionTest >> testASendAtExhaustionIsAResourceFailureBeforeAcceptance` and
+  `testAWaitingSendDoesNotWaitForRuntimeResources` (fault-injection build; the operation
+  `#actorSend`); `HttpServerTest >> testListenerActorServesUntilStopped` expects the default
+  capacity in the listener's row.
+
 ## Open questions (answered at the acceptance review, 2026-10-18)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

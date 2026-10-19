@@ -31,16 +31,16 @@ class CommittedStage3PlanTests(unittest.TestCase):
         stage_ids = [r.id for r in reqs if r.stage == 3]
         tests = {r.id: list(r.tests) for r in reqs if r.stage == 3}
         self.assertEqual(stage_plan.check_plan(rows, stage_ids, STAGE3, tests), [])
-        self.assertEqual(len(rows), 11)
+        self.assertEqual(len(rows), 15)
         report = stage_plan.render_report(rows, STAGE3)
-        self.assertIn("11 stage-3 rows planned", report)
+        self.assertIn("15 stage-3 rows planned", report)
         self.assertIn("Conformance-Actors", report)
         self.assertIn("By runtime checkpoint", report)
 
     def test_committed_plans_pass_check_through_main(self):
         code, out, err = ToolCase.run_main(stage_plan.main, ["--stage", "3", "--check"])
         self.assertEqual(code, 0, err)
-        self.assertIn("11 plan entries match the 11 stage-3 rows", out)
+        self.assertIn("15 plan entries match the 15 stage-3 rows", out)
         code, out, err = ToolCase.run_main(stage_plan.main, ["--stage", "2", "--check"])
         self.assertEqual(code, 0, err)
         self.assertIn("61 plan entries match the 61 stage-2 rows", out)

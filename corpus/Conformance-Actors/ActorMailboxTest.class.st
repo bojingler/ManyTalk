@@ -23,6 +23,10 @@ the unit with the sender, acceptance moves it into the actor.
   active turn is cancelled and the actor terminates. A companion closes from the actor's own
   turn while both senders are parked.
 
+A mailbox spawned without a capacity declaration is bounded by the published default capacity
+(Actor defaultMailboxCapacity) and admits by rejecting; #unbounded declares a mailbox bounded by
+the runtime's admission capacity alone (Foundation §15.10, Companion §3.1; slice A14).
+
 Both executors run every test."
 Class {
 	#name : #ActorMailboxTest,
@@ -44,6 +48,35 @@ ActorMailboxTest >> sendingTask: aRole to: anActorReference keeping: aSymbol req
 		  #transferred ]
 			on: ActorUnavailable
 			do: [ :e | envelope unit unseal. e return: (envelope root at: 1) ] ]
+]
+
+{ #category : #tests }
+ActorMailboxTest >> testAMailboxWithoutADeclarationIsBoundedByTheDefault [
+	<conforms: 'C-6-017'>
+	| log flag bounded unbounded capacity |
+	"Foundation §15.10, Companion §3.1 (slice A14): a mailbox spawned without a capacity declaration
+	is bounded by the published default capacity and admits by rejecting. While one turn holds,
+	the default number of messages is accepted and the next send is MailboxFull before
+	acceptance; a mailbox declared #unbounded accepts it."
+	capacity := Actor defaultMailboxCapacity.
+	self assert: capacity > 0.
+	log := self newLog.
+	flag := self newFlag.
+	bounded := (self spawn: 'defaultBound' log: log capacity: nil admission: nil reporter: nil) reference.
+	unbounded := (self spawn: 'declaredUnbounded' log: self newLog capacity: #unbounded admission: nil reporter: nil) reference.
+	self settle: bounded.
+	self settle: unbounded.
+	bounded send: #holdUntil: with: flag.
+	unbounded send: #holdUntil: with: flag.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	capacity timesRepeat: [ bounded send: #yourself. unbounded send: #yourself ].
+	self should: [ bounded send: #yourself ] raise: MailboxFull.
+	unbounded send: #yourself.
+	flag at: 1 put: 1.
+	"Until the queued turns have run, a request to the full mailbox would be refused as well."
+	self waitUntil: [ ((self rowOf: bounded) at: 4) = 0 ].
+	self settle: bounded.
+	self settle: unbounded
 ]
 
 { #category : #tests }

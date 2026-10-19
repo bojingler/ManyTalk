@@ -91,7 +91,10 @@ STAGES: dict[int, Vocabulary] = {
             "actor-exclusion", "turn-initialization", "actor-isolation", "actor-composition",
             "actor-diagnostics", "mailbox-admission", "actor-lifecycle",
         ),
-        packages=("Conformance-Actors", "Examples-ProgrammingModel", RUST_PACKAGE),
+        packages=(
+            "Conformance-Actors", "Conformance-Exhaustion", "Examples-ProgrammingModel",
+            RUST_PACKAGE,
+        ),
         streams=("WS-A4", "WS-D3", "WS-E4", "WS-V"),
         checkpoints=(
             "actorSendBeforeAcceptance", "actorAccepted", "actorTurnStarted", "actorTurnEnded",

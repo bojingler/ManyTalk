@@ -1223,7 +1223,8 @@ impl<T> Slab<T> {
 // ---------------------------------------------------------------------------------------------
 
 /// Published capacities (ADR-003 defaults; VM flags `--ledger-children`, `--ledger-endpoints`,
-/// `--ledger-actors`, `--ledger-leases`, `--ledger-aggregates`).
+/// `--ledger-actors`, `--ledger-leases`, `--ledger-aggregates`, `--mailbox-capacity`;
+/// Foundation §27.6.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capacities {
     /// Child records.
@@ -1238,6 +1239,11 @@ pub struct Capacities {
     /// Scope records, each carrying its operation's aggregate inline (ADR-018 A.5, D.1): the
     /// structured operations — task scopes, parallel collections, reductions — alive at once.
     pub aggregates: u32,
+    /// The default mailbox capacity (Foundation §15.10, Companion §3.1; slice A14): the bound of
+    /// a mailbox spawned without a capacity declaration, which admits by rejecting. Not a slab:
+    /// an accepted message is a child record, and the default keeps one flooded mailbox from
+    /// taking the child records other work needs.
+    pub mailbox_default: u32,
 }
 
 impl Default for Capacities {
@@ -1248,6 +1254,7 @@ impl Default for Capacities {
             actors: 4_096,
             leases: 16_384,
             aggregates: 4_096,
+            mailbox_default: 1_024,
         }
     }
 }

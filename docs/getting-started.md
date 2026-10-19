@@ -164,7 +164,11 @@ percent := rate.
     under: (BorrowRequest readOnly: region control wholeRegionFootprint).
 ```
 
-`Compiler warningsFor: aString` answers the warnings without running anything. Transferring
+`Compiler warningsFor: aString` answers the warnings without running anything. An actor spawned
+without a spec has a mailbox of `Actor defaultMailboxCapacity` (1024) queued messages and refuses
+a send beyond it with `MailboxFull`; `ActorSpec build: [ :spec | spec capacity: 16; admission:
+#wait ]` declares another bound or waiting admission, and `spec unbounded` a mailbox bounded only
+by the runtime's admission capacity (Foundation §15.10). Transferring
 owned inputs into an independent future needs an input-transfer facility (§6.8.7) that ManyTalk
 does not have yet.
 

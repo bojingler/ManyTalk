@@ -1181,11 +1181,18 @@ impl Interpreter {
         {
             return Err("an actor's name is a String");
         }
+        // No declaration is the published default bound (Foundation §15.10, Companion §3.1;
+        // slice A14); #unbounded is the declaration of a mailbox bounded by the ledger alone.
         let capacity = match field(actor_spec::CAPACITY) {
-            c if c == nil => None,
+            c if c == nil => Some(self.ledger.capacities().mailbox_default),
+            c if symbol_is(heap, c, b"unbounded") => None,
             c => match c.small_integer_value().and_then(|n| u32::try_from(n).ok()) {
                 Some(n) if n >= 1 => Some(n),
-                _ => return Err("a mailbox capacity is a positive Integer, or nil for none"),
+                _ => {
+                    return Err(
+                        "a mailbox capacity is a positive Integer, #unbounded, or nil for the default",
+                    );
+                }
             },
         };
         let admission = match field(actor_spec::ADMISSION) {

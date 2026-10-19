@@ -426,6 +426,18 @@ pub fn prim_actor_counts(
     Ok(PrimResult::Return(counts))
 }
 
+/// `Actor class >> defaultMailboxCapacity` (Foundation §15.10, Companion §3.1; slice A14): the
+/// published capacity of a mailbox spawned without a capacity declaration (`--mailbox-capacity`).
+pub fn prim_default_mailbox_capacity(
+    interp: &mut Interpreter,
+    _heap: &mut Heap,
+    _process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let capacity = interp.ledger.capacities().mailbox_default;
+    Ok(PrimResult::Return(count(u64::from(capacity))))
+}
+
 /// `RuntimeDiagnostics class >> waitChains` (§31.1; ADR-017 F.2): the wait chains of the parked
 /// processes, each `{ edges. cycle }` with `edges` an Array of `{ pid. actor. waitKind. request.
 /// target. targetPid. known }` — names, pids, Symbols and Booleans, never contents. The chains

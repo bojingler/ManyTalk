@@ -72,6 +72,9 @@ Runtime options (before or after the command; ADR-011 A):
   --ledger-aggregates <n>   admission-ledger capacity for scope records with their
                             aggregates: the task scopes, parallel collections and reductions
                             alive at once (default 4096, ADR-018 A.5)
+  --mailbox-capacity <n>    the default capacity of a mailbox spawned without one, which
+                            admits by rejecting (default 1024; Foundation §15.10; an actor
+                            declares capacity: #unbounded to be bounded by the ledger alone)
   --secondary-pool <n>      configure the secondary pool (§6.6; `Task execute:on: #secondary`):
                             under the parallel executor <n> worker threads of its own beside
                             the default pool's; the reference executor's one worker serves both
@@ -332,6 +335,14 @@ fn parse_runtime_flag(
             runtime.capacities.actors =
                 u32::try_from(parse_u64(&value(args, i, "--ledger-actors")?)?)
                     .map_err(|_| "--ledger-actors is too large".to_string())?;
+        }
+        "--mailbox-capacity" => {
+            let capacity = u32::try_from(parse_u64(&value(args, i, "--mailbox-capacity")?)?)
+                .map_err(|_| "--mailbox-capacity is too large".to_string())?;
+            if capacity == 0 {
+                return Err("--mailbox-capacity must be positive".to_string());
+            }
+            runtime.capacities.mailbox_default = capacity;
         }
         "--ledger-leases" => {
             runtime.capacities.leases =
@@ -1113,6 +1124,8 @@ mod tests {
             "14",
             "--ledger-aggregates",
             "16",
+            "--mailbox-capacity",
+            "8",
             "--secondary-pool",
             "2",
         ]))
@@ -1134,6 +1147,7 @@ mod tests {
         assert_eq!(test.runtime.capacities.actors, 12);
         assert_eq!(test.runtime.capacities.leases, 14);
         assert_eq!(test.runtime.capacities.aggregates, 16);
+        assert_eq!(test.runtime.capacities.mailbox_default, 8);
         let command = parse(&args(&["run", "--seed", "9", "--eval", "x"])).unwrap();
         assert!(matches!(command, Command::Run(ref r) if r.runtime.seed == 9));
         let command = parse(&args(&["serve", "--seed", "3"])).unwrap();

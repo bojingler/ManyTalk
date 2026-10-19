@@ -13,4 +13,4 @@ feature fault-injection (cargo build --release --features fault-injection -p man
 the primitive answers #notAvailable and every test skips (TestCase >> skip:, the results status
 skipped with the message 'needs feature fault-injection'), which tools/conformance_results.py
 never counts as passing."
-Package { #name : #'Conformance-Exhaustion', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transfer', #'Kernel-Ownership', #'Kernel-Structured' ] }
+Package { #name : #'Conformance-Exhaustion', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transfer', #'Kernel-Ownership', #'Kernel-Structured', #'Kernel-Actors' ] }

@@ -3,9 +3,14 @@ actorSpawn primitive reads by position (mt_core::layout::actor_spec).
 
 - name: a String naming the actor in diagnostics, printing and the turns' process names, or nil;
 - capacity: the mailbox capacity, a positive Integer counting accepted messages whose turns
-  have not started (Companion §3.1), or nil for an unbounded mailbox;
-- admission: what a send to a full mailbox does — #reject (MailboxFull) or #wait (the sender
-  waits, without holding a worker, until a slot is handed to it; Companion §3.2–3.6);
+  have not started (Companion §3.1); #unbounded for a mailbox bounded only by the runtime's
+  admission capacity, whose exhaustion is ResourceExhausted before acceptance; or nil for the
+  published default capacity, Actor defaultMailboxCapacity (1024 unless manytalk
+  --mailbox-capacity says otherwise; Foundation §15.10, slice A14);
+- admission: what a send to a full mailbox does — #reject (MailboxFull), the default, or #wait
+  (the sender waits, without holding a worker, until a slot is handed to it; Companion
+  §3.2–3.6). A send never waits for runtime admission resources: their exhaustion is
+  ResourceExhausted under both (Companion §3.7);
 - pool: #default or #secondary, the pool of the turns (§13.3, §6.6), or nil for the spawner's;
 - priority: the base priority band of the turns (0 low, 1 normal, 2 high), or nil for the
   spawner's;
@@ -46,13 +51,13 @@ ActorSpec class >> name: aString capacity: aCapacity admission: anAdmission pool
 
 { #category : #'instance creation' }
 ActorSpec class >> named: aString [
-	"An unbounded actor named aString."
+	"An actor named aString, its mailbox bounded by the default capacity."
 	^ self name: aString capacity: nil admission: nil pool: nil priority: nil reporter: nil arguments: nil
 ]
 
 { #category : #'instance creation' }
 ActorSpec class >> reporter: anActorReference [
-	"An unnamed, unbounded actor reporting to anActorReference."
+	"An unnamed actor reporting to anActorReference, its mailbox bounded by the default capacity."
 	^ self name: nil capacity: nil admission: nil pool: nil priority: nil reporter: anActorReference arguments: nil
 ]
 
@@ -74,7 +79,7 @@ ActorSpec >> name [
 
 { #category : #accessing }
 ActorSpec >> capacity [
-	"The mailbox capacity, or nil for an unbounded mailbox."
+	"The mailbox capacity, #unbounded, or nil for the default capacity."
 	^ capacity
 ]
 

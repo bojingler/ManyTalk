@@ -270,7 +270,8 @@ HttpServerTest >> testListenerActorServesUntilStopped [
 	self assert: (reference request: #isRunning) value.
 	row := RuntimeDiagnostics actors detect: [ :each | (each at: 9) = reference identityHash ] ifNone: [ nil ].
 	self assert: row notNil.
-	self assert: (row at: 5) isNil.
+	"Its mailbox has the published default capacity (Foundation §15.10; slice A14)."
+	self assert: (row at: 5) equals: Actor defaultMailboxCapacity.
 	queue := SharedQueue new: 16.
 	Transcript subscribe: queue reference.
 	reference send: #stop.

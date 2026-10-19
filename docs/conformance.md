@@ -890,7 +890,9 @@ the runtime-internal checkpoints of ADR-017 G its scripts bind (`checkpoints`:
 transition), and an `interleaving` row of any stage lists at least one matrix test per order.
 Streams: `WS-A4` (the actor core, whose code makes every row pass) and `WS-D3` (the tests).
 
-Counts: 6 `sunit`, 5 `interleaving`; Conformance-Actors 10, Examples-ProgrammingModel 1.
+Counts: 7 `sunit`, 5 `interleaving`, 3 `fault-injection`; Conformance-Actors 11, Conformance-Exhaustion 3,
+Examples-ProgrammingModel 1 (slice A14 added four rows of the Foundation and Companion revision of
+2026-10-19: C-6-017 to C-6-019 and X-27.6.10-08).
 
 ### Rows
 
@@ -907,6 +909,10 @@ Counts: 6 `sunit`, 5 `interleaving`; Conformance-Actors 10, Examples-Programming
 | C-6-008 | mailbox-admission | interleaving (`cancelBeforeWaitingSendAcceptance`, `acceptWaitingSendBeforeCancellation`; `#actorSendBeforeAcceptance`, `#actorAccepted`) | `ActorMailboxTest` (2) | A woken waiting sender cancelled before acceptance accepts and transfers nothing and releases its slot; cancelled after acceptance, its message runs and its unit stays moved |
 | C-6-009 | actor-lifecycle | interleaving (`closeWhileSendersAwaitCapacity`; `#actorSendBeforeAcceptance`, `#actorClosing`, `#actorClosed`) | `ActorMailboxTest` (2) | Closing while one sender holds a handed slot and another waits: both get `ActorUnavailable` and keep their units, the queued request fails `ActorTerminated`, the queued note is reported `#discarded`; companion: the actor closes itself |
 | E-33.6-06 | actor-composition | sunit | `Example06ActorWaitCycle` (3) | The warehouse/pricer cycle shown by `waitChains` and broken by cancellation; the correlation-identifier composition with §15.9.5's three notifications; a stale quote after an intervening restock |
+| C-6-017 | mailbox-admission | sunit | `ActorMailboxTest` (1; slice A14) | An actor spawned without a capacity declaration: `Actor defaultMailboxCapacity` messages queue behind a held turn, the next send is `MailboxFull`; one declared `#unbounded` accepts it |
+| C-6-018 | mailbox-admission | fault-injection | `ConformanceExhaustionTest` (1; slice A14) | An admission failure at `#actorSend` is `ResourceExhausted`, never `MailboxFull`: footprint unchanged, the envelope still the sender's |
+| C-6-019 | mailbox-admission | fault-injection | `ConformanceExhaustionTest` (1; slice A14) | A waiting mailbox with room under an admission failure ends the send at once with `ResourceExhausted` |
+| X-27.6.10-08 | mailbox-admission | fault-injection | `ConformanceExhaustionTest` (2; slice A14) | §27.6.10's message-acceptance row: rejecting or waiting, the sender gets a resource failure without waiting, nothing accepted |
 
 M2 rows with an actor leg (ADR-017 L): F-34.3-146 gains the actor-exclusive leg the stage-2 plan
 left to M3 (`ActorIsolationTest>>testSafeCallablesCannotCaptureActorExclusiveStorage`: safe
@@ -1493,6 +1499,17 @@ fault-injection build. The gate — the soak selection, 520 tests (492 passing, 
 Rust rows with `MT_SOAK_SEEDS=1000` — passed with all 184 rows of stages 1 to 4 and was ingested.
 A first run met F-34.3-211's start race (fixed) and the rare leaked endpoint record; two soaks
 since, one with `MANYTALK_LEDGER_WATCH`, met neither.
+
+**Slice A14: default-bounded mailboxes** (integrator, 2026-10-19; the Foundation and Companion
+revision of that day, ADR-017's amendment). Foundation §15.10 and Companion §3 give a mailbox
+spawned without a capacity declaration the published default capacity with rejecting admission
+and make runtime admission exhaustion a resource failure under both admission behaviours. Stage 3
+gained C-6-017 to C-6-019 and X-27.6.10-08 (the plan has 15 entries; `Conformance-Exhaustion` is
+a stage-3 package now). The whole suite is 915 tests, 885 passing and 30 skipped, under each
+executor, all 915 passing in the fault-injection build. The gate — the soak selection, 525 tests
+(495 passing, 30 skipped), over 1000 parallel seeds in 872 s, the fault-injection build's 80 tests
+over 1000 seeds in 49 s, the Rust rows with `MT_SOAK_SEEDS=1000` — passed with all 188 rows of
+stages 1 to 4 and was ingested.
 
 **Slice A12: no parallel sequential fold** (integrator, 2026-10-19; the Foundation revision of
 that day, ADR-018's amendment). §12.2 withdrew the sequential fold; no §34.3 bullet changed.

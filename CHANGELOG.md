@@ -8,6 +8,14 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- **Default-bounded mailboxes, slice A14 (2026-10-19; ADR-017 amendment "default-bounded
+  mailboxes", Proposed, built; roadmap D30)**: the published default mailbox capacity
+  (`Capacities::mailbox_default`, 1024, VM flag `--mailbox-capacity N`), read in the image as
+  `Actor defaultMailboxCapacity` (primitive `actorDefaultMailboxCapacity`); `capacity:
+  #unbounded` and `ActorSpecBuilder >> unbounded` declare a mailbox bounded by the admission
+  ledger alone. Conformance rows C-6-017 to C-6-019 and X-27.6.10-08 (stage 3): the default bound
+  reached is `MailboxFull`, an admission failure at a send is `ResourceExhausted` and never a wait.
+
 - **Boundary-capture warnings, slice A13 (2026-10-19; ADR-013 amendment "boundary-capture
   warnings", Proposed, built; roadmap D27)**, after the owner's review of lexical `self` and
   futures (§6.8.4): the corpus declares its boundary operations with `<boundaryBlock: position
@@ -1162,6 +1170,11 @@ once 0.1.0 is cut at milestone M7.
 
 ### Changed
 
+- An actor spawned without a capacity declaration — `Actor spawn:`, a spec without `capacity:` —
+  has a mailbox of 1024 queued messages that rejects a send beyond it with `MailboxFull`
+  (slice A14), where it used to be unbounded and let one flooded actor take the child records of
+  the shared admission ledger from unrelated work. The web listener and the actor `Kernel-Tests`
+  persists have the default now; the services keep their declared waiting mailboxes.
 - Capture refusals name the capture (slice A13): the `BoundaryViolation` and `InvalidCapture` of
   futures, tasks, generators, forks, collection callbacks and safe callables say which binding or
   `self` was refused, its class, why, and what to write instead, where they said only "a
@@ -1685,3 +1698,14 @@ once 0.1.0 is cut at milestone M7.
   its own tracking (§23). §17.2 limits a cell shared across processes to the live-shared-binding
   extension; §34.4 measures rollback coverage and conflict detection apart. The matrix gains the
   hand-chosen R-3.4.1-01 (stage 5, Rust harness; roadmap D29).
+- 2026-10-19 (thirteenth revision, Foundation and Companion, after the owner's review of mailbox
+  admission, approved by them): mailbox capacity and admission outcomes. The new Foundation
+  §15.10 gives every mailbox a finite admission capacity, bounds a mailbox created without a
+  declaration by a published default with rejecting admission, and lists the outcomes a send ends
+  in before acceptance — accepted, mailbox full, waiting, actor unavailable, resource failure,
+  validation failure; runtime admission resources are never waited for. §15.1 names capacity
+  among the admission conditions; §27.6.2 counts accepted actor messages and requires published
+  capacities; §27.6.10 gains a message-acceptance row. Companion §3.1, §3.6 and §3.7 follow, and
+  §6 requires three tests. Row 1 of §27.6.10 keeps its wording (a reworded row would have
+  withdrawn X-27.6.10-01; the message case is the new row). New rows C-6-017 to C-6-019 and
+  X-27.6.10-08 (stage 3, built as slice A14; roadmap D30).

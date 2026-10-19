@@ -1,7 +1,8 @@
 "I am the namespace of actor creation and of the running turn (ADR-017 E.1, G; §13): I have no
 instances.
 
-Actor spawn: aBehaviourClass spawns an actor with an unbounded mailbox; Actor spawn:
+Actor spawn: aBehaviourClass spawns an actor whose mailbox has the published default capacity
+(Actor defaultMailboxCapacity) and rejects a send beyond it with MailboxFull (Foundation §15.10); Actor spawn:
 aBehaviourClass with: anActorSpec names it, bounds its mailbox (capacity: and admission: #reject
 or #wait, Companion §3), selects the pool and priority of its turns (§13.3), declares its reporter
 and the arguments of its behaviour (ActorSpec). Spawning creates the actor's home region, accepts
@@ -66,6 +67,15 @@ Actor class >> withDefaultReporter: anActorSpecOrNil [
 	((anActorSpecOrNil isKindOf: ActorSpec) and: [ anActorSpecOrNil reporter isNil ])
 		ifFalse: [ ^ anActorSpecOrNil ].
 	^ anActorSpecOrNil withReporter: reporter
+]
+
+{ #category : #accessing }
+Actor class >> defaultMailboxCapacity [
+	"The published capacity of a mailbox spawned without a capacity declaration, which admits by
+	rejecting (Foundation §15.10, Companion §3.1): 1024 unless manytalk --mailbox-capacity sets
+	it."
+	<primitive: #actorDefaultMailboxCapacity>
+	self primitiveFailed
 ]
 
 { #category : #accessing }

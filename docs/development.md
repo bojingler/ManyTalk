@@ -142,6 +142,8 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
   `--band-weights a,b,c` sets the weighted round-robin of the three bands (default `1,4,16`);
   `--ledger-children N` and `--ledger-endpoints N` set the admission-ledger capacities (defaults
   65536 and 16384), and
+  `--mailbox-capacity N` the default capacity of a mailbox spawned without one, which admits by
+  rejecting (default 1024; Foundation §15.10, slice A14; `capacity: #unbounded` opts out),
   `--ledger-actors N` the actor table's (default 4096, ADR-017 A.2): the actors that exist at
   once, since a terminated actor's record is reclaimed once nothing refers to it (ADR-017
   amendment "M4 slice 0"); `manytalk test` closes the actors a test leaves idle when it ends, so

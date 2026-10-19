@@ -1,6 +1,6 @@
 "I collect the fields of an ActorSpec for ActorSpec build: [ :spec | ... ], the cascade form
-(ADR-013 §2, like CapturePlanBuilder): name:, capacity:, admission:, pool:, priority:, reporter:
-and arguments: set one field each; build: closes me and answers the spec, after which every
+(ADR-013 §2, like CapturePlanBuilder): name:, capacity: (or unbounded), admission:, pool:,
+priority:, reporter: and arguments: set one field each; build: closes me and answers the spec, after which every
 message of mine signals Error. I am an ordinary identity object owned by the process that builds
 the spec. The values are checked by Actor spawn:with: (the actorSpawn primitive), not here."
 Class {
@@ -25,6 +25,14 @@ ActorSpecBuilder >> name: aString [
 ActorSpecBuilder >> capacity: anInteger [
 	self checkOpen.
 	capacity := anInteger
+]
+
+{ #category : #building }
+ActorSpecBuilder >> unbounded [
+	"Declare the mailbox unbounded: bounded only by the runtime's admission capacity for
+	accepted messages, whose exhaustion is ResourceExhausted before acceptance (Foundation
+	§15.10). Without a declaration the mailbox is bounded by Actor defaultMailboxCapacity."
+	self capacity: #unbounded
 ]
 
 { #category : #building }

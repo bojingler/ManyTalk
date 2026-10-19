@@ -220,7 +220,9 @@ For the minimum bounded-mailbox protocol, capacity counts accepted messages whos
 
 The active turn is not counted in this queue capacity. It remains subject to non-reentrant actor exclusion.
 
-A declaration of an unbounded mailbox removes the configured queue limit; it does not promise unlimited runtime resources.
+A mailbox created without a capacity declaration is bounded by the implementation’s published default capacity and admits by rejecting (Foundation §15.10).
+
+A declaration of an unbounded mailbox removes the configured queue limit; it does not promise unlimited runtime resources. Such a mailbox is bounded by the runtime’s admission resources for accepted messages, whose exhaustion is a resource failure before acceptance (§3.7).
 
 ## 3.2 Required distinction between rejection and waiting
 
@@ -295,7 +297,7 @@ This does not guarantee acceptance when:
 - capacity never becomes available;
 - the sender is cancelled;
 - boundary or authority requirements cease to hold;
-- required resources remain unavailable.
+- required resources are unavailable, which ends the wait with a resource failure (§3.7).
 
 ## 3.7 Closing and resource failure
 
@@ -303,7 +305,7 @@ Transition to `Closing` prevents all still-unaccepted sends from being accepted.
 
 Pending senders must eventually receive the defined pre-acceptance actor-unavailable outcome, subject to scheduler service and cancellation arbitration.
 
-Resource failure before acceptance leaves ownership unchanged and creates no accepted request.
+Resource failure before acceptance leaves ownership unchanged and creates no accepted request. It is reported to the sender as a resource failure under both admission behaviors: a waiting send does not wait for runtime resources, and it releases its pending admission reservations (Foundation §15.10).
 
 Resource failure after acceptance is not a `MailboxFull` or other pre-acceptance failure. The actor already owns the accepted message responsibility and must settle it through the applicable execution, cancellation, or termination protocol.
 
@@ -536,6 +538,9 @@ Conformance tests must additionally cover:
 - callback identity preserved across child retry but discarded across parent retry;
 - failure export of a callback `Process` across child versus parent abort;
 - mailbox-full rejection without transfer;
+- a mailbox created without a capacity declaration rejecting a send beyond the published default capacity;
+- runtime admission-resource exhaustion at a send reported as a resource failure before acceptance, with no message accepted and no transfer;
+- a waiting send ending with a resource failure, without waiting, when runtime admission resources are exhausted;
 - cancellation racing with waiting-send acceptance;
 - actor closing while senders await capacity;
 - outgoing-reference mutation between preliminary checking and acceptance;

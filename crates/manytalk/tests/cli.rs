@@ -99,7 +99,8 @@ fn build_inspect_verify_the_corpus() {
         "{out}"
     );
     assert!(
-        out.contains("'persisted' accepting, mailbox unbounded, 1 region"),
+        // Spawned without a spec: the published default capacity, rejecting (slice A14).
+        out.contains("'persisted' accepting, mailbox 1024 (reject), 1 region"),
         "{out}"
     );
 

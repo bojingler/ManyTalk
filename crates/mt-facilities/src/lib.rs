@@ -169,6 +169,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("actorMessageRun", E::Unclassified, actors::MESSAGE_RUN),
     entry("actorsSnapshot", E::Diagnostics, actors::SNAPSHOT),
     entry("actorCounts", E::Diagnostics, actors::COUNTS),
+    entry(
+        "actorDefaultMailboxCapacity",
+        E::Diagnostics,
+        actors::DEFAULT_MAILBOX_CAPACITY,
+    ),
     entry("waitChainsSnapshot", E::Diagnostics, actors::WAIT_CHAINS),
     // Structured execution (§10–12, §4.15–4.23; ADR-018 J): every row fails into its method
     // body until its stream lands (slice M4.0).
@@ -265,9 +270,9 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), PRIMITIVES.len(), "no duplicate names");
         // 39 since M3, the 19 rows of structured execution (ADR-018 J) since M4.0,
-        // `callbackLeaseGranted` since WS-F3.6, and `scopedResultState` since the scoped results
-        // observed per fork (E.7 as amended).
-        assert_eq!(PRIMITIVES.len(), 60);
+        // `callbackLeaseGranted` since WS-F3.6, `scopedResultState` since the scoped results
+        // observed per fork (E.7 as amended), and `actorDefaultMailboxCapacity` since slice A14.
+        assert_eq!(PRIMITIVES.len(), 61);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());
@@ -284,8 +289,9 @@ mod tests {
         // ADR-018 A.6, N: slice M4.0 registers the rows of J, each answering `Fail` until its
         // stream lands, so a corpus method's body runs and says so. The rows a stream has
         // implemented fail here on the receiver's kind (a null receiver), except the diagnostics
-        // row of WS-F3, which answers for any receiver and is exercised by the kernel tests.
-        let structured = &PRIMITIVES[39..];
+        // row of WS-F3, which answers for any receiver and is exercised by the kernel tests. The
+        // 39 rows of M3 and slice A14's `actorDefaultMailboxCapacity` come first.
+        let structured = &PRIMITIVES[40..];
         assert_eq!(structured.first().map(|e| e.name), Some("scopeRun"));
         assert_eq!(
             structured.last().map(|e| e.name),

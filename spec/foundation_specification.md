@@ -5007,6 +5007,7 @@ Before acceptance, the runtime establishes:
 - valid transfer envelopes;
 - sender transfer authority;
 - quiescence of incompatible accesses;
+- mailbox capacity (§15.10);
 - mailbox and reply bookkeeping.
 
 Acceptance runs no recipient application code.
@@ -5214,6 +5215,29 @@ The baseline examples must distinguish:
 - acknowledgment that work was started;
 - the result of the initiating turn;
 - a later computation’s completion notification.
+
+## 15.10 — Mailbox capacity and admission outcomes
+
+Every mailbox has a finite admission capacity: its declared capacity (Companion §3.1), or, for a mailbox declared unbounded, the runtime’s admission resources for accepted messages (§27.6.2).
+
+A mailbox created without a capacity declaration is bounded by a default capacity that the implementation publishes, and admits by rejecting. Unbounded capacity and waiting admission must be declared.
+
+A send ends before acceptance, in the sending execution, in exactly one of these outcomes:
+
+| Outcome | Condition |
+|---|---|
+| Accepted | Every admission condition holds at the acceptance point (§§15.1–15.2) |
+| Mailbox full | The mailbox is bounded, admits by rejecting, and has no available capacity (Companion §3.2) |
+| Waiting | The mailbox is bounded, admits by waiting, and has no available capacity; the send ends later in another outcome (Companion §§3.3–3.7) |
+| Actor unavailable | The actor is closing or terminated (§15.7, Companion §3.7) |
+| Resource failure | The runtime cannot secure the admission resources the message requires (§27.6.2) |
+| Validation failure | Recipient, argument, transfer, or authority validation fails (§15.1) |
+
+Runtime admission resources are never waited for. Their exhaustion is a resource failure under both admission behaviors, never a mailbox-full condition, and a waiting send that meets it releases its admission reservations.
+
+After acceptance, nothing about the message is reported to the sender of a one-way send as a send failure: its turn’s failure goes to the declared reporting facility (§15.4), and a request’s outcome to its reply future (§15.5).
+
+A default bound keeps one flooded mailbox from consuming the admission capacity that other work needs. Rejecting admission adds no wait to a sending turn. Waiting admission inside a turn is a wait dependency subject to §15.9.1.
 
 ---
 
@@ -7464,6 +7488,7 @@ Before compound acceptance, the runtime must secure sufficient capacity for the 
 | Obligation | Required retained capacity |
 |---|---|
 | Accepted logical children | Child identity or derivation record, lifecycle state, terminal-outcome slot, cancellation linkage, settlement linkage |
+| Accepted actor messages | Message record and mailbox position, reply-future association of a request, turn-start and settlement linkage, disposition on closing or termination (§15.7–15.8) |
 | Borrow leases | Footprint and principal association, grant state, mandatory-return linkage |
 | Allocation leases | Destination, principal, delegation and quota association, fresh-storage bookkeeping, parent/child return linkage |
 | Temporary footprints | Location and layout description, lifetime linkage, invalidation state |
@@ -7473,6 +7498,8 @@ Before compound acceptance, the runtime must secure sufficient capacity for the 
 | Structured aggregation | Failure-presence state, cancellation state, bounded retained entries, explicit truncation state |
 | Ordinary Level 0 publication | A continuation preserving the irrevocable prefix |
 | Transaction boundaries | Mandatory abort, authority restoration, and minimal receiving-domain failure delivery |
+
+An implementation publishes the capacities it secures for these obligations, including the admission capacity of accepted actor messages and the default mailbox capacity (§15.10).
 
 An implementation may compress these records or represent them lazily.
 
@@ -7640,6 +7667,7 @@ The conformance suite must inject resource failure at least at these points:
 | During nested lease return | Complete descendant-first return and consolidation without new bookkeeping allocation |
 | After an ordinary Level 0 effect is published | Preserve the irrevocable prefix; do not repeat or retract the effect |
 | During aggregate construction | Deliver a bounded, explicitly truncated aggregate preserving failure-over-cancellation arbitration |
+| Immediately before message acceptance, rejecting or waiting | The sender receives a resource failure without waiting; no message is accepted, no transfer takes effect, and a waiting send’s reservations are released |
 
 Tests must distinguish application allocation failure from failure of admission bookkeeping.
 

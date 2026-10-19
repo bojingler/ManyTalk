@@ -147,7 +147,8 @@ named after the actor, so its pid changes from slice to slice), one `connection 
 connection (served asset requests included), the turns of the actors that are running, and
 whatever the evaluations spawned. The row of this connection's own task is marked. **Actors**
 (badge *diagnostics*, ADR-017 J, §31.1) lists `RuntimeDiagnostics actors` — name, state, the
-active turn's pid, queued messages, the mailbox capacity (`unbounded` without one), senders
+active turn's pid, queued messages, the mailbox capacity (`unbounded` for a mailbox declared so;
+one spawned without a declaration shows the default, 1024), senders
 waiting for room, turns and failures; counts and pids only, never actor contents; at most 50
 rows, the live actors first, with a note when there are more — and below it
 the **wait chains** of `RuntimeDiagnostics waitChains`, one sentence per edge ("process 12 (turn
@@ -303,7 +304,7 @@ name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, refe
 `reclaimed` and the top-level `capacity` from `RuntimeDiagnostics actorCounts` (the records
 reclaimed in this session and the actors that may exist at once) —
 `state` `accepting`, `closing` or `terminated`, `activeTurn` a pid or `null`, `capacity` `null`
-for an unbounded mailbox, `referenceHash` the identity hash of the actor's reference (no table
+for a mailbox declared `#unbounded`, `referenceHash` the identity hash of the actor's reference (no table
 index is exposed); `diag.waitChains` answers `RuntimeDiagnostics waitChains` (ADR-017 F.2) as `{
 total, cycles, chains: [{ cycle, edges }] }` with `edges` `[{ pid, actor, waitKind, request,
 target, targetPid, known }]` —
