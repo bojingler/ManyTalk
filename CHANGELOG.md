@@ -9,7 +9,7 @@ once 0.1.0 is cut at milestone M7.
 ### Added
 
 - **Default-bounded mailboxes, slice A14 (2026-10-19; ADR-017 amendment "default-bounded
-  mailboxes", Proposed, built; roadmap D30)**: the published default mailbox capacity
+  mailboxes", accepted as built; roadmap D30)**: the published default mailbox capacity
   (`Capacities::mailbox_default`, 1024, VM flag `--mailbox-capacity N`), read in the image as
   `Actor defaultMailboxCapacity` (primitive `actorDefaultMailboxCapacity`); `capacity:
   #unbounded` and `ActorSpecBuilder >> unbounded` declare a mailbox bounded by the admission
@@ -17,7 +17,7 @@ once 0.1.0 is cut at milestone M7.
   reached is `MailboxFull`, an admission failure at a send is `ResourceExhausted` and never a wait.
 
 - **Boundary-capture warnings, slice A13 (2026-10-19; ADR-013 amendment "boundary-capture
-  warnings", Proposed, built; roadmap D27)**, after the owner's review of lexical `self` and
+  warnings", accepted as built; roadmap D27)**, after the owner's review of lexical `self` and
   futures (§6.8.4): the corpus declares its boundary operations with `<boundaryBlock: position
   kind: #independent | #structured>` (39 methods: `future`, `Task execute:`, `Generator on:`,
   `asSafeCallable`, `parallelSort:`, `fork:`, `forkAll:` and the parallel collection and

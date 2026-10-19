@@ -371,9 +371,10 @@ acceptance. Two plan elements change that:
 depth; the request's fields are `destination`, `name`, `mode`, `quota` and `source`, its equality
 key unchanged in kind.
 
-## Amendment: boundary-capture warnings (slice A13, 2026-10-19) — Proposed, built
+## Amendment: boundary-capture warnings (slice A13, 2026-10-19) — Accepted
 
-Status: Proposed, built as the integrator's slice A13 after the owner's review of lexical `self`
+Status: Accepted as built (owner approval 2026-10-20: "ADR-013-A13 and ADR-017-A14 approved"), its implementation notes part of
+the record. Built as the integrator's slice A13 after the owner's review of lexical `self`
 and futures (§6.8.4) on 2026-10-19 ("I follow your recommendations and leave transfer for later":
 warnings rather than errors, slice A13 before M5's design round, input transfer deferred; roadmap
 D27). No specification change: the Foundation decides admissibility at boundary setup and says

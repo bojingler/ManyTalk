@@ -1731,12 +1731,13 @@ failure of the requester, instead of cancelling it (ADR-011, "Amendment (2026-10
 cancelled producer"). Withdrawal before the turn starts and cooperative delivery after it
 (§15.6) are unchanged.
 
-## Amendment: default-bounded mailboxes (slice A14, 2026-10-19) — Proposed, built
+## Amendment: default-bounded mailboxes (slice A14, 2026-10-19) — Accepted
 
-Status: Proposed, built as the integrator's slice A14 after the owner's review of mailbox
-admission (2026-10-19: option (a), "I follow your recommendation for (a)"), against the draft of
-the Foundation and Companion revision D30 (§15.10, §27.6.2, §27.6.10; Companion §3.1, §3.6, §3.7,
-§6), which the owner approves separately.
+Status: Accepted as built (owner approval 2026-10-20: "ADR-013-A13 and ADR-017-A14 approved"), its implementation notes part of
+the record. Built as the integrator's slice A14 after the owner's review of mailbox admission
+(2026-10-19: option (a), "I follow your recommendation for (a)") against the Foundation and
+Companion revision D30 (§15.10, §27.6.2, §27.6.10; Companion §3.1, §3.6, §3.7, §6), which the owner
+approved the same day.
 
 **Context.** Companion §3 specified bounded mailboxes, rejecting and waiting, but a mailbox spawned
 without a declaration was unbounded, and every accepted message is a child record of the one
