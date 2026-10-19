@@ -246,7 +246,7 @@ The hooks as built on 2026-10-18:
 
 ## Note (2026-10-19): specification revisions for M5's and M6's design rounds
 
-The Foundation revisions of 2026-10-19 add three baseline facilities whose design rounds are M5's
+The Foundation revisions of 2026-10-19 add baseline facilities whose design rounds are M5's
 and M6's; this record's transaction design takes them up when it is completed:
 
 - **Suspended and waiting shared-storage access** (§4.11.3, §4.11.4, §4.14.2, §4.15.6, §31;
@@ -259,6 +259,12 @@ and M6's; this record's transaction design takes them up when it is completed:
   process, built with M6a's serial children — a nested undo segment and redo layer merged on
   success and discarded on an escaping exception, whose failure crosses the child's abort
   boundary as §18.2 exports it. Flattened `atomic:` (§18.1) is unchanged.
+- **Shared regions of ordinary objects** (§4.5, §4.9.2, §4.14.5; roadmap D25, F-34.3-224 to
+  F-34.3-228, stage 5): every slot of an object allocated in a shared region is a shared
+  location — the versioned-cell protocol of hook 1, now for ordinary pointer objects as well as
+  `SharedStorage` cells —, a store is boundary-validated before it changes the slot, creating a
+  shared region is forbidden in a transaction and allocating into one is tentative (§17, §29).
+  The orec layout for such objects (a word per slot or per object) is M5's design question.
 
 ## Open questions (decision queue items 6–8, plus the commit clock)
 

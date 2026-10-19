@@ -1618,3 +1618,18 @@ once 0.1.0 is cut at milestone M7.
   on which Level 0 may speculate (Part VI). §12.5 and §12.7 lose the fold's order inside a
   transaction, its outcome column and its aggregation order. No §34.3 bullet changed (roadmap
   D26).
+- 2026-10-19 (tenth revision, drafted after the owner's question whether the minimum shared
+  storage is still arrays only, approved by them): shared regions of ordinary objects. The new
+  §4.14.5 creates a shared region empty (`SharedRegion create`) with a boundary-shareable
+  capability to allocate into it and an owner-bound management capability; allocations made
+  while it is selected with `allocateDuring:` belong to it, constructors included, and existing
+  objects are never converted (§4.5). Every execution may read and write the slots of its
+  objects, each slot access a shared access under §4.14.2 whether by a method, reflection or a
+  primitive, unless an accepted borrow suspends it; a slot holds only data admissible for
+  repeated sharing, references to shared-region objects included, and any other store fails
+  with `BoundaryViolation` before changing the slot; compound operations are atomic only in a
+  transaction; the region is never a transfer unit or owned storage; creating one inside a
+  transaction is forbidden and allocating into one is tentative. §4.9.2 makes shared class-side
+  objects a use of §4.14.5 instead of an extension; §4.14.1 points to it; the boundary tables of
+  §6.8.7, §6.9 and §7.5 gain rows for shared-region objects and the allocation capability.
+  §34.3 gained F-34.3-224 to F-34.3-228 (stage 5, built in M5; roadmap D25).

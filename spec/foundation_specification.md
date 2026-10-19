@@ -753,6 +753,8 @@ Conversion is synchronized with outstanding accesses and borrows.
 
 It must not silently turn an actor-exclusive or borrowed reference into unrestricted shared state.
 
+The minimum protocol creates shared regions empty and admits new objects into them only by allocation (§4.14.5). Converting existing storage to shared access is not part of the minimum protocol.
+
 ### 4.6 Ownership transfer
 
 A transfer moves a declared region or transfer unit between owners.
@@ -847,11 +849,9 @@ Typical uses are:
 
 #### 4.9.2 Shared allocation for class-side objects
 
-This minimum protocol does not convert ordinary objects into shared managed storage (§4.14.1). An extension that lets a class allocate the objects of its class-side state as shared managed storage must:
+A class may allocate the objects of its class-side state in a shared region (§4.14.5) and keep references to them in constant or write-once bindings. Every access to such an object is then a shared access (§3.3–3.4), only data admissible for repeated sharing may be stored into it, and compound updates are atomic only inside a transaction or through another specified synchronization protocol.
 
-- make every access to such an object a shared access (§3.3–3.4);
-- admit into such an object only data admissible for repeated sharing;
-- make compound updates atomic only inside a transaction or through another specified synchronization protocol.
+The minimum protocol does not convert ordinary objects that already exist into shared managed storage (§4.5).
 
 ### 4.10 Runtime enforcement and optimization
 
@@ -1251,7 +1251,7 @@ The storage has no unrestricted application-visible backing reference.
 
 **Transactions:** Creation is forbidden in this minimum protocol.
 
-General conversion of arbitrary owned object graphs into shared storage is not required by this protocol.
+General conversion of arbitrary owned object graphs into shared storage is not required by this protocol. Shared regions of ordinary objects are created empty and filled by allocation (§4.14.5).
 
 ### 4.14.2 Shared access
 
@@ -1316,6 +1316,36 @@ Loss or termination of that manager does not invalidate outstanding shared refer
 The storage remains usable through those references and is reclaimable when no longer reachable.
 
 The minimum protocol has no explicit shared-storage destruction operation.
+
+### 4.14.5 Shared regions of ordinary objects
+
+Conceptually:
+
+```smalltalk
+shared := SharedRegion create.
+counter := shared allocateDuring: [ Counter new ].
+```
+
+This creates an empty shared region and returns:
+
+- the region, a boundary-shareable capability to allocate into it;
+- an owner-bound management capability for registration and borrowing.
+
+**Allocation:** While a shared region is selected with `allocateDuring:`, the selecting execution’s allocations belong to it from allocation onward, as under §4.12.2, including the objects a constructor creates. Existing objects are not converted (§4.5).
+
+**Access:** Every execution may read and write the slots of the region’s objects unless an accepted borrow suspends that access (§§4.15.4–4.15.6). Each read and each write of a slot — by a method, by reflection, or by a primitive — is one shared access with the semantics of §4.14.2: linearizable outside a transaction and part of the transaction’s coherent view inside one. The objects’ classes mediate access through their methods. The minimum protocol provides no read-only attenuation of an individual object; read-only shared references to indexed slots remain available through §4.14.1.
+
+**Stored references:** A slot holds only data admissible for repeated sharing (§7.5). References to objects of shared regions are admissible. A store of anything else fails with `BoundaryViolation` before changing the slot.
+
+**Compound operations** are not atomic unless performed in a transaction or through another specified synchronization protocol.
+
+**Sharing:** References to the region’s objects are boundary-shareable. Their passage transfers no ownership and confers only the access described here. Values completed from construction storage in the region are deeply immutable and leave it (§1.3).
+
+**Management:** The management capability registers subregions and ranges and lends them, or the whole region, through structured borrowing (§4.15). The creating process or actor domain owns it. Its loss does not invalidate the region’s objects. The region and its objects cannot become a transfer unit (§4.17) or owned storage.
+
+**Transactions:** Creating a shared region is forbidden inside a transaction. Allocation into an existing shared region inside a transaction is tentative under §17 and §29. Accesses participate in the transaction like every shared access.
+
+**Lifetime:** The region and its objects remain usable while reachable and are reclaimable when no longer reachable.
 
 ---
 
@@ -3128,6 +3158,7 @@ The receiving environment may contain a reference to protected storage only when
 | Deeply shareable value | Ordinary validated import |
 | Actor reference | Actor-reference protocol |
 | Shared reference | Shared-reference capability protocol |
+| Object of a shared region | Validated import as data admissible for repeated sharing (§4.14.5) |
 | Process-owned or actor-owned storage | Explicit scoped borrowing or an applicable transfer protocol |
 | Borrow lease | Designated-execution and lifetime restrictions |
 | Owner-bound control capability | No ordinary independent passage |
@@ -3305,6 +3336,7 @@ Construction uses the capture-manifest rules of §6.8, with the following restri
 | Mutable lexical cell | Require explicit snapshot capture |
 | Lexical `self` | Treat as an immutable binding; require an admissible referent |
 | Shared reference | Retain only its enforced shared-reference protocol |
+| Object of a shared region | Retain it; every access to it remains a shared access (§4.14.5) |
 | Actor reference | Retain only its actor-reference protocol |
 | Another safe callable | Retain its safe-callable handle |
 | Ordinary source closure passed as captured data | Reject |
@@ -3573,6 +3605,8 @@ The following rules apply to the protocols in §4.11–§4.20:
 | Region or footprint descriptor | May identify storage but grants no protected access |
 | Owner-bound region control capability | Cannot cross as ordinary shared data |
 | Shared reference | May cross according to its read-only or read-write capability |
+| Object of a shared region | May cross; access remains shared access under §4.14.5 |
+| Shared-region allocation capability | May cross; it authorizes allocation into the region only |
 | Borrow request | Does not grant authority; passage alone has no access effect |
 | Borrow lease | Usable only by its designated execution and authorized descendants |
 | Transfer-unit descriptor | Does not itself transfer or share the unit |
@@ -8294,7 +8328,12 @@ Conformance testing must additionally cover:
 - an ordinary access suspended by an ordinary grant signaling `AccessSuspended`, distinguishable from missing authority and received by an `OwnershipError` handler;
 - a waiting shared-storage write suspended by an ordinary read-only borrow proceeding, revalidated, once the borrow returns, waiting writes proceeding in the order they began waiting;
 - a waiting access whose suspending grant is held by the waiting execution or one of its structured ancestors signaling `AccessSuspended` at once;
-- cancellation of a waiting access leaving the slot unchanged and the suspending grant unaffected.
+- cancellation of a waiting access leaving the slot unchanged and the suspending grant unaffected;
+- an ordinary object allocated in a shared region read and written through its methods by several processes, each slot access linearizable;
+- a store of an exclusively owned reference into an object of a shared region failing with `BoundaryViolation` before changing the slot;
+- a read-only borrow of a shared region suspending writes to its objects through every alias while reads proceed;
+- a compound update of objects of a shared region atomic inside a transaction and never partially observed by ordinary readers;
+- allocation into a shared region by a process holding only the region capability, without conversion of any existing object.
 
 ### Delegated allocation
 

@@ -75,6 +75,7 @@ The specification uses a precise vocabulary. Section references are to
 | Sequential lending | One footprint lent to an ordered sequence of invocations, one exclusive lease at a time | §4.16.4 |
 | Settlement | The end of a structured child's execution authority: execution ended, cleanup done, authority returned, terminal outcome established | §8.9, §10.2, Companion §1 |
 | Shared reference | A bearer capability for the slots of fixed-size shared storage, read-write or read-only | §4.14 |
+| Shared region | A region created empty whose objects, allocated into it while it is selected, every execution may read and write, each slot access a shared access; its slots hold only repeatedly shareable data (from M5) | §4.14.5 |
 | Snapshot capture | Copying a cell's current contents into a fresh invocation-private binding; requested for a `var` cell through a capture plan (`under: #(name)`, ADR-013) | §6.8.5 |
 | Structured child | A child whose lifetime is bounded by a task scope or collection operation | §6.2, §10–12 |
 | System service | The single owner of system state with several writers or with effects (`Transcript`, change notification, packages); globals hold only a sealed reference to it; an actor from M3 (ADR-014) | §4.9, §13 |

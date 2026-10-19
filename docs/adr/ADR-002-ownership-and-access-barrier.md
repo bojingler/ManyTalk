@@ -502,6 +502,17 @@ record. In its terms:
   (`AllocationLeaseRecord.delegable`); `AllocationRefusalKind::DepthExceeded` and
   `MAX_REDELEGATION_DEPTH` are gone.
 
+## Note (2026-10-19): shared regions of ordinary objects (roadmap D25)
+
+The Foundation's revision of 2026-10-19 adds §4.14.5: a shared region created empty, filled by
+allocation under `allocateDuring:`, whose objects every execution may access, each slot access a
+shared access. For this record it means a second kind of shared region beside `SharedStorage`:
+the barrier's shared-region branch serves ordinary pointer objects; a store into such an object
+is boundary-validated for repeated sharing; the management capability registers subregions and
+lends them through the grant table; such a region never becomes a transfer unit or owned
+storage. Built in M5, whose design round fixes the representation (orecs per slot or per
+object, the region kind in the tables) and amends this record.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

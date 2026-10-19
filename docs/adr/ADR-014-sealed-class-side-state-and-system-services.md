@@ -392,6 +392,10 @@ extension:
 4. **Shared allocation for class-side objects** (§4.9.2): ordinary objects allocated in a
    class's shared region, every access a shared access, compound updates under `atomic:`.
    Considered only after M5, with a measurement of the access cost against items 1–3.
+   *Note (2026-10-19, roadmap D25):* the Foundation's tenth revision of that day makes this a
+   use of the baseline's shared regions of ordinary objects (§4.14.5), built in M5; what stays
+   after M5 is the corpus's choice of which class-side objects to allocate there, measured
+   against items 1–3.
 5. **Classic packages** (compatibility row 32): a `#classVariables : #classic` package's mutable
    class variables become process-local by default in the compatibility parcel, so
    single-process classic code runs unchanged and code that communicated between processes
