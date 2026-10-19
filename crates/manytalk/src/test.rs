@@ -35,10 +35,19 @@
 //! idle (`Ledger::close_idle_actors_since`, ADR-017 amendment "M4 slice 0"): their records are
 //! reclaimed, so a run of many seeds keeps only the image's actors and those still busy, and
 //! `--ledger-actors` bounds the actors of one test rather than those of the whole run.
+//!
+//! A test whose process does not settle — a timeout, a deadlock, an exhausted step budget —
+//! leaves its processes behind in the one session every test shares. The runner cancels them
+//! (its own process and every independent child started after it, §8.1) and runs them for the
+//! test's time limit again so they settle; should some still live after that, the test's
+//! remaining seeds are not run and its message says so. Otherwise the leftovers keep the
+//! workers busy while the next seeds run, and a test whose operations stop the world (claims,
+//! managed discards) then times out seed after seed while the leftovers pile up.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use mt_boot::{ImageView, class_index_of};
@@ -47,7 +56,9 @@ use mt_core::{ClassIndex, Pid};
 use mt_interp::Step;
 use mt_process::Termination;
 
-use crate::session::{Outcome, RuntimeOptions, Session, ensure_image};
+use crate::session::{
+    Outcome, PARALLEL_TIMEOUT, RuntimeOptions, STEP_BUDGET, Session, ensure_image,
+};
 
 /// Arguments of `manytalk test`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -111,6 +122,9 @@ struct SeedResult {
     orders: Vec<String>,
     /// Checkpoints passed, recorded for a failing entry.
     checkpoints: Vec<String>,
+    /// Processes of the run still live after the runner cancelled them: the test's remaining
+    /// seeds are not run.
+    leftovers: usize,
 }
 
 /// The aggregate of one test over every seed (worst outcome; ADR-011 "Seeds").
@@ -182,7 +196,7 @@ fn test_methods(session: &Session) -> Vec<TestMethod> {
 fn run_test(session: &mut Session, test: &TestMethod, seed: u64) -> SeedResult {
     // The actors the test spawns are those accepted after this mark.
     let actors = session.interp.ledger.next_actor_serial();
-    let (status, message) = run_test_once(session, test);
+    let (status, message, leftovers) = run_test_once(session, test);
     // A test that left a script installed (it ended inside `runSchedule:during:` without the
     // ensure block running) must not constrain the next one; neither must a fault governor whose
     // `during:` block ended with the test's process.
@@ -225,15 +239,16 @@ fn run_test(session: &mut Session, test: &TestMethod, seed: u64) -> SeedResult {
         message,
         orders,
         checkpoints,
+        leftovers,
     }
 }
 
-fn run_test_once(session: &mut Session, test: &TestMethod) -> (Status, String) {
+fn run_test_once(session: &mut Session, test: &TestMethod) -> (Status, String, usize) {
     let Some(selector_selector) = session.symbol("selector:") else {
-        return (Status::Error, "the image has no #selector:".to_string());
+        return (Status::Error, "the image has no #selector:".to_string(), 0);
     };
     let Some(selector) = session.symbol(&test.selector) else {
-        return (Status::Error, "the selector is not interned".to_string());
+        return (Status::Error, "the selector is not interned".to_string(), 0);
     };
     let Some(class) = session
         .heap
@@ -245,6 +260,7 @@ fn run_test_once(session: &mut Session, test: &TestMethod) -> (Status, String) {
         return (
             Status::Error,
             "the test class has no class object".to_string(),
+            0,
         );
     };
     session.reports.quiet.set(true);
@@ -254,16 +270,72 @@ fn run_test_once(session: &mut Session, test: &TestMethod) -> (Status, String) {
         .options
         .effective_timeout()
         .map(|limit| Instant::now() + limit);
-    let pid = match session.spawn_send(class, selector_selector, &[selector]) {
+    let process =
+        match session
+            .interp
+            .spawn_send(&mut session.heap, class, selector_selector, &[selector])
+        {
+            Ok(process) => process,
+            Err(error) => return (Status::Error, format!("cannot start: {error}"), 0),
+        };
+    let cancel = process.cancel.handle();
+    let pid = match session.admit(process) {
         Ok(pid) => pid,
-        Err(error) => return (Status::Error, format!("cannot start: {error}")),
+        Err(error) => return (Status::Error, format!("cannot start: {error}"), 0),
     };
-    let result = run_spawned(session, pid, deadline);
+    let (status, message) = run_spawned(session, pid, deadline);
+    let leftovers = if is_live(session, pid) {
+        cancel_leftovers(session, pid, &cancel)
+    } else {
+        0
+    };
     // The test's process is not re-armed: forget it, so that a long run (a 1000-seed soak)
-    // keeps nothing per finished test (ADR-011 A.2). A process that did not settle (a timeout,
-    // a deadlock) stays where it is.
+    // keeps nothing per finished test (ADR-011 A.2). A process that did not settle even when
+    // cancelled stays where it is.
     session.forget(pid);
-    result
+    (status, message, leftovers)
+}
+
+/// Whether `pid` exists and has not settled.
+fn is_live(session: &Session, pid: Pid) -> bool {
+    session
+        .sched
+        .slot(pid)
+        .is_some_and(|slot| slot.state() != mt_sched::SlotState::Terminal)
+}
+
+/// After a test whose process `pid` did not settle (see the module documentation): records a
+/// cancellation request in it (`cancel` is its request word) and in every independent child
+/// started after it (`Ledger::request_cancel_since`; actor messages are the actors' business),
+/// wakes them — each accepts the request at its next cancellation point and unwinds, its
+/// `ensure:` blocks running — and runs them until they settled or the test's time limit passed
+/// once more. Quiet: what the unwinding reports belongs to no test. Answers how many still live.
+fn cancel_leftovers(session: &mut Session, pid: Pid, cancel: &AtomicBool) -> usize {
+    let grace = Instant::now()
+        + session
+            .options
+            .effective_timeout()
+            .unwrap_or(PARALLEL_TIMEOUT);
+    let quiet = session.reports.quiet.get();
+    session.reports.quiet.set(true);
+    cancel.store(true, Ordering::Release);
+    let mut pids = vec![pid];
+    pids.extend(session.interp.ledger.request_cancel_since(Pid(pid.0 + 1)));
+    for &p in &pids {
+        session.sched.wake(p);
+    }
+    for &p in &pids {
+        if is_live(session, p)
+            && matches!(
+                session.run(p, Some(STEP_BUDGET), Some(grace)),
+                Outcome::Timeout
+            )
+        {
+            break;
+        }
+    }
+    session.reports.quiet.set(quiet);
+    pids.iter().filter(|p| is_live(session, **p)).count()
 }
 
 /// Runs `selector:` and then `runCase` in the test's process `pid`.
@@ -379,10 +451,18 @@ fn aggregate(name: &str, runs: &[SeedResult]) -> TestResult {
             }
         }
     }
+    let mut message = first_bad.map(|r| r.message.clone()).unwrap_or_default();
+    if let Some(last) = runs.last().filter(|r| r.leftovers > 0) {
+        message.push_str(&format!(
+            "; after seed {} {} of its processes still lived when cancelled, the remaining seeds \
+             were not run",
+            last.seed, last.leftovers
+        ));
+    }
     TestResult {
         name: name.to_owned(),
         status: worst,
-        message: first_bad.map(|r| r.message.clone()).unwrap_or_default(),
+        message,
         seeds_run: runs.len(),
         failed_seeds,
         orders,
@@ -544,7 +624,12 @@ pub fn run(args: &TestArgs) -> ExitCode {
         let mut runs = Vec::with_capacity(seeds.len());
         for &seed in &seeds {
             session.reseed(seed);
-            runs.push(run_test(&mut session, test, seed));
+            let run = run_test(&mut session, test, seed);
+            let stop = run.leftovers > 0;
+            runs.push(run);
+            if stop {
+                break;
+            }
         }
         let result = aggregate(&test.name, &runs);
         let seeds_note = if soak {
@@ -711,6 +796,7 @@ mod tests {
                 message: String::new(),
                 orders: vec!["x".into()],
                 checkpoints: vec![],
+                leftovers: 0,
             },
             SeedResult {
                 seed: 4,
@@ -718,6 +804,7 @@ mod tests {
                 message: "[seed 4] deadlock: parked at #a waiting for #b".into(),
                 orders: vec!["x".into(), "y".into()],
                 checkpoints: vec!["a".into()],
+                leftovers: 0,
             },
             SeedResult {
                 seed: 5,
@@ -725,6 +812,7 @@ mod tests {
                 message: "[seed 5] Assertion failed".into(),
                 orders: vec![],
                 checkpoints: vec!["a".into(), "b".into()],
+                leftovers: 0,
             },
         ];
         let aggregated = aggregate("P.C>>testX", &runs);
@@ -753,11 +841,47 @@ mod tests {
                 message: String::new(),
                 orders: vec![],
                 checkpoints: vec![],
+                leftovers: 0,
             }],
         );
         assert_eq!(all_passed.status, Status::Passed);
         assert!(all_passed.failed_seeds.is_empty() && all_passed.message.is_empty());
         assert_eq!(aggregate("P.C>>testZ", &[]).status, Status::Error);
+    }
+
+    #[test]
+    fn a_run_stopped_by_live_leftovers_says_so() {
+        let timed_out = |seed, leftovers| SeedResult {
+            seed,
+            status: Status::Error,
+            message: format!("[seed {seed}] timeout after 10 s (process 9 running)"),
+            orders: vec![],
+            checkpoints: vec![],
+            leftovers,
+        };
+        let stopped = aggregate("P.C>>testSlow", &[timed_out(1, 0), timed_out(2, 3)]);
+        assert_eq!(
+            (stopped.seeds_run, stopped.failed_seeds.clone()),
+            (2, vec![1, 2])
+        );
+        assert!(
+            stopped.message.starts_with("[seed 1] timeout"),
+            "{}",
+            stopped.message
+        );
+        assert!(
+            stopped.message.ends_with(
+                "; after seed 2 3 of its processes still lived when cancelled, the remaining \
+                 seeds were not run"
+            ),
+            "{}",
+            stopped.message
+        );
+        assert!(
+            !aggregate("P.C>>testSlow", &[timed_out(1, 0)])
+                .message
+                .contains("cancelled")
+        );
     }
 
     #[test]
@@ -768,6 +892,7 @@ mod tests {
             message: "needs feature fault-injection".into(),
             orders: vec![],
             checkpoints: vec![],
+            leftovers: 0,
         };
         // Every seed skipped: the entry is skipped with its plain reason, no failed seeds.
         let skipped = aggregate("P.C>>testFi", &[skip(1), skip(2)]);
@@ -782,6 +907,7 @@ mod tests {
             message: String::new(),
             orders: vec![],
             checkpoints: vec![],
+            leftovers: 0,
         };
         assert_eq!(
             aggregate("P.C>>testMixed", &[skip(1), passed]).status,

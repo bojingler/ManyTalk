@@ -1960,6 +1960,25 @@ impl Ledger {
         .unwrap_or(CancelOutcome::NoOpTerminal)
     }
 
+    /// A host's clean-up (`manytalk test` after a test that timed out or deadlocked): records a
+    /// cancellation request, as [`request_cancel`](Self::request_cancel) does, in every live
+    /// record that is no actor message and whose pid is `first` or later, and answers their pids
+    /// for the caller to wake. Allocates (the answer); never called from a settlement.
+    pub fn request_cancel_since(&self, first: Pid) -> Vec<Pid> {
+        let mut pids = Vec::new();
+        for shard in self.children.iter() {
+            lock(shard).slab.sweep(|_, _, r| {
+                if r.pid >= first && r.actor.is_none() && r.state() != ChildState::Terminal {
+                    r.cancel_recorded.store(true, Ordering::Release);
+                    r.requested.store(true, Ordering::Release);
+                    pids.push(r.pid);
+                }
+                false
+            });
+        }
+        pids
+    }
+
     /// The pid of child `idx`, if the record lives (the helper hint of B.5).
     pub fn producer_of(&self, idx: ChildIdx) -> Option<Pid> {
         self.with_child(idx, |r| r.pid)
@@ -2625,6 +2644,41 @@ mod tests {
             ledger.with_child(idx, |r| r.derived_cancel),
             Some(DerivedCancel::default())
         );
+    }
+
+    #[test]
+    fn a_host_cancels_the_independent_children_from_a_pid_on() {
+        let ledger = Ledger::default();
+        let mut r = ledger
+            .reserve(Plan {
+                children: 4,
+                ..Plan::default()
+            })
+            .unwrap();
+        let before = ledger.accept_child(&mut r, init(4, 40));
+        let child = ledger.accept_child(&mut r, init(6, 60));
+        let message = ledger.accept_child(
+            &mut r,
+            ChildInit {
+                actor: Some(ActorId {
+                    slot: 0,
+                    generation: 0,
+                }),
+                ..init(7, 70)
+            },
+        );
+        let grandchild = ledger.accept_child(&mut r, init(9, 90));
+        let mut pids = ledger.request_cancel_since(Pid(5));
+        pids.sort();
+        assert_eq!(pids, vec![Pid(6), Pid(9)], "actor messages are left alone");
+        for (idx, requested) in [
+            (before, false),
+            (child, true),
+            (message, false),
+            (grandchild, true),
+        ] {
+            assert_eq!(ledger.child(idx).unwrap().cancel_requested, requested);
+        }
     }
 
     #[test]

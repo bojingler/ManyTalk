@@ -1174,6 +1174,17 @@ once 0.1.0 is cut at milestone M7.
   builders need at their leaves. `StructuredPlanTest >>
   testAnEmptyOperationChecksWhatItsPlanDeclares`; the suite: 897 tests, 869 passing and 28 skipped
   under each executor, all 897 passing in the fault-injection build.
+- The safepoint handshake's waits spin 256 looks and then yield their thread between looks (M4
+  close; ADR-011 amended, ADR-018 "Implementation notes (integrator, M4 close)"): on a machine
+  with more runnable threads than cores, waiters spinning on every core kept the worker a round
+  waited for off its core, and a test that stops the world for every claim took 0.3 s a seed under
+  32 busy loops and timed out now and then (0.05 s on a quiet machine). Nobody sleeps; on a quiet
+  machine the timings are as before.
+- Region retirement may run a second batch beside a running one once the pending pids reach twice
+  the threshold, and one more per further threshold (M4 close; ADR-018 G.3 amended): a batch
+  whose worker the system deschedules — up to 21 ms under load — no longer holds every other
+  batch back, so the live regions stay within two batches of where they were. A forced batch (a
+  host forgetting a process) still runs alone.
 
 ### Removed
 
@@ -1318,6 +1329,20 @@ once 0.1.0 is cut at milestone M7.
   `ConformanceTemporaryFootprintTest >> testDescendantTemporaryDescriptorsDieWithTheirLease`
   (F-34.3-137) runs; the suite: 866 tests, 839 passing and 27 skipped under each executor, all 866
   passing in the fault-injection build.
+- `manytalk test` left the processes of a test that timed out, deadlocked or exhausted its step
+  budget running into the next seeds (M4 close; ADR-018 "Implementation notes (integrator, M4
+  close)"): the one session every test shares kept them, a test that stops the world for every
+  claim then timed out seed after seed while its leftovers piled up, and two soaks run at once on
+  a loaded machine spun for two hours without output. The runner now cancels the test's process
+  and every independent child started after it (`Ledger::request_cancel_since`), runs them for
+  the time limit once more, and skips the test's remaining seeds — saying so in its message —
+  should some still live. Forced short timeouts that failed nine seeds in clusters fail one.
+- `ActorTest >> testRejectingMailboxRefusesWhenFull` raced its own last message (M4 close): it
+  settled the actor with requests right after filling the mailbox of capacity 1, and a request
+  sent before that message's turn started was refused with an unhandled `MailboxFull` (once in
+  1000 loaded seeds). It now waits for the message in the log. The two region-retirement tests
+  of `ConcurrencyFacilitiesTest` allow for one batch held back by a descheduled worker, and
+  `RuntimeTablesTest >> testDefinitionsAndInterningInterleave`'s assertions say what they saw.
 
 ### Specification
 

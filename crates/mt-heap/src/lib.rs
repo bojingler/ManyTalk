@@ -310,8 +310,9 @@ impl SharedHeap {
         // A round that opened before the slot counted as attached does not wait for it: the new
         // handle (which holds no roots yet) waits for that round to end before it may touch the
         // heap. A round opened from now on includes the slot.
+        let mut backoff = handshake::Backoff::new();
         while self.handshake.in_progress() {
-            std::hint::spin_loop();
+            backoff.snooze();
         }
         // A slot that was attached before (in this run or in the saved image) continues its
         // hash stream where it stopped; a fresh slot starts a stream seeded from the image key.
@@ -332,6 +333,7 @@ impl SharedHeap {
             collections_seen: self.collections(),
             stress_count: 0,
             stopping: false,
+            lead_backoff: handshake::Backoff::new(),
             published: std::cell::Cell::new(None),
         }
     }
@@ -929,6 +931,8 @@ pub struct Heap {
     /// Whether this worker holds the world stopped ([`Heap::stop_world`]): it may not allocate,
     /// since it could not collect inside its own round.
     pub(crate) stopping: bool,
+    /// The wait of a requester for leadership while another leads ([`Heap::lead`]).
+    lead_backoff: handshake::Backoff,
     /// What `publish_tlab` last wrote into the chunk table — `(collections_seen, chunk, top)`
     /// of a single allocation frame — so that an unchanged TLAB is not published again.
     pub(crate) published: std::cell::Cell<Option<(u64, usize, usize)>>,
@@ -1067,8 +1071,9 @@ impl Heap {
         self.publish_tlab();
         let mut several = Several(roots);
         self.slot.park(&mut several, self.state.hash_state());
+        let mut backoff = handshake::Backoff::new();
         while !self.shared.handshake.released(epoch) {
-            std::hint::spin_loop();
+            backoff.snooze();
         }
         self.slot.unpark();
         self.refresh();
@@ -1094,11 +1099,14 @@ impl Heap {
         );
         let me = self.worker.0;
         if !self.shared.handshake.try_lead(me) {
-            if !self.park_if_requested(roots) {
-                std::hint::spin_loop();
+            if self.park_if_requested(roots) {
+                self.lead_backoff.reset();
+            } else {
+                self.lead_backoff.snooze();
             }
             return false;
         }
+        self.lead_backoff.reset();
         let slots = self.shared.slots();
         let (epoch, others) = self.shared.handshake.open(me, kind, &slots);
         self.shared.handshake.wait_parked(&others);
@@ -1156,9 +1164,12 @@ impl Heap {
     /// a GC point: no oop may live in a Rust local across this call.
     pub fn stop_world(&mut self, roots: &mut [&mut dyn Roots]) -> WorldStop<'_> {
         let me = self.worker.0;
+        let mut backoff = handshake::Backoff::new();
         while !self.shared.handshake.try_lead(me) {
-            if !self.park_if_requested(roots) {
-                std::hint::spin_loop();
+            if self.park_if_requested(roots) {
+                backoff.reset();
+            } else {
+                backoff.snooze();
             }
         }
         let slots = self.shared.slots();

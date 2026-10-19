@@ -235,7 +235,8 @@ if the 16-core soak shows the lock, with an ADR-007 amendment for the one `unsaf
 **Quiescence handshake** (`Quiescer for Scheduler`, ADR-002): set `QUIESCE` on every worker's
 attention word, request a `Safepoint` epoch, wait until every slot is `PARKED` or `HELD` (step 6);
 each worker, at its next safepoint, flushes the authority caches of the process it runs
-(`AuthorityContext::flush`) and parks — spinning, never sleeping, for the handshake (Evidence);
+(`AuthorityContext::flush`) and parks — spinning, never sleeping, for the handshake (Evidence;
+after 256 looks the waits yield their thread, amendment at M4's close);
 parked processes have their caches flushed at `park` (cheap, and it removes a case). Filtering by
 affected principal is an optimisation the soak may add.
 
@@ -2870,6 +2871,19 @@ needed: the page is unchanged.
    generation check when the timer fires, or a removal from the heap.
 2. **A clock flag.** Should `manytalk run` offer the virtual clock (`--virtual-clock`), so that a
    program that sleeps replays its whole interleaving from its seed, as under `manytalk test`?
+
+## Amendment (M4 close, 2026-10-19): the handshake's waits yield after spinning
+
+A.2's waiters — a worker parked at a safepoint until the round's release, the leader until every
+other worker is parked and again until each has left `PARKED`, a requester until it may lead, an
+idle worker until no leader holds it — spin 256 looks (`mt_heap::handshake::Backoff::SPINS`)
+and then yield their thread between looks; nobody sleeps. A round still completes within the spin
+on a machine where every worker has a core, so the Evidence's latency holds; on one with more
+runnable threads than cores the yield lets the thread a round waits for back onto a core, where
+fourteen spinning waiters kept it off before (ADR-018 "Implementation notes (integrator, M4
+close)": a test that stops the world for every claim ran six times slower under 32 busy loops and
+timed out now and then, two soaks at once stalled). The idle loop and the versioned cell's hold
+wait yield the same way.
 
 ## Open questions
 

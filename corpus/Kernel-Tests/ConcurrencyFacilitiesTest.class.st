@@ -346,9 +346,11 @@ ConcurrencyFacilitiesTest >> testRegionsOfForgottenChildrenRetire [
 	"ADR-018 G.3: each child below allocates, so each creates its own region; once settled and
 	forgotten its region retires in a batch, which starts when the forgotten processes reach 256
 	or an eighth of the live regions, whichever is more. So 1000 children in rounds of 50 keep the
-	live regions within a batch and a round of where they were — not 1000 above them while a batch
-	is 256, as in a plain run of the suite. A long soak keeps the regions G.3 leaves alone — units
-	in escrow, shared storage — so its batches grow with them, and the bound with the batch."
+	live regions within two batches and a round of where they were — not 1000 above them while a
+	batch is 256, as in a plain run of the suite. Two: a batch whose worker the system deschedules
+	(a machine with more runnable threads than cores) holds the next one back until the pending
+	pids reach twice the threshold. A long soak keeps the regions G.3 leaves alone — units in
+	escrow, shared storage — so its batches grow with them, and the bound with the batch."
 	| before highest batch |
 	before := self liveRegions.
 	highest := (1 to: 20) inject: before into: [ :peak :round |
@@ -358,7 +360,7 @@ ConcurrencyFacilitiesTest >> testRegionsOfForgottenChildrenRetire [
 		peak max: self liveRegions ].
 	batch := 256 max: highest // 8.
 	self
-		assert: highest - before < (batch + 150)
+		assert: highest - before < (batch * 2 + 150)
 		description: 'live regions before ', before printString, ', highest ', highest printString
 ]
 
@@ -382,9 +384,11 @@ ConcurrencyFacilitiesTest >> testUnitsLeftSealedAndDiscardsRetireWithTheirOwners
 	and never dissolved, or claimed from its producer and never unsealed — retires once the child
 	is forgotten, since only its owner could unseal it, and every managed discard (a result its
 	receiver abandoned once it was ready) retires too. So 30 rounds of 20 of each keep the live
-	regions within a batch and a round of where they were — each child here leaves up to two
-	regions, its home and its unit, so a batch of forgotten pids holds up to twice as many regions
-	— where every round left about 60 regions behind before. A unit's descriptor answers isSealed as
+	regions within two batches and a round of where they were — each child here leaves up to two
+	regions, its home and its unit, so a batch of forgotten pids holds up to twice as many regions,
+	and a batch whose worker the system deschedules holds the next one back until the pending pids
+	reach twice the threshold (testRegionsOfForgottenChildrenRetire) — where every round left about
+	60 regions behind before. A unit's descriptor answers isSealed as
 	it did before its region retired."
 	| before highest batch var kept |
 	before := self liveRegions.
@@ -411,7 +415,7 @@ ConcurrencyFacilitiesTest >> testUnitsLeftSealedAndDiscardsRetireWithTheirOwners
 		peak max: self liveRegions ].
 	batch := 256 max: highest // 8.
 	self
-		assert: highest - before < (batch * 2 + 200)
+		assert: highest - before < (batch * 4 + 200)
 		description: 'live regions before ', before printString, ', highest ', highest printString.
 	self assert: kept isSealed.
 	self assert: kept region isSealed

@@ -150,7 +150,9 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
   4096; ADR-018 A.5), which bound the leases and the structured operations alive at once;
   `--timeout S` bounds one test by the wall clock (no limit by default in reference mode: a
   parked test is reported as `deadlock: parked at #x waiting for #y` at once and a runaway one
-  exhausts the step budget).
+  exhausts the step budget); what a test that did not settle left running is cancelled before the
+  next seed, and the test's remaining seeds are skipped should some of it outlive the cancellation
+  by the time limit (`docs/conformance.md`).
 - **Parallel mode (ADR-011 A.2, M2 slice 2).** `--parallel` (or `--workers N`) runs N worker
   threads — default cores − 1 — over one shared heap: per-worker TLABs, a stop-the-world
   collector under the safepoint handshake, per-worker deques with batch stealing, spawns handed

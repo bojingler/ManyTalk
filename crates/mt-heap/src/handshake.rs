@@ -12,7 +12,8 @@
 //!    until each is `PARKED` (the worker published its roots and parks) or `HELD` (the slot was
 //!    `IDLE`, a managed wait with its roots already published; the leader takes it so it cannot
 //!    wake mid-round). Workers spin at the safepoint, never sleep (Evidence of ADR-011: parking
-//!    costs 30–100× and has a millisecond tail).
+//!    costs 30–100× and has a millisecond tail) — after [`Backoff::SPINS`] looks they yield their
+//!    thread between looks (see [`Backoff`]).
 //! 3. The leader does its work — the collector traces every lent root set —, clears the
 //!    attention bits, restores `HELD` slots to `IDLE`, stores `released = epoch`, waits until
 //!    nobody is `PARKED` any more and drops leadership.
@@ -50,6 +51,42 @@ pub(crate) const DETACHED: u32 = 4;
 
 /// No requester holds leadership.
 const NO_LEADER: u32 = u32::MAX;
+
+/// The waits of a round (ADR-011 A.2): a round completes in about a microsecond (the spike's
+/// 1.4 µs across 16 workers), so a waiter spins first — [`SPINS`](Backoff::SPINS) looks — and
+/// then yields its thread between looks, never sleeping. On a machine with more runnable threads
+/// than cores the thread a round waits for may be off its core, and every waiter spinning on its
+/// own keeps it off: a test that stops the world for every claim timed out in an overloaded soak
+/// (M4's close, 2026-10-19: over 10 s a seed, 0.05 s on a quiet machine). The idle loop and the
+/// versioned cell's hold wait (`mt_authority`) yield the same way.
+#[derive(Debug, Default)]
+pub(crate) struct Backoff {
+    looks: u32,
+}
+
+impl Backoff {
+    /// Looks spent spinning before a waiter yields.
+    pub(crate) const SPINS: u32 = 256;
+
+    pub(crate) fn new() -> Backoff {
+        Backoff { looks: 0 }
+    }
+
+    /// One more look: a spin hint while the budget lasts, a yield of the thread afterwards.
+    pub(crate) fn snooze(&mut self) {
+        if self.looks < Self::SPINS {
+            self.looks += 1;
+            std::hint::spin_loop();
+        } else {
+            std::thread::yield_now();
+        }
+    }
+
+    /// Back to spinning: the wait is over.
+    pub(crate) fn reset(&mut self) {
+        self.looks = 0;
+    }
+}
 
 /// What a round does besides stopping the world.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,12 +227,13 @@ impl WorkerSlot {
     /// Leaves `IDLE`: spins while a leader holds the slot (`HELD`), then `RUNNING` and the
     /// roots are taken back.
     pub(crate) fn wake(&self) {
+        let mut backoff = Backoff::new();
         while self
             .state
             .compare_exchange(IDLE, RUNNING, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
-            std::hint::spin_loop();
+            backoff.snooze();
         }
         self.unlend();
     }
@@ -284,6 +322,7 @@ impl Handshake {
 
     /// Waits until every slot in `others` is parked or held (an idle slot is taken by CAS).
     pub(crate) fn wait_parked(&self, others: &[&WorkerSlot]) {
+        let mut backoff = Backoff::new();
         for s in others {
             loop {
                 match s.state.load(Ordering::Acquire) {
@@ -296,7 +335,7 @@ impl Handshake {
                             break;
                         }
                     }
-                    _ => std::hint::spin_loop(),
+                    _ => backoff.snooze(),
                 }
             }
         }
@@ -312,9 +351,10 @@ impl Handshake {
                 .compare_exchange(HELD, IDLE, Ordering::AcqRel, Ordering::Acquire);
         }
         self.released.store(epoch, Ordering::Release);
+        let mut backoff = Backoff::new();
         for s in others {
             while s.state.load(Ordering::Acquire) == PARKED {
-                std::hint::spin_loop();
+                backoff.snooze();
             }
         }
         self.leader.store(NO_LEADER, Ordering::Release);

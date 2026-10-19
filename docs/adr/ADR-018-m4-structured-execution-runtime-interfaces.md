@@ -3695,9 +3695,10 @@ process (2.9× before), and an invocation costs 0.54 µs on one parallel worker 
   kept); the forgotten count is published per worker in steps of 32 (the retirement threshold is
   approximate; a forced batch takes whatever is pending); the counters every spawn, pick and
   settlement writes and each worker's deque sit alone on 128-byte lines; one retirement batch
-  runs at a time (a forced one waits for it); a parallel-mode pass of an unscripted checkpoint
-  (`Scheduler::pass_if_unscripted`, from `Checkpoint reach:` before the process's name and frame are
-  worked out) meets its name in the worker's own log, writes the shared arrival epoch only when it
+  runs at a time (a forced one waits for it) — *amended at M4's close*: one more per further
+  threshold of pending pids, see "Implementation notes (integrator, M4 close)"; a parallel-mode
+  pass of an unscripted checkpoint (`Scheduler::pass_if_unscripted`, from `Checkpoint reach:`
+  before the process's name and frame are worked out) meets its name in the worker's own log, writes the shared arrival epoch only when it
   changes and keeps a per-worker copy of the spelling.
 - **Leases.** A settling child or invocation returns its leases by its own pid
   (`Interpreter::return_all_of`) instead of looking it up in its record, and the lease table keeps
@@ -3878,3 +3879,55 @@ under the lease stays refused, with `Violation::PlanUnderLease`'s message.
 
 **WS-C5's question 2** (`TestRunner isolated`: a `Task` owns each test's scope, so a cancelled
 test is recorded as an error and the run goes on) is the owner's to prefer; as built until then.
+
+## Implementation notes (integrator, M4 close: the overloaded soak, 2026-10-19)
+
+The stage-4 gate's 1000-seed soak passed but for `RuntimeTablesTest >>
+testDefinitionsAndInterningInterleave` (seeds 137, 319 and 636, a bare "Assertion failed"). A
+reproduction ran two soaks of the selection at once on the 16 cores, 30 worker threads and a load
+near 100, and found four more things, none of them a matrix row:
+
+1. **A timed-out seed's processes kept running.** `manytalk test` shares one session across every
+   test and seed, and a test whose process did not settle — a timeout, a deadlock, an exhausted
+   step budget — left its processes where they were. `ConcurrencyFacilitiesTest >>
+   testUnitsLeftSealedAndDiscardsRetireWithTheirOwners` stops the world for every claim and
+   managed discard (about 1800 times a seed). Under the load one seed passed the 10 s limit, its
+   processes went on stopping the world beside the next seed, the next one timed out too, and the
+   pile grew faster than it drained: both runs spun for two hours in `Heap::quiesce` and
+   `Handshake` without printing a line. With a short `--timeout` on a quiet machine the effect is
+   visible as failing seeds in clusters. Now the runner cancels what such a test left — its own
+   process and every independent child started after it (`Ledger::request_cancel_since`, actor
+   messages excepted), §8.1: delivered at each process's next cancellation point, `ensure:` blocks
+   running — and runs them for the test's time limit again; should some still live then, the
+   test's remaining seeds are not run and its message says so (`crates/manytalk/src/test.rs`).
+2. **The handshake's waits never yielded.** ADR-011 A.2's waiters spin and never sleep, which is
+   right while every worker has a core. With more runnable threads than cores the thread a round
+   waits for may be off its core, and the waiters spinning on theirs keep it there: under 32
+   busy loops the test above took 0.3 s a seed and timed out now and then (0.05 s on a quiet
+   machine). The waits — a parked worker's, the leader's for the parked ones and for their
+   release, a requester's for leadership, an idle worker's wake — now spin 256 looks and then
+   yield the thread between looks, as the idle loop and the versioned cell's hold wait already
+   did (`mt_heap::handshake::Backoff`; ADR-011 amended). Under the same busy loops the test passed
+   1000 seeds; on a quiet machine the stage-2 to stage-4 concurrency selection and G.5's criterion
+   case (10 µs bodies: about 10× on 15 workers, 0.6 µs per invocation on one) time as before.
+3. **A retirement batch held the next one back while its worker was away.** Batches run one at
+   a time (slice A7.3) and take about 16 µs; under the busy loops the system descheduled a
+   batch's worker for up to 21 ms, every other worker skipped its batch meanwhile, and
+   `testRegionsOfForgottenChildrenRetire` saw 449 to 749 live regions where it allows a batch and
+   a round (406). G.3 is amended: while a batch runs another may start once the pending pids reach
+   twice the threshold, and one more per further threshold (`Interpreter::retire_settled`); a
+   forced batch still runs alone. A stalled worker now holds retirement back by a threshold, not
+   for as long as it is away, and both retirement tests allow for one batch held back that way —
+   two batches and a round, or four and a round where every child leaves two regions — which
+   still tells retirement from the leak they guard against (a region per child, 1000 and 1800).
+4. **A test's own race.** `ActorTest >> testRejectingMailboxRefusesWhenFull` sent its last
+   message to the rejecting mailbox of capacity 1 and settled the actor at once with requests:
+   until that message's turn started a request was refused, as C-6-007 requires, and nothing
+   handled the `MailboxFull`. It now waits for the message in the log.
+
+`RuntimeTablesTest >> testDefinitionsAndInterningInterleave` is not explained: the reproductions
+never reached it (16,000 filtered seeds and 200 instrumented suite runs passed), and the code it
+exercises — interning under the world's symbol lock, class publication with the world stopped,
+the class table — was re-read without finding a fault. Its assertions now say what they saw, so
+a recurrence names the check; the gate re-run at M4's close records whether it recurs.
+

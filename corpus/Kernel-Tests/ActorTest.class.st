@@ -525,7 +525,9 @@ ActorTest >> childCount [
 ActorTest >> testRejectingMailboxRefusesWhenFull [
 	"C-6-007 (without a transfer, A4.4 adds it): a full rejecting mailbox signals MailboxFull
 	before acceptance — nothing is accepted, the ledger is as it was — and admits again once a
-	queued message's turn started (Companion §3.1–3.2)."
+	queued message's turn started (Companion §3.1–3.2). The last message is awaited in the log,
+	not by settle:'s requests: until its turn starts it fills the capacity of 1, and a request sent
+	meanwhile is refused as well."
 	| log flag recorder before |
 	log := self newLog.
 	flag := SharedStorage size: 1 initial: 0.
@@ -541,7 +543,7 @@ ActorTest >> testRejectingMailboxRefusesWhenFull [
 	self waitUntil: [ (self entriesOf: log) includes: #queued ].
 	self settle: recorder.
 	recorder send: #note: with: #admitted.
-	self settle: recorder.
+	self waitUntil: [ (self entriesOf: log) includes: #admitted ].
 	self assert: #(#holdStarted #holdEnded #queued #admitted) equals: (self entriesOf: log) asArray
 ]
 

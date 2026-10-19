@@ -73,14 +73,35 @@ RuntimeTablesTest >> testDefinitionsAndInterningInterleave [
 	interning := (1 to: 2) collect: [ :k |
 		[ RuntimeTablesTest intern: 10 namesAfter: prefix into: cells from: (k - 1) * 20 + 1 ] future ].
 	interning do: [ :f | self assert: 10 equals: f value ].
-	definitions do: [ :f | | class |
-		class := ValueObject subclasses detect: [ :each | each name == f value ] ifNone: [ nil ].
-		self assert: class notNil.
-		self assert: class class superclass == ValueObject class.
-		self assert: (ValueObject class subclasses includes: class class).
-		self assert: (RuntimeDiagnostics classTableIncludes: class) ].
+	definitions do: [ :f | | name class |
+		name := f value.
+		class := ValueObject subclasses detect: [ :each | each name == name ] ifNone: [ nil ].
+		self
+			assert: class notNil
+			description: 'no subclass of ValueObject is named ' , name printString , ' (',
+				(ValueObject subclasses select: [ :each | each name = name ]) size printString,
+				' spelled so)'.
+		self
+			assert: class class superclass == ValueObject class
+			description: 'the metaclass of ' , name printString , ' inherits from ',
+				class class superclass printString.
+		self
+			assert: (ValueObject class subclasses includes: class class)
+			description: 'ValueObject class does not list the metaclass of ' , name printString.
+		self
+			assert: (RuntimeDiagnostics classTableIncludes: class)
+			description: 'the class table lacks ' , name printString ].
 	1 to: 10 do: [ :i |
-		1 to: 2 do: [ :k |
-			self assert: (prefix , i printString) asSymbol == (cells at: (k - 1) * 20 + (2 * i) - 1).
-			self assert: (prefix , i printString) asSymbol == (cells at: (k - 1) * 20 + (2 * i)) ] ]
+		1 to: 2 do: [ :k | | expected interned compiled |
+			expected := (prefix , i printString) asSymbol.
+			interned := cells at: (k - 1) * 20 + (2 * i) - 1.
+			compiled := cells at: (k - 1) * 20 + (2 * i).
+			self
+				assert: expected == interned
+				description: 'asSymbol answered ' , interned printString , ' for ',
+					expected printString , ' (equal: ' , (expected = interned) printString , ')'.
+			self
+				assert: expected == compiled
+				description: 'the compiler answered ' , compiled printString , ' for ',
+					expected printString , ' (equal: ' , (expected = compiled) printString , ')' ] ]
 ]

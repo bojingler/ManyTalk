@@ -635,7 +635,11 @@ so busy loops cannot hang a single-worker run. When every process is parked and 
 script is incomplete the runner fails the test with `error` and the message
 `deadlock: parked at #x waiting for #y` built from `ScheduleProgress::remaining`; without a
 script, all-parked with the test not finished is reported as `deadlock` too. In parallel mode a
-per-test wall-clock timeout (default 10 s) yields `error: timeout`.
+per-test wall-clock timeout (default 10 s) yields `error: timeout`. A test whose process did not
+settle — a timeout, a deadlock, an exhausted step budget — has what it left cancelled: its own
+process and every independent child started after it, run once more for the time limit so they
+settle before the next seed; should some still live, the test's remaining seeds are not run and
+its message says so (ADR-018 "Implementation notes (integrator, M4 close)").
 
 **Both orders exercised.** Each order is a test method that claims the row and asserts
 `script isComplete` through `runSchedule:during:`; the row is `passing` only when every method

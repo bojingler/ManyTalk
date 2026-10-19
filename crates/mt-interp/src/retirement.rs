@@ -23,8 +23,13 @@
 //! reclaims since the last scan of actor regions reach at least [`ACTOR_BATCH`] and a sixteenth —
 //! so a batch's one pass over the live regions costs at most eight region visits per forgotten
 //! process (sixteen per reclaimed actor), and the regions waiting for a batch stay a bounded share
-//! of the live ones. The live regions include those G.3 never retires — units in escrow, shared
-//! regions — so a long run that keeps many of them has larger batches. The executor asks at every
+//! of the live ones. One batch runs at a time while the backlog is under two thresholds, and one
+//! more per further threshold: a worker the system deschedules in the middle of a batch (a machine
+//! with more runnable threads than cores) holds the next batch back only until the backlog has
+//! doubled, not for as long as it is away. Batches running side by side take disjoint pids, and a
+//! region two of them list retires once (`AuthorityTables::retire` re-reads it under the write
+//! lock). The live regions include those G.3 never retires — units in escrow, shared regions — so
+//! a long run that keeps many of them has larger batches. The executor asks at every
 //! scheduling decision (a few relaxed loads while nothing is due; the asking worker publishes its
 //! own forgotten pids first, `Scheduler::forgotten_count`) and forces a batch whenever a host
 //! forgets a process, so `manytalk test` retires at every test's end.
@@ -35,7 +40,7 @@
 //! they did; freed footprint ids keep their validity. `ledgerCounts`' `regions` counts the live
 //! regions.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use mt_core::ActorId;
 
@@ -46,6 +51,9 @@ pub const PROCESS_BATCH: usize = 256;
 
 /// The fewest actor reclaims that start a batch of their own.
 pub const ACTOR_BATCH: u64 = 16;
+
+/// [`RetirementState`]'s running count while a forced batch runs alone.
+const EXCLUSIVE: usize = usize::MAX;
 
 /// The session's retirement bookkeeping, in the shared `World`.
 #[derive(Debug)]
@@ -61,10 +69,12 @@ pub struct RetirementState {
     retired: AtomicU64,
     /// Batches run in this session.
     batches: AtomicU64,
-    /// Whether a worker runs a batch now: one batch at a time (ADR-018 G.4, WS-A7 slice A7.3 —
-    /// with fifteen workers settling a million invocations a second, workers that all found a
-    /// batch due took the slot table's shard locks in turn, each batch finding little left).
-    running: AtomicBool,
+    /// The batches running now — one at a time while the backlog is under two thresholds (ADR-018
+    /// G.4, WS-A7 slice A7.3: with fifteen workers settling a million invocations a second,
+    /// workers that all found a batch due took the slot table's shard locks in turn, each batch
+    /// finding little left), one more per further threshold — or [`EXCLUSIVE`] while a forced
+    /// batch runs.
+    running: AtomicUsize,
 }
 
 impl Default for RetirementState {
@@ -75,7 +85,7 @@ impl Default for RetirementState {
             scanned_reclaims: AtomicU64::new(0),
             retired: AtomicU64::new(0),
             batches: AtomicU64::new(0),
-            running: AtomicBool::new(false),
+            running: AtomicUsize::new(0),
         }
     }
 }
@@ -113,21 +123,40 @@ impl Interpreter {
         if !due {
             return 0;
         }
-        // One batch at a time: a batch due meanwhile is another worker's — or this one's next
-        // look —, except a forced one (a host forgetting a process), which waits for the running
-        // batch and then runs its own.
-        while state.running.swap(true, Ordering::Acquire) {
-            if !force {
-                return 0;
+        if force {
+            // A host forgetting a process: the batches running finish first, then this one runs
+            // alone, so every region pending when it began has retired when it returns.
+            while state
+                .running
+                .compare_exchange(0, EXCLUSIVE, Ordering::Acquire, Ordering::Relaxed)
+                .is_err()
+            {
+                std::thread::yield_now();
             }
-            std::thread::yield_now();
+            let retired = self.retirement_batch(pending, reclaimed, reclaims);
+            state.running.store(0, Ordering::Release);
+            return retired;
+        }
+        // One batch at a time while the backlog is under two thresholds — a batch due meanwhile is
+        // the running one's, or this worker's next look —, one more per further threshold, so
+        // the backlog a descheduled batch leaves behind starts a batch of its own (see the module
+        // documentation). Never beside a forced batch.
+        let allowed = (pending / state.process_threshold.load(Ordering::Relaxed).max(1)).max(1);
+        if state
+            .running
+            .try_update(Ordering::Acquire, Ordering::Relaxed, |n| {
+                (n < allowed).then_some(n + 1)
+            })
+            .is_err()
+        {
+            return 0;
         }
         let retired = self.retirement_batch(pending, reclaimed, reclaims);
-        state.running.store(false, Ordering::Release);
+        state.running.fetch_sub(1, Ordering::Release);
         retired
     }
 
-    /// One retirement batch (the caller holds the batch flag).
+    /// One retirement batch (the caller counted itself in `running`).
     fn retirement_batch(&self, pending: usize, reclaimed: u64, reclaims: u64) -> usize {
         let state = &self.world.retirement;
         let mut pids = Vec::with_capacity(pending);
