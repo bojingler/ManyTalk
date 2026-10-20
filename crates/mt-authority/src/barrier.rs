@@ -84,6 +84,15 @@ pub enum AccessFault {
     /// slice WS-T1.1's round-1 refusal of region-0 writes ("region 0 inside transactions arrives
     /// with WS-T2.2", R) — so ordinary execution never meets it.
     TransactionEffect(&'static str),
+    /// The attempt the access belongs to must retry (§16.3, §16.5; ADR-019 B.6, B.9): its mode
+    /// answered a [`ModeFault::Conflict`] — a read that could not be made consistent (D.3). It is
+    /// internal conflict recovery, never an application exception: the interpreter's
+    /// `raise_fault` turns it into the attempt's retry (`Interpreter::retry_attempt` with
+    /// `RetryWait::None`, slice WS-T1.2), never into a re-execution of the access, which would
+    /// re-read the same inconsistent view, and never into a signal. Only an attempt's mode
+    /// answers it, and in round 1 no slot access does (region-0 reads inside an attempt are plain
+    /// loads until WS-T2.2, ADR-019 R), so ordinary execution never meets it.
+    Conflict(crate::tm::Conflict),
 }
 
 /// The outcome of a barrier miss.
@@ -374,17 +383,19 @@ pub fn validate_store(
 }
 
 /// The barrier's outcome for a mode's refusal (ADR-019 A.5). `Plain` refuses no slot access, so
-/// in ordinary execution none of these arms is reached. A conflict re-executes the instruction as
-/// a refill does: provisional until the slices that let a slot access conflict — region 0 under
-/// its orecs, WS-T2.2 — settle how the step meets the attempt's retry (round 1 makes region-0
-/// slot reads inside an attempt plain loads, ADR-019 R).
+/// in ordinary execution none of these arms is reached. A conflict is the attempt's retry
+/// ([`AccessFault::Conflict`], which the interpreter's `raise_fault` turns into
+/// `Interpreter::retry_attempt`; ADR-019 B.6, slice WS-T1.2), never [`Denied::Retry`]: that
+/// re-executes the instruction, as an authority refill needs, and would re-read the same
+/// inconsistent view. No slot access conflicts before WS-T2.2 (round 1 makes region-0 slot reads
+/// inside an attempt plain loads, ADR-019 R), which needs nothing more here.
 #[inline]
 fn denied(fault: ModeFault) -> Denied {
     match fault {
         ModeFault::Access(f) => Denied::Fault(f),
         // A cell is no slot: the barrier never names one.
         ModeFault::Cell(_) => Denied::Fault(AccessFault::NoSuchSlot),
-        ModeFault::Conflict(_) => Denied::Retry,
+        ModeFault::Conflict(conflict) => Denied::Fault(AccessFault::Conflict(conflict)),
     }
 }
 

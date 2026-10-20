@@ -3,7 +3,8 @@ behind one access barrier, the bearer SharedReference (read-write or read-only),
 SharedStorageControl, and the preliminary shareability assessment Object >>
 boundaryAssessmentFor:mode: (Companion §5). Every stored value is boundary validated for repeated
 sharing; every read and write is one linearizable event; compound operations over several cells
-are unsynchronised until atomic: (M5). From stage 4 the manager may lend the whole storage
+are atomic only inside Transaction atomic:, whose commit publishes them at once (M5, ADR-019
+D.3-D.5). From stage 4 the manager may lend the whole storage
 (SharedStorageControl >> footprint, ADR-018 B.5; failing until WS-A6). On the cells, two disciplined structures whose facades are
 process-owned and whose SharedReference is what crosses: SharedDictionary (one writer by
 convention, any number of readers; buckets of immutable SharedDictionaryEntry chains, so a

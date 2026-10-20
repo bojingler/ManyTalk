@@ -7,6 +7,15 @@
 //! process that ends fatally inside an attempt, rolled back by its settlement (B.7); and
 //! F-34.3-010's leg that the image cannot reach — a non-local return through an activation the
 //! abort discarded signals `CannotReturn` (C.5, §17.4). The image is built once per test binary.
+//!
+//! Slice WS-T1.2's internal retry (B.6, B.9, D.3–D.6): a retry drops the attempt's frames above
+//! the boundary without their `ensure:` and `ifCurtailed:` blocks and leaves the boundary at its
+//! retry point outside any attempt; consecutive retries keep the transaction's age, count their
+//! retries and back off min(2ᵏ, 64) yields each; a retry's rollback over a large undo log, read
+//! set and redo buffer allocates nothing (the guard is armed); and processes that conflict
+//! through `sharedAt` and `sharedAtPut`, preempted inside their attempts by the reference
+//! executor, never meet a held orec (D.6: `wait_for_hold` asserts it in debug builds) and lose no
+//! update.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -17,11 +26,12 @@ use mt_boot::{
 };
 use mt_core::{AttemptId, Oop, Pid, WorkerId};
 use mt_heap::{Heap, HeapConfig, Roots};
+use mt_interp::transactions::backoff_yields;
 use mt_interp::{
     CompileRequest, CompletionFailure, Executor, Host, HostError, Interpreter, PrimitiveRegistry,
     Run, Step, ValueSemantics, VmError,
 };
-use mt_process::{FrameKind, Process, Termination};
+use mt_process::{AtomicPhase, FrameKind, Marker, NativeKind, Process, RetryWait, Termination};
 use mt_sched::{Mode, Scheduler};
 use mt_values::Values;
 
@@ -179,12 +189,23 @@ impl Session {
 
     /// Compiles `source` and admits a process running it on `nil`, without running it.
     fn admit(&mut self, source: &str) -> Pid {
+        let process = self.spawn(source);
+        self.admit_process(process)
+    }
+
+    /// Compiles `source` and creates a process running it on `nil`, outside the scheduler: the
+    /// test steps it itself (`step_until`) and admits it afterwards (`admit_process`). Nothing
+    /// else may run meanwhile, since only its own steps root it.
+    fn spawn(&mut self, source: &str) -> Process {
         let method = self.compile(source);
         let nil = self.interp.nil();
-        let process = self
-            .interp
+        self.interp
             .spawn(&mut self.heap, nil, method, &[])
-            .expect("spawn");
+            .expect("spawn")
+    }
+
+    /// Admits a process the test created with `spawn` and may have stepped.
+    fn admit_process(&mut self, process: Process) -> Pid {
         Executor::new(&mut self.interp, &mut self.heap)
             .admit(process)
             .expect("admitted")
@@ -442,6 +463,224 @@ fn a_return_through_an_activation_the_abort_discarded_is_cannot_return() {
     // out; once the settled process is forgotten nothing does, and the collection clears nothing.
     Executor::new(&mut s.interp, &mut s.heap).forget(pid);
     assert_eq!(s.collect(), 0);
+}
+
+fn int(v: i64) -> Oop {
+    Oop::small_integer(v).expect("a SmallInteger")
+}
+
+/// Steps `process`, which the test created outside the scheduler (`Session::spawn`), until `done`
+/// holds; a step that parks, settles or fails ends the test.
+fn step_until(s: &mut Session, process: &mut Process, done: impl Fn(&Process) -> bool) {
+    for _ in 0..1_000_000 {
+        if done(process) {
+            return;
+        }
+        match s.interp.step(&mut s.heap, process) {
+            Step::Continue | Step::Yield => {}
+            other => panic!("the stepped process ended: {other:?}"),
+        }
+    }
+    panic!("the stepped process never reached the state")
+}
+
+/// The frames above the boundary of `process`'s attempt whose cleanup has not run.
+fn pending_cleanups(process: &Process) -> usize {
+    let attempt = process.attempt.as_ref().expect("inside an attempt");
+    let boundary = process.live_index(attempt.boundary).expect("the boundary");
+    process.frames[boundary + 1..]
+        .iter()
+        .filter(|f| matches!(f.marker, Marker::Unwind { done: false }))
+        .count()
+}
+
+#[test]
+fn a_retry_drops_the_frames_above_the_boundary_without_their_cleanups() {
+    // ADR-019 B.6 steps 1–3 (§16.5: internal recovery "does not itself run application ensure:
+    // blocks"): a process inside an attempt, inside an `ensure:` and an `ifCurtailed:`
+    // activation, is retried. Every frame above the boundary goes and neither cleanup runs; the
+    // record goes with the rollback and its chunks are discarded; the process runs in no attempt,
+    // its boundary frame — no abort boundary now — at the retry point with the transaction's age
+    // and the first retry counted, the operand stack at the frame's base. Requeued, the process
+    // arrives at #atomicRetrying, backs off, runs the block again from its start and commits; the
+    // second attempt's own completion runs `ensure:` once and `ifCurtailed:` never.
+    let mut s = Session::open(1);
+    let mut process = s.spawn(
+        "Transaction atomic: [ Checkpoint reach: #begun. [ [ Checkpoint reach: #inside. 7 ] \
+             ensure: [ Checkpoint reach: #ensureRan ] ] \
+             ifCurtailed: [ Checkpoint reach: #curtailedRan ] ]",
+    );
+    step_until(&mut s, &mut process, |p| {
+        p.attempt.is_some() && pending_cleanups(p) == 2
+    });
+    let attempt = process.attempt.as_ref().expect("inside its attempt");
+    let (id, age) = (attempt.id, attempt.age);
+    let boundary = process.live_index(attempt.boundary).expect("the boundary");
+    assert!(process.frames.len() > boundary + 3);
+    assert_eq!(
+        s.interp
+            .retry_attempt(&mut s.heap, &mut process, RetryWait::None),
+        Step::ModeSwitch
+    );
+    assert_eq!(
+        process.frames.len(),
+        boundary + 1,
+        "nothing above the boundary"
+    );
+    assert_eq!((process.txn, process.attempt.is_none()), (None, true));
+    assert_eq!(process.epoch, 0);
+    assert_eq!(process.frames[boundary].marker, Marker::None);
+    assert_eq!(
+        process.frames[boundary].kind,
+        FrameKind::Native(NativeKind::AtomicBoundary {
+            phase: AtomicPhase::Retry {
+                wait: RetryWait::None,
+                age,
+                retries: 1,
+                yields: None,
+            },
+        })
+    );
+    assert_eq!(process.stack.len(), process.frames[boundary].operand_base());
+    assert_eq!(s.chunks_of(id).0, 0, "no undecided chunk of the attempt");
+    let pid = s.admit_process(process);
+    assert_eq!(s.run(pid), Run::Done(int(7)));
+    let count = |s: &mut Session, name: &str| {
+        s.int(&format!(
+            "RuntimeDiagnostics checkpointTrace count: [ :e | e == #{name} ]"
+        ))
+    };
+    assert_eq!(count(&mut s, "begun"), 2, "the block ran twice");
+    assert_eq!(
+        count(&mut s, "inside"),
+        1,
+        "the first attempt was dropped before it"
+    );
+    assert_eq!(count(&mut s, "ensureRan"), 1, "once, by the second attempt");
+    assert_eq!(count(&mut s, "curtailedRan"), 0);
+    assert_eq!(count(&mut s, "atomicRetrying"), 1);
+    assert_eq!(s.collect(), 0);
+}
+
+#[test]
+fn consecutive_retries_keep_the_transactions_age_and_back_off() {
+    // ADR-019 A.1, B.6 step 3, B.9: every retry begins the next attempt under a fresh id with the
+    // transaction's age — the first attempt's id, which its commit would lock orecs with, older
+    // winning — and one more retry; before it, the k-th consecutive retry yields its worker
+    // min(2^k, 64) times, one step each, with no timer and no sleep. Eight retries in a row, then
+    // the process runs on and commits.
+    let mut s = Session::open(1);
+    let mut process = s.spawn("Transaction atomic: [ 7 ]");
+    step_until(&mut s, &mut process, |p| p.attempt.is_some());
+    let (first, age) = process
+        .attempt
+        .as_ref()
+        .map(|a| (a.id, a.age))
+        .expect("inside its attempt");
+    assert_eq!(first, age, "a first attempt is its own age");
+    let mut previous = first;
+    for k in 1..=8u32 {
+        assert_eq!(
+            s.interp
+                .retry_attempt(&mut s.heap, &mut process, RetryWait::None),
+            Step::ModeSwitch
+        );
+        let mut yields = 0u32;
+        while process.txn.is_none() {
+            match s.interp.step(&mut s.heap, &mut process) {
+                Step::Yield => yields += 1,
+                Step::Continue => {}
+                other => panic!("retry {k}: {other:?}"),
+            }
+        }
+        assert_eq!(yields, 2u32.pow(k).min(64), "the backoff of retry {k}");
+        assert_eq!(yields, u32::from(backoff_yields(k)));
+        let attempt = process.attempt.as_ref().expect("the next attempt");
+        assert_eq!((attempt.age, attempt.retries), (age, k));
+        assert!(attempt.id > previous, "a fresh id");
+        assert_eq!(process.txn, Some(attempt.id));
+        assert_eq!(process.epoch, attempt.id.0);
+        previous = attempt.id;
+    }
+    let pid = s.admit_process(process);
+    assert_eq!(s.run(pid), Run::Done(int(7)));
+    assert_eq!(
+        s.int("RuntimeDiagnostics checkpointTrace count: [ :e | e == #atomicRetrying ]"),
+        8
+    );
+    assert_eq!(s.heap.open_attempt(), None);
+    assert_eq!(s.collect(), 0);
+}
+
+#[test]
+fn a_retrys_rollback_over_large_logs_allocates_nothing() {
+    // ADR-019 B.6 step 2, B.7 (§27.6.8): an attempt writes an Array older than it and a
+    // SharedStorage's cells — 4 200 of each, more than the 4 096 entries a log keeps the capacity
+    // of — reading every cell first; once its logs are complete, the retry's rollback replays the
+    // undo log and drops the read set and the redo buffer inside a `NoAllocZone` (the debug guard
+    // panics on an allocation there), and puts nothing back in the cells, which the attempt only
+    // buffered. Admitted, the next attempt writes everything again and commits; no reference into
+    // the discarded chunks is left for the collector to clear. The same, smaller, under collector
+    // stress.
+    for (stress, n) in [(false, 4200usize), (true, 150)] {
+        let mut s = Session::open(5);
+        s.heap.set_gc_stress(stress);
+        let mut process = s.spawn(&format!(
+            "| arr cells | arr := Array new: {n}. cells := SharedStorage size: {n} initial: 0. \
+             Transaction atomic: [ \
+                 1 to: {n} do: [ :i | arr at: i put: (Array with: i). cells at: i put: (cells at: i) + 1 ] ]. \
+             ((arr allSatisfy: [ :x | (x at: 1) isInteger ]) and: [ (1 to: {n}) allSatisfy: [ :i | (cells at: i) = 1 ] ]) \
+                 ifTrue: [ 1 ] ifFalse: [ 0 ]"
+        ));
+        step_until(&mut s, &mut process, |p| {
+            p.attempt
+                .as_ref()
+                .is_some_and(|a| a.census().redo.cells == n && a.undo.len() == n)
+        });
+        let census = process.attempt.as_ref().expect("inside").census();
+        assert_eq!(
+            (census.undo_slots, census.reads.cells, census.redo.cells),
+            (n, n, n),
+            "stress {stress}"
+        );
+        assert_eq!(
+            s.interp
+                .retry_attempt(&mut s.heap, &mut process, RetryWait::None),
+            Step::ModeSwitch
+        );
+        let pid = s.admit_process(process);
+        assert_eq!(s.run(pid), Run::Done(int(1)), "stress {stress}");
+        s.heap.set_gc_stress(false);
+        assert_eq!(s.collect(), 0, "stress {stress}");
+        assert_eq!(s.heap.open_attempt(), None);
+    }
+}
+
+#[test]
+fn conflicting_attempts_never_meet_a_held_orec_under_the_reference_executor() {
+    // ADR-019 D.6, B.8, B.9: four processes increment one SharedStorage cell 25 times each inside
+    // transactions, yielding between the read and the write, so that the reference executor's
+    // seeded preemption interleaves their attempts and their commits conflict through `sharedAt`
+    // and `sharedAtPut`. Every commit is one step: the single worker never meets a held orec
+    // (`wait_for_hold` panics in a debug build if it does), the retries are silent, and no update
+    // is lost. Over twelve seeds, some attempts retried.
+    let mut retried = 0;
+    for seed in 1..=12 {
+        let mut s = Session::open(seed);
+        let total = s.int(
+            "| counter workers | counter := SharedStorage size: 1 initial: 0. \
+             workers := (1 to: 4) collect: [ :w | \
+                 [ 1 to: 25 do: [ :i | Transaction atomic: [ | v | \
+                     v := counter at: 1. Processor yield. counter at: 1 put: v + 1 ] ]. 0 ] future ]. \
+             workers do: [ :each | each value ]. \
+             counter at: 1",
+        );
+        assert_eq!(total, 100, "seed {seed}");
+        retried += s.int("RuntimeDiagnostics checkpointTrace count: [ :e | e == #atomicRetrying ]");
+        assert_eq!(s.heap.open_attempt(), None);
+        assert_eq!(s.collect(), 0, "seed {seed}");
+    }
+    assert!(retried > 0, "the seeds made attempts conflict");
 }
 
 /// The pool threads of a parallel session (ADR-011 A.2): the test thread is worker 0; dropping

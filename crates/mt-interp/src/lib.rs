@@ -79,9 +79,10 @@
 //!   call and calls every primitive's `fun` with no transaction test. Every primitive carries its
 //!   transaction class ([`TxClass`], ADR-019 H.2) and, where its behaviour depends on the mode, a
 //!   second function the attempt's send calls. The [`transactions`] module holds `atomicRun`
-//!   with its boundary frame, the attempt's undo-logging mode, commit and rollback (WS-T1.1), the
-//!   hooks the abort boundary calls ([`TxHooks`], set by `mt_tx::install`) and the signature of
-//!   the retry ([`Interpreter::retry_attempt`], WS-T1.2); the gate is WS-T1.3's.
+//!   with its boundary frame, the attempt's undo-logging mode, commit and rollback (WS-T1.1),
+//!   TL2 over `SharedStorage` cells inside the attempt with its commit and the internal retry
+//!   ([`Interpreter::retry_attempt`], WS-T1.2), and the hooks the abort boundary calls
+//!   ([`TxHooks`], set by `mt_tx::install`); the gate is WS-T1.3's.
 //!
 //! # Hosts
 //!
@@ -167,8 +168,8 @@ pub enum Step {
     /// would be, which a send's step skips. **Internal to the interpreter**: `run_for` and `run`
     /// absorb it and go on, and the public [`Interpreter::step`] answers [`Step::Continue`] for
     /// it, so no caller of those ever sees it. Answered only by the steps that begin or end an
-    /// attempt (`atomicRun`, the boundary's commit, its rollback; from WS-T1.2 on a cancellation
-    /// at a retry point).
+    /// attempt (`atomicRun`, the boundary's commit, its rollback; since WS-T1.2 the retry, whose
+    /// rollback leaves the attempt, and the retry point's beginning of the next attempt).
     ModeSwitch,
 }
 
@@ -698,6 +699,11 @@ pub struct Interpreter {
     /// entry calls the reservation, the abort boundary the export and the reconstruction; without
     /// hooks `atomicRun` fails into its method body.
     pub(crate) tx_hooks: Option<transactions::TxHooks>,
+    /// The wait of a retry that a waiting access inside an attempt asked for (ADR-019 I.3,
+    /// `RetryWait::Grants`; [`transactions::RetryWaitHook`]): WS-A9's in-attempt form installs
+    /// it with [`set_retry_wait`](Self::set_retry_wait); without one such a retry waits for
+    /// nothing beyond its backoff (B.9). Siblings created afterwards share it.
+    pub(crate) retry_wait: Option<transactions::RetryWaitHook>,
     /// Set while a settlement runs: `alloc` asserts against it in debug builds.
     pub(crate) settling: bool,
     pub(crate) registry: PrimitiveRegistry,
@@ -796,7 +802,7 @@ impl Interpreter {
         bigints: Box<dyn BigIntegerOps + Send>,
         host: Box<dyn Host + Send>,
     ) -> Interpreter {
-        Interpreter::over(
+        let mut sibling = Interpreter::over(
             heap,
             Arc::clone(&self.authority),
             Arc::clone(&self.sched),
@@ -808,7 +814,9 @@ impl Interpreter {
             values,
             bigints,
             host,
-        )
+        );
+        sibling.retry_wait = self.retry_wait;
+        sibling
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -839,6 +847,7 @@ impl Interpreter {
             actor_symbols: actors::ActorSymbols::default(),
             failure_encoder,
             tx_hooks,
+            retry_wait: None,
             settling: false,
             registry,
             values,
@@ -925,6 +934,13 @@ impl Interpreter {
     /// The installed transaction hooks, if any.
     pub fn tx_hooks(&self) -> Option<transactions::TxHooks> {
         self.tx_hooks
+    }
+
+    /// Installs the wait of a retry at its retry point for `RetryWait::Grants` (ADR-019 I.3, B.6
+    /// step 3; [`transactions::RetryWaitHook`]), as WS-A9's in-attempt form of the waiting forms
+    /// needs it. Siblings created afterwards share it.
+    pub fn set_retry_wait(&mut self, hook: transactions::RetryWaitHook) {
+        self.retry_wait = Some(hook);
     }
 
     /// Shares another scheduler (the CLI's, configured from its flags).

@@ -661,6 +661,20 @@ primitive, allocation-free) removes the ticket and wakes the next head. `mt-proc
 the tables nor the scheduler; the hook object does. The diagnostics follow an `#access` edge to
 the grants' holders (`AuthorityTables::access_dependency`).
 
+**WS-T1.2 (ADR-019 B.6, B.9, D.3–D.5, built 2026-10-20).** The attempt's mode drives WS-T2.1's TL2:
+`AttemptAccess` reads and writes `SharedStorage` cells through a `tm::Tx` over the record's age,
+read version, read set and redo buffer, and the boundary commits through `Tx::commit` in its own
+step. The shared primitives are generic over the interpreter's `Mode`, so that the mode's access
+over `Process.attempt` is built at the access while the rest of the primitive keeps the record in
+place. A conflict never re-executes an access: the shared primitives and `raise_fault` (for the
+barrier's `AccessFault::Conflict`) call `Interpreter::retry_attempt`, which drops the frames above
+the boundary without their cleanups, rolls back and leaves the boundary frame in its `Retry` phase
+outside any attempt — the phase carries the transaction's age and retry count, the record being
+gone —; the frame's later steps arrive at `#atomicRetrying`, deliver a pending cancellation, back
+off with yields and begin the next attempt. A conflict met while a delivered cancellation unwinds
+the attempt's cleanups ends the attempt as a cancellation instead, which a retry would erase.
+`RetryWait::Grants`'s wait is a hook the in-attempt waiting forms install (`RetryWaitHook`).
+
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at
 once — shared regions, `var` class variables, live-shared lexical cells — needs conflict

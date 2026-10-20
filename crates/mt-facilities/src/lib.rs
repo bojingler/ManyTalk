@@ -9,7 +9,9 @@
 //! (`mt_authority::AccessMode`, `Plain` in ordinary execution: unchanged behaviour) and registers
 //! the waiting forms `sharedAwaitAt` and `sharedAwaitAtPut` and the shared-region rows
 //! `sharedRegionCreate` and `sharedRegionControl` failing into their bodies (WS-A9.2, WS-A9.4);
-//! every row carries its transaction class (`PrimitiveEntry::tx`, H.2).
+//! every row carries its transaction class (`PrimitiveEntry::tx`, H.2). Since slice WS-T1.2 the
+//! rows of `sharedAt` and `sharedAtPut` carry their attempt instantiations (TL2 inside a
+//! transaction, D.3–D.4) as `fun_in_attempt`.
 //!
 //! Specification: §4.9 (globals are shared managed storage), §4.14 (minimum shared-storage
 //! protocol), §4.17–4.20 (transfer units, endpoints, claim, abandonment), §7 (boundary
@@ -71,6 +73,7 @@ mod transfer;
 use mt_bytecode::EffectCategory as E;
 use mt_interp::primitives::PrimFn;
 pub use mt_interp::primitives::{PrimCall, PrimResult, PrimitiveEntry};
+use mt_interp::transactions::InAttempt;
 use mt_interp::{Interpreter, TxClass};
 
 /// Installs the facilities' half of settlement into `interp` (ADR-011 F.2, C.3): the trusted
@@ -101,11 +104,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         TxClass::Forbidden,
         shared::storage_create,
     ),
-    entry("sharedAt", E::ManagedReadWrite, shared::at),
-    // Inside an attempt, round 1 refuses a cell write before effect (slice WS-T1.1's staged
-    // limitation); WS-T1.2 registers `shared::at_put_in`'s attempt instantiation with TL2.
+    // Inside an attempt the cells go through TL2 (ADR-019 D.3–D.4; slice WS-T1.2): the
+    // attempt's instantiations read in its view and buffer the write for its commit.
+    entry("sharedAt", E::ManagedReadWrite, shared::at).in_attempt(shared::at_in::<InAttempt>),
     entry("sharedAtPut", E::ManagedReadWrite, shared::at_put)
-        .in_attempt(mt_interp::transactions::prim_shared_write_staged),
+        .in_attempt(shared::at_put_in::<InAttempt>),
     // The waiting forms (ADR-019 I.2–I.3; slice M5.0: failing into their bodies until WS-A9.2).
     // Inside an attempt they never wait: the at-once rule, else a retry (I.3).
     entry_tx(
@@ -462,8 +465,9 @@ mod tests {
     fn the_rows_of_transactions_fail_into_their_bodies_and_carry_their_classes() {
         // ADR-019 A.7, H.2, O (slice M5.0): the waiting forms and the shared-region rows are
         // registered failing into their method bodies; the facilities' rows carry the classes
-        // of H.2's table, the category's or the exception it lists; one row has a second
-        // function, `sharedAtPut`'s round-1 refusal inside an attempt (slice WS-T1.1).
+        // of H.2's table, the category's or the exception it lists; two rows have a second
+        // function, `sharedAt`'s and `sharedAtPut`'s attempt instantiations over TL2 (slice
+        // WS-T1.2; the waiting forms' is WS-A9's, I.3).
         let mut heap = mt_heap::Heap::new(mt_heap::HeapConfig::default());
         let mut interp = Interpreter::new(&heap);
         let mut process = mt_process::Process::new(
@@ -511,6 +515,6 @@ mod tests {
             .filter(|e| e.fun_in_attempt.is_some())
             .map(|e| e.name)
             .collect();
-        assert_eq!(with_second, ["sharedAtPut"]);
+        assert_eq!(with_second, ["sharedAt", "sharedAtPut"]);
     }
 }

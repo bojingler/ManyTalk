@@ -12,8 +12,8 @@
 //!   `Process.txn` once and loops the steps of that mode, re-dispatching on
 //!   [`Step::ModeSwitch`], which entry, commit and rollback answer. `send_in::<Plain>` calls a
 //!   primitive's `fun` with no transaction test; `send_in::<InAttempt>` calls its
-//!   `fun_in_attempt` when it has one — the reflective and builder stores (C.5) and the staged
-//!   refusal of shared cells below.
+//!   `fun_in_attempt` when it has one — the reflective and builder stores (C.5) and, since
+//!   WS-T1.2, the shared cells' accesses through TL2 (below).
 //! - **Entry** (B.4) by `atomicRun` ([`prim_atomic_run`]): the reporting reservation
 //!   ([`TxHooks::reserve_failure`]), the record (`mt_process::Attempt`: a fresh id, its age,
 //!   `rv := GVC`, the code epoch, the entry checkpoint, a fresh `Process.epoch`), the boundary
@@ -29,8 +29,9 @@
 //! - **The boundary frame** (B.5, B.7, L.2–L.4; `Interpreter::step_atomic_boundary`). The
 //!   unwinder hands it every transfer that leaves the attempt (`Interpreter::unwind`), as it hands
 //!   a scope's exit its own. A normal return and every valid transfer out of the attempt commit:
-//!   `#atomicBeforeCommit`, the commit — with an empty redo buffer, no lock and no tick (D.5) —,
-//!   the chunks relabelled committed, `#atomicCommitted`, then the transfer completes. An `Error`
+//!   `#atomicBeforeCommit`, the commit (D.5; without a shared write no lock and no tick, and since
+//!   WS-T1.2 through TL2), the chunks relabelled committed, `#atomicCommitted`, then the transfer
+//!   completes. An `Error`
 //!   that no handler inside accepts crosses (the handler search ends at the boundary, L.1's rule
 //!   for round 1: any other exception ends its search there and runs its default action inside):
 //!   its in-scope cleanups run, the hook [`TxHooks::export`] reads it before the rollback, the
@@ -50,42 +51,69 @@
 //!   contexts of frames older than it, the non-resumable table, the reserved failure and the
 //!   export.
 //!
+//! # What slice WS-T1.2 builds: TL2 inside attempts, and the internal retry
+//!
+//! - **`SharedStorage` cells through TL2** (D.3–D.5; §16.3, §3.4.1). [`AttemptAccess`] reads a
+//!   cell with `mt_authority::tm::Tx::read` — the attempt's own redo first, a read-set entry at a
+//!   version within its read version, the lazy clock's sample-first extension past it — and
+//!   buffers a write with `Tx::write`, touching no orec before the commit; the facilities'
+//!   `sharedAt` and `sharedAtPut` reach it through their attempt instantiations (the rows'
+//!   `fun_in_attempt`). The holder of an exclusive ordinary grant reads its `Granted` cells
+//!   without a read-set entry and writes them in place under the undo log, which the rollback
+//!   replays (C.2: owner-only for it). An attempt's entry samples its read version with
+//!   `tm::read_version`.
+//! - **The commit** (B.5 step 3, D.5): `Tx::commit` in the boundary's step — no lock and no tick
+//!   for an empty redo buffer, else lock with the transaction's age (older wins, B.9), tick,
+//!   validate, write back, release — and only then the chunks become committed state. B.10's
+//!   code-epoch comparison belongs just before `Tx::commit`, in the same step (tm's contract:
+//!   the caller's); WS-T1.3 adds it there (`Interpreter::commit_code_epoch`).
+//! - **The retry** (B.6, B.9; §16.5, §17.1, §8.7; [`Interpreter::retry_attempt`]): a failed
+//!   commit, a read whose extension failed (`ModeFault::Conflict`, which the shared primitives
+//!   hand over directly and the barrier as `AccessFault::Conflict` through `raise_fault`) and an
+//!   export whose read could not be made consistent (`Export::Retry`) drop every frame above the
+//!   boundary without running an `ensure:` or `ifCurtailed:` block — only native frames' bounded
+//!   `RuntimeCleanup` hooks run —, roll back (the undo log replayed, the read set and redo
+//!   buffer dropped with the record, the entry checkpoint restored, quota credited, the chunks
+//!   discarded) and turn the boundary into its `Retry` phase: outside any attempt it arrives at
+//!   `#atomicRetrying` (a hold parks with nothing tentative), delivers a pending cancellation
+//!   there — the frame pops and the cancellation goes on below it, no further attempt starting
+//!   —, backs off (the k-th consecutive retry yields its worker min(2ᵏ, 64) times:
+//!   [`backoff_yields`]), waits when its [`RetryWait`] asks ([`RetryWaitHook`]) and begins the
+//!   next attempt — a fresh id, the transaction's age, one more retry, no new reservation —
+//!   from the block's start. Nothing of it is visible to the application: no exception, no
+//!   cancellation, no callback (§16.5; F-34.3-090).
+//!
 //! # Staged limitations of round 1 (refusals before effect)
 //!
 //! - **Region 0** (ADR-019 R): a write inside an attempt to a `var` class variable, a class-side
 //!   `var` slot or a region-0 object's slot is refused with `TransactionEffectError`
-//!   ([`REGION_ZERO_STAGED`]); reads are single sequentially consistent loads, untracked. WS-T2.2
-//!   lifts it.
-//! - **`SharedStorage` cells**: a cell write inside an attempt — `at:put:` on a
-//!   `SharedReference`, a holder's `Granted` cell included — is refused with
-//!   `TransactionEffectError` ([`CELL_WRITE_STAGED`], [`prim_shared_write_staged`]); a cell read is
-//!   `Plain`'s versioned read, untracked. WS-T1.2 brings TL2 inside attempts.
+//!   ([`REGION_ZERO_STAGED`]); reads are single sequentially consistent loads, untracked, so an
+//!   attempt may see two of them as of different moments until WS-T2.2 brings them under their
+//!   orecs.
 //! - **Exceptions at the boundary**: only an `Error` crosses; L.1's full rule, the effect gate
 //!   (H.1), `isActive`, `afterCommit:`, `#atomicAbortIntercepted` and code changes dooming
-//!   attempts (B.10) are WS-T1.3's. The retry (B.6, [`Interpreter::retry_attempt`]) is WS-T1.2's.
+//!   attempts (B.10) are WS-T1.3's.
 //! - **The hooks** ([`TxHooks`]) are set by `mt_tx::install`; their bodies there are interim
 //!   (WS-T1.1) until WS-X1.1 writes the export, the reconstruction and the reservation of
 //!   L.3–L.7. Without hooks — an interpreter `mt_tx::install` never saw — `atomicRun` fails into
-//!   its method body.
+//!   its method body. The wait of a retry over grants ([`RetryWaitHook`]) is WS-A9's in-attempt
+//!   form's (I.3).
 
-use std::sync::atomic::Ordering;
-
-use mt_authority::tm::Location;
+use mt_authority::tm::{self, Location, Tx};
 use mt_authority::{AccessFault, AccessMode, ModeFault, Plain, SharedTables};
 use mt_core::layout::{
     IMAGE_SHARED_TAG, process_object, shared_storage_object, well_known_classes,
 };
 use mt_core::no_alloc::NoAllocZone;
-use mt_core::{Format, Oop};
+use mt_core::{AttemptId, Format, Oop};
 use mt_heap::Heap;
 use mt_ledger::MinimalFailure;
 use mt_process::attempt::{EntryCheckpoint, Undone};
 use mt_process::{
     AtomicPhase, Attempt, ExitTransfer, FaultCompletion, FrameKind, Marker, NativeKind, Pending,
-    Process, RetryWait, Termination,
+    Process, RetryWait, Termination, WaitReason,
 };
 
-use crate::placeholders::global_names;
 use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{rt_slot, small};
 use crate::{Interpreter, Step, VmError};
@@ -145,13 +173,51 @@ pub struct TxHooks {
     pub reconstruct: Reconstruct,
 }
 
+/// `RetryWait::Grants`'s wait at the retry point (ADR-019 I.3, B.6 step 3; §4.14.2: "Inside a
+/// transaction, a waiting access follows the transaction's coordination and recovery rules"):
+/// the hook of WS-A9's in-attempt form of `awaitAt:` and `awaitAt:put:`, installed with
+/// `Interpreter::set_retry_wait` (as `mt_facilities::install` sets the failure encoder).
+///
+/// **How it is used.** The in-attempt form decides first, as I.3 says: `AccessSuspended` at
+/// once when the waiter or a structured ancestor holds a suspending grant, otherwise
+/// `Interpreter::retry_attempt(heap, process, RetryWait::Grants(storage))`, whose `Step` its
+/// primitive answers as `PrimResult::Control`. The attempt is rolled back there, the boundary
+/// frame enters its `Retry` phase, and once the frame has arrived at `#atomicRetrying` and
+/// backed off it calls this hook with the storage — outside any attempt, in the boundary's
+/// step, every time the frame is stepped in that phase until the hook answers `None`. The hook
+/// checks the live grants over the storage under the lock a grant's return takes to wake its
+/// waiters and, while one still suspends the access, registers the process on the suspending
+/// leases' `waiters` and answers `Some(reason)`: the process parks on it, a managed wait, and the
+/// next wake — a return, or a cancellation request, which the retry point delivers before it
+/// asks again — steps the frame on. `None` begins the next attempt, which re-executes the block
+/// from its start and so its waiting access too. The attempt holds no ticket of the storage's
+/// FIFO meanwhile (I.3). Without a hook installed, `Grants` waits for nothing beyond the
+/// backoff, like `RetryWait::None`.
+pub type RetryWaitHook =
+    fn(&mut Interpreter, &mut Heap, &mut Process, Oop) -> Result<Option<WaitReason>, VmError>;
+
 /// The text of round 1's refusal of a region-0 write inside an attempt (ADR-019 R, "Region 0
 /// until T2.2"; D.7): `TransactionEffectError` before effect.
 pub const REGION_ZERO_STAGED: &str = "a write to region 0 (a var class variable, a class-side var slot, a region-0 object's slot) inside a transaction: region 0 inside transactions arrives with WS-T2.2";
 
-/// The text of round 1's refusal of a `SharedStorage` cell write inside an attempt (slice
-/// WS-T1.1's staged limitation; TL2 inside attempts is WS-T1.2's).
-pub const CELL_WRITE_STAGED: &str = "a SharedStorage cell write inside a transaction: shared cells inside transactions arrive with WS-T1.2";
+/// The yields of the k-th consecutive retry's backoff (ADR-019 B.9): min(2ᵏ, 64), each a yield of
+/// the worker — a seeded scheduling decision under the reference executor, a requeue under the
+/// parallel one when other work waits for the worker —, with no timer and no sleep. `retries` is
+/// the next attempt's count of the attempts before it, 1 for the first retry.
+pub const fn backoff_yields(retries: u32) -> u8 {
+    if retries >= 6 { 64 } else { 1 << retries }
+}
+
+/// The TM state of `attempt` for one access or one commit (ADR-019 D.3–D.5; `mt_authority::tm`'s
+/// contract): the record's age, read version, read set and redo buffer, disjoint borrows.
+fn tx(attempt: &mut Attempt) -> Tx<'_> {
+    Tx::new(
+        attempt.age,
+        &mut attempt.rv,
+        &mut attempt.reads,
+        &mut attempt.redo,
+    )
+}
 
 // ---------------------------------------------------------------------------------------------
 // The modes (C.1)
@@ -201,14 +267,17 @@ impl Mode for InAttempt {
     }
 }
 
-/// The barrier's mode inside an attempt (ADR-019 C.1, C.2; `mt_authority::AccessMode`): wraps
-/// the running attempt's record for one access. Owned writes are undo-logged before the store,
-/// unless the attempt allocated the object (a range check over its chunks); owned reads are the
-/// barrier's plain loads. Shared accesses are round 1's: a read is `Plain`'s versioned read,
-/// untracked; a write is refused before effect (region 0 until WS-T2.2, cells until WS-T1.2), but
-/// for an object the attempt allocated itself, which it writes in place (J.7). Without a record —
-/// a step whose `Process.txn` a test set by hand, or the rest of the step that ended the attempt
-/// — every access is `Plain`'s.
+/// The barrier's mode inside an attempt (ADR-019 C.1, C.2, D.3, D.4; `mt_authority::AccessMode`):
+/// wraps the running attempt's record for one access. Owned writes are undo-logged before the
+/// store, unless the attempt allocated the object (a range check over its chunks); owned reads
+/// are the barrier's plain loads. A `SharedStorage` cell is TL2's (WS-T1.2): read in the
+/// attempt's view through `Tx::read`, whose `ModeFault::Conflict` its caller turns into the
+/// attempt's retry, and written into the redo buffer through `Tx::write`; the holder of an
+/// exclusive grant reaches its `Granted` cells through `write_owned` and `Tx::read` (C.2).
+/// A region-0 slot is round 1's: read with `Plain`'s load, untracked, and refused before effect
+/// on a write until WS-T2.2, but for an object the attempt allocated itself, which it writes in
+/// place (J.7). Without a record — a step whose `Process.txn` a test set by hand, or the rest of
+/// the step that ended the attempt — every access is `Plain`'s.
 pub struct AttemptAccess<'a> {
     attempt: Option<&'a mut Attempt>,
 }
@@ -299,9 +368,16 @@ impl AccessMode for AttemptAccess<'_> {
         heap: &Heap,
         location: Location,
     ) -> Result<Oop, ModeFault> {
-        // Round 1 (ADR-019 R): a single sequentially consistent load of a region-0 slot, or the
-        // versioned read of a cell, untracked — WS-T1.2 and WS-T2.2 make them transactional.
-        mt_authority::shared::plain_read(tables, heap, location)
+        match (self.attempt.as_deref_mut(), location) {
+            // D.3 (WS-T1.2): the cell in the attempt's view — its own redo first, a read-set entry
+            // at a version within `rv`, the sample-first extension past it; a `Granted` cell of
+            // the holder's exclusive borrow plainly, with no entry (C.2). A read that cannot be
+            // made consistent answers `Conflict`: the caller retries the attempt (B.6).
+            (Some(attempt), Location::Cell { .. }) => tx(attempt).read(tables, heap, location),
+            // Round 1 (ADR-019 R): a region-0 slot is a single sequentially consistent load,
+            // untracked, until WS-T2.2 brings it under its orec.
+            _ => mt_authority::shared::plain_read(tables, heap, location),
+        }
     }
 
     fn write_shared(
@@ -324,9 +400,11 @@ impl AccessMode for AttemptAccess<'_> {
             Location::Slot { .. } => Err(ModeFault::Access(AccessFault::TransactionEffect(
                 REGION_ZERO_STAGED,
             ))),
-            Location::Cell { .. } => Err(ModeFault::Access(AccessFault::TransactionEffect(
-                CELL_WRITE_STAGED,
-            ))),
+            // D.4 (WS-T1.2): buffered for the commit, which publishes it atomically with the
+            // attempt's other shared writes; no orec is touched before then, so an abort or a
+            // retry writes nothing here and another process's write meanwhile stands (C.3,
+            // F-34.3-198). The caller validated the value and checked the grants first.
+            Location::Cell { .. } => tx(attempt).write(heap, location, value),
         }
     }
 }
@@ -402,7 +480,9 @@ pub fn prim_atomic_run(
         );
     };
     // Step 2: the record. Nothing below allocates on the heap: the oops read here stay valid.
-    let rv = mt_authority::shared::GVC.load(Ordering::SeqCst);
+    // The read version is the attempt's first view point (D.3: `rv := GVC`, sequentially
+    // consistent).
+    let rv = tm::read_version();
     let code_epoch = interp.code_epoch();
     let name = if process.object.is_reference() {
         rt_slot(heap, process.object, process_object::NAME)?
@@ -477,30 +557,8 @@ pub fn prim_attempts_snapshot(
     Ok(PrimResult::Fail)
 }
 
-/// `sharedAtPut`'s function inside an attempt in round 1 (`PrimitiveEntry::fun_in_attempt`;
-/// slice WS-T1.1's staged limitation): every `SharedReference >> at:put:` inside a transaction is
-/// refused before effect with `TransactionEffectError` ([`CELL_WRITE_STAGED`]), the cell
-/// untouched — a write in place would publish tentative state, and an abort could not undo it
-/// without overwriting another process's write. WS-T1.2 registers the attempt's instantiation of
-/// `mt_facilities::shared::at_put_in` instead, with WS-T2.1's TL2. Reads keep `Plain`'s versioned
-/// read, untracked.
-pub fn prim_shared_write_staged(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
-    process: &mut Process,
-    call: &PrimCall,
-) -> Result<PrimResult, VmError> {
-    interp.signal_from_primitive(
-        heap,
-        process,
-        call,
-        global_names::TRANSACTION_EFFECT_ERROR,
-        CELL_WRITE_STAGED,
-    )
-}
-
 // ---------------------------------------------------------------------------------------------
-// The boundary frame (B.5, B.7, L.2–L.4)
+// The boundary frame (B.5–B.7, L.2–L.4)
 // ---------------------------------------------------------------------------------------------
 
 impl Interpreter {
@@ -522,8 +580,9 @@ impl Interpreter {
 
     /// Steps a transaction's boundary frame (B.4–B.7), which is on top: in `Body`, the block
     /// returned its value — the exit begins — or a hold at `#atomicEntered` was released and the
-    /// block is activated; in `Exit`, the commit or the abort. The phase and the record together
-    /// say what is done, so a hold at a post-effect checkpoint resumes the frame from there (P).
+    /// block is activated; in `Exit`, the commit or the abort; in `Retry`, the retry point and the
+    /// next attempt (B.6). The phase and the record together say what is done, so a hold at a
+    /// post-effect checkpoint resumes the frame from there (P).
     pub(crate) fn step_atomic_boundary(
         &mut self,
         heap: &mut Heap,
@@ -548,9 +607,7 @@ impl Interpreter {
                 self.invoke_block(heap, process, block, &[])
             }
             AtomicPhase::Exit { transfer } => self.step_atomic_exit(heap, process, index, transfer),
-            AtomicPhase::Retry { .. } => Step::Error(VmError::Layout(
-                "a retrying AtomicBoundary frame (ADR-019 B.6: the retry is WS-T1.2's)",
-            )),
+            AtomicPhase::Retry { .. } => self.step_retry_point(heap, process, index, phase),
         }
     }
 
@@ -591,8 +648,20 @@ impl Interpreter {
             if let Some(step) = self.frame_checkpoint(heap, process, "atomicBeforeCommit") {
                 return step;
             }
-            // Step 3.
-            self.commit_attempt(heap, process);
+            // Step 3 (D.5): a failed commit released what it locked and wrote nothing; the
+            // attempt retries from the block's start (B.6), the transfer that reached the frame
+            // forgotten with it.
+            match self.commit_attempt(heap, process) {
+                Ok(()) => {}
+                Err(ModeFault::Conflict(_)) => {
+                    return self.retry_attempt(heap, process, RetryWait::None);
+                }
+                Err(_) => {
+                    return Step::Error(VmError::Layout(
+                        "a commit met an orec that is no state word, or a hold beyond the wait budget (ADR-019 D.5, D.6)",
+                    ));
+                }
+            }
         }
         // Step 4: after the commit, which the record's absence records, so a hold here resumes
         // after it instead of committing again (P).
@@ -706,19 +775,41 @@ impl Interpreter {
         switched(self.signal_existing(heap, process, failure, FaultCompletion::PushValue))
     }
 
-    /// B.5 step 3 with an empty redo buffer (D.5): the attempt commits at its last `rv` sample —
-    /// no lock, no tick, no validation (B.10's code-epoch compare is WS-T1.3's) —; it is detached
-    /// and its chunks become committed state, the record is dropped and `Process.txn` cleared.
-    /// The quota charges stay: the allocations they paid for are committed. Allocation-free.
-    fn commit_attempt(&mut self, heap: &mut Heap, process: &mut Process) {
+    /// B.10's comparison at the commit (§28.3): whether the code-modification epoch is still the
+    /// one the attempt began under, so that it publishes nothing it computed with code a change
+    /// replaced. **The call site is WS-T1.2's, the comparison WS-T1.3's**: it answers `true` until
+    /// that slice compares `attempt.code_epoch` with [`Interpreter::code_epoch`] here. The site is
+    /// the commit's own step, just before `Tx::commit` — `mt_authority::tm`'s contract leaves the
+    /// comparison to the caller there, where no world stop, and so no code change, can fall
+    /// between the comparison and the commit's validation —, and a `false` answers
+    /// `Conflict::CodeChanged`, which retries the attempt under the new code.
+    #[inline]
+    pub(crate) fn commit_code_epoch(&self, attempt: &Attempt) -> bool {
+        let _ = attempt;
+        true
+    }
+
+    /// B.5 step 3 (D.5): the attempt commits through TL2 — an empty redo buffer at its last `rv`
+    /// sample, with no lock, no tick and no validation; otherwise in this one step, which neither
+    /// allocates nor reaches a safepoint, its orecs locked with the transaction's age (older
+    /// wins, B.9), the clock ticked, the read set validated, the values written back and the
+    /// orecs released at `max(wv, v + 1)` (`Tx::commit`). Then it is detached and its chunks
+    /// become committed state, the record is dropped and `Process.txn` cleared; the quota charges
+    /// stay, since the allocations they paid for are committed. A failed commit — a conflict, or
+    /// an orec that is no state word — published nothing and answers the fault with the record
+    /// in place, its logs emptied: the caller retries the attempt (B.6) or fails. Allocation-free.
+    fn commit_attempt(&mut self, heap: &mut Heap, process: &mut Process) -> Result<(), ModeFault> {
         let _zone = NoAllocZone::enter();
-        let Some(attempt) = process.attempt.take() else {
-            return;
+        let Some(record) = process.attempt.as_deref_mut() else {
+            return Ok(());
         };
-        debug_assert!(
-            attempt.redo.is_empty() && attempt.reads.is_empty(),
-            "round 1's attempts record no shared access (ADR-019 R)"
-        );
+        if !self.commit_code_epoch(record) {
+            return Err(ModeFault::Conflict(tm::Conflict::CodeChanged));
+        }
+        tx(record).commit(&self.authority, heap)?;
+        let Some(attempt) = process.attempt.take() else {
+            return Ok(());
+        };
         let worker = heap.worker();
         if heap.current_attempt(worker) == Some(attempt.id) {
             let _ = heap.end_attempt(worker, attempt.id);
@@ -731,15 +822,18 @@ impl Interpreter {
         process.txn = None;
         process.epoch = 0;
         drop(attempt);
+        Ok(())
     }
 
-    /// The rollback of an abort and of a fatal end (B.6 step 2, B.7; C.2–C.6), after every frame
-    /// above the boundary is gone: the undo log replayed backwards with trusted stores, the entry
-    /// checkpoint swapped back in (the `Process` object's name included), the lease quotas the
-    /// attempt's allocations charged credited back, the attempt detached and its chunks
-    /// discarded, the record dropped and `Process.txn` cleared. Inside a `NoAllocZone`: it
-    /// allocates nothing (§27.6.8), and in debug builds an allocation panics. The boundary frame
-    /// stays, no longer a boundary, for the caller to complete the transfer.
+    /// The rollback of a retry, an abort and a fatal end (B.6 step 2, B.7; C.2–C.6), after every
+    /// frame above the boundary is gone: the undo log replayed backwards with trusted stores, the
+    /// entry checkpoint swapped back in (the `Process` object's name included), the lease quotas
+    /// the attempt's allocations charged credited back, the attempt detached and its chunks
+    /// discarded, the record dropped with its read set and redo buffer — nothing of them was
+    /// published, so no shared location is written — and `Process.txn` cleared. Inside a
+    /// `NoAllocZone`: it allocates nothing (§27.6.8), and in debug builds an allocation panics.
+    /// The boundary frame stays, no longer a boundary, for the caller to complete the transfer or
+    /// the retry.
     pub(crate) fn rollback_attempt(&mut self, heap: &mut Heap, process: &mut Process) {
         self.check_discards(heap);
         let Some(mut attempt) = process.attempt.take() else {
@@ -848,30 +942,227 @@ impl Interpreter {
         }
     }
 
-    /// The internal retry of an attempt (ADR-019 B.6; §16.5, §17.1): drops every frame above
-    /// the boundary without running `ensure:` or `ifCurtailed:` blocks — only the bounded
-    /// `RuntimeCleanup` hooks of native frames run —, rolls back (C: the undo log replayed, the
-    /// redo buffer and the read set dropped, the entry checkpoint restored, the transaction-local
-    /// grants returned, the quota charges credited back, the chunks discarded), and enters the
-    /// boundary's `Retry { wait }` phase, whose `#atomicRetrying` is a cancellation point and
-    /// whose next attempt takes a fresh id with the same age. Answers the step's end,
-    /// `Step::ModeSwitch` (C.1). The triggers: a failed commit (D.5), a read whose extension
-    /// failed (D.3), a changed code epoch (B.10), a waiting access inside the attempt (I.3,
-    /// `RetryWait::Grants`), a transaction-local conflict with an older attempt (F.3, M6).
+    /// The internal retry of an attempt (ADR-019 B.6 steps 1–2; §16.5, §17.1, §17.3): drops every
+    /// frame above the boundary without running `ensure:` or `ifCurtailed:` blocks — only the
+    /// bounded `RuntimeCleanup` hooks of native frames run: the allocation-domain depth, a mask,
+    /// a fault scope — and whatever the boundary's own operand stack holds (a failed commit's
+    /// block value), rolls back (`rollback_attempt`: the undo log
+    /// replayed, the redo buffer and the read set dropped with the record, the entry checkpoint
+    /// restored, the quota charges credited back, the chunks discarded; transaction-local grants
+    /// are M6's), and turns the boundary into its `Retry` phase, which carries the transaction's
+    /// age and its count of retries across the retry point. Answers `Step::ModeSwitch` (C.1): the
+    /// process runs in no attempt now, and the frame's next steps are the retry point —
+    /// `#atomicRetrying`, a cancellation point, the backoff, the `wait` — and the next attempt
+    /// (`step_retry_point`).
     ///
-    /// Slice M5.0 fixed the signature; WS-T1.2 builds the transition and hands it to WS-A9 with
-    /// [`RetryWait`]. Round 1's attempts never conflict (they record no shared access), so until
-    /// then the call is a fatal error of the process.
+    /// The triggers: a failed commit (D.5) and a read whose extension failed (D.3) —
+    /// `ModeFault::Conflict`, which the shared primitives hand over directly and the barrier as
+    /// `AccessFault::Conflict` through `raise_fault` —, an export whose read could not be made
+    /// consistent (`Export::Retry`, L.3); from WS-T1.3 a changed code epoch (B.10), from WS-A9's
+    /// in-attempt form a waiting access inside the attempt (I.3, `RetryWait::Grants`: see
+    /// [`RetryWaitHook`]), from M6 a transaction-local conflict with an older attempt (F.3). It is
+    /// internal conflict recovery, never an application exception, a cancellation or a callback
+    /// (§16.5, §4.16.6; F-34.3-090). One conflict does not retry: one met while a cancellation
+    /// delivered inside the attempt unwinds its in-scope cleanups, which a retry would erase
+    /// (§17.3) — the attempt is rolled back and the cancellation goes on below the boundary, as
+    /// B.7 ends a cancelled attempt. A call outside an attempt is a fatal layout error.
     pub fn retry_attempt(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         wait: RetryWait,
     ) -> Step {
-        let _ = (heap, process, wait);
-        Step::Error(VmError::Layout(
-            "an attempt to retry (ADR-019 B.6: the retry is WS-T1.2's)",
-        ))
+        let Some((boundary, age, retries)) = process
+            .attempt
+            .as_ref()
+            .map(|attempt| (attempt.boundary, attempt.age, attempt.retries))
+        else {
+            return Step::Error(VmError::Layout("a retry outside an attempt (ADR-019 B.6)"));
+        };
+        let Some(index) = process.live_index(boundary) else {
+            return Step::Error(VmError::Layout(
+                "an attempt whose boundary frame is gone (ADR-019 B.6)",
+            ));
+        };
+        // A cancellation delivered inside the attempt is unwinding its in-scope cleanups, one of
+        // which met the conflict: the delivered request is no snapshot data, and a retry would
+        // erase it (§16.7.2, §17.3: "Retry does not erase independently delivered
+        // cancellation"). The attempt is rolled back as B.7 rolls a cancelled attempt back and
+        // the cancellation goes on below the boundary; the cleanups it has not run yet were
+        // tentative and would run on a view no serialization explains (§16.3).
+        let cancelling = process.frames[index + 1..].iter().any(|frame| {
+            frame.kind
+                == FrameKind::Native(NativeKind::UnwindContinue(Pending::Terminate(
+                    Termination::Cancelled,
+                )))
+        });
+        if cancelling {
+            process.drop_frames_above(index);
+            let operand_base = process.frames[index].operand_base();
+            process.stack.truncate(operand_base);
+            let cancelled = ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled));
+            self.begin_atomic_exit(process, index, cancelled);
+            return self.abort_cancelled(heap, process, index);
+        }
+        // Step 1: no cleanup of the discarded attempt runs (§16.5).
+        process.drop_frames_above(index);
+        let operand_base = process.frames[index].operand_base();
+        process.stack.truncate(operand_base);
+        // Step 2.
+        self.rollback_attempt(heap, process);
+        // Step 3 begins: the retry point, outside any attempt.
+        process.frames[index].kind = FrameKind::Native(NativeKind::AtomicBoundary {
+            phase: AtomicPhase::Retry {
+                wait,
+                age,
+                retries: retries.saturating_add(1),
+                yields: None,
+            },
+        });
+        Step::ModeSwitch
+    }
+
+    /// The boundary frame at `index` in its `Retry` `phase` (ADR-019 B.6 step 3, B.9, I.3, P;
+    /// §16.5, §8.7, §16.7.2, §17.3), stepped outside any attempt until the next one begins:
+    ///
+    /// 1. it arrives at `#atomicRetrying` — rolled back, before the backoff and the next attempt
+    ///    — once: a hold parks with nothing tentative and nothing locked, and the re-arrival of
+    ///    the holder passes;
+    /// 2. a pending cancellation is delivered — the retry point is a cancellation point at every
+    ///    step, the backoff's and the wait's included —: the frame pops and the cancellation goes
+    ///    on below it, at the entry state, so no further attempt starts and none of the
+    ///    discarded attempt's cleanups ever runs. External cancellation requests are not snapshot
+    ///    data (§16.7.2, §17.3): one recorded before or during the retry is delivered here, unless
+    ///    the entry was masked;
+    /// 3. it backs off: [`backoff_yields`] yields of the worker, one per step;
+    /// 4. it waits when the retry asks (`RetryWait::Grants`, through the [`RetryWaitHook`]
+    ///    WS-A9's in-attempt form installs; `RetryWait::None` waits for nothing);
+    /// 5. it begins the next attempt ([`begin_next_attempt`](Self::begin_next_attempt)).
+    fn step_retry_point(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        phase: AtomicPhase,
+    ) -> Step {
+        let AtomicPhase::Retry {
+            wait,
+            age,
+            retries,
+            yields,
+        } = phase
+        else {
+            return Step::Error(VmError::Layout("a retrying AtomicBoundary frame"));
+        };
+        let set = |process: &mut Process, yields: u8| {
+            process.frames[index].kind = FrameKind::Native(NativeKind::AtomicBoundary {
+                phase: AtomicPhase::Retry {
+                    wait,
+                    age,
+                    retries,
+                    yields: Some(yields),
+                },
+            });
+        };
+        // 1.
+        let yields = match yields {
+            Some(left) => left,
+            None => {
+                if let Some(step) = self.frame_checkpoint(heap, process, "atomicRetrying") {
+                    return step;
+                }
+                let left = backoff_yields(retries);
+                set(process, left);
+                left
+            }
+        };
+        // 2.
+        if process.accept_cancellation() {
+            pop_frame(process);
+            return self.unwind(heap, process, Pending::Terminate(Termination::Cancelled));
+        }
+        // 3.
+        if yields > 0 {
+            set(process, yields - 1);
+            return Step::Yield;
+        }
+        // 4.
+        if let RetryWait::Grants(storage) = wait
+            && let Some(hook) = self.retry_wait
+        {
+            match hook(self, heap, process, storage) {
+                Ok(Some(reason)) => return Step::Parked(reason),
+                Ok(None) => {}
+                Err(e) => return Step::Error(e),
+            }
+        }
+        // 5.
+        self.begin_next_attempt(heap, process, index, age, retries)
+    }
+
+    /// The next attempt of the transaction aged `age` (ADR-019 B.6 step 3 with B.4's steps 2 and
+    /// 4–6): a fresh id and `Process.epoch`, the read version sampled afresh, the code epoch and
+    /// the entry checkpoint — the state the rollback restored — taken again, the age kept and
+    /// `retries` the attempts before it; no new reservation (the process keeps the one its entry
+    /// secured, L.7). The frame becomes the attempt's boundary again (`Body`, marked
+    /// `Marker::AbortBoundary`), the attempt is attached to this worker (B.8), `#atomicEntered`
+    /// is arrived at — a hold parks before the body, as at the entry — and the block is
+    /// activated from its start in the attempt's mode (`Step::ModeSwitch`). Should the session's
+    /// attempt ids be spent (A.1), the `atomic:` send signals `ResourceExhausted` instead, outside
+    /// any attempt.
+    fn begin_next_attempt(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        age: AttemptId,
+        retries: u32,
+    ) -> Step {
+        let Some(id) = self.world.next_attempt_id() else {
+            pop_frame(process);
+            return self.signal_well_known(
+                heap,
+                process,
+                well_known_classes::RESOURCE_EXHAUSTED,
+                "the session's attempt ids are spent (ADR-019 A.1)",
+                FaultCompletion::PushValue,
+            );
+        };
+        // B.4 step 2. Nothing below allocates on the heap: the oops read here stay valid.
+        let rv = tm::read_version();
+        let code_epoch = self.code_epoch();
+        let name = if process.object.is_reference() {
+            match rt_slot(heap, process.object, process_object::NAME) {
+                Ok(name) => name,
+                Err(e) => return Step::Error(e),
+            }
+        } else {
+            Oop::NULL
+        };
+        let frame = process.frames[index];
+        process.stack.truncate(frame.operand_base());
+        let checkpoint = EntryCheckpoint::capture(process, frame.receiver_slot(), name);
+        process.epoch = id.0;
+        // B.4 step 3: the frame is the attempt's boundary again, the record and the one-load test.
+        process.frames[index].kind = FrameKind::Native(NativeKind::AtomicBoundary {
+            phase: AtomicPhase::Body,
+        });
+        process.frames[index].marker = Marker::AbortBoundary;
+        let boundary = process.frame_ref(index);
+        process.attempt = Some(Box::new(
+            Attempt::new(id, boundary, id.0, rv, code_epoch, checkpoint).retrying(age, retries),
+        ));
+        process.txn = Some(id);
+        // Step 4.
+        heap.begin_attempt(heap.worker(), id);
+        // Step 5: a hold parks before the body; the frame, in `Body` again, re-arrives when it is
+        // stepped and activates the block then.
+        if let Some(step) = self.frame_checkpoint(heap, process, "atomicEntered") {
+            return switched(step);
+        }
+        // Step 6: the block runs again from its start, in the attempt's mode.
+        let block = process.stack[frame.base as usize];
+        switched(self.invoke_block(heap, process, block, &[]))
     }
 }
 

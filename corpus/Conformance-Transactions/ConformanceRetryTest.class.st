@@ -8,9 +8,10 @@ otherWriterBeforeAbort) and for a child's snapshot of a lexical cell. Each attem
 holds runs in a task named after its role, whose body is a class-side method of this class; the
 scripts bind the runtime-internal checkpoints #atomicEntered, #atomicBeforeCommit,
 #atomicCommitted and #atomicRetrying by occurrence, since a retried attempt arrives at them
-again (ADR-018 I). Skeletons of WS-D5's round 1: every scripted order skips until WS-T1.2 with
-WS-T2.1 (TL2 over SharedStorage cells inside attempts and the retry), the lexical leg of
-F-34.3-198 until WS-T1.1."
+again (ADR-018 I). Written by WS-D5 in round 1; the lexical leg of F-34.3-198 runs since
+WS-T1.1, every scripted order since WS-T1.2 (TL2 over SharedStorage cells inside attempts and
+the retry), which made the attempts that a commit must retry write the cell they read: a
+read-only attempt commits at its read version without validation (ADR-019 D.5)."
 Class {
 	#name : #ConformanceRetryTest,
 	#superclass : #ConformanceTransactionCase,
@@ -19,15 +20,17 @@ Class {
 
 { #category : #tasks }
 ConformanceRetryTest class >> readCell: aCell thenWriteOwnedLog: aLog named: aString [
-	"F-34.3-009's task: an attempt that reads aCell and writes owned state — an Array and an outer
-	var cell —; the outer ensure: block, which runs below the boundary, logs what that state is
-	once the transaction is left."
+	"F-34.3-009's task: an attempt that reads aCell, writes it back — a read-modify-write, so that
+	its commit validates the read: a read-only attempt commits at its read version without
+	validation, serialized before a later write, and would not retry (ADR-019 D.5) — and writes
+	owned state — an Array and an outer var cell —; the outer ensure: block, which runs below the
+	boundary, logs what that state is once the transaction is left."
 	| owned var count |
 	Processor activeProcess name: aString.
 	owned := Array with: #entry.
 	count := 0.
 	[ Transaction atomic: [
-		aCell at: 1.
+		aCell at: 1 put: (aCell at: 1).
 		owned at: 1 put: #tentative.
 		count := count + 1 ] ]
 		ensure: [
@@ -110,13 +113,13 @@ ConformanceRetryTest >> testCancellationHeldAtTheRetryPointEndsTheProcess [
 	<conforms: 'F-34.3-009'>
 	| cell log script var task |
 	"§34.3 'cancellation during retry', order cancelDuringRetry (§16.5, §17.3, §8.7; ADR-019 B.6,
-	P): a task's attempt reads a shared cell and writes owned state; held at #atomicBeforeCommit
-	(its first arrival), the test writes the cell, so the commit fails validation (D.5), the
+	P): a task's attempt reads a shared cell, writes it back and writes owned state; held at
+	#atomicBeforeCommit (its first arrival), the test writes the cell, so the commit fails
+	validation (D.5), the
 	attempt rolls back and arrives at #atomicRetrying, where the script holds it. The test
 	cancels the task there: the retry point is a cancellation point, the request is delivered
 	there, no further attempt starts (#atomicEntered once), the outer ensure: finds the entry
 	state and the task ends cancelled."
-	self skip: 'needs WS-T1.2, WS-T2.1 (ADR-019 R)'.
 	cell := SharedStorage size: 1 initial: 0.
 	log := self newLog.
 	script := ScheduleScript named: #cancelDuringRetry.
@@ -152,8 +155,8 @@ ConformanceRetryTest >> testCancellationRecordedBeforeTheConflictSurvivesTheRetr
 	state and the task ends cancelled. Whether the hold at #atomicBeforeCommit is itself a
 	cancellation point is the runtime's (ADR-019 P names #atomicRetrying one): either the
 	request is delivered there or at the retry point, and in neither case does a second attempt
-	run."
-	self skip: 'needs WS-T1.2, WS-T2.1 (ADR-019 R)'.
+	run. As built (WS-T1.2) a hold of the boundary frame is no cancellation point — the request
+	wakes the held process, which holds again —, so the request is delivered at #atomicRetrying."
 	cell := SharedStorage size: 1 initial: 0.
 	log := self newLog.
 	script := ScheduleScript named: #cancelBeforeConflict.
@@ -185,7 +188,6 @@ ConformanceRetryTest >> testConflictRecoveryIsSilent [
 	increments land; neither task saw an exception, inside or around its transaction; neither
 	was cancelled — both completed with #committed —; nothing of the first one's recovery reached
 	the second. Only the diagnostics' #atomicRetrying shows the retry."
-	self skip: 'needs WS-T1.2, WS-T2.1 (ADR-019 R)'.
 	cell := SharedStorage size: 1 initial: 0.
 	firstLog := self newLog.
 	secondLog := self newLog.
@@ -223,7 +225,6 @@ ConformanceRetryTest >> testCancellationAtTheRetryPointRunsOnlyTheOuterEnsure [
 	process at the retry point, at the entry state, without a further attempt, and only the
 	outer ensure: runs. Every ensure: notes its run — a checkpoint arrival, which no rollback
 	removes."
-	self skip: 'needs WS-T1.2, WS-T2.1 (ADR-019 R)'.
 	cell := SharedStorage size: 1 initial: 0.
 	log := self newLog.
 	script := ScheduleScript named: #cancelAtRetryPoint.
@@ -259,7 +260,6 @@ ConformanceRetryTest >> testCancellationInTheRetriedBodyRunsItsEnsureOnce [
 	cancels it: the cancellation is delivered inside the second attempt's body, so its in-scope
 	ensure: block runs once, tentatively, finding the attempt's writes; the boundary then rolls
 	back, and the outer ensure:, which runs after the restore, finds the entry state."
-	self skip: 'needs WS-T1.2, WS-T2.1 (ADR-019 R)'.
 	cell := SharedStorage size: 1 initial: 0.
 	log := self newLog.
 	script := ScheduleScript named: #cancelInRetriedBody.
@@ -299,7 +299,6 @@ ConformanceRetryTest >> testAnotherWritersValueStandsAfterAnAbort [
 	the test writes the cell (7) and releases it; the attempt signals an Error and aborts. An
 	attempt's shared writes wait in its redo buffer, so the abort writes nothing: the test's
 	value stands, and the task's handler got the value its attempt had read."
-	self skip: 'needs WS-T1.2, WS-T2.1 (ADR-019 R)'.
 	cell := SharedStorage size: 1 initial: 1.
 	log := self newLog.
 	script := ScheduleScript named: #otherWriterBeforeAbort.

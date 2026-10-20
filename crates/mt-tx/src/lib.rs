@@ -407,6 +407,7 @@ mod tests {
                 "stringBuilderNextPut",
                 "stringBuilderNextPutAll",
                 "contextTempAtPut",
+                "sharedAt",
                 "sharedAtPut"
             ]
         );

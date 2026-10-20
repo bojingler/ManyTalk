@@ -10,8 +10,12 @@
 //!   orec (D.6), which the cell protocol asserts in debug builds for a single-worker heap and the
 //!   tests check after every step.
 //!
-//! The interpreter cannot run `Transaction atomic:` before WS-T1.2, so the attempts here are Rust
-//! loops that read, write, commit and retry as the boundary frame will (B.4–B.6).
+//! The attempts of those are Rust loops that read, write, commit and retry as the boundary frame
+//! does (B.4–B.6). Since WS-T1.2 the interpreter runs `Transaction atomic:` itself, and
+//! [`ExecSession`] runs Smalltalk workloads of it under an executor — the reference executor with
+//! a seed, or the parallel executor with a pool of workers —: the executor-level legs, whose
+//! attempts the executor preempts, which conflict through `sharedAt` and `sharedAtPut` and retry
+//! with their backoff (ADR-019 B.6, B.9).
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -304,4 +308,163 @@ pub fn poll(heap: &mut Heap, roots: &mut RootSet, a: &mut Attempt) {
 /// The age of an attempt record (A.1), for diagnostics.
 pub fn age(a: &Attempt) -> AttemptId {
     a.age
+}
+
+/// The executor an [`ExecSession`] runs its workloads under (ADR-011 A.1, A.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Executors {
+    /// One worker, every scheduling decision drawn from the seed.
+    Reference(u64),
+    /// This many workers over the shared heap, the test thread worker 0.
+    Parallel(u32),
+}
+
+/// The pool threads of a parallel [`ExecSession`]: dropping it stops, wakes and joins them.
+struct WorkerPool {
+    heap: Arc<mt_heap::SharedHeap>,
+    sched: Arc<Scheduler>,
+    threads: Vec<thread::JoinHandle<()>>,
+}
+
+impl Drop for WorkerPool {
+    fn drop(&mut self) {
+        for i in 1..=self.threads.len() {
+            if let Some(slot) = self.heap.worker_slot_of(WorkerId(i as u32)) {
+                slot.request_stop();
+            }
+        }
+        self.sched.wake_workers();
+        // A panic of the test thread may have left the world stopped (a round it led, the
+        // workers parked in it): the test fails instead of joining them for ever.
+        if thread::panicking() {
+            return;
+        }
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// A kernel session under an executor (slice WS-T1.2): the image opened and wired as `manytalk`
+/// wires it, and, for the parallel executor, a pool of worker threads. Workloads are Smalltalk
+/// doits that run `Transaction atomic:` in processes of their own.
+pub struct ExecSession {
+    pub heap: Heap,
+    pub interp: Interpreter,
+    values: Arc<Values>,
+    pool: Option<WorkerPool>,
+}
+
+impl ExecSession {
+    /// Opens the kernel image under `executors`.
+    pub fn open(executors: Executors) -> ExecSession {
+        let opened =
+            open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
+        let persisted = opened.roots.clone();
+        let heap = opened.heap;
+        let values = Arc::new(opened.values);
+        let sched = Arc::new(match executors {
+            Executors::Reference(seed) => Scheduler::new(Mode::Reference { seed }).with_quantum(64),
+            Executors::Parallel(workers) => Scheduler::new(Mode::Parallel { workers }),
+        });
+        let mut interp = Interpreter::new(&heap);
+        interp.set_registry(registry());
+        mt_facilities::install(&mut interp);
+        mt_tx::install(&mut interp);
+        interp.set_scheduler(Arc::clone(&sched));
+        interp.set_value_semantics(Box::new(Semantics(Arc::clone(&values))));
+        interp
+            .restore_actors(&heap, &persisted)
+            .expect("the image's actors restore");
+        let pool = match executors {
+            Executors::Reference(_) => None,
+            Executors::Parallel(workers) => {
+                let shared = Arc::clone(heap.shared());
+                shared.ensure_workers(workers);
+                let threads = (1..workers)
+                    .map(|i| {
+                        let worker_heap = shared.attach(WorkerId(i));
+                        let worker_interp = interp.sibling(
+                            &worker_heap,
+                            Box::new(Semantics(Arc::clone(&values))),
+                            Box::new(mt_interp::StubBigIntegers),
+                            Box::new(mt_interp::NullHost::default()),
+                        );
+                        thread::spawn(move || {
+                            let (mut interp, mut heap) = (worker_interp, worker_heap);
+                            Executor::pool_worker(&mut interp, &mut heap).run_worker();
+                        })
+                    })
+                    .collect();
+                Some(WorkerPool {
+                    heap: shared,
+                    sched,
+                    threads,
+                })
+            }
+        };
+        ExecSession {
+            heap,
+            interp,
+            values,
+            pool,
+        }
+    }
+
+    /// Evaluates `source` as a doit in a process of its own under the session's executor and
+    /// answers its value; anything but a value within the budget and the time limit fails the
+    /// test.
+    pub fn eval(&mut self, source: &str) -> Oop {
+        let nil = self.interp.nil();
+        let method = compile_doit_into_image(
+            &mut self.heap,
+            &mut self.interp,
+            &self.values,
+            source,
+            nil,
+            None,
+            &effects(),
+            true,
+        )
+        .unwrap_or_else(|e| panic!("{source}: {e}"));
+        // The compilation allocated (a collection point under collector stress): `nil` read again.
+        let nil = self.interp.nil();
+        let process = self
+            .interp
+            .spawn(&mut self.heap, nil, method, &[])
+            .expect("spawn");
+        let mut executor = Executor::new(&mut self.interp, &mut self.heap);
+        let pid = executor.admit(process).expect("admitted");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
+        match executor.run_until(pid, Some(2_000_000_000), Some(deadline)) {
+            Run::Done(value) => value,
+            other => panic!("{source}: {other:?}"),
+        }
+    }
+
+    /// [`eval`](Self::eval) of a doit that answers an Array of SmallIntegers.
+    pub fn ints(&mut self, source: &str) -> Vec<i64> {
+        let array = self.eval(source);
+        (0..self.heap.len(array))
+            .map(|i| small(self.heap.slot(array, i)))
+            .collect()
+    }
+
+    /// The attempts begun since the last call (or since the session opened): the attempt ids the
+    /// session's counter issued meanwhile — one per attempt, retries included (ADR-019 A.1) —,
+    /// less the one this call draws.
+    pub fn attempts_since(&self, mark: AttemptId) -> u64 {
+        let now = self.interp.world.next_attempt_id().expect("an attempt id");
+        now.0 - mark.0 - 1
+    }
+
+    /// A mark for [`attempts_since`](Self::attempts_since): an attempt id drawn now.
+    pub fn attempt_mark(&self) -> AttemptId {
+        self.interp.world.next_attempt_id().expect("an attempt id")
+    }
+
+    /// Whether the session runs a pool of workers.
+    pub fn is_parallel(&self) -> bool {
+        self.pool.is_some()
+    }
 }

@@ -21,5 +21,6 @@ checkpoints #awaitParked and #awaitBeforeAccess of a waiting access (ADR-019 P) 
 
 WS-D5 wrote them in its round 1 (ADR-019 R) as the specification demands; each skips until the
 slices it names merge: WS-A9.1 (AccessSuspended), WS-A9.2 (the waiting forms), WS-A9.4 (shared
-regions, after WS-T2.2's striped orecs) and, for the compound update, WS-T1.2 and WS-T2.2 too."
+regions, after WS-T2.2's striped orecs) and, for the compound update, WS-T2.2 too (and WS-T1.2,
+which has merged)."
 Package { #name : #'Conformance-SharedAccess', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Concurrency', #'Kernel-Transactions' ] }

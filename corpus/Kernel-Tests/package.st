@@ -44,9 +44,14 @@ mt-interp's tests); WS-C5 adds ParallelSortTest (SequenceableCollection >> paral
 >> asReadOnlyCopy, ADR-018 F.7). M5's slice WS-T1.1 adds TransactionTest (Transaction atomic: over
 owner-only state: entry, flattening, commit and the transfers that commit, the abort of an Error
 and of a cancellation, a fatal end, the rollback of owned, lexical, reflective, dynamic and
-process-local state, holds at the boundary's checkpoints, round 1's refusals of region-0 and
-shared-cell writes; ADR-019 B, C, R) and HandOverTest's attempt case (an attempt's chunks follow
-its process across workers, B.8). WS-A9.1 adds AwaitAccessTest (ADR-019 I.1: authority a live
+process-local state, holds at the boundary's checkpoints, round 1's refusal of region-0 writes;
+ADR-019 B, C, R) and HandOverTest's attempt case (an attempt's chunks follow its process across
+workers, B.8); WS-T1.2 adds to TransactionTest SharedStorage cells through TL2 inside
+transactions and the internal retry — retries forced by scripts, the discarded attempt's frames
+dropped without their cleanups, cancellation at the retry point (ADR-019 B.6, D.3-D.5) — and adds
+TransactionLitmusTest (Q.4's memory-model exit tests over cells: ordinary readers never seeing a
+commit in part, live attempts never seeing an inconsistent view — testZombieNeverRuns, scripted
+and unscripted —, SB, MP and IRIW with transactional writers and readers). WS-A9.1 adds AwaitAccessTest (ADR-019 I.1: authority a live
 grant suspends signals AccessSuspended, missing authority OwnershipError), and WS-A9.2 its tests
 of the waiting forms (I.2, I.4: awaitAt: and awaitAt:put: performed at once without a borrow,
 queued in order under one, revalidated when woken, AccessSuspended at once for the borrower and

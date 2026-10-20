@@ -6,9 +6,9 @@ attempt is cancelled and when it retries (F-34.3-014, the retry scripted: order
 allocationDomainAcrossRetry), and §17.2's example — success leaves 1, a final abort 0, every
 forced retry starts from 0 (R-17.2-01, the retries scripted: order retryRestartsFromZero).
 Tasks whose attempts a script holds or the test cancels run class-side methods of this class and
-report through notes and logs (ConformanceTransactionCase). Skeletons of WS-D5's round 1: the
-commit, abort and cancellation legs skip until WS-T1.1 (attempts over owner-only state), the
-retry legs until WS-T1.2 with WS-T2.1 (retries over SharedStorage cells)."
+report through notes and logs (ConformanceTransactionCase). Written by WS-D5 in round 1: the
+commit, abort and cancellation legs run since WS-T1.1 (attempts over owner-only state), the
+retry legs since WS-T1.2 with WS-T2.1 (retries over SharedStorage cells)."
 Class {
 	#name : #ConformanceRollbackTest,
 	#superclass : #ConformanceTransactionCase,
@@ -176,7 +176,6 @@ ConformanceRollbackTest >> testHashesSurviveARetryAndFreshObjectsAreNotReissued 
 	different hashes — the identifiers of the discarded objects are never re-issued, which
 	mt-heap's property tests prove of the identifier counter —; the objects the commit kept
 	answer the second attempt's hashes."
-	self skip: 'needs WS-T1.2, WS-T2.1 (ADR-019 R)'.
 	flag := self newFlag.
 	log := self newLog.
 	task := Task execute: [ ConformanceRollbackTest noteHashesAcrossRetryPolling: flag log: log ].
@@ -279,7 +278,6 @@ ConformanceRollbackTest >> testAllocationDomainRestoredAcrossARetry [
 	region1 selected (both attempts noted #start014InRegion1, none #start014Elsewhere) and
 	commits; region1 is still selected after the transaction, the default domain after
 	allocateDuring:."
-	self skip: 'needs WS-T1.2, WS-T2.1 (ADR-019 R)'.
 	cell := SharedStorage size: 1 initial: 0.
 	log := self newLog.
 	script := ScheduleScript named: #allocationDomainAcrossRetry.
@@ -340,7 +338,6 @@ ConformanceRollbackTest >> testEveryForcedRetryRestartsFromZero [
 	writes it again, so its commit fails too; the third commits. Every attempt noted the value
 	attempts reached — 1 each time: each internal retry starts from 0 —, success leaves 1, and
 	the counter holds the test's last value plus one."
-	self skip: 'needs WS-T1.2, WS-T2.1 (ADR-019 R)'.
 	counter := SharedStorage size: 1 initial: 0.
 	log := self newLog.
 	script := ScheduleScript named: #retryRestartsFromZero.

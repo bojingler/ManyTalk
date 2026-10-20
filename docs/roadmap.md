@@ -842,7 +842,11 @@ while missing authority stays `OwnershipError` (ADR-019 I.1), and the stage-4 te
 suspended access compare with it, the stage-4 counts unchanged. WS-A9.2 (2026-10-20): `awaitAt:` and
 `awaitAt:put:` wait in the storage's FIFO queue for the suspending borrow's return, the turn passing
 on at every exit, and the diagnostics follow the wait to the borrower (ADR-019 I.2, I.4); their
-in-attempt form (I.3) follows WS-T1.2.
+in-attempt form (I.3) follows WS-T1.2. Slice WS-T1.2 (2026-10-20): inside an attempt
+`SharedStorage` cells go through TL2 — reads in the attempt's view, writes published by its
+commit — and a failed commit or a read that cannot be made consistent retries the attempt
+internally, its frames dropped without their cleanups, at a retry point that is a cancellation
+point and backs off (ADR-019 B.6, B.9, D.3–D.5), so that the retry rows of stage 5 run.
 
 ### M6 Closed parallel transactions
 
