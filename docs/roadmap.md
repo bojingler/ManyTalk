@@ -820,7 +820,11 @@ an empty stage-5 plan. Nothing transactional runs yet. 915 SUnit tests (885 pass
 under each executor, unchanged, all 915 passing in the fault-injection build; the 91 tests of
 the changed paths pass under collector stress; the image rebuilt at layout version 7; the `Plain`
 path within noise of the base (a dispatch-bound loop, medians 3177 ms against 3200 ms). Round 1
-(WS-T1, WS-T2.1, WS-X1.1, WS-A9.1–A9.2, WS-D5) starts from here.
+(WS-T1, WS-T2.1, WS-X1.1, WS-A9.1–A9.2, WS-D5) starts from here. Slice WS-T2.1 (2026-10-20) built
+TL2 over `SharedStorage` cells — reads with the lazy clock and the sample-first extension, the redo
+buffer, commits with older wins released above both versions, commits' holds waited for, a grant's
+return above the clock — with the Rust isolation, opacity, grant and litmus tests under both
+executors' disciplines, for WS-T1.2 to join to the attempts.
 
 ### M6 Closed parallel transactions
 
