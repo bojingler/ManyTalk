@@ -9,10 +9,18 @@ revalidate and perform, which passes the turn on (F-34.3-216's two orders); the 
 own fork are refused at once (F-34.3-217); a waiter cancelled while it waits leaves the cell, the
 borrow and the order of the others alone (F-34.3-218); waitChains follows a waiting access to the
 borrower and names the cycle a borrower waiting for the waiter closes (I.4). The rows' tests are
-Conformance-SharedAccess's (WS-D5); these cover their assertions until they run. The waiters are
-independent tasks named for the diagnostics; children and tasks report through SharedStorage
-cells and the class-side faultOf:, never through the test case, which is process-owned and
-crosses no boundary."
+Conformance-SharedAccess's (WS-D5); these cover their assertions until they run. Inside
+Transaction atomic: (I.3, WS-A9.2b; §4.14.2: 'a waiting access follows the transaction's
+coordination and recovery rules'): at: and at:put: under a borrow signal AccessSuspended inside
+the attempt; the waiting forms are performed in the attempt when nothing suspends them,
+AccessSuspended at once under the at-once rule, and otherwise the attempt rolls back, waits at
+its retry point (#atomicRetrying, wait kind #access, a waitChains edge to the borrower) outside
+the storage's FIFO, whose waiters keep their order, and re-executes once the borrow returns — a
+retried attempt that no longer awaits strands nothing, and a cancellation while it waits ends the
+transaction at its entry state. Checkpoint arrivals, never rolled back, count what discarded
+attempts did. The waiters are independent tasks named for the diagnostics; children and tasks
+report through SharedStorage cells and the class-side faultOf:, never through the test case,
+which is process-owned and crosses no boundary."
 Class {
 	#name : #AwaitAccessTest,
 	#superclass : #TestCase,
@@ -73,6 +81,13 @@ AwaitAccessTest >> edgeOf: aString [
 AwaitAccessTest >> holdBorrowOf: aControl in: aScope until: aFlag [
 	"Fork a child of aScope that holds a read-only borrow of aControl's storage until cell 1 of
 	aFlag holds true, and answer its ScopedResult once it holds (cell 2 of aFlag says so)."
+	^ self hold: (BorrowRequest readOnly: aControl footprint) in: aScope until: aFlag
+]
+
+{ #category : #fixtures }
+AwaitAccessTest >> hold: aBorrowRequest in: aScope until: aFlag [
+	"Fork a child of aScope, named awaitHolder, that holds aBorrowRequest until cell 1 of aFlag
+	holds true, and answer its ScopedResult once it holds (cell 2 of aFlag says so)."
 	| holder |
 	holder := aScope
 		fork: [
@@ -80,9 +95,17 @@ AwaitAccessTest >> holdBorrowOf: aControl in: aScope until: aFlag [
 			aFlag at: 2 put: true.
 			[ aFlag at: 1 ] whileFalse: [ Processor yield ].
 			#held ]
-		under: (BorrowRequest readOnly: aControl footprint).
+		under: aBorrowRequest.
 	self waitUntil: [ aFlag at: 2 ].
 	^ holder
+]
+
+{ #category : #diagnostics }
+AwaitAccessTest >> arrivalsAt: aSymbol [
+	"How many times the checkpoint aSymbol was passed since the test began, by any process: an
+	arrival is recorded and never rolled back (ADR-019 B.8, P), so it counts what discarded
+	attempts did too."
+	^ RuntimeDiagnostics checkpointTrace count: [ :each | each == aSymbol ]
 ]
 
 { #category : #tests }
@@ -325,6 +348,307 @@ AwaitAccessTest >> testWaitChainsFollowAWaitingAccessToItsBorrowerAndNameTheCycl
 		holderPid := self pidOf: 'accessHolder'.
 		self assert: holderPid equals: (edge at: 6).
 		chain := self chainOf: 'accessWaiter'.
+		self assert: (chain at: 2).
+		self assert: ((chain at: 1) anySatisfy: [ :each | (each at: 1) = holderPid and: [ (each at: 3) == #future ] ]).
+		w cancel.
+		self assert: w awaitOutcome isCancelled.
+		scope join ].
+	self assert: #cancelled equals: (handoff at: 3).
+	self assert: 0 equals: (ref at: 1)
+]
+
+{ #category : #'tests - transactions' }
+AwaitAccessTest >> testInsideATransactionAnAccessNothingSuspendsIsPerformedInTheAttempt [
+	"ADR-019 I.3 (WS-A9.2b; §4.14.2: inside a transaction 'reads and writes participate in the
+	transaction's coherent view and atomic publication'): inside Transaction atomic: the waiting
+	forms are validated as at: and at:put: are and, with no grant to suspend them, performed as
+	the attempt's at: and at:put: perform them — the write buffered for the commit, which another
+	process does not see before it (the script holds the attempt at #atomicBeforeCommit while
+	the test reads the cell), the reads in the attempt's view, its own write included. A failed
+	validation signals inside the attempt and crosses its boundary; the cell keeps the committed
+	value, and nothing retries."
+	| control ref script |
+	control := SharedStorage managedSize: 2 initial: 0.
+	ref := control readWrite.
+	ref at: 2 put: 3.
+	script := ScheduleScript named: #awaitInsideCommits.
+	script checkpoint: #atomicBeforeCommit for: 'awaitInside' occurrence: 1.
+	script checkpoint: #peeked.
+	script order: #peeked before: #atomicBeforeCommit.
+	self runSchedule: script during: [ | task |
+		task := [
+			Processor activeProcess name: 'awaitInside'.
+			Transaction atomic: [
+				ref awaitAt: 1 put: 5.
+				(ref awaitAt: 1) + (ref readOnly awaitAt: 2) ] ] future.
+		Checkpoint await: #atomicBeforeCommit.
+		self assert: 0 equals: (ref at: 1).
+		Checkpoint reach: #peeked.
+		self assert: 8 equals: task value ].
+	self assert: 5 equals: (ref at: 1).
+	self should: [ Transaction atomic: [ ref awaitAt: 3 ] ] raise: SubscriptOutOfBounds.
+	self
+		assert: #OwnershipError
+		equals: (AwaitAccessTest faultOf: [ Transaction atomic: [ ref readOnly awaitAt: 1 put: 6 ] ]).
+	self
+		should: [ Transaction atomic: [ ref awaitAt: 1 put: OrderedCollection new ] ]
+		raise: BoundaryViolation.
+	self assert: 5 equals: (ref at: 1).
+	self assert: 0 equals: (self arrivalsAt: #atomicRetrying)
+]
+
+{ #category : #'tests - transactions' }
+AwaitAccessTest >> testInsideATransactionAtAndAtPutUnderABorrowSignalAccessSuspended [
+	"ADR-019 I.3's first sentence (§4.14.2 'Suspended access', §4.15.6): inside Transaction
+	atomic: at: and at:put: under a suspending ordinary grant signal AccessSuspended inside the
+	attempt — a handler inside receives it and the attempt goes on and commits; unhandled, it
+	crosses the boundary as AccessSuspended. A child's exclusive borrow suspends the test's read
+	and write, a read-only one its write and no read. Nothing retries, and the cell is
+	unchanged."
+	| control ref exclusiveFlag sharedFlag |
+	control := SharedStorage managedSize: 1 initial: 0.
+	ref := control readWrite.
+	exclusiveFlag := SharedStorage size: 2 initial: false.
+	sharedFlag := SharedStorage size: 2 initial: false.
+	TaskScope run: [ :scope |
+		self hold: (BorrowRequest exclusive: control footprint) in: scope until: exclusiveFlag.
+		self
+			assert: #suspended
+			equals: (Transaction atomic: [ [ ref at: 1 ] on: AccessSuspended do: [ :e | e return: #suspended ] ]).
+		self
+			assert: #AccessSuspended
+			equals: (AwaitAccessTest faultOf: [ Transaction atomic: [ ref at: 1 put: 5 ] ]).
+		exclusiveFlag at: 1 put: true.
+		scope join ].
+	TaskScope run: [ :scope |
+		self holdBorrowOf: control in: scope until: sharedFlag.
+		self
+			assert: #AccessSuspended
+			equals: (AwaitAccessTest faultOf: [ Transaction atomic: [ ref at: 1 put: 6 ] ]).
+		self assert: 0 equals: (Transaction atomic: [ ref at: 1 ]).
+		sharedFlag at: 1 put: true.
+		scope join ].
+	self assert: 0 equals: (ref at: 1).
+	self assert: 0 equals: (self arrivalsAt: #atomicRetrying)
+]
+
+{ #category : #'tests - transactions' }
+AwaitAccessTest >> testInsideATransactionTheBorrowerAndItsForkAreSuspendedAtOnce [
+	"ADR-019 I.3 (§4.14.2's at-once rule inside a transaction): a child holding a read-only borrow
+	of the storage, and then a fork of its own scope, write it with awaitAt:put: inside
+	Transaction atomic: — each gets AccessSuspended inside its attempt at once, which a handler
+	there receives, and nothing retries or waits —, while the borrower's awaitAt: reads at once
+	inside its attempt, a read-only borrow suspending no read. The cell is unchanged."
+	| control ref log |
+	control := SharedStorage managedSize: 1 initial: 0.
+	ref := control readWrite.
+	log := SharedStorage size: 3 initial: nil.
+	TaskScope run: [ :scope |
+		scope
+			fork: [
+				log at: 1 put: (Transaction atomic: [ AwaitAccessTest faultOf: [ ref awaitAt: 1 put: #borrower ] ]).
+				log at: 2 put: (Transaction atomic: [ ref awaitAt: 1 ]).
+				TaskScope run: [ :inner |
+					inner fork: [
+						log
+							at: 3
+							put: (Transaction atomic: [ AwaitAccessTest faultOf: [ ref awaitAt: 1 put: #fork ] ]) ].
+					inner join ].
+				#done ]
+			under: (BorrowRequest readOnly: control footprint).
+		scope join ].
+	self assert: #AccessSuspended equals: (log at: 1).
+	self assert: 0 equals: (log at: 2).
+	self assert: #AccessSuspended equals: (log at: 3).
+	self assert: 0 equals: (ref at: 1).
+	self assert: 0 equals: (self arrivalsAt: #atomicRetrying)
+]
+
+{ #category : #'tests - transactions' }
+AwaitAccessTest >> testABorrowRollsTheAttemptBackToWaitAtItsRetryPointUntilTheReturn [
+	"ADR-019 I.3 (WS-A9.2b; §4.14.2: 'Inside a transaction, a waiting access follows the
+	transaction's coordination and recovery rules'; §16.5, §16.6): inside Transaction atomic:,
+	awaitAt:put: under a child's read-only borrow neither waits in the attempt nor signals. The
+	attempt rolls back — its increment of an owned counter undone, its buffered write of another
+	storage never published —, arrives at #atomicRetrying and waits at its retry point, which
+	RuntimeDiagnostics processes reports as a wait on #access, the borrow unaffected. At the
+	borrow's return it re-executes from its start, performs the access once and commits: the
+	block began twice and passed the access once, and the counter, incremented in each attempt,
+	is 1."
+	| control ref other flag |
+	control := SharedStorage managedSize: 1 initial: 0.
+	ref := control readWrite.
+	other := SharedStorage size: 1 initial: 0.
+	flag := SharedStorage size: 2 initial: false.
+	TaskScope run: [ :scope |
+		| holder task |
+		holder := self holdBorrowOf: control in: scope until: flag.
+		task := Task execute: [ | owned |
+			Processor activeProcess name: 'awaitRetrying'.
+			owned := Array with: 0.
+			Transaction atomic: [
+				owned at: 1 put: (owned at: 1) + 1.
+				other at: 1 put: #tentative.
+				Checkpoint reach: #beforeAwait.
+				ref awaitAt: 1 put: #retried.
+				Checkpoint reach: #afterAwait.
+				owned at: 1 ] ].
+		self waitUntil: [ self isProcessNamed: 'awaitRetrying' waitingOn: #access ].
+		self assert: 1 equals: (self arrivalsAt: #atomicRetrying).
+		self assert: 1 equals: (self arrivalsAt: #beforeAwait).
+		self assert: 0 equals: (other at: 1).
+		self assert: 0 equals: (ref at: 1).
+		self deny: holder isSettled.
+		flag at: 1 put: true.
+		self assert: 1 equals: task value.
+		scope join ].
+	self assert: #retried equals: (ref at: 1).
+	self assert: #tentative equals: (other at: 1).
+	self assert: 2 equals: (self arrivalsAt: #beforeAwait).
+	self assert: 1 equals: (self arrivalsAt: #afterAwait).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
+]
+
+{ #category : #'tests - transactions' }
+AwaitAccessTest >> testAnAttemptWaitsOutsideTheQueueWhoseWaitersKeepTheirOrder [
+	"ADR-019 I.3 (§4.14.2: waiting accesses proceed in the order they began waiting): an attempt
+	never takes a ticket of the storage's FIFO. W1 queues awaitAt:put: under a read-only borrow,
+	then a transaction's awaitAt: 2 put: waits at its retry point, then W2 queues — all three
+	wait on #access. At the borrow's return W1 and then W2 write cell 1 in the order they began
+	waiting, the attempt between them taking no turn, and the attempt re-executes and commits
+	its write of cell 2."
+	| control ref flag |
+	control := SharedStorage managedSize: 2 initial: 0.
+	ref := control readWrite.
+	flag := SharedStorage size: 2 initial: false.
+	TaskScope run: [ :scope |
+		| first attempt second |
+		self holdBorrowOf: control in: scope until: flag.
+		first := Task execute: [ Processor activeProcess name: 'fifoW1'. ref awaitAt: 1 put: #w1 ].
+		self waitUntil: [ self isProcessNamed: 'fifoW1' waitingOn: #access ].
+		attempt := Task execute: [
+			Processor activeProcess name: 'fifoAttempt'.
+			Transaction atomic: [ ref awaitAt: 2 put: #t ] ].
+		self waitUntil: [ self isProcessNamed: 'fifoAttempt' waitingOn: #access ].
+		second := Task execute: [ Processor activeProcess name: 'fifoW2'. ref awaitAt: 1 put: #w2 ].
+		self waitUntil: [ self isProcessNamed: 'fifoW2' waitingOn: #access ].
+		self assert: 0 equals: (ref at: 1).
+		self assert: 0 equals: (ref at: 2).
+		flag at: 1 put: true.
+		scope join.
+		self assert: #w1 equals: first value.
+		self assert: #t equals: attempt value.
+		self assert: #w2 equals: second value ].
+	self assert: #w2 equals: (ref at: 1).
+	self assert: #t equals: (ref at: 2)
+]
+
+{ #category : #'tests - transactions' }
+AwaitAccessTest >> testARetriedAttemptThatNoLongerAwaitsStrandsNothing [
+	"ADR-019 I.3: 'a retried attempt — which may not repeat its awaitAt: at all — can strand no
+	queue'. A transaction writes cell 1 with awaitAt:put: only while a switch holds true: under a
+	read-only borrow it waits at its retry point, and a writer queues in the storage's FIFO after
+	it. The test turns the switch off and lets the borrow return: the attempt re-executes, skips
+	the access and commits, the writer — the FIFO's head, the attempt holding no ticket — writes,
+	and a later awaitAt:put: performs at once."
+	| control ref flag switch |
+	control := SharedStorage managedSize: 1 initial: 0.
+	ref := control readWrite.
+	flag := SharedStorage size: 2 initial: false.
+	switch := SharedStorage size: 1 initial: true.
+	TaskScope run: [ :scope |
+		| attempt writer |
+		self holdBorrowOf: control in: scope until: flag.
+		attempt := Task execute: [
+			Processor activeProcess name: 'strandAttempt'.
+			Transaction atomic: [
+				(switch at: 1)
+					ifTrue: [ ref awaitAt: 1 put: #attempt. #wrote ]
+					ifFalse: [ #skipped ] ] ].
+		self waitUntil: [ self isProcessNamed: 'strandAttempt' waitingOn: #access ].
+		writer := Task execute: [ Processor activeProcess name: 'strandWriter'. ref awaitAt: 1 put: #writer ].
+		self waitUntil: [ self isProcessNamed: 'strandWriter' waitingOn: #access ].
+		switch at: 1 put: false.
+		flag at: 1 put: true.
+		scope join.
+		self assert: #skipped equals: attempt value.
+		self assert: #writer equals: writer value ].
+	self assert: #writer equals: (ref at: 1).
+	self assert: #again equals: (ref awaitAt: 1 put: #again).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
+]
+
+{ #category : #'tests - transactions' }
+AwaitAccessTest >> testCancellationWhileWaitingAtTheRetryPointEndsTheTransactionAtItsEntryState [
+	"ADR-019 I.3, B.6 (§8.7, §16.5, §16.7.2): a transaction waiting at its retry point for a
+	borrow's return is cancelled there: the request wakes it and the retry point delivers it, so
+	the task ends cancelled, no further attempt begins (#atomicEntered once), and the outer
+	ensure: block, below the boundary, finds the owned slot the attempt wrote at its entry value.
+	The borrow is unaffected and the cell unchanged; a writer that queues afterwards writes at
+	the return."
+	| control ref flag report |
+	control := SharedStorage managedSize: 1 initial: 0.
+	ref := control readWrite.
+	flag := SharedStorage size: 2 initial: false.
+	report := SharedStorage size: 1 initial: nil.
+	TaskScope run: [ :scope |
+		| holder task writer |
+		holder := self holdBorrowOf: control in: scope until: flag.
+		task := Task execute: [ | owned |
+			Processor activeProcess name: 'cancelledRetry'.
+			owned := Array with: #entry.
+			[ Transaction atomic: [
+				owned at: 1 put: #tentative.
+				ref awaitAt: 1 put: #cancelled ] ]
+				ensure: [ report at: 1 put: (owned at: 1) ] ].
+		self waitUntil: [ self isProcessNamed: 'cancelledRetry' waitingOn: #access ].
+		task cancel.
+		self assert: task awaitOutcome isCancelled.
+		self assert: #entry equals: (report at: 1).
+		self assert: 0 equals: (ref at: 1).
+		self deny: holder isSettled.
+		writer := Task execute: [ Processor activeProcess name: 'afterCancel'. ref awaitAt: 1 put: #writer ].
+		self waitUntil: [ self isProcessNamed: 'afterCancel' waitingOn: #access ].
+		flag at: 1 put: true.
+		scope join.
+		self assert: #writer equals: writer value ].
+	self assert: #writer equals: (ref at: 1).
+	self assert: 1 equals: (self arrivalsAt: #atomicEntered).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
+]
+
+{ #category : #'tests - transactions' }
+AwaitAccessTest >> testWaitChainsFollowAnAttemptWaitingAtItsRetryPointToTheBorrower [
+	"ADR-019 I.4 for I.3 (§31): a transaction waiting at its retry point for a borrow's return is
+	reported waiting on #access, and its wait-chain edge is a known #access edge to the borrower.
+	The borrower then waits for the transaction's task, closing a cycle that waitChains names;
+	cancelling the task at its retry point breaks it, and the cell is unchanged."
+	| control ref handoff |
+	control := SharedStorage managedSize: 1 initial: 0.
+	ref := control readWrite.
+	handoff := SharedStorage size: 3 initial: nil.
+	TaskScope run: [ :scope |
+		| w edge chain holderPid |
+		scope
+			fork: [
+				Processor activeProcess name: 'retryHolder'.
+				handoff at: 2 put: #holding.
+				[ (handoff at: 1) isNil ] whileTrue: [ Processor yield ].
+				handoff at: 3 put: ([ (handoff at: 1) value. #completed ] on: Error do: [ :e | e return: #cancelled ]) ]
+			under: (BorrowRequest readOnly: control footprint).
+		self waitUntil: [ (handoff at: 2) = #holding ].
+		w := Task execute: [
+			Processor activeProcess name: 'retryWaiter'.
+			Transaction atomic: [ ref awaitAt: 1 put: #w ] ].
+		self waitUntil: [ self isProcessNamed: 'retryWaiter' waitingOn: #access ].
+		edge := self edgeOf: 'retryWaiter'.
+		self assert: #access equals: (edge at: 3).
+		self assert: (edge at: 7).
+		handoff at: 1 put: w observation.
+		self waitUntil: [ self isProcessNamed: 'retryHolder' waitingOn: #future ].
+		holderPid := self pidOf: 'retryHolder'.
+		self assert: holderPid equals: (edge at: 6).
+		chain := self chainOf: 'retryWaiter'.
 		self assert: (chain at: 2).
 		self assert: ((chain at: 1) anySatisfy: [ :each | (each at: 1) = holderPid and: [ (each at: 3) == #future ] ]).
 		w cancel.

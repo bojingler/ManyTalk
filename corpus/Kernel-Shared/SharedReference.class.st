@@ -15,10 +15,16 @@ waits again; whatever ends a waiting access passes the turn to the next. The wai
 the borrows that suspend it have returned, which an ordinary borrow does when its holder
 settles: nothing preempts it, so no progress is promised against a borrower that never settles
 (§4.14.2). A waiting access whose suspending borrow is held by the waiter itself or by one of its
-structured ancestors signals AccessSuspended at once. Inside a transaction the waiting forms
-signal TransactionEffectError for now: their in-attempt form — AccessSuspended at once under the
-same rule, otherwise a retry of the attempt that waits on the borrows themselves — is ADR-019
-I.3's, which WS-A9 builds on WS-T1.2's retry.
+structured ancestors signals AccessSuspended at once. Inside Transaction atomic: a waiting
+access follows the transaction's coordination and recovery rules instead of the queue (§4.14.2;
+ADR-019 I.3, WS-A9.2b): one no borrow suspends is performed as at: and at:put: perform it there —
+read in the transaction's view, written for its commit —; under the same at-once rule it
+signals AccessSuspended inside the transaction; otherwise the transaction never waits holding
+tentative state: it is rolled back, waits for the borrows' return outside the queue — holding no
+place in it, so the accesses that wait in it keep their order — and runs its block again from
+the start, once woken, invisibly to the application; a cancellation while it waits ends the
+transaction at its entry state. at: and at:put: under a borrow signal AccessSuspended inside a
+transaction as outside.
 Possession is the authority: I pass every boundary keeping my mode (F-34.3-147), a SafeCallable
 may capture me (E-33.6-11), and reflection reaches my two slots only, never a cell (basicAt:
 fails with OwnershipError). I replace the SharedRef of ADR-002: a shared storage has no region.
@@ -71,7 +77,8 @@ SharedReference >> awaitAt: index [
 	the borrow's return wakes it, waiting again while a grant still suspends it. AccessSuspended
 	at once when the waiter itself or one of its structured ancestors holds the suspending grant,
 	which cannot return before the waiter settles (F-34.3-217). See the class comment for what
-	the wait does not promise and for transactions."
+	the wait does not promise and for transactions, inside which the transaction itself waits,
+	rolled back, and runs again (ADR-019 I.3)."
 	<primitive: #sharedAwaitAt>
 	^ SubscriptOutOfBounds signalFor: index
 ]
@@ -86,7 +93,7 @@ SharedReference >> awaitAt: index put: anObject [
 	execution. Waiting writes proceed in the order they began waiting, each revalidated when woken
 	(F-34.3-216); cancellation while waiting leaves the cell unchanged and the borrow unaffected
 	(F-34.3-218); AccessSuspended at once when the writer or a structured ancestor holds the
-	suspending grant (F-34.3-217)."
+	suspending grant (F-34.3-217). Inside a transaction see the class comment (ADR-019 I.3)."
 	<primitive: #sharedAwaitAtPut>
 	self isReadOnly ifTrue: [ ^ OwnershipError signal: 'the shared reference is read-only' ].
 	(index isInteger and: [ index between: 1 and: self size ]) ifFalse: [ ^ SubscriptOutOfBounds signalFor: index ].

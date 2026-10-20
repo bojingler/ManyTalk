@@ -20,6 +20,13 @@ once 0.1.0 is cut at milestone M7.
   binding or class-side slot, commit or export; `RuntimeDiagnostics attempts` and the processes'
   transaction mark; F-34.3-111, -154, -187, -229 and -230 run.
 
+- M5 slice WS-A9.2b, the waiting forms inside an attempt (2026-10-20; ADR-019 I.3, I.4; §4.14.2,
+  §16.5–16.6, §31): inside `Transaction atomic:` `awaitAt:` and `awaitAt:put:` are performed in the
+  attempt when no borrow suspends them, signal `AccessSuspended` at once under the at-once rule,
+  and otherwise roll the attempt back to wait at its retry point — registered beside the storage's
+  FIFO under the tables' lock, woken by the borrow's return allocation-free, `#access` in the
+  diagnostics — and re-execute it; `RetryWait::Grants` carries the access's operation.
+
 - M5 slice WS-X1.1, failure export through the abort boundary (2026-10-20; ADR-019 L.3–L.7;
   §18.2–18.3, §19, §27.6.4): `Recipient::AbortBoundary`'s verdicts refuse every identity object
   the aborted attempt allocated, values it built are copied out and the export lives outside its
@@ -1545,6 +1552,14 @@ once 0.1.0 is cut at milestone M7.
   under a sequential plan — use the fixed tree; F-34.3-070 keeps its tree test.
 
 ### Fixed
+
+- The return of a borrow over a `SharedStorage` restored the storage's marks only after it had
+  released the authority tables' lock, so an access admitted in between still saw the grant's
+  `STATE`: its write went into the cell in place, as the holder's does — no orec lock, no new
+  version, inside a transaction visible before the commit and undone over later commits — and a
+  transaction's read of a `Granted` cell stayed out of its read set, losing updates (§16.3,
+  §17.2). The marks are now restored in the step, under the lock, that removes the grant
+  (ADR-018 B.6; found in M5's slice WS-A9.2b).
 
 - Workers opening allocation chunks at the same time could append them to the chunk table out
   of address order, while the collector looks an object's chunk up by halves: with transaction

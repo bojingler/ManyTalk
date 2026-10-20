@@ -422,7 +422,11 @@ pub fn grant_read_only(heap: &SharedHeap, storage: Oop) {
 }
 
 /// A read-only grant's return (B.6): `readonly_count` shrinks by one. Allocation-free and
-/// without a world stop: it only restores authority.
+/// without a world stop. The caller (`Interpreter::return_lease`) runs it under the authority
+/// tables' write lock, in the step that removes the grant: every access is admitted under that
+/// lock, so no writer the grant suspended is admitted while the count still records it — such a
+/// writer would take the exclusive holder's in-place path (`sharedAtPut` tests
+/// [`has_grants`]) and store without the orec's version.
 pub fn return_read_only(heap: &SharedHeap, storage: Oop) {
     let _ = update_state(heap, storage, |w| {
         if w & so::READONLY_COUNT_MASK > 0 {
@@ -458,7 +462,12 @@ pub fn grant_exclusive(heap: &SharedHeap, storage: Oop, lease_slot: u32) -> u64 
 /// An exclusive grant's return (ADR-018 B.6): every orec becomes `Unlocked(max(GVC,
 /// saved_version) + 1)` and then `EXCLUSIVE_ACTIVE` is cleared — a writer that sees the bit
 /// cleared finds the cells unlocked at versions above every version before the grant.
-/// Allocation-free and without a world stop: nobody but the returning holder reached the cells.
+/// Allocation-free and without a world stop. The caller (`Interpreter::return_lease`) runs it
+/// under the authority tables' write lock, in the step that removes the grant, so for every
+/// accessor the grant's removal and the marks' restoration are one step: an access is admitted
+/// under that lock (`AuthorityTables::shared_access`), so none is admitted while the cells are
+/// released — none takes the holder's in-place path or reads a `Granted` cell — and the holder,
+/// the only one who reached the cells in place, has stopped accessing them.
 ///
 /// The clock is read here, after the holder's last store (ADR-019 D.3, amending ADR-018 B.5's
 /// `saved_version + 1`): the released version then lies above every read version a transaction

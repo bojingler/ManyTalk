@@ -63,7 +63,11 @@
 //!   A queued waiting access holds an [`NativeKind::AccessWait`] frame and parks on
 //!   [`WaitReason::Access`] (I.2); the frame's drop hook passes the access's turn on through
 //!   [`Process::access_exit`], the session's queues ([`AccessExit`]; WS-A9.2), whatever ends the
-//!   access — a fatal end through [`Process::leave_access_waits`].
+//!   access — a fatal end through [`Process::leave_access_waits`]. Inside an attempt a waiting
+//!   access never queues (I.3, WS-A9.2b): the attempt retries, and its boundary frame waits at the
+//!   retry point ([`RetryWait::Grants`]) registered among the storage's retry waiters, parked on
+//!   [`WaitReason::Access`] too; the frame's drop hook leaves the registration on every exit
+//!   ([`AccessExit::leave_retry`]).
 
 pub mod attempt;
 mod frame;
@@ -74,7 +78,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use mt_authority::AuthorityContext;
 use mt_core::{
     AccessWaitIdx, ActorId, AttemptId, CheckpointId, ChildIdx, Deadline, EndpointIdx, LeaseIdx,
-    Oop, ScopeIdx, ServiceId,
+    Oop, Pid, ScopeIdx, ServiceId,
 };
 use mt_heap::Roots;
 
@@ -130,9 +134,12 @@ pub enum WaitReason {
     /// real time (B.3; `mt_sched::Clock`).
     Sleep(Deadline),
     /// A waiting shared-storage access (`awaitAt:`, `awaitAt:put:`) queued under a suspending
-    /// ordinary grant (§4.14.2; ADR-019 A.4, I.2), or an external access waiting on a
-    /// transaction-local grant (§4.16.6, F.3): a managed wait and a cancellation point, kind
-    /// `#access`. Declared by slice M5.0; WS-A9.2 and A9.3 park on it.
+    /// ordinary grant (§4.14.2; ADR-019 A.4, I.2), a transaction waiting at its retry point for
+    /// the grants that suspended such an access inside its attempt (I.3: registered among the
+    /// retry waiters of the storage's queue, which the index names, with no ticket), or an
+    /// external access waiting on a transaction-local grant (§4.16.6, F.3): a managed wait and a
+    /// cancellation point, kind `#access`. Declared by slice M5.0; WS-A9.2, A9.2b and A9.3 park
+    /// on it.
     Access(AccessWaitIdx),
 }
 
@@ -163,11 +170,25 @@ impl WaitReason {
 /// the next waiter is woken: the baton passes on every exit. The primitive that queues the access
 /// installs the session's implementation in [`Process::access_exit`]; `mt-process` knows neither
 /// the tables nor the scheduler.
+///
+/// **The retry wait of an attempt** (ADR-019 I.3, slice WS-A9.2b): a transaction's boundary frame
+/// waiting at its retry point for the grants over a storage (`AtomicPhase::Retry` with
+/// [`RetryWait::Grants`]) is registered among that storage's retry waiters — beside the FIFO, with
+/// no ticket —, and whatever takes the frame off the stack while it waits there — the cancellation
+/// the retry point delivers, the fatal end — leaves the registration through
+/// [`leave_retry`](Self::leave_retry), so no registration outlives its wait and wakes the process
+/// later for another one. The retry-wait hook that registers the process installs the session's
+/// implementation here too.
 pub trait AccessExit: Send + Sync + std::fmt::Debug {
     /// The access `ticket` of `queue` has ended: its ticket leaves, and the queue's next head is
     /// woken when it was the head. Idempotent; allocates nothing (§27.6.8: a fatal end's
     /// settlement runs it).
     fn leave(&self, queue: AccessWaitIdx, ticket: u64);
+
+    /// The retry wait of process `pid` over `storage` has ended (ADR-019 I.3): its registration
+    /// among the storage's retry waiters, if any is left, goes; nobody is woken, since retry
+    /// waiters hold no turn. Idempotent; allocates nothing (§27.6.8).
+    fn leave_retry(&self, storage: Oop, pid: Pid);
 }
 
 /// Lifecycle state of a process (§8.5: exactly one terminal outcome).
@@ -595,8 +616,10 @@ impl Process {
     /// The bounded, non-allocating hook of a native frame that is leaving the stack: releases
     /// the cancellation mask held for a running cleanup, a structured join or a scope's exit
     /// (ADR-018 E.5–E.6), restores the allocation domain of a native `allocateDuring:` (§4.12.2
-    /// mandatory cleanup), and passes a queued waiting access's turn on (ADR-019 I.2: its ticket
-    /// leaves the queue through [`access_exit`](Self::access_exit), the next head woken).
+    /// mandatory cleanup), passes a queued waiting access's turn on (ADR-019 I.2: its ticket
+    /// leaves the queue through [`access_exit`](Self::access_exit), the next head woken), and
+    /// leaves the registration of a transaction's boundary frame that waits at its retry point
+    /// for the grants over a storage (I.3, [`AccessExit::leave_retry`]).
     pub fn run_drop_hook(&mut self, frame: &Frame) {
         if let FrameKind::Native(kind) = frame.kind {
             match kind {
@@ -616,6 +639,17 @@ impl Process {
                         exit.leave(queue, ticket);
                     }
                 }
+                NativeKind::AtomicBoundary {
+                    phase:
+                        AtomicPhase::Retry {
+                            wait: RetryWait::Grants { storage, .. },
+                            ..
+                        },
+                } => {
+                    if let Some(exit) = &self.access_exit {
+                        exit.leave_retry(storage, Pid(self.pid));
+                    }
+                }
                 _ => {}
             }
         }
@@ -624,15 +658,26 @@ impl Process {
     /// The fatal end of a process that still holds queued waiting accesses (ADR-019 I.2: "the
     /// process's fatal end"): settlement does not unwind such a process, so it runs the hook of
     /// every [`NativeKind::AccessWait`] frame left on the stack — each ticket leaves its queue,
-    /// the turn passing on — and forgets [`access_exit`](Self::access_exit), so frames dropped
-    /// later call nothing again. The frames themselves stay. Allocates nothing.
+    /// the turn passing on — and of a boundary frame waiting at its retry point for grants (I.3:
+    /// its registration leaves), and forgets [`access_exit`](Self::access_exit), so frames
+    /// dropped later call nothing again. The frames themselves stay. Allocates nothing.
     pub fn leave_access_waits(&mut self) {
         let Some(exit) = self.access_exit.take() else {
             return;
         };
         for frame in self.frames.iter().rev() {
-            if let FrameKind::Native(NativeKind::AccessWait { queue, ticket }) = frame.kind {
-                exit.leave(queue, ticket);
+            match frame.kind {
+                FrameKind::Native(NativeKind::AccessWait { queue, ticket }) => {
+                    exit.leave(queue, ticket);
+                }
+                FrameKind::Native(NativeKind::AtomicBoundary {
+                    phase:
+                        AtomicPhase::Retry {
+                            wait: RetryWait::Grants { storage, .. },
+                            ..
+                        },
+                }) => exit.leave_retry(storage, Pid(self.pid)),
+                _ => {}
             }
         }
     }
@@ -860,7 +905,7 @@ impl Roots for Process {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mt_authority::{RegionId, SubdivisionId};
+    use mt_authority::{Access, RegionId, SubdivisionId};
 
     fn process() -> Process {
         Process::new(
@@ -1280,7 +1325,10 @@ mod tests {
         normal.trace(&mut |_| panic!("the block's value lies on the operand stack"));
         let mut retry = NativeKind::AtomicBoundary {
             phase: AtomicPhase::Retry {
-                wait: RetryWait::Grants(int(41)),
+                wait: RetryWait::Grants {
+                    storage: int(41),
+                    op: Access::Read,
+                },
                 age: mt_core::AttemptId(7),
                 retries: 3,
                 yields: Some(8),
@@ -1312,16 +1360,23 @@ mod tests {
         assert_eq!(p.cancel.mask_depth, 0);
     }
 
-    /// An [`AccessExit`] that records the tickets that left (its capacity reserved, so that
-    /// recording allocates nothing inside a zone).
+    /// An [`AccessExit`] that records the tickets and the retry waits that left (its capacity
+    /// reserved, so that recording allocates nothing inside a zone).
     #[derive(Debug)]
-    struct Recorded(std::sync::Mutex<Vec<(AccessWaitIdx, u64)>>);
+    struct Recorded(
+        std::sync::Mutex<Vec<(AccessWaitIdx, u64)>>,
+        std::sync::Mutex<Vec<(Oop, Pid)>>,
+    );
 
     impl Default for Recorded {
         fn default() -> Recorded {
-            let recorded = Recorded(std::sync::Mutex::new(Vec::with_capacity(8)));
+            let recorded = Recorded(
+                std::sync::Mutex::new(Vec::with_capacity(8)),
+                std::sync::Mutex::new(Vec::with_capacity(8)),
+            );
             // A pthread mutex is boxed at its first lock: lock it once outside every zone.
             drop(recorded.0.lock());
+            drop(recorded.1.lock());
             recorded
         }
     }
@@ -1330,6 +1385,61 @@ mod tests {
         fn leave(&self, queue: AccessWaitIdx, ticket: u64) {
             self.0.lock().unwrap().push((queue, ticket));
         }
+
+        fn leave_retry(&self, storage: Oop, pid: Pid) {
+            self.1.lock().unwrap().push((storage, pid));
+        }
+    }
+
+    #[test]
+    fn a_boundary_waiting_for_grants_leaves_its_registration_on_every_exit() {
+        // ADR-019 I.3 (WS-A9.2b): a transaction's boundary frame waiting at its retry point for
+        // the grants over a storage leaves its registration whenever it leaves the stack — popped
+        // (the cancellation the retry point delivers), dropped by an unwind, or left on the stack
+        // at the fatal end (leave_access_waits) —, once each and allocation-free; a boundary in
+        // any other phase, or retrying without a grant wait, tells nothing.
+        let retrying = |wait| NativeKind::AtomicBoundary {
+            phase: AtomicPhase::Retry {
+                wait,
+                age: AttemptId(3),
+                retries: 1,
+                yields: Some(0),
+            },
+        };
+        let grants = |n| RetryWait::Grants {
+            storage: int(n),
+            op: Access::Write,
+        };
+        let recorded = Arc::new(Recorded::default());
+        let mut p = process();
+        p.access_exit = Some(recorded.clone());
+        p.push_native_fresh(retrying(grants(7)), Marker::None, int(1));
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            p.pop_frame();
+        }
+        p.push_native_fresh(retrying(RetryWait::None), Marker::None, int(1));
+        p.push_native_fresh(
+            NativeKind::AtomicBoundary {
+                phase: AtomicPhase::Body,
+            },
+            Marker::AbortBoundary,
+            int(1),
+        );
+        p.push_native_fresh(retrying(grants(8)), Marker::None, int(1));
+        p.drop_frames_above(0);
+        p.push_native_fresh(retrying(grants(9)), Marker::None, int(1));
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            p.leave_access_waits();
+        }
+        p.drop_all_frames();
+        assert_eq!(
+            *recorded.1.lock().unwrap(),
+            [(int(7), Pid(1)), (int(8), Pid(1)), (int(9), Pid(1))],
+            "each waiting boundary once, the one the fatal end left dropped silently afterwards"
+        );
+        assert!(recorded.0.lock().unwrap().is_empty(), "no ticket");
     }
 
     #[test]
