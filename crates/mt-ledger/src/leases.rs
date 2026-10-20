@@ -280,7 +280,9 @@ const HOLDER_BUCKETS: usize = 4096;
 /// settlement of an invocation under a plan that lends it nothing of its own — a read-only
 /// footprint is the operation's one grant, held under the invoker's pid (B.7) — asks the lease
 /// table nothing, where every settling holder took the lease lock three times. A pid in a
-/// counted bucket asks the table, as before.
+/// counted bucket asks the table, as before. The endpoint records count their recipients in a
+/// filter of their own the same way (slice A16): a settling process that receives no endpoint
+/// skips the endpoint table's sweep.
 #[derive(Debug)]
 pub(crate) struct HolderFilter {
     buckets: Box<[AtomicU32]>,
@@ -300,13 +302,15 @@ impl HolderFilter {
         &self.buckets[hash as usize % HOLDER_BUCKETS]
     }
 
-    /// `pid` became the head of a holder chain (under the lease lock).
-    fn add(&self, pid: Pid) {
+    /// `pid` became the head of a holder chain (under the lease lock), or the recipient of one
+    /// more endpoint record.
+    pub(crate) fn add(&self, pid: Pid) {
         self.bucket(pid).fetch_add(1, Ordering::Release);
     }
 
-    /// `pid`'s chain lost its last lease (under the lease lock).
-    fn remove(&self, pid: Pid) {
+    /// `pid`'s chain lost its last lease (under the lease lock), or an endpoint record it
+    /// received was freed.
+    pub(crate) fn remove(&self, pid: Pid) {
         self.bucket(pid).fetch_sub(1, Ordering::Release);
     }
 

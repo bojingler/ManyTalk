@@ -731,6 +731,13 @@ live bitmap, so sweeps, snapshots and the collector's root trace touch only live
 burst of 65 536 children with three live, the root trace takes 0.42 µs instead of 34.5 µs, a full
 slab unchanged. No row changed; 915 tests (885 passing, 30 skipped) under each executor.
 
+Follow-up slice A16 (integrator, 2026-10-20, after a review of A15): the slab walks step over set
+bits only (one step per live record; scattered survivors of a burst are walked in 1.5 µs instead
+of 40 µs, a full slab as before), and the endpoint records count their recipients so that a
+settling process that receives no endpoint skips the abandonment sweep — a transfer collection of
+16 384 members runs in 0.19 s instead of 0.49 s (A15) and 0.39 s (before A15). The roots that still
+follow a peak are recorded in ADR-011's note for M7's collection baseline. No row changed.
+
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
 Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;

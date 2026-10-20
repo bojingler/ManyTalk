@@ -1171,10 +1171,21 @@ once 0.1.0 is cut at milestone M7.
 ### Changed
 
 - The admission ledger's slabs keep a live bitmap (slice A15, 2026-10-20; Foundation §29.1,
-  roadmap D31): every walk of their records — sweeps, snapshots and the collector's root trace —
-  touches only the live records, so a burst no longer slows every later collection. After a burst
-  of 65 536 children with three live, the ledger's root trace takes 0.42 µs instead of 34.5 µs; a
-  full slab is unchanged (106 µs against 108.8 µs).
+  roadmap D31): the walks of their records — sweeps, snapshots and the collector's root trace —
+  skip the 64-slot runs that hold no record. After a burst of 65 536 children with three live, the
+  ledger's root trace takes 0.42 µs instead of 34.5 µs; a full slab is unchanged (106 µs against
+  108.8 µs).
+- The ledger's slab walks take one step per live record (slice A16, 2026-10-20, after a review of
+  A15): A15's walks still tested every bit position of a word that held a record, so the scattered
+  survivors of a burst cost a trace what the full scan did, and a dense sweep a fifth more. A
+  slab of 65 536 slots with 1 024 survivors, one per 64 slots, is now walked in 1.5 µs instead of
+  40 µs (A15 and before); a full one in 57 µs (55 µs with A15, 52–55 µs before). The endpoint
+  records count their recipients by bucket of pids, so a settling process that receives no
+  endpoint skips the sweep for its abandoned endpoints, which every member of a transfer
+  collection took over all the collection's endpoints: `(1 to: 16384) asArray
+  parallelCollectTransfer: [ :i | TransferResult build: [ Array with: i ] ]` runs in 0.19 s on the
+  reference executor (0.49 s with A15, 0.39 s before). `Ledger::scopes_owned_by` (the settlement of
+  a process that ends fatally) walks the live scope records only.
 - An actor spawned without a capacity declaration — `Actor spawn:`, a spec without `capacity:` —
   has a mailbox of 1024 queued messages that rejects a send beyond it with `MailboxFull`
   (slice A14), where it used to be unbounded and let one flooded actor take the child records of

@@ -13,9 +13,11 @@
 //! - [`Slab`]: a vector with an intrusive free list and a generation per slot; an index
 //!   ([`ChildIdx`], [`EndpointIdx`]) carries the generation, so a stale index means "terminal,
 //!   read the handle". Slabs grow only in [`Ledger::reserve`] (outside acceptance); accepting
-//!   and settling never allocate. A live bitmap per slab lets every walk — sweeps, snapshots,
-//!   the collector's [`Ledger::trace_roots`] — touch only the live records however far a burst
-//!   grew the slab (slice A15, Foundation §29.1).
+//!   and settling never allocate. A live bitmap per slab lets every walk of a slab's records —
+//!   sweeps, snapshots, the slabs' part of the collector's [`Ledger::trace_roots`] — take one
+//!   step per live record and read one word per 64 slots of the slab's peak (slices A15–A16,
+//!   Foundation §29.1); the actor table's trace still scans its slots up to their high-water
+//!   mark (ADR-011's note on §29.1).
 //! - [`Ledger::reserve`] secures capacity for a [`Plan`] against the [`Capacities`] (VM flags,
 //!   ADR-003 defaults) and answers a [`Reservation`] that releases what was not accepted when
 //!   dropped; [`Ledger::accept_child`] / [`Ledger::accept_endpoint`] flip reserved capacity into
@@ -1039,15 +1041,90 @@ struct Entry<T> {
     next_free: Option<u32>,
 }
 
+/// The positions of the set bits of a bitmap word, lowest first: one step per set bit
+/// (`trailing_zeros`, then the lowest set bit cleared), never one per bit position (slice
+/// A16).
+fn set_bits(mut word: u64) -> impl Iterator<Item = u32> {
+    std::iter::from_fn(move || {
+        if word == 0 {
+            return None;
+        }
+        let bit = word.trailing_zeros();
+        word &= word - 1;
+        count_walk_step();
+        Some(bit)
+    })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Steps the slab walks took on this thread, one per record visited: what the tests bound
+    /// (slice A16).
+    static WALK_STEPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one step of a slab walk (tests only).
+#[inline(always)]
+fn count_walk_step() {
+    #[cfg(test)]
+    WALK_STEPS.with(|steps| steps.set(steps.get() + 1));
+}
+
+/// The live records of a slab, mutably, in slot order ([`Slab::iter_mut`]): the set bits of
+/// each bitmap word, the entries iterator advanced to each in one step — a plain `next` when
+/// the slot follows the last one visited, so a dense run costs what a scan of it would.
+struct LiveMut<'a, T> {
+    entries: std::slice::IterMut<'a, Entry<T>>,
+    /// The slot of `entries`' next entry.
+    front: usize,
+    words: std::slice::Iter<'a, u64>,
+    /// The set bits of the current word not visited yet.
+    word: u64,
+    /// The slot of the bit after the current word's last (64 × the words taken).
+    word_base: usize,
+}
+
+impl<'a, T> Iterator for LiveMut<'a, T> {
+    type Item = &'a mut T;
+
+    fn next(&mut self) -> Option<&'a mut T> {
+        loop {
+            while self.word == 0 {
+                self.word = *self.words.next()?;
+                self.word_base += 64;
+            }
+            let slot = self.word_base - 64 + self.word.trailing_zeros() as usize;
+            self.word &= self.word - 1;
+            count_walk_step();
+            let entry = if slot == self.front {
+                self.entries.next()
+            } else {
+                self.entries.nth(slot - self.front)
+            }?;
+            self.front = slot + 1;
+            debug_assert!(
+                entry.value.is_some(),
+                "slot {slot} marked live holds no record"
+            );
+            if let Some(value) = entry.value.as_mut() {
+                return Some(value);
+            }
+        }
+    }
+}
+
 /// A fixed-capacity vector with an intrusive free list and a generation per slot (ADR-011
 /// C.3). Growth happens only through [`Slab::ensure_capacity`], which the ledger calls at
 /// reservation time; inserting and removing never allocate.
 ///
 /// A bitmap marks the slots that hold a record (slice A15, Foundation §29.1): every walk over
-/// the live records — [`iter`](Self::iter), [`iter_mut`](Self::iter_mut),
-/// [`sweep`](Self::sweep), and with them the collector's root trace of the ledger — reads one
-/// word per 64 slots and touches only the entries of live records, so a slab that grew to a
-/// burst's peak costs a collection its live records, not its peak.
+/// the live records — [`live_slots`](Self::live_slots), [`iter`](Self::iter),
+/// [`iter_mut`](Self::iter_mut), [`sweep`](Self::sweep), and with them the collector's root
+/// trace of the ledger — reads one word per 64 slots and takes one step per live record
+/// (slice A16), so a slab that grew to a burst's peak costs a walk its live records and one
+/// word read per 64 slots of the peak. Only [`insert_taken`](Self::insert_taken) and
+/// [`remove`](Self::remove) fill or empty a slot, and each marks the bitmap; the walks check in
+/// debug builds that the bitmap counts the live records and that every marked slot holds one.
 #[derive(Debug)]
 pub struct Slab<T> {
     entries: Vec<Entry<T>>,
@@ -1091,13 +1168,15 @@ impl<T> Slab<T> {
         self.live_bits
             .iter()
             .enumerate()
-            .filter(|(_, word)| **word != 0)
             .flat_map(|(index, &word)| {
                 let base = index as u32 * 64;
-                (0..64u32)
-                    .filter(move |bit| word >> bit & 1 == 1)
-                    .map(move |bit| base + bit)
+                set_bits(word).map(move |bit| base + bit)
             })
+    }
+
+    /// The slots the bitmap marks live (debug checks: it must equal [`len`](Self::len)).
+    fn marked(&self) -> u32 {
+        self.live_bits.iter().map(|word| word.count_ones()).sum()
     }
 
     /// Number of live records.
@@ -1132,14 +1211,10 @@ impl<T> Slab<T> {
     /// Stores `value` in a free slot and answers `(slot, generation)`; `None` when the slab
     /// is full (the caller reserved capacity, so this is a programming error there).
     pub fn insert(&mut self, value: T) -> Option<(u32, u32)> {
-        let index = self.free_head?;
-        let entry = &mut self.entries[index as usize];
-        self.free_head = entry.next_free.take();
-        entry.value = Some(value);
-        let generation = entry.generation;
-        self.live += 1;
-        self.mark(index, true);
-        Some((index, generation))
+        let (slot, generation) = self.take_free()?;
+        let filled = self.insert_taken(slot, generation, value);
+        debug_assert!(filled, "a free slot is empty under its generation");
+        Some((slot, generation))
     }
 
     /// The generation and record at `slot`, if it holds a live record (a walk over the slots).
@@ -1185,23 +1260,45 @@ impl<T> Slab<T> {
     /// for which `f` answers `true` (the slot's generation advances as in [`Slab::remove`]).
     /// Allocates nothing.
     pub fn sweep(&mut self, mut f: impl FnMut(u32, u32, &mut T) -> bool) {
+        debug_assert_eq!(
+            self.marked(),
+            self.live,
+            "the bitmap counts the live records"
+        );
         for word_index in 0..self.live_bits.len() {
             // A copy: removing a record clears its bit, never another's.
             let word = self.live_bits[word_index];
-            if word == 0 {
-                continue;
-            }
-            for bit in (0..64u32).filter(|bit| word >> bit & 1 == 1) {
-                let slot = word_index as u32 * 64 + bit;
-                let generation = self.entries[slot as usize].generation;
-                let remove = match self.entries[slot as usize].value.as_mut() {
-                    Some(value) => f(slot, generation, value),
-                    None => false,
-                };
-                if remove {
-                    self.remove(slot, generation);
+            let base = word_index as u32 * 64;
+            if word == u64::MAX {
+                // A full word visits its 64 slots in a straight run, as the scan before the
+                // bitmap did: a dense slab's sweep pays nothing for the bitmap (slice A16).
+                for slot in base..base + 64 {
+                    count_walk_step();
+                    self.sweep_slot(slot, &mut f);
+                }
+            } else {
+                for bit in set_bits(word) {
+                    self.sweep_slot(base + bit, &mut f);
                 }
             }
+        }
+    }
+
+    /// One step of [`sweep`](Self::sweep): offers the record at the marked slot `slot` to `f`
+    /// and removes it when `f` answers `true`. Inlined into both of the sweep's loops: a call
+    /// per slot costs a dense sweep a fifth of its time (slice A16).
+    #[inline(always)]
+    fn sweep_slot(&mut self, slot: u32, f: &mut impl FnMut(u32, u32, &mut T) -> bool) {
+        let entry = &mut self.entries[slot as usize];
+        debug_assert!(
+            entry.value.is_some(),
+            "slot {slot} marked live holds no record"
+        );
+        let generation = entry.generation;
+        if let Some(value) = entry.value.as_mut()
+            && f(slot, generation, value)
+        {
+            self.remove(slot, generation);
         }
     }
 
@@ -1257,26 +1354,35 @@ impl<T> Slab<T> {
         Some(entry.generation)
     }
 
-    /// Every live record, mutably, in slot order: the 64-slot runs whose bitmap word is zero are
-    /// skipped without touching their entries.
+    /// Every live record, mutably, in slot order (the collector's root trace of the ledger):
+    /// one step per live record, the empty slots between them skipped unread.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        self.entries
-            .chunks_mut(64)
-            .zip(self.live_bits.iter())
-            .filter(|(_, word)| **word != 0)
-            .flat_map(|(chunk, &word)| {
-                chunk
-                    .iter_mut()
-                    .enumerate()
-                    .filter(move |(bit, _)| word >> bit & 1 == 1)
-                    .filter_map(|(_, entry)| entry.value.as_mut())
-            })
+        debug_assert_eq!(
+            self.marked(),
+            self.live,
+            "the bitmap counts the live records"
+        );
+        LiveMut {
+            entries: self.entries.iter_mut(),
+            front: 0,
+            words: self.live_bits.iter(),
+            word: 0,
+            word_base: 0,
+        }
     }
 
     /// Every live record in slot order (see [`iter_mut`](Self::iter_mut)).
     pub fn iter(&self) -> impl Iterator<Item = &T> {
-        self.live_slots()
-            .filter_map(|slot| self.entries[slot as usize].value.as_ref())
+        debug_assert_eq!(
+            self.marked(),
+            self.live,
+            "the bitmap counts the live records"
+        );
+        self.live_slots().filter_map(|slot| {
+            let value = self.entries[slot as usize].value.as_ref();
+            debug_assert!(value.is_some(), "slot {slot} marked live holds no record");
+            value
+        })
     }
 }
 
@@ -1608,6 +1714,13 @@ pub struct Ledger {
     /// The child records in [`CHILD_SHARDS`] slabs, each behind its own lock.
     children: Box<[Mutex<ChildShard>]>,
     endpoints: Mutex<EndpointSlab>,
+    /// The recipients of the live endpoint records by bucket of pids (slice A16), counted where
+    /// a record is accepted and freed: a settling process whose bucket counts none receives no
+    /// endpoint, and [`abandon_endpoints_of`](Self::abandon_endpoints_of) skips the sweep —
+    /// which every member of a transfer collection's settlement otherwise took over every
+    /// endpoint the collection holds. An endpoint's recipient is the process that created it
+    /// (§4.18), so it is counted before that process can settle.
+    endpoint_recipients: leases::HolderFilter,
     /// The lease records (ADR-018 B.2, D.1) with each holder's chain head; after the child
     /// shards and before the endpoints in the lock order (D.1).
     pub(crate) leases: Mutex<leases::LeaseTable>,
@@ -1656,6 +1769,7 @@ impl Ledger {
                 .map(|_| Mutex::new(ChildShard::default()))
                 .collect(),
             endpoints: Mutex::new(EndpointSlab::default()),
+            endpoint_recipients: leases::HolderFilter::default(),
             leases: Mutex::new(leases::LeaseTable::with_holders(Arc::clone(&lease_holders))),
             lease_holders,
             capacities,
@@ -1955,6 +2069,9 @@ impl Ledger {
             .insert(record)
             .expect("reserved capacity is present");
         endpoints.reserved = endpoints.reserved.saturating_sub(1);
+        if let Recipient::Process(pid) = init.recipient {
+            self.endpoint_recipients.add(pid);
+        }
         drop(endpoints);
         reservation.endpoints -= 1;
         // An endpoint whose recipient is an actor refers to it until the record is freed: the
@@ -2103,9 +2220,11 @@ impl Ledger {
         mut on_abandoned: impl FnMut(&mut EndpointRecord, bool),
     ) -> usize {
         let _zone = NoAllocZone::enter();
-        // No endpoint record lives or is reserved: nothing to sweep, and every settlement of a
-        // process without endpoints skips the shared lock (ADR-011 A.2).
-        if self.committed_endpoints.load(Ordering::Acquire) == 0 {
+        // No endpoint record lives or is reserved, or none names `pid` (its bucket counts none):
+        // nothing to sweep, and the settlement skips the shared lock (ADR-011 A.2, slice A16).
+        if self.committed_endpoints.load(Ordering::Acquire) == 0
+            || !self.endpoint_recipients.may_hold(pid)
+        {
             return 0;
         }
         let mut endpoints = lock(&self.endpoints);
@@ -2128,6 +2247,7 @@ impl Ledger {
             let free = record.producer.is_none_or(&producer_settled);
             if free {
                 self.committed_endpoints.fetch_sub(1, Ordering::AcqRel);
+                self.endpoint_recipients.remove(pid);
             }
             free
         });
@@ -2209,8 +2329,11 @@ impl Ledger {
             return false;
         };
         self.committed_endpoints.fetch_sub(1, Ordering::AcqRel);
-        if let Recipient::Actor(aid) = record.recipient {
-            self.release_actor(aid, 1);
+        match record.recipient {
+            Recipient::Actor(aid) => {
+                self.release_actor(aid, 1);
+            }
+            Recipient::Process(pid) => self.endpoint_recipients.remove(pid),
         }
         true
     }
@@ -2556,11 +2679,111 @@ mod tests {
         assert_eq!(slab.iter().count(), slab.len());
     }
 
+    /// The steps the slab walks take on this thread while `f` runs.
+    fn walk_steps(f: impl FnOnce()) -> u64 {
+        let before = WALK_STEPS.with(|steps| steps.get());
+        f();
+        WALK_STEPS.with(|steps| steps.get()) - before
+    }
+
+    #[test]
+    fn every_walk_takes_one_step_per_live_record() {
+        // Slice A16, Foundation §29.1: a walk's work follows the live records, however the
+        // survivors of a burst are scattered. 65 536 slots, one survivor per 64-slot word: a
+        // walk that tests every bit position, or scans every slot, takes 65 536 steps here.
+        let mut slab: Slab<u32> = Slab::new();
+        slab.ensure_capacity(65_536);
+        let held: Vec<(u32, u32)> = (0..65_536).map(|v| slab.insert(v).unwrap()).collect();
+        for &(slot, generation) in &held {
+            if slot % 64 != 17 {
+                slab.remove(slot, generation).unwrap();
+            }
+        }
+        assert_eq!(slab.len(), 1024);
+        assert_eq!(
+            walk_steps(|| assert_eq!(slab.live_slots().count(), 1024)),
+            1024
+        );
+        assert_eq!(walk_steps(|| assert_eq!(slab.iter().count(), 1024)), 1024);
+        assert_eq!(
+            walk_steps(|| assert_eq!(slab.iter_mut().count(), 1024)),
+            1024
+        );
+        assert_eq!(walk_steps(|| slab.sweep(|_, _, _| false)), 1024);
+        assert!(
+            slab.live_slots().all(|slot| slot % 64 == 17),
+            "the survivors"
+        );
+        let in_slot_order: Vec<u32> = (0..1024)
+            .map(|word| *slab.entry_at(word * 64 + 17).unwrap().1)
+            .collect();
+        assert_eq!(slab.iter().copied().collect::<Vec<_>>(), in_slot_order);
+        // A full word is swept in a straight run: one step per slot, every slot live.
+        let mut dense: Slab<u32> = Slab::new();
+        dense.ensure_capacity(128);
+        for v in 0..128 {
+            dense.insert(v).unwrap();
+        }
+        assert_eq!(walk_steps(|| dense.sweep(|_, _, v| *v % 2 == 0)), 128);
+        assert_eq!(dense.len(), 64);
+        assert_eq!(walk_steps(|| assert_eq!(dense.iter_mut().count(), 64)), 64);
+        assert!(dense.iter().all(|v| v % 2 == 1));
+    }
+
+    #[test]
+    fn a_settlement_without_received_endpoints_skips_the_endpoint_sweep() {
+        // Slice A16: the members of a transfer collection settle while its 1 000 endpoints,
+        // received by the owner, live; each member's settlement used to sweep them all.
+        let (owner, member) = (Pid(2), Pid(3));
+        let ledger = Ledger::default();
+        for _ in 0..1000 {
+            let mut r = ledger
+                .reserve(Plan {
+                    endpoints: 1,
+                    ..Plan::default()
+                })
+                .unwrap();
+            ledger.accept_endpoint(
+                &mut r,
+                EndpointInit {
+                    recipient: Recipient::Process(owner),
+                    handle: Oop::NULL,
+                },
+            );
+        }
+        assert!(
+            !ledger.endpoint_recipients.may_hold(member),
+            "another bucket"
+        );
+        let abandon = |pid| ledger.abandon_endpoints_of(pid, |_| true, |_, _| {});
+        assert_eq!(walk_steps(|| assert_eq!(abandon(member), 0)), 0);
+        assert_eq!(walk_steps(|| assert_eq!(abandon(owner), 1000)), 1000);
+        assert_eq!(ledger.counts().endpoints, 0);
+        assert!(!ledger.endpoint_recipients.may_hold(owner), "counted down");
+        // A record freed on its own is counted down too.
+        let mut r = ledger
+            .reserve(Plan {
+                endpoints: 1,
+                ..Plan::default()
+            })
+            .unwrap();
+        let idx = ledger.accept_endpoint(
+            &mut r,
+            EndpointInit {
+                recipient: Recipient::Process(owner),
+                handle: Oop::NULL,
+            },
+        );
+        assert!(ledger.endpoint_recipients.may_hold(owner));
+        assert!(ledger.free_endpoint(idx));
+        assert!(!ledger.endpoint_recipients.may_hold(owner));
+    }
+
     #[test]
     fn a_root_trace_after_a_burst_visits_only_the_live_records() {
         // Slice A15, Foundation §29.1: after 10 000 children were accepted and all but three
         // settled, the root trace visits what three live records hold, as on a ledger that
-        // never grew.
+        // never grew — and takes one walk step per live record (slice A16).
         let roots = |ledger: &Ledger| {
             let mut visited = 0usize;
             ledger.trace_roots(&mut |_| visited += 1);
@@ -2585,6 +2808,11 @@ mod tests {
         assert_eq!(burst.counts().children, 3);
         assert!(roots(&small) > 0);
         assert_eq!(roots(&burst), roots(&small));
+        assert_eq!(
+            walk_steps(|| _ = roots(&burst)),
+            3,
+            "one step per live record"
+        );
     }
 
     #[test]

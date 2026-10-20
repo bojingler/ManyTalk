@@ -2971,6 +2971,34 @@ park: 80 MB live copied in 65 ms under 16 workers, the stop itself 4.9 µs):
   with 65 536 live, 108.8 µs → 106 µs. The actor table, at most `--ledger-actors` (4096) small
   slots, keeps its scan. Queued actor messages are roots too; the default mailbox bound (D30)
   bounds them per actor.
+  *Corrected in slice A16 (2026-10-20, after a review of A15):* A15's walks tested every bit
+  position of a word that held a record — 64 steps per such word —, so survivors scattered one per
+  64 slots cost a trace what the full scan did, and its `sweep` made a dense sweep a fifth slower.
+  The walks now step over set bits (`trailing_zeros`, then the lowest set bit cleared; `iter_mut`
+  advances the entries iterator to each live slot in one step, a plain `next` within a dense run;
+  `sweep` takes a full word's 64 slots in a straight run), `Ledger::scopes_owned_by` walks
+  `live_slots`, and the tests bound the walks' steps (a test-only step counter: one step per live
+  record, which a per-position loop or a full scan fails), where A15's test also passed on the
+  code before it. Debug builds check that the bitmap counts the live records and that every marked
+  slot holds one. Measured on a slab of 65 536 slots (release, warm, a walk that touches each
+  record): 3 survivors clustered 36.5 µs before A15, 0.27 µs with A15, 0.46 µs now; 1 024
+  survivors one per 64 slots 40.2 µs, 39.1 µs, 1.5 µs; random survivors alike; all 65 536 live
+  52–55 µs, 55 µs, 57 µs. The endpoint table now counts its records' recipients per bucket of pids
+  (the lease table's `HolderFilter`, ADR-018 G.4): an endpoint's recipient is the process that
+  created it, so `abandon_endpoints_of` — every process settlement — skips the sweep when the
+  settling pid receives none, where each member of a transfer collection swept every endpoint the
+  collection held (quadratic in its size): `(1 to: 16384) asArray parallelCollectTransfer: [ :i |
+  TransferResult build: [ Array with: i ] ]` takes 0.19 s on the reference executor, against
+  0.49 s with A15 and 0.39 s before it.
+- **Roots that still follow a peak** (recorded by the review of A15; for M7's §34.4 collection
+  baseline): the actor table's trace scans its slots up to the high-water mark of the actors that
+  existed at once (`ActorTable::trace`); `AuthorityTables::trace` iterates the `regions` map and
+  the grant table its `by_lease` map, std `HashMap`s that keep their buckets after a burst's
+  regions and grants retire; the scheduler's `trace_roots` collects the pids of its slot shards'
+  maps, which keep theirs too. The review measured about 4.5 µs per collection for the regions
+  map after a burst of 60 000 allocating futures (under 0.05 µs with no burst) and about 250 µs
+  for an actor table whose high-water mark reached a million slots. Shrinking a sparse map at
+  retirement, or a live bitmap like the ledger's, are the candidates.
 - **Measurement.** Collection enters M7's §34.4 baseline: pause length against live heap, root
   set and worker count, frequency against the aggregate allocation rate.
 - **A parallel copying collector** — work-stealing copy over the workers the stop already holds —

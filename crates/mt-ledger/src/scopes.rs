@@ -1429,7 +1429,8 @@ impl Ledger {
     pub fn scopes_owned_by(&self, owner: Pid) -> Vec<ScopeIdx> {
         let scopes = lock(&self.scopes);
         let mut owned = Vec::new();
-        for slot in 0..scopes.slab.capacity() as u32 {
+        // The live records only, never the slab's peak (slice A16, Foundation §29.1).
+        for slot in scopes.slab.live_slots() {
             if let Some((generation, record)) = scopes.slab.entry_at(slot)
                 && record.owner == owner
             {

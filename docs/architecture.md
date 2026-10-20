@@ -219,10 +219,13 @@ levers that short futures need:
   installation and removal, `Smalltalk at:put:`, the publication of a value class declared at
   run time (its superclass's `SUBCLASSES` and the class table) and the sealing of bindings.
 
-The **admission ledger** (§27.6) holds fixed-capacity slabs of `ChildRecord`, `LeaseRecord`,
-`EndpointRecord` and `AggregateRecord`, reserved at VM start and grown only outside acceptance;
-a live bitmap per slab keeps every walk of the records — the collector's root trace among them —
-proportional to the live records rather than to the slab's peak (slice A15, Foundation §29.1).
+The **admission ledger** (§27.6) holds slabs of `ChildRecord` (in sixteen shards),
+`EndpointRecord`, `LeaseRecord` and `ScopeRecord` (each with its bounded aggregate inline), which
+grow at reservation time, never at acceptance, up to the published capacities; a live bitmap per
+slab keeps every walk of a slab's records — the collector's root trace among them — to one step
+per live record and one word read per 64 slots of the slab's peak (slices A15–A16, Foundation
+§29.1). The actor table's trace and the authority and scheduler tables' maps still follow their
+peaks (ADR-011's note on §29.1).
 `ledger.reserve(plan)` precedes every compound acceptance; acceptance flips the reserved records;
 settlement walks their intrusive links without allocating. Every allocation carries an
 `AllocationClass` (Application, Admission, Settlement, Reporting) for fault injection.
