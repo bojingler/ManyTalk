@@ -2,6 +2,8 @@
 //! cost on arm64 compared with a plain slot? One file: orec encoding, ordinary + TL2 protocols,
 //! `Granted(lease)`, baselines, sanity tests (strong isolation §3.4, SC litmus §3.3), harness.
 //! `cargo run --release` prints the tables in RESULTS.md; `cargo test --release` runs the tests.
+//! WS-T2.0 (ADR-019 D.1) adds `stripes.rs`: the same protocols over a striped orec table outside
+//! the heap, table (6); `cargo run --release -- stripes` prints only that section.
 
 use std::cell::UnsafeCell;
 use std::hint::{black_box, spin_loop};
@@ -293,19 +295,26 @@ fn timed<F: FnMut() -> Duration>(mut f: F) -> f64 {
     let mut v: Vec<f64> = (0..RUNS).map(|_| f().as_secs_f64()).collect();
     median(&mut v)
 }
-/// Runs `f(thread_index)` on `n` threads released together; wall time of the parallel phase.
+/// Runs `f(thread_index)` on `n` threads released together by a `Barrier`; returns the parallel
+/// phase as the workers see it, from the earliest worker start to the latest worker end. (Until
+/// WS-T2.0 the main thread stamped the start after its own `Barrier::wait`, which can return up to
+/// 6 ms after the workers started and so cut a short 16-thread phase to as little as 37 %;
+/// RESULTS.md, table (6c'').)
 fn par<F: Fn(usize) + Sync>(n: usize, f: F) -> Duration {
     let b = Barrier::new(n + 1);
-    let mut start = Instant::now();
-    thread::scope(|s| {
-        for t in 0..n {
-            let (b, f) = (&b, &f);
-            s.spawn(move || { b.wait(); f(t) });
-        }
+    let origin = Instant::now();
+    let spans: Vec<(Duration, Duration)> = thread::scope(|s| {
+        let hs: Vec<_> = (0..n)
+            .map(|t| {
+                let (b, f) = (&b, &f);
+                s.spawn(move || { b.wait(); let t0 = origin.elapsed(); f(t); (t0, origin.elapsed()) })
+            })
+            .collect();
         b.wait();
-        start = Instant::now();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    start.elapsed()
+    let start = spans.iter().map(|s| s.0).min().unwrap();
+    spans.iter().map(|s| s.1).max().unwrap() - start
 }
 /// `ops` pseudo-random accesses over `cells`; every `write_every`-th op is a write (0 = never,
 /// 1 = always). The index is a multiplicative hash of the loop counter (no loop-carried chain, so
@@ -587,14 +596,25 @@ fn sanity() {
     assert!(sb_v == 0 && sb_n == 0, "SC litmus failed");
 }
 
+mod stripes;
+
 fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::args().skip(1).any(|a| a == "diag") {
+        return stripes::diag();
+    }
+    let only_stripes = std::env::args().skip(1).any(|a| a == "stripes");
     println!("# versioned-cell spike ({} hardware threads; {RUNS} runs per cell, median)", thread::available_parallelism().map_or(0, |n| n.get()));
-    bench_single_threaded();
-    bench_throughput();
-    bench_transactions();
-    bench_read_mostly();
-    bench_lease();
-    sanity();
+    if !only_stripes {
+        bench_single_threaded();
+        bench_throughput();
+        bench_transactions();
+        bench_read_mostly();
+        bench_lease();
+        sanity();
+    }
+    stripes::bench();
+    stripes::sanity();
 }
 
 #[cfg(test)]

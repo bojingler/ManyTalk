@@ -33,7 +33,7 @@ and the production VM must agree on every row.
 | D23 | Suspended and waiting shared-storage access: an access whose authority a live ordinary grant suspends signals `AccessSuspended`, a refinement of `OwnershipError`; `awaitAt:` and `awaitAt:put:` wait instead — a cancellation point, in waiting order, revalidated, at once `AccessSuspended` when the grant is held by the waiter or a structured ancestor, with no progress promise against ordinary grants — while transaction-local conflicts keep §4.16.6 (Foundation §4.11.3, §4.11.4, §4.14.2, §4.15.6, §31 as revised, approved 2026-10-19; built in M5 beside §4.16.6's transparent suspension) |
 | D24 | Synchronous closed child transactions: `atomicNested:` is a closed child of the enclosing attempt in the invoking process — merged on success, discarded and exported on an escaping exception (resumption `TransactionBoundaryError`), cancellation continuing outward, invalidation retrying at least the outer attempt, `atomic:` outside a transaction; `atomic:` stays flattened (Foundation §18.1, §20.1, §20.14 as revised, approved 2026-10-19; built in M6a beside the serial closed children) |
 | D33 | Exceptions at the abort boundary: a `Warning` or `Notification` that no handler within a transaction accepts does not cross — its default action runs at the signal point within the transaction, which goes on —; a handler within the transaction forwards the exception it handles with `pass`, `outer` or `signal`, and a forwarded exception crosses, aborting the transaction and arriving outside as a non-resumable reconstruction; every other exception crosses as before; `pass` and `outer` of an exception handled outside the transaction stay refused inside it (Foundation §18.1 and §34.3 as revised after the owner proposed combining ADR-019's two options for its question 9, approved 2026-10-20; ADR-019 L.1; built in M5 by WS-T1.3; F-34.3-229 and F-34.3-230 at stage 5) |
-| D32 | The M5 design (ADR-019, Proposed) decided as recommended on its questions 1 to 8: the twelve transaction-local-grant rows that need closed children re-staged to stage 6; `Transaction atomic:` as the receiver; one TM in both executors, the plan's M5a and M5b split by facility; a conflicting access to a transaction-local grant waits for it, with `pending_external` fairness, and one commit clock ticks at writing commits until a measurement decides; D19's rules for `once` bindings and `SharedCache`; one reserved `TransactionFailure` per abort boundary; striped orecs for every shared location but `SharedStorage` cells, subject to a measurement before the first slice, with an inline orec for `var` bindings as the fallback; `afterCommit:` the only deferred effect, the `Transcript` through it. Question 9 was decided the same day through a revision of the Foundation (D33) (owner's decisions, 2026-10-20) |
+| D32 | The M5 design (ADR-019, Proposed) decided as recommended on its questions 1 to 8: the twelve transaction-local-grant rows that need closed children re-staged to stage 6; `Transaction atomic:` as the receiver; one TM in both executors, the plan's M5a and M5b split by facility; a conflicting access to a transaction-local grant waits for it, with `pending_external` fairness, and one commit clock ticks at writing commits until a measurement decides; D19's rules for `once` bindings and `SharedCache`; one reserved `TransactionFailure` per abort boundary; striped orecs for every shared location but `SharedStorage` cells, subject to a measurement before the first slice, with an inline orec for `var` bindings as the fallback — the measurement (WS-T2.0, the same day) took the fallback; `afterCommit:` the only deferred effect, the `Transcript` through it. Question 9 was decided the same day through a revision of the Foundation (D33) (owner's decisions, 2026-10-20) |
 | D25 | Shared regions of ordinary objects: `SharedRegion create` makes an empty shared region filled only by allocation under `allocateDuring:` — no conversion of existing objects —; every execution may read and write its objects' slots, each access a shared access, unless a borrow suspends it; slots hold only repeatedly shareable data and shared-region references, anything else `BoundaryViolation` before the store; compound updates atomic only in a transaction; lending through the owner-bound management capability; class-side shared objects become a use of it (Foundation §4.5, §4.9.2, §4.14.1, §4.14.5, §6.8.7, §6.9, §7.5 as revised, approved 2026-10-19; built in M5 with the shared-access protocol of transactions) |
 | D31 | Collection cost under parallel execution: stop-the-world pauses grow with live heap and root set, not with workers, and collections with the aggregate allocation rate, so collection is a serial fraction that bounds speedup; runtime structures (ledger, grants and leases, endpoints, transaction logs and witnesses, speculative state) are roots whose contribution should follow live obligations; §34.4 measures collection apart (Foundation §29.1, §34.4 as revised, approved 2026-10-19). ManyTalk: the ledger traced its slabs up to their high-water mark — slice A15 makes it trace live records only (a live bitmap per slab); collection enters M7's §34.4 baseline; a parallel copying collector after M7 only if measured worthwhile (ADR-011 note) |
 | D30 | Mailbox capacity and admission outcomes: a mailbox created without a capacity declaration is bounded by a published default (ManyTalk 1024, `--mailbox-capacity`) and admits by rejecting; unbounded and waiting must be declared; a send ends before acceptance as accepted, mailbox full, waiting, actor unavailable, resource failure or validation failure; runtime admission resources are never waited for; accepted messages count in admission accounting (Foundation §15.1, §15.10, §27.6.2, §27.6.10, Companion §3, §6 as revised, approved 2026-10-19; ADR-017 amendment, built as slice A14 and accepted as built on 2026-10-20; C-6-017 to C-6-019, X-27.6.10-08 at stage 3) |
@@ -779,26 +779,28 @@ the switch at an attempt's entry and end), so ordinary execution carries no atte
 undo log for owner-only storage and TL2 for shared storage, per-attempt chunks attached to whichever
 worker runs the attempt; one TM in both executors, with a lazy clock sampled before each
 revalidation, a lock-free read-only commit, older-wins commits and orecs from a striped table for
-every shared location but `SharedStorage` cells (region 0 fully transactional, shared regions of
-ordinary objects), subject to a stripe measurement before the first slice; one effect gate per
-primitive with `afterCommit:` as the only deferred effect (the `Transcript`); `AccessSuspended`,
-`awaitAt:` with a FIFO queue that passes the turn on every exit, and §4.16.6's wait on
-transaction-local grants; failure export through the abort boundary — every exception unhandled
-inside crossing it but a `Warning` or `Notification`, which stays inside unless a handler there
-forwards it (D33) — with references validated against the discarded chunks, `TransactionFailure`,
-`TransactionBoundaryError` and a reserved failure per boundary. The owner re-staged the twelve
-transaction-local-grant rows that need closed children (F-34.3-080 to F-34.3-089, F-34.3-091,
-R-34.3-01) to stage 6, keeping 37 rows at stage 5, to which the revision of §18.1 added two
-(F-34.3-229, F-34.3-230); M5 still builds the coordination mechanism they exercise and tests it in
-the Rust harness. The stripe measurement (WS-T2.0) comes first, then slice M5.0 (the vocabulary,
-runtime layout version 7); round 1 (M5a): WS-T1 (attempts over owner-only state; TL2 inside
-attempts, paired with WS-T2.1's TL2 over cells; the effect gate with the boundary's interception and
-`afterCommit:`; the trusted-accessor audit), WS-X1.1 (failure export), WS-A9.1–A9.2
-(`AccessSuspended`, `awaitAt:`) and WS-D5 (the harness and the row skeletons); round 2 (M5b): region
-0 under stripes and the commit-clock and §34.4 measurements (WS-T2.2–T2.3), §4.16.6's mechanism and
-shared regions (WS-A9.3–A9.4), projections in the attempt's view (WS-X1.2), WS-C6 (examples and
-kernel adoption) and WS-E6 (the provisional-attempts view); round 3: the soak and the stage-5 gate
-(`--stage 5 --require-mode reference,parallel --require-soak 1000`).
+region-0 objects, class-side `var` slots and shared regions of ordinary objects, with an inline orec
+in `var` bindings (region 0 fully transactional), as the stripe measurement before the first slice
+decided — a striped read costs 1.24–1.26 ns against a 1 ns budget and 2.5 ns per thread with 16
+readers against 2 ns, so `var` bindings take the fallback; one effect gate per primitive with
+`afterCommit:` as the only deferred effect (the `Transcript`); `AccessSuspended`, `awaitAt:` with a
+FIFO queue that passes the turn on every exit, and §4.16.6's wait on transaction-local grants;
+failure export through the abort boundary — every exception unhandled inside crossing it but a
+`Warning` or `Notification`, which stays inside unless a handler there forwards it (D33) — with
+references validated against the discarded chunks, `TransactionFailure`, `TransactionBoundaryError`
+and a reserved failure per boundary. The owner re-staged the twelve transaction-local-grant rows
+that need closed children (F-34.3-080 to F-34.3-089, F-34.3-091, R-34.3-01) to stage 6, keeping 37
+rows at stage 5, to which the revision of §18.1 added two (F-34.3-229, F-34.3-230); M5 still builds
+the coordination mechanism they exercise and tests it in the Rust harness. The stripe measurement
+(WS-T2.0) is done; slice M5.0 follows (the vocabulary, runtime layout version 7 with the bindings'
+orec); round 1 (M5a): WS-T1 (attempts over owner-only state; TL2 inside attempts, paired with
+WS-T2.1's TL2 over cells; the effect gate with the boundary's interception and `afterCommit:`; the
+trusted-accessor audit), WS-X1.1 (failure export), WS-A9.1–A9.2 (`AccessSuspended`, `awaitAt:`) and
+WS-D5 (the harness and the row skeletons); round 2 (M5b): region 0 under stripes and the
+commit-clock and §34.4 measurements (WS-T2.2–T2.3), §4.16.6's mechanism and shared regions
+(WS-A9.3–A9.4), projections in the attempt's view (WS-X1.2), WS-C6 (examples and kernel adoption)
+and WS-E6 (the provisional-attempts view); round 3: the soak and the stage-5 gate (`--stage 5
+--require-mode reference,parallel --require-soak 1000`).
 
 ### M6 Closed parallel transactions
 
@@ -877,7 +879,7 @@ parcel — `docs/compatibility-plan.md` is the running list.
 7. Whole-outer-attempt retry as the sole v1 invalidation recovery (default yes) — M5's design
    round (ADR-006); ADR-019 B.6 notes that M5, without closed children, has no other recovery, so
    the question is M6's.
-8. Globals and class-side state fully transactional (default yes); since ADR-014 this concerns `var` class variables — sealed bindings are immutable and need no tracking, and rebinding one is code modification, refused inside transactions. The specification's revision answers it: §3.4.1 and §4.9.1 make mutable global and class-side bindings shared storage with conflict detection and validation (ADR-019 D.7). How their orecs are laid out was ADR-019's open question 7, decided 2026-10-20 (D32): a striped table, subject to the measurement WS-T2.0 runs before M5.0, with an inline orec for `var` bindings as the fallback.
+8. Globals and class-side state fully transactional (default yes); since ADR-014 this concerns `var` class variables — sealed bindings are immutable and need no tracking, and rebinding one is code modification, refused inside transactions. The specification's revision answers it: §3.4.1 and §4.9.1 make mutable global and class-side bindings shared storage with conflict detection and validation (ADR-019 D.7). How their orecs are laid out was ADR-019's open question 7, decided 2026-10-20 (D32): a striped table, subject to the measurement WS-T2.0 runs before M5.0, with an inline orec for `var` bindings as the fallback. WS-T2.0 took the fallback the same day: `var` bindings carry an inline orec; region-0 objects, class-side `var` slots and shared regions use the table.
 9. Vocabulary flavour where the spec leaves a choice: the spec's illustrative selectors,
    VisualWorks flavour for packaging and parcels — decided 2026-10-18 (ADR-004 accepted).
 10. Rust dependency policy: std-only in the runtime crates — decided 2026-10-18 (ADR-007

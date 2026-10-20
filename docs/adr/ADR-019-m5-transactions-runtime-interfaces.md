@@ -230,6 +230,9 @@ transaction_failure  the exception_object prefix (MESSAGE_TEXT, SIGNAL_CONTEXT, 
                      L.6)
 shared_region        REGION (SmallInteger RegionId), DESCRIPTOR (RegionDescriptor), MANAGER
                      (SmallInteger pid), CONTROL (the RegionControl)       -- runtime-protected
+global_binding       KEY, VALUE, then OREC (SmallInteger-encoded orec, D.1's fallback, which
+                     WS-T2.0 took): every binding gains the slot; a sealed binding's stays
+                     Unlocked(0) and is never read
 ```
 
 The well-known classes after `ScopeStateError` (72): `TransactionFailure` (73), `AccessSuspended`
@@ -704,8 +707,21 @@ objects as well as shared regions'.
   size passes do `var` bindings take the inline orec ADR-011 E.3 planned (`global_binding { KEY,
   VALUE, OREC }`), shared regions keeping stripes — a layout M5.0 then fixes at version 7 instead.
   Evidence records the result before M5.0 lands.
+- **The result** (WS-T2.0, 2026-10-20; Evidence): no size passes — an L1-resident striped read
+  costs 1.24–1.26 ns and 16 readers pay 2.4–2.7 ns per thread at every size — while false aborts
+  stay far below 1 %. So `var` bindings take the inline orec at layout version 7 (A.2), and every
+  other shared location but a `SharedStorage` cell keeps its orec in the striped table at the
+  default 2¹⁸: slots of region-0 objects, of shared regions' objects, and class-side `var` slots,
+  which the fallback does not cover and which measure like striped bindings (2.47 ns with 16
+  readers).
 - Hook 1's padding of hot class-side state onto a line of its own follows only if the measurement
-  shows false sharing.
+  shows false sharing. WS-T2.0's probe shows it for writers whose locations share a line — 12 ns
+  to 1.4 µs per write instead of 2.4 ns, for neighbouring inline cells and for an object's
+  neighbouring slots alike, since `mix` gives consecutive slots consecutive orecs — but no kernel
+  class declares `var` class-side state (only test fixtures do), so M5.0 pads nothing. D.9 repeats
+  the probe on the real layout, and padding follows, at a later layout version, if a corpus
+  workload writes neighbouring class-side state from several processes; images are rebuilt from
+  sources, so the version change costs a rebuild.
 
 **D.2 Ordinary accesses: strong isolation and sequential consistency (§3.3–3.4).** Every shared
 access uses its orec, and every ordinary one is one linearizable event: a read loads the orec
@@ -820,12 +836,13 @@ one commit step, and neither allocates, parks nor reaches a safepoint (debug bui
   access's managed wait (I.2), or §4.16.6's transparent wait (F.3).
 
 **D.7 The orecs of region 0** (ADR-011 E.3; ADR-006 hook 1 and open question 3). Region-0 objects'
-slots, `var` class variables (`global_binding`'s `VALUE`) and class-side `var` instance variables
-(`exec.rs`'s class-side path) are shared locations under stripes, ordinary and transactional alike:
+slots, `var` class variables (`global_binding`'s `VALUE`, under the binding's own `OREC`, D.1) and
+class-side `var` instance variables (`exec.rs`'s class-side path) are shared locations, the first
+and the last under stripes, ordinary and transactional alike:
 globals and class-side state are fully transactional, with no carve-outs, as §3.4.1 (mutable
 global and class-side bindings are shared storage with conflict detection and validation) and
 §4.9.1 require — ADR-006's open question 3 is the specification's answer, not a choice. Until
-WS-T2.2 brings these locations under stripes, a write to one inside an attempt is refused as a
+WS-T2.2 brings these locations under their orecs, a write to one inside an attempt is refused as a
 staged limitation and a read stays a plain load (R, round 1). Sealed bindings (tag 1) and sealed
 class-side slots are immutable (ADR-014): plain loads, untracked, with B.10's epoch compare inside
 an attempt. Rebinding a sealed binding is code modification, refused in attempts (B.10, H). `once`
@@ -859,7 +876,8 @@ kernel image (`manytalk run` over a benchmark class) and in `mt-conformance` ben
 - failure publication: ns per exported failure at the boundary — the encoding, the discard and
   the reconstruction (L.3–L.4) — by encoded size, against the same failure outside an attempt,
   and the reserved-failure path (L.7);
-- the stripes (D.1) and the commit clock (D.8);
+- the stripes (D.1) and the commit clock (D.8), and WS-T2.0's false-sharing probe on the real
+  layout: writers of neighbouring `var` bindings and of one class's neighbouring `var` slots;
 - the `Plain` path: a dispatch-bound benchmark within noise of e4b4bfb (C.1).
 
 **D.10 Hand-overs (ADR-015).** None new. A commit's write-back is H6 — a shared write's SeqCst
@@ -1275,12 +1293,12 @@ Grants over a shared region inside an attempt are transaction-compatible borrowi
 M6.
 
 **J.8 Region 0 and persistence.** Region 0 — `#globals` instances, objects the boot process
-allocated, `var` bindings and class-side cells — is the boot shared region: the same stripes and
-validation, but no management capability, never lent, never selected for allocation after the boot
-phase. Images keep region 0 only: a save that finds an object of another shared region refuses ("a
-shared region is live"), until a boot-time use of §4.9.2's class-side shared allocation, which
-ADR-014's amendment considers after M5, needs the image to record shared regions (open question
-12).
+allocated, `var` bindings and class-side cells — is the boot shared region: the same orecs (stripes,
+and `var` bindings' own) and validation, but no management capability, never lent, never selected
+for allocation after the boot phase. Images keep region 0 only: a save that finds an object of
+another shared region refuses ("a shared region is live"), until a boot-time use of §4.9.2's
+class-side shared allocation, which ADR-014's amendment considers after M5, needs the image to
+record shared regions (open question 12).
 
 **J.9 The inspector.** `lifecycle.regions` lists the shared regions the session's task manages,
 with their registrations and ordinary grants (ADR-018 K's ordinary treatment); `diag.grants` lists
@@ -1292,12 +1310,12 @@ ADR-014's amendment (items 2 and 3) builds both with M7's corpus work; the rules
 (open question 5).
 
 **K.1 `once` bindings** (§4.9.1's write-once form). While unbound, a `once` binding is a region-0
-shared location — its `VALUE` holds an unbound marker, its orec is a stripe —; once bound it is a
-constant: a read that finds a value is an acquire load, untracked — not the plain load of
-ADR-014's amendment, item 2, since the acquire is what makes the winner's earlier writes visible
-to a reader on another worker —, and a store fails with `ImmutableError` before effect.
+shared location — its `VALUE` holds an unbound marker, its orec the binding's `OREC` —; once bound
+it is a constant: a read that finds a value is an acquire load, untracked — not the plain load of
+ADR-014's amendment, item 2, since the acquire is what makes the winner's earlier writes visible to
+a reader on another worker —, and a store fails with `ImmutableError` before effect.
 
-- Outside a transaction the first store wins in one step under the stripe (lock, check the marker,
+- Outside a transaction the first store wins in one step under that orec (lock, check the marker,
   store, release): the amendment's compare-and-swap.
 - Inside an attempt a read that finds the binding unbound is a transactional read (D.3); the
   reading process evaluates the declared rule inside the attempt — the rule's effects are the
@@ -1799,20 +1817,21 @@ D.9's measurements recorded.
 
 **WS-T2.0, the stripe measurement** (before M5.0): D.1's striped variant in
 `spikes/versioned-cell` and its decision in Evidence. It comes first because its fallback, an
-inline orec in `var` bindings, would change `global_binding`, whose layout M5.0 fixes.
+inline orec in `var` bindings, would change `global_binding`, whose layout M5.0 fixes. Done
+2026-10-20: the fallback (D.1).
 
 **Slice M5.0, vocabulary** (integrator): A.1–A.7 and nothing that behaves differently — `mt-core`
-(ids, layouts, well-known classes, fault operations, layout version 7, with D.1's fallback layout if
-WS-T2.0 calls for it), `mt-process` (the `attempt` types, `Process.attempt` and `reserved_failure`,
-`AtomicBoundary`, `AccessWait`, `WaitReason::Access`, tracing), `mt-authority` (`mode` with `Plain`,
-the barrier generic over it, the `tm` and `orecs` types, `AccessFault::Suspended`,
-`Resolution::Shared`, `cache_sh` and its flush, the signature of `Recipient::AbortBoundary`),
-`mt-heap` (`outside_attempt`), `mt-interp` (`run_for` over `Plain` with `Step::ModeSwitch`,
-`PrimitiveEntry.tx` with the classification table and the empty `fun_in_attempt` slot, the `TxHooks`
-type, the `transactions` stubs, the signature of `retry_attempt`; `sharedAt` and `sharedAtPut`
-routed through the mode, behaviour unchanged), `mt-tx` (the registration table, `install`), the
-corpus skeletons with class comments, `corpus/PRIMITIVES.md`, `STAGES[5]` with an empty
-`stage5-plan.toml` and `test_stage_plan.py` pinning `[2, 3, 4, 5]`, `--orec-stripes` and the
+(ids, layouts, well-known classes, fault operations, layout version 7, with D.1's fallback layout,
+which WS-T2.0 called for), `mt-process` (the `attempt` types, `Process.attempt` and
+`reserved_failure`, `AtomicBoundary`, `AccessWait`, `WaitReason::Access`, tracing), `mt-authority`
+(`mode` with `Plain`, the barrier generic over it, the `tm` and `orecs` types,
+`AccessFault::Suspended`, `Resolution::Shared`, `cache_sh` and its flush, the signature of
+`Recipient::AbortBoundary`), `mt-heap` (`outside_attempt`), `mt-interp` (`run_for` over `Plain` with
+`Step::ModeSwitch`, `PrimitiveEntry.tx` with the classification table and the empty `fun_in_attempt`
+slot, the `TxHooks` type, the `transactions` stubs, the signature of `retry_attempt`; `sharedAt` and
+`sharedAtPut` routed through the mode, behaviour unchanged), `mt-tx` (the registration table,
+`install`), the corpus skeletons with class comments, `corpus/PRIMITIVES.md`, `STAGES[5]` with an
+empty `stage5-plan.toml` and `test_stage_plan.py` pinning `[2, 3, 4, 5]`, `--orec-stripes` and the
 amendments below. The matrix's re-staging, which F's question decided, landed before M5.0 ("Owner
 decisions"). What M5.0 leaves out belongs to the slice that first needs it: the interim `TxHooks`
 bodies and the `InAttempt` mode to WS-T1.1, the recipient's body to WS-X1.1, the bytecode park
@@ -1891,10 +1910,10 @@ attempt, and round 1's tests that would run one skip, naming T2.2.
 
 **Round 2** (M5b, E.1):
 
-- **WS-T2**: **T2.2** stripes — region 0 under stripes for ordinary and transactional accesses
-  (`var` bindings, class-side `var` slots through `exec.rs`'s class-side path, merged through
-  WS-T1, region-0 objects) and the litmus and stress tests over stripes; **T2.3** the commit clock
-  (D.8) and the §34.4 measurements (D.9).
+- **WS-T2**: **T2.2** region 0's orecs for ordinary and transactional accesses — `var` bindings
+  under their inline orec, class-side `var` slots through `exec.rs`'s class-side path and region-0
+  objects under stripes, merged through WS-T1 — and the litmus and stress tests over stripes;
+  **T2.3** the commit clock (D.8) and the §34.4 measurements (D.9).
 - **WS-A9**: **A9.3** §4.16.6's mechanism for `TransactionLocal` grants, with the bytecode park and
   its Rust harness (F.3); **A9.4** shared regions after T2.2 (J), with D.3's shared-region grant
   cases in `tx_stress`.
@@ -1968,10 +1987,12 @@ CHANGELOG line and the roadmap's progress.
   primitive call (`send::<Plain>` has no test); a process inside an attempt pays an attach and a
   detach of its chunks per quantum and a code-epoch compare per send, backward jump and
   sealed-binding read.
-- Shared locations outside `SharedStorage` — `var` bindings, class-side `var` slots, region-0
-  objects, shared regions — pay the versioned protocol over a striped orec: about 0.4 ns more than
-  today's single sequentially consistent load per L1-resident read, one CAS and one release more per
-  write. Sealed bindings stay plain loads; a bound `once` binding is an acquire load.
+- `var` bindings pay the versioned protocol over their own orec, one slot more per binding: about
+  0.45 ns more than today's single sequentially consistent load per L1-resident read. Class-side
+  `var` slots, region-0 objects and shared regions pay it over a striped orec: about 0.75 ns more
+  per L1-resident read, and 2.4–2.7 ns per read with 16 concurrent readers (WS-T2.0). Every write
+  costs one CAS and one release more. Sealed bindings stay plain loads; a bound `once` binding is
+  an acquire load.
 - Inside an attempt an owned write adds an undo entry (once per unit while the filter holds it), a
   shared read a read-set entry, a shared write a redo entry, and the attempt's own objects none; a
   transaction with no shared write commits without a lock or a clock tick.
@@ -2009,24 +2030,42 @@ CHANGELOG line and the roadmap's progress.
 ticking clock caps the machine at 14–28 M commits per second. M5 records here D.1's stripe
 measurement before M5.0, and at its close D.8's commit clock and D.9's §34.4 costs.
 
+**D.1's stripes** (WS-T2.0, 2026-10-20; `spikes/versioned-cell/RESULTS.md` (6)). At the default
+2¹⁸ an L1-resident striped read costs 1.24–1.26 ns (budget 1 ns; 1.11 ns without `mix`'s multiply),
+16 readers in the global pattern pay 2.5 ns per thread (budget 2 ns; inline-orec bindings 1.56–1.64
+ns), memory-resident reads cost 4.1–5.7× the same-footprint relaxed load (budget 3×; the inline
+cell 4.3–6.1×), and false aborts over 1 M locations are 0.07–0.08 % (budget 1 %). Rules 1 and 2
+fail at 2¹⁶, 2¹⁸ and 2²⁰, so no size passes and the fallback applies: `var` bindings take
+`global_binding { KEY, VALUE, OREC }` at layout version 7; every other shared location keeps
+stripes at 2¹⁸. Writes show false sharing (12 ns–1.4 µs per write on a shared line); M5.0 pads
+nothing, since no kernel class declares `var` class-side state, and D.9 repeats the probe (D.1). Two
+further findings:
+- **D.3–D.5's TM costs 1.7–2.0× M0's single-threaded**, with or without stripes. It validates every
+  read, without the `wv == rv + 1` shortcut, and loads orecs SeqCst while locking. An
+  8-read/4-write transaction costs 38–52 ns where M0's cost 21–31 ns. At 16 threads, where the
+  clock bounds both, they are within 2–4 % (12.7 M commits per second over 1 M locations).
+- **M0's harness measured too short.** It started its clock after the main thread's
+  `Barrier::wait`, which cut short 16-thread phases. The fixed harness reproduces M0's tables
+  within noise, but for table (4)'s relaxed baseline.
+
 ## Amendments to earlier ADRs (for the integrator, with slice M5.0)
 
 - **ADR-001.** No header change: H0 bits 6–7 stay reserved, and the stripes key on `IDENT_HASH`
   (D.1).
 - **ADR-002.** Rule 3 restated (D.1, D.2, J.3): region 0 and shared regions follow the versioned
-  protocol over striped orecs, their tags never enter `cache_rd` or `cache_wr` and are recognised
-  through `cache_sh`; the barrier generic over the access mode (C.1); `AccessFault::Suspended`
-  (I.1) and `Denied::Wait` (F.3); `Resolution::Shared` (J.3); the implementation note's three
-  quiescence steps (M2 slice 2) gain an install step inside the round, where a registration or
-  grant over a shared region is installed and the parked and queued processes' caches are
-  flushed before the world is released (J.6); the note on D25 answered.
+  protocol over striped orecs, `var` bindings over their own, their tags never enter `cache_rd` or
+  `cache_wr` and are recognised through `cache_sh`; the barrier generic over the access mode (C.1);
+  `AccessFault::Suspended` (I.1) and `Denied::Wait` (F.3); `Resolution::Shared` (J.3); the
+  implementation note's three quiescence steps (M2 slice 2) gain an install step inside the round,
+  where a registration or grant over a shared region is installed and the parked and queued
+  processes' caches are flushed before the world is released (J.6); the note on D25 answered.
 - **ADR-003.** The process's attempt record and reserved failure; the boundary frame and its
   phases, the `AccessWait` frame of a queued waiting access (I.2) and the `ReExecute` frame of a
   parked bytecode (A.5, F.3); `WaitReason::Access`; `Step::ModeSwitch` (C.1); the checkpoint as
   built (B.4); post-effect checkpoints through `frame_checkpoint` (P); a fatal end inside an
   attempt rolls back before settlement (B.7); attempts attached and detached per quantum (B.8).
-- **ADR-005.** Runtime layout version 7 (A.2); images keep only region 0 among shared regions
-  (J.8); the stripe table and `GVC` are not saved (M).
+- **ADR-005.** Runtime layout version 7 (A.2), `global_binding`'s `OREC` among its changes; images
+  keep only region 0 among shared regions (J.8); the stripe table and `GVC` are not saved (M).
 - **ADR-006.** Hook 3's remainder, the abort boundary's interception, is §18.1's rule as revised
   (L.1). This record proposes the completion of its transaction design: D (the TL2-hybrid,
   with a sample-first extension, released at `max(wv, v + 1)`, with stripes for every shared
@@ -2051,7 +2090,8 @@ measurement before M5.0, and at its close D.8's commit clock and D.9's §34.4 co
   a shared region, the installation and the parked processes' flush run inside the round, before
   its release, instead of the flush after it (J.6). E.2's `wait_for_hold` waits for commits
   (D.6); E.3's `global_binding {
-  KEY, VALUE, OREC }` superseded by stripes unless WS-T2.0's measurement falls back to it; F.2's
+  KEY, VALUE, OREC }` built at layout version 7, WS-T2.0's measurement having taken D.1's
+  fallback, while the other region-0 locations take stripes instead of E.3's plan; F.2's
   encoder gains the abort-boundary recipient and copies values out of an aborted attempt (L.3);
   the reserved failure pool proposed (L.7, open question 6); F.3's non-resumable record gains a
   kind (L.5).
@@ -2059,11 +2099,11 @@ measurement before M5.0, and at its close D.8's commit clock and D.9's §34.4 co
   amendment's items 2 and 3 given their transactional rules (K, open question 5), item 2's plain
   load of a bound binding becoming an acquire load (K.1); `var` bindings fully transactional
   (D.7).
-- **ADR-015.** §1's table: region-0 objects and shared regions' objects join the versioned row
-  over stripes (D.1, D.2), and a bound `once` binding is read with an acquire load (K.1); §4 built
-  by C.1, and the day-one epoch hook it mentions removed (C.1); §5 rule 5's sequentially consistent
-  operations also appear in the stripe table's accessors and a commit's write-back; no new
-  hand-over (D.10).
+- **ADR-015.** §1's table: region-0 objects and shared regions' objects join the versioned row over
+  stripes, `var` bindings over their own orec (D.1, D.2), and a bound `once` binding is read with an
+  acquire load (K.1); §4 built by C.1, and the day-one epoch hook it mentions removed (C.1); §5 rule
+  5's sequentially consistent operations also appear in the stripe table's accessors and a commit's
+  write-back; no new hand-over (D.10).
 - **ADR-016.** The describers' hook point is the interception, still not built (L.1); projections
   read in the attempt's view and join its read set, values allocated in an aborted attempt are
   copied out within the reporting limits (L.3).
@@ -2159,7 +2199,8 @@ accessors (L.6).
 5. **D19's two questions** (open question 5): K as proposed.
 6. **The reserved failure pool** (open question 6): L.7 as proposed.
 7. **The orec layout** (open question 7): the striped table, subject to WS-T2.0's measurement,
-   with the inline orec for `var` bindings as the fallback (D.1).
+   with the inline orec for `var` bindings as the fallback (D.1). The measurement took the
+   fallback the same day (Evidence).
 8. **Services inside transactions** (open question 8): `afterCommit:`, the `Transcript`
    deferring through it (H.4).
 9. **Exceptions at the abort boundary** (open question 9). The owner proposed a combination of

@@ -599,12 +599,12 @@ design and M5's runtime interfaces — `Transaction atomic:`, the attempt record
 boundary, mode-specialised dispatch (`Plain` and `InAttempt`) instead of the `TxPolicy` trait named
 in §1, which was never built, an undo log for owner-only storage and TL2 for shared storage, the
 effect gate, failure export with `TransactionFailure`, `AccessSuspended` and `awaitAt:`, shared
-regions of ordinary objects, and the stage-5 gate. Decided: a striped orec table for every shared
-location but `SharedStorage` cells, subject to a measurement, and one TM in both executors; and,
-through a revision of the Foundation's §18.1 (D33), which exceptions cross the abort boundary: every
-exception that no handler inside accepts but a `Warning` or `Notification`, which stays inside
-unless a handler there forwards it. Where the paragraphs below differ from it, ADR-019 is the newer
-proposal.
+regions of ordinary objects, and the stage-5 gate. Decided: one TM in both executors; an inline orec
+in `var` bindings and a striped orec table for every other shared location but `SharedStorage`
+cells, as the stripe measurement before the first slice decided; and, through a revision of the
+Foundation's §18.1 (D33), which exceptions cross the abort boundary: every exception that no handler
+inside accepts but a `Warning` or `Notification`, which stays inside unless a handler there forwards
+it. Where the paragraphs below differ from it, ADR-019 is the newer proposal.
 
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at

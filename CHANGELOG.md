@@ -8,6 +8,17 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- The stripe measurement WS-T2.0 (2026-10-20; ADR-019 D.1, `spikes/versioned-cell/RESULTS.md`
+  section (6)) measured a striped orec table outside the heap against D.1's rule. An L1-resident
+  read costs 1.24–1.26 ns (budget 1 ns) and 2.4–2.7 ns per thread with 16 readers (budget 2 ns); a
+  memory-resident read costs 4.1–5.7× the relaxed load (budget 3×); false aborts over 1 M locations
+  are 0.07–0.08 % (budget 1 %). No table size passes, so `var` bindings take the inline orec
+  `global_binding { KEY, VALUE, OREC }` at runtime layout version 7, and every other shared location
+  but a `SharedStorage` cell keeps 2¹⁸ stripes. Writes show false sharing on a shared line; nothing
+  is padded, since no kernel class declares `var` class-side state. The spike's `par` now measures
+  the workers' span (M0's clock started after the main thread's barrier wait), and ADR-019's commit
+  protocol costs 1.7–2.0× M0's single-threaded.
+
 - M5 design round (2026-10-20): ADR-019 (Proposed, revised the same day after an independent review;
   the owner decided all nine of its questions the same day, roadmap D32 and D33) proposes the
   runtime interfaces of transactions — `Transaction atomic:` with flattened nesting, the attempt
