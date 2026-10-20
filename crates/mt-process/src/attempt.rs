@@ -30,8 +30,8 @@
 //! [`UndoLog::entries`], [`EntryCheckpoint::restore_into`], [`QuotaCharges::charges`] and the
 //! `clear`s — swaps, truncates or reads, and allocates nothing.
 
-use mt_authority::Selection;
 use mt_authority::tm::{Location, ReadCounts, ReadSet, RedoBuffer, RedoCounts};
+use mt_authority::{Access, Selection};
 use mt_core::{AttemptId, LeaseIdx, Oop};
 use mt_heap::{AttemptStamp, Heap};
 
@@ -45,19 +45,30 @@ pub enum RetryWait {
     /// changed code epoch.
     None,
     /// A waiting access inside the attempt (`awaitAt:`, `awaitAt:put:`) met an ordinary grant
-    /// over this storage object that suspends it (I.3): the rolled-back attempt waits on the
-    /// suspending leases themselves — their `waiters`, which a grant's return wakes —, outside
-    /// the storage's FIFO, and re-executes from its start when woken. A root while the frame
-    /// waits. The boundary frame performs the wait at its retry point, after the backoff, through
+    /// over `storage` that suspends it (I.3; §4.14.2: "Inside a transaction, a waiting access
+    /// follows the transaction's coordination and recovery rules"): the rolled-back attempt waits
+    /// at its retry point until no grant suspends `op` any more, outside the storage's FIFO —
+    /// registered among the storage's retry waiters in the authority tables, which a grant's
+    /// return over the storage wakes (WS-A9.2b; `mt_authority::RetryWaiters`) —, and re-executes
+    /// from its start when woken. The boundary frame performs the wait after the backoff, through
     /// the hook the in-attempt waiting forms install (`mt_interp::transactions::RetryWaitHook`,
-    /// WS-A9); without one it waits for nothing beyond the backoff.
-    Grants(Oop),
+    /// WS-A9); without one it waits for nothing beyond the backoff. The frame's drop hook leaves
+    /// the registration (`crate::AccessExit::leave_retry`), so no exit of the frame leaves one
+    /// behind.
+    Grants {
+        /// The storage object: a root while the frame waits.
+        storage: Oop,
+        /// A read (`awaitAt:`) or a write (`awaitAt:put:`): which grants suspend it — a
+        /// read-only grant suspends a write and no read (ADR-018 B.5,
+        /// `mt_authority::AuthorityTables::suspending_grants`).
+        op: Access,
+    },
 }
 
 impl RetryWait {
     /// Visits the oop the wait holds, if any.
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
-        if let RetryWait::Grants(storage) = self {
+        if let RetryWait::Grants { storage, .. } = self {
             visitor(storage);
         }
     }
@@ -652,7 +663,10 @@ mod tests {
         assert!(log.filter.iter().all(Option::is_none), "cleared by a trace");
         log.clear();
         assert_eq!(log.len(), 0);
-        let mut wait = RetryWait::Grants(int(5));
+        let mut wait = RetryWait::Grants {
+            storage: int(5),
+            op: Access::Write,
+        };
         seen.clear();
         wait.trace(&mut |o| seen.push(*o));
         assert_eq!(seen, [int(5)]);

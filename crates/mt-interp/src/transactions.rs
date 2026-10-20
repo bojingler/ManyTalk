@@ -96,7 +96,8 @@
 //! - **The hooks** ([`TxHooks`]) are set by `mt_tx::install`; their bodies, `mt_tx::export`, are
 //!   WS-X1.1's export, reconstruction and reservation of L.3–L.7. Without hooks — an interpreter
 //!   `mt_tx::install` never saw — `atomicRun` fails into its method body. The wait of a retry
-//!   over grants ([`RetryWaitHook`]) is WS-A9's in-attempt form's (I.3).
+//!   over grants ([`RetryWaitHook`]) is WS-A9's in-attempt form's (I.3), which
+//!   `mt_facilities::install` installs since slice WS-A9.2b.
 
 use mt_authority::tm::{self, Location, Tx};
 use mt_authority::{AccessFault, AccessMode, ModeFault, Plain, SharedTables};
@@ -179,21 +180,29 @@ pub struct TxHooks {
 ///
 /// **How it is used.** The in-attempt form decides first, as I.3 says: `AccessSuspended` at
 /// once when the waiter or a structured ancestor holds a suspending grant, otherwise
-/// `Interpreter::retry_attempt(heap, process, RetryWait::Grants(storage))`, whose `Step` its
-/// primitive answers as `PrimResult::Control`. The attempt is rolled back there, the boundary
-/// frame enters its `Retry` phase, and once the frame has arrived at `#atomicRetrying` and
-/// backed off it calls this hook with the storage — outside any attempt, in the boundary's
-/// step, every time the frame is stepped in that phase until the hook answers `None`. The hook
-/// checks the live grants over the storage under the lock a grant's return takes to wake its
-/// waiters and, while one still suspends the access, registers the process on the suspending
-/// leases' `waiters` and answers `Some(reason)`: the process parks on it, a managed wait, and the
-/// next wake — a return, or a cancellation request, which the retry point delivers before it
-/// asks again — steps the frame on. `None` begins the next attempt, which re-executes the block
-/// from its start and so its waiting access too. The attempt holds no ticket of the storage's
-/// FIFO meanwhile (I.3). Without a hook installed, `Grants` waits for nothing beyond the
-/// backoff, like `RetryWait::None`.
-pub type RetryWaitHook =
-    fn(&mut Interpreter, &mut Heap, &mut Process, Oop) -> Result<Option<WaitReason>, VmError>;
+/// `Interpreter::retry_attempt(heap, process, RetryWait::Grants { storage, op })`, whose `Step`
+/// its primitive answers as `PrimResult::Control`. The attempt is rolled back there, the
+/// boundary frame enters its `Retry` phase, and once the frame has arrived at `#atomicRetrying`
+/// and backed off it calls this hook with the storage and the access's operation (a read-only
+/// grant suspends a write and no read) — outside any attempt, in the boundary's step, every
+/// time the frame is stepped in that phase until the hook answers `None`. The hook checks the
+/// live grants over the storage under the lock a grant's return takes to wake its waiters and,
+/// while one still suspends the access, registers the process among the storage's retry
+/// waiters (`mt_authority::RetryWaiters`, beside the FIFO; WS-A9.2b) and answers
+/// `Some(reason)`: the process parks on it, a managed wait, and the next wake — a return, or a
+/// cancellation request, which the retry point delivers before it asks again, the frame's drop
+/// hook leaving the registration — steps the frame on. `None` — nothing suspends the access any
+/// more, or the at-once rule now holds — leaves any registration and begins the next attempt,
+/// which re-executes the block from its start and so its waiting access too, if it repeats it.
+/// The attempt holds no ticket of the storage's FIFO meanwhile (I.3). Without a hook installed,
+/// `Grants` waits for nothing beyond the backoff, like `RetryWait::None`.
+pub type RetryWaitHook = fn(
+    &mut Interpreter,
+    &mut Heap,
+    &mut Process,
+    Oop,
+    mt_authority::Access,
+) -> Result<Option<WaitReason>, VmError>;
 
 /// The text of round 1's refusal of a region-0 write inside an attempt (ADR-019 R, "Region 0
 /// until T2.2"; D.7): `TransactionEffectError` before effect.
@@ -1086,10 +1095,10 @@ impl Interpreter {
             return Step::Yield;
         }
         // 4.
-        if let RetryWait::Grants(storage) = wait
+        if let RetryWait::Grants { storage, op } = wait
             && let Some(hook) = self.retry_wait
         {
-            match hook(self, heap, process, storage) {
+            match hook(self, heap, process, storage, op) {
                 Ok(Some(reason)) => return Step::Parked(reason),
                 Ok(None) => {}
                 Err(e) => return Step::Error(e),

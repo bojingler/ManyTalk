@@ -250,10 +250,15 @@ encoder keeps `FailureEncode`), `SharedRegionCreate` (`#sharedRegionCreate`).
 `txn`, which stays the one-load test and equals the record's id; `Process.reserved_failure: Oop`
 (L.7); `NativeKind::AtomicBoundary { phase: AtomicPhase }` with `AtomicPhase::{ Body, Exit {
 transfer: ExitTransfer }, Retry { wait: RetryWait } }`, marked `Marker::AbortBoundary` while the
-body runs (B.4); `NativeKind::AccessWait { queue, ticket }`, marked `RuntimeCleanup`, which a
-queued waiting access holds below its `Resend` (I.2); `WaitReason::Access(AccessWaitIdx)`, kind
-`#access` (I.2, F.3); the module `mt_process::attempt` with the record's types and
-`Attempt::census` (C.10); `Process::trace` covering the record.
+body runs (B.4), and `RetryWait::{ None, Grants { storage, op } }` — the storage a root while the
+frame waits, `op` the waiting access's `mt_authority::Access`, since the grants that suspend a
+read and a write differ (I.3; amended by WS-A9.2b, which also gives the frame waiting in
+`Retry { wait: Grants { .. } }` a drop hook that leaves its registration,
+`AccessExit::leave_retry`; `NativeKind` stays 48 bytes); `NativeKind::AccessWait { queue,
+ticket }`, marked `RuntimeCleanup`, which a queued waiting access holds below its `Resend`
+(I.2); `WaitReason::Access(AccessWaitIdx)`, kind `#access` (I.2, I.3, F.3); the module
+`mt_process::attempt` with the record's types and `Attempt::census` (C.10); `Process::trace`
+covering the record.
 
 **A.5 Access modes and verdicts** (`mt-authority`): the trait `mode::AccessMode` and its `Plain`
 implementation (C.1) — `write_owned`, `read_shared`, `write_shared` over `tm::Location { Cell {
@@ -1179,14 +1184,14 @@ primitives `sharedAwaitAt`, `sharedAwaitAtPut`):
 `AccessSuspended` inside the attempt. `awaitAt:` and `awaitAt:put:` cannot wait there — an
 attempt never waits holding tentative state, and an ordinary grant ends only when its holder
 settles, an application event (§16.6) —: under the at-once rule they signal `AccessSuspended`;
-otherwise the attempt retries (B.6) with `RetryWait::Grants(storage)`: rolled back, it waits at
-the retry point on the suspending leases themselves (their `waiters`, which ADR-018 B.6's return
-wakes), outside the storage's FIFO, and re-executes from its start when woken. It checks the
-grants and registers on the leases' `waiters` under the lock a return takes to wake them, as I.2
-enqueues, so no wake is lost. An attempt never
-holds a ticket, so a retried attempt — which may not repeat its `awaitAt:` at all — can strand no
-queue; it follows the transaction's rules instead of the FIFO (§4.14.2: "Inside a transaction, a
-waiting access follows the transaction's coordination and recovery rules").
+otherwise the attempt retries (B.6) with `RetryWait::Grants { storage, op }` (A.4): rolled back,
+it waits at the retry point on the suspending leases themselves (their `waiters`, which ADR-018
+B.6's return wakes), outside the storage's FIFO, and re-executes from its start when woken. It
+checks the grants and registers on the leases' `waiters` under the lock a return takes to wake
+them, as I.2 enqueues, so no wake is lost. An attempt never holds a ticket, so a retried
+attempt — which may not repeat its `awaitAt:` at all — can strand no queue; it follows the
+transaction's rules instead of the FIFO (§4.14.2: "Inside a transaction, a waiting access follows
+the transaction's coordination and recovery rules").
 
 **I.4 Diagnostics (§31).** `RuntimeDiagnostics processes` reports the wait kind `#access`;
 `waitChains` (`mt_interp::actor_diagnostics::wait_chains`, which follows `#future`, `#claim`,
@@ -2934,3 +2939,77 @@ packages over 100 reference seeds, no seed failing; the release runs of `hooks`,
 `transaction_export`, `transactions`, `executor`, `tx_stress`, `shared_cells` and `tx_rows` green.
 Rows recorded as passing: F-34.3-055, F-34.3-056, F-34.3-057, F-34.3-156, F-34.3-180, F-34.3-181,
 F-34.3-184, F-34.3-196 and X-27.6.10-03.
+
+
+## Implementation notes (WS-A9.2b, 2026-10-20)
+
+Slice WS-A9.2b builds I.3. The rows `sharedAwaitAt` and `sharedAwaitAtPut` carry their in-attempt
+functions (`await_at_in` and `await_at_put_in` over `InAttempt`). Inside `Transaction atomic:` the
+waiting forms validate as `at:` and `at:put:` do; an access no grant suspends is performed as the
+attempt's `at:` and `at:put:` perform it; under the at-once rule, or for a process its host steps
+outside the scheduler, they signal `AccessSuspended` inside the attempt; otherwise the attempt
+retries with `RetryWait::Grants { storage, op }`. `mt_facilities::install` installs
+`shared::retry_wait` as the `RetryWaitHook`, and `access_dependency` points a waiting attempt at
+the suspending grants' holders, never at the FIFO's head; the wait kind is `#access`.
+
+Where the record left room:
+
+- **I.3's registration** is in the authority tables, not on the leases' `waiters`: the storage's
+  `AccessQueues` entry holds `RetryWaiters` (reads and writes) beside the FIFO, without tickets. A
+  return wakes a lease's `waiters` later, under the ledger's lock, which the code never nests with
+  the tables', so a check under one and a registration under the other would leave a gap. The hook
+  checks the grants and registers under the tables' write lock and parks on
+  `WaitReason::Access(queue)`; `return_lease` takes the retry waiters under the same lock and wakes
+  them after it, and a wake before the park is kept by the scheduler's `wake_pending`. A return of
+  any grant over the storage wakes all its waiting attempts, each of which revalidates. I.3's
+  text, which names the leases' `waiters`, is read as "the waiters a return wakes under the lock
+  that removes the grant".
+- **A.4** (amended in the slice): `RetryWait::Grants` carries `op`, since a read and a write are
+  suspended by different grants; `RetryWaitHook` takes it as a fifth argument, the only change in
+  `transactions.rs`; `mt_process::AccessExit` gains `leave_retry`, which the boundary frame's drop
+  hook (`run_drop_hook`, `leave_access_waits`) calls on a cancellation or a fatal end, so no
+  registration stays behind. `NativeKind` stays 48 bytes.
+- The in-attempt form arrives at neither `#awaitParked` nor `#awaitBeforeAccess`, which belong to
+  the FIFO.
+- The at-once rule is checked again at the retry point: when a structured ancestor's grant
+  suspends the access by then, the next attempt signals `AccessSuspended` instead of waiting.
+- `mt-tx`'s registry test lists the two waiting forms among the rows with a second function.
+
+**The return window** (found by the slice, fixed in it, 4407c16). `Interpreter::return_lease`
+removed a `SharedStorage` grant under the tables' write lock but restored the storage's marks
+(`return_exclusive`, `return_read_only`) only after releasing it. An access admitted in between —
+`shared_access` decides under that lock — still saw the grant's `STATE`, so `sharedAtPut` took the
+holder's path and wrote in place, without an orec lock or a version: inside an attempt a
+tentative value visible to other processes, which an abort's undo could store over later commits
+(§17.2), and an untracked read of a still-`Granted` cell, a lost update (§16.3); after a read-only
+return a version-less store that TL2's validation misses, in ordinary execution too. The marks are
+now restored inside the same locked block, right after `remove_grant`, as ADR-018 B.6's decision
+already said; the documentation of the three functions states the invariant. The deterministic
+test `a_return_restores_the_marks_in_the_step_that_removes_the_grant` (a test-only hook,
+`return_lease_with`, at the first moment another accessor can be admitted) fails at once on the
+old order, and `tx_grants`' `increments_lose_nothing_across_returns` lost increments in 30 release
+runs of 30 before the fix and in none of 30 after. The split dates from M4, harmless until
+transactions read and validate cells.
+
+For WS-T1.3: an attempt waiting for grants is parked on `#access` with its boundary frame in
+`Retry { wait: Grants { .. } }` and no attempt record, which `attemptsSnapshot` reads; the gate
+keeps the waiting forms `Transactional`. For WS-A9.3: `WaitReason::Access(queue)` covers queued
+tickets and waiting attempts alike, a queue is freed only when it holds neither, and only
+`return_lease` over `SharedCells` takes the waiting attempts — a transaction-local grant's return
+needs its own call.
+
+**Verification.** `scripts/check.sh` green on the slice, on its merges with `main` (de2257a,
+30846b0) and with the fix; 1028 SUnit tests, 975 passing and 53 skipped, under each executor with
+identical per-test outcomes (base 1020, 967, 53): eight new `AwaitAccessTest` tests, the fix
+changing no outcome; `AwaitAccessTest` and `Conformance-SharedAccess` under `MANYTALK_GC_STRESS` 17
+in release builds over 100 seeds of each executor and in debug builds over 10, over reference seeds
+1..300 and parallel seeds 1..200; the transaction, borrowing and structured packages over 100 seeds
+of each executor; the release runs of `tx_stress`, `shared_cells`, `tx_rows` and `tx_grants` 20 in
+20 and of `mt-interp`'s `transactions` and `executor` green.
+At the merge (integrator), with `main` unmoved since the slice merged it: the same counts under each
+executor; the stage-4 gate's 188 rows passing; `Conformance-SharedAccess`, `AwaitAccessTest`,
+`BorrowTest`, `PrimitiveBarrierTest`, the transaction packages, `HandOverTest` and
+`Conformance-Structured` over 100 parallel seeds, the shared-access and transaction tests over 100
+reference seeds, no seed failing; the release runs of `tx_stress`, `shared_cells`, `tx_rows`,
+`tx_grants`, `transactions`, `executor`, `transaction_export` and the return-window test green. No
+row changes status: I.3 has no row of its own.

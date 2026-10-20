@@ -37,8 +37,21 @@
 //! frame, whose drop hook passes the turn to the next waiter ([`SessionQueues`], the process's
 //! `mt_process::AccessExit`). Every other exit pops the frame too: a failed revalidation before
 //! it signals, a cancellation delivered at the `Resend` frame's safepoint as the unwind passes
-//! it, the fatal end (`Executor::settle`). Inside an attempt the waiting forms signal
-//! `TransactionEffectError` until the in-attempt form (I.3) lands after WS-T1.2's retry.
+//! it, the fatal end (`Executor::settle`).
+//!
+//! **Inside an attempt** (I.3, WS-A9.2b; §4.14.2: "Inside a transaction, a waiting access follows
+//! the transaction's coordination and recovery rules"; §16.5, §16.6) the rows' `fun_in_attempt`
+//! never wait in the attempt and never queue ([`await_in_attempt`]): validated as `at:` and
+//! `at:put:` are, an access no grant suspends is performed as the attempt's `at:` and `at:put:`
+//! perform it; under the at-once rule — or when its host steps the process outside the
+//! scheduler — it signals `AccessSuspended` inside the attempt; otherwise the attempt retries
+//! with `RetryWait::Grants { storage, op }`: rolled back, it waits at its retry point
+//! ([`retry_wait`], the `RetryWaitHook` [`crate::install`] installs), outside any attempt and
+//! outside the storage's FIFO, registered among the storage's retry waiters under the tables'
+//! write lock, and re-executes from its start when a return wakes it. The registration leaves on
+//! every other end of the wait: the hook that finds nothing suspending any more, and the boundary
+//! frame's drop hook ([`SessionQueues`]'s `leave_retry`) — the cancellation the retry point
+//! delivers, the fatal end.
 
 use std::sync::Arc;
 
@@ -52,14 +65,13 @@ use mt_core::layout::{
 };
 use mt_core::{AccessWaitIdx, AllocationClass, FaultOperation, InjectionPoint, Oop, Pid, Tag};
 use mt_heap::{AllocRequest, Heap};
-use mt_interp::placeholders::global_names;
 use mt_interp::transactions;
 use mt_interp::{Interpreter, PrimCall, PrimResult};
 use mt_process::{Frame, FrameKind, Marker, NativeKind, Process, RetryWait, WaitReason};
 use mt_sched::Scheduler;
 
 use crate::support::{
-    Out, Pins, fail, is_scheduled, is_well_known, ret, rt_int, rt_set_slot, rt_slot, signal_named,
+    Out, Pins, fail, is_scheduled, is_well_known, ret, rt_int, rt_set_slot, rt_slot,
     signal_well_known, small, sym, symbol_is,
 };
 use mt_authority::Access;
@@ -403,25 +415,47 @@ const AWAIT_PARKED: &str = "awaitParked";
 const AWAIT_BEFORE_ACCESS: &str = "awaitBeforeAccess";
 
 /// `SharedReference >> awaitAt: index` (`sharedAwaitAt`, ADR-019 I.2; §4.14.2): the waiting form
-/// of `at:` in ordinary execution ([`await_in`] with `Plain`).
+/// of `at:` in ordinary execution ([`await_at_in`] with `Plain`).
 pub fn await_at(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    await_in::<Plain>(interp, heap, process, call, Access::Read)
+    await_at_in::<Plain>(interp, heap, process, call)
+}
+
+/// `sharedAwaitAt` in mode `M` ([`await_in`] of a read): inside an attempt (`M` = `InAttempt`,
+/// the row's `fun_in_attempt`, slice WS-A9.2b) the in-attempt form of I.3.
+pub fn await_at_in<M: transactions::Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    await_in::<M>(interp, heap, process, call, Access::Read)
 }
 
 /// `SharedReference >> awaitAt: index put: value` (`sharedAwaitAtPut`, ADR-019 I.2; §4.14.2): the
-/// waiting form of `at:put:`, validated as it is ([`await_in`] with `Plain`).
+/// waiting form of `at:put:`, validated as it is ([`await_at_put_in`] with `Plain`).
 pub fn await_at_put(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    await_in::<Plain>(interp, heap, process, call, Access::Write)
+    await_at_put_in::<Plain>(interp, heap, process, call)
+}
+
+/// `sharedAwaitAtPut` in mode `M` ([`await_in`] of a write): inside an attempt (`M` =
+/// `InAttempt`, the row's `fun_in_attempt`, slice WS-A9.2b) the in-attempt form of I.3.
+pub fn await_at_put_in<M: transactions::Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    await_in::<M>(interp, heap, process, call, Access::Write)
 }
 
 /// What a waiting access does once the grants are known, decided under the tables' write lock
@@ -444,7 +478,8 @@ enum Decision {
 /// for `at:` and `at:put:`; then the grants under the lock a return takes to wake — performed at
 /// once when none suspends the access, `AccessSuspended` at once under the at-once rule, queued
 /// and parked otherwise —; a re-executed queued access revalidates everything, waits again or
-/// performs, and every exit but a park pops its frame first, which passes the turn on.
+/// performs, and every exit but a park pops its frame first, which passes the turn on. Inside an
+/// attempt the in-attempt form instead ([`await_in_attempt`], I.3), which never queues.
 pub fn await_in<M: transactions::Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -458,17 +493,10 @@ pub fn await_in<M: transactions::Mode>(
         return fail();
     };
     if process.txn.is_some() {
-        // ADR-019 I.3: inside an attempt the waiting forms never wait — the at-once rule, else
-        // the attempt retries waiting on the suspending leases — which needs WS-T1.2's retry.
+        // ADR-019 I.3: an attempt neither queues nor parks; a send re-issued from a queue never
+        // reaches here inside one, so there is nothing to leave but for robustness.
         leave_queue(process, queued);
-        return signal_named(
-            interp,
-            heap,
-            process,
-            call,
-            global_names::TRANSACTION_EFFECT_ERROR,
-            "awaitAt: and awaitAt:put: inside a transaction arrive with ADR-019 I.3 (WS-A9, after WS-T1.2's retry)",
-        );
+        return await_in_attempt::<M>(interp, heap, process, call, (storage, i), op);
     }
     // A re-executed access whose last arrival at #awaitParked held re-arrives there first: only
     // the hold's release, never a wake meant for the queue, lets it go on (ADR-019 P).
@@ -555,12 +583,7 @@ pub fn await_in<M: transactions::Mode>(
             )
         }
         Decision::Enqueued(queue, ticket) => {
-            if process.access_exit.is_none() {
-                process.access_exit = Some(Arc::new(SessionQueues {
-                    tables: Arc::clone(&interp.authority),
-                    sched: Arc::clone(&interp.sched),
-                }));
-            }
+            install_access_exit(interp, process);
             process.push_native(
                 NativeKind::AccessWait { queue, ticket },
                 Marker::RuntimeCleanup,
@@ -571,6 +594,129 @@ pub fn await_in<M: transactions::Mode>(
         Decision::Wait(queue, _) if parked => Ok(PrimResult::Park(WaitReason::Access(queue))),
         Decision::Wait(queue, ticket) => park(interp, heap, process, call, queue, ticket),
     }
+}
+
+/// Installs the session's queues as the process's [`mt_process::AccessExit`], which the drop
+/// hooks of its queued accesses' frames and of a boundary frame waiting at its retry point reach
+/// (ADR-019 I.2, I.3), unless one is installed already.
+fn install_access_exit(interp: &Interpreter, process: &mut Process) {
+    if process.access_exit.is_none() {
+        process.access_exit = Some(Arc::new(SessionQueues {
+            tables: Arc::clone(&interp.authority),
+            sched: Arc::clone(&interp.sched),
+        }));
+    }
+}
+
+/// The waiting forms inside an attempt (ADR-019 I.3; §4.14.2: "Inside a transaction, a waiting
+/// access follows the transaction's coordination and recovery rules"; §16.5, §16.6), after the
+/// validation of `at:` and `at:put:`: when no grant suspends the access it is performed as the
+/// attempt's `at:` and `at:put:` perform it — a read in the attempt's view and a write buffered
+/// for its commit (TL2), the holder's `Granted` cell in place under the undo log, the write after
+/// `#sharedWriteBeforeAcceptance` —; when the waiter or one of its structured ancestors holds a
+/// suspending grant (the at-once rule), or its host steps it outside the scheduler, the access
+/// signals `AccessSuspended` inside the attempt, as `at:` and `at:put:` do there; otherwise the
+/// attempt retries (B.6) with `RetryWait::Grants`: rolled back, it waits at its retry point
+/// ([`retry_wait`]) for the grants to return and re-executes from its start. An attempt never
+/// waits holding tentative state, nor for an ordinary grant's return, an application event
+/// (§16.6) — and never takes a ticket of the storage's FIFO, so a retried attempt, which may not
+/// repeat this access at all, strands no queue. The grants are only read here: the decision to
+/// wait is the retry point's, taken again under the write lock.
+fn await_in_attempt<M: transactions::Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    (storage, i): (Oop, usize),
+    op: Access,
+) -> Out {
+    if cells::has_grants(heap, storage) {
+        // The ancestry first: the ledger's lock and the tables' never nest.
+        let ancestry = interp.ledger.structured_ancestry(Pid(process.pid));
+        let scheduled = is_scheduled(interp, process);
+        let suspended = {
+            let tables = interp.authority.read();
+            match tables.shared_access(&process.authority, storage, op) {
+                Ok(()) => None,
+                Err(_) => Some(
+                    !scheduled
+                        || tables.suspended_by_ancestry(&process.authority, storage, op, &ancestry),
+                ),
+            }
+        };
+        match suspended {
+            None => {}
+            Some(true) => {
+                return signal_well_known(
+                    interp,
+                    heap,
+                    process,
+                    call,
+                    w::ACCESS_SUSPENDED,
+                    "the waiting execution or a structured ancestor holds the grant that suspends this access, which cannot return before it settles (§4.14.2)",
+                );
+            }
+            Some(false) => {
+                let retry = interp.retry_attempt(heap, process, RetryWait::Grants { storage, op });
+                return Ok(PrimResult::Control(retry));
+            }
+        }
+    }
+    match op {
+        Access::Read => read_in::<M>(interp, heap, process, storage, i),
+        Access::Write => write_checked::<M>(interp, heap, process, call, storage, i),
+    }
+}
+
+/// The wait of a transaction at its retry point for the grants that suspended its waiting
+/// access (ADR-019 I.3, B.6 step 3; `mt_interp::transactions::RetryWaitHook`, which
+/// [`crate::install`] installs): the boundary frame calls it after the backoff, outside any
+/// attempt, each time it is stepped in its `Retry` phase, until it answers `None`.
+///
+/// Under the tables' write lock — the lock under which a return removes a grant and takes the
+/// storage's retry waiters (`Interpreter::return_lease`) — it checks the live grants: while one
+/// suspends `op` and the at-once rule does not hold, the process is registered among the
+/// storage's retry waiters (`AuthorityTables::register_retry_wait`: beside the FIFO, with no
+/// ticket, once however often it is woken) and `Some(WaitReason::Access(queue))` parks it, a
+/// managed wait and a cancellation point, wait kind `#access`; a return then finds the
+/// registration and wakes it — or the scheduler remembers the wake for the park, should the
+/// return come between the check and the park — and no wake is lost. Otherwise any registration
+/// left goes and `None` begins the next attempt, which re-executes the block from its start: its
+/// waiting access, if it repeats it, performs, or signals `AccessSuspended` at once should a
+/// structured ancestor's grant suspend it by then. A cancellation request wakes the parked
+/// process too; the retry point delivers it before it asks again, and the boundary frame's drop
+/// hook leaves the registration (`SessionQueues`), so none survives the wait.
+pub fn retry_wait(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    storage: Oop,
+    op: Access,
+) -> Result<Option<WaitReason>, mt_interp::VmError> {
+    let pid = Pid(process.pid);
+    // Grants over the storage are installed in a world stop, so none appears while this runs;
+    // the ancestry is asked of the ledger before the tables' lock is taken (they never nest).
+    let granted = cells::has_grants(heap, storage);
+    let ancestry = if granted {
+        interp.ledger.structured_ancestry(pid)
+    } else {
+        Vec::new()
+    };
+    if granted {
+        install_access_exit(interp, process);
+    }
+    let mut tables = interp.authority.write();
+    let waits = granted
+        && tables
+            .shared_access(&process.authority, storage, op)
+            .is_err()
+        && !tables.suspended_by_ancestry(&process.authority, storage, op, &ancestry);
+    if waits {
+        let queue = tables.register_retry_wait(storage, pid, op);
+        return Ok(Some(WaitReason::Access(queue)));
+    }
+    tables.leave_retry_wait(storage, pid);
+    Ok(None)
 }
 
 /// The queued access a re-executed waiting access finds beneath the send it re-issued
@@ -644,9 +790,10 @@ fn arrive(
 }
 
 /// The session's access queues as a queued access's frame reaches them when it leaves the stack
-/// (ADR-019 I.2; `mt_process::AccessExit`): the authority tables, whose lock the queues are
-/// behind, and the scheduler that wakes the next head. Installed in the process by the primitive
-/// that first queues one of its accesses.
+/// (ADR-019 I.2; `mt_process::AccessExit`), and a boundary frame waiting at its retry point for
+/// grants (I.3): the authority tables, whose lock the queues are behind, and the scheduler that
+/// wakes the next head. Installed in the process by the primitive that first queues one of its
+/// accesses, or by the retry point's hook ([`retry_wait`]) that first registers it.
 struct SessionQueues {
     tables: Arc<SharedTables>,
     sched: Arc<Scheduler>,
@@ -667,6 +814,13 @@ impl mt_process::AccessExit for SessionQueues {
         if let Some(pid) = next {
             self.sched.wake(pid);
         }
+    }
+
+    /// The registration leaves under the tables' write lock; nobody is woken, a retry waiter
+    /// holding no turn (ADR-019 I.3). Allocation-free.
+    fn leave_retry(&self, storage: Oop, pid: Pid) {
+        let _zone = mt_core::NoAllocZone::enter();
+        self.tables.write().leave_retry_wait(storage, pid);
     }
 }
 

@@ -11,7 +11,9 @@
 //! `sharedRegionCreate` and `sharedRegionControl` failing into their bodies (WS-A9.2, WS-A9.4);
 //! every row carries its transaction class (`PrimitiveEntry::tx`, H.2). Since slice WS-T1.2 the
 //! rows of `sharedAt` and `sharedAtPut` carry their attempt instantiations (TL2 inside a
-//! transaction, D.3–D.4) as `fun_in_attempt`.
+//! transaction, D.3–D.4) as `fun_in_attempt`, and since WS-A9.2b so do the waiting forms (I.3:
+//! performed in the attempt's view, `AccessSuspended` under the at-once rule, or a retry that
+//! waits at its retry point, the wait [`install`] installs).
 //!
 //! Specification: §4.9 (globals are shared managed storage), §4.14 (minimum shared-storage
 //! protocol), §4.17–4.20 (transfer units, endpoints, claim, abandonment), §7 (boundary
@@ -80,8 +82,12 @@ use mt_interp::{Interpreter, TxClass};
 /// encoder that turns a child's unhandled exception into the `FailureDescription` its handle
 /// publishes. Called where the primitive registry is assembled (`manytalk`, the kernel-image
 /// tests); without it settlement falls back to the slice-1 stand-in (the exception's class).
+/// Since slice WS-A9.2b it also installs the wait at a transaction's retry point for the grants
+/// that suspended a waiting access inside its attempt (ADR-019 I.3; `shared::retry_wait` as the
+/// interpreter's `transactions::RetryWaitHook`).
 pub fn install(interp: &mut Interpreter) {
     interp.set_failure_encoder(failure::encode_for_publication);
+    interp.set_retry_wait(shared::retry_wait);
 }
 
 const fn entry(name: &'static str, effect: E, fun: PrimFn) -> PrimitiveEntry {
@@ -109,20 +115,23 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("sharedAt", E::ManagedReadWrite, shared::at).in_attempt(shared::at_in::<InAttempt>),
     entry("sharedAtPut", E::ManagedReadWrite, shared::at_put)
         .in_attempt(shared::at_put_in::<InAttempt>),
-    // The waiting forms (ADR-019 I.2–I.3; slice M5.0: failing into their bodies until WS-A9.2).
-    // Inside an attempt they never wait: the at-once rule, else a retry (I.3).
+    // The waiting forms (ADR-019 I.2–I.3; WS-A9.2). Inside an attempt they never wait in it:
+    // performed in the attempt's view when nothing suspends them, else the at-once rule, else a
+    // retry that waits at the retry point (I.3, WS-A9.2b).
     entry_tx(
         "sharedAwaitAt",
         E::Suspension,
         TxClass::Transactional,
         shared::await_at,
-    ),
+    )
+    .in_attempt(shared::await_at_in::<InAttempt>),
     entry_tx(
         "sharedAwaitAtPut",
         E::Suspension,
         TxClass::Transactional,
         shared::await_at_put,
-    ),
+    )
+    .in_attempt(shared::await_at_put_in::<InAttempt>),
     entry("sharedReadOnly", E::ManagedReadWrite, shared::read_only),
     entry("sharedSize", E::ImmutableRead, shared::size),
     entry("sharedMode", E::ImmutableRead, shared::mode),
@@ -465,9 +474,9 @@ mod tests {
     fn the_rows_of_transactions_fail_into_their_bodies_and_carry_their_classes() {
         // ADR-019 A.7, H.2, O (slice M5.0): the waiting forms and the shared-region rows are
         // registered failing into their method bodies; the facilities' rows carry the classes
-        // of H.2's table, the category's or the exception it lists; two rows have a second
+        // of H.2's table, the category's or the exception it lists; four rows have a second
         // function, `sharedAt`'s and `sharedAtPut`'s attempt instantiations over TL2 (slice
-        // WS-T1.2; the waiting forms' is WS-A9's, I.3).
+        // WS-T1.2) and the waiting forms' in-attempt form (I.3, slice WS-A9.2b).
         let mut heap = mt_heap::Heap::new(mt_heap::HeapConfig::default());
         let mut interp = Interpreter::new(&heap);
         let mut process = mt_process::Process::new(
@@ -515,6 +524,31 @@ mod tests {
             .filter(|e| e.fun_in_attempt.is_some())
             .map(|e| e.name)
             .collect();
-        assert_eq!(with_second, ["sharedAt", "sharedAtPut"]);
+        assert_eq!(
+            with_second,
+            [
+                "sharedAt",
+                "sharedAtPut",
+                "sharedAwaitAt",
+                "sharedAwaitAtPut"
+            ]
+        );
+        // The attempt instantiations fail into their bodies on a malformed receiver too.
+        for name in ["sharedAwaitAt", "sharedAwaitAtPut"] {
+            let entry = PRIMITIVES.iter().find(|e| e.name == name).unwrap();
+            let call = PrimCall {
+                name,
+                method_slot: 0,
+                selector_slot: 0,
+                base: 1,
+                arity: 0,
+            };
+            let in_attempt = entry.fun_in_attempt.expect("the in-attempt form");
+            assert_eq!(
+                in_attempt(&mut interp, &mut heap, &mut process, &call),
+                Ok(PrimResult::Fail),
+                "{name} in an attempt fails into its body"
+            );
+        }
     }
 }

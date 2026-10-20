@@ -56,7 +56,7 @@ use std::hash::BuildHasherDefault;
 use mt_core::{AccessWaitIdx, ErrorCategory, LeaseIdx, Oop, Pid};
 use mt_ledger::{GrantClass, LeaseKind};
 
-pub use access_queues::{AccessQueues, AccessTicket};
+pub use access_queues::{AccessQueues, AccessTicket, RetryWaiters};
 
 use crate::context::{Access, AuthorityContext};
 use crate::tables::{
@@ -1131,13 +1131,19 @@ impl AuthorityTables {
     /// ordinary grants that suspend it"): the holders of the ordinary grants that suspend it —
     /// judged with the leases over the storage that `pid` holds, as its own context would —;
     /// when none suspends it and it waits for its turn behind the queue's head, the head;
-    /// [`AccessDependency::Unknown`] otherwise (about to proceed, or no longer queued).
+    /// [`AccessDependency::Unknown`] otherwise (about to proceed, or no longer queued). A
+    /// transaction waiting at its retry point among the queue's retry waiters (I.3, WS-A9.2b)
+    /// depends on the holders alike, and never on the head: it holds no place in the FIFO.
     /// Diagnostics only: allocates.
     pub fn access_dependency(&self, queue: AccessWaitIdx, pid: Pid) -> AccessDependency {
         let queues = &self.access_queues;
-        let (Some(storage), Some(ticket)) = (queues.storage(queue), queues.ticket_of(queue, pid))
-        else {
+        let Some(storage) = queues.storage(queue) else {
             return AccessDependency::Unknown;
+        };
+        let (op, ticketed) = match (queues.ticket_of(queue, pid), queues.retry_op(queue, pid)) {
+            (Some(ticket), _) => (ticket.op, true),
+            (None, Some(op)) => (op, false),
+            (None, None) => return AccessDependency::Unknown,
         };
         let mut ctx = AuthorityContext::unbound(pid.0);
         ctx.leases = self
@@ -1146,7 +1152,7 @@ impl AuthorityTables {
             .map(|g| g.lease)
             .collect();
         let mut holders: Vec<Pid> = Vec::new();
-        for g in self.suspending_grants(&ctx, storage, ticket.op) {
+        for g in self.suspending_grants(&ctx, storage, op) {
             if g.class == GrantClass::Ordinary && !holders.contains(&g.holder) {
                 holders.push(g.holder);
             }
@@ -1155,7 +1161,7 @@ impl AuthorityTables {
             return AccessDependency::Holders(holders);
         }
         match queues.head(queue) {
-            Some(head) if head.pid != pid => AccessDependency::Behind(head.pid),
+            Some(head) if ticketed && head.pid != pid => AccessDependency::Behind(head.pid),
             _ => AccessDependency::Unknown,
         }
     }
@@ -1855,6 +1861,193 @@ mod tests {
             AccessDependency::Unknown,
             "the head proceeds"
         );
+    }
+
+    /// One ordinary grant of `kind` over every cell of `storage` held by `holder`.
+    fn cells_request(
+        w: &mut World,
+        storage: Oop,
+        kind: LeaseKind,
+        holder: u64,
+    ) -> Vec<GrantRequest> {
+        let footprint = w.t.shared_storage_footprint(0x77);
+        vec![GrantRequest {
+            kind,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::ReadOnly,
+            footprint,
+            region: None,
+            coverage: Coverage::SharedCells { storage },
+            holder: Pid(holder),
+            parent: None,
+            manager: true,
+        }]
+    }
+
+    #[test]
+    fn a_retry_waiter_depends_on_the_suspending_holders_and_never_on_the_head() {
+        // ADR-019 I.3, I.4 (WS-A9.2b): a transaction waiting at its retry point is registered in
+        // the storage's queue beside the FIFO, with no ticket — the FIFO's head and order are
+        // its tickets' alone —, once however often it registers; its wait-chain edge goes to the
+        // holders of the grants that suspend its operation (a read-only grant suspends a write
+        // and no read), and never to the FIFO's head; a return takes the retry waiters whole,
+        // allocation-free, while the FIFO keeps its tickets and the queue lives on for them.
+        let mut w = world();
+        let storage = Oop::small_integer(600).unwrap();
+        let manager = w.owner.clone();
+        let requests = cells_request(&mut w, storage, LeaseKind::ReadOnly, 7);
+        let read_only = w.install(&manager, requests, 0).unwrap()[0];
+        let (queue, ticket) = w.t.enqueue_access(storage, Pid(9), Access::Write);
+        assert_eq!(
+            w.t.register_retry_wait(storage, Pid(12), Access::Write),
+            queue,
+            "the storage's queue"
+        );
+        assert_eq!(
+            w.t.register_retry_wait(storage, Pid(12), Access::Write),
+            queue
+        );
+        w.t.register_retry_wait(storage, Pid(13), Access::Read);
+        let (_, behind) = w.t.enqueue_access(storage, Pid(10), Access::Write);
+        let queues = w.t.access_queues();
+        assert!(
+            queues.is_head(queue, ticket),
+            "no ticket goes before the FIFO's head"
+        );
+        assert_eq!(
+            queues
+                .tickets(queue)
+                .iter()
+                .map(|t| t.pid)
+                .collect::<Vec<_>>(),
+            [Pid(9), Pid(10)],
+            "the tickets are the FIFO's waiters' alone"
+        );
+        assert_eq!(
+            queues.retry_waiters(queue),
+            [(Pid(13), Access::Read), (Pid(12), Access::Write)],
+            "each registered once"
+        );
+        assert_eq!((queues.waiting(), queues.retrying()), (2, 2));
+        assert_eq!(
+            queues.retry_op(queue, Pid(9)),
+            None,
+            "a ticket is no retry wait"
+        );
+        assert_eq!(
+            w.t.access_dependency(queue, Pid(12)),
+            AccessDependency::Holders(vec![Pid(7)])
+        );
+        assert_eq!(
+            w.t.access_dependency(queue, Pid(13)),
+            AccessDependency::Unknown,
+            "a read-only grant suspends no read: the read is about to proceed"
+        );
+        // A return: the grant goes and the retry waiters are taken, under one write lock and
+        // without allocating; the FIFO's head is what the return wakes beside them.
+        let taken = {
+            let _zone = mt_core::NoAllocZone::enter();
+            w.t.remove_grant(read_only);
+            let head = w.t.access_queue_head(storage);
+            let taken = w.t.take_retry_waiters(storage);
+            assert_eq!(head, Some(Pid(9)));
+            taken
+        };
+        assert_eq!(
+            taken.entries(),
+            [(Pid(13), Access::Read), (Pid(12), Access::Write)]
+        );
+        let queues = w.t.access_queues();
+        assert_eq!((queues.waiting(), queues.retrying()), (2, 0));
+        assert_eq!(queues.queue_count(), 1, "the FIFO's tickets keep the queue");
+        assert_eq!(
+            w.t.access_dependency(queue, Pid(10)),
+            AccessDependency::Behind(Pid(9))
+        );
+        // A retry waiter that registers again behind a ticket waits for no turn: once nothing
+        // suspends it, it proceeds, whoever heads the FIFO.
+        w.t.register_retry_wait(storage, Pid(12), Access::Write);
+        assert_eq!(
+            w.t.access_dependency(queue, Pid(12)),
+            AccessDependency::Unknown
+        );
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            assert!(w.t.leave_retry_wait(storage, Pid(12)));
+            assert!(!w.t.leave_retry_wait(storage, Pid(12)), "once");
+            assert_eq!(w.t.leave_access_queue(queue, ticket), Some(Pid(10)));
+            assert_eq!(w.t.leave_access_queue(queue, behind), None);
+        }
+        assert_eq!(w.t.access_queues().queue_count(), 0, "freed when idle");
+    }
+
+    #[test]
+    fn a_return_never_misses_a_retry_wait_registered_under_the_lock() {
+        // ADR-019 I.3 (WS-A9.2b), "it checks the grants and registers … under the lock a return
+        // takes to wake them, so no wake is lost": over many rounds, waiters on their own
+        // threads check the storage's grants and register under the tables' write lock while a
+        // returner removes the grant and takes the storage's retry waiters under it. Every waiter
+        // that registered is in the returner's take — it is woken — and every other one found
+        // the grant gone, so it waits for nothing; no registration is left behind. The take, as
+        // a return makes it, allocates nothing (the guard of `mt_heap::guard` is armed in debug
+        // builds).
+        use std::sync::{Arc, Barrier};
+        const WAITERS: u64 = 3;
+        for round in 0..500 {
+            let mut w = world();
+            let storage = Oop::small_integer(601).unwrap();
+            let manager = w.owner.clone();
+            let requests = cells_request(&mut w, storage, LeaseKind::Exclusive, 7);
+            let exclusive = w.install(&manager, requests, 0).unwrap()[0];
+            let tables = Arc::new(crate::SharedTables::from_tables(w.t));
+            let start = Arc::new(Barrier::new(WAITERS as usize + 1));
+            let waiters: Vec<_> = (0..WAITERS)
+                .map(|k| {
+                    let (tables, start) = (Arc::clone(&tables), Arc::clone(&start));
+                    std::thread::spawn(move || {
+                        let pid = Pid(20 + k);
+                        let ctx = AuthorityContext::unbound(pid.0);
+                        start.wait();
+                        let mut t = tables.write();
+                        let suspended = t.shared_access(&ctx, storage, Access::Read).is_err();
+                        if suspended {
+                            t.register_retry_wait(storage, pid, Access::Read);
+                        }
+                        (pid, suspended)
+                    })
+                })
+                .collect();
+            start.wait();
+            let taken = {
+                let mut t = tables.write();
+                let _zone = mt_core::NoAllocZone::enter();
+                t.remove_grant(exclusive);
+                t.take_retry_waiters(storage)
+            };
+            let mut registered: Vec<Pid> = waiters
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .filter(|&(_, suspended)| suspended)
+                .map(|(pid, _)| pid)
+                .collect();
+            let mut woken: Vec<Pid> = taken.reads.as_slice().to_vec();
+            registered.sort_by_key(|p| p.0);
+            woken.sort_by_key(|p| p.0);
+            assert_eq!(
+                woken, registered,
+                "round {round}: every registered waiter is woken"
+            );
+            assert!(taken.writes.is_empty());
+            let t = tables.read();
+            assert_eq!(
+                (
+                    t.access_queues().retrying(),
+                    t.access_queues().queue_count()
+                ),
+                (0, 0),
+                "round {round}: nothing is left registered"
+            );
+        }
     }
 
     #[test]

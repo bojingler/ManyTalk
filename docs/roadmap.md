@@ -855,7 +855,9 @@ as a `TransactionFailure` with its tag, reason and origin, whose default action 
 only for an `Error`; resuming either signals `TransactionBoundaryError`; and when reporting cannot
 allocate, the `TransactionFailure` reserved at the entry is delivered, filled without allocating
 (F-34.3-055 to F-34.3-057, F-34.3-156, F-34.3-180, F-34.3-181, F-34.3-184, F-34.3-196 and
-X-27.6.10-03 pass; F-34.3-187 waits for WS-T1.3's gate).
+X-27.6.10-03 pass; F-34.3-187 waits for WS-T1.3's gate). Slice WS-A9.2b (2026-10-20): inside an
+attempt `awaitAt:` and `awaitAt:put:` under a borrow roll the attempt back to wait at its retry
+point, outside the storage's FIFO, and re-execute it at the borrow's return (ADR-019 I.3).
 
 ### M6 Closed parallel transactions
 
