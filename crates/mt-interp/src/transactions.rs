@@ -93,11 +93,10 @@
 //! - **Exceptions at the boundary**: only an `Error` crosses; L.1's full rule, the effect gate
 //!   (H.1), `isActive`, `afterCommit:`, `#atomicAbortIntercepted` and code changes dooming
 //!   attempts (B.10) are WS-T1.3's.
-//! - **The hooks** ([`TxHooks`]) are set by `mt_tx::install`; their bodies there are interim
-//!   (WS-T1.1) until WS-X1.1 writes the export, the reconstruction and the reservation of
-//!   L.3–L.7. Without hooks — an interpreter `mt_tx::install` never saw — `atomicRun` fails into
-//!   its method body. The wait of a retry over grants ([`RetryWaitHook`]) is WS-A9's in-attempt
-//!   form's (I.3).
+//! - **The hooks** ([`TxHooks`]) are set by `mt_tx::install`; their bodies, `mt_tx::export`, are
+//!   WS-X1.1's export, reconstruction and reservation of L.3–L.7. Without hooks — an interpreter
+//!   `mt_tx::install` never saw — `atomicRun` fails into its method body. The wait of a retry
+//!   over grants ([`RetryWaitHook`]) is WS-A9's in-attempt form's (I.3).
 
 use mt_authority::tm::{self, Location, Tx};
 use mt_authority::{AccessFault, AccessMode, ModeFault, Plain, SharedTables};

@@ -495,7 +495,7 @@ text = "failure export preserving non-key representation fields"
 source = "spec/foundation_specification.md:8355"
 stage = 5
 tests = ["Conformance-Schemas.ConformanceTransactionExportTest>>testAValuePayloadKeepsItsNonKeyFieldsAcrossAnAbort"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-056"
@@ -504,7 +504,7 @@ text = "failure export rejecting an embedded discarded identity despite valid va
 source = "spec/foundation_specification.md:8356"
 stage = 5
 tests = ["Conformance-Schemas.ConformanceTransactionExportTest>>testAValueEmbeddingADiscardedIdentityIsDeliveredDescriptively"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-057"
@@ -513,7 +513,7 @@ text = "reconstruction invoking no application constructor or serializer"
 source = "spec/foundation_specification.md:8357"
 stage = 5
 tests = ["Conformance-Schemas.ConformanceTransactionExportTest>>testReconstructionRunsNoConstructorAccessorOrPrinter"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-058"
@@ -738,7 +738,7 @@ text = "`ensure:` signaling during final-abort unwinding"
 source = "spec/foundation_specification.md:8381"
 stage = 5
 tests = ["Conformance-Transactions.ConformanceAbortBoundaryTest>>testAnExceptionFromAnInScopeEnsureReplacesTheCrossingOne"]
-status = "planned"
+status = "passing"
 notes = "Added by the specification's editorial revision of 2026-10-19."
 
 [[requirement]]
@@ -1764,7 +1764,7 @@ text = "failure export rejecting a callable handle allocated in the aborted scop
 source = "spec/foundation_specification.md:8543"
 stage = 5
 tests = ["Conformance-SafeCallables.ConformanceTransactionalCallableTest>>testAFailureCarryingACallableOfTheAbortedAttemptIsDescriptive"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-157"
@@ -1980,7 +1980,7 @@ text = "embedded discarded identities causing safe export failure"
 source = "spec/foundation_specification.md:8573"
 stage = 5
 tests = ["Conformance-Schemas.ConformanceTransactionExportTest>>testAnEmbeddedDiscardedIdentityMakesTheExportDescriptive"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-181"
@@ -1989,7 +1989,7 @@ text = "surviving references being validated relative to each receiving boundary
 source = "spec/foundation_specification.md:8574"
 stage = 5
 tests = ["Conformance-Schemas.ConformanceTransactionExportTest>>testASurvivingReferenceIsValidatedAgainstTheReceivingBoundary"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-182"
@@ -2016,7 +2016,7 @@ text = "reporting exhaustion preserving rollback and settlement"
 source = "spec/foundation_specification.md:8577"
 stage = 5
 tests = ["Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testAnEntryWithoutItsReservationIsRefusedBeforeEffect", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionDeliversTheReservedFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionDeliversTheReservedFailure"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-185"
@@ -2250,7 +2250,7 @@ text = "During failure encoding or reconstruction → Correct rollback and settl
 source = "spec/foundation_specification.md:7671"
 stage = 5
 tests = ["Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionDeliversTheReservedFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionDeliversTheReservedFailure"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "X-27.6.10-04"

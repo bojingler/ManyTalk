@@ -8,6 +8,15 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-X1.1, failure export through the abort boundary (2026-10-20; ADR-019 L.3–L.7;
+  §18.2–18.3, §19, §27.6.4): `Recipient::AbortBoundary`'s verdicts refuse every identity object
+  the aborted attempt allocated, values it built are copied out and the export lives outside its
+  chunks; typed reconstruction, or a `TransactionFailure` with its tag, reason and `origin` and a
+  default action ending the process only for an `Error`; `TransactionBoundaryError` on resuming a
+  boundary's reconstruction (`Exception >> resume:` asks the runtime first); the reserved
+  `TransactionFailure` reused per receiving domain and delivered under exhaustion without
+  allocating; F-34.3-055 to -057, -156, -180, -181, -184, -196 and X-27.6.10-03 run.
+
 - M5 slice WS-T1.2, TL2 inside attempts and the internal retry (2026-10-20; ADR-019 B.6, B.9,
   D.3–D.5, C.10; §16.3, §16.5, §17.1–17.3): inside `Transaction atomic:` a `SharedStorage` cell is
   read in the attempt's view and written for its commit through WS-T2.1's TL2 (`sharedAt` and

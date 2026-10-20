@@ -1,33 +1,61 @@
 "I am the standardized failure of a transaction abort whose information is not reconstructed
 typed (spec §19.8, §19.11.11; ADR-019 L.6): what the handlers outside Transaction atomic: receive
 when the exception that crossed the abort boundary is delivered descriptively — its class has no
-escape schema of its own (schemas are not inherited, §19.11.2), a field violated its kind
-(§19.11.6), an identity allocated in the aborted attempt was embedded in the payload (§19.11.5) —
-or when reporting itself was exhausted (§27.6.4, §27.6.10 row 3). I never masquerade as the
-original class (§19.11.7) and retain no hidden reference (§19.8). I am an Error, not resumable.
+escape schema of its own (schemas are not inherited, §19.11.2), its schema declares descriptive
+delivery, a field violated its kind (§19.11.6), an identity allocated in the aborted attempt was
+in the payload, directly or embedded in a value (§19.5, §19.11.5), or a value of the attempt was
+too large to copy out — or when reporting itself was exhausted (§27.6.4, §27.6.10 row 3). I never
+masquerade as the original class (§19.11.7): no handler of that class receives me. I retain no
+hidden reference (§19.8): nothing the aborted attempt allocated, no rejected payload. I am an
+Error, and not resumable: resuming me signals TransactionBoundaryError (§18.3).
 
 - description: the FailureDescription the export produced (the tag, the explicitly converted
   payloads, isOmitted, isTruncated, the bounded causes), or nil under exhaustion;
 - tag: the schema's tag or the original class name, as a Symbol;
-- reason: #descriptive, #unsupported, #encodingExhaustion or #reconstructionExhaustion;
-- minimal: the packed minimal record under exhaustion, or nil;
-- origin: #error when the exception that crossed was an Error, #nonError otherwise.
+- reason: #descriptive (the delivery is descriptive), #unsupported (a typed description whose
+  schema names no class a reconstruction could establish), #encodingExhaustion or
+  #reconstructionExhaustion (reporting could not allocate, or a fault was injected);
+- minimal: the packed minimal record of §27.6.4 under exhaustion (a SmallInteger), or nil;
+- origin: #error when the exception that crossed was an Error, #nonError otherwise — decided by
+  a class test, since extraction runs no method of the exception, isResumable included.
 
-My messageText is the tag's name. The runtime fills a fresh instance after the rollback, or —
-when the export cannot allocate — the one the process reserved at the transaction's entry,
-without allocating (L.7). The accessors are corpus choices; my layout is
+My messageText is the tag's name: the tag Symbol itself. The runtime creates me after the
+rollback, below the boundary, and signals me at the atomic: send, with the tag of the process's
+own allocation domain; under exhaustion it fills, without allocating, the instance the process
+reserved at the transaction's entry (ADR-019 L.7) — armed before the rollback with the tag and
+the origin — and spends the reservation. Unhandled, my default action ends the process, as an
+unhandled Error's does, when my origin is #error, and answers nil when it is #nonError: a
+forwarded Notification or Warning subclass without a schema of its own crosses as me (L.1), and
+must not end a process the original, unhandled outside a transaction, would have left running.
+My typed escape schema lets me cross later boundaries as myself — a future's result, another
+transaction's abort. The accessors are corpus choices; my layout is
 mt_core::layout::transaction_failure.
 
-Slice M5.0 declares me (ADR-019 A.2, well-known class 73); WS-X1.1 builds the export, the
-reconstruction and the reservation that instantiate me, my escape schema, through which I cross
-later boundaries as myself, and my default action, which ends the process for #error and answers
-nil for #nonError, as the original would have unhandled outside a transaction (L.6)."
+Slice M5.0 declared me (ADR-019 A.2, well-known class 73); WS-X1.1 built the export, the
+reconstruction and the reservation that instantiate me, my schema and my default action. WS-T1.3
+lets every exception but an unforwarded Warning or Notification cross (L.1), so that non-Error
+exceptions reach me; WS-X1.2 reads projected payloads and surviving references in the aborted
+attempt's view."
 Class {
 	#name : #TransactionFailure,
 	#superclass : #Error,
 	#instVars : [ 'description', 'tag', 'reason', 'minimal', 'origin' ],
+	#escapeSchema : { #tag : #TransactionFailure, #delivery : #typed, #fields : { #messageText : #immutableText, #description : #survivingReference, #tag : #immutableText, #reason : #immutableText, #minimal : #scalar, #origin : #immutableText }, #omitting : { #signalContext : nil } },
 	#category : 'Kernel-Transactions'
 }
+
+{ #category : #constants }
+TransactionFailure class >> reasons [
+	"The reasons a TransactionFailure carries (ADR-019 L.6); the runtime names them by these
+	Symbols, so it finds them interned and fills the reserved instance without allocating."
+	^ #(#descriptive #unsupported #encodingExhaustion #reconstructionExhaustion)
+]
+
+{ #category : #constants }
+TransactionFailure class >> origins [
+	"The origins a TransactionFailure carries (ADR-019 L.6)."
+	^ #(#error #nonError)
+]
 
 { #category : #accessing }
 TransactionFailure >> description [
@@ -59,9 +87,32 @@ TransactionFailure >> origin [
 	^ origin
 ]
 
+{ #category : #accessing }
+TransactionFailure >> messageText [
+	"The tag's name, which the runtime stores; for an instance the runtime did not fill, the tag
+	or the class name. Exception >> messageText would fall back to description, which here names
+	the FailureDescription."
+	^ messageText ifNil: [ tag ifNil: [ self class name ] ]
+]
+
 { #category : #testing }
 TransactionFailure >> isDescriptive [
 	"Always: a TransactionFailure is the descriptive delivery of an abort, never an instance of the
 	original class (§19.11.7)."
 	^ true
+]
+
+{ #category : #testing }
+TransactionFailure >> isExhaustion [
+	"Whether reporting was exhausted, so that only the minimal record and the tag survive."
+	^ reason == #encodingExhaustion or: [ reason == #reconstructionExhaustion ]
+]
+
+{ #category : #'handler control' }
+TransactionFailure >> defaultAction [
+	"Unhandled: end the process as an unhandled Error does when the exception that crossed was an
+	Error; answer nil otherwise, as the original would have unhandled outside a transaction
+	(ADR-019 L.6)."
+	origin == #nonError ifTrue: [ ^ nil ].
+	^ super defaultAction
 ]

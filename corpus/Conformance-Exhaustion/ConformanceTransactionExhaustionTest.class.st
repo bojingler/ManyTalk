@@ -12,9 +12,9 @@ settlement under exhaustion the rows also cover, are M6's, which adds those legs
 
 As in ConformanceExhaustionTest every scenario runs under RuntimeFaultInjection
 failAt:class:operation:nth:during: and asserts that the governor fired; without the cargo feature
-fault-injection the tests skip ('needs feature fault-injection'). Skeletons of WS-D5's round 1:
-they skip first until WS-X1.1 (export, reconstruction and the reservation); the encoding and
-reconstruction legs, whose attempts write a shared cell, also needed WS-T1.2, which has merged."
+fault-injection the tests skip ('needs feature fault-injection'). Written by WS-D5's round 1: they
+run since WS-X1.1 (export, reconstruction and the reservation) merged after WS-T1.2, whose TL2
+lets the encoding and reconstruction legs' attempts write a shared cell."
 Class {
 	#name : #ConformanceTransactionExhaustionTest,
 	#superclass : #TestCase,
@@ -65,8 +65,9 @@ ConformanceTransactionExhaustionTest >> abortUnderInjectionAt: operationSymbol [
 	"Write an owned Array and a shared cell inside a transaction that then aborts with an Error,
 	with the first reporting allocation of operationSymbol failing; answer { the failure the
 	outside handler received. the Array's cell. the shared cell. what a later transaction
-	answers }."
-	| owned shared var failure later |
+	answers }, the two cells as the abort left them, read before the later transaction writes the
+	Array's (WS-X1.1: the cells were read after it, so the owned one held #later)."
+	| owned shared var failure afterAbort later |
 	owned := Array with: #entry.
 	shared := SharedStorage size: 1 initial: #entry.
 	failure := nil.
@@ -77,8 +78,9 @@ ConformanceTransactionExhaustionTest >> abortUnderInjectionAt: operationSymbol [
 				Error signal: 'reporting exhausted' ] ]
 			on: TransactionFailure
 			do: [ :e | e return: e ] ].
+	afterAbort := { owned at: 1. shared at: 1 }.
 	later := Transaction atomic: [ owned at: 1 put: #later. #continued ].
-	^ { failure. owned at: 1. shared at: 1. later }
+	^ { failure. afterAbort at: 1. afterAbort at: 2. later }
 ]
 
 { #category : #fixture }
@@ -111,7 +113,6 @@ ConformanceTransactionExhaustionTest >> testEncodingExhaustionDeliversTheReserve
 	an Error; the encoding's first allocation fails. The rollback completes regardless — it
 	allocates nothing — and the outside handler receives the reserved TransactionFailure, reason
 	#encodingExhaustion; the process goes on."
-	self skip: 'needs WS-X1.1 (ADR-019 R)'.
 	self assertReservedFailure: (self abortUnderInjectionAt: #failureEncode) reason: #encodingExhaustion
 ]
 
@@ -123,7 +124,6 @@ ConformanceTransactionExhaustionTest >> testReconstructionExhaustionDeliversTheR
 	#reporting, #failureReconstruct)): the same abort with the reconstruction's first allocation
 	failing after the rollback: the receiving domain gets the reserved TransactionFailure, reason
 	#reconstructionExhaustion, and the state is back at its entry values."
-	self skip: 'needs WS-X1.1 (ADR-019 R)'.
 	self assertReservedFailure: (self abortUnderInjectionAt: #failureReconstruct) reason: #reconstructionExhaustion
 ]
 
@@ -138,7 +138,6 @@ ConformanceTransactionExhaustionTest >> testAnEntryWithoutItsReservationIsRefuse
 	no attempt began (no #atomicEntered for it, the block never ran) and the owned state is
 	untouched —; the task goes on, its next transaction reserves and commits, and it settles
 	normally."
-	self skip: 'needs WS-X1.1 (ADR-019 R)'.
 	log := SharedStorage size: 3 initial: nil.
 	task := nil.
 	self failAt: #beforeCompoundAcceptance class: #reporting operation: #attemptEntry during: [

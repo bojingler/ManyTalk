@@ -390,6 +390,12 @@ pub struct World {
     /// of the session alive — with its signal context, the frames and receivers that reached,
     /// and their processes —, the M4 soak's growth with the structured operations' failures.
     non_resumable: Mutex<WeakTable>,
+    /// Exceptions reconstructed typed at a transaction's abort boundary (ADR-019 L.4–L.5): the
+    /// kind [`NonResumable::Boundary`], whose `exceptionResume` signals `TransactionBoundaryError`
+    /// (§18.3). Held weakly, as [`non_resumable`](Self::non_resumable) is. A `TransactionFailure`
+    /// takes no entry: its class is of the boundary kind (`exceptionResume`), so the reservation
+    /// every attempt's entry keeps is delivered without allocating.
+    boundary_non_resumable: Mutex<WeakTable>,
     /// Logical sizes of objects shrunk by `basicResize:`; the heap keeps the physical size (it
     /// cannot shrink an object in place), so the keys are traced and consulted by every
     /// primitive that reads an indexed size. `resized_count` is the lock-free "nothing resized"
@@ -419,6 +425,23 @@ impl Default for World {
     fn default() -> World {
         World::new()
     }
+}
+
+/// What an exception without resumption authority was reconstructed at (ADR-019 L.5), recorded by
+/// [`Interpreter::mark_non_resumable`] and answered by [`Interpreter::non_resumable_kind`]:
+/// `exceptionResume` on it signals the boundary's error instead of resuming, before the
+/// `isResumable` that `Exception >> resume:` consults afterwards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NonResumable {
+    /// Reconstructed from a `FailureDescription` (ADR-011 F.3): a future's, a task's or a
+    /// structured child's failure, or `FailureDescription >> reconstruct`. Resuming it signals
+    /// `ProtectedSemanticsError` (F-34.3-185).
+    Reconstructed,
+    /// Reconstructed typed at a transaction's abort boundary (ADR-019 L.4): there is no signal
+    /// point to resume, since the attempt that held it is discarded (§18.3). Resuming it signals
+    /// `TransactionBoundaryError`, as resuming a `TransactionFailure` does, whose class alone
+    /// makes it of this kind (L.6–L.7); M6's `atomicNested:` reuses the kind (F-34.3-222).
+    Boundary,
 }
 
 /// A set of oops held weakly (`World::non_resumable`): a runtime-protected object of format
@@ -544,6 +567,7 @@ impl World {
             pending_settlements: Mutex::new(HashMap::new()),
             pending_count: AtomicUsize::new(0),
             non_resumable: Mutex::new(WeakTable::default()),
+            boundary_non_resumable: Mutex::new(WeakTable::default()),
             resized: RwLock::new(HashMap::new()),
             resized_count: AtomicUsize::new(0),
             fault_scope: Mutex::new(None),
@@ -556,6 +580,7 @@ impl World {
         drop(lock(&world.outcomes));
         drop(lock(&world.pending_settlements));
         drop(lock(&world.non_resumable));
+        drop(lock(&world.boundary_non_resumable));
         drop(world.resized.read().unwrap_or_else(PoisonError::into_inner));
         drop(lock(&world.fault_scope));
         drop(lock(&world.sequential));
@@ -652,8 +677,9 @@ impl World {
         for lending in lock(&self.sequential).values_mut() {
             lending.request.trace(visitor);
         }
-        // The weak table itself, not its entries (`WeakTable`).
+        // The weak tables themselves, not their entries (`WeakTable`).
         lock(&self.non_resumable).trace(visitor);
+        lock(&self.boundary_non_resumable).trace(visitor);
         // The keyed table is rebuilt with the moved oops.
         let mut resized = self.resized.write().unwrap_or_else(PoisonError::into_inner);
         let moved: Vec<(u64, u32)> = resized
@@ -1484,17 +1510,30 @@ impl Interpreter {
         lock(&self.world.fault_scope).take()
     }
 
-    /// Records a reconstructed exception (ADR-011 F.3): a fresh identity with no resumption
-    /// authority, so `exceptionResume` on it signals `ProtectedSemanticsError` (F-34.3-185).
-    /// The record is weak (`World::non_resumable`): it lasts as long as the exception does.
-    /// A table full of live entries grows by an allocation in `process`'s context — a GC point,
-    /// across which `exception` is rooted; answers its current oop. An allocation failure leaves
-    /// the exception unrecorded and is the caller's to handle (it must not deliver it).
+    /// The weak table that records exceptions of `kind` (`World::non_resumable`,
+    /// `World::boundary_non_resumable`).
+    fn non_resumable_table(&self, kind: NonResumable) -> &Mutex<WeakTable> {
+        match kind {
+            NonResumable::Reconstructed => &self.world.non_resumable,
+            NonResumable::Boundary => &self.world.boundary_non_resumable,
+        }
+    }
+
+    /// Records a reconstructed exception and what it was reconstructed at (ADR-011 F.3; ADR-019
+    /// L.5): a fresh identity with no resumption authority, so `exceptionResume` on it signals
+    /// `ProtectedSemanticsError` for [`NonResumable::Reconstructed`] (F-34.3-185) and
+    /// `TransactionBoundaryError` for [`NonResumable::Boundary`] (§18.3). The record is weak
+    /// (`World::non_resumable`, `World::boundary_non_resumable`): it lasts as long as the
+    /// exception does. A table full of live entries grows by an allocation in `process`'s
+    /// context, outside any attempt's chunks — a GC point, across which `exception` is rooted;
+    /// answers its current oop. An allocation failure leaves the exception unrecorded and is the
+    /// caller's to handle (it must not deliver it).
     pub fn mark_non_resumable(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         exception: Oop,
+        kind: NonResumable,
     ) -> Result<Oop, VmError> {
         if !exception.is_reference() {
             return Ok(exception);
@@ -1504,7 +1543,7 @@ impl Interpreter {
             // `nil` is read afresh after every allocation: a collection moves it, and a weak slot
             // it clears holds the current one.
             let capacity = {
-                let mut set = lock(&self.world.non_resumable);
+                let mut set = lock(self.non_resumable_table(kind));
                 if set.insert(&self.shared_heap, self.nil, exception) {
                     return Ok(exception);
                 }
@@ -1532,21 +1571,36 @@ impl Interpreter {
             exception = self.scratch[mark];
             self.scratch.truncate(mark);
             let table = table?;
-            lock(&self.world.non_resumable).grow_into(&self.shared_heap, self.nil, table);
+            lock(self.non_resumable_table(kind)).grow_into(&self.shared_heap, self.nil, table);
         }
     }
 
-    /// Whether `exception` was reconstructed from a failure description (and still recorded:
-    /// the record lasts as long as the exception).
-    pub fn is_non_resumable(&self, exception: Oop) -> bool {
-        exception.is_reference()
-            && lock(&self.world.non_resumable).contains(&self.shared_heap, exception)
+    /// What `exception` was reconstructed at, when it is recorded as having no resumption
+    /// authority (ADR-019 L.5; the record lasts as long as the exception), else `None`.
+    pub fn non_resumable_kind(&self, exception: Oop) -> Option<NonResumable> {
+        if !exception.is_reference() {
+            return None;
+        }
+        [NonResumable::Boundary, NonResumable::Reconstructed]
+            .into_iter()
+            .find(|&kind| {
+                lock(self.non_resumable_table(kind)).contains(&self.shared_heap, exception)
+            })
     }
 
-    /// How many reconstructed exceptions are recorded and not yet collected (a diagnostic: the
-    /// weak record drops the others at the next collection).
+    /// Whether `exception` was reconstructed — from a failure description or at an abort
+    /// boundary — and is still recorded (the record lasts as long as the exception).
+    pub fn is_non_resumable(&self, exception: Oop) -> bool {
+        self.non_resumable_kind(exception).is_some()
+    }
+
+    /// How many reconstructed exceptions of either kind are recorded and not yet collected (a
+    /// diagnostic: the weak records drop the others at the next collection).
     pub fn non_resumable_count(&self) -> usize {
-        lock(&self.world.non_resumable).live(&self.shared_heap, self.nil)
+        [NonResumable::Reconstructed, NonResumable::Boundary]
+            .into_iter()
+            .map(|kind| lock(self.non_resumable_table(kind)).live(&self.shared_heap, self.nil))
+            .sum()
     }
 
     /// Roots a process a host steps itself, outside the scheduler: its roots are traced until it

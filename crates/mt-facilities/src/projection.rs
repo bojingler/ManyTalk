@@ -49,19 +49,24 @@
 //!
 //! Projection reads are payload extraction: from M5 they belong to the failing attempt's
 //! witness (§19.11.5, §16.7, §20; ADR-006 amendment). The description is a fresh value, so no
-//! discarded identity survives (§19.5).
+//! discarded identity survives (§19.5). At an abort boundary (ADR-019 L.3; WS-X1.1) every
+//! allocation of a projection goes where the encoder's go — outside the aborted attempt's chunks,
+//! with the runtime tag (`Placement::OutsideAttempt`) —, a value crossing as itself that the
+//! attempt allocated is copied out (`Encoder::out`), and an identity object the attempt
+//! allocated is not admissible as itself, so it is described. The reads stay plain loads under
+//! the producer's authority: reading in the attempt's view, joining its read set, is WS-X1.2's.
 
 use mt_authority::{Access, resolve_object};
 use mt_core::layout::{
     association_object, class_object, export_projection as ep, projected_description as pd,
     well_known_classes as w,
 };
-use mt_core::{AllocationClass, Branch, FaultOperation, Format, InjectionPoint, Oop, Tag};
+use mt_core::{AllocationClass, Branch, Format, Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_interp::{Interpreter, VmError};
 use mt_process::Process;
 
-use crate::failure::{Attempt, Encoder, Exhausted, Kind, named_slot_count, reporting_array};
+use crate::failure::{Attempt, Encoder, Kind, named_slot_count, reporting, reporting_check};
 use crate::support::{Pins, is_nil, rt_set_slot, rt_slot, slot_index_of, small, sym};
 
 /// The bounds of one description subtree: absolute caps on the export's counters, and the
@@ -132,25 +137,6 @@ fn hold_symbol(
 ) -> Result<usize, VmError> {
     let symbol = sym(interp, heap, process, name)?;
     Ok(pins.hold(interp, symbol))
-}
-
-/// The fault hook before a Reporting allocation of the encoder (ADR-011 G).
-fn reporting_check() -> Result<(), Exhausted> {
-    mt_ledger::check(
-        InjectionPoint::DuringFailureEncoding,
-        AllocationClass::Reporting,
-        FaultOperation::FailureEncode,
-    )
-    .map_err(|_| Exhausted)
-}
-
-/// Turns an allocation failure into `Exhausted`.
-fn reporting<T>(result: Result<T, VmError>) -> Attempt<T> {
-    match result {
-        Ok(v) => Ok(Ok(v)),
-        Err(VmError::Allocation(_)) => Ok(Err(Exhausted)),
-        Err(e) => Err(e),
-    }
 }
 
 /// `?` for an [`Attempt`]: returns `Ok(Err(Exhausted))` or `Err` from the enclosing function.
@@ -308,11 +294,42 @@ impl Encoder<'_> {
         path: &mut Vec<usize>,
     ) -> Attempt<Oop> {
         if self.crosses_as_value(interp, heap, value) {
-            return Ok(Ok(value));
+            return self.kept(interp, heap, process, value, caps, depth, path);
         }
         self.projection_nodes += 1;
         let pins = Pins::open(interp);
         let result = self.describe(interp, heap, process, &pins, value, caps, depth, path);
+        pins.release(interp);
+        result
+    }
+
+    /// `value`, admissible as itself, as a description holds it: itself, or copied out of the
+    /// aborted attempt's chunks at an abort boundary (ADR-019 L.3); a value too large to copy
+    /// within the reporting limits is described instead, explicitly (ADR-016 §3).
+    #[allow(clippy::too_many_arguments)]
+    fn kept(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        value: Oop,
+        caps: Caps,
+        depth: usize,
+        path: &mut Vec<usize>,
+    ) -> Attempt<Oop> {
+        // A copy that gives up may have allocated: `value` stays pinned across it.
+        let pins = Pins::open(interp);
+        let value_h = pins.hold(interp, value);
+        let result = match self.out(interp, heap, process, value) {
+            Ok(Ok(Some(copy))) => Ok(Ok(copy)),
+            Ok(Ok(None)) => {
+                self.projection_nodes += 1;
+                let value = pins.get(interp, value_h);
+                self.describe(interp, heap, process, &pins, value, caps, depth, path)
+            }
+            Ok(Err(e)) => Ok(Err(e)),
+            Err(e) => Err(e),
+        };
         pins.release(interp);
         result
     }
@@ -455,20 +472,26 @@ impl Encoder<'_> {
             return Ok(Ok(value));
         }
         match kind {
-            Kind::Scalar if self.is_scalar(interp, heap, value) => Ok(Ok(value)),
+            Kind::Scalar if self.is_scalar(interp, heap, value) => {
+                self.kept(interp, heap, process, value, caps, depth + 1, path)
+            }
             Kind::ImmutableText if self.is_text(interp, heap, value) => {
                 self.carried_bytes(interp, heap, process, draft, value, caps, w::STRING)
             }
             Kind::ImmutableBytes if self.is_bytes(interp, heap, value) => {
                 self.carried_bytes(interp, heap, process, draft, value, caps, w::BYTE_ARRAY)
             }
-            Kind::CompletedValue if self.is_completed_value(interp, heap, value) => Ok(Ok(value)),
+            Kind::CompletedValue if self.is_completed_value(interp, heap, value) => {
+                self.kept(interp, heap, process, value, caps, depth + 1, path)
+            }
             Kind::SurvivingReference
                 if value.is_reference() && self.admissible(interp, heap, value) =>
             {
-                Ok(Ok(value))
+                self.kept(interp, heap, process, value, caps, depth + 1, path)
             }
-            Kind::Optional if self.is_any(interp, heap, value) => Ok(Ok(value)),
+            Kind::Optional if self.is_any(interp, heap, value) => {
+                self.kept(interp, heap, process, value, caps, depth + 1, path)
+            }
             Kind::BoundedSequence
                 if value.is_reference()
                     && heap.format(value).holds_oops()
@@ -504,7 +527,14 @@ impl Encoder<'_> {
         let remaining = caps.bytes.saturating_sub(self.projection_bytes);
         if bytes.len() <= remaining {
             self.projection_bytes += bytes.len();
-            return Ok(Ok(value));
+            // Copied out of an aborted attempt's chunks at an abort boundary (ADR-019 L.3), as a
+            // fresh value when the copy bound is spent.
+            let whole = bytes.to_vec();
+            return match self.out(interp, heap, process, value)? {
+                Ok(Some(value)) => Ok(Ok(value)),
+                Ok(None) => self.fresh_bytes(interp, heap, process, position, &whole),
+                Err(e) => Ok(Err(e)),
+            };
         }
         let mut end = remaining;
         if position == w::STRING {
@@ -518,7 +548,7 @@ impl Encoder<'_> {
         self.fresh_bytes(interp, heap, process, position, &prefix)
     }
 
-    /// A fresh completed byte value (Reporting).
+    /// A fresh completed byte value (Reporting, the export's placement).
     fn fresh_bytes(
         &mut self,
         interp: &mut Interpreter,
@@ -527,16 +557,7 @@ impl Encoder<'_> {
         position: usize,
         bytes: &[u8],
     ) -> Attempt<Oop> {
-        if let Err(e) = reporting_check() {
-            return Ok(Err(e));
-        }
-        reporting(interp.new_byte_value_in(
-            heap,
-            process,
-            position,
-            bytes,
-            AllocationClass::Reporting,
-        ))
+        self.fresh_byte_value(interp, heap, process, position, bytes)
     }
 
     /// The elements `indices` of the pinned `holder`, each encoded at `depth + 1`, as a fresh
@@ -575,7 +596,7 @@ impl Encoder<'_> {
         self.frozen_array(interp, heap, process, pins, &encoded)
     }
 
-    /// A fresh read-only Array (Reporting) of the pinned values `items`.
+    /// A fresh read-only Array (Reporting, the export's placement) of the pinned values `items`.
     fn frozen_array(
         &mut self,
         interp: &mut Interpreter,
@@ -587,7 +608,7 @@ impl Encoder<'_> {
         if let Err(e) = reporting_check() {
             return Ok(Err(e));
         }
-        let array = attempt!(reporting_array(interp, heap, process, items.len()));
+        let array = attempt!(self.array(interp, heap, process, items.len()));
         for (k, &h) in items.iter().enumerate() {
             rt_set_slot(heap, array, k, pins.get(interp, h))?;
         }
@@ -802,11 +823,18 @@ impl Encoder<'_> {
                 };
                 let position_h = pins.hold(interp, position);
                 let read_limit_h = pins.hold(interp, read_limit);
-                // The position and the read limit are SmallIntegers (or nil): values.
+                // The position and the read limit are SmallIntegers (or nil): values, copied out
+                // of an aborted attempt's chunks at an abort boundary (ADR-019 L.3).
                 for (name, value_h) in [("position", position_h), ("readLimit", read_limit_h)] {
-                    if !self.crosses_as_value(interp, heap, pins.get(interp, value_h)) {
+                    let value = pins.get(interp, value_h);
+                    if !self.crosses_as_value(interp, heap, value) {
                         continue;
                     }
+                    let value_h = match self.out(interp, heap, process, value)? {
+                        Ok(Some(value)) => pins.hold(interp, value),
+                        Ok(None) => continue,
+                        Err(e) => return Ok(Err(e)),
+                    };
                     let name = hold_symbol(interp, heap, process, pins, name)?;
                     draft.fields.push((name, value_h));
                 }
@@ -870,17 +898,16 @@ impl Encoder<'_> {
             if let Err(e) = reporting_check() {
                 return Ok(Err(e));
             }
-            let tag = interp.alloc_tag(process)?;
-            let fresh = attempt!(reporting(
-                interp.alloc(
-                    heap,
+            let request = attempt!(reporting(
+                self.placement().request(
+                    interp,
                     process,
                     AllocRequest::pointers(class, association_object::SLOT_COUNT)
                         .in_branch(Branch::Value)
-                        .with_tag(tag)
                         .in_class(AllocationClass::Reporting),
                 )
             ));
+            let fresh = attempt!(reporting(interp.alloc(heap, process, request)));
             rt_set_slot(
                 heap,
                 fresh,
@@ -932,17 +959,16 @@ impl Encoder<'_> {
         if let Err(e) = reporting_check() {
             return Ok(Err(e));
         }
-        let tag = interp.alloc_tag(process)?;
-        let description = attempt!(reporting(
-            interp.alloc(
-                heap,
+        let request = attempt!(reporting(
+            self.placement().request(
+                interp,
                 process,
                 AllocRequest::pointers(class, pd::SLOT_COUNT)
                     .in_branch(Branch::Value)
-                    .with_tag(tag)
                     .in_class(AllocationClass::Reporting),
             )
         ));
+        let description = attempt!(reporting(interp.alloc(heap, process, request)));
         let nil = interp.nil();
         let get = |h: Option<usize>| h.map_or(nil, |h| pins.get(interp, h));
         rt_set_slot(heap, description, pd::PROJECTION, get(draft.projection))?;

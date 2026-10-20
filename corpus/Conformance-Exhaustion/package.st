@@ -10,8 +10,8 @@ land (ADR-018 N). ConformanceTransactionExhaustionTest covers stage 5's: row 3 o
 abort whose encoding or reconstruction cannot allocate still rolls back and delivers the reserved
 TransactionFailure, and an entry whose reservation cannot be allocated is refused before effect
 (ADR-019 L.7, the fault operations #failureEncode, #failureReconstruct and #attemptEntry of A.3);
-written by WS-D5 in M5's round 1, its tests skip until WS-X1.1 merges (WS-T1.2 has), then without the
-cargo feature. Each test installs a counting governor through RuntimeFaultInjection
+written by WS-D5 in M5's round 1, its tests run since WS-X1.1 and WS-T1.2 merged, and skip without
+the cargo feature. Each test installs a counting governor through RuntimeFaultInjection
 failAt:class:operation:nth:during: for its scenario's extent and asserts both the required result
 and that the governor fired, so that no injection passes vacuously; footprints are compared
 through RuntimeDiagnostics ledgerCounts. The rows pass only in an image built with the cargo

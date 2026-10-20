@@ -1628,7 +1628,7 @@ slices of each test's skip.
 | F-34.3-057 | failure-export | sunit | `ConformanceTransactionExportTest` (1) | WS-X1.1 |
 | F-34.3-180 | failure-export | sunit | `ConformanceTransactionExportTest` (1) | WS-X1.1 |
 | F-34.3-181 | failure-export | sunit | `ConformanceTransactionExportTest` (1) | WS-X1.1 |
-| F-34.3-187 | failure-export | sunit | `ConformanceTransactionExportTest` (1) | WS-X1.1 |
+| F-34.3-187 | failure-export | sunit | `ConformanceTransactionExportTest` (1) | WS-T1.3 (the effect gate), WS-X1.1 |
 | F-34.3-184 | exhaustion | fault-injection (`#duringFailureEncoding`, `#reporting`; the entry leg at `#beforeCompoundAcceptance`, `#reporting`) | `ConformanceTransactionExhaustionTest` (3) | WS-X1.1, WS-T1.2; the entry leg WS-X1.1 |
 | X-27.6.10-03 | exhaustion | fault-injection (`#duringFailureEncoding`, `#reporting`) | `ConformanceTransactionExhaustionTest` (2) | WS-X1.1, WS-T1.2 |
 | F-34.3-154 | safe-callables | sunit | `ConformanceTransactionalCallableTest` (1) | WS-T1.3 |

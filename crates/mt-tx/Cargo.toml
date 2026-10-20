@@ -21,3 +21,7 @@ mt-ledger = { path = "../mt-ledger" }
 mt-bytecode = { path = "../mt-bytecode" }
 mt-interp = { path = "../mt-interp" }
 mt-facilities = { path = "../mt-facilities" }
+
+[dev-dependencies]
+# The hook tests boot the corpus into an image and drive the executor over it.
+mt-boot = { path = "../mt-boot" }

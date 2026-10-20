@@ -64,16 +64,25 @@
 //! captures, arguments and bindings — interim: the verdicts of [`Recipient::Child`]; WS-A6 lets a
 //! reference into a footprint the accepted plan grants the child pass and stop the walk.
 //!
-//! **Transactions** (ADR-019 A.5, L.3; slice M5.0) add [`Recipient::AbortBoundary`], the export
-//! of an exception crossing a transaction's abort boundary, whose body — the receiving domain's
-//! verdicts plus "no reference into the attempt's chunks" — is WS-X1.1's; until then it gives
-//! [`Recipient::Repeated`]'s verdicts. `SharedRegion` (well-known class 75) is a protocol object
-//! of the class table: it passes and stops the walk (§4.14.5).
+//! **Transactions** (ADR-019 A.5, L.3; slice M5.0, body WS-X1.1) add [`Recipient::AbortBoundary`],
+//! the export of an exception crossing a transaction's abort boundary: the receiving domain's
+//! verdicts plus "no reference into the attempt's chunks". Before every other rule an object the
+//! aborted attempt allocated (`Heap::attempt_of`) fails with [`Violation::DiscardedAllocation`]
+//! whatever its class — a safe callable, a block, a handle (§6.9.10, §19.5; F-34.3-156) —, unless
+//! it is a completed value, which has no identity to lose: the walk descends into it, so an
+//! identity reference embedded in it is judged by these rules too (F-34.3-056, F-34.3-180), and the
+//! encoder copies the value out (`mt_facilities::failure`). Outside the chunks the rules are
+//! [`Recipient::Owner`]'s for the receiving domain: values, shared and protocol objects pass, and
+//! so does an identity object of the receiving domain — its own pre-attempt storage, whose
+//! identity survives and whose contents the rollback restores (§19.4; F-34.3-181) — without the
+//! walk descending and without marking an escape, since the reference stays with its owner.
+//! `SharedRegion` (well-known class 75) is a protocol object of the class table: it passes and
+//! stops the walk (§4.14.5).
 
 use std::collections::HashSet;
 
 use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes as w};
-use mt_core::{ActorId, AttemptId, ClassIndex, Oop, Pid, Tag};
+use mt_core::{ActorId, AttemptId, Branch, ClassIndex, Oop, Pid, Tag};
 use mt_heap::Heap;
 
 use crate::tables::{
@@ -129,13 +138,15 @@ pub enum Recipient {
     /// §19.3–19.6; ADR-019 L.3): `receiving` is the domain the reconstruction is delivered in —
     /// the process's own, its actor's in a turn —, and the verdicts are the receiving domain's
     /// plus "no reference into the attempt's chunks": an identity reference passes only when the
-    /// heap places it outside `attempt`'s chunks and the receiving domain may hold it (its own
-    /// pre-attempt storage, shared and protocol objects), whatever its class, a safe callable
-    /// included (§6.9.10, F-34.3-156).
-    ///
-    /// Slice M5.0 fixes the signature; the body is WS-X1.1's. Until then the verdicts are
-    /// [`Recipient::Repeated`]'s — admissible for repeated sharing, so no process-owned
-    /// reference passes —, which never admit what the final verdicts refuse.
+    /// heap places it outside `attempt`'s chunks (`Heap::attempt_of`) and the receiving domain may
+    /// hold it — its own pre-attempt storage, shared and protocol objects —, whatever its class,
+    /// a safe callable included (§6.9.10, F-34.3-156); one inside fails with
+    /// [`Violation::DiscardedAllocation`]. A completed value inside the chunks has no identity
+    /// (§1.1): the walk descends into it and the encoder copies it out (L.3). The class rules of
+    /// every recipient still apply outside the chunks — an ordinary block, a `Context` and an
+    /// owner-bound handle never cross, a schema notwithstanding (§19.11.4) —, and an identity
+    /// object of `receiving` passes as [`Recipient::Owner`]'s does, without the walk descending
+    /// and without marking an escape. Slice M5.0 fixed the signature, WS-X1.1 built the body.
     AbortBoundary {
         /// The aborted attempt, whose chunks a crossing reference may not point into.
         attempt: AttemptId,
@@ -191,6 +202,10 @@ pub enum Violation {
     /// domain is selected; only a container the program allocates itself under a lease (a brace
     /// Array, a collection) meets this refusal.
     PlanUnderLease,
+    /// An identity object the aborted transaction allocated, at its abort boundary
+    /// ([`Recipient::AbortBoundary`]; §19.5, §6.9.10; ADR-019 L.3): it is discarded with the
+    /// attempt's chunks, so no reference to it may survive the rollback, whatever its class.
+    DiscardedAllocation,
 }
 
 impl Violation {
@@ -218,6 +233,9 @@ impl Violation {
             Violation::Indeterminate => "the assessment needs another process's authority",
             Violation::PlanUnderLease => {
                 "a plan's requests name the issuer's leases and storage, which a lease's destination may not hold: assemble the plan outside the lease selection — compose it with , or CapturePlan build:, which make it in the process's own region — instead of in a container allocated under the lease"
+            }
+            Violation::DiscardedAllocation => {
+                "an object allocated inside the aborted transaction cannot cross its abort boundary: it is discarded with the attempt"
             }
         }
     }
@@ -457,6 +475,20 @@ fn classify(
     mode: Mode,
     extra: Extra<'_>,
 ) -> Result<Next, Violation> {
+    // 0. The abort boundary (ADR-019 L.3; §19.5): an object the aborted attempt allocated is
+    // discarded with its chunks. An identity object fails whatever its class — a protocol object
+    // included: a safe callable's shareable template does not save it (§6.9.10, F-34.3-156) —;
+    // a completed value has no identity (§1.1), so the walk judges its references and the encoder
+    // copies it out.
+    if let Recipient::AbortBoundary { attempt, .. } = recipient
+        && heap.attempt_of(oop) == Some(attempt)
+    {
+        return if heap.branch(oop) == Branch::Value && heap.is_completed(oop) {
+            Ok(Next::Descend)
+        } else {
+            Err(Violation::DiscardedAllocation)
+        };
+    }
     let class = heap.class_index_of(oop);
     // 1. Class rules independent of the tag.
     if let Some(class) = class {
@@ -516,6 +548,15 @@ fn classify(
         && matches!(d, Domain::Process(_) | Domain::Actor(_))
     {
         note_escape(tables, tag, extra);
+        return Ok(Next::Stop);
+    }
+    // The abort boundary's receiving domain (ADR-019 L.3; §19.4): its own storage from before the
+    // attempt keeps its identity — the rollback restores its contents — and the reference stays
+    // with its owner, so no escape is marked.
+    if let (Recipient::AbortBoundary { receiving, .. }, Some(d)) = (recipient, domain)
+        && receiving == d
+        && matches!(d, Domain::Process(_) | Domain::Actor(_))
+    {
         return Ok(Next::Stop);
     }
     match domain {
@@ -1687,5 +1728,76 @@ mod tests {
             "the whole region"
         );
         assert_eq!(check(plain, &[]), refused);
+    }
+
+    #[test]
+    fn an_abort_boundary_refuses_the_attempts_allocations_and_admits_the_receivers_own() {
+        // ADR-019 L.3 (§19.4–19.5, §6.9.10): against the chunks of the aborted attempt, an
+        // identity object it allocated fails whatever its class — a protocol object, a read-only
+        // Array (F-34.3-156, F-34.3-181) —, also embedded in a value (F-34.3-056, F-34.3-180); a
+        // value it allocated is judged by its references (the encoder copies it out). Outside the
+        // chunks, the receiving domain's own storage survives without the walk descending — a
+        // tentative reference it holds is the rollback's to undo (§19.4) —, while another
+        // process's storage, an ordinary block and a Context fail as for every recipient.
+        let mut w = World::new();
+        let (tag_a, tag_b) = (w.tag_a(), w.tag_b());
+        let one = Oop::small_integer(1).unwrap();
+        let before = w.object(THING, tag_a, &[Oop::NULL]);
+        let theirs = w.object(THING, tag_b, &[]);
+        let future_before = w.object(FUTURE, tag_a, &[]);
+        let block_before = w.object(CLOSURE, tag_a, &[]);
+        let context_before = w.object(CONTEXT, tag_a, &[]);
+        let value_before = w.value(&[one, before]);
+        let attempt = AttemptId(7);
+        w.heap.begin_attempt(WorkerId(0), attempt);
+        let inside = w.object(THING, tag_a, &[]);
+        let future_inside = w.object(FUTURE, tag_a, &[]);
+        let read_only_inside = w.object(ARRAY, Tag::VALUE, &[one]);
+        let value_inside = w.value(&[one, one]);
+        let embedding_inside = w.value(&[one, inside]);
+        let embedding_before = w.value(&[value_inside, before]);
+        // A tentative store of the attempt's object into older storage (the undo log's to undo).
+        w.heap.set_slot(before, 0, inside);
+        w.heap.end_attempt(WorkerId(0), attempt).unwrap();
+        let recipient = Recipient::AbortBoundary {
+            attempt,
+            receiving: Domain::Process(1),
+        };
+        let check = |w: &World, root| w.check(root, recipient, Mode::RepeatedSharing);
+        let discarded = Err(Violation::DiscardedAllocation);
+        assert_eq!(check(&w, inside), discarded);
+        assert_eq!(check(&w, future_inside), discarded, "a protocol object too");
+        assert_eq!(check(&w, read_only_inside), discarded, "an identity object");
+        assert_eq!(
+            check(&w, embedding_inside),
+            discarded,
+            "embedded in a value"
+        );
+        assert_eq!(check(&w, value_inside), Ok(()));
+        assert_eq!(check(&w, embedding_before), Ok(()));
+        assert_eq!(check(&w, before), Ok(()), "its own storage survives");
+        assert_eq!(check(&w, value_before), Ok(()));
+        assert_eq!(check(&w, future_before), Ok(()));
+        assert_eq!(
+            check(&w, theirs),
+            Err(Violation::ProcessOwned { tag: tag_b })
+        );
+        assert_eq!(check(&w, block_before), Err(Violation::OrdinaryClosure));
+        assert_eq!(check(&w, context_before), Err(Violation::Context));
+        // Another attempt's boundary does not discard these chunks; repeated sharing still
+        // refuses the process's own storage.
+        let other = Recipient::AbortBoundary {
+            attempt: AttemptId(8),
+            receiving: Domain::Process(1),
+        };
+        assert_eq!(w.check(inside, other, Mode::RepeatedSharing), Ok(()));
+        assert_eq!(
+            w.check(before, Recipient::Repeated, Mode::RepeatedSharing),
+            Err(Violation::ProcessOwned { tag: tag_a })
+        );
+        assert_eq!(
+            w.check(future_inside, Recipient::Repeated, Mode::RepeatedSharing),
+            Ok(())
+        );
     }
 }

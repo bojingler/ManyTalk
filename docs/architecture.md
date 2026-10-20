@@ -675,6 +675,27 @@ off with yields and begin the next attempt. A conflict met while a delivered can
 the attempt's cleanups ends the attempt as a cancellation instead, which a retry would erase.
 `RetryWait::Grants`'s wait is a hook the in-attempt waiting forms install (`RetryWaitHook`).
 
+**WS-X1.1 (ADR-019 L.3–L.7, built 2026-10-20).** The abort boundary's export is three pieces. The
+boundary engine's `Recipient::AbortBoundary` arm (`mt_authority::boundary`) first asks the chunk
+table (`Heap::attempt_of`): an identity object of the aborted attempt fails whatever its class
+(`Violation::DiscardedAllocation`), a completed value of it is descended into; outside the chunks
+the receiving domain's own storage passes as `Recipient::Owner`'s does, without marking an escape.
+The trusted encoder (`mt_facilities::failure`) runs unchanged otherwise, with a `Placement` —
+outside the attempt's chunks with the runtime tag, never charged to a lease — and copies out every
+value of the attempt it would hold (`Encoder::out`: the value's class, slots copied recursively,
+completed again; bounded by the payload budget and `MAX_DEPTH`); an exception living in region 0
+is read through the attempt's mode, so TL2 reaches the export when it reaches such locations.
+`mt_tx::export` holds the hooks: the entry's reservation, reused per receiving domain; the export,
+which first arms the reservation with the tag and the origin — so that a delivery under
+exhaustion only adds the reason and the packed record, inside a `NoAllocZone`, whatever phase
+failed —; the reconstruction, typed through `failure::reconstruct_in` or a fresh
+`TransactionFailure`. The non-resumable record keeps two weak tables, one per `NonResumable` kind;
+a typed reconstruction at a boundary takes an entry of the boundary kind, while a
+`TransactionFailure` is of that kind by its class, so the reservations take none and the
+delivery under exhaustion allocates nothing. `exceptionResume` dispatches on the kind
+(`TransactionBoundaryError` or `ProtectedSemanticsError`) and, by arity, serves
+`Exception >> resume:`'s check before `isResumable`.
+
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at
 once — shared regions, `var` class variables, live-shared lexical cells — needs conflict

@@ -7,9 +7,9 @@ embedded discarded identity makes the export a safe descriptive failure that hol
 into the discarded attempt (F-34.3-180); a surviving reference is validated against the boundary
 it crosses (F-34.3-181); and establishing a schema inside a transaction is refused before effect
 (F-34.3-187). The fixtures are this package's; ConformanceCountingValue counts its constructor's
-calls through checkpoint arrivals, which no rollback removes. Skeletons of WS-D5's round 1:
-every test skips until WS-X1.1 (export and reconstruction over WS-T1.1's boundary); the
-child-abort legs of F-34.3-181 are M6's (L.8)."
+calls through checkpoint arrivals, which no rollback removes. Written by WS-D5's round 1; the
+tests run since WS-X1.1 (export and reconstruction over WS-T1.1's boundary) but F-34.3-187's,
+which waits for WS-T1.3's effect gate; the child-abort legs of F-34.3-181 are M6's (L.8)."
 Class {
 	#name : #ConformanceTransactionExportTest,
 	#superclass : #TestCase,
@@ -40,7 +40,6 @@ ConformanceTransactionExportTest >> testAValuePayloadKeepsItsNonKeyFieldsAcrossA
 	attempt — key 1, non-key note 'x' — is signalled and crosses. The value, allocated in the
 	attempt, is copied out: the reconstruction's payload has the class ConformanceNoteValue, the
 	key 1 and the note 'x', and is = to a value built outside with the same key."
-	self skip: 'needs WS-X1.1 (ADR-019 R)'.
 	caught := [ Transaction atomic: [
 			(ConformanceValueCarrier new setNote: (ConformanceNoteValue key: 1 note: 'x'); yourself) signal ] ]
 		on: ConformanceValueCarrier
@@ -65,7 +64,6 @@ ConformanceTransactionExportTest >> testAValueEmbeddingADiscardedIdentityIsDeliv
 	cannot be typed: the outside handler receives a descriptive TransactionFailure tagged with the
 	carrier's class and marked as omitting, which holds no reference to the payload; no
 	ConformanceValueCarrier handler runs."
-	self skip: 'needs WS-X1.1 (ADR-019 R)'.
 	typed := false.
 	failure := [ [ Transaction atomic: [
 				(ConformanceValueCarrier new
@@ -97,7 +95,6 @@ ConformanceTransactionExportTest >> testReconstructionRunsNoConstructorAccessorO
 	inside the attempt with ConformanceCountingValue's counting constructor is copied out without
 	calling it again: the constructor ran once (one arrival at its checkpoint, which no rollback
 	removes), and the copy has its class and its count."
-	self skip: 'needs WS-X1.1 (ADR-019 R)'.
 	ConformanceCountingFailure resetLog.
 	counting := ConformanceCountingFailure new.
 	creations := ConformanceCountingFailure creations.
@@ -139,7 +136,6 @@ ConformanceTransactionExportTest >> testAnEmbeddedDiscardedIdentityMakesTheExpor
 	its description, and after a collection the failure and its description are unchanged (the
 	runtime itself asserts in debug builds that the collection cleared no reference into
 	discarded chunks, ADR-019 B.7)."
-	self skip: 'needs WS-X1.1 (ADR-019 R)'.
 	failure := [ Transaction atomic: [
 			(ConformancePayloadFailure new
 				setPayload: 1 -> (Array with: #discarded) reference: nil items: #();
@@ -170,7 +166,6 @@ ConformanceTransactionExportTest >> testASurvivingReferenceIsValidatedAgainstThe
 	future's own Array in that field is not admissible at the future's result boundary either,
 	where the receiving domain does not own it: delivered descriptively. The child-abort leg —
 	an allocation of the parent attempt surviving a child's abort — is M6's (L.8)."
-	self skip: 'needs WS-X1.1 (ADR-019 R)'.
 	pre := Array with: #entry.
 	caught := [ Transaction atomic: [
 			pre at: 1 put: #tentative.
@@ -208,7 +203,7 @@ ConformanceTransactionExportTest >> testSchemaEstablishmentIsRefusedInsideATrans
 	effect, and the transaction, which handles them, commits. Afterwards no class of that name is
 	bound, ValueObject has the subclasses and the code-modification epoch the value it had, and
 	the escape schema of an established exception class is the same descriptor."
-	self skip: 'needs WS-X1.1 (ADR-019 R)'.
+	self skip: 'needs WS-T1.3 (ADR-019 R)'.
 	epoch := RuntimeDiagnostics codeModificationEpoch.
 	classes := ValueObject subclasses size.
 	schema := ExceptionEscapeSchema for: ConformanceTwinA.
