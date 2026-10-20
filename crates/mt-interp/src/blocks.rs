@@ -23,7 +23,7 @@ use mt_core::{Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_process::{Frame, FrameKind, FrameRef, Process, TempLocation};
 
-use crate::runtime::{require, rt_int, rt_set_slot, rt_slot, small};
+use crate::runtime::{require, rt_int, rt_set_bookkeeping_slot, rt_set_slot, rt_slot, small};
 use crate::{Interpreter, Step, VmError};
 
 /// Whether a block's home activation can still receive a non-local return.
@@ -70,19 +70,23 @@ impl Interpreter {
         let ctx = self.alloc(heap, process, request)?;
         // Re-read the frame: the collector may have moved everything it refers to.
         let f = process.frames[index];
-        rt_set_slot(heap, ctx, context::PROCESS, process.object)?;
-        rt_set_slot(heap, ctx, context::CODE, f.code)?;
-        rt_set_slot(heap, ctx, context::PC, small(i64::from(f.pc)))?;
-        rt_set_slot(heap, ctx, context::RECEIVER, f.receiver)?;
-        rt_set_slot(heap, ctx, context::CLOSURE, f.closure)?;
-        rt_set_slot(heap, ctx, context::OUTER, f.outer)?;
+        // C.11 bookkeeping: the fill of a fresh `Context` before anything can reach it — inside
+        // an attempt one of its own frames' (in its chunks) or an older frame's, allocated
+        // outside them to outlive the attempt (C.3, C.6), which takes the frame's temporaries
+        // as they were before the attempt (no older frame runs while it does).
+        let mut fill = |slot: usize, value: Oop| rt_set_bookkeeping_slot(heap, ctx, slot, value);
+        fill(context::PROCESS, process.object)?;
+        fill(context::CODE, f.code)?;
+        fill(context::PC, small(i64::from(f.pc)))?;
+        fill(context::RECEIVER, f.receiver)?;
+        fill(context::CLOSURE, f.closure)?;
+        fill(context::OUTER, f.outer)?;
         let home = if f.home.is_null() { ctx } else { f.home };
-        rt_set_slot(heap, ctx, context::HOME, home)?;
-        rt_set_slot(heap, ctx, context::FRAME_ID, small(index as i64))?;
-        rt_set_slot(heap, ctx, context::GENERATION, small(f.generation as i64))?;
+        fill(context::HOME, home)?;
+        fill(context::FRAME_ID, small(index as i64))?;
+        fill(context::GENERATION, small(f.generation as i64))?;
         for i in 0..num_temps {
-            let v = process.stack[f.base as usize + i];
-            rt_set_slot(heap, ctx, context::NAMED_SLOTS + i, v)?;
+            fill(context::NAMED_SLOTS + i, process.stack[f.base as usize + i])?;
         }
         process.frames[index].context = ctx;
         Ok(ctx)

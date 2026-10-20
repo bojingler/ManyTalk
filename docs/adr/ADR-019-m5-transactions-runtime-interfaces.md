@@ -352,7 +352,10 @@ pub struct Attempt {
 It lives in its process, so it moves with it between workers through H1 (ADR-015) and is traced
 with the process's roots (M). The ledger keeps no record of an attempt: its mandatory paths —
 rollback, the end of its process — allocate nothing (B.7), and its one reporting reservation is
-the process's (L.7).
+the process's (L.7). Amended by WS-T1.4: the record also counts `untracked_reads: usize`, the
+shared reads its mode makes that round 1's TM does not record (region-0 slots, C.11), which C.10's
+census reports beside the logs until WS-T2.2 turns them into read-set entries; no heap or image
+layout changes.
 
 **B.4 Entry.** `atomicRun` outside an attempt:
 
@@ -3204,3 +3207,76 @@ executor; the stage-4 gate's 188 rows passing; `Examples-ProgrammingModel`, `Sha
 parallel seeds and the examples and both shared-collection tests over 100 reference seeds, no seed
 failing; `tools/tests` green. Rows recorded as passing: E-33.6-16 to E-33.6-19 (33 of the 39
 stage-5 rows now).
+
+
+## Implementation notes (WS-T1.4, 2026-10-21)
+
+Slice WS-T1.4 builds C.11's audit and closes round 1. **The rule's enforcement**: in debug builds
+mt-authority's trusted writes (`write_slot_trusted`, its byte and word variants,
+`publish_slot_once_trusted`, which both crates' `rt_set_slot` reach) panic on a store, inside an
+attempt attached to the worker (`Heap::current_attempt`), into an object outside the attempt's
+chunks (`Heap::attempt_of`). **The accessors**: `rt_set_bookkeeping_slot` (exempt, with its reason
+at every call), `rt_set_owned_slot` and `rt_set_owned_byte` (the mode's `write_owned` before the
+store), `rt_shared_slot` (a region-0 slot read through the mode in every mode). **C.11's two
+sites**: `exceptionSignal` is instantiated per mode and undo-logs its store into an exception older
+than the attempt, so an abort restores its `signalContext` (T1.1's `log_runtime_store` is gone);
+`globalAt` is instantiated per mode and reads the binding's `VALUE` through it, `AttemptAccess`'s
+`read_shared` sending slots to `Tx::read` so the attempt's own redo answers first. **`Plain`'s
+trusted reads** of shared locations — `Interpreter::global`, `Encoder::field`, `exec`'s class-side
+path — go through the mode; `instVarAt` and `basicAt` are instantiated per mode (C.5), and the
+argument Arrays, the text primitives' byte reads and `string_arg` use the process's mode.
+
+The call sites by class (trusted reads and writes and direct heap accessors, definitions and tests
+excluded): `mt-interp` 733 — 88 on objects the attempt allocated, 254 bookkeeping, 8 mode calls
+(and 8 of the mode's own undo capture and replay), 13 owner-only reads, 358 outside attempts only,
+4 left for later slices; `mt-facilities` 178 (6, 92, 1, 0, 68, 11); `mt-tx` 8 (0, 1, 0, 0, 7, 0);
+`manytalk` 13, all outside attempts. Of the 347 bookkeeping sites 300 read runtime metadata and
+immutable data and 47 store.
+
+Where the record left room:
+
+- **B.3** (amended in the slice): the record counts `untracked_reads`, the region-0 reads round 1's
+  TM does not record, which C.10's census reports until WS-T2.2 turns them into read-set entries
+  (`tx_rows` expects 0).
+- A region-0 exception the attempt did not allocate now has its signal refused with
+  `TransactionEffectError`, staged until WS-T2.2, where T1.1 logged and wrote in place.
+- After the boot every binding of the globals table is sealed, so `globalAt`'s `var` case arises
+  only in hand-built images; the Rust test unseals a binding to exercise it.
+- C.11 named only the bookkeeping accessor; the owned-store and shared-read accessors are the
+  slice's.
+- The cold primitive helpers build the mode at run time from `Process.attempt`, one load in
+  `Plain`.
+- In `exec`'s class-side path a class object the attempt allocated is written in place (J.7)
+  rather than refused.
+- **Bugs the audit found and fixed:** the string builder appended into an older buffer without
+  logging it (now undo-logged per unit, and a refused count store raises a fault instead of a fatal
+  error); `fromFields:` re-read its fields through trusted loads (now through the barrier);
+  `valueComplete` inside an attempt now refuses construction storage older than the attempt, whose
+  header rewrite no undo entry restores.
+- The Context's ad hoc `process.txn.is_some()` checks stay, as H.1's assertions.
+- ADR-002 gaps noticed and left: `capture.rs`'s `names_of` and `ownership.rs`'s `footprint_union`
+  read Arrays without the barrier, and `mt-facilities`' `symbol_is` reads argument bytes plainly.
+
+Left for later slices: WS-A9.4 (J.3) — the bulk reads behind `resolve_object` of region-0 and
+shared-region objects: `shallowCopy` (three sites), `arrayAsReadOnlyCopy`, the string builder's
+slot reads; WS-A9.4 and WS-X1.2 — the eleven projection reads in `projection.rs`; WS-T2.2 and
+WS-A9.4 — the byte and word units of shared objects.
+
+**Verification.** `scripts/check.sh` green on the slice and on its merge with `main` (be869f7);
+1054 SUnit tests, 1011 passing and 43 skipped, under each executor with identical per-test outcomes
+(base 1050, 1007, 43), 1047 passing and 7 skipped in the fault-injection build: four new
+`TransactionTest` tests; debug builds of both executors, plain and fault-injection, with the same
+counts and the assertion silent; the transaction packages under `MANYTALK_GC_STRESS` 7 in debug
+builds of both executors; the new tests over 100 seeds of each executor and under
+`MANYTALK_GC_STRESS` 1; the Rust release tests 10 runs in 10 before the merge and 5 in 5 after; the
+`Plain` benchmark within noise (medians 3313 ms base and 3268 ms slice at load 7.6 to 10.2, 3380
+and 3246 ms at load 2.8 to 3.3).
+At the merge (integrator), after WS-C6.1 (main 4ba1605; conflicts in `CHANGELOG.md`,
+`docs/architecture.md` and `docs/roadmap.md`, both sides kept): `scripts/check.sh` green; 1074 SUnit
+tests, 1031 passing and 43 skipped, under each executor in release and in debug builds — the
+assertion silent over WS-C6.1's transactional `SharedDictionary`, `AtomicSharedQueue` and
+examples too —, 1067 passing and 7 skipped in the fault-injection build; the stage-4 gate's 188
+rows passing; the transaction, schema, safe-callable, shared-access, example and shared-collection
+tests over 100 parallel seeds and the transaction tests over 100 reference seeds, no seed failing;
+the release runs of `transactions`, `executor`, `transaction_export`, `tx_stress`,
+`shared_cells`, `tx_rows` and `tx_grants` green. No row changes status. Round 1 is complete.

@@ -38,6 +38,20 @@
 //! `active`) before the next turn's start (`turn_ended` or `accept_message` sets it), and the
 //! turn's process reaches its worker through the scheduler (H1), so everything one turn wrote
 //! into the actor's regions is visible to the next turn on any worker.
+//!
+//! # Trusted stores and transactions (ADR-019 C.11)
+//!
+//! The actor machinery runs outside every transaction's attempt, so its trusted stores keep the
+//! checked `rt_set_slot`, whose debug check holds them to that (§16.7.2, §17.2): turn start and
+//! turn end run in the executor, after the settled turn's attempt was rolled back and detached;
+//! spawning, sending, closing, the lifecycle state, a turn's entry send and the withdrawal of a
+//! queued message run in primitives the effect gate refuses inside an attempt (`actorSpawn`,
+//! `actorSend`, `actorClose`, `actorState`, `actorMessageRun`, `taskCancel`, `cancellationCancel`;
+//! H.1–H.2, §16.6) — a turn never begins inside an attempt —; the reports and the host's sends run
+//! from those paths. An attempt begun inside a turn reaches four primitives here: `actorName`,
+//! `actorControlReference` and `actorCurrent` read runtime-protected handles whose fields are
+//! fixed when they are made, and `actorCurrentControl` fills a control it allocates, in the
+//! attempt's chunks.
 
 use std::sync::Arc;
 

@@ -2,14 +2,14 @@
 //! characters").
 
 use mt_authority::{
-    Access, AccessFault, Denied, Plain, Trusted, read_bytes, resolve_object, write_byte_trusted,
+    Access, AccessFault, Denied, Trusted, read_bytes, resolve_object, write_byte_trusted,
     write_slot_resolving,
 };
 use mt_core::Tag;
 use mt_heap::AllocRequest;
 
 use crate::placeholders::string_builder_object as sb;
-use crate::runtime::{rt_bytes, rt_slot};
+use crate::runtime::{rt_bytes, rt_set_owned_byte, rt_slot};
 use mt_core::Oop;
 use mt_core::layout::well_known_classes;
 use mt_heap::Heap;
@@ -17,7 +17,7 @@ use mt_process::Process;
 
 use super::{PrimCall, PrimResult, fault, int_arg};
 use crate::runtime::small;
-use crate::transactions::Mode;
+use crate::transactions::{InAttempt, Mode};
 use crate::{Interpreter, VmError};
 
 type Out = Result<PrimResult, VmError>;
@@ -34,7 +34,11 @@ fn app_bytes(
 
 /// The bytes of `oop` read with the process's authority, borrowed from the heap, or the fault:
 /// for the primitives that only look at them (`String >> at:` and `size`), so that a look
-/// costs no copy of the whole string.
+/// costs no copy of the whole string. In the process's own mode (ADR-019 C.11): the attempt's
+/// when it runs in one, `Plain`'s otherwise — one load of `Process.attempt`, and nothing more as
+/// built, byte objects being read plainly in every mode until WS-T2.2 and WS-A9.4 bring the
+/// byte units of shared objects under their orecs (M5.0's notes), which then reach this read
+/// without a second audit.
 fn app_bytes_in<'h>(
     interp: &Interpreter,
     heap: &'h Heap,
@@ -43,7 +47,7 @@ fn app_bytes_in<'h>(
 ) -> Result<&'h [u8], AccessFault> {
     for _ in 0..2 {
         match read_bytes(
-            &mut Plain,
+            &mut InAttempt::access(&mut process.attempt),
             &interp.authority,
             &mut process.authority,
             heap,
@@ -287,7 +291,10 @@ fn append_to_builder<M: Mode>(
     ) {
         return Ok(Some(fault(interp, heap, process, call, f)));
     }
-    // The builder is authorized (Write includes Read): its slots are read directly.
+    // The builder is authorized (Write includes Read): its slots are read directly — plain loads,
+    // the attempt's mode's own read of owner-only storage (ADR-019 C.1, C.11); a region-0
+    // builder's slots and bytes are shared locations, read through the mode by WS-A9.4's audit
+    // of `resolve_object`'s callers (J.3, region 0 included).
     let buffer = rt_slot(heap, builder, sb::PLACEHOLDER_BUFFER)?;
     let Some(count) = rt_slot(heap, builder, sb::PLACEHOLDER_BYTE_COUNT)?.small_integer_value()
     else {
@@ -331,6 +338,8 @@ fn append_to_builder<M: Mode>(
             AllocRequest::bytes(class, new_len).with_tag(tag),
         )?;
         // The allocation was a GC point: re-read the builder and its (authorized) old buffer.
+        // The copy fills the fresh buffer, an object the attempt allocated inside one (ADR-019
+        // C.11): the trusted store.
         let builder = call.receiver(process);
         let old = rt_slot(heap, builder, sb::PLACEHOLDER_BUFFER)?;
         let kept = rt_bytes(heap, old)?[..count].to_vec();
@@ -353,9 +362,25 @@ fn append_to_builder<M: Mode>(
     }
     let builder = call.receiver(process);
     let buffer = rt_slot(heap, builder, sb::PLACEHOLDER_BUFFER)?;
+    // The append writes the buffer in place through the mode (ADR-019 C.2, C.11): inside an
+    // attempt a buffer older than the attempt has each 64-bit unit's old contents undo-logged
+    // first, so an abort restores its bytes as well as the builder's counts; the attempt's own
+    // buffer is written in place, a region-0 one refused before any byte changes (round 1).
     for (i, b) in bytes.iter().enumerate() {
-        write_byte_trusted(heap, buffer, count + i, *b, Trusted::primitive())
-            .map_err(|_| VmError::Layout("buffer append"))?;
+        let appended = rt_set_owned_byte(
+            &mut M::access(&mut process.attempt),
+            heap,
+            buffer,
+            count + i,
+            *b,
+        );
+        match appended {
+            Ok(()) => {}
+            Err(AccessFault::NoSuchSlot | AccessFault::Immutable) => {
+                return Err(VmError::Layout("buffer append"));
+            }
+            Err(f) => return Ok(Some(fault(interp, heap, process, call, f))),
+        }
     }
     for (slot, value) in [
         (
@@ -364,7 +389,7 @@ fn append_to_builder<M: Mode>(
         ),
         (sb::PLACEHOLDER_CHARACTER_COUNT, small(chars_before + chars)),
     ] {
-        write_slot_resolving(
+        let written = write_slot_resolving(
             &mut M::access(&mut process.attempt),
             &interp.authority,
             &mut process.authority,
@@ -372,8 +397,15 @@ fn append_to_builder<M: Mode>(
             builder,
             slot,
             value,
-        )
-        .map_err(|_| VmError::Layout("builder counts"))?;
+        );
+        match written {
+            Ok(()) => {}
+            Err(AccessFault::NoSuchSlot) => return Err(VmError::Layout("builder counts")),
+            // A builder the mode refuses — a region-0 one inside an attempt (round 1) — is an
+            // exception of the attempt, not a fatal error; the bytes written past its count are
+            // no contents of it, and an abort restores them.
+            Err(f) => return Ok(Some(fault(interp, heap, process, call, f))),
+        }
     }
     Ok(None)
 }

@@ -123,6 +123,20 @@
 //!   `settle` only to resume a settlement `settle` began. No gap was found; the executor tests
 //!   cover the path under both executors.
 //!
+//! # What slice WS-T1.4 builds: the trusted accessors under C.11
+//!
+//! The runtime's trusted accessors bypass the mode (ADR-019 C.11; §16.7.2, §17.2): inside an
+//! attempt they write only an object the attempt allocated, or runtime bookkeeping through
+//! `rt_set_bookkeeping_slot` with its reason, and debug builds panic on any other trusted store
+//! while an attempt is attached (`mt_authority::write_slot_trusted`). The stores the runtime makes
+//! on the program's behalf go through this module's mode (`rt_set_owned_slot`,
+//! `rt_set_owned_byte`: [`AttemptAccess::write_owned`] first) — an exception's `signalContext`
+//! (`begin_signal`, so an abort restores it), older contexts, the string builder's buffer —, and
+//! every read of a shared location does too (`rt_shared_slot`, the class-side path of `exec`):
+//! [`AttemptAccess::read_shared`] sends a slot to `Tx::read`, which answers the attempt's own redo
+//! first (§16.3) and otherwise, in round 1, one sequentially consistent load the TM does not
+//! record, which the census counts (`Census::untracked_reads`) until WS-T2.2 records it.
+//!
 //! # Staged limitations of round 1 (refusals before effect)
 //!
 //! - **Region 0** (ADR-019 R): a write inside an attempt to a `var` class variable, a class-side
@@ -413,15 +427,23 @@ impl AccessMode for AttemptAccess<'_> {
         heap: &Heap,
         location: Location,
     ) -> Result<Oop, ModeFault> {
-        match (self.attempt.as_deref_mut(), location) {
+        match self.attempt.as_deref_mut() {
             // D.3 (WS-T1.2): the cell in the attempt's view — its own redo first, a read-set entry
             // at a version within `rv`, the sample-first extension past it; a `Granted` cell of
             // the holder's exclusive borrow plainly, with no entry (C.2). A read that cannot be
-            // made consistent answers `Conflict`: the caller retries the attempt (B.6).
-            (Some(attempt), Location::Cell { .. }) => tx(attempt).read(tables, heap, location),
-            // Round 1 (ADR-019 R): a region-0 slot is a single sequentially consistent load,
-            // untracked, until WS-T2.2 brings it under its orec.
-            _ => mt_authority::shared::plain_read(tables, heap, location),
+            // made consistent answers `Conflict`: the caller retries the attempt (B.6). A slot —
+            // a region-0 object's, a `var` binding's `VALUE`, a class-side slot — goes through
+            // `Tx::read` too (ADR-019 C.11, WS-T1.4), which answers the attempt's own redo first
+            // (§16.3) and otherwise, in round 1, one sequentially consistent load, untracked
+            // (ADR-019 R), until WS-T2.2 brings it under its orec there.
+            Some(attempt) => {
+                if matches!(location, Location::Slot { .. }) {
+                    // Counted for the census (round 1): a read the TM leaves untracked.
+                    attempt.untracked_reads += 1;
+                }
+                tx(attempt).read(tables, heap, location)
+            }
+            None => mt_authority::shared::plain_read(tables, heap, location),
         }
     }
 
@@ -1578,16 +1600,5 @@ impl Interpreter {
         // Step 6: the block runs again from its start, in the attempt's mode.
         let block = process.stack[frame.base as usize];
         switched(self.invoke_block(heap, process, block, &[]))
-    }
-}
-
-/// Logs a trusted runtime store of `slot` of `object` — a runtime-handled field, such as an
-/// exception's `signalContext` — into the attempt's undo log when the object is older than the
-/// attempt (ADR-019 C.11's rule, ahead of WS-T1.4's audit): an abort restores it instead of
-/// leaving a reference into the discarded chunks. Unlike [`AttemptAccess::write_owned`] it refuses
-/// nothing: the field is the runtime's.
-pub(crate) fn log_runtime_store(attempt: &mut Attempt, heap: &Heap, object: Oop, slot: usize) {
-    if object.is_reference() && heap.format(object).holds_oops() && slot < heap.len(object) {
-        log_owned(attempt, heap, Location::Slot { object, slot });
     }
 }

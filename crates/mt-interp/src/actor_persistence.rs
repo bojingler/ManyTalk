@@ -26,6 +26,11 @@
 //! create` (its descriptor and control name it by an id the restore does not keep), or has
 //! registered subregions or ranges. A restored actor has no spawner, so only its own turns may
 //! close it.
+//!
+//! Outside transactions only (ADR-019 C.11; assumption A7): a save runs once the session is
+//! quiescent, and `Heap::save` refuses while an attempt is open; a restore runs before any process
+//! does. The trusted stores fill the runtime-protected Arrays the save allocates; the trusted reads
+//! are of the persisted tables and of runtime-protected references.
 
 use mt_authority::{Domain, RegionId};
 use mt_core::layout::{actor_reference, actor_table_entry, session_marks, well_known_classes};

@@ -124,7 +124,10 @@ pub(crate) fn callback_selector(n: usize) -> Option<&'static str> {
 impl Interpreter {
     /// The cached view of `scope` — read under the slab's lock on a miss —, or `None` once its
     /// record is freed. Call only while the operation provably lives (a claimed, running or
-    /// settling position of it, or its owner in its join).
+    /// settling position of it, or its owner in its join). Outside transactions' attempts only
+    /// (ADR-019 C.11): invocations materialise and settle with no attempt attached to the worker,
+    /// their operations being refused inside one, so the callable's arity is a trusted load of a
+    /// runtime-protected handle.
     pub(crate) fn operation(&mut self, heap: &Heap, scope: ScopeIdx) -> Option<&CachedOperation> {
         if let Some(at) = self.operations.position(scope) {
             return Some(&self.operations.entries[at]);

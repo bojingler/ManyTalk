@@ -747,6 +747,30 @@ two counters, which `on:` reads once, so every process builds the matching facad
 (the dedup filter), and the producer's write makes the next re-read's extension fail (D.3), which
 retries the attempt (B.6). The examples 16–19 run the failure export of WS-X1.1 on domain classes.
 
+**WS-T1.4 (ADR-019 C.11, built 2026-10-21).** The runtime's trusted accessors bypass the mode as
+well as the authority, so they follow one rule: inside an attempt a trusted store writes only an
+object the attempt allocated, or runtime bookkeeping that §16.7.2 keeps out of snapshot data, which
+says so with `rt_set_bookkeeping_slot` (`mt_authority::write_bookkeeping_slot_trusted`) and its
+reason — the symbol table, an older frame's `Context` and the export's allocations outside the
+chunks (C.6), the process's own name and a live context's sender link. A store the runtime makes
+on the program's behalf into storage the program could write itself goes through the mode
+(`rt_set_owned_slot`, `rt_set_owned_byte`: `write_owned` first): `StoreOuterTemporary`,
+`contextTempAt:put:`, an exception's `signalContext` — so an abort restores it (§17.4) — and the
+string builder's in-place appends. A read of a shared location goes through the mode in every mode
+(`rt_shared_slot`, `mt_authority::read_shared_slot_trusted`, and the class-side path of `exec`):
+`Smalltalk at:` of a `var` binding, the encoder's region-0 fields, reflective reads (`instVarAt:`,
+`basicAt:`, now mode-instantiated) and the argument Arrays a primitive spreads; outside an attempt
+that is `Plain`'s ordinary protocol, inside one the attempt's view, its own redo first. In round 1
+the mode reads region 0 with one sequentially consistent load, which the attempt's census counts
+as untracked (`Census::untracked_reads`) until WS-T2.2 brings it under its orecs in the mode's
+bodies, with no call site to change. Debug builds panic on a trusted store, inside an attempt
+attached to the worker, into an object outside its chunks (`Heap::current_attempt`,
+`Heap::attempt_of`); both suites, the fault-injection build's and the Rust tests run with it
+silent. Completing construction storage older than the attempt — a header rewrite no undo entry
+restores — is refused inside an attempt. The bulk reads behind `resolve_object` (`shallowCopy`,
+the builder, `arrayAsReadOnlyCopy`, the encoder's projections) stay plain loads, owner-only
+storage's read, until WS-A9.4's audit (J.3) and WS-X1.2.
+
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at
 once — shared regions, `var` class variables, live-shared lexical cells — needs conflict

@@ -14,6 +14,11 @@
 //! (§15.9.1), or a waiting access's holder waits for the waiter's future. The computation reads
 //! the scheduler, the ledger and the authority tables and allocates nothing on the heap, so the
 //! parallel executor runs it inside a world stop.
+//!
+//! Inside a transaction's attempt (ADR-019 C.11, H.2): the primitives here are *diagnostic* — they
+//! run and are not rolled back (§31) — and their trusted stores go only into the Arrays they
+//! allocate, which lie in the attempt's chunks; the wait chains read a runtime-protected message's
+//! selector. [`describe_actor_waits`] runs in the executor's deadlock report, outside attempts.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

@@ -5,6 +5,19 @@
 //! Smalltalk by a read-only `FootprintDescriptor` object carrying the id in a hidden slot. The
 //! region's `RegionControl` (a root of the tables) lists its descriptors in registration order,
 //! which is how `basicResize:` finds the ranges a shrink cannot preserve.
+//!
+//! **Transactions** (ADR-019 C.11). Inside an attempt only the readers run (H.2):
+//! `regionControlDescriptor`, `regionIsSealed`, `regionRegisteredFootprints`,
+//! `footprintIsValid`, `allocationDomainCurrent`, `allocationDomainSelect`,
+//! `allocationDomainDefaultLease`, `sharedRegionControl` and the diagnostic `leasesSnapshot` —
+//! trusted loads of runtime-protected controls, read-only descriptors and lease handles, and
+//! stores into the fresh Arrays, descriptors and handles they answer, which the attempt
+//! allocated. Region creation, the registrations, `footprintUnion`, `basicResize`, the leases'
+//! returns and observations, the whole-region and shared-storage footprints, `regionGrants` and
+//! `sharedRegionCreate` are refused by the gate before their functions run (`Forbidden` or
+//! `Staged`), and the acceptance and return of grants run only outside an attempt (structured
+//! admission, settlement, `leaseReturn`), so their stores keep `rt_set_slot`, which a debug
+//! build holds to that.
 
 use mt_authority::shared as cells;
 use mt_authority::{

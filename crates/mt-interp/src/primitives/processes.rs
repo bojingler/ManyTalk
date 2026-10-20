@@ -1,7 +1,7 @@
 //! Processes, contexts, dynamic bindings and process-local state (`corpus/PRIMITIVES.md`
 //! "Processes, contexts, dynamic bindings, process-local state").
 
-use mt_authority::{AccessFault, AccessMode};
+use mt_authority::AccessFault;
 use mt_bytecode::layout::block;
 use mt_core::Oop;
 use mt_core::layout::{context, process_object, well_known_classes};
@@ -9,7 +9,9 @@ use mt_heap::Heap;
 use mt_process::Process;
 
 use super::{PrimCall, PrimResult, fault, int_arg};
-use crate::runtime::{rt_int, rt_set_slot, rt_slot, small, symbol_is};
+use crate::runtime::{
+    rt_int, rt_set_bookkeeping_slot, rt_set_owned_slot, rt_slot, small, symbol_is,
+};
 use crate::transactions::Mode;
 use crate::{Interpreter, VmError};
 
@@ -154,7 +156,9 @@ pub fn process_set_name(
     {
         return Ok(PrimResult::Fail);
     }
-    rt_set_slot(heap, receiver, process_object::NAME, name)?;
+    // C.11 bookkeeping: the running process's own name, per-process state that the entry
+    // checkpoint copies and a retry or an abort restores wholesale (ADR-019 C.4), never undo-logged.
+    rt_set_bookkeeping_slot(heap, receiver, process_object::NAME, name)?;
     ret(receiver)
 }
 
@@ -203,7 +207,11 @@ pub fn context_sender(
     };
     let sender_ctx = interp.materialise(heap, process, sender)?;
     let ctx = call.receiver(process);
-    rt_set_slot(heap, ctx, context::SENDER, sender_ctx)?;
+    // C.11 bookkeeping: the sender link of a live context, a runtime cache of the frame chain.
+    // Inside an attempt a context older than the attempt has an older sender, whose context
+    // `materialise` placed outside the attempt's chunks (C.3), so the link stays valid across an
+    // abort; a context of the attempt's own frames goes with the discard.
+    rt_set_bookkeeping_slot(heap, ctx, context::SENDER, sender_ctx)?;
     ret(sender_ctx)
 }
 
@@ -343,19 +351,13 @@ pub fn context_temp_at_put<M: Mode>(
         return Ok(fault(interp, heap, process, call, AccessFault::Immutable));
     }
     let slot = context::NAMED_SLOTS + i as usize - 1;
-    if M::IN_ATTEMPT {
-        let location = mt_authority::tm::Location::Slot { object: ctx, slot };
-        let logged = M::access(&mut process.attempt).write_owned(heap, location);
-        if let Err(f) = logged {
-            let f = match f {
-                mt_authority::ModeFault::Access(f) => f,
-                _ => AccessFault::NoSuchSlot,
-            };
-            return Ok(fault(interp, heap, process, call, f));
-        }
+    // Through the mode (ADR-019 C.3, C.11): with `Plain` the trusted store, inside an attempt the
+    // undo entry first for a context older than the attempt.
+    let stored = rt_set_owned_slot(&mut M::access(&mut process.attempt), heap, ctx, slot, value);
+    match stored {
+        Ok(()) => ret(value),
+        Err(f) => Ok(fault(interp, heap, process, call, f)),
     }
-    rt_set_slot(heap, ctx, slot, value)?;
-    ret(value)
 }
 
 /// `DynamicBinding >> isBound`.

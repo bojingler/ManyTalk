@@ -14,8 +14,23 @@
 //! `Plain` the code is what it was: the owned-write hook is empty, and a region-0 slot is one
 //! sequentially consistent load or store. Byte and word objects are read plainly in every
 //! region, as before, and their writes go through `write_owned` (D.1's units; WS-T2.2 and
-//! WS-A9.4 bring shared byte and word units under their orecs). The trusted accessors bypass the
-//! mode; ADR-019 C.11's audit (WS-T1.4) decides their call sites.
+//! WS-A9.4 bring shared byte and word units under their orecs).
+//!
+//! **The trusted accessors bypass the mode, under ADR-019 C.11's rule** (slice WS-T1.4; §16.3,
+//! §16.7.2, §17.2, §3.4). Inside a transaction's attempt they may touch only objects the attempt
+//! allocated — which a discard takes away, so they need no undo entry — and runtime bookkeeping
+//! that §16.7.2 keeps out of snapshot data: scheduler, ledger and table state, the symbol table
+//! under its lock, a handle's outcome slots (which only settlement writes), per-process state the
+//! entry checkpoint restores (C.4), objects the runtime allocates outside the attempt's chunks to
+//! outlive it (C.6). Every write of application storage older than the attempt goes through the
+//! mode instead — [`AccessMode::write_owned`] before the store (undo), or
+//! [`AccessMode::write_shared`] (redo) — and so does every read of a shared location, outside an
+//! attempt as well, through [`read_shared_slot_trusted`]: `Plain`'s versioned read (D.2) never
+//! observes a commit in part (§3.4), and an attempt's read sees its own redo (§16.3). In debug
+//! builds the trusted writes ([`write_slot_trusted`], [`write_byte_trusted`],
+//! [`write_word_trusted`], [`publish_slot_once_trusted`]) panic on a store, inside an attempt,
+//! into an object outside the attempt's chunks; a bookkeeping store says what it is with
+//! [`write_bookkeeping_slot_trusted`], which is exempt, its reason beside the call.
 
 use mt_core::layout::IMAGE_SHARED_TAG;
 use mt_core::{Format, Oop, Tag};
@@ -43,6 +58,13 @@ use crate::tm::Location;
 /// runtime-protected objects and completed values, storage the primitive has just allocated,
 /// and storage it has authorized that way for the same access. Receiving an object is never
 /// authority to touch its contents (§4.1).
+///
+/// The token skips the mode as well as the authority, so inside a transaction's attempt its
+/// writes follow ADR-019 C.11 (the module documentation): only an object the attempt allocated,
+/// or runtime bookkeeping through [`write_bookkeeping_slot_trusted`]; application storage older
+/// than the attempt is written through the mode, and a shared location is read through
+/// [`read_shared_slot_trusted`] in every mode. Debug builds check the rule for every trusted
+/// write.
 #[derive(Clone, Copy, Debug)]
 pub struct Trusted(());
 
@@ -648,7 +670,11 @@ pub fn read_bytes<'h, M: AccessMode>(
 
 /// Trusted read of oop slot `index`: no ownership check (the runtime reads its own
 /// structures), only the physical slot check. Application storage only after the barrier
-/// admitted the read ([`Trusted`]).
+/// admitted the read ([`Trusted`]). A plain load in every mode, which is what the attempt's mode
+/// does for every location but a shared one (ADR-019 C.1, C.11): runtime-protected objects,
+/// completed values, sealed bindings and code metadata (untracked, C.9; code changes are B.10's),
+/// owner-only storage and the attempt's own allocations. A slot that may be a shared location —
+/// a region-0 object's, a `var` binding's `VALUE` — is read with [`read_shared_slot_trusted`].
 #[inline]
 pub fn read_slot_trusted(
     heap: &Heap,
@@ -662,12 +688,180 @@ pub fn read_slot_trusted(
     Ok(heap.slot(oop, index))
 }
 
+/// A trusted read of oop slot `index` of `oop` in `mode`, for a slot that may be a **shared
+/// location** (ADR-019 C.11; §3.4, §16.3, §3.4.1): a slot of a region-0 object — the `VALUE` of a
+/// `var` binding, a slot of a `#globals` instance or of an object the boot process allocated — is
+/// read through the mode's [`AccessMode::read_shared`], so that outside an attempt `Plain`'s
+/// versioned read (D.2) never observes a commit in part (§3.4) and inside one the attempt's read
+/// sees its own redo and joins its view (D.3); any other slot is [`read_slot_trusted`]'s plain
+/// load. No ownership check: the caller reads on the runtime's behalf what every execution may
+/// read (a global binding), or what the barrier admitted.
+///
+/// As built in round 1 the mode reads a region-0 slot with one sequentially consistent load,
+/// untracked (ADR-019 R, "Region 0 until T2.2"); WS-T2.2 brings it under its orec in the mode's
+/// bodies (`crate::shared::plain_read`, `crate::tm::Tx::read`) without touching a caller. A
+/// shared region's object (§4.14.5) answers [`read_slot_trusted`]'s load until WS-A9.4, which
+/// adds its tags here with `resolve_object`'s audit (J.3). A conflict reaches the caller as
+/// [`AccessFault::Conflict`], which the interpreter turns into the attempt's retry.
+#[inline]
+pub fn read_shared_slot_trusted<M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    heap: &Heap,
+    oop: Oop,
+    index: usize,
+    _: Trusted,
+) -> Result<Oop, AccessFault> {
+    if !slot_ok(heap, oop, index) {
+        return Err(AccessFault::NoSuchSlot);
+    }
+    if heap.tag(oop).0 == IMAGE_SHARED_TAG {
+        let location = Location::Slot {
+            object: oop,
+            slot: index,
+        };
+        return mode
+            .read_shared(tables, heap, location)
+            .map_err(|fault| match denied(fault) {
+                Denied::Fault(f) => f,
+                Denied::Retry => AccessFault::Ownership,
+            });
+    }
+    Ok(heap.slot(oop, index))
+}
+
+/// ADR-019 C.11's rule for a trusted write, checked in debug builds: inside an attempt — the
+/// worker `heap` allocates for has one attached (`Heap::current_attempt`, B.8) — the target must
+/// be an object the attempt allocated (`Heap::attempt_of`, a locked lookup of the chunk table,
+/// which a release build never makes). Anything else is application storage older than the
+/// attempt, which only the mode may write (undo or redo, C.2, D.4), or bookkeeping, which says so
+/// with [`write_bookkeeping_slot_trusted`]: a trusted store outside the chunks would survive an
+/// abort's discard as a tentative value, or leave a reference into the discarded chunks behind
+/// (§17.2, §19.5), so the store panics where it is made instead.
+#[inline]
+fn check_trusted_store(heap: &Heap, oop: Oop) {
+    if cfg!(debug_assertions)
+        && let Some(attempt) = heap.current_attempt(heap.worker())
+        && heap.attempt_of(oop) != Some(attempt)
+    {
+        trusted_store_outside_the_attempt(oop, attempt);
+    }
+}
+
+/// The panic of [`check_trusted_store`]. It may fire inside a `NoAllocZone` (a settlement, a
+/// rollback), so it leaves the zone before the panic machinery allocates.
+#[cold]
+#[inline(never)]
+fn trusted_store_outside_the_attempt(oop: Oop, attempt: mt_core::AttemptId) -> ! {
+    mt_core::no_alloc::disarm();
+    panic!(
+        "a trusted store into {oop:?}, an object outside the chunks of {attempt:?}, inside that attempt: application storage older than the attempt is written through the mode (write_owned or write_shared), runtime bookkeeping through write_bookkeeping_slot_trusted (ADR-019 C.11)"
+    );
+}
+
 /// Trusted write of oop slot `index`: a completed value still refuses
-/// ([`AccessFault::Immutable`], §1.3); everything else is written, without the ownership check
-/// and without the region-0 store validation. Application storage only after the barrier
-/// admitted the write ([`Trusted`]).
+/// ([`AccessFault::Immutable`], §1.3); everything else is written, without the ownership check,
+/// without the region-0 store validation and without the mode. Application storage only after the
+/// barrier admitted the write ([`Trusted`]), and inside a transaction's attempt only into an
+/// object the attempt allocated (ADR-019 C.11): debug builds panic on any other target while an
+/// attempt is attached to the worker. A store into runtime bookkeeping is
+/// [`write_bookkeeping_slot_trusted`]; a store into older application storage goes through the
+/// mode.
 #[inline]
 pub fn write_slot_trusted(
+    heap: &mut Heap,
+    oop: Oop,
+    index: usize,
+    value: Oop,
+    _: Trusted,
+) -> Result<(), AccessFault> {
+    if !slot_ok(heap, oop, index) {
+        return Err(AccessFault::NoSuchSlot);
+    }
+    if heap.tag(oop) == Tag::VALUE {
+        return Err(AccessFault::Immutable);
+    }
+    check_trusted_store(heap, oop);
+    heap.set_slot(oop, index, value);
+    Ok(())
+}
+
+/// A trusted store into **owner-only storage through the mode** (ADR-019 C.2, C.3, C.11): the
+/// runtime writes, on the program's behalf, storage the program could write itself — a slot of an
+/// older frame's `Context` (`StoreOuterTemporary`, `contextTempAt:put:`), an exception's
+/// `signalContext` (§17.4) — so `mode` is told first ([`AccessMode::write_owned`]): inside an
+/// attempt the slot's old contents join the undo log unless the attempt allocated the object, and
+/// a location the mode refuses (a region-0 object in round 1, `AccessFault::TransactionEffect`) is
+/// left unchanged. With `Plain` the hook is empty and this is [`write_slot_trusted`]'s store. The
+/// caller authorized the write (the barrier, or the object being the runtime's); a completed
+/// value refuses.
+#[inline]
+pub fn write_owned_slot_trusted<M: AccessMode>(
+    mode: &mut M,
+    heap: &mut Heap,
+    oop: Oop,
+    index: usize,
+    value: Oop,
+    _: Trusted,
+) -> Result<(), AccessFault> {
+    if !slot_ok(heap, oop, index) {
+        return Err(AccessFault::NoSuchSlot);
+    }
+    if heap.tag(oop) == Tag::VALUE {
+        return Err(AccessFault::Immutable);
+    }
+    let location = Location::Slot {
+        object: oop,
+        slot: index,
+    };
+    mode.write_owned(heap, location)
+        .map_err(|fault| match denied(fault) {
+            Denied::Fault(f) => f,
+            Denied::Retry => AccessFault::Ownership,
+        })?;
+    heap.set_slot(oop, index, value);
+    Ok(())
+}
+
+/// [`write_owned_slot_trusted`] for byte `index` of a byte object (ADR-019 C.2, C.11): `mode` is
+/// told that the byte's 64-bit unit is about to change ([`Location::byte_unit`]; inside an
+/// attempt the unit's old contents join the undo log, once while its filter remembers it), then
+/// the byte is stored — the string builder's appends into a buffer older than the attempt.
+#[inline]
+pub fn write_owned_byte_trusted<M: AccessMode>(
+    mode: &mut M,
+    heap: &mut Heap,
+    oop: Oop,
+    index: usize,
+    value: u8,
+    _: Trusted,
+) -> Result<(), AccessFault> {
+    if !byte_ok(heap, oop, index) {
+        return Err(AccessFault::NoSuchSlot);
+    }
+    if heap.tag(oop) == Tag::VALUE {
+        return Err(AccessFault::Immutable);
+    }
+    mode.write_owned(heap, Location::byte_unit(oop, index))
+        .map_err(|fault| match denied(fault) {
+            Denied::Fault(f) => f,
+            Denied::Retry => AccessFault::Ownership,
+        })?;
+    heap.set_byte(oop, index, value);
+    Ok(())
+}
+
+/// [`write_slot_trusted`] for a store into **runtime bookkeeping** (ADR-019 C.11; §16.7.2:
+/// "runtime authority, cancellation requests, and lifecycle bookkeeping are not ordinary snapshot
+/// data"), which inside a transaction's attempt is neither undo-logged nor buffered and survives a
+/// rollback by design: scheduler, ledger and table state, the symbol table under its lock, a
+/// handle's outcome slots (only settlement writes them), per-process state the entry checkpoint
+/// restores wholesale (C.4), and objects the runtime allocated outside the attempt's chunks so
+/// that they outlive it (C.6: an older frame's `Context`, an interned Symbol, the reserved
+/// failure, an export's description). Exempt from the debug check; the caller states its reason
+/// beside the call. Never for application storage older than an attempt, which the mode writes.
+#[inline]
+pub fn write_bookkeeping_slot_trusted(
     heap: &mut Heap,
     oop: Oop,
     index: usize,
@@ -688,7 +882,8 @@ pub fn write_slot_trusted(
 /// `value` in one sequentially consistent compare-exchange, otherwise it keeps what another
 /// worker published first. Answers the slot's value afterwards — `value`, or the winner's —
 /// so concurrent publishers of a lazily materialised object agree on one identity (ADR-011
-/// A.2). A completed value refuses like [`write_slot_trusted`].
+/// A.2). A completed value refuses like [`write_slot_trusted`], and ADR-019 C.11's debug check
+/// applies as there.
 pub fn publish_slot_once_trusted(
     heap: &Heap,
     oop: Oop,
@@ -703,12 +898,14 @@ pub fn publish_slot_once_trusted(
     if heap.tag(oop) == Tag::VALUE {
         return Err(AccessFault::Immutable);
     }
+    check_trusted_store(heap, oop);
     Ok(heap
         .compare_exchange_slot(oop, index, expected, value)
         .map_or_else(|winner| winner, |_| value))
 }
 
-/// Trusted byte read.
+/// Trusted byte read: a plain load in every mode and region, as the barrier's byte reads are
+/// (byte and word units of shared objects come under their orecs with WS-T2.2 and WS-A9.4).
 pub fn read_byte_trusted(
     heap: &Heap,
     oop: Oop,
@@ -721,7 +918,9 @@ pub fn read_byte_trusted(
     Ok(heap.byte(oop, index))
 }
 
-/// Trusted byte write (completed values refuse).
+/// Trusted byte write (completed values refuse), under ADR-019 C.11's rule as
+/// [`write_slot_trusted`]: inside an attempt only into an object the attempt allocated, which
+/// debug builds check.
 pub fn write_byte_trusted(
     heap: &mut Heap,
     oop: Oop,
@@ -735,11 +934,12 @@ pub fn write_byte_trusted(
     if heap.tag(oop) == Tag::VALUE {
         return Err(AccessFault::Immutable);
     }
+    check_trusted_store(heap, oop);
     heap.set_byte(oop, index, value);
     Ok(())
 }
 
-/// Trusted word read.
+/// Trusted word read (a plain load, as [`read_byte_trusted`]).
 pub fn read_word_trusted(
     heap: &Heap,
     oop: Oop,
@@ -752,7 +952,8 @@ pub fn read_word_trusted(
     Ok(heap.word(oop, index))
 }
 
-/// Trusted word write (completed values refuse).
+/// Trusted word write (completed values refuse), under ADR-019 C.11's rule as
+/// [`write_slot_trusted`].
 pub fn write_word_trusted(
     heap: &mut Heap,
     oop: Oop,
@@ -766,12 +967,14 @@ pub fn write_word_trusted(
     if heap.tag(oop) == Tag::VALUE {
         return Err(AccessFault::Immutable);
     }
+    check_trusted_store(heap, oop);
     heap.set_word(oop, index, value);
     Ok(())
 }
 
 /// Trusted read of the whole byte content of a byte object (symbol names, bytecodes).
-/// Application storage only after the barrier admitted the read ([`Trusted`]).
+/// Application storage only after the barrier admitted the read ([`Trusted`]); a plain read in
+/// every mode, as [`read_byte_trusted`].
 pub fn bytes_trusted(heap: &Heap, oop: Oop, _: Trusted) -> Result<&[u8], AccessFault> {
     if !(oop.is_reference() && heap.format(oop) == Format::Bytes) {
         return Err(AccessFault::NoSuchSlot);
@@ -1086,6 +1289,157 @@ mod tests {
             write_byte(&mut Plain, &tables, &mut ca, &mut heap, words, 0, 1),
             Err(Denied::Fault(AccessFault::NoSuchSlot))
         );
+    }
+
+    /// An access mode that records the shared reads it is asked for and answers a marker, so a
+    /// test sees which reads went through the mode (ADR-019 C.11).
+    struct SpyMode {
+        shared_reads: Vec<Location>,
+    }
+
+    impl AccessMode for SpyMode {
+        fn write_owned(&mut self, _: &Heap, _: Location) -> Result<(), ModeFault> {
+            Ok(())
+        }
+
+        fn read_shared(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            location: Location,
+        ) -> Result<Oop, ModeFault> {
+            self.shared_reads.push(location);
+            Ok(Oop::small_integer(77).unwrap())
+        }
+
+        fn write_shared(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+            _: Oop,
+        ) -> Result<(), ModeFault> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_trusted_read_of_a_shared_location_goes_through_the_mode() {
+        // ADR-019 C.11 (WS-T1.4): a region-0 slot — a `var` binding's VALUE, a `#globals`
+        // instance's slot — is a shared location, read through the mode's `read_shared` in every
+        // mode (`Plain`'s versioned read, D.2; the attempt's view, D.3); a runtime-protected or
+        // read-only object's slot is the trusted plain load, and the physical check comes first.
+        let tables = SharedTables::new();
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let t = Trusted::primitive();
+        let binding = object(
+            &mut heap,
+            &mut roots,
+            Tag(IMAGE_SHARED_TAG),
+            Format::Pointers,
+            3,
+        );
+        let runtime = object(&mut heap, &mut roots, Tag::RUNTIME, Format::Pointers, 1);
+        let one = Oop::small_integer(1).unwrap();
+        heap.set_slot(binding, 1, one);
+        heap.set_slot(runtime, 0, one);
+        let mut spy = SpyMode {
+            shared_reads: Vec::new(),
+        };
+        assert_eq!(
+            read_shared_slot_trusted(&mut spy, &tables, &heap, binding, 1, t),
+            Ok(Oop::small_integer(77).unwrap()),
+            "the mode answers a shared location"
+        );
+        assert_eq!(
+            spy.shared_reads,
+            [Location::Slot {
+                object: binding,
+                slot: 1
+            }]
+        );
+        assert_eq!(
+            read_shared_slot_trusted(&mut spy, &tables, &heap, runtime, 0, t),
+            Ok(one),
+            "a runtime structure is a plain load"
+        );
+        assert_eq!(
+            read_shared_slot_trusted(&mut spy, &tables, &heap, binding, 3, t),
+            Err(AccessFault::NoSuchSlot)
+        );
+        assert_eq!(spy.shared_reads.len(), 1, "neither reached the mode");
+        // `Plain` reads region 0 with its ordinary protocol: the value itself.
+        assert_eq!(
+            read_shared_slot_trusted(&mut Plain, &tables, &heap, binding, 1, t),
+            Ok(one)
+        );
+    }
+
+    #[test]
+    fn inside_an_attempt_trusted_stores_reach_its_own_objects_and_bookkeeping() {
+        // ADR-019 C.11 (WS-T1.4): while an attempt is attached to the worker, a trusted store into
+        // an object the attempt allocated passes the debug check, and so does a bookkeeping
+        // store into an older object; once the attempt is detached the rule no longer applies.
+        use mt_core::AttemptId;
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let t = Trusted::primitive();
+        let one = Oop::small_integer(1).unwrap();
+        let older = object(&mut heap, &mut roots, Tag::RUNTIME, Format::Pointers, 1);
+        let attempt = AttemptId(1);
+        heap.begin_attempt(WorkerId(0), attempt);
+        let own = object(&mut heap, &mut roots, Tag::RUNTIME, Format::Pointers, 1);
+        let own_bytes = object(&mut heap, &mut roots, Tag::RUNTIME, Format::Bytes, 2);
+        let own_words = object(&mut heap, &mut roots, Tag::RUNTIME, Format::Words, 1);
+        assert_eq!(heap.attempt_of(own), Some(attempt));
+        assert_eq!(write_slot_trusted(&mut heap, own, 0, one, t), Ok(()));
+        assert_eq!(write_byte_trusted(&mut heap, own_bytes, 1, 5, t), Ok(()));
+        assert_eq!(write_word_trusted(&mut heap, own_words, 0, 5, t), Ok(()));
+        assert_eq!(
+            write_bookkeeping_slot_trusted(&mut heap, older, 0, one, t),
+            Ok(())
+        );
+        assert_eq!(read_slot_trusted(&heap, older, 0, t), Ok(one));
+        assert_eq!(
+            write_bookkeeping_slot_trusted(&mut heap, older, 1, one, t),
+            Err(AccessFault::NoSuchSlot),
+            "the physical check stays"
+        );
+        heap.end_attempt(WorkerId(0), attempt).unwrap();
+        assert_eq!(write_slot_trusted(&mut heap, older, 0, one, t), Ok(()));
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "ADR-019 C.11")]
+    fn a_trusted_store_into_an_older_object_inside_an_attempt_panics() {
+        // ADR-019 C.11's debug assertion (WS-T1.4): inside an attempt a trusted store into an
+        // object outside the attempt's chunks is neither undo-logged nor buffered — an abort would
+        // leave the tentative value standing (§17.2) — so a debug build panics at the store.
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let older = object(&mut heap, &mut roots, Tag::RUNTIME, Format::Pointers, 1);
+        heap.begin_attempt(WorkerId(0), mt_core::AttemptId(1));
+        let _ = write_slot_trusted(
+            &mut heap,
+            older,
+            0,
+            Oop::small_integer(1).unwrap(),
+            Trusted::primitive(),
+        );
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "ADR-019 C.11")]
+    fn a_trusted_byte_store_into_an_older_object_inside_an_attempt_panics() {
+        // As above for the byte accessor, which the string builder uses.
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let older = object(&mut heap, &mut roots, Tag::RUNTIME, Format::Bytes, 4);
+        heap.begin_attempt(WorkerId(0), mt_core::AttemptId(1));
+        let _ = write_byte_trusted(&mut heap, older, 0, 1, Trusted::primitive());
     }
 
     #[test]

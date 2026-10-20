@@ -1095,3 +1095,149 @@ fn a_fatal_end_inside_an_attempt_is_rolled_back_under_both_executors() {
     fatal_end_rolls_back(&mut s);
     drop(pool);
 }
+
+/// Binds the globals `T14VarGlobal` (41) and `T14SealedGlobal` (42) and unseals the first: a
+/// `var` binding, region 0's shared location, as the boot phase and a hand-built image have
+/// them — every binding of a booted image is sealed (ADR-014 §3).
+fn bind_var_and_sealed_globals(s: &mut Session) {
+    assert_eq!(
+        s.int("Smalltalk at: #T14VarGlobal put: 41. Smalltalk at: #T14SealedGlobal put: 42. 0"),
+        0
+    );
+    let binding = s
+        .interp
+        .global_binding(&s.heap, "T14VarGlobal")
+        .expect("bound");
+    s.heap
+        .set_tag(binding, mt_core::Tag(mt_core::layout::IMAGE_SHARED_TAG));
+}
+
+/// The census of the attempt in which `pid`, parked at a checkpoint, waits.
+fn census_of(s: &Session, pid: Pid) -> mt_process::attempt::Census {
+    s.sched
+        .with_process(pid, |p| p.attempt.as_ref().map(|a| a.census()))
+        .flatten()
+        .expect("parked inside its attempt")
+}
+
+#[test]
+fn global_at_reads_a_var_binding_through_the_attempts_mode() {
+    // ADR-019 C.11 (WS-T1.4; §16.3, §3.4): `Smalltalk at:` (`globalAt`) reads a `var` binding's
+    // VALUE through the mode — its attempt instantiation inside a transaction, `Plain`'s
+    // ordinary protocol outside — and a sealed binding with a plain load (immutable, C.9). Round
+    // 1's mode reads region 0 with one sequentially consistent load the TM does not record yet
+    // (ADR-019 R): the attempt's census counts it among its untracked reads, which WS-T2.2 turns
+    // into a read-set entry of the binding (`reads.bindings`). The same code over the sealed
+    // global counts one read fewer: exactly the binding's.
+    let mut s = Session::open(1);
+    bind_var_and_sealed_globals(&mut s);
+    assert_eq!(s.int("Smalltalk at: #T14VarGlobal"), 41, "outside: Plain");
+    let mut untracked = Vec::new();
+    for (name, value) in [("T14VarGlobal", 41), ("T14SealedGlobal", 42)] {
+        // A checkpoint name of its own: `Checkpoint await:` returns once a name was reached.
+        let holder = s.admit(&format!(
+            "Transaction atomic: [ | v | v := Smalltalk at: #{name}. Checkpoint await: #t14read{name}. v ]"
+        ));
+        let run = s.run(holder);
+        assert!(
+            matches!(run, Run::Deadlock(_)),
+            "{name}: {run:?}\n{}",
+            s.transcript.lock().unwrap()
+        );
+        let census = census_of(&s, holder);
+        assert_eq!(census.reads.bindings, 0, "untracked until WS-T2.2");
+        untracked.push(census.untracked_reads);
+        let go = s.admit(&format!("Checkpoint reach: #t14read{name}. 0"));
+        assert_eq!(s.run(go), Run::Done(int(0)));
+        assert_eq!(s.run(holder), Run::Done(int(value)), "{name}");
+    }
+    assert_eq!(
+        untracked[0],
+        untracked[1] + 1,
+        "the var binding's read went through the attempt's mode: {untracked:?}"
+    );
+    // The attempt's own write of the var binding is round 1's refusal before effect (ADR-019
+    // R); WS-T2.2 lets it happen (`global_at_sees_the_attempts_own_write_of_a_var_binding`).
+    assert_eq!(
+        s.int(
+            "([ Transaction atomic: [ T14VarGlobal := 5 ] ] \
+               on: TransactionEffectError do: [ :e | e messageText ]) \
+             ifNotNil: [ :text | (text includesSubstring: 'WS-T2.2') ifTrue: [ 1 ] ifFalse: [ 2 ] ]"
+        ),
+        1
+    );
+    assert_eq!(s.int("Smalltalk at: #T14VarGlobal"), 41, "unchanged");
+    assert_eq!(s.int("T14VarGlobal := 6. Smalltalk at: #T14VarGlobal"), 6);
+    assert_eq!(s.heap.open_attempt(), None);
+    assert_eq!(s.collect(), 0);
+}
+
+#[test]
+#[ignore = "needs WS-T2.2 (ADR-019 R): region-0 writes inside attempts are refused in round 1"]
+fn global_at_sees_the_attempts_own_write_of_a_var_binding() {
+    // ADR-019 C.11 (§16.3): inside a transaction `Smalltalk at:` of a `var` binding sees the
+    // attempt's own write — its redo first — and records the read in the read set; an abort
+    // leaves the committed value, a commit publishes the write. Round 1 refuses the write; the
+    // read already goes through the mode (`global_at_reads_a_var_binding_through_the_attempts_mode`).
+    let mut s = Session::open(1);
+    bind_var_and_sealed_globals(&mut s);
+    let holder = s.admit(
+        "Transaction atomic: [ | v | T14VarGlobal := 5. v := Smalltalk at: #T14VarGlobal. \
+         Checkpoint await: #t14own. v ]",
+    );
+    assert!(matches!(s.run(holder), Run::Deadlock(_)));
+    let census = census_of(&s, holder);
+    assert_eq!((census.reads.bindings, census.redo.slots), (1, 1));
+    let go = s.admit("Checkpoint reach: #t14own. 0");
+    assert_eq!(s.run(go), Run::Done(int(0)));
+    assert_eq!(s.run(holder), Run::Done(int(5)), "its own write");
+    assert_eq!(s.int("Smalltalk at: #T14VarGlobal"), 5, "committed");
+    assert_eq!(
+        s.int(
+            "[ Transaction atomic: [ T14VarGlobal := 7. (Smalltalk at: #T14VarGlobal) = 7 \
+               ifTrue: [ 1 / 0 ] ] ] on: ZeroDivide do: [ :e | nil ]. Smalltalk at: #T14VarGlobal"
+        ),
+        5,
+        "an abort publishes nothing"
+    );
+}
+
+#[test]
+fn an_older_exceptions_signal_context_is_restored_by_an_abort() {
+    // ADR-019 C.11's rule for `begin_signal` (WS-T1.4; §17.4, §19.5): signalling an exception the
+    // attempt did not allocate stores its signal context through the attempt's mode, undo-logged
+    // first, so an abort restores the field — the exception never keeps a context of the
+    // discarded activations, which the next collection would otherwise clear (B.7: the session's
+    // discard assertion stays silent) — and an exception the attempt allocated takes no undo
+    // entry. Held inside the attempt: the census shows one undo entry for the older exception's
+    // signal and none for the fresh one's.
+    let mut s = Session::open(1);
+    let holder = s.admit(
+        "| older before during | older := Error new. \
+         [ older signal ] on: Error do: [ :e | e return: nil ]. \
+         before := older signalContext. \
+         during := [ Transaction atomic: [ \
+             [ older signal ] on: Error do: [ :e | e return: nil ]. \
+             [ Error new signal ] on: Error do: [ :e | e return: nil ]. \
+             Checkpoint await: #t14signalled. \
+             Error signal: ((older signalContext ~~ before) printString) ] ] \
+           on: Error do: [ :e | e messageText ]. \
+         (during = 'true' and: [ older signalContext == before ]) ifTrue: [ 1 ] ifFalse: [ 0 ]",
+    );
+    assert!(matches!(s.run(holder), Run::Deadlock(_)));
+    let census = census_of(&s, holder);
+    assert_eq!(
+        census.undo_slots, 1,
+        "the older exception's signalContext alone: {census:?}"
+    );
+    let go = s.admit("Checkpoint reach: #t14signalled. 0");
+    assert_eq!(s.run(go), Run::Done(int(0)));
+    assert_eq!(
+        s.run(holder),
+        Run::Done(int(1)),
+        "{}",
+        s.transcript.lock().unwrap()
+    );
+    assert_eq!(s.heap.open_attempt(), None);
+    assert_eq!(s.collect(), 0);
+}

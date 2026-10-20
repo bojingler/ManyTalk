@@ -359,6 +359,8 @@ fn expected_census(legs: Legs) -> Census {
             cells: 1,
             slots: if all { 2 } else { 0 },
         },
+        // Round 1's untracked region-0 reads (ADR-019 C.11) are gone once WS-T2.2 records them.
+        untracked_reads: 0,
         after_commit: 0,
         local_grants: 0,
         retries: 0,

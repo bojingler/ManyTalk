@@ -20,6 +20,20 @@
 //!   `taskCancel` stay here as the minimum that makes cancellation at a park testable.
 //! - After-acceptance checkpoints (`#childAccepted`) are reached from the corpus façade, one
 //!   send after the primitive, so a hold there can never re-execute the acceptance.
+//!
+//! # Trusted accesses inside a transaction's attempt (ADR-019 C.11)
+//!
+//! The checkpoint, schedule-script, fault-injection and diagnostics primitives are *diagnostic*
+//! (H.2: they run inside an attempt and are not rolled back, §31): their trusted stores go only
+//! into the Arrays they allocate, which lie in the attempt's chunks there, and their trusted reads
+//! are of scheduler and ledger state, code metadata (`frame_context`), runtime-protected `Process`
+//! objects and completed names (`process_name`), and arguments `authorize_reads` admitted.
+//! `processCheckCancellation` and `taskObservation` are *transactional* and store nothing; the
+//! latter reads its `Task`'s fields, fixed when the handle was made. `childCreate` and
+//! `taskCancel` are *forbidden*, refused by the effect gate before they run (H.1), and the
+//! `Process` objects `give_process_object` fills are made only by `childCreate`, `scopeFork` and
+//! the drivers of structured operations, so those stores never run inside an attempt and keep the
+//! checked `rt_set_slot`.
 
 use std::sync::Arc;
 

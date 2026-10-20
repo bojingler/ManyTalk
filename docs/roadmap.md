@@ -871,9 +871,14 @@ and their cycles in the wait chains, nothing of an attempt under `lifecycle.*`, 
 follow as WS-E6.2). Slice WS-C6.1 (2026-10-21) adds the failure-export examples 16–19 over
 `Transaction atomic:` — typed reconstruction of a domain exception, an explicit omission, a value
 payload refused for the discarded identity it embeds, a descriptive domain tag — and the kernel's
-first adoption of transactions: `SharedDictionary`'s updates and enumerations and the
-many-producer and many-consumer modes of `SharedQueue` (`AtomicSharedQueue`) run as transactions
-(ADR-019 H.3, Q.1; E-33.6-16 to E-33.6-19 run, none waiting for WS-X1.2).
+first adoption of transactions: `SharedDictionary`'s updates and enumerations and the many-producer
+and many-consumer modes of `SharedQueue` (`AtomicSharedQueue`) run as transactions (ADR-019 H.3,
+Q.1; E-33.6-16 to E-33.6-19 run, none waiting for WS-X1.2). Slice WS-T1.4 (2026-10-21) closes round
+1 with C.11's trusted-accessor audit: inside an attempt the runtime's trusted stores write only the
+attempt's own objects or declared bookkeeping, its stores on the program's behalf — an exception's
+`signalContext`, older contexts, the string builder's buffer — and every read of a shared location
+go through the mode in both modes, and debug builds panic on any other trusted store, so round 2's
+slices are held to the rule.
 
 ### M6 Closed parallel transactions
 

@@ -28,12 +28,19 @@
 //! brings region 0 and `var` bindings under their orecs there without editing the barrier. `Plain`
 //! holds no reference to an attempt, so no ordinary access can test one.
 //!
-//! **The attempt's mode in round 1** (slices WS-T1.1, WS-T1.2): its owned-write hook undo-logs;
-//! a `SharedStorage` cell is read and written through TL2 ([`crate::tm::Tx::read`] and
+//! **The attempt's mode in round 1** (slices WS-T1.1, WS-T1.2, WS-T1.4): its owned-write hook
+//! undo-logs; a `SharedStorage` cell is read and written through TL2 ([`crate::tm::Tx::read`] and
 //! [`crate::tm::Tx::write`], WS-T1.2), whose [`ModeFault::Conflict`] retries the attempt; a
-//! region-0 slot is read with `Plain`'s load, untracked, and its write is refused before effect
-//! with `AccessFault::TransactionEffect` until WS-T2.2, but for an object the attempt allocated
+//! region-0 slot is read through `Tx::read` too — the attempt's own redo first, otherwise one
+//! sequentially consistent load, untracked — and its write is refused before effect with
+//! `AccessFault::TransactionEffect` until WS-T2.2, but for an object the attempt allocated
 //! itself.
+//!
+//! **The trusted accessors** (`crate::read_slot_trusted` and its kin) bypass the mode; ADR-019
+//! C.11 holds their callers to it (the barrier's module documentation): a shared location is read
+//! with `crate::read_shared_slot_trusted`, which calls [`AccessMode::read_shared`], and a store on
+//! the program's behalf into owner-only storage with `crate::write_owned_slot_trusted`, which
+//! calls [`AccessMode::write_owned`] first.
 
 use mt_core::Oop;
 use mt_heap::Heap;

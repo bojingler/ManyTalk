@@ -66,8 +66,17 @@
 //! What is left: projections read in the attempt's view, and surviving references validated
 //! against it, are WS-X1.2's; M6's closed children add witness validation before the export and
 //! the reservation per nested boundary.
+//!
+//! # The trusted accessors (ADR-019 C.11; WS-T1.4)
+//!
+//! The one store this module makes while the attempt is attached is the arming of the
+//! reservation, an object allocated outside any attempt: bookkeeping
+//! (`mt_authority::write_bookkeeping_slot_trusted`), which the rollback leaves armed. The
+//! reconstruction runs after the rollback, outside any attempt: its stores fill the fresh
+//! `TransactionFailure` or finish the reservation, and its reads are of the frozen description
+//! and of the reservation.
 
-use mt_authority::{Principal, Recipient};
+use mt_authority::{Principal, Recipient, Trusted, write_bookkeeping_slot_trusted};
 use mt_core::layout::{failure_description as fd, transaction_failure as tf, well_known_classes};
 use mt_core::no_alloc::NoAllocZone;
 use mt_core::{AllocationClass, FaultOperation, InjectionPoint, Oop, Tag};
@@ -166,7 +175,12 @@ pub fn reserve_failure(
 /// `messageText`, and the origin Symbol, every other field `nil` — what a delivery under
 /// exhaustion carries, written without allocating while the crossing exception still exists. A
 /// process without a reservation (a test driving the hooks by hand) has nothing to arm.
-fn arm(heap: &Heap, process: &Process, nil: Oop, tag: Oop, origin: Oop) {
+///
+/// ADR-019 C.11: runs before the rollback, the attempt attached, into the reservation, which was
+/// allocated outside any attempt (B.4 step 1) — runtime bookkeeping of the process's reporting
+/// reservation, which the rollback must leave as armed, so the stores are
+/// `write_bookkeeping_slot_trusted`, exempt from the debug check of the trusted stores.
+fn arm(heap: &mut Heap, process: &Process, nil: Oop, tag: Oop, origin: Oop) {
     let failure = process.reserved_failure;
     if !is_failure_record(heap, failure) {
         return;
@@ -181,7 +195,8 @@ fn arm(heap: &Heap, process: &Process, nil: Oop, tag: Oop, origin: Oop) {
         (tf::MINIMAL, nil),
         (tf::ORIGIN, origin),
     ] {
-        heap.set_slot(failure, slot, value);
+        // C.11 bookkeeping: the reserved failure, outside the attempt's chunks (L.7).
+        let _ = write_bookkeeping_slot_trusted(heap, failure, slot, value, Trusted::primitive());
     }
 }
 
@@ -344,7 +359,9 @@ fn descriptive(
             "a TransactionFailure's slots (ADR-019 A.2)",
         ));
     }
-    // Nothing allocates below: the pinned oops are current.
+    // Nothing allocates below: the pinned oops are current. C.11: this runs after the rollback,
+    // outside any attempt — reads of the frozen description and of the reservation, stores into
+    // the fresh `TransactionFailure` just allocated.
     let description = interp.pinned_roots()[mark];
     let reason = interp.pinned_roots()[mark + 1];
     let tag = if heap.len(description) > fd::TAG {
@@ -391,6 +408,8 @@ fn deliver_reserved(
         || interp.nil(),
         |reason| find(interp, heap, reason.symbol()),
     );
+    // C.11 bookkeeping: the reservation (L.7), finished after the rollback, outside any attempt,
+    // with direct stores inside the `NoAllocZone`.
     heap.set_slot(failure, tf::DESCRIPTION, interp.nil());
     heap.set_slot(failure, tf::REASON, reason);
     heap.set_slot(failure, tf::MINIMAL, small(minimal.pack()));

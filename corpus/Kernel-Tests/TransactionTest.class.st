@@ -36,9 +36,13 @@ failure among them propagating with the transaction committed; isActive; the Tra
 deferral), code changes dooming attempts (B.10: a retry at the next send, at the backward jump of
 an inlined loop that never sends, after a rebound constant — the fixture
 TransactionCodeChangeFixture installs methods and holds the loop's flag) and RuntimeDiagnostics
-attempts with the processes' mark (N). Assertions run after the transactions, where the state
-they check is the committed or the restored one (a failed assertion inside one crosses as
-itself since WS-T1.3)."
+attempts with the processes' mark (N). Slice WS-T1.4 holds the runtime's trusted stores to
+ADR-019 C.11: an exception older than the transaction keeps its signal context across an abort
+(the store goes through the attempt's mode), a string builder older than it keeps its contents,
+reflective reads run in the attempt's mode, and construction storage older than the attempt is
+not completed inside it (a header rewrite no rollback restores). Assertions run after the
+transactions, where the state they check is the committed or the restored one (a failed
+assertion inside one crosses as itself since WS-T1.3)."
 Class {
 	#name : #TransactionTest,
 	#superclass : #TestCase,
@@ -1265,4 +1269,85 @@ TransactionTest >> testRuntimeDiagnosticsListsHeldAndRetryingAttempts [
 	self assert: (marks includes: 'retrier').
 	self assert: (RuntimeDiagnostics attempts noneSatisfy: [ :each | (each at: 2) = 'held' or: [ (each at: 2) = 'retrier' ] ]).
 	self should: [ RuntimeDiagnostics attempts: 0 ] raise: InvalidArgument
+]
+
+{ #category : #tests }
+TransactionTest >> testAnOlderExceptionKeepsItsSignalContextAcrossAnAbort [
+	"ADR-019 C.11 (WS-T1.4; §17.4, §19.5): signalling an exception older than the transaction
+	records its signal context through the attempt's mode — undo-logged before the store — so an
+	abort restores the field: an exception signalled before keeps the context of that signal, one
+	never signalled keeps nil, and neither is left on a discarded activation of the attempt. A
+	commit keeps the signal context recorded inside."
+	| signalled fresh before inside |
+	signalled := Error new messageText: 'before'.
+	[ signalled signal ] on: Error do: [ :e | e return: nil ].
+	before := signalled signalContext.
+	fresh := Error new messageText: 'never signalled'.
+	inside := [ Transaction atomic: [
+		[ signalled signal ] on: Error do: [ :e | e return: nil ].
+		[ fresh signal ] on: Error do: [ :e | e return: nil ].
+		Error signal: ((signalled signalContext ~~ before and: [ fresh signalContext notNil ])
+			ifTrue: [ 'recorded inside' ]
+			ifFalse: [ 'not recorded' ]) ] ]
+		on: Error do: [ :e | e messageText ].
+	self assert: 'recorded inside' equals: inside.
+	self assert: before == signalled signalContext.
+	self assert: fresh signalContext isNil.
+	Transaction atomic: [ [ fresh signal ] on: Error do: [ :e | e return: nil ] ].
+	self deny: fresh signalContext isNil
+]
+
+{ #category : #tests }
+TransactionTest >> testAnOlderStringBuilderKeepsItsContentsAcrossAnAbort [
+	"ADR-019 C.2, C.11 (WS-T1.4): the string builder's appends write its buffer in place through
+	the attempt's mode — every byte's unit undo-logged first — and its counts through the barrier,
+	so an abort restores a builder older than the transaction, buffer and counts alike, while a
+	commit keeps what was appended."
+	| builder |
+	builder := StringBuilder new.
+	builder nextPutAll: 'kept'.
+	self abort: [ builder nextPutAll: ' and more'; nextPut: $! ].
+	self assert: 'kept' equals: builder contents.
+	builder nextPutAll: ' then'.
+	self assert: 'kept then' equals: builder contents.
+	Transaction atomic: [ builder nextPutAll: ' committed' ].
+	self assert: 'kept then committed' equals: builder contents
+]
+
+{ #category : #tests }
+TransactionTest >> testReflectiveReadsInsideSeeTheAttemptsWrites [
+	"ADR-019 C.5, C.11 (WS-T1.4): instVarAt: and basicAt: run in the attempt's mode, as the
+	bytecode reads do: inside a transaction they answer what the attempt wrote into an object older
+	than it, and after an abort what was there before."
+	| list array seen |
+	list := OrderedCollection new.
+	array := Array with: #before.
+	seen := [ Transaction atomic: [
+		list instVarAt: 1 put: #tentative.
+		array basicAt: 1 put: #inside.
+		Error signal: ({ list instVarAt: 1. array basicAt: 1 } = #(#tentative #inside)) printString ] ]
+		on: Error do: [ :e | e messageText ].
+	self assert: 'true' equals: seen.
+	self assert: #before equals: (array basicAt: 1).
+	self deny: #tentative == (list instVarAt: 1)
+]
+
+{ #category : #tests }
+TransactionTest >> testConstructionStorageOlderThanTheAttemptIsNotCompletedInside [
+	"ADR-019 C.11 (WS-T1.4; §16.1, §1.9.1): completion rewrites the storage's header — COMPLETED,
+	the semantic hash, the value tag — which no undo entry restores, so inside a transaction only
+	construction storage the attempt allocated completes; older construction storage is refused
+	before effect with TransactionEffectError and stays construction storage. A value constructed
+	inside completes and is committed with the attempt."
+	| storage refused built |
+	storage := ReferenceFreeLinkFixture basicNew setPayload: #older next: nil.
+	refused := [ Transaction atomic: [ storage complete ] ]
+		on: TransactionEffectError do: [ :e | e messageText ].
+	self assert: (refused includesSubstring: 'construction storage older').
+	self deny: storage isCompleted.
+	built := Transaction atomic: [ ReferenceFreeLinkFixture payload: #inside next: nil ].
+	self assert: built isCompleted.
+	self assert: #inside equals: built payload.
+	storage complete.
+	self assert: storage isCompleted
 ]

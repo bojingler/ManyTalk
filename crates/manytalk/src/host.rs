@@ -46,6 +46,13 @@
 //! validation; a rejected declaration makes the primitive fail, and the corpus signals
 //! `InvalidDeclaration`.
 //!
+//! **Outside attempts only** (ADR-019 C.11; WS-T1.4's audit): the host's direct heap accesses —
+//! the `ByteArray` it fills for a socket, file or entropy read, the argument bytes and graphs it
+//! reads — serve primitives that are `Forbidden` inside a transaction (*external*, *reflective
+//! modification*: §16.6, §28.3), refused by the effect gate before they reach the host; the one
+//! host call an attempt can make, `compile_warnings` (`compilerWarnings`, a diagnostic), only
+//! reads, through `mt_boot`.
+//!
 //! # The transcript device
 //!
 //! The device is a sink. Since M3 the `Transcript` service actor (ADR-017 J) writes every piece

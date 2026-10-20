@@ -7,14 +7,20 @@
 //! hand the barrier the mode's access (`M::access(&mut process.attempt)`), which in `Plain` is a
 //! unit struct and costs nothing. A send is `Interpreter::send_in::<M>`, a native frame's step
 //! `Interpreter::step_native::<M>`. Inside an attempt (`M::IN_ATTEMPT`, a constant) the arms
-//! that the attempt alone needs run: a store into an older `Context` is undo-logged (C.3), a
-//! class-side `var` slot's store is refused before effect as region 0 is in round 1 (ADR-019 R),
-//! and — B.10, slice WS-T1.3 — the backward-jump safepoint and the reads of sealed bindings
+//! that the attempt alone needs run: a store into an older `Context` is undo-logged (C.3), and —
+//! B.10, slice WS-T1.3 — the backward-jump safepoint and the reads of sealed bindings
 //! (`PushGlobal`) and of class-side slots (`PushReceiverVariable`) compare the attempt's code
 //! epoch, so that a code change retries the attempt before it reads a rebound constant or loops
 //! on in old code without a send (a send compares in `send_in::<InAttempt>`). Temporaries of the
 //! running frame need nothing: inside an attempt it is always one of the attempt's own frames,
 //! which a rollback discards (C.3).
+//!
+//! **Shared locations go through the mode** (ADR-019 C.11, D.2–D.4; slice WS-T1.4): a region-0
+//! slot through the barrier, and a class-side slot — a runtime-protected class object's, which the
+//! barrier refuses — through the mode's `read_shared` and `write_shared` directly: `Plain`'s
+//! ordinary protocol, and inside an attempt its view, with round 1's refusal of the write before
+//! effect (`REGION_ZERO_STAGED`) until WS-T2.2 brings the slot under its stripe in the mode's
+//! bodies. A store into an older `Context` goes through the mode too (`rt_set_owned_slot`).
 
 use mt_authority::tm::Location;
 use mt_authority::{AccessFault, AccessMode, Denied, read_slot, write_slot};
@@ -26,9 +32,21 @@ use mt_heap::Heap;
 use mt_process::{FaultCompletion, FrameKind, Pending, Process, ProcessState, RetryWait};
 
 use crate::blocks::HomeStatus;
-use crate::runtime::{require, rt_bytes, rt_int, rt_slot, special};
-use crate::transactions::{Mode, REGION_ZERO_STAGED};
+use crate::runtime::{require, rt_bytes, rt_int, rt_set_owned_slot, rt_slot, special};
+use crate::transactions::Mode;
 use crate::{Interpreter, Step, VmError};
+
+/// The fault a mode's refusal of a slot access raises (ADR-019 A.5, C.11): the mode's own — a
+/// round-1 staged limitation, `AccessSuspended` —, a conflict as `AccessFault::Conflict`, which
+/// `raise_fault` turns into the attempt's retry, and a cell refusal, which no slot meets, as
+/// `NoSuchSlot`.
+fn mode_fault(fault: mt_authority::ModeFault) -> AccessFault {
+    match fault {
+        mt_authority::ModeFault::Access(f) => f,
+        mt_authority::ModeFault::Conflict(c) => AccessFault::Conflict(c),
+        mt_authority::ModeFault::Cell(_) => AccessFault::NoSuchSlot,
+    }
+}
 
 /// How an instruction ended.
 enum Exec {
@@ -158,11 +176,33 @@ fn exec<M: Mode>(
                                 RetryWait::None,
                             )));
                         }
-                        // Class-side state is shared storage: a sequentially consistent load
-                        // (§3.3–3.4, ADR-015 §1); the barrier checked the slot index.
-                        let v = heap.slot_seqcst(frame.receiver, n as usize);
-                        process.stack.push(v);
-                        return Ok(Exec::Next);
+                        // Class-side state is shared storage (§3.3–3.4, §3.4.1; ADR-015 §1): a
+                        // shared location read through the mode (ADR-019 C.11, D.2–D.3) —
+                        // `Plain`'s ordinary protocol, the attempt's view with its own redo
+                        // first; in round 1 both one sequentially consistent load, until WS-T2.2
+                        // brings the slot under its stripe in the mode's bodies. The barrier
+                        // checked the slot index.
+                        let location = Location::Slot {
+                            object: frame.receiver,
+                            slot: n as usize,
+                        };
+                        let read = M::access(&mut process.attempt).read_shared(
+                            &interp.authority,
+                            heap,
+                            location,
+                        );
+                        return match read {
+                            Ok(v) => {
+                                process.stack.push(v);
+                                Ok(Exec::Next)
+                            }
+                            Err(fault) => Ok(Exec::Control(interp.raise_fault(
+                                heap,
+                                process,
+                                mode_fault(fault),
+                                FaultCompletion::PushValue,
+                            ))),
+                        };
                     }
                     Ok(Exec::Control(interp.raise_fault(
                         heap,
@@ -301,27 +341,35 @@ fn exec<M: Mode>(
                                 FaultCompletion::Discard,
                             )));
                         }
-                        // Inside an attempt a class-side `var` slot is a region-0 location,
-                        // refused before effect until WS-T2.2 brings it under its orec (ADR-019
-                        // R, D.7); validated first, as the barrier validates a region-0 store.
-                        if M::IN_ATTEMPT && process.attempt.is_some() {
-                            if pops {
-                                process.stack.pop();
-                            }
-                            return Ok(Exec::Control(interp.raise_fault(
-                                heap,
-                                process,
-                                AccessFault::TransactionEffect(REGION_ZERO_STAGED),
-                                FaultCompletion::Discard,
-                            )));
-                        }
-                        // A sequentially consistent store, as every shared access (§3.3–3.4,
-                        // ADR-015 §1); the barrier checked the slot index.
-                        heap.set_slot_seqcst(frame.receiver, n as usize, value);
+                        // A shared location written through the mode (ADR-019 C.11, D.2, D.4),
+                        // validated first as the barrier validates a region-0 store: `Plain`'s
+                        // ordinary write — in round 1 one sequentially consistent store
+                        // (§3.3–3.4, ADR-015 §1) — and inside an attempt round 1's refusal before
+                        // effect, a region-0 location until WS-T2.2 brings it under its stripe
+                        // (`REGION_ZERO_STAGED`, ADR-019 R, D.7), but for a class object the
+                        // attempt allocated itself (J.7). The barrier checked the slot index.
+                        let location = Location::Slot {
+                            object: frame.receiver,
+                            slot: n as usize,
+                        };
+                        let written = M::access(&mut process.attempt).write_shared(
+                            &interp.authority,
+                            heap,
+                            location,
+                            value,
+                        );
                         if pops {
                             process.stack.pop();
                         }
-                        return Ok(Exec::Next);
+                        return match written {
+                            Ok(()) => Ok(Exec::Next),
+                            Err(fault) => Ok(Exec::Control(interp.raise_fault(
+                                heap,
+                                process,
+                                mode_fault(fault),
+                                FaultCompletion::Discard,
+                            ))),
+                        };
                     }
                     if pops {
                         process.stack.pop();
@@ -349,30 +397,28 @@ fn exec<M: Mode>(
             let ctx = interp.outer_context(heap, &frame, level)?;
             let slot = context::NAMED_SLOTS + index as usize;
             // C.3: a store into an older `Context` — the defining context of the `atomic:` block
-            // or of a block created before the attempt — is undo-logged like an object slot; the
-            // attempt's own contexts need nothing, since a discard takes them away.
-            let logged = if M::IN_ATTEMPT && slot < heap.len(ctx) {
-                M::access(&mut process.attempt)
-                    .write_owned(heap, Location::Slot { object: ctx, slot })
-            } else {
-                Ok(())
-            };
-            if let Err(fault) = logged {
-                if pops {
-                    process.stack.pop();
+            // or of a block created before the attempt — is undo-logged like an object slot,
+            // through the mode (ADR-019 C.11); the attempt's own contexts need nothing, since a
+            // discard takes them away. With `Plain` the trusted store.
+            let stored =
+                rt_set_owned_slot(&mut M::access(&mut process.attempt), heap, ctx, slot, value);
+            match stored {
+                Ok(()) => {}
+                Err(AccessFault::NoSuchSlot | AccessFault::Immutable) => {
+                    return Err(VmError::Layout("outer temporary store"));
                 }
-                let f = match fault {
-                    mt_authority::ModeFault::Access(f) => f,
-                    _ => AccessFault::NoSuchSlot,
-                };
-                return Ok(Exec::Control(interp.raise_fault(
-                    heap,
-                    process,
-                    f,
-                    FaultCompletion::Discard,
-                )));
+                Err(f) => {
+                    if pops {
+                        process.stack.pop();
+                    }
+                    return Ok(Exec::Control(interp.raise_fault(
+                        heap,
+                        process,
+                        f,
+                        FaultCompletion::Discard,
+                    )));
+                }
             }
-            crate::runtime::rt_set_slot(heap, ctx, slot, value)?;
             if pops {
                 process.stack.pop();
             }

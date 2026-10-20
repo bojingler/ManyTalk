@@ -31,6 +31,16 @@
 //! message text), and the returned [`BuiltTemplate`] holds the template, the capture names and
 //! the validated receiver, all of which the caller must root (push on `Interpreter::scratch`)
 //! before it allocates again.
+//!
+//! # Transactions (ADR-019 C.11)
+//!
+//! Safe-callable construction (`safeCallableCreate`) runs inside a transaction's attempt (C.8);
+//! child creation and the structured operations are refused there (H.2). The template and its
+//! names are fresh Arrays in the attempt's chunks, which a retry or an abort discards
+//! (F-34.3-155), so their fill keeps `rt_set_slot`. The manifests, compiled blocks, capture plans
+//! and a closure's runtime slots are read-only metadata, read with trusted loads; a captured
+//! binding is a lexical cell of its creator's context, owner-only storage no other process shares
+//! (C.3), whose plain load is what the attempt's mode itself does (C.1).
 
 use mt_bytecode::layout::block;
 use mt_core::layout::{block_closure, capture_manifest_object as cm, context, manifest_entry};

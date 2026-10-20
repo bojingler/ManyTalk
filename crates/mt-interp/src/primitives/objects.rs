@@ -1,7 +1,7 @@
 //! Objects, reflection, behaviours and values (`corpus/PRIMITIVES.md` "Objects and reflection",
 //! "Values").
 
-use mt_authority::{AccessFault, Plain, read_slot_resolving, write_slot_resolving};
+use mt_authority::{AccessFault, read_slot_resolving, write_slot_resolving};
 use mt_bytecode::layout::method;
 use mt_core::layout::{
     class_object, global_binding, method_dictionary, special_objects, well_known_classes,
@@ -146,8 +146,10 @@ pub(super) fn instance_size(heap: &Heap, oop: Oop) -> usize {
         .map_or(0, |r| r.instance_size as usize)
 }
 
-/// `Object >> instVarAt:` through the barrier.
-pub fn inst_var_at(
+/// `Object >> instVarAt:` through the barrier, in mode `M` (ADR-019 C.5, C.11): a reflective
+/// read sees the attempt's view — a region-0 object's slot is read through the attempt's mode,
+/// its own redo first —, as the bytecode read does.
+pub fn inst_var_at<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -160,14 +162,15 @@ pub fn inst_var_at(
     if !receiver.is_reference() || index < 1 || index as usize > instance_size(heap, receiver) {
         return Ok(PrimResult::Fail);
     }
-    match read_slot_resolving(
-        &mut Plain,
+    let read = read_slot_resolving(
+        &mut M::access(&mut process.attempt),
         &interp.authority,
         &mut process.authority,
         heap,
         receiver,
         index as usize - 1,
-    ) {
+    );
+    match read {
         Ok(v) => ret(v),
         Err(AccessFault::NoSuchSlot) => Ok(PrimResult::Fail),
         Err(f) => Ok(fault(interp, heap, process, call, f)),
@@ -220,8 +223,9 @@ pub(super) fn indexed_size(interp: &Interpreter, heap: &Heap, oop: Oop) -> usize
     }
 }
 
-/// `Object >> basicAt:` through the barrier (bytes and words answer Integers).
-pub fn basic_at(
+/// `Object >> basicAt:` through the barrier (bytes and words answer Integers), in mode `M`
+/// (ADR-019 C.5, C.11; see [`inst_var_at`]).
+pub fn basic_at<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -240,7 +244,7 @@ pub fn basic_at(
     let i = index as usize - 1;
     let result = match heap.format(receiver) {
         Format::Bytes => mt_authority::read_byte(
-            &mut Plain,
+            &mut M::access(&mut process.attempt),
             &interp.authority,
             &mut process.authority,
             heap,
@@ -249,7 +253,7 @@ pub fn basic_at(
         )
         .map(|b| small(i64::from(b))),
         Format::Words => mt_authority::read_word(
-            &mut Plain,
+            &mut M::access(&mut process.attempt),
             &interp.authority,
             &mut process.authority,
             heap,
@@ -258,7 +262,7 @@ pub fn basic_at(
         )
         .map(|w| Oop::small_integer(w as i64).unwrap_or(Oop::NULL)),
         _ => mt_authority::read_slot(
-            &mut Plain,
+            &mut M::access(&mut process.attempt),
             &interp.authority,
             &mut process.authority,
             heap,
@@ -269,7 +273,7 @@ pub fn basic_at(
     match result {
         Ok(v) if v.is_null() => Ok(PrimResult::Fail),
         Ok(v) => ret(v),
-        Err(mt_authority::Denied::Retry) => basic_at(interp, heap, process, call),
+        Err(mt_authority::Denied::Retry) => basic_at::<M>(interp, heap, process, call),
         Err(mt_authority::Denied::Fault(AccessFault::NoSuchSlot)) => Ok(PrimResult::Fail),
         Err(mt_authority::Denied::Fault(f)) => Ok(fault(interp, heap, process, call, f)),
     }
@@ -385,6 +389,11 @@ pub fn shallow_copy(
         .with_tag(interp.alloc_tag(process)?);
     let copy = interp.alloc(heap, process, request)?;
     let receiver = call.receiver(process);
+    // ADR-019 C.11: the copy is the current frame's allocation — inside an attempt its own —, so
+    // the fill is the trusted store; the receiver's slots, bytes and words are plain loads, which
+    // is what the attempt's mode makes of owner-only storage (C.1). A region-0 receiver, which
+    // `resolve_object` admits as `Resolution::Plain`, holds shared locations to be read slot by
+    // slot through the mode: `resolve_object`'s audit, WS-A9.4 (J.3, region 0 included).
     match heap.format(receiver) {
         Format::Bytes => {
             let bytes = heap.bytes(receiver)[..len].to_vec();
@@ -1048,6 +1057,42 @@ pub fn value_complete(
     }
 }
 
+/// The text of the refusal of [`value_complete_in_attempt`] (ADR-019 C.11):
+/// `TransactionEffectError` before effect.
+pub const COMPLETION_OF_OLDER_STORAGE: &str = "completing construction storage older than the transaction's attempt: completion rewrites the object's header, which no rollback restores (ADR-019 C.11; §16.1)";
+
+/// `ValueObject >> complete` inside a transaction's attempt (ADR-019 C.8, C.11, J.7; §1.9.1,
+/// §16.1): completion rewrites the storage's header — COMPLETED, the semantic hash, the value tag
+/// — which no undo entry restores (C.2 logs slots and units), so inside an attempt only
+/// construction storage the attempt allocated itself completes, in place, as value construction
+/// does (J.7; a discard takes the value away). Older construction storage is refused before effect
+/// with `TransactionEffectError`: an abort would leave it completed, a change of application state
+/// by a discarded attempt (§16.1). A completed value and an immediate answer themselves as
+/// outside; everything else is [`value_complete`]'s.
+pub fn value_complete_in_attempt(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    if receiver.is_reference()
+        && heap.branch(receiver) == Branch::Value
+        && !heap.is_completed(receiver)
+        && let Some(attempt) = process.attempt.as_deref_mut()
+        && !attempt.owns(heap, receiver)
+    {
+        return Ok(fault(
+            interp,
+            heap,
+            process,
+            call,
+            AccessFault::TransactionEffect(COMPLETION_OF_OLDER_STORAGE),
+        ));
+    }
+    value_complete(interp, heap, process, call)
+}
+
 /// `ValueObject class >> valueDescriptor`.
 pub fn value_descriptor(
     _: &mut Interpreter,
@@ -1106,16 +1151,24 @@ pub fn value_from_fields(
         return Ok(PrimResult::Fail);
     }
     // The fields are read through the barrier with the caller's authority before anything is
-    // allocated (the A4.7 review); the copy after the allocation (a GC point) re-reads them
-    // trusted, which the check covers: only the caller's own principal could move the Array.
+    // allocated (the A4.7 review); the copy after the allocation (a GC point) reads them again
+    // the same way, which cannot fail differently: only the caller's own principal could move
+    // the Array.
     if let Err(f) = read_arguments(interp, heap, process, fields, expected) {
         return Ok(fault(interp, heap, process, call, f));
     }
     // Completed at once: a value, never fresh storage (ADR-018 C.2, C.3).
     let object = interp.alloc_runtime_instance(heap, process, index, 0)?;
+    // The allocation was a GC point: the fields are read again, through the barrier in the
+    // process's mode as before (ADR-019 C.11: a region-0 Array's elements are shared locations),
+    // which allocates nothing; the object is the attempt's own inside one, so the fill is the
+    // trusted store.
     let fields = call.arg(process, 0);
-    for i in 0..expected {
-        let v = rt_slot(heap, fields, i)?;
+    let values = match read_arguments(interp, heap, process, fields, expected) {
+        Ok(values) => values,
+        Err(f) => return Ok(fault(interp, heap, process, call, f)),
+    };
+    for (i, v) in values.into_iter().enumerate() {
         rt_set_slot(heap, object, i, v)?;
     }
     match interp.values.complete(heap, object) {

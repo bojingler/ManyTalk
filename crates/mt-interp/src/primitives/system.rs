@@ -1,7 +1,7 @@
 //! Globals, the transcript, the compiler and the host operations (`corpus/PRIMITIVES.md`
 //! "System"; `corpus/Web-Server/PRIMITIVES.md`).
 
-use mt_authority::{AccessFault, Denied, Plain, read_bytes};
+use mt_authority::{AccessFault, Denied, read_bytes};
 use mt_core::layout::{
     IMAGE_SHARED_TAG, class_object, global_binding, globals_table, special_objects,
     well_known_classes,
@@ -12,9 +12,10 @@ use mt_process::{FaultCompletion, Marker, Process, WaitReason};
 
 use super::{PrimCall, PrimResult, fault, int_arg};
 use crate::placeholders::global_names;
-use crate::runtime::{rt_int, rt_set_slot, rt_slot, small, special};
+use crate::runtime::{rt_int, rt_set_slot, rt_shared_slot, rt_slot, small, special};
 use crate::send::activate_method;
 use crate::traits::{CompileRequest, NullHost};
+use crate::transactions::Mode;
 use crate::{Interpreter, VmError};
 
 type Out = Result<PrimResult, VmError>;
@@ -36,8 +37,17 @@ fn global_index(interp: &Interpreter, heap: &Heap, key: Oop) -> Result<Option<us
     Ok(None)
 }
 
-/// `SystemDictionary >> primAt:`.
-pub fn global_at(
+/// `SystemDictionary >> primAt:`, in mode `M` (ADR-019 C.1, C.11; §16.3, §3.4): the globals
+/// table is code metadata — changed only by code modification behind a world stop, which inside
+/// an attempt B.10's epoch compare covers — and is read with trusted loads; the binding's `VALUE`
+/// is read through the mode (`rt_shared_slot`). A sealed binding (tag 1, every binding after the
+/// boot phase seals them, ADR-014) is immutable, a plain load (C.9); a `var` binding (region 0:
+/// the boot phase's, a hand-built image's) is a shared location — `Plain`'s ordinary protocol,
+/// which never observes a commit in part (D.2), and inside an attempt the attempt's view, its own
+/// redo first (D.3). In round 1 the mode's read of it is one sequentially consistent load,
+/// untracked, until WS-T2.2 brings the binding under its inline orec (ADR-019 R, D.7), which then
+/// records the read with no change here.
+pub fn global_at<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -53,11 +63,19 @@ pub fn global_at(
     let globals = special(heap, interp, special_objects::GLOBALS)?;
     let bindings = rt_slot(heap, globals, globals_table::BINDINGS)?;
     let binding = rt_slot(heap, bindings, i)?;
-    Ok(PrimResult::Return(rt_slot(
+    let read = rt_shared_slot(
+        &mut M::access(&mut process.attempt),
+        &interp.authority,
         heap,
         binding,
         global_binding::VALUE,
-    )?))
+    );
+    match read {
+        Ok(value) => Ok(PrimResult::Return(value)),
+        Err(AccessFault::NoSuchSlot) => Err(VmError::Layout("global binding")),
+        // A conflict retries the attempt (ADR-019 B.6), through `raise_fault`.
+        Err(f) => Ok(fault(interp, heap, process, call, f)),
+    }
 }
 
 /// `SystemDictionary >> at:put:` (§1.10, §28.3; ADR-014 §3): binds a new global or rebinds an
@@ -400,6 +418,9 @@ pub fn global_keys(
     ))
 }
 
+/// The bytes of a String argument, read with the process's authority in its own mode (ADR-019
+/// C.11: the attempt's inside one — `compilerWarnings` is a diagnostic that runs there —, though
+/// byte objects are read plainly in every mode until WS-T2.2 and WS-A9.4).
 fn string_arg(
     interp: &mut Interpreter,
     heap: &Heap,
@@ -408,7 +429,7 @@ fn string_arg(
 ) -> Result<Vec<u8>, AccessFault> {
     for _ in 0..2 {
         match read_bytes(
-            &mut Plain,
+            &mut crate::transactions::InAttempt::access(&mut process.attempt),
             &interp.authority,
             &mut process.authority,
             heap,
