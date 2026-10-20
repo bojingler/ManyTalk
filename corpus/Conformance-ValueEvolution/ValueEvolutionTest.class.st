@@ -7,7 +7,7 @@ ordinary application computation: it constructs replacements through the new des
 completion, installs them with ordinary stores, may stop half way, and must handle key
 collisions and changed domains itself. Tests that rebind the global restore it in an ensure:
 block. Stage 5 adds F-34.3-124: the same migration inside Transaction atomic: is all or nothing
-(ADR-019 C.8), a skeleton of WS-D5's round 1 that skips until WS-T1.2 with WS-T2.1."
+(ADR-019 C.8), written by WS-D5 in round 1 and running since WS-T1.2 with WS-T2.1."
 Class {
 	#name : #ValueEvolutionTest,
 	#superclass : #TestCase,
@@ -248,7 +248,6 @@ ValueEvolutionTest >> testTransactionalReplacementRollsBackManagedState [
 	SharedDictionary with a value of the new version and then fails: every replacement is undone,
 	both containers hold the old values, and those keep their class. The same migration in a
 	transaction that commits replaces them all."
-	self skip: 'needs WS-T1.2, WS-T2.1 (ADR-019 R)'.
 	newVersion := self declareNextVersion.
 	owned := Dictionary new.
 	shared := SharedDictionary new: 4.

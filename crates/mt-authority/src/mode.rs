@@ -28,10 +28,12 @@
 //! brings region 0 and `var` bindings under their orecs there without editing the barrier. `Plain`
 //! holds no reference to an attempt, so no ordinary access can test one.
 //!
-//! **The attempt's mode in round 1** (slice WS-T1.1): its owned-write hook undo-logs; its shared
-//! read is `Plain`'s, untracked, and its shared write is refused before effect with
-//! `AccessFault::TransactionEffect` — region 0 until WS-T2.2, cells until WS-T1.2, which bring TL2
-//! inside attempts — but for an object the attempt allocated itself.
+//! **The attempt's mode in round 1** (slices WS-T1.1, WS-T1.2): its owned-write hook undo-logs;
+//! a `SharedStorage` cell is read and written through TL2 ([`crate::tm::Tx::read`] and
+//! [`crate::tm::Tx::write`], WS-T1.2), whose [`ModeFault::Conflict`] retries the attempt; a
+//! region-0 slot is read with `Plain`'s load, untracked, and its write is refused before effect
+//! with `AccessFault::TransactionEffect` until WS-T2.2, but for an object the attempt allocated
+//! itself.
 
 use mt_core::Oop;
 use mt_heap::Heap;
@@ -53,7 +55,9 @@ pub enum ModeFault {
     /// of round 1 (`AccessFault::TransactionEffect`: region-0 writes until WS-T2.2, R).
     Access(AccessFault),
     /// The attempt must retry (B.6): internal conflict recovery, never an application exception
-    /// (§16.5). Only an attempt's mode answers it.
+    /// (§16.5). Only an attempt's mode answers it. Its callers hand it to the attempt's retry
+    /// (`Interpreter::retry_attempt`, WS-T1.2): the shared primitives directly, the barrier as
+    /// [`AccessFault::Conflict`], which the interpreter's `raise_fault` turns into the retry.
     Conflict(Conflict),
 }
 

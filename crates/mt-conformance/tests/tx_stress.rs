@@ -32,12 +32,16 @@
 //!   `Unlocked(saved + 1)`, and must find an attempt accepting `y` after the borrow beside `x`
 //!   before it — the case `return_exclusive`'s `max(GVC, saved) + 1` closes.
 //!
-//! What needs `Transaction atomic:` moves to WS-T1.2 with it: the in-image legs
+//! What needs `Transaction atomic:` came with WS-T1.2: the in-image legs
 //! (`TransactionLitmusTest >> testOrdinaryReadersNeverSeeAPartialCommit`, `testZombieNeverRuns`
-//! scripted and under the soak), attempts preempted by the executor itself rather than by these
-//! harnesses, the retry transition's backoff, and the conflicts' path through the shared
-//! primitives (`sharedAt`, `sharedAtPut` in an attempt). The legs over stripes and `var` bindings
-//! are WS-T2.2's, the shared-region grant cases WS-A9.4's.
+//! scripted and unscripted, run by `manytalk test` under both executors and the soak) and, here,
+//! the executor-level legs (`executor_*`): Smalltalk workloads of `Transaction atomic:` in
+//! processes the executor runs ([`tm_support::ExecSession`]) — preempted by the executor itself,
+//! on several workers under the parallel one, conflicting through the shared primitives
+//! (`sharedAt`, `sharedAtPut` in an attempt) and retrying with the backoff — over the isolation
+//! and opacity invariants, counting the attempts the session's id counter issued to show the
+//! retries happened. The legs over stripes and `var` bindings are WS-T2.2's, the shared-region
+//! grant cases WS-A9.4's.
 //!
 //! The matrix has no row for these (they are exit tests, not §34.3 bullets), so they carry no
 //! `// conforms:` comment.
@@ -56,8 +60,8 @@ use mt_heap::{Heap, RootSet, Roots};
 use mt_interp::World;
 use mt_process::attempt::Attempt;
 use tm_support::{
-    AttemptRoots, Body, Session, any_held, attempt, cell, int, orec, poll, retry, run_threads,
-    scaled, small, tx,
+    AttemptRoots, Body, ExecSession, Executors, Session, any_held, attempt, cell, int, orec, poll,
+    retry, run_threads, scaled, small, tx,
 };
 
 /// The two cells that keep `x + y = 0`.
@@ -1075,4 +1079,144 @@ fn step_interleaved_read_only_attempts_see_an_exclusive_borrow_whole() {
         m4.violations > 0,
         "the negative control must find a borrow seen in part: {m4:?}"
     );
+}
+
+/// The executors the executor-level legs run under (slice WS-T1.2): three seeds of the
+/// reference executor and the parallel executor with four workers.
+const EXECUTORS: [Executors; 4] = [
+    Executors::Reference(1),
+    Executors::Reference(2),
+    Executors::Reference(3),
+    Executors::Parallel(4),
+];
+
+/// The isolation workload of the executor-level legs (§3.4): `writers` processes commit
+/// `commits` increasing values each into cells 1 and 2 by one `Transaction atomic:` — a
+/// read-modify-write, so that they conflict —, while `readers` processes read cell 1 and then
+/// cell 2 ordinarily `reads` times and count a pair whose second value is below the first: a
+/// commit seen in part. Answers `{ torn pairs. cell 1. cell 2 }`.
+fn isolation_workload(writers: u64, readers: u64, commits: u64, reads: u64) -> String {
+    format!(
+        "| cells writers readers torn | \
+         cells := SharedStorage size: 3 initial: 0. \
+         writers := (1 to: {writers}) collect: [ :w | \
+             [ [ (cells at: 3) = 0 ] whileTrue: [ Processor yield ]. \
+               1 to: {commits} do: [ :k | Transaction atomic: [ | next | \
+                   next := (cells at: 1) + 1. cells at: 1 put: next. cells at: 2 put: next ] ]. \
+               0 ] future ]. \
+         readers := (1 to: {readers}) collect: [ :r | \
+             [ | var count | count := 0. \
+               [ (cells at: 3) = 0 ] whileTrue: [ Processor yield ]. \
+               1 to: {reads} do: [ :k | | first second | \
+                   first := cells at: 1. second := cells at: 2. \
+                   second < first ifTrue: [ count := count + 1 ] ]. \
+               count ] future ]. \
+         cells at: 3 put: 1. \
+         writers do: [ :each | each value ]. \
+         torn := readers inject: 0 into: [ :sum :each | sum + each value ]. \
+         Array with: torn with: (cells at: 1) with: (cells at: 2)"
+    )
+}
+
+/// The opacity workload of the executor-level legs (§16.3, B.9): `writers` processes move one
+/// unit from cell 2 to cell 1 `attempts` times each by `Transaction atomic:`, keeping
+/// `x + y = 0`; `readers` processes run `attempts` read-only transactions each that read `x`,
+/// yield and read `y` and signal an Error from a live attempt that sees another sum — which would
+/// cross the boundary and be counted. Answers `{ violations. x + y. x }`.
+fn opacity_workload(writers: u64, readers: u64, attempts: u64) -> String {
+    format!(
+        "| cells writers readers var violations | \
+         cells := SharedStorage size: 3 initial: 0. \
+         writers := (1 to: {writers}) collect: [ :w | \
+             [ [ (cells at: 3) = 0 ] whileTrue: [ Processor yield ]. \
+               1 to: {attempts} do: [ :k | Transaction atomic: [ \
+                   cells at: 1 put: (cells at: 1) + 1. cells at: 2 put: (cells at: 2) - 1 ] ]. \
+               0 ] future ]. \
+         readers := (1 to: {readers}) collect: [ :r | \
+             [ | var count | count := 0. \
+               [ (cells at: 3) = 0 ] whileTrue: [ Processor yield ]. \
+               1 to: {attempts} do: [ :k | \
+                   [ Transaction atomic: [ | x y | \
+                       x := cells at: 1. Processor yield. y := cells at: 2. \
+                       x + y = 0 ifFalse: [ Error signal: 'zombie' ] ] ] \
+                       on: Error do: [ :e | count := count + 1. e return: nil ] ]. \
+               count ] future ]. \
+         cells at: 3 put: 1. \
+         writers do: [ :each | each value ]. \
+         violations := 0. \
+         readers do: [ :each | violations := violations + each value ]. \
+         Array with: violations with: (cells at: 1) + (cells at: 2) with: (cells at: 1)"
+    )
+}
+
+#[test]
+fn executor_readers_never_see_a_partial_commit() {
+    // §3.4, ADR-019 D.2, D.5, Q.4 through the executor (slice WS-T1.2): four writer processes
+    // commit increasing values into two cells by `Transaction atomic:` while four ordinary readers
+    // read them in turn, under three seeds of the reference executor — which preempts the attempts
+    // between steps — and under the parallel executor: no pair is seen in part, every commit lands
+    // once, and the writers' conflicts through `sharedAt` and `sharedAtPut` retried (the session's
+    // counter issued more attempts than there were transactions).
+    let (writers, commits) = (4, scaled(20));
+    let mut retries = 0;
+    for executors in EXECUTORS {
+        let mut s = ExecSession::open(executors);
+        let mark = s.attempt_mark();
+        let seen = s.ints(&isolation_workload(writers, 4, commits, scaled(200)));
+        let attempts = s.attempts_since(mark);
+        assert_eq!(seen[0], 0, "{executors:?}: a reader saw a commit in part");
+        let total = (writers * commits) as i64;
+        assert_eq!(
+            (seen[1], seen[2]),
+            (total, total),
+            "{executors:?}: every commit landed once"
+        );
+        assert!(attempts >= writers * commits, "{executors:?}");
+        retries += attempts - writers * commits;
+    }
+    assert!(retries > 0, "the writers conflicted and retried");
+}
+
+#[test]
+fn executor_live_attempts_never_see_an_inconsistent_snapshot() {
+    // §16.3, ADR-019 B.9, D.3, Q.4 through the executor (WS-T1.2; testZombieNeverRuns unscripted):
+    // four writers keep x + y = 0 by transactions while four readers check it inside attempts that
+    // yield between their reads, under both executors: no live attempt sees another sum, the sum
+    // stays 0, every writer's commit lands, and reads that could not be made consistent retried.
+    let (writers, readers, attempts) = (4, 4, scaled(20));
+    let mut retries = 0;
+    for executors in EXECUTORS {
+        let mut s = ExecSession::open(executors);
+        let mark = s.attempt_mark();
+        let seen = s.ints(&opacity_workload(writers, readers, attempts));
+        let made = s.attempts_since(mark);
+        assert_eq!(seen[0], 0, "{executors:?}: a live attempt saw x + y ~= 0");
+        assert_eq!(seen[1], 0, "{executors:?}: the sum");
+        assert_eq!(seen[2], (writers * attempts) as i64, "{executors:?}");
+        let transactions = (writers + readers) * attempts;
+        assert!(made >= transactions, "{executors:?}");
+        retries += made - transactions;
+    }
+    assert!(retries > 0, "attempts retried");
+}
+
+#[test]
+fn executor_attempts_keep_isolation_and_opacity_under_collector_stress() {
+    // The two workloads, smaller, with the collector moving everything under the live attempts —
+    // their records, read sets and redo buffers are roots, the chunks of retried attempts are
+    // discarded (ADR-019 M, B.7) —: at every allocation under the reference executor, at every
+    // seventh of each worker under the parallel one.
+    for executors in [Executors::Reference(4), Executors::Parallel(4)] {
+        let mut s = ExecSession::open(executors);
+        match executors {
+            Executors::Reference(_) => s.heap.set_gc_stress(true),
+            Executors::Parallel(_) => s.heap.set_gc_stress_every(7),
+        }
+        let isolation = s.ints(&isolation_workload(3, 2, 5, 20));
+        assert_eq!(isolation, [0, 15, 15], "{executors:?}");
+        let opacity = s.ints(&opacity_workload(2, 2, 5));
+        assert_eq!(opacity, [0, 0, 10], "{executors:?}");
+        s.heap.set_gc_stress(false);
+        s.heap.set_gc_stress_every(0);
+    }
 }

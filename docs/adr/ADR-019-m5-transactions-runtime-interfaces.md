@@ -2773,3 +2773,87 @@ skipped, under each executor; the stage-4 gate's 188 rows passing; `Conformance-
 `AwaitAccessTest`, `BorrowTest`, `PrimitiveBarrierTest`, `TransactionTest`, `HandOverTest` and
 `Conformance-Transactions` over 100 parallel seeds; F-34.3-002 and F-34.3-010 (WS-T1.1's) and
 F-34.3-215 to F-34.3-218 recorded as passing.
+
+
+## Implementation notes (WS-T1.2, 2026-10-20)
+
+Slice WS-T1.2 joins WS-T1.1's attempts and WS-T2.1's TL2 (B.5 step 3, B.6, B.9, C.8, C.10,
+D.3–D.5). `AttemptAccess` reads a `SharedStorage` cell through `tm::Tx::read` and buffers a write
+through `Tx::write` over the record's age, read version, read set and redo buffer; the holder of an
+exclusive ordinary grant reads its `Granted` cells without a read-set entry and writes them in
+place under the undo log (C.2). The rows `sharedAt` and `sharedAtPut` carry their `InAttempt`
+instantiations as `fun_in_attempt`, and T1.1's refusal of cell writes is gone; region 0 keeps
+round 1's rule until WS-T2.2. `atomicRun` samples `rv` with `tm::read_version`. The boundary
+commits through `Tx::commit`, with B.10's call site just before it
+(`Interpreter::commit_code_epoch`, answering `true` until WS-T1.3). `Interpreter::retry_attempt`
+drops the frames above the boundary without their `ensure:` and `ifCurtailed:` blocks, rolls back
+and turns the frame into its `Retry` phase, outside any attempt; the frame then arrives at
+`#atomicRetrying`, delivers a pending cancellation at every later step, backs off
+(`backoff_yields`: min(2^k, 64) `Step::Yield`s for the k-th consecutive retry), waits through the
+`RetryWaitHook` for `RetryWait::Grants` and begins the next attempt — a fresh id and
+`Process.epoch`, the same age, `retries + 1`, `rv` and the entry checkpoint taken again, no new
+reservation. A retry comes from a failed commit (D.5), a read whose extension failed (D.3) and
+`Export::Retry` (L.3).
+
+Where the record left room:
+
+- **A.4.** `AtomicPhase::Retry` carries `age`, `retries` and `yields` (`Option<u8>`, `None` until
+  the arrival at `#atomicRetrying` has passed) beside `wait`: the rollback drops the record, so the
+  phase carries what the transaction keeps across its attempts. `NativeKind` stays 48 bytes; no
+  heap or image layout changes.
+- **A.5.** A conflict reaches the barrier's callers as the new `AccessFault::Conflict(Conflict)`,
+  which `raise_fault` turns into the retry, rather than as a new `Denied` variant; M5.0's
+  provisional mapping to `Denied::Retry` is gone. `mt-facilities`' `mode_failed` gains the
+  conflict arm (WS-A9's file).
+- **B.6, the retry point.** The arrival at `#atomicRetrying` comes before the cancellation check,
+  and a hold of the boundary frame is no cancellation point (the request wakes the held process,
+  which holds again): a request recorded at `#atomicBeforeCommit` is delivered at
+  `#atomicRetrying`, which answers WS-D5's open question on F-34.3-009.
+- **B.6, a cancelled attempt.** A conflict met while a cancellation delivered inside the attempt
+  unwinds its in-scope cleanups does not retry, since a retry would erase the delivered request
+  (§17.3): the attempt is rolled back and the cancellation goes on below the boundary, as B.7 ends a
+  cancelled attempt.
+- **The shared primitives.** `mt_facilities::shared::at_in`, `at_put_in` and `await_in` are generic
+  over `transactions::Mode` and build the mode's access over `process.attempt` at the access
+  itself: taking the record out across the whole primitive would lose its quota charges,
+  `materialise`'s choice of `outside_attempt` and `begin_signal`'s logging while the primitive
+  signals or arrives at a checkpoint.
+- **WS-D5's tests.** The tasks of F-34.3-009 and F-34.3-155 write back the cell they read: a
+  read-only attempt commits at its read version without validation (D.5) and is serialized before
+  the conflicting write, so it never retried. `docs/conformance.md`'s harness pattern says so.
+- `tm.rs` (WS-T2's file) changed in its documentation only.
+
+For WS-T1.3: fill in `commit_code_epoch`, and add the send, backward-jump and sealed-read
+comparisons of B.10, each calling `retry_attempt(heap, process, RetryWait::None)`; a process at
+its retry point has no attempt record, so `attemptsSnapshot` reads the boundary's `Retry` phase to
+report it; the gate must refuse `leaseReturn` inside an attempt, since the in-place writes of a
+holder's `Granted` cells rely on the grant outliving the attempt. For WS-T2.2: `Location::Slot`
+in `read_shared` and `write_shared` moves to `Tx` calls; a barrier caller that swallows its faults
+(`Err(_) => fail()`) must pass `AccessFault::Conflict` on to `raise_fault`; the stripe table is
+installed before the first commit. For WS-A9's in-attempt form (I.3): replace `await_in`'s `txn`
+branch — `AccessSuspended` at once, otherwise
+`Ok(PrimResult::Control(interp.retry_attempt(heap, process, RetryWait::Grants(storage))))` —,
+register `await_in::<InAttempt>` as the waiting forms' `fun_in_attempt`, and install a
+`RetryWaitHook` with `Interpreter::set_retry_wait`: it is called at the retry point after the
+backoff, outside any attempt, each time the frame is stepped until it answers `None`, and checks
+the grants and registers on the suspending leases' `waiters` under the tables' lock, answering
+`Some(reason)` to park. `RetryWait::Grants` carries no read or write flag; the form may need one.
+
+**Verification.** `scripts/check.sh` green; 1011 SUnit tests, 954 passing and 57 skipped, under
+each executor with identical per-test outcomes (base 1000, 931, 69): twelve tests unskipped, twelve
+new, and `TransactionTest >> testSharedCellWritesAreRefusedBeforeEffectInRoundOne` replaced by a
+commit-and-abort test of cell writes. The new and unskipped tests under `MANYTALK_GC_STRESS` 17 in
+both executors, 1 under the reference executor and 3 under the parallel one with four workers;
+over 100 parallel seeds, and the interleaving rows over reference seeds 1..300 of
+`Conformance-Transactions`, `Conformance-SafeCallables` and `Conformance-ValueEvolution`;
+`tx_stress`, `shared_cells` and `tx_rows` in a release build 20 runs in 20, `mt-interp`'s
+`transactions` and `executor` 10 in 10; the `Plain` benchmark within noise (medians 3305 ms on the
+base and 3283 ms on the slice, at load 4 to 5).
+At the merge (integrator), with `main` unmoved since the slice's base: the same counts under each
+executor; the stage-4 gate's 188 rows passing; `Conformance-SharedAccess`, `AwaitAccessTest`,
+`TransactionTest`, `TransactionLitmusTest`, `HandOverTest`, `Conformance-Transactions`,
+`Conformance-SafeCallables` and `Conformance-ValueEvolution` over 100 parallel seeds and the
+interleaving packages over 100 reference seeds, no seed failing; the release runs of `tx_stress`,
+`shared_cells`, `tx_rows`, `transactions` and `executor` green; F-34.3-008, F-34.3-009,
+F-34.3-014, F-34.3-090, F-34.3-124, F-34.3-155, F-34.3-195, F-34.3-198 and R-17.2-01 recorded as
+passing.

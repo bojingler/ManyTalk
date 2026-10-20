@@ -14,10 +14,12 @@ cell unchanged (§4.14.2).
 Creation: SharedStorage class >> managedSize:initial: answers the owner-bound
 SharedStorageControl of a storage whose cells all hold the validated initial value;
 size:initial: answers its read-write reference (sharedStorageCreate). Discipline (ADR-011 H.2):
-one cell access is atomic, a compound operation over several cells is not until atomic: (M5);
-SharedDictionary (one writer by convention) and SharedQueue (one producer, one consumer, by
-construction) build on me and state their disciplines in their class comments (M2 corpus
-stream). Writing inside a transaction is a TransactionEffectError until M5."
+one cell access is atomic, a compound operation over several cells only inside Transaction
+atomic: (M5); SharedDictionary (one writer by convention) and SharedQueue (one producer, one
+consumer, by construction) build on me and state their disciplines in their class comments (M2
+corpus stream). Inside a transaction a cell is read in the transaction's consistent view and
+written at its commit, which publishes all of its writes at once (ADR-019 D.3-D.5; slice
+WS-T1.2); creating a storage there is a TransactionEffectError."
 Class {
 	#name : #SharedStorage,
 	#superclass : #IdentityObject,

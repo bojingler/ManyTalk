@@ -8,8 +8,9 @@ schema; values the attempt built copied out with their class, equality and hash,
 its chunks kept, a value nested beyond the copy's bound delivered descriptively (L.3); a
 projection of the attempt's identity graph whole after a collection; and, in the fault-injection
 build, the reserved TransactionFailure delivered under encoding and reconstruction exhaustion
-(L.7) over owned state — X-27.6.10-03's row tests also write a shared cell and wait for WS-T1.2 —
-with the tag, the origin and the packed minimal record, the next transaction reserving anew.
+(L.7) over owned state — X-27.6.10-03's row tests write a shared cell as well — with the tag, the
+origin and the packed minimal record, the next transaction reserving anew, and a descriptive
+delivery's TransactionFailure that cannot be allocated delivering the reservation too.
 The fixtures are TransactionSchemalessErrorFixture, TransactionSchemalessFailureFixture (a
 schemaless non-Error whose default action ends the process: it crosses through its unwind before
 WS-T1.3, as every exception but an unforwarded Warning or Notification afterwards) and

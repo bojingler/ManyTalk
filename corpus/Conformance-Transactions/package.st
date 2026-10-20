@@ -15,15 +15,17 @@ and ConformanceCleanupFailure its fixtures.
 Logs are written outside attempts — a write inside one is tentative and leaves with it —, and
 what a discarded attempt saw is read from checkpoint arrivals, which no rollback removes. Retries
 are forced either by a script holding an attempt at #atomicBeforeCommit while the test writes a
-cell it read (the commit fails validation) or by an attempt reading a cell again after the test
-wrote it (the read-version extension fails inside the body); retried attempts arrive again at
+cell it read (the commit fails validation — an attempt that writes a shared cell: a read-only
+attempt commits at its read version without validation, ADR-019 D.5) or by an attempt reading a
+cell again after the test wrote it (the read-version extension fails inside the body); retried
+attempts arrive again at
 every checkpoint, so scripts bind arrivals by occurrence (ADR-018 I). The interleaving rows
 (F-34.3-009, -014, -090, -195, -198, R-17.2-01) are one method per scripted order, each with a
 ScheduleScript named after its order, binding the runtime-internal checkpoints of ADR-019 P.
 
-WS-D5 wrote them in its round 1 (ADR-019 R) as the specification demands; each skips until the
-slices it names merge: WS-T1.1 (attempts over owner-only state), WS-T1.2 with WS-T2.1 (TL2 over
-SharedStorage cells inside attempts and the retry), WS-T1.3 (the effect gate, the boundary's
-interception of Warning and Notification and the Transcript's deferral) and WS-X1.1 (failure
-export and reconstruction; F-34.3-196 runs since it)."
+WS-D5 wrote them in its round 1 (ADR-019 R) as the specification demands; each skipped until the
+slices it names merged. Those of WS-T1.1 (attempts over owner-only state), of WS-T1.2 with
+WS-T2.1 (TL2 over SharedStorage cells inside attempts and the retry) and of WS-X1.1 (failure
+export and reconstruction) run; the others skip until WS-T1.3 (the effect gate, the boundary's
+interception of Warning and Notification and the Transcript's deferral)."
 Package { #name : #'Conformance-Transactions', #requires : [ #SUnit, #'Kernel-Transactions', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Transfer' ] }

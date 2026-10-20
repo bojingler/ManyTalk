@@ -679,6 +679,13 @@ impl Interpreter {
                     )
                     .unwrap_or(Step::Error(VmError::MissingClass("TransactionEffectError")));
             }
+            // ADR-019 B.6, B.9 (WS-T1.2): an attempt's access that could not be made consistent
+            // retries the attempt — internal conflict recovery, never a signal, so no handler,
+            // `ensure:` block or default action of the discarded attempt runs (§16.5) — instead
+            // of re-executing the access as a refill would.
+            AccessFault::Conflict(_) => {
+                return self.retry_attempt(heap, process, mt_process::RetryWait::None);
+            }
         };
         self.signal_well_known(heap, process, position, message, completion)
     }

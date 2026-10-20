@@ -9,13 +9,22 @@ attempt's fresh objects kept by the commit (§2.5, F-34.3-008); the in-scope cle
 tentatively and are rolled back with the rest (§17.5); a cancellation delivered inside, which
 rolls back and goes on below; a process that ends fatally inside, rolled back by its settlement
 (a borrower's writes undone for the lender, B.7); holds at the boundary's checkpoints, which
-resume the frame after what it did; and round 1's staged limitations, refused before effect with
-TransactionEffectError: region-0 writes (var class variables, class-side var slots; WS-T2.2) and
-SharedStorage cell writes (WS-T1.2), whose reads stay plain. The retry, forced conflicts and code
-changes (WS-T1.2, T1.3), the effect gate, isActive, afterCommit: and the boundary's treatment of a
-Warning or Notification (WS-T1.3) are not built yet; their tests here skip, naming the slice.
-Assertions run after the transaction, not inside it: a failed assertion is a TestFailure, which
-in round 1 ends its search at the boundary."
+resume the frame after what it did; and round 1's staged limitation, refused before effect with
+TransactionEffectError: region-0 writes (var class variables, class-side var slots; WS-T2.2),
+whose reads stay plain. Slice WS-T1.2 adds SharedStorage cells through TL2 (writes buffered for
+the commit, which publishes them together; none published by an abort, none visible to another
+process before the commit; ADR-019 D.3-D.5) and the internal retry (B.6): retries forced by
+scripts — a commit that fails its validation after the test wrote a cell the attempt read, a
+read that cannot be made consistent —, the discarded attempt's frames dropped without their
+ensure: and ifCurtailed: blocks, cancellation delivered at the retry point, and a conflict met
+by a cleanup of a cancelled attempt, which keeps the cancellation. The retry's backoff and the
+age a retried attempt keeps are runtime state no Smalltalk protocol shows before
+RuntimeDiagnostics attempts (WS-T1.3): mt-interp's executor tests check them
+(crates/mt-interp/tests/transactions.rs). Code changes dooming attempts, the effect gate,
+isActive, afterCommit: and the boundary's treatment of a Warning or Notification (WS-T1.3) are
+not built yet; their tests here skip, naming the slice. Assertions run after the transaction,
+not inside it: a failed assertion is a TestFailure, which in round 1 ends its search at the
+boundary."
 Class {
 	#name : #TransactionTest,
 	#superclass : #TestCase,
@@ -99,8 +108,9 @@ TransactionTest >> testAnAbortRestoresOwnedStateAndReconstructsTheError [
 
 { #category : #tests }
 TransactionTest >> testRetryStartsFromZeroSuccessLeavesOneFinalAbortLeavesZero [
-	"§17.2's example (R-17.2-01), its success and final-abort legs (the retry leg is WS-T1.2's):
-	assignments inside a transaction are transactional even for a variable declared outside."
+	"§17.2's example (R-17.2-01), its success and final-abort legs (the retry leg, scripted, is
+	ConformanceRollbackTest >> testEveryForcedRetryRestartsFromZero): assignments inside a
+	transaction are transactional even for a variable declared outside."
 	| var attempts |
 	attempts := 0.
 	Transaction atomic: [ attempts := attempts + 1 ].
@@ -430,18 +440,56 @@ TransactionTest >> testRegionZeroWritesAreRefusedBeforeEffectInRoundOne [
 ]
 
 { #category : #tests }
-TransactionTest >> testSharedCellWritesAreRefusedBeforeEffectInRoundOne [
-	"Slice WS-T1.1's staged limitation: inside a transaction at:put: on a SharedReference is refused
-	before effect with TransactionEffectError naming WS-T1.2, the cell unchanged; at: reads the
-	cell, untracked."
-	| storage refused |
+TransactionTest >> testSharedCellWritesCommitTogetherAndAnAbortPublishesNone [
+	"ADR-019 D.3–D.5 (WS-T1.2): inside a transaction at:put: on a SharedReference is buffered for
+	the commit — a read inside answers the attempt's own write — and the commit publishes every
+	write; an aborted transaction publishes none, and the outside handler meets the cells as they
+	were. A write through a read-only reference fails before effect inside as outside, crossing
+	as an OwnershipError."
+	| storage inside received |
 	storage := SharedStorage size: 2 initial: 0.
-	storage at: 2 put: 7.
-	refused := [ Transaction atomic: [ storage at: 1 put: 5 ] ]
-		on: TransactionEffectError do: [ :e | e messageText ].
-	self assert: (refused includesSubstring: 'WS-T1.2').
-	self assert: 0 equals: (storage at: 1).
-	self assert: 7 equals: (Transaction atomic: [ storage at: 2 ])
+	inside := Transaction atomic: [
+		storage at: 1 put: 5.
+		storage at: 2 put: (storage at: 1) + 1.
+		Array with: (storage at: 1) with: (storage at: 2) ].
+	self assert: #(5 6) equals: inside.
+	self assert: 5 equals: (storage at: 1).
+	self assert: 6 equals: (storage at: 2).
+	received := [ Transaction atomic: [
+			storage at: 1 put: 50.
+			storage at: 2 put: 60.
+			Error signal: (storage at: 1) printString , ' ' , (storage at: 2) printString ] ]
+		on: Error do: [ :e | e messageText ].
+	self assert: '50 60' equals: received.
+	self assert: 5 equals: (storage at: 1).
+	self assert: 6 equals: (storage at: 2).
+	self should: [ Transaction atomic: [ storage readOnly at: 1 put: 7 ] ] raise: OwnershipError.
+	self assert: 5 equals: (storage at: 1)
+]
+
+{ #category : #tests }
+TransactionTest >> testAnotherProcessSeesNoWriteBeforeTheCommit [
+	"ADR-019 D.4–D.5 (WS-T1.2; §3.4, §16.1): an attempt's shared writes wait in its redo buffer, so
+	while it is held at #atomicBeforeCommit another process reads the cells as they were; the
+	commit then publishes both."
+	| storage script var seen var holder |
+	storage := SharedStorage size: 2 initial: 0.
+	script := ScheduleScript named: #uncommittedWrites.
+	script checkpoint: #atomicBeforeCommit for: 'writer' occurrence: 1.
+	script checkpoint: #looked.
+	script order: #looked before: #atomicBeforeCommit.
+	self runSchedule: script during: [
+		holder := [
+			Processor activeProcess name: 'writer'.
+			Transaction atomic: [ storage at: 1 put: 8. storage at: 2 put: 9 ].
+			#done ] future.
+		Checkpoint await: #atomicBeforeCommit.
+		seen := Array with: (storage at: 1) with: (storage at: 2).
+		Checkpoint reach: #looked.
+		self assert: #done equals: holder value ].
+	self assert: #(0 0) equals: seen.
+	self assert: 8 equals: (storage at: 1).
+	self assert: 9 equals: (storage at: 2)
 ]
 
 { #category : #tests }
@@ -450,10 +498,150 @@ TransactionTest >> testAWarningInsideStaysInside [
 	self skip: 'needs WS-T1.3 (ADR-019 L.1: the boundary''s treatment of Warning and Notification, with the Transcript''s deferral)'
 ]
 
+{ #category : #fixture }
+TransactionTest >> arrivalsAt: aSymbol [
+	"How many times the checkpoint aSymbol was passed since the test began, by any process: an
+	arrival is recorded and never rolled back (ADR-019 B.8, P), so it counts what discarded
+	attempts did too."
+	^ RuntimeDiagnostics checkpointTrace count: [ :each | each == aSymbol ]
+]
+
 { #category : #tests }
 TransactionTest >> testAConflictRetriesTheTransaction [
-	"§16.5, ADR-019 B.6: a failed commit retries the attempt from its start, internally."
-	self skip: 'needs WS-T1.2 (ADR-019 B.6: the retry, with WS-T2.1''s TL2 inside attempts)'
+	"§16.5, ADR-019 B.6, D.5 (WS-T1.2): a failed commit retries the attempt from its start,
+	internally. A process increments a shared counter inside a transaction and is held at
+	#atomicBeforeCommit; the test writes the counter meanwhile; released, the commit fails its
+	validation, the attempt is rolled back — its owned write undone — and the block runs again
+	from its start against the new value and commits. No exception reaches the process, inside
+	the transaction or around it: only the runtime's checkpoints show the retry."
+	| counter script var answer var holder |
+	counter := SharedStorage size: 1 initial: 0.
+	script := ScheduleScript named: #conflictRetries.
+	script checkpoint: #atomicBeforeCommit for: 'incrementer' occurrence: 1.
+	script checkpoint: #conflictWritten.
+	script order: #conflictWritten before: #atomicBeforeCommit.
+	script checkpoint: #atomicEntered for: 'incrementer' occurrence: 2.
+	self runSchedule: script during: [
+		holder := [ | owned |
+			Processor activeProcess name: 'incrementer'.
+			owned := Array with: 0.
+			[ Transaction atomic: [
+				owned at: 1 put: (owned at: 1) + 1.
+				Checkpoint reach: #incrementing.
+				counter at: 1 put: (counter at: 1) + 1.
+				owned at: 1 ] ]
+				on: Error do: [ :e | e return: #exception ] ] future.
+		Checkpoint await: #atomicBeforeCommit.
+		counter at: 1 put: 10.
+		Checkpoint reach: #conflictWritten.
+		answer := holder value ].
+	self assert: 1 equals: answer.
+	self assert: 11 equals: (counter at: 1).
+	self assert: 2 equals: (self arrivalsAt: #incrementing).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
+]
+
+{ #category : #tests }
+TransactionTest >> testARetryRunsNoCleanupOfTheDiscardedAttempt [
+	"§16.5 ('It is not an application exception and does not itself run application ensure:
+	blocks'), ADR-019 B.6 step 1, D.3 (WS-T1.2): an attempt reads a shared cell inside an
+	ensure: and an ifCurtailed: block and is held there; the test writes the cell; released, the
+	attempt reads it again, its read version cannot be extended and it retries at once — its
+	frames dropped without either cleanup —; the second attempt completes both blocks normally,
+	so ensure: runs once and ifCurtailed: never."
+	| cell script var holder |
+	cell := SharedStorage size: 1 initial: 0.
+	script := ScheduleScript named: #retryDropsFrames.
+	script checkpoint: #protectedRead for: 'retrier' occurrence: 1.
+	script checkpoint: #cellWritten.
+	script order: #cellWritten before: #protectedRead.
+	self runSchedule: script during: [
+		holder := [
+			Processor activeProcess name: 'retrier'.
+			Transaction atomic: [
+				[ [ cell at: 1.
+				    Checkpoint reach: #protectedRead.
+				    cell at: 1 ]
+					ensure: [ Checkpoint reach: #ensureRan ] ]
+					ifCurtailed: [ Checkpoint reach: #curtailedRan ] ].
+			#done ] future.
+		Checkpoint await: #protectedRead.
+		cell at: 1 put: 1.
+		Checkpoint reach: #cellWritten.
+		self assert: #done equals: holder value ].
+	self assert: 2 equals: (self arrivalsAt: #protectedRead).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying).
+	self assert: 1 equals: (self arrivalsAt: #ensureRan).
+	self assert: 0 equals: (self arrivalsAt: #curtailedRan)
+]
+
+{ #category : #tests }
+TransactionTest >> testCancellationAtTheRetryPointEndsTheTransaction [
+	"ADR-019 B.6 step 3, P (WS-T1.2; §16.5, §8.7): the retry point is a cancellation point. A task's
+	attempt writes owned state, reads a shared cell and is held; the test writes the cell, so the
+	attempt's next read retries it, and the script holds it at #atomicRetrying, where the test
+	cancels the task: the request is delivered there, at the entry state — the outer ensure:
+	block, which runs below the boundary, finds the owned slot restored —, no further attempt
+	begins and the task ends cancelled."
+	| cell report script var task |
+	cell := SharedStorage size: 1 initial: 0.
+	report := SharedStorage size: 1 initial: nil.
+	script := ScheduleScript named: #cancelAtRetryPoint.
+	script checkpoint: #readOnce for: 'cancelled' occurrence: 1.
+	script checkpoint: #cellWritten.
+	script order: #cellWritten before: #readOnce.
+	script checkpoint: #atomicRetrying for: 'cancelled' occurrence: 1.
+	script checkpoint: #cancelRequested.
+	script order: #cancelRequested before: #atomicRetrying.
+	self runSchedule: script during: [
+		task := Task execute: [ | owned |
+			Processor activeProcess name: 'cancelled'.
+			owned := Array with: #entry.
+			[ Transaction atomic: [
+				owned at: 1 put: #tentative.
+				cell at: 1.
+				Checkpoint reach: #readOnce.
+				cell at: 1 ] ]
+				ensure: [ report at: 1 put: (owned at: 1) ] ].
+		Checkpoint await: #readOnce.
+		cell at: 1 put: 1.
+		Checkpoint reach: #cellWritten.
+		Checkpoint await: #atomicRetrying.
+		task cancel.
+		Checkpoint reach: #cancelRequested.
+		self assert: task observation awaitOutcome isCancelled ].
+	self assert: #entry equals: (report at: 1).
+	self assert: 1 equals: (self arrivalsAt: #atomicEntered).
+	self assert: 1 equals: (self arrivalsAt: #readOnce)
+]
+
+{ #category : #tests }
+TransactionTest >> testAConflictInACleanupOfACancelledAttemptKeepsTheCancellation [
+	"§17.3 ('Retry does not erase independently delivered cancellation'), §16.7.2, ADR-019 B.6,
+	B.7 (WS-T1.2): a cancellation delivered inside an attempt unwinds its in-scope cleanups; one
+	of them reads a shared cell the test wrote after the attempt read it, so the read cannot be
+	made consistent. The conflict does not retry the attempt, which would erase the delivered
+	request: the attempt is rolled back and the cancellation goes on below the boundary, where the
+	outer ensure: finds the entry state; no further attempt begins."
+	| cell report task |
+	cell := SharedStorage size: 1 initial: 0.
+	report := SharedStorage size: 1 initial: nil.
+	task := Task execute: [ | owned |
+		owned := Array with: #entry.
+		[ Transaction atomic: [
+			cell at: 1.
+			owned at: 1 put: #tentative.
+			[ Checkpoint reach: #spinning.
+			  [ true ] whileTrue: [ Processor yield ] ]
+				ensure: [ cell at: 1 ] ] ]
+			ensure: [ report at: 1 put: (owned at: 1) ] ].
+	Checkpoint await: #spinning.
+	cell at: 1 put: 1.
+	task cancel.
+	self assert: task observation awaitOutcome isCancelled.
+	self assert: #entry equals: (report at: 1).
+	self assert: 1 equals: (self arrivalsAt: #atomicEntered).
+	self assert: 0 equals: (self arrivalsAt: #atomicRetrying)
 ]
 
 { #category : #tests }

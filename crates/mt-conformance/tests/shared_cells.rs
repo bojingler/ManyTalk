@@ -18,7 +18,13 @@
 //! read-only attempts. Every orec operation is sequentially consistent, so the shapes hold for
 //! ordinary and transactional accesses alike (the spike's argument: `spikes/versioned-cell`,
 //! `RESULTS.md` "What was built"). The legs over shared-region slots and `var` bindings are
-//! WS-T2.2's and WS-A9.4's, the in-image `TransactionLitmusTest` WS-T1.2's.
+//! WS-T2.2's and WS-A9.4's.
+//!
+//! **Through the executor** (slice WS-T1.2): `executor_litmus_with_transactional_writers` runs MP
+//! and SB with commits of `Transaction atomic:` — and SB as two transactions, which
+//! serializability forbids to read both initial values — in processes the executor runs, under
+//! both executors; the in-image `TransactionLitmusTest` (`corpus/Kernel-Tests`) runs them with
+//! IRIW under `manytalk test` and the soak.
 
 mod tm_support;
 
@@ -632,5 +638,62 @@ fn independent_reads_of_transactional_writes_agree_on_one_order() {
                 "IRIW (transactional reads: {transactional}): the readers disagree on the order"
             );
         }
+    }
+}
+
+/// The litmus rounds of [`executor_litmus_with_transactional_writers`] as one doit: `rounds` of
+/// message passing — data and flag published by one commit, read ordinarily and inside a
+/// read-only attempt —, of store buffering with each write a commit, and of store buffering
+/// with each side's write and read one transaction. Answers the forbidden outcomes counted:
+/// `{ MP flag without data. SB both initial (commits). SB both initial (transactions) }`.
+fn litmus_workload(rounds: u64) -> String {
+    format!(
+        "| var mp var sb var serial | mp := 0. sb := 0. serial := 0. \
+         1 to: {rounds} do: [ :round | \
+             | cells writer ordinary transactional left right sides inside first second | \
+             cells := SharedStorage size: 3 initial: 0. \
+             writer := [ [ (cells at: 3) = 0 ] whileTrue: [ ]. \
+                 Transaction atomic: [ cells at: 1 put: 42. cells at: 2 put: 1 ]. 0 ] future. \
+             ordinary := [ [ (cells at: 3) = 0 ] whileTrue: [ ]. \
+                 (cells at: 2) = 1 ifTrue: [ cells at: 1 ] ifFalse: [ -1 ] ] future. \
+             transactional := [ [ (cells at: 3) = 0 ] whileTrue: [ ]. \
+                 Transaction atomic: [ (cells at: 2) = 1 ifTrue: [ cells at: 1 ] ifFalse: [ -1 ] ] ] future. \
+             cells at: 3 put: 1. writer value. \
+             (ordinary value = 0 or: [ transactional value = 0 ]) ifTrue: [ mp := mp + 1 ]. \
+             sides := SharedStorage size: 3 initial: 0. \
+             left := [ [ (sides at: 3) = 0 ] whileTrue: [ ]. \
+                 Transaction atomic: [ sides at: 1 put: 1 ]. sides at: 2 ] future. \
+             right := [ [ (sides at: 3) = 0 ] whileTrue: [ ]. \
+                 Transaction atomic: [ sides at: 2 put: 1 ]. sides at: 1 ] future. \
+             sides at: 3 put: 1. \
+             left value * 2 + right value = 0 ifTrue: [ sb := sb + 1 ]. \
+             inside := SharedStorage size: 3 initial: 0. \
+             first := [ [ (inside at: 3) = 0 ] whileTrue: [ ]. \
+                 Transaction atomic: [ inside at: 1 put: 1. inside at: 2 ] ] future. \
+             second := [ [ (inside at: 3) = 0 ] whileTrue: [ ]. \
+                 Transaction atomic: [ inside at: 2 put: 1. inside at: 1 ] ] future. \
+             inside at: 3 put: 1. \
+             first value * 2 + second value = 0 ifTrue: [ serial := serial + 1 ] ]. \
+         Array with: mp with: sb with: serial"
+    )
+}
+
+#[test]
+fn executor_litmus_with_transactional_writers() {
+    // §3.3, §16.3, ADR-019 D.2, D.5, Q.4 through the executor (slice WS-T1.2; the in-image
+    // `TransactionLitmusTest` runs the same shapes and IRIW under `manytalk test`): processes the
+    // executor runs publish by `Transaction atomic:` and read ordinarily and in read-only
+    // attempts, under two seeds of the reference executor and the parallel executor with four
+    // workers. MP never shows the flag without the data, SB with transactional writes never reads
+    // both initial values, and SB as two transactions never does either: TL2 retries the second
+    // committer, whose read the first overwrote, so the two serialize.
+    for executors in [
+        tm_support::Executors::Reference(1),
+        tm_support::Executors::Reference(2),
+        tm_support::Executors::Parallel(4),
+    ] {
+        let mut s = tm_support::ExecSession::open(executors);
+        let forbidden = s.ints(&litmus_workload(tm_support::scaled(10)));
+        assert_eq!(forbidden, [0, 0, 0], "{executors:?}: MP, SB, SB inside");
     }
 }

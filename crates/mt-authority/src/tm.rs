@@ -61,11 +61,12 @@
 //!   rolls back (this module's part: [`Tx::discard`]), backs off (B.9) and begins a new attempt
 //!   under the same age. It is internal conflict recovery, never an application exception, a
 //!   cancellation or a callback (§16.5, §4.16.6; F-34.3-090), and **never the authority refill
-//!   that `Denied::Retry` means today**: re-executing the instruction would re-read the same
-//!   inconsistent view. M5.0's barrier maps a conflict to `Denied::Retry` provisionally (no slot
-//!   access conflicts before WS-T2.2), and the shared primitives fail into their method bodies on
-//!   any mode fault, so the caller must catch a conflict before either sees it. [`Conflict`] says
-//!   which kind it was.
+//!   that `Denied::Retry` means**: re-executing the instruction would re-read the same
+//!   inconsistent view. Since WS-T1.2 the barrier answers a conflict as
+//!   `AccessFault::Conflict`, which the interpreter's `raise_fault` turns into the retry (no slot
+//!   access conflicts before WS-T2.2), and the shared primitives of `mt-facilities` retry on it
+//!   (their `mode_failed`'s conflict arm); the boundary frame retries on a failed commit.
+//!   [`Conflict`] says which kind it was.
 //! - `ModeFault::Cell(e)` — the cell protocol refused, as in ordinary execution: `Bounds` (no such
 //!   cell, or a location this slice's TM does not cover yet), `Corrupt` (an orec that is not a
 //!   state word) or `Locked` (a hold that outlasted the wait budget: only a corrupt image). The

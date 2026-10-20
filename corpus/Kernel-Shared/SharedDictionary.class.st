@@ -12,7 +12,8 @@ on one cell; choose the bucket count (new:) near the expected number of entries.
 Discipline, the ADR-011 default kept in M3 (ADR-017 open question 10): I have ONE WRITER — the
 creating principal, by convention — and any number of readers. Nothing enforces it: two writers
 of the same bucket would race on the read-rebuild-write of a chain and on the count, because
-compound updates over several cells are not atomic until atomic: (M5; roadmap M5–M6 row); a
+compound updates over several cells are atomic only inside Transaction atomic: (M5; the kernel's
+adoption of it is the roadmap's M5–M6 row); a
 second writer through a read-write reference is a race, not an error. Readers receive the
 read-only reference (readOnly reference, or the view readOnly) and build their own facade with
 on:; a write through a read-only view fails with OwnershipError before anything is inspected
@@ -47,7 +48,8 @@ collection). Callback blocks are ordinary local block input invoked in the enume
 (§6.9.11). §33.2 contract: enumeration is unordered; mutation only through the writer's at:put:,
 at:ifAbsentPut: and removeKey:; results are owned by the caller; a failed store leaves the
 dictionary unchanged; cancellation between two cell writes may leave the count one behind the
-chains (size is advisory); writes inside a transaction are TransactionEffectError until M5.
+chains (size is advisory); inside Transaction atomic: my reads are the transaction's consistent
+view and my writes are published by its commit, all at once (ADR-019 D.3-D.5).
 Effects (§30.1): managed reads and managed writes of shared storage, never pure."
 Class {
 	#name : #SharedDictionary,

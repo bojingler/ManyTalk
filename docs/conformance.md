@@ -1710,12 +1710,27 @@ case — and add ADR-019 Q.5's patterns (`ConformanceTransactionCase`, `Conforma
   discarded attempt saw — a domain, a hash, an `ensure:` run — is read from
   `RuntimeDiagnostics checkpointTrace` (`arrivalsAt:`, `notesBeginningWith:`). Runtime-internal
   checkpoints count the same way: one `#atomicEntered` per attempt, one `#atomicRetrying` per retry.
+  The trace keeps the last 4 096 passes (`TRACE_LIMIT`), and every `at:put:` on a `SharedReference`
+  passes `#sharedWriteBeforeAcceptance`, so a count over a long workload is a count over its end;
+  a Rust test counts the attempts of a long one from the attempt ids the session issued (one per
+  attempt, retries included: `tm_support::ExecSession::attempts_since`, WS-T1.2).
 - **Forcing a retry.** Either a script holds an attempt at `#atomicBeforeCommit` while the test (or a
   committing transaction) writes a cell the attempt read, so the commit fails validation (D.5) — the
   retry follows the body's normal exit —; or the attempt reads a cell again after the test wrote it,
   so the read-version extension fails (D.3) and the attempt retries at once, inside its body; the
-  unscripted form polls a flag the test sets (F-34.3-008). A code change under an attempt retries it
-  too (B.10), which WS-T1's `TransactionTest` exercises (Q.4).
+  unscripted form polls a flag the test sets (F-34.3-008). The first form needs an attempt that
+  writes a shared location: a read-only attempt — no redo entry — commits at its read version without
+  lock, tick or validation (D.5), serialized before the conflicting write, and does not retry; so
+  F-34.3-009's and F-34.3-155's held attempts write back the cell they read (a change WS-T1.2 made
+  to WS-D5's tasks). A code change under an attempt retries it too (B.10), which WS-T1.3's
+  `TransactionTest` exercises (Q.4).
+- **Where a held attempt's cancellation is delivered.** A hold of the boundary frame
+  (`#atomicBeforeCommit`, `#atomicRetrying`, …) is no cancellation point: the request wakes the held
+  process, which arrives again and holds again until its release. The retry point delivers a
+  request once its arrival at `#atomicRetrying` has passed, and at every later step of it (the
+  backoff's, the wait's): a request recorded while the attempt is held at `#atomicBeforeCommit` is
+  delivered there after the failed commit, no second attempt starting (F-34.3-009, order
+  `cancelBeforeConflict`; WS-T1.2).
 - **Occurrence-qualified bindings for retried attempts.** A retried attempt arrives again at every
   checkpoint, so a script binds one attempt's arrival with `checkpoint:for:occurrence:` (ADR-018 I);
   a name is declared once with one occurrence, so a second hold in a later attempt uses a name only
@@ -1737,7 +1752,10 @@ case — and add ADR-019 Q.5's patterns (`ConformanceTransactionCase`, `Conforma
   `#atomicBeforeCommit`, `#atomicCommitted` and `#outsideAttempt341` until the harness arrives at
   their releases; at each hold it reads the child's record through `Scheduler::with_process`
   (`Attempt::census`, C.10), under the reference executor and a four-worker parallel one. Under
-  M5.0 the driver runs as far as `SharedRegion create`, which fails into its body.
+  M5.0 the driver runs as far as `SharedRegion create`, which fails into its body. Since WS-T1.2
+  its companion `cell_legs_record_rollback_state_only` runs the probe's `runCellScenario` — C.10's
+  cell legs without the shared region and the `var` binding — over 32 seeds of each executor and
+  records no result; the row's own test skips until WS-T2.2 and WS-A9.4.
 
 ### The stage-5 gate
 

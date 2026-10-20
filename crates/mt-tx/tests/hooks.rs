@@ -1,16 +1,19 @@
 //! The transaction hooks' bodies (`mt_tx::export`; ADR-019 L.3–L.7, slice WS-X1.1) over the kernel
 //! image built from `corpus/`: the reservation's reuse rule — the reservation held is reused by an
 //! entry of the same receiving domain, which allocates nothing, and one of another domain is
-//! replaced; it is recorded with the boundary kind at once (L.5, L.7) —, the delivery under
-//! exhaustion, which fills the reserved instance without allocating and spends the reservation
-//! (§27.6.4), and, through the executor, an abort whose Reporting allocations fail one after the
-//! other: every run ends with the rollback complete and the reserved `TransactionFailure` —
-//! `ResourceExhausted` before effect when the entry's reservation is the one that fails —, until
-//! the typed reconstruction, and no collection clears a reference into the discarded chunks
-//! (B.7). The image is built once per test binary.
+//! replaced; it takes no non-resumable record (L.5, L.7) —, the delivery under exhaustion, which
+//! fills the reserved instance without allocating and spends the reservation (§27.6.4), through
+//! the executor an abort whose Reporting allocations fail one after the other — every run ends
+//! with the rollback complete and the reserved `TransactionFailure`, `ResourceExhausted` before
+//! effect when the entry's reservation is the one that fails, until the typed reconstruction, and
+//! no collection clears a reference into the discarded chunks (B.7) —, and an export that answers
+//! a retry (L.3, B.6: a read through the attempt's mode that cannot be made consistent), which
+//! retries the attempt through WS-T1.2's transition, the next attempt's export delivering. The
+//! image is built once per test binary.
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use mt_boot::{
@@ -22,8 +25,10 @@ use mt_core::{AllocationClass, Oop, Tag};
 use mt_facilities::failure::{Reason, minimal_failure};
 use mt_heap::{Heap, HeapConfig, Roots};
 use mt_interp::{
-    CompletionFailure, Executor, Export, Interpreter, PrimitiveRegistry, Run, ValueSemantics,
+    CompletionFailure, Executor, Export, Interpreter, PrimitiveRegistry, Run, TxHooks,
+    ValueSemantics, VmError,
 };
+use mt_process::Process;
 use mt_sched::{Mode, Scheduler};
 use mt_tx::export;
 use mt_values::Values;
@@ -322,4 +327,68 @@ fn every_reporting_allocation_of_an_abort_failing_in_turn_delivers_the_reserved_
     ] {
         assert!(outcomes.contains(&expected), "{expected:?} in {outcomes:?}");
     }
+}
+
+/// The exports [`retrying_export`] still answers with a retry.
+static RETRIES_LEFT: AtomicUsize = AtomicUsize::new(0);
+/// The exports [`retrying_export`] was asked for.
+static EXPORTS: AtomicUsize = AtomicUsize::new(0);
+
+/// `TxHooks::export` answering `Export::Retry` while [`RETRIES_LEFT`] lasts — what the trusted
+/// encoder answers when a read through the attempt's mode cannot be made consistent (ADR-019 L.3,
+/// §19.2) — and the real export afterwards.
+fn retrying_export(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    exception: Oop,
+) -> Result<Export, VmError> {
+    EXPORTS.fetch_add(1, Ordering::SeqCst);
+    let mut left = RETRIES_LEFT.load(Ordering::SeqCst);
+    while left > 0 {
+        match RETRIES_LEFT.compare_exchange(left, left - 1, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return Ok(Export::Retry),
+            Err(now) => left = now,
+        }
+    }
+    export::export(interp, heap, process, exception)
+}
+
+#[test]
+fn an_export_that_answers_a_retry_retries_the_attempt_and_the_next_one_delivers() {
+    // ADR-019 L.3, B.6 (§19.2: "internal conflict retries do not export application failure
+    // descriptions"): an abort whose export answers Export::Retry — as a read through the
+    // attempt's mode that cannot be made consistent makes it answer — exports nothing: WS-T1.2's
+    // transition drops the attempt, rolls it back and runs the block again, and the second
+    // attempt's abort exports and delivers its reconstruction; the owned slot is at its entry
+    // value, no attempt is left open, and no collection clears a reference into the two
+    // attempts' discarded chunks. (The export's own reads through the mode are of a region-0
+    // exception's fields, plain loads until WS-T2.2, so the conflict itself cannot arise yet.)
+    let mut s = Session::open(7);
+    s.interp.set_tx_hooks(TxHooks {
+        reserve_failure: export::reserve_failure,
+        export: retrying_export,
+        reconstruct: export::reconstruct,
+    });
+    RETRIES_LEFT.store(1, Ordering::SeqCst);
+    EXPORTS.store(0, Ordering::SeqCst);
+    let answer = match s.eval(
+        "| owned text | owned := Array with: #entry. \
+         text := [ Transaction atomic: [ owned at: 1 put: #tentative. \
+                (TransactionValueFailureFixture new setPayload: 1 -> ('tw' , 'o'); yourself) signal: 'retr' , 'ied' ] ] \
+            on: TransactionValueFailureFixture do: [ :e | e messageText , ' ' , e payload value ]. \
+         { text. owned at: 1 }",
+    ) {
+        Run::Done(answer) => answer,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        s.text(s.heap.slot(answer, 0)).as_deref(),
+        Some("retried two")
+    );
+    assert_eq!(s.text(s.heap.slot(answer, 1)).as_deref(), Some("entry"));
+    assert_eq!(EXPORTS.load(Ordering::SeqCst), 2, "the body ran twice");
+    assert_eq!(RETRIES_LEFT.load(Ordering::SeqCst), 0);
+    assert_eq!(s.heap.open_attempt(), None);
+    assert_eq!(s.collect(), 0);
 }
