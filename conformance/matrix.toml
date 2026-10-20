@@ -2439,8 +2439,8 @@ group = "programming-model"
 text = "A domain-specific exception retaining its class and supported payload through typed reconstruction"
 source = "spec/foundation_specification.md:8226"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example16DomainExceptionKeepsItsClass>>testADomainExceptionKeepsItsClassAndPayloadAcrossTheAbort", "Examples-ProgrammingModel.Example16DomainExceptionKeepsItsClass>>testAHandlerRecoversFromThePayload"]
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-17"
@@ -2448,8 +2448,8 @@ group = "programming-model"
 text = "Explicit omission of a working object without retaining a hidden reference"
 source = "spec/foundation_specification.md:8227"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example17OmittedWorkingObject>>testACallersWorkingObjectIsNotRetained", "Examples-ProgrammingModel.Example17OmittedWorkingObject>>testInsideItsTransactionTheFailureKeepsItsWorkingObject", "Examples-ProgrammingModel.Example17OmittedWorkingObject>>testTheWorkingObjectIsOmittedAtTheBoundary"]
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-18"
@@ -2457,8 +2457,8 @@ group = "programming-model"
 text = "Rejection of a discarded identity embedded inside an otherwise valid value payload"
 source = "spec/foundation_specification.md:8228"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example18DiscardedIdentityInValue>>testAReservationDescribedAtSignalTimeCrossesTyped", "Examples-ProgrammingModel.Example18DiscardedIdentityInValue>>testAWorkingCollectionInTheValueMakesTheExportDescriptive", "Examples-ProgrammingModel.Example18DiscardedIdentityInValue>>testReadOnlyContentIsStillAnIdentity"]
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-19"
@@ -2466,8 +2466,8 @@ group = "programming-model"
 text = "Descriptive conversion retaining a domain tag without pretending to preserve the original exception"
 source = "spec/foundation_specification.md:8229"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example19DescriptiveDomainTag>>testADeclineCrossesAsATaggedDescription", "Examples-ProgrammingModel.Example19DescriptiveDomainTag>>testTheTagIsTheSchemaNotTheName"]
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-20"

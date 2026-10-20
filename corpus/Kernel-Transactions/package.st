@@ -10,5 +10,8 @@ Slice M5.0 declared the classes with their comments and registered their primiti
 their method bodies (ADR-019 A.7); M5's round 1 built them: the attempts with their rollback, TL2
 and the retry (WS-T1.1, WS-T1.2), the effect gate, the boundary's rule for Warning and
 Notification, afterCommit: with the Transcript's deferral, isActive and code changes dooming
-attempts (WS-T1.3), and the export and reconstruction of failures (WS-X1.1)."
+attempts (WS-T1.3), and the export and reconstruction of failures (WS-X1.1). Round 2's corpus
+slice WS-C6.1 adopts them in the kernel — SharedDictionary's updates and snapshots,
+AtomicSharedQueue's sides of many (Kernel-Shared, which reaches Transaction by name) — and in the
+programming-model examples 16 to 19."
 Package { #name : #'Kernel-Transactions', #requires : [ #'Kernel-Exceptions', #'Kernel-Concurrency', #'Kernel-Shared' ] }

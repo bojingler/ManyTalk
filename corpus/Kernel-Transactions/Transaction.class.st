@@ -83,6 +83,14 @@ another process while a transaction runs dooms it (B.10): its next send, backwar
 inlined loop, read of a sealed global or class-side slot, its commit or its failure export
 retries it at once, under the new code, so it never runs old code and new together.
 
+The kernel's own compound updates (ADR-019 H.3; slice WS-C6.1, round 2): every SharedDictionary
+update is one transaction, so several writers share one dictionary and its count stays exact,
+and its enumerations read one snapshot; an AtomicSharedQueue (SharedQueue new:producers:consumers:)
+runs the operations of a side of many producers or consumers as transactions. The programming-model
+examples 16 to 19 show what crosses an abort boundary: a domain exception reconstructed typed with
+its payload, an omitted working object, a value payload refused for the discarded identity it
+embeds, a descriptive delivery under a domain tag (Examples-ProgrammingModel).
+
 Staged limitation of round 1, refused before effect with TransactionEffectError: a write inside
 a transaction to a var class variable, a class-side var slot or a region-0 object (until
 WS-T2.2); reads of those are plain, untracked reads, so a transaction may see two of them as of

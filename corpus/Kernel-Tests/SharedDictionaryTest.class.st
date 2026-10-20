@@ -1,9 +1,13 @@
-"SharedDictionary (ADR-011 H.2): the single-writer dictionary over shared cells. The
-dictionary protocol under the familiar names (at:, at:put:, at:ifAbsent:, at:ifAbsentPut:,
-removeKey:, keys, size, includesKey:), collisions inside one bucket (a dictionary of one bucket
-chains every entry), the boundary rule on keys and values, readers in other processes through the
-read-only reference (reads work, a write fails with OwnershipError before anything is inspected),
-the Iterable protocol over the values and the owned results of select: and collect:."
+"SharedDictionary (ADR-011 H.2; ADR-019 H.3): the dictionary over shared cells. The dictionary
+protocol under the familiar names (at:, at:put:, at:ifAbsent:, at:ifAbsentPut:, removeKey:, keys,
+size, includesKey:), collisions inside one bucket (a dictionary of one bucket chains every entry),
+the boundary rule on keys and values, readers in other processes through the read-only reference
+(reads work, a write fails with OwnershipError), the Iterable protocol over the values and the
+owned results of select: and collect:. Since M5 (WS-C6.1, the roadmap's corpus row M5–M6) every
+update is a transaction: several writers in futures, colliding in the same buckets, lose no write
+and keep the count exact; readers comparing the count with the chains inside a transaction never
+find them apart; racing at:ifAbsentPut: binds one value; updates inside the caller's transaction
+commit together or not at all."
 Class {
 	#name : #SharedDictionaryTest,
 	#superclass : #TestCase,
@@ -121,6 +125,104 @@ SharedDictionaryTest >> testEnumeratesAsAnIterableOverItsValues [
 	self assert: #(2 3 4 5) equals: (dictionary collect: [ :each | each + 1 ]) asArray sorted.
 	self assert: #(#c #d) equals: (dictionary select: [ :each | each > 2 ]) keys asArray sorted.
 	self assert: (dictionary select: [ :each | each > 2 ]) isCollection
+]
+
+{ #category : #tests }
+SharedDictionaryTest >> testSeveralWritersLoseNoWrite [
+	"ADR-019 H.3 (§4.14.2: compound operations are atomic in a transaction): four futures, each
+	with its own facade over the read-write reference, bind ten keys each in a dictionary of two
+	buckets — every update rebuilds a chain another writer may be rebuilding — and increment one
+	key inside transactions of their own. A conflict runs the losing update again (§16.5), so the
+	forty keys are bound to their values, the counter counted every increment, and the count is
+	the number of entries."
+	| dictionary writers |
+	dictionary := SharedDictionary new: 2.
+	dictionary at: #hits put: 0.
+	writers := (1 to: 4) collect: [ :w |
+		[ :reference |
+			[ | mine |
+			  mine := SharedDictionary on: reference.
+			  1 to: 10 do: [ :k |
+				mine at: w * 100 + k put: w.
+				Transaction atomic: [ mine at: #hits put: (mine at: #hits) + 1 ].
+				Processor yield ].
+			  #done ] future ] value: dictionary reference ].
+	writers do: [ :each | self assert: #done equals: each value ].
+	self assert: 40 equals: (dictionary at: #hits).
+	self assert: 41 equals: dictionary size.
+	self assert: 41 equals: dictionary keys size.
+	1 to: 4 do: [ :w | 1 to: 10 do: [ :k | self assert: w equals: (dictionary at: w * 100 + k) ] ]
+]
+
+{ #category : #tests }
+SharedDictionaryTest >> testAReaderNeverSeesTheCountAndTheChainsDisagree [
+	"ADR-019 H.3 (§3.3: a commit is one event; §16.3: a transaction reads one consistent view):
+	two writers bind twenty keys each and remove every other one again while two readers, through
+	the read-only reference, compare the count with the entries of the chains inside one
+	transaction at a time. Every update publishes its chain and the count together, so no reader
+	finds them apart, and at the end the count is exact."
+	| dictionary start writers readers |
+	dictionary := SharedDictionary new: 4.
+	start := SharedStorage size: 1 initial: false.
+	writers := (1 to: 2) collect: [ :w |
+		[ :reference :go |
+			[ | mine |
+			  mine := SharedDictionary on: reference.
+			  [ go at: 1 ] whileFalse: [ Processor yield ].
+			  1 to: 20 do: [ :k |
+				mine at: w * 100 + k put: k.
+				k even ifTrue: [ mine removeKey: w * 100 + k - 1 ].
+				Processor yield ].
+			  #done ] future ] value: dictionary reference value: start ].
+	readers := (1 to: 2) collect: [ :r |
+		[ :reference :go |
+			[ | mine var apart |
+			  mine := SharedDictionary on: reference.
+			  apart := 0.
+			  [ go at: 1 ] whileFalse: [ Processor yield ].
+			  1 to: 40 do: [ :k |
+				(Transaction atomic: [ mine size = mine keys size ]) ifFalse: [ apart := apart + 1 ].
+				Processor yield ].
+			  apart ] future ] value: dictionary readOnly reference value: start ].
+	start at: 1 put: true.
+	writers do: [ :each | self assert: #done equals: each value ].
+	readers do: [ :each | self assert: 0 equals: each value ].
+	self assert: 20 equals: dictionary size.
+	self assert: 20 equals: dictionary keys size
+]
+
+{ #category : #tests }
+SharedDictionaryTest >> testRacingIfAbsentPutBindsOneValue [
+	"ADR-019 H.3: four futures race at:ifAbsentPut: on one key. Each block runs outside any
+	transaction, and the store binds its value only while the key is still absent, so exactly one
+	value is bound and every future answers that one."
+	| dictionary racers answers |
+	dictionary := SharedDictionary new: 1.
+	racers := (1 to: 4) collect: [ :w |
+		[ :reference | [ (SharedDictionary on: reference) at: #owner ifAbsentPut: [ w ] ] future ]
+			value: dictionary reference ].
+	answers := racers collect: [ :each | each value ].
+	self assert: 1 equals: dictionary size.
+	self assert: ((1 to: 4) includes: (dictionary at: #owner)).
+	self assert: (answers allSatisfy: [ :each | each = (dictionary at: #owner) ])
+]
+
+{ #category : #tests }
+SharedDictionaryTest >> testUpdatesInsideATransactionCommitTogetherOrNotAtAll [
+	"Flattened nesting (§18.1): the updates of a caller's transaction are part of it, so they
+	commit together, and an abort undoes all of them, the count included (§16.1)."
+	| dictionary |
+	dictionary := SharedDictionary new: 4.
+	Transaction atomic: [ dictionary at: #a put: 1; at: #b put: 2 ].
+	self assert: 2 equals: dictionary size.
+	[ Transaction atomic: [
+		dictionary at: #c put: 3.
+		dictionary removeKey: #a.
+		Error signal: 'abort' ] ] on: Error do: [ :e | e return: nil ].
+	self assert: 2 equals: dictionary size.
+	self assert: #(#a #b) equals: dictionary keys sorted.
+	self deny: (dictionary includesKey: #c).
+	self assert: 1 equals: (dictionary at: #a)
 ]
 
 { #category : #tests }

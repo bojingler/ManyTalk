@@ -12,7 +12,8 @@ decision; StringTest the substring search, and OrderedCollectionTest the order a
 of a collection used as a queue (WS-K2). SchedulerTest covers the reference executor and the
 slice-1 concurrency facades of ADR-011 (futures, scripted interleavings, cancellation at a park,
 the diagnostics). The M2 corpus protocol of ADR-011 H has its tests here too: SharedQueueTest
-and SharedDictionaryTest (H.2), GeneratorTest (H.7), TestRunnerTest with its TestRunnerFixture (H.4; since
+and SharedDictionaryTest (H.2; since M5 also several writers, producers and consumers through
+transactions, ADR-019 H.3, WS-C6.1), GeneratorTest (H.7), TestRunnerTest with its TestRunnerFixture (H.4; since
 ADR-018 F.7 the isolated runner runs each test as the fork of a TaskScope, and
 TestRunnerScopeFixture covers failures and skips inside scopes and a test that ends cancelled)
 and AssertionOperandFixture (assert:equals: describes only a failure)

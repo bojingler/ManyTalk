@@ -3138,3 +3138,69 @@ At the merge (integrator), with `main` unmoved since the slice's base: `scripts/
 same counts under each executor, `ToolSessionTest` and the `Web-` packages over 100 parallel seeds,
 `ToolSessionTest` over 100 reference seeds and `serve.rs` in a release build green; the browser
 checks were not repeated, the merged tree being the one the slice checked. No row changes status.
+
+
+## Implementation notes (WS-C6.1, 2026-10-21)
+
+Slice WS-C6.1 is the corpus's first round-2 slice; it changes no Rust. **The examples**
+E-33.6-16 to E-33.6-19, each a class of `Examples-ProgrammingModel` whose comment is the
+documentation, with its tests and a narrative in `docs/programming-model/`: 16,
+`Example16DomainExceptionKeepsItsClass` (a withdrawal's `ExampleInsufficientFunds` reaches the
+outside handler of its class as a typed reconstruction with its message text, money values and the
+surviving account, the deposit undone, `resume:` signalling `TransactionBoundaryError`, a handler
+retrying from the payload); 17, `Example17OmittedWorkingObject` (`#omitting : { #workingRows : nil
+}`: the field nil across the abort, no slot referring to a caller's working collection, the rows
+visible to a handler inside); 18, `Example18DiscardedIdentityInValue` (a value whose non-key field
+holds the attempt's collection, or a read-only copy, crosses as a descriptive `TransactionFailure`
+with the field omitted; described as a String first, it crosses typed); 19,
+`Example19DescriptiveDomainTag` (a descriptive schema under `#PaymentDeclined` arrives as a
+`TransactionFailure` that is no instance of the original class, its tag told apart from another
+class's by the schema's identity, its detail cut at 4096 bytes and marked truncated). **The
+kernel's compound updates** (H.3; the roadmap's corpus row "M5–M6"): `SharedDictionary`'s
+`at:put:`, `removeKey:ifAbsent:` and the store of `at:ifAbsentPut:` each run as one
+`Transaction atomic:`, so a bucket's chain and the count commit together and any number of writers
+is safe; its enumerations copy every bucket in one read-only transaction and run their callbacks
+after it. `SharedQueue new:producers:consumers:` (`#one` or `#many` per side) answers the existing
+class for one producer and one consumer, its code unchanged, and otherwise the new
+`AtomicSharedQueue`, whose many-sided operations run inside `atomic:` — a polling `next` re-reads
+inside the attempt and retries when an element arrives —, the mode recorded in a storage cell so
+that `on:` builds the right facade in every process.
+
+Where the record left room:
+
+- **R's slice table** pairs the examples with WS-X1.2; they run on WS-X1.1 and WS-T1.3, reading no
+  projection, so none waits for X1.2. E-33.6-16's `blocked_by` no longer names X1.2, and
+  `tools/tests/test_stage_plan.py` expects every stage-5 row linked.
+- **H.3's `SharedQueue` row** is met with per-side modes recorded in the storage and a subclass;
+  the names and the mode cell are corpus choices. Outside a transaction the one-producer,
+  one-consumer queue stays non-transactional.
+- `SharedDictionary`'s enumerations are consistent snapshots, beyond H.3's compound updates.
+- `at:ifAbsentPut:` evaluates its block outside the transaction, at most once; when another writer
+  bound the key meanwhile, that writer's value stays.
+- An exception raised by an update — `BoundaryViolation`, `OwnershipError`, `AccessSuspended` —
+  reaches the caller as a typed reconstruction after the rollback rather than as the original
+  object (L.4): a handler of its class still receives it.
+- Data globals are not adopted: the corpus declares no `var` class variable outside tests and
+  fixtures, and region-0 writes inside attempts wait for WS-T2.2; the roadmap's row says so.
+
+Measured (release build, medians of five runs, the old and new images back to back): one producer
+and one consumer, `nextPut:` and `next`, 3.12 µs before and 3.16 µs after (the methods unchanged);
+`AtomicSharedQueue` 4.5 µs per pair with one side many and 5.4 µs with both (about 1.1 µs per
+transaction), four producers and four consumers moving 20 000 elements in 146 ms;
+`SharedDictionary at:put:` 4.25 µs before and 8.1 µs after, `at:` 2.83 and 2.85 µs, `keys` over 64
+entries 256 and 276 µs. Without the slice, eight parallel writers kept 387 to 432 of 1 600 keys
+and transactional readers saw the count and the chains disagree once or twice in 12 000 checks;
+with it, 1 600 of 1 600 and none.
+
+**Verification.** `scripts/check.sh` green on the slice and on its merge with `main` (be869f7),
+the lint without warnings; 1070 SUnit tests, 1027 passing and 43 skipped, under each executor with
+identical per-test outcomes (main 1050, 1007, 43): ten example tests, four `SharedDictionaryTest`
+and six `SharedQueueTest` tests; the new tests with their class suites under
+`MANYTALK_GC_STRESS` 7 in debug builds of both executors on the merged tree (1 before the merge),
+over 100 parallel and 300 reference seeds.
+At the merge (integrator), with `main` unmoved since the slice merged it: the same counts under each
+executor; the stage-4 gate's 188 rows passing; `Examples-ProgrammingModel`, `SharedDictionaryTest`,
+`SharedQueueTest`, `Conformance-Transactions`, `TransactionTest` and `ToolSessionTest` over 100
+parallel seeds and the examples and both shared-collection tests over 100 reference seeds, no seed
+failing; `tools/tests` green. Rows recorded as passing: E-33.6-16 to E-33.6-19 (33 of the 39
+stage-5 rows now).

@@ -8,6 +8,14 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-C6.1, the failure-export examples and the kernel's compound updates under
+  `Transaction atomic:` (2026-10-21; ADR-019 H.3, Q.1; §16.1, §18–19, §33.6 items 16–19):
+  `Example16DomainExceptionKeepsItsClass` to `Example19DescriptiveDomainTag` with their narratives;
+  every `SharedDictionary` update is a transaction (any number of writers, the count exact, the
+  enumerations one snapshot); `SharedQueue new:producers:consumers:` answers an
+  `AtomicSharedQueue` for many producers or consumers, one producer and one consumer keeping the
+  plain path; getting-started's transactions section; E-33.6-16 to -19 run.
+
 - M5 slice WS-E6.1, provisional attempts and access edges in the web tools (2026-10-21; ADR-019 N,
   I.4; ADR-008; §31, §4.16.7): `diag.attempts` answers `RuntimeDiagnostics attempts`, bounded and
   read generically, and the Processes view shows it as *Provisional attempts* under *diagnostics*,

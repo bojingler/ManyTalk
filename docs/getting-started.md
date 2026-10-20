@@ -412,14 +412,101 @@ default and explicit leases, a recursive builder without an allocation plan and 
 initialization with temporary footprints; `Kernel-Tests/TaskScopeTest` and
 `ParallelCollectionTest` cover the protocol.
 
-## 9. Not yet available
+## 9. Transactions
 
-- Transactions arrive with milestones M5–M6; see [roadmap.md](roadmap.md). The web server's
+`Transaction atomic: [ ... ]` runs its block as one atomic, isolated transaction (milestone M5,
+ADR-019; §16–19): its writes become visible all at once when the block returns, or not at all.
+Run the snippets as in section 8.
+
+**A first transaction.** Writes to shared storage inside the block wait in the transaction and
+are published together by its commit, so no other process ever sees one without the other; the
+block's value answers `atomic:`:
+
+```smalltalk
+| account |
+account := SharedStorage size: 2 initial: 0.
+Transaction atomic: [
+    account at: 1 put: (account at: 1) + 100.
+    account at: 2 put: (account at: 2) + 1 ].
+{ account at: 1. account at: 2 }
+"#(100 1)"
+```
+
+**A retry you never see.** Four futures increment one shared counter a thousand times each. Run it
+with `manytalk run --parallel`: the futures run on several workers at once, and a transaction
+whose commit finds that the counter changed since it read it is discarded and runs again from its
+start (§16.5) — no exception, no callback, nothing in the block tells:
+
+```smalltalk
+| counter workers |
+counter := SharedStorage size: 1 initial: 0.
+workers := (1 to: 4) collect: [ :w |
+    [ 1 to: 1000 do: [ :i | Transaction atomic: [ counter at: 1 put: (counter at: 1) + 1 ] ]. w ] future ].
+workers do: [ :each | each value ].
+counter at: 1
+"4000"
+```
+
+Without `Transaction atomic:` the same loop loses increments — two workers read the same value and
+both write it plus one — and answers something like `1287`. Since the block may run more than
+once, an effect that must happen once belongs after the transaction, or in `afterCommit:` below.
+
+**An abort that hands back a typed exception.** An exception that no handler inside the
+transaction accepts aborts it: every write is undone — shared cells, owned objects, variables
+declared outside — and only then do the handlers outside run, on the restored state. They receive
+a fresh reconstruction of the exception, of its own class when its escape schema asks for typed
+delivery, with the payload the schema declares (here `ZeroDivide`'s dividend), which cannot be
+resumed (§18.2–18.3, §19.11.8):
+
+```smalltalk
+| stock |
+stock := Dictionary new.
+stock at: #bolt put: 3.
+[ Transaction atomic: [
+    stock at: #bolt put: 0.
+    10 / (stock at: #bolt) ] ]
+        on: ZeroDivide
+        do: [ :e | { e class name. e dividend. stock at: #bolt } ]
+"#(#ZeroDivide 10 3)"
+```
+
+A class without a schema of its own, one whose schema asks for descriptive delivery, or one whose
+payload the boundary refuses arrives as a `TransactionFailure` with its tag instead; a `Warning` or
+a `Notification` stays inside unless a handler there forwards it. The programming-model examples
+16–19 ([programming-model/](programming-model/README.md)) walk through typed reconstruction, an
+explicit omission, a refused payload and a descriptive domain tag.
+
+**Effects after the commit.** An effect without a transactional variant — creating a future,
+waiting for one, I/O, the clock, code changes — is refused inside a transaction before it
+happens, with `TransactionEffectError` (§16.6). `Transaction afterCommit:` registers a block that
+runs once the transaction has committed, and never for an aborted one or a discarded attempt; the
+`Transcript` defers its output that way by itself:
+
+```smalltalk
+| cell |
+cell := SharedStorage size: 1 initial: 0.
+Transaction atomic: [
+    Transcript show: 'inside, shown at the commit'; cr.
+    cell at: 1 put: 42.
+    Transaction afterCommit: [ Transcript show: 'committed '; show: (cell at: 1) printString; cr ] ]
+```
+
+`SharedDictionary` updates and the operations of a `SharedQueue` with many producers or consumers
+are transactions of their own, and part of the caller's when it runs one: `Transaction atomic: [
+counts at: #hits put: (counts at: #hits ifAbsent: [ 0 ]) + 1 ]` is an atomic increment by any
+number of writers. `Kernel-Tests/TransactionTest` covers the protocol; the class comment of
+`Transaction` describes what is built.
+
+## 10. Not yet available
+
+- Closed child transactions, `atomicNested:` and transactional parallel collections arrive with
+  milestone M6; until slice WS-T2.2 a transaction refuses to write a `var` class variable or a
+  class-side `var` slot (`TransactionEffectError`); see [roadmap.md](roadmap.md). The web server's
   listener and the system services (`Transcript`, `SystemChangeNotifier`) are actors since M3,
   the connections stay tasks; the browser is view-only (editing, the inspector and the debugger
   arrive with M7).
 
-## 10. Where to look next
+## 11. Where to look next
 
 - [development.md](development.md) — commands, repository map, work streams.
 - [web-tools.md](web-tools.md) — the browser tools: starting them, the protocol, adding a tool.

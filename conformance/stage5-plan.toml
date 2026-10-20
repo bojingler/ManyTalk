@@ -5,7 +5,7 @@
 # 'needs <slices> (ADR-019 R)' until the slices it names merge; the streams remove the skips and
 # WS-D5's round 2 turns the rows green. The rows, their forms, packages, streams and assertions
 # follow ADR-019 Q.1 (departures in the rows' ambiguity fields); the four examples are WS-C6's,
-# which writes their tests in round 2. tools/stage_plan.py --stage 5 --check keeps this file and
+# whose round-2 slice WS-C6.1 wrote their tests. tools/stage_plan.py --stage 5 --check keeps this file and
 # the matrix in step (gate through tools/tests).
 #
 # Fields (as in stage4-plan.toml; the stage-5 vocabulary is tools/stage_plan.py STAGES[5])
@@ -406,9 +406,9 @@ id = "E-33.6-16"
 facility = "failure-export"
 form = "sunit"
 package = "Examples-ProgrammingModel"
-blocked_by = ["failure export and typed reconstruction across Transaction atomic: (ADR-019 L.3, L.4)", "projections and surviving references in the attempt's view (L.3; X1.2)"]
+blocked_by = ["failure export and typed reconstruction across Transaction atomic: (ADR-019 L.3, L.4)", "surviving references validated against the receiving domain (L.3; X1.1 - the example reads no projection, so it does not wait for X1.2)"]
 streams = ["WS-C6", "WS-X1"]
-assertion = "Example 16 with its narrative in docs/programming-model/: a domain exception keeps its class and its supported payload through typed reconstruction across Transaction atomic:; WS-C6 writes the test and the narrative in round 2."
+assertion = "Example16DomainExceptionKeepsItsClass, narrative docs/programming-model/16-domain-exception-typed-reconstruction.md (WS-C6.1): a transfer's withdrawal signals ExampleInsufficientFunds after its deposit inside Transaction atomic:; the outside on: ExampleInsufficientFunds do: receives a typed reconstruction with the message text, the requested and available ExampleMoney values, its shortfall, and the account as the same surviving object, the deposit undone and the reconstruction not resumable (TransactionBoundaryError); a handler retries with the available amount from that account."
 
 [[row]]
 id = "E-33.6-17"
@@ -417,7 +417,7 @@ form = "sunit"
 package = "Examples-ProgrammingModel"
 blocked_by = ["schema omissions at the abort boundary (ADR-019 L.3)", "typed reconstruction with omission defaults (L.4)"]
 streams = ["WS-C6", "WS-X1"]
-assertion = "Example 17: an explicit omission of a working object - the reconstruction carries the declared default and no hidden reference to it survives the abort; WS-C6 writes the test and the narrative in round 2."
+assertion = "Example17OmittedWorkingObject, narrative 17-omitted-working-object.md (WS-C6.1): ExampleImportFailure omits its working rows (#omitting : { #workingRows : nil }, published in ExceptionEscapeSchema >> omissions); across the abort the typed reconstruction carries the line, the row and the text with workingRows nil, the import undone and the reconstruction whole after a collection; a caller's working collection from before the transaction survives, emptied by the rollback, and no slot of the reconstruction refers to it; handled inside the transaction the exception keeps the working rows and the transaction commits."
 
 [[row]]
 id = "E-33.6-18"
@@ -426,7 +426,7 @@ form = "sunit"
 package = "Examples-ProgrammingModel"
 blocked_by = ["reference validation against the discarded chunks (ADR-019 L.3)", "descriptive delivery as TransactionFailure (L.6)"]
 streams = ["WS-C6", "WS-X1"]
-assertion = "Example 18: a discarded identity embedded inside an otherwise valid value payload is rejected - the delivery is a descriptive TransactionFailure; WS-C6 writes the test and the narrative in round 2."
+assertion = "Example18DiscardedIdentityInValue, narrative 18-discarded-identity-in-value.md (WS-C6.1): an ExampleReservation value - equal by its key to one without picks - whose non-key picks are the attempt's working OrderedCollection, or a read-only copy of it, makes the export of ExampleReservationRejected a descriptive TransactionFailure (tag, #descriptive, isOmitted, the field absent, no handler of the class run, the bins restored, unchanged after a collection); with the picks described as a String the reservation crosses typed."
 
 [[row]]
 id = "E-33.6-19"
@@ -435,7 +435,7 @@ form = "sunit"
 package = "Examples-ProgrammingModel"
 blocked_by = ["descriptive delivery keeping the domain tag (ADR-019 L.3, L.6)"]
 streams = ["WS-C6", "WS-X1"]
-assertion = "Example 19: a descriptive conversion keeps a domain tag - a TransactionFailure that is not an instance of the original class (§19.11.7); WS-C6 writes the test and the narrative in round 2."
+assertion = "Example19DescriptiveDomainTag, narrative 19-descriptive-domain-tag.md (WS-C6.1): ExamplePaymentDeclined, whose schema delivers descriptively under the tag #PaymentDeclined, crosses as a TransactionFailure that is no instance of the class (its handler never runs; #descriptive, origin #error, not resumable) and keeps the tag - the Symbol and the schema identity that ExamplePaymentDeclined isDeclined: compares - and the converted payloads (the code as a scalar, the text, the response cut to 4096 bytes with isTruncated); ExampleLegacyDeclined's failure shares the tag name, not the identity (§19.11.2, §19.11.7)."
 
 # --- §3.4.1 'Instrumentation follows authority': mt-conformance (ADR-019 C.10) ---------------------
 
