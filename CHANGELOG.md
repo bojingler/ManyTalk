@@ -8,6 +8,18 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-T1.2, TL2 inside attempts and the internal retry (2026-10-20; ADR-019 B.6, B.9,
+  D.3–D.5, C.10; §16.3, §16.5, §17.1–17.3): inside `Transaction atomic:` a `SharedStorage` cell is
+  read in the attempt's view and written for its commit through WS-T2.1's TL2 (`sharedAt` and
+  `sharedAtPut` instantiated per mode), a holder's `Granted` cell in place under the undo log; a
+  failed commit or a read that cannot be made consistent retries the attempt internally — its
+  frames dropped without their cleanups, rolled back, `#atomicRetrying` a cancellation point, a
+  backoff of min(2ᵏ, 64) yields, the next attempt under a fresh id with the same age — and the
+  barrier hands a conflict to the retry (`AccessFault::Conflict`); F-34.3-009, -014, -090, -124,
+  -155, -195, -198, R-17.2-01's retry leg and R-3.4.1-01's cell legs run, with
+  `TransactionLitmusTest` (isolation, `testZombieNeverRuns`, SB, MP, IRIW) and the executor-level
+  legs of `tx_stress` and `shared_cells`.
+
 - M5 slice WS-A9.2, the waiting forms (2026-10-20; ADR-019 I.2, I.4; §4.14.2, §31):
   `SharedReference >> awaitAt:` and `awaitAt:put:` wait while a borrow suspends them, queued in
   the order they began waiting, woken at the borrow's return to revalidate and perform or wait

@@ -2,7 +2,7 @@
 //! continuation frames of primitives, markers, and the pending control transfer an unwind
 //! carries.
 
-use mt_core::{AccessWaitIdx, Oop, ScopeIdx};
+use mt_core::{AccessWaitIdx, AttemptId, Oop, ScopeIdx};
 
 use crate::attempt::RetryWait;
 
@@ -213,8 +213,9 @@ pub enum NativeKind {
     /// the unwinder hands it a transfer whose target lies below (B.5), retries internally (B.6)
     /// and aborts an exception's crossing (L.1–L.4); its phase records what is done, so a hold at
     /// a post-effect checkpoint resumes the frame instead of re-sending (ADR-019 P). Pushed by
-    /// `atomicRun` and stepped by `mt_interp::transactions` (WS-T1.1; the `Retry` phase is
-    /// WS-T1.2's).
+    /// `atomicRun` and stepped by `mt_interp::transactions` (WS-T1.1; the `Retry` phase,
+    /// WS-T1.2's, is marked [`Marker::None`]: the rolled-back attempt is gone, the next one not
+    /// begun, and the frame marks its abort boundary again when it begins it).
     AtomicBoundary {
         /// The body runs, the attempt exits, or it retries.
         phase: AtomicPhase,
@@ -249,10 +250,21 @@ pub enum AtomicPhase {
     },
     /// The attempt was rolled back and retries (B.6 step 3): the boundary arrives at
     /// `#atomicRetrying`, a cancellation point, backs off, waits when `wait` asks, and begins
-    /// the next attempt.
+    /// the next attempt. The process runs in no attempt meanwhile — the rolled-back record is
+    /// gone, the frame is no abort boundary — so the phase carries what the transaction keeps
+    /// across its attempts, its age and its count of retries (WS-T1.2).
     Retry {
         /// What the retry waits for before the next attempt.
         wait: RetryWait,
+        /// The transaction's age (A.1, B.9): the first attempt's id, which the next attempt
+        /// keeps, so that it wins against younger commits as the first did.
+        age: AttemptId,
+        /// The next attempt's `retries` (B.3): the attempts before it, so this is the
+        /// `retries`-th consecutive retry, which backs off min(2^retries, 64) yields (B.9).
+        retries: u32,
+        /// `None` until the arrival at `#atomicRetrying` has passed (a hold parks before it, and
+        /// the re-arrival passes); then the backoff's yields still to make, counting down (B.9).
+        yields: Option<u8>,
     },
 }
 
@@ -410,7 +422,7 @@ impl NativeKind {
                     },
             } => pending.trace(visitor),
             NativeKind::AtomicBoundary {
-                phase: AtomicPhase::Retry { wait },
+                phase: AtomicPhase::Retry { wait, .. },
             } => wait.trace(visitor),
             NativeKind::AfterFault(_)
             | NativeKind::AllocateDuring { .. }

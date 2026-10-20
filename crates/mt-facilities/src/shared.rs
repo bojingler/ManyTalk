@@ -11,8 +11,14 @@
 //! `sharedAtPut` reach a cell as a `tm::Location::Cell` through an `mt_authority::AccessMode` —
 //! the registered functions are the `Plain` instantiations of [`at_in`] and [`at_put_in`], whose
 //! behaviour is unchanged: the versioned-cell read and write, and an exclusive grant's holder
-//! writing its `Granted` cell in place after the mode's owned-write hook. An attempt's
-//! instantiation, registered as the rows' `fun_in_attempt`, is WS-T1.2's with WS-T2.1's TL2.
+//! writing its `Granted` cell in place after the mode's owned-write hook. **Inside an attempt**
+//! (slice WS-T1.2) the rows' `fun_in_attempt` are their `InAttempt` instantiations, generic over
+//! the interpreter's `transactions::Mode` so that the mode's access over the process's attempt
+//! record is built at the access itself, the rest of the primitive — its checks, its signals,
+//! its checkpoint — running with the record in place: a read in the attempt's view and a write
+//! buffered for the commit (WS-T2.1's TL2), the holder's `Granted` cell written in place under
+//! the undo log (C.2), and a read that cannot be made consistent retrying the attempt
+//! (`mode_failed`'s conflict arm; B.6, D.3) instead of failing into the method body.
 //!
 //! **Suspended access** (ADR-019 I.1, WS-A9.1): under a suspending ordinary grant `at:` and
 //! `at:put:` signal `AccessSuspended`. **The waiting forms** (I.2, WS-A9.2; §4.14.2):
@@ -47,8 +53,9 @@ use mt_core::layout::{
 use mt_core::{AccessWaitIdx, AllocationClass, FaultOperation, InjectionPoint, Oop, Pid, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_interp::placeholders::global_names;
+use mt_interp::transactions;
 use mt_interp::{Interpreter, PrimCall, PrimResult};
-use mt_process::{Frame, FrameKind, Marker, NativeKind, Process, WaitReason};
+use mt_process::{Frame, FrameKind, Marker, NativeKind, Process, RetryWait, WaitReason};
 use mt_sched::Scheduler;
 
 use crate::support::{
@@ -185,13 +192,13 @@ pub fn at(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    at_in(&mut Plain, interp, heap, process, call)
+    at_in::<Plain>(interp, heap, process, call)
 }
 
-/// `sharedAt` in `mode` (ADR-019 C.1, D.3): the checks of [`at`], then the mode's read of the
-/// cell.
-pub fn at_in<M: AccessMode>(
-    mode: &mut M,
+/// `sharedAt` in mode `M` (ADR-019 C.1, D.3): the checks of [`at`], then the mode's read of the
+/// cell — inside an attempt (`M` = `InAttempt`, the row's `fun_in_attempt`) a read in the
+/// attempt's view, whose conflict retries the attempt.
+pub fn at_in<M: transactions::Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -203,7 +210,7 @@ pub fn at_in<M: AccessMode>(
     if let Some(refused) = suspended(interp, heap, process, call, storage, Access::Read) {
         return refused;
     }
-    read_in(mode, interp, heap, storage, i)
+    read_in::<M>(interp, heap, process, storage, i)
 }
 
 /// The checks of `at:` and `at:put:` in their order (§4.14.2; ADR-011 C.4), before any cell is
@@ -230,18 +237,20 @@ fn validate(
     Some((storage, i))
 }
 
-/// The mode's read of cell `i` of `storage`, which the grants admit.
-fn read_in<M: AccessMode>(
-    mode: &mut M,
-    interp: &Interpreter,
-    heap: &Heap,
+/// The mode's read of cell `i` of `storage`, which the grants admit; the mode's access over the
+/// process's attempt record is built here, for this one access.
+fn read_in<M: transactions::Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
     storage: Oop,
     i: usize,
 ) -> Out {
     let cell = Location::Cell { storage, index: i };
-    match mode.read_shared(&interp.authority, heap, cell) {
+    let read = M::access(&mut process.attempt).read_shared(&interp.authority, heap, cell);
+    match read {
         Ok(value) => ret(value),
-        Err(fault) => mode_failed(fault),
+        Err(fault) => mode_failed(interp, heap, process, fault),
     }
 }
 
@@ -249,36 +258,51 @@ fn read_in<M: AccessMode>(
 /// exclusive grant writes its `Granted` cell in place after the mode's owned-write hook (an
 /// owner-only cell for it, ADR-019 C.2; its orec stays `Granted` until the return releases the
 /// versions, ADR-018 B.5), anyone else through the mode's shared write. Answers `value`.
-fn write_in<M: AccessMode>(
-    mode: &mut M,
-    interp: &Interpreter,
-    heap: &Heap,
+fn write_in<M: transactions::Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
     storage: Oop,
     i: usize,
     value: Oop,
 ) -> Out {
     let cell = Location::Cell { storage, index: i };
     if cells::has_grants(heap, storage) {
-        if let Err(fault) = mode.write_owned(heap, cell) {
-            return mode_failed(fault);
+        let logged = M::access(&mut process.attempt).write_owned(heap, cell);
+        if let Err(fault) = logged {
+            return mode_failed(interp, heap, process, fault);
         }
         return match cells::write_granted_cell(heap, storage, i, value) {
             Ok(()) => ret(value),
             Err(_) => fail(),
         };
     }
-    match mode.write_shared(&interp.authority, heap, cell, value) {
+    let written =
+        M::access(&mut process.attempt).write_shared(&interp.authority, heap, cell, value);
+    match written {
         Ok(()) => ret(value),
-        Err(fault) => mode_failed(fault),
+        Err(fault) => mode_failed(interp, heap, process, fault),
     }
 }
 
 /// How a shared primitive ends when its mode did not perform the access (ADR-019 A.5): a refusal
-/// of the cell protocol fails into the method body, as before slice M5.0. `Plain` answers
-/// nothing else; an attempt's suspended access and its conflict are WS-T1.2's and WS-A9.2's.
-fn mode_failed(fault: ModeFault) -> Out {
+/// of the cell protocol fails into the method body, as before slice M5.0. Inside an attempt a
+/// conflict — a read that could not be made consistent (D.3) — retries the attempt (B.6; slice
+/// WS-T1.2's arm): internal conflict recovery, never the primitive's failure, so neither the
+/// method body nor any handler or `ensure:` block of the discarded attempt runs.
+fn mode_failed(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    fault: ModeFault,
+) -> Out {
     match fault {
-        ModeFault::Cell(_) | ModeFault::Access(_) | ModeFault::Conflict(_) => fail(),
+        ModeFault::Conflict(_) => Ok(PrimResult::Control(interp.retry_attempt(
+            heap,
+            process,
+            RetryWait::None,
+        ))),
+        ModeFault::Cell(_) | ModeFault::Access(_) => fail(),
     }
 }
 
@@ -328,15 +352,15 @@ pub fn at_put(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    at_put_in(&mut Plain, interp, heap, process, call)
+    at_put_in::<Plain>(interp, heap, process, call)
 }
 
-/// `sharedAtPut` in `mode` (ADR-019 C.1, C.2, D.4): the checks and the checkpoint of [`at_put`],
-/// then the write — the holder of an exclusive grant writes its `Granted` cell in place after the
-/// mode's owned-write hook (an owner-only cell for it, C.2), anyone else through the mode's
-/// shared write.
-pub fn at_put_in<M: AccessMode>(
-    mode: &mut M,
+/// `sharedAtPut` in mode `M` (ADR-019 C.1, C.2, D.4): the checks and the checkpoint of
+/// [`at_put`], then the write — the holder of an exclusive grant writes its `Granted` cell in
+/// place after the mode's owned-write hook (an owner-only cell for it, C.2, which an attempt
+/// undo-logs), anyone else through the mode's shared write, which an attempt (`M` =
+/// `InAttempt`, the row's `fun_in_attempt`) buffers for its commit.
+pub fn at_put_in<M: transactions::Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -348,14 +372,13 @@ pub fn at_put_in<M: AccessMode>(
     if let Some(refused) = suspended(interp, heap, process, call, storage, Access::Write) {
         return refused;
     }
-    write_checked(mode, interp, heap, process, call, storage, i)
+    write_checked::<M>(interp, heap, process, call, storage, i)
 }
 
 /// The tail of `at:put:` once the grants admit the write: the runtime-internal checkpoint
 /// `#sharedWriteBeforeAcceptance` (ADR-011 A.1; a hold leaves the cell unwritten and the
 /// re-executed send re-validates everything), then the write of the call's value.
-fn write_checked<M: AccessMode>(
-    mode: &mut M,
+fn write_checked<M: transactions::Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -368,7 +391,8 @@ fn write_checked<M: AccessMode>(
     {
         return out;
     }
-    write_in(mode, interp, heap, storage, i, call.arg(process, 1))
+    let value = call.arg(process, 1);
+    write_in::<M>(interp, heap, process, storage, i, value)
 }
 
 /// The checkpoint a waiting access arrives at once it is queued, before it parks (ADR-019 P).
@@ -386,7 +410,7 @@ pub fn await_at(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    await_in(&mut Plain, interp, heap, process, call, Access::Read)
+    await_in::<Plain>(interp, heap, process, call, Access::Read)
 }
 
 /// `SharedReference >> awaitAt: index put: value` (`sharedAwaitAtPut`, ADR-019 I.2; §4.14.2): the
@@ -397,7 +421,7 @@ pub fn await_at_put(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    await_in(&mut Plain, interp, heap, process, call, Access::Write)
+    await_in::<Plain>(interp, heap, process, call, Access::Write)
 }
 
 /// What a waiting access does once the grants are known, decided under the tables' write lock
@@ -416,13 +440,12 @@ enum Decision {
     Wait(AccessWaitIdx, u64),
 }
 
-/// The waiting forms in `mode` (ADR-019 I.2; §4.14.2; the module documentation): validation as
+/// The waiting forms in mode `M` (ADR-019 I.2; §4.14.2; the module documentation): validation as
 /// for `at:` and `at:put:`; then the grants under the lock a return takes to wake — performed at
 /// once when none suspends the access, `AccessSuspended` at once under the at-once rule, queued
 /// and parked otherwise —; a re-executed queued access revalidates everything, waits again or
 /// performs, and every exit but a park pops its frame first, which passes the turn on.
-pub fn await_in<M: AccessMode>(
-    mode: &mut M,
+pub fn await_in<M: transactions::Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -502,16 +525,19 @@ pub fn await_in<M: AccessMode>(
     };
     match decision {
         Decision::Perform => match op {
-            Access::Read => read_in(mode, interp, heap, storage, i),
-            Access::Write => write_checked(mode, interp, heap, process, call, storage, i),
+            Access::Read => read_in::<M>(interp, heap, process, storage, i),
+            Access::Write => write_checked::<M>(interp, heap, process, call, storage, i),
         },
         Decision::PerformQueued => {
             if let Some(out) = arrive(interp, heap, process, call, AWAIT_BEFORE_ACCESS, true) {
                 return out;
             }
             let out = match op {
-                Access::Read => read_in(mode, interp, heap, storage, i),
-                Access::Write => write_in(mode, interp, heap, storage, i, call.arg(process, 1)),
+                Access::Read => read_in::<M>(interp, heap, process, storage, i),
+                Access::Write => {
+                    let value = call.arg(process, 1);
+                    write_in::<M>(interp, heap, process, storage, i, value)
+                }
             };
             // After the access, its linearization point: the frame leaves, the turn passes on.
             leave_queue(process, queued);

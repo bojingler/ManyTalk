@@ -21,12 +21,16 @@
 //! scenario under the reference executor (seeded) and under the parallel executor (four workers,
 //! the test thread among them), as C.10 asks.
 //!
-//! WS-D5's round 1 wrote the row against M5.0's vocabulary (ADR-019 A); nothing of it can run
-//! before the slices that build its legs: WS-T1.2 with WS-T2.1 (an attempt reading and writing
-//! `SharedStorage` cells, C.10's cell legs), WS-T2.2 (the `var` binding under its orec) and
-//! WS-A9.4 (shared regions, which completes the row; ADR-019 R). Until then the test records
-//! itself `skipped` with those slices ([`NEEDS`]) before it builds anything, as a corpus test calls
-//! `self skip:`; the stream whose slice completes the row empties [`NEEDS`].
+//! WS-D5's round 1 wrote the row against M5.0's vocabulary (ADR-019 A); the whole scenario
+//! cannot run before the slices that build its legs: WS-T1.2 with WS-T2.1 (an attempt reading and
+//! writing `SharedStorage` cells, C.10's cell legs), WS-T2.2 (the `var` binding under its orec)
+//! and WS-A9.4 (shared regions, which completes the row; ADR-019 R). Until then the row's test
+//! records itself `skipped` with the slices still missing ([`NEEDS`]) before it builds anything,
+//! as a corpus test calls `self skip:`; the stream whose slice completes the row empties
+//! [`NEEDS`]. Since WS-T1.2 its companion `cell_legs_record_rollback_state_only` runs C.10's cell
+//! legs — the probe's `runCellScenario`: the owned slot, the attempt's own object, the `Granted`
+//! cell and another storage's cell, without the shared region and the `var` binding — and
+//! records no result: the matrix links the row's test alone.
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -50,8 +54,9 @@ use mt_values::Values;
 const MODULE: &str = "tx_rows";
 
 /// The slices of ADR-019 R the row waits for, as `self skip:` names them in the corpus; `None`
-/// once they have all merged.
-const NEEDS: Option<&str> = Some("needs WS-T1.2, WS-T2.1, WS-T2.2, WS-A9.4 (ADR-019 R)");
+/// once they have all merged (WS-T1.2 and WS-T2.1 have: the cell legs run in
+/// `cell_legs_record_rollback_state_only`).
+const NEEDS: Option<&str> = Some("needs WS-T2.2, WS-A9.4 (ADR-019 R)");
 
 /// The name the probe gives the instrumented child (`ConformanceInstrumentationProbe`).
 const INSTRUMENTED: &str = "instrumented341";
@@ -326,31 +331,47 @@ impl Session {
     }
 }
 
+/// The legs of C.10's scenario a run makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Legs {
+    /// The whole scenario (`ConformanceInstrumentationProbe runScenario`).
+    All,
+    /// The cell legs (`runCellScenario`): no shared region, no `var` binding.
+    Cells,
+}
+
 /// C.10's census at `#atomicBeforeCommit`: the owner-only slot written twice (one undo entry, the
 /// filter skipping the second) and the `Granted` cell (an undo entry: owner-only for its holder,
 /// C.2), nothing for the attempt's own object; one read-set entry each for the shared cell, the
 /// `var` binding and the shared region's slot (a stripe), and one redo entry each for their
-/// writes — the cell's, the binding's and the slot's.
-fn expected_census() -> Census {
+/// writes — the cell's, the binding's and the slot's. The cell legs have the cell's alone.
+fn expected_census(legs: Legs) -> Census {
+    let all = legs == Legs::All;
     Census {
         undo_slots: 1,
         undo_cells: 1,
         reads: ReadCounts {
             cells: 1,
-            bindings: 1,
-            stripes: 1,
+            bindings: usize::from(all),
+            stripes: usize::from(all),
         },
-        redo: RedoCounts { cells: 1, slots: 2 },
+        redo: RedoCounts {
+            cells: 1,
+            slots: if all { 2 } else { 0 },
+        },
         after_commit: 0,
         local_grants: 0,
         retries: 0,
     }
 }
 
-/// One run of C.10's scenario under `executors`.
-fn scenario(executors: Executors, seed: u64) {
+/// One run of C.10's scenario, or of its `legs`, under `executors`.
+fn scenario(executors: Executors, seed: u64, legs: Legs) {
     let mut s = Session::open(executors, seed);
-    let main = s.admit("ConformanceInstrumentationProbe runScenario");
+    let main = s.admit(match legs {
+        Legs::All => "ConformanceInstrumentationProbe runScenario",
+        Legs::Cells => "ConformanceInstrumentationProbe runCellScenario",
+    });
     s.run_until_held(main, "atomicBeforeCommit");
     let child = s.pid_named(INSTRUMENTED);
     let (census, in_transaction) = s.record_of(child);
@@ -360,9 +381,9 @@ fn scenario(executors: Executors, seed: u64) {
     );
     assert_eq!(
         census,
-        Some(expected_census()),
-        "seed {seed}, {executors:?}: §3.4.1 — rollback state for owner-only storage, read-set \
-         and redo entries for shared storage only"
+        Some(expected_census(legs)),
+        "seed {seed}, {executors:?}, {legs:?}: §3.4.1 — rollback state for owner-only storage, \
+         read-set and redo entries for shared storage only"
     );
     s.release("release341a");
     s.run_until_held(main, "atomicCommitted");
@@ -400,7 +421,21 @@ fn owner_only_access_records_rollback_state_only() {
         return;
     }
     row.run_seeds(64, |seed| {
-        scenario(Executors::Reference, seed);
-        scenario(Executors::Parallel, seed);
+        scenario(Executors::Reference, seed, Legs::All);
+        scenario(Executors::Parallel, seed, Legs::All);
     });
+}
+
+/// R-3.4.1-01's cell legs (ADR-019 C.10, R: slice WS-T1.2's share of the row, which completes at
+/// WS-A9.4): the same holds and census over the owned slot, the attempt's own object, the
+/// `Granted` cell of an exclusive ordinary borrow — an undo entry, owner-only for its holder
+/// (C.2) — and another storage's cell — a read-set and a redo entry —, under the reference and
+/// the parallel executor over 32 seeds; the commit leaves no record and the same accesses
+/// outside `atomic:` create none. A companion of the row: it records no result.
+#[test]
+fn cell_legs_record_rollback_state_only() {
+    for seed in 1..=32 {
+        scenario(Executors::Reference, seed, Legs::Cells);
+        scenario(Executors::Parallel, seed, Legs::Cells);
+    }
 }

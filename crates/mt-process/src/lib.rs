@@ -1248,7 +1248,8 @@ mod tests {
     #[test]
     fn the_transaction_frames_trace_what_they_hold() {
         // ADR-019 A.4: an exiting boundary holds its pending transfer, a retrying one its
-        // storage; a queued access holds ids only. Neither variant grows a frame.
+        // storage — beside the age and the retries it carries across the attempts (WS-T1.2), no
+        // oops —; a queued access holds ids only. Neither variant grows a frame.
         let mut exit = NativeKind::AtomicBoundary {
             phase: AtomicPhase::Exit {
                 transfer: ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(int(
@@ -1259,6 +1260,9 @@ mod tests {
         let mut retry = NativeKind::AtomicBoundary {
             phase: AtomicPhase::Retry {
                 wait: RetryWait::Grants(int(41)),
+                age: mt_core::AttemptId(7),
+                retries: 3,
+                yields: Some(8),
             },
         };
         let mut wait = NativeKind::AccessWait {

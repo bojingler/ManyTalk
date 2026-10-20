@@ -72,7 +72,7 @@ text = "hashes observed before publication"
 source = "spec/foundation_specification.md:8308"
 stage = 5
 tests = ["Conformance-Transactions.ConformanceRollbackTest>>testHashesObservedInsideAnAttemptAreKeptByTheCommit", "Conformance-Transactions.ConformanceRollbackTest>>testHashesSurviveARetryAndFreshObjectsAreNotReissued"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-009"
@@ -81,7 +81,7 @@ text = "cancellation during retry"
 source = "spec/foundation_specification.md:8309"
 stage = 5
 tests = ["Conformance-Transactions.ConformanceRetryTest>>testCancellationHeldAtTheRetryPointEndsTheProcess", "Conformance-Transactions.ConformanceRetryTest>>testCancellationRecordedBeforeTheConflictSurvivesTheRetry"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-010"
@@ -126,7 +126,7 @@ text = "allocation-domain restoration on exception, cancellation, and transactio
 source = "spec/foundation_specification.md:8314"
 stage = 5
 tests = ["Conformance-Transactions.ConformanceRollbackTest>>testAllocationDomainRestoredAcrossARetry", "Conformance-Transactions.ConformanceRollbackTest>>testAllocationDomainRestoredWhenAnAttemptIsCancelled", "Conformance-Transactions.ConformanceRollbackTest>>testAllocationDomainRestoredWhenAnExceptionCrosses"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-015"
@@ -728,7 +728,7 @@ text = "cancellation delivered during transaction retry, with `ensure:` blocks (
 source = "spec/foundation_specification.md:8380"
 stage = 5
 tests = ["Conformance-Transactions.ConformanceRetryTest>>testCancellationAtTheRetryPointRunsOnlyTheOuterEnsure", "Conformance-Transactions.ConformanceRetryTest>>testCancellationInTheRetriedBodyRunsItsEnsureOnce"]
-status = "planned"
+status = "passing"
 notes = "Added by the specification's editorial revision of 2026-10-19."
 
 [[requirement]]
@@ -778,7 +778,7 @@ text = "transactional captured cell written by another process between snapshot 
 source = "spec/foundation_specification.md:8385"
 stage = 5
 tests = ["Conformance-Transactions.ConformanceRetryTest>>testAChildsSnapshotIsUntouchedByTheParentsAbort", "Conformance-Transactions.ConformanceRetryTest>>testAnotherWritersValueStandsAfterAnAbort"]
-status = "planned"
+status = "passing"
 notes = "Added by the specification's editorial revision of 2026-10-19."
 
 [[requirement]]
@@ -1042,7 +1042,7 @@ text = "internal conflict recovery producing no application exception, cancellat
 source = "spec/foundation_specification.md:8421"
 stage = 5
 tests = ["Conformance-Transactions.ConformanceRetryTest>>testConflictRecoveryIsSilent"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-091"
@@ -1493,7 +1493,7 @@ text = "transactional replacement rolling back managed-state changes"
 source = "spec/foundation_specification.md:8483"
 stage = 5
 tests = ["Conformance-ValueEvolution.ValueEvolutionTest>>testTransactionalReplacementRollsBackManagedState"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-125"
@@ -1755,7 +1755,7 @@ text = "transactional construction being discarded on retry or abort"
 source = "spec/foundation_specification.md:8542"
 stage = 5
 tests = ["Conformance-SafeCallables.ConformanceTransactionalCallableTest>>testACallableBuiltInARetriedAttemptIsDiscarded", "Conformance-SafeCallables.ConformanceTransactionalCallableTest>>testACallableBuiltInAnAbortedAttemptIsDiscarded"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-156"
@@ -2577,7 +2577,7 @@ text = "Normative example: transactional assignment to an outer lexical variable
 source = "spec/foundation_specification.md:5804"
 stage = 5
 tests = ["Conformance-Transactions.ConformanceRollbackTest>>testEveryForcedRetryRestartsFromZero", "Conformance-Transactions.ConformanceRollbackTest>>testOuterVariableAssignedInASuccessfulTransactionIsKept", "Conformance-Transactions.ConformanceRollbackTest>>testOuterVariableAssignedInAnAbortedTransactionIsRestored"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "R-20.11-01"

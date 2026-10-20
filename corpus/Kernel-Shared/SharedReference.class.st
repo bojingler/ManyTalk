@@ -18,14 +18,16 @@ settles: nothing preempts it, so no progress is promised against a borrower that
 structured ancestors signals AccessSuspended at once. Inside a transaction the waiting forms
 signal TransactionEffectError for now: their in-attempt form — AccessSuspended at once under the
 same rule, otherwise a retry of the attempt that waits on the borrows themselves — is ADR-019
-I.3's, built by WS-A9 after WS-T1.2's retry.
+I.3's, which WS-A9 builds on WS-T1.2's retry.
 Possession is the authority: I pass every boundary keeping my mode (F-34.3-147), a SafeCallable
 may capture me (E-33.6-11), and reflection reaches my two slots only, never a cell (basicAt:
 fails with OwnershipError). I replace the SharedRef of ADR-002: a shared storage has no region.
 Created by SharedStorageControl >> readWrite and readOnly and by SharedStorage class >>
 size:initial:. Each at: and at:put: is one linearizable event; a compound operation over several
-cells is unsynchronised until atomic: (M5), so protocols over me state their discipline
-(SharedDictionary: one writer; SharedQueue: one producer and one consumer)."
+cells is atomic only inside Transaction atomic: (M5; ADR-019 D.3-D.5: inside one, at: reads the
+transaction's consistent view and at:put: is published by its commit), so protocols over me
+state their discipline (SharedDictionary: one writer; SharedQueue: one producer and one
+consumer)."
 Class {
 	#name : #SharedReference,
 	#superclass : #IdentityObject,

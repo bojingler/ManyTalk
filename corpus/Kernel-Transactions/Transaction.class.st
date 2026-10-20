@@ -39,13 +39,34 @@ transfer out of the block; flattened nesting; a cancellation delivered inside it
 back and goes on below; a process ending fatally inside it, rolled back by its settlement. An
 Error that no handler inside accepts crosses the boundary and reaches the handlers outside as a
 fresh instance of its class with its messageText, which cannot be resumed (interim: WS-X1.1 builds
-the typed reconstruction and the TransactionFailure of §19). Staged limitations of round 1,
-refused before effect with TransactionEffectError: a write inside a transaction to a var class
-variable, a class-side var slot or a region-0 object (until WS-T2.2), and a SharedStorage cell
-write (until WS-T1.2); reads of those are plain, untracked reads. Until WS-T1.3 any exception but
-an Error ends its search at the boundary and runs its default action inside the transaction, no
-effect is refused by the effect gate, and isActive and afterCommit: fail into their bodies, which
-signal so; WS-T1.2 brings the internal retry with the shared-memory protocol."
+the typed reconstruction and the TransactionFailure of §19).
+
+Slice WS-T1.2: SharedStorage cells inside a transaction follow the shared-memory protocol
+(ADR-019 D.3-D.5). A read sees the transaction's own writes first and one consistent view of
+everything else — a value written after that view cannot be accepted beside older ones without
+revalidating them —; a write waits in the attempt until the commit, which publishes every write
+at once, so no other process sees a part of it and an abort publishes nothing; the holder of an
+exclusive borrow of a storage writes its cells in place, undone by an abort. The retry is
+internal and invisible (§16.5): when a read cannot be made consistent, or a commit finds that
+something it read has changed, the attempt is discarded — none of its ensure: or ifCurtailed:
+blocks runs, its owned and lexical writes are undone, its allocations dropped — and the block
+runs again from its start, after a short backoff, until it commits; no exception, no
+cancellation and no callback tells the application. A cancellation requested meanwhile is not
+erased: the retry point delivers it, at the state of entry, and no further attempt starts. No
+code observes an inconsistent view on the way, so a block need not guard against one, but a
+block may run more than once: effects outside the transaction belong after it, or through
+afterCommit:.
+
+Staged limitation of round 1, refused before effect with TransactionEffectError: a write inside
+a transaction to a var class variable, a class-side var slot or a region-0 object (until
+WS-T2.2); reads of those are plain, untracked reads, so a transaction may see two of them as of
+different moments. WS-T1.3 adds what is not built yet: the effect gate, which refuses every
+effect without a transactional variant before effect; the boundary's rule for Warning and
+Notification (any exception but an Error ends its search at the boundary until then and runs its
+default action inside the transaction); isActive and afterCommit: with the Transcript's deferral,
+which fail into their bodies until then and signal so; and code changes dooming the attempts
+that run (a code-epoch comparison at every send and at the commit), which then retry under the
+new code."
 Class {
 	#name : #Transaction,
 	#superclass : #IdentityObject,

@@ -13,8 +13,8 @@ settlement under exhaustion the rows also cover, are M6's, which adds those legs
 As in ConformanceExhaustionTest every scenario runs under RuntimeFaultInjection
 failAt:class:operation:nth:during: and asserts that the governor fired; without the cargo feature
 fault-injection the tests skip ('needs feature fault-injection'). Skeletons of WS-D5's round 1:
-they skip first until WS-X1.1 (export, reconstruction and the reservation), the encoding and
-reconstruction legs until WS-T1.2 as well, since their attempts write a shared cell."
+they skip first until WS-X1.1 (export, reconstruction and the reservation); the encoding and
+reconstruction legs, whose attempts write a shared cell, also needed WS-T1.2, which has merged."
 Class {
 	#name : #ConformanceTransactionExhaustionTest,
 	#superclass : #TestCase,
@@ -111,7 +111,7 @@ ConformanceTransactionExhaustionTest >> testEncodingExhaustionDeliversTheReserve
 	an Error; the encoding's first allocation fails. The rollback completes regardless — it
 	allocates nothing — and the outside handler receives the reserved TransactionFailure, reason
 	#encodingExhaustion; the process goes on."
-	self skip: 'needs WS-X1.1, WS-T1.2 (ADR-019 R)'.
+	self skip: 'needs WS-X1.1 (ADR-019 R)'.
 	self assertReservedFailure: (self abortUnderInjectionAt: #failureEncode) reason: #encodingExhaustion
 ]
 
@@ -123,7 +123,7 @@ ConformanceTransactionExhaustionTest >> testReconstructionExhaustionDeliversTheR
 	#reporting, #failureReconstruct)): the same abort with the reconstruction's first allocation
 	failing after the rollback: the receiving domain gets the reserved TransactionFailure, reason
 	#reconstructionExhaustion, and the state is back at its entry values."
-	self skip: 'needs WS-X1.1, WS-T1.2 (ADR-019 R)'.
+	self skip: 'needs WS-X1.1 (ADR-019 R)'.
 	self assertReservedFailure: (self abortUnderInjectionAt: #failureReconstruct) reason: #reconstructionExhaustion
 ]
 

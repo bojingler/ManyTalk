@@ -14,8 +14,13 @@
 //! allocations recognised by the address ranges of its chunks ([`Attempt::owns`],
 //! [`ChunkRanges`]), the entry checkpoint copied at entry and restored by a rollback
 //! ([`EntryCheckpoint::capture`], [`EntryCheckpoint::restore_into`], C.4) and the quota charges
-//! credited back at a discard ([`QuotaCharges`], C.6). WS-T1.2 adds the retry (B.6) with WS-T2.1's
-//! read set and redo buffer (`mt_authority::tm`); WS-T1.3 the `afterCommit:` registrations (H.4)
+//! credited back at a discard ([`QuotaCharges`], C.6). **WS-T1.2 adds the retry** (B.6): the
+//! record's read set and redo buffer are WS-T2.1's (`mt_authority::tm`), which `InAttempt` drives
+//! through a `tm::Tx` over the record's fields for every `SharedStorage` cell access and at the
+//! commit; a retry drops the record with its logs at the rollback, and the next attempt's record
+//! takes a fresh id with the transaction's age and its count of retries ([`Attempt::retrying`]),
+//! which the boundary frame carries across the retry point (`AtomicPhase::Retry`). WS-T1.3 adds
+//! the `afterCommit:` registrations (H.4)
 //! and [`Attempt::census`]'s use in `RuntimeDiagnostics attempts` (N). M6 fills
 //! [`Attempt::local_grants`], [`Attempt::parent`] and [`Attempt::marks`] (closed children, B.11).
 //! The logs keep their entries private so that their owner may change the representation without
@@ -43,7 +48,9 @@ pub enum RetryWait {
     /// over this storage object that suspends it (I.3): the rolled-back attempt waits on the
     /// suspending leases themselves — their `waiters`, which a grant's return wakes —, outside
     /// the storage's FIFO, and re-executes from its start when woken. A root while the frame
-    /// waits.
+    /// waits. The boundary frame performs the wait at its retry point, after the backoff, through
+    /// the hook the in-attempt waiting forms install (`mt_interp::transactions::RetryWaitHook`,
+    /// WS-A9); without one it waits for nothing beyond the backoff.
     Grants(Oop),
 }
 
@@ -487,6 +494,15 @@ impl Attempt {
         }
     }
 
+    /// This record as the next attempt of the transaction aged `age` (B.6 step 3): its fresh id
+    /// and empty logs as [`new`](Self::new) made them, the age kept across the retry — older wins
+    /// (B.9) — and `retries` the attempts that came before it.
+    pub fn retrying(mut self, age: AttemptId, retries: u32) -> Attempt {
+        self.age = age;
+        self.retries = retries;
+        self
+    }
+
     /// The counts of C.10 and N ([`Census`]).
     pub fn census(&self) -> Census {
         let (undo_cells, undo_slots) =
@@ -581,6 +597,20 @@ mod tests {
             (None, LayerMarks::default())
         );
         assert_eq!(attempt.census(), Census::default());
+        // B.6 step 3: a retried attempt keeps the transaction's age under its fresh id.
+        let next = Attempt::new(
+            AttemptId(12),
+            boundary(),
+            12,
+            13,
+            2,
+            EntryCheckpoint::default(),
+        )
+        .retrying(attempt.age, 2);
+        assert_eq!(
+            (next.id, next.age, next.retries, next.census().retries),
+            (AttemptId(12), AttemptId(9), 2, 2)
+        );
         // The checkpoint's copies are roots (ADR-019 M): two binding pairs, an authority and the
         // name; the null reservation is not visited.
         attempt.after_commit.push(int(8));

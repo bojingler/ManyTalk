@@ -4,9 +4,10 @@ a retried or an aborted attempt discarded with it (F-34.3-155, the retry scripte
 callableAcrossRetry) and a failure carrying a callable of the aborted attempt delivered
 descriptively, while one built before survives (F-34.3-156). The scripted task's body is a
 class-side method; it reports through a SharedStorage log written after its transaction and
-through checkpoint arrivals, which no rollback removes. Skeletons of WS-D5's round 1: F-34.3-154
-skips until WS-T1.3 (the effect gate), F-34.3-155's retry until WS-T1.2 with WS-T2.1 and its
-abort leg until WS-T1.1, F-34.3-156 until WS-X1.1."
+through checkpoint arrivals, which no rollback removes. Written by WS-D5 in round 1:
+F-34.3-154 skips until WS-T1.3 (the effect gate) and F-34.3-156 until WS-X1.1; F-34.3-155's
+abort leg runs since WS-T1.1 and its retry since WS-T1.2 (with WS-T2.1's TL2), whose attempt
+writes back the cell it read so that its commit validates the read (ADR-019 D.5)."
 Class {
 	#name : #ConformanceTransactionalCallableTest,
 	#superclass : #TestCase,
@@ -23,14 +24,18 @@ ConformanceTransactionalCallableTest class >> faultOf: aBlock [
 
 { #category : #tasks }
 ConformanceTransactionalCallableTest class >> buildCallableReading: aCell log: aLog [
-	"F-34.3-155's task (role attempt155): an attempt reads aCell, builds a safe callable whose
-	template holds the value read, notes what the callable answers and keeps it in an outer
-	cell; after the transaction the task logs what the kept callable answers."
+	"F-34.3-155's task (role attempt155): an attempt reads aCell and writes it back — a
+	read-modify-write, so that its commit validates the read: a read-only attempt commits at its
+	read version without validation, serialized before a later commit, and would not retry
+	(ADR-019 D.5) —, builds a safe callable whose template holds the value read, notes what the
+	callable answers and keeps it in an outer cell; after the transaction the task logs what the
+	kept callable answers."
 	| var kept |
 	Processor activeProcess name: 'attempt155'.
 	Transaction atomic: [
 		| seen callable |
 		seen := aCell at: 1.
+		aCell at: 1 put: seen.
 		callable := [ seen ] asSafeCallable.
 		Checkpoint reach: ('snapshot155Of' , callable value printString) asSymbol.
 		kept := callable ].
@@ -82,13 +87,13 @@ ConformanceTransactionalCallableTest >> testACallableBuiltInARetriedAttemptIsDis
 	"§34.3 'transactional construction being discarded on retry or abort', order callableAcrossRetry
 	(§6.9.10: 'snapshot reads participate in the transaction's valid view; the newly created handle
 	is a tentative identity allocation; retry discards the handle and its template'; ADR-019 C.8):
-	a task's attempt reads a shared cell (1), builds a safe callable whose template holds the
-	value read and keeps it in an outer cell; held at #atomicBeforeCommit (its first arrival),
+	a task's attempt reads a shared cell (1) and writes it back, builds a safe callable whose
+	template holds the value read and keeps it in an outer cell; held at #atomicBeforeCommit (its
+	first arrival),
 	the test commits a transaction writing 2 into the cell; the attempt's commit fails validation
 	and it retries — the script's declared second #atomicEntered —: the second attempt reads 2
 	and builds a new callable, which the transaction commits. The first callable answered 1
 	inside its attempt and is gone; the committed one answers 2."
-	self skip: 'needs WS-T1.2, WS-T2.1 (ADR-019 R)'.
 	cell := SharedStorage size: 1 initial: 1.
 	log := SharedStorage size: 1 initial: nil.
 	script := ScheduleScript named: #callableAcrossRetry.
