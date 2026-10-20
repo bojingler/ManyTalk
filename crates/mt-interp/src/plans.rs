@@ -31,6 +31,13 @@
 //! **Handles** ([`Interpreter::plan_child_authority`], E.1): a `BorrowLease` per borrow and an
 //! `AllocationLease` per allocation lease, made when the child materialises, after the
 //! acceptance, so a heap that cannot hold them is the materialisation failure of row 2.
+//!
+//! **Transactions** (ADR-019 C.11): outside attempts only. Every operation whose plan this
+//! module resolves, installs or turns into handles — `scopeFork`, `collectionRun`,
+//! `reductionRun` — is refused inside a transaction's attempt before effect (`Forbidden` or
+//! `Staged`, H.2), and children and positions materialise with no attempt attached to the
+//! worker (B.8), so the trusted stores into a `ChildAuthority` and its lease handles keep
+//! `rt_set_slot`, which a debug build holds to that.
 
 use mt_authority::boundary::CoveredFootprint;
 use mt_authority::shared as cells;

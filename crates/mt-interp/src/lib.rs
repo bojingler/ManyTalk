@@ -452,6 +452,11 @@ pub enum NonResumable {
 /// slots, so a collection forwards the slot of an entry something else keeps alive and clears
 /// (to `nil`) the slot of one that died (`mt_heap`'s weak processing); a full table is
 /// compacted before it grows. A lookup scans the entries, which a run keeps few.
+///
+/// Runtime bookkeeping (ADR-019 C.11; §16.7.2): the table is the session's, allocated and grown
+/// outside every attempt's chunks (C.6), and its slots are written with the heap's own stores —
+/// an entry recorded inside an attempt (a reconstruction marked non-resumable) is never undone,
+/// and one whose object a discard takes away is cleared by the next collection like any dead one.
 #[derive(Debug)]
 pub(crate) struct WeakTable {
     table: Oop,

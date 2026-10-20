@@ -55,6 +55,18 @@
 //! attempt allocated is copied out (`Encoder::out`), and an identity object the attempt
 //! allocated is not admissible as itself, so it is described. The reads stay plain loads under
 //! the producer's authority: reading in the attempt's view, joining its read set, is WS-X1.2's.
+//!
+//! **ADR-019 C.11** (WS-T1.4's audit): the stores of this module fill objects the projection
+//! allocated itself under the export's placement (`Placement::fill`): in the current allocation
+//! frame — inside an attempt its chunks — for an ordinary export, outside the aborted attempt's
+//! chunks at an abort boundary, which makes them bookkeeping (C.6). The reads of projection
+//! metadata (a class's `EXPORT_PROJECTION`, its fields, limits and kernel kind) and of completed
+//! values are untracked (C.9). The reads of the projected objects' slots — application storage
+//! the producer's authority admitted through `resolve_object` (`readable`) — stay plain loads:
+//! owner-only storage is what the attempt's mode reads plainly too (C.1), while a region-0 or
+//! shared-region object read here is a shared location whose read through the mode belongs to
+//! `resolve_object`'s audit (WS-A9.4, J.3, which covers region 0's objects as well) and to the
+//! projections' attempt view (WS-X1.2); each such site says so.
 
 use mt_authority::{Access, resolve_object};
 use mt_core::layout::{
@@ -67,7 +79,7 @@ use mt_interp::{Interpreter, VmError};
 use mt_process::Process;
 
 use crate::failure::{Attempt, Encoder, Kind, named_slot_count, reporting, reporting_check};
-use crate::support::{Pins, is_nil, rt_set_slot, rt_slot, slot_index_of, small, sym};
+use crate::support::{Pins, is_nil, rt_slot, slot_index_of, small, sym};
 
 /// The bounds of one description subtree: absolute caps on the export's counters, and the
 /// deepest level it may describe.
@@ -442,6 +454,8 @@ impl Encoder<'_> {
             else {
                 continue;
             };
+            // C.11: a projected object's slot, a plain load (owner-only: the mode's own read); a
+            // region-0 or shared-region object's is WS-A9.4's (J.3) and WS-X1.2's (module doc).
             let value = rt_slot(heap, object, slot)?;
             let name_h = pins.hold(interp, name);
             let encoded = attempt!(self.project_field(
@@ -588,6 +602,8 @@ impl Encoder<'_> {
                 break;
             }
             self.projection_nodes += 1;
+            // C.11: a read-only sequence's element (untracked), or an element of a projected
+            // collection's storage — WS-A9.4's and WS-X1.2's when shared (module doc).
             let element = rt_slot(heap, pins.get(interp, holder), index)?;
             let value =
                 attempt!(self.project(interp, heap, process, element, caps, depth + 1, path));
@@ -609,8 +625,9 @@ impl Encoder<'_> {
             return Ok(Err(e));
         }
         let array = attempt!(self.array(interp, heap, process, items.len()));
+        // The array is this export's (C.11: `Placement::fill`; bookkeeping at an abort boundary).
         for (k, &h) in items.iter().enumerate() {
-            rt_set_slot(heap, array, k, pins.get(interp, h))?;
+            self.placement().fill(heap, array, k, pins.get(interp, h))?;
         }
         heap.set_tag(array, Tag::VALUE);
         Ok(Ok(array))
@@ -635,6 +652,10 @@ impl Encoder<'_> {
         path: &mut Vec<usize>,
     ) -> Attempt<()> {
         let object = pins.get(interp, object_h);
+        // C.11: the kernel layouts are read with plain loads of the projected object and of the
+        // storage it holds (its `array`, a builder's `buffer`, a byte object's bytes), which
+        // `readable` admitted — owner-only storage, the mode's own plain read; a shared one's
+        // reads belong to WS-A9.4 (J.3) and WS-X1.2 (module doc).
         let slot_of =
             |interp: &Interpreter, heap: &Heap, name: &str| -> Result<Option<Oop>, VmError> {
                 match named_slot(interp, heap, object, name)? {
@@ -885,6 +906,8 @@ impl Encoder<'_> {
         let pins = Pins::open(interp);
         let result = (|| -> Attempt<Oop> {
             let association_h = pins.hold(interp, association);
+            // C.11: an identity Association of the projected dictionary, read plainly as the
+            // kernel layouts are (WS-A9.4, WS-X1.2 for shared storage; module doc).
             let key = rt_slot(heap, association, association_object::KEY)?;
             let key = attempt!(self.project(interp, heap, process, key, caps, depth + 1, path));
             let key_h = pins.hold(interp, key);
@@ -908,13 +931,15 @@ impl Encoder<'_> {
                 )
             ));
             let fresh = attempt!(reporting(interp.alloc(heap, process, request)));
-            rt_set_slot(
+            // The fresh Association is this export's (C.11: `Placement::fill`).
+            let placement = self.placement();
+            placement.fill(
                 heap,
                 fresh,
                 association_object::KEY,
                 pins.get(interp, key_h),
             )?;
-            rt_set_slot(
+            placement.fill(
                 heap,
                 fresh,
                 association_object::VALUE,
@@ -971,17 +996,17 @@ impl Encoder<'_> {
         let description = attempt!(reporting(interp.alloc(heap, process, request)));
         let nil = interp.nil();
         let get = |h: Option<usize>| h.map_or(nil, |h| pins.get(interp, h));
-        rt_set_slot(heap, description, pd::PROJECTION, get(draft.projection))?;
-        rt_set_slot(
-            heap,
-            description,
-            pd::CLASS_NAME,
-            pins.get(interp, draft.class_name),
-        )?;
-        rt_set_slot(heap, description, pd::FIELD_NAMES, get(names_h))?;
-        rt_set_slot(heap, description, pd::FIELD_VALUES, get(values_h))?;
-        rt_set_slot(heap, description, pd::MARKS, small(draft.marks))?;
-        rt_set_slot(heap, description, pd::TRUNCATION, get(truncation_h))?;
+        // The description is this export's (C.11: `Placement::fill`).
+        let placement = self.placement();
+        let fill = |heap: &mut Heap, slot: usize, value: Oop| {
+            placement.fill(heap, description, slot, value)
+        };
+        fill(heap, pd::PROJECTION, get(draft.projection))?;
+        fill(heap, pd::CLASS_NAME, pins.get(interp, draft.class_name))?;
+        fill(heap, pd::FIELD_NAMES, get(names_h))?;
+        fill(heap, pd::FIELD_VALUES, get(values_h))?;
+        fill(heap, pd::MARKS, small(draft.marks))?;
+        fill(heap, pd::TRUNCATION, get(truncation_h))?;
         interp
             .complete_value(heap, description)
             .map_err(|_| VmError::Layout("completion of a ProjectedDescription"))?;

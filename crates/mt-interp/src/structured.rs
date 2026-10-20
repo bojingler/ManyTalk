@@ -75,6 +75,21 @@
 //! that ended in `Step::Error`: the word of every operation it owns is set, the operations closed
 //! and their members woken; the settlement parks on `WaitReason::Scope` until every member has
 //! settled; then the records are freed.
+//!
+//! # Transactions (ADR-019 C.11)
+//!
+//! Almost nothing here runs inside a transaction's attempt, so the trusted stores keep
+//! `rt_set_slot`, whose debug check holds them to that (§16.6, §16.7.2): `scopeRun`, `scopeFork`,
+//! `scopeJoin` and the observations of scopes and scoped results are `Forbidden`,
+//! `collectionRun` and `reductionRun` `Staged` (H.2), and the gate of
+//! `Interpreter::send_in::<InAttempt>` refuses them before their functions run; no scope's exit
+//! frame or join is pushed inside an attempt, so none is stepped there; and the drivers, the
+//! materialisation of children and positions and the settlement of members run with no attempt
+//! attached to the worker (B.8). Inside an attempt only these run: [`Interpreter::is_error`]'s
+//! class test (L.1's crossing and the export's `origin`) and the handles' readers, trusted loads
+//! of runtime-protected objects and code metadata; `childAuthorityAt` and the diagnostic
+//! `scopesSnapshot`, which fill fresh Arrays the attempt allocated; and `arrayAsReadOnlyCopy`,
+//! whose reads of a region-0 or shared region's receiver are WS-A9.4's (J.3).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -3820,6 +3835,11 @@ pub fn prim_array_as_read_only_copy(
     let copy = interp.new_runtime_array(heap, process, len)?;
     // The allocation may have moved the receiver: re-read it from the frame.
     let receiver = call.receiver(process);
+    // ADR-019 C.11: inside an attempt the copy is the attempt's own allocation, and the elements
+    // of an owner-only receiver are read with the plain loads the attempt's mode itself makes
+    // (C.1). A region-0 receiver, which `resolve_object` admits as `Resolution::Plain`, and a
+    // shared region's (`Resolution::Shared`) hold shared locations, to be read slot by slot
+    // through the mode: `resolve_object`'s audit, WS-A9.4 (J.3).
     for i in 0..len {
         let element = rt_slot(heap, receiver, i)?;
         rt_set_slot(heap, copy, i, element)?;

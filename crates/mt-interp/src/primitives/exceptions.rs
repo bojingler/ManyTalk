@@ -6,18 +6,21 @@ use mt_heap::Heap;
 use mt_process::{Pending, Process};
 
 use super::{PrimCall, PrimResult};
+use crate::transactions::Mode;
 use crate::{Interpreter, VmError};
 
 type Out = Result<PrimResult, VmError>;
 
-/// `Exception >> signal`.
-pub fn exception_signal(
+/// `Exception >> signal`, in mode `M` (ADR-019 C.1, C.11): the row's `fun` is the `Plain`
+/// instantiation, its `fun_in_attempt` the `InAttempt` one, whose store of the signal context
+/// goes through the attempt's mode (`Interpreter::begin_signal`).
+pub fn exception_signal<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    Ok(interp.begin_signal(heap, process, call))
+    Ok(interp.begin_signal::<M>(heap, process, call))
 }
 
 /// `Exception >> return:`.

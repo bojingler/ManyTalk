@@ -26,6 +26,16 @@
 //! it allocated with `alloc_tag` validates each reference it stores while a lease is selected
 //! ([`Interpreter::fill_rule`], [`Interpreter::fill_slot`]); a refused reference ends the primitive
 //! with `BoundaryViolation` ([`crate::VmError::FillRefused`]) before the store.
+//!
+//! **Transactions** (ADR-019 C.11). Inside an attempt `allocationDomainSelect` runs (H.2:
+//! transactional), reading a lease handle's runtime slots with trusted loads
+//! ([`Interpreter::allocation_lease_of`]) and changing only the process's selection, which the
+//! entry checkpoint restores (C.4); `basicNew` reads the class chain
+//! ([`Interpreter::is_exception_class`]); and [`Interpreter::fill_slot`] stores into an object
+//! the primitive has just allocated, which inside an attempt lies in its chunks. A plan's
+//! allocation requests and their handles, `leaseState`, temporary footprints and their release
+//! belong to operations refused inside an attempt (`Forbidden` or `Staged`) and run only outside
+//! one.
 
 use mt_authority::{
     AllocationGrantRequest, AllocationRefusal, AuthorityContext, FreshHolder, GrantRefusal,

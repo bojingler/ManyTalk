@@ -22,6 +22,14 @@
 //! `FailureDescription` (or the `CancellationDescription`) lazily in the observer's context —
 //! its `origin` read from `ORIGIN` — and writes it back, so later observations share one
 //! identity (§9.8.4 "lazily materialize safe description wrappers").
+//!
+//! **Outside attempts only** (ADR-019 C.11; WS-T1.4's audit): every row here — `futureState`,
+//! `futureValue`, `futureException`, `futureAwaitOutcome` — and every caller of the helpers
+//! (`ScopedResult`'s observations, `transferClaim`) is `Forbidden` inside a transaction (H.2:
+//! waits on independent futures and lifecycle observations of other executions), refused by the
+//! effect gate before its function runs, so the trusted stores below — the lazily materialised
+//! descriptions written back into a handle's outcome slot, the fresh wrappers — never run
+//! inside an attempt; the debug check of `rt_set_slot` holds them to that.
 
 use std::sync::atomic::{Ordering, fence};
 

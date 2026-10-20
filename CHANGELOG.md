@@ -8,6 +8,16 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-T1.4, the trusted-accessor audit (2026-10-21; ADR-019 C.11; §16.3, §16.7.2, §17.2,
+  §17.4, §3.4): inside a transaction the runtime's trusted stores write only objects the attempt
+  allocated or declared runtime bookkeeping (`rt_set_bookkeeping_slot`), the stores it makes on
+  the program's behalf go through the attempt's undo log — an older exception keeps its signal
+  context across an abort, an older string builder its contents —, and reads of shared locations
+  (`Smalltalk at:` of a `var` binding, `instVarAt:`, `basicAt:`, the encoder's fields, argument
+  Arrays) go through the mode in ordinary execution too; completing construction storage older
+  than the attempt is refused inside it; debug builds panic on a trusted store into an object
+  outside the attempt's chunks, silent over both suites.
+
 - M5 slice WS-T1.3, the effect gate, the boundary's rule for exceptions, `afterCommit:` and code
   changes dooming attempts (2026-10-20; ADR-019 H, L.1, B.10, N; §16.6, §18.1 as revised,
   §28.3, §30.3, §31): inside a transaction every primitive without a transactional variant is

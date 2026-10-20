@@ -32,6 +32,12 @@
 //! §4.20.3). On a terminal endpoint `claim` signals `AlreadyClaimed`, `TransferAbandoned`,
 //! delivers the producer's safe failure like `Future >> value` (F.3) or delivers cancellation
 //! (§4.19.3).
+//!
+//! **Outside attempts only** (ADR-019 C.11; WS-T1.4's audit): every row of this module is
+//! `Forbidden` inside a transaction (H.2, H.3: transfer publication, claiming, abandonment and
+//! lifecycle observations), refused by the effect gate before its function runs, so the trusted
+//! stores into a handle's `STATE`, `RESULT` and `ENDPOINT` never run inside an attempt; the debug
+//! check of `rt_set_slot` holds them to that.
 
 use std::sync::Arc;
 

@@ -84,6 +84,22 @@
 //! (`mt_interp::actors`); then the turn's process and its slot go, and the turn releases its
 //! hold on the actor's record — the last hold of a terminated actor reclaims it (ADR-017
 //! amendment "M4 slice 0").
+//!
+//! # Trusted stores and transactions (ADR-019 C.11)
+//!
+//! Every trusted store of this module runs outside a transaction's attempt, so each keeps the
+//! checked `rt_set_slot`, whose debug check holds it to that (§16.7.2, §17.2). Between the attach
+//! of a process's attempt (`run_one`, `run_claimed`; B.8) and the end of its run the executor
+//! makes no store of its own — only the interpreter's steps and the handshake run there —, and
+//! `end_run` detaches the attempt before anything else. A fatal end inside an attempt is rolled
+//! back first thing in [`Executor::settle`] (B.7, `Interpreter::end_attempt_at_settlement`), so
+//! result assembly, the escrow publication and settlement proper — the handles' outcome slots,
+//! which only settlement writes, and the transfer receivers' state — run with no attempt
+//! attached, as admission ([`Executor::admit`]) does. The handle helpers at the end
+//! ([`Interpreter::new_future_handle`], [`Interpreter::new_task_handle`],
+//! [`Interpreter::bind_handle_child`], [`Interpreter::publish_outcome`]) serve admission,
+//! settlement and primitives the effect gate refuses inside an attempt (`childCreate`,
+//! `actorSend`, the structured operations, `taskCancel`; H.1–H.2).
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -1725,7 +1741,9 @@ impl Interpreter {
     /// nil` into the handle — a `future_object`, or a `scoped_result`, whose first four slots are
     /// the same (ADR-018 A.2). Allocates nothing; a failure without a payload carries its
     /// [`MinimalFailure`] as a SmallInteger (§27.6.4) and its origin in `ORIGIN` (ADR-018 A.1),
-    /// `origin` being the record's pid, the origin of a packed cancellation.
+    /// `origin` being the record's pid, the origin of a packed cancellation. Runtime bookkeeping
+    /// that only settlement writes (ADR-019 C.11, §16.7.2), and settlement runs with no attempt
+    /// attached (the module documentation), so the stores stay the checked trusted ones.
     pub fn publish_outcome(&self, heap: &mut Heap, handle: Oop, outcome: &Settled, origin: Pid) {
         if handle.is_null() || !handle.is_reference() {
             return;

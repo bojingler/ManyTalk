@@ -277,14 +277,21 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Unclassified,
         objects::perform_with_arguments,
     ),
-    entry("instVarAt", E::ManagedReadWrite, objects::inst_var_at),
+    // Reflective reads see the attempt's view (ADR-019 C.5, C.11).
+    entry(
+        "instVarAt",
+        E::ManagedReadWrite,
+        objects::inst_var_at::<Plain>,
+    )
+    .in_attempt(objects::inst_var_at::<InAttempt>),
     entry(
         "instVarAtPut",
         E::ManagedReadWrite,
         objects::inst_var_at_put::<Plain>,
     )
     .in_attempt(objects::inst_var_at_put::<InAttempt>),
-    entry("basicAt", E::ManagedReadWrite, objects::basic_at),
+    entry("basicAt", E::ManagedReadWrite, objects::basic_at::<Plain>)
+        .in_attempt(objects::basic_at::<InAttempt>),
     entry(
         "basicAtPut",
         E::ManagedReadWrite,
@@ -369,11 +376,13 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         objects::metaclass_sole_instance,
     ),
     // Values
+    // Inside an attempt only the attempt's own construction storage completes (ADR-019 C.11).
     entry(
         "valueComplete",
         E::ManagedReadWrite,
         objects::value_complete,
-    ),
+    )
+    .in_attempt(objects::value_complete_in_attempt),
     entry(
         "valueFromFields",
         E::ManagedReadWrite,
@@ -595,11 +604,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // Exceptions and unwinding
     entry("handlerMarker", E::Pure, not_implemented),
     entry("unwindMarker", E::Pure, not_implemented),
+    // The signal context is stored through the mode (ADR-019 C.11): undo-logged inside an
+    // attempt for an exception older than it.
     entry(
         "exceptionSignal",
         E::Unclassified,
-        exceptions::exception_signal,
-    ),
+        exceptions::exception_signal::<Plain>,
+    )
+    .in_attempt(exceptions::exception_signal::<InAttempt>),
     entry(
         "exceptionReturn",
         E::ProcessState,
@@ -710,7 +722,9 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         ownership::allocation_domain_default_lease,
     ),
     // System
-    entry("globalAt", E::ManagedReadWrite, system::global_at),
+    // A `var` binding's `VALUE` is a shared location, read through the mode (ADR-019 C.11).
+    entry("globalAt", E::ManagedReadWrite, system::global_at::<Plain>)
+        .in_attempt(system::global_at::<InAttempt>),
     entry(
         "globalAtPut",
         E::ReflectiveModification,
@@ -1037,6 +1051,12 @@ pub(crate) fn authorize_reads(
 /// retained alias into a unit an envelope moved into an actor — faults with `OwnershipError`
 /// before the primitive has any effect, where a trusted read would have copied the foreign
 /// contents (the A4.7 review). Allocates nothing.
+///
+/// In the process's own mode (ADR-019 C.11): the attempt's when the process runs in one — a
+/// region-0 Array's elements are shared locations, read in the attempt's view, its own redo
+/// first —, `Plain`'s otherwise; the callers do not know their mode statically, and the
+/// dynamic access costs one load of `Process.attempt` beside an owned read's plain load. A
+/// conflict answers `AccessFault::Conflict`, which the caller's `fault` turns into the retry.
 pub(crate) fn read_arguments(
     interp: &Interpreter,
     heap: &Heap,
@@ -1044,12 +1064,15 @@ pub(crate) fn read_arguments(
     array: Oop,
     n: usize,
 ) -> Result<Vec<Oop>, AccessFault> {
+    let Process {
+        attempt, authority, ..
+    } = process;
     (0..n)
         .map(|i| {
             mt_authority::read_slot_resolving(
-                &mut Plain,
+                &mut <InAttempt as crate::transactions::Mode>::access(attempt),
                 &interp.authority,
-                &mut process.authority,
+                authority,
                 heap,
                 array,
                 i,
@@ -1129,7 +1152,9 @@ mod tests {
         // ADR-019 H.1-H.2 (slice M5.0): the category's class, but for the seven kernel rows H.2
         // lists as exceptions. C.1, C.5 (slice WS-T1.1): the reflective and builder stores have a
         // second function, their `InAttempt` instantiation, which the attempt's send calls; H.1
-        // and L.1 (slice WS-T1.3): so do the observations of another process and `outer`.
+        // and L.1 (slice WS-T1.3): so do the observations of another process and `outer`; C.5,
+        // C.11 (slice WS-T1.4): the reflective reads, the completion of construction storage,
+        // the signal's store of its context and `Smalltalk at:`'s read of a binding.
         let exceptions: Vec<(&str, TxClass)> = PRIMITIVES
             .iter()
             .filter(|e| e.tx != TxClass::of(e.effect))
@@ -1155,15 +1180,20 @@ mod tests {
         assert_eq!(
             with_second,
             [
+                "instVarAt",
                 "instVarAtPut",
+                "basicAt",
                 "basicAtPut",
+                "valueComplete",
                 "stringBuilderNextPut",
                 "stringBuilderNextPutAll",
                 "processName",
                 "processPriority",
                 "processIsTerminated",
                 "contextTempAtPut",
-                "exceptionOuter"
+                "exceptionSignal",
+                "exceptionOuter",
+                "globalAt"
             ]
         );
         assert_eq!(TxClass::of(E::Diagnostics), TxClass::Diagnostic);

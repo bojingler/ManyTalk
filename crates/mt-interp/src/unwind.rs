@@ -32,7 +32,7 @@ use mt_process::{
 
 use crate::placeholders::{exception_object, global_names};
 use crate::primitives::{PrimCall, PrimResult};
-use crate::runtime::{require, rt_bytes, rt_int, rt_set_slot, rt_slot, small};
+use crate::runtime::{require, rt_bytes, rt_int, rt_set_owned_slot, rt_set_slot, rt_slot, small};
 use crate::send::activate_method;
 use crate::transactions::Mode;
 use crate::{Interpreter, Step, VmError};
@@ -463,7 +463,15 @@ impl Interpreter {
     /// that validation. Region 0 holds the shared boot process's own exceptions (ADR-009), so a
     /// validated store would make every signal in that process fail, including the signal of
     /// the resulting `BoundaryViolation`.
-    pub(crate) fn begin_signal(
+    ///
+    /// In mode `M` (ADR-019 C.1, C.11; §17.4, §19.5): the trusted store goes through the mode
+    /// (`rt_set_owned_slot`). With `Plain` it is the store above. Inside an attempt an exception
+    /// the attempt did not allocate has the field's old contents undo-logged first, so an abort
+    /// restores it and never leaves it on a `Context` of a discarded activation; one the attempt
+    /// allocated is written in place; a region-0 exception the attempt did not allocate — one the
+    /// boot process left in the image — is a shared location whose write round 1 refuses before
+    /// effect with `TransactionEffectError` (ADR-019 R; WS-T2.2 lifts it).
+    pub(crate) fn begin_signal<M: Mode>(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -512,26 +520,32 @@ impl Interpreter {
         };
         // Materialising allocated (a GC point): re-read the receiver.
         let exception = call.receiver(process);
-        // Inside an attempt the store into an exception older than the attempt is undo-logged,
-        // so an abort restores the field instead of leaving it on a discarded `Context` (ADR-019
-        // C.11's rule for this site, §17.4, §19.5).
-        if records_context && let Some(attempt) = process.attempt.as_deref_mut() {
-            crate::transactions::log_runtime_store(
-                attempt,
-                heap,
-                exception,
-                exception_object::PLACEHOLDER_SIGNAL_CONTEXT,
-            );
-        }
-        if records_context
-            && let Err(e) = rt_set_slot(
+        // The store goes through the mode (ADR-019 C.11's rule for this site; §17.4, §19.5):
+        // inside an attempt an exception older than the attempt has the field's old contents
+        // undo-logged first, so an abort restores it instead of leaving it on a discarded
+        // `Context`, and one the attempt allocated is written in place; a region-0 exception
+        // (the boot process's own) is a shared location, refused before the store with
+        // `TransactionEffectError` as every region-0 write inside an attempt is until WS-T2.2
+        // (ADR-019 R). With `Plain` it is the trusted store.
+        if records_context {
+            let stored = rt_set_owned_slot(
+                &mut M::access(&mut process.attempt),
                 heap,
                 exception,
                 exception_object::PLACEHOLDER_SIGNAL_CONTEXT,
                 ctx,
-            )
-        {
-            return PrimResult::Control(Step::Error(e));
+            );
+            match stored {
+                Ok(()) => {}
+                Err(
+                    mt_authority::AccessFault::NoSuchSlot | mt_authority::AccessFault::Immutable,
+                ) => {
+                    return PrimResult::Control(Step::Error(VmError::Layout(
+                        "the signalContext store",
+                    )));
+                }
+                Err(f) => return crate::primitives::fault(self, heap, process, call, f),
+            }
         }
         let cursor = process.frames.len() as u32;
         process.push_native(

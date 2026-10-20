@@ -14,6 +14,11 @@
 //! facilities' encoder. A `ScopedResult`'s first four slots are a `Future`'s (A.2), so the same
 //! code reads both — and parks on both: since the Foundation revision of 2026-10-19 a fork's
 //! result is observed once that fork has settled, before or after its scope settles (§10.3).
+//!
+//! **Outside attempts only** (ADR-019 C.11; WS-T1.4's audit): the three observations implemented
+//! here are `Forbidden` inside a transaction (H.2: waits and lifecycle observations), refused by
+//! the effect gate before their functions run, so their trusted accesses never run inside an
+//! attempt.
 
 use mt_core::Pid;
 use mt_core::layout::{scoped_result as sr, well_known_classes as w};

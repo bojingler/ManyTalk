@@ -80,12 +80,23 @@ pub(crate) fn or_nil(interp: &Interpreter, oop: Oop) -> Oop {
 /// primitive has just allocated, and storage the barrier has admitted for this access. A
 /// primitive that receives application storage reads it through the barrier instead
 /// ([`mt_authority::Trusted`], ADR-002).
+///
+/// A plain load in every mode (ADR-019 C.11, as `mt_interp`'s own `rt_slot`): a slot that may be
+/// a shared location — a region-0 object's, a `var` binding's `VALUE` — is read with
+/// [`rt_shared_slot`].
 pub(crate) fn rt_slot(heap: &Heap, oop: Oop, index: usize) -> Result<Oop, VmError> {
     read_slot_trusted(heap, oop, index, T).map_err(|_| VmError::Layout("slot read"))
 }
 
 /// Trusted slot write of a runtime structure under construction, under the rule of
-/// [`rt_slot`]: no ownership check and no region-0 store validation.
+/// [`rt_slot`]: no ownership check, no region-0 store validation and no access mode.
+///
+/// **ADR-019 C.11**: inside a transaction's attempt it writes only an object the attempt
+/// allocated; application storage older than the attempt is written through the mode, runtime
+/// bookkeeping through [`rt_set_bookkeeping_slot`] with its reason. Debug builds panic on a store,
+/// inside an attempt attached to the worker, into an object outside the attempt's chunks
+/// (`mt_authority::write_slot_trusted`); a site that runs only outside attempts keeps this
+/// accessor, and the check holds it to that.
 pub(crate) fn rt_set_slot(
     heap: &mut Heap,
     oop: Oop,
@@ -95,9 +106,40 @@ pub(crate) fn rt_set_slot(
     write_slot_trusted(heap, oop, index, value, T).map_err(|_| VmError::Layout("slot write"))
 }
 
+/// [`rt_set_slot`] for a store into **runtime bookkeeping** (ADR-019 C.11; §16.7.2), exempt from
+/// the debug check because a rollback must not undo it: ledger and table state, a handle's
+/// outcome slots (only settlement writes them), an object the runtime allocated outside the
+/// attempt's chunks to outlive it (C.6: an export's description, a reconstruction). Every call
+/// states its reason in a comment; never for application storage older than an attempt.
+pub(crate) fn rt_set_bookkeeping_slot(
+    heap: &mut Heap,
+    oop: Oop,
+    index: usize,
+    value: Oop,
+) -> Result<(), VmError> {
+    mt_authority::write_bookkeeping_slot_trusted(heap, oop, index, value, T)
+        .map_err(|_| VmError::Layout("slot write"))
+}
+
+/// A trusted read of slot `index` of `oop` that may be a **shared location** (ADR-019 C.11):
+/// a region-0 object's slot through `mode`'s `read_shared` (`Plain`'s ordinary protocol, D.2;
+/// the attempt's view, D.3), any other slot [`rt_slot`]'s load
+/// (`mt_authority::read_shared_slot_trusted`). A conflict answers `AccessFault::Conflict`.
+pub(crate) fn rt_shared_slot<A: mt_authority::AccessMode>(
+    mode: &mut A,
+    tables: &mt_authority::SharedTables,
+    heap: &Heap,
+    oop: Oop,
+    index: usize,
+) -> Result<Oop, mt_authority::AccessFault> {
+    mt_authority::read_shared_slot_trusted(mode, tables, heap, oop, index, T)
+}
+
 /// Trusted publish-once of a runtime handle's slot: `value` replaces `expected` unless another
 /// worker replaced it first, in which case the winner's value is kept and answered (lazily
-/// materialised descriptions keep one identity across observers, §9.8.4, ADR-011 A.2).
+/// materialised descriptions keep one identity across observers, §9.8.4, ADR-011 A.2). Under
+/// ADR-019 C.11's debug check as [`rt_set_slot`]: its one caller, the futures' write-back of a
+/// materialised description, runs only outside attempts (the futures module).
 pub(crate) fn rt_publish_once(
     heap: &Heap,
     oop: Oop,
@@ -126,7 +168,8 @@ pub(crate) fn is_nil(interp: &Interpreter, oop: Oop) -> bool {
     oop.is_null() || oop == interp.nil()
 }
 
-/// Whether `oop` is a byte object (Symbol or String) spelled `name`.
+/// Whether `oop` is a byte object (Symbol or String) spelled `name`. A plain read of the bytes
+/// (ADR-019 C.11): the names it compares are Symbols, immutable and untracked (C.9).
 pub(crate) fn symbol_is(heap: &Heap, oop: Oop, name: &[u8]) -> bool {
     oop.is_reference() && heap.format(oop) == Format::Bytes && heap.bytes(oop) == name
 }
@@ -141,7 +184,8 @@ pub(crate) fn sym(
     interp.intern(heap, process, name.as_bytes())
 }
 
-/// Whether `oop` is an instance of `class` or of one of its subclasses.
+/// Whether `oop` is an instance of `class` or of one of its subclasses: a walk of class metadata
+/// (runtime-protected class objects, untracked; a code change is ADR-019 B.10's).
 pub(crate) fn is_kind_of(
     interp: &Interpreter,
     heap: &Heap,
@@ -163,6 +207,7 @@ pub(crate) fn is_kind_of(
 
 /// The 0-based slot index of the instance variable `name` of `class` (a class object), looking
 /// through the superclass chain in layout order; `None` when the class has no such variable.
+/// Reads class metadata only (untracked, ADR-019 C.9, B.10).
 pub(crate) fn slot_index_of(
     interp: &Interpreter,
     heap: &Heap,

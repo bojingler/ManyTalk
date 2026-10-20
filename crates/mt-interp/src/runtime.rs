@@ -1,5 +1,15 @@
 //! Access to the runtime structures of the image: trusted slot wrappers, symbols, globals,
 //! classes and the allocation helpers that create runtime objects (strings, arrays, symbols).
+//!
+//! **The trusted accessors under ADR-019 C.11** (slice WS-T1.4; §16.7.2, §17.2, §3.4): they skip
+//! the access mode as well as the authority. `rt_slot` is a plain load — runtime state, code
+//! metadata, immutable data, owner-only storage, the attempt's own objects; `rt_shared_slot`
+//! reads a slot that may be a shared location through the mode in every mode. `rt_set_slot`
+//! stores into an object the attempt allocated, or outside attempts (debug builds panic on
+//! anything else while an attempt is attached); `rt_set_bookkeeping_slot` stores runtime
+//! bookkeeping a rollback must not undo, its reason beside the call; `rt_set_owned_slot` and
+//! `rt_set_owned_byte` store, on the program's behalf, into storage the program could write
+//! itself, through the mode's `write_owned`.
 
 use std::sync::Arc;
 
@@ -56,13 +66,28 @@ impl std::fmt::Display for AllocFault {
 /// primitive has just allocated, and storage the barrier has admitted for this access. A
 /// primitive that receives application storage reads it through the barrier instead
 /// ([`mt_authority::Trusted`], ADR-002).
+///
+/// A plain load in every mode, which is the attempt's mode's own read of every location but a
+/// shared one (ADR-019 C.1, C.11): runtime state, code metadata and sealed bindings (untracked,
+/// C.9; a code change is B.10's), owner-only storage and the attempt's own objects. A slot that
+/// may be a **shared location** — a region-0 object's slot, a `var` binding's `VALUE` — is read
+/// with [`rt_shared_slot`] instead, in ordinary execution too (§3.4).
 #[inline]
 pub(crate) fn rt_slot(heap: &Heap, oop: Oop, index: usize) -> Result<Oop, VmError> {
     read_slot_trusted(heap, oop, index, T).map_err(|_| VmError::Layout("slot read"))
 }
 
 /// Trusted slot write of a runtime structure, under the rule of [`rt_slot`]: no ownership
-/// check and no region-0 store validation.
+/// check, no region-0 store validation and no access mode.
+///
+/// **ADR-019 C.11** (§16.7.2, §17.2): inside a transaction's attempt it writes only an object the
+/// attempt allocated, which a discard takes away — a fresh object a primitive fills, the context
+/// of one of the attempt's own frames. Application storage older than the attempt is written
+/// through the mode (`AccessMode::write_owned` before the store, or `write_shared`), and runtime
+/// bookkeeping through [`rt_set_bookkeeping_slot`] with its reason. Debug builds panic on a store,
+/// inside an attempt attached to the worker, into an object outside the attempt's chunks
+/// (`mt_authority::write_slot_trusted`); a site that runs only outside attempts keeps this
+/// accessor, and the check holds it to that.
 #[inline]
 pub(crate) fn rt_set_slot(
     heap: &mut Heap,
@@ -74,6 +99,80 @@ pub(crate) fn rt_set_slot(
         AccessFault::Immutable => VmError::Layout("write into a completed value"),
         _ => VmError::Layout("slot write"),
     })
+}
+
+/// [`rt_set_slot`] for a store into **runtime bookkeeping** (ADR-019 C.11; §16.7.2), exempt from
+/// the debug check because a rollback must not undo it: scheduler, ledger and table state, the
+/// symbol table under its lock, a handle's outcome slots (only settlement writes them), the
+/// process's state the entry checkpoint restores (C.4), an object the runtime allocated outside
+/// the attempt's chunks to outlive it (C.6). Every call states its reason in a comment; it is
+/// never for application storage older than an attempt, which the mode writes.
+#[inline]
+pub(crate) fn rt_set_bookkeeping_slot(
+    heap: &mut Heap,
+    oop: Oop,
+    index: usize,
+    value: Oop,
+) -> Result<(), VmError> {
+    mt_authority::write_bookkeeping_slot_trusted(heap, oop, index, value, T).map_err(|f| match f {
+        AccessFault::Immutable => VmError::Layout("write into a completed value"),
+        _ => VmError::Layout("slot write"),
+    })
+}
+
+/// A trusted store into owner-only storage **through the mode** (ADR-019 C.2, C.3, C.11): `mode`
+/// is told the slot is about to change — inside an attempt its old contents join the undo log
+/// unless the attempt allocated the object, and a location the mode refuses (a region-0 object in
+/// round 1) answers its fault with the slot unchanged — and the slot is stored
+/// (`mt_authority::write_owned_slot_trusted`). For the stores the runtime makes on the program's
+/// behalf into storage the program could write itself: an older frame's `Context`
+/// (`StoreOuterTemporary`, `contextTempAt:put:`), an exception's `signalContext` (§17.4, §19.5).
+/// With `Plain` it is [`rt_set_slot`]'s store. `Err` carries the fault for `raise_fault`
+/// (`NoSuchSlot` for a missing slot).
+#[inline]
+pub(crate) fn rt_set_owned_slot<A: mt_authority::AccessMode>(
+    mode: &mut A,
+    heap: &mut Heap,
+    oop: Oop,
+    index: usize,
+    value: Oop,
+) -> Result<(), AccessFault> {
+    mt_authority::write_owned_slot_trusted(mode, heap, oop, index, value, T)
+}
+
+/// [`rt_set_owned_slot`] for byte `index` of a byte object (ADR-019 C.2, C.11): the mode is told
+/// that the byte's 64-bit unit is about to change, then the byte is stored
+/// (`mt_authority::write_owned_byte_trusted`) — the string builder's appends into a buffer the
+/// attempt did not allocate.
+#[inline]
+pub(crate) fn rt_set_owned_byte<A: mt_authority::AccessMode>(
+    mode: &mut A,
+    heap: &mut Heap,
+    oop: Oop,
+    index: usize,
+    value: u8,
+) -> Result<(), AccessFault> {
+    mt_authority::write_owned_byte_trusted(mode, heap, oop, index, value, T)
+}
+
+/// A trusted read of slot `index` of `oop` that may be a **shared location** (ADR-019 C.11;
+/// §3.4, §16.3): a region-0 object's slot — a `var` binding's `VALUE`, a slot of a `#globals`
+/// instance or of an object the boot process allocated — is read through `mode`'s `read_shared`
+/// (`mt_authority::read_shared_slot_trusted`): with `Plain` the ordinary protocol, which never
+/// observes a commit in part (D.2), inside an attempt its view, its own redo first (D.3); any
+/// other slot is [`rt_slot`]'s load. A conflict answers `Err(AccessFault::Conflict)`, which the
+/// caller hands to `raise_fault` (the attempt's retry); a missing slot is `NoSuchSlot`. As built in
+/// round 1 the mode's read of a region-0 slot is one sequentially consistent load, untracked,
+/// until WS-T2.2 brings it under its orec (ADR-019 R); a shared region's object is WS-A9.4's.
+#[inline]
+pub(crate) fn rt_shared_slot<A: mt_authority::AccessMode>(
+    mode: &mut A,
+    tables: &mt_authority::SharedTables,
+    heap: &Heap,
+    oop: Oop,
+    index: usize,
+) -> Result<Oop, AccessFault> {
+    mt_authority::read_shared_slot_trusted(mode, tables, heap, oop, index, T)
 }
 
 /// Trusted read of the bytes of a byte object, under the rule of [`rt_slot`].
@@ -293,10 +392,23 @@ impl Interpreter {
             .ok_or(VmError::MissingClass(well_known_classes::NAMES[position]))
     }
 
-    /// The value of the global `name` (`Smalltalk at: #name`), if bound.
+    /// The value of the global `name` (`Smalltalk at: #name`), if bound. The runtime reads by
+    /// name the classes and system globals it needs — bindings the boot phase seals (ADR-014),
+    /// immutable and untracked (ADR-019 C.9), whose rebinding is code modification that B.10's
+    /// epoch compare covers inside an attempt. An unsealed binding (the boot phase's, a hand-built
+    /// image's) is a shared location, read with `Plain`'s ordinary protocol, so that the read
+    /// never observes a commit in part (C.11, D.2); no attempt holds a redo entry of a binding
+    /// this reads, since rebinding a global is refused inside an attempt (§28.3).
     pub fn global(&self, heap: &Heap, name: &str) -> Option<Oop> {
         let binding = self.global_binding(heap, name)?;
-        rt_slot(heap, binding, mt_core::layout::global_binding::VALUE).ok()
+        rt_shared_slot(
+            &mut mt_authority::Plain,
+            &self.authority,
+            heap,
+            binding,
+            mt_core::layout::global_binding::VALUE,
+        )
+        .ok()
     }
 
     /// The binding object of the global `name`, if any.
@@ -587,13 +699,21 @@ impl Interpreter {
                 };
                 if size < heap.len(symbols) {
                     let symbol = self.scratch[mark];
-                    // Insert at `at` (byte order); the entries after it shift up by one.
+                    // Insert at `at` (byte order); the entries after it shift up by one. C.11
+                    // bookkeeping: the symbol table under its lock, runtime metadata that
+                    // outlives every attempt (C.6) — the Symbol was allocated outside the
+                    // attempt's chunks, and an abort leaves it interned, harmlessly.
                     for i in (at..size).rev() {
                         let entry = rt_slot(heap, symbols, i)?;
-                        rt_set_slot(heap, symbols, i + 1, entry)?;
+                        rt_set_bookkeeping_slot(heap, symbols, i + 1, entry)?;
                     }
-                    rt_set_slot(heap, symbols, at, symbol)?;
-                    rt_set_slot(heap, table, symbol_table::SIZE, small(size as i64 + 1))?;
+                    rt_set_bookkeeping_slot(heap, symbols, at, symbol)?;
+                    rt_set_bookkeeping_slot(
+                        heap,
+                        table,
+                        symbol_table::SIZE,
+                        small(size as i64 + 1),
+                    )?;
                     self.scratch.truncate(mark);
                     return Ok(symbol);
                 }
@@ -610,7 +730,9 @@ impl Interpreter {
             if rt_slot(heap, table, symbol_table::SYMBOLS)? == old
                 && rt_int(heap, table, symbol_table::SIZE)? as usize == size
             {
-                rt_set_slot(heap, table, symbol_table::SYMBOLS, grown)?;
+                // C.11 bookkeeping: the symbol table under its lock (the grown array lies
+                // outside every attempt's chunks).
+                rt_set_bookkeeping_slot(heap, table, symbol_table::SYMBOLS, grown)?;
             }
         }
     }
@@ -642,13 +764,17 @@ impl Interpreter {
         let array = self.scratch.pop().expect("pushed above");
         for i in 0..heap.len(array).min(new_len) {
             let v = rt_slot(heap, array, i)?;
-            rt_set_slot(heap, grown, i, v)?;
+            // C.11 bookkeeping: the symbol table's new array, allocated outside the attempt's
+            // chunks to outlive it (C.6), filled before anything else can reach it.
+            rt_set_bookkeeping_slot(heap, grown, i, v)?;
         }
         Ok(grown)
     }
 
     /// A copy of the pointer object `array` with `new_len` slots (the extra ones nil), allocated
-    /// as a runtime-protected Array (tables of the image).
+    /// as a runtime-protected Array (tables of the image) in the current allocation frame — inside
+    /// an attempt its chunks, so the fill is a store into an object the attempt allocated (ADR-019
+    /// C.11).
     pub fn grow_array(
         &mut self,
         heap: &mut Heap,
@@ -728,5 +854,81 @@ impl Interpreter {
         } else {
             Ok(1)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mt_core::{AttemptId, ClassIndex, Format, WorkerId};
+    use mt_heap::{HeapConfig, RootSet};
+
+    fn heap() -> Heap {
+        Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        })
+    }
+
+    fn object(heap: &mut Heap, roots: &mut RootSet, tag: Tag) -> Oop {
+        let request =
+            AllocRequest::new(ClassIndex::new(1).unwrap(), Format::Pointers, 2).with_tag(tag);
+        let oop = heap.alloc(WorkerId(0), roots, request).unwrap();
+        roots.push(oop);
+        oop
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "ADR-019 C.11")]
+    fn rt_set_slot_refuses_an_older_object_inside_an_attempt() {
+        // ADR-019 C.11's debug assertion (WS-T1.4): inside an attempt attached to the worker, the
+        // runtime's trusted store into an object outside the attempt's chunks — application
+        // storage older than the attempt, which only the mode may write — panics at the store.
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let older = object(&mut heap, &mut roots, Tag::RUNTIME);
+        heap.begin_attempt(WorkerId(0), AttemptId(1));
+        let _ = rt_set_slot(&mut heap, older, 0, small(1));
+    }
+
+    #[test]
+    fn inside_an_attempt_the_trusted_stores_follow_c11() {
+        // ADR-019 C.11 (WS-T1.4): the attempt's own object takes the trusted store, runtime
+        // bookkeeping takes `rt_set_bookkeeping_slot` whatever its age, a region-0 slot is read
+        // through the mode, and an owned store through `Plain` is the trusted store.
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let older = object(&mut heap, &mut roots, Tag::RUNTIME);
+        let shared = object(
+            &mut heap,
+            &mut roots,
+            Tag(mt_core::layout::IMAGE_SHARED_TAG),
+        );
+        heap.set_slot(shared, 1, small(7));
+        heap.begin_attempt(WorkerId(0), AttemptId(1));
+        let own = object(&mut heap, &mut roots, Tag::RUNTIME);
+        assert_eq!(rt_set_slot(&mut heap, own, 0, small(1)), Ok(()));
+        assert_eq!(
+            rt_set_bookkeeping_slot(&mut heap, older, 0, small(2)),
+            Ok(())
+        );
+        assert_eq!(rt_slot(&heap, older, 0), Ok(small(2)));
+        assert_eq!(
+            rt_set_bookkeeping_slot(&mut heap, older, 2, small(2)),
+            Err(VmError::Layout("slot write"))
+        );
+        let tables = mt_authority::SharedTables::new();
+        assert_eq!(
+            rt_shared_slot(&mut mt_authority::Plain, &tables, &heap, shared, 1),
+            Ok(small(7))
+        );
+        heap.end_attempt(WorkerId(0), AttemptId(1)).unwrap();
+        assert_eq!(
+            rt_set_owned_slot(&mut mt_authority::Plain, &mut heap, older, 1, small(3)),
+            Ok(())
+        );
+        assert_eq!(rt_slot(&heap, older, 1), Ok(small(3)));
     }
 }

@@ -181,7 +181,7 @@ mod tests {
         // depends on the access mode have a second function, the attempt's — since WS-A9.2b the
         // waiting forms' too (I.3), since WS-T1.3 the observations of another process and
         // `outer`, which refuse inside an attempt (H.1, L.1), and `afterCommit`, which registers
-        // there (H.4).
+        // there (H.4), since WS-T1.4 the reads and stores C.11's audit routes through the mode.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
@@ -263,18 +263,26 @@ mod tests {
             .filter(|e| e.fun_in_attempt.is_some())
             .map(|e| e.name)
             .collect();
+        // Since WS-T1.4 (C.5, C.11) the reflective reads, the completion of construction storage
+        // (refused inside an attempt for storage older than it), the signal's store of its
+        // context and `Smalltalk at:`'s read of a binding too.
         assert_eq!(
             with_second,
             [
+                "instVarAt",
                 "instVarAtPut",
+                "basicAt",
                 "basicAtPut",
+                "valueComplete",
                 "stringBuilderNextPut",
                 "stringBuilderNextPutAll",
                 "processName",
                 "processPriority",
                 "processIsTerminated",
                 "contextTempAtPut",
+                "exceptionSignal",
                 "exceptionOuter",
+                "globalAt",
                 "sharedAt",
                 "sharedAtPut",
                 "sharedAwaitAt",

@@ -352,7 +352,10 @@ pub struct Attempt {
 It lives in its process, so it moves with it between workers through H1 (ADR-015) and is traced
 with the process's roots (M). The ledger keeps no record of an attempt: its mandatory paths —
 rollback, the end of its process — allocate nothing (B.7), and its one reporting reservation is
-the process's (L.7).
+the process's (L.7). Amended by WS-T1.4: the record also counts `untracked_reads: usize`, the
+shared reads its mode makes that round 1's TM does not record (region-0 slots, C.11), which C.10's
+census reports beside the logs until WS-T2.2 turns them into read-set entries; no heap or image
+layout changes.
 
 **B.4 Entry.** `atomicRun` outside an attempt:
 

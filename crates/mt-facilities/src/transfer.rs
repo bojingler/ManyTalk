@@ -2,6 +2,10 @@
 //! and answers its read-only `TransferUnit` descriptor, `transferUnitUnseal` dissolves it while
 //! nothing is in escrow. Endpoints, claim and abandonment (§4.18–4.20) arrive with the second
 //! round of this crate, once the ledger holds endpoint records.
+//!
+//! **Outside attempts only** (ADR-019 C.11; WS-T1.4's audit): both rows are `Forbidden` inside a
+//! transaction (§16.6: transfer-unit definition and dissolution), refused by the effect gate
+//! before their functions run.
 
 use mt_authority::{RegionId, UnitId};
 use mt_core::layout::{

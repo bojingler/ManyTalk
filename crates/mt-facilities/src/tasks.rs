@@ -27,6 +27,11 @@
 //! Requests are forbidden in a transaction, no-ops included (§8.11.4). Issuing a capability is
 //! a lifecycle-authority operation of the principal alone, forbidden in a transaction, and a
 //! failure leaves no partially initialised capability (§8.11.5).
+//!
+//! **Outside attempts only** (ADR-019 C.11; WS-T1.4's audit): every row of this module is
+//! `Forbidden` inside a transaction (H.2), refused by the effect gate before its function runs,
+//! so its trusted stores — a capability's status, a task handle's `PRIORITY` — never run inside
+//! an attempt; the debug check of `rt_set_slot` holds them to that.
 
 use mt_core::layout::{
     cancellation_capability as cc, future_object, task_object, well_known_classes as w,

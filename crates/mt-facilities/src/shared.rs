@@ -52,6 +52,14 @@
 //! every other end of the wait: the hook that finds nothing suspending any more, and the boundary
 //! frame's drop hook ([`SessionQueues`]'s `leave_retry`) — the cancellation the retry point
 //! delivers, the fatal end.
+//!
+//! **The trusted accessors** (ADR-019 C.11; WS-T1.4's audit): a cell is never reached through
+//! them — every cell access goes through the mode or the cell protocol after the mode's hook.
+//! What they read are runtime-protected handles, immutable once created: a reference's `STORAGE`
+//! and `MODE`, a control's `PRINCIPAL` and `STORAGE`, the storage's `SIZE`. What they write are
+//! fresh handles — a `SharedReference` that `readOnly` or a control's `readWrite`/`readOnly`
+//! allocates in the current allocation frame, inside an attempt its chunks — and, outside attempts
+//! only, the control `sharedStorageCreate` allocates (`Forbidden` inside one, H.2).
 
 use std::sync::Arc;
 

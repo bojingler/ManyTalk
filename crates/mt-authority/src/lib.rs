@@ -21,6 +21,10 @@
 //!   code, contexts, closures) are read through the `*_trusted` variants, which take a
 //!   [`Trusted`] token that only primitive implementations and the interpreter's runtime paths
 //!   construct; application-level accesses (bytecodes, reflection primitives) never hold one.
+//!   The trusted variants also skip the access mode, so inside a transaction's attempt they
+//!   write only objects the attempt allocated, or runtime bookkeeping through
+//!   [`write_bookkeeping_slot_trusted`], and a shared location is read through
+//!   [`read_shared_slot_trusted`] in every mode (ADR-019 C.11; debug builds check the writes).
 //! - **Dispatch order (ADR-002):** `Tag::VALUE` → reads succeed, writes are
 //!   [`AccessFault::Immutable`]; `Tag::RUNTIME` → [`AccessFault::Ownership`] unless trusted;
 //!   [`mt_core::layout::IMAGE_SHARED_TAG`] → a shared access of the mode (with [`Plain`] a
@@ -130,10 +134,11 @@ pub mod tm;
 
 pub use barrier::{
     AccessFault, Denied, Resolution, Trusted, bytes_trusted, publish_slot_once_trusted, read_byte,
-    read_byte_trusted, read_bytes, read_slot, read_slot_resolving, read_slot_trusted, read_word,
-    read_word_trusted, resolve, resolve_object, shared_store_check, validate_store, write_byte,
-    write_byte_trusted, write_slot, write_slot_resolving, write_slot_trusted, write_word,
-    write_word_trusted,
+    read_byte_trusted, read_bytes, read_shared_slot_trusted, read_slot, read_slot_resolving,
+    read_slot_trusted, read_word, read_word_trusted, resolve, resolve_object, shared_store_check,
+    validate_store, write_bookkeeping_slot_trusted, write_byte, write_byte_trusted,
+    write_owned_byte_trusted, write_owned_slot_trusted, write_slot, write_slot_resolving,
+    write_slot_trusted, write_word, write_word_trusted,
 };
 pub use boundary::{
     BoundaryKinds, CoveredFootprint, Mode, Recipient, Violation, validate_result,
