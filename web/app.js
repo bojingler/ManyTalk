@@ -13,7 +13,8 @@
 //
 // The tool modules (`mt-transcript.js`, `mt-workspace.js`, `mt-browser.js`, `mt-processes.js`,
 // `mt-regions.js`) import `client` from this module; this module imports none of them, so there
-// is no import cycle.
+// is no import cycle (`mt-processes.js` also imports the generic record helpers of
+// `mt-regions.js`, which imports nothing but this module).
 //
 // The main menu (`<nav class="mt-menu" role="tablist">` in index.html) selects one view:
 // Browser (first, selected when the page opens), Workspace (workspace and transcript side by

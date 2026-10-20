@@ -445,3 +445,67 @@ shared regions and `diag.waitChains` shows `#access` edges (ADR-019 J.9, I.4).
 *Built in slice M5.0 (2026-10-20; ADR-019 "Implementation notes (M5.0)"):* the corpus side's
 entry, `RuntimeDiagnostics class >> attempts` over the primitive `attemptsSnapshot`, registered
 failing into its body until WS-T1.3; the protocol's operations and the view are WS-E6's.
+*Built in slice WS-E6.1 (2026-10-21):* `diag.attempts`, the *Provisional attempts* section, the
+processes' mark and the access edges; the notes below. Shared regions under `lifecycle.regions`
+follow in WS-E6.2, after WS-A9.4.
+
+## Implementation notes (M5, the provisional attempts view, WS-E6.1, 2026-10-21)
+
+ADR-019 N and R assigned the view to work stream E6; slice E6.1 builds it over WS-T1.3's
+`RuntimeDiagnostics attempts` and processes' mark and WS-A9.2/A9.2b's access edges, in
+`corpus/Web-Tools`, `web/` and `tools/browser_check.py`. It adds no primitive and changes no
+runtime file. What landed, with the decisions the stream had to make:
+
+- **`diag.attempts { limit }`** (namespace `diag.*`; §31, §4.16.7) answers one snapshot of
+  `RuntimeDiagnostics attempts` — every live transaction of a process the scheduler holds, oldest
+  first, up to the snapshot's own bound of 1024 — as `{ total, byState, retries, attempts }`:
+  at most `limit` records (1 to 1000, default 50, `badRequest` otherwise, like `diag.actors` and
+  `diag.grants`) in the snapshot's order, each `{ pid, name, retries, state, waitKind, reads,
+  redo, undo }`; `total`, the tally by state and the summed retries count them all (shapes in
+  `docs/web-tools.md`). **Decided here:** the session asks the whole snapshot once and bounds what
+  it renders, rather than passing its limit to `RuntimeDiagnostics attempts:`, so that the totals
+  and the records come from one moment — two snapshots taken apart may disagree — at the cost of
+  building at most 1024 small records in the runtime; the totals stop at that bound. The records
+  are read generically, through the same `describeRecord:named:` and `jsonValue:` as
+  `diag.grants` (`ToolSession class >> attemptFieldNames`), so the transaction-local grants M6
+  appends arrive as `field9` and as a column of their own without a change of the session or the
+  page.
+- **Lifecycle shows no attempt** (§4.16.7's second treatment, ADR-019 N): `lifecycle.self` stays
+  `{ name, priority }`, `lifecycle.regions` the ordinary authority state of the kept regions, and
+  there is no lifecycle operation for attempts; a transaction in progress is provisional state,
+  answered only under `diag.*`. A test holds an attempt and checks all three.
+- **`diag.processes`** passes the processes' eighth element on as `inTransaction` (a Boolean,
+  `false` for a record without it); the page shows it as the **Transaction** column, the mark
+  `attempt`.
+- **The page.** `<mt-processes>` gains the section *Provisional attempts* (badge *diagnostics*)
+  between the processes table and the Actors section, with a totals line ("2 live transactions:
+  1 parked, 1 retrying; 1 attempt discarded so far") and the table rendered by `mt-regions.js`'s
+  generic helpers (`columnsFor`, `formatValue`, `tableOf`, now exported), which `mt-processes.js`
+  imports — one renderer for every generically read diagnostic record, no new asset path. The
+  wait chains name the processes of an edge outside an actor's turn with the names of the
+  processes table, and an access edge reads "process 17 'w' waits for access to a shared storage
+  on process 15 'b', which holds a grant suspending it or is queued ahead of it" — for a
+  transaction at its retry point, which `diag.attempts` lists `retrying`, "…, a transaction at its
+  retry point, waits for access to a shared storage that a grant held by process 15 'b'
+  suspends". A cycle's processes and attempts are highlighted with it, as its actors were.
+- **What the runtime's records leave open for the view** (reported, not changed: the primitives
+  are WS-T1's and WS-A9's): an access edge does not tell a holder of a suspending grant from the
+  access queued ahead of it in the storage's FIFO (`AccessDependency::Holders` against `Behind`
+  in `mt_authority::grants`), so the sentence names both possibilities; and it names one holder
+  when several grants suspend the access (the first that waits itself, else the first), so a
+  chain follows one of them. `attemptsSnapshot` answers what the view needs; it does not list a
+  process another worker runs at that moment, which only the parallel executor shows.
+- **The browser check** (`tools/browser_check.py --attempts`, a throw-away server) holds an
+  attempt in one tab with a `ScheduleScript`, finds it from the second tab under *Provisional
+  attempts* and marked in the processes table, and releases it from the second tab's workspace
+  (`Checkpoint reach:` the checkpoint the script orders first); renders synthetic answers through
+  the component; and sets up a transaction waiting at its retry point under a read-only borrow
+  whose holder waits for it, so that the wait chains show the access edge in a cycle, before
+  releasing that too. Each doit gives up after a minute and releases its hold itself. The check's
+  DevTools port is now `MT_DEVTOOLS_PORT` (default 9333), and every mode refuses to start while
+  something listens there, so that a check never drives or closes another check's browser.
+- **Verification.** `ToolSessionTest` (33 tests, 5 new, one changed: the processes' row has eight
+  keys) under both executors, over 300 seeds of each and under `MANYTALK_GC_STRESS`;
+  `crates/manytalk/tests/serve.rs` (a held attempt from a second socket); `tools/browser_check.py`
+  single, `--two-tabs`, `--actor-cycle`, `--regions` and `--attempts` against a throw-away
+  server.

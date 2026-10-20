@@ -8,6 +8,13 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-E6.1, provisional attempts and access edges in the web tools (2026-10-21; ADR-019 N,
+  I.4; ADR-008; §31, §4.16.7): `diag.attempts` answers `RuntimeDiagnostics attempts`, bounded and
+  read generically, and the Processes view shows it as *Provisional attempts* under *diagnostics*,
+  marks a process inside a transaction and words a waiting shared-storage access and a cycle
+  through it in the wait chains, while `lifecycle.*` shows no attempt; `tools/browser_check.py
+  --attempts`.
+
 - M5 slice WS-T1.3, the effect gate, the boundary's rule for exceptions, `afterCommit:` and code
   changes dooming attempts (2026-10-20; ADR-019 H, L.1, B.10, N; §16.6, §18.1 as revised,
   §28.3, §30.3, §31): inside a transaction every primitive without a transactional variant is

@@ -1,4 +1,4 @@
-"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), and server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one). The evaluation tests are the first-light tests of M1: they need the compiler bridge."
+"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), and server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one). The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
 Class {
 	#name : #ToolSessionTest,
 	#superclass : #TestCase,
@@ -256,7 +256,7 @@ ToolSessionTest >> testStopWithoutAListenerIsUnavailable [
 
 { #category : #tests }
 ToolSessionTest >> testListsProcessesAsDiagnostics [
-	"diag.processes answers what RuntimeDiagnostics answers, as the page expects it: one row per process with the seven keys, the running one being this test's process in the default pool, and the ten ledger counts under their names (section 31; ADR-011 H.10)."
+	"diag.processes answers what RuntimeDiagnostics answers, as the page expects it: one row per process with the eight keys, the running one being this test's process in the default pool and outside any transaction (inTransaction, ADR-019 N), and the ten ledger counts under their names (section 31; ADR-011 H.10)."
 	| result rows mine ledger |
 	result := (self replyTo: '{"id": 1, "op": "diag.processes", "args": {}}') at: 'result'.
 	rows := result at: 'processes'.
@@ -269,7 +269,8 @@ ToolSessionTest >> testListsProcessesAsDiagnostics [
 	self assert: (mine at: 'band') isInteger.
 	self assert: 'default' equals: (mine at: 'pool').
 	self assert: (mine includesKey: 'name').
-	self assert: 7 equals: mine size.
+	self assert: false equals: (mine at: 'inTransaction').
+	self assert: 8 equals: mine size.
 	ledger := result at: 'ledger'.
 	self assert: ledger size equals: 10.
 	self assert: (ledger at: 'children') >= 1.
@@ -419,6 +420,241 @@ ToolSessionTest >> testReadsDiagnosticRecordsItDoesNotKnow [
 	self assert: #('a' 1) equals: (record at: 'field8').
 	self assert: '<OrderedCollection>' equals: (record at: 'field9').
 	self deny: ((Json render: record) includesSubstring: 'contents')
+]
+
+{ #category : #support }
+ToolSessionTest >> waitUntil: aBlock [
+	"Yield until aBlock answers true; other processes make progress meanwhile."
+	1 to: 2000000 do: [ :i |
+		aBlock value ifTrue: [ ^ self ].
+		Processor yield ].
+	self fail: 'the awaited condition never held'
+]
+
+{ #category : #support }
+ToolSessionTest >> isProcessNamed: aString waitingOn: aKind [
+	"Whether a live process named aString is parked on a wait of aKind (RuntimeDiagnostics processes rows { pid. name. band. state. waitKind. steps. pool. inTransaction })."
+	^ RuntimeDiagnostics processes anySatisfy: [ :row |
+		(row at: 2) = aString and: [ (row at: 4) == #waiting and: [ (row at: 5) == aKind ] ] ]
+]
+
+{ #category : #support }
+ToolSessionTest >> pidOf: aString [
+	"The pid of the live process named aString; a parked process's row names it (a running one's record is out of its slot under the parallel executor)."
+	^ (RuntimeDiagnostics processes detect: [ :row | (row at: 2) = aString ]) at: 1
+]
+
+{ #category : #support }
+ToolSessionTest >> attemptNamed: aString in: aResult [
+	"The record of the diag.attempts result aResult whose process is named aString, or nil."
+	^ (aResult at: 'attempts') detect: [ :each | (each at: 'name') = aString ] ifNone: [ nil ]
+]
+
+{ #category : #support }
+ToolSessionTest >> edgeOfPid: aPid in: aResult [
+	"The edge of the diag.waitChains result aResult whose waiting process has aPid, or nil."
+	(aResult at: 'chains') do: [ :chain |
+		(chain at: 'edges') do: [ :edge | (edge at: 'pid') = aPid ifTrue: [ ^ edge ] ] ].
+	^ nil
+]
+
+{ #category : #tests }
+ToolSessionTest >> testListsProvisionalAttemptsAsDiagnostics [
+	"diag.attempts (ADR-019 N; section 31, section 4.16.7: provisional transactional state shown only as diagnostics): an attempt held at a checkpoint inside its body — TransactionTest's held attempt: two writes to an owned Array, a read of one cell and a write of another — is listed with the eight keys of RuntimeDiagnostics attempts: its pid and process name, no retry, parked on a checkpoint, one read, one buffered write and two undo entries; the totals count it by state, and diag.processes marks its process inTransaction and no other. Once it has committed it is neither listed nor marked."
+	| cell other script var holder var result var rows record marked |
+	cell := SharedStorage size: 1 initial: 0.
+	other := SharedStorage size: 1 initial: 0.
+	script := ScheduleScript named: #toolSessionAttempts.
+	script checkpoint: #toolHeldInside for: 'toolHeld'.
+	script checkpoint: #toolLooked.
+	script order: #toolLooked before: #toolHeldInside.
+	self runSchedule: script during: [
+		holder := [ | owned |
+			Processor activeProcess name: 'toolHeld'.
+			owned := Array new: 2.
+			Transaction atomic: [
+				owned at: 1 put: 1; at: 2 put: 2.
+				other at: 1 put: (cell at: 1) + 1.
+				Checkpoint reach: #toolHeldInside.
+				#held ] ] future.
+		self waitUntil: [ self isProcessNamed: 'toolHeld' waitingOn: #checkpoint ].
+		result := (self replyTo: '{"id": 1, "op": "diag.attempts", "args": {}}') at: 'result'.
+		rows := ((self replyTo: '{"id": 2, "op": "diag.processes", "args": {}}') at: 'result') at: 'processes'.
+		Checkpoint reach: #toolLooked.
+		self assert: #held equals: holder value ].
+	self assert: 1 equals: (result at: 'total').
+	self assert: 1 equals: ((result at: 'byState') at: 'parked').
+	self assert: 0 equals: (result at: 'retries').
+	self assert: 1 equals: (result at: 'attempts') size.
+	record := self attemptNamed: 'toolHeld' in: result.
+	self assert: record notNil.
+	self assert: 8 equals: record size.
+	self assert: { 0. 'parked'. 'checkpoint'. 1. 1. 2 }
+		equals: { record at: 'retries'. record at: 'state'. record at: 'waitKind'. record at: 'reads'. record at: 'redo'. record at: 'undo' }.
+	marked := rows select: [ :each | each at: 'inTransaction' ].
+	self assert: 1 equals: marked size.
+	self assert: 'toolHeld' equals: (marked first at: 'name').
+	self assert: (record at: 'pid') equals: (marked first at: 'pid').
+	self assert: 1 equals: (other at: 1).
+	result := (self replyTo: '{"id": 3, "op": "diag.attempts", "args": {}}') at: 'result'.
+	self assert: (self attemptNamed: 'toolHeld' in: result) isNil.
+	rows := ((self replyTo: '{"id": 4, "op": "diag.processes", "args": {}}') at: 'result') at: 'processes'.
+	self deny: (rows anySatisfy: [ :each | each at: 'inTransaction' ])
+]
+
+{ #category : #tests }
+ToolSessionTest >> testBoundsTheAttemptDiagnostics [
+	"diag.attempts answers at most limit records in the order of RuntimeDiagnostics attempts, the oldest transaction first, with the totals of all of them, and refuses a limit outside 1 to diagnosticsLimitMaximum (ADR-019 N: bounded, oldest first)."
+	| script var older var newer var limited |
+	script := ScheduleScript named: #toolSessionBoundedAttempts.
+	script checkpoint: #toolOlderHeld for: 'toolOlder'.
+	script checkpoint: #toolNewerHeld for: 'toolNewer'.
+	script checkpoint: #toolBoundLooked.
+	script order: #toolBoundLooked before: #toolOlderHeld.
+	script order: #toolBoundLooked before: #toolNewerHeld.
+	self runSchedule: script during: [
+		older := [
+			Processor activeProcess name: 'toolOlder'.
+			Transaction atomic: [ Checkpoint reach: #toolOlderHeld. #older ] ] future.
+		self waitUntil: [ self isProcessNamed: 'toolOlder' waitingOn: #checkpoint ].
+		newer := [
+			Processor activeProcess name: 'toolNewer'.
+			Transaction atomic: [ Checkpoint reach: #toolNewerHeld. #newer ] ] future.
+		self waitUntil: [ self isProcessNamed: 'toolNewer' waitingOn: #checkpoint ].
+		limited := (self replyTo: '{"id": 1, "op": "diag.attempts", "args": {"limit": 1}}') at: 'result'.
+		Checkpoint reach: #toolBoundLooked.
+		self assert: #older equals: older value.
+		self assert: #newer equals: newer value ].
+	self assert: 2 equals: (limited at: 'total').
+	self assert: 2 equals: ((limited at: 'byState') at: 'parked').
+	self assert: 1 equals: (limited at: 'attempts') size.
+	self assert: 'toolOlder' equals: ((limited at: 'attempts') first at: 'name').
+	#('{"id": 2, "op": "diag.attempts", "args": {"limit": 0}}'
+	  '{"id": 3, "op": "diag.attempts", "args": {"limit": "all"}}'
+	  '{"id": 4, "op": "diag.attempts", "args": {"limit": 1001}}') do: [ :request |
+		self assert: 'badRequest' equals: (((self replyTo: request) at: 'error') at: 'tag') ]
+]
+
+{ #category : #tests }
+ToolSessionTest >> testShowsNoAttemptUnderLifecycle [
+	"Section 4.16.7's second treatment for transactions (ADR-019 N): while a transaction is held in progress, the logical operations show nothing of it — lifecycle.self answers this process's name and priority only, lifecycle.regions the regions the session keeps only, and no lifecycle operation lists attempts (lifecycle.attempts is unknown) —, while diag.attempts lists it."
+	| script var holder var replies |
+	script := ScheduleScript named: #toolSessionLifecycle.
+	script checkpoint: #toolLifecycleHeld for: 'toolLifecycleHeld'.
+	script checkpoint: #toolLifecycleLooked.
+	script order: #toolLifecycleLooked before: #toolLifecycleHeld.
+	self runSchedule: script during: [
+		holder := [
+			Processor activeProcess name: 'toolLifecycleHeld'.
+			Transaction atomic: [ Checkpoint reach: #toolLifecycleHeld. #held ] ] future.
+		self waitUntil: [ self isProcessNamed: 'toolLifecycleHeld' waitingOn: #checkpoint ].
+		connection := RecordingConnection new.
+		connection queue: '{"id": 1, "op": "lifecycle.self", "args": {}}'.
+		connection queue: '{"id": 2, "op": "lifecycle.regions", "args": {}}'.
+		connection queue: '{"id": 3, "op": "lifecycle.attempts", "args": {}}'.
+		connection queue: '{"id": 4, "op": "diag.attempts", "args": {}}'.
+		replies := self runSession.
+		Checkpoint reach: #toolLifecycleLooked.
+		self assert: #held equals: holder value ].
+	self assert: 4 equals: replies size.
+	self assert: #('name' 'priority') equals: ((replies at: 1) at: 'result') keys sorted asArray.
+	self assert: #('kept' 'limit' 'regions') equals: ((replies at: 2) at: 'result') keys sorted asArray.
+	self assert: #() equals: (((replies at: 2) at: 'result') at: 'regions').
+	self assert: 'unknownOperation' equals: (((replies at: 3) at: 'error') at: 'tag').
+	self assert: (self attemptNamed: 'toolLifecycleHeld' in: ((replies at: 4) at: 'result')) notNil
+]
+
+{ #category : #tests }
+ToolSessionTest >> testWaitChainsShowAWaitingAccessAndItsCycle [
+	"The #access edge as diag.waitChains answers it for the page (ADR-019 I.4; section 31: a waiting shared-storage access is presented 'as a known dependency on the holders of the ordinary grants that suspend it', and a cycle of known dependencies is identified): a task waiting in awaitAt:put: under a child's read-only borrow has a known edge of wait kind access — no actor, request or target — to the borrower's pid; once the borrower waits for the waiter's task the chain is a cycle, which a limit of one answers first, the borrower's edge a future produced by the waiter. Cancelling the waiter breaks it, the cell unchanged."
+	| control ref handoff var waiterPid var holderPid var chains access future |
+	control := SharedStorage managedSize: 1 initial: 0.
+	ref := control readWrite.
+	handoff := SharedStorage size: 3 initial: nil.
+	TaskScope run: [ :scope | | w |
+		scope
+			fork: [
+				Processor activeProcess name: 'toolAccessHolder'.
+				handoff at: 2 put: #holding.
+				[ (handoff at: 1) isNil ] whileTrue: [ Processor yield ].
+				handoff at: 3 put: ([ (handoff at: 1) value. #completed ] on: Error do: [ :e | e return: #cancelled ]) ]
+			under: (BorrowRequest readOnly: control footprint).
+		self waitUntil: [ (handoff at: 2) = #holding ].
+		w := Task execute: [ Processor activeProcess name: 'toolAccessWaiter'. ref awaitAt: 1 put: #w ].
+		self waitUntil: [ self isProcessNamed: 'toolAccessWaiter' waitingOn: #access ].
+		handoff at: 1 put: w observation.
+		self waitUntil: [ self isProcessNamed: 'toolAccessHolder' waitingOn: #future ].
+		waiterPid := self pidOf: 'toolAccessWaiter'.
+		holderPid := self pidOf: 'toolAccessHolder'.
+		chains := (self replyTo: '{"id": 1, "op": "diag.waitChains", "args": {"limit": 1}}') at: 'result'.
+		w cancel.
+		w awaitOutcome.
+		scope join ].
+	self assert: #cancelled equals: (handoff at: 3).
+	self assert: 0 equals: (ref at: 1).
+	self assert: (chains at: 'cycles') >= 1.
+	self assert: 1 equals: (chains at: 'chains') size.
+	self assert: ((chains at: 'chains') first at: 'cycle').
+	access := self edgeOfPid: waiterPid in: chains.
+	future := self edgeOfPid: holderPid in: chains.
+	self assert: access notNil.
+	self assert: 7 equals: access size.
+	self assert: { 'access'. true. nil. nil. nil. holderPid }
+		equals: { access at: 'waitKind'. access at: 'known'. access at: 'actor'. access at: 'request'. access at: 'target'. access at: 'targetPid' }.
+	self assert: future notNil.
+	self assert: { 'future'. true. waiterPid }
+		equals: { future at: 'waitKind'. future at: 'known'. future at: 'targetPid' }
+]
+
+{ #category : #tests }
+ToolSessionTest >> testListsAnAttemptWaitingForAccessAtItsRetryPoint [
+	"ADR-019 I.3, I.4 and N as the processes tool reads them: a transaction whose awaitAt:put: a child's read-only borrow suspends rolls back and waits at its retry point — diag.attempts lists it retrying after one retry or more, with the wait kind access and no log; diag.processes marks its process inTransaction, waiting on access; diag.waitChains answers its known access edge to the borrower, which closes a cycle once it waits for the transaction's task. Cancelling the task at its retry point ends the transaction, the cell unchanged."
+	| control ref handoff var waiterPid var holderPid var attempts var rows var chains record row edge |
+	control := SharedStorage managedSize: 1 initial: 0.
+	ref := control readWrite.
+	handoff := SharedStorage size: 3 initial: nil.
+	TaskScope run: [ :scope | | w |
+		scope
+			fork: [
+				Processor activeProcess name: 'toolRetryHolder'.
+				handoff at: 2 put: #holding.
+				[ (handoff at: 1) isNil ] whileTrue: [ Processor yield ].
+				handoff at: 3 put: ([ (handoff at: 1) value. #completed ] on: Error do: [ :e | e return: #cancelled ]) ]
+			under: (BorrowRequest readOnly: control footprint).
+		self waitUntil: [ (handoff at: 2) = #holding ].
+		w := Task execute: [
+			Processor activeProcess name: 'toolRetryWaiter'.
+			Transaction atomic: [ ref awaitAt: 1 put: #w ] ].
+		self waitUntil: [ self isProcessNamed: 'toolRetryWaiter' waitingOn: #access ].
+		handoff at: 1 put: w observation.
+		self waitUntil: [ self isProcessNamed: 'toolRetryHolder' waitingOn: #future ].
+		waiterPid := self pidOf: 'toolRetryWaiter'.
+		holderPid := self pidOf: 'toolRetryHolder'.
+		attempts := (self replyTo: '{"id": 1, "op": "diag.attempts", "args": {}}') at: 'result'.
+		rows := ((self replyTo: '{"id": 2, "op": "diag.processes", "args": {}}') at: 'result') at: 'processes'.
+		chains := (self replyTo: '{"id": 3, "op": "diag.waitChains", "args": {}}') at: 'result'.
+		w cancel.
+		w awaitOutcome.
+		scope join ].
+	self assert: #cancelled equals: (handoff at: 3).
+	self assert: 0 equals: (ref at: 1).
+	record := self attemptNamed: 'toolRetryWaiter' in: attempts.
+	self assert: record notNil.
+	self assert: waiterPid equals: (record at: 'pid').
+	self assert: { 'retrying'. 'access'. 0. 0. 0 }
+		equals: { record at: 'state'. record at: 'waitKind'. record at: 'reads'. record at: 'redo'. record at: 'undo' }.
+	self assert: (record at: 'retries') >= 1.
+	self assert: ((attempts at: 'byState') at: 'retrying') >= 1.
+	row := rows detect: [ :each | (each at: 'pid') = waiterPid ].
+	self assert: (row at: 'inTransaction').
+	self assert: 'access' equals: (row at: 'waitKind').
+	self deny: ((rows detect: [ :each | (each at: 'pid') = holderPid ]) at: 'inTransaction').
+	edge := self edgeOfPid: waiterPid in: chains.
+	self assert: edge notNil.
+	self assert: { 'access'. true. holderPid }
+		equals: { edge at: 'waitKind'. edge at: 'known'. edge at: 'targetPid' }.
+	self assert: ((chains at: 'chains') anySatisfy: [ :chain |
+		(chain at: 'cycle') and: [ (chain at: 'edges') anySatisfy: [ :edge | (edge at: 'pid') = waiterPid ] ] ])
 ]
 
 { #category : #support }

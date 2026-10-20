@@ -58,7 +58,7 @@ WebAssets class >> fileNameFor: aPath [
 
 { #category : #assets }
 WebAssets class >> indexHtml [
-	"web/index.html, 5011 bytes."
+	"web/index.html, 5037 bytes."
 	^ '<!doctype html>
 <html lang="en">
 <head>
@@ -86,7 +86,7 @@ WebAssets class >> indexHtml [
               title="Transcript, full width">Transcript</button>
       <button type="button" class="mt-menu-item" role="tab" id="menu-processes" data-view="processes"
               aria-controls="view-processes" aria-selected="false" tabindex="-1"
-              title="Processes: this connection''s task (lifecycle), the scheduler''s processes, the actors with their wait chains and the ledger counts (diagnostics)">Processes</button>
+              title="Processes: this connection''s task (lifecycle), the scheduler''s processes, the provisional attempts, the actors with their wait chains and the ledger counts (diagnostics)">Processes</button>
       <button type="button" class="mt-menu-item" role="tab" id="menu-regions" data-view="regions"
               aria-controls="view-regions" aria-selected="false" tabindex="-1"
               title="Regions: this connection''s regions with their registrations and grants (lifecycle), the image''s leases and structured operations (diagnostics)">Regions</button>
@@ -147,7 +147,7 @@ WebAssets class >> indexHtml [
 
 { #category : #assets }
 WebAssets class >> appJs [
-	"web/app.js, 11297 bytes."
+	"web/app.js, 11418 bytes."
 	^ '// ManyTalk web tools: the WebSocket client and the page glue (ADR-008).
 //
 // Protocol, one WebSocket per tab:
@@ -163,7 +163,8 @@ WebAssets class >> appJs [
 //
 // The tool modules (`mt-transcript.js`, `mt-workspace.js`, `mt-browser.js`, `mt-processes.js`,
 // `mt-regions.js`) import `client` from this module; this module imports none of them, so there
-// is no import cycle.
+// is no import cycle (`mt-processes.js` also imports the generic record helpers of
+// `mt-regions.js`, which imports nothing but this module).
 //
 // The main menu (`<nav class="mt-menu" role="tablist">` in index.html) selects one view:
 // Browser (first, selected when the page opens), Workspace (workspace and transcript side by
@@ -1247,30 +1248,46 @@ customElements.define(''mt-browser'', MtBrowser);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 25393 bytes."
-	^ '// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J; docs/web-tools.md). Two
-// kinds of facts, labelled as such in the page:
+	"web/mt-processes.js, 37113 bytes."
+	^ '// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J, ADR-019 N;
+// docs/web-tools.md). Two kinds of facts, labelled as such in the page:
 //   lifecycle.self   {}  → { name, priority }            the session''s own task: logical lifecycle
 //                                                        state it holds authority for (§8.11.7)
-//   diag.processes   {}  → { processes: [{ pid, name, band, pool, state, waitKind, steps }],
+//   diag.processes   {}  → { processes: [{ pid, name, band, pool, state, waitKind, steps,
+//                                          inTransaction }],
 //                            ledger: { children, childrenCapacity, ... } }
+//   diag.attempts    {}  → { total, byState, retries, attempts: [{ pid, name, retries, state,
+//                             waitKind, reads, redo, undo }] }
 //   diag.actors      {}  → { total, terminated, reclaimed, capacity, actors: [{ name, state,
 //                             activeTurn, queued, capacity, pendingSenders, turns, failures,
 //                             referenceHash }] }
 //   diag.waitChains  {}  → { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind,
 //                             request, target, targetPid, known }] }] }
-//                                                        (both bounded: at most 50 records, the
-//                                                        live actors and the cycles first)
-//                                                        RuntimeDiagnostics processes / ledgerCounts /
-//                                                        actors / waitChains: implementation
-//                                                        observations (§31, §31.1), not lifecycle
-//                                                        APIs — never used for decisions
+//                                                        (bounded: at most 50 records, the
+//                                                        live actors and the cycles first, the
+//                                                        attempts oldest first)
+//                                                        RuntimeDiagnostics processes / attempts /
+//                                                        ledgerCounts / actors / waitChains:
+//                                                        implementation observations (§31,
+//                                                        §31.1), not lifecycle APIs — never used
+//                                                        for decisions
+// Provisional attempts (ADR-019 N, §4.16.7): a transaction in progress is provisional state, shown
+// only here, under diagnostics — the live transactions with their process, the attempts discarded
+// so far, their state (running, parked, committing, or retrying at the retry point between two
+// attempts), the wait kind of a parked one and the sizes of their read set, redo buffer and undo
+// log; counts and pids, never contents. The records are rendered generically, like diag.grants in
+// <mt-regions> (whose helpers this module imports): a field a later runtime appends (M6''s
+// transaction-local grants) gets a column of its own. The processes table marks a process that
+// runs a transaction (inTransaction); no lifecycle operation shows an attempt.
 // The Actors section lists the actors that exist (counts and pids, never contents) — a terminated
 // actor''s record is reclaimed once nothing refers to it, and the totals line counts the
-// reclaimed ones (ADR-017, M4 slice 0) — and the known wait chains; a chain that returns to a
-// process or actor already on it is a cycle — a logical deadlock the runtime names but does not
-// resolve (§15.9.1) — and is highlighted, together with the rows of the actors on it. "Stop server…" asks the listener actor to stop (server.stop,
-// after a confirmation): every connection closes, this one included, and manytalk serve exits.
+// reclaimed ones (ADR-017, M4 slice 0) — and the known wait chains, a waiting shared-storage
+// access among them (waitKind access: a known edge to a holder of a grant that suspends it, or to
+// the access queued ahead of it; ADR-019 I.4, §31); a chain that returns to a process or actor
+// already on it is a cycle — a logical deadlock the runtime names but does not resolve (§15.9.1)
+// — and is highlighted, together with the rows of the actors, processes and attempts on it.
+// "Stop server…" asks the listener actor to stop (server.stop, after a confirmation): every
+// connection closes, this one included, and manytalk serve exits.
 // The view refreshes on demand ("Refresh") and, when the checkbox is on, every second while the
 // view is shown and the connection is up. The row of this connection''s own task (the name
 // lifecycle.self answers) is marked, so two tabs show each other as "connection <n>" rows.
@@ -1281,10 +1298,11 @@ WebAssets class >> mtProcessesJs [
 // the image runs with `--secondary-pool N`; a logical association, never a worker).
 //
 // Light DOM only (the strict Content-Security-Policy forbids inline styles): classes live in
-// style.css under .mt-processes-* and .mt-table*. No method of this class carries a DOM method
-// name (append, remove, ...): see mt-transcript.js for why.
+// style.css under .mt-processes-*, .mt-attempts-* and .mt-table*. No method of this class carries
+// a DOM method name (append, remove, ...): see mt-transcript.js for why.
 
 import { client } from ''./app.js'';
+import { describeTally, formatValue, processLabel, tableOf } from ''./mt-regions.js'';
 
 const COLUMNS = [
   [''pid'', ''Pid''],
@@ -1294,6 +1312,7 @@ const COLUMNS = [
   [''state'', ''State''],
   [''waitKind'', ''Wait''],
   [''steps'', ''Steps''],
+  [''inTransaction'', ''Transaction''],
 ];
 const LEDGER_LABELS = {
   children: ''children'',
@@ -1317,11 +1336,39 @@ const ACTOR_COLUMNS = [
   [''turns'', ''Turns''],
   [''failures'', ''Failures''],
 ];
+// The known fields of a RuntimeDiagnostics attempts record (ADR-019 N); every other key a record
+// carries is shown in a column of its own (columnsFor in mt-regions.js).
+const ATTEMPT_COLUMNS = [
+  { key: ''pid'', title: ''Pid'' },
+  { key: ''name'', title: ''Name'', show: (row) => (typeof row.name === ''string'' ? row.name : ''(unnamed)'') },
+  { key: ''state'', title: ''State'' },
+  { key: ''waitKind'', title: ''Wait'' },
+  { key: ''retries'', title: ''Retries'' },
+  { key: ''reads'', title: ''Read set'' },
+  { key: ''redo'', title: ''Redo buffer'' },
+  { key: ''undo'', title: ''Undo log'' },
+];
+const IN_TRANSACTION_TEXT = ''attempt'';
 const AUTO_REFRESH_MS = 1000;
 
-/** One wait edge of diag.waitChains as a sentence (the terms of ADR-017 F.2). */
-export function describeEdge(edge) {
-  const who = edge.actor ? `process ${edge.pid} (turn of ''${edge.actor}'')` : `process ${edge.pid}`;
+/** "1 transaction" or "2 transactions". */
+function counted(count, noun, plural = `${noun}s`) {
+  return `${count} ${count === 1 ? noun : plural}`;
+}
+
+/**
+ * One wait edge of diag.waitChains as a sentence (the terms of ADR-017 F.2 and ADR-019 I.4).
+ * `context` may carry `names` (a Map from pid to the process name diag.processes shows), which
+ * names the processes of an edge outside an actor''s turn, and `retrying` (the pids of the
+ * transactions at their retry point, from diag.attempts).
+ */
+export function describeEdge(edge, context = {}) {
+  const names = context.names instanceof Map ? context.names : new Map();
+  const process = (pid) => `process ${processLabel(pid, names.get(pid))}`;
+  if (edge.waitKind === ''access'') {
+    return describeAccessEdge(edge, context, process);
+  }
+  const who = edge.actor ? `process ${edge.pid} (turn of ''${edge.actor}'')` : process(edge.pid);
   if (!edge.known) {
     return `${who} waits on a ${edge.waitKind ?? ''wait''} — unknown dependency`;
   }
@@ -1334,9 +1381,26 @@ export function describeEdge(edge) {
     return `${who} waits for a request to ''${edge.target}'', ${where}${behind}`;
   }
   if (edge.targetPid !== null && edge.targetPid !== undefined) {
-    return `${who} waits on a ${edge.waitKind} produced by process ${edge.targetPid}`;
+    return `${who} waits on a ${edge.waitKind} produced by ${process(edge.targetPid)}`;
   }
   return `${who} waits on a ${edge.waitKind}`;
+}
+
+/**
+ * A waiting shared-storage access (ADR-019 I.4, §31: "a known dependency on the holders of the
+ * ordinary grants that suspend it"). The edge does not say whether its target holds a suspending
+ * grant or is the access queued ahead of it in the storage''s queue (only while it waits for its
+ * turn); a transaction at its retry point always waits for a holder (I.3).
+ */
+function describeAccessEdge(edge, context, process) {
+  const retrying = context.retrying instanceof Set && context.retrying.has(edge.pid);
+  const who = retrying ? `${process(edge.pid)}, a transaction at its retry point,` : process(edge.pid);
+  if (!edge.known || edge.targetPid === null || edge.targetPid === undefined) {
+    return `${who} waits for access to a shared storage — unknown dependency`;
+  }
+  return retrying
+    ? `${who} waits for access to a shared storage that a grant held by ${process(edge.targetPid)} suspends`
+    : `${who} waits for access to a shared storage on ${process(edge.targetPid)}, which holds a grant suspending it or is queued ahead of it`;
 }
 
 class MtProcesses extends HTMLElement {
@@ -1349,6 +1413,12 @@ class MtProcesses extends HTMLElement {
   #actorData = [];
   #actorTotals = null;
   #chainData = [];
+  #processData = [];
+  #attemptsCount = null;
+  #attemptsHost = null;
+  #attemptsStatus = null;
+  #attemptData = [];
+  #attemptTotals = null;
   #self = null;
   #status = null;
   #autoBox = null;
@@ -1434,6 +1504,20 @@ class MtProcesses extends HTMLElement {
     return this.#chainData.map((chain) => ({ cycle: chain.cycle === true, edges: [...(chain.edges ?? [])] }));
   }
 
+  /**
+   * The provisional attempts shown (diag.attempts'' records, oldest first), as plain objects
+   * (cycle: the attempt''s process is on a highlighted cycle).
+   */
+  get attempts() {
+    const onCycle = this.#cyclePids();
+    return this.#attemptData.map((row) => ({ ...row, cycle: onCycle.has(row.pid) }));
+  }
+
+  /** The totals of the last diag.attempts answer: { total, byState, retries }. */
+  get attemptTotals() {
+    return this.#attemptTotals === null ? null : JSON.parse(JSON.stringify(this.#attemptTotals));
+  }
+
   /** The rows shown, as plain objects. */
   get processes() {
     return [...this.#rows.children].map((tr) => ({
@@ -1441,19 +1525,23 @@ class MtProcesses extends HTMLElement {
       name: tr.dataset.name === '''' ? null : tr.dataset.name,
       state: tr.dataset.state,
       pool: tr.dataset.pool === '''' ? null : tr.dataset.pool,
+      waitKind: tr.dataset.waitKind === '''' ? null : tr.dataset.waitKind,
+      inTransaction: tr.dataset.transaction === ''true'',
+      cycle: tr.dataset.cycle === ''true'',
       self: tr.dataset.self === ''true'',
     }));
   }
 
-  /** Asks the image for lifecycle.self and diag.processes and shows the answers. */
+  /** Asks the image for lifecycle.self and the diagnostics and shows the answers. */
   async refresh() {
     const generation = ++this.#generation;
     this.#setStatus(''Refreshing'', ''busy'');
     try {
       const failed = (error) => ({ error });
-      const [self, diagnostics, actors, chains] = await Promise.all([
+      const [self, diagnostics, attempts, actors, chains] = await Promise.all([
         client.request(''lifecycle.self''),
         client.request(''diag.processes''),
+        client.request(''diag.attempts'').catch(failed),
         client.request(''diag.actors'').catch(failed),
         client.request(''diag.waitChains'').catch(failed),
       ]);
@@ -1461,7 +1549,9 @@ class MtProcesses extends HTMLElement {
         return;
       }
       this.#render(self, diagnostics);
+      this.#renderAttempts(attempts);
       this.#renderActors(actors, chains);
+      this.#markCycles();
       this.#setStatus(`Refreshed ${new Date().toLocaleTimeString()}`, ''idle'');
     } catch (error) {
       if (generation !== this.#generation) {
@@ -1517,6 +1607,7 @@ class MtProcesses extends HTMLElement {
     this.#self.textContent = `This connection runs in the task ${name}${priority}.`;
 
     const processes = Array.isArray(diagnostics && diagnostics.processes) ? diagnostics.processes : [];
+    this.#processData = processes;
     this.#rows.replaceChildren();
     for (const row of processes) {
       const tr = document.createElement(''tr'');
@@ -1525,6 +1616,8 @@ class MtProcesses extends HTMLElement {
       tr.dataset.name = row.name ?? '''';
       tr.dataset.state = row.state ?? '''';
       tr.dataset.pool = row.pool ?? '''';
+      tr.dataset.waitKind = row.waitKind ?? '''';
+      tr.dataset.transaction = String(row.inTransaction === true);
       tr.dataset.self = String(isSelf);
       if (isSelf) {
         tr.title = ''This connection'';
@@ -1533,7 +1626,14 @@ class MtProcesses extends HTMLElement {
         const td = document.createElement(''td'');
         td.className = `mt-table-cell mt-table-${key}`;
         const value = row[key];
-        td.textContent = value === null || value === undefined ? (key === ''name'' ? ''(unnamed)'' : '''') : String(value);
+        if (key === ''inTransaction'') {
+          td.textContent = value === true ? IN_TRANSACTION_TEXT : '''';
+          if (value === true) {
+            td.title = ''Runs a transaction — inside an attempt or at its retry point —, provisional until it commits: see Provisional attempts (diagnostics, §4.16.7)'';
+          }
+        } else {
+          td.textContent = value === null || value === undefined ? (key === ''name'' ? ''(unnamed)'' : '''') : String(value);
+        }
         if (key === ''name'' && isSelf) {
           td.textContent += ''  ← this connection'';
         }
@@ -1542,6 +1642,7 @@ class MtProcesses extends HTMLElement {
       this.#rows.append(tr);
     }
     this.#rows.dataset.count = String(processes.length);
+    this.#rows.dataset.transactions = String(processes.filter((row) => row.inTransaction === true).length);
     this.#applyEnded();
 
     const ledger = diagnostics && typeof diagnostics.ledger === ''object'' && diagnostics.ledger !== null ? diagnostics.ledger : {};
@@ -1557,6 +1658,50 @@ class MtProcesses extends HTMLElement {
       dd.dataset.key = key;
       this.#ledger.append(dt, dd);
     }
+  }
+
+  /** The Provisional attempts section over diag.attempts (ADR-019 N), rendered generically. */
+  #renderAttempts(attempts) {
+    const failedAnswer = attempts && attempts.error;
+    const records = !failedAnswer && attempts && Array.isArray(attempts.attempts) ? attempts.attempts : [];
+    this.#attemptData = records.map((row) => ({ ...row }));
+    if (failedAnswer || !attempts) {
+      this.#attemptTotals = null;
+      this.#attemptsCount.textContent = '''';
+      this.#attemptsHost.replaceChildren();
+      this.#attemptsStatus.textContent = `diag.attempts: ${failedAnswer ? (attempts.error.message || attempts.error) : ''no answer''}`;
+      this.#attemptsStatus.hidden = false;
+      return;
+    }
+    this.#attemptsStatus.hidden = true;
+    const total = Number.isInteger(attempts.total) ? attempts.total : records.length;
+    const retries = Number.isInteger(attempts.retries) ? attempts.retries : null;
+    this.#attemptTotals = { total, byState: { ...(attempts.byState ?? {}) }, retries };
+    const notes = [counted(total, ''live transaction'')];
+    if (total > 0) {
+      const states = describeTally(attempts.byState);
+      if (states) {
+        notes[0] += `: ${states}`;
+      }
+      if (retries !== null) {
+        notes.push(`${counted(retries, ''attempt'')} discarded so far`);
+      }
+    }
+    if (total > records.length) {
+      notes.push(`showing ${records.length}, the oldest first`);
+    }
+    this.#attemptsCount.textContent = `${notes.join(''; '')}.`;
+    this.#attemptsHost.replaceChildren(records.length === 0
+      ? this.#empty(''No transaction is in progress: no process is inside an attempt or at its retry point.'')
+      : tableOf(records, ATTEMPT_COLUMNS, ''mt-attempts-table'', (tr, row) => {
+        tr.dataset.pid = String(row.pid ?? '''');
+        tr.dataset.name = typeof row.name === ''string'' ? row.name : '''';
+        tr.dataset.state = String(row.state ?? '''');
+        tr.dataset.waitKind = String(row.waitKind ?? '''');
+        tr.title = row.state === ''retrying''
+          ? ''At its retry point between two attempts: rolled back, no log; it runs its block again from the start''
+          : ''An attempt in progress: what it read and wrote is provisional until it commits'';
+      }));
   }
 
   /** The names of the actors on a chain that is a cycle. */
@@ -1576,6 +1721,65 @@ class MtProcesses extends HTMLElement {
       }
     }
     return names;
+  }
+
+  /** The pids of the processes on a chain that is a cycle: the waiting ones and their targets. */
+  #cyclePids() {
+    const pids = new Set();
+    for (const chain of this.#chainData) {
+      if (chain.cycle !== true) {
+        continue;
+      }
+      for (const edge of chain.edges ?? []) {
+        if (Number.isInteger(edge.pid)) {
+          pids.add(edge.pid);
+        }
+        if (edge.known && Number.isInteger(edge.targetPid)) {
+          pids.add(edge.targetPid);
+        }
+      }
+    }
+    return pids;
+  }
+
+  /** Marks the process and attempt rows on a cycle (the chain itself is marked when rendered). */
+  #markCycles() {
+    const onCycle = this.#cyclePids();
+    const mark = (tr) => {
+      const cycle = onCycle.has(Number(tr.dataset.pid));
+      tr.dataset.cycle = String(cycle);
+      if (cycle) {
+        tr.title = ''On a wait cycle: a logical deadlock (§15.9.1)'';
+      }
+    };
+    for (const tr of this.#rows.children) {
+      mark(tr);
+    }
+    for (const tr of this.#attemptsHost.querySelectorAll(''tbody tr'')) {
+      mark(tr);
+    }
+  }
+
+  /** What an access edge''s sentence needs: the process names and the retrying transactions. */
+  #edgeContext() {
+    const names = new Map();
+    for (const row of this.#processData) {
+      if (Number.isInteger(row.pid) && typeof row.name === ''string'') {
+        names.set(row.pid, row.name);
+      }
+    }
+    const retrying = new Set();
+    for (const row of this.#attemptData) {
+      if (Number.isInteger(row.pid)) {
+        if (typeof row.name === ''string'' && !names.has(row.pid)) {
+          names.set(row.pid, row.name);
+        }
+        if (row.state === ''retrying'') {
+          retrying.add(row.pid);
+        }
+      }
+    }
+    return { names, retrying };
   }
 
   #renderActors(actors, chains) {
@@ -1640,8 +1844,10 @@ class MtProcesses extends HTMLElement {
     }
     this.#actorRows.dataset.count = String(this.#actorData.length);
 
+    const context = this.#edgeContext();
     this.#chains.replaceChildren();
     let cycles = 0;
+    let accessEdges = 0;
     this.#chainData.forEach((chain, index) => {
       const li = document.createElement(''li'');
       li.className = ''mt-chain'';
@@ -1664,7 +1870,11 @@ class MtProcesses extends HTMLElement {
         const item = document.createElement(''li'');
         item.className = ''mt-chain-edge'';
         item.dataset.known = String(edge.known === true);
-        item.textContent = describeEdge(edge);
+        item.dataset.waitKind = String(edge.waitKind ?? '''');
+        if (edge.waitKind === ''access'') {
+          accessEdges += 1;
+        }
+        item.textContent = describeEdge(edge, context);
         edges.append(item);
       }
       li.append(head, edges);
@@ -1672,6 +1882,7 @@ class MtProcesses extends HTMLElement {
     });
     this.#chains.dataset.count = String(this.#chainData.length);
     this.#chains.dataset.cycles = String(cycles);
+    this.#chains.dataset.accessEdges = String(accessEdges);
     if (this.#chainData.length === 0) {
       const empty = document.createElement(''li'');
       empty.className = ''mt-chain-empty'';
@@ -1714,6 +1925,13 @@ class MtProcesses extends HTMLElement {
     this.#status.dataset.kind = kind;
   }
 
+  #empty(text) {
+    const p = document.createElement(''p'');
+    p.className = ''mt-processes-note mt-attempts-empty'';
+    p.textContent = text;
+    return p;
+  }
+
   #checkbox(label, title, onChange) {
     const wrapper = document.createElement(''label'');
     wrapper.className = ''mt-check'';
@@ -1733,7 +1951,7 @@ class MtProcesses extends HTMLElement {
     refreshButton.type = ''button'';
     refreshButton.className = ''mt-button'';
     refreshButton.textContent = ''Refresh'';
-    refreshButton.title = ''Ask the image for its processes and ledger counts now'';
+    refreshButton.title = ''Ask the image for its processes, provisional attempts, actors and ledger counts now'';
     refreshButton.addEventListener(''click'', () => this.refresh());
     const [autoLabel, autoBox] = this.#checkbox(''Auto-refresh every second'',
       ''Ask again every second while this view is shown'', () => this.#schedule());
@@ -1778,7 +1996,7 @@ class MtProcesses extends HTMLElement {
     tableHeading.append('' '', this.#kindBadge());
     const note = document.createElement(''p'');
     note.className = ''mt-processes-note'';
-    note.textContent = ''Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every connection runs in its own task named connection <handle>; ended processes (state terminal) are hidden unless shown.'';
+    note.textContent = ''Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every connection runs in its own task named connection <handle>; a process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.'';
     const table = document.createElement(''table'');
     table.className = ''mt-table'';
     const thead = document.createElement(''thead'');
@@ -1796,6 +2014,25 @@ class MtProcesses extends HTMLElement {
     this.#rows.dataset.count = ''0'';
     table.append(thead, this.#rows);
     tableSection.append(tableHeading, note, table);
+
+    const attemptsSection = document.createElement(''section'');
+    attemptsSection.className = ''mt-processes-section mt-attempts'';
+    attemptsSection.dataset.kind = ''diagnostics'';
+    const attemptsHeading = document.createElement(''h3'');
+    attemptsHeading.className = ''mt-processes-heading'';
+    attemptsHeading.textContent = ''Provisional attempts'';
+    attemptsHeading.append('' '', this.#kindBadge(''diag.attempts''));
+    const attemptsNote = document.createElement(''p'');
+    attemptsNote.className = ''mt-processes-note'';
+    attemptsNote.textContent = ''Diagnostics (§31, §4.16.7): what RuntimeDiagnostics attempts answers — the transactions in progress, whose reads and writes stay provisional until they commit: each with its process, the attempts it discarded so far, its state (running, parked, committing, or retrying at its retry point between two attempts), the wait kind of a parked one and the sizes of its read set, redo buffer and undo log; counts and pids, never contents, locations or versions. No logical lifecycle operation shows an attempt.'';
+    this.#attemptsCount = document.createElement(''p'');
+    this.#attemptsCount.className = ''mt-processes-note mt-attempts-count'';
+    this.#attemptsHost = document.createElement(''div'');
+    this.#attemptsHost.className = ''mt-attempts-host'';
+    this.#attemptsStatus = document.createElement(''p'');
+    this.#attemptsStatus.className = ''mt-processes-note mt-attempts-problem'';
+    this.#attemptsStatus.hidden = true;
+    attemptsSection.append(attemptsHeading, attemptsNote, this.#attemptsCount, this.#attemptsHost, this.#attemptsStatus);
 
     const ledgerSection = document.createElement(''section'');
     ledgerSection.className = ''mt-processes-section'';
@@ -1817,7 +2054,7 @@ class MtProcesses extends HTMLElement {
     actorsHeading.append('' '', this.#kindBadge(''diag.actors, diag.waitChains''));
     const actorsNote = document.createElement(''p'');
     actorsNote.className = ''mt-processes-note'';
-    actorsNote.textContent = ''Diagnostics (§31.1): what RuntimeDiagnostics actors and waitChains answer — counts and pids, never actor contents. A wait chain follows each waiting process through the dependencies the runtime knows (a request to an actor, a future, a mailbox); a chain that returns to a process or actor already on it is a cycle, a logical deadlock that the runtime names but does not resolve (§15.9.1), highlighted with the actors on it.'';
+    actorsNote.textContent = ''Diagnostics (§31.1): what RuntimeDiagnostics actors and waitChains answer — counts and pids, never actor contents. A wait chain follows each waiting process through the dependencies the runtime knows (a request to an actor, a future, a mailbox, a structured operation\''s member, and a waiting shared-storage access to a holder of a grant that suspends it); a chain that returns to a process or actor already on it is a cycle, a logical deadlock that the runtime names but does not resolve (§15.9.1), highlighted with the actors, processes and attempts on it.'';
     const actorsTable = document.createElement(''table'');
     actorsTable.className = ''mt-table mt-actors-table'';
     const actorsHead = document.createElement(''thead'');
@@ -1841,6 +2078,7 @@ class MtProcesses extends HTMLElement {
     this.#chains.className = ''mt-chains'';
     this.#chains.dataset.count = ''0'';
     this.#chains.dataset.cycles = ''0'';
+    this.#chains.dataset.accessEdges = ''0'';
     this.#actorsStatus = document.createElement(''p'');
     this.#actorsStatus.className = ''mt-processes-note mt-actors-problem'';
     this.#actorsStatus.hidden = true;
@@ -1848,7 +2086,7 @@ class MtProcesses extends HTMLElement {
     this.#actorsCount.className = ''mt-processes-note mt-actors-count'';
     actorsSection.append(actorsHeading, actorsNote, this.#actorsCount, actorsTable, chainsHeading, this.#chains, this.#actorsStatus);
 
-    body.append(selfSection, tableSection, actorsSection, ledgerSection);
+    body.append(selfSection, tableSection, attemptsSection, actorsSection, ledgerSection);
 
     this.#status = document.createElement(''div'');
     this.#status.className = ''mt-processes-status'';
@@ -1874,7 +2112,7 @@ customElements.define(''mt-processes'', MtProcesses);
 
 { #category : #assets }
 WebAssets class >> mtRegionsJs [
-	"web/mt-regions.js, 26342 bytes."
+	"web/mt-regions.js, 26624 bytes."
 	^ '// <mt-regions>: the region and lease inspector (ADR-018 K, ADR-008; docs/web-tools.md). Two kinds
 // of facts, labelled apart in the page:
 //   lifecycle.self     {}  → { name, priority }          this connection''s task (marks its rows)
@@ -1902,7 +2140,9 @@ WebAssets class >> mtRegionsJs [
 // Records are rendered generically: the known keys in fixed columns, every other key a record
 // carries in a column of its own named after it, every value as it comes — so the lease kinds
 // and the fields a later runtime adds (WS-A8''s allocation leases, their temporary footprints)
-// appear without a change here.
+// appear without a change here. The generic helpers (formatValue, processLabel, columnsFor,
+// describeTally, tableOf) are exported: <mt-processes> renders its Provisional attempts with them
+// (ADR-019 N).
 //
 // A grant lives while the structured operation that lends it runs, and that operation runs in the
 // lending task: a tab whose evaluation lends is busy until the lease has returned, so the lease is
@@ -2010,9 +2250,10 @@ function counted(count, noun, plural = `${noun}s`) {
 
 /**
  * A table over records with the columns of columnsFor; mark(tr, record) sets a row''s data
- * attributes. Answers the table element; its tbody carries data-count.
+ * attributes. Answers the table element; its tbody carries data-count. The processes tool
+ * renders diag.attempts with it too (ADR-019 N: generically, like diag.grants).
  */
-function tableOf(records, known, className, mark) {
+export function tableOf(records, known, className, mark) {
   const columns = columnsFor(records, known);
   const table = document.createElement(''table'');
   table.className = `mt-table ${className}`;
@@ -2515,7 +2756,7 @@ customElements.define(''mt-regions'', MtRegions);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 12510 bytes."
+	"web/style.css, 13038 bytes."
 	^ '/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
 :root {
@@ -3114,9 +3355,33 @@ body {
 }
 
 .mt-actors-rows tr[data-cycle="true"],
+.mt-table-rows tr[data-cycle="true"],
 .mt-chain[data-cycle="true"] {
   background: color-mix(in srgb, var(--mt-error) 12%, transparent);
   box-shadow: inset 3px 0 0 var(--mt-error);
+}
+
+/* Provisional attempts (ADR-019 N): a process that runs a transaction is marked in the processes
+   table; the attempts table shares the generic .mt-table rules of the region inspector. */
+
+.mt-table-rows tr[data-transaction="true"] .mt-table-inTransaction {
+  color: var(--mt-warn);
+  font-weight: 600;
+}
+
+.mt-table-retries,
+.mt-table-reads,
+.mt-table-redo,
+.mt-table-undo {
+  text-align: right;
+}
+
+.mt-attempts-empty {
+  margin: 0;
+}
+
+.mt-attempts-problem {
+  color: var(--mt-error);
 }
 
 .mt-table-activeTurn,

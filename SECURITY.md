@@ -52,7 +52,9 @@ The baseline protections, as implemented in milestones M1 to M4:
   of the processes they wait on — never actor contents, §31.1; since M4 `diag.grants`: the kinds,
   grant classes, states, depths and coverage kinds of every live lease and the kinds, states and
   member counts of every live task scope, collection and reduction, with the pids and process
-  names of their holders and owners — never contents, §31) are available to anyone who holds the
+  names of their holders and owners — never contents, §31; since M5 `diag.attempts`: the pid,
+  process name, retry count, state, wait kind and read-set, redo and undo sizes of every live
+  transaction — never contents, locations or versions, §31, §4.16.7) are available to anyone who holds the
   token, which already grants evaluation; they reveal no worker identity, record index or other
   process's priority, and a value the session does not know is answered as its class name, never
   printed. The region and lease inspector's logical part (`lifecycle.regions`, M4) describes only
