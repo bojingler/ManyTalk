@@ -25,5 +25,5 @@ WS-D5 wrote them in its round 1 (ADR-019 R) as the specification demands; each s
 slices it names merge: WS-T1.1 (attempts over owner-only state), WS-T1.2 with WS-T2.1 (TL2 over
 SharedStorage cells inside attempts and the retry), WS-T1.3 (the effect gate, the boundary's
 interception of Warning and Notification and the Transcript's deferral) and WS-X1.1 (failure
-export and reconstruction)."
+export and reconstruction; F-34.3-196 runs since it)."
 Package { #name : #'Conformance-Transactions', #requires : [ #SUnit, #'Kernel-Transactions', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Transfer' ] }

@@ -63,10 +63,9 @@
 //! - **Exceptions at the boundary**: only an `Error` crosses; L.1's full rule, the effect gate
 //!   (H.1), `isActive`, `afterCommit:`, `#atomicAbortIntercepted` and code changes dooming
 //!   attempts (B.10) are WS-T1.3's. The retry (B.6, [`Interpreter::retry_attempt`]) is WS-T1.2's.
-//! - **The hooks** ([`TxHooks`]) are set by `mt_tx::install`; their bodies there are interim
-//!   (WS-T1.1) until WS-X1.1 writes the export, the reconstruction and the reservation of
-//!   L.3–L.7. Without hooks — an interpreter `mt_tx::install` never saw — `atomicRun` fails into
-//!   its method body.
+//! - **The hooks** ([`TxHooks`]) are set by `mt_tx::install`; their bodies, `mt_tx::export`, are
+//!   WS-X1.1's export, reconstruction and reservation of L.3–L.7. Without hooks — an interpreter
+//!   `mt_tx::install` never saw — `atomicRun` fails into its method body.
 
 use std::sync::atomic::Ordering;
 

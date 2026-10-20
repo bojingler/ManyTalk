@@ -1393,8 +1393,10 @@ impl Interpreter {
     }
 
     /// Whether `exception` is an `Error` (the boundary of E.6 stops handler search for errors
-    /// only; `Notification` and `Warning` pass it with their ordinary semantics).
-    pub(crate) fn is_error(&self, heap: &Heap, exception: Oop) -> bool {
+    /// only; `Notification` and `Warning` pass it with their ordinary semantics). A class test
+    /// that runs no application method, `isResumable` included: also what decides a
+    /// `TransactionFailure`'s `origin` at an abort boundary (ADR-019 L.6; §19.11.5).
+    pub fn is_error(&self, heap: &Heap, exception: Oop) -> bool {
         let Some(error) = self.global_class(heap, "Error") else {
             return false;
         };

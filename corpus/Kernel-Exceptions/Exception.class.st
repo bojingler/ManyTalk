@@ -108,7 +108,13 @@ Exception >> retryUsing: aBlock [
 
 { #category : #'handler control' }
 Exception >> resume: anObject [
-	"Discard the handler activation and answer anObject from the signal send."
+	"Discard the handler activation and answer anObject from the signal send. A reconstruction
+	has no signal point to resume, whatever isResumable answers, so the runtime refuses it first
+	(primRefuseIfReconstructed): one delivered across a transaction's abort boundary signals
+	TransactionBoundaryError (§18.3), one reconstructed from a future's failure description
+	ProtectedSemanticsError (F-34.3-185). Any other exception that is not resumable is refused
+	as before."
+	self primRefuseIfReconstructed.
 	self isResumable ifFalse: [ ^ self error: self class name, ' is not resumable' ].
 	^ self primResume: anObject
 ]
@@ -145,6 +151,16 @@ Exception >> defaultAction [
 Exception >> primResume: anObject [
 	<primitive: #exceptionResume>
 	^ self error: 'resume: outside an active handler'
+]
+
+{ #category : #private }
+Exception >> primRefuseIfReconstructed [
+	"Signal the runtime's refusal when the receiver is a reconstruction without resumption
+	authority — TransactionBoundaryError for one reconstructed at an abort boundary,
+	ProtectedSemanticsError for one reconstructed from a failure description (ADR-019 L.5) —;
+	the primitive fails for any other exception, and nil is answered."
+	<primitive: #exceptionResume>
+	^ nil
 ]
 
 { #category : #accessing }

@@ -5,8 +5,8 @@ callableAcrossRetry) and a failure carrying a callable of the aborted attempt de
 descriptively, while one built before survives (F-34.3-156). The scripted task's body is a
 class-side method; it reports through a SharedStorage log written after its transaction and
 through checkpoint arrivals, which no rollback removes. Skeletons of WS-D5's round 1: F-34.3-154
-skips until WS-T1.3 (the effect gate), F-34.3-155's retry until WS-T1.2 with WS-T2.1 and its
-abort leg until WS-T1.1, F-34.3-156 until WS-X1.1."
+skips until WS-T1.3 (the effect gate) and F-34.3-155's retry until WS-T1.2 with WS-T2.1; its
+abort leg runs since WS-T1.1, F-34.3-156 since WS-X1.1."
 Class {
 	#name : #ConformanceTransactionalCallableTest,
 	#superclass : #TestCase,
@@ -138,7 +138,6 @@ ConformanceTransactionalCallableTest >> testAFailureCarryingACallableOfTheAborte
 	shareable template or not —; one carrying a callable built before the transaction is
 	reconstructed typed with that same callable, which still answers (§6.9.10: 'A safe callable
 	created before transaction entry may be preserved across an abort')."
-	self skip: 'needs WS-X1.1 (ADR-019 R)'.
 	failure := [ Transaction atomic: [
 			(ConformanceCallableFailure new setCallable: [ 3 ] asSafeCallable; yourself) signal ] ]
 		on: TransactionFailure

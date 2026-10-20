@@ -769,6 +769,7 @@ fn projection_exhaustion_at_every_reporting_allocation_ends_in_the_minimal_failu
                 assert_eq!(s.described_class(report), "ProjectionReportFixture");
                 break;
             }
+            Encoded::Retry => panic!("a retry is an abort boundary's only (ADR-019 L.3)"),
         }
         assert!(minimal < 10_000, "the export never completed");
     }

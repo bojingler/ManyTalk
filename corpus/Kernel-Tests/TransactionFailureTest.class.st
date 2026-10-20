@@ -1,0 +1,247 @@
+"Failure export at a transaction's abort boundary beyond the conformance rows (spec §18.2–18.3,
+§19, §27.6.4; ADR-019 L.3–L.7; slice WS-X1.1 of ADR-019 R): resuming an exception reconstructed
+at the boundary signals TransactionBoundaryError, and one reconstructed from a future's failure
+ProtectedSemanticsError (L.5); a TransactionFailure's tag, messageText, reason and origin, and its
+default action — ending the process for #error, answering nil for #nonError, the transaction
+answering it (L.6) —, a TransactionFailure crossing a future's boundary as itself through its own
+schema; values the attempt built copied out with their class, equality and hash, a value outside
+its chunks kept, a value nested beyond the copy's bound delivered descriptively (L.3); a
+projection of the attempt's identity graph whole after a collection; and, in the fault-injection
+build, the reserved TransactionFailure delivered under encoding and reconstruction exhaustion
+(L.7) over owned state — X-27.6.10-03's row tests also write a shared cell and wait for WS-T1.2 —
+with the tag, the origin and the packed minimal record, the next transaction reserving anew.
+The fixtures are TransactionSchemalessErrorFixture, TransactionSchemalessFailureFixture (a
+schemaless non-Error whose default action ends the process: it crosses through its unwind before
+WS-T1.3, as every exception but an unforwarded Warning or Notification afterwards) and
+TransactionValueFailureFixture. Assertions run outside the transactions."
+Class {
+	#name : #TransactionFailureTest,
+	#superclass : #TestCase,
+	#category : 'Kernel-Tests'
+}
+
+{ #category : #fixture }
+TransactionFailureTest >> report [
+	"An identity graph to describe through a #projection field (ExportProjectionTest's)."
+	^ ProjectionReportFixture
+		source: 'x := 1 +'
+		errors: (OrderedCollection new add: 'missing argument'; add: #expectedExpression; yourself)
+		tree: (ProjectionNodeFixture chainOf: 3)
+]
+
+{ #category : #fixture }
+TransactionFailureTest >> resumptionRefusalOf: anException [
+	"The class of the exception that resuming anException in a handler signals, or #resumed."
+	^ [ [ anException signal ] on: anException class do: [ :e | e resume: 7 ]. #resumed ]
+		on: Error
+		do: [ :e | e return: e class ]
+]
+
+{ #category : #fixture }
+TransactionFailureTest >> failAt: pointSymbol operation: operationSymbol nth: anInteger during: aBlock [
+	"Run aBlock with RuntimeFaultInjection's governor installed for the Reporting allocations of
+	operationSymbol, skip without the fault-injection build, and assert that it fired."
+	| fired |
+	fired := RuntimeFaultInjection failAt: pointSymbol class: #reporting operation: operationSymbol nth: anInteger during: aBlock.
+	fired == #notAvailable ifTrue: [ ^ self skip: 'needs feature fault-injection' ].
+	self assert: fired == true
+]
+
+{ #category : #fixture }
+TransactionFailureTest >> assertReserved: aFailure reason: aReason tag: aTag origin: anOrigin [
+	"The reserved TransactionFailure delivered under exhaustion (L.7; §27.6.4): the reason, the tag
+	(also its messageText), the origin, the packed minimal record and no description, so that no
+	rejected reference is kept; resuming it signals TransactionBoundaryError."
+	self assert: TransactionFailure equals: aFailure class.
+	self assert: aReason equals: aFailure reason.
+	self assert: aFailure isExhaustion.
+	self assert: aTag equals: aFailure tag.
+	self assert: aFailure tag == aFailure messageText.
+	self assert: anOrigin equals: aFailure origin.
+	self assert: aFailure description isNil.
+	self assert: aFailure minimal isInteger.
+	self assert: TransactionBoundaryError equals: ([ aFailure signal ] on: TransactionFailure do: [ :e | [ e resume: 7 ] on: TransactionBoundaryError do: [ :b | b return: b class ] ])
+]
+
+{ #category : #tests }
+TransactionFailureTest >> testResumingAReconstructionReportsWhereItWasReconstructed [
+	"L.5 (§18.3; F-34.3-185): Exception >> resume: asks the runtime before isResumable. An Error
+	reconstructed at an abort boundary and a TransactionFailure signal TransactionBoundaryError
+	when resumed; an Error reconstructed from a future's failure ProtectedSemanticsError; an Error
+	that crossed nothing is refused as before, as not resumable."
+	| crossed failure future |
+	crossed := [ Transaction atomic: [ Error signal: 'crossed' ] ] on: Error do: [ :e | e return: e ].
+	self assert: Error equals: crossed class.
+	self assert: TransactionBoundaryError equals: (self resumptionRefusalOf: crossed).
+	failure := [ Transaction atomic: [ TransactionSchemalessErrorFixture signal: 'described' ] ]
+		on: TransactionFailure do: [ :e | e return: e ].
+	self assert: TransactionBoundaryError equals: (self resumptionRefusalOf: failure).
+	future := [ [ Error signal: 'in a future' ] future value ] on: Error do: [ :e | e return: e ].
+	self assert: ProtectedSemanticsError equals: (self resumptionRefusalOf: future).
+	self assert: Error equals: (self resumptionRefusalOf: (Error new messageText: 'plain'; yourself))
+]
+
+{ #category : #tests }
+TransactionFailureTest >> testADescriptiveFailureCarriesTheTagTheReasonAndTheOrigin [
+	"L.6 (§19.8, §19.11.7, §33.3): an Error of a class without a schema of its own crosses as a
+	TransactionFailure — no handler of its class receives it — tagged with the class name, which is
+	also its messageText, with the reason #descriptive, the origin #error and the description the
+	export produced, which carries the text and no payload."
+	| var own failure |
+	own := false.
+	failure := [ [ Transaction atomic: [ TransactionSchemalessErrorFixture signal: 'schemaless' ] ]
+			on: TransactionSchemalessErrorFixture do: [ :e | own := true. e return: nil ] ]
+		on: TransactionFailure do: [ :e | e return: e ].
+	self deny: own.
+	self assert: TransactionFailure equals: failure class.
+	self assert: failure isDescriptive.
+	self assert: #TransactionSchemalessErrorFixture equals: failure tag.
+	self assert: failure tag == failure messageText.
+	self assert: #descriptive equals: failure reason.
+	self assert: #error equals: failure origin.
+	self deny: failure isExhaustion.
+	self assert: failure minimal isNil.
+	self assert: failure description isDescriptive.
+	self assert: #TransactionSchemalessErrorFixture equals: failure description tag.
+	self assert: 'schemaless' equals: failure description messageText.
+	self assert: failure description fields isNil
+]
+
+{ #category : #tests }
+TransactionFailureTest >> testANonErrorCrossesWithTheNonErrorOrigin [
+	"L.6: the origin is a class test (§19.11.5: no method of the exception runs, isResumable
+	included): a schemaless TestFailure subclass, which is no Error, crosses as a TransactionFailure
+	whose origin is #nonError."
+	| failure |
+	failure := [ Transaction atomic: [ TransactionSchemalessFailureFixture new signal: 'not an error' ] ]
+		on: TransactionFailure do: [ :e | e return: e ].
+	self assert: TransactionFailure equals: failure class.
+	self assert: #TransactionSchemalessFailureFixture equals: failure tag.
+	self assert: #nonError equals: failure origin.
+	self assert: #descriptive equals: failure reason
+]
+
+{ #category : #tests }
+TransactionFailureTest >> testUnhandledItEndsTheProcessForAnErrorAndAnswersNilOtherwise [
+	"L.6: unhandled, a TransactionFailure whose origin is #error ends its process as an unhandled
+	Error does — here a future's, whose failure then crosses the future's boundary as a
+	TransactionFailure through its own typed schema, tag, reason and origin kept —, and one whose
+	origin is #nonError answers nil, which the atomic: send answers, the process going on."
+	| failure answer |
+	failure := [ [ Transaction atomic: [ TransactionSchemalessErrorFixture signal: 'in a future' ] ] future value. #survived ]
+		on: TransactionFailure
+		do: [ :e | e return: e ].
+	self assert: TransactionFailure equals: failure class.
+	self assert: #TransactionSchemalessErrorFixture equals: failure tag.
+	self assert: #descriptive equals: failure reason.
+	self assert: #error equals: failure origin.
+	self assert: failure description isDescriptive.
+	answer := [ (Transaction atomic: [ TransactionSchemalessFailureFixture new signal: 'not an error'. #fellThrough ]) -> #continued ] future value.
+	self assert: nil -> #continued equals: answer
+]
+
+{ #category : #tests }
+TransactionFailureTest >> testValuesOfTheAttemptAreCopiedOut [
+	"L.3 (§19.3, §1.1): a value the aborted attempt built is copied out of its chunks — the payload
+	of the typed reconstruction is an equal value of the same class with the same hash, and a
+	collection leaves it whole —; a value from before the attempt is the very object; a value
+	nested more deeply than the copy's bound cannot be encoded faithfully, so the delivery is
+	descriptive with the field omitted (§19.8), never silently cut."
+	| before var caught failure |
+	before := 3 -> 4.
+	caught := [ Transaction atomic: [ (TransactionValueFailureFixture new setPayload: 1 -> (2 -> 'two'); yourself) signal ] ]
+		on: TransactionValueFailureFixture do: [ :e | e return: e payload ].
+	RuntimeDiagnostics collectGarbage.
+	self assert: Association equals: caught class.
+	self assert: 1 -> (2 -> 'two') equals: caught.
+	self assert: (1 -> (2 -> 'two')) hash equals: caught hash.
+	self assert: 'two' equals: caught value value.
+	caught := [ Transaction atomic: [ (TransactionValueFailureFixture new setPayload: before; yourself) signal ] ]
+		on: TransactionValueFailureFixture do: [ :e | e return: e payload ].
+	self assert: caught == before.
+	failure := [ Transaction atomic: [
+			| var deep |
+			deep := 0.
+			1 to: 100 do: [ :i | deep := i -> deep ].
+			(TransactionValueFailureFixture new setPayload: deep; yourself) signal ] ]
+		on: TransactionFailure do: [ :e | e return: e ].
+	self assert: #TransactionValueFailureFixture equals: failure tag.
+	self assert: #descriptive equals: failure reason.
+	self assert: failure description isOmitted.
+	self assert: #absent equals: (failure description fieldAt: #payload ifAbsent: [ #absent ])
+]
+
+{ #category : #tests }
+TransactionFailureTest >> testAProjectionOfTheAttemptsGraphSurvivesACollection [
+	"L.3 with ADR-016 §3: a #projection field whose identity graph the aborted attempt built is
+	described by fresh ProjectedDescriptions allocated outside the attempt's chunks, its texts
+	copied out; a collection after the abort leaves the description whole, while the graph
+	itself stayed behind (§19.5)."
+	| report errors tree |
+	report := [ Transaction atomic: [ (ProjectionFailureFixture report: self report) signal: 'parse failed' ] ]
+		on: ProjectionFailureFixture do: [ :e | e return: e report ].
+	RuntimeDiagnostics collectGarbage.
+	self assert: ProjectedDescription equals: report class.
+	self assert: #ProjectionReportFixture equals: report className.
+	self assert: 'x := 1 +' equals: (report fieldAt: #source).
+	errors := report fieldAt: #errors.
+	self assert: 2 equals: (errors fieldAt: #size).
+	self assert: #('missing argument' #expectedExpression) equals: (errors fieldAt: #elements).
+	tree := report fieldAt: #tree.
+	self assert: 'n1' equals: (tree fieldAt: #label).
+	self assert: 'n2' equals: (((tree fieldAt: #children) fieldAt: #elements) first fieldAt: #label)
+]
+
+{ #category : #tests }
+TransactionFailureTest >> testEncodingExhaustionDeliversTheReservedFailure [
+	"L.7 (§27.6.4, §27.6.10 row 3), the encoding leg over owned state: the first Reporting
+	allocation of the export fails; the rollback completes regardless and the handler outside
+	receives the reserved TransactionFailure — #encodingExhaustion, the Error's tag and origin, the
+	packed minimal record —; the next transaction reserves anew and commits. Needs the
+	fault-injection build."
+	| owned var failure |
+	owned := Array with: #entry.
+	failure := nil.
+	self failAt: #duringFailureEncoding operation: #failureEncode nth: 1 during: [
+		failure := [ Transaction atomic: [ owned at: 1 put: #tentative. Error signal: 'exhausted' ] ]
+			on: TransactionFailure do: [ :e | e return: e ] ].
+	self assertReserved: failure reason: #encodingExhaustion tag: #Error origin: #error.
+	self assert: #entry equals: (owned at: 1).
+	self assert: #committed equals: (Transaction atomic: [ owned at: 1 put: #later. #committed ]).
+	self assert: #later equals: (owned at: 1)
+]
+
+{ #category : #tests }
+TransactionFailureTest >> testReconstructionExhaustionDeliversTheReservedFailure [
+	"L.7, the reconstruction leg over owned state: the typed reconstruction's fault hook fires after
+	the rollback, and the reserved TransactionFailure arrives with #reconstructionExhaustion; with
+	the hook's second arrival failing instead, a schemaless Error's descriptive TransactionFailure
+	cannot be allocated, and the reserved one arrives with its tag. Needs the fault-injection
+	build."
+	| owned var failure |
+	owned := Array with: #entry.
+	failure := nil.
+	self failAt: #duringFailureEncoding operation: #failureReconstruct nth: 1 during: [
+		failure := [ Transaction atomic: [ owned at: 1 put: #tentative. Error signal: 'exhausted' ] ]
+			on: TransactionFailure do: [ :e | e return: e ] ].
+	self assertReserved: failure reason: #reconstructionExhaustion tag: #Error origin: #error.
+	self assert: #entry equals: (owned at: 1).
+	self failAt: #duringFailureEncoding operation: #failureReconstruct nth: 2 during: [
+		failure := [ Transaction atomic: [ owned at: 1 put: #tentative. TransactionSchemalessErrorFixture signal: 'exhausted' ] ]
+			on: TransactionFailure do: [ :e | e return: e ] ].
+	self assertReserved: failure reason: #reconstructionExhaustion tag: #TransactionSchemalessErrorFixture origin: #error.
+	self assert: #entry equals: (owned at: 1).
+	self assert: #committed equals: (Transaction atomic: [ #committed ])
+]
+
+{ #category : #tests }
+TransactionFailureTest >> testANonErrorUnderExhaustionAnswersNilUnhandled [
+	"L.6–L.7: under exhaustion the reserved TransactionFailure keeps the origin the export armed it
+	with: a schemaless non-Error's is #nonError, and unhandled in a future's process it answers
+	nil, which the atomic: send answers. Needs the fault-injection build."
+	| var answer |
+	answer := nil.
+	self failAt: #duringFailureEncoding operation: #failureEncode nth: 1 during: [
+		answer := [ (Transaction atomic: [ TransactionSchemalessFailureFixture new signal: 'not an error'. #fellThrough ]) -> #continued ] future value ].
+	self assert: nil -> #continued equals: answer
+]

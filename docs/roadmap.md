@@ -842,7 +842,16 @@ while missing authority stays `OwnershipError` (ADR-019 I.1), and the stage-4 te
 suspended access compare with it, the stage-4 counts unchanged. WS-A9.2 (2026-10-20): `awaitAt:` and
 `awaitAt:put:` wait in the storage's FIFO queue for the suspending borrow's return, the turn passing
 on at every exit, and the diagnostics follow the wait to the borrower (ADR-019 I.2, I.4); their
-in-attempt form (I.3) follows WS-T1.2.
+in-attempt form (I.3) follows WS-T1.2. Slice WS-X1.1 (2026-10-20) replaced WS-T1.1's interim hooks
+with the failure export of ADR-019 L.3–L.7: the trusted encoder with `Recipient::AbortBoundary`
+refuses every identity object the aborted attempt allocated, also embedded in a value, copies out
+the values it built and allocates the description outside its chunks; a typed description is
+reconstructed fresh, anything else arrives as a `TransactionFailure` with its tag, reason and
+origin, whose default action ends the process only for an `Error`; resuming either signals
+`TransactionBoundaryError`; and when reporting cannot allocate, the `TransactionFailure` reserved at
+the entry is delivered, filled without allocating (F-34.3-055 to F-34.3-057, F-34.3-156,
+F-34.3-180, F-34.3-181, F-34.3-196 and F-34.3-184's entry leg pass; X-27.6.10-03's and
+F-34.3-184's other legs write a shared cell and wait for WS-T1.2, F-34.3-187 for WS-T1.3's gate).
 
 ### M6 Closed parallel transactions
 

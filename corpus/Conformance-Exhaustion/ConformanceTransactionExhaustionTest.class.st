@@ -12,9 +12,10 @@ settlement under exhaustion the rows also cover, are M6's, which adds those legs
 
 As in ConformanceExhaustionTest every scenario runs under RuntimeFaultInjection
 failAt:class:operation:nth:during: and asserts that the governor fired; without the cargo feature
-fault-injection the tests skip ('needs feature fault-injection'). Skeletons of WS-D5's round 1:
-they skip first until WS-X1.1 (export, reconstruction and the reservation), the encoding and
-reconstruction legs until WS-T1.2 as well, since their attempts write a shared cell."
+fault-injection the tests skip ('needs feature fault-injection'). Written by WS-D5's round 1: the
+entry leg runs since WS-X1.1 (export, reconstruction and the reservation); the encoding and
+reconstruction legs skip until WS-T1.2, since their attempts write a shared cell, which round 1
+refuses inside a transaction (TransactionFailureTest runs the same legs over owned state)."
 Class {
 	#name : #ConformanceTransactionExhaustionTest,
 	#superclass : #TestCase,
@@ -111,7 +112,7 @@ ConformanceTransactionExhaustionTest >> testEncodingExhaustionDeliversTheReserve
 	an Error; the encoding's first allocation fails. The rollback completes regardless — it
 	allocates nothing — and the outside handler receives the reserved TransactionFailure, reason
 	#encodingExhaustion; the process goes on."
-	self skip: 'needs WS-X1.1, WS-T1.2 (ADR-019 R)'.
+	self skip: 'needs WS-T1.2 (ADR-019 R)'.
 	self assertReservedFailure: (self abortUnderInjectionAt: #failureEncode) reason: #encodingExhaustion
 ]
 
@@ -123,7 +124,7 @@ ConformanceTransactionExhaustionTest >> testReconstructionExhaustionDeliversTheR
 	#reporting, #failureReconstruct)): the same abort with the reconstruction's first allocation
 	failing after the rollback: the receiving domain gets the reserved TransactionFailure, reason
 	#reconstructionExhaustion, and the state is back at its entry values."
-	self skip: 'needs WS-X1.1, WS-T1.2 (ADR-019 R)'.
+	self skip: 'needs WS-T1.2 (ADR-019 R)'.
 	self assertReservedFailure: (self abortUnderInjectionAt: #failureReconstruct) reason: #reconstructionExhaustion
 ]
 
@@ -138,7 +139,6 @@ ConformanceTransactionExhaustionTest >> testAnEntryWithoutItsReservationIsRefuse
 	no attempt began (no #atomicEntered for it, the block never ran) and the owned state is
 	untouched —; the task goes on, its next transaction reserves and commits, and it settles
 	normally."
-	self skip: 'needs WS-X1.1 (ADR-019 R)'.
 	log := SharedStorage size: 3 initial: nil.
 	task := nil.
 	self failAt: #beforeCompoundAcceptance class: #reporting operation: #attemptEntry during: [

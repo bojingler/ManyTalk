@@ -8,6 +8,15 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-X1.1, failure export through the abort boundary (2026-10-20; ADR-019 L.3–L.7;
+  §18.2–18.3, §19, §27.6.4): `Recipient::AbortBoundary`'s verdicts refuse every identity object
+  the aborted attempt allocated, values it built are copied out and the export lives outside its
+  chunks; typed reconstruction, or a `TransactionFailure` with its tag, reason and `origin` and a
+  default action ending the process only for an `Error`; `TransactionBoundaryError` on resuming a
+  boundary's reconstruction (`Exception >> resume:` asks the runtime first); the reserved
+  `TransactionFailure` reused per receiving domain and delivered under exhaustion without
+  allocating; F-34.3-055 to -057, -156, -180, -181, -196 and -184's entry leg run.
+
 - M5 slice WS-A9.2, the waiting forms (2026-10-20; ADR-019 I.2, I.4; §4.14.2, §31):
   `SharedReference >> awaitAt:` and `awaitAt:put:` wait while a borrow suspends them, queued in
   the order they began waiting, woken at the borrow's return to revalidate and perform or wait
