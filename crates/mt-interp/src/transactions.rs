@@ -45,7 +45,10 @@
 //!   `GcStats::discarded_refs_cleared`).
 //! - **The chunks follow the process** (B.8): the executor attaches the attempt when it takes the
 //!   process and detaches it whenever the run ends; a process that ends fatally inside an
-//!   attempt is rolled back by its settlement (`Interpreter::end_attempt_at_settlement`).
+//!   attempt is rolled back by its settlement (`Interpreter::end_attempt_at_settlement`). What
+//!   must outlive the attempt is allocated outside its chunks (C.6): interned Symbols, the
+//!   contexts of frames older than it, the non-resumable table, the reserved failure and the
+//!   export.
 //!
 //! # Staged limitations of round 1 (refusals before effect)
 //!
