@@ -890,6 +890,91 @@ fn outside_attempt_allocations_survive_the_attempts_discard() {
     assert_eq!(heap.open_attempt(), None);
 }
 
+#[test]
+fn attempt_chunk_ranges_hold_exactly_the_attempts_own_allocations_across_workers() {
+    // ADR-019 B.8, C.2 (slice WS-T1.1): an attempt is attached to the worker that runs its
+    // process and detached when the run ends, so its chunks lie on every worker that ran it. Its
+    // ranges cover each object it allocated, on any worker, and nothing allocated outside it,
+    // before and after a collection; a discard empties them. A worker's stamp changes with each
+    // attach, detach and new attempt chunk and with each collection, and not while the attempt
+    // fills a chunk it has; another worker's stamp differs (a migration).
+    let attempt = AttemptId(7);
+    let mut heap = heap(5, 2);
+    let mut roots = RootSet::new();
+    let mut own = Vec::new(); // own[k]: whether roots[k] is the attempt's allocation
+    let alloc = |heap: &mut Heap, roots: &mut RootSet, own: &mut Vec<bool>, w, outside: bool| {
+        let request = AllocRequest::pointers(class(2), 1);
+        let attempts = heap.current_attempt(w).is_some() && !outside;
+        let request = if outside {
+            request.outside_attempt()
+        } else {
+            request
+        };
+        let r = heap.alloc(w, roots, request).unwrap();
+        roots.push(r);
+        own.push(attempts);
+    };
+    let ranges = |heap: &Heap| {
+        let mut out = Vec::new();
+        heap.attempt_chunk_ranges(attempt, &mut out);
+        out
+    };
+    let exact = |heap: &Heap, roots: &RootSet, own: &[bool], what: &str| {
+        let ranges = ranges(heap);
+        for (k, (&o, &own)) in roots.iter().zip(own).enumerate() {
+            let inside = ranges.iter().any(|&(s, e)| (s..e).contains(&o.raw()));
+            assert_eq!(inside, own, "{what}: root {k}");
+        }
+    };
+    alloc(&mut heap, &mut roots, &mut own, W0, false);
+    let s0 = heap.attempt_stamp();
+    assert!(ranges(&heap).is_empty(), "nothing allocated yet");
+    heap.begin_attempt(W0, attempt);
+    let s1 = heap.attempt_stamp();
+    assert_ne!(s1, s0, "an attach changes the stamp");
+    alloc(&mut heap, &mut roots, &mut own, W0, false);
+    let s2 = heap.attempt_stamp();
+    assert_ne!(s2, s1, "the attempt's first chunk changes the stamp");
+    for i in 0..60 {
+        alloc(&mut heap, &mut roots, &mut own, W0, i % 3 == 0);
+    }
+    assert_eq!(heap.attempt_stamp(), s2, "filling a chunk changes nothing");
+    for i in 0..1200 {
+        alloc(&mut heap, &mut roots, &mut own, W0, i % 4 == 0);
+    }
+    assert_ne!(
+        heap.attempt_stamp(),
+        s2,
+        "a further attempt chunk changes it"
+    );
+    heap.end_attempt(W0, attempt).unwrap();
+    let s3 = heap.attempt_stamp();
+    alloc(&mut heap, &mut roots, &mut own, W0, false); // committed, after the detach
+    let mut h1 = heap.shared().clone().attach(W1);
+    h1.begin_attempt(W1, attempt);
+    assert_ne!(h1.attempt_stamp(), heap.attempt_stamp(), "another worker");
+    for i in 0..400 {
+        alloc(&mut h1, &mut roots, &mut own, W1, i % 5 == 0);
+    }
+    h1.end_attempt(W1, attempt).unwrap();
+    drop(h1);
+    assert_eq!(heap.attempt_stamp(), s3, "W0 saw no change of its own");
+    assert!(ranges(&heap).len() >= 3, "chunks on both workers");
+    exact(&heap, &roots, &own, "before the collection");
+    heap.collect(&mut [&mut roots]);
+    assert_ne!(heap.attempt_stamp(), s3, "a collection changes the stamp");
+    assert!(
+        roots.iter().all(|o| !o.is_null()),
+        "undecided objects survive"
+    );
+    exact(&heap, &roots, &own, "after the collection");
+    heap.discard_attempt(attempt).unwrap();
+    assert!(
+        ranges(&heap).is_empty(),
+        "a discarded chunk leaves the ranges"
+    );
+}
+
 /// A holder with several fields, each a root.
 struct Holder {
     a: Oop,
