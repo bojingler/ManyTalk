@@ -21,11 +21,18 @@ which needs the cargo feature fault-injection) and, with M4's follow-up slice A9
 revision of 2026-10-19: default allocation leases, no redelegation depth), 30
 (Example30DefaultAllocationGrowth); examples 13, 27 and 28 went with the depth. The pattern class
 TreeBuilder (§4.22.11) and the fixtures ExampleGraphNode,
-ExampleTreeNode, ExampleTreePlan and ExampleFault. Children never capture the test
+ExampleTreeNode, ExampleTreePlan and ExampleFault. Stage 5 (ADR-019 Q.1; WS-C6.1) adds the
+failure-export examples over Transaction atomic:: 16 (Example16DomainExceptionKeepsItsClass, typed
+reconstruction of ExampleInsufficientFunds, raised by ExampleAccount's transfer:from:to:), 17
+(Example17OmittedWorkingObject, ExampleImporter's ExampleImportFailure omitting its working
+rows), 18 (Example18DiscardedIdentityInValue, ExampleStockroom's ExampleReservation value
+refused for the identity it embeds) and 19 (Example19DescriptiveDomainTag, ExampleCardGateway's
+ExamplePaymentDeclined delivered descriptively under the tag #PaymentDeclined, which
+ExampleLegacyDeclined shares by name only). Children never capture the test
 case: they report through SharedStorage cells and class-side helpers (ADR-018 B.4), and lendable
 data lives in an explicit OwnedRegion. The remaining examples arrive with the milestones that
 bring their facilities (docs/roadmap.md). Beside the numbered examples, ExampleWorkOverAReceiver
 (slice A13, with the fixture ExampleSavings) documents a corpus idiom: why [ self compute ] future
 is refused, the compile-time warning and run-time message that say so, and the forms to write
 instead — bind the values first, ask an actor, lend the receiver to structured work."
-Package { #name : #'Examples-ProgrammingModel', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency' ] }
+Package { #name : #'Examples-ProgrammingModel', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transactions' ] }

@@ -8,6 +8,14 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-C6.1, the failure-export examples and the kernel's compound updates under
+  `Transaction atomic:` (2026-10-21; ADR-019 H.3, Q.1; §16.1, §18–19, §33.6 items 16–19):
+  `Example16DomainExceptionKeepsItsClass` to `Example19DescriptiveDomainTag` with their narratives;
+  every `SharedDictionary` update is a transaction (any number of writers, the count exact, the
+  enumerations one snapshot); `SharedQueue new:producers:consumers:` answers an
+  `AtomicSharedQueue` for many producers or consumers, one producer and one consumer keeping the
+  plain path; getting-started's transactions section; E-33.6-16 to -19 run.
+
 - M5 slice WS-T1.3, the effect gate, the boundary's rule for exceptions, `afterCommit:` and code
   changes dooming attempts (2026-10-20; ADR-019 H, L.1, B.10, N; §16.6, §18.1 as revised,
   §28.3, §30.3, §31): inside a transaction every primitive without a transactional variant is

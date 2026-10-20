@@ -1,30 +1,40 @@
-"I am a dictionary whose entries live in shared storage (spec §4.14; ADR-011 H.2): a fixed
-number of bucket cells in one SharedStorage, each holding nil or an immutable chain of
+"I am a dictionary whose entries live in shared storage (spec §4.14; ADR-011 H.2; ADR-019 H.3): a
+fixed number of bucket cells in one SharedStorage, each holding nil or an immutable chain of
 SharedDictionaryEntry values, plus one cell for the entry count. Keys are compared with = and
 placed by hash, so keys are values (a Symbol, a String, an Integer, an Association, ...); the
 primitive validates every stored chain for repeated sharing, so a process-owned key or value fails
 at:put: with BoundaryViolation before any cell changes (F-34.3-017). Looking a key up is one
-linearizable read of its bucket; storing or removing publishes a new chain into the bucket with
-one linearizable write (and the count with another), so a reader never sees a half-updated
-bucket. Chains grow with collisions instead of probing across cells, which keeps every operation
-on one cell; choose the bucket count (new:) near the expected number of entries.
+linearizable read of its bucket, and a reader never sees a half-updated bucket, because a chain
+is one value. Chains grow with collisions instead of probing across cells; choose the bucket
+count (new:) near the expected number of entries.
 
-Discipline, the ADR-011 default kept in M3 (ADR-017 open question 10): I have ONE WRITER — the
-creating principal, by convention — and any number of readers. Nothing enforces it: two writers
-of the same bucket would race on the read-rebuild-write of a chain and on the count, because
-compound updates over several cells are atomic only inside Transaction atomic: (M5; the kernel's
-adoption of it is the roadmap's M5–M6 row); a
-second writer through a read-write reference is a race, not an error. Readers receive the
-read-only reference (readOnly reference, or the view readOnly) and build their own facade with
-on:; a write through a read-only view fails with OwnershipError before anything is inspected
-(§4.14.2, the primitive's own rule). Only the SharedReference crosses a boundary: I am a
-process-owned facade that each side builds over the same reference, like SharedQueue.
+Writers (M5; the roadmap's corpus row M5–M6): an update reads its bucket and the count and writes
+a new chain and a new count — a compound operation over two cells, which is atomic only in a
+transaction (§3.2, §4.14.2) — so at:put:, removeKey:ifAbsent: and the store of at:ifAbsentPut:
+each run inside Transaction atomic:, whose commit publishes the chain and the count as one event
+(§3.3, §16.1). Any number of processes may write, each through its own facade over the read-write
+reference: two writers of one bucket never lose each other's entry, because a commit that finds
+its reads changed runs the update again, internally and unseen (§16.5), and a cancellation or a
+failure inside an update leaves the dictionary as it was, the count exact. Called inside the
+caller's own transaction an update is part of it (flattened nesting, §18.1), so
 
-Several writers (M3): the multi-writer pattern is not a SharedDictionary but an actor that owns an
-ordinary Dictionary in its behaviour (Kernel-Actors). Writers send it one-way messages, readers
+	Transaction atomic: [ counts at: #hits put: (counts at: #hits ifAbsent: [ 0 ]) + 1 ]
+
+is an atomic increment, and several updates commit together or not at all. at:ifAbsentPut:
+evaluates its block outside the transaction, at most once, when it finds no entry; when another
+writer binds the key in between, that writer's value stays and the block's is dropped. An
+exception an update signals inside its transaction — BoundaryViolation for an owned key or value,
+OwnershipError through a read-only view — reaches the caller after the rollback as its typed
+reconstruction, with its class and message and without resumption (§18.2–18.3, §19.11.8); the
+blocks of at:ifAbsent:, removeKey:ifAbsent: and at:ifAbsentPut: run outside any transaction of
+mine, so KeyNotFound is the ordinary exception.
+
+Writers that must not retry — an update that is expensive to run again, or a key so contended
+that rerunning loses more than waiting would — use the actor pattern instead: an actor owns an
+ordinary Dictionary in its behaviour (Kernel-Actors), writers send it one-way messages and readers
 request it; its turns run one at a time in acceptance order (§13.1, §15.3), so every update — a
-read-modify-write included — is atomic with respect to every other, and keys and values cross as
-the values a message carries (§15.1, §34.1):
+read-modify-write included — is atomic with respect to every other without a retry, and keys and
+values cross as the values a message carries (§15.1, §34.1):
 
 	Registry >> at: aKey put: aValue [ ^ entries at: aKey put: aValue ]
 	Registry >> at: aKey default: aValue [ ^ entries at: aKey ifAbsent: [ aValue ] ]
@@ -38,19 +48,25 @@ the values a message carries (§15.1, §34.1):
 A request answers a value — a reply cannot carry the actor's Dictionary or any other actor-owned
 object (§15.5) — so a reader that needs many entries asks for them as a value it can build.
 
-I am an Iterable (ADR-010) over my values: do:, keysDo:, keysAndValuesDo:, associationsDo:
-supply the entries bucket by bucket, each bucket read once; the enumeration is a compound read,
-consistent per bucket but not across buckets, repeatable while the writer does not change me
-(a tier of its own: shared, repeatable while unmodified). size, isEmpty and keys are snapshots
-of the same kind. select: answers an owned Dictionary and collect: an owned OrderedCollection of
-the enumerating process, as Dictionary does; isCollection is false (I am not an owned
-collection). Callback blocks are ordinary local block input invoked in the enumerating process
-(§6.9.11). §33.2 contract: enumeration is unordered; mutation only through the writer's at:put:,
-at:ifAbsentPut: and removeKey:; results are owned by the caller; a failed store leaves the
-dictionary unchanged; cancellation between two cell writes may leave the count one behind the
-chains (size is advisory); inside Transaction atomic: my reads are the transaction's consistent
-view and my writes are published by its commit, all at once (ADR-019 D.3-D.5).
-Effects (§30.1): managed reads and managed writes of shared storage, never pure."
+Readers: a process holding the read-only reference (readOnly reference, or the view readOnly)
+builds its own facade with on: and reads; a write through a read-only view fails with
+OwnershipError (§4.14.2, the primitive's own rule). Only the SharedReference crosses a boundary:
+I am a process-owned facade that each side builds over the same reference, like SharedQueue.
+
+I am an Iterable (ADR-010) over my values: do:, keysDo:, keysAndValuesDo: and associationsDo:
+read every bucket in one transaction — a consistent snapshot of the whole dictionary, read-only,
+so its commit takes no lock (ADR-019 D.5) — and then supply the entries bucket by bucket outside
+it, so a callback block runs once per entry as ordinary local block input of the enumerating
+process (§6.9.11), never inside a transaction of mine. keys, values, select: and collect: are such
+snapshots; size and isEmpty read the count cell, one linearizable read. Inside one transaction
+size and keys size always agree; outside one they are two reads, each consistent, possibly of two
+moments. select: answers an owned Dictionary and collect: an owned OrderedCollection of the
+enumerating process, as Dictionary does; isCollection is false (I am not an owned collection).
+§33.2 contract: enumeration is unordered; mutation only through at:put:, at:ifAbsentPut: and
+removeKey:; results are owned by the caller; a failed or cancelled update leaves the dictionary
+unchanged; inside Transaction atomic: my reads are the transaction's consistent view and my writes
+are published by its commit, all at once (ADR-019 D.3-D.5). Effects (§30.1): managed reads and
+managed writes of shared storage, never pure."
 Class {
 	#name : #SharedDictionary,
 	#superclass : #Iterable,
@@ -60,14 +76,15 @@ Class {
 
 { #category : #'instance creation' }
 SharedDictionary class >> new [
-	"A fresh, empty dictionary of 32 buckets whose writer is the current process."
+	"A fresh, empty dictionary of 32 buckets."
 	^ self new: 32
 ]
 
 { #category : #'instance creation' }
 SharedDictionary class >> new: anInteger [
 	"A fresh, empty dictionary of anInteger buckets over fresh shared storage (§4.14.1); the
-	receiver holds the read-write reference and is the writer by convention."
+	receiver holds the read-write reference, which it hands to other writers through reference,
+	and readers the read-only one."
 	(anInteger isInteger and: [ anInteger >= 1 ]) ifFalse: [ ^ InvalidArgument signal: 'the bucket count must be a positive Integer' ].
 	^ [ :dictionary | dictionary reference at: anInteger + 1 put: 0. dictionary ]
 		value: (self on: (SharedStorage size: anInteger + 1 initial: nil))
@@ -75,7 +92,7 @@ SharedDictionary class >> new: anInteger [
 
 { #category : #'instance creation' }
 SharedDictionary class >> on: aSharedReference [
-	"A facade over the storage of an existing dictionary: read-write for the writer, read-only
+	"A facade over the storage of an existing dictionary: read-write for a writer, read-only
 	for a reader that received the attenuated reference."
 	(aSharedReference isKindOf: SharedReference) ifFalse: [ ^ InvalidArgument signal: 'a SharedDictionary is built over a SharedReference' ].
 	aSharedReference size >= 2 ifFalse: [ ^ InvalidArgument signal: 'a SharedDictionary needs at least one bucket cell and the count cell' ].
@@ -123,6 +140,20 @@ SharedDictionary >> chainFor: aKey [
 	^ reference at: (self bucketIndexFor: aKey)
 ]
 
+{ #category : #private }
+SharedDictionary >> chains [
+	"The chain of every bucket, or nil for an empty one, as an owned Array of the caller, read in
+	one transaction (ADR-019 H.3): a consistent snapshot of the whole dictionary. Outside a
+	transaction it is one read-only attempt, which commits without a lock (D.5) and runs again
+	when a writer commits a bucket it has already read; inside the caller's it is part of that
+	transaction's view."
+	^ Transaction atomic: [
+		| chains |
+		chains := Array new: bucketCount.
+		1 to: bucketCount do: [ :index | chains at: index put: (reference at: index) ].
+		chains ]
+]
+
 { #category : #accessing }
 SharedDictionary >> at: aKey [
 	"The value bound to aKey; KeyNotFound when there is none."
@@ -146,53 +177,68 @@ SharedDictionary >> at: aKey ifPresent: aBlock [
 
 { #category : #accessing }
 SharedDictionary >> at: aKey put: aValue [
-	"Writer only: bind aKey to aValue and answer aValue. The bucket receives a new chain with
-	one linearizable write — the chain is validated for repeated sharing first, so a
-	process-owned key or value fails with BoundaryViolation and nothing changes (F-34.3-017);
-	a read-only view fails with OwnershipError. A new key then advances the count."
-	| index chain |
+	"Bind aKey to aValue and answer aValue, in one transaction (ADR-019 H.3): the bucket receives a
+	new chain and a new key advances the count, and the commit publishes both at once (§16.1), so
+	no reader sees one without the other and a concurrent writer's update is never lost — a
+	conflict runs this update again, internally (§16.5). The chain is validated for repeated
+	sharing before the commit, so a process-owned key or value fails with BoundaryViolation and
+	nothing changes (F-34.3-017); a read-only view fails with OwnershipError. Inside the caller's
+	transaction it is part of that one (§18.1)."
+	| index |
 	index := self bucketIndexFor: aKey.
-	chain := reference at: index.
-	(chain notNil and: [ chain includesKey: aKey ])
-		ifTrue: [ reference at: index put: (chain withKey: aKey value: aValue) ]
-		ifFalse: [
-			reference at: index put: (SharedDictionaryEntry key: aKey value: aValue next: chain).
-			reference at: bucketCount + 1 put: self size + 1 ].
-	^ aValue
+	^ Transaction atomic: [
+		| chain |
+		chain := reference at: index.
+		(chain notNil and: [ chain includesKey: aKey ])
+			ifTrue: [ reference at: index put: (chain withKey: aKey value: aValue) ]
+			ifFalse: [
+				reference at: index put: (SharedDictionaryEntry key: aKey value: aValue next: chain).
+				reference at: bucketCount + 1 put: self size + 1 ].
+		aValue ]
 ]
 
 { #category : #accessing }
 SharedDictionary >> at: aKey ifAbsentPut: aBlock [
-	"Writer only: the value bound to aKey, binding the value of aBlock first when there is none
-	(the familiar modern form, ADR-009 P10; one writer, so the check and the store cannot race
-	with another writer)."
-	^ self at: aKey ifAbsent: [ self at: aKey put: aBlock value ]
+	"The value bound to aKey, binding the value of aBlock first when there is none (the familiar
+	modern form, ADR-009 P10). aBlock runs outside any transaction of mine, at most once, when the
+	first look finds no entry; its value is then bound in one transaction, unless another writer
+	bound aKey meanwhile, whose value stays and is answered (ADR-019 H.3)."
+	^ self at: aKey ifAbsent: [
+		| value |
+		value := aBlock value.
+		Transaction atomic: [ self at: aKey ifAbsent: [ self at: aKey put: value ] ] ]
 ]
 
 { #category : #removing }
 SharedDictionary >> removeKey: aKey [
-	"Writer only: remove aKey's entry and answer its value; KeyNotFound when there is none."
+	"Remove aKey's entry and answer its value; KeyNotFound when there is none."
 	^ self removeKey: aKey ifAbsent: [ KeyNotFound signalFor: aKey ]
 ]
 
 { #category : #removing }
 SharedDictionary >> removeKey: aKey ifAbsent: aBlock [
-	"Writer only: remove aKey's entry and answer its value, or the value of aBlock when there
-	is none. The bucket receives its chain without the entry with one linearizable write; the
-	count follows."
-	| index chain value |
+	"Remove aKey's entry and answer its value, or the value of aBlock when there is none. The
+	bucket receives its chain without the entry and the count follows, in one transaction whose
+	commit publishes both (ADR-019 H.3); aBlock runs after it, outside."
+	| index removed |
 	index := self bucketIndexFor: aKey.
-	chain := reference at: index.
-	(chain isNil or: [ (chain includesKey: aKey) not ]) ifTrue: [ ^ aBlock value ].
-	value := chain valueAt: aKey ifAbsent: [ nil ].
-	reference at: index put: (chain withoutKey: aKey).
-	reference at: bucketCount + 1 put: self size - 1.
-	^ value
+	removed := Transaction atomic: [
+		| chain |
+		chain := reference at: index.
+		(chain notNil and: [ chain includesKey: aKey ])
+			ifTrue: [
+				reference at: index put: (chain withoutKey: aKey).
+				reference at: bucketCount + 1 put: self size - 1.
+				chain ]
+			ifFalse: [ nil ] ].
+	removed isNil ifTrue: [ ^ aBlock value ].
+	^ removed valueAt: aKey ifAbsent: [ nil ]
 ]
 
 { #category : #accessing }
 SharedDictionary >> size [
-	"The entry count, a snapshot: one linearizable read of the count cell."
+	"The entry count: one linearizable read of the count cell, exact at that moment (every update
+	publishes its chain and the count together)."
 	^ (reference at: bucketCount + 1) ifNil: [ 0 ]
 ]
 
@@ -213,8 +259,7 @@ SharedDictionary >> includesKey: aKey [
 
 { #category : #accessing }
 SharedDictionary >> keys [
-	"The keys as a fresh owned Array of the caller: a compound read, consistent per bucket,
-	not across buckets."
+	"The keys as a fresh owned Array of the caller: one consistent snapshot (chains)."
 	| keys |
 	keys := OrderedCollection new.
 	self keysDo: [ :each | keys add: each ].
@@ -223,7 +268,7 @@ SharedDictionary >> keys [
 
 { #category : #accessing }
 SharedDictionary >> values [
-	"The values as a fresh owned Array of the caller (a compound read, as keys)."
+	"The values as a fresh owned Array of the caller (one snapshot, as keys)."
 	| values |
 	values := OrderedCollection new.
 	self do: [ :each | values add: each ].
@@ -232,16 +277,17 @@ SharedDictionary >> values [
 
 { #category : #enumerating }
 SharedDictionary >> keysAndValuesDo: aBlock [
-	"Evaluate aBlock with each key and value, bucket by bucket (unordered); each bucket is read
-	once, so the enumeration is consistent per bucket and not across buckets."
-	1 to: bucketCount do: [ :index |
-		(reference at: index) ifNotNil: [ :chain | chain keysAndValuesDo: aBlock ] ]
+	"Evaluate aBlock with each key and value, bucket by bucket (unordered), over one consistent
+	snapshot of every bucket (chains): aBlock runs after the snapshot's transaction, outside it."
+	| chains |
+	chains := self chains.
+	1 to: bucketCount do: [ :index | (chains at: index) ifNotNil: [ :chain | chain keysAndValuesDo: aBlock ] ]
 ]
 
 { #category : #enumerating }
 SharedDictionary >> do: aBlock [
 	"Evaluate aBlock with each value (the Iterable contract, ADR-010): a managed read of
-	shared storage, unordered, repeatable while the writer does not change me."
+	shared storage, one snapshot, unordered."
 	self keysAndValuesDo: [ :key :value | aBlock value: value ]
 ]
 
@@ -268,7 +314,7 @@ SharedDictionary >> collect: aBlock [
 
 { #category : #enumerating }
 SharedDictionary >> select: aBlock [
-	"An owned Dictionary of the caller holding the entries whose value satisfies aBlock: a
+	"An owned Dictionary of the caller holding the entries whose value satisfies aBlock: one
 	snapshot, as keys."
 	| result |
 	result := Dictionary new.

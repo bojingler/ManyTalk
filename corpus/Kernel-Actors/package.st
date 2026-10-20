@@ -28,8 +28,10 @@ diagnostics but does not resolve (§15.9.1).
 
 Actors are also the multi-writer pattern of M3 (ADR-017 open question 10): state with several
 writers belongs to an actor — an ordinary Dictionary owned by the behaviour, updated by one-way
-messages and read by requests, each turn atomic with respect to every other — while
-SharedDictionary keeps its one-writer convention (its class comment shows the pattern). The
+messages and read by requests, each turn atomic with respect to every other. Since M5
+SharedDictionary takes any number of writers too, each update a transaction that a conflict runs
+again (ADR-019 H.3); the actor stays the pattern for writers that must not retry (the
+SharedDictionary class comment shows both). The
 system services are actors too (ADR-014 §5, ADR-017 J): the Transcript service (TranscriptService,
 also the default reporter of actors spawned without one, Actor defaultReporter) and
 SystemChangeNotifier, both in System."

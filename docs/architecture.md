@@ -727,6 +727,18 @@ runs them one at a time as ordinary code after the commit point — no native fr
 them —, and the `Transcript` defers through it. The diagnostics read the records and retry points
 of the processes in their scheduler slots.
 
+**WS-C6.1 (ADR-019 H.3, Q.1, built 2026-10-21).** The corpus adopts transactions where a kernel
+structure updates several cells, with no runtime change. `SharedDictionary` runs each update — the
+bucket's new chain and the count — as one `Transaction atomic:`, and takes its enumerations from
+one read-only attempt that copies the bucket chains (immutable values) into an Array, whose commit
+takes no lock (D.5), before it runs any callback outside. `SharedQueue` keeps its one-producer,
+one-consumer protocol byte for byte and gains `AtomicSharedQueue`, a facade that runs the
+operations of a side of many inside `Transaction atomic:`; the mode is a Symbol in a cell after the
+two counters, which `on:` reads once, so every process builds the matching facade. A many-consumer
+`next` on an empty queue polls inside its attempt: the read set records the write counter once
+(the dedup filter), and the producer's write makes the next re-read's extension fail (D.3), which
+retries the attempt (B.6). The examples 16–19 run the failure export of WS-X1.1 on domain classes.
+
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at
 once — shared regions, `var` class variables, live-shared lexical cells — needs conflict

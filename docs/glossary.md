@@ -33,6 +33,7 @@ The specification uses a precise vocabulary. Section references are to
 | Definitive identity hash | A hash that is final before application code can observe it, including in tentative execution | §2.2 |
 | Derived cancellation | Attempt-local cancellation caused by an established child outcome; discarded on retry, unlike external requests | §16.7.12 |
 | Describer | An optional, off-by-default method a class names for failure export; runs contained in the failing execution before the trusted encoder, never inside it, outside conformance (ADR-016 §4) | §19.11 |
+| Descriptive delivery | Delivery of a failure across a restricted boundary as a standard safe description — the protected type tag and explicitly converted payloads, truncation and omission marked — never as an instance of the original class; at an abort boundary a `TransactionFailure` (programming-model example 19) | §19.11.7, §19.8 |
 | Descriptor | A runtime-protected description (region, footprint, transfer unit, value, schema) that identifies but grants nothing | §4.11.2, §1.7 |
 | Diagnostics | Implementation observations (workers, attempts, grants) outside the logical lifecycle APIs and outside the Level 0 refinement guarantee | §31, §21.6 |
 | Disjoint-borrow plan | A complete partition plan validated all-or-none before any callback runs | §4.16.3 |
@@ -86,6 +87,7 @@ The specification uses a precise vocabulary. Section references are to
 | Transfer unit | A sealed, explicitly created owned region that moves between owners as a whole | §4.17 |
 | Transfer-result endpoint | The single-recipient endpoint (Pending/Ready/Claimed/Abandoned/Failed/Cancelled) through which exclusive results move | §4.18–4.20 |
 | Turn | One execution of an actor message in a fresh logical process holding actor authority; at most one active per actor | §13 |
+| Typed reconstruction | A fresh, non-resumable instance of the schema's exception class, built by the runtime in the receiving domain with the declared payload and omission defaults and no constructor run; ordinary class-based handlers select it (programming-model examples 16 and 17) | §19.11.8 |
 | Value descriptor | The immutable, runtime-protected description of a value class's fields, equality key, domain and constraints | §1.7.1 |
 | Wait edge | What a parked process waits for (a future, a claim, a lease, a structured operation's scope, a mailbox, a checkpoint, a service completion, a deadline), recorded by the scheduler at park and reported by diagnostics as a kind, never as a record index or a worker | §31.1, ADR-011 B.1, ADR-018 A.1 |
 | Witness (execution) | Evidence that a recorded execution is a permitted execution from its claimed entry state | §16.7.6 |

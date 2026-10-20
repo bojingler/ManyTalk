@@ -17,7 +17,13 @@ with the cargo feature `fault-injection` and skips without it. M4's follow-up sl
 amendment, the Foundation revision of 2026-10-19) makes a structured child allocate under a
 default allocation lease: example 30 grows a graph without an allocation plan, examples 1 and 2 ask
 for private allocation where they show what it changes, example 12 builds its tree under default
-leases (pattern R-4.22.11-02), and examples 13, 27 and 28 went with the depth.
+leases (pattern R-4.22.11-02), and examples 13, 27 and 28 went with the depth. M5's corpus stream
+(WS-C6.1, ADR-019 Q.1) adds the failure-export examples 16–19, each a domain failure that crosses
+the abort boundary of `Transaction atomic:` (§18–19): typed reconstruction with its class and
+payload (16), an explicit omission (17), a value payload refused for the discarded identity it
+embeds (18) and a descriptive delivery under a domain tag (19). They run on round 1's
+transactions — the failure export of WS-X1.1 and the boundary's rule of WS-T1.3 — and none waits
+for WS-X1.2.
 
 The examples use the same capture, ownership, cancellation and reflection rules as application code.
 The narratives show the corpus as it runs today. ADR-012 is applied: once-assigned temporaries
@@ -52,10 +58,10 @@ is refused, what the compiler and the runtime say about it, and the three forms 
 | 13 | *Withdrawn (revision of 2026-10-19): allocation redelegation has no depth bound* | — | — | withdrawn |
 | 14 | [Ordinary recursive-construction failure preserving partial progress](14-partial-progress.md) | 4 | M4 | executable (`Example14PartialProgress`) |
 | 15 | Transactional recursive-construction failure discarding the corresponding allocation graph | 6 | M6 | planned |
-| 16 | A domain-specific exception retaining its class and supported payload through typed reconstruction | 5 | M5 | planned |
-| 17 | Explicit omission of a working object without retaining a hidden reference | 5 | M5 | planned |
-| 18 | Rejection of a discarded identity embedded inside an otherwise valid value payload | 5 | M5 | planned |
-| 19 | Descriptive conversion retaining a domain tag without pretending to preserve the original exception | 5 | M5 | planned |
+| 16 | [A domain-specific exception retaining its class and supported payload through typed reconstruction](16-domain-exception-typed-reconstruction.md) | 5 | M5 | executable (`Example16DomainExceptionKeepsItsClass`) |
+| 17 | [Explicit omission of a working object without retaining a hidden reference](17-omitted-working-object.md) | 5 | M5 | executable (`Example17OmittedWorkingObject`) |
+| 18 | [Rejection of a discarded identity embedded inside an otherwise valid value payload](18-discarded-identity-in-value.md) | 5 | M5 | executable (`Example18DiscardedIdentityInValue`) |
+| 19 | [Descriptive conversion retaining a domain tag without pretending to preserve the original exception](19-descriptive-domain-tag.md) | 5 | M5 | executable (`Example19DescriptiveDomainTag`) |
 | 20 | Nontransactional Level 0 suffix recovery after an ordinary effect has become irreversible | 8 | M9 | after the first outcome |
 | 21 | [Observation-handle sharing without delegation of cancellation authority](21-observation-handle.md) | 2 | M2 | executable (`Example21ObservationHandle`) |
 | 22 | [Explicit cancellation-capability delegation](22-cancellation-delegation.md) | 2 | M2 | executable (`Example22CancellationDelegation`) |

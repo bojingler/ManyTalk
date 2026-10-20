@@ -7,9 +7,13 @@ correct for one producer and one consumer by construction: the producer stores a
 it advances the write counter, the consumer reads the write counter before the element and
 advances the read counter afterwards, and publication order through the versioned cells (ADR-011
 E.2) makes every element the consumer dequeues a complete one. A second producer or a second
-consumer would race on a counter; the multi-producer, multi-consumer SharedQueue of classic
-images is a compatibility row (docs/compatibility-plan.md), and a multi-writer structure waits for
-atomic: (M5) or an actor (M3).
+consumer would race on a counter. A queue for several of either is created with new: n
+producers: #many consumers: #one (or #one and #many, or #many and #many; M5, ADR-019 H.3), which
+answers an AtomicSharedQueue: the same cells and protocol, with the operations of a side declared
+#many run inside Transaction atomic:, and the choice recorded in a cell after the counters, so
+that on: builds the matching facade in every process. A queue of one producer and one consumer
+keeps this class and its cost: no transaction, no mode test (docs/compatibility-plan.md row 24,
+the classic multi-producer, multi-consumer SharedQueue).
 
 Only the SharedReference crosses a boundary: I am a process-owned facade, an owned identity
 object, that each side builds over the same reference — the creating side with new: (fresh
@@ -27,8 +31,15 @@ cells (WS-F2, or M3's actors), they are Processor yield polling loops: each roun
 scheduling safe point and a cancellation point (§8.2), and in reference mode the yield lets the
 other side run. A consumer waiting on a producer that will never put again does not deadlock but
 spins until its step budget is spent, so a consumer that cannot know whether its producer lives
-checks the producer's Future between polls, as Generator does. Effects (§30.1): every read is a
-managed read and every write a managed write of shared storage; nothing here is pure."
+checks the producer's Future between polls, as Generator does.
+
+Inside the caller's transaction my operations are part of it, so several of them are one atomic
+step (Transaction atomic: [ queue nextPut: a; nextPut: b ] puts both or neither), and a wait polls
+inside the attempt: the cell it re-reads is recorded once, and the other side's write invalidates
+that read, so the attempt runs again and finds the element or the room (ADR-019 H.3). A
+transaction that puts more elements than the queue holds never commits, since the consumer sees
+none of them before the commit. Effects (§30.1): every read is a managed read and every write a
+managed write of shared storage; nothing here is pure."
 Class {
 	#name : #SharedQueue,
 	#superclass : #IdentityObject,
@@ -52,13 +63,34 @@ SharedQueue class >> new: anInteger [
 ]
 
 { #category : #'instance creation' }
+SharedQueue class >> new: anInteger producers: producers consumers: consumers [
+	"A fresh queue of anInteger element cells for #one or #many producers and #one or #many
+	consumers (ADR-019 H.3). #one and #one is new: anInteger, this class. Any #many answers an
+	AtomicSharedQueue, whose operations on a side declared #many run inside Transaction atomic:;
+	the choice is recorded in the storage, in a cell after the two counters, so that every facade
+	on: builds over the reference follows it."
+	| storage |
+	((producers == #one or: [ producers == #many ]) and: [ consumers == #one or: [ consumers == #many ] ])
+		ifFalse: [ ^ InvalidArgument signal: 'producers and consumers are each #one or #many' ].
+	(producers == #one and: [ consumers == #one ]) ifTrue: [ ^ SharedQueue new: anInteger ].
+	(anInteger isInteger and: [ anInteger >= 1 ]) ifFalse: [ ^ InvalidArgument signal: 'the capacity must be a positive Integer' ].
+	storage := SharedStorage size: anInteger + 3 initial: 0.
+	storage at: anInteger + 3 put: (AtomicSharedQueue modeForProducers: producers consumers: consumers).
+	^ SharedQueue on: storage
+]
+
+{ #category : #'instance creation' }
 SharedQueue class >> on: aSharedReference [
 	"The facade of one side over the storage of an existing queue, built from the read-write
-	reference the creating side handed over (both sides write a counter)."
+	reference the creating side handed over (both sides write a counter): a SharedQueue, or an
+	AtomicSharedQueue when the storage records many producers or many consumers (one read of its
+	last cell, which for one producer and one consumer is the write counter, an Integer)."
 	(aSharedReference isKindOf: SharedReference) ifFalse: [ ^ InvalidArgument signal: 'a SharedQueue is built over a SharedReference' ].
 	aSharedReference isReadWrite ifFalse: [ ^ InvalidArgument signal: 'a SharedQueue needs a read-write reference: both sides write a counter' ].
 	aSharedReference size >= 3 ifFalse: [ ^ InvalidArgument signal: 'a SharedQueue needs at least one element cell and two counter cells' ].
-	^ self basicNew setReference: aSharedReference
+	^ (AtomicSharedQueue modeOf: aSharedReference)
+		ifNil: [ SharedQueue basicNew setReference: aSharedReference ]
+		ifNotNil: [ :mode | AtomicSharedQueue basicNew setReference: aSharedReference mode: mode ]
 ]
 
 { #category : #initialization }
@@ -78,6 +110,18 @@ SharedQueue >> reference [
 SharedQueue >> capacity [
 	"The number of element cells."
 	^ capacity
+]
+
+{ #category : #accessing }
+SharedQueue >> producers [
+	"#one: one process puts (an AtomicSharedQueue may answer #many)."
+	^ #one
+]
+
+{ #category : #accessing }
+SharedQueue >> consumers [
+	"#one: one process takes (an AtomicSharedQueue may answer #many)."
+	^ #one
 ]
 
 { #category : #private }

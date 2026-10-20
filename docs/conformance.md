@@ -1635,10 +1635,10 @@ slices of each test's skip.
 | F-34.3-155 | safe-callables | interleaving (`callableAcrossRetry`; `#atomicBeforeCommit`, `#atomicEntered`) | `ConformanceTransactionalCallableTest` (2) | WS-T1.2, WS-T2.1; the abort leg WS-T1.1 |
 | F-34.3-156 | safe-callables | sunit | `ConformanceTransactionalCallableTest` (1) | WS-X1.1 |
 | F-34.3-124 | value-evolution | sunit | `ValueEvolutionTest` (1) | WS-T1.2, WS-T2.1 |
-| E-33.6-16 | failure-export | sunit | — (WS-C6, round 2) | — |
-| E-33.6-17 | failure-export | sunit | — (WS-C6, round 2) | — |
-| E-33.6-18 | failure-export | sunit | — (WS-C6, round 2) | — |
-| E-33.6-19 | failure-export | sunit | — (WS-C6, round 2) | — |
+| E-33.6-16 | failure-export | sunit | `Example16DomainExceptionKeepsItsClass` (2; WS-C6.1, round 2) | — (none waits for WS-X1.2) |
+| E-33.6-17 | failure-export | sunit | `Example17OmittedWorkingObject` (3; WS-C6.1) | — |
+| E-33.6-18 | failure-export | sunit | `Example18DiscardedIdentityInValue` (3; WS-C6.1) | — |
+| E-33.6-19 | failure-export | sunit | `Example19DescriptiveDomainTag` (2; WS-C6.1) | — |
 | R-3.4.1-01 | instrumentation | rust-harness | `mt-conformance::tx_rows::owner_only_access_records_rollback_state_only`, over `ConformanceInstrumentationProbe` | WS-T1.2, WS-T2.1, WS-T2.2, WS-A9.4 |
 
 Stage-2 rows with an M5 leg (Q.3), skeletons in round 1 (a skip leaves a `passing` row as it is):

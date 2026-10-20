@@ -81,10 +81,12 @@ class CommittedStage5PlanTests(unittest.TestCase):
                           "Conformance-Schemas": 6, "Examples-ProgrammingModel": 4,
                           "Conformance-SafeCallables": 3, "Conformance-Exhaustion": 2,
                           "Conformance-ValueEvolution": 1, "mt-conformance": 1})
-        # Every row has its tests linked since WS-D5's round 1 but the four examples, whose
-        # tests WS-C6 writes in round 2.
+        # Every row has its tests linked: since WS-D5's round 1 but the four examples, and since
+        # WS-C6.1 (round 2) the examples too.
         unlinked = sorted(r["id"] for r in rows if not tests[r["id"]])
-        self.assertEqual(unlinked, ["E-33.6-16", "E-33.6-17", "E-33.6-18", "E-33.6-19"])
+        self.assertEqual(unlinked, [])
+        examples = {r["id"]: len(tests[r["id"]]) for r in rows if r["package"] == "Examples-ProgrammingModel"}
+        self.assertEqual(examples, {"E-33.6-16": 2, "E-33.6-17": 3, "E-33.6-18": 3, "E-33.6-19": 2})
         report = stage_plan.render_report(rows, stage5)
         self.assertIn("39 stage-5 rows planned", report)
         self.assertIn("By runtime checkpoint", report)
