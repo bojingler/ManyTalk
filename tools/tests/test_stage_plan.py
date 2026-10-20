@@ -1,4 +1,4 @@
-"""Tests for tools/stage_plan.py: a stage's plan against the matrix (stages 3 and 4 here; stage
+"""Tests for tools/stage_plan.py: a stage's plan against the matrix (stages 3 to 5 here; stage
 2 through tools/stage2_plan.py in test_stage2_plan.py)."""
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ class CommittedStage3PlanTests(unittest.TestCase):
 
     def test_default_plan_paths_and_known_stages(self):
         self.assertEqual(stage_plan.plan_path(3), REPO / "conformance" / "stage3-plan.toml")
-        self.assertEqual(sorted(stage_plan.STAGES), [2, 3, 4])
+        self.assertEqual(sorted(stage_plan.STAGES), [2, 3, 4, 5])
         self.assertEqual(stage_plan.vocabulary(2).checkpoints, ())
         self.assertIn("actorClosing", STAGE3.checkpoints)
         # ADR-018 I: #actorClosed after the closing transition, C-6-009's release point since M4.
@@ -55,6 +55,41 @@ class CommittedStage3PlanTests(unittest.TestCase):
         self.assertIn("actorClosed", stage_plan.vocabulary(4).checkpoints)
         with self.assertRaises(KeyError):
             stage_plan.vocabulary(9)
+
+
+class CommittedStage5PlanTests(unittest.TestCase):
+    """ADR-019 A.7, Q.5: slice M5.0 adds the stage-5 vocabulary and commits an empty plan, which
+    WS-D5 fills in M5's round 1; until then every stage-5 row of the matrix is reported as
+    unplanned. The 39 rows are ADR-019 Q.1's 37 and the two of the Foundation's revision of
+    2026-10-20 (F-34.3-229, F-34.3-230)."""
+
+    def test_the_committed_plan_is_empty_and_every_stage5_row_unplanned(self):
+        rows = stage_plan.load_plan(REPO / "conformance" / "stage5-plan.toml")
+        self.assertEqual(rows, [])
+        reqs = stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")
+        stage_ids = [r.id for r in reqs if r.stage == 5]
+        self.assertEqual(len(stage_ids), 39)
+        problems = stage_plan.check_plan(rows, stage_ids, stage_plan.vocabulary(5))
+        self.assertEqual(problems, [f"{rid}: stage-5 row without a plan entry" for rid in stage_ids])
+        code, _, err = ToolCase.run_main(stage_plan.main, ["--stage", "5", "--check"])
+        self.assertEqual(code, 1)
+        self.assertIn("stage_plan: 39 problem(s)", err)
+
+    def test_the_stage5_vocabulary(self):
+        stage5 = stage_plan.vocabulary(5)
+        self.assertIn("rollback-coverage", stage5.facilities)
+        self.assertIn("shared-regions", stage5.facilities)
+        self.assertIn("Conformance-Transactions", stage5.packages)
+        self.assertIn("Conformance-SharedAccess", stage5.packages)
+        self.assertEqual(stage5.streams[0], "WS-T1")
+        self.assertEqual(len(stage5.checkpoints), 12)
+        self.assertIn("atomicBeforeCommit", stage5.checkpoints)
+        self.assertIn("sharedWriteBeforeAcceptance", stage5.checkpoints)
+        row = entry("F-34.3-090", form="interleaving", package="Conformance-Transactions",
+                    facility="shared-memory", streams=["WS-T2", "WS-D5"],
+                    checkpoints=["atomicBeforeCommit", "atomicEntered"])
+        self.assertEqual(stage_plan.check_row(row, stage5), [])
+        self.assertTrue(stage_plan.check_row(row, stage_plan.vocabulary(4)))
 
 
 class CommittedStage4PlanTests(unittest.TestCase):

@@ -6,9 +6,20 @@
 //! primitive failure whose method body signals the documented exception in the documented order
 //! (read-only mode before bounds before admissibility), and every failure happens before any
 //! cell is touched (§4.14.2).
+//!
+//! **Through the access mode** since slice M5.0 (ADR-019 A.5, C.1, D.3–D.4): `sharedAt` and
+//! `sharedAtPut` reach a cell as a `tm::Location::Cell` through an `mt_authority::AccessMode` —
+//! the registered functions are the `Plain` instantiations of [`at_in`] and [`at_put_in`], whose
+//! behaviour is unchanged: the versioned-cell read and write, and an exclusive grant's holder
+//! writing its `Granted` cell in place after the mode's owned-write hook. An attempt's
+//! instantiation, registered as the rows' `fun_in_attempt`, is WS-T1.2's with WS-T2.1's TL2.
+//! The waiting forms `awaitAt:` and `awaitAt:put:` (`sharedAwaitAt`, `sharedAwaitAtPut`; ADR-019
+//! I.2–I.3) are registered failing into their method bodies until WS-A9.2.
 
 use mt_authority::boundary::{self, Mode, Recipient};
 use mt_authority::shared as cells;
+use mt_authority::tm::Location;
+use mt_authority::{AccessMode, ModeFault, Plain};
 use mt_core::layout::{
     shared_reference as sr, shared_storage_control as sc, shared_storage_object as so,
     well_known_classes as w,
@@ -143,9 +154,22 @@ fn cell_index(heap: &Heap, storage: Oop, index: Oop) -> Option<usize> {
     Some(index as usize - 1)
 }
 
-/// `SharedReference >> at: index`: the versioned-cell read (ADR-011 E.2). Fails for an index out
-/// of `1..size` (the body signals `SubscriptOutOfBounds`).
+/// `SharedReference >> at: index`: the versioned-cell read (ADR-011 E.2), in ordinary execution
+/// ([`at_in`] with `Plain`). Fails for an index out of `1..size` (the body signals
+/// `SubscriptOutOfBounds`).
 pub fn at(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    at_in(&mut Plain, interp, heap, process, call)
+}
+
+/// `sharedAt` in `mode` (ADR-019 C.1, D.3): the checks of [`at`], then the mode's read of the
+/// cell.
+pub fn at_in<M: AccessMode>(
+    mode: &mut M,
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -160,9 +184,19 @@ pub fn at(
     if let Some(refused) = suspended(interp, heap, process, call, storage, Access::Read) {
         return refused;
     }
-    match cells::read_cell(heap, storage, i) {
+    let cell = Location::Cell { storage, index: i };
+    match mode.read_shared(&interp.authority, heap, cell) {
         Ok(value) => ret(value),
-        Err(_) => fail(),
+        Err(fault) => mode_failed(fault),
+    }
+}
+
+/// How a shared primitive ends when its mode did not perform the access (ADR-019 A.5): a refusal
+/// of the cell protocol fails into the method body, as before slice M5.0. `Plain` answers
+/// nothing else; an attempt's suspended access and its conflict are WS-T1.2's and WS-A9.2's.
+fn mode_failed(fault: ModeFault) -> Out {
+    match fault {
+        ModeFault::Cell(_) | ModeFault::Access(_) | ModeFault::Conflict(_) => fail(),
     }
 }
 
@@ -202,8 +236,23 @@ fn suspended(
 /// reference fails before anything is inspected (`OwnershipError`), then the bounds
 /// (`SubscriptOutOfBounds`), then the value is validated for repeated sharing
 /// (`BoundaryViolation`); then the runtime-internal checkpoint `#sharedWriteBeforeAcceptance`
-/// (ADR-011 A.1) and only then is the cell written. Answers `value`.
+/// (ADR-011 A.1) and only then is the cell written. Answers `value`. In ordinary execution:
+/// [`at_put_in`] with `Plain`.
 pub fn at_put(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    at_put_in(&mut Plain, interp, heap, process, call)
+}
+
+/// `sharedAtPut` in `mode` (ADR-019 C.1, C.2, D.4): the checks and the checkpoint of [`at_put`],
+/// then the write — the holder of an exclusive grant writes its `Granted` cell in place after the
+/// mode's owned-write hook (an owner-only cell for it, C.2), anyone else through the mode's
+/// shared write.
+pub fn at_put_in<M: AccessMode>(
+    mode: &mut M,
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -235,16 +284,37 @@ pub fn at_put(
     }
     // The holder of an exclusive grant writes the cell in place; its orec stays `Granted`
     // until the return releases the versions (ADR-018 B.5).
+    let cell = Location::Cell { storage, index: i };
     if cells::has_grants(heap, storage) {
+        if let Err(fault) = mode.write_owned(heap, cell) {
+            return mode_failed(fault);
+        }
         return match cells::write_granted_cell(heap, storage, i, value) {
             Ok(()) => ret(value),
             Err(_) => fail(),
         };
     }
-    match cells::write_cell(heap, storage, i, value) {
-        Ok(_) => ret(value),
-        Err(_) => fail(),
+    match mode.write_shared(&interp.authority, heap, cell, value) {
+        Ok(()) => ret(value),
+        Err(fault) => mode_failed(fault),
     }
+}
+
+/// `SharedReference >> awaitAt: index` (`sharedAwaitAt`, ADR-019 I.2–I.3; §4.14.2): as `at:`
+/// when no grant suspends the read; under a suspending ordinary grant held by the waiter or a
+/// structured ancestor `AccessSuspended` at once, else the read waits in the storage's FIFO
+/// (`WaitReason::Access`) and is performed once the grants have returned. Slice M5.0 registers
+/// it failing into the method body, which signals that waiting accesses are not available yet
+/// (WS-A9.2).
+pub fn await_at(_: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
+    fail()
+}
+
+/// `SharedReference >> awaitAt: index put: value` (`sharedAwaitAtPut`, ADR-019 I.2–I.3): the
+/// waiting form of `at:put:`, validated as it is. Slice M5.0 registers it failing into the
+/// method body (WS-A9.2).
+pub fn await_at_put(_: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
+    fail()
 }
 
 /// A fresh `SharedReference` over `storage` with `mode` (`"readWrite"` or `"readOnly"`).

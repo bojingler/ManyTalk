@@ -4483,3 +4483,30 @@ fault-injection build's 78 tests passed 1000 seeds in 46 s; the Rust rows passed
 `ConformanceCollectionTest` pass 300 seeds of each executor and, under `MANYTALK_GC_STRESS`, in
 reference mode at 3 and over 20 parallel seeds at 3 and at 7; the seed-7 scheduler trace is
 unchanged.
+
+## Amendment (ADR-019: grants and boundaries under transactions, 2026-10-20)
+
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20)
+amends this record:
+
+- **E.6**: the scope boundary keeps passing non-`Error` exceptions on, while the abort boundary
+  keeps an unforwarded `Warning` or `Notification` inside (ADR-019 L.1); E.6's boundary mechanism —
+  the unwinder's stop at the innermost boundary, the handed transfer — serves the abort boundary
+  too (`structured::innermost_boundary` learns both kinds; B.5, L.1).
+- **B.3**: an establishment that meets only a transaction-local grant parks before acceptance
+  (F.3), and a grant over a shared region is accepted inside `Interpreter::quiesce`, with every
+  cache flushed in the same round (J.6).
+- **B.4 and B.5**: the verdicts of suspension are `AccessSuspended`, an `OwnershipError` (I.1).
+  B.5's `Granted` cells are owner-only for their holder inside its attempts (C.2), and an exclusive
+  return — B.5 and the implementation note "Return without a stop (B.6)" — releases
+  `Unlocked(max(GVC, saved_version) + 1)`, the version at which "M5's TL2 validation sees the
+  change" (D.3).
+- **B.6**: a return wakes the storage's access queue (I.2).
+- **C.2**: the reserved failure and the reconstruction take `runtime_tag`'s tag (L.4, L.7).
+- **K**: the inspector lists shared regions under `lifecycle.regions` (J.9).
+
+*Built in slice M5.0 (2026-10-20; ADR-019 "Implementation notes (M5.0)"):* `AccessFault::Suspended`,
+which `raise_fault` signals as `AccessSuspended`; `sharedAtPut`'s holder of an exclusive grant
+writes its `Granted` cell after the mode's owned-write hook (`Plain`: nothing), so an attempt's
+mode can log it; nothing else of the list changes before the streams (WS-A9, WS-T1, WS-T2,
+WS-X1).

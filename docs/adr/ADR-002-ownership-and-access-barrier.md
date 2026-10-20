@@ -513,6 +513,45 @@ lends them through the grant table; such a region never becomes a transfer unit 
 storage. Built in M5, whose design round fixes the representation (orecs per slot or per
 object, the region kind in the tables) and amends this record.
 
+## Amendment (ADR-019: access modes, suspended access and shared regions, 2026-10-20)
+
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20)
+amends this record for transactions. **Rule 3 restated** (ADR-019 D.1, D.2, J.3): region 0 and the
+shared regions of ordinary objects follow the versioned protocol — region-0 objects' slots,
+shared regions' objects and class-side `var` slots over striped orecs, `var` bindings over their
+own inline orec —; a shared region's tags never enter `cache_rd` or `cache_wr` and are recognised
+through a third set, `cache_sh`. **The barrier is generic over the access mode** (C.1): ordinary
+execution's `Plain` keeps every function as it was, an attempt's mode undo-logs owned writes and
+runs TL2 for shared accesses. **Two refusals are told apart** (I.1): `AccessFault::Ownership` for
+missing or revoked authority and `AccessFault::Suspended` for authority a live ordinary grant
+suspends, which the interpreter signals as `AccessSuspended`, an `OwnershipError`; an external
+access that meets only a transaction-local grant waits instead (`Denied::Wait` and a `ReExecute`
+frame for a bytecode, F.3). `resolve_object` answers `Resolution::Shared` for a shared region's
+object, which a primitive then accesses slot by slot through the mode (J.3). The implementation
+note's three quiescence steps (M2 slice 2) gain an install step inside the round: a registration
+or a grant over a shared region is installed, and the parked and queued processes' caches are
+flushed, before the world is released (J.6). The note on D25 is answered by ADR-019 J.
+
+*Built in slice M5.0 (2026-10-20; ADR-019 "Implementation notes (M5.0)"):*
+
+- `mt_authority::mode`: the trait `AccessMode` (`write_owned`, the hook before an admitted owned
+  write; `read_shared` and `write_shared` over `tm::Location`; refusals as `ModeFault`) and
+  `Plain`. The barrier's slot, byte and word functions take the mode as their first argument;
+  every call site passes `&mut Plain`. With `Plain` the code is what it was: the hook is empty, a
+  region-0 slot is one sequentially consistent load or store (`shared::plain_read`,
+  `plain_write`), byte and word objects are plain in every region. A `ModeFault` reaches the
+  caller as `Denied` (a conflict as `Retry`, provisionally until WS-T2.2).
+- `AccessFault::Suspended`, `Resolution::Shared` (`validate_store` validates it with
+  `Recipient::Shared`) and `AuthorityContext.cache_sh` with `admit_shared`, `permits_shared` and
+  `flush` emptying it with the other two sets; nothing answers them before WS-A9.1 and WS-A9.4.
+- `Recipient::AbortBoundary { attempt, receiving }` with `Recipient::Repeated`'s verdicts until
+  WS-X1.1; `SharedRegion` a protocol object of the engine's class table.
+- The session's stripe table in `SharedTables` (`set_stripes`, `stripes`; `--orec-stripes`).
+
+Not built: `Denied::Wait` and the bytecode park (WS-A9.3), the suspended verdicts (WS-A9.1),
+shared regions, `Verdict::Shared` and the install step (WS-A9.4), the versioned protocol for
+region 0 (WS-T2.2).
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

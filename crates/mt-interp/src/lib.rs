@@ -68,6 +68,17 @@
 //!   executed and the step answers `Step::Yield` with the `pc` back at the instruction, which the
 //!   executor turns into the park at the handshake (`Heap::safepoint`) before stepping the same
 //!   process on.
+//! - **The access mode is chosen per dispatch** (ADR-019 C.1; §16, §3.4.1; slice M5.0).
+//!   [`Interpreter::run_for`] runs the steps of the process's mode and re-dispatches when a step
+//!   answers [`Step::ModeSwitch`] — the steps that begin or end a transaction's attempt —, so the
+//!   next instruction already runs in the new mode; [`Interpreter::run`] and the public
+//!   [`Interpreter::step`] absorb the switch, which no caller sees. Slice M5.0 has one mode,
+//!   `mt_authority::Plain`, passed to every barrier call: ordinary execution is what it was.
+//!   Every primitive carries its transaction class ([`TxClass`], ADR-019 H.2) and an empty
+//!   second function slot for the attempt's mode; the [`transactions`] module holds the stubs of
+//!   `atomicRun` and its kin, the hooks the abort boundary will call ([`TxHooks`], set by
+//!   `mt_tx::install`) and the signature of the retry ([`Interpreter::retry_attempt`]). The
+//!   attempt's mode, the boundary and the gate are WS-T1's.
 //!
 //! # Hosts
 //!
@@ -99,6 +110,7 @@ pub mod runtime;
 pub mod send;
 pub mod structured;
 pub mod traits;
+pub mod transactions;
 pub mod unwind;
 
 use std::collections::HashMap;
@@ -118,7 +130,8 @@ pub use allocation::{LeaseHandle, PlanRefusal};
 pub use executor::{Executor, Run};
 pub use primitives::{
     BorrowAssignment, BorrowPlan, BorrowRefusal, FootprintCoverage, GrantSet, LeaseReturn,
-    PrimCall, PrimResult, PrimitiveEntry, PrimitiveRegistry, SequentialLending, primitive_table,
+    PrimCall, PrimResult, PrimitiveEntry, PrimitiveRegistry, SequentialLending, TxClass,
+    primitive_table,
 };
 pub use runtime::{AllocFault, KnownSelectors};
 pub use send::MethodCache;
@@ -126,6 +139,7 @@ pub use traits::{
     AllocContext, BigIntegerOps, CompareOp, CompileRequest, CompletionFailure, Host, HostError,
     IntegerOp, NullHost, StubBigIntegers, StubValues, ValueSemantics,
 };
+pub use transactions::{Export, TxHooks};
 
 /// The outcome of one interpreter step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,6 +158,15 @@ pub enum Step {
     Terminated(Termination),
     /// A fatal runtime error; the process cannot continue.
     Error(VmError),
+    /// The step entered or left a transaction's attempt (ADR-019 C.1; slice M5.0): the next
+    /// instruction must run in the other access mode, so the caller re-dispatches on
+    /// `Process.txn` before it — not one instruction late, as a switch riding on the yield check
+    /// would be, which a send's step skips. **Internal to the interpreter**: `run_for` and `run`
+    /// absorb it and go on, and the public [`Interpreter::step`] answers [`Step::Continue`] for
+    /// it, so no caller of those ever sees it. Answered only by the steps that begin or end an
+    /// attempt (`atomicRun`, the boundary's commit, its rollback, a cancellation at a retry
+    /// point; WS-T1), none of which exists before WS-T1.1.
+    ModeSwitch,
 }
 
 /// Fatal interpreter errors: broken code or layouts, exhaustion, missing boot objects. Never
@@ -382,6 +405,10 @@ pub struct World {
     /// How many sequential lendings live: the check of every invocation's start asks without the
     /// lock.
     sequential_count: AtomicUsize,
+    /// The session's attempt counter (ADR-019 A.1): every attempt of a transaction, a retry
+    /// included, draws a fresh id from it, starting at `AttemptId::FIRST` (`TxLocked(0)` is the
+    /// ordinary writer's pseudo-attempt). Drawn by WS-T1.1's entry and WS-T1.2's retry.
+    next_attempt: AtomicU64,
 }
 
 impl Default for World {
@@ -519,6 +546,7 @@ impl World {
             retirement: retirement::RetirementState::default(),
             sequential: Mutex::new(HashMap::new()),
             sequential_count: AtomicUsize::new(0),
+            next_attempt: AtomicU64::new(mt_core::AttemptId::FIRST.0),
         };
         // Lazily initialised std locks are touched once here, never first inside a settlement.
         drop(lock(&world.outcomes));
@@ -528,6 +556,14 @@ impl World {
         drop(lock(&world.fault_scope));
         drop(lock(&world.sequential));
         world
+    }
+
+    /// A fresh attempt id (ADR-019 A.1): one atomic increment of the session's counter, which
+    /// starts at `AttemptId::FIRST`. `None` once `AttemptId::LIMIT`, the orec payload, is reached
+    /// — after 2⁶⁰ attempts, which no session reaches; an entry then fails as an exhaustion.
+    pub fn next_attempt_id(&self) -> Option<mt_core::AttemptId> {
+        let id = mt_core::AttemptId(self.next_attempt.fetch_add(1, Ordering::Relaxed));
+        id.is_valid().then_some(id)
     }
 
     /// Records the sequential lending of operation `scope` (ADR-018 B.7), admitted with it.
@@ -653,6 +689,11 @@ pub struct Interpreter {
     /// by `mt_facilities::install`; without one a failed child's `OUTCOME` carries the
     /// exception's class object (the slice-1 stand-in).
     pub(crate) failure_encoder: Option<executor::FailureEncoder>,
+    /// The transaction hooks (ADR-019 A.6, L): the reporting reservation, the export at the
+    /// abort boundary and the reconstruction after the rollback, installed by `mt_tx::install`
+    /// as the encoder is by `mt_facilities::install` (the bodies live above this crate). Nothing
+    /// calls them before WS-T1.1's boundary.
+    pub(crate) tx_hooks: Option<transactions::TxHooks>,
     /// Set while a settlement runs: `alloc` asserts against it in debug builds.
     pub(crate) settling: bool,
     pub(crate) registry: PrimitiveRegistry,
@@ -716,6 +757,7 @@ impl Interpreter {
             Arc::new(World::new()),
             PrimitiveRegistry::default(),
             None,
+            None,
             values,
             bigints,
             host,
@@ -758,6 +800,7 @@ impl Interpreter {
             Arc::clone(&self.world),
             self.registry.clone(),
             self.failure_encoder,
+            self.tx_hooks,
             values,
             bigints,
             host,
@@ -773,6 +816,7 @@ impl Interpreter {
         world: Arc<World>,
         registry: PrimitiveRegistry,
         failure_encoder: Option<executor::FailureEncoder>,
+        tx_hooks: Option<transactions::TxHooks>,
         values: Box<dyn ValueSemantics + Send>,
         bigints: Box<dyn BigIntegerOps + Send>,
         host: Box<dyn Host + Send>,
@@ -790,6 +834,7 @@ impl Interpreter {
             outcome_symbols: OutcomeSymbols::default(),
             actor_symbols: actors::ActorSymbols::default(),
             failure_encoder,
+            tx_hooks,
             settling: false,
             registry,
             values,
@@ -865,6 +910,17 @@ impl Interpreter {
     /// [`executor::FailureEncoder`].
     pub fn set_failure_encoder(&mut self, encoder: executor::FailureEncoder) {
         self.failure_encoder = Some(encoder);
+    }
+
+    /// Installs the transaction hooks (ADR-019 A.6, L; `mt_tx::install`); see
+    /// [`transactions::TxHooks`]. Siblings created afterwards share them.
+    pub fn set_tx_hooks(&mut self, hooks: transactions::TxHooks) {
+        self.tx_hooks = Some(hooks);
+    }
+
+    /// The installed transaction hooks, if any.
+    pub fn tx_hooks(&self) -> Option<transactions::TxHooks> {
+        self.tx_hooks
     }
 
     /// Shares another scheduler (the CLI's, configured from its flags).
@@ -1115,7 +1171,9 @@ impl Interpreter {
         process.stack.extend_from_slice(args);
         process.last_wait = None;
         match self.send(heap, process, selector, args.len(), None) {
-            Step::Continue | Step::Yield | Step::Parked(_) => {}
+            // An entry send that enters an attempt goes on in its mode at the next step
+            // (ADR-019 C.1: `run_for` and `step` dispatch on `Process.txn`).
+            Step::Continue | Step::Yield | Step::Parked(_) | Step::ModeSwitch => {}
             Step::Done(v) => process.state = mt_process::ProcessState::Finished(v),
             Step::Terminated(t) => process.state = mt_process::ProcessState::Terminated(t),
             Step::Error(e) => return Err(e),
@@ -1129,7 +1187,8 @@ impl Interpreter {
         Ok(())
     }
 
-    /// Runs `process` until it yields, parks, finishes, terminates or fails.
+    /// Runs `process` until it yields, parks, finishes, terminates or fails. A mode switch
+    /// (ADR-019 C.1) is absorbed: [`step`](Self::step) re-dispatches on every call.
     pub fn run(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
         loop {
             match self.step(heap, process) {
@@ -1142,10 +1201,30 @@ impl Interpreter {
     /// Runs `process` for at most `budget` steps (ADR-011 A.1): answers `Step::Yield` when the
     /// budget is spent or `processYield` ran, else the step that ended the run. A stale yield
     /// request from another process is discarded first.
+    ///
+    /// The mode is chosen per dispatch (ADR-019 C.1): the loop runs the steps of the process's
+    /// mode and, when one answers [`Step::ModeSwitch`], dispatches again on `Process.txn` within
+    /// the same budget, so the next instruction already runs in the new mode. Slice M5.0 has one
+    /// mode, `mt_authority::Plain`; WS-T1.1 adds the attempt's.
     pub fn run_for(&mut self, heap: &mut Heap, process: &mut Process, budget: u32) -> Step {
         self.yield_requested = false;
-        for _ in 0..budget.max(1) {
-            match self.step(heap, process) {
+        let mut left = budget.max(1);
+        loop {
+            match self.run_plain(heap, process, &mut left) {
+                Step::ModeSwitch => {}
+                other => return other,
+            }
+        }
+    }
+
+    /// The steps of `Plain` (ADR-019 C.1), at most `left` of them: answers `Step::Yield` when
+    /// they are spent, `Step::ModeSwitch` for the dispatch to re-run, else the step that ended
+    /// the run.
+    #[inline]
+    fn run_plain(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
+        while *left > 0 {
+            *left -= 1;
+            match exec::step(self, heap, process) {
                 Step::Continue => {}
                 other => return other,
             }
@@ -1153,9 +1232,15 @@ impl Interpreter {
         Step::Yield
     }
 
-    /// One bytecode, or one transition of the native continuation frame on top.
+    /// One bytecode, or one transition of the native continuation frame on top. The public
+    /// one-step API (the kernel-image tests, the boot loop): it dispatches on `Process.txn` per
+    /// call and answers [`Step::Continue`] for a mode switch (ADR-019 C.1), which its callers
+    /// never see.
     pub fn step(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
-        exec::step(self, heap, process)
+        match exec::step(self, heap, process) {
+            Step::ModeSwitch => Step::Continue,
+            other => other,
+        }
     }
 
     /// Allocates with the process and the interpreter as roots (a GC point). An allocation the

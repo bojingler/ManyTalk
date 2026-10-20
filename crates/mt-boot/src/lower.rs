@@ -33,7 +33,7 @@
 //! | the argument Array of a pragma | `Array` | `Pointers`, identity branch | `VALUE` (read-only, like a literal array: the corpus reads it through `CompiledMethod >> pragmas`) |
 //! | `CaptureManifest` and its arrays (entry triples, home descriptor, nested manifests) | `CaptureManifest` / `Array` | `Pointers`, identity branch | `VALUE` (read-only, set with `freeze` after filling) |
 //! | literal `#( )` array (nested ones too) | `Array` | `Pointers`, identity branch | `VALUE` (read-only, set with `freeze` after filling) |
-//! | global binding, class-variable binding | `Array` (2 slots, `global_binding` layout) | `Pointers` | [`IMAGE_SHARED_TAG`] (tag 1 once the boot phase seals it, ADR-014) |
+//! | global binding, class-variable binding | `Array` (3 slots, `global_binding` layout: KEY, VALUE and the inline OREC `Unlocked(0)` since layout version 7, ADR-019 A.2) | `Pointers` | [`IMAGE_SHARED_TAG`] (tag 1 once the boot phase seals it, ADR-014) |
 //! | globals table and its two arrays | `Array` | `Pointers` | [`IMAGE_SHARED_TAG`] |
 //! | instances bound to `#globals` (`Processor`, `Smalltalk`, `Transcript`) | the named class | the class's format, named slots `nil` | [`IMAGE_SHARED_TAG`] |
 //! | special-objects array, class-table array, well-known-classes array, special-selectors array, symbol table and its array, INSTANCE_VARIABLE_NAMES, CLASS_VARIABLES and SUBCLASSES arrays | `Array` | `Pointers` | `RUNTIME` (a metaclass's declarations record becomes tag 1 when its class side is sealed, ADR-014) |
@@ -171,10 +171,11 @@
 //!
 //! # Globals (`mt_core::layout::globals_table`, `global_binding`)
 //!
-//! One binding `[KEY Symbol, VALUE]` per name of [`BootPlan::globals`]; the value is the
-//! class object for a class name, a fresh instance for a package `#globals` entry (identity
-//! classes only, named slots `nil`), otherwise `nil`. KEYS and BINDINGS are parallel Arrays
-//! sorted by name (byte order) with capacity `(SIZE + 1).next_power_of_two()`.
+//! One binding `[KEY Symbol, VALUE, OREC]` per name of [`BootPlan::globals`], its OREC
+//! `Unlocked(0)` (layout version 7); the value is the class object for a class name, a fresh
+//! instance for a package `#globals` entry (identity classes only, named slots `nil`), otherwise
+//! `nil`. KEYS and BINDINGS are parallel Arrays sorted by name (byte order) with capacity
+//! `(SIZE + 1).next_power_of_two()`.
 //!
 //! # Special objects (`mt_core::layout::special_objects`)
 //!
@@ -939,11 +940,14 @@ impl<B: ImageBuilder> Lowering<'_, B> {
         })
     }
 
-    /// A binding object `[KEY, nil]` in the boot-created shared region.
+    /// A binding object `[KEY, nil, Unlocked(0)]` in the boot-created shared region: the inline
+    /// orec of its `VALUE` starts unlocked at version zero (layout version 7; ADR-019 A.2, D.1).
     fn binding(&mut self, key: &str) -> Res<B::Handle, B> {
         let binding = self.array(global_binding::SLOT_COUNT, SHARED)?;
         let symbol = self.sym(key)?;
         self.set(binding, global_binding::KEY, symbol)?;
+        let orec = self.int(global_binding::OREC_UNLOCKED_ZERO)?;
+        self.set(binding, global_binding::OREC, orec)?;
         Ok(binding)
     }
 

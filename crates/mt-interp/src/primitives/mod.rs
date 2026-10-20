@@ -7,8 +7,14 @@
 //!
 //! [`PrimitiveRegistry`] is the table the interpreter resolves `<primitive: #name>` against:
 //! this crate's [`PRIMITIVES`] first, then the tables other crates contribute
-//! (`mt-facilities`, ADR-011 C.4); `manytalk` assembles it for the interpreter and for the
-//! image builder's effect categories.
+//! (`mt-facilities`, ADR-011 C.4; `mt-tx`, ADR-019 A.7); `manytalk` assembles it for the
+//! interpreter and for the image builder's effect categories.
+//!
+//! Every row carries its transaction class (slice M5.0; ADR-019 H.1–H.2, [`TxClass`]): its
+//! effect category's ([`TxClass::of`]) or, for the rows H.2's table lists as exceptions, the one
+//! [`PrimitiveEntry::classified`] gives it; and a second function slot for the primitives whose
+//! behaviour depends on the access mode ([`PrimitiveEntry::fun_in_attempt`], C.1), empty in every
+//! row of M5.0. Nothing reads either before WS-T1.3's gate.
 
 mod blocks;
 pub mod concurrency;
@@ -23,7 +29,7 @@ mod text;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use mt_authority::AccessFault;
+use mt_authority::{AccessFault, Plain};
 use mt_bytecode::EffectCategory as E;
 use mt_core::Oop;
 use mt_heap::Heap;
@@ -44,6 +50,10 @@ pub use ownership::{
     footprint_release, lease_return, lease_state, lease_temporary_footprints, leases_snapshot,
     region_grants, region_whole_footprint, shared_storage_footprint,
 };
+/// The shared-region primitives of transactions' milestone (ADR-019 J, O), implemented beside
+/// the ownership primitives and registered by `mt-facilities`; each fails into its method body
+/// until WS-A9.4 fills it (slice M5.0).
+pub use ownership::{shared_region_control, shared_region_create};
 
 /// The activation of a one-shot callable for a process other than the running one, which
 /// structured execution shares with `childCreate` (ADR-018 E.3, F.3).
@@ -108,6 +118,67 @@ impl PrimCall {
 pub type PrimFn =
     fn(&mut Interpreter, &mut Heap, &mut Process, &PrimCall) -> Result<PrimResult, VmError>;
 
+/// How a primitive is treated inside a transaction's attempt (ADR-019 H.1–H.2; §16.6, §4.11.5,
+/// §28.3, §30, §31). The gate is applied before effect by the attempt's send alone (WS-T1.3): an
+/// ordinary send calls the primitive with no transaction test at all (C.1), so ordinary execution
+/// pays nothing for the classification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TxClass {
+    /// Runs inside an attempt, its accesses through the mode (C.1).
+    Transactional,
+    /// Refused inside an attempt before effect with `TransactionEffectError`, whatever it would
+    /// have done (§16.6; §4.11.5's third classification: "including when the operation would
+    /// otherwise complete immediately").
+    Forbidden,
+    /// A structured transaction-compatible operation that M6 provides (§4.11.5's second
+    /// classification): refused at stage 5 with a message naming the staging.
+    Staged,
+    /// Runs and is not rolled back: implementation diagnostics and the test harness, outside the
+    /// refinement guarantee (§31).
+    Diagnostic,
+}
+
+impl TxClass {
+    /// Every class.
+    pub const ALL: [TxClass; 4] = [
+        TxClass::Transactional,
+        TxClass::Forbidden,
+        TxClass::Staged,
+        TxClass::Diagnostic,
+    ];
+
+    /// H.2's classification by effect category, before the exceptions its table names: the
+    /// categories of reads, managed writes, process state and code the gate sees run
+    /// (*pure*, *immutable read*, *managed read/write*, *process state*, *unclassified*), the
+    /// categories without a transactional variant are refused (*authority*, *suspension*,
+    /// *creation*, *external*, *reflective modification*), and diagnostics run unrolled back.
+    pub const fn of(effect: E) -> TxClass {
+        match effect {
+            E::Pure
+            | E::ImmutableRead
+            | E::ManagedReadWrite
+            | E::ProcessState
+            | E::Unclassified => TxClass::Transactional,
+            E::Authority
+            | E::Suspension
+            | E::IndependentCreation
+            | E::External
+            | E::ReflectiveModification => TxClass::Forbidden,
+            E::Diagnostics => TxClass::Diagnostic,
+        }
+    }
+
+    /// The class's name in `corpus/PRIMITIVES.md` and the diagnostics.
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            TxClass::Transactional => "transactional",
+            TxClass::Forbidden => "forbidden",
+            TxClass::Staged => "staged",
+            TxClass::Diagnostic => "diagnostic",
+        }
+    }
+}
+
 /// One row of the table.
 pub struct PrimitiveEntry {
     /// The symbolic name used in `<primitive: #name>` pragmas.
@@ -115,12 +186,47 @@ pub struct PrimitiveEntry {
     /// The effect category (§30.1); parenthesised effects of `PRIMITIVES.md` ("that of the
     /// block") are `Unclassified`.
     pub effect: E,
-    /// The implementation.
+    /// How the primitive is treated inside a transaction's attempt (ADR-019 H.1): its
+    /// category's class ([`TxClass::of`]) unless H.2 lists it among the exceptions.
+    pub tx: TxClass,
+    /// The implementation; inside an attempt, of a primitive with one mode only.
     pub fun: PrimFn,
+    /// The implementation inside an attempt of a primitive whose behaviour depends on the access
+    /// mode (ADR-019 C.1): the attempt's send calls it instead of [`fun`](Self::fun). `None`
+    /// for every row in slice M5.0; the streams fill the rows they make mode-sensitive.
+    pub fun_in_attempt: Option<PrimFn>,
+}
+
+impl PrimitiveEntry {
+    /// A row classified by its effect category ([`TxClass::of`]), without a second function.
+    pub const fn new(name: &'static str, effect: E, fun: PrimFn) -> PrimitiveEntry {
+        PrimitiveEntry::classified(name, effect, TxClass::of(effect), fun)
+    }
+
+    /// A row of one of H.2's exceptions: `tx` is not its category's class.
+    pub const fn classified(
+        name: &'static str,
+        effect: E,
+        tx: TxClass,
+        fun: PrimFn,
+    ) -> PrimitiveEntry {
+        PrimitiveEntry {
+            name,
+            effect,
+            tx,
+            fun,
+            fun_in_attempt: None,
+        }
+    }
 }
 
 const fn entry(name: &'static str, effect: E, fun: PrimFn) -> PrimitiveEntry {
-    PrimitiveEntry { name, effect, fun }
+    PrimitiveEntry::new(name, effect, fun)
+}
+
+/// A row of one of ADR-019 H.2's exceptions to its category's transaction class.
+const fn entry_tx(name: &'static str, effect: E, tx: TxClass, fun: PrimFn) -> PrimitiveEntry {
+    PrimitiveEntry::classified(name, effect, tx, fun)
 }
 
 /// A primitive this slice does not implement: it always fails into its method body.
@@ -160,7 +266,13 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("basicAt", E::ManagedReadWrite, objects::basic_at),
     entry("basicAtPut", E::ManagedReadWrite, objects::basic_at_put),
     entry("basicSize", E::ImmutableRead, objects::basic_size),
-    entry("basicResize", E::ManagedReadWrite, ownership::basic_resize),
+    // A structural change that invalidates registrations (ADR-019 H.2, C.2).
+    entry_tx(
+        "basicResize",
+        E::ManagedReadWrite,
+        TxClass::Forbidden,
+        ownership::basic_resize,
+    ),
     entry("shallowCopy", E::ManagedReadWrite, objects::shallow_copy),
     entry("basicNew", E::ManagedReadWrite, objects::basic_new),
     entry("basicNewSize", E::ManagedReadWrite, objects::basic_new_size),
@@ -305,7 +417,13 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     ),
     // Processes, contexts, dynamic bindings, process-local state
     entry("activeProcess", E::ProcessState, processes::active_process),
-    entry("processYield", E::Suspension, processes::process_yield),
+    // Preemption and yields are scheduling points an attempt allows (ADR-019 B.8, H.2).
+    entry_tx(
+        "processYield",
+        E::Suspension,
+        TxClass::Transactional,
+        processes::process_yield,
+    ),
     entry("processName", E::ImmutableRead, processes::process_name),
     entry(
         "processSetName",
@@ -530,9 +648,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ManagedReadWrite,
         ownership::footprint_is_valid,
     ),
-    entry(
+    // A registration record (ADR-019 H.2).
+    entry_tx(
         "footprintUnion",
         E::ManagedReadWrite,
+        TxClass::Forbidden,
         ownership::footprint_union,
     ),
     entry(
@@ -540,9 +660,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         ownership::allocation_domain_current,
     ),
-    entry(
+    // The selection of an existing region, lease or shared region (ADR-019 H.2, C.4, C.6).
+    entry_tx(
         "allocationDomainSelect",
         E::Authority,
+        TxClass::Transactional,
         ownership::allocation_domain_select,
     ),
     entry(
@@ -598,15 +720,18 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("netRead", E::Suspension, system::host_service),
     entry("netShutdown", E::External, system::host_operation),
     entry("netWrite", E::External, system::host_service),
-    // Concurrency and scheduling (ADR-011 A.1, B, C.4, G; M2 slice 1)
-    entry(
+    // Concurrency and scheduling (ADR-011 A.1, B, C.4, G; M2 slice 1). The harness's checkpoints
+    // run inside an attempt and are never rolled back (ADR-019 B.8, H.2).
+    entry_tx(
         "checkpointReach",
         E::Suspension,
+        TxClass::Diagnostic,
         concurrency::checkpoint_reach,
     ),
-    entry(
+    entry_tx(
         "checkpointAwait",
         E::Suspension,
+        TxClass::Diagnostic,
         concurrency::checkpoint_await,
     ),
     entry(
@@ -661,7 +786,13 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         concurrency::task_observation,
     ),
-    entry("taskCancel", E::ProcessState, concurrency::task_cancel),
+    // The cancellation of an external activity (ADR-019 H.2; §16.6).
+    entry_tx(
+        "taskCancel",
+        E::ProcessState,
+        TxClass::Forbidden,
+        concurrency::task_cancel,
+    ),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -879,6 +1010,7 @@ pub(crate) fn read_arguments(
     (0..n)
         .map(|i| {
             mt_authority::read_slot_resolving(
+                &mut Plain,
                 &interp.authority,
                 &mut process.authority,
                 heap,
@@ -952,6 +1084,38 @@ mod tests {
                 .find(|(n, _)| *n == "processYield")
                 .map(|(_, e)| *e),
             Some(E::Suspension)
+        );
+    }
+
+    #[test]
+    fn every_row_carries_its_transaction_class() {
+        // ADR-019 H.1-H.2 (slice M5.0): the category's class, but for the seven kernel rows H.2
+        // lists as exceptions; no row has a second function yet.
+        let exceptions: Vec<(&str, TxClass)> = PRIMITIVES
+            .iter()
+            .filter(|e| e.tx != TxClass::of(e.effect))
+            .map(|e| (e.name, e.tx))
+            .collect();
+        assert_eq!(
+            exceptions,
+            [
+                ("basicResize", TxClass::Forbidden),
+                ("processYield", TxClass::Transactional),
+                ("footprintUnion", TxClass::Forbidden),
+                ("allocationDomainSelect", TxClass::Transactional),
+                ("checkpointReach", TxClass::Diagnostic),
+                ("checkpointAwait", TxClass::Diagnostic),
+                ("taskCancel", TxClass::Forbidden),
+            ]
+        );
+        assert!(PRIMITIVES.iter().all(|e| e.fun_in_attempt.is_none()));
+        assert_eq!(TxClass::of(E::Diagnostics), TxClass::Diagnostic);
+        assert_eq!(TxClass::of(E::Unclassified), TxClass::Transactional);
+        assert_eq!(TxClass::of(E::IndependentCreation), TxClass::Forbidden);
+        let symbols: Vec<&str> = TxClass::ALL.iter().map(|c| c.symbol()).collect();
+        assert_eq!(
+            symbols,
+            ["transactional", "forbidden", "staged", "diagnostic"]
         );
     }
 }

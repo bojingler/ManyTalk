@@ -4,7 +4,8 @@
 ``conformance/stage<N>-plan.toml`` has one ``[[row]]`` per stage-N requirement of
 ``conformance/matrix.toml``: the facility the row exercises, the test form, the corpus package,
 what blocks it, the streams that unblock it (primary first) and a sketch of the assertion
-(docs/conformance.md, "Stage 2 plan" and "Stage 3 plan"; stage 4's from ADR-018 M). This tool
+(docs/conformance.md, "Stage 2 plan" and "Stage 3 plan"; stage 4's from ADR-018 M, stage 5's from
+ADR-019 Q). This tool
 checks that the two files agree and that every entry is well formed against the stage's
 vocabulary (``STAGES``)::
 
@@ -21,9 +22,11 @@ row may list one only as a *companion* its plan entry declares (``companions``, 
 linked by hand beside its corpus tests: X-27.6.10-05's proof that a nested return allocates
 nothing, ADR-018 M.1) — every declared companion listed in the matrix, every listed one
 declared. A stage that names runtime-internal checkpoints (stage 3: the actor
-checkpoints of ADR-017 G with ADR-018's ``actorClosed``; stage 4: those of ADR-018 I) accepts
-only those in ``checkpoints``. The stage-4 plan was committed empty by slice M4.0 (ADR-018 N);
-WS-D4 planned every row in round 1, with the test skeletons of the conformance packages.
+checkpoints of ADR-017 G with ADR-018's ``actorClosed``; stage 4: those of ADR-018 I; stage 5:
+those of ADR-019 P) accepts only those in ``checkpoints``. The stage-4 plan was committed empty by
+slice M4.0 (ADR-018 N); WS-D4 planned every row in round 1, with the test skeletons of the
+conformance packages. The stage-5 plan was committed empty by slice M5.0 (ADR-019 A.7, Q.5), for
+WS-D5 to fill in M5's round 1.
 
 ``--matrix`` and ``--plan`` override the repository paths (the plan defaults to
 ``conformance/stage<N>-plan.toml``). ``tools/stage2_plan.py`` is this tool with ``--stage 2``.
@@ -121,6 +124,29 @@ STAGES: dict[int, Vocabulary] = {
             "collectionBeforeAdmission", "collectionAdmitted", "callbackStarted", "leaseGranted",
             "leaseReturnBeforeAcceptance", "leaseReturned", "collectionHandoffBeforeAcceptance",
             "collectionHandoffAccepted", "actorClosed",
+        ),
+    ),
+    # ADR-019 Q.5 (slice M5.0): the transaction rows of M5, the work streams of its rounds (R),
+    # and the runtime-internal checkpoints of ADR-019 P with the three earlier ones its
+    # interleavings bind (a shared write's acceptance, a borrow's return, a fork's acceptance).
+    5: Vocabulary(
+        stage=5,
+        facilities=(
+            "attempts", "rollback-coverage", "cancellation", "effects", "shared-memory",
+            "failure-export", "exhaustion", "suspended-access", "shared-regions", "safe-callables",
+            "value-evolution", "instrumentation",
+        ),
+        packages=(
+            "Conformance-Transactions", "Conformance-SharedAccess", "Conformance-Schemas",
+            "Conformance-Exhaustion", "Conformance-SafeCallables", "Conformance-ValueEvolution",
+            "Examples-ProgrammingModel", RUST_PACKAGE,
+        ),
+        streams=("WS-T1", "WS-T2", "WS-X1", "WS-A9", "WS-C6", "WS-D5", "WS-E6"),
+        checkpoints=(
+            "atomicEntered", "atomicBeforeCommit", "atomicCommitted", "atomicRetrying",
+            "atomicAbortIntercepted", "atomicRolledBack", "awaitParked", "awaitBeforeAccess",
+            "sharedRegionCreateBeforeAcceptance", "sharedWriteBeforeAcceptance", "leaseReturned",
+            "scopeForkAccepted",
         ),
     ),
 }

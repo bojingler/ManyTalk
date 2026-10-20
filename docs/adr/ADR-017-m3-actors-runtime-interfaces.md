@@ -1778,6 +1778,20 @@ mailbox") now concerns actors declared `#unbounded`.
   `#actorSend`); `HttpServerTest >> testListenerActorServesUntilStopped` expects the default
   capacity in the listener's row.
 
+## Amendment (ADR-019 I.4: `#access` edges, 2026-10-20)
+
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20)
+adds a wait kind: a waiting shared-storage access queued under a suspending ordinary grant, or an
+external access waiting on a transaction-local grant, parks on `WaitReason::Access` (kind
+`#access`). `waitChains` follows an `#access` edge as a known edge to the holders of the ordinary
+grants that suspend the access and names a cycle through it; a transparent wait on a
+transaction-local grant is an `#access` edge to the granting attempt's process, reported only as
+diagnostics (§4.16.7; ADR-019 I.4).
+
+*Built in slice M5.0 (2026-10-20; ADR-019 "Implementation notes (M5.0)"):*
+`WaitReason::Access(AccessWaitIdx)` with its kind; `waitChains` treats the edge as one it cannot
+follow until WS-A9.2 builds the queues and the edge.
+
 ## Open questions (answered at the acceptance review, 2026-10-18)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

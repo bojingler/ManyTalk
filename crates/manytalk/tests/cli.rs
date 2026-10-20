@@ -79,10 +79,12 @@ fn build_inspect_verify_the_corpus() {
     assert!(out.contains("corpus hash:"), "{out}");
     assert!(out.contains("with sources"), "{out}");
     assert!(out.contains("boot:             done"), "{out}");
+    // Layout version 7 (ADR-019 A.2): TransactionFailure, AccessSuspended and SharedRegion.
     assert!(
-        out.contains("well-known classes: 73 of 73 present"),
+        out.contains("well-known classes: 76 of 76 present"),
         "{out}"
     );
+    assert!(out.contains("layout version:   7"), "{out}");
     assert!(out.contains("segment 2 (heap)"), "{out}");
     assert!(out.contains("descriptors:      "), "{out}");
     assert!(out.contains("value domains:    next nominal id"), "{out}");

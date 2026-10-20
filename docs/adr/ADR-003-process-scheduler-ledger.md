@@ -336,6 +336,35 @@ two ledger records and no capacity:
 
 Admission is unchanged: no record, no write lock and one tag credit per allocating child.
 
+## Amendment (ADR-019: attempts, their frames and the mode switch, 2026-10-20)
+
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20)
+amends the process and frame model for transactions. A process inside a transaction carries its
+**attempt record** (`Process.attempt`, B.3: ids, read version, undo log, read set, redo buffer,
+entry checkpoint, chunks, quota charges, deferred blocks) beside `Process.txn`, the one-load
+test, and the receiving domain's **reserved `TransactionFailure`** (`Process.reserved_failure`,
+L.7); both move with the process and are traced with it. New native frames: the transaction's
+**boundary frame** (`NativeKind::AtomicBoundary`, marked `Marker::AbortBoundary` while the body
+runs; phases `Body`, `Exit { transfer }` and `Retry { wait }`, B.4–B.6), the **`AccessWait` frame**
+of a queued waiting access, below its `Resend` frame and marked `RuntimeCleanup` (I.2), and the
+**`ReExecute` frame** of a bytecode parked on a transaction-local grant (A.5, F.3). A new wait,
+**`WaitReason::Access`** (kind `#access`). A step that begins or ends an attempt answers
+**`Step::ModeSwitch`**, which the run loop absorbs by re-dispatching before the next instruction
+(C.1). The checkpoint of §17.1 is `{ boundary frame, operand height, log marks, rv, per-process
+snapshot }`, never a stack copy (B.4); the checkpoints that follow an effect are arrived at through
+`frame_checkpoint` on the boundary frame, whose phase records what is done (P); a fatal end inside
+an attempt rolls back before settlement publishes the outcome (B.7); attempts are attached to the
+worker that runs them and detached in `end_run`, per quantum (B.8).
+
+*Built in slice M5.0 (2026-10-20; ADR-019 "Implementation notes (M5.0)"):* `mt_process::attempt`
+(`Attempt`, `UndoLog`, `EntryCheckpoint`, `ChunkRanges`, `QuotaCharges`, `LayerMarks`, `Census`,
+`RetryWait`); `Process.attempt` and `Process.reserved_failure`, traced, emptied and re-armed;
+`NativeKind::AtomicBoundary` with `AtomicPhase` and `NativeKind::AccessWait { queue, ticket }`
+(the frame record's size unchanged), neither pushed nor stepped yet; `WaitReason::Access`;
+`Step::ModeSwitch`, which `run_for`, `run` and the public `step` absorb, so no caller sees it.
+The rest is the streams': entry, commit, retry and abort (WS-T1), the access queue and its hook
+(WS-A9.2), the `ReExecute` frame (WS-A9.3).
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

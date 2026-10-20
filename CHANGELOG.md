@@ -8,6 +8,23 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice M5.0, the vocabulary of transactions (2026-10-20; ADR-019 A, R; "Implementation notes
+  (M5.0)"; amendments in ADR-001, -002, -003, -005, -006, -008, -011, -014, -015, -016, -017 and
+  -018): runtime layout version 7 — every global binding gains its inline `OREC` (`Unlocked(0)`),
+  the `transaction_failure` and `shared_region` layouts, the well-known classes 73–75 — with the
+  attempt ids, `AccessWaitIdx` and three fault operations; `AllocRequest::outside_attempt`; the
+  access modes (`mt_authority::mode`, `Plain`) with the barrier and `sharedAt`/`sharedAtPut`
+  routed through them, the `tm` types, the striped orec table sized by `--orec-stripes` (run, test,
+  serve; default 2¹⁸), `AccessFault::Suspended`, `Resolution::Shared`, `cache_sh` and
+  `Recipient::AbortBoundary`; the attempt record, `Process.attempt` and `reserved_failure`, the
+  `AtomicBoundary` and `AccessWait` frames and `WaitReason::Access`; `Step::ModeSwitch`; every
+  primitive's transaction class (ADR-019 H.2) and an empty `fun_in_attempt` slot; `TxHooks`, the
+  `transactions` stubs, `retry_attempt`, `mt-tx`'s registration table and `install`; the
+  `Kernel-Transactions` package, `AccessSuspended`, `SharedRegion` and `SharedReference >>
+  awaitAt:`/`awaitAt:put:` as skeletons whose eight primitives fail into their bodies;
+  `STAGES[5]` with an empty `conformance/stage5-plan.toml`. No transaction runs yet; the suite's
+  counts are unchanged (915 tests, 885 passing, 30 skipped under each executor).
+
 - The stripe measurement WS-T2.0 (2026-10-20; ADR-019 D.1, `spikes/versioned-cell/RESULTS.md`
   section (6)) measured a striped orec table outside the heap against D.1's rule. An L1-resident
   read costs 1.24–1.26 ns (budget 1 ns) and 2.4–2.7 ns per thread with 16 readers (budget 2 ns); a

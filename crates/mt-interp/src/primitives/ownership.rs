@@ -2558,3 +2558,31 @@ pub fn region_grants(
     interp.scratch.truncate(mark);
     Ok(PrimResult::Return(outer))
 }
+
+/// `SharedRegion class >> create` (`sharedRegionCreate`, ADR-019 J.1; §4.14.5): a region of
+/// `Domain::Shared` with a fresh tag, answered as a runtime-protected, boundary-shareable
+/// `SharedRegion` holding its owner-bound `RegionControl` (`mt_core::layout::shared_region`),
+/// after the fault hook `(BeforeCompoundAcceptance, Admission, SharedRegionCreate)` and
+/// `#sharedRegionCreateBeforeAcceptance`; forbidden in a transaction (H.2). Slice M5.0 registers
+/// it failing into the method body, which signals that shared regions are not available yet
+/// (WS-A9.4 builds it).
+pub fn shared_region_create(
+    _: &mut Interpreter,
+    _: &mut Heap,
+    _: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    Ok(PrimResult::Fail)
+}
+
+/// `SharedRegion >> control` (`sharedRegionControl`, ADR-019 J.1, J.6): the region's
+/// `RegionControl`, for the managing principal only (`OwnershipError` otherwise). Slice M5.0
+/// registers it failing into the method body (WS-A9.4).
+pub fn shared_region_control(
+    _: &mut Interpreter,
+    _: &mut Heap,
+    _: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    Ok(PrimResult::Fail)
+}

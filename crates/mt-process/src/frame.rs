@@ -2,7 +2,9 @@
 //! continuation frames of primitives, markers, and the pending control transfer an unwind
 //! carries.
 
-use mt_core::{Oop, ScopeIdx};
+use mt_core::{AccessWaitIdx, Oop, ScopeIdx};
+
+use crate::attempt::RetryWait;
 
 /// One incarnation of one frame slot of one process: the `ContextRef` of ADR-003 without the
 /// pid (a reference never leaves its process except inside a heap `Context`, which records the
@@ -50,7 +52,10 @@ pub enum Marker {
     },
     /// A native frame whose discard runs a runtime hook (`Process::run_drop_hook`).
     RuntimeCleanup,
-    /// A transaction abort boundary (M5); handler search stops here.
+    /// A transaction's abort boundary (§18.2; ADR-019 B.4, L.1): the
+    /// [`NativeKind::AtomicBoundary`] frame below the `Transaction atomic:` block while the body
+    /// runs ([`AtomicPhase::Body`]). Handler search ends the in-scope search here, and the
+    /// unwinder hands the frame the transfers that leave the attempt (WS-T1.1).
     AbortBoundary,
     /// A task scope's boundary (ADR-018 E.6, A.4): the [`NativeKind::ScopeExit`] frame below a
     /// `TaskScope run:` block while the body runs. The unwinder stops here as at an `ensure:`
@@ -201,6 +206,50 @@ pub enum NativeKind {
         /// cleanup — leaves the request pending (§8.4).
         accepts: bool,
     },
+    /// A transaction's boundary frame (ADR-019 A.4, B.4–B.7; §16.1, §17.1, §18.2): `atomicRun`
+    /// pushes it over its receiver and argument and activates the block above it, marked
+    /// [`Marker::AbortBoundary`] while the body runs. It commits when the block returns to it or
+    /// the unwinder hands it a transfer whose target lies below (B.5), retries internally (B.6)
+    /// and aborts an exception's crossing (L.1–L.4); its phase records what is done, so a hold at
+    /// a post-effect checkpoint resumes the frame instead of re-sending (ADR-019 P). Declared by
+    /// slice M5.0; nothing pushes it before WS-T1.1.
+    AtomicBoundary {
+        /// The body runs, the attempt exits, or it retries.
+        phase: AtomicPhase,
+    },
+    /// A queued waiting access (ADR-019 A.4, I.2; §4.14.2): `awaitAt:` or `awaitAt:put:` under
+    /// a suspending ordinary grant pushes it below the `Resend` frame it parks under, marked
+    /// [`Marker::RuntimeCleanup`]. Whatever ends the access pops it, and its hook removes the
+    /// ticket and, for the queue's head, wakes the next one — the baton passes on every exit,
+    /// allocation-free. Declared by slice M5.0; the queues and the hook are WS-A9.2's.
+    AccessWait {
+        /// The storage's access queue.
+        queue: AccessWaitIdx,
+        /// The access's ticket, in arrival order.
+        ticket: u64,
+    },
+}
+
+/// The phase of a transaction's boundary frame (ADR-019 A.4, B.4–B.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtomicPhase {
+    /// The attempt's body runs above the frame, which is its abort boundary.
+    Body,
+    /// The attempt exits: what reached the frame — the block's value on its operand stack
+    /// ([`ExitTransfer::Normal`]), a transfer out of the attempt, a cancellation, or an
+    /// exception's crossing (`Pending::Terminate(Unhandled(e))`) — is committed or aborted and
+    /// then completed (B.5, B.7, L.2).
+    Exit {
+        /// What reached the frame.
+        transfer: ExitTransfer,
+    },
+    /// The attempt was rolled back and retries (B.6 step 3): the boundary arrives at
+    /// `#atomicRetrying`, a cancellation point, backs off, waits when `wait` asks, and begins
+    /// the next attempt.
+    Retry {
+        /// What the retry waits for before the next attempt.
+        wait: RetryWait,
+    },
 }
 
 /// The phase of a task scope's exit frame (ADR-018 E.6).
@@ -349,12 +398,23 @@ impl NativeKind {
                         ..
                     },
                 ..
+            }
+            | NativeKind::AtomicBoundary {
+                phase:
+                    AtomicPhase::Exit {
+                        transfer: ExitTransfer::Pending(pending),
+                    },
             } => pending.trace(visitor),
+            NativeKind::AtomicBoundary {
+                phase: AtomicPhase::Retry { wait },
+            } => wait.trace(visitor),
             NativeKind::AfterFault(_)
             | NativeKind::AllocateDuring { .. }
             | NativeKind::FaultScope
             | NativeKind::ScopeExit { .. }
-            | NativeKind::StructuredJoin { .. } => {}
+            | NativeKind::StructuredJoin { .. }
+            | NativeKind::AtomicBoundary { .. }
+            | NativeKind::AccessWait { .. } => {}
         }
     }
 }

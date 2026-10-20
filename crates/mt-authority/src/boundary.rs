@@ -63,11 +63,17 @@
 //! WS-A8 the fresh-storage ancestry —; and [`validate_structured`], a structured child's
 //! captures, arguments and bindings — interim: the verdicts of [`Recipient::Child`]; WS-A6 lets a
 //! reference into a footprint the accepted plan grants the child pass and stop the walk.
+//!
+//! **Transactions** (ADR-019 A.5, L.3; slice M5.0) add [`Recipient::AbortBoundary`], the export
+//! of an exception crossing a transaction's abort boundary, whose body — the receiving domain's
+//! verdicts plus "no reference into the attempt's chunks" — is WS-X1.1's; until then it gives
+//! [`Recipient::Repeated`]'s verdicts. `SharedRegion` (well-known class 75) is a protocol object
+//! of the class table: it passes and stops the walk (§4.14.5).
 
 use std::collections::HashSet;
 
 use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes as w};
-use mt_core::{ActorId, ClassIndex, Oop, Pid, Tag};
+use mt_core::{ActorId, AttemptId, ClassIndex, Oop, Pid, Tag};
 use mt_heap::Heap;
 
 use crate::tables::{
@@ -119,6 +125,23 @@ pub enum Recipient {
     /// storage is validated so; a reference into the writer's own private region or any other
     /// domain fails before the store (§4.21.7; F-34.3-092, F-34.3-096).
     Owner(Domain),
+    /// The export of an exception crossing a transaction's abort boundary (§18.2 step 4,
+    /// §19.3–19.6; ADR-019 L.3): `receiving` is the domain the reconstruction is delivered in —
+    /// the process's own, its actor's in a turn —, and the verdicts are the receiving domain's
+    /// plus "no reference into the attempt's chunks": an identity reference passes only when the
+    /// heap places it outside `attempt`'s chunks and the receiving domain may hold it (its own
+    /// pre-attempt storage, shared and protocol objects), whatever its class, a safe callable
+    /// included (§6.9.10, F-34.3-156).
+    ///
+    /// Slice M5.0 fixes the signature; the body is WS-X1.1's. Until then the verdicts are
+    /// [`Recipient::Repeated`]'s — admissible for repeated sharing, so no process-owned
+    /// reference passes —, which never admit what the final verdicts refuse.
+    AbortBoundary {
+        /// The aborted attempt, whose chunks a crossing reference may not point into.
+        attempt: AttemptId,
+        /// The receiving domain.
+        receiving: Domain,
+    },
 }
 
 /// The admissibility mode (§7.5).
@@ -252,6 +275,10 @@ impl BoundaryKinds {
                 w::TRANSFER_UNIT,
                 // ADR-017 A.1: an actor reference crosses every boundary and stops the walk.
                 w::ACTOR_REFERENCE,
+                // ADR-019 A.2, J.1: a SharedRegion is a protocol object, boundary-shareable (§4.14.5:
+                // "a boundary-shareable capability to allocate into it"); the RegionControl it
+                // holds is owner-bound and answered to the manager only.
+                w::SHARED_REGION,
             ]),
             owner_bound: collect(&[
                 w::TASK,

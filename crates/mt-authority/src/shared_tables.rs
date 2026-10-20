@@ -24,22 +24,29 @@
 //! the ledger's, which is never taken inside the tables' lock outside a world stop, ADR-018 D.1),
 //! and the confirmed regions retire under one write lock.
 
-use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use mt_core::{ActorId, ErrorCategory, Oop, Tag};
 
 use crate::barrier::AccessFault;
 use crate::boundary::BoundaryKinds;
 use crate::context::{Access, AuthorityContext};
+use crate::orecs::StripeTable;
 use crate::tables::{
     AuthorityTables, Domain, EndpointId, FootprintId, FootprintRecord, Principal, Region, RegionId,
     RestoreError, RetiredKind, Subdivision, SubdivisionId, TagBudget, TagSpaceExhausted, UnitId,
 };
 
 /// The authority tables behind a reader-writer lock; see the module documentation.
+///
+/// Beside them, outside the lock, the session's striped orecs (ADR-019 D.1; slice M5.0): one
+/// [`StripeTable`] per session, never a static, reached lock-free through
+/// [`stripes`](Self::stripes) by every path that already holds the tables — the barrier, the
+/// modes, a commit. Its size is the session's (`--orec-stripes`, [`set_stripes`](Self::set_stripes)).
 #[derive(Debug)]
 pub struct SharedTables {
     inner: RwLock<AuthorityTables>,
+    stripes: OnceLock<StripeTable>,
 }
 
 /// One tag credit an admission secured from the tag budget (ADR-018 D.2, G.3), held by a local
@@ -108,10 +115,26 @@ impl SharedTables {
     pub fn from_tables(tables: AuthorityTables) -> SharedTables {
         let shared = SharedTables {
             inner: RwLock::new(tables),
+            stripes: OnceLock::new(),
         };
         // A std lock initialises lazily on first use; never inside a settlement.
         drop(shared.read());
         shared
+    }
+
+    /// Installs the session's stripe table (`--orec-stripes`, ADR-019 D.1), which the CLI
+    /// allocates when it wires a session, before anything runs. `Err(table)` when the session
+    /// has one already: the size is the session's and never changes.
+    pub fn set_stripes(&self, table: StripeTable) -> Result<(), StripeTable> {
+        self.stripes.set(table)
+    }
+
+    /// The session's striped orecs (ADR-019 D.1): the table [`set_stripes`](Self::set_stripes)
+    /// installed, or one of [`StripeTable::DEFAULT_STRIPES`] allocated at the first call. Slice
+    /// M5.0 calls it nowhere; a path that may run where nothing may allocate — a commit step,
+    /// D.6 — finds the table installed by the session (or asks once before).
+    pub fn stripes(&self) -> &StripeTable {
+        self.stripes.get_or_init(StripeTable::default)
     }
 
     /// The tables for reading (several readers at once; hold it briefly and never across an
@@ -456,6 +479,28 @@ impl SharedTables {
 mod tests {
     use super::*;
     use mt_core::layout::FIRST_DYNAMIC_TAG;
+
+    #[test]
+    fn a_session_has_one_stripe_table_of_its_size() {
+        // ADR-019 D.1 (slice M5.0): installed once by the session, the default otherwise.
+        let configured = SharedTables::new();
+        assert!(
+            configured
+                .set_stripes(StripeTable::new(1 << 10).unwrap())
+                .is_ok()
+        );
+        assert_eq!(configured.stripes().len(), 1 << 10);
+        assert!(
+            configured
+                .set_stripes(StripeTable::new(16).unwrap())
+                .is_err(),
+            "the size never changes"
+        );
+        assert_eq!(configured.stripes().len(), 1 << 10);
+        let default = SharedTables::new();
+        assert_eq!(default.stripes().len(), StripeTable::DEFAULT_STRIPES);
+        assert!(default.set_stripes(StripeTable::new(16).unwrap()).is_err());
+    }
 
     #[test]
     fn shared_tables_answer_like_the_plain_ones() {

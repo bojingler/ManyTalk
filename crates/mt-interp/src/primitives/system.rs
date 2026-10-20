@@ -1,7 +1,7 @@
 //! Globals, the transcript, the compiler and the host operations (`corpus/PRIMITIVES.md`
 //! "System"; `corpus/Web-Server/PRIMITIVES.md`).
 
-use mt_authority::{AccessFault, Denied, read_bytes};
+use mt_authority::{AccessFault, Denied, Plain, read_bytes};
 use mt_core::layout::{
     IMAGE_SHARED_TAG, class_object, global_binding, globals_table, special_objects,
     well_known_classes,
@@ -116,6 +116,14 @@ pub fn global_at_put(
             )?;
             rt_set_slot(heap, binding, global_binding::KEY, call.arg(process, 0))?;
             rt_set_slot(heap, binding, global_binding::VALUE, call.arg(process, 1))?;
+            // The inline orec of the binding's VALUE starts `Unlocked(0)` (layout version 7;
+            // ADR-019 A.2): a sealed binding's is never read.
+            rt_set_slot(
+                heap,
+                binding,
+                global_binding::OREC,
+                small(global_binding::OREC_UNLOCKED_ZERO),
+            )?;
             // A global created at run time is sealed when bound (ADR-014 §3).
             heap.set_tag(binding, Tag::IMMUTABLE);
             interp.scratch.push(binding);
@@ -400,7 +408,13 @@ fn string_arg(
     oop: Oop,
 ) -> Result<Vec<u8>, AccessFault> {
     for _ in 0..2 {
-        match read_bytes(&interp.authority, &mut process.authority, heap, oop) {
+        match read_bytes(
+            &mut Plain,
+            &interp.authority,
+            &mut process.authority,
+            heap,
+            oop,
+        ) {
             Ok(b) => return Ok(b.to_vec()),
             Err(Denied::Retry) => continue,
             Err(Denied::Fault(f)) => return Err(f),

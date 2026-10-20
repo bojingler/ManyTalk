@@ -433,6 +433,35 @@ The kernel image has 349 classes and 3387 methods (353 and 3390 at layout 5): th
 27 and 28, and adds `ConformanceDefaultAllocationTest` and example 30. `manytalk verify` refuses an
 image of layout 5 and `manytalk build` rebuilds it.
 
+## Implementation notes (runtime layout version 7: M5 slice M5.0, 2026-10-20; ADR-019 amendment)
+
+`mt_core::layout::RUNTIME_LAYOUT_VERSION` is **7**; the bytecode version stays 2 and the image
+format version 1. The vocabulary of transactions (ADR-019 A.2) changes what the runtime reads:
+
+- **Every global binding has three slots**: `KEY`, `VALUE` and `OREC`, the inline orec of the
+  binding's `VALUE` — D.1's fallback, which the stripe measurement WS-T2.0 took —, the SmallInteger
+  0 (`Unlocked(0)`) when the binding is created, by the image builder as by `Smalltalk at:put:`. A
+  sealed binding's orec stays `Unlocked(0)` and is never read; a `var` binding's comes under the
+  versioned protocol with WS-T2.2.
+- **New layouts**: `transaction_failure` (the exception prefix, then `DESCRIPTION`, `TAG`,
+  `REASON`, `MINIMAL`, `ORIGIN`) and `shared_region` (`REGION`, `DESCRIPTOR`, `MANAGER`, `CONTROL`;
+  runtime-protected).
+- **Well-known classes 73–75** after `ScopeStateError`: `TransactionFailure`, `AccessSuspended`,
+  `SharedRegion` (76 in all; `manytalk inspect` prints "76 of 76 present").
+
+An image keeps region 0 as its only shared region: a save that finds an object of another shared
+region refuses ("a shared region is live", ADR-019 J.8). Neither the striped orec table nor the
+global version clock is saved: a restored session's table starts unlocked at version zero, and the
+versions saved in `SharedStorage` orecs and binding orecs may lie above the clock, which the lazy
+clock of ADR-019 D.3 absorbs (M).
+
+The kernel image carries the new classes (the `Kernel-Transactions` package, `AccessSuspended` and
+`SharedRegion`, 357 classes in all) but no instance of a transaction's or a shared region's object;
+`manytalk verify` refuses an image of layout 6 and `manytalk build` rebuilds it. Apart from the
+version, the layout byte of the flags, the corpus hash and the sizes and counts the new classes and
+methods add, `manytalk inspect` reports the kernel image as before (ADR-019 "Implementation notes
+(M5.0)").
+
 ## Consequences
 
 - The verifier makes "no store into an argument" and "every store is a barrier" structural

@@ -245,6 +245,32 @@ H3 for borrows is built (ADR-018 "Implementation notes (WS-A6)"):
   stress. The corpus leg in `HandOverTest` follows once `TaskScope fork:under:` accepts plans
   (ADR-018 N, round 2).
 
+## Amendment (ADR-019: transactional storage and the mode switch, 2026-10-20)
+
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20)
+amends this record:
+
+- **§1's table**: region-0 objects and shared regions' objects join the versioned row over striped
+  orecs, `var` bindings over their own inline orec (ADR-019 D.1, D.2); a bound `once` binding is
+  read with an acquire load (K.1).
+- **§4** is built by ADR-019 C.1: two access modes, `Plain` and `InAttempt`, with every function a
+  step reaches instantiated once per mode and the mode switched only where an attempt begins or
+  ends; the day-one epoch hook §4 mentions goes, its work done by the attempt's mode and the entry
+  checkpoint.
+- **§5 rule 5**: its sequentially consistent operations also appear in the stripe table's accessors
+  and a commit's write-back.
+- **No new hand-over** (ADR-019 D.10): a commit's write-back is H6 — a shared write's SeqCst store
+  publishes the writer's earlier plain writes, the objects the attempt allocated included, whose
+  chunks become committed state in the same step —, the attempt record moves with its process
+  (H1), and chunk labels change under the chunk table's lock.
+
+*Built in slice M5.0 (2026-10-20; ADR-019 "Implementation notes (M5.0)"):* §4's skeleton — the
+trait `mt_authority::mode::AccessMode` with `Plain`, the barrier's slot, byte and word functions
+generic over it, and `Interpreter::run_for` dispatching on the mode with `Step::ModeSwitch`; with
+one mode, `Plain`, every access is what it was (the dispatch-bound benchmark within noise). The
+striped orec table exists, sized and unused. The epoch hook stays a no-op until WS-T1.1's mode
+replaces it.
+
 ## Open questions
 
 - Whether the authority probe can be hoisted out of loops over one owned object before static

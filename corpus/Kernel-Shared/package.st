@@ -9,5 +9,10 @@ process-owned and whose SharedReference is what crosses: SharedDictionary (one w
 convention, any number of readers; buckets of immutable SharedDictionaryEntry chains, so a
 reader never sees a half-updated bucket) and SharedQueue (one producer, one consumer, bounded;
 correct by construction through two single-writer counters). The waits of SharedQueue are
-Processor yield polling until a wait primitive for shared cells exists."
+Processor yield polling until a wait primitive for shared cells exists.
+
+From stage 5 (ADR-019; slice M5.0 declares, the streams build): SharedReference >> awaitAt: and
+awaitAt:put:, the waiting forms of at: and at:put: under a suspending ordinary grant (§4.14.2;
+WS-A9.2), and SharedRegion, a shared region of ordinary objects whose every slot is a shared
+location (§4.14.5; WS-A9.4); their primitives fail into their method bodies until then."
 Package { #name : #'Kernel-Shared', #requires : [ #'Kernel-Exceptions', #'Kernel-Collections' ] }

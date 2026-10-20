@@ -3,7 +3,9 @@
 //! (`Pid`, `ChildIdx`, `EndpointIdx`, `PoolId`, `CheckpointId`, `ServiceId`, `Deadline`), the
 //! actor id of ADR-017 (`ActorId`: a slot and its generation, like the ledger's record indices)
 //! and the structured-execution ids of ADR-018 A.1 (`LeaseIdx`, `ScopeIdx`), packed the same way;
-//! a pid is 48 bits wide since M4.0 (ADR-018 A.1).
+//! a pid is 48 bits wide since M4.0 (ADR-018 A.1). Slice M5.0 (ADR-019 A.1) fixes what an
+//! [`AttemptId`] names — one attempt of a transaction (§16.5), a retry taking a fresh one — and adds
+//! [`AccessWaitIdx`], the access queue of a waiting shared-storage access (§4.14.2; ADR-019 I.2).
 
 use std::fmt;
 
@@ -85,8 +87,31 @@ impl fmt::Debug for ObjectId {
 
 /// Identifies a transaction or Level 0 attempt (ADR-006). Allocation chunks are labelled with
 /// the attempt that was current when they were opened (hook 11).
+///
+/// **One attempt, not one transaction** (ADR-019 A.1): every attempt of `Transaction atomic:` —
+/// a retry included (§16.5) — draws a fresh id from the session's counter, which starts at
+/// [`AttemptId::FIRST`] because `TxLocked(0)` stays the ordinary writer's pseudo-attempt in an
+/// orec (`mt_authority::shared::write_cell`; ADR-011's slice-2 notes). A transaction's *age* is
+/// the id of its first attempt, kept across its retries; unique among live transactions, it is
+/// what a commit writes into the orecs it locks (`TxLocked(age)`), so that a competing commit can
+/// read the holder's age (older wins, ADR-019 B.9). Ids stay below [`AttemptId::LIMIT`], the
+/// payload of an orec.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AttemptId(pub u64);
+
+impl AttemptId {
+    /// The first id a session issues: 1, since 0 is the ordinary writer's pseudo-attempt.
+    pub const FIRST: AttemptId = AttemptId(1);
+    /// One past the largest id: 2⁶⁰, the payload width of an orec (a SmallInteger's 62 bits less
+    /// two state bits; `mt_authority::shared::Orec::PAYLOAD_BITS`).
+    pub const LIMIT: u64 = 1 << 60;
+
+    /// Whether the id can be written into an orec: at least [`FIRST`](Self::FIRST), below
+    /// [`LIMIT`](Self::LIMIT).
+    pub const fn is_valid(self) -> bool {
+        self.0 >= Self::FIRST.0 && self.0 < Self::LIMIT
+    }
+}
 
 /// Identifies a worker: the owner of one allocation handle, one identity-hash stream and one
 /// object-ID block (ADR-001). Never exposed to Smalltalk code (ADR-006 hook 10).
@@ -352,6 +377,41 @@ impl ScopeIdx {
     }
 }
 
+/// Index of an access queue (ADR-019 A.1, I.2; §4.14.2): the FIFO of the waiting accesses
+/// (`SharedReference >> awaitAt:`, `awaitAt:put:`) to one `SharedStorage` that a live ordinary
+/// grant suspends — a slot of the authority tables' queues plus the slot's generation, with the
+/// shape and packing of [`LeaseIdx`]. `WaitReason::Access` and a queued access's `AccessWait`
+/// frame carry it; a queue whose last waiter left is freed and its slot reused under the next
+/// generation, so a stale index names no queue (WS-A9.2 builds the queues).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AccessWaitIdx {
+    /// The queue's slot.
+    pub slot: u32,
+    /// The slot's generation when the queue was created.
+    pub generation: u32,
+}
+
+impl AccessWaitIdx {
+    /// The index of `slot` under generation `generation`.
+    pub const fn new(slot: u32, generation: u32) -> AccessWaitIdx {
+        AccessWaitIdx { slot, generation }
+    }
+
+    /// The SmallInteger payload, or `None` when a half exceeds [`INDEX_HALF_MAX`].
+    pub const fn pack(self) -> Option<i64> {
+        pack_index(self.slot, self.generation)
+    }
+
+    /// The index a payload written by [`pack`](Self::pack) denotes; `None` for a negative or
+    /// oversized value.
+    pub const fn unpack(packed: i64) -> Option<AccessWaitIdx> {
+        match unpack_index(packed) {
+            Some((slot, generation)) => Some(AccessWaitIdx { slot, generation }),
+            None => None,
+        }
+    }
+}
+
 /// A timer deadline in milliseconds on the executor's clock (ADR-011 B.3, `mt_sched::Clock`):
 /// the monotonic clock in parallel mode and under `manytalk run` and `manytalk serve`, a virtual
 /// clock that jumps to the earliest deadline when nothing is runnable and no service operation
@@ -408,7 +468,17 @@ mod tests {
                 "scope indices pack the same way"
             );
             assert_eq!(ScopeIdx::unpack(packed), Some(scope));
+            // ADR-019 A.1: access queues too.
+            let queue = AccessWaitIdx::new(slot, generation);
+            assert_eq!(
+                queue.pack(),
+                Some(packed),
+                "access queues pack the same way"
+            );
+            assert_eq!(AccessWaitIdx::unpack(packed), Some(queue));
         }
+        assert_eq!(AccessWaitIdx::new(0, INDEX_HALF_MAX + 1).pack(), None);
+        assert_eq!(AccessWaitIdx::unpack(-2), None);
         assert_eq!(LeaseIdx::new(INDEX_HALF_MAX + 1, 0).pack(), None);
         assert_eq!(ScopeIdx::unpack(-1), None);
         assert_ne!(
@@ -469,6 +539,23 @@ mod tests {
             Pid(u64::from(u32::MAX) + 1).as_small(),
             1 << 32,
             "past 32 bits"
+        );
+    }
+
+    #[test]
+    fn attempt_ids_start_at_one_and_fit_an_orec() {
+        // ADR-019 A.1: 0 is the ordinary writer's pseudo-attempt, 2^60 the orec payload.
+        assert_eq!(AttemptId::FIRST, AttemptId(1));
+        assert!(
+            !AttemptId(0).is_valid(),
+            "TxLocked(0) is the ordinary writer's"
+        );
+        assert!(AttemptId::FIRST.is_valid());
+        assert!(AttemptId(AttemptId::LIMIT - 1).is_valid());
+        assert!(!AttemptId(AttemptId::LIMIT).is_valid());
+        assert!(
+            AttemptId(2) > AttemptId::FIRST,
+            "ages order transactions, the older first"
         );
     }
 

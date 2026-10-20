@@ -2,7 +2,7 @@
 //! safepoints at sends and backward jumps (cancellation delivery), special-selector fast paths
 //! with ordinary-send fallback.
 
-use mt_authority::{AccessFault, Denied, read_slot, write_slot};
+use mt_authority::{AccessFault, Denied, Plain, read_slot, write_slot};
 use mt_bytecode::layout::{block, method};
 use mt_bytecode::{Instruction, SpecialSelector};
 use mt_core::Oop;
@@ -110,6 +110,7 @@ fn exec(
     let result: Result<Exec, VmError> = (|| match instruction {
         I::PushReceiverVariable(n) => {
             match read_slot(
+                &mut Plain,
                 &interp.authority,
                 &mut process.authority,
                 heap,
@@ -159,6 +160,7 @@ fn exec(
         I::PushGlobal(n) => {
             let binding = rt_slot(heap, frame.code, method::LITERALS_START + n as usize)?;
             match read_slot(
+                &mut Plain,
                 &interp.authority,
                 &mut process.authority,
                 heap,
@@ -203,6 +205,7 @@ fn exec(
             let pops = matches!(instruction, I::PopStoreReceiverVariable(_));
             let value = peek(process)?;
             match write_slot(
+                &mut Plain,
                 &interp.authority,
                 &mut process.authority,
                 heap,
@@ -296,6 +299,7 @@ fn exec(
             let value = peek(process)?;
             let binding = rt_slot(heap, frame.code, method::LITERALS_START + n as usize)?;
             match write_slot(
+                &mut Plain,
                 &interp.authority,
                 &mut process.authority,
                 heap,

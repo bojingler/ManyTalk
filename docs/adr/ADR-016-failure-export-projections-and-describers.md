@@ -380,6 +380,24 @@ Reporting allocation). SUnit, `Kernel-Tests`, both executors and the soak: `Refe
    identities like declared ones and are inherited like them; a kernel class may not declare its
    own.
 
+## Amendment (ADR-019 L: export at an abort boundary, 2026-10-20)
+
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20)
+amends this record for transactions. The describers' hook point (§4) is the abort boundary's
+interception, which M5 builds without describers: they stay off by default and unbuilt (ADR-019
+L.1). At an abort boundary, the encoder's projections read in the attempt's view — the exception's
+fields and owned payloads plainly, shared locations transactionally, its own redo first — and join
+its read set, so a read that cannot be made consistent retries the attempt instead of exporting;
+a completed value allocated inside the aborted attempt is copied out within the reporting limits,
+the copy being the value (a reference-free one needs no reference validation, §2); the
+allocations go outside the attempt's chunks with `AllocationClass::Reporting` (ADR-019 L.3).
+
+*Built in slice M5.0 (2026-10-20; ADR-019 "Implementation notes (M5.0)"):* the interfaces the
+boundary will call — `mt_interp::TxHooks { reserve_failure, export, reconstruct }` with
+`mt_interp::Export`, set by `mt_tx::install`, and `Recipient::AbortBoundary` with interim verdicts
+— and `AllocRequest::outside_attempt`. The export through the attempt's view is WS-X1's (X1.1,
+X1.2).
+
 ## Open questions
 
 - ~~The exact set of kernel projections (which streams, which views) is decided with the

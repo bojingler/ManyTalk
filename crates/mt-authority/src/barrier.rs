@@ -4,6 +4,18 @@
 //! Every function here is total: wrong formats and out-of-range indices are reported as
 //! [`AccessFault::NoSuchSlot`] instead of panicking, so reflection primitives can turn them
 //! into `SubscriptOutOfBounds` failures without a pre-check.
+//!
+//! **Generic over the access mode** since slice M5.0 (ADR-019 A.5, C.1): the slot, byte and word
+//! accessors take the mode as their first argument — `mode::Plain` in ordinary execution, an
+//! attempt's mode inside a transaction (WS-T1.1) — and, once the dispatch has admitted the
+//! access, hand the mode what it must see: the owned write about to happen
+//! ([`AccessMode::write_owned`], before the store) and every read and write of a region-0 slot
+//! ([`AccessMode::read_shared`], [`AccessMode::write_shared`], the store validated first). With
+//! `Plain` the code is what it was: the owned-write hook is empty, and a region-0 slot is one
+//! sequentially consistent load or store. Byte and word objects are read plainly in every
+//! region, as before, and their writes go through `write_owned` (D.1's units; WS-T2.2 and
+//! WS-A9.4 bring shared byte and word units under their orecs). The trusted accessors bypass the
+//! mode; ADR-019 C.11's audit (WS-T1.4) decides their call sites.
 
 use mt_core::layout::IMAGE_SHARED_TAG;
 use mt_core::{Format, Oop, Tag};
@@ -12,7 +24,9 @@ use mt_heap::Heap;
 use crate::boundary::{self, Mode, Recipient, Violation};
 use crate::context::{Access, AuthorityContext};
 use crate::grants::{SlotProbe, Verdict};
+use crate::mode::{AccessMode, ModeFault};
 use crate::shared_tables::SharedTables;
+use crate::tm::Location;
 
 /// A token proving that the caller is a trusted runtime path (a primitive implementation or
 /// the interpreter reading its own structures). Application-level accesses never hold one, so
@@ -54,6 +68,13 @@ pub enum AccessFault {
     /// A store into shared storage (region 0) of a value that may not be shared (§4.9, §7;
     /// ADR-011 E.3): the corpus signals `BoundaryViolation`; nothing was stored.
     Boundary(Violation),
+    /// Authority present but suspended by a live ordinary grant (§4.11.3, §4.15.6; ADR-019 I.1):
+    /// the access would be admitted with every live ordinary grant removed — the owner's or a
+    /// holder's alias into a footprint lent exclusively to another holder, a write under a
+    /// read-only grant, an access to a `SharedStorage` a grant suspends. The interpreter signals
+    /// `AccessSuspended`, a subclass of `OwnershipError` that every `OwnershipError` handler
+    /// receives (F-34.3-215). Declared by slice M5.0; the verdicts that answer it are WS-A9.1's.
+    Suspended,
 }
 
 /// The outcome of a barrier miss.
@@ -185,6 +206,12 @@ pub enum Resolution {
     /// must first pass `boundary::validate(.., Recipient::Owner(domain), ..)`; immediates and
     /// reference-free values pass at once, and bytes and words store no reference.
     ValidateStores(crate::tables::Domain),
+    /// An object of a shared region of ordinary objects (§4.14.5; ADR-019 J.3): every slot is a
+    /// shared location, so the primitive reads and writes the object slot by slot through the
+    /// mode (`AccessMode::read_shared`, `write_shared`), never in bulk, and every reference it
+    /// stores must first pass `Recipient::Shared` (J.4). Declared by slice M5.0; WS-A9.4 answers
+    /// it and audits the callers of [`resolve_object`].
+    Shared,
 }
 
 /// The shared branch of the barrier for writes (ADR-011 E.3): a value stored into a region-0
@@ -331,12 +358,32 @@ pub fn validate_store(
             boundary::validate_store_into(heap, tables, value, domain, target)
                 .map_err(AccessFault::Boundary)
         }
+        // ADR-019 J.4: a store into a shared region's object is validated for repeated sharing.
+        Resolution::Shared => shared_store_check(tables, heap, value),
     }
 }
 
-/// Reads oop slot `index` of `oop` with the authority of `ctx` (bytecode fast path).
+/// The barrier's outcome for a mode's refusal (ADR-019 A.5). `Plain` refuses no slot access, so
+/// in ordinary execution none of these arms is reached. A conflict re-executes the instruction as
+/// a refill does: provisional until the slices that let a slot access conflict — region 0 under
+/// its orecs, WS-T2.2 — settle how the step meets the attempt's retry (round 1 makes region-0
+/// slot reads inside an attempt plain loads, ADR-019 R).
 #[inline]
-pub fn read_slot(
+fn denied(fault: ModeFault) -> Denied {
+    match fault {
+        ModeFault::Access(f) => Denied::Fault(f),
+        // A cell is no slot: the barrier never names one.
+        ModeFault::Cell(_) => Denied::Fault(AccessFault::NoSuchSlot),
+        ModeFault::Conflict(_) => Denied::Retry,
+    }
+}
+
+/// Reads oop slot `index` of `oop` with the authority of `ctx` in `mode` (bytecode fast path).
+/// A region-0 slot is a shared location the mode reads (ADR-019 D.2, D.7); any other admitted
+/// slot is a plain load in every mode.
+#[inline]
+pub fn read_slot<M: AccessMode>(
+    mode: &mut M,
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     heap: &Heap,
@@ -356,16 +403,24 @@ pub fn read_slot(
     dispatch(tables, ctx, tag, Access::Read, Some(at))?;
     if tag.0 == IMAGE_SHARED_TAG {
         // Region 0 is shared storage (`var` class variables, class-side cells, `#globals`
-        // instances): one sequentially consistent load, as every shared access (§3.3–3.4,
-        // ADR-015 §1).
-        return Ok(heap.slot_seqcst(oop, index));
+        // instances): with `Plain` one sequentially consistent load, as every shared access
+        // (§3.3–3.4, ADR-015 §1).
+        let location = Location::Slot {
+            object: oop,
+            slot: index,
+        };
+        return mode.read_shared(tables, heap, location).map_err(denied);
     }
     Ok(heap.slot(oop, index))
 }
 
-/// Writes oop slot `index` of `oop` with the authority of `ctx` (bytecode fast path).
+/// Writes oop slot `index` of `oop` with the authority of `ctx` in `mode` (bytecode fast path).
+/// A region-0 slot is a shared location: the value is validated for repeated sharing, then the
+/// mode writes it (ADR-019 D.2, D.4); any other admitted slot is told to the mode as an owned
+/// write about to happen (C.2) and stored.
 #[inline]
-pub fn write_slot(
+pub fn write_slot<M: AccessMode>(
+    mode: &mut M,
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     heap: &Heap,
@@ -384,32 +439,42 @@ pub fn write_slot(
         value: Some(value),
     };
     dispatch(tables, ctx, tag, Access::Write, Some(at))?;
+    let location = Location::Slot {
+        object: oop,
+        slot: index,
+    };
     if tag.0 == IMAGE_SHARED_TAG {
         shared_store_check(tables, heap, value).map_err(Denied::Fault)?;
-        heap.set_slot_seqcst(oop, index, value);
-        return Ok(());
+        return mode
+            .write_shared(tables, heap, location, value)
+            .map_err(denied);
     }
+    mode.write_owned(heap, location).map_err(denied)?;
     heap.set_slot(oop, index, value);
     Ok(())
 }
 
 /// [`read_slot`] for primitives: a miss is resolved inline instead of being reported.
-pub fn read_slot_resolving(
+pub fn read_slot_resolving<M: AccessMode>(
+    mode: &mut M,
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     heap: &Heap,
     oop: Oop,
     index: usize,
 ) -> Result<Oop, AccessFault> {
-    match read_slot(tables, ctx, heap, oop, index) {
+    match read_slot(mode, tables, ctx, heap, oop, index) {
         Ok(v) => Ok(v),
-        Err(Denied::Retry) => read_slot(tables, ctx, heap, oop, index).map_err(fault_after_refill),
+        Err(Denied::Retry) => {
+            read_slot(mode, tables, ctx, heap, oop, index).map_err(fault_after_refill)
+        }
         Err(Denied::Fault(f)) => Err(f),
     }
 }
 
 /// [`write_slot`] for primitives: a miss is resolved inline instead of being reported.
-pub fn write_slot_resolving(
+pub fn write_slot_resolving<M: AccessMode>(
+    mode: &mut M,
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     heap: &mut Heap,
@@ -417,10 +482,10 @@ pub fn write_slot_resolving(
     index: usize,
     value: Oop,
 ) -> Result<(), AccessFault> {
-    match write_slot(tables, ctx, heap, oop, index, value) {
+    match write_slot(mode, tables, ctx, heap, oop, index, value) {
         Ok(()) => Ok(()),
         Err(Denied::Retry) => {
-            write_slot(tables, ctx, heap, oop, index, value).map_err(fault_after_refill)
+            write_slot(mode, tables, ctx, heap, oop, index, value).map_err(fault_after_refill)
         }
         Err(Denied::Fault(f)) => Err(f),
     }
@@ -435,8 +500,10 @@ fn fault_after_refill(d: Denied) -> AccessFault {
     }
 }
 
-/// Reads byte `index` of a byte object with the authority of `ctx`.
-pub fn read_byte(
+/// Reads byte `index` of a byte object with the authority of `ctx` in `mode` (a plain load in
+/// every mode and region, as before slice M5.0).
+pub fn read_byte<M: AccessMode>(
+    _mode: &mut M,
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     heap: &Heap,
@@ -456,8 +523,10 @@ pub fn read_byte(
     Ok(heap.byte(oop, index))
 }
 
-/// Writes byte `index` of a byte object with the authority of `ctx`.
-pub fn write_byte(
+/// Writes byte `index` of a byte object with the authority of `ctx` in `mode`: the mode is told
+/// that the byte's 64-bit unit is about to change (ADR-019 C.2, D.1), then the byte is stored.
+pub fn write_byte<M: AccessMode>(
+    mode: &mut M,
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     heap: &mut Heap,
@@ -475,12 +544,16 @@ pub fn write_byte(
         value: None,
     };
     dispatch(tables, ctx, heap.tag(oop), Access::Write, Some(at))?;
+    mode.write_owned(heap, Location::byte_unit(oop, index))
+        .map_err(denied)?;
     heap.set_byte(oop, index, value);
     Ok(())
 }
 
-/// Reads word `index` of a word object with the authority of `ctx`.
-pub fn read_word(
+/// Reads word `index` of a word object with the authority of `ctx` in `mode` (a plain load in
+/// every mode and region, as before slice M5.0).
+pub fn read_word<M: AccessMode>(
+    _mode: &mut M,
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     heap: &Heap,
@@ -500,8 +573,10 @@ pub fn read_word(
     Ok(heap.word(oop, index))
 }
 
-/// Writes word `index` of a word object with the authority of `ctx`.
-pub fn write_word(
+/// Writes word `index` of a word object with the authority of `ctx` in `mode`: the mode is told
+/// that the word is about to change (ADR-019 C.2), then it is stored.
+pub fn write_word<M: AccessMode>(
+    mode: &mut M,
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     heap: &mut Heap,
@@ -519,12 +594,19 @@ pub fn write_word(
         value: None,
     };
     dispatch(tables, ctx, heap.tag(oop), Access::Write, Some(at))?;
+    let location = Location::Slot {
+        object: oop,
+        slot: index,
+    };
+    mode.write_owned(heap, location).map_err(denied)?;
     heap.set_word(oop, index, value);
     Ok(())
 }
 
-/// The whole byte content of a byte object with the authority of `ctx` (string primitives).
-pub fn read_bytes<'h>(
+/// The whole byte content of a byte object with the authority of `ctx` in `mode` (string
+/// primitives; a plain read in every mode and region, as before slice M5.0).
+pub fn read_bytes<'h, M: AccessMode>(
+    _mode: &mut M,
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     heap: &'h Heap,
@@ -679,6 +761,7 @@ pub fn bytes_trusted(heap: &Heap, oop: Oop, _: Trusted) -> Result<&[u8], AccessF
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mode::Plain;
     use crate::tables::{Domain, SubdivisionId};
     use mt_core::{AllocationClass, Branch, ClassIndex, WorkerId};
     use mt_heap::{AllocRequest, HeapConfig, RootSet};
@@ -727,14 +810,17 @@ mod tests {
         let owned = object(&mut heap, &mut roots, ca.home_tag(), Format::Pointers, 2);
         let one = Oop::small_integer(1).unwrap();
         // 1. completed value: reads succeed, writes are immutable.
-        assert_eq!(read_slot(&tables, &mut ca, &heap, value, 0), Ok(nil));
         assert_eq!(
-            write_slot(&tables, &mut ca, &heap, value, 0, one),
+            read_slot(&mut Plain, &tables, &mut ca, &heap, value, 0),
+            Ok(nil)
+        );
+        assert_eq!(
+            write_slot(&mut Plain, &tables, &mut ca, &heap, value, 0, one),
             Err(Denied::Fault(AccessFault::Immutable))
         );
         // 2. runtime-protected: ownership error from application code, fine when trusted.
         assert_eq!(
-            read_slot(&tables, &mut ca, &heap, runtime, 0),
+            read_slot(&mut Plain, &tables, &mut ca, &heap, runtime, 0),
             Err(Denied::Fault(AccessFault::Ownership))
         );
         let t = Trusted::primitive();
@@ -768,66 +854,100 @@ mod tests {
         );
         // 3. image-shared: plain access, no cache involvement; a store is boundary validated
         //    (ADR-011 E.3): an owned object is refused and the slot keeps its contents.
-        assert_eq!(write_slot(&tables, &mut ca, &heap, shared, 1, one), Ok(()));
-        assert_eq!(read_slot(&tables, &mut ca, &heap, shared, 1), Ok(one));
+        assert_eq!(
+            write_slot(&mut Plain, &tables, &mut ca, &heap, shared, 1, one),
+            Ok(())
+        );
+        assert_eq!(
+            read_slot(&mut Plain, &tables, &mut ca, &heap, shared, 1),
+            Ok(one)
+        );
         assert!(!ca.permits(Tag(IMAGE_SHARED_TAG), Access::Read));
         let owned_for_store = object(&mut heap, &mut roots, ca.home_tag(), Format::Pointers, 1);
         assert_eq!(
-            write_slot(&tables, &mut ca, &heap, shared, 1, owned_for_store),
+            write_slot(
+                &mut Plain,
+                &tables,
+                &mut ca,
+                &heap,
+                shared,
+                1,
+                owned_for_store
+            ),
             Err(Denied::Fault(AccessFault::Boundary(
                 Violation::ProcessOwned { tag: ca.home_tag() }
             )))
         );
-        assert_eq!(read_slot(&tables, &mut ca, &heap, shared, 1), Ok(one));
         assert_eq!(
-            write_slot_resolving(&tables, &mut ca, &mut heap, shared, 1, owned_for_store),
+            read_slot(&mut Plain, &tables, &mut ca, &heap, shared, 1),
+            Ok(one)
+        );
+        assert_eq!(
+            write_slot_resolving(
+                &mut Plain,
+                &tables,
+                &mut ca,
+                &mut heap,
+                shared,
+                1,
+                owned_for_store
+            ),
             Err(AccessFault::Boundary(Violation::ProcessOwned {
                 tag: ca.home_tag()
             }))
         );
         assert_eq!(
-            write_slot(&tables, &mut ca, &heap, shared, 1, value),
+            write_slot(&mut Plain, &tables, &mut ca, &heap, shared, 1, value),
             Ok(()),
             "a read-only object of literals is shareable"
         );
         assert_eq!(
-            write_slot(&tables, &mut ca, &heap, shared, 1, shared),
+            write_slot(&mut Plain, &tables, &mut ca, &heap, shared, 1, shared),
             Ok(()),
             "a shared object is shareable"
         );
-        assert_eq!(write_slot(&tables, &mut ca, &heap, shared, 1, one), Ok(()));
+        assert_eq!(
+            write_slot(&mut Plain, &tables, &mut ca, &heap, shared, 1, one),
+            Ok(())
+        );
         // 4. private region: miss → refill → retry → hit.
         assert_eq!(
-            read_slot(&tables, &mut ca, &heap, owned, 0),
+            read_slot(&mut Plain, &tables, &mut ca, &heap, owned, 0),
             Err(Denied::Retry)
         );
         assert!(ca.permits(ca.home_tag(), Access::Read));
         assert!(!ca.permits(ca.home_tag(), Access::Write));
-        assert_eq!(read_slot(&tables, &mut ca, &heap, owned, 0), Ok(nil));
         assert_eq!(
-            write_slot(&tables, &mut ca, &heap, owned, 0, one),
+            read_slot(&mut Plain, &tables, &mut ca, &heap, owned, 0),
+            Ok(nil)
+        );
+        assert_eq!(
+            write_slot(&mut Plain, &tables, &mut ca, &heap, owned, 0, one),
             Err(Denied::Retry)
         );
-        assert_eq!(write_slot(&tables, &mut ca, &heap, owned, 0, one), Ok(()));
+        assert_eq!(
+            write_slot(&mut Plain, &tables, &mut ca, &heap, owned, 0, one),
+            Ok(())
+        );
         // A foreign process is denied before touching contents, and nothing is cached.
         assert_eq!(
-            read_slot(&tables, &mut cb, &heap, owned, 0),
+            read_slot(&mut Plain, &tables, &mut cb, &heap, owned, 0),
             Err(Denied::Fault(AccessFault::Ownership))
         );
         assert!(!cb.permits(ca.home_tag(), Access::Read));
         // Resolving variants for primitives.
         assert_eq!(
-            read_slot_resolving(&tables, &mut cb, &heap, owned, 0),
+            read_slot_resolving(&mut Plain, &tables, &mut cb, &heap, owned, 0),
             Err(AccessFault::Ownership)
         );
         let mut cb2 = cb.clone();
         let owned_b = object(&mut heap, &mut roots, cb.home_tag(), Format::Pointers, 1);
         assert_eq!(
-            write_slot_resolving(&tables, &mut cb2, &mut heap, owned_b, 0, one),
+            write_slot_resolving(&mut Plain, &tables, &mut cb2, &mut heap, owned_b, 0, one),
             Ok(())
         );
         assert_eq!(
-            read_slot_resolving(&tables, &mut cb, &heap, owned_b, 0),
+            read_slot_resolving(&mut Plain, &tables, &mut cb, &heap, owned_b, 0),
             Ok(one)
         );
         assert_eq!(
@@ -840,11 +960,11 @@ mod tests {
         );
         // Physical checks are total.
         assert_eq!(
-            read_slot(&tables, &mut ca, &heap, owned, 2),
+            read_slot(&mut Plain, &tables, &mut ca, &heap, owned, 2),
             Err(Denied::Fault(AccessFault::NoSuchSlot))
         );
         assert_eq!(
-            read_slot(&tables, &mut ca, &heap, one, 0),
+            read_slot(&mut Plain, &tables, &mut ca, &heap, one, 0),
             Err(Denied::Fault(AccessFault::NoSuchSlot))
         );
         assert_eq!(
@@ -872,42 +992,51 @@ mod tests {
             oop
         };
         assert_eq!(
-            write_byte(&tables, &mut ca, &mut heap, bytes, 1, 7),
+            write_byte(&mut Plain, &tables, &mut ca, &mut heap, bytes, 1, 7),
             Err(Denied::Retry)
         );
-        assert_eq!(write_byte(&tables, &mut ca, &mut heap, bytes, 1, 7), Ok(()));
-        assert_eq!(read_byte(&tables, &mut ca, &heap, bytes, 1), Ok(7));
         assert_eq!(
-            read_bytes(&tables, &mut ca, &heap, bytes),
+            write_byte(&mut Plain, &tables, &mut ca, &mut heap, bytes, 1, 7),
+            Ok(())
+        );
+        assert_eq!(
+            read_byte(&mut Plain, &tables, &mut ca, &heap, bytes, 1),
+            Ok(7)
+        );
+        assert_eq!(
+            read_bytes(&mut Plain, &tables, &mut ca, &heap, bytes),
             Ok(&[0u8, 7, 0][..])
         );
         assert_eq!(
-            read_byte(&tables, &mut ca, &heap, bytes, 3),
+            read_byte(&mut Plain, &tables, &mut ca, &heap, bytes, 3),
             Err(Denied::Fault(AccessFault::NoSuchSlot))
         );
         assert_eq!(
-            read_byte(&tables, &mut cb, &heap, bytes, 0),
+            read_byte(&mut Plain, &tables, &mut cb, &heap, bytes, 0),
             Err(Denied::Fault(AccessFault::Ownership))
         );
         assert_eq!(
-            write_word(&tables, &mut ca, &mut heap, words, 0, 42),
+            write_word(&mut Plain, &tables, &mut ca, &mut heap, words, 0, 42),
             Ok(())
         );
-        assert_eq!(read_word(&tables, &mut ca, &heap, words, 0), Ok(42));
         assert_eq!(
-            read_word(&tables, &mut ca, &heap, bytes, 0),
+            read_word(&mut Plain, &tables, &mut ca, &heap, words, 0),
+            Ok(42)
+        );
+        assert_eq!(
+            read_word(&mut Plain, &tables, &mut ca, &heap, bytes, 0),
             Err(Denied::Fault(AccessFault::NoSuchSlot))
         );
         assert_eq!(
-            read_bytes(&tables, &mut ca, &heap, words),
+            read_bytes(&mut Plain, &tables, &mut ca, &heap, words),
             Err(Denied::Fault(AccessFault::NoSuchSlot))
         );
         assert_eq!(
-            read_bytes(&tables, &mut cb, &heap, value_bytes),
+            read_bytes(&mut Plain, &tables, &mut cb, &heap, value_bytes),
             Ok(&b"hi"[..])
         );
         assert_eq!(
-            write_byte(&tables, &mut ca, &mut heap, value_bytes, 0, 1),
+            write_byte(&mut Plain, &tables, &mut ca, &mut heap, value_bytes, 0, 1),
             Err(Denied::Fault(AccessFault::Immutable))
         );
         assert_eq!(
@@ -925,15 +1054,15 @@ mod tests {
         );
         assert_eq!(bytes_trusted(&heap, words, t), Err(AccessFault::NoSuchSlot));
         assert_eq!(
-            read_word(&tables, &mut ca, &heap, words, 5),
+            read_word(&mut Plain, &tables, &mut ca, &heap, words, 5),
             Err(Denied::Fault(AccessFault::NoSuchSlot))
         );
         assert_eq!(
-            write_word(&tables, &mut cb, &mut heap, words, 0, 1),
+            write_word(&mut Plain, &tables, &mut cb, &mut heap, words, 0, 1),
             Err(Denied::Fault(AccessFault::Ownership))
         );
         assert_eq!(
-            write_byte(&tables, &mut ca, &mut heap, words, 0, 1),
+            write_byte(&mut Plain, &tables, &mut ca, &mut heap, words, 0, 1),
             Err(Denied::Fault(AccessFault::NoSuchSlot))
         );
     }
@@ -972,7 +1101,7 @@ mod tests {
         }];
         // The owner's verdict was cached before the grant; acceptance flushes it (B.3).
         assert_eq!(
-            write_slot_resolving(&tables, &mut owner, &mut heap, lent, 0, nil),
+            write_slot_resolving(&mut Plain, &tables, &mut owner, &mut heap, lent, 0, nil),
             Ok(())
         );
         {
@@ -983,30 +1112,36 @@ mod tests {
         owner.flush();
         child.leases.push(lease);
         assert_eq!(
-            read_slot_resolving(&tables, &mut owner, &heap, lent, 0),
+            read_slot_resolving(&mut Plain, &tables, &mut owner, &heap, lent, 0),
             Err(AccessFault::Ownership),
             "the owner's retained alias faults (§4.15.6)"
         );
         assert_eq!(
-            read_slot_resolving(&tables, &mut owner, &heap, kept, 0),
+            read_slot_resolving(&mut Plain, &tables, &mut owner, &heap, kept, 0),
             Ok(nil)
         );
         // The holder: a read verdict is cached ...
         assert_eq!(
-            read_slot(&tables, &mut child, &heap, lent, 0),
+            read_slot(&mut Plain, &tables, &mut child, &heap, lent, 0),
             Err(Denied::Retry)
         );
         assert!(child.permits(sub.tag(), Access::Read));
-        assert_eq!(read_slot(&tables, &mut child, &heap, lent, 0), Ok(nil));
+        assert_eq!(
+            read_slot(&mut Plain, &tables, &mut child, &heap, lent, 0),
+            Ok(nil)
+        );
         // ... a write never is: each one is validated.
         assert_eq!(
-            write_slot(&tables, &mut child, &heap, lent, 1, kept),
+            write_slot(&mut Plain, &tables, &mut child, &heap, lent, 1, kept),
             Ok(())
         );
         assert!(!child.permits(sub.tag(), Access::Write));
-        assert_eq!(read_slot(&tables, &mut child, &heap, lent, 1), Ok(kept));
         assert_eq!(
-            write_slot(&tables, &mut child, &heap, lent, 0, private),
+            read_slot(&mut Plain, &tables, &mut child, &heap, lent, 1),
+            Ok(kept)
+        );
+        assert_eq!(
+            write_slot(&mut Plain, &tables, &mut child, &heap, lent, 0, private),
             Err(Denied::Fault(AccessFault::Boundary(
                 Violation::ProcessOwned {
                     tag: child.home_tag()
@@ -1015,12 +1150,15 @@ mod tests {
             "a reference into the writer's own region never enters borrowed storage"
         );
         assert_eq!(
-            read_slot(&tables, &mut child, &heap, lent, 0),
+            read_slot(&mut Plain, &tables, &mut child, &heap, lent, 0),
             Ok(nil),
             "unchanged"
         );
         let one = Oop::small_integer(1).unwrap();
-        assert_eq!(write_slot(&tables, &mut child, &heap, lent, 0, one), Ok(()));
+        assert_eq!(
+            write_slot(&mut Plain, &tables, &mut child, &heap, lent, 0, one),
+            Ok(())
+        );
         // Bulk access by a primitive: reads plain, writes validated per reference.
         assert_eq!(
             resolve_object(&tables, &mut child, &heap, lent, Access::Read),
@@ -1046,11 +1184,11 @@ mod tests {
         assert!(tables.write().remove_grant(lease).is_some());
         child.flush();
         assert_eq!(
-            read_slot_resolving(&tables, &mut owner, &heap, lent, 0),
+            read_slot_resolving(&mut Plain, &tables, &mut owner, &heap, lent, 0),
             Ok(one)
         );
         assert_eq!(
-            read_slot_resolving(&tables, &mut child, &heap, lent, 0),
+            read_slot_resolving(&mut Plain, &tables, &mut child, &heap, lent, 0),
             Err(AccessFault::Ownership)
         );
         assert_eq!(
@@ -1103,7 +1241,7 @@ mod tests {
             .unwrap();
         // The owner's write verdict was cached before; acceptance flushes it.
         assert_eq!(
-            write_slot_resolving(&tables, &mut owner, &mut heap, array, 0, one),
+            write_slot_resolving(&mut Plain, &tables, &mut owner, &mut heap, array, 0, one),
             Ok(())
         );
         let mut requests = vec![
@@ -1119,28 +1257,34 @@ mod tests {
         owner.flush();
         child.leases.extend(leases);
         // The owner: outside the lent slots, every access proceeds at once and nothing is cached.
-        assert_eq!(read_slot(&tables, &mut owner, &heap, array, 0), Ok(one));
         assert_eq!(
-            write_slot(&tables, &mut owner, &heap, array, 3, one),
+            read_slot(&mut Plain, &tables, &mut owner, &heap, array, 0),
+            Ok(one)
+        );
+        assert_eq!(
+            write_slot(&mut Plain, &tables, &mut owner, &heap, array, 3, one),
             Ok(())
         );
         assert!(!owner.permits(tag, Access::Read) && !owner.permits(tag, Access::Write));
         assert_eq!(
-            read_slot(&tables, &mut owner, &heap, array, 1),
+            read_slot(&mut Plain, &tables, &mut owner, &heap, array, 1),
             Err(Denied::Fault(AccessFault::Ownership))
         );
         assert_eq!(
-            read_slot(&tables, &mut owner, &heap, other, 1),
+            read_slot(&mut Plain, &tables, &mut owner, &heap, other, 1),
             Ok(nil),
             "another object"
         );
-        assert_eq!(read_byte(&tables, &mut owner, &heap, bytes, 3), Ok(0));
         assert_eq!(
-            read_byte(&tables, &mut owner, &heap, bytes, 1),
+            read_byte(&mut Plain, &tables, &mut owner, &heap, bytes, 3),
+            Ok(0)
+        );
+        assert_eq!(
+            read_byte(&mut Plain, &tables, &mut owner, &heap, bytes, 1),
             Err(Denied::Fault(AccessFault::Ownership))
         );
         assert_eq!(
-            read_bytes(&tables, &mut owner, &heap, bytes),
+            read_bytes(&mut Plain, &tables, &mut owner, &heap, bytes),
             Err(Denied::Fault(AccessFault::Ownership)),
             "a whole-object read over a lent byte"
         );
@@ -1159,25 +1303,28 @@ mod tests {
         );
         // The holder: the lent slots only, writes validated.
         assert_eq!(
-            write_slot(&tables, &mut child, &heap, array, 2, one),
+            write_slot(&mut Plain, &tables, &mut child, &heap, array, 2, one),
             Ok(())
         );
-        assert_eq!(read_slot(&tables, &mut child, &heap, array, 2), Ok(one));
         assert_eq!(
-            read_slot(&tables, &mut child, &heap, array, 0),
+            read_slot(&mut Plain, &tables, &mut child, &heap, array, 2),
+            Ok(one)
+        );
+        assert_eq!(
+            read_slot(&mut Plain, &tables, &mut child, &heap, array, 0),
             Err(Denied::Fault(AccessFault::Ownership))
         );
         let private = object(&mut heap, &mut roots, child.home_tag(), Format::Pointers, 0);
         assert!(matches!(
-            write_slot(&tables, &mut child, &heap, array, 1, private),
+            write_slot(&mut Plain, &tables, &mut child, &heap, array, 1, private),
             Err(Denied::Fault(AccessFault::Boundary(_)))
         ));
         assert_eq!(
-            write_byte(&tables, &mut child, &mut heap, bytes, 1, 7),
+            write_byte(&mut Plain, &tables, &mut child, &mut heap, bytes, 1, 7),
             Ok(())
         );
         assert_eq!(
-            write_byte(&tables, &mut child, &mut heap, bytes, 2, 7),
+            write_byte(&mut Plain, &tables, &mut child, &mut heap, bytes, 2, 7),
             Err(Denied::Fault(AccessFault::Ownership))
         );
         assert!(!child.permits(tag, Access::Read));
@@ -1193,10 +1340,13 @@ mod tests {
             t.remove_grant(leases[1]);
         }
         assert_eq!(
-            read_slot(&tables, &mut owner, &heap, array, 2),
+            read_slot(&mut Plain, &tables, &mut owner, &heap, array, 2),
             Err(Denied::Retry)
         );
-        assert_eq!(read_slot(&tables, &mut owner, &heap, array, 2), Ok(one));
+        assert_eq!(
+            read_slot(&mut Plain, &tables, &mut owner, &heap, array, 2),
+            Ok(one)
+        );
         assert!(owner.permits(tag, Access::Read));
     }
 }

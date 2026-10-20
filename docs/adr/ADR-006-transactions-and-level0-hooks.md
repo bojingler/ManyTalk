@@ -297,6 +297,42 @@ follows only if the measurement shows false sharing; the reserved failure replac
 `MinimalFailure` in every checkpoint (L.7); the read-set datum waits for M6's witnesses. "Closed
 children" stays M6's and "Level 0 staging" M8's.
 
+## Amendment (ADR-019: the completion of this design, 2026-10-20)
+
+The owner decided ADR-019's questions on 2026-10-20 (roadmap D32, D33), so its proposals for this
+record stand as amendments, to be built by M5's streams:
+
+- **Hook 3's remainder**, the abort boundary's interception, is §18.1's rule as revised: an
+  exception that no handler inside the transaction accepts crosses the boundary, but a `Warning`
+  or `Notification` stays inside unless a handler there forwards it (ADR-019 L.1).
+- **"TL2-hybrid transactional memory"** is completed by ADR-019 D: a read-version extension that
+  samples the clock before it revalidates (D.3), a commit releasing `Unlocked(max(wv, v + 1))`
+  (D.5), stripes for every shared location but `SharedStorage` cells and `var` bindings — whose
+  inline orec WS-T2.0's measurement chose (D.1) —, and a lock-free read-only commit. **"Failure
+  export"** is completed by L.
+- **Open question 1**: wait on the grant, with `pending_external` blocking re-grants (F.3).
+  **Question 4**: one clock ticking at writing commits until D.8's measurement decides. **Question
+  2** is M6's: M5 has no closed children, and whole-attempt retry is its only recovery (B.6).
+  **Question 3** is decided by the specification: §3.4.1 lists mutable global and class-side
+  bindings as shared storage with conflict detection and validation, and §4.9.1 publishes a
+  write-once binding's first store with the transaction (D.7).
+- "Reference mode: one global mutex" is superseded: one TM runs in both executors (E). Hook 4 is
+  replaced by C.1's modes. Hook 1's padding of class-side state follows only if a corpus workload
+  shows the false sharing WS-T2.0 measured (D.1). "`MinimalFailure` lives in every checkpoint" is
+  replaced by the reserved failure, filled with the packed minimal record when export cannot
+  allocate (L.7). A read-set entry records `(location, v)`; the datum M6's witnesses need joins it
+  in M6 (B.11). Hook 11's chunks are attached per quantum, so they follow the process (B.8).
+- Closed children stay M6's, Level 0 M8's.
+
+*Built in slice M5.0 (2026-10-20; ADR-019 "Implementation notes (M5.0)"):* the vocabulary the
+streams build on — `AttemptId` as one attempt's id with the session counter from 1 (`TxLocked(0)`
+stays the ordinary writer's), the attempt record and the boundary frame (hook 3's epoch is
+`Attempt.epoch`), the modes (`Plain`, the barrier generic over it), `mt_authority::tm`'s types,
+the striped orec table, `AllocRequest::outside_attempt` (hook 11's committed frame), the
+primitives' transaction classes (hook 9's effect gate, H), `TxHooks` and the corpus skeletons.
+The day-one store hook of hook 4 (`Interpreter::epoch_store_hook`) stays a no-op until WS-T1.1's
+mode replaces it; `GVC` is never advanced before WS-T2.1's commit.
+
 ## Open questions (decision queue items 6–8, plus the commit clock)
 
 *Assigned to M5's design round (acceptance review, 2026-10-18); the defaults below apply until

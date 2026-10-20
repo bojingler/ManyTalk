@@ -4,7 +4,12 @@
 //! (§8.11), the preliminary shareability assessment of Companion §5, and the trusted failure
 //! encoder with its typed and descriptive delivery (§19.11); the actor primitives of ADR-017
 //! (`actors`); and since slice M4.0 the rows of structured execution of ADR-018 J
-//! (`structured`), each failing into its method body until its stream lands.
+//! (`structured`), each failing into its method body until its stream lands. Slice M5.0 (ADR-019
+//! A.5, A.7, O; §4.14.2, §4.14.5, §16) routes `sharedAt` and `sharedAtPut` through the access mode
+//! (`mt_authority::AccessMode`, `Plain` in ordinary execution: unchanged behaviour) and registers
+//! the waiting forms `sharedAwaitAt` and `sharedAwaitAtPut` and the shared-region rows
+//! `sharedRegionCreate` and `sharedRegionControl` failing into their bodies (WS-A9.2, WS-A9.4);
+//! every row carries its transaction class (`PrimitiveEntry::tx`, H.2).
 //!
 //! Specification: §4.9 (globals are shared managed storage), §4.14 (minimum shared-storage
 //! protocol), §4.17–4.20 (transfer units, endpoints, claim, abandonment), §7 (boundary
@@ -64,9 +69,9 @@ mod shared;
 mod transfer;
 
 use mt_bytecode::EffectCategory as E;
-use mt_interp::Interpreter;
 use mt_interp::primitives::PrimFn;
 pub use mt_interp::primitives::{PrimCall, PrimResult, PrimitiveEntry};
+use mt_interp::{Interpreter, TxClass};
 
 /// Installs the facilities' half of settlement into `interp` (ADR-011 F.2, C.3): the trusted
 /// encoder that turns a child's unhandled exception into the `FailureDescription` its handle
@@ -77,20 +82,41 @@ pub fn install(interp: &mut Interpreter) {
 }
 
 const fn entry(name: &'static str, effect: E, fun: PrimFn) -> PrimitiveEntry {
-    PrimitiveEntry { name, effect, fun }
+    PrimitiveEntry::new(name, effect, fun)
+}
+
+/// A row of one of ADR-019 H.2's exceptions to its category's transaction class.
+const fn entry_tx(name: &'static str, effect: E, tx: TxClass, fun: PrimFn) -> PrimitiveEntry {
+    PrimitiveEntry::classified(name, effect, tx, fun)
 }
 
 /// The facility primitives (ADR-011 C.4), in `corpus/PRIMITIVES.md` order. The names are the
-/// `<primitive: #name>` symbols of the corpus; the effects are those of §30.1.
+/// `<primitive: #name>` symbols of the corpus; the effects are those of §30.1, the transaction
+/// classes those of ADR-019 H.2 (the category's, or the exception the row names).
 pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // Shared storage (§4.14; ADR-011 E)
-    entry(
+    entry_tx(
         "sharedStorageCreate",
         E::ManagedReadWrite,
+        TxClass::Forbidden,
         shared::storage_create,
     ),
     entry("sharedAt", E::ManagedReadWrite, shared::at),
     entry("sharedAtPut", E::ManagedReadWrite, shared::at_put),
+    // The waiting forms (ADR-019 I.2–I.3; slice M5.0: failing into their bodies until WS-A9.2).
+    // Inside an attempt they never wait: the at-once rule, else a retry (I.3).
+    entry_tx(
+        "sharedAwaitAt",
+        E::Suspension,
+        TxClass::Transactional,
+        shared::await_at,
+    ),
+    entry_tx(
+        "sharedAwaitAtPut",
+        E::Suspension,
+        TxClass::Transactional,
+        shared::await_at_put,
+    ),
     entry("sharedReadOnly", E::ManagedReadWrite, shared::read_only),
     entry("sharedSize", E::ImmutableRead, shared::size),
     entry("sharedMode", E::ImmutableRead, shared::mode),
@@ -103,7 +129,13 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("transferUnitDefine", E::Authority, transfer::unit_define),
     entry("transferUnitUnseal", E::Authority, transfer::unit_unseal),
     // Future observation (§9.2–9.3, §9.8; ADR-011 F.3)
-    entry("futureState", E::ProcessState, futures::future_state),
+    // ADR-019: a lifecycle observation of another execution (H.2).
+    entry_tx(
+        "futureState",
+        E::ProcessState,
+        TxClass::Forbidden,
+        futures::future_state,
+    ),
     entry("futureValue", E::Suspension, futures::future_value),
     entry("futureException", E::Suspension, futures::future_exception),
     entry(
@@ -113,21 +145,39 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     ),
     // The cancellation capability (§8.11.4–8.11.5) and the scheduling permission (§8.11.6)
     entry("taskCancellation", E::Authority, tasks::task_cancellation),
-    entry("taskPriority", E::ProcessState, tasks::task_priority),
-    entry("taskSetPriority", E::ProcessState, tasks::task_set_priority),
-    entry(
+    // ADR-019: a lifecycle observation of another execution (H.2).
+    entry_tx(
+        "taskPriority",
+        E::ProcessState,
+        TxClass::Forbidden,
+        tasks::task_priority,
+    ),
+    // ADR-019: process control of another execution (H.2).
+    entry_tx(
+        "taskSetPriority",
+        E::ProcessState,
+        TxClass::Forbidden,
+        tasks::task_set_priority,
+    ),
+    // ADR-019: the cancellation of an external activity (H.2).
+    entry_tx(
         "cancellationCancel",
         E::ProcessState,
+        TxClass::Forbidden,
         tasks::cancellation_cancel,
     ),
-    entry(
+    // ADR-019: a lifecycle observation of another execution (H.2).
+    entry_tx(
         "cancellationIsActive",
         E::ProcessState,
+        TxClass::Forbidden,
         tasks::cancellation_is_active,
     ),
-    entry(
+    // ADR-019: a lifecycle observation of another execution (H.2).
+    entry_tx(
         "cancellationIsRequested",
         E::ProcessState,
+        TxClass::Forbidden,
         tasks::cancellation_is_requested,
     ),
     // Transfer-result endpoints (§4.18–4.20)
@@ -136,12 +186,20 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Authority,
         endpoints::receiver_create,
     ),
-    entry("transferState", E::ProcessState, endpoints::state),
+    // ADR-019: a lifecycle observation of another execution (H.2).
+    entry_tx(
+        "transferState",
+        E::ProcessState,
+        TxClass::Forbidden,
+        endpoints::state,
+    ),
     entry("transferClaim", E::Suspension, endpoints::claim),
     entry("transferAbandon", E::Authority, endpoints::abandon),
-    entry(
+    // ADR-019: transfer publication (H.2, H.3).
+    entry_tx(
         "transferResultCreate",
         E::ManagedReadWrite,
+        TxClass::Forbidden,
         endpoints::result_create,
     ),
     // Boundary assessment (Companion §5)
@@ -157,7 +215,13 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("actorSpawn", E::IndependentCreation, actors::SPAWN),
     entry("actorSend", E::IndependentCreation, actors::SEND),
     entry("actorClose", E::Authority, actors::CLOSE),
-    entry("actorState", E::ProcessState, actors::STATE),
+    // ADR-019: a lifecycle observation of another execution (H.2).
+    entry_tx(
+        "actorState",
+        E::ProcessState,
+        TxClass::Forbidden,
+        actors::STATE,
+    ),
     entry("actorName", E::ImmutableRead, actors::NAME),
     entry(
         "actorControlReference",
@@ -165,8 +229,20 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         actors::CONTROL_REFERENCE,
     ),
     entry("actorCurrent", E::ProcessState, actors::CURRENT),
-    entry("actorCurrentControl", E::Authority, actors::CURRENT_CONTROL),
-    entry("actorMessageRun", E::Unclassified, actors::MESSAGE_RUN),
+    // ADR-019: the turn's own control (H.2).
+    entry_tx(
+        "actorCurrentControl",
+        E::Authority,
+        TxClass::Transactional,
+        actors::CURRENT_CONTROL,
+    ),
+    // ADR-019: a turn never begins inside an attempt (H.2).
+    entry_tx(
+        "actorMessageRun",
+        E::Unclassified,
+        TxClass::Forbidden,
+        actors::MESSAGE_RUN,
+    ),
     entry("actorsSnapshot", E::Diagnostics, actors::SNAPSHOT),
     entry("actorCounts", E::Diagnostics, actors::COUNTS),
     entry(
@@ -180,7 +256,13 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("scopeRun", E::Authority, structured::SCOPE_RUN),
     entry("scopeFork", E::Authority, structured::SCOPE_FORK),
     entry("scopeJoin", E::Suspension, structured::SCOPE_JOIN),
-    entry("scopeState", E::ProcessState, structured::SCOPE_STATE),
+    // ADR-019: a lifecycle observation (H.2).
+    entry_tx(
+        "scopeState",
+        E::ProcessState,
+        TxClass::Forbidden,
+        structured::SCOPE_STATE,
+    ),
     entry(
         "scopedResultValue",
         E::Suspension,
@@ -191,23 +273,45 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Suspension,
         structured::SCOPED_RESULT_OUTCOME,
     ),
-    entry(
+    // ADR-019: a lifecycle observation (H.2).
+    entry_tx(
         "scopedResultState",
         E::ProcessState,
+        TxClass::Forbidden,
         structured::SCOPED_RESULT_STATE,
     ),
-    entry("collectionRun", E::Suspension, structured::COLLECTION_RUN),
-    entry("reductionRun", E::Suspension, structured::REDUCTION_RUN),
+    // ADR-019: closed child transactions arrive with stage 6 (H.2, G).
+    entry_tx(
+        "collectionRun",
+        E::Suspension,
+        TxClass::Staged,
+        structured::COLLECTION_RUN,
+    ),
+    // ADR-019: closed child transactions arrive with stage 6 (H.2, G).
+    entry_tx(
+        "reductionRun",
+        E::Suspension,
+        TxClass::Staged,
+        structured::REDUCTION_RUN,
+    ),
     entry(
         "childAuthorityAt",
         E::ProcessState,
         structured::CHILD_AUTHORITY_AT,
     ),
     entry("leaseReturn", E::Authority, structured::LEASE_RETURN),
-    entry("leaseState", E::ProcessState, structured::LEASE_STATE),
-    entry(
+    // ADR-019: a lifecycle observation of a grant (H.2).
+    entry_tx(
+        "leaseState",
+        E::ProcessState,
+        TxClass::Forbidden,
+        structured::LEASE_STATE,
+    ),
+    // ADR-019: transaction-compatible through collections, M6 (H.2, H.3).
+    entry_tx(
         "leaseTemporaryFootprints",
         E::Authority,
+        TxClass::Staged,
         structured::LEASE_TEMPORARY_FOOTPRINTS,
     ),
     entry(
@@ -235,7 +339,13 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Diagnostics,
         structured::SCOPES_SNAPSHOT,
     ),
-    entry("regionGrants", E::ProcessState, structured::REGION_GRANTS),
+    // ADR-019: a lifecycle observation of grants (H.2).
+    entry_tx(
+        "regionGrants",
+        E::ProcessState,
+        TxClass::Forbidden,
+        structured::REGION_GRANTS,
+    ),
     entry(
         "arrayAsReadOnlyCopy",
         E::ManagedReadWrite,
@@ -246,6 +356,19 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "callbackLeaseGranted",
         E::Suspension,
         structured::CALLBACK_LEASE_GRANTED,
+    ),
+    // Shared regions of ordinary objects (§4.14.5; ADR-019 J, O): implemented beside the
+    // ownership primitives, failing into their method bodies until WS-A9.4 (slice M5.0).
+    // Creation is forbidden in a transaction (the category's class), the control is not.
+    entry(
+        "sharedRegionCreate",
+        E::Authority,
+        mt_interp::primitives::shared_region_create,
+    ),
+    entry(
+        "sharedRegionControl",
+        E::ProcessState,
+        mt_interp::primitives::shared_region_control,
     ),
 ];
 
@@ -271,8 +394,10 @@ mod tests {
         assert_eq!(names.len(), PRIMITIVES.len(), "no duplicate names");
         // 39 since M3, the 19 rows of structured execution (ADR-018 J) since M4.0,
         // `callbackLeaseGranted` since WS-F3.6, `scopedResultState` since the scoped results
-        // observed per fork (E.7 as amended), and `actorDefaultMailboxCapacity` since slice A14.
-        assert_eq!(PRIMITIVES.len(), 61);
+        // observed per fork (E.7 as amended), `actorDefaultMailboxCapacity` since slice A14, and
+        // the four rows of shared storage's waiting forms and shared regions since slice M5.0
+        // (ADR-019 O).
+        assert_eq!(PRIMITIVES.len(), 65);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());
@@ -290,13 +415,11 @@ mod tests {
         // stream lands, so a corpus method's body runs and says so. The rows a stream has
         // implemented fail here on the receiver's kind (a null receiver), except the diagnostics
         // row of WS-F3, which answers for any receiver and is exercised by the kernel tests. The
-        // 39 rows of M3 and slice A14's `actorDefaultMailboxCapacity` come first.
-        let structured = &PRIMITIVES[40..];
-        assert_eq!(structured.first().map(|e| e.name), Some("scopeRun"));
-        assert_eq!(
-            structured.last().map(|e| e.name),
-            Some("callbackLeaseGranted")
-        );
+        // 39 rows of M3, slice A14's `actorDefaultMailboxCapacity` and M5.0's waiting forms come
+        // first, M5.0's shared-region rows after.
+        let position = |name: &str| PRIMITIVES.iter().position(|e| e.name == name).unwrap();
+        let structured = &PRIMITIVES[position("scopeRun")..=position("callbackLeaseGranted")];
+        assert_eq!(structured.len(), 21);
         let mut heap = mt_heap::Heap::new(mt_heap::HeapConfig::default());
         let mut interp = Interpreter::new(&heap);
         let mut process = mt_process::Process::new(
@@ -330,5 +453,56 @@ mod tests {
                 entry.name
             );
         }
+    }
+
+    #[test]
+    fn the_rows_of_transactions_fail_into_their_bodies_and_carry_their_classes() {
+        // ADR-019 A.7, H.2, O (slice M5.0): the waiting forms and the shared-region rows are
+        // registered failing into their method bodies; the facilities' rows carry the classes
+        // of H.2's table, the category's or the exception it lists; no row has a second
+        // function yet.
+        let mut heap = mt_heap::Heap::new(mt_heap::HeapConfig::default());
+        let mut interp = Interpreter::new(&heap);
+        let mut process = mt_process::Process::new(
+            1,
+            mt_core::Oop::NULL,
+            mt_authority::AuthorityContext::new(
+                1,
+                mt_authority::RegionId(1),
+                mt_authority::SubdivisionId(3),
+            ),
+        );
+        process.stack.push(mt_core::Oop::NULL);
+        for name in [
+            "sharedAwaitAt",
+            "sharedAwaitAtPut",
+            "sharedRegionCreate",
+            "sharedRegionControl",
+        ] {
+            let entry = PRIMITIVES.iter().find(|e| e.name == name).unwrap();
+            let call = PrimCall {
+                name,
+                method_slot: 0,
+                selector_slot: 0,
+                base: 1,
+                arity: 0,
+            };
+            assert_eq!(
+                (entry.fun)(&mut interp, &mut heap, &mut process, &call),
+                Ok(PrimResult::Fail),
+                "{name} fails into its body"
+            );
+        }
+        let class = |name: &str| PRIMITIVES.iter().find(|e| e.name == name).unwrap().tx;
+        assert_eq!(class("sharedAwaitAt"), TxClass::Transactional);
+        assert_eq!(class("sharedRegionCreate"), TxClass::Forbidden);
+        assert_eq!(class("sharedRegionControl"), TxClass::Transactional);
+        assert_eq!(class("collectionRun"), TxClass::Staged);
+        assert_eq!(class("leaseTemporaryFootprints"), TxClass::Staged);
+        assert_eq!(class("actorCurrentControl"), TxClass::Transactional);
+        assert_eq!(class("actorMessageRun"), TxClass::Forbidden);
+        assert_eq!(class("futureState"), TxClass::Forbidden);
+        assert_eq!(class("futureValue"), TxClass::Forbidden, "the category's");
+        assert!(PRIMITIVES.iter().all(|e| e.fun_in_attempt.is_none()));
     }
 }

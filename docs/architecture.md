@@ -606,6 +606,24 @@ Foundation's §18.1 (D33), which exceptions cross the abort boundary: every exce
 inside accepts but a `Warning` or `Notification`, which stays inside unless a handler there forwards
 it. Where the paragraphs below differ from it, ADR-019 is the newer proposal.
 
+**Slice M5.0 (ADR-019 A, built 2026-10-20; "Implementation notes (M5.0)").** The vocabulary every
+M5 stream compiles against, behaviour unchanged: the attempt ids, runtime layout version 7 with
+the inline `OREC` of every global binding (`Unlocked(0)`), the `transaction_failure` and
+`shared_region` layouts, the well-known classes 73–75 and three fault operations (`mt-core`);
+`AllocRequest::outside_attempt`, built (`mt-heap`); the access modes — `mt_authority::mode`'s
+`AccessMode` with `Plain`, the barrier's slot, byte and word functions generic over it —, the
+`tm` types (`Location`, `ReadSet`, `RedoBuffer`, `Conflict`), the session's striped orec table
+(`orecs::StripeTable` in `SharedTables`, sized by `--orec-stripes`), `AccessFault::Suspended`,
+`Resolution::Shared`, the third cache set `cache_sh` and `Recipient::AbortBoundary`
+(`mt-authority`); the attempt record (`mt_process::attempt`), `Process.attempt` and
+`reserved_failure`, the `AtomicBoundary` and `AccessWait` frames and `WaitReason::Access`
+(`mt-process`); `Step::ModeSwitch`, which `run_for` absorbs by re-dispatching on the mode,
+`PrimitiveEntry.tx` with ADR-019 H.2's classification and the empty `fun_in_attempt` slot,
+`TxHooks`, the `transactions` stubs and `retry_attempt`'s signature, `sharedAt` and `sharedAtPut`
+through the mode (`mt-interp`, `mt-facilities`); `mt_tx::PRIMITIVES` and `mt_tx::install`; the
+`Kernel-Transactions` package, `AccessSuspended`, `SharedRegion` and `awaitAt:` as skeletons whose
+primitives fail into their bodies. No attempt exists before WS-T1.1.
+
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at
 once — shared regions, `var` class variables, live-shared lexical cells — needs conflict

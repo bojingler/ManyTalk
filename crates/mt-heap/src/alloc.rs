@@ -45,6 +45,14 @@ pub struct AllocRequest {
     /// (a closure, an exception, a completed value; ADR-018 C.2, A9.1): the heap ignores it; the
     /// interpreter never charges such an allocation to an allocation lease's quota.
     pub runtime: bool,
+    /// Whether the object must outlive the attempt the worker allocates for (ADR-019 C.6): it is
+    /// allocated in the worker's committed frame — the bottom of its attempt stack, a chunk
+    /// labelled with no attempt — so neither a discard nor a commit of the open attempt touches
+    /// it. What the runtime allocates inside an attempt for later than it: an interned Symbol,
+    /// the `Context` of a frame older than the attempt (C.3), the reserved `TransactionFailure`
+    /// (L.7), the export's description and the reconstruction (L.3–L.4). Outside an attempt the
+    /// committed frame is the current one and the flag changes nothing.
+    pub outside_attempt: bool,
 }
 
 impl AllocRequest {
@@ -58,6 +66,7 @@ impl AllocRequest {
             len,
             alloc_class: AllocationClass::Application,
             runtime: false,
+            outside_attempt: false,
         }
     }
 
@@ -99,6 +108,15 @@ impl AllocRequest {
     pub fn for_runtime(self) -> AllocRequest {
         AllocRequest {
             runtime: true,
+            ..self
+        }
+    }
+
+    /// Same request in the worker's committed frame, outside any open attempt (see
+    /// [`AllocRequest::outside_attempt`]; ADR-019 C.6).
+    pub fn outside_attempt(self) -> AllocRequest {
+        AllocRequest {
+            outside_attempt: true,
             ..self
         }
     }
@@ -343,12 +361,30 @@ impl Heap {
         self.published.set(signature);
     }
 
-    /// Opens a chunk of `words` words below `limit` for the current frame; `None` when the space
-    /// is full up to `limit`.
-    fn open_chunk(&mut self, words: usize, limit: usize, dedicated: bool) -> Option<usize> {
+    /// The index of the allocation frame a request draws from: the current one, or the committed
+    /// base frame for a request [`AllocRequest::outside_attempt`] (ADR-019 C.6). Without an open
+    /// attempt both are frame 0.
+    #[inline]
+    fn frame_for(&self, outside_attempt: bool) -> usize {
+        if outside_attempt {
+            0
+        } else {
+            self.state.frames.len() - 1
+        }
+    }
+
+    /// Opens a chunk of `words` words below `limit` for frame `fi`; `None` when the space is
+    /// full up to `limit`.
+    fn open_chunk(
+        &mut self,
+        words: usize,
+        limit: usize,
+        dedicated: bool,
+        fi: usize,
+    ) -> Option<usize> {
         let space = self.shared.active_space();
         let start = space.acquire(words, limit)?;
-        let frame = self.state.frames.last_mut().expect("base frame");
+        let frame = &mut self.state.frames[fi];
         let mut chunks = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
         // The chunk the frame leaves behind keeps its exact top.
         if let Some(ci) = frame.chunk
@@ -374,10 +410,10 @@ impl Heap {
         Some(start)
     }
 
-    /// Reserves `total` words for the current frame: the TLAB, a fresh chunk, or a dedicated
-    /// chunk for a large object. `None` when the space is full up to `limit`.
-    fn reserve(&mut self, total: usize, limit: usize) -> Option<usize> {
-        let frame = self.state.frames.last_mut().expect("base frame");
+    /// Reserves `total` words for frame `fi` ([`Heap::frame_for`]): the TLAB, a fresh chunk, or a
+    /// dedicated chunk for a large object. `None` when the space is full up to `limit`.
+    fn reserve(&mut self, total: usize, limit: usize, fi: usize) -> Option<usize> {
+        let frame = &mut self.state.frames[fi];
         if frame.chunk.is_some() && frame.top + total <= frame.end {
             let start = frame.top;
             frame.top += total;
@@ -385,9 +421,9 @@ impl Heap {
         }
         // The slow path: a new chunk (no shared state is read on the fast path above).
         let chunk_words = self.chunk_words();
-        let frame = self.state.frames.last_mut().expect("base frame");
+        let frame = &self.state.frames[fi];
         if total > chunk_words {
-            return self.open_chunk(total, limit, true);
+            return self.open_chunk(total, limit, true, fi);
         }
         // A chunk never asks for more than the room left below `limit` (a smaller last chunk
         // instead of an early collection).
@@ -396,8 +432,8 @@ impl Heap {
         if size < total {
             return None;
         }
-        let start = self.open_chunk(size, limit, false)?;
-        let frame = self.state.frames.last_mut().expect("base frame");
+        let start = self.open_chunk(size, limit, false, fi)?;
+        let frame = &mut self.state.frames[fi];
         frame.top = start + total;
         Some(start)
     }
@@ -439,9 +475,11 @@ impl Heap {
                 self.collect(roots);
             }
         }
-        let start = match self.reserve(total, self.shared.capacity_words()) {
+        // The frame is chosen once: a collection keeps every frame of the attempt stack.
+        let fi = self.frame_for(request.outside_attempt);
+        let start = match self.reserve(total, self.shared.capacity_words(), fi) {
             Some(s) => s,
-            None => self.reserve_after_collecting(roots, total)?,
+            None => self.reserve_after_collecting(roots, total, fi)?,
         };
         let hash = self.state.next_hash();
         let h0 = if header > HEADER_WORDS {
@@ -482,17 +520,20 @@ impl Heap {
         &mut self,
         roots: &mut [&mut dyn Roots],
         total: usize,
+        fi: usize,
     ) -> Result<usize, AllocError> {
         loop {
             if self.lead(roots, RoundKind::Collect, Cause::Full, |_, _| ()) {
                 let limit = self.shared.config.max_words;
-                return self.reserve(total, limit).ok_or(AllocError::OutOfMemory {
-                    requested_words: total,
-                    capacity_words: self.shared.capacity_words(),
-                });
+                return self
+                    .reserve(total, limit, fi)
+                    .ok_or(AllocError::OutOfMemory {
+                        requested_words: total,
+                        capacity_words: self.shared.capacity_words(),
+                    });
             }
             // Another requester led a round meanwhile (this worker parked through it).
-            if let Some(start) = self.reserve(total, self.shared.capacity_words()) {
+            if let Some(start) = self.reserve(total, self.shared.capacity_words(), fi) {
                 return Ok(start);
             }
         }
@@ -681,6 +722,7 @@ impl Allocator<'_> {
             len,
             alloc_class,
             runtime: false,
+            outside_attempt: false,
         })
     }
 }

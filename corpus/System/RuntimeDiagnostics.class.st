@@ -30,7 +30,10 @@ Stage 4 (ADR-018 K): leases answers the live leases by kind and grant class, the
 subdivisions, temporary footprints and lease-tree depths, scopes the live scopes, collections and
 reductions by kind and state with their unsettled counts — counts and pids, never contents. Slice
 M4.0 registered both primitives failing into their bodies; they answer since WS-A6 and WS-F3, and
-the web tools' region and lease inspector shows them (diag.grants)."
+the web tools' region and lease inspector shows them (diag.grants).
+
+Stage 5 (ADR-019 N): attempts answers the live transaction attempts with their retries, state
+and log sizes. Slice M5.0 registered its primitive failing into its body; WS-T1.3 fills it."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -177,4 +180,15 @@ RuntimeDiagnostics class >> scopes [
 	pids only, never contents (WS-F3; the web tools show it under diag.grants)."
 	<primitive: #scopesSnapshot>
 	^ self error: 'RuntimeDiagnostics scopes is not available yet (primitive #scopesSnapshot, ADR-018 K)'
+]
+
+{ #category : #transactions }
+RuntimeDiagnostics class >> attempts [
+	"Diagnostics of the live transaction attempts (spec §31; ADR-019 N): one read-only record per
+	attempt, oldest first — the process's pid and name, the retries so far, the state (#running,
+	#parked, #committing, #retrying), the wait kind, and the sizes of the read set, the redo
+	buffer and the undo log. Counts and pids only, never contents, locations or versions. The
+	selector and its fields are corpus choices (§31 asks for diagnostics, not this protocol)."
+	<primitive: #attemptsSnapshot>
+	^ self error: 'RuntimeDiagnostics attempts is not available yet (primitive #attemptsSnapshot, ADR-019 N; WS-T1.3)'
 ]

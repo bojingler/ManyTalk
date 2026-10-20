@@ -2,7 +2,8 @@
 
 This file is the contract between the corpus and the interpreter (the stage-1 kernel of M1c, the
 concurrency, scheduling and facility primitives of M2, ADR-011, the actor primitives of M3,
-ADR-017, and the structured-execution rows of M4, ADR-018 J): every `<primitive: #name>`
+ADR-017, the structured-execution rows of M4, ADR-018 J, and the transaction rows of M5,
+ADR-019 O): every `<primitive: #name>`
 pragma in `corpus/` (outside the `Web-*` packages, which document their own) names a row here, and
 every row is used. `crates/mt-syntax/tests/corpus_syntax.rs` checks both directions.
 
@@ -35,6 +36,21 @@ Conventions:
   category in parentheses is the effect of the code the primitive runs, not of the primitive.
 - `TransactionEffectError` is signalled before effect by every primitive marked "forbidden in a
   transaction" (§4.11.5), even when the operation would otherwise complete immediately.
+- Every row has a transaction class (slice M5.0; ADR-019 H.1–H.2, `mt_interp::TxClass`), which
+  an attempt's send applies before effect from WS-T1.3 on — ordinary execution tests nothing:
+  *transactional* (runs inside an attempt, its accesses through the mode), *forbidden*
+  (`TransactionEffectError`), *staged* (a structured transaction-compatible operation M6 provides,
+  refused at stage 5 naming the staging) or *diagnostic* (runs, not rolled back). A row takes its
+  effect category's class — *pure*, *immutable read*, *managed read/write*, *process state* and
+  the parenthesised ones transactional; *authority*, *suspension*, *creation*, *external* and
+  *reflective modification* forbidden; *diagnostics* diagnostic — but for H.2's exceptions:
+  forbidden `basicResize`, `footprintUnion`, `sharedStorageCreate`, `transferResultCreate`,
+  `taskCancel`, `taskSetPriority`, `cancellationCancel`, the lifecycle observations
+  `futureState`, `transferState`, `actorState`, `scopeState`, `scopedResultState`, `leaseState`,
+  `regionGrants`, `taskPriority`, `cancellationIsActive`, `cancellationIsRequested`, and
+  `actorMessageRun`; transactional `allocationDomainSelect`, `actorCurrentControl`,
+  `processYield`, `sharedAwaitAt`, `sharedAwaitAtPut`; diagnostic `checkpointReach`,
+  `checkpointAwait`; staged `collectionRun`, `reductionRun`, `leaseTemporaryFootprints`.
 
 ## Objects and reflection
 
@@ -395,3 +411,32 @@ implemented in `mt_facilities::structured`, beside the future observation they s
 | `scopesSnapshot` | `RuntimeDiagnostics class >> scopes` | K: a read-only Array of read-only rows `{ kind. state. ownerPid. positions. unsettled. cancelled }`, one per live task scope, collection or reduction — counts and pids, never contents. | never | diagnostics |
 | `regionGrants` | `OwnedRegion >> grants` | K: an Array of read-only records `{ mode. footprintKind. holderPid. state }`, one per ordinary grant the owner currently lends from the region (what a holder lends on is not listed), for its owner only (§4.16.7's ordinary inspection: the ordinary authority state, no claim that an access is available now). Signals `OwnershipError`. | not an `OwnedRegion` | process state |
 | `arrayAsReadOnlyCopy` | `Array >> asReadOnlyCopy` | F.7 (WS-C5): a fresh read-only identity Array (tag 1, like a literal array) with the receiver's elements, the receiver read through the barrier as a whole (`resolve_object`, range-aware); the copy is a runtime object of the caller's home region whatever allocation domain is selected, then marked read-only, so it belongs to no domain and crosses boundaries with its elements validated one by one — `parallelSort:`'s slices, a `CapturePlan`'s facets (ADR-013 open question 4). Signals `OwnershipError`, `ResourceExhausted`. | a receiver that is not an `Array` | managed write |
+
+## Transactions (M5, ADR-019 O; `mt-tx`, `mt-facilities`)
+
+`Transaction atomic:` and its protocol, the waiting forms of shared storage, shared regions of
+ordinary objects and the attempts' diagnostics. The implementations live beside the machinery
+they share — `mt_interp::transactions` for the transaction rows, beside the interpreter loop
+whose mode they switch, registered by `mt-tx` after the facilities' table (`mt_tx::PRIMITIVES`);
+`mt_facilities::shared` for the waiting forms; `mt_interp::primitives`' ownership module for the
+shared-region rows, registered by `mt-facilities` —, as for structured execution above. Since
+slice M5.0 `sharedAt` and `sharedAtPut` (above) reach their cell through the access mode
+(`mt_authority::AccessMode`; ordinary execution's `Plain`, unchanged behaviour). "Signals" means
+before any effect.
+
+**Slice M5.0 registered every row failing into its method body** (ADR-019 A.6–A.7), and the
+corpus methods already send them, so no row and no corpus selector changes when the streams fill
+the implementations: WS-T1.1 `atomicRun`, WS-T1.3 `transactionIsActive`, `afterCommit` and
+`attemptsSnapshot`, WS-A9.2 the waiting forms, WS-A9.4 the shared-region rows. The transaction
+class of each row is given last in its semantics.
+
+| Name | Receiver / arguments | Semantics | Failure | Effect |
+|---|---|---|---|---|
+| `atomicRun` | `Transaction class >> privateAtomic: aBlock` (the façade of `atomic:`) | B.1–B.7, L: outside an attempt, secures the receiving domain's reserved `TransactionFailure` (`(BeforeCompoundAcceptance, Reporting, AttemptEntry)`), creates the attempt record (a fresh id, its age, `rv`, the code epoch, the entry checkpoint), pushes a `NativeKind::AtomicBoundary` frame marked `Marker::AbortBoundary`, attaches the attempt to the worker, arrives at `#atomicEntered` and activates `aBlock` in the attempt's mode (`Step::ModeSwitch`); commits when the block returns and on every valid transfer out (`#atomicBeforeCommit`, `#atomicCommitted`), retries internally without `ensure:` blocks (`#atomicRetrying`, a cancellation point), aborts an exception's crossing (`#atomicAbortIntercepted`, `#atomicRolledBack`) and signals its reconstruction at the send. Inside an attempt evaluates `aBlock` in place (flattened nesting, §18.1). Signals `ResourceExhausted` (the reservation). Transactional. | a block that does not take zero arguments | process state |
+| `transactionIsActive` | `Transaction class >> isActive` | B.1: whether the active process runs inside an attempt. Transactional. | never | process state |
+| `afterCommit` | `Transaction class >> afterCommit: aBlock` | H.4 (§30.3): inside an attempt registers `aBlock` as tentative state of the attempt, run in registration order in the committing process after the outer commit and before `atomic:` answers, dropped by a retry or an abort; outside one evaluates it at once. Signals `InvalidArgument` (not a niladic block). Transactional. | never | process state |
+| `sharedAwaitAt` | `SharedReference >> awaitAt: index` | I.2–I.3 (§4.14.2): validated as `sharedAt`; performed as `at:` when no grant suspends the read; under a suspending ordinary grant the waiter or a structured ancestor holds, `AccessSuspended` at once; otherwise the access queues in the storage's FIFO (`NativeKind::AccessWait`, `WaitReason::Access`, `#awaitParked`, a cancellation point) and, woken at the grant's return, revalidates and reads (`#awaitBeforeAccess`). Inside an attempt never waits: the at-once rule, else the attempt retries waiting on the suspending leases (`RetryWait::Grants`). Signals `SubscriptOutOfBounds`, `AccessSuspended`. Transactional. | the receiver is not a reference | suspension |
+| `sharedAwaitAtPut` | `SharedReference >> awaitAt: index put: anObject` | I.2–I.3: the waiting form of `sharedAtPut`, its checks in its order; cancellation while queued leaves the cell unchanged (F-34.3-218). Signals `OwnershipError`, `SubscriptOutOfBounds`, `BoundaryViolation`, `AccessSuspended`. Transactional. | the receiver is not a reference | suspension |
+| `sharedRegionCreate` | `SharedRegion class >> create` | J.1 (§4.14.5): a region of the shared domain with a fresh tag, after `(BeforeCompoundAcceptance, Admission, SharedRegionCreate)` and `#sharedRegionCreateBeforeAcceptance`, answered as a runtime-protected, boundary-shareable `SharedRegion` holding its owner-bound `RegionControl`. Signals `TransactionEffectError`, `ResourceExhausted`. Forbidden. | never | authority |
+| `sharedRegionControl` | `SharedRegion >> control` | J.1, J.6: the region's `RegionControl`, for the managing principal only — the creating process, or its actor. Signals `OwnershipError`. Transactional. | not a `SharedRegion` | process state |
+| `attemptsSnapshot` | `RuntimeDiagnostics class >> attempts` | N (§31): the live attempts oldest first — pid, process name, retries, state (`#running`, `#parked`, `#committing`, `#retrying`), wait kind, and the sizes of the read set, redo buffer and undo log —; counts and pids, never contents, locations or versions. Diagnostic. | never | diagnostics |
