@@ -2582,3 +2582,50 @@ the reference executor. Under that stress the parallel executor times out three 
 tests at the default 10 s, two of them already at 37405c2; they pass with `--timeout 300`.
 At the merge: `scripts/check.sh` green and the suite's counts unchanged under both executors on the
 merged tree, `tx_stress` and `shared_cells` passing five times more in a release build.
+
+## Implementation notes (WS-D5 round 1, 2026-10-20)
+
+WS-D5's round 1 plans the 39 stage-5 rows in `conformance/stage5-plan.toml` — 26 `sunit`, 10
+`interleaving`, 2 `fault-injection`, 1 `rust-harness`; primary streams WS-T1 15, WS-X1 9, WS-A9 8,
+WS-C6 4, WS-T2 3; 25 rows with an `ambiguity` entry — and writes 51 SUnit tests in
+`Conformance-Transactions` and `Conformance-SharedAccess` (new) and in five existing packages,
+with the Rust row R-3.4.1-01 in `mt-conformance/tests/tx_rows.rs`, a driver of C.10's scenario over
+`ConformanceInstrumentationProbe`. Each test skips with the slices it waits for, `self skip:
+'needs <slices> (ADR-019 R)'` as its first statement (the Rust row's `NEEDS`), so a stream deletes
+one line to run it. The 35 linked rows are `planned`; the four examples wait for WS-C6.
+
+Departures from Q:
+
+- F-34.3-009 gains a second order, `cancelBeforeConflict`, for its leg "a request recorded before
+  the conflict survives the retry".
+- A row whose legs need different slices has one test per leg: F-34.3-008, F-34.3-014, F-34.3-155,
+  F-34.3-198 and R-17.2-01. F-34.3-008's retry leg needs T1.2, although R's slice table lists the
+  row under T1.1.
+- R-3.4.1-01 waits for WS-T2.1 and WS-A9.4 as well as T1.2 and T2.2, since C.10's scenario writes a
+  shared-region object.
+- `ConformanceCountingValue` counts its constructor's calls through checkpoint arrivals, which
+  survive a rollback; a counter in shared storage would roll back with the attempt.
+- F-34.3-184 carries the entry reservation's leg, X-27.6.10-03 the encoding's and the
+  reconstruction's.
+
+Ambiguities the plan records, among them: P does not say whether a hold at `#atomicBeforeCommit`
+is a cancellation point, so F-34.3-009's second order asserts only what holds either way;
+F-34.3-187 covers the run-time routes of class declaration that exist before M7; F-34.3-180's "the
+next collection clears none" is the runtime's debug assertion, which the image cannot read;
+F-34.3-010's `CannotReturn` leg is an `mt-interp` executor test, and the child legs are M6's.
+
+For the streams that unskip: a held checkpoint arrival enters the trace only once it passes, and
+`Checkpoint await:` returns at a name's first arrival, so the tests wait for later held occurrences
+through the process's `#checkpoint` or `#access` wait kind. T1.2's retries are forced by holding
+an attempt at `#atomicBeforeCommit` while a conflicting write lands, or by re-reading a cell inside
+the body after the test wrote it; a retried attempt must arrive again at every checkpoint, and an
+attempt's arrivals survive its rollback. No test asserts inside an attempt (T1.3). X1.1's tests use
+`TransactionFailure`'s `tag`, `reason`, `description`, `minimal` and `origin` and expect an
+omitted field to be absent (`fieldAt:ifAbsent:`). WS-A9's expect `#AccessSuspended` from `faultOf:`
+and the wait kind `#access`. The Rust row expects the census undo 1 + 1, reads { cells 1, bindings
+1, stripes 1 }, redo { cells 1, slots 2 }.
+
+**Verification.** `scripts/check.sh` green; 966 SUnit tests, 885 passing and 81 skipped, under
+each executor (915, 885 and 30 before), 915 passing and 51 skipped in the fault-injection build;
+no earlier test's outcome changed and no new test errors. At the merge (integrator): the same
+counts on the merged tree, with WS-T2.1 merged before it.

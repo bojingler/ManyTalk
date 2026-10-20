@@ -824,7 +824,13 @@ path within noise of the base (a dispatch-bound loop, medians 3177 ms against 32
 TL2 over `SharedStorage` cells — reads with the lazy clock and the sample-first extension, the redo
 buffer, commits with older wins released above both versions, commits' holds waited for, a grant's
 return above the clock — with the Rust isolation, opacity, grant and litmus tests under both
-executors' disciplines, for WS-T1.2 to join to the attempts.
+executors' disciplines, for WS-T1.2 to join to the attempts. WS-D5's round 1 (2026-10-20) planned
+the 39 stage-5 rows (`conformance/stage5-plan.toml`, docs/conformance.md "Stage 5 plan") and wrote
+every row's test as the specification demands — 51 SUnit tests in the new `Conformance-Transactions`
+and `Conformance-SharedAccess` and in five existing packages, and the Rust row
+`mt-conformance/tests/tx_rows.rs` — each skipping with the slices of ADR-019 R it waits for, so that
+35 rows are `planned` and the four examples wait for WS-C6 (966 tests, 885 passing and 81 skipped,
+under each executor).
 
 ### M6 Closed parallel transactions
 

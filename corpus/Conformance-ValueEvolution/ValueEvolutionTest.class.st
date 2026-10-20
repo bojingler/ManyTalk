@@ -6,7 +6,8 @@ representation and hash, that rebinding the class name rewrites no value, and th
 ordinary application computation: it constructs replacements through the new descriptor's
 completion, installs them with ordinary stores, may stop half way, and must handle key
 collisions and changed domains itself. Tests that rebind the global restore it in an ensure:
-block."
+block. Stage 5 adds F-34.3-124: the same migration inside Transaction atomic: is all or nothing
+(ADR-019 C.8), a skeleton of WS-D5's round 1 that skips until WS-T1.2 with WS-T2.1."
 Class {
 	#name : #ValueEvolutionTest,
 	#superclass : #TestCase,
@@ -233,6 +234,56 @@ ValueEvolutionTest >> testOldDescriptorsRemainAvailableForReflectionAndReconstru
 	  self deny: (newVersion fromFields: #(3 4 nil)) = old ]
 		ensure: [ Smalltalk at: #ConformanceVersioned put: original ].
 	self assert: old class valueDescriptor == descriptor
+]
+
+{ #category : #tests }
+ValueEvolutionTest >> testTransactionalReplacementRollsBackManagedState [
+	<conforms: 'F-34.3-124'>
+	| newVersion owned shared failed |
+	"§34.3 'transactional replacement rolling back managed-state changes' (§28.6.4: 'A migration
+	requiring all-or-none managed-state replacement must use an applicable transaction';
+	§16.2; ADR-019 C.8): a new version of ConformanceVersioned is declared outside the transaction
+	— descriptor creation is code modification, refused inside one (§28.6.4, F-34.3-187). Inside
+	Transaction atomic: a migration replaces every value of an owned Dictionary and of a
+	SharedDictionary with a value of the new version and then fails: every replacement is undone,
+	both containers hold the old values, and those keep their class. The same migration in a
+	transaction that commits replaces them all."
+	self skip: 'needs WS-T1.2, WS-T2.1 (ADR-019 R)'.
+	newVersion := self declareNextVersion.
+	owned := Dictionary new.
+	shared := SharedDictionary new: 4.
+	#(#x #y #z) doWithIndex: [ :key :i |
+		owned at: key put: (ConformanceVersioned a: i b: key).
+		shared at: key put: (ConformanceVersioned a: i b: key) ].
+	failed := [ Transaction atomic: [
+			self migrate: owned and: shared to: newVersion.
+			Error signal: 'the migration fails after its replacements' ] ]
+		on: Error
+		do: [ :e | e return: e messageText ].
+	self assert: 'the migration fails after its replacements' equals: failed.
+	self assert: (owned values allSatisfy: [ :each | each class == ConformanceVersioned ]).
+	self assert: (shared values allSatisfy: [ :each | each class == ConformanceVersioned ]).
+	self assert: (ConformanceVersioned a: 1 b: #x) equals: (owned at: #x).
+	self assert: (ConformanceVersioned a: 3 b: #z) equals: (shared at: #z).
+	Transaction atomic: [ self migrate: owned and: shared to: newVersion ].
+	self assert: (owned values allSatisfy: [ :each | each class == newVersion ]).
+	self assert: (shared values allSatisfy: [ :each | each class == newVersion ]).
+	self assert: 3 equals: owned size.
+	self assert: 3 equals: shared size
+]
+
+{ #category : #fixtures }
+ValueEvolutionTest >> migrate: anOwnedDictionary and: aSharedDictionary to: aValueClass [
+	"F-34.3-124's migration: replace every value of both containers with a value of aValueClass
+	built from the old one's fields (§28.6.3), installed with ordinary stores (§28.6.4)."
+	anOwnedDictionary keys do: [ :key |
+		| old |
+		old := anOwnedDictionary at: key.
+		anOwnedDictionary at: key put: (aValueClass fromFields: { old a. old b. #migrated }) ].
+	aSharedDictionary keys do: [ :key |
+		| old |
+		old := aSharedDictionary at: key.
+		aSharedDictionary at: key put: (aValueClass fromFields: { old a. old b. #migrated }) ]
 ]
 
 { #category : #fixtures }

@@ -1,0 +1,347 @@
+"The retry and conflict rows of §34.3 (spec §16.3, §16.5, §17.2–17.3, §8.7; ADR-019 B.6, B.9,
+C.3, D.3–D.5, P, Q.1): cancellation during retry (F-34.3-009, orders cancelDuringRetry and
+cancelBeforeConflict), internal conflict recovery that no other execution notices (F-34.3-090,
+order conflictRecoveryIsSilent), cancellation delivered at the retry point or in the retried
+body, with ensure: blocks (F-34.3-195, orders cancelAtRetryPoint and cancelInRetriedBody), and
+another process's write standing after an abort — over a shared cell (F-34.3-198, order
+otherWriterBeforeAbort) and for a child's snapshot of a lexical cell. Each attempt a script
+holds runs in a task named after its role, whose body is a class-side method of this class; the
+scripts bind the runtime-internal checkpoints #atomicEntered, #atomicBeforeCommit,
+#atomicCommitted and #atomicRetrying by occurrence, since a retried attempt arrives at them
+again (ADR-018 I). Skeletons of WS-D5's round 1: every scripted order skips until WS-T1.2 with
+WS-T2.1 (TL2 over SharedStorage cells inside attempts and the retry), the lexical leg of
+F-34.3-198 until WS-T1.1."
+Class {
+	#name : #ConformanceRetryTest,
+	#superclass : #ConformanceTransactionCase,
+	#category : 'Conformance-Transactions'
+}
+
+{ #category : #tasks }
+ConformanceRetryTest class >> readCell: aCell thenWriteOwnedLog: aLog named: aString [
+	"F-34.3-009's task: an attempt that reads aCell and writes owned state — an Array and an outer
+	var cell —; the outer ensure: block, which runs below the boundary, logs what that state is
+	once the transaction is left."
+	| owned var count |
+	Processor activeProcess name: aString.
+	owned := Array with: #entry.
+	count := 0.
+	[ Transaction atomic: [
+		aCell at: 1.
+		owned at: 1 put: #tentative.
+		count := count + 1 ] ]
+		ensure: [
+			ConformanceTransactionCase logEntry: (owned at: 1) in: aLog.
+			ConformanceTransactionCase logEntry: count in: aLog ].
+	^ #committed
+]
+
+{ #category : #tasks }
+ConformanceRetryTest class >> incrementCell: aCell log: aLog named: aString [
+	"F-34.3-090's tasks: increment aCell inside Transaction atomic:. A handler inside the
+	transaction notes any exception it sees (#exception090, a note that survives a rollback) and
+	passes it on; one around the transaction answers #exception instead of #committed. The task
+	logs its outcome after the transaction. The task named second090 begins only once the script
+	lets it (#secondStarts090)."
+	| outcome |
+	Processor activeProcess name: aString.
+	Checkpoint reach: #secondStarts090.
+	outcome := [ Transaction atomic: [
+			[ aCell at: 1 put: (aCell at: 1) + 1 ]
+				on: Exception
+				do: [ :e |
+					ConformanceTransactionCase note: #exception090.
+					e pass ] ].
+		#committed ]
+		on: Exception
+		do: [ :e | e return: #exception ].
+	ConformanceTransactionCase logEntry: outcome in: aLog.
+	^ outcome
+]
+
+{ #category : #tasks }
+ConformanceRetryTest class >> retryInsideProtectedBlockReading: aCell log: aLog named: aString [
+	"F-34.3-195's task: inside an in-scope ensure: an attempt reads aCell, writes owned state,
+	arrives at #conflictPoint195, reads aCell again — which retries it at once when the test
+	wrote the cell meanwhile — and arrives at #cancelPoint195. Each ensure: block notes its run;
+	the inner one notes the state it finds, the outer one, below the boundary, logs it."
+	| owned var count |
+	Processor activeProcess name: aString.
+	owned := Array with: #entry.
+	count := 0.
+	[ Transaction atomic: [
+		[ aCell at: 1.
+		  owned at: 1 put: #tentative.
+		  count := count + 1.
+		  Checkpoint reach: #conflictPoint195.
+		  aCell at: 1.
+		  Checkpoint reach: #cancelPoint195 ]
+			ensure: [
+				ConformanceTransactionCase note: #innerEnsure195.
+				ConformanceTransactionCase note: 'innerSaw195 ' , (owned at: 1) printString , ' ' , count printString ] ] ]
+		ensure: [
+			ConformanceTransactionCase note: #outerEnsure195.
+			ConformanceTransactionCase logEntry: (owned at: 1) in: aLog.
+			ConformanceTransactionCase logEntry: count in: aLog ].
+	^ #committed
+]
+
+{ #category : #tasks }
+ConformanceRetryTest class >> writeCellThenAbort: aCell log: aLog [
+	"F-34.3-198's task (role attempt198): an attempt reads aCell, writes it, is held at #held198
+	and signals an Error carrying what it read; the task logs the handler's text and the cell."
+	| seen |
+	Processor activeProcess name: 'attempt198'.
+	seen := [ Transaction atomic: [
+			| read |
+			read := aCell at: 1.
+			aCell at: 1 put: read + 100.
+			Checkpoint reach: #held198.
+			Error signal: read printString ] ]
+		on: Error
+		do: [ :e | e return: e messageText ].
+	ConformanceTransactionCase logEntry: seen in: aLog.
+	ConformanceTransactionCase logEntry: (aCell at: 1) in: aLog.
+	^ #aborted
+]
+
+{ #category : #tests }
+ConformanceRetryTest >> testCancellationHeldAtTheRetryPointEndsTheProcess [
+	<conforms: 'F-34.3-009'>
+	| cell log script var task |
+	"§34.3 'cancellation during retry', order cancelDuringRetry (§16.5, §17.3, §8.7; ADR-019 B.6,
+	P): a task's attempt reads a shared cell and writes owned state; held at #atomicBeforeCommit
+	(its first arrival), the test writes the cell, so the commit fails validation (D.5), the
+	attempt rolls back and arrives at #atomicRetrying, where the script holds it. The test
+	cancels the task there: the retry point is a cancellation point, the request is delivered
+	there, no further attempt starts (#atomicEntered once), the outer ensure: finds the entry
+	state and the task ends cancelled."
+	self skip: 'needs WS-T1.2, WS-T2.1 (ADR-019 R)'.
+	cell := SharedStorage size: 1 initial: 0.
+	log := self newLog.
+	script := ScheduleScript named: #cancelDuringRetry.
+	script checkpoint: #atomicBeforeCommit for: 'attempt009a' occurrence: 1.
+	script checkpoint: #atomicRetrying for: 'attempt009a' occurrence: 1.
+	script checkpoint: #conflictWritten009.
+	script checkpoint: #cancelRequested009.
+	script order: #conflictWritten009 before: #atomicBeforeCommit.
+	script order: #cancelRequested009 before: #atomicRetrying.
+	self runSchedule: script during: [
+		task := Task execute: [ ConformanceRetryTest readCell: cell thenWriteOwnedLog: log named: 'attempt009a' ].
+		Checkpoint await: #atomicBeforeCommit.
+		cell at: 1 put: #conflict.
+		Checkpoint reach: #conflictWritten009.
+		Checkpoint await: #atomicRetrying.
+		task cancel.
+		Checkpoint reach: #cancelRequested009.
+		self assert: task observation awaitOutcome isCancelled ].
+	self assert: 1 equals: (self arrivalsAt: #atomicEntered).
+	self assert: { #entry. 0 } equals: (self entriesOf: log).
+	self assert: #conflict equals: (cell at: 1)
+]
+
+{ #category : #tests }
+ConformanceRetryTest >> testCancellationRecordedBeforeTheConflictSurvivesTheRetry [
+	<conforms: 'F-34.3-009'>
+	| cell log script var task |
+	"§34.3 'cancellation during retry', order cancelBeforeConflict (§17.3: 'Retry does not erase
+	independently delivered cancellation'; ADR-019 B.6, C.4): the task's attempt is held at
+	#atomicBeforeCommit; the test cancels the task and only then writes the cell the attempt
+	read. The request is not snapshot data, so the rollback after the failed commit does not
+	erase it: no further attempt starts (#atomicEntered once), the outer ensure: finds the entry
+	state and the task ends cancelled. Whether the hold at #atomicBeforeCommit is itself a
+	cancellation point is the runtime's (ADR-019 P names #atomicRetrying one): either the
+	request is delivered there or at the retry point, and in neither case does a second attempt
+	run."
+	self skip: 'needs WS-T1.2, WS-T2.1 (ADR-019 R)'.
+	cell := SharedStorage size: 1 initial: 0.
+	log := self newLog.
+	script := ScheduleScript named: #cancelBeforeConflict.
+	script checkpoint: #atomicBeforeCommit for: 'attempt009b' occurrence: 1.
+	script checkpoint: #conflictWritten009.
+	script order: #conflictWritten009 before: #atomicBeforeCommit.
+	self runSchedule: script during: [
+		task := Task execute: [ ConformanceRetryTest readCell: cell thenWriteOwnedLog: log named: 'attempt009b' ].
+		Checkpoint await: #atomicBeforeCommit.
+		task cancel.
+		cell at: 1 put: #conflict.
+		Checkpoint reach: #conflictWritten009.
+		self assert: task observation awaitOutcome isCancelled ].
+	self assert: 1 equals: (self arrivalsAt: #atomicEntered).
+	self assert: { #entry. 0 } equals: (self entriesOf: log).
+	self assert: #conflict equals: (cell at: 1)
+]
+
+{ #category : #tests }
+ConformanceRetryTest >> testConflictRecoveryIsSilent [
+	<conforms: 'F-34.3-090'>
+	| cell firstLog secondLog script var first var second |
+	"§34.3 'internal conflict recovery producing no application exception, cancellation, or
+	conflict callback in another execution', order conflictRecoveryIsSilent (§16.5, §4.16.6;
+	ADR-019 B.6, B.9, D.5): two tasks increment one shared cell inside Transaction atomic:. The
+	first is held at #atomicBeforeCommit after its read and write; only then does the second
+	begin, and it commits (#atomicCommitted); the first, released, fails validation and retries —
+	its body runs a second time, the script's declared second #atomicEntered — and commits. Both
+	increments land; neither task saw an exception, inside or around its transaction; neither
+	was cancelled — both completed with #committed —; nothing of the first one's recovery reached
+	the second. Only the diagnostics' #atomicRetrying shows the retry."
+	self skip: 'needs WS-T1.2, WS-T2.1 (ADR-019 R)'.
+	cell := SharedStorage size: 1 initial: 0.
+	firstLog := self newLog.
+	secondLog := self newLog.
+	script := ScheduleScript named: #conflictRecoveryIsSilent.
+	script checkpoint: #atomicBeforeCommit for: 'first090' occurrence: 1.
+	script checkpoint: #secondStarts090 for: 'second090'.
+	script checkpoint: #atomicCommitted for: 'second090' occurrence: 1.
+	script checkpoint: #atomicEntered for: 'first090' occurrence: 2.
+	script order: #atomicBeforeCommit before: #secondStarts090.
+	script order: #atomicCommitted before: #atomicBeforeCommit.
+	self runSchedule: script during: [
+		first := Task execute: [ ConformanceRetryTest incrementCell: cell log: firstLog named: 'first090' ].
+		second := Task execute: [ ConformanceRetryTest incrementCell: cell log: secondLog named: 'second090' ].
+		self assert: #committed equals: first observation value.
+		self assert: #committed equals: second observation value ].
+	self assert: 2 equals: (cell at: 1).
+	self assert: { #committed } equals: (self entriesOf: firstLog).
+	self assert: { #committed } equals: (self entriesOf: secondLog).
+	self assert: 0 equals: (self arrivalsAt: #exception090).
+	self assert: 3 equals: (self arrivalsAt: #atomicEntered).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
+]
+
+{ #category : #tests }
+ConformanceRetryTest >> testCancellationAtTheRetryPointRunsOnlyTheOuterEnsure [
+	<conforms: 'F-34.3-195'>
+	| cell log script var task |
+	"§34.3 'cancellation delivered during transaction retry, with ensure: blocks (pinning the
+	§16.5 asymmetry)', order cancelAtRetryPoint (§16.5: internal recovery 'does not itself run
+	application ensure: blocks'; ADR-019 B.6, P, Q.5): inside an in-scope ensure:, a task's
+	attempt reads a shared cell and is held at #conflictPoint195 (its first arrival) while the
+	test writes the cell; released, it reads the cell again, the read-version extension fails
+	(D.3) and the attempt retries from inside the protected block, its ensure: block never run.
+	The script holds it at #atomicRetrying, where the test cancels it: the cancellation ends the
+	process at the retry point, at the entry state, without a further attempt, and only the
+	outer ensure: runs. Every ensure: notes its run — a checkpoint arrival, which no rollback
+	removes."
+	self skip: 'needs WS-T1.2, WS-T2.1 (ADR-019 R)'.
+	cell := SharedStorage size: 1 initial: 0.
+	log := self newLog.
+	script := ScheduleScript named: #cancelAtRetryPoint.
+	script checkpoint: #conflictPoint195 for: 'attempt195a' occurrence: 1.
+	script checkpoint: #atomicRetrying for: 'attempt195a' occurrence: 1.
+	script checkpoint: #conflictWritten195.
+	script checkpoint: #cancelRequested195.
+	script order: #conflictWritten195 before: #conflictPoint195.
+	script order: #cancelRequested195 before: #atomicRetrying.
+	self runSchedule: script during: [
+		task := Task execute: [ ConformanceRetryTest retryInsideProtectedBlockReading: cell log: log named: 'attempt195a' ].
+		Checkpoint await: #conflictPoint195.
+		cell at: 1 put: 1.
+		Checkpoint reach: #conflictWritten195.
+		Checkpoint await: #atomicRetrying.
+		task cancel.
+		Checkpoint reach: #cancelRequested195.
+		self assert: task observation awaitOutcome isCancelled ].
+	self assert: 1 equals: (self arrivalsAt: #atomicEntered).
+	self assert: 0 equals: (self arrivalsAt: #innerEnsure195).
+	self assert: 1 equals: (self arrivalsAt: #outerEnsure195).
+	self assert: { #entry. 0 } equals: (self entriesOf: log)
+]
+
+{ #category : #tests }
+ConformanceRetryTest >> testCancellationInTheRetriedBodyRunsItsEnsureOnce [
+	<conforms: 'F-34.3-195'>
+	| cell log script var task trace |
+	"§34.3 'cancellation delivered during transaction retry, with ensure: blocks', order
+	cancelInRetriedBody (§16.5, §17.5, §8.7; ADR-019 B.6, B.7): the first attempt retries from
+	inside its protected block as in order cancelAtRetryPoint — its ensure: never runs —; the
+	second attempt is held at #cancelPoint195 (the role's first arrival there) and the test
+	cancels it: the cancellation is delivered inside the second attempt's body, so its in-scope
+	ensure: block runs once, tentatively, finding the attempt's writes; the boundary then rolls
+	back, and the outer ensure:, which runs after the restore, finds the entry state."
+	self skip: 'needs WS-T1.2, WS-T2.1 (ADR-019 R)'.
+	cell := SharedStorage size: 1 initial: 0.
+	log := self newLog.
+	script := ScheduleScript named: #cancelInRetriedBody.
+	script checkpoint: #conflictPoint195 for: 'attempt195b' occurrence: 1.
+	script checkpoint: #cancelPoint195 for: 'attempt195b' occurrence: 1.
+	script checkpoint: #conflictWritten195.
+	script checkpoint: #cancelRequested195.
+	script order: #conflictWritten195 before: #conflictPoint195.
+	script order: #cancelRequested195 before: #cancelPoint195.
+	script checkpoint: #atomicRetrying for: 'attempt195b' occurrence: 1.
+	self runSchedule: script during: [
+		task := Task execute: [ ConformanceRetryTest retryInsideProtectedBlockReading: cell log: log named: 'attempt195b' ].
+		Checkpoint await: #conflictPoint195.
+		cell at: 1 put: 1.
+		Checkpoint reach: #conflictWritten195.
+		Checkpoint await: #cancelPoint195.
+		task cancel.
+		Checkpoint reach: #cancelRequested195.
+		self assert: task observation awaitOutcome isCancelled ].
+	trace := self trace.
+	self assert: 2 equals: (self arrivalsAt: #atomicEntered).
+	self assert: 1 equals: (self arrivalsAt: #innerEnsure195).
+	self assert: { #'innerSaw195 #tentative 1' } equals: (self notesBeginningWith: 'innerSaw195').
+	self assert: 1 equals: (self arrivalsAt: #outerEnsure195).
+	self assert: (trace indexOf: #innerEnsure195) < (trace indexOf: #outerEnsure195).
+	self assert: { #entry. 0 } equals: (self entriesOf: log)
+]
+
+{ #category : #tests }
+ConformanceRetryTest >> testAnotherWritersValueStandsAfterAnAbort [
+	<conforms: 'F-34.3-198'>
+	| cell log script var task |
+	"§34.3 'transactional captured cell written by another process between snapshot and abort
+	(§17.2's no-physical-snapshot rule)', order otherWriterBeforeAbort (§17.2: rollback 'must not
+	overwrite another process's valid changes by restoring an old physical snapshot'; ADR-019
+	C.3, D.4): a task's attempt reads a shared cell (1), writes it (101) and is held at #held198;
+	the test writes the cell (7) and releases it; the attempt signals an Error and aborts. An
+	attempt's shared writes wait in its redo buffer, so the abort writes nothing: the test's
+	value stands, and the task's handler got the value its attempt had read."
+	self skip: 'needs WS-T1.2, WS-T2.1 (ADR-019 R)'.
+	cell := SharedStorage size: 1 initial: 1.
+	log := self newLog.
+	script := ScheduleScript named: #otherWriterBeforeAbort.
+	script checkpoint: #held198 for: 'attempt198' occurrence: 1.
+	script checkpoint: #otherWrote198.
+	script order: #otherWrote198 before: #held198.
+	self runSchedule: script during: [
+		task := Task execute: [ ConformanceRetryTest writeCellThenAbort: cell log: log ].
+		Checkpoint await: #held198.
+		cell at: 1 put: 7.
+		Checkpoint reach: #otherWrote198.
+		self assert: #aborted equals: task observation value ].
+	self assert: 7 equals: (cell at: 1).
+	self assert: { '1'. 7 } equals: (self entriesOf: log).
+	self assert: 1 equals: (self arrivalsAt: #atomicEntered)
+]
+
+{ #category : #tests }
+ConformanceRetryTest >> testAChildsSnapshotIsUntouchedByTheParentsAbort [
+	<conforms: 'F-34.3-198'>
+	| var count child seen |
+	"§34.3 the no-physical-snapshot rule for lexical state (§17.2, §6.8.5; ADR-019 C.3: a lexical
+	cell is never shared by two processes — captures are snapshots): a future snapshots this
+	method's var cell count (5); once the method's attempt has written count (100), the child
+	increments its own copy; then the attempt aborts. The abort restores the method's cell from
+	the undo log and touches nobody else's storage: the handler and the code after it find 5, and
+	the child's copy keeps the child's write (6)."
+	self skip: 'needs WS-T1.1 (ADR-019 R)'.
+	count := 5.
+	child := [
+		Checkpoint await: #parentWrote198.
+		count := count + 1.
+		Checkpoint reach: #childWrote198.
+		count ] futureUnder: #(count).
+	seen := [ Transaction atomic: [
+			count := 100.
+			Checkpoint reach: #parentWrote198.
+			Checkpoint await: #childWrote198.
+			Error signal: count printString ] ]
+		on: Error
+		do: [ :e | e return: { e messageText. count } ].
+	self assert: { '100'. 5 } equals: seen.
+	self assert: 5 equals: count.
+	self assert: 6 equals: child value
+]

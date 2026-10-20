@@ -4,5 +4,7 @@ old values keeping their class, domain, representation and hash, class-name rebi
 existing values alone, migration constructing replacements without touching enclosing identity
 objects, partial progress of an ordinary migration, container migration with key collisions and
 changed domains, and old descriptors staying available for reflection and reconstruction. Row
-F-34.3-124 (transactional replacement) belongs to stage 5."
+F-34.3-124 (transactional replacement, stage 5; ADR-019 C.8, Q.1): a migration of an owned
+Dictionary and a SharedDictionary inside Transaction atomic: undone by its failure and kept by its
+commit — written by WS-D5 in M5's round 1, skipping until WS-T1.2 with WS-T2.1 merges."
 Package { #name : #'Conformance-ValueEvolution', #requires : [ #SUnit ] }

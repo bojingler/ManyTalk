@@ -58,22 +58,49 @@ class CommittedStage3PlanTests(unittest.TestCase):
 
 
 class CommittedStage5PlanTests(unittest.TestCase):
-    """ADR-019 A.7, Q.5: slice M5.0 adds the stage-5 vocabulary and commits an empty plan, which
-    WS-D5 fills in M5's round 1; until then every stage-5 row of the matrix is reported as
-    unplanned. The 39 rows are ADR-019 Q.1's 37 and the two of the Foundation's revision of
-    2026-10-20 (F-34.3-229, F-34.3-230)."""
+    """ADR-019 A.7, Q.1, Q.5: slice M5.0 added the stage-5 vocabulary and an empty plan; WS-D5's
+    round 1 planned every row, with the tests of the conformance packages and the Rust row, each
+    skipping until the slices it names merge (ADR-019 R). The 39 rows are Q.1's 37 and the two of
+    the Foundation's revision of 2026-10-20 (F-34.3-229, F-34.3-230); the counts are Q.1's."""
 
-    def test_the_committed_plan_is_empty_and_every_stage5_row_unplanned(self):
+    def test_the_committed_plan_matches_the_committed_matrix(self):
         rows = stage_plan.load_plan(REPO / "conformance" / "stage5-plan.toml")
-        self.assertEqual(rows, [])
         reqs = stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")
+        stage5 = stage_plan.vocabulary(5)
         stage_ids = [r.id for r in reqs if r.stage == 5]
         self.assertEqual(len(stage_ids), 39)
-        problems = stage_plan.check_plan(rows, stage_ids, stage_plan.vocabulary(5))
-        self.assertEqual(problems, [f"{rid}: stage-5 row without a plan entry" for rid in stage_ids])
-        code, _, err = ToolCase.run_main(stage_plan.main, ["--stage", "5", "--check"])
-        self.assertEqual(code, 1)
-        self.assertIn("stage_plan: 39 problem(s)", err)
+        tests = {r.id: list(r.tests) for r in reqs if r.stage == 5}
+        self.assertEqual(stage_plan.check_plan(rows, stage_ids, stage5, tests), [])
+        self.assertEqual(len(rows), 39)
+        self.assertEqual(Counter(r["form"] for r in rows),
+                         {"sunit": 26, "interleaving": 10, "fault-injection": 2, "rust-harness": 1})
+        self.assertEqual(Counter(r["streams"][0] for r in rows),
+                         {"WS-T1": 15, "WS-X1": 9, "WS-A9": 8, "WS-C6": 4, "WS-T2": 3})
+        self.assertEqual(Counter(r["package"] for r in rows),
+                         {"Conformance-Transactions": 13, "Conformance-SharedAccess": 9,
+                          "Conformance-Schemas": 6, "Examples-ProgrammingModel": 4,
+                          "Conformance-SafeCallables": 3, "Conformance-Exhaustion": 2,
+                          "Conformance-ValueEvolution": 1, "mt-conformance": 1})
+        # Every row has its tests linked since WS-D5's round 1 but the four examples, whose
+        # tests WS-C6 writes in round 2.
+        unlinked = sorted(r["id"] for r in rows if not tests[r["id"]])
+        self.assertEqual(unlinked, ["E-33.6-16", "E-33.6-17", "E-33.6-18", "E-33.6-19"])
+        report = stage_plan.render_report(rows, stage5)
+        self.assertIn("39 stage-5 rows planned", report)
+        self.assertIn("By runtime checkpoint", report)
+        code, out, err = ToolCase.run_main(stage_plan.main, ["--stage", "5", "--check"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("39 plan entries match the 39 stage-5 rows", out)
+
+    def test_r_3_4_1_01_links_its_rust_test(self):
+        # ADR-019 C.10, Q.1: the row's one test is the Rust harness's, linked by hand; no stage-5
+        # row declares a companion.
+        rows = {r["id"]: r for r in stage_plan.load_plan(REPO / "conformance" / "stage5-plan.toml")}
+        reqs = {r.id: r for r in stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")}
+        self.assertEqual(rows["R-3.4.1-01"]["form"], "rust-harness")
+        self.assertEqual(list(reqs["R-3.4.1-01"].tests),
+                         ["mt-conformance::tx_rows::owner_only_access_records_rollback_state_only"])
+        self.assertEqual([rid for rid, row in rows.items() if "companions" in row], [])
 
     def test_the_stage5_vocabulary(self):
         stage5 = stage_plan.vocabulary(5)
