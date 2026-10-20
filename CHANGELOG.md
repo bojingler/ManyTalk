@@ -8,6 +8,17 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-T2.1, TL2 over `SharedStorage` cells (2026-10-20; ADR-019 D.2–D.6, B.9, A.1):
+  `mt_authority::tm::Tx` reads a cell in an attempt's view — its own redo first, the lazy clock,
+  D.3's sample-first extension —, buffers writes keyed by `(identity hash, unit)` and commits with
+  older wins, releasing at `max(wv, v + 1)`, a read-only attempt without lock or tick; a commit's
+  hold is waited for like an ordinary writer's (debug builds assert that a single worker never
+  meets one), and an exclusive grant returns its cells above the clock, `max(GVC, saved) + 1`
+  (amending ADR-018 B.5); `mt-conformance` gains `tx_stress` (isolation with its negative control,
+  opacity, D.3's exclusive-borrow case, each from threads and as seeded step-interleaved runs) and
+  `shared_cells` SB, MP and IRIW with a transactional writer. No attempt calls the TM yet (WS-T1.2);
+  the suite's counts are unchanged.
+
 - M5 slice M5.0, the vocabulary of transactions (2026-10-20; ADR-019 A, R; "Implementation notes
   (M5.0)"; amendments in ADR-001, -002, -003, -005, -006, -008, -011, -014, -015, -016, -017 and
   -018): runtime layout version 7 — every global binding gains its inline `OREC` (`Unlocked(0)`),

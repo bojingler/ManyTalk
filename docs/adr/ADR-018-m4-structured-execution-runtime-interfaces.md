@@ -4509,4 +4509,6 @@ amends this record:
 which `raise_fault` signals as `AccessSuspended`; `sharedAtPut`'s holder of an exclusive grant
 writes its `Granted` cell after the mode's owned-write hook (`Plain`: nothing), so an attempt's
 mode can log it; nothing else of the list changes before the streams (WS-A9, WS-T1, WS-T2,
-WS-X1).
+WS-X1). *Built in slice WS-T2.1 (2026-10-20; ADR-019 "Implementation notes (WS-T2.1)"):* the
+exclusive return releases `Unlocked(max(GVC, saved_version) + 1)` (`return_exclusive`), the B.5
+item of the list.

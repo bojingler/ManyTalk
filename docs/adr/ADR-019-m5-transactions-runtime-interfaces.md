@@ -2526,3 +2526,59 @@ layout byte), the corpus hash, the sizes and counts the five classes and eightee
 million iterations — `at:put:` and `at:` primitives, `max:` and `OrderedCollection` sends with their
 instance-variable bytecodes — through `manytalk run --eval`, five alternating runs of the release
 builds of d82943a and of the slice: medians of 3200 ms and 3177 ms, within noise.
+
+## Implementation notes (WS-T2.1, 2026-10-20)
+
+Slice WS-T2.1 builds `tm`'s bodies over `SharedStorage` cells (D.2–D.6, B.9, A.1) on M5.0's
+vocabulary; no attempt calls them before WS-T1.2, and the suite's counts are unchanged. The API
+`InAttempt` calls: `tm::Tx::new(age, &mut rv, &mut reads, &mut redo)` borrows an attempt record's
+fields for one access or one commit; `read(tables, heap, location)` and `write(heap, location,
+value)` (after the caller's value validation and authority check) answer `ModeFault`s;
+`commit(tables, heap)` answers `Committed::ReadOnly { rv }` or `Committed::Written { wv }`;
+`begin` (entry and retry: both logs dropped, `rv` resampled through `tm::read_version`) and
+`discard` (rollback, allocation-free) close the set. `Conflict` names the retry's reasons:
+`ReadInvalidated`, `OlderHolder`, `ValidationFailed`, `AuthorityChanged`, `CodeChanged`.
+
+Where D left room:
+
+- `GVC` stays ADR-011 E.2's process-wide static: a clock shared by two sessions of one OS process
+  only advances faster, which no rule relies on; the clock-sensitive Rust tests take a lock.
+- `wait_for_hold` waits for an ordinary writer's hold and a commit's alike — 2¹² spins, then up to
+  2²⁰ yields of the thread —, so `CellError::Locked` now means a hold that outlasted that budget,
+  which only a corrupt image produces. Its debug assertion that the reference executor never meets
+  a hold keys on `heap.worker_count() <= 1`, since `mt-authority` cannot see the executor.
+- B.10's code-epoch comparison is the caller's, in the commit's step before `Tx::commit`.
+- `commit` empties both logs whatever it answers; a retry starts from empty logs.
+- A log longer than 4 096 entries is freed whole when it is cleared, since shrinking it would
+  reallocate inside a rollback.
+- The read set skips re-recording a location through a 64-way filter keyed by `(identity hash,
+  unit)`, as C.2's undo filter does.
+- The `Binding` and `Stripe` read entries M5.0 declared already revalidate against their orecs,
+  for WS-T2.2.
+
+For WS-T1.2: a `ModeFault::Conflict` retries the attempt (`retry_attempt` with
+`RetryWait::None`), never through the barrier's `Denied::Retry`, the authority refill;
+`mt-facilities`' `mode_failed` turns every mode fault into a primitive failure and needs a conflict
+arm in the attempt's instantiation (the file is WS-A9's, so the arm merges through it); `Tx::write`
+of a slot answers `Cell(Bounds)`, so `InAttempt` refuses a region-0 write before it, and a slot
+read is a plain load (round 1); the holder of an exclusive ordinary grant reads its `Granted`
+cells through `Tx::read` without a read-set entry and writes them in place under the undo log
+(C.2). The legs that need `Transaction atomic:` — the in-image `TransactionLitmusTest`,
+`testZombieNeverRuns`, attempts preempted by the executor, the backoff, conflicts through
+`sharedAt` and `sharedAtPut` — are T1.2's.
+
+For WS-T2.2: the commit locks and releases `Location::Cell` only; stripes need one lock per
+distinct orec, since two locations may share one, and `Location` must tell a binding from a
+striped slot; the stripe table must be installed before any commit, because its lazy allocation
+inside the commit's `NoAllocZone` panics in debug builds. WS-A9: `return_exclusive` now reads the
+clock.
+
+**Verification.** `scripts/check.sh` green; 915 SUnit tests, 885 passing, 30 skipped, under each
+executor with identical per-test outcomes; `tx_stress` and `shared_cells` 30 times in a row in a
+release build and 5 times in a debug build, the isolation stress reading 4.4 M consistent pairs
+over 320 k commits, both negative controls firing; `tm`'s unit tests 20 times in a row; the 103
+tests that cross the cell protocol over 100 parallel seeds and under `MANYTALK_GC_STRESS=17` with
+the reference executor. Under that stress the parallel executor times out three allocation-heavy
+tests at the default 10 s, two of them already at 37405c2; they pass with `--timeout 300`.
+At the merge: `scripts/check.sh` green and the suite's counts unchanged under both executors on the
+merged tree, `tx_stress` and `shared_cells` passing five times more in a release build.

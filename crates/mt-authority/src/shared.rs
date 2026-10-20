@@ -3,20 +3,32 @@
 //! `shared_storage_object` (`mt_core::layout::shared_storage_object`).
 //!
 //! A cell is two words, the value and its *orec*: a SmallInteger whose low two bits are the state
-//! (`Unlocked`, `TxLocked`, `Granted`) and whose remaining bits are the version, the attempt id or
-//! the lease id ([`Orec`]). Being an immediate the orec is invisible to the collector and never a
-//! reference. [`GVC`] is the global clock of ADR-006; it exists from the first `SharedStorage` and
-//! is **never advanced before M5**: an ordinary write releases its cell with
+//! (`Unlocked`, `TxLocked`, `Granted`) and whose remaining bits are the version, the holder's age
+//! or the lease id ([`Orec`]). Being an immediate the orec is invisible to the collector and never
+//! a reference. [`GVC`] is the global clock of ADR-006; it exists from the first `SharedStorage`
+//! and **only transactions move it** (ADR-019 D.3, D.5, D.8): a writing commit ticks it
+//! (`wv := GVC.fetch_add(1) + 1`) and a transactional read that meets a newer version raises it to
+//! that version (the lazy clock, `fetch_max`), while an ordinary write releases its cell with
 //! `Unlocked(max(GVC, old) + 1)` without ticking the clock (ADR-006 Evidence: a per-write tick on
-//! one global clock serialises every shared write machine-wide).
+//! one global clock serialises every shared write machine-wide). The transactional side is
+//! [`crate::tm`].
 //!
 //! The protocol (`read_cell`, `write_cell`) is the production protocol both executors run, over
 //! the sequentially consistent accessors of the shared heap (ADR-011 A.2 step 2):
 //! `SharedHeap::compare_exchange_slot` takes the orec from `Unlocked(v)` to `TxLocked`,
 //! `set_slot_seqcst` stores the value and releases, `slot_seqcst` reads. Every access is one
 //! linearizable event (§3.3) and partial publication is never observed (§3.4) because a reader
-//! that sees a different orec after loading the value retries, and a writer that meets another
-//! ordinary writer's `TxLocked` spins until the release (nanoseconds).
+//! that sees a different orec after loading the value retries, and a reader or writer that meets a
+//! hold — an ordinary writer's `TxLocked(0)` or a commit's `TxLocked(age)` — waits for its release
+//! (ADR-019 D.2, D.6). A hold lasts one ordinary access or one commit step, neither of which
+//! allocates, parks or reaches a safepoint (debug builds enter a `NoAllocZone` across both), so:
+//!
+//! - under the parallel executor a waiter spins and then yields its thread until the holder — a
+//!   step on another worker, which no ManyTalk preemption can stop — releases (`wait_for_hold`);
+//! - under the reference executor, one worker with preemption only between steps, no process ever
+//!   meets a hold, and debug builds assert that a heap with a single worker never does;
+//! - a `Granted` orec is never spun on: the authority verdict suspends every access but the
+//!   exclusive holder's before the orec is read (`AccessSuspended`, a waiting access's queue).
 //!
 //! Bounds, the read-only mode of a reference and boundary validation of the stored value are the
 //! callers' business (the `shared*` primitives of `mt-facilities`): this module touches a cell
@@ -29,6 +41,12 @@
 //! they are today's protocol: a cell is the versioned cell, a slot of region 0 one sequentially
 //! consistent load or store. [`Orec::to_word`] and [`Orec::from_word`] give the encoding of an
 //! orec kept outside the heap (`crate::orecs::StripeTable`, D.1).
+//!
+//! **An exclusive grant's return** releases every cell at `Unlocked(max(GVC, saved) + 1)`
+//! ([`return_exclusive`]; ADR-019 D.3, amending ADR-018 B.5's `saved + 1`): reading the clock
+//! after the holder's last store puts the cells above every read version sampled before, so a
+//! transaction that read a cell before the borrow cannot accept another one after it without
+//! revalidating.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -40,8 +58,11 @@ use crate::mode::ModeFault;
 use crate::shared_tables::SharedTables;
 use crate::tm::Location;
 
-/// The global version clock of ADR-006 (`GVC`). Read by every shared write, advanced by no
-/// one before M5's transactional commits.
+/// The global version clock of ADR-006 (`GVC`; ADR-019 D.3, D.5, D.8). Read by every shared
+/// write and every grant return; ticked by writing commits and raised by transactional reads that
+/// meet a newer version ([`crate::tm`]); never moved by an ordinary access. One per OS process: a
+/// clock that unrelated sessions also tick stays a valid clock for each, since it only has to be
+/// monotonic, and it is not saved with an image (ADR-019 M).
 pub static GVC: AtomicU64 = AtomicU64::new(0);
 
 /// The state word of one cell (ADR-006, ADR-011 C.2), encoded as a SmallInteger whose low
@@ -50,7 +71,9 @@ pub static GVC: AtomicU64 = AtomicU64::new(0);
 pub enum Orec {
     /// Nobody holds the cell; the payload is its version.
     Unlocked(u64),
-    /// A transactional commit holds the cell (M5); the payload is the attempt id.
+    /// A writer holds the cell for one access or one commit step: an ordinary writer
+    /// (`TxLocked(0)`, its pseudo-attempt) or a transactional commit, whose payload is the
+    /// transaction's age (ADR-019 A.1, B.9).
     TxLocked(u64),
     /// A lease covers the cell (M4); the payload is the lease id.
     Granted(u32),
@@ -126,32 +149,41 @@ pub enum CellError {
     ReadOnlyGranted,
     /// The storage's `STATE` word records an exclusive grant (§4.16.6; M4).
     ExclusiveActive,
-    /// The cell is held by a transactional commit (`TxLocked`) or a lease (`Granted`) and did
-    /// not become free within the spin budget (never in M2).
+    /// A writer met a lease's `Granted` orec, which it may not write through (§4.16.6; the
+    /// grant's `STATE` refuses first), or a hold (`TxLocked`) outlasted the wait budget, which
+    /// only a corrupt image makes it do: a hold lasts one step (ADR-019 D.6).
     Locked,
     /// The orec word is not a valid state word.
     Corrupt,
 }
 
-/// How often a reader or writer spins on a held cell before it stops spinning.
+/// How often a reader or writer spins on a held cell before it starts yielding its thread.
 const SPIN_BUDGET: u32 = 1 << 12;
 
-/// How many more times a waiter yields its thread for an ordinary writer's hold (`TxLocked(0)`)
-/// before it answers [`CellError::Locked`].
+/// How many more times a waiter yields its thread for a hold before it answers
+/// [`CellError::Locked`].
 const YIELD_BUDGET: u32 = 1 << 20;
 
-/// Waits once more for a held cell, or answers [`CellError::Locked`]. An ordinary writer holds
-/// a cell for two stores, but under several workers the operating system may preempt it between
-/// them (ADR-011 A.2; the contended-writer test of `mt-conformance` met it under load), so after
-/// spinning the waiter yields its thread for up to [`YIELD_BUDGET`] rounds; a transactional hold
-/// (M5) is waited for [`SPIN_BUDGET`] rounds only. Only a corrupt image exhausts the budget for
-/// an ordinary hold.
-fn wait_for_hold(hold: Orec, waits: &mut u32) -> Result<(), CellError> {
+/// Waits once more for a held orec — an ordinary writer's `TxLocked(0)` or a commit's
+/// `TxLocked(age)`, or a release between two loads of one read — or answers
+/// [`CellError::Locked`] (ADR-019 D.6). A hold lasts one ordinary access (two stores) or one
+/// commit step, which never allocates, parks or reaches a safepoint, but under several workers
+/// the operating system may preempt its thread inside it (ADR-011 A.2; the contended-writer test
+/// of `mt-conformance` met it under load), so after [`SPIN_BUDGET`] spins the waiter yields its
+/// thread for up to [`YIELD_BUDGET`] rounds; only a corrupt image exhausts that.
+///
+/// A heap with a single worker — the reference executor's — never meets a hold: preemption
+/// falls between steps there, and no orec is held across one. Debug builds assert it, since
+/// such a waiter would spin on a lock no thread can release.
+pub(crate) fn wait_for_hold(heap: &SharedHeap, waits: &mut u32) -> Result<(), CellError> {
+    if cfg!(debug_assertions) && heap.worker_count() <= 1 {
+        a_single_worker_met_a_hold();
+    }
     *waits += 1;
     if *waits <= SPIN_BUDGET {
         std::hint::spin_loop();
         Ok(())
-    } else if hold == Orec::TxLocked(0) && *waits <= SPIN_BUDGET + YIELD_BUDGET {
+    } else if *waits <= SPIN_BUDGET + YIELD_BUDGET {
         std::thread::yield_now();
         Ok(())
     } else {
@@ -159,8 +191,20 @@ fn wait_for_hold(hold: Orec, waits: &mut u32) -> Result<(), CellError> {
     }
 }
 
+/// The debug assertion of [`wait_for_hold`]. It may fire inside a commit's `NoAllocZone`, so it
+/// leaves the zone before the panic machinery allocates.
+#[cold]
+#[inline(never)]
+fn a_single_worker_met_a_hold() -> ! {
+    mt_core::no_alloc::disarm();
+    panic!(
+        "a single worker met a held orec: no orec may be held across a step (ADR-019 D.6), so \
+         the reference executor's worker never waits for one"
+    )
+}
+
 /// Whether `storage` has the layout of a storage object and `i` indexes one of its cells.
-fn cell_ok(heap: &SharedHeap, storage: Oop, i: usize) -> bool {
+pub(crate) fn cell_ok(heap: &SharedHeap, storage: Oop, i: usize) -> bool {
     storage.is_reference()
         && heap.format(storage).holds_oops()
         && heap.len(storage) >= so::NAMED_SLOTS
@@ -207,38 +251,73 @@ pub fn state_permits_write(heap: &SharedHeap, storage: Oop) -> Result<(), CellEr
 }
 
 /// Loads the orec of cell `i` (sequentially consistent).
-fn load_orec(heap: &SharedHeap, storage: Oop, i: usize) -> Result<Orec, CellError> {
+pub(crate) fn load_orec(heap: &SharedHeap, storage: Oop, i: usize) -> Result<Orec, CellError> {
     Orec::from_oop(heap.slot_seqcst(storage, so::orec_slot(i))).ok_or(CellError::Corrupt)
 }
 
-/// Reads cell `i` of `storage` (ADR-011 E.2): load the orec, spin while `TxLocked`, load the
-/// value, reload the orec; equal and unlocked → the value, else retry. One linearizable event.
-pub fn read_cell(heap: &SharedHeap, storage: Oop, i: usize) -> Result<Oop, CellError> {
+/// What one versioned read of a cell found ([`load_cell`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CellRead {
+    /// The value, read between two loads of an orec that stayed `Unlocked(version)`.
+    Versioned {
+        /// The cell's value.
+        value: Oop,
+        /// The version both orec loads found.
+        version: u64,
+    },
+    /// The value of a `Granted` cell, which only the holder of the exclusive grant reaches (the
+    /// authority verdict refuses everyone else first); its version is the grant's to restore.
+    Granted {
+        /// The cell's value.
+        value: Oop,
+    },
+}
+
+/// The versioned read of cell `i` of `storage` (ADR-011 E.2; ADR-019 D.2, D.3 step 2): load the
+/// orec, wait while it is held, load the value, reload the orec, and repeat on a change. One
+/// linearizable event; answers the value with the version it was read at.
+pub(crate) fn load_cell(heap: &SharedHeap, storage: Oop, i: usize) -> Result<CellRead, CellError> {
     if !cell_ok(heap, storage, i) {
         return Err(CellError::Bounds);
     }
-    let mut spins = 0u32;
+    let mut waits = 0u32;
     loop {
         let before = load_orec(heap, storage, i)?;
-        if matches!(before, Orec::TxLocked(_)) {
-            wait_for_hold(before, &mut spins)?;
-            continue;
-        }
+        let version = match before {
+            Orec::TxLocked(_) => {
+                wait_for_hold(heap, &mut waits)?;
+                continue;
+            }
+            Orec::Unlocked(v) => Some(v),
+            Orec::Granted(_) => None,
+        };
         let value = heap.slot_seqcst(storage, so::value_slot(i));
-        let after = load_orec(heap, storage, i)?;
-        if before == after {
-            return Ok(value);
+        if load_orec(heap, storage, i)? == before {
+            return Ok(match version {
+                Some(version) => CellRead::Versioned { value, version },
+                None => CellRead::Granted { value },
+            });
         }
-        // A writer released the cell in between: ordinary contention.
-        wait_for_hold(Orec::TxLocked(0), &mut spins)?;
+        // A writer took and released the cell in between: contention.
+        wait_for_hold(heap, &mut waits)?;
+    }
+}
+
+/// Reads cell `i` of `storage` (ADR-011 E.2): load the orec, wait while it is held (ADR-019
+/// D.6), load the value, reload the orec; equal → the value, else retry. One linearizable event.
+pub fn read_cell(heap: &SharedHeap, storage: Oop, i: usize) -> Result<Oop, CellError> {
+    match load_cell(heap, storage, i)? {
+        CellRead::Versioned { value, .. } | CellRead::Granted { value } => Ok(value),
     }
 }
 
 /// Writes `value` into cell `i` of `storage` after the caller validated it and checked the
-/// reference's mode (ADR-011 E.2): check `STATE`, take the orec from `Unlocked(v)` to
-/// `TxLocked(0)` (the ordinary writer's pseudo-attempt), store the value, release with
+/// reference's mode (ADR-011 E.2; ADR-019 D.2): check `STATE`, take the orec from `Unlocked(v)`
+/// to `TxLocked(0)` (the ordinary writer's pseudo-attempt) — waiting for another writer's or a
+/// commit's hold (D.6) —, store the value, then read the clock and release with
 /// `Unlocked(max(GVC, v) + 1)` **without advancing `GVC`**. Answers the new version. A refused
-/// write leaves value and orec unchanged (§4.14.2).
+/// write leaves value and orec unchanged (§4.14.2). The clock is read after the store, so a
+/// transaction whose read version was sampled before the store finds the cell above it (D.3).
 pub fn write_cell(heap: &Heap, storage: Oop, i: usize, value: Oop) -> Result<u64, CellError> {
     if !cell_ok(heap, storage, i) {
         return Err(CellError::Bounds);
@@ -246,12 +325,11 @@ pub fn write_cell(heap: &Heap, storage: Oop, i: usize, value: Oop) -> Result<u64
     state_permits_write(heap, storage)?;
     let orec_slot = so::orec_slot(i);
     let locked = Orec::TxLocked(0).to_oop();
-    let mut spins = 0u32;
-    // CAS Unlocked(v) → TxLocked(me); another ordinary writer's lock is held for nanoseconds,
-    // so the writer spins on it (a transactional lock never appears before M5).
+    let mut waits = 0u32;
+    // CAS Unlocked(v) → TxLocked(0); a hold lasts one step, so the writer waits for it.
     let old = loop {
         let current = heap.slot_seqcst(storage, orec_slot);
-        let hold = match Orec::from_oop(current).ok_or(CellError::Corrupt)? {
+        match Orec::from_oop(current).ok_or(CellError::Corrupt)? {
             Orec::Unlocked(v) => {
                 if heap
                     .compare_exchange_slot(storage, orec_slot, current, locked)
@@ -259,18 +337,22 @@ pub fn write_cell(heap: &Heap, storage: Oop, i: usize, value: Oop) -> Result<u64
                 {
                     break v;
                 }
-                // Another writer claimed it first: ordinary contention.
-                Orec::TxLocked(0)
+                // Another writer claimed it first: contention.
             }
-            hold @ Orec::TxLocked(_) => hold,
+            Orec::TxLocked(_) => {}
             Orec::Granted(_) => return Err(CellError::Locked),
-        };
-        wait_for_hold(hold, &mut spins)?;
+        }
+        wait_for_hold(heap, &mut waits)?;
     };
+    // D.6: the hold allocates nothing; debug builds assert it.
+    #[cfg(debug_assertions)]
+    let zone = mt_core::no_alloc::NoAllocZone::enter();
     heap.set_slot_seqcst(storage, so::value_slot(i), value);
     let clock = GVC.load(Ordering::SeqCst);
     let version = clock.max(old) + 1;
     heap.set_slot_seqcst(storage, orec_slot, Orec::Unlocked(version).to_oop());
+    #[cfg(debug_assertions)]
+    drop(zone);
     Ok(version)
 }
 
@@ -373,13 +455,20 @@ pub fn grant_exclusive(heap: &SharedHeap, storage: Oop, lease_slot: u32) -> u64 
     saved
 }
 
-/// An exclusive grant's return (B.6): every orec becomes `Unlocked(saved_version + 1)` and then
-/// `EXCLUSIVE_ACTIVE` is cleared — a writer that sees the bit cleared finds the cells unlocked
-/// at versions above every version before the grant (M5's TL2 validation sees the change).
+/// An exclusive grant's return (ADR-018 B.6): every orec becomes `Unlocked(max(GVC,
+/// saved_version) + 1)` and then `EXCLUSIVE_ACTIVE` is cleared — a writer that sees the bit
+/// cleared finds the cells unlocked at versions above every version before the grant.
 /// Allocation-free and without a world stop: nobody but the returning holder reached the cells.
+///
+/// The clock is read here, after the holder's last store (ADR-019 D.3, amending ADR-018 B.5's
+/// `saved_version + 1`): the released version then lies above every read version a transaction
+/// sampled before the return, so one that read a cell before the borrow and reads another after
+/// it must extend, and its revalidation fails on the first cell. `saved_version + 1` alone can
+/// lie at or below such a read version, when other commits carried the clock past the cells.
 pub fn return_exclusive(heap: &SharedHeap, storage: Oop, saved_version: u64) {
     if let Some(n) = cell_count(heap, storage) {
-        let released = Orec::Unlocked(saved_version + 1).to_oop();
+        let clock = GVC.load(Ordering::SeqCst);
+        let released = Orec::Unlocked(clock.max(saved_version) + 1).to_oop();
         for i in 0..n {
             heap.set_slot_seqcst(storage, so::orec_slot(i), released);
         }
@@ -424,6 +513,18 @@ pub fn initialise(heap: &Heap, storage: Oop, size: usize, initial: Oop, manager:
         heap.set_slot(storage, so::value_slot(i), initial);
         heap.set_slot(storage, so::orec_slot(i), Orec::Unlocked(0).to_oop());
     }
+}
+
+/// Serialises the unit tests that move or observe [`GVC`]: the clock is one per OS process, and
+/// the test harness runs this crate's tests on several threads at once, so a test that ticks it
+/// (a commit, an extension) would otherwise move it under one that asserts how ordinary writes
+/// leave it.
+#[cfg(test)]
+pub(crate) fn clock_lock() -> std::sync::MutexGuard<'static, ()> {
+    static CLOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    CLOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(test)]
@@ -506,6 +607,7 @@ mod tests {
         // ADR-019 C.1 (slice M5.0): a cell through the mode is the versioned cell, a slot one
         // sequentially consistent access; refusals are the cell protocol's.
         use crate::mode::{AccessMode, Plain};
+        let _clock = clock_lock();
         let mut heap = heap();
         let mut roots = RootSet::new();
         let tables = SharedTables::new();
@@ -514,10 +616,11 @@ mod tests {
             storage: s,
             index: 1,
         };
+        let clock = GVC.load(Ordering::SeqCst);
         assert_eq!(Plain.write_shared(&tables, &heap, cell, int(7)), Ok(()));
         assert_eq!(Plain.read_shared(&tables, &heap, cell), Ok(int(7)));
         assert_eq!(read_cell(&heap, s, 1), Ok(int(7)));
-        assert_eq!(load_orec(&heap, s, 1), Ok(Orec::Unlocked(1)));
+        assert_eq!(load_orec(&heap, s, 1), Ok(Orec::Unlocked(clock + 1)));
         let outside = Location::Cell {
             storage: s,
             index: 2,
@@ -543,6 +646,7 @@ mod tests {
 
     #[test]
     fn reads_and_writes_are_versioned_and_never_tick_the_clock() {
+        let _clock = clock_lock();
         let mut heap = heap();
         let mut roots = RootSet::new();
         let s = storage(&mut heap, &mut roots, 3, int(0));
@@ -571,17 +675,19 @@ mod tests {
             clock,
             "ordinary writes never advance the global clock"
         );
-        // A write releases above the clock when the clock is ahead of the cell.
-        let high = Orec::Unlocked(1_000).to_oop();
+        // A write releases above the cell's version when the cell is ahead of the clock.
+        let high = Orec::Unlocked(clock + 1_000).to_oop();
         heap.set_slot(s, so::orec_slot(2), high);
-        assert_eq!(write_cell(&heap, s, 2, int(9)), Ok(1_001));
+        assert_eq!(write_cell(&heap, s, 2, int(9)), Ok(clock + 1_001));
     }
 
     #[test]
     fn refused_writes_leave_the_cell_unchanged() {
+        let _clock = clock_lock();
         let mut heap = heap();
         let mut roots = RootSet::new();
         let s = storage(&mut heap, &mut roots, 2, int(5));
+        let clock = GVC.load(Ordering::SeqCst);
         assert_eq!(write_cell(&heap, s, 2, int(1)), Err(CellError::Bounds));
         assert_eq!(read_cell(&heap, s, 2), Err(CellError::Bounds));
         assert_eq!(write_cell(&heap, int(3), 0, int(1)), Err(CellError::Bounds));
@@ -601,13 +707,14 @@ mod tests {
         heap.set_slot(s, so::STATE, int(so::PENDING_EXTERNAL));
         assert_eq!(
             write_cell(&heap, s, 0, int(1)),
-            Ok(1),
+            Ok(clock + 1),
             "the anti-starvation bit alone refuses nothing"
         );
         heap.set_slot(s, so::STATE, int(0));
         assert_eq!(read_cell(&heap, s, 0), Ok(int(1)));
         assert_eq!(read_cell(&heap, s, 1), Ok(int(5)));
-        // A locked or granted cell refuses the writer and reads of a locked cell time out.
+        // A granted cell refuses a writer (never spun on, ADR-019 D.6) and reads for the
+        // holder. A held cell is waited for, which `tm`'s two-worker tests cover.
         heap.set_slot(s, so::orec_slot(1), Orec::Granted(3).to_oop());
         assert_eq!(write_cell(&heap, s, 1, int(8)), Err(CellError::Locked));
         assert_eq!(
@@ -615,13 +722,10 @@ mod tests {
             Ok(int(5)),
             "a granted cell still reads"
         );
-        heap.set_slot(s, so::orec_slot(1), Orec::TxLocked(9).to_oop());
-        assert_eq!(write_cell(&heap, s, 1, int(8)), Err(CellError::Locked));
-        assert_eq!(read_cell(&heap, s, 1), Err(CellError::Locked));
         assert_eq!(heap.slot(s, so::value_slot(1)), int(5), "value untouched");
         assert_eq!(
             load_orec(&heap, s, 1),
-            Ok(Orec::TxLocked(9)),
+            Ok(Orec::Granted(3)),
             "orec untouched"
         );
         // A corrupt orec is reported, never interpreted.
@@ -634,13 +738,16 @@ mod tests {
     fn grants_mark_the_storage_and_their_returns_restore_it_with_higher_versions() {
         // ADR-018 B.5: a read-only grant counts in STATE and stops every writer; an exclusive
         // grant sets EXCLUSIVE_ACTIVE and Granted orecs, its holder writes in place, and the
-        // return releases every cell above every version before the grant.
+        // return releases every cell above every version before the grant and above the clock
+        // (ADR-019 D.3).
+        let _clock = clock_lock();
         let mut heap = heap();
         let mut roots = RootSet::new();
         let s = storage(&mut heap, &mut roots, 3, int(0));
+        let clock = GVC.load(Ordering::SeqCst);
         assert!(!has_grants(&heap, s));
-        assert_eq!(write_cell(&heap, s, 0, int(1)), Ok(1));
-        assert_eq!(write_cell(&heap, s, 0, int(2)), Ok(2));
+        assert_eq!(write_cell(&heap, s, 0, int(1)), Ok(clock + 1));
+        assert_eq!(write_cell(&heap, s, 0, int(2)), Ok(clock + 2));
         grant_read_only(&heap, s);
         grant_read_only(&heap, s);
         assert!(has_grants(&heap, s));
@@ -655,7 +762,7 @@ mod tests {
         return_read_only(&heap, s);
         assert_eq!(state(&heap, s), Some(0), "never below zero");
         let saved = grant_exclusive(&heap, s, 7);
-        assert_eq!(saved, 2, "the highest version replaced");
+        assert_eq!(saved, clock + 2, "the highest version replaced");
         assert_eq!(state(&heap, s), Some(so::EXCLUSIVE_ACTIVE));
         assert_eq!(load_orec(&heap, s, 2), Ok(Orec::Granted(7)));
         assert_eq!(
@@ -671,13 +778,22 @@ mod tests {
         return_exclusive(&heap, s, saved);
         assert!(!has_grants(&heap, s));
         for i in 0..3 {
-            assert_eq!(load_orec(&heap, s, i), Ok(Orec::Unlocked(3)));
+            assert_eq!(load_orec(&heap, s, i), Ok(Orec::Unlocked(clock + 3)));
         }
         assert_eq!(
             write_cell(&heap, s, 1, int(10)),
-            Ok(4),
+            Ok(clock + 4),
             "versions only grow"
         );
         assert_eq!(read_cell(&heap, s, 1), Ok(int(10)));
+        // With the clock ahead of every replaced version, the return releases above the clock.
+        let saved = grant_exclusive(&heap, s, 8);
+        GVC.fetch_add(100, Ordering::SeqCst);
+        let ahead = GVC.load(Ordering::SeqCst);
+        return_exclusive(&heap, s, saved);
+        assert!(ahead > saved);
+        for i in 0..3 {
+            assert_eq!(load_orec(&heap, s, i), Ok(Orec::Unlocked(ahead + 1)));
+        }
     }
 }
