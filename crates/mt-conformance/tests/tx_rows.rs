@@ -1,0 +1,401 @@
+//! The Rust row of stage 5, R-3.4.1-01 ("instrumentation follows authority", spec §3.4.1;
+//! ADR-019 C.10, Q.1): inside a transaction attempt an access to owner-only storage records
+//! rollback state and no read-validation or conflict-detection entry, while an access to shared
+//! storage records both. It reports through the `cargo test` adapter (`mt_conformance::results`)
+//! as `mt-conformance::tx_rows::owner_only_access_records_rollback_state_only` when `MT_RESULTS`
+//! names a results file; the matrix lists that name by hand (`docs/conformance.md`).
+//!
+//! The scenario is C.10's. The harness boots the kernel image built from `corpus/`, as
+//! `mt-interp/tests/image.rs` does, and runs `ConformanceInstrumentationProbe runScenario`
+//! (`corpus/Conformance-Transactions`): a structured child that holds an ordinary exclusive
+//! borrow of a `SharedStorage` runs one attempt that writes an owned Array's slot twice and reads
+//! it, writes an object it allocated itself, writes the borrowed storage's `Granted` cell, and
+//! reads and writes another storage's cell, a shared region's object and a `var` class variable.
+//! The probe's script holds the child at `#atomicBeforeCommit`, where the harness reads
+//! `Attempt::census()` from the held process (`Scheduler::with_process`) and expects undo entries
+//! for the owned slot (logged once) and the `Granted` cell only, none for the attempt's own
+//! object, read-set entries for the three shared reads only and redo entries for the three shared
+//! writes only ([`expected_census`]). Released, the child commits and is held at
+//! `#atomicCommitted` without a record; released again, it makes the same accesses outside the
+//! transaction and is held at `#outsideAttempt341`, still without one. Each seed runs the
+//! scenario under the reference executor (seeded) and under the parallel executor (four workers,
+//! the test thread among them), as C.10 asks.
+//!
+//! WS-D5's round 1 wrote the row against M5.0's vocabulary (ADR-019 A); nothing of it can run
+//! before the slices that build its legs: WS-T1.2 with WS-T2.1 (an attempt reading and writing
+//! `SharedStorage` cells, C.10's cell legs), WS-T2.2 (the `var` binding under its orec) and
+//! WS-A9.4 (shared regions, which completes the row; ADR-019 R). Until then the test records
+//! itself `skipped` with those slices ([`NEEDS`]) before it builds anything, as a corpus test calls
+//! `self skip:`; the stream whose slice completes the row empties [`NEEDS`].
+
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+use mt_authority::tm::{ReadCounts, RedoCounts};
+use mt_boot::{
+    BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
+    plan_corpus,
+};
+use mt_conformance::{ResultsStatus, RowTest};
+use mt_core::{Oop, Pid, WorkerId};
+use mt_heap::{Heap, HeapConfig, SharedHeap};
+use mt_interp::{
+    CompletionFailure, Executor, Interpreter, PrimitiveRegistry, Run, Step, ValueSemantics,
+};
+use mt_process::attempt::Census;
+use mt_sched::{Mode, Scheduler};
+use mt_values::Values;
+
+const MODULE: &str = "tx_rows";
+
+/// The slices of ADR-019 R the row waits for, as `self skip:` names them in the corpus; `None`
+/// once they have all merged.
+const NEEDS: Option<&str> = Some("needs WS-T1.2, WS-T2.1, WS-T2.2, WS-A9.4 (ADR-019 R)");
+
+/// The name the probe gives the instrumented child (`ConformanceInstrumentationProbe`).
+const INSTRUMENTED: &str = "instrumented341";
+
+/// The step budget and the wall-clock limit of one run of the executor.
+const BUDGET: u64 = 50_000_000;
+const LIMIT: Duration = Duration::from_secs(60);
+
+static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
+
+/// The registry of the product (`manytalk`'s `primitive_registry`): the kernel table, the
+/// facilities and the transactions (ADR-019 A.7).
+fn registry() -> PrimitiveRegistry {
+    PrimitiveRegistry::with(&[
+        mt_interp::primitives::PRIMITIVES,
+        mt_facilities::PRIMITIVES,
+        mt_tx::PRIMITIVES,
+    ])
+}
+
+fn primitive_effects() -> std::collections::BTreeMap<String, mt_bytecode::EffectCategory> {
+    registry()
+        .table()
+        .into_iter()
+        .map(|(name, effect)| (name.to_string(), effect))
+        .collect()
+}
+
+/// The pre-boot kernel image built from `corpus/`, once per test binary.
+fn image_bytes() -> &'static [u8] {
+    IMAGE.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+        let options = BootOptions {
+            primitive_effects: primitive_effects(),
+            ..BootOptions::default()
+        };
+        let plan = plan_corpus(&root, &options).expect("the corpus plans");
+        let (bytes, _) = build_image_bytes(&plan, &options, Box::new(ValuesCompleter::new()))
+            .expect("the corpus lowers into an image");
+        bytes
+    })
+}
+
+/// `ValueSemantics` over `mt_values::Values`.
+struct Semantics(Arc<Values>);
+
+impl ValueSemantics for Semantics {
+    fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
+        self.0.semantic_equal(heap, a, b)
+    }
+
+    fn semantic_hash(&self, heap: &Heap, value: Oop) -> u32 {
+        self.0.semantic_hash(heap, value)
+    }
+
+    fn complete(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure> {
+        self.0
+            .complete(heap, value)
+            .map_err(|_| CompletionFailure::Invalid)
+    }
+
+    fn complete_bytes(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure> {
+        self.0
+            .complete_bytes(heap, value)
+            .map_err(|_| CompletionFailure::Invalid)
+    }
+}
+
+/// The executor a scenario runs under (ADR-011 A.1, A.2).
+#[derive(Clone, Copy, Debug)]
+enum Executors {
+    /// One worker, every scheduling decision drawn from the seed.
+    Reference,
+    /// Four workers over the shared heap, the test thread worker 0.
+    Parallel,
+}
+
+/// The pool threads of a parallel session: dropping it stops, wakes and joins them.
+struct WorkerPool {
+    heap: Arc<SharedHeap>,
+    sched: Arc<Scheduler>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for WorkerPool {
+    fn drop(&mut self) {
+        for i in 1..=self.threads.len() {
+            if let Some(slot) = self.heap.worker_slot_of(WorkerId(i as u32)) {
+                slot.request_stop();
+            }
+        }
+        self.sched.wake_workers();
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// A booted kernel image under one executor.
+struct Session {
+    heap: Heap,
+    interp: Interpreter,
+    values: Arc<Values>,
+    sched: Arc<Scheduler>,
+    _pool: Option<WorkerPool>,
+}
+
+impl Session {
+    /// Opens the image, wires the interpreter as `manytalk` does, runs the boot phase
+    /// (`Smalltalk bootstrap` in a shared process, then the processes it left) and, under the
+    /// parallel executor, starts the pool.
+    fn open(executors: Executors, seed: u64) -> Session {
+        let opened =
+            open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
+        let mut heap = opened.heap;
+        let values = Arc::new(opened.values);
+        let workers = 4;
+        let sched = Arc::new(match executors {
+            Executors::Reference => Scheduler::new(Mode::Reference { seed }).with_quantum(64),
+            Executors::Parallel => Scheduler::new(Mode::Parallel { workers }),
+        });
+        let mut interp = Interpreter::new(&heap);
+        interp.set_registry(registry());
+        mt_facilities::install(&mut interp);
+        mt_tx::install(&mut interp);
+        interp.set_scheduler(Arc::clone(&sched));
+        interp.set_value_semantics(Box::new(Semantics(Arc::clone(&values))));
+        let smalltalk = heap.slot(
+            heap.image_root(),
+            mt_core::layout::special_objects::SMALLTALK,
+        );
+        let bootstrap = mt_interp::runtime::find_symbol(&heap, &interp, "bootstrap")
+            .expect("SystemDictionary>>bootstrap is in the image");
+        let mut boot = interp
+            .new_shared_process(&mut heap)
+            .expect("a boot process");
+        interp
+            .start_send(&mut heap, &mut boot, smalltalk, bootstrap, &[])
+            .expect("the bootstrap starts");
+        loop {
+            match interp.step(&mut heap, &mut boot) {
+                Step::Continue | Step::Yield | Step::ModeSwitch => {}
+                Step::Done(_) => break,
+                other => panic!("Smalltalk bootstrap: {other:?}"),
+            }
+        }
+        let nil = interp.nil();
+        assert_eq!(
+            Executor::new(&mut interp, &mut heap).run_all(Some(BUDGET)),
+            Run::Done(nil),
+            "the processes the boot left settle"
+        );
+        let pool = match executors {
+            Executors::Reference => None,
+            Executors::Parallel => {
+                let shared = Arc::clone(heap.shared());
+                shared.ensure_workers(workers);
+                let threads = (1..workers)
+                    .map(|i| {
+                        let worker_heap = shared.attach(WorkerId(i));
+                        let worker_interp = interp.sibling(
+                            &worker_heap,
+                            Box::new(Semantics(Arc::clone(&values))),
+                            Box::new(mt_interp::StubBigIntegers),
+                            Box::new(mt_interp::NullHost::default()),
+                        );
+                        std::thread::spawn(move || {
+                            let (mut interp, mut heap) = (worker_interp, worker_heap);
+                            Executor::pool_worker(&mut interp, &mut heap).run_worker();
+                        })
+                    })
+                    .collect();
+                Some(WorkerPool {
+                    heap: shared,
+                    sched: Arc::clone(&sched),
+                    threads,
+                })
+            }
+        };
+        Session {
+            heap,
+            interp,
+            values,
+            sched,
+            _pool: pool,
+        }
+    }
+
+    /// Compiles `source` as a doit and admits a process running it on `nil`.
+    fn admit(&mut self, source: &str) -> Pid {
+        let nil = self.interp.nil();
+        let method = compile_doit_into_image(
+            &mut self.heap,
+            &mut self.interp,
+            &self.values,
+            source,
+            nil,
+            None,
+            &primitive_effects(),
+            true,
+        )
+        .unwrap_or_else(|e| panic!("{source}: {e}"));
+        let process = self
+            .interp
+            .spawn(&mut self.heap, nil, method, &[])
+            .expect("spawn");
+        Executor::new(&mut self.interp, &mut self.heap)
+            .admit(process)
+            .expect("admitted")
+    }
+
+    /// Runs the executor until `pid` settles or nothing can run.
+    fn run_until(&mut self, pid: Pid) -> Run {
+        Executor::new(&mut self.interp, &mut self.heap).run_until(
+            pid,
+            Some(BUDGET),
+            Some(Instant::now() + LIMIT),
+        )
+    }
+
+    /// Runs until nothing can run while `main` waits: the instrumented process is held at the
+    /// probe's next checkpoint and `main` joins it.
+    fn run_until_held(&mut self, main: Pid, at: &str) {
+        match self.run_until(main) {
+            Run::Deadlock(_) => {}
+            other => panic!("expected {INSTRUMENTED} held at #{at}, got {other:?}"),
+        }
+    }
+
+    /// Arrives at `checkpoint` from a process of its own, releasing what the script holds there.
+    fn release(&mut self, checkpoint: &str) {
+        let pid = self.admit(&format!("Checkpoint reach: #{checkpoint}. 0"));
+        assert_eq!(
+            self.run_until(pid),
+            Run::Done(Oop::small_integer(0).unwrap()),
+            "the release of #{checkpoint}"
+        );
+    }
+
+    /// The pid of the live process named `name`.
+    fn pid_named(&self, name: &str) -> Pid {
+        self.sched
+            .snapshot()
+            .into_iter()
+            .find(|info| {
+                info.object.is_reference() && {
+                    let text = self
+                        .heap
+                        .slot(info.object, mt_core::layout::process_object::NAME);
+                    text.is_reference()
+                        && self.heap.format(text) == mt_core::Format::Bytes
+                        && self.heap.bytes(text) == name.as_bytes()
+                }
+            })
+            .unwrap_or_else(|| panic!("no process named {name}"))
+            .pid
+    }
+
+    /// The census of the attempt the parked process `pid` is in, if any, and whether it is
+    /// marked inside a transaction (`Process.txn`).
+    fn record_of(&self, pid: Pid) -> (Option<Census>, bool) {
+        self.sched
+            .with_process(pid, |p| {
+                (p.attempt.as_deref().map(|a| a.census()), p.txn.is_some())
+            })
+            .unwrap_or_else(|| panic!("{pid:?} is not parked in its slot"))
+    }
+}
+
+/// C.10's census at `#atomicBeforeCommit`: the owner-only slot written twice (one undo entry, the
+/// filter skipping the second) and the `Granted` cell (an undo entry: owner-only for its holder,
+/// C.2), nothing for the attempt's own object; one read-set entry each for the shared cell, the
+/// `var` binding and the shared region's slot (a stripe), and one redo entry each for their
+/// writes — the cell's, the binding's and the slot's.
+fn expected_census() -> Census {
+    Census {
+        undo_slots: 1,
+        undo_cells: 1,
+        reads: ReadCounts {
+            cells: 1,
+            bindings: 1,
+            stripes: 1,
+        },
+        redo: RedoCounts { cells: 1, slots: 2 },
+        after_commit: 0,
+        local_grants: 0,
+        retries: 0,
+    }
+}
+
+/// One run of C.10's scenario under `executors`.
+fn scenario(executors: Executors, seed: u64) {
+    let mut s = Session::open(executors, seed);
+    let main = s.admit("ConformanceInstrumentationProbe runScenario");
+    s.run_until_held(main, "atomicBeforeCommit");
+    let child = s.pid_named(INSTRUMENTED);
+    let (census, in_transaction) = s.record_of(child);
+    assert!(
+        in_transaction,
+        "seed {seed}, {executors:?}: held inside its attempt"
+    );
+    assert_eq!(
+        census,
+        Some(expected_census()),
+        "seed {seed}, {executors:?}: §3.4.1 — rollback state for owner-only storage, read-set \
+         and redo entries for shared storage only"
+    );
+    s.release("release341a");
+    s.run_until_held(main, "atomicCommitted");
+    assert_eq!(
+        s.record_of(child),
+        (None, false),
+        "seed {seed}, {executors:?}: the commit leaves no record"
+    );
+    s.release("release341b");
+    s.run_until_held(main, "outsideAttempt341");
+    assert_eq!(
+        s.record_of(child),
+        (None, false),
+        "seed {seed}, {executors:?}: the same accesses outside atomic: create no record"
+    );
+    s.release("release341c");
+    match s.run_until(main) {
+        Run::Done(value) => assert!(value.is_reference(), "the probe answers #done"),
+        other => panic!("seed {seed}, {executors:?}: the probe did not settle: {other:?}"),
+    }
+}
+
+// conforms: R-3.4.1-01
+/// §3.4.1 "Instrumentation follows authority" (ADR-019 C.10): over 64 seeds, under the reference
+/// and the parallel executor, an attempt's census shows rollback state for owner-only storage
+/// only and read-set and redo entries for shared storage only; the commit leaves no record, and
+/// the same accesses outside a transaction create none. Skipped, with the slices it needs, until
+/// they have merged ([`NEEDS`]).
+#[test]
+fn owner_only_access_records_rollback_state_only() {
+    let row = RowTest::new(MODULE, "owner_only_access_records_rollback_state_only");
+    if let Some(reason) = NEEDS {
+        eprintln!("{}: skipped: {reason}", row.name());
+        row.record(ResultsStatus::Skipped, reason.to_string());
+        return;
+    }
+    row.run_seeds(64, |seed| {
+        scenario(Executors::Reference, seed);
+        scenario(Executors::Parallel, seed);
+    });
+}

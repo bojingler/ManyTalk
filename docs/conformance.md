@@ -56,7 +56,7 @@ layout. Every tool answers `--help`.
 | `python3 tools/conformance_sync.py --check` | Fail when a selector in the matrix is not defined in the corpus, a pragma names an unknown ID, a pragma is malformed, a selector is defined twice, or `--sync` would change the matrix; hand-linked Rust test names (`mt-conformance::<module>::<test>`) are kept by `--sync` and exempt from the corpus lookup |
 | `python3 tools/conformance_sync.py --report` | Per-stage counts of rows with and without tests and their statuses |
 | `python3 tools/conformance_results.py RESULTS.json [...]` | Set `passing`/`failing` from one or more results files (schema below); a `skipped` test is listed with its reason and never counts as passing; `--stage N` additionally fails unless every row of stage 1..N is passing; `--require-mode reference\|parallel` fails unless every file declares that `run.mode`, and the comma list `reference,parallel` admits either mode and requires each to be present (both executors ran; the worst outcome over both decides every row); `--require-soak N` fails unless every test of the gated stages passed with `seeds_run >= N` or is skipped with a message; `--dry-run` reports without writing |
-| `python3 tools/stage_plan.py --stage N [--check]` | Report the stage-N plan (`conformance/stageN-plan.toml`, sections "Stage 2 plan", "Stage 3 plan" and "Stage 4 plan" below; stage 4's vocabulary is ADR-018 M.4) per test form, package, facility, stream and — for stages 3 and 4 — runtime checkpoint; `--check` fails when the plan and the stage-N rows of the matrix disagree, an entry is malformed against the stage's vocabulary (`STAGES` in the tool), or an `interleaving` row lists fewer matrix tests than orders (covered by the tools' tests) |
+| `python3 tools/stage_plan.py --stage N [--check]` | Report the stage-N plan (`conformance/stageN-plan.toml`, sections "Stage 2 plan", "Stage 3 plan", "Stage 4 plan" and "Stage 5 plan" below; stage 4's vocabulary is ADR-018 M.4, stage 5's ADR-019 Q.5) per test form, package, facility, stream and — for stages 3 to 5 — runtime checkpoint; `--check` fails when the plan and the stage-N rows of the matrix disagree, an entry is malformed against the stage's vocabulary (`STAGES` in the tool), or an `interleaving` row lists fewer matrix tests than orders (covered by the tools' tests) |
 | `python3 tools/stage2_plan.py [--check]` | The same for stage 2 under the tool's original name (`stage_plan.py --stage 2`) |
 | `python3 -B -m unittest discover -s tools/tests` | The tools' own tests (fixtures with small corpus trees and matrices; gate in `scripts/check.sh`) |
 
@@ -125,7 +125,10 @@ matrix row lists the Rust name in `tests` beside any corpus companion (`conforma
 keeps names of that shape across `--sync` and `--check` does not look for them in the corpus;
 `stage2_plan.py --check` requires every linked `rust-harness` row to list one), and
 `conformance_results.py` ingests Rust and corpus results alike. The three stage-2 rows live in
-`crates/mt-conformance/tests/ledger_rows.rs` (F-34.3-030, F-34.3-033, C-6-004).
+`crates/mt-conformance/tests/ledger_rows.rs` (F-34.3-030, F-34.3-033, C-6-004), stage 4's companion
+in `lease_rows.rs` and stage 5's row R-3.4.1-01 in `tx_rows.rs`, which records itself with
+`RowTest::record(Status::Skipped, ..)` and the slices it waits for until they merge ("Stage 5
+plan").
 
 ### Programming-model examples
 
@@ -1538,6 +1541,221 @@ gate — the soak selection, 518 tests (490 passing, 28 skipped), over 1000 para
 855 s, the fault-injection build's 78 tests over 1000 seeds in 46 s, the Rust rows with
 `MT_SOAK_SEEDS=1000` — passed with all 184 rows of stages 1 to 4 (dry run; the rows are
 unchanged).
+
+## Stage 5 plan
+
+Milestone M5 (`docs/roadmap.md`) turns the 39 stage-5 rows green (ADR-019 Q.1): the 37 that stayed
+at stage 5 when the owner re-staged the twelve transaction-local-grant rows to stage 6 (F's option
+(a), roadmap D32) and the two that the revision of §18.1 added (F-34.3-229, F-34.3-230; D33) — the
+transactional-state bullets of §34.3 (F-34.3-002, F-34.3-008 to F-34.3-010, F-34.3-014,
+F-34.3-195, F-34.3-196, F-34.3-198, F-34.3-229, F-34.3-230), internal conflict recovery
+(F-34.3-090), D23's suspended and waiting access (F-34.3-215 to F-34.3-218), D25's shared regions
+(F-34.3-224 to F-34.3-228), outcome observation, value evolution and safe callables inside
+transactions (F-34.3-111, F-34.3-124, F-34.3-154 to F-34.3-156), the escape-schema rows at the abort
+boundary (F-34.3-055 to F-34.3-057, F-34.3-180, F-34.3-181, F-34.3-184, F-34.3-187), §27.6.10 row 3
+(X-27.6.10-03), the §33.6 examples 16 to 19 and the normative statements R-17.2-01 (§17.2's example)
+and R-3.4.1-01 (instrumentation follows authority) — every row of stages 1 to 4 staying green,
+under both executors and over the 1000-seed soak (ADR-019 Q.6). `conformance/stage5-plan.toml` is
+the machine-readable plan, one `[[row]]` per row with its full assertion sketch and the stance on
+every ambiguous row, and `python3 tools/stage_plan.py --stage 5 --check` keeps it in step with the
+matrix; a tool test pins Q.1's counts. The rows' tests are WS-D5's: the new packages
+`Conformance-Transactions` and `Conformance-SharedAccess`, additions to `Conformance-Schemas`,
+`Conformance-Exhaustion`, `Conformance-SafeCallables` and `Conformance-ValueEvolution`, and the Rust
+row `mt-conformance/tests/tx_rows.rs`; the four examples are WS-C6's, which writes their tests and
+narratives in round 2. One stage-2 row gains legs (Q.3): F-34.3-017, a shared-region and a region-0
+leg in `Conformance-Transfer`.
+
+**Skeletons first.** In round 1 no attempt runs, so every test of a stage-5 row — and the two legs
+— is written as the specification demands, with the assertions it will make, and calls `self skip:
+'needs <slices> (ADR-019 R)'` as its first statement, naming the slices of ADR-019 R's slice table
+it waits for (`WS-T1.1` to `WS-T1.3`, `WS-T2.1`, `WS-T2.2`, `WS-X1.1`, `WS-A9.1`, `WS-A9.2`,
+`WS-A9.4`): a stream removes the one line when its slices have merged, without touching the test.
+`manytalk test` reports such a test `skipped` with that reason in both executors; `conformance_sync.py
+--sync` links it, so its row is `planned`, and `tools/conformance_results.py` never counts a skip as
+passing. A row whose legs wait for different slices has a test per leg, each naming its own. The Rust
+row records its skip through the adapter (`RowTest::record`) before it builds anything.
+
+### Vocabulary
+
+Facilities (`STAGES[5]` of `tools/stage_plan.py`, ADR-019 Q.5): `attempts` (§16.1, §18; B, L.1),
+`rollback-coverage` (§16.2, §17; C), `cancellation` (§16.5, §17.3, §8.7; B.6–B.7), `effects` (§16.6;
+H), `shared-memory` (§3.3–3.4, §16.3, §17.2; D), `failure-export` (§19, §19.11; L), `exhaustion`
+(§27.6.10 row 3; L.7), `suspended-access` (§4.14.2, §4.15.6; I), `shared-regions` (§4.5, §4.14.5;
+J), `safe-callables` (§6.9.10; C.8), `value-evolution` (§28.6.4; C.8) and `instrumentation`
+(§3.4.1; C.10). Forms: 26 `sunit` (four of them examples), 10 `interleaving`, 2 `fault-injection`, 1
+`rust-harness`. Packages: Conformance-Transactions 13, Conformance-SharedAccess 9,
+Conformance-Schemas 6, Examples-ProgrammingModel 4, Conformance-SafeCallables 3,
+Conformance-Exhaustion 2, Conformance-ValueEvolution 1, mt-conformance 1. Primary streams — the
+stream whose code makes the row pass: WS-T1 15, WS-X1 9, WS-A9 8, WS-C6 4, WS-T2 3; WS-D5 writes the
+conformance packages' tests, the others a row also waits for follow the primary. An `interleaving`
+row names the runtime-internal checkpoints of ADR-019 P its scripts bind — `atomicEntered`,
+`atomicBeforeCommit`, `atomicCommitted`, `atomicRetrying`, `awaitParked`, `awaitBeforeAccess` — and
+ADR-018 I's `leaseReturned`; `atomicAbortIntercepted`, `atomicRolledBack`,
+`sharedRegionCreateBeforeAcceptance`, `sharedWriteBeforeAcceptance` and `scopeForkAccepted` belong to
+the vocabulary and no round-1 script binds them.
+
+### Rows
+
+The tests are those `conformance_sync.py` links (the count per class); "skips until" names the
+slices of each test's skip.
+
+| ID | Facility | Form (orders; checkpoints) | Tests | Skips until |
+|---|---|---|---|---|
+| F-34.3-002 | rollback-coverage | sunit | `ConformanceRollbackTest` (1) | WS-T1.1 |
+| F-34.3-008 | rollback-coverage | sunit | `ConformanceRollbackTest` (2) | WS-T1.1; the retry leg WS-T1.2, WS-T2.1 |
+| F-34.3-009 | cancellation | interleaving (`cancelDuringRetry`, `cancelBeforeConflict`; `#atomicBeforeCommit`, `#atomicRetrying`) | `ConformanceRetryTest` (2) | WS-T1.2, WS-T2.1 |
+| F-34.3-010 | rollback-coverage | sunit | `ConformanceRollbackTest` (1) | WS-T1.1 |
+| F-34.3-014 | rollback-coverage | interleaving (`allocationDomainAcrossRetry`; `#atomicRetrying`, `#atomicEntered`) | `ConformanceRollbackTest` (3) | WS-T1.1; the retry leg WS-T1.2, WS-T2.1 |
+| F-34.3-090 | shared-memory | interleaving (`conflictRecoveryIsSilent`; `#atomicBeforeCommit`, `#atomicCommitted`, `#atomicEntered`) | `ConformanceRetryTest` (1) | WS-T1.2, WS-T2.1 |
+| F-34.3-111 | effects | sunit | `ConformanceTransactionEffectTest` (1) | WS-T1.3 |
+| F-34.3-195 | cancellation | interleaving (`cancelAtRetryPoint`, `cancelInRetriedBody`; `#atomicRetrying`) | `ConformanceRetryTest` (2) | WS-T1.2, WS-T2.1 |
+| F-34.3-196 | attempts | sunit | `ConformanceAbortBoundaryTest` (1) | WS-X1.1 |
+| F-34.3-198 | shared-memory | interleaving (`otherWriterBeforeAbort`) | `ConformanceRetryTest` (2) | WS-T1.2, WS-T2.1; the lexical leg WS-T1.1 |
+| R-17.2-01 | rollback-coverage | interleaving (`retryRestartsFromZero`; `#atomicBeforeCommit`, `#atomicEntered`) | `ConformanceRollbackTest` (3) | WS-T1.1; the retry leg WS-T1.2, WS-T2.1 |
+| F-34.3-229 | attempts | sunit | `ConformanceAbortBoundaryTest` (2) | WS-T1.3 |
+| F-34.3-230 | attempts | sunit | `ConformanceAbortBoundaryTest` (3) | WS-T1.3, WS-X1.1 |
+| F-34.3-215 | suspended-access | sunit | `ConformanceSuspendedAccessTest` (2) | WS-A9.1 |
+| F-34.3-216 | suspended-access | interleaving (`waitingWritersInOrder`, `waiterRevalidates`; `#awaitParked`, `#awaitBeforeAccess`, `#leaseReturned`) | `ConformanceSuspendedAccessTest` (2) | WS-A9.2 |
+| F-34.3-217 | suspended-access | sunit | `ConformanceSuspendedAccessTest` (1) | WS-A9.2 |
+| F-34.3-218 | suspended-access | interleaving (`cancelWaitingWrite`; `#awaitParked`) | `ConformanceSuspendedAccessTest` (1) | WS-A9.2 |
+| F-34.3-224 | shared-regions | sunit | `ConformanceSharedRegionTest` (1) | WS-A9.4 |
+| F-34.3-225 | shared-regions | sunit | `ConformanceSharedRegionTest` (1) | WS-A9.4 |
+| F-34.3-226 | shared-regions | interleaving (`writesDuringReadOnlyRegionBorrow`; `#leaseReturned`) | `ConformanceSharedRegionTest` (1) | WS-A9.4 |
+| F-34.3-227 | shared-regions | sunit | `ConformanceSharedRegionTest` (1) | WS-T1.2, WS-T2.2, WS-A9.4 |
+| F-34.3-228 | shared-regions | sunit | `ConformanceSharedRegionTest` (1) | WS-A9.4 |
+| F-34.3-055 | failure-export | sunit | `ConformanceTransactionExportTest` (1) | WS-X1.1 |
+| F-34.3-056 | failure-export | sunit | `ConformanceTransactionExportTest` (1) | WS-X1.1 |
+| F-34.3-057 | failure-export | sunit | `ConformanceTransactionExportTest` (1) | WS-X1.1 |
+| F-34.3-180 | failure-export | sunit | `ConformanceTransactionExportTest` (1) | WS-X1.1 |
+| F-34.3-181 | failure-export | sunit | `ConformanceTransactionExportTest` (1) | WS-X1.1 |
+| F-34.3-187 | failure-export | sunit | `ConformanceTransactionExportTest` (1) | WS-X1.1 |
+| F-34.3-184 | exhaustion | fault-injection (`#duringFailureEncoding`, `#reporting`; the entry leg at `#beforeCompoundAcceptance`, `#reporting`) | `ConformanceTransactionExhaustionTest` (3) | WS-X1.1, WS-T1.2; the entry leg WS-X1.1 |
+| X-27.6.10-03 | exhaustion | fault-injection (`#duringFailureEncoding`, `#reporting`) | `ConformanceTransactionExhaustionTest` (2) | WS-X1.1, WS-T1.2 |
+| F-34.3-154 | safe-callables | sunit | `ConformanceTransactionalCallableTest` (1) | WS-T1.3 |
+| F-34.3-155 | safe-callables | interleaving (`callableAcrossRetry`; `#atomicBeforeCommit`, `#atomicEntered`) | `ConformanceTransactionalCallableTest` (2) | WS-T1.2, WS-T2.1; the abort leg WS-T1.1 |
+| F-34.3-156 | safe-callables | sunit | `ConformanceTransactionalCallableTest` (1) | WS-X1.1 |
+| F-34.3-124 | value-evolution | sunit | `ValueEvolutionTest` (1) | WS-T1.2, WS-T2.1 |
+| E-33.6-16 | failure-export | sunit | — (WS-C6, round 2) | — |
+| E-33.6-17 | failure-export | sunit | — (WS-C6, round 2) | — |
+| E-33.6-18 | failure-export | sunit | — (WS-C6, round 2) | — |
+| E-33.6-19 | failure-export | sunit | — (WS-C6, round 2) | — |
+| R-3.4.1-01 | instrumentation | rust-harness | `mt-conformance::tx_rows::owner_only_access_records_rollback_state_only`, over `ConformanceInstrumentationProbe` | WS-T1.2, WS-T2.1, WS-T2.2, WS-A9.4 |
+
+Stage-2 rows with an M5 leg (Q.3), skeletons in round 1 (a skip leaves a `passing` row as it is):
+F-34.3-017 (`Conformance-Transfer.ConformanceTransferTest>>testSharedRegionWritesRejectOwnedReferencesBeforeMutation`
+and `>>testRegionZeroWritesRejectOwnedReferencesBeforeMutation`): a process-owned Array stored into
+a shared region's object, or into the `var` class variable of the fixture `ConformanceSharedBinding`,
+is `BoundaryViolation` before the location changes, outside a transaction and inside one, which
+handles it and commits its other writes (J.4, D.7, D.4); they skip until WS-A9.4 and WS-T2.2. The
+stage-4 comparisons that I.1 moves to `#AccessSuspended` are WS-A9.1's.
+
+Counts: 51 SUnit tests (24 in `Conformance-Transactions`, 11 in `Conformance-SharedAccess`, 6 in
+`Conformance-Schemas`, 4 in `Conformance-SafeCallables`, 3 in `Conformance-Exhaustion`, 1 in
+`Conformance-ValueEvolution`, 2 in `Conformance-Transfer`) and the Rust row. By the slices they
+wait for: WS-T1.1 9, WS-T1.2 with WS-T2.1 11, WS-T1.3 4, WS-T1.3 with WS-X1.1 3, WS-X1.1 9, WS-X1.1
+with WS-T1.2 2, WS-A9.1 2, WS-A9.2 4, WS-A9.4 5, WS-T2.2 1, WS-T1.2 with WS-T2.2 and WS-A9.4 1.
+
+### Rows ambiguous or only partly testable as written
+
+The plan's `ambiguity` fields carry each stance in full; in short, with the departures from
+ADR-019 Q.1 marked:
+
+- **Legs as tests.** Where a row's legs wait for different slices, each leg is a test of its own:
+  F-34.3-008 (the retry leg, WS-T1.2, though the slice table lists the row under WS-T1.1),
+  F-34.3-014 (exception and cancellation legs before the scripted retry), F-34.3-155 (the abort
+  leg), F-34.3-198 (the lexical leg), R-17.2-01 (success and abort before the scripted retries).
+- **An added order** (departure): F-34.3-009's second leg, 'a request recorded before the conflict
+  survives the retry the same way', is the order `cancelBeforeConflict`. ADR-019 P names
+  `#atomicRetrying` a cancellation point but not `#atomicBeforeCommit`; the order records the request
+  while the attempt is held there and asserts what either delivery point gives.
+- **Retries inside the body.** F-34.3-014 and F-34.3-195 need the retry while a selection or an
+  in-scope `ensure:` is active, so the attempt re-reads a cell the test wrote and the read-version
+  extension fails (D.3); a commit-time retry would follow the block's normal exit.
+- **What cannot be observed directly.** A discarded attempt's hashes and `ensure:` runs are read
+  from checkpoint arrivals (notes); 'two attempts' fresh objects are distinct' is two different hash
+  sequences, the identifiers' non-reuse being mt-heap's property tests, which are not plan
+  companions (F-34.3-008); no conflict-callback protocol exists, so F-34.3-090's 'no callback' is
+  nothing reaching the other execution; F-34.3-180's 'the next collection clearing none' is the
+  runtime's debug assertion (B.7), the test checking that its failure survives a collection; the
+  order of two waiting writes is the cell's final value, `#awaitBeforeAccess` being declarable for
+  one role only (F-34.3-216); F-34.3-224's linearizability is per-slot coherence and read-your-writes.
+- **Not constructible in M5.** F-34.3-010's `CannotReturn` leg is an mt-interp executor test (L.3);
+  F-34.3-181's child-abort leg and the settlement of children under exhaustion (F-34.3-184,
+  X-27.6.10-03) are M6's (L.8); no run-time protocol declares an exception class before M7, so
+  F-34.3-187 refuses the schema-establishing routes that exist (`ValueClass named:…` with and without
+  an export projection, `Compiler evaluate:`).
+- **Fixtures and readings.** F-34.3-057's `ConformanceCountingValue` counts its constructor's calls
+  through checkpoint arrivals, since a shared counter's increment would be rolled back with the
+  attempt; F-34.3-229's 'at the commit' is the Transcript holding the text after the commit and never
+  after an abort, its texts carrying a token unique to the run; F-34.3-218's 'the slot unchanged' is
+  the cancelled write never happening; F-34.3-184 claims the entry leg, X-27.6.10-03 the encoding and
+  reconstruction legs only.
+- **The Rust row's slices** (departure from the round's brief, which named WS-T1.2 and WS-T2.2):
+  C.10's scenario writes a shared region's object and a `var` class variable, so R-3.4.1-01 names
+  WS-T1.2, WS-T2.1, WS-T2.2 and WS-A9.4, the slice table completing the row at A9.4.
+
+### The transactional harness
+
+The stage-5 packages keep the habits of stages 3 and 4 — `SharedStorage` logs, polling waits that
+yield, one test method per scripted order named after its script, processes that name themselves
+for their roles, class-side bodies so that no block sent to a boundary operation captures the test
+case — and add ADR-019 Q.5's patterns (`ConformanceTransactionCase`, `ConformanceSharedAccessCase`):
+
+- **Logs are written outside attempts.** A write inside an attempt is tentative and leaves with an
+  abort or a retry, so a process logs after its transaction, or in an `ensure:` block that runs
+  below the boundary, after the rollback — which is also how a test sees the restored state. A
+  committed transaction's own results are its answer or outer cells it assigned.
+- **Notes survive rollback.** `ConformanceTransactionCase class >> note:` arrives at a checkpoint
+  named after its argument. Arrivals are recorded and never rolled back (B.8, P), so what a
+  discarded attempt saw — a domain, a hash, an `ensure:` run — is read from
+  `RuntimeDiagnostics checkpointTrace` (`arrivalsAt:`, `notesBeginningWith:`). Runtime-internal
+  checkpoints count the same way: one `#atomicEntered` per attempt, one `#atomicRetrying` per retry.
+- **Forcing a retry.** Either a script holds an attempt at `#atomicBeforeCommit` while the test (or a
+  committing transaction) writes a cell the attempt read, so the commit fails validation (D.5) — the
+  retry follows the body's normal exit —; or the attempt reads a cell again after the test wrote it,
+  so the read-version extension fails (D.3) and the attempt retries at once, inside its body; the
+  unscripted form polls a flag the test sets (F-34.3-008). A code change under an attempt retries it
+  too (B.10), which WS-T1's `TransactionTest` exercises (Q.4).
+- **Occurrence-qualified bindings for retried attempts.** A retried attempt arrives again at every
+  checkpoint, so a script binds one attempt's arrival with `checkpoint:for:occurrence:` (ADR-018 I);
+  a name is declared once with one occurrence, so a second hold in a later attempt uses a name only
+  that attempt reaches (R-17.2-01, F-34.3-195). A declared occurrence without constraints is a proof:
+  `runSchedule:during:` fails unless the n-th attempt arrived (`#atomicEntered for: ... occurrence:
+  2`).
+- **Waiting for a held arrival.** A held arrival enters the trace only once it passes, and
+  `Checkpoint await:` answers at a name's first arrival, so a test waits for a later, held
+  occurrence through `RuntimeDiagnostics processes` (the process waiting on `#checkpoint`), and for a
+  queued waiting access through its wait kind `#access` (I.4). `#awaitParked`, `#awaitBeforeAccess`
+  and `#sharedRegionCreateBeforeAcceptance` precede their effect and resume by re-send (P), so a
+  waiting access released from `#awaitBeforeAccess` revalidates from its start (F-34.3-216).
+- **Refusals inside an attempt are handled there.** A test records an expected refusal
+  (`TransactionEffectError`, `BoundaryViolation`) with `faultOf:` inside the attempt and lets the
+  transaction commit; it asserts nothing inside an attempt, since an assertion's `TestFailure`
+  crosses the boundary only from WS-T1.3 on (L.1).
+- **The Rust row** boots the kernel image as `mt-interp/tests/image.rs` does and runs
+  `ConformanceInstrumentationProbe runScenario`, whose script holds the instrumented child at
+  `#atomicBeforeCommit`, `#atomicCommitted` and `#outsideAttempt341` until the harness arrives at
+  their releases; at each hold it reads the child's record through `Scheduler::with_process`
+  (`Attempt::census`, C.10), under the reference executor and a four-worker parallel one. Under
+  M5.0 the driver runs as far as `SharedRegion create`, which fails into its body.
+
+### The stage-5 gate
+
+ADR-019 Q.6: stage 4's gate with `--stage 5`, the Rust row `tx_rows` beside `ledger_rows` and
+`lease_rows`, the soak selection extended by M5's runtime suites (`TransactionTest`,
+`TransactionLitmusTest`, `SharedRegionTest`, `AwaitAccessTest`), and the exit tests that are not
+rows (`cargo test --release -p mt-conformance --test tx_stress --test shared_cells --test
+tx_grants`). The interleaving rows also run over reference seeds 1..300 (`--filter
+Conformance-Transactions --filter Conformance-SharedAccess --filter Conformance-SafeCallables`), and
+the new tests under `MANYTALK_GC_STRESS` in both executors before their streams merge.
+
+**Round 1** (WS-D5, 2026-10-20; base 37405c2). The whole suite is 966 tests, 885 passing and 81
+skipped — the 30 of before and the 51 new tests, each with the slices it names —, under each
+executor, every earlier test's outcome unchanged; in the fault-injection build 915 pass and the 51
+skip, and `--filter Conformance-Exhaustion` runs 22 tests, 19 passing and the 3 new ones skipped,
+under each executor. `cargo test -p mt-conformance --test tx_rows` records the Rust row `skipped`.
+`stage_plan.py --stage 5 --check` passes with 39 rows, 35 of them `planned`, the four examples
+`missing`.
 
 ## Adding a requirement test
 

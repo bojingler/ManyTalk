@@ -6,5 +6,14 @@ complete value payloads, descriptive delivery, bounded causal chains and non-res
 reconstructions — exercised through FailureDescription class >> of: and reconstruct, which run the
 same encoder a child's settlement runs — and, for F-34.3-188, through a future's awaitOutcome and
 value (ADR-011 F.3). The fixture exception classes declare their schemas in #escapeSchema headers
-and keep their counters in SharedStorage created at boot (ADR-009 P1)."
+and keep their counters in SharedStorage created at boot (ADR-009 P1).
+
+Stage 5 (ADR-019 L, Q.1; docs/conformance.md 'Stage 5 plan'): ConformanceTransactionExportTest
+exercises the schemas across a transaction's abort boundary — a value payload keeping its non-key
+fields (F-34.3-055), a value embedding a discarded identity delivered descriptively (F-34.3-056,
+F-34.3-180), reconstruction running no constructor, accessor or printer (F-34.3-057, with the
+fixture ConformanceCountingValue, which counts its constructor's calls through checkpoint
+arrivals), surviving references validated against the receiving boundary (F-34.3-181) and schema
+establishment refused inside a transaction (F-34.3-187). Written by WS-D5 in M5's round 1; its
+tests skip until WS-X1.1 (export and reconstruction) merges."
 Package { #name : #'Conformance-Schemas', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Concurrency' ] }

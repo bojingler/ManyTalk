@@ -97,7 +97,20 @@
 //! present and only the live grants that exclude it refuse the access, `OwnershipError` when it
 //! has none — and [`AuthorityTables::shared_access`] answers the suspension for every refusal,
 //! the `SharedReference` being the authority to a storage's cells (the [`grants`] module
-//! documentation states the rule).
+//! documentation states the rule). WS-A9.2 (I.2, I.4; §4.14.2) keeps the waiting forms' queues
+//! here, behind the tables' lock: [`AccessQueues`], one FIFO of [`AccessTicket`]s per storage, the
+//! at-once comparison [`AuthorityTables::suspended_by_ancestry`] and the diagnostics' edge
+//! [`AuthorityTables::access_dependency`].
+//!
+//! Slice WS-T2.1 (ADR-019 D.2–D.6, B.9, A.1; §3.3–3.4, §16.3, §16.5) builds [`tm`]'s bodies over
+//! `SharedStorage` cells: [`tm::Tx`], which borrows an attempt record's age, read version, read
+//! set and redo buffer — transactional reads with the lazy clock and D.3's sample-first extension,
+//! writes buffered by `(identity hash, unit)`, commits with older wins released at
+//! `max(wv, v + 1)`, read-only commits without a lock or a tick —, with the contract its caller,
+//! `InAttempt` (WS-T1.2), relies on. [`shared`]'s accesses wait for a commit's hold as for an
+//! ordinary writer's (a single-worker heap, the reference executor's, never meets one), and an
+//! exclusive grant returns its cells above the clock (amending ADR-018 B.5). Region 0 and `var`
+//! bindings stay outside the TM until WS-T2.2, the stripe table unused.
 
 mod barrier;
 pub mod boundary;

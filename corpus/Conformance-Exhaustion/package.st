@@ -5,7 +5,13 @@ publication' (X-27.6.10-01, X-27.6.10-02, F-34.3-027). ConformanceStructuredExha
 the stage-4 rows of structured execution: Companion §6's structured-admission bullets (C-6-011
 to C-6-014) and rows 4, 5 and 7 (X-27.6.10-04, -05, -07), with the operation discriminators of
 ADR-018 A.3; it is a skeleton of WS-D4's round 1 whose tests skip until the streams they name
-land (ADR-018 N). Each test installs a counting governor through RuntimeFaultInjection
+land (ADR-018 N). ConformanceTransactionExhaustionTest covers stage 5's: row 3 of §27.6.10 and
+§34.3 'reporting exhaustion preserving rollback and settlement' (X-27.6.10-03, F-34.3-184) — an
+abort whose encoding or reconstruction cannot allocate still rolls back and delivers the reserved
+TransactionFailure, and an entry whose reservation cannot be allocated is refused before effect
+(ADR-019 L.7, the fault operations #failureEncode, #failureReconstruct and #attemptEntry of A.3);
+written by WS-D5 in M5's round 1, its tests skip until WS-X1.1 (and WS-T1.2) merge, then without the
+cargo feature. Each test installs a counting governor through RuntimeFaultInjection
 failAt:class:operation:nth:during: for its scenario's extent and asserts both the required result
 and that the governor fired, so that no injection passes vacuously; footprints are compared
 through RuntimeDiagnostics ledgerCounts. The rows pass only in an image built with the cargo
