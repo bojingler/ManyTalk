@@ -61,6 +61,85 @@ pub fn process_name(
     ret(rt_slot(heap, receiver, process_object::NAME)?)
 }
 
+/// Inside a transaction's attempt (ADR-019 H.1, open question 10; WS-T1.3): `Some` when the
+/// receiver is another process than the active one, whose name, priority or termination is
+/// another execution's state, which no validation of the attempt covers: refused before effect
+/// with `TransactionEffectError`, the receiver dropped. `None` for the active process, for a
+/// receiver that is no `Process`, which the row's ordinary function treats as outside, and
+/// without an attempt record (the effect gate's rule, `Interpreter::send_in`).
+fn refuse_other_process(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Option<PrimResult> {
+    let receiver = call.receiver(process);
+    if process.attempt.is_none()
+        || receiver == process.object
+        || !is_process(interp, heap, receiver)
+    {
+        return None;
+    }
+    process.stack.truncate(call.base - 1);
+    Some(
+        match interp.signal_named(
+            heap,
+            process,
+            crate::placeholders::global_names::TRANSACTION_EFFECT_ERROR,
+            "the name, priority or termination of another process inside a transaction: another execution's state, which joins no validation of the transaction (ADR-019 H.1)",
+            mt_process::FaultCompletion::PushValue,
+        ) {
+            Some(step) => PrimResult::Control(step),
+            None => PrimResult::Fail,
+        },
+    )
+}
+
+/// `Process >> name` inside a transaction's attempt (ADR-019 H.1; WS-T1.3): the active process's
+/// own name as outside — a process renames itself, so the name of another one is its state —,
+/// another process's refused with `TransactionEffectError` before effect.
+pub fn process_name_in_attempt(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    if let Some(refused) = refuse_other_process(interp, heap, process, call) {
+        return Ok(refused);
+    }
+    process_name(interp, heap, process, call)
+}
+
+/// `Process >> priority` inside a transaction's attempt (ADR-019 H.1; WS-T1.3): the active
+/// process's as outside, another process's refused with `TransactionEffectError` before effect
+/// (outside it fails into `OwnershipError`).
+pub fn process_priority_in_attempt(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    if let Some(refused) = refuse_other_process(interp, heap, process, call) {
+        return Ok(refused);
+    }
+    process_priority(interp, heap, process, call)
+}
+
+/// `Process >> isTerminated` inside a transaction's attempt (ADR-019 H.1; WS-T1.3): the active
+/// process answers `false` as outside, another process is refused with `TransactionEffectError`
+/// before effect (outside it fails into `OwnershipError`).
+pub fn process_is_terminated_in_attempt(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    if let Some(refused) = refuse_other_process(interp, heap, process, call) {
+        return Ok(refused);
+    }
+    process_is_terminated(interp, heap, process, call)
+}
+
 /// `Process >> name:` (the receiver itself only).
 pub fn process_set_name(
     interp: &mut Interpreter,

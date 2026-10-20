@@ -8,8 +8,8 @@ into the discarded attempt (F-34.3-180); a surviving reference is validated agai
 it crosses (F-34.3-181); and establishing a schema inside a transaction is refused before effect
 (F-34.3-187). The fixtures are this package's; ConformanceCountingValue counts its constructor's
 calls through checkpoint arrivals, which no rollback removes. Written by WS-D5's round 1; the
-tests run since WS-X1.1 (export and reconstruction over WS-T1.1's boundary) but F-34.3-187's,
-which waits for WS-T1.3's effect gate; the child-abort legs of F-34.3-181 are M6's (L.8)."
+tests run since WS-X1.1 (export and reconstruction over WS-T1.1's boundary), F-34.3-187's since
+WS-T1.3's effect gate; the child-abort legs of F-34.3-181 are M6's (L.8)."
 Class {
 	#name : #ConformanceTransactionExportTest,
 	#superclass : #TestCase,
@@ -203,7 +203,6 @@ ConformanceTransactionExportTest >> testSchemaEstablishmentIsRefusedInsideATrans
 	effect, and the transaction, which handles them, commits. Afterwards no class of that name is
 	bound, ValueObject has the subclasses and the code-modification epoch the value it had, and
 	the escape schema of an established exception class is the same descriptor."
-	self skip: 'needs WS-T1.3 (ADR-019 R)'.
 	epoch := RuntimeDiagnostics codeModificationEpoch.
 	classes := ValueObject subclasses size.
 	schema := ExceptionEscapeSchema for: ConformanceTwinA.

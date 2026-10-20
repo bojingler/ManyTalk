@@ -81,8 +81,11 @@
 //!   second function the attempt's send calls. The [`transactions`] module holds `atomicRun`
 //!   with its boundary frame, the attempt's undo-logging mode, commit and rollback (WS-T1.1),
 //!   TL2 over `SharedStorage` cells inside the attempt with its commit and the internal retry
-//!   ([`Interpreter::retry_attempt`], WS-T1.2), and the hooks the abort boundary calls
-//!   ([`TxHooks`], set by `mt_tx::install`); the gate is WS-T1.3's.
+//!   ([`Interpreter::retry_attempt`], WS-T1.2), the hooks the abort boundary calls
+//!   ([`TxHooks`], set by `mt_tx::install`), and since WS-T1.3 the boundary's rule for
+//!   `Warning` and `Notification` (L.1), `afterCommit:` (H.4), the code-epoch comparisons that
+//!   retry an attempt after a code change (B.10) and `RuntimeDiagnostics attempts` (N); the
+//!   attempt's send applies the effect gate (H.1).
 //!
 //! # Hosts
 //!

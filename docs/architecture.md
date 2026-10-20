@@ -696,6 +696,22 @@ delivery under exhaustion allocates nothing. `exceptionResume` dispatches on the
 (`TransactionBoundaryError` or `ProtectedSemanticsError`) and, by arity, serves
 `Exception >> resume:`'s check before `isResumable`.
 
+**WS-T1.3 (ADR-019 H, L.1, B.10, N, built 2026-10-20).** Everything an attempt may not do is
+decided at its send, which is the attempt's mode's own instantiation, so ordinary execution pays
+nothing: `send_in::<InAttempt>` compares the attempt's code epoch before the lookup and refuses a
+`Forbidden` or `Staged` primitive (`PrimitiveEntry::tx`) before its function runs; the rows whose
+answer depends on the receiver (another process's name, priority, termination; `outer` of an
+exception handled below the boundary) refuse in their `fun_in_attempt`. The code epoch is also
+compared where code metadata is read without a send — `InAttempt`'s backward jump, its reads of
+sealed bindings and class-side slots —, at the commit and at the export, each a retry. The handler
+search decides at the boundary marker by class tests and the handler bookkeeping alone: a
+`Warning` or `Notification` with no handler activation above the boundary stays inside; anything
+else crosses through `#atomicAbortIntercepted`. `afterCommit:` registrations live in the record and
+move, at the commit, onto the boundary frame's operand stack, where the frame's `Committed` phase
+runs them one at a time as ordinary code after the commit point — no native frame waits across
+them —, and the `Transcript` defers through it. The diagnostics read the records and retry points
+of the processes in their scheduler slots.
+
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at
 once — shared regions, `var` class variables, live-shared lexical cells — needs conflict

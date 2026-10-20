@@ -8,6 +8,18 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-T1.3, the effect gate, the boundary's rule for exceptions, `afterCommit:` and code
+  changes dooming attempts (2026-10-20; ADR-019 H, L.1, B.10, N; §16.6, §18.1 as revised,
+  §28.3, §30.3, §31): inside a transaction every primitive without a transactional variant is
+  refused before effect with `TransactionEffectError` whatever its state, the parallel
+  collections naming their staging, another process's name, priority and termination too; a
+  `Warning` or `Notification` no handler inside accepts stays inside, a forwarded one and every
+  other exception crosses (`#atomicAbortIntercepted`), `outer` and `pass` from below the boundary
+  are refused; `Transaction afterCommit:` and `isActive`, the `Transcript` writing at the commit;
+  a code change retries every open attempt at its next send, backward jump, read of a sealed
+  binding or class-side slot, commit or export; `RuntimeDiagnostics attempts` and the processes'
+  transaction mark; F-34.3-111, -154, -187, -229 and -230 run.
+
 - M5 slice WS-X1.1, failure export through the abort boundary (2026-10-20; ADR-019 L.3–L.7;
   §18.2–18.3, §19, §27.6.4): `Recipient::AbortBoundary`'s verdicts refuse every identity object
   the aborted attempt allocated, values it built are copied out and the export lives outside its

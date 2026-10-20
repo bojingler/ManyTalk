@@ -32,8 +32,8 @@
 //!   `#atomicBeforeCommit`, the commit (D.5; without a shared write no lock and no tick, and since
 //!   WS-T1.2 through TL2), the chunks relabelled committed, `#atomicCommitted`, then the transfer
 //!   completes. An `Error`
-//!   that no handler inside accepts crosses (the handler search ends at the boundary, L.1's rule
-//!   for round 1: any other exception ends its search there and runs its default action inside):
+//!   that no handler inside accepts crosses (the handler search ends at the boundary; in WS-T1.1
+//!   no other exception crossed, and WS-T1.3 brings L.1's rule, below):
 //!   its in-scope cleanups run, the hook [`TxHooks::export`] reads it before the rollback, the
 //!   rollback restores, `#atomicRolledBack`, the frame pops and [`TxHooks::reconstruct`]'s fresh
 //!   exception is signalled at the `atomic:` send. A cancellation delivered inside rolls back and
@@ -83,6 +83,46 @@
 //!   from the block's start. Nothing of it is visible to the application: no exception, no
 //!   cancellation, no callback (§16.5; F-34.3-090).
 //!
+//! # What slice WS-T1.3 builds: the gate, the boundary's rule, deferred effects, code changes
+//!
+//! - **The effect gate** (H.1–H.3; §16.6, §4.11.5, §28.3): `Interpreter::send_in::<InAttempt>`
+//!   refuses a primitive of class `Forbidden` or `Staged` (`PrimitiveEntry::tx`, M5.0's
+//!   classification) with `TransactionEffectError` before its function runs, its receiver and
+//!   arguments dropped untouched, whatever it would have done — an already-terminal producer
+//!   included (F-34.3-111) —; a `Staged` one names the staging (closed child transactions,
+//!   stage 6). `send_in::<Plain>` reads no class. The rows whose answer would be another
+//!   execution's state for another receiver — `processName`, `processPriority`,
+//!   `processIsTerminated` — refuse such a receiver in their `fun_in_attempt` arms, and
+//!   `exceptionOuter`'s refuses an exception whose active handler lies below the boundary (L.1).
+//! - **The boundary's rule for exceptions** (L.1; §18.1 as revised, roadmap D33): the handler
+//!   search ends at the boundary for a `Warning` or `Notification` that no handler inside is
+//!   handling (`Interpreter::stays_inside_attempt`) — its default action runs at the signal
+//!   point inside the attempt —, and every other exception, a forwarded `Warning` or
+//!   `Notification` included, crosses, arriving at `#atomicAbortIntercepted` before the in-scope
+//!   unwinding (`Interpreter::abort_intercepted`).
+//! - **Deferred effects** (H.4; §30.3): `Transaction afterCommit:` registers a block in the
+//!   attempt's record ([`prim_after_commit_in_attempt`]); the commit moves the registrations
+//!   onto the boundary frame's operand stack, and after `#atomicCommitted` the frame's
+//!   `Committed` phase runs them in registration order before the transfer completes; a retry or
+//!   an abort drops them with the record; outside an attempt the method body evaluates the block
+//!   at once. `TranscriptStream` defers through it. [`prim_transaction_is_active`] answers whether
+//!   the process runs in an attempt.
+//! - **Code changes doom attempts** (B.10; §28.3, §16.3): the attempt's code epoch is compared
+//!   with the session's (`Interpreter::code_changed`) before every lookup of
+//!   `send_in::<InAttempt>`, at `InAttempt`'s backward-jump safepoint and its reads of sealed
+//!   bindings and class-side slots (`exec`), at the commit (`Interpreter::commit_code_epoch`)
+//!   and at the export (`mt_tx::export::export`); a change retries the attempt at once
+//!   (`RetryWait::None`).
+//! - **Diagnostics** (N; §31): [`prim_attempts_snapshot`] answers `RuntimeDiagnostics attempts`
+//!   from the records and retry points of the processes the scheduler holds ([`attempt_row`]),
+//!   and `RuntimeDiagnostics processes` marks a process that runs a transaction
+//!   ([`in_transaction`]).
+//! - **The fatal end** (B.7): checked against the executors' path — a step answering
+//!   `Step::Error` inside an attempt reaches `Executor::settle` through `end_run`, which rolls the
+//!   attempt back before anything of the outcome is assembled; `settle_from` is entered without
+//!   `settle` only to resume a settlement `settle` began. No gap was found; the executor tests
+//!   cover the path under both executors.
+//!
 //! # Staged limitations of round 1 (refusals before effect)
 //!
 //! - **Region 0** (ADR-019 R): a write inside an attempt to a `var` class variable, a class-side
@@ -90,9 +130,6 @@
 //!   ([`REGION_ZERO_STAGED`]); reads are single sequentially consistent loads, untracked, so an
 //!   attempt may see two of them as of different moments until WS-T2.2 brings them under their
 //!   orecs.
-//! - **Exceptions at the boundary**: only an `Error` crosses; L.1's full rule, the effect gate
-//!   (H.1), `isActive`, `afterCommit:`, `#atomicAbortIntercepted` and code changes dooming
-//!   attempts (B.10) are WS-T1.3's.
 //! - **The hooks** ([`TxHooks`]) are set by `mt_tx::install`; their bodies, `mt_tx::export`, are
 //!   WS-X1.1's export, reconstruction and reservation of L.3–L.7. Without hooks — an interpreter
 //!   `mt_tx::install` never saw — `atomicRun` fails into its method body. The wait of a retry
@@ -425,6 +462,17 @@ fn pop_frame(process: &mut Process) {
     }
 }
 
+/// Where the `afterCommit:` blocks of a committed attempt begin on the operand stack of its
+/// boundary frame at `index` (H.4): above the block's value for a normal exit, at the operand
+/// base for a transfer the unwinder handed over, which leaves no operand.
+fn after_commit_base(process: &Process, index: usize, transfer: ExitTransfer) -> usize {
+    let operand_base = process.frames[index].operand_base();
+    match transfer {
+        ExitTransfer::Normal => operand_base + 1,
+        ExitTransfer::Pending(_) => operand_base,
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // The primitives (O)
 // ---------------------------------------------------------------------------------------------
@@ -522,20 +570,24 @@ pub fn prim_atomic_run(
     ))))
 }
 
-/// `Transaction class >> isActive` (ADR-019 B.1): whether the active process runs in an attempt.
-/// Fails into the method body until WS-T1.3 (R).
+/// `Transaction class >> isActive` (ADR-019 B.1; WS-T1.3): whether the active process runs in a
+/// transaction's attempt — `false` at a retry point between two attempts, where no code of the
+/// transaction runs, and in the `afterCommit:` blocks, which run after the commit. One load of
+/// `Process.txn`, the mode's own test. A corpus choice: the specification names no such message.
 pub fn prim_transaction_is_active(
-    _: &mut Interpreter,
+    interp: &mut Interpreter,
     _: &mut Heap,
-    _: &mut Process,
+    process: &mut Process,
     _: &PrimCall,
 ) -> Result<PrimResult, VmError> {
-    Ok(PrimResult::Fail)
+    Ok(PrimResult::Return(interp.boolean(process.txn.is_some())))
 }
 
-/// `Transaction class >> afterCommit: aBlock` (ADR-019 H.4; §30.3): registers a deferred effect
-/// with the attempt, or evaluates the block at once outside one. Fails into the method body until
-/// WS-T1.3 (R).
+/// `Transaction class >> afterCommit: aBlock` outside an attempt (ADR-019 H.4; §30.3; WS-T1.3):
+/// fails into the method body, which checks that `aBlock` is a block of no argument
+/// (`InvalidArgument` otherwise) and evaluates it at once, so that library code needs no test.
+/// The registration inside an attempt is [`prim_after_commit_in_attempt`], the row's
+/// `fun_in_attempt` (C.1): ordinary execution tests nothing.
 pub fn prim_after_commit(
     _: &mut Interpreter,
     _: &mut Heap,
@@ -545,15 +597,223 @@ pub fn prim_after_commit(
     Ok(PrimResult::Fail)
 }
 
-/// `RuntimeDiagnostics class >> attempts` (ADR-019 N; §31): the live attempts, counts and pids
-/// only. Fails into the method body until WS-T1.3 (R).
-pub fn prim_attempts_snapshot(
-    _: &mut Interpreter,
-    _: &mut Heap,
-    _: &mut Process,
-    _: &PrimCall,
+/// `Transaction class >> afterCommit: aBlock` inside an attempt (ADR-019 H.4; §30.3; WS-T1.3):
+/// registers `aBlock`, a block of no argument, as tentative state of the attempt
+/// (`Attempt.after_commit`, traced with the record) and answers `nil` — no answer inside the
+/// attempt, §30.3's "return values". The commit runs the registrations in registration order in
+/// the committing process, after the commit point and before `atomic:` answers
+/// (`AtomicPhase::Committed`); a retry or an abort drops them with the record, so a block runs
+/// once, for the attempt that committed. Anything but a block of no argument fails into the body
+/// (`InvalidArgument`).
+pub fn prim_after_commit_in_attempt(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
 ) -> Result<PrimResult, VmError> {
-    Ok(PrimResult::Fail)
+    let block = call.arg(process, 0);
+    if call.arity != 1 || interp.block_arity(heap, block) != Some(0) {
+        return Ok(PrimResult::Fail);
+    }
+    let Some(attempt) = process.attempt.as_deref_mut() else {
+        // A step whose `Process.txn` a test set without a record: no attempt to defer to, so
+        // the body evaluates the block at once, as outside.
+        return Ok(PrimResult::Fail);
+    };
+    attempt.after_commit.push(block);
+    Ok(PrimResult::Return(interp.nil))
+}
+
+/// How many records `RuntimeDiagnostics attempts` answers at most (ADR-019 N): the oldest ones.
+/// `RuntimeDiagnostics attempts: aLimit` asks for another bound, at most this one.
+pub const ATTEMPTS_LIMIT: usize = 1024;
+
+/// One live transaction of a process as `attemptsSnapshot` reports it (ADR-019 N; §31): counts
+/// and pids, never contents, locations or versions — the age orders the rows and is not
+/// answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttemptRow {
+    /// The process's pid.
+    pub pid: u64,
+    /// The `Process` object's `NAME` slot, or `nil`.
+    pub name: Oop,
+    /// The transaction's age (A.1): the first attempt's id; smaller is older.
+    pub age: u64,
+    /// The attempts before the running one, or, at a retry point, before the next one.
+    pub retries: u32,
+    /// `running`, `parked`, `committing` or `retrying`.
+    pub state: &'static str,
+    /// The logical kind of the process's wait while it is parked (`WaitReason::kind`).
+    pub wait: Option<&'static str>,
+    /// Read-set entries (D.3).
+    pub reads: usize,
+    /// Redo entries (D.4).
+    pub redo: usize,
+    /// Undo entries (C.2, C.3).
+    pub undo: usize,
+}
+
+/// The transaction `process` runs, if any (ADR-019 N), for a process in its slot whose scheduling
+/// state is `waiting` or not: inside an attempt — `committing` while its boundary frame exits
+/// with a transfer that commits (a hold at `#atomicBeforeCommit`), `parked` while it waits, else
+/// `running` — or at its retry point between two attempts (`retrying`: the boundary frame on top
+/// in its `Retry` phase, which carries the transaction's age and its retries; no record, so no
+/// log). `None` outside a transaction, the `afterCommit:` blocks and the holds after a commit or
+/// a rollback included.
+pub fn attempt_row(process: &Process, waiting: bool) -> Option<AttemptRow> {
+    let wait = if waiting {
+        process.wait_edge.map(WaitReason::kind)
+    } else {
+        None
+    };
+    if let Some(attempt) = process.attempt.as_deref() {
+        let committing = process.live_index(attempt.boundary).is_some_and(|index| {
+            match process.frames[index].kind {
+                FrameKind::Native(NativeKind::AtomicBoundary {
+                    phase: AtomicPhase::Exit { transfer },
+                }) => !matches!(transfer, ExitTransfer::Pending(Pending::Terminate(_))),
+                _ => false,
+            }
+        });
+        let state = if committing {
+            "committing"
+        } else if waiting {
+            "parked"
+        } else {
+            "running"
+        };
+        return Some(AttemptRow {
+            pid: process.pid,
+            name: Oop::NULL,
+            age: attempt.age.0,
+            retries: attempt.retries,
+            state,
+            wait,
+            reads: attempt.reads.len(),
+            redo: attempt.redo.len(),
+            undo: attempt.undo.len(),
+        });
+    }
+    match process.frames.last().map(|frame| frame.kind) {
+        Some(FrameKind::Native(NativeKind::AtomicBoundary {
+            phase: AtomicPhase::Retry { age, retries, .. },
+        })) => Some(AttemptRow {
+            pid: process.pid,
+            name: Oop::NULL,
+            age: age.0,
+            retries,
+            state: "retrying",
+            wait,
+            reads: 0,
+            redo: 0,
+            undo: 0,
+        }),
+        _ => None,
+    }
+}
+
+/// Whether `process` runs a transaction — inside an attempt or at its retry point — as
+/// `RuntimeDiagnostics processes` marks it (ADR-019 N) and `attempts` lists it.
+pub fn in_transaction(process: &Process) -> bool {
+    attempt_row(process, false).is_some()
+}
+
+/// `RuntimeDiagnostics class >> attempts` and `attempts: aLimit` (`attemptsSnapshot`; ADR-019 N,
+/// §31; WS-T1.3): a read-only Array of read-only records `{ pid. name. retries. state.
+/// waitKind. reads. redo. undo }`, one per live transaction of a process the scheduler holds
+/// ([`attempt_row`]), the calling process's own included, oldest first by the transaction's age
+/// — at most [`ATTEMPTS_LIMIT`] records, or `aLimit` (a positive SmallInteger up to that bound;
+/// anything else fails into the body). `state` is `#running`, `#parked`, `#committing` or
+/// `#retrying`, `waitKind` the kind of a parked process's wait or `nil`, the last three the
+/// sizes of the read set, the redo buffer and the undo log. A process another worker runs at
+/// the moment of the snapshot (the parallel executor) is out of its slot and not listed: its
+/// record is that worker's until the run ends. Counts and pids, never contents, locations or
+/// versions. Diagnostic: it runs inside an attempt and is not rolled back (H.2).
+pub fn prim_attempts_snapshot(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    let limit = match call.arity {
+        0 => ATTEMPTS_LIMIT,
+        1 => match call.arg(process, 0).small_integer_value() {
+            Some(n) if n >= 1 && n as usize <= ATTEMPTS_LIMIT => n as usize,
+            _ => return Ok(PrimResult::Fail),
+        },
+        _ => return Ok(PrimResult::Fail),
+    };
+    let mut rows: Vec<AttemptRow> = attempt_row(process, false).into_iter().collect();
+    for info in interp.sched.snapshot() {
+        if info.pid.0 == process.pid {
+            continue;
+        }
+        let waiting = info.state == mt_sched::SlotState::Waiting;
+        if let Some(Some(row)) = interp
+            .sched
+            .with_process(info.pid, |p| attempt_row(p, waiting))
+        {
+            rows.push(row);
+        }
+    }
+    rows.sort_by_key(|row| (row.age, row.pid));
+    rows.truncate(limit);
+    // The names, read before anything is allocated and rooted in the scratch holder.
+    let nil = interp.nil;
+    let mark = interp.scratch.len();
+    for row in &rows {
+        let object = if row.pid == process.pid {
+            process.object
+        } else {
+            interp
+                .sched
+                .with_process(mt_core::Pid(row.pid), |p| p.object)
+                .unwrap_or(Oop::NULL)
+        };
+        let name = if object.is_reference() {
+            rt_slot(heap, object, process_object::NAME).unwrap_or(nil)
+        } else {
+            nil
+        };
+        interp.scratch.push(name);
+    }
+    let built = (|| -> Result<Oop, VmError> {
+        let outer = interp.new_array(heap, process, rows.len())?;
+        interp.scratch.push(outer);
+        let outer_slot = mark + rows.len();
+        for (i, row) in rows.iter().enumerate() {
+            let state = interp.intern(heap, process, row.state.as_bytes())?;
+            interp.scratch.push(state);
+            let wait = match row.wait {
+                Some(kind) => interp.intern(heap, process, kind.as_bytes())?,
+                None => interp.nil,
+            };
+            interp.scratch.push(wait);
+            let record = interp.new_array(heap, process, 8)?;
+            let wait = interp.scratch.pop().expect("pushed above");
+            let state = interp.scratch.pop().expect("pushed above");
+            let values = [
+                small(row.pid as i64),
+                interp.scratch[mark + i],
+                small(i64::from(row.retries)),
+                state,
+                wait,
+                small(row.reads as i64),
+                small(row.redo as i64),
+                small(row.undo as i64),
+            ];
+            for (slot, value) in values.into_iter().enumerate() {
+                crate::runtime::rt_set_slot(heap, record, slot, value)?;
+            }
+            heap.set_tag(record, mt_core::Tag::VALUE);
+            crate::runtime::rt_set_slot(heap, interp.scratch[outer_slot], i, record)?;
+        }
+        let outer = interp.scratch[outer_slot];
+        heap.set_tag(outer, mt_core::Tag::VALUE);
+        Ok(outer)
+    })();
+    interp.scratch.truncate(mark);
+    Ok(PrimResult::Return(built?))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -561,6 +821,84 @@ pub fn prim_attempts_snapshot(
 // ---------------------------------------------------------------------------------------------
 
 impl Interpreter {
+    /// Whether `oop` is an instance of the global class `name` or of one of its subclasses: a
+    /// class test over the superclass chain, which runs no application method — `isKindOf:` and
+    /// `isResumable` included —, as `Interpreter::is_error` tests for `Error`. `false` when the
+    /// image has no such class.
+    fn is_kind_of_global(&self, heap: &Heap, oop: Oop, name: &str) -> bool {
+        let Some(target) = self.global_class(heap, name) else {
+            return false;
+        };
+        let Ok(mut class) = self.class_of(heap, oop) else {
+            return false;
+        };
+        while !class.is_null() && class != self.nil {
+            if self.class_index_of_class(heap, class).ok() == Some(target) {
+                return true;
+            }
+            match rt_slot(heap, class, mt_core::layout::class_object::SUPERCLASS) {
+                Ok(superclass) => class = superclass,
+                Err(_) => return false,
+            }
+        }
+        false
+    }
+
+    /// L.1's rule at the abort boundary (§18.1 as revised on 2026-10-20, roadmap D33; WS-T1.3):
+    /// whether `exception`, whose handler search inside the attempt reached the boundary frame at
+    /// `boundary` with no handler inside accepting it, stays inside the attempt. It does when it
+    /// is a `Warning` or a `Notification` — an instance of either or of a subclass, by the class
+    /// test, since the boundary runs no application method — that no handler inside the attempt
+    /// is handling: its search then ends there unhandled and its default action runs at the
+    /// signal point, inside the attempt, in the attempt's mode, the transaction going on. One a
+    /// handler inside forwards — `pass`, `outer` (which `pass` reaches) or `signal` of the
+    /// exception it handles — still has its handler activation above the boundary
+    /// (`Process::find_handler`), and crosses; so does every other exception. A new exception
+    /// signalled inside a handler block has no activation of its own and is treated like any
+    /// other exception signalled inside the attempt; one whose active handler lies below the
+    /// boundary (an attempt entered in a handler block) is not forwarded either.
+    pub(crate) fn stays_inside_attempt(
+        &self,
+        heap: &Heap,
+        process: &Process,
+        exception: Oop,
+        boundary: usize,
+    ) -> bool {
+        if !(self.is_kind_of_global(heap, exception, "Warning")
+            || self.is_kind_of_global(heap, exception, "Notification"))
+        {
+            return false;
+        }
+        !process
+            .find_handler(exception)
+            .and_then(|activation| process.live_index(activation.handler))
+            .is_some_and(|handler| handler > boundary)
+    }
+
+    /// The arrival at `#atomicAbortIntercepted` (ADR-019 P, L.1; WS-T1.3): an exception crossing
+    /// the abort boundary was intercepted — before any handler, predicate or `ensure:` block of
+    /// the receiving domain and before the in-scope unwinding — by the handler search frame on
+    /// top, which arrives again when a released hold steps it (the holder's re-arrival passes)
+    /// and decides the same, nothing having changed meanwhile. `Some(Step::Parked)` for a hold of
+    /// a scheduled process, `None` to go on. A script error is dropped, as a settlement checkpoint
+    /// drops one: the exception is crossing already, and an `InvalidSchedule` signalled here
+    /// would itself cross and arrive again.
+    pub(crate) fn abort_intercepted(&mut self, heap: &Heap, process: &Process) -> Option<Step> {
+        let role = self.process_name(heap, process);
+        let context = self.frame_context(heap, process);
+        match self.sched.reach(
+            mt_core::Pid(process.pid),
+            "atomicAbortIntercepted",
+            role.as_deref(),
+            &context,
+        ) {
+            mt_sched::Reach::Hold(id) if self.sched.slot(mt_core::Pid(process.pid)).is_some() => {
+                Some(Step::Parked(WaitReason::Checkpoint(id)))
+            }
+            _ => None,
+        }
+    }
+
     /// Records the transfer that reached the boundary frame at `index` (B.5, B.7): its phase
     /// becomes `Exit { transfer }`, replacing an earlier transfer — an exception escaping a
     /// cleanup replaces the transfer, as at a scope's boundary (§8.7's last paragraph,
@@ -606,6 +944,9 @@ impl Interpreter {
                 self.invoke_block(heap, process, block, &[])
             }
             AtomicPhase::Exit { transfer } => self.step_atomic_exit(heap, process, index, transfer),
+            AtomicPhase::Committed { transfer, deferred } => {
+                self.step_after_commit(heap, process, index, transfer, deferred)
+            }
             AtomicPhase::Retry { .. } => self.step_retry_point(heap, process, index, phase),
         }
     }
@@ -647,11 +988,11 @@ impl Interpreter {
             if let Some(step) = self.frame_checkpoint(heap, process, "atomicBeforeCommit") {
                 return step;
             }
-            // Step 3 (D.5): a failed commit released what it locked and wrote nothing; the
-            // attempt retries from the block's start (B.6), the transfer that reached the frame
-            // forgotten with it.
-            match self.commit_attempt(heap, process) {
-                Ok(()) => {}
+            // Step 3 (D.5, B.10): a failed commit — a conflict, or code changed since the attempt
+            // began — released what it locked and wrote nothing; the attempt retries from the
+            // block's start (B.6), the transfer that reached the frame forgotten with it.
+            let deferred = match self.commit_attempt(heap, process) {
+                Ok(deferred) => deferred,
                 Err(ModeFault::Conflict(_)) => {
                     return self.retry_attempt(heap, process, RetryWait::None);
                 }
@@ -660,30 +1001,71 @@ impl Interpreter {
                         "a commit met an orec that is no state word, or a hold beyond the wait budget (ADR-019 D.5, D.6)",
                     ));
                 }
-            }
+            };
+            // H.4: the committed attempt's `afterCommit:` blocks wait on the frame's operand
+            // stack — rooted across a hold at `#atomicCommitted` —, above the block's value, the
+            // first registered on top.
+            process.stack.extend(deferred.iter().rev());
         }
         // Step 4: after the commit, which the record's absence records, so a hold here resumes
         // after it instead of committing again (P).
         if let Some(step) = self.frame_checkpoint(heap, process, "atomicCommitted") {
             return switched(step);
         }
-        // Step 5: the `afterCommit:` blocks are WS-T1.3's (H.4). Step 6: the transfer completes.
-        let step = match transfer {
-            ExitTransfer::Normal => {
-                let value = process
-                    .stack
-                    .last()
-                    .copied()
-                    .filter(|_| process.stack.len() > process.frames[index].operand_base())
-                    .unwrap_or(self.nil);
-                self.return_from_top(heap, process, value)
-            }
-            ExitTransfer::Pending(pending) => {
-                pop_frame(process);
-                self.unwind(heap, process, pending)
-            }
+        // Step 5 (H.4): the frame enters its `Committed` phase with the blocks the operand
+        // stack holds above the transfer's value, and runs the first; step 6 follows the last.
+        let deferred = process
+            .stack
+            .len()
+            .saturating_sub(after_commit_base(process, index, transfer));
+        switched(self.step_after_commit(heap, process, index, transfer, deferred as u32))
+    }
+
+    /// B.5 steps 5–6 (H.4; §30.3; WS-T1.3): the boundary frame of a committed attempt in its
+    /// `Committed` phase, `deferred` of the attempt's `afterCommit:` blocks still waiting on its
+    /// operand stack. The value of the block that ran last is dropped; the next block runs, in
+    /// registration order, as ordinary code after the commit point — no attempt, the frame no
+    /// abort boundary, so an exception it signals is searched below and a failure propagates from
+    /// the `atomic:` send with the transaction committed, and a cancellation, an exception or a
+    /// non-local return out of it leaves the remaining blocks unrun with the frame —; once none
+    /// is left the transfer completes: the block's value answers `atomic:`, or the unwind goes on
+    /// below.
+    fn step_after_commit(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        transfer: ExitTransfer,
+        deferred: u32,
+    ) -> Step {
+        let waiting = after_commit_base(process, index, transfer) + deferred as usize;
+        process.stack.truncate(waiting);
+        if deferred == 0 {
+            // Step 6.
+            return match transfer {
+                ExitTransfer::Normal => {
+                    let operand_base = process.frames[index].operand_base();
+                    let value = process.stack.get(operand_base).copied().unwrap_or(self.nil);
+                    self.return_from_top(heap, process, value)
+                }
+                ExitTransfer::Pending(pending) => {
+                    pop_frame(process);
+                    self.unwind(heap, process, pending)
+                }
+            };
+        }
+        let Some(block) = process.stack.pop() else {
+            return Step::Error(VmError::Layout(
+                "a committed AtomicBoundary frame without its afterCommit: blocks (ADR-019 H.4)",
+            ));
         };
-        switched(step)
+        process.frames[index].kind = FrameKind::Native(NativeKind::AtomicBoundary {
+            phase: AtomicPhase::Committed {
+                transfer,
+                deferred: deferred - 1,
+            },
+        });
+        self.invoke_block(heap, process, block, &[])
     }
 
     /// B.7: a cancellation delivered inside the attempt reached the boundary after its in-scope
@@ -774,41 +1156,66 @@ impl Interpreter {
         switched(self.signal_existing(heap, process, failure, FaultCompletion::PushValue))
     }
 
-    /// B.10's comparison at the commit (§28.3): whether the code-modification epoch is still the
-    /// one the attempt began under, so that it publishes nothing it computed with code a change
-    /// replaced. **The call site is WS-T1.2's, the comparison WS-T1.3's**: it answers `true` until
-    /// that slice compares `attempt.code_epoch` with [`Interpreter::code_epoch`] here. The site is
-    /// the commit's own step, just before `Tx::commit` — `mt_authority::tm`'s contract leaves the
-    /// comparison to the caller there, where no world stop, and so no code change, can fall
-    /// between the comparison and the commit's validation —, and a `false` answers
-    /// `Conflict::CodeChanged`, which retries the attempt under the new code.
+    /// B.10's comparison at the commit (§28.3; WS-T1.3): whether the code-modification epoch is
+    /// still the one the attempt began under, so that it publishes nothing it computed with code a
+    /// change replaced. The site is the commit's own step, just before `Tx::commit` (WS-T1.2) —
+    /// `mt_authority::tm`'s contract leaves the comparison to the caller there, where no world
+    /// stop, and so no code change, can fall between the comparison and the commit's validation
+    /// —, and a `false` answers `Conflict::CodeChanged`, which retries the attempt under the new
+    /// code. A commit with an empty redo buffer compares too (D.5: "only B.10's code-epoch
+    /// check").
     #[inline]
     pub(crate) fn commit_code_epoch(&self, attempt: &Attempt) -> bool {
-        let _ = attempt;
-        true
+        attempt.code_epoch == self.code_epoch()
+    }
+
+    /// B.10 (§28.3, §16.3; WS-T1.3): whether code changed since the attempt `process` runs began
+    /// — the record's code epoch against the session's, a load of each —, which dooms the
+    /// attempt before it runs a new method or reads a rebound constant: `send_in::<InAttempt>`
+    /// asks before every lookup (every send, `perform:`, and every send a native frame makes),
+    /// `InAttempt`'s backward-jump safepoint before the jump, and its reads of sealed bindings and
+    /// of class-side slots before the load (`exec`), and each retries the attempt at once
+    /// (`retry_attempt` with `RetryWait::None`) when it answers `true`. A world stop releases a
+    /// worker only at a safepoint before an instruction, and an activation already running keeps
+    /// the code it began with, so no new code and no rebound constant reaches a doomed attempt
+    /// before it retries. `false` without a record.
+    #[inline]
+    pub(crate) fn code_changed(&self, process: &Process) -> bool {
+        process
+            .attempt
+            .as_deref()
+            .is_some_and(|attempt| attempt.code_epoch != self.code_epoch())
     }
 
     /// B.5 step 3 (D.5): the attempt commits through TL2 — an empty redo buffer at its last `rv`
     /// sample, with no lock, no tick and no validation; otherwise in this one step, which neither
     /// allocates nor reaches a safepoint, its orecs locked with the transaction's age (older
     /// wins, B.9), the clock ticked, the read set validated, the values written back and the
-    /// orecs released at `max(wv, v + 1)` (`Tx::commit`). Then it is detached and its chunks
-    /// become committed state, the record is dropped and `Process.txn` cleared; the quota charges
-    /// stay, since the allocations they paid for are committed. A failed commit — a conflict, or
-    /// an orec that is no state word — published nothing and answers the fault with the record
-    /// in place, its logs emptied: the caller retries the attempt (B.6) or fails. Allocation-free.
-    fn commit_attempt(&mut self, heap: &mut Heap, process: &mut Process) -> Result<(), ModeFault> {
+    /// orecs released at `max(wv, v + 1)` (`Tx::commit`) — B.10's code-epoch comparison first.
+    /// Then it is detached and its chunks become committed state, the record is dropped and
+    /// `Process.txn` cleared; the quota charges stay, since the allocations they paid for are
+    /// committed. Answers the `afterCommit:` blocks the attempt registered, in registration order
+    /// (H.4), moved out of the record before it is dropped. A failed commit — a conflict, a code
+    /// change, or an orec that is no state word — published nothing and answers the fault with
+    /// the record in place, its logs emptied: the caller retries the attempt (B.6) or fails.
+    /// Allocation-free.
+    fn commit_attempt(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+    ) -> Result<Vec<Oop>, ModeFault> {
         let _zone = NoAllocZone::enter();
         let Some(record) = process.attempt.as_deref_mut() else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         if !self.commit_code_epoch(record) {
             return Err(ModeFault::Conflict(tm::Conflict::CodeChanged));
         }
         tx(record).commit(&self.authority, heap)?;
-        let Some(attempt) = process.attempt.take() else {
-            return Ok(());
+        let Some(mut attempt) = process.attempt.take() else {
+            return Ok(Vec::new());
         };
+        let deferred = std::mem::take(&mut attempt.after_commit);
         let worker = heap.worker();
         if heap.current_attempt(worker) == Some(attempt.id) {
             let _ = heap.end_attempt(worker, attempt.id);
@@ -821,7 +1228,7 @@ impl Interpreter {
         process.txn = None;
         process.epoch = 0;
         drop(attempt);
-        Ok(())
+        Ok(deferred)
     }
 
     /// The rollback of a retry, an abort and a fatal end (B.6 step 2, B.7; C.2–C.6), after every

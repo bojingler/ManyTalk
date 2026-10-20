@@ -55,11 +55,17 @@
 //! spent; the next entry takes a new one. Causal depth is the encoder's: the schema's
 //! `causalLimit`, by default `Limits::causal_depth` (16), the chain cut by identity.
 //!
-//! What is left: L.1's interception of non-`Error` exceptions is WS-T1.3's (until then only an
-//! `Error` crosses, and an exception whose default action ends the process reaches the boundary
-//! through the unwind); projections read in the attempt's view, and surviving references
-//! validated against it, are WS-X1.2's; M6's closed children add witness validation before the
-//! export and the reservation per nested boundary.
+//! # Code changes (B.10; WS-T1.3)
+//!
+//! The export compares the attempt's code epoch with the session's first: an attempt that began
+//! under code a change has replaced answers `Export::Retry`, so it retries under the new code
+//! rather than exporting what the old code computed (L.3's validity bullet). Since WS-T1.3 every
+//! exception but a `Warning` or `Notification` that no handler inside forwarded crosses (L.1), so
+//! a non-`Error` reaches the export directly with the origin `#nonError`.
+//!
+//! What is left: projections read in the attempt's view, and surviving references validated
+//! against it, are WS-X1.2's; M6's closed children add witness validation before the export and
+//! the reservation per nested boundary.
 
 use mt_authority::{Principal, Recipient};
 use mt_core::layout::{failure_description as fd, transaction_failure as tf, well_known_classes};
@@ -189,11 +195,17 @@ pub fn export(
     process: &mut Process,
     exception: Oop,
 ) -> Result<Export, VmError> {
-    let Some(attempt) = process.attempt.as_ref().map(|a| a.id) else {
+    let Some((attempt, code_epoch)) = process.attempt.as_ref().map(|a| (a.id, a.code_epoch)) else {
         return Err(VmError::Layout(
             "an abort boundary's export outside its attempt (ADR-019 L.3)",
         ));
     };
+    // B.10 (L.3's validity; WS-T1.3): an attempt that began under code a change has replaced
+    // exports nothing it computed with the old code — it retries under the new code instead,
+    // and the failure, if it recurs, is exported from the next attempt.
+    if code_epoch != interp.code_epoch() {
+        return Ok(Export::Retry);
+    }
     let receiving = Principal::of(&process.authority).domain();
     let mark = interp.pinned().len();
     interp.pinned().push(exception);

@@ -855,7 +855,13 @@ as a `TransactionFailure` with its tag, reason and origin, whose default action 
 only for an `Error`; resuming either signals `TransactionBoundaryError`; and when reporting cannot
 allocate, the `TransactionFailure` reserved at the entry is delivered, filled without allocating
 (F-34.3-055 to F-34.3-057, F-34.3-156, F-34.3-180, F-34.3-181, F-34.3-184, F-34.3-196 and
-X-27.6.10-03 pass; F-34.3-187 waits for WS-T1.3's gate).
+X-27.6.10-03 pass; F-34.3-187 waits for WS-T1.3's gate). Slice WS-T1.3 (2026-10-20) completes
+round 1's transactions core: the effect gate refuses every effect without a transactional
+variant before effect, a `Warning` or `Notification` that no handler inside forwards stays inside
+while every other exception crosses, `afterCommit:` defers the `Transcript` to the commit, a code
+change retries every open attempt before it runs new code, and `RuntimeDiagnostics attempts`
+lists the live transactions (ADR-019 H, L.1, B.10, N; F-34.3-111, F-34.3-154, F-34.3-187,
+F-34.3-229 and F-34.3-230 pass).
 
 ### M6 Closed parallel transactions
 

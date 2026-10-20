@@ -250,7 +250,11 @@ encoder keeps `FailureEncode`), `SharedRegionCreate` (`#sharedRegionCreate`).
 `txn`, which stays the one-load test and equals the record's id; `Process.reserved_failure: Oop`
 (L.7); `NativeKind::AtomicBoundary { phase: AtomicPhase }` with `AtomicPhase::{ Body, Exit {
 transfer: ExitTransfer }, Retry { wait: RetryWait } }`, marked `Marker::AbortBoundary` while the
-body runs (B.4); `NativeKind::AccessWait { queue, ticket }`, marked `RuntimeCleanup`, which a
+body runs (B.4) — amended by WS-T1.3 with `Committed { transfer: ExitTransfer, deferred: u32 }`,
+the phase after the commit and the arrival at `#atomicCommitted` in which the frame, unmarked,
+runs the `afterCommit:` blocks that wait on its operand stack above the block's value, `deferred`
+of them still to run, and then completes the transfer (B.5 steps 5–6, H.4; `NativeKind` stays 48
+bytes; no heap or image layout changes); `NativeKind::AccessWait { queue, ticket }`, marked `RuntimeCleanup`, which a
 queued waiting access holds below its `Resend` (I.2); `WaitReason::Access(AccessWaitIdx)`, kind
 `#access` (I.2, F.3); the module `mt_process::attempt` with the record's types and
 `Attempt::census` (C.10); `Process::trace` covering the record.

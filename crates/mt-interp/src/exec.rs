@@ -7,10 +7,14 @@
 //! hand the barrier the mode's access (`M::access(&mut process.attempt)`), which in `Plain` is a
 //! unit struct and costs nothing. A send is `Interpreter::send_in::<M>`, a native frame's step
 //! `Interpreter::step_native::<M>`. Inside an attempt (`M::IN_ATTEMPT`, a constant) the arms
-//! that the attempt alone needs run: a store into an older `Context` is undo-logged (C.3), and a
-//! class-side `var` slot's store is refused before effect as region 0 is in round 1 (ADR-019 R).
-//! Temporaries of the running frame need nothing: inside an attempt it is always one of the
-//! attempt's own frames, which a rollback discards (C.3).
+//! that the attempt alone needs run: a store into an older `Context` is undo-logged (C.3), a
+//! class-side `var` slot's store is refused before effect as region 0 is in round 1 (ADR-019 R),
+//! and — B.10, slice WS-T1.3 — the backward-jump safepoint and the reads of sealed bindings
+//! (`PushGlobal`) and of class-side slots (`PushReceiverVariable`) compare the attempt's code
+//! epoch, so that a code change retries the attempt before it reads a rebound constant or loops
+//! on in old code without a send (a send compares in `send_in::<InAttempt>`). Temporaries of the
+//! running frame need nothing: inside an attempt it is always one of the attempt's own frames,
+//! which a rollback discards (C.3).
 
 use mt_authority::tm::Location;
 use mt_authority::{AccessFault, AccessMode, Denied, read_slot, write_slot};
@@ -19,7 +23,7 @@ use mt_bytecode::{Instruction, SpecialSelector};
 use mt_core::Oop;
 use mt_core::layout::{class_object, context, global_binding, special_objects};
 use mt_heap::Heap;
-use mt_process::{FaultCompletion, FrameKind, Pending, Process, ProcessState};
+use mt_process::{FaultCompletion, FrameKind, Pending, Process, ProcessState, RetryWait};
 
 use crate::blocks::HomeStatus;
 use crate::runtime::{require, rt_bytes, rt_int, rt_slot, special};
@@ -143,6 +147,17 @@ fn exec<M: Mode>(
                     if f == AccessFault::Ownership
                         && interp.is_class_side_slot(heap, frame.receiver, n as usize)
                     {
+                        // B.10 (WS-T1.3): code modification may rebind a sealed class-side slot,
+                        // which this load reads without a send, so inside an attempt the code
+                        // epoch is compared first — at every class-side read, a `var` slot's
+                        // too, which only detects a change earlier.
+                        if M::IN_ATTEMPT && interp.code_changed(process) {
+                            return Ok(Exec::Control(interp.retry_attempt(
+                                heap,
+                                process,
+                                RetryWait::None,
+                            )));
+                        }
                         // Class-side state is shared storage: a sequentially consistent load
                         // (§3.3–3.4, ADR-015 §1); the barrier checked the slot index.
                         let v = heap.slot_seqcst(frame.receiver, n as usize);
@@ -176,6 +191,20 @@ fn exec<M: Mode>(
         }
         I::PushGlobal(n) => {
             let binding = rt_slot(heap, frame.code, method::LITERALS_START + n as usize)?;
+            // B.10 (WS-T1.3): a sealed binding is code metadata that code modification may rebind
+            // (`Smalltalk at:put:`, §28.3) and this load reads without a send, so inside an
+            // attempt the code epoch is compared before it; a `var` binding is ordinary shared
+            // state, which no code change rebinds.
+            if M::IN_ATTEMPT
+                && heap.tag(binding) == mt_core::Tag::IMMUTABLE
+                && interp.code_changed(process)
+            {
+                return Ok(Exec::Control(interp.retry_attempt(
+                    heap,
+                    process,
+                    RetryWait::None,
+                )));
+            }
             let accessed = read_slot(
                 &mut M::access(&mut process.attempt),
                 &interp.authority,
@@ -481,6 +510,15 @@ fn exec<M: Mode>(
             }
             if let Some(step) = safepoint(interp, heap, process) {
                 return Ok(Exec::Control(step));
+            }
+            // B.10 (WS-T1.3): a loop of inlined special selectors never sends, so inside an
+            // attempt its backward jump compares the code epoch; a change retries the attempt.
+            if M::IN_ATTEMPT && interp.code_changed(process) {
+                return Ok(Exec::Control(interp.retry_attempt(
+                    heap,
+                    process,
+                    RetryWait::None,
+                )));
             }
             process.frames[fi].pc -= u32::from(d);
             Ok(Exec::Next)

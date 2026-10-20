@@ -18,13 +18,27 @@ scripts — a commit that fails its validation after the test wrote a cell the a
 read that cannot be made consistent —, the discarded attempt's frames dropped without their
 ensure: and ifCurtailed: blocks, cancellation delivered at the retry point, and a conflict met
 by a cleanup of a cancelled attempt, which keeps the cancellation. The retry's backoff and the
-age a retried attempt keeps are runtime state no Smalltalk protocol shows before
-RuntimeDiagnostics attempts (WS-T1.3): mt-interp's executor tests check them
-(crates/mt-interp/tests/transactions.rs). Code changes dooming attempts, the effect gate,
-isActive, afterCommit: and the boundary's treatment of a Warning or Notification (WS-T1.3) are
-not built yet; their tests here skip, naming the slice. Assertions run after the transaction,
-not inside it: a failed assertion is a TestFailure, which in round 1 ends its search at the
-boundary."
+age a retried attempt keeps are runtime state no Smalltalk protocol shows: mt-interp's executor
+tests check them (crates/mt-interp/tests/transactions.rs).
+
+Slice WS-T1.3 adds the effect gate (ADR-019 H.1-H.3: a primitive of each category without a
+transactional variant refused before effect whatever its state, a parallel collection naming its
+staging, diagnostics and the process's own state running; an explicit lease return and another
+process's name, priority and termination refused), the boundary's rule for exceptions (L.1: a Warning or Notification no
+handler inside accepts stays inside, one an inner handler forwards with outer, pass or signal
+crosses as a non-resumable reconstruction, a forwarded Notification subclass without a schema
+crosses as a TransactionFailure that answers nil unhandled, a failed assertion and a skip cross
+as themselves, outer and pass of an exception handled below the boundary are refused, a hold at
+#atomicAbortIntercepted precedes the in-scope unwinding), deferred effects (H.4: afterCommit:
+blocks run after the commit in registration order, also before a transfer out completes and
+across a hold at #atomicCommitted, none for an abort and one attempt's only across a retry, a
+failure among them propagating with the transaction committed; isActive; the Transcript's
+deferral), code changes dooming attempts (B.10: a retry at the next send, at the backward jump of
+an inlined loop that never sends, after a rebound constant — the fixture
+TransactionCodeChangeFixture installs methods and holds the loop's flag) and RuntimeDiagnostics
+attempts with the processes' mark (N). Assertions run after the transactions, where the state
+they check is the committed or the restored one (a failed assertion inside one crosses as
+itself since WS-T1.3)."
 Class {
 	#name : #TransactionTest,
 	#superclass : #TestCase,
@@ -492,10 +506,144 @@ TransactionTest >> testAnotherProcessSeesNoWriteBeforeTheCommit [
 	self assert: 9 equals: (storage at: 2)
 ]
 
+{ #category : #fixture }
+TransactionTest >> faultOf: aBlock [
+	"Evaluate aBlock and answer #ok, or the class name of the Error it signalled as a Symbol: how
+	a refusal inside a transaction is recorded there, handled in scope, without crossing."
+	^ [ aBlock value. #ok ] on: Error do: [ :e | e return: e class name asSymbol ]
+]
+
+{ #category : #fixture }
+TransactionTest >> uniqueToken [
+	"A word no earlier run wrote to the Transcript, which keeps the session's recent output."
+	^ (Array new: 1) identityHash printString , '-' , self identityHash printString
+]
+
+{ #category : #fixture }
+TransactionTest >> transcriptCountOf: aToken [
+	"How many times the word aToken stands in the Transcript's recent output (writes this process
+	sent before are in it: contents is a request the service answers after them)."
+	^ (Transcript contents substrings select: [ :each | each = aToken ]) size
+]
+
 { #category : #tests }
 TransactionTest >> testAWarningInsideStaysInside [
-	"§18.1 as revised (F-34.3-229): a Warning that no handler inside accepts stays inside."
-	self skip: 'needs WS-T1.3 (ADR-019 L.1: the boundary''s treatment of Warning and Notification, with the Transcript''s deferral)'
+	"§18.1 as revised (F-34.3-229's mechanism; ADR-019 L.1, H.4): a Warning that no handler
+	inside the transaction accepts ends its search at the boundary; its default action runs
+	inside, signal answers nil and the transaction commits; the handler outside never runs, and
+	the text reaches the Transcript at the commit. One a handler inside handles is handled there.
+	In an aborted transaction the deferred text never appears."
+	| token aborted var outside answer |
+	token := self uniqueToken.
+	aborted := self uniqueToken.
+	outside := false.
+	answer := [ Transaction atomic: [
+			| unhandled handled |
+			unhandled := Warning signal: 'stays ' , token.
+			handled := [ Warning signal: 'handled' ] on: Warning do: [ :w | w resume: #resumed ].
+			{ unhandled. handled. Transaction isActive } ] ]
+		on: Warning do: [ :w | outside := true. w resume: #outside ].
+	self assert: { nil. #resumed. true } equals: answer.
+	self deny: outside.
+	self assert: 1 equals: (self transcriptCountOf: token).
+	[ Transaction atomic: [ Warning signal: 'aborted ' , aborted. 1 / 0 ] ] on: ZeroDivide do: [ :e | nil ].
+	self assert: 0 equals: (self transcriptCountOf: aborted)
+]
+
+{ #category : #tests }
+TransactionTest >> testANotificationInsideStaysInsideAndAForwardedOneCrosses [
+	"§18.1 as revised (ADR-019 L.1): a Notification no handler inside accepts answers nil and the
+	transaction commits, the handler outside never running; one an inner handler forwards with
+	outer, pass or signal crosses, aborting the transaction — an owned write and a var cell back
+	at their entry values — and the handler outside receives a fresh Notification with the
+	text, which cannot be resumed; unhandled outside, the forwarded one answers nil from atomic:."
+	| var cell owned outside stayed answers |
+	cell := 0.
+	owned := Array with: #entry.
+	outside := OrderedCollection new.
+	stayed := [ Transaction atomic: [ cell := 1. Notification signal: 'stays' ] ]
+		on: Notification do: [ :n | outside add: n messageText. n resume: #outside ].
+	self assert: stayed isNil.
+	self assert: 1 equals: cell.
+	self assert: outside isEmpty.
+	answers := { [ :n | n outer ]. [ :n | n pass ]. [ :n | n signal ] } collect: [ :forward |
+		cell := 0.
+		[ Transaction atomic: [
+				cell := 1.
+				owned at: 1 put: #tentative.
+				[ Notification signal: 'forwarded' ] on: Notification do: forward ] ]
+			on: Notification
+			do: [ :n | n return: { n class. n messageText. cell. owned at: 1.
+				[ n resume: 5. #resumed ] on: TransactionBoundaryError do: [ :b | b return: #refused ] } ] ].
+	answers do: [ :each |
+		self assert: { Notification. 'forwarded'. 0. #entry. #refused } equals: each ].
+	self assert: (Transaction atomic: [ [ Notification signal: 'unhandled' ] on: Notification do: [ :n | n pass ] ]) isNil
+]
+
+{ #category : #tests }
+TransactionTest >> testAFailedAssertionInsideIsStillATestFailure [
+	"ADR-019 L.1: SUnit's TestFailure is neither a Warning nor a Notification, so a failed
+	assertion inside a transaction crosses — through TestFailure's typed schema, as a fresh
+	TestFailure with the text —, aborting the transaction: a failed assertion inside atomic: is
+	still a test failure. The same for TestSkipped."
+	| var cell failure skipped |
+	cell := 0.
+	failure := [ Transaction atomic: [ cell := 1. self assert: false description: 'inside' ]. #passed ]
+		on: TestFailure do: [ :e | e return: e class -> e messageText ].
+	self assert: TestFailure -> 'inside' equals: failure.
+	self assert: 0 equals: cell.
+	skipped := [ Transaction atomic: [ cell := 2. TestSkipped new signal: 'skipped inside' ]. #passed ]
+		on: TestSkipped do: [ :e | e return: e class -> e messageText ].
+	self assert: TestSkipped -> 'skipped inside' equals: skipped.
+	self assert: 0 equals: cell
+]
+
+{ #category : #tests }
+TransactionTest >> testAForwardedSchemalessNotificationCrossesAsATransactionFailure [
+	"ADR-019 L.1, L.6 (§19.11.2, §19.11.7): a Notification subclass without an escape schema of its
+	own that an inner handler forwards crosses descriptively, as a TransactionFailure tagged with
+	its class name whose origin is #nonError — no handler of the original class receives it, an
+	on: Error do: handler does —; unhandled, it answers nil from atomic:, as the original would
+	have outside a transaction, and the process goes on. Unforwarded, the subclass stays inside
+	as every Notification does."
+	| var original failure answer |
+	original := false.
+	failure := [ [ Transaction atomic: [
+				[ TransactionSchemalessNotificationFixture signal: 'schemaless' ]
+					on: TransactionSchemalessNotificationFixture do: [ :n | n pass ] ] ]
+			on: TransactionSchemalessNotificationFixture do: [ :n | original := true. n return: nil ] ]
+		on: Error do: [ :e | e return: e ].
+	self deny: original.
+	self assert: TransactionFailure equals: failure class.
+	self assert: #TransactionSchemalessNotificationFixture equals: failure tag.
+	self assert: #nonError equals: failure origin.
+	self assert: #descriptive equals: failure reason.
+	answer := Transaction atomic: [
+		[ TransactionSchemalessNotificationFixture signal: 'unhandled' ]
+			on: TransactionSchemalessNotificationFixture do: [ :n | n outer ] ].
+	self assert: answer isNil.
+	self assert: #(nil 7) equals: (Transaction atomic: [ { TransactionSchemalessNotificationFixture signal: 'stays'. 7 } ])
+]
+
+{ #category : #tests }
+TransactionTest >> testOuterAndPassFromBelowTheBoundaryAreRefused [
+	"ADR-019 L.1 (§18.2): inside a transaction entered in a handler block, outer and pass of the
+	exception that handler handles are refused before effect with TransactionEffectError — the
+	search would continue below the boundary and run outside handlers on the attempt's tentative
+	state —; handled inside, the refusal lets the transaction commit. return: of that exception
+	is a transfer out of the transaction, which commits (B.5). The handler further out never runs."
+	| var further refusals |
+	further := false.
+	refusals := [ [ Warning signal: 'below' ]
+			on: Warning
+			do: [ :w | Transaction atomic: [
+					{ self faultOf: [ w outer ].
+					  self faultOf: [ w pass ] } ] ] ]
+		on: Warning do: [ :w | further := true. w resume: nil ].
+	self assert: #(#TransactionEffectError #TransactionEffectError) equals: refusals.
+	self deny: further.
+	self assert: #returned equals: ([ Warning signal: 'below' ] on: Warning do: [ :w |
+		Transaction atomic: [ w return: #returned ] ])
 ]
 
 { #category : #fixture }
@@ -646,6 +794,475 @@ TransactionTest >> testAConflictInACleanupOfACancelledAttemptKeepsTheCancellatio
 
 { #category : #tests }
 TransactionTest >> testEffectsWithoutATransactionalVariantAreRefused [
-	"§16.6, ADR-019 H.1: refused before effect, whatever the state."
-	self skip: 'needs WS-T1.3 (ADR-019 H.1: the effect gate)'
+	"§16.6, §4.11.5, ADR-019 H.1-H.3 (WS-T1.3): inside a transaction the gate refuses, before
+	effect and whatever the state, a primitive of every category without a transactional
+	variant — a finished future's value and its state, a finished task's cancel, a clock read,
+	a sleep, a future's creation, region creation, shared-storage creation, a structural resize,
+	code modification and evaluation — with TransactionEffectError, and a parallel collection
+	naming its staging; handled inside, the refusals let the transaction commit. Diagnostics and
+	the process's own state run. Afterwards nothing was done: the global is unbound, the Array
+	keeps its size, the task is completed, the code-modification epoch unchanged."
+	| done task array epoch refusals staged |
+	done := [ 3 ] future.
+	done value.
+	task := Task execute: [ 4 ].
+	task observation value.
+	array := Array new: 2.
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	refusals := Transaction atomic: [
+		{ self faultOf: [ done value ].
+		  self faultOf: [ done state ].
+		  self faultOf: [ task cancel ].
+		  self faultOf: [ SystemClock monotonicMillis ].
+		  self faultOf: [ SystemClock sleepMillis: 1 ].
+		  self faultOf: [ [ 5 ] future ].
+		  self faultOf: [ OwnedRegion create ].
+		  self faultOf: [ SharedStorage size: 1 initial: 0 ].
+		  self faultOf: [ array basicResize: 3 ].
+		  self faultOf: [ Smalltalk at: #TransactionTestRefused put: 1 ].
+		  self faultOf: [ Compiler evaluate: '3 + 4' ].
+		  self faultOf: [ RuntimeDiagnostics ledgerCounts size ].
+		  self faultOf: [ Processor activeProcess name ].
+		  self faultOf: [ Processor yield ] } ].
+	self
+		assert: #(#TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #ok #ok #ok)
+		equals: refusals.
+	staged := Transaction atomic: [
+		[ #(1 2) parallelCollect: [ :x | x ] ] on: TransactionEffectError do: [ :e | e return: e messageText ] ].
+	self assert: (staged includesSubstring: 'stage 6').
+	self assert: #absent equals: (Smalltalk at: #TransactionTestRefused ifAbsent: [ #absent ]).
+	self assert: 2 equals: array size.
+	self assert: task observation isCompleted.
+	self assert: 3 equals: done value.
+	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch
+]
+
+{ #category : #tests }
+TransactionTest >> testALeaseIsNotReturnedInsideATransaction [
+	"ADR-019 H.3 (an explicit lease return is forbidden inside a transaction; §16.6) and
+	WS-T1.2's note: a holder writes the cells it borrows exclusively in place, relying on its
+	grant outliving the attempt, so leaseReturn is refused before effect inside one — the lease
+	still active afterwards — and returns outside."
+	| region data cells answer |
+	region := OwnedRegion create.
+	data := region allocateDuring: [ Array new: 1 ].
+	cells := region registerRangeOf: data from: 1 length: 1.
+	answer := TaskScope run: [ :scope |
+		| fork |
+		fork := scope
+			fork: [ :authority |
+				| lease refused before |
+				lease := authority leases first.
+				refused := Transaction atomic: [
+					[ lease return. #returned ] on: TransactionEffectError do: [ :e | e return: #refused ] ].
+				before := lease isReturned.
+				lease return.
+				(refused -> before) -> lease isReturned ]
+			under: (BorrowRequest exclusive: cells).
+		scope join.
+		fork value ].
+	self assert: (#refused -> false) -> true equals: answer
+]
+
+{ #category : #tests }
+TransactionTest >> testAnotherProcessIsNotObservedInsideATransaction [
+	"ADR-019 H.1 (open question 10): another process's name, priority and termination are another
+	execution's state, so inside a transaction they are refused before effect with
+	TransactionEffectError; the active process's own are answered as outside, where another
+	process's name is answered and its priority and termination are OwnershipError."
+	| other inside |
+	other := [ Processor activeProcess name: 'observed'. Processor activeProcess ] future value.
+	self assert: 'observed' equals: other name.
+	self assert: #OwnershipError equals: (self faultOf: [ other priority ]).
+	self assert: #OwnershipError equals: (self faultOf: [ other isTerminated ]).
+	inside := Transaction atomic: [
+		{ self faultOf: [ other name ].
+		  self faultOf: [ other priority ].
+		  self faultOf: [ other isTerminated ].
+		  Processor activeProcess isTerminated.
+		  Processor activeProcess priority = Processor activeProcess priority } ].
+	self
+		assert: #(#TransactionEffectError #TransactionEffectError #TransactionEffectError false true)
+		equals: inside
+]
+
+{ #category : #tests }
+TransactionTest >> testIsActiveInsideATransactionOnly [
+	"ADR-019 B.1: Transaction isActive answers true inside a transaction — a nested atomic:'s
+	block included, flattened into it —, false outside and in the afterCommit: blocks, which run
+	after the commit."
+	| var deferred answer |
+	deferred := nil.
+	self deny: Transaction isActive.
+	answer := Transaction atomic: [
+		Transaction afterCommit: [ deferred := Transaction isActive ].
+		{ Transaction isActive. Transaction atomic: [ Transaction isActive ] } ].
+	self assert: #(true true) equals: answer.
+	self assert: false equals: deferred.
+	self deny: Transaction isActive
+]
+
+{ #category : #tests }
+TransactionTest >> testAfterCommitRunsAfterTheCommitInRegistrationOrder [
+	"ADR-019 H.4 (§30.3): the blocks registered inside a transaction run after the commit, in
+	registration order and in the committing process, before atomic: answers — a nested atomic:'s
+	registrations join the outer transaction's —, with the transaction's writes visible to them;
+	afterCommit: answers nil inside. A transfer out of the transaction runs them before it
+	completes. Outside a transaction a block runs at once; anything but a block of no argument
+	is InvalidArgument."
+	| var log var registered owned answer |
+	log := OrderedCollection new.
+	owned := Array with: #entry.
+	answer := Transaction atomic: [
+		owned at: 1 put: #committed.
+		registered := Transaction afterCommit: [ log add: { #first. owned at: 1. Transaction isActive } ].
+		Transaction atomic: [ Transaction afterCommit: [ log add: #nested ] ].
+		Transaction afterCommit: [ log add: #last ].
+		log add: #body.
+		#answered ].
+	self assert: #answered equals: answer.
+	self assert: registered isNil.
+	self assert: { #body. { #first. #committed. false }. #nested. #last } equals: log asArray.
+	log := OrderedCollection new.
+	self assert: #transferred equals: (self commitByReturnWithAfterCommit: log).
+	self assert: #(#inside #deferred) equals: log asArray.
+	log := OrderedCollection new.
+	self assert: nil equals: (Transaction afterCommit: [ log add: #atOnce ]).
+	self assert: #(#atOnce) equals: log asArray.
+	self should: [ Transaction afterCommit: [ :x | x ] ] raise: InvalidArgument.
+	self should: [ Transaction afterCommit: 3 ] raise: InvalidArgument.
+	self should: [ Transaction atomic: [ Transaction afterCommit: 3 ] ] raise: InvalidArgument
+]
+
+{ #category : #fixture }
+TransactionTest >> commitByReturnWithAfterCommit: aLog [
+	"A transaction left by a non-local return to this activation, below its boundary, whose
+	afterCommit: block runs between the commit and the return (ADR-019 B.5 steps 5-6)."
+	Transaction atomic: [
+		Transaction afterCommit: [ aLog add: #deferred ].
+		aLog add: #inside.
+		^ #transferred ].
+	^ #fellThrough
+]
+
+{ #category : #tests }
+TransactionTest >> testAfterCommitIsDroppedByAnAbortAndRunsOnceAcrossARetry [
+	"ADR-019 H.4 (§30.3: no repetition): an aborted transaction runs none of its registrations; a
+	retried one runs only the committing attempt's, once. The retry is forced by a script: the
+	attempt registers, reads a shared cell twice and is held between the reads while the test
+	writes the cell, so the second read cannot be made consistent (D.3)."
+	| var log cell script var holder |
+	log := OrderedCollection new.
+	[ Transaction atomic: [ Transaction afterCommit: [ log add: #aborted ]. 1 / 0 ] ]
+		on: ZeroDivide do: [ :e | nil ].
+	self assert: log isEmpty.
+	cell := SharedStorage size: 1 initial: 0.
+	script := ScheduleScript named: #afterCommitAcrossRetry.
+	script checkpoint: #registered for: 'registrar' occurrence: 1.
+	script checkpoint: #cellWritten.
+	script order: #cellWritten before: #registered.
+	self runSchedule: script during: [
+		holder := [ | runs |
+			Processor activeProcess name: 'registrar'.
+			runs := OrderedCollection new.
+			Transaction atomic: [
+				Transaction afterCommit: [ runs add: (cell at: 1) ].
+				cell at: 1.
+				Checkpoint reach: #registered.
+				cell at: 1 ].
+			runs asArray asReadOnlyCopy ] future.
+		Checkpoint await: #registered.
+		cell at: 1 put: 7.
+		Checkpoint reach: #cellWritten.
+		self assert: #(7) equals: holder value ].
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
+]
+
+{ #category : #tests }
+TransactionTest >> testAfterCommitBlocksWaitAcrossAHoldAfterTheCommit [
+	"ADR-019 B.5 steps 4-5, P (WS-T1.3): #atomicCommitted is arrived at after the commit and before
+	the afterCommit: blocks: held there, the transaction's shared write is published while its
+	block has not run; a collection meanwhile moves nothing it needs; released, the block runs
+	once and atomic: answers."
+	| cell log script var holder var published var early |
+	cell := SharedStorage size: 1 initial: 0.
+	log := SharedStorage size: 1 initial: 0.
+	script := ScheduleScript named: #afterCommitAcrossAHold.
+	script checkpoint: #atomicCommitted for: 'committer'.
+	script checkpoint: #looked.
+	script order: #looked before: #atomicCommitted.
+	self runSchedule: script during: [
+		holder := [
+			Processor activeProcess name: 'committer'.
+			Transaction atomic: [
+				cell at: 1 put: 7.
+				Transaction afterCommit: [ log at: 1 put: (log at: 1) + 1 ].
+				#committed ] ] future.
+		[ RuntimeDiagnostics processes anySatisfy: [ :each |
+			(each at: 2) = 'committer' and: [ (each at: 5) == #checkpoint ] ] ] whileFalse: [ Processor yield ].
+		RuntimeDiagnostics collectGarbage.
+		published := cell at: 1.
+		early := log at: 1.
+		Checkpoint reach: #looked.
+		self assert: #committed equals: holder value ].
+	self assert: 7 equals: published.
+	self assert: 0 equals: early.
+	self assert: 1 equals: (log at: 1)
+]
+
+{ #category : #tests }
+TransactionTest >> testAHoldAtTheInterceptionPrecedesTheInScopeUnwinding [
+	"ADR-019 L.1, P (WS-T1.3): an exception crossing the boundary arrives at
+	#atomicAbortIntercepted when the search meets the boundary, before the in-scope unwinding:
+	held there, the attempt is live — RuntimeDiagnostics attempts lists it parked — and its
+	ensure: block has not run; released, the cleanup runs, the transaction aborts and the handler
+	outside receives the reconstruction. A Warning that stays inside arrives at none."
+	| script var holder var cleanups var row |
+	script := ScheduleScript named: #interception.
+	script checkpoint: #atomicAbortIntercepted for: 'intercepted'.
+	script checkpoint: #looked.
+	script order: #looked before: #atomicAbortIntercepted.
+	self runSchedule: script during: [
+		Transaction atomic: [ Warning signal: 'stays' ].
+		holder := [
+			Processor activeProcess name: 'intercepted'.
+			[ Transaction atomic: [ [ 1 / 0 ] ensure: [ Checkpoint reach: #cleanupRan ] ] ]
+				on: ZeroDivide do: [ :e | e return: #caught ] ] future.
+		[ RuntimeDiagnostics processes anySatisfy: [ :each |
+			(each at: 2) = 'intercepted' and: [ (each at: 5) == #checkpoint ] ] ] whileFalse: [ Processor yield ].
+		cleanups := self arrivalsAt: #cleanupRan.
+		row := self attemptRowOf: 'intercepted'.
+		Checkpoint reach: #looked.
+		self assert: #caught equals: holder value ].
+	self assert: 0 equals: cleanups.
+	self assert: #parked equals: (row at: 4).
+	self assert: 1 equals: (self arrivalsAt: #cleanupRan).
+	self assert: 1 equals: (self arrivalsAt: #atomicAbortIntercepted)
+]
+
+{ #category : #tests }
+TransactionTest >> testAnAfterCommitFailurePropagatesWithTheTransactionCommitted [
+	"ADR-019 H.4 (§30.3: a failure is an ordinary exception after the commit): an Error signalled
+	by an afterCommit: block propagates from the atomic: send to the handlers outside, the
+	transaction committed — its writes stand, the failure is the original exception, not a
+	reconstruction —, and the blocks registered after it do not run."
+	| log var cell var signalled received |
+	log := OrderedCollection new.
+	cell := 0.
+	received := [ Transaction atomic: [
+			cell := 1.
+			Transaction afterCommit: [ signalled := Error new messageText: 'after'. signalled signal ].
+			Transaction afterCommit: [ log add: #notRun ].
+			#body ] ] on: Error do: [ :e | e ].
+	self assert: received == signalled.
+	self assert: 1 equals: cell.
+	self assert: log isEmpty
+]
+
+{ #category : #tests }
+TransactionTest >> testTheTranscriptDefersToTheCommit [
+	"ADR-019 H.4 (open question 8): inside a transaction the Transcript's writes — and flush — are
+	deferred to the commit: while the transaction is held before its commit another process finds
+	nothing of them, after the commit they are there once, although the transaction retried after
+	writing (the discarded attempt's registration went with it), and an aborted transaction's
+	never appear. The retry is forced as in testAfterCommitIsDroppedByAnAbortAndRunsOnceAcrossARetry."
+	| token aborted cell script var seen var holder |
+	token := self uniqueToken.
+	aborted := self uniqueToken.
+	[ Transaction atomic: [ Transcript show: aborted; cr; flush. 1 / 0 ] ] on: ZeroDivide do: [ :e | nil ].
+	self assert: 0 equals: (self transcriptCountOf: aborted).
+	cell := SharedStorage size: 1 initial: 0.
+	script := ScheduleScript named: #transcriptAtTheCommit.
+	script checkpoint: #wrote for: 'transcriber' occurrence: 1.
+	script checkpoint: #cellWritten.
+	script order: #cellWritten before: #wrote.
+	script checkpoint: #atomicBeforeCommit for: 'transcriber' occurrence: 1.
+	script checkpoint: #looked.
+	script order: #looked before: #atomicBeforeCommit.
+	self runSchedule: script during: [
+		holder := [
+			Processor activeProcess name: 'transcriber'.
+			Transaction atomic: [
+				cell at: 1.
+				Transcript show: 'deferred '; show: token; cr; flush.
+				Checkpoint reach: #wrote.
+				cell at: 1 ].
+			#done ] future.
+		Checkpoint await: #wrote.
+		cell at: 1 put: 1.
+		Checkpoint reach: #cellWritten.
+		Checkpoint await: #atomicBeforeCommit.
+		seen := self transcriptCountOf: token.
+		Checkpoint reach: #looked.
+		self assert: #done equals: holder value ].
+	self assert: 0 equals: seen.
+	self assert: 1 equals: (self transcriptCountOf: token).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
+]
+
+{ #category : #tests }
+TransactionTest >> testACodeChangeRetriesTheTransactionAtItsNextSend [
+	"ADR-019 B.10 (§28.3, §16.3): another process replaces a method while a transaction that
+	called it is held at a checkpoint; released, the transaction's next send — the checkpoint's
+	own re-send, before any lookup — finds the code epoch changed and retries at once, so the
+	discarded attempt never runs the new method beside the old one (it never arrives at the note
+	of a mixed pair), and the attempt that commits ran the new code throughout. The hold is a
+	script's, so that nothing but the code change retries the transaction (a polled shared flag
+	would, D.3), and between the release and the note the attempt only sends — the classes it
+	sends to kept in temporaries, its methods reading no global —, so that no other comparison
+	(a read of a sealed global compares the epoch too) could retry it first."
+	| script var holder |
+	TransactionCodeChangeFixture install: #answerOld.
+	script := ScheduleScript named: #codeChangeAtASend.
+	script checkpoint: #probedOnce for: 'prober' occurrence: 1.
+	script checkpoint: #codeChanged.
+	script order: #codeChanged before: #probedOnce.
+	[ self runSchedule: script during: [
+		holder := [
+			Processor activeProcess name: 'prober'.
+			Transaction atomic: [ | fixture checkpoint first second |
+				fixture := TransactionCodeChangeFixture.
+				checkpoint := Checkpoint.
+				first := fixture probe.
+				checkpoint reach: #probedOnce.
+				second := fixture probe.
+				first == second ifFalse: [ checkpoint reach: #mixedPair ].
+				first -> second ] ] future.
+		Checkpoint await: #probedOnce.
+		TransactionCodeChangeFixture install: #answerNew.
+		Checkpoint reach: #codeChanged.
+		self assert: #new -> #new equals: holder value ] ]
+		ensure: [ TransactionCodeChangeFixture install: #answerOld ].
+	self assert: 0 equals: (self arrivalsAt: #mixedPair).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
+]
+
+{ #category : #tests }
+TransactionTest >> testACodeChangeRetriesAnInlinedLoopAtItsBackwardJump [
+	"ADR-019 B.10: a transaction spins in an inlined loop that never sends — a read of a var class
+	variable and a backward jump —; another process changes code meanwhile. The loop's backward
+	jump compares the code epoch and retries the transaction, whose next attempt arrives at the
+	loop again; only then does the test release the loop. Without the comparison the first
+	attempt would spin on and never arrive again. (The release may retry the second attempt too
+	once WS-T2.2 tracks reads of var class variables, D.3: so at least one retry.)"
+	| var holder |
+	TransactionCodeChangeFixture released: false.
+	[ holder := [ Transaction atomic: [ TransactionCodeChangeFixture spinUntilReleased ] ] future.
+	  Checkpoint await: #spinning.
+	  TransactionCodeChangeFixture install: #answerNew.
+	  self waitForArrivals: 2 at: #spinning.
+	  TransactionCodeChangeFixture released: true.
+	  self assert: #released equals: holder value ]
+		ensure: [
+			TransactionCodeChangeFixture released: false.
+			TransactionCodeChangeFixture install: #answerOld ].
+	self assert: (self arrivalsAt: #atomicRetrying) >= 1
+]
+
+{ #category : #tests }
+TransactionTest >> testARedefinedConstantRetriesTheTransaction [
+	"ADR-019 B.10 (§4.9.1, §28.3): Smalltalk at:put: rebinds a sealed global — code modification —
+	while a transaction that read it is held at a checkpoint: released, the transaction retries
+	and commits the new constant, read twice, never the old beside the new. The reader is compiled
+	at run time, after the global is bound. (Which comparison retries it — the checkpoint's
+	re-send here — the image cannot tell; mt-interp's executor tests pin the one at the read of
+	the sealed binding.)"
+	| reader script var holder |
+	Smalltalk at: #TransactionTestConstant put: 1.
+	reader := (Compiler evaluate: '[ Processor activeProcess name: ''constantReader''. Transaction atomic: [ | first | first := TransactionTestConstant. Checkpoint reach: #constantRead. first -> TransactionTestConstant ] ]') asSafeCallable.
+	script := ScheduleScript named: #redefinedConstant.
+	script checkpoint: #constantRead for: 'constantReader' occurrence: 1.
+	script checkpoint: #rebound.
+	script order: #rebound before: #constantRead.
+	self runSchedule: script during: [
+		holder := [ reader value ] future.
+		Checkpoint await: #constantRead.
+		Smalltalk at: #TransactionTestConstant put: 2.
+		Checkpoint reach: #rebound.
+		self assert: 2 -> 2 equals: holder value ].
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
+]
+
+{ #category : #fixture }
+TransactionTest >> waitForArrivals: anInteger at: aSymbol [
+	"Yield until aSymbol has been passed anInteger times."
+	1 to: 2000000 do: [ :i |
+		(self arrivalsAt: aSymbol) >= anInteger ifTrue: [ ^ self ].
+		Processor yield ].
+	self fail: 'the checkpoint was never passed so often'
+]
+
+{ #category : #fixture }
+TransactionTest >> attemptRowOf: aName [
+	"The RuntimeDiagnostics attempts record of the process named aName, or nil."
+	^ RuntimeDiagnostics attempts detect: [ :each | (each at: 2) = aName ] ifNone: [ nil ]
+]
+
+{ #category : #fixture }
+TransactionTest >> isWaitingAtTheRetryPoint: aName [
+	"Whether the process named aName is held at its retry point (RuntimeDiagnostics attempts)."
+	^ (self attemptRowOf: aName)
+		ifNil: [ false ]
+		ifNotNil: [ :row | (row at: 4) == #retrying and: [ (row at: 5) == #checkpoint ] ]
+]
+
+{ #category : #tests }
+TransactionTest >> testRuntimeDiagnosticsListsHeldAndRetryingAttempts [
+	"ADR-019 N (§31): RuntimeDiagnostics attempts lists the live transactions oldest first, counts
+	and pids only — one attempt held at a checkpoint inside its body, parked, with its log sizes,
+	and one held at its retry point after a forced retry, retrying with one retry counted and no
+	log —, and RuntimeDiagnostics processes marks both processes; once they commit neither is
+	listed or marked."
+	| cell other script var holder var retrier var rows var limited var marks held retrying |
+	cell := SharedStorage size: 1 initial: 0.
+	other := SharedStorage size: 1 initial: 0.
+	script := ScheduleScript named: #attemptDiagnostics.
+	script checkpoint: #heldInside for: 'held'.
+	script checkpoint: #readOnce for: 'retrier' occurrence: 1.
+	script checkpoint: #cellWritten.
+	script order: #cellWritten before: #readOnce.
+	script checkpoint: #atomicRetrying for: 'retrier' occurrence: 1.
+	script checkpoint: #looked.
+	script order: #looked before: #heldInside.
+	script order: #looked before: #atomicRetrying.
+	self runSchedule: script during: [
+		holder := [ | owned |
+			Processor activeProcess name: 'held'.
+			owned := Array new: 2.
+			Transaction atomic: [
+				owned at: 1 put: 1; at: 2 put: 2.
+				other at: 1 put: (cell at: 1) + 1.
+				Checkpoint reach: #heldInside.
+				#held ] ] future.
+		[ RuntimeDiagnostics processes anySatisfy: [ :each |
+			(each at: 2) = 'held' and: [ (each at: 5) == #checkpoint ] ] ] whileFalse: [ Processor yield ].
+		retrier := [
+			Processor activeProcess name: 'retrier'.
+			Transaction atomic: [
+				other at: 1.
+				Checkpoint reach: #readOnce.
+				other at: 1.
+				#retried ] ] future.
+		Checkpoint await: #readOnce.
+		other at: 1 put: 5.
+		Checkpoint reach: #cellWritten.
+		[ self isWaitingAtTheRetryPoint: 'retrier' ] whileFalse: [ Processor yield ].
+		rows := RuntimeDiagnostics attempts.
+		limited := RuntimeDiagnostics attempts: 1.
+		marks := (RuntimeDiagnostics processes select: [ :each | (each at: 8) == true ])
+			collect: [ :each | each at: 2 ].
+		Checkpoint reach: #looked.
+		self assert: #held equals: holder value.
+		self assert: #retried equals: retrier value ].
+	self assert: #('held' 'retrier') equals: (rows collect: [ :each | each at: 2 ]) asArray.
+	held := rows at: 1.
+	retrying := rows at: 2.
+	self assert: { #parked. #checkpoint. 0. 1. 1. 2 } equals: { held at: 4. held at: 5. held at: 3. held at: 6. held at: 7. held at: 8 }.
+	self assert: { #retrying. #checkpoint. 1. 0. 0. 0 } equals: { retrying at: 4. retrying at: 5. retrying at: 3. retrying at: 6. retrying at: 7. retrying at: 8 }.
+	self assert: ((held at: 1) > 0 and: [ (retrying at: 1) > 0 ]).
+	self assert: #('held') equals: (limited collect: [ :each | each at: 2 ]) asArray.
+	self assert: (marks includes: 'held').
+	self assert: (marks includes: 'retrier').
+	self assert: (RuntimeDiagnostics attempts noneSatisfy: [ :each | (each at: 2) = 'held' or: [ (each at: 2) = 'retrier' ] ]).
+	self should: [ RuntimeDiagnostics attempts: 0 ] raise: InvalidArgument
 ]

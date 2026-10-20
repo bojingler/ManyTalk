@@ -26,6 +26,6 @@ ScheduleScript named after its order, binding the runtime-internal checkpoints o
 WS-D5 wrote them in its round 1 (ADR-019 R) as the specification demands; each skipped until the
 slices it names merged. Those of WS-T1.1 (attempts over owner-only state), of WS-T1.2 with
 WS-T2.1 (TL2 over SharedStorage cells inside attempts and the retry) and of WS-X1.1 (failure
-export and reconstruction) run; the others skip until WS-T1.3 (the effect gate, the boundary's
-interception of Warning and Notification and the Transcript's deferral)."
+export and reconstruction) run, and since WS-T1.3 (the effect gate, the boundary's rule for
+Warning and Notification with the Transcript's deferral, and the forwarding) all of them do."
 Package { #name : #'Conformance-Transactions', #requires : [ #SUnit, #'Kernel-Transactions', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Transfer' ] }

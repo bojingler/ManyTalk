@@ -57,16 +57,36 @@ code observes an inconsistent view on the way, so a block need not guard against
 block may run more than once: effects outside the transaction belong after it, or through
 afterCommit:.
 
+Slice WS-T1.3: the effect gate (ADR-019 H.1-H.3). Inside a transaction every primitive whose
+effect has no transactional variant is refused before effect with TransactionEffectError — its
+receiver and arguments untouched, whatever it would have done, an already finished future's
+value included (§16.6, §4.11.5): independent creation (futures, tasks, actor spawns and sends),
+waits on other executions and claims, cancellation and priority of other activities, lifecycle
+observations of other executions and grants (a future's or an actor's state, another process's
+name, priority or termination), I/O, clocks and entropy, region creation and registrations,
+shared-storage creation, transfer publication, and code modification (Smalltalk at:put:, method
+installation, class and value-class declaration, Compiler evaluate:); the parallel collections and
+reductions name their staging (closed child transactions, stage 6). The gate is per primitive,
+so a safe callable or perform: reaches no forbidden effect either; ordinary code outside
+transactions pays nothing for it. Diagnostics (RuntimeDiagnostics, Checkpoint, ScheduleScript,
+RuntimeFaultInjection) run and are not rolled back. The boundary's rule for exceptions (§18.1 as
+revised, ADR-019 L.1): a Warning or Notification that no handler inside the transaction accepts
+does not cross — its default action runs at the signal point inside, signal answers its value
+(nil) and the transaction goes on —; a handler inside forwards the exception it handles with
+pass, outer or signal, and the forwarded exception crosses, aborting the transaction; every
+other exception crosses, a failed SUnit assertion as itself. outer and pass of an exception
+whose handler lies below the transaction (a transaction entered in a handler block) are refused
+inside it with TransactionEffectError. afterCommit: is the one deferred effect (H.4), and the
+Transcript writes through it inside a transaction, so its output — a Warning's text included —
+appears at the commit and never after an abort or for a discarded attempt. A code change by
+another process while a transaction runs dooms it (B.10): its next send, backward jump of an
+inlined loop, read of a sealed global or class-side slot, its commit or its failure export
+retries it at once, under the new code, so it never runs old code and new together.
+
 Staged limitation of round 1, refused before effect with TransactionEffectError: a write inside
 a transaction to a var class variable, a class-side var slot or a region-0 object (until
 WS-T2.2); reads of those are plain, untracked reads, so a transaction may see two of them as of
-different moments. WS-T1.3 adds what is not built yet: the effect gate, which refuses every
-effect without a transactional variant before effect; the boundary's rule for Warning and
-Notification (any exception but an Error ends its search at the boundary until then and runs its
-default action inside the transaction); isActive and afterCommit: with the Transcript's deferral,
-which fail into their bodies until then and signal so; and code changes dooming the attempts
-that run (a code-epoch comparison at every send and at the commit), which then retry under the
-new code."
+different moments."
 Class {
 	#name : #Transaction,
 	#superclass : #IdentityObject,
@@ -102,16 +122,25 @@ Transaction class >> privateAtomic: aBlock [
 
 { #category : #testing }
 Transaction class >> isActive [
-	"Whether the active process runs inside a transaction (ADR-019 B.1)."
+	"Whether the active process runs inside a transaction (ADR-019 B.1): false outside one, in
+	the afterCommit: blocks, which run after the commit, and in a runtime without the
+	transaction primitives, where no transaction can run."
 	<primitive: #transactionIsActive>
-	^ self error: 'Transaction isActive is not available yet (primitive #transactionIsActive, ADR-019 B.1; WS-T1.3)'
+	^ false
 ]
 
 { #category : #effects }
 Transaction class >> afterCommit: aBlock [
 	"Run aBlock, a block of no argument, after the outer transaction commits, in registration
-	order and in the committing process; outside a transaction, evaluate it at once (ADR-019
-	H.4; §30.3). A retry or an abort drops the registration."
+	order and in the committing process, before atomic: answers; outside a transaction, evaluate
+	it at once, so that library code needs no test (ADR-019 H.4; §30.3). A retry or an abort
+	drops the registration, so aBlock runs once, for the attempt that committed, and never for
+	an aborted transaction. Answers nil: a deferred effect has no answer inside the transaction.
+	Inside a transaction the primitive registers aBlock; outside one it fails into this body,
+	which evaluates it."
 	<primitive: #afterCommit>
-	^ self error: 'Transaction afterCommit: is not available yet (primitive #afterCommit, ADR-019 H.4; WS-T1.3)'
+	((aBlock isKindOf: BlockClosure) and: [ aBlock numArgs = 0 ])
+		ifFalse: [ ^ InvalidArgument signal: 'Transaction afterCommit: takes a block of no argument' ].
+	aBlock value.
+	^ nil
 ]

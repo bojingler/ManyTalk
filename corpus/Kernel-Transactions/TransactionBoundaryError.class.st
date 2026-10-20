@@ -6,7 +6,7 @@ TransactionFailure — delivered descriptively, or the reserved one under exhaus
 kind by its class; Exception >> resume: asks the primitive (primRefuseIfReconstructed) before it
 consults isResumable, so resuming a reconstructed Error reports the boundary rather than its
 non-resumability, and resuming a reconstructed resumable exception, such as a forwarded Warning,
-signals me instead of resuming (F-34.3-230, with WS-T1.3's forwarding). ProtectedSemanticsError
+signals me instead of resuming (F-34.3-230; the forwarding is WS-T1.3's). ProtectedSemanticsError
 stays the answer for an exception reconstructed from a future's failure description
 (F-34.3-185). I am an Error with a typed escape schema; M6's atomicNested: reuses me
 (F-34.3-222).

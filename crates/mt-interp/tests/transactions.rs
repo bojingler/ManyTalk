@@ -24,6 +24,7 @@ use mt_boot::{
     BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
     plan_corpus,
 };
+use mt_bytecode::Instruction;
 use mt_core::{AttemptId, Oop, Pid, WorkerId};
 use mt_heap::{Heap, HeapConfig, Roots};
 use mt_interp::transactions::backoff_yields;
@@ -31,7 +32,10 @@ use mt_interp::{
     CompileRequest, CompletionFailure, Executor, Host, HostError, Interpreter, PrimitiveRegistry,
     Run, Step, ValueSemantics, VmError,
 };
-use mt_process::{AtomicPhase, FrameKind, Marker, NativeKind, Process, RetryWait, Termination};
+use mt_process::{
+    AtomicPhase, ExitTransfer, FrameKind, Marker, NativeKind, Pending, Process, RetryWait,
+    Termination,
+};
 use mt_sched::{Mode, Scheduler};
 use mt_values::Values;
 
@@ -805,4 +809,289 @@ fn attempts_across_workers(stress: Option<u32>) {
     drop(pool);
     assert_eq!(s.heap.open_attempt(), None);
     assert_eq!(s.collect(), 0);
+}
+
+/// As [`step_until`], the condition reading the session as well.
+fn step_until_in(
+    s: &mut Session,
+    process: &mut Process,
+    done: impl Fn(&Session, &Process) -> bool,
+) {
+    for _ in 0..1_000_000 {
+        if done(s, process) {
+            return;
+        }
+        match s.interp.step(&mut s.heap, process) {
+            Step::Continue | Step::Yield => {}
+            other => panic!("the stepped process ended: {other:?}"),
+        }
+    }
+    panic!("the stepped process never reached the state")
+}
+
+/// What the top frame of `process` executes next, if it is a bytecode frame.
+fn next_instruction(s: &Session, process: &Process) -> Option<Instruction> {
+    let frame = process.frames.last()?;
+    if frame.is_native() {
+        return None;
+    }
+    Instruction::decode(s.heap.bytes(frame.bytecodes), frame.pc as usize)
+        .ok()
+        .map(|(instruction, _)| instruction)
+}
+
+/// Whether `process` waits at the retry point of its transaction's `retries`-th retry: no
+/// attempt, its boundary frame on top in its `Retry` phase (ADR-019 B.6 step 3).
+fn at_retry_point(process: &Process, retries: u32) -> bool {
+    process.attempt.is_none()
+        && process.txn.is_none()
+        && matches!(
+            process.frames.last().map(|frame| frame.kind),
+            Some(FrameKind::Native(NativeKind::AtomicBoundary {
+                phase: AtomicPhase::Retry { retries: r, .. },
+            })) if r == retries
+        )
+}
+
+/// The name of the method or block `process` runs in its top frame.
+fn top_code_name(s: &Session, process: &Process) -> String {
+    process
+        .frames
+        .last()
+        .map(|frame| s.interp.code_name(&s.heap, frame.code))
+        .unwrap_or_default()
+}
+
+/// One case of [`a_code_change_retries_the_attempt_at_each_comparison`]: its label, the source,
+/// the instruction the epoch advances before, and the name of the code it executes in.
+type ComparisonCase = (
+    &'static str,
+    &'static str,
+    fn(&Instruction) -> bool,
+    &'static str,
+);
+
+#[test]
+fn a_code_change_retries_the_attempt_at_each_comparison() {
+    // ADR-019 B.10 (§28.3, §16.3; WS-T1.3): a code change by another process — modelled by
+    // advancing the session's code epoch between two steps, as a world stop would between two
+    // instructions — dooms the running attempt at its next comparison, which retries it at once,
+    // before the instruction acts: a send (before the lookup), a backward jump of an inlined loop
+    // that never sends, a read of a sealed global binding or of a sealed class variable's, a read
+    // of a class-side slot. Each case steps the process to the instruction inside its attempt,
+    // advances the epoch, steps once and finds the process at its retry point; admitted, it runs
+    // the block again from its start under the new epoch and commits. The image is the lowered
+    // one, before its boot phase, whose bindings are not sealed yet (ADR-014): the sealed global
+    // is bound at run time, which seals it.
+    let cases: [ComparisonCase; 4] = [
+        (
+            "a send",
+            "Transaction atomic: [ 3 printString size ]",
+            |i| matches!(i, Instruction::Send { .. }),
+            "[]",
+        ),
+        (
+            "a backward jump",
+            "Transaction atomic: [ | var n | n := 0. [ n < 1000 ] whileTrue: [ n := n + 1 ]. n ]",
+            |i| matches!(i, Instruction::JumpBackward(_)),
+            "[]",
+        ),
+        (
+            "a sealed global",
+            "Transaction atomic: [ TransactionsRustConstant + 1 ]",
+            |i| matches!(i, Instruction::PushGlobal(_)),
+            "[]",
+        ),
+        (
+            "a class-side slot",
+            "Transaction atomic: [ ClassSideStateFixture origin ]",
+            |i| matches!(i, Instruction::PushReceiverVariable(_)),
+            "origin",
+        ),
+    ];
+    for (case, source, wanted, code) in cases {
+        let mut s = Session::open(1);
+        assert_eq!(
+            s.int(
+                "Smalltalk at: #TransactionsRustConstant put: 3. \
+                 (RuntimeDiagnostics isSealed: #TransactionsRustConstant) ifTrue: [ 1 ] ifFalse: [ 0 ]"
+            ),
+            1,
+            "a global bound at run time is sealed"
+        );
+        let mut process = s.spawn(source);
+        step_until_in(&mut s, &mut process, |s, p| {
+            p.attempt.is_some()
+                && top_code_name(s, p) == code
+                && next_instruction(s, p).as_ref().is_some_and(wanted)
+        });
+        let epoch = s.interp.code_epoch();
+        s.interp.bump_code_epoch();
+        assert_eq!(s.interp.code_epoch(), epoch + 1);
+        let step = s.interp.step(&mut s.heap, &mut process);
+        assert_eq!(
+            step,
+            Step::Continue,
+            "{case}: the retry's mode switch is absorbed"
+        );
+        assert!(at_retry_point(&process, 1), "{case}: retried at once");
+        let pid = s.admit_process(process);
+        match s.run(pid) {
+            Run::Done(_) => {}
+            other => panic!("{case}: {other:?}\n{}", s.transcript.lock().unwrap()),
+        }
+        assert_eq!(
+            s.int("RuntimeDiagnostics checkpointTrace count: [ :e | e == #atomicRetrying ]"),
+            1,
+            "{case}"
+        );
+        assert_eq!(s.heap.open_attempt(), None, "{case}");
+        assert_eq!(s.collect(), 0, "{case}");
+    }
+}
+
+#[test]
+fn a_var_binding_read_does_not_compare_but_the_commit_and_the_export_do() {
+    // ADR-019 B.10, D.5, L.3 (WS-T1.3): a read of a `var` class variable is ordinary shared state,
+    // which no code change rebinds, so it compares nothing and the attempt goes on after a code
+    // change; its commit compares and retries it instead of publishing. An attempt whose
+    // exception crosses after a code change retries at its export instead of exporting what the
+    // old code computed (§19.2), and the next attempt's crossing is exported.
+    let mut s = Session::open(1);
+    let mut process = s.spawn("Transaction atomic: [ ClassSideStateFixture hits ]");
+    step_until_in(&mut s, &mut process, |s, p| {
+        p.attempt.is_some()
+            && top_code_name(s, p) == "hits"
+            && matches!(next_instruction(s, p), Some(Instruction::PushGlobal(_)))
+    });
+    s.interp.bump_code_epoch();
+    assert_eq!(s.interp.step(&mut s.heap, &mut process), Step::Continue);
+    assert!(
+        process.attempt.is_some(),
+        "a var binding's read compares nothing"
+    );
+    step_until(&mut s, &mut process, |p| p.attempt.is_none());
+    assert!(
+        at_retry_point(&process, 1),
+        "the commit compared and retried"
+    );
+    let pid = s.admit_process(process);
+    assert!(matches!(s.run(pid), Run::Done(_)));
+    assert_eq!(s.heap.open_attempt(), None);
+    // The export (L.3): the crossing is handed to the boundary, the code changes, the boundary
+    // retries instead of exporting.
+    let mut process =
+        s.spawn("[ Transaction atomic: [ 1 / 0 ] ] on: ZeroDivide do: [ :e | e return: 7 ]");
+    step_until(&mut s, &mut process, |p| {
+        matches!(
+            p.frames.last().map(|frame| frame.kind),
+            Some(FrameKind::Native(NativeKind::AtomicBoundary {
+                phase: AtomicPhase::Exit {
+                    transfer: ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(_))),
+                },
+            }))
+        )
+    });
+    assert!(process.attempt.is_some());
+    s.interp.bump_code_epoch();
+    assert_eq!(s.interp.step(&mut s.heap, &mut process), Step::Continue);
+    assert!(
+        at_retry_point(&process, 1),
+        "the export compared and retried"
+    );
+    let pid = s.admit_process(process);
+    assert_eq!(s.run(pid), Run::Done(int(7)));
+    assert_eq!(s.heap.open_attempt(), None);
+    assert_eq!(s.collect(), 0);
+}
+
+#[test]
+fn mode_switches_are_absorbed_by_run_and_step() {
+    // ADR-019 C.1: the steps that begin and end attempts — entry, commit, abort, retry and the
+    // next attempt — answer `Step::ModeSwitch` inside `run_for`, but the one-step API answers
+    // `Continue` for it and `Interpreter::run` goes on: neither ever hands it to a caller. Stepped
+    // one step at a time, the process enters and leaves attempts (`Process.txn` changes between
+    // steps) with every step `Continue`; run whole — a code change retrying its attempt on the way
+    // — it answers its value.
+    let source = "| var n | n := 0. Transaction atomic: [ n := n + 1 ]. \
+        [ Transaction atomic: [ n := n + 1000. 1 / 0 ] ] on: ZeroDivide do: [ :e | n := n + 10 ]. \
+        Transaction atomic: [ n := n + 100 ]. n";
+    let mut s = Session::open(1);
+    let mut process = s.spawn(source);
+    let mut switches = 0;
+    let mut inside = false;
+    let value = loop {
+        match s.interp.step(&mut s.heap, &mut process) {
+            Step::Continue => {}
+            Step::Done(value) => break value,
+            other => panic!("a step answered {other:?}"),
+        }
+        if process.txn.is_some() != inside {
+            inside = !inside;
+            switches += 1;
+        }
+    };
+    assert_eq!(value, int(111));
+    assert_eq!(switches, 6, "three attempts entered and left");
+    // `run`, with a retry: the epoch advances inside the first attempt. `run` answers the
+    // backoff's yields (B.9) as it answers every yield; it never answers a mode switch.
+    let mut process = s.spawn(source);
+    step_until(&mut s, &mut process, |p| p.attempt.is_some());
+    s.interp.bump_code_epoch();
+    let mut yields = 0;
+    let value = loop {
+        match s.interp.run(&mut s.heap, &mut process) {
+            Step::Yield => yields += 1,
+            Step::Done(value) => break value,
+            other => panic!("run answered {other:?}"),
+        }
+    };
+    assert_eq!(value, int(111));
+    assert_eq!(
+        yields,
+        u32::from(backoff_yields(1)),
+        "the first retry's backoff"
+    );
+    assert_eq!(s.heap.open_attempt(), None);
+    assert_eq!(s.collect(), 0);
+}
+
+/// A process that ends fatally inside an attempt — an allocation the heap can never satisfy,
+/// outside any lease — is rolled back by its settlement in `end_run` (ADR-019 B.7): no attempt
+/// outlives it, no chunk of it stays undecided, and no collection clears a reference into them.
+fn fatal_end_rolls_back(s: &mut Session) {
+    let pid = s.admit(
+        "| arr | arr := (1 to: 64) collect: [ :i | Array new: 2 ]. \
+         Transaction atomic: [ arr at: 1 put: (Array new: 3). (1 to: 300) collect: [ :i | Array new: 2 ]. \
+             Array new: (1 bitShift: 41) ]",
+    );
+    match s.run(pid) {
+        Run::Error(_) => {}
+        other => panic!("{other:?}\n{}", s.transcript.lock().unwrap()),
+    }
+    assert_eq!(
+        s.heap.open_attempt(),
+        None,
+        "no attempt outlives its process"
+    );
+    let undecided = s
+        .heap
+        .chunks()
+        .iter()
+        .filter(|c| c.attempt.is_some() && !c.discarded)
+        .count();
+    assert_eq!(undecided, 0, "every chunk of the attempt was discarded");
+    assert_eq!(s.collect(), 0);
+}
+
+#[test]
+fn a_fatal_end_inside_an_attempt_is_rolled_back_under_both_executors() {
+    // ADR-019 B.7, R's T1.3 entry: the fatal end on the executors' own path, a step answering
+    // `Step::Error` inside the attempt, under the reference executor and a four-worker parallel
+    // one.
+    let mut s = Session::open(1);
+    fatal_end_rolls_back(&mut s);
+    let (mut s, pool) = open_parallel(4);
+    fatal_end_rolls_back(&mut s);
+    drop(pool);
 }

@@ -1,7 +1,7 @@
 "The effects row of §34.3 for observations (spec §16.6, §4.11.5, §9.8.5; ADR-019 G, H.1–H.2, Q.1):
 inside a transaction an observation of another execution's outcome is refused before effect
 even when the producer has already finished (F-34.3-111), while outside each observation behaves
-as at stage 2. A skeleton of WS-D5's round 1: it skips until WS-T1.3 (the effect gate)."
+as at stage 2. Written by WS-D5 in its round 1; it runs since WS-T1.3 (the effect gate)."
 Class {
 	#name : #ConformanceTransactionEffectTest,
 	#superclass : #ConformanceTransactionCase,
@@ -22,7 +22,6 @@ ConformanceTransactionEffectTest >> testObservingTerminalProducersIsRefusedInsid
 	Outside each behaves as at stage 2: the succeeded future answers 42, the failed one signals
 	its failure, the outcomes are data, cancelling the finished task is a no-op, and the
 	receiver, still ready, is claimed once."
-	self skip: 'needs WS-T1.3 (ADR-019 R)'.
 	succeeded := [ 42 ] future.
 	failed := [ Error signal: 'failed111' ] future.
 	task := Task execute: [ 7 ].

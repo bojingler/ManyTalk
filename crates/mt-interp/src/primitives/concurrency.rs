@@ -449,8 +449,11 @@ pub fn process_check_cancellation(
 // --- diagnostics (§31) ---
 
 /// `RuntimeDiagnostics class >> processes`: an Array of read-only Arrays
-/// `{ pid. name. band. state. waitKind. steps. pool }`, one per process the scheduler knows
-/// (`pool` is `#default` or `#secondary`, the logical association of §6.6, never a worker).
+/// `{ pid. name. band. state. waitKind. steps. pool. inTransaction }`, one per process the
+/// scheduler knows (`pool` is `#default` or `#secondary`, the logical association of §6.6, never
+/// a worker; `inTransaction` whether the process runs a transaction — inside an attempt or at its
+/// retry point, as `RuntimeDiagnostics attempts` lists it —, ADR-019 N, appended by WS-T1.3 so
+/// that the earlier indices keep their meaning).
 pub fn processes_snapshot(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -465,6 +468,22 @@ pub fn processes_snapshot(
             info.steps = process.steps;
         }
     }
+    // ADR-019 N (WS-T1.3): whether each process runs a transaction — inside an attempt or at its
+    // retry point —, read from the process in its slot; one another worker runs right now is
+    // out of its slot and reads as `false`, as its name reads as nil.
+    let in_transaction: Vec<bool> = infos
+        .iter()
+        .map(|info| {
+            if info.pid.0 == process.pid {
+                crate::transactions::in_transaction(process)
+            } else {
+                interp
+                    .sched
+                    .with_process(info.pid, |p| crate::transactions::in_transaction(p))
+                    .unwrap_or(false)
+            }
+        })
+        .collect();
     let nil = interp.nil;
     let mark = interp.scratch.len();
     // The name oops first, rooted in the scratch holder, before anything is allocated.
@@ -480,7 +499,7 @@ pub fn processes_snapshot(
     interp.scratch.push(outer);
     let outer_slot = mark + infos.len();
     for (i, info) in infos.iter().enumerate() {
-        let row = interp.new_array(heap, process, 7)?;
+        let row = interp.new_array(heap, process, 8)?;
         interp.scratch.push(row);
         let state = interp.intern(heap, process, info.state.name().as_bytes())?;
         let row = interp.scratch[outer_slot + 1];
@@ -504,6 +523,7 @@ pub fn processes_snapshot(
         rt_set_slot(heap, row, 2, small(i64::from(info.band)))?;
         rt_set_slot(heap, row, 4, wait)?;
         rt_set_slot(heap, row, 5, small(info.steps as i64))?;
+        rt_set_slot(heap, row, 7, interp.boolean(in_transaction[i]))?;
         heap.set_tag(row, Tag::VALUE);
         let outer = interp.scratch[outer_slot];
         rt_set_slot(heap, outer, i, row)?;

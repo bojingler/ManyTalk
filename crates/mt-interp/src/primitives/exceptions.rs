@@ -162,6 +162,51 @@ pub fn exception_outer(
     Ok(interp.begin_outer(process, call))
 }
 
+/// `Exception >> outer` inside a transaction's attempt, the row's `fun_in_attempt` (ADR-019 L.1,
+/// the `outer`/`pass` bullet; §18.2; WS-T1.3): an attempt entered in a handler block may send
+/// `outer` — or `pass`, which reaches it — to the exception that handler handles; the search
+/// would continue from the handler's `on:do:` frame, below the boundary, never meet the marker,
+/// and run outside handlers' predicates and blocks on the attempt's tentative state ("an outside
+/// handler must never execute against the aborting scope's tentative state"). Such an exception —
+/// its active handler frame below the attempt's boundary frame — is therefore refused, before
+/// effect, with `TransactionEffectError` inside the attempt: code that means to forward it does so
+/// after `atomic:` returns. Its `return:`, `retry`, `retryUsing:` and `resume:` stay transfers out
+/// of the attempt, which commit (B.5). An exception handled inside the attempt goes on as outside
+/// ([`exception_outer`]): a forwarded `Warning` or `Notification` then crosses (L.1).
+pub fn exception_outer_in_attempt(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let exception = call.receiver(process);
+    let boundary = process
+        .attempt
+        .as_ref()
+        .and_then(|attempt| process.live_index(attempt.boundary));
+    let handler = process
+        .find_handler(exception)
+        .and_then(|activation| process.live_index(activation.handler));
+    if let (Some(boundary), Some(handler)) = (boundary, handler)
+        && handler < boundary
+    {
+        process.stack.truncate(call.base - 1);
+        return Ok(
+            match interp.signal_named(
+                heap,
+                process,
+                crate::placeholders::global_names::TRANSACTION_EFFECT_ERROR,
+                "outer or pass of an exception whose handler lies below the transaction's abort boundary: refused inside the transaction, so that no outside handler runs on its tentative state (ADR-019 L.1; §18.2); forward it after atomic: returns",
+                mt_process::FaultCompletion::PushValue,
+            ) {
+                Some(step) => PrimResult::Control(step),
+                None => PrimResult::Fail,
+            },
+        );
+    }
+    exception_outer(interp, heap, process, call)
+}
+
 /// `Error >> defaultAction`: report and terminate the process after its cleanups (§8.3). The
 /// report hands the exception's `messageText` to the host, so the process must be able to read
 /// the exception (§4.1, ADR-002). Another principal's exception, reached through a retained

@@ -1247,9 +1247,11 @@ mod tests {
 
     #[test]
     fn the_transaction_frames_trace_what_they_hold() {
-        // ADR-019 A.4: an exiting boundary holds its pending transfer, a retrying one its
-        // storage — beside the age and the retries it carries across the attempts (WS-T1.2), no
-        // oops —; a queued access holds ids only. Neither variant grows a frame.
+        // ADR-019 A.4: an exiting boundary holds its pending transfer, a committed one running
+        // its `afterCommit:` blocks the transfer it completes afterwards (WS-T1.3; the blocks
+        // wait on its operand stack), a retrying one its storage — beside the age and the
+        // retries it carries across the attempts (WS-T1.2), no oops —; a queued access holds
+        // ids only. Neither variant grows a frame.
         let mut exit = NativeKind::AtomicBoundary {
             phase: AtomicPhase::Exit {
                 transfer: ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(int(
@@ -1257,6 +1259,25 @@ mod tests {
                 )))),
             },
         };
+        let mut committed = NativeKind::AtomicBoundary {
+            phase: AtomicPhase::Committed {
+                transfer: ExitTransfer::Pending(Pending::Return {
+                    home: FrameRef {
+                        index: 1,
+                        generation: 2,
+                    },
+                    value: int(39),
+                }),
+                deferred: 2,
+            },
+        };
+        let mut normal = NativeKind::AtomicBoundary {
+            phase: AtomicPhase::Committed {
+                transfer: ExitTransfer::Normal,
+                deferred: 1,
+            },
+        };
+        normal.trace(&mut |_| panic!("the block's value lies on the operand stack"));
         let mut retry = NativeKind::AtomicBoundary {
             phase: AtomicPhase::Retry {
                 wait: RetryWait::Grants(int(41)),
@@ -1270,10 +1291,10 @@ mod tests {
             ticket: 3,
         };
         let mut seen = Vec::new();
-        for kind in [&mut exit, &mut retry, &mut wait] {
+        for kind in [&mut exit, &mut committed, &mut retry, &mut wait] {
             kind.trace(&mut |o| seen.push(*o));
         }
-        assert_eq!(seen, [int(40), int(41)]);
+        assert_eq!(seen, [int(40), int(39), int(41)]);
         let mut body = NativeKind::AtomicBoundary {
             phase: AtomicPhase::Body,
         };

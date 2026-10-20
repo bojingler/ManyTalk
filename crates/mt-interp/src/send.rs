@@ -1,16 +1,19 @@
 //! Sends: method lookup through class objects, the method cache with its code-modification
-//! epoch, primitive dispatch, `doesNotUnderstand:` and method activation.
+//! epoch, primitive dispatch, `doesNotUnderstand:` and method activation. Inside a transaction's
+//! attempt the send compares the attempt's code epoch before the lookup (ADR-019 B.10) and
+//! applies the effect gate before a primitive runs (H.1); ordinary execution's send does neither
+//! (C.1).
 
 use mt_bytecode::layout::method;
 use mt_core::Oop;
 use mt_core::layout::{class_object, method_dictionary, well_known_classes};
 use mt_heap::Heap;
-use mt_process::{Frame, FrameKind, Marker, NativeKind, Process};
+use mt_process::{FaultCompletion, Frame, FrameKind, Marker, NativeKind, Process, RetryWait};
 
 use mt_authority::Plain;
 
-use crate::placeholders::{message_object, primitive_declaration};
-use crate::primitives::{PrimCall, PrimResult};
+use crate::placeholders::{global_names, message_object, primitive_declaration};
+use crate::primitives::{PrimCall, PrimResult, PrimitiveEntry, TxClass};
 use crate::runtime::{require, rt_bytes, rt_int, rt_set_slot, rt_slot};
 use crate::transactions::{InAttempt, Mode};
 use crate::{Interpreter, Step, VmError};
@@ -236,8 +239,19 @@ impl Interpreter {
     /// [`send`](Self::send) in mode `M` (ADR-019 C.1): `send_in::<Plain>` calls a primitive's
     /// `fun` with no transaction test at all; `send_in::<InAttempt>` calls its `fun_in_attempt`
     /// when the primitive's behaviour depends on the mode (the reflective and builder stores
-    /// through the attempt's undo log, round 1's refusal of shared-cell writes), `fun` otherwise.
-    /// The effect gate (H.1) and B.10's code-epoch compare join the attempt's send with WS-T1.3.
+    /// through the attempt's undo log, the shared cells through TL2, the observations H.1
+    /// refuses for another process), `fun` otherwise. Inside an attempt two checks come first
+    /// (WS-T1.3), each compiled away in `Plain`:
+    ///
+    /// - **B.10** (§28.3, §16.3): before the lookup, the attempt's code epoch against the
+    ///   session's (`Interpreter::code_changed`); a code change since the attempt began dooms it,
+    ///   and it retries at once (`retry_attempt`, `RetryWait::None`) instead of running a method
+    ///   the change installed — every send, `perform:` and every send a native frame makes;
+    /// - **the effect gate** (H.1; §16.6, §4.11.5): a primitive of class `Forbidden` or `Staged`
+    ///   (`PrimitiveEntry::tx`) signals `TransactionEffectError` before its function runs, its
+    ///   receiver and arguments dropped and untouched, whatever it would have done — an
+    ///   already-terminal producer, an empty collection, a closed actor (F-34.3-111) —, so that
+    ///   refusal never depends on state; a `Staged` one names the staging.
     pub(crate) fn send_in<M: Mode>(
         &mut self,
         heap: &mut Heap,
@@ -246,6 +260,9 @@ impl Interpreter {
         arity: usize,
         lookup_class: Option<Oop>,
     ) -> Step {
+        if M::IN_ATTEMPT && self.code_changed(process) {
+            return self.retry_attempt(heap, process, RetryWait::None);
+        }
         let base = process.stack.len() - arity;
         let receiver = process.stack[base - 1];
         let class = match lookup_class {
@@ -267,6 +284,17 @@ impl Interpreter {
             Resolved::Marker(m) => m,
             Resolved::Primitive(id) => {
                 let entry = self.registry.entry(id);
+                // H.1: refused while an attempt runs (its record exists). Without a record — the
+                // rest of the step that ended the attempt, a step whose `Process.txn` a test set
+                // by hand — the send is ordinary execution's: an `Error` there finds no boundary
+                // to cross, and refusing its default action's `unhandledException` would signal
+                // again for ever.
+                if M::IN_ATTEMPT
+                    && matches!(entry.tx, TxClass::Forbidden | TxClass::Staged)
+                    && process.attempt.is_some()
+                {
+                    return self.refuse_effect(heap, process, selector, base, entry);
+                }
                 // The primitive may allocate: the method and selector stay reachable (and
                 // current) in the scratch holder, which every collection traces.
                 let mark = self.scratch.len();
@@ -344,6 +372,44 @@ impl Interpreter {
             Ok(()) => Step::Continue,
             Err(e) => Step::Error(e),
         }
+    }
+
+    /// The effect gate's refusal (ADR-019 H.1; §16.6, §4.11.5; WS-T1.3): the send of `selector`,
+    /// whose method's primitive `entry` is `Forbidden` or `Staged`, signals
+    /// `TransactionEffectError` inside the attempt before the primitive runs — its receiver and
+    /// arguments, from `base - 1` on, dropped from the stack untouched — naming the selector and
+    /// the primitive, and for a `Staged` one the stage that provides it. The exception is an
+    /// ordinary one of the attempt: a handler inside may handle it, else it crosses and aborts.
+    fn refuse_effect(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        selector: Oop,
+        base: usize,
+        entry: &PrimitiveEntry,
+    ) -> Step {
+        let selector = rt_bytes(heap, selector)
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .unwrap_or_default();
+        let message = match entry.tx {
+            TxClass::Staged => format!(
+                "#{selector} (primitive {}) inside a transaction: a structured transaction-compatible operation, available inside a transaction only through closed child transactions, which arrive with stage 6 (ADR-019 G, H.1; §4.11.5)",
+                entry.name
+            ),
+            _ => format!(
+                "#{selector} (primitive {}) inside a transaction: an effect without a transactional variant, refused before effect (ADR-019 H.1; §16.6, §4.11.5)",
+                entry.name
+            ),
+        };
+        process.stack.truncate(base - 1);
+        self.signal_named(
+            heap,
+            process,
+            global_names::TRANSACTION_EFFECT_ERROR,
+            &message,
+            FaultCompletion::PushValue,
+        )
+        .unwrap_or(Step::Error(VmError::MissingClass("TransactionEffectError")))
     }
 
     /// Lookup failed: wrap the arguments in a `Message` and send `doesNotUnderstand:`.

@@ -15,6 +15,6 @@ F-34.3-180), reconstruction running no constructor, accessor or printer (F-34.3-
 fixture ConformanceCountingValue, which counts its constructor's calls through checkpoint
 arrivals), surviving references validated against the receiving boundary (F-34.3-181) and schema
 establishment refused inside a transaction (F-34.3-187). Written by WS-D5 in M5's round 1; they
-run since WS-X1.1 (export and reconstruction), but F-34.3-187, which skips until WS-T1.3's effect
-gate refuses the establishment."
+run since WS-X1.1 (export and reconstruction), F-34.3-187 since WS-T1.3's effect gate refuses the
+establishment."
 Package { #name : #'Conformance-Schemas', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Concurrency' ] }

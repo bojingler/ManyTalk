@@ -215,7 +215,8 @@ pub enum NativeKind {
     /// a post-effect checkpoint resumes the frame instead of re-sending (ADR-019 P). Pushed by
     /// `atomicRun` and stepped by `mt_interp::transactions` (WS-T1.1; the `Retry` phase,
     /// WS-T1.2's, is marked [`Marker::None`]: the rolled-back attempt is gone, the next one not
-    /// begun, and the frame marks its abort boundary again when it begins it).
+    /// begun, and the frame marks its abort boundary again when it begins it; the `Committed`
+    /// phase, WS-T1.3's, runs the `afterCommit:` blocks after the commit, unmarked too).
     AtomicBoundary {
         /// The body runs, the attempt exits, or it retries.
         phase: AtomicPhase,
@@ -243,10 +244,28 @@ pub enum AtomicPhase {
     /// The attempt exits: what reached the frame — the block's value on its operand stack
     /// ([`ExitTransfer::Normal`]), a transfer out of the attempt, a cancellation, or an
     /// exception's crossing (`Pending::Terminate(Unhandled(e))`) — is committed or aborted and
-    /// then completed (B.5, B.7, L.2).
+    /// then completed (B.5, B.7, L.2). Once the commit is done the frame is no abort boundary
+    /// any more ([`Marker::None`]) and the `afterCommit:` blocks the attempt registered wait on
+    /// its operand stack, above the block's value, until the arrival at `#atomicCommitted` has
+    /// passed (WS-T1.3).
     Exit {
         /// What reached the frame.
         transfer: ExitTransfer,
+    },
+    /// The attempt committed and the frame has passed `#atomicCommitted` (B.5 steps 5–6, H.4;
+    /// §30.3; WS-T1.3): the `afterCommit:` blocks the attempt registered run one after another,
+    /// in registration order, as ordinary code after the commit point — the process runs in no
+    /// attempt, the frame is no abort boundary ([`Marker::None`]) —, and then the transfer that
+    /// reached the frame completes. The blocks still to run wait on the frame's operand stack
+    /// above the block's value ([`ExitTransfer::Normal`]), the next one on top; above them lies
+    /// the value of the block that ran last, while one has run and not been dropped yet. An
+    /// exception, a non-local return or a cancellation out of a block leaves the frame like any
+    /// other activation's, the remaining blocks with it.
+    Committed {
+        /// What reached the frame, to complete once the blocks have run.
+        transfer: ExitTransfer,
+        /// The blocks still to run.
+        deferred: u32,
     },
     /// The attempt was rolled back and retries (B.6 step 3): the boundary arrives at
     /// `#atomicRetrying`, a cancellation point, backs off, waits when `wait` asks, and begins
@@ -419,6 +438,10 @@ impl NativeKind {
                 phase:
                     AtomicPhase::Exit {
                         transfer: ExitTransfer::Pending(pending),
+                    }
+                    | AtomicPhase::Committed {
+                        transfer: ExitTransfer::Pending(pending),
+                        ..
                     },
             } => pending.trace(visitor),
             NativeKind::AtomicBoundary {

@@ -8,11 +8,13 @@ reference semantics. Diagnostic grant observations are distinct from ordinary au
 inspection (§4.16.7). I have no instances.
 
 Stage 2 (ADR-011 A.1, C.4): processes answers one read-only record { pid. name. band. state.
-waitKind. steps. pool } per process the scheduler knows — pids, never worker identities or ledger
-record indices; state is #runnable, #running, #waiting or #terminal, waitKind the logical kind
-of a wait (#future, #checkpoint, #service, #sleep, ...) or nil, and pool the pool the process is
-eligible for, #default or #secondary (the logical association of §6.6, not a worker; ADR-011
-H.1). ledgerCounts answers the footprint
+waitKind. steps. pool. inTransaction } per process the scheduler knows — pids, never worker
+identities or ledger record indices; state is #runnable, #running, #waiting or #terminal,
+waitKind the logical kind of a wait (#future, #checkpoint, #service, #sleep, #access, ...) or
+nil, pool the pool the process is eligible for, #default or #secondary (the logical association
+of §6.6, not a worker; ADR-011 H.1), and inTransaction whether the process runs a transaction —
+inside one of its attempts or at its retry point — as attempts lists it (ADR-019 N, appended in
+M5 so that the earlier indices keep their meaning). ledgerCounts answers the footprint
 snapshot of the admission ledger as ten Integers { children. childrenCapacity. endpoints.
 endpointsCapacity. pendingEndpoints. readyEndpoints. abandonedEndpoints. discardedUnits. regions.
 sharedStorages }, comparable before and after an operation (X-27.6.10-01 is one equality).
@@ -32,8 +34,15 @@ reductions by kind and state with their unsettled counts — counts and pids, ne
 M4.0 registered both primitives failing into their bodies; they answer since WS-A6 and WS-F3, and
 the web tools' region and lease inspector shows them (diag.grants).
 
-Stage 5 (ADR-019 N): attempts answers the live transaction attempts with their retries, state
-and log sizes. Slice M5.0 registered its primitive failing into its body; WS-T1.3 fills it."
+Stage 5 (ADR-019 N): attempts answers the live transactions of the processes the scheduler holds,
+oldest first, at most 1024 of them (attempts: aLimit asks for fewer), one read-only record { pid.
+name. retries. state. waitKind. reads. redo. undo } each: retries the attempts the transaction
+discarded so far, state #running, #parked, #committing (held before its commit) or #retrying (at
+its retry point between two attempts, no log), waitKind the kind of a parked process's wait or
+nil, and the sizes of the read set, the redo buffer and the undo log — counts and pids, never
+contents, locations or versions. A process another worker runs at that moment (the parallel
+executor) is not listed. Built by WS-T1.3; the web tools' provisional-attempts view (WS-E6)
+reads it."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -47,8 +56,8 @@ RuntimeDiagnostics class >> new [
 
 { #category : #scheduling }
 RuntimeDiagnostics class >> processes [
-	"An Array of read-only records { pid. name. band. state. waitKind. steps. pool }, one per
-	process the scheduler knows (§31; ADR-011 C.4)."
+	"An Array of read-only records { pid. name. band. state. waitKind. steps. pool.
+	inTransaction }, one per process the scheduler knows (§31; ADR-011 C.4; ADR-019 N)."
 	<primitive: #processesSnapshot>
 	self primitiveFailed
 ]
@@ -184,11 +193,23 @@ RuntimeDiagnostics class >> scopes [
 
 { #category : #transactions }
 RuntimeDiagnostics class >> attempts [
-	"Diagnostics of the live transaction attempts (spec §31; ADR-019 N): one read-only record per
-	attempt, oldest first — the process's pid and name, the retries so far, the state (#running,
-	#parked, #committing, #retrying), the wait kind, and the sizes of the read set, the redo
-	buffer and the undo log. Counts and pids only, never contents, locations or versions. The
-	selector and its fields are corpus choices (§31 asks for diagnostics, not this protocol)."
+	"Diagnostics of the live transactions (spec §31; ADR-019 N): a read-only Array of read-only
+	records { pid. name. retries. state. waitKind. reads. redo. undo }, one per process that runs
+	a transaction, oldest first, at most 1024 — the process's pid and name, the attempts the
+	transaction discarded so far, the state (#running, #parked, #committing, #retrying), the
+	wait kind of a parked process or nil, and the sizes of the read set, the redo buffer and the
+	undo log. Counts and pids only, never contents, locations or versions. The selector and its
+	fields are corpus choices (§31 asks for diagnostics, not this protocol)."
 	<primitive: #attemptsSnapshot>
-	^ self error: 'RuntimeDiagnostics attempts is not available yet (primitive #attemptsSnapshot, ADR-019 N; WS-T1.3)'
+	^ self error: 'RuntimeDiagnostics attempts is not available in this runtime (primitive #attemptsSnapshot, ADR-019 N)'
+]
+
+{ #category : #transactions }
+RuntimeDiagnostics class >> attempts: aLimit [
+	"As attempts, the oldest aLimit records at most: aLimit an Integer from 1 to 1024 (the web
+	tools pass their own bound)."
+	<primitive: #attemptsSnapshot>
+	(aLimit isInteger and: [ aLimit between: 1 and: 1024 ])
+		ifFalse: [ ^ InvalidArgument signal: 'RuntimeDiagnostics attempts: takes an Integer from 1 to 1024' ].
+	^ self error: 'RuntimeDiagnostics attempts: is not available in this runtime (primitive #attemptsSnapshot, ADR-019 N)'
 ]

@@ -1722,8 +1722,14 @@ case — and add ADR-019 Q.5's patterns (`ConformanceTransactionCase`, `Conforma
   writes a shared location: a read-only attempt — no redo entry — commits at its read version without
   lock, tick or validation (D.5), serialized before the conflicting write, and does not retry; so
   F-34.3-009's and F-34.3-155's held attempts write back the cell they read (a change WS-T1.2 made
-  to WS-D5's tasks). A code change under an attempt retries it too (B.10), which WS-T1.3's
-  `TransactionTest` exercises (Q.4).
+  to WS-D5's tasks). A code change under an attempt retries it too (B.10; WS-T1.3's
+  `TransactionTest`): a script holds the attempt at a checkpoint while the test replaces a method
+  (`addSelector:withMethod:`) or rebinds a global (`Smalltalk at:put:`), and the attempt's next
+  comparison — the hold's own re-send, a later send, a backward jump, a read of a sealed global —
+  retries it. The hold is a script's, not a polled shared flag: reading the flag inside the
+  attempt after the test wrote it retries the attempt as well (D.3), and under the parallel
+  executor it may do so once more after the code change's retry, so a count of retries would
+  depend on timing.
 - **Where a held attempt's cancellation is delivered.** A hold of the boundary frame
   (`#atomicBeforeCommit`, `#atomicRetrying`, …) is no cancellation point: the request wakes the held
   process, which arrives again and holds again until its release. The retry point delivers a
@@ -1740,13 +1746,23 @@ case — and add ADR-019 Q.5's patterns (`ConformanceTransactionCase`, `Conforma
 - **Waiting for a held arrival.** A held arrival enters the trace only once it passes, and
   `Checkpoint await:` answers at a name's first arrival, so a test waits for a later, held
   occurrence through `RuntimeDiagnostics processes` (the process waiting on `#checkpoint`), and for a
-  queued waiting access through its wait kind `#access` (I.4). `#awaitParked`, `#awaitBeforeAccess`
+  queued waiting access through its wait kind `#access` (I.4). Since WS-T1.3 `RuntimeDiagnostics
+  attempts` shows where a transaction is (N): a process held inside its attempt is `#parked`, one
+  held at `#atomicBeforeCommit` `#committing`, one at its retry point `#retrying`, each with the
+  wait kind; `RuntimeDiagnostics processes` marks every process that runs a transaction (its
+  eighth field). `#awaitParked`, `#awaitBeforeAccess`
   and `#sharedRegionCreateBeforeAcceptance` precede their effect and resume by re-send (P), so a
   waiting access released from `#awaitBeforeAccess` revalidates from its start (F-34.3-216).
 - **Refusals inside an attempt are handled there.** A test records an expected refusal
   (`TransactionEffectError`, `BoundaryViolation`) with `faultOf:` inside the attempt and lets the
-  transaction commit; it asserts nothing inside an attempt, since an assertion's `TestFailure`
-  crosses the boundary only from WS-T1.3 on (L.1).
+  transaction commit. Since WS-T1.3 a failed assertion inside an attempt crosses the boundary as
+  itself (SUnit's `TestFailure` and `TestSkipped` declare typed schemas; L.1), aborting the
+  transaction and failing the test as outside; the stage-5 tests still assert after their
+  transactions, where the state they check is the committed or the restored one. The effect gate
+  refuses every forbidden primitive whatever its state (H.1), so a refusal a test expects needs no
+  state set up for it; a `Warning` a test signals inside an attempt stays inside unless a handler
+  there forwards it, and its text reaches the `Transcript` only at the commit (L.1, H.4): a test
+  that reads the `Transcript` writes a token unique to the run.
 - **The Rust row** boots the kernel image as `mt-interp/tests/image.rs` does and runs
   `ConformanceInstrumentationProbe runScenario`, whose script holds the instrumented child at
   `#atomicBeforeCommit`, `#atomicCommitted` and `#outsideAttempt341` until the harness arrives at

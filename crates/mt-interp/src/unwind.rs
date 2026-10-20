@@ -13,11 +13,13 @@
 //! **The abort boundary** (ADR-019 B.5, B.7, L.1–L.2; §18.2): a transaction's boundary frame is
 //! a boundary of the same kind while its attempt is open — the unwinder hands it the transfers
 //! that leave the attempt (`Interpreter::begin_atomic_exit`) after the in-scope cleanups ran —,
-//! and handler search ends there: an `Error` no handler inside accepted crosses
-//! (`Interpreter::abort_boundary_crossing`), any other exception ends its search unhandled and
-//! runs its default action inside the attempt (round 1; L.1's full rule is WS-T1.3's). The
-//! boundary frame is stepped by `mt_interp::transactions`. The native frames' steps are generic
-//! over the access mode (ADR-019 C.1): their sends are the mode's.
+//! and handler search ends there by L.1's rule (§18.1 as revised; WS-T1.3): a `Warning` or
+//! `Notification` that no handler inside is handling ends its search unhandled and runs its
+//! default action inside the attempt (`Interpreter::stays_inside_attempt`); a forwarded one and
+//! every other exception no handler inside accepted crosses, intercepted at
+//! `#atomicAbortIntercepted` (`Interpreter::abort_boundary_crossing`). The boundary frame is
+//! stepped by `mt_interp::transactions`. The native frames' steps are generic over the access
+//! mode (ADR-019 C.1): their sends are the mode's.
 
 use mt_authority::AccessFault;
 use mt_core::layout::{class_object, context, method_dictionary, well_known_classes};
@@ -354,14 +356,17 @@ impl Interpreter {
                     candidate = Some(i);
                     break;
                 }
-                // ADR-019 L.1 as round 1 builds it: an `Error` no handler inside the attempt
-                // accepted crosses the boundary, and the attempt aborts; any other exception
-                // ends its search here unhandled, its default action running inside the attempt
-                // (`Warning`, `Notification` and the forwarding rule are WS-T1.3's).
-                Marker::AbortBoundary if self.is_error(heap, exception) => {
+                // ADR-019 L.1 (§18.1 as revised, D33; WS-T1.3): a `Warning` or `Notification` that
+                // no handler inside the attempt is handling ends its search here unhandled, its
+                // default action running at the signal point inside the attempt; a forwarded one
+                // and every other exception crosses the boundary, intercepted before any handler
+                // or predicate below runs, and the attempt aborts.
+                Marker::AbortBoundary => {
+                    if self.stays_inside_attempt(heap, process, exception, i) {
+                        break;
+                    }
                     return self.abort_boundary_crossing(heap, process, exception);
                 }
-                Marker::AbortBoundary => break,
                 // ADR-018 E.6: an `Error` no handler inside a scope's body accepted does not
                 // reach the handlers below the scope; the scope settles and signals its failure.
                 Marker::ScopeBoundary if self.is_error(heap, exception) => {
@@ -391,17 +396,23 @@ impl Interpreter {
         self.send_in::<M>(heap, process, handles, 1, None)
     }
 
-    /// An `Error` signalled inside a transaction's attempt found no handler above the attempt's
-    /// boundary (ADR-019 L.1, L.2; §18.2 steps 1–2): the search ends there, before any handler,
-    /// predicate or `ensure:` block of the receiving domain runs, and the attempt aborts — the
-    /// in-scope cleanups run tentatively, then the unwind reaches the boundary frame, which
-    /// exports, rolls back and signals the reconstruction below itself.
+    /// An exception signalled inside a transaction's attempt found no handler above the
+    /// attempt's boundary and does not stay inside (ADR-019 L.1, L.2; §18.2 steps 1–2; WS-T1.3:
+    /// any exception but an unforwarded `Warning` or `Notification`): the search ends there,
+    /// before any handler, predicate or `ensure:` block of the receiving domain runs, the
+    /// interception arrives at `#atomicAbortIntercepted` (a hold parks the search frame, which
+    /// steps here again), and the attempt aborts — the in-scope cleanups run tentatively, then
+    /// the unwind reaches the boundary frame, which exports, rolls back and signals the
+    /// reconstruction below itself.
     pub(crate) fn abort_boundary_crossing(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         exception: Oop,
     ) -> Step {
+        if let Some(step) = self.abort_intercepted(heap, process) {
+            return step;
+        }
         self.unwind(
             heap,
             process,
