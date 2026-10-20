@@ -1985,6 +1985,15 @@ CHANGELOG line and the roadmap's progress.
 ticking clock caps the machine at 14–28 M commits per second. M5 records here D.1's stripe
 measurement before M5.0, and at its close D.8's commit clock and D.9's §34.4 costs.
 
+**D.1's stripes** (WS-T2.0, 2026-10-20; `spikes/versioned-cell/RESULTS.md` (6)). At the default
+2¹⁸ an L1-resident striped read costs 1.24–1.26 ns (budget 1 ns; 1.11 ns without `mix`'s multiply),
+16 readers in the global pattern pay 2.5 ns per thread (budget 2 ns; inline-orec bindings 1.56–1.64
+ns), memory-resident reads cost 4.1–5.7× the same-footprint relaxed load (budget 3×; the inline
+cell 4.3–6.1×), and false aborts over 1 M locations are 0.07–0.08 % (budget 1 %). Rules 1 and 2
+fail at 2¹⁶, 2¹⁸ and 2²⁰, so no size passes and the fallback applies: `var` bindings take
+`global_binding { KEY, VALUE, OREC }` at layout version 7; every other shared location keeps
+stripes at 2¹⁸. Writes show false sharing (12 ns–1.4 µs per write on a shared line); padding open.
+
 ## Amendments to earlier ADRs (for the integrator, with slice M5.0)
 
 - **ADR-001.** No header change: H0 bits 6–7 stay reserved, and the stripes key on `IDENT_HASH`
