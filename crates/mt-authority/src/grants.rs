@@ -48,11 +48,15 @@
 //! Slice A6.1 accepts subtree coverages (a registered subregion, a whole region) and unions of
 //! them; A6.2 adds ranges, A6.3 shared storage, WS-A8 fresh storage.
 
+mod access_queues;
+
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 
-use mt_core::{ErrorCategory, LeaseIdx, Oop, Pid};
+use mt_core::{AccessWaitIdx, ErrorCategory, LeaseIdx, Oop, Pid};
 use mt_ledger::{GrantClass, LeaseKind};
+
+pub use access_queues::{AccessQueues, AccessTicket};
 
 use crate::context::{Access, AuthorityContext};
 use crate::tables::{
@@ -250,6 +254,20 @@ impl Verdict {
             Verdict::RangeChecked(domain) => domain,
         }
     }
+}
+
+/// What a queued waiting access depends on (ADR-019 I.4; Foundation §31), as
+/// [`AuthorityTables::access_dependency`] answers it for the wait-chain diagnostics.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AccessDependency {
+    /// The holders of the ordinary grants that suspend the access (for a grant held by an
+    /// operation's pid block, its first pid), in grant order: a known edge to each.
+    Holders(Vec<Pid>),
+    /// No grant suspends the access itself; it waits for its turn behind the queue's head,
+    /// this process (FIFO, §4.14.2): a known edge to it.
+    Behind(Pid),
+    /// Nothing known: the access is about to proceed, or no longer queued.
+    Unknown,
 }
 
 /// The slots of one object an access touches (ADR-018 B.4 step 4), asked for only when its
@@ -1038,6 +1056,110 @@ impl AuthorityTables {
         }
     }
 
+    /// The live grants over `storage` that suspend `op` by `ctx` (ADR-018 B.5; ADR-019 I.2,
+    /// I.4): empty exactly when [`shared_access`](Self::shared_access) admits the access. Under
+    /// an exclusive grant: for its holder, the sub-leases of it that suspend the holder; for
+    /// anyone else the grant itself — and every read-only grant for a write —, unless a
+    /// read-only sub-lease of it held by `ctx` admits a read. Without one: every read-only grant
+    /// for a write, nothing for a read. Allocates the answer (the waiting forms and the
+    /// diagnostics ask, never a settlement).
+    pub fn suspending_grants(
+        &self,
+        ctx: &AuthorityContext,
+        storage: Oop,
+        op: Access,
+    ) -> Vec<&Grant> {
+        let live: Vec<&Grant> = self
+            .grants
+            .of_shared()
+            .iter()
+            .filter_map(|&l| self.grants.get(l))
+            .filter(|g| matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage))
+            .collect();
+        let held = |g: &Grant| g.holds(ctx.pid) && ctx.leases.contains(&g.lease);
+        match live
+            .iter()
+            .copied()
+            .find(|g| g.kind == LeaseKind::Exclusive)
+        {
+            Some(exclusive) if held(exclusive) => live
+                .iter()
+                .copied()
+                .filter(|g| g.parent == Some(exclusive.lease) && suspends(g, ctx.pid, op))
+                .collect(),
+            Some(exclusive) => {
+                let reader = live
+                    .iter()
+                    .any(|g| g.kind == LeaseKind::ReadOnly && g.parent.is_some() && held(g));
+                if op == Access::Read && reader {
+                    return Vec::new();
+                }
+                live.iter()
+                    .copied()
+                    .filter(|g| {
+                        g.lease == exclusive.lease
+                            || (op == Access::Write && g.kind == LeaseKind::ReadOnly)
+                    })
+                    .collect()
+            }
+            None if op == Access::Write => live,
+            None => Vec::new(),
+        }
+    }
+
+    /// The at-once rule of a waiting access (ADR-019 I.2, F-34.3-217; §4.14.2): whether an
+    /// ordinary grant that suspends `op` by `ctx` on `storage` is held by an execution of
+    /// `ancestry` — the waiter and its structured ancestors, nearest first, as
+    /// `mt_ledger::Ledger::structured_ancestry` answers them —, a grant that cannot return
+    /// before the waiter settles; the access then signals `AccessSuspended` at once instead of
+    /// queueing. A grant held by an operation's pid block is held by each of its pids (B.7).
+    pub fn suspended_by_ancestry(
+        &self,
+        ctx: &AuthorityContext,
+        storage: Oop,
+        op: Access,
+        ancestry: &[Pid],
+    ) -> bool {
+        self.suspending_grants(ctx, storage, op)
+            .into_iter()
+            .filter(|g| g.class == GrantClass::Ordinary)
+            .any(|g| ancestry.iter().any(|a| g.holds(a.0)))
+    }
+
+    /// What the queued waiting access of `pid` in `queue` depends on (ADR-019 I.4; Foundation
+    /// §31: "a waiting shared-storage access … as a known dependency on the holders of the
+    /// ordinary grants that suspend it"): the holders of the ordinary grants that suspend it —
+    /// judged with the leases over the storage that `pid` holds, as its own context would —;
+    /// when none suspends it and it waits for its turn behind the queue's head, the head;
+    /// [`AccessDependency::Unknown`] otherwise (about to proceed, or no longer queued).
+    /// Diagnostics only: allocates.
+    pub fn access_dependency(&self, queue: AccessWaitIdx, pid: Pid) -> AccessDependency {
+        let queues = &self.access_queues;
+        let (Some(storage), Some(ticket)) = (queues.storage(queue), queues.ticket_of(queue, pid))
+        else {
+            return AccessDependency::Unknown;
+        };
+        let mut ctx = AuthorityContext::unbound(pid.0);
+        ctx.leases = self
+            .grants_held_by(pid.0)
+            .filter(|g| matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage))
+            .map(|g| g.lease)
+            .collect();
+        let mut holders: Vec<Pid> = Vec::new();
+        for g in self.suspending_grants(&ctx, storage, ticket.op) {
+            if g.class == GrantClass::Ordinary && !holders.contains(&g.holder) {
+                holders.push(g.holder);
+            }
+        }
+        if !holders.is_empty() {
+            return AccessDependency::Holders(holders);
+        }
+        match queues.head(queue) {
+            Some(head) if head.pid != pid => AccessDependency::Behind(head.pid),
+            _ => AccessDependency::Unknown,
+        }
+    }
+
     /// The live grants `pid` holds (ADR-018 B.4: the borrow coverage of `validate_result`),
     /// those of an operation's pid block that spans it included (B.7).
     pub fn grants_held_by(&self, pid: u64) -> impl Iterator<Item = &Grant> {
@@ -1634,6 +1756,104 @@ mod tests {
             ),
             Err(Ownership),
             "the turn's pid outside the turn"
+        );
+    }
+
+    #[test]
+    fn the_suspending_grants_are_what_shared_access_refuses_for() {
+        // ADR-019 I.2, I.4: for every context and operation the suspending grants are empty
+        // exactly when shared_access admits the access; the at-once rule finds a suspending grant
+        // held by the waiter or a structured ancestor; a queued access depends on the holders of
+        // what suspends it, and once nothing does on the head it waits behind.
+        let mut w = world();
+        let storage = Oop::small_integer(500).unwrap();
+        let footprint = w.t.shared_storage_footprint(0x55);
+        let cells = |kind, holder, manager| GrantRequest {
+            kind,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::ReadOnly,
+            footprint,
+            region: None,
+            coverage: Coverage::SharedCells { storage },
+            holder: Pid(holder),
+            parent: None,
+            manager,
+        };
+        let manager = w.owner.clone();
+        let exclusive = w
+            .install(&manager, vec![cells(LeaseKind::Exclusive, 7, true)], 0)
+            .unwrap()[0];
+        let holder7 = holder(7, &w, &[exclusive]);
+        let sub = w
+            .install(&holder7, vec![cells(LeaseKind::ReadOnly, 8, false)], 1)
+            .unwrap()[0];
+        let holder8 = holder(8, &w, &[sub]);
+        let stranger = holder(9, &w, &[]);
+        for ctx in [&manager, &holder7, &holder8, &stranger] {
+            for op in [Access::Read, Access::Write] {
+                assert_eq!(
+                    w.t.suspending_grants(ctx, storage, op).is_empty(),
+                    w.t.shared_access(ctx, storage, op).is_ok(),
+                    "pid {} {op:?}",
+                    ctx.pid
+                );
+            }
+        }
+        let leases = |w: &World, ctx: &AuthorityContext, op| {
+            w.t.suspending_grants(ctx, storage, op)
+                .iter()
+                .map(|g| g.lease)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(leases(&w, &stranger, Access::Read), vec![exclusive]);
+        assert_eq!(leases(&w, &stranger, Access::Write), vec![exclusive, sub]);
+        assert_eq!(
+            leases(&w, &holder7, Access::Write),
+            vec![sub],
+            "the read-only sub-lease it lent suspends the holder's writes"
+        );
+        // The at-once rule (F-34.3-217): a grant of the waiter or of a structured ancestor.
+        assert!(w.t.suspended_by_ancestry(&holder8, storage, Access::Write, &[Pid(8), Pid(7)]));
+        assert!(
+            w.t.suspended_by_ancestry(&stranger, storage, Access::Read, &[Pid(9), Pid(7)]),
+            "a fork of the exclusive grant's holder"
+        );
+        assert!(!w.t.suspended_by_ancestry(&stranger, storage, Access::Read, &[Pid(9), Pid(1)]));
+        // The diagnostics' dependency of a queued access (I.4).
+        let (queue, _) = w.t.enqueue_access(storage, Pid(9), Access::Read);
+        assert_eq!(
+            w.t.access_dependency(queue, Pid(9)),
+            AccessDependency::Holders(vec![Pid(7)])
+        );
+        let (same, _) = w.t.enqueue_access(storage, Pid(10), Access::Write);
+        assert_eq!(same, queue);
+        assert_eq!(
+            w.t.access_dependency(queue, Pid(10)),
+            AccessDependency::Holders(vec![Pid(7), Pid(8)])
+        );
+        assert_eq!(
+            w.t.access_dependency(queue, Pid(11)),
+            AccessDependency::Unknown,
+            "not queued"
+        );
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            w.t.remove_grant(sub);
+            w.t.remove_grant(exclusive);
+            assert_eq!(
+                w.t.access_queue_head(storage),
+                Some(Pid(9)),
+                "what a return wakes, read without allocating"
+            );
+        }
+        assert_eq!(
+            w.t.access_dependency(queue, Pid(10)),
+            AccessDependency::Behind(Pid(9))
+        );
+        assert_eq!(
+            w.t.access_dependency(queue, Pid(9)),
+            AccessDependency::Unknown,
+            "the head proceeds"
         );
     }
 
@@ -2292,6 +2512,16 @@ mod tests {
         }
         w.t.set_saved_version(readers[0], 9);
         assert_eq!(w.t.grant(readers[0]).unwrap().saved_version, 9);
+        // ADR-019 I.2: what suspends a writer under read-only grants is every one of them.
+        assert_eq!(
+            w.t.suspending_grants(&manager, storage, Access::Write)
+                .len(),
+            2
+        );
+        assert!(
+            w.t.suspending_grants(&manager, storage, Access::Read)
+                .is_empty()
+        );
         let mut seen = 0;
         mt_heap::Roots::trace(&mut w.t, &mut |oop| {
             if *oop == storage {

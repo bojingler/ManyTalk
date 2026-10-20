@@ -823,7 +823,10 @@ path within noise of the base (a dispatch-bound loop, medians 3177 ms against 32
 (WS-T1, WS-T2.1, WS-X1.1, WS-A9.1–A9.2, WS-D5) starts from here. WS-A9.1 (2026-10-20): an access
 whose authority a live ordinary grant suspends signals `AccessSuspended`, the `OwnershipError`
 refinement, while missing authority stays `OwnershipError` (ADR-019 I.1), and the stage-4 tests
-that observe a suspended access compare with it, the stage-4 counts unchanged.
+that observe a suspended access compare with it, the stage-4 counts unchanged. WS-A9.2
+(2026-10-20): `awaitAt:` and `awaitAt:put:` wait in the storage's FIFO queue for the suspending
+borrow's return, the turn passing on at every exit, and the diagnostics follow the wait to the
+borrower (ADR-019 I.2, I.4); their in-attempt form (I.3) follows WS-T1.2.
 
 ### M6 Closed parallel transactions
 

@@ -13,25 +13,47 @@
 //! behaviour is unchanged: the versioned-cell read and write, and an exclusive grant's holder
 //! writing its `Granted` cell in place after the mode's owned-write hook. An attempt's
 //! instantiation, registered as the rows' `fun_in_attempt`, is WS-T1.2's with WS-T2.1's TL2.
-//! The waiting forms `awaitAt:` and `awaitAt:put:` (`sharedAwaitAt`, `sharedAwaitAtPut`; ADR-019
-//! I.2–I.3) are registered failing into their method bodies until WS-A9.2.
+//!
+//! **Suspended access** (ADR-019 I.1, WS-A9.1): under a suspending ordinary grant `at:` and
+//! `at:put:` signal `AccessSuspended`. **The waiting forms** (I.2, WS-A9.2; §4.14.2):
+//! `awaitAt:` and `awaitAt:put:` (`sharedAwaitAt`, `sharedAwaitAtPut`) are validated as `at:`
+//! and `at:put:` are, then consult the grants under the tables' write lock — the lock a return
+//! takes to wake: no grant suspends the access, and it is performed as the ordinary form
+//! performs it; the waiter or one of its structured ancestors holds a suspending grant
+//! (`Ledger::structured_ancestry`, `AuthorityTables::suspended_by_ancestry`), and it signals
+//! `AccessSuspended` at once; otherwise it takes a ticket in the storage's FIFO
+//! (`AuthorityTables::enqueue_access`), pushes its `NativeKind::AccessWait` frame beneath the
+//! `Resend` frame of its park, arrives at `#awaitParked` and parks on `WaitReason::Access`, a
+//! managed wait and a cancellation point. The return of a grant over the storage wakes the
+//! queue's head (`Interpreter::return_lease`); the re-issued send finds its frame, revalidates
+//! everything, waits again while a grant suspends it or another access is ahead of it, and
+//! otherwise arrives at `#awaitBeforeAccess`, performs — its linearization point — and pops the
+//! frame, whose drop hook passes the turn to the next waiter ([`SessionQueues`], the process's
+//! `mt_process::AccessExit`). Every other exit pops the frame too: a failed revalidation before
+//! it signals, a cancellation delivered at the `Resend` frame's safepoint as the unwind passes
+//! it, the fatal end (`Executor::settle`). Inside an attempt the waiting forms signal
+//! `TransactionEffectError` until the in-attempt form (I.3) lands after WS-T1.2's retry.
+
+use std::sync::Arc;
 
 use mt_authority::boundary::{self, Mode, Recipient};
 use mt_authority::shared as cells;
 use mt_authority::tm::Location;
-use mt_authority::{AccessMode, ModeFault, Plain};
+use mt_authority::{AccessMode, ModeFault, Plain, SharedTables};
 use mt_core::layout::{
     shared_reference as sr, shared_storage_control as sc, shared_storage_object as so,
     well_known_classes as w,
 };
-use mt_core::{AllocationClass, FaultOperation, InjectionPoint, Oop, Tag};
+use mt_core::{AccessWaitIdx, AllocationClass, FaultOperation, InjectionPoint, Oop, Pid, Tag};
 use mt_heap::{AllocRequest, Heap};
-use mt_interp::{Interpreter, PrimCall};
-use mt_process::Process;
+use mt_interp::placeholders::global_names;
+use mt_interp::{Interpreter, PrimCall, PrimResult};
+use mt_process::{Frame, FrameKind, Marker, NativeKind, Process, WaitReason};
+use mt_sched::Scheduler;
 
 use crate::support::{
-    Out, Pins, fail, is_well_known, ret, rt_int, rt_set_slot, rt_slot, signal_well_known, small,
-    sym, symbol_is,
+    Out, Pins, fail, is_scheduled, is_well_known, ret, rt_int, rt_set_slot, rt_slot, signal_named,
+    signal_well_known, small, sym, symbol_is,
 };
 use mt_authority::Access;
 
@@ -175,18 +197,78 @@ pub fn at_in<M: AccessMode>(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let Some(storage) = reference_storage(interp, heap, call.receiver(process)) else {
-        return fail();
-    };
-    let Some(i) = cell_index(heap, storage, call.arg(process, 0)) else {
+    let Some((storage, i)) = validate(interp, heap, process, call, Access::Read) else {
         return fail();
     };
     if let Some(refused) = suspended(interp, heap, process, call, storage, Access::Read) {
         return refused;
     }
+    read_in(mode, interp, heap, storage, i)
+}
+
+/// The checks of `at:` and `at:put:` in their order (§4.14.2; ADR-011 C.4), before any cell is
+/// touched: a `SharedReference` receiver; for a write a read-write one; an index in `1..size`;
+/// for a write a value admissible for repeated sharing (F-34.3-017). Answers the storage and the
+/// 0-based cell index, or `None` when a check fails — the method body then signals the
+/// documented exception in the same order.
+fn validate(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &Process,
+    call: &PrimCall,
+    op: Access,
+) -> Option<(Oop, usize)> {
+    let reference = call.receiver(process);
+    let storage = reference_storage(interp, heap, reference)?;
+    if op == Access::Write && is_read_only(heap, reference) {
+        return None;
+    }
+    let i = cell_index(heap, storage, call.arg(process, 0))?;
+    if op == Access::Write && !admissible(interp, heap, call.arg(process, 1)) {
+        return None;
+    }
+    Some((storage, i))
+}
+
+/// The mode's read of cell `i` of `storage`, which the grants admit.
+fn read_in<M: AccessMode>(
+    mode: &mut M,
+    interp: &Interpreter,
+    heap: &Heap,
+    storage: Oop,
+    i: usize,
+) -> Out {
     let cell = Location::Cell { storage, index: i };
     match mode.read_shared(&interp.authority, heap, cell) {
         Ok(value) => ret(value),
+        Err(fault) => mode_failed(fault),
+    }
+}
+
+/// The write of `value` into cell `i` of `storage`, which the grants admit: the holder of an
+/// exclusive grant writes its `Granted` cell in place after the mode's owned-write hook (an
+/// owner-only cell for it, ADR-019 C.2; its orec stays `Granted` until the return releases the
+/// versions, ADR-018 B.5), anyone else through the mode's shared write. Answers `value`.
+fn write_in<M: AccessMode>(
+    mode: &mut M,
+    interp: &Interpreter,
+    heap: &Heap,
+    storage: Oop,
+    i: usize,
+    value: Oop,
+) -> Out {
+    let cell = Location::Cell { storage, index: i };
+    if cells::has_grants(heap, storage) {
+        if let Err(fault) = mode.write_owned(heap, cell) {
+            return mode_failed(fault);
+        }
+        return match cells::write_granted_cell(heap, storage, i, value) {
+            Ok(()) => ret(value),
+            Err(_) => fail(),
+        };
+    }
+    match mode.write_shared(&interp.authority, heap, cell, value) {
+        Ok(()) => ret(value),
         Err(fault) => mode_failed(fault),
     }
 }
@@ -260,63 +342,306 @@ pub fn at_put_in<M: AccessMode>(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let reference = call.receiver(process);
-    let Some(storage) = reference_storage(interp, heap, reference) else {
+    let Some((storage, i)) = validate(interp, heap, process, call, Access::Write) else {
         return fail();
     };
-    if is_read_only(heap, reference) {
-        return fail();
-    }
-    let Some(i) = cell_index(heap, storage, call.arg(process, 0)) else {
-        return fail();
-    };
-    let value = call.arg(process, 1);
-    if !admissible(interp, heap, value) {
-        return fail();
-    }
     if let Some(refused) = suspended(interp, heap, process, call, storage, Access::Write) {
         return refused;
     }
-    // The runtime-internal checkpoint before the write (ADR-011 A.1): a hold leaves the cell
-    // unwritten and the re-executed send re-validates everything above.
+    write_checked(mode, interp, heap, process, call, storage, i)
+}
+
+/// The tail of `at:put:` once the grants admit the write: the runtime-internal checkpoint
+/// `#sharedWriteBeforeAcceptance` (ADR-011 A.1; a hold leaves the cell unwritten and the
+/// re-executed send re-validates everything), then the write of the call's value.
+fn write_checked<M: AccessMode>(
+    mode: &mut M,
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    storage: Oop,
+    i: usize,
+) -> Out {
     if let Some(out) =
         interp.runtime_checkpoint(heap, process, call, "sharedWriteBeforeAcceptance", true)
     {
         return out;
     }
-    // The holder of an exclusive grant writes the cell in place; its orec stays `Granted`
-    // until the return releases the versions (ADR-018 B.5).
-    let cell = Location::Cell { storage, index: i };
-    if cells::has_grants(heap, storage) {
-        if let Err(fault) = mode.write_owned(heap, cell) {
-            return mode_failed(fault);
+    write_in(mode, interp, heap, storage, i, call.arg(process, 1))
+}
+
+/// The checkpoint a waiting access arrives at once it is queued, before it parks (ADR-019 P).
+const AWAIT_PARKED: &str = "awaitParked";
+
+/// The checkpoint a waiting access arrives at once it has revalidated, before its
+/// linearization (ADR-019 P).
+const AWAIT_BEFORE_ACCESS: &str = "awaitBeforeAccess";
+
+/// `SharedReference >> awaitAt: index` (`sharedAwaitAt`, ADR-019 I.2; §4.14.2): the waiting form
+/// of `at:` in ordinary execution ([`await_in`] with `Plain`).
+pub fn await_at(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    await_in(&mut Plain, interp, heap, process, call, Access::Read)
+}
+
+/// `SharedReference >> awaitAt: index put: value` (`sharedAwaitAtPut`, ADR-019 I.2; §4.14.2): the
+/// waiting form of `at:put:`, validated as it is ([`await_in`] with `Plain`).
+pub fn await_at_put(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    await_in(&mut Plain, interp, heap, process, call, Access::Write)
+}
+
+/// What a waiting access does once the grants are known, decided under the tables' write lock
+/// (ADR-019 I.2).
+enum Decision {
+    /// No grant suspends it and it never queued: performed as the ordinary form performs it.
+    Perform,
+    /// Queued, heading the queue and admitted: it performs — its linearization point — and
+    /// passes the turn on.
+    PerformQueued,
+    /// A suspending grant is the waiter's or a structured ancestor's: `AccessSuspended` at once.
+    AtOnce,
+    /// Queued now under this ticket: it parks.
+    Enqueued(AccessWaitIdx, u64),
+    /// Already queued and suspended, or behind another waiter: it parks again.
+    Wait(AccessWaitIdx, u64),
+}
+
+/// The waiting forms in `mode` (ADR-019 I.2; §4.14.2; the module documentation): validation as
+/// for `at:` and `at:put:`; then the grants under the lock a return takes to wake — performed at
+/// once when none suspends the access, `AccessSuspended` at once under the at-once rule, queued
+/// and parked otherwise —; a re-executed queued access revalidates everything, waits again or
+/// performs, and every exit but a park pops its frame first, which passes the turn on.
+pub fn await_in<M: AccessMode>(
+    mode: &mut M,
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    op: Access,
+) -> Out {
+    let queued = queued_access(process, call);
+    let Some((storage, i)) = validate(interp, heap, process, call, op) else {
+        leave_queue(process, queued);
+        return fail();
+    };
+    if process.txn.is_some() {
+        // ADR-019 I.3: inside an attempt the waiting forms never wait — the at-once rule, else
+        // the attempt retries waiting on the suspending leases — which needs WS-T1.2's retry.
+        leave_queue(process, queued);
+        return signal_named(
+            interp,
+            heap,
+            process,
+            call,
+            global_names::TRANSACTION_EFFECT_ERROR,
+            "awaitAt: and awaitAt:put: inside a transaction arrive with ADR-019 I.3 (WS-A9, after WS-T1.2's retry)",
+        );
+    }
+    // A re-executed access whose last arrival at #awaitParked held re-arrives there first: only
+    // the hold's release, never a wake meant for the queue, lets it go on (ADR-019 P).
+    let mut parked = false;
+    if let Some((queue, ticket)) = queued
+        && interp
+            .authority
+            .read()
+            .access_queues()
+            .ticket(queue, ticket)
+            .is_some_and(|t| t.held)
+    {
+        if let Some(out) = arrive(interp, heap, process, call, AWAIT_PARKED, false) {
+            return out;
         }
-        return match cells::write_granted_cell(heap, storage, i, value) {
-            Ok(()) => ret(value),
-            Err(_) => fail(),
-        };
+        interp
+            .authority
+            .write()
+            .set_access_held(queue, ticket, false);
+        parked = true;
     }
-    match mode.write_shared(&interp.authority, heap, cell, value) {
-        Ok(()) => ret(value),
-        Err(fault) => mode_failed(fault),
+    // The at-once rule compares the suspending grants with the waiter's structured ancestry,
+    // asked of the ledger before the tables' lock is taken (the two locks never nest). Grants
+    // over the storage are installed in a world stop, so none appears while this runs.
+    let ancestry = if cells::has_grants(heap, storage) {
+        interp.ledger.structured_ancestry(Pid(process.pid))
+    } else {
+        Vec::new()
+    };
+    let scheduled = is_scheduled(interp, process);
+    let decision = {
+        let mut tables = interp.authority.write();
+        match tables.shared_access(&process.authority, storage, op) {
+            Ok(()) => match queued {
+                None => Decision::Perform,
+                Some((queue, ticket)) if tables.access_queues().is_head(queue, ticket) => {
+                    Decision::PerformQueued
+                }
+                Some((queue, ticket)) => Decision::Wait(queue, ticket),
+            },
+            Err(_) if tables.suspended_by_ancestry(&process.authority, storage, op, &ancestry) => {
+                Decision::AtOnce
+            }
+            // A process its host steps outside the scheduler cannot wait.
+            Err(_) if !scheduled => Decision::AtOnce,
+            Err(_) => match queued {
+                Some((queue, ticket)) => Decision::Wait(queue, ticket),
+                None => {
+                    let (queue, ticket) = tables.enqueue_access(storage, Pid(process.pid), op);
+                    Decision::Enqueued(queue, ticket)
+                }
+            },
+        }
+    };
+    match decision {
+        Decision::Perform => match op {
+            Access::Read => read_in(mode, interp, heap, storage, i),
+            Access::Write => write_checked(mode, interp, heap, process, call, storage, i),
+        },
+        Decision::PerformQueued => {
+            if let Some(out) = arrive(interp, heap, process, call, AWAIT_BEFORE_ACCESS, true) {
+                return out;
+            }
+            let out = match op {
+                Access::Read => read_in(mode, interp, heap, storage, i),
+                Access::Write => write_in(mode, interp, heap, storage, i, call.arg(process, 1)),
+            };
+            // After the access, its linearization point: the frame leaves, the turn passes on.
+            leave_queue(process, queued);
+            out
+        }
+        Decision::AtOnce => {
+            leave_queue(process, queued);
+            signal_well_known(
+                interp,
+                heap,
+                process,
+                call,
+                w::ACCESS_SUSPENDED,
+                "the waiting execution or a structured ancestor holds the grant that suspends this access, which cannot return before it settles (§4.14.2)",
+            )
+        }
+        Decision::Enqueued(queue, ticket) => {
+            if process.access_exit.is_none() {
+                process.access_exit = Some(Arc::new(SessionQueues {
+                    tables: Arc::clone(&interp.authority),
+                    sched: Arc::clone(&interp.sched),
+                }));
+            }
+            process.push_native(
+                NativeKind::AccessWait { queue, ticket },
+                Marker::RuntimeCleanup,
+                call.arity,
+            );
+            park(interp, heap, process, call, queue, ticket)
+        }
+        Decision::Wait(queue, _) if parked => Ok(PrimResult::Park(WaitReason::Access(queue))),
+        Decision::Wait(queue, ticket) => park(interp, heap, process, call, queue, ticket),
     }
 }
 
-/// `SharedReference >> awaitAt: index` (`sharedAwaitAt`, ADR-019 I.2–I.3; §4.14.2): as `at:`
-/// when no grant suspends the read; under a suspending ordinary grant held by the waiter or a
-/// structured ancestor `AccessSuspended` at once, else the read waits in the storage's FIFO
-/// (`WaitReason::Access`) and is performed once the grants have returned. Slice M5.0 registers
-/// it failing into the method body, which signals that waiting accesses are not available yet
-/// (WS-A9.2).
-pub fn await_at(_: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
-    fail()
+/// The queued access a re-executed waiting access finds beneath the send it re-issued
+/// (ADR-019 I.2): the `AccessWait` frame on top, pushed over this very receiver and arguments.
+fn queued_access(process: &Process, call: &PrimCall) -> Option<(AccessWaitIdx, u64)> {
+    let frame = process.frames.last()?;
+    match frame.kind {
+        FrameKind::Native(NativeKind::AccessWait { queue, ticket })
+            if frame.base as usize == call.base =>
+        {
+            Some((queue, ticket))
+        }
+        _ => None,
+    }
 }
 
-/// `SharedReference >> awaitAt: index put: value` (`sharedAwaitAtPut`, ADR-019 I.2–I.3): the
-/// waiting form of `at:put:`, validated as it is. Slice M5.0 registers it failing into the
-/// method body (WS-A9.2).
-pub fn await_at_put(_: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
-    fail()
+/// Ends a queued access (ADR-019 I.2, "the baton passes on every exit"): pops its frame, whose
+/// drop hook removes the ticket and, for the head, wakes the next waiter. Nothing for an access
+/// that never queued. The receiver and arguments stay where the frame found them.
+fn leave_queue(process: &mut Process, queued: Option<(AccessWaitIdx, u64)>) {
+    if queued.is_some() {
+        process.pop_frame();
+    }
+}
+
+/// Arrives at `#awaitParked` and parks on the queue (ADR-019 I.2, P) — or, when the arrival
+/// holds, on the checkpoint, the ticket marked so that the re-executed access re-arrives there
+/// first. The access's frame stays beneath the `Resend` frame either park puts above it.
+fn park(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    queue: AccessWaitIdx,
+    ticket: u64,
+) -> Out {
+    match arrive(interp, heap, process, call, AWAIT_PARKED, false) {
+        None => Ok(PrimResult::Park(WaitReason::Access(queue))),
+        Some(Ok(PrimResult::Park(reason))) => {
+            interp
+                .authority
+                .write()
+                .set_access_held(queue, ticket, true);
+            Ok(PrimResult::Park(reason))
+        }
+        Some(other) => other,
+    }
+}
+
+/// Arrives at a queued access's runtime-internal checkpoint `name` (ADR-019 P; ADR-011 A.1):
+/// `None` to go on; for a hold the park, the access's frame kept beneath the `Resend` frame the
+/// send pushes, so the re-executed access finds itself queued; for a script's error the signal,
+/// the access ended — its frame left first, passing the turn on. The frame is set aside while the
+/// scheduler decides, so a signal's frames never sit above it.
+fn arrive(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    name: &str,
+    honour_yield: bool,
+) -> Option<Out> {
+    let aside: Option<Frame> = queued_access(process, call).and_then(|_| process.frames.pop());
+    let out = interp.runtime_checkpoint(heap, process, call, name, honour_yield);
+    match (&out, aside) {
+        (None | Some(Ok(PrimResult::Park(_))), Some(frame)) => process.frames.push(frame),
+        (Some(_), Some(frame)) => process.run_drop_hook(&frame),
+        (_, None) => {}
+    }
+    out
+}
+
+/// The session's access queues as a queued access's frame reaches them when it leaves the stack
+/// (ADR-019 I.2; `mt_process::AccessExit`): the authority tables, whose lock the queues are
+/// behind, and the scheduler that wakes the next head. Installed in the process by the primitive
+/// that first queues one of its accesses.
+struct SessionQueues {
+    tables: Arc<SharedTables>,
+    sched: Arc<Scheduler>,
+}
+
+impl std::fmt::Debug for SessionQueues {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionQueues").finish_non_exhaustive()
+    }
+}
+
+impl mt_process::AccessExit for SessionQueues {
+    /// The ticket leaves under the tables' write lock; the next head, if the leaving ticket was
+    /// the head, is woken after it is released. Allocation-free: a settlement runs it.
+    fn leave(&self, queue: AccessWaitIdx, ticket: u64) {
+        let _zone = mt_core::NoAllocZone::enter();
+        let next = self.tables.write().leave_access_queue(queue, ticket);
+        if let Some(pid) = next {
+            self.sched.wake(pid);
+        }
+    }
 }
 
 /// A fresh `SharedReference` over `storage` with `mode` (`"readWrite"` or `"readOnly"`).

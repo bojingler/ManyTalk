@@ -17,9 +17,11 @@ use mt_boot::{
 };
 use mt_core::Oop;
 use mt_heap::{Heap, HeapConfig};
-use mt_interp::{CompletionFailure, Executor, Interpreter, PrimitiveRegistry, Run, ValueSemantics};
-use mt_process::Termination;
-use mt_sched::{Mode, Scheduler};
+use mt_interp::{
+    CompletionFailure, Executor, Interpreter, PrimitiveRegistry, Run, Step, ValueSemantics, VmError,
+};
+use mt_process::{FrameKind, NativeKind, Termination, WaitReason};
+use mt_sched::{Mode, Parked, Scheduler, SlotState};
 use mt_values::Values;
 
 static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
@@ -1100,5 +1102,212 @@ fn units_left_sealed_and_discards_retire_and_answer_as_before() {
     assert!(kinds.contains(&Some(RetiredKind::Discarded)), "{kinds:?}");
     assert!(kinds.contains(&Some(RetiredKind::Process)), "{kinds:?}");
     assert_eq!(answers(&mut s), before, "every answer as before");
+    s.interp.pinned().pop();
+}
+
+/// Two writers waiting in one storage's queue (ADR-019 I.2; §4.14.2): an owner task lends its
+/// storage read-only to a holder that keeps the borrow until cell 3 of the answered cells holds
+/// true, and publishes the storage's read-write reference in cell 1; then W1 queues
+/// `awaitAt: 1 put: #w1` (its answer in cell 4, or `#outOfBounds` for a `SubscriptOutOfBounds`,
+/// whose handler first waits until W2 has written) and, once W1 waits on `#access`, W2 queues
+/// `awaitAt: 1 put: #w2` (its answer in cell 6). The doit answers the cells with both waiting
+/// and the holder spinning; the tasks outlive it.
+const ACCESS_QUEUE: &str = "| cells ref | cells := SharedStorage size: 6 initial: nil. \
+     Task execute: [ \
+        Processor activeProcess name: 'queueOwner'. \
+        TaskScope run: [ :scope | | control | \
+            control := SharedStorage managedSize: 1 initial: 0. \
+            scope \
+                fork: [ Processor activeProcess name: 'queueHolder'. cells at: 2 put: true. \
+                    [ (cells at: 3) == true ] whileFalse: [ Processor yield ]. #held ] \
+                under: (BorrowRequest readOnly: control footprint). \
+            [ (cells at: 2) == true ] whileFalse: [ Processor yield ]. \
+            cells at: 1 put: control readWrite ] ]. \
+     [ (cells at: 1) isNil ] whileTrue: [ Processor yield ]. \
+     ref := cells at: 1. \
+     Task execute: [ Processor activeProcess name: 'queueW1'. \
+        cells at: 4 put: ([ ref awaitAt: 1 put: #w1 ] \
+            on: SubscriptOutOfBounds do: [ :e | \
+                [ (cells at: 6) isNil ] whileTrue: [ Processor yield ]. e return: #outOfBounds ]) ]. \
+     [ RuntimeDiagnostics processes anySatisfy: [ :row | \
+        (row at: 2) = 'queueW1' and: [ (row at: 5) == #access ] ] ] whileFalse: [ Processor yield ]. \
+     Task execute: [ Processor activeProcess name: 'queueW2'. \
+        cells at: 6 put: (ref awaitAt: 1 put: #w2) ]. \
+     [ RuntimeDiagnostics processes anySatisfy: [ :row | \
+        (row at: 2) = 'queueW2' and: [ (row at: 5) == #access ] ] ] whileFalse: [ Processor yield ]. \
+     cells";
+
+/// Opens a session, runs [`ACCESS_QUEUE`] and pins its cells (`s.interp.pinned().last()`);
+/// answers the one queue the writers wait in and its waiters, head first (FIFO: W1, W2).
+fn queued_writers(seed: u64) -> (Session, mt_core::AccessWaitIdx, Vec<mt_core::Pid>) {
+    let mut s = Session::open(seed);
+    let cells = match s.eval(ACCESS_QUEUE) {
+        Run::Done(cells) => cells,
+        other => panic!("the writers queue: {other:?}"),
+    };
+    s.interp.pinned().push(cells);
+    let queues: Vec<mt_core::AccessWaitIdx> = s
+        .sched
+        .wait_edges()
+        .into_iter()
+        .filter_map(|(_, reason, _)| match reason {
+            WaitReason::Access(queue) => Some(queue),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(queues.len(), 2, "both writers wait on #access");
+    assert_eq!(queues[0], queues[1], "in one storage's queue");
+    let waiters = s
+        .interp
+        .authority
+        .read()
+        .access_queues()
+        .tickets(queues[0])
+        .iter()
+        .map(|t| t.pid)
+        .collect();
+    (s, queues[0], waiters)
+}
+
+/// The borrow's return and what it lets run, on [`ACCESS_QUEUE`]'s cells: the holder is
+/// released, the doit waits until W2's cell is written — and W1's when `w1_settles` — and answers
+/// 1 when `expected` holds of the cells (`self`), 0 otherwise.
+fn release_and_check(s: &mut Session, w1_settles: bool, expected: &str) -> Run {
+    let cells = *s.interp.pinned().last().expect("the cells are pinned");
+    let wait_w1 = if w1_settles {
+        "[ (self at: 4) isNil ] whileTrue: [ Processor yield ]. "
+    } else {
+        ""
+    };
+    eval_on(
+        s,
+        cells,
+        &format!(
+            "self at: 3 put: true. [ (self at: 6) isNil ] whileTrue: [ Processor yield ]. \
+             {wait_w1}({expected}) ifTrue: [ 1 ] ifFalse: [ 0 ]"
+        ),
+    )
+}
+
+#[test]
+fn a_waiting_access_that_ends_fatally_passes_the_turn_on() {
+    // ADR-019 I.2, "the baton passes on every exit" — the process's fatal end: the head of the
+    // queue ends with a VM error while it waits. Settlement does not unwind it, so
+    // `Process::leave_access_waits` runs its access frame's hook from `Executor::settle`
+    // (allocation-free, as settlement is, §27.6.8; debug builds enforce it): its ticket leaves
+    // and W2, the new head, is woken — it revalidates, finds the borrow still suspending its
+    // write and waits again. At the borrow's return W2 writes; W1 wrote nothing.
+    let (mut s, queue, waiters) = queued_writers(11);
+    let [w1, w2] = waiters[..] else {
+        panic!("two tickets, W1's first: {waiters:?}")
+    };
+    let process = s.sched.take(w1).expect("W1 is parked");
+    Executor::new(&mut s.interp, &mut s.heap).settle(
+        w1,
+        process,
+        Step::Error(VmError::Layout(
+            "a fatal end while waiting for a shared access",
+        )),
+    );
+    assert!(s.sched.slot(w1).is_none(), "W1 settled and its slot went");
+    let left: Vec<mt_core::Pid> = (s.interp.authority.read().access_queues().tickets(queue))
+        .iter()
+        .map(|t| t.pid)
+        .collect();
+    assert_eq!(left, [w2], "W1's ticket left the queue, W2 heads it");
+    assert_eq!(
+        s.sched.slot(w2).map(|slot| slot.state()),
+        Some(SlotState::Runnable),
+        "the turn passed: W2 was woken"
+    );
+    assert_eq!(
+        release_and_check(
+            &mut s,
+            false,
+            "(self at: 6) == #w2 and: [ ((self at: 1) at: 1) == #w2 and: [ (self at: 4) isNil ] ]"
+        ),
+        Run::Done(Oop::small_integer(1).unwrap()),
+        "W2 wrote at the borrow's return; W1 wrote nothing"
+    );
+    {
+        let tables = s.interp.authority.read();
+        assert_eq!(tables.access_queues().waiting(), 0, "no ticket is left");
+        assert_eq!(
+            tables.access_queues().queue_count(),
+            0,
+            "the queue was freed"
+        );
+    }
+    let nil = s.interp.nil();
+    assert_eq!(
+        Executor::new(&mut s.interp, &mut s.heap).run_all(Some(10_000_000)),
+        Run::Done(nil),
+        "the owner's scope joined its holder: every process settled"
+    );
+    s.interp.pinned().pop();
+}
+
+#[test]
+fn a_waiting_access_whose_revalidation_fails_passes_the_turn_on() {
+    // ADR-019 I.2, "the baton passes on every exit" — a failed revalidation: woken at the
+    // borrow's return, the head re-executes its send and revalidates everything before its
+    // linearization point (§4.14.2). Nothing a waiter holds changes while it waits at stage 5 —
+    // the reference's mode, the storage's size and the value's admissibility are fixed —, so the
+    // test moves W1's index argument on its stack beyond the storage while W1 is parked: the
+    // revalidation fails and the access's frame pops before the method body signals
+    // `SubscriptOutOfBounds`, its hook waking W2 — so W1's handler, which waits until W2 has
+    // written, ends: an unwind that dropped the frame only after the handler would never let W2
+    // run.
+    let (mut s, queue, waiters) = queued_writers(12);
+    let [w1, w2] = waiters[..] else {
+        panic!("two tickets, W1's first: {waiters:?}")
+    };
+    let mut process = s.sched.take(w1).expect("W1 is parked");
+    let base = process
+        .frames
+        .iter()
+        .rev()
+        .find_map(|frame| match frame.kind {
+            FrameKind::Native(NativeKind::AccessWait { queue: q, .. }) if q == queue => {
+                Some(frame.base as usize)
+            }
+            _ => None,
+        })
+        .expect("W1's queued access has its frame");
+    assert_eq!(
+        process.stack[base],
+        Oop::small_integer(1).unwrap(),
+        "the frame's first argument is the index"
+    );
+    process.stack[base] = Oop::small_integer(2).unwrap();
+    assert!(matches!(
+        s.sched.park(w1, process, WaitReason::Access(queue)),
+        Parked::Waiting
+    ));
+    assert_eq!(
+        release_and_check(
+            &mut s,
+            true,
+            "(self at: 4) == #outOfBounds and: [ (self at: 6) == #w2 and: [ ((self at: 1) at: 1) == #w2 ] ]"
+        ),
+        Run::Done(Oop::small_integer(1).unwrap()),
+        "W1's revalidation failed and passed the turn; W2 wrote"
+    );
+    {
+        let tables = s.interp.authority.read();
+        assert!(tables.access_queues().ticket_of(queue, w2).is_none());
+        assert_eq!(tables.access_queues().waiting(), 0, "no ticket is left");
+        assert_eq!(
+            tables.access_queues().queue_count(),
+            0,
+            "the queue was freed"
+        );
+    }
+    let nil = s.interp.nil();
+    assert_eq!(
+        Executor::new(&mut s.interp, &mut s.heap).run_all(Some(10_000_000)),
+        Run::Done(nil),
+        "every process settled"
+    );
     s.interp.pinned().pop();
 }

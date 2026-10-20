@@ -631,6 +631,21 @@ ownership, a lease of its context, a fresh-storage lease it holds) is present an
 grants that exclude it refuse the access; `AccessFault::Ownership` otherwise —, and every refusal
 of a `SharedStorage`'s grants is a suspension, the reference being the authority.
 
+**WS-A9.2 (ADR-019 I.2, I.4, built 2026-10-20).** The waiting forms queue where the grants live:
+`mt_authority::AccessQueues`, a generation-checked slot table of FIFO queues keyed by the
+storage, sits behind the authority tables' lock, so the decision to wait (under the write lock,
+with the grant check) and a return's wake (`Interpreter::return_lease` reads the head under the
+same lock, wakes it after the marks are restored) cannot interleave into a lost wake. The at-once
+rule compares the suspending grants with the waiter's structured ancestry
+(`Ledger::structured_ancestry`: scope memberships climbed to their owners), asked before the
+tables' lock is taken. A queued access is a `NativeKind::AccessWait` frame beneath the `Resend`
+frame of its park; whatever ends the access pops it — the access performed, a failed
+revalidation, a cancellation's unwind, the fatal end (`Process::leave_access_waits` in
+`Executor::settle`) — and its `RuntimeCleanup` hook (`mt_process::AccessExit`, installed by the
+primitive, allocation-free) removes the ticket and wakes the next head. `mt-process` knows neither
+the tables nor the scheduler; the hook object does. The diagnostics follow an `#access` edge to
+the grants' holders (`AuthorityTables::access_dependency`).
+
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at
 once — shared regions, `var` class variables, live-shared lexical cells — needs conflict

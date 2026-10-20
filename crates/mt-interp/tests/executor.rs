@@ -861,7 +861,12 @@ fn an_actor_request_cycle_is_reported_in_actor_terms() {
         "{report}"
     );
     assert!(report.ends_with(" (cycle)"), "{report}");
-    let chains = mt_interp::actor_diagnostics::wait_chains(&s.interp.ledger, &s.sched, &s.heap);
+    let chains = mt_interp::actor_diagnostics::wait_chains(
+        &s.interp.ledger,
+        &s.sched,
+        &s.interp.authority,
+        &s.heap,
+    );
     let cycle = chains
         .iter()
         .find(|c| c.edges.first().is_some_and(|e| e.pid == pid))

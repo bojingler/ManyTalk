@@ -57,7 +57,10 @@
 //!   reserved `TransactionFailure` ([`Process::reserved_failure`], L.7); both are traced with the
 //!   process. A transaction's boundary is [`Marker::AbortBoundary`] on a
 //!   [`NativeKind::AtomicBoundary`] frame in [`AtomicPhase::Body`]; a queued waiting access
-//!   holds an [`NativeKind::AccessWait`] frame and parks on [`WaitReason::Access`] (I.2).
+//!   holds an [`NativeKind::AccessWait`] frame and parks on [`WaitReason::Access`] (I.2), and
+//!   the frame's drop hook passes the access's turn on through [`Process::access_exit`], the
+//!   session's queues ([`AccessExit`]; WS-A9.2), whatever ends the access — a fatal end through
+//!   [`Process::leave_access_waits`].
 
 pub mod attempt;
 mod frame;
@@ -147,6 +150,21 @@ impl WaitReason {
             WaitReason::Access(_) => "access",
         }
     }
+}
+
+/// The session's access queues, as the drop hook of a queued waiting access's
+/// [`NativeKind::AccessWait`] frame reaches them (ADR-019 I.2, slice WS-A9.2): the frame names its
+/// queue and ticket, and whatever ends the access pops it — the access performed, a revalidation
+/// that failed, a cancellation delivered at the `Resend` frame above it, the process's fatal end
+/// ([`Process::leave_access_waits`]) —, so its ticket leaves the queue and, when it was the head,
+/// the next waiter is woken: the baton passes on every exit. The primitive that queues the access
+/// installs the session's implementation in [`Process::access_exit`]; `mt-process` knows neither
+/// the tables nor the scheduler.
+pub trait AccessExit: Send + Sync + std::fmt::Debug {
+    /// The access `ticket` of `queue` has ended: its ticket leaves, and the queue's next head is
+    /// woken when it was the head. Idempotent; allocates nothing (§27.6.8: a fatal end's
+    /// settlement runs it).
+    fn leave(&self, queue: AccessWaitIdx, ticket: u64);
 }
 
 /// Lifecycle state of a process (§8.5: exactly one terminal outcome).
@@ -376,6 +394,10 @@ pub struct Process {
     /// WS-A7), which spends the credit; settlement hands an unspent one back (D.3). `false` for a
     /// process whose region exists from the start — a host's process, a turn.
     pub tag_credit: bool,
+    /// The session's access queues, which the drop hook of a queued waiting access's frame calls
+    /// (ADR-019 I.2; [`AccessExit`]): installed by the primitive that first queues an access of
+    /// the process, `None` before, and taken by [`leave_access_waits`](Self::leave_access_waits).
+    pub access_exit: Option<Arc<dyn AccessExit>>,
     generation: u64,
 }
 
@@ -410,6 +432,7 @@ impl Process {
             invocation: None,
             reserved_exhaustion: Oop::NULL,
             tag_credit: false,
+            access_exit: None,
             generation: 0,
         }
     }
@@ -452,6 +475,7 @@ impl Process {
             invocation,
             reserved_exhaustion,
             tag_credit,
+            access_exit,
             generation: _,
         } = self;
         *own_pid = pid;
@@ -474,6 +498,7 @@ impl Process {
         *invocation = None;
         *reserved_exhaustion = Oop::NULL;
         *tag_credit = false;
+        *access_exit = None;
     }
 
     /// Empties the vectors that hold oops — frames, stack, authorities, bindings, locals,
@@ -566,7 +591,8 @@ impl Process {
     /// The bounded, non-allocating hook of a native frame that is leaving the stack: releases
     /// the cancellation mask held for a running cleanup, a structured join or a scope's exit
     /// (ADR-018 E.5–E.6), restores the allocation domain of a native `allocateDuring:` (§4.12.2
-    /// mandatory cleanup).
+    /// mandatory cleanup), and passes a queued waiting access's turn on (ADR-019 I.2: its ticket
+    /// leaves the queue through [`access_exit`](Self::access_exit), the next head woken).
     pub fn run_drop_hook(&mut self, frame: &Frame) {
         if let FrameKind::Native(kind) = frame.kind {
             match kind {
@@ -581,7 +607,28 @@ impl Process {
                 NativeKind::AllocateDuring { depth } => self.restore_allocation(depth as usize),
                 // The governor `faultInject` installed is removed on every exit of its block.
                 NativeKind::FaultScope => mt_ledger::clear_governor(),
+                NativeKind::AccessWait { queue, ticket } => {
+                    if let Some(exit) = &self.access_exit {
+                        exit.leave(queue, ticket);
+                    }
+                }
                 _ => {}
+            }
+        }
+    }
+
+    /// The fatal end of a process that still holds queued waiting accesses (ADR-019 I.2: "the
+    /// process's fatal end"): settlement does not unwind such a process, so it runs the hook of
+    /// every [`NativeKind::AccessWait`] frame left on the stack — each ticket leaves its queue,
+    /// the turn passing on — and forgets [`access_exit`](Self::access_exit), so frames dropped
+    /// later call nothing again. The frames themselves stay. Allocates nothing.
+    pub fn leave_access_waits(&mut self) {
+        let Some(exit) = self.access_exit.take() else {
+            return;
+        };
+        for frame in self.frames.iter().rev() {
+            if let FrameKind::Native(NativeKind::AccessWait { queue, ticket }) = frame.kind {
+                exit.leave(queue, ticket);
             }
         }
     }
@@ -1234,6 +1281,76 @@ mod tests {
         p.push_native_fresh(wait, Marker::RuntimeCleanup, int(2));
         p.drop_all_frames();
         assert_eq!(p.cancel.mask_depth, 0);
+    }
+
+    /// An [`AccessExit`] that records the tickets that left (its capacity reserved, so that
+    /// recording allocates nothing inside a zone).
+    #[derive(Debug)]
+    struct Recorded(std::sync::Mutex<Vec<(AccessWaitIdx, u64)>>);
+
+    impl Default for Recorded {
+        fn default() -> Recorded {
+            let recorded = Recorded(std::sync::Mutex::new(Vec::with_capacity(8)));
+            // A pthread mutex is boxed at its first lock: lock it once outside every zone.
+            drop(recorded.0.lock());
+            recorded
+        }
+    }
+
+    impl AccessExit for Recorded {
+        fn leave(&self, queue: AccessWaitIdx, ticket: u64) {
+            self.0.lock().unwrap().push((queue, ticket));
+        }
+    }
+
+    #[test]
+    fn a_queued_access_frame_passes_its_turn_on_every_exit() {
+        // ADR-019 I.2's baton at the frame: popping it (the access performed or refused), an
+        // unwind dropping it (a cancellation delivered above it) and the fatal end's settlement
+        // (leave_access_waits) each tell the session's queues once; without a hook installed the
+        // frame drops silently. Allocation-free (§27.6.8).
+        let queue = AccessWaitIdx::new(1, 2);
+        let wait = |ticket| NativeKind::AccessWait { queue, ticket };
+        let recorded = Arc::new(Recorded::default());
+        let mut p = process();
+        p.push_native_fresh(wait(1), Marker::RuntimeCleanup, int(1));
+        p.pop_frame();
+        p.access_exit = Some(recorded.clone());
+        p.push_native_fresh(wait(2), Marker::RuntimeCleanup, int(1));
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            p.pop_frame();
+        }
+        p.push_native_fresh(NativeKind::FaultScope, Marker::RuntimeCleanup, int(1));
+        p.push_native_fresh(wait(3), Marker::RuntimeCleanup, int(1));
+        p.push_native_fresh(
+            NativeKind::AfterFault(FaultCompletion::Discard),
+            Marker::None,
+            int(1),
+        );
+        p.drop_frames_above(0);
+        p.push_native_fresh(wait(4), Marker::RuntimeCleanup, int(1));
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            p.leave_access_waits();
+        }
+        assert!(p.access_exit.is_none());
+        p.drop_all_frames();
+        assert_eq!(
+            *recorded.0.lock().unwrap(),
+            [(queue, 2), (queue, 3), (queue, 4)],
+            "each exit once, the frame left by the fatal end dropped silently afterwards"
+        );
+        p.access_exit = Some(recorded);
+        p.rearm(
+            6,
+            Oop::NULL,
+            AuthorityContext::new(6, RegionId(1), SubdivisionId(3)),
+        );
+        assert!(
+            p.access_exit.is_none(),
+            "a re-armed process installs its own"
+        );
     }
 
     #[test]

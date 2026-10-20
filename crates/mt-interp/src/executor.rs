@@ -297,10 +297,11 @@ impl<'vm> Executor<'vm> {
         self.sched.deadlock_report()?;
         let sched = Arc::clone(&self.sched);
         let ledger = Arc::clone(&self.interp.ledger);
+        let tables = Arc::clone(&self.interp.authority);
         let full = |heap: &Heap| {
             let mut report = sched.deadlock_report()?;
             if let Some(actors) =
-                crate::actor_diagnostics::describe_actor_waits(&ledger, &sched, heap)
+                crate::actor_diagnostics::describe_actor_waits(&ledger, &sched, &tables, heap)
             {
                 report.push_str("; wait chains: ");
                 report.push_str(&actors);
@@ -797,6 +798,10 @@ impl<'vm> Executor<'vm> {
         if let Some(next) = self.interp.ledger.release_sender(pid) {
             self.sched.wake(next);
         }
+        // A process that ends fatally while it holds a queued waiting access gives its ticket up
+        // (ADR-019 I.2): settlement does not unwind it, so its access frames' hooks run here and
+        // the turn passes to the next waiter. Nothing while no access of the process ever queued.
+        process.leave_access_waits();
         self.settle_from(pid, process, raw, SettlePhase::Assemble);
     }
 

@@ -128,7 +128,10 @@ pub use fresh::{
     AllocationGrantRequest, AllocationLeaseRecord, AllocationRefusal, AllocationRefusalKind,
     DefaultLeaseRecord, FreshHolder, NAMED_SLOTS, NO_FOOTPRINT,
 };
-pub use grants::{Coverage, Delegation, Grant, GrantRefusal, GrantRequest, SlotProbe, Verdict};
+pub use grants::{
+    AccessDependency, AccessQueues, AccessTicket, Coverage, Delegation, Grant, GrantRefusal,
+    GrantRequest, SlotProbe, Verdict,
+};
 pub use mode::{AccessMode, ModeFault, Plain};
 pub use mt_ledger::GrantClass;
 pub use orecs::{StripeCountError, StripeTable};
