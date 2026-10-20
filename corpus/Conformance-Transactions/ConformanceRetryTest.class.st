@@ -327,7 +327,6 @@ ConformanceRetryTest >> testAChildsSnapshotIsUntouchedByTheParentsAbort [
 	increments its own copy; then the attempt aborts. The abort restores the method's cell from
 	the undo log and touches nobody else's storage: the handler and the code after it find 5, and
 	the child's copy keeps the child's write (6)."
-	self skip: 'needs WS-T1.1 (ADR-019 R)'.
 	count := 5.
 	child := [
 		Checkpoint await: #parentWrote198.

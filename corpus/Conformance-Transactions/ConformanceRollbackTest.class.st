@@ -109,7 +109,6 @@ ConformanceRollbackTest >> testLexicalAndOwnedMutationAbortedByAnError [
 	only after the receiving domain's state was restored, reads the cell and the Array at their
 	entry values, as the code after it does. The same writes in a transaction that commits are
 	kept."
-	self skip: 'needs WS-T1.1 (ADR-019 R)'.
 	count := 0.
 	owned := Array with: #entry with: #entry.
 	observed := [ Transaction atomic: [
@@ -144,7 +143,6 @@ ConformanceRollbackTest >> testHashesObservedInsideAnAttemptAreKeptByTheCommit [
 	the commit the set answers includes: for each of them, and each answers the hash it showed
 	inside. An object allocated before the transaction shows the same hash inside a committing
 	attempt, inside an aborted one (the abort's message carries it) and afterwards."
-	self skip: 'needs WS-T1.1 (ADR-019 R)'.
 	pre := Array new: 1.
 	preHash := pre identityHash.
 	Transaction atomic: [
@@ -208,7 +206,6 @@ ConformanceRollbackTest >> testReflectiveWritesAreRolledBack [
 	reference to the discarded activation survives. A return through an activation the abort
 	discarded (CannotReturn) cannot be built here, since no reference into the discarded state
 	survives the abort (L.3): it is an mt-interp executor test."
-	self skip: 'needs WS-T1.1 (ADR-019 R)'.
 	reflected := #entry.
 	pair := ConformanceTransactionalPair left: #entry right: #entry.
 	saved := nil.
@@ -235,7 +232,6 @@ ConformanceRollbackTest >> testAllocationDomainRestoredWhenAnExceptionCrosses [
 	region2 and signals an Error there. The attempt saw region2 selected; the outside handler,
 	which runs after the rollback, finds region1 selected, and so does the code after it; once
 	allocateDuring: has returned the process's own domain is selected again."
-	self skip: 'needs WS-T1.1 (ADR-019 R)'.
 	region1 := OwnedRegion create.
 	region2 := OwnedRegion create.
 	observed := region1 allocateDuring: [
@@ -261,7 +257,6 @@ ConformanceRollbackTest >> testAllocationDomainRestoredWhenAnAttemptIsCancelled 
 	transaction whose attempt selects region2 and spins; the test cancels the task. The
 	cancellation is delivered inside the attempt, the boundary rolls back and continues it below,
 	where the task's outer ensure: block finds region1 selected; the task ends cancelled."
-	self skip: 'needs WS-T1.1 (ADR-019 R)'.
 	log := self newLog.
 	task := Task execute: [ ConformanceRollbackTest selectInAttemptUntilCancelledLog: log ].
 	self waitForArrivals: 1 at: #spinning014.
@@ -310,7 +305,6 @@ ConformanceRollbackTest >> testOuterVariableAssignedInASuccessfulTransactionIsKe
 	| var attempts |
 	"§17.2's normative example, the success leg (ADR-019 C.3): attempts := 0, then attempts :=
 	attempts + 1 inside Transaction atomic:; assuming no other writer, success leaves 1."
-	self skip: 'needs WS-T1.1 (ADR-019 R)'.
 	attempts := 0.
 	Transaction atomic: [ attempts := attempts + 1 ].
 	self assert: 1 equals: attempts
@@ -323,7 +317,6 @@ ConformanceRollbackTest >> testOuterVariableAssignedInAnAbortedTransactionIsRest
 	"§17.2's normative example, the abort leg (ADR-019 C.3, L.4): the same increment followed by an
 	Error that crosses the boundary — the attempt saw 1, which the abort's message reports —, and
 	a final abort leaves 0."
-	self skip: 'needs WS-T1.1 (ADR-019 R)'.
 	attempts := 0.
 	seen := [ Transaction atomic: [
 			attempts := attempts + 1.
