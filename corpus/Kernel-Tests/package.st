@@ -46,6 +46,10 @@ owner-only state: entry, flattening, commit and the transfers that commit, the a
 and of a cancellation, a fatal end, the rollback of owned, lexical, reflective, dynamic and
 process-local state, holds at the boundary's checkpoints, round 1's refusals of region-0 and
 shared-cell writes; ADR-019 B, C, R) and HandOverTest's attempt case (an attempt's chunks follow
-its process across workers, B.8). Kernel packages never require SUnit;
-this package does, so it loads after the kernel and the system."
+its process across workers, B.8). WS-A9.1 adds AwaitAccessTest (ADR-019 I.1: authority a live
+grant suspends signals AccessSuspended, missing authority OwnershipError), and WS-A9.2 its tests
+of the waiting forms (I.2, I.4: awaitAt: and awaitAt:put: performed at once without a borrow,
+queued in order under one, revalidated when woken, AccessSuspended at once for the borrower and
+its fork, a cancelled waiter passing the turn, the #access wait kind and waitChains). Kernel
+packages never require SUnit; this package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

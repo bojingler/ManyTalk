@@ -502,6 +502,10 @@ pub struct AuthorityTables {
     pub(crate) grants: crate::grants::GrantTable,
     /// The allocation leases (ADR-018 C; WS-A8): one record per live lease, beside its grant.
     pub(crate) fresh: crate::fresh::FreshTable,
+    /// The FIFO queues of the waiting shared-storage accesses (ADR-019 I.2; WS-A9.2), behind the
+    /// tables' lock so that a waiter's check and enqueueing and a return's wake exclude each
+    /// other.
+    pub(crate) access_queues: crate::grants::AccessQueues,
     next_unit: u32,
     /// The class table of the boundary engine (ADR-011 D.2), installed at start-up from the
     /// well-known classes; the barrier's shared branch (E.3) validates every region-0 store
@@ -533,6 +537,7 @@ impl AuthorityTables {
             tag_credits: AtomicU32::new(0),
             grants: crate::grants::GrantTable::default(),
             fresh: crate::fresh::FreshTable::default(),
+            access_queues: crate::grants::AccessQueues::default(),
             next_unit: 1,
             boundary_kinds: BoundaryKinds::default(),
         };
@@ -1495,6 +1500,8 @@ impl Roots for AuthorityTables {
         }
         // Range targets and shared storages of live grants (ADR-018 B.2).
         self.grants.trace(visitor);
+        // The storages of the access queues (ADR-019 I.2).
+        self.access_queues.trace(visitor);
     }
 }
 

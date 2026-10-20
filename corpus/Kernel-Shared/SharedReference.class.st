@@ -4,6 +4,21 @@ mt_core::layout::shared_reference). at: and at:put: are the versioned-cell proto
 SubscriptOutOfBounds before any cell access; the stored value boundary validated first,
 F-34.3-017), readOnly derives a read-only reference to the same storage and is not reversible,
 and a write through a read-only reference fails with OwnershipError before touching contents.
+While a borrow of the storage suspends an access — an exclusive one everyone's but its holder's, a
+read-only one every write —, at: and at:put: signal AccessSuspended before touching contents, the
+OwnershipError of authority present but suspended (§4.14.2, §4.15.6; ADR-019 I.1). The waiting
+forms awaitAt: and awaitAt:put: wait instead (I.2, WS-A9.2): the waiting accesses to one storage
+queue in the order they began waiting — an access no borrow suspends never queues, so the order
+is among waiters only —, the wait is a cancellation point that leaves the access unperformed,
+and the return of a borrow wakes the first waiter, which revalidates and either performs or
+waits again; whatever ends a waiting access passes the turn to the next. The wait ends only when
+the borrows that suspend it have returned, which an ordinary borrow does when its holder
+settles: nothing preempts it, so no progress is promised against a borrower that never settles
+(§4.14.2). A waiting access whose suspending borrow is held by the waiter itself or by one of its
+structured ancestors signals AccessSuspended at once. Inside a transaction the waiting forms
+signal TransactionEffectError for now: their in-attempt form — AccessSuspended at once under the
+same rule, otherwise a retry of the attempt that waits on the borrows themselves — is ADR-019
+I.3's, built by WS-A9 after WS-T1.2's retry.
 Possession is the authority: I pass every boundary keeping my mode (F-34.3-147), a SafeCallable
 may capture me (E-33.6-11), and reflection reaches my two slots only, never a cell (basicAt:
 fails with OwnershipError). I replace the SharedRef of ADR-002: a shared storage has no region.
@@ -36,7 +51,8 @@ SharedReference >> at: index put: anObject [
 	OwnershipError before anything is inspected; an index outside 1..size fails with
 	SubscriptOutOfBounds; a value that is not admissible for repeated sharing — a process-owned
 	identity object, an ordinary block, an owner-bound capability — fails with BoundaryViolation
-	before the cell is touched (F-34.3-017). The cell is unchanged after any failure."
+	before the cell is touched (F-34.3-017); a borrow that suspends the write signals
+	AccessSuspended (ADR-019 I.1). The cell is unchanged after any failure."
 	<primitive: #sharedAtPut>
 	self isReadOnly ifTrue: [ ^ OwnershipError signal: 'the shared reference is read-only' ].
 	(index isInteger and: [ index between: 1 and: self size ]) ifFalse: [ ^ SubscriptOutOfBounds signalFor: index ].
@@ -45,22 +61,34 @@ SharedReference >> at: index put: anObject [
 
 { #category : #'waiting access' }
 SharedReference >> awaitAt: index [
-	"The value of cell index (1-based), as at: reads it, but waiting while a live ordinary grant
-	suspends the read instead of signalling AccessSuspended (spec §4.14.2; ADR-019 I.2): the
-	waiting accesses to one storage proceed in the order they began waiting, and each
-	revalidates when woken. AccessSuspended at once when the waiter or a structured ancestor
-	holds the suspending grant; inside a transaction the transaction's rules apply (I.3)."
+	"The value of cell index (1-based), as at: reads it, but waiting while a live ordinary grant —
+	an exclusive borrow of the storage held by another execution — suspends the read, instead of
+	signalling AccessSuspended (spec §4.14.2; ADR-019 I.2). An index outside 1..size fails with
+	SubscriptOutOfBounds first. The waiting accesses to one storage proceed in the order they
+	began waiting; the wait is a cancellation point, and each access revalidates everything when
+	the borrow's return wakes it, waiting again while a grant still suspends it. AccessSuspended
+	at once when the waiter itself or one of its structured ancestors holds the suspending grant,
+	which cannot return before the waiter settles (F-34.3-217). See the class comment for what
+	the wait does not promise and for transactions."
 	<primitive: #sharedAwaitAt>
-	^ self error: 'SharedReference >> awaitAt: is not available yet (primitive #sharedAwaitAt, ADR-019 I.2; WS-A9.2)'
+	^ SubscriptOutOfBounds signalFor: index
 ]
 
 { #category : #'waiting access' }
 SharedReference >> awaitAt: index put: anObject [
-	"Store anObject into cell index (1-based) as at:put: does — the same checks in the same order
-	—, but waiting while a live ordinary grant suspends the write (spec §4.14.2; ADR-019 I.2).
-	Cancellation while waiting leaves the cell unchanged (F-34.3-218)."
+	"Store anObject into cell index (1-based) and answer it, as at:put: does — a read-only
+	reference fails with OwnershipError, then the bounds with SubscriptOutOfBounds, then an
+	inadmissible value with BoundaryViolation, all before anything waits —, but waiting while a
+	live ordinary grant suspends the write instead of signalling AccessSuspended (spec §4.14.2;
+	ADR-019 I.2): any read-only borrow of the storage, or an exclusive one held by another
+	execution. Waiting writes proceed in the order they began waiting, each revalidated when woken
+	(F-34.3-216); cancellation while waiting leaves the cell unchanged and the borrow unaffected
+	(F-34.3-218); AccessSuspended at once when the writer or a structured ancestor holds the
+	suspending grant (F-34.3-217)."
 	<primitive: #sharedAwaitAtPut>
-	^ self error: 'SharedReference >> awaitAt:put: is not available yet (primitive #sharedAwaitAtPut, ADR-019 I.2; WS-A9.2)'
+	self isReadOnly ifTrue: [ ^ OwnershipError signal: 'the shared reference is read-only' ].
+	(index isInteger and: [ index between: 1 and: self size ]) ifFalse: [ ^ SubscriptOutOfBounds signalFor: index ].
+	^ BoundaryViolation signal: 'the value is not admissible for repeated sharing: only values, shared objects and protocol objects may be stored'
 ]
 
 { #category : #accessing }

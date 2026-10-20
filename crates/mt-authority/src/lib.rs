@@ -92,6 +92,16 @@
 //! verdicts are interim until WS-X1.1 (L.3). Nothing here behaves differently: no attempt exists,
 //! and nothing answers the new fault, resolution or recipient.
 //!
+//! WS-A9.1 (ADR-019 I.1; §4.11.4, §4.15.6) answers [`AccessFault::Suspended`]: the slow path
+//! classifies each refusal of the grant table — `AccessSuspended` when the context's authority is
+//! present and only the live grants that exclude it refuse the access, `OwnershipError` when it
+//! has none — and [`AuthorityTables::shared_access`] answers the suspension for every refusal,
+//! the `SharedReference` being the authority to a storage's cells (the [`grants`] module
+//! documentation states the rule). WS-A9.2 (I.2, I.4; §4.14.2) keeps the waiting forms' queues
+//! here, behind the tables' lock: [`AccessQueues`], one FIFO of [`AccessTicket`]s per storage, the
+//! at-once comparison [`AuthorityTables::suspended_by_ancestry`] and the diagnostics' edge
+//! [`AuthorityTables::access_dependency`].
+//!
 //! Slice WS-T2.1 (ADR-019 D.2–D.6, B.9, A.1; §3.3–3.4, §16.3, §16.5) builds [`tm`]'s bodies over
 //! `SharedStorage` cells: [`tm::Tx`], which borrows an attempt record's age, read version, read
 //! set and redo buffer — transactional reads with the lazy clock and D.3's sample-first extension,
@@ -131,7 +141,10 @@ pub use fresh::{
     AllocationGrantRequest, AllocationLeaseRecord, AllocationRefusal, AllocationRefusalKind,
     DefaultLeaseRecord, FreshHolder, NAMED_SLOTS, NO_FOOTPRINT,
 };
-pub use grants::{Coverage, Delegation, Grant, GrantRefusal, GrantRequest, SlotProbe, Verdict};
+pub use grants::{
+    AccessDependency, AccessQueues, AccessTicket, Coverage, Delegation, Grant, GrantRefusal,
+    GrantRequest, SlotProbe, Verdict,
+};
 pub use mode::{AccessMode, ModeFault, Plain};
 pub use mt_ledger::GrantClass;
 pub use orecs::{StripeCountError, StripeTable};

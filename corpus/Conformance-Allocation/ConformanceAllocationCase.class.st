@@ -53,9 +53,11 @@ ConformanceAllocationCase class >> logEntry: anObject in: aLog [
 { #category : #logs }
 ConformanceAllocationCase class >> faultOf: aBlock [
 	"Evaluate aBlock and answer #ok, or the class name of the authority or boundary error it
-	signalled as a Symbol (#OwnershipError, #BoundaryViolation, #BorrowConflict,
+	signalled as a Symbol (#OwnershipError, #AccessSuspended, #BoundaryViolation, #BorrowConflict,
 	#InvalidFootprint, #ResourceExhausted, #RegionSealed): how a child reports a fault into a log
-	without handing the exception over."
+	without handing the exception over. AccessSuspended, the OwnershipError of authority a live
+	grant suspends (ADR-019 I.1), is caught as an OwnershipError and named apart from missing
+	authority."
 	^ [ aBlock value. #ok ]
 		on: OwnershipError, BoundaryViolation, BorrowConflict, InvalidFootprint, ResourceExhausted, RegionSealed
 		do: [ :e | e return: e class name asSymbol ]

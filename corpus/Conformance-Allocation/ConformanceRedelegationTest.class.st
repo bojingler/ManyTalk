@@ -653,8 +653,9 @@ ConformanceRedelegationTest >> testOwnerExcludedUntilOutermostReturn [
 	lease; a descendant builds a node, which consolidates into the root's lease when it
 	returns; the root installs it in the owner's slot and returns that borrow (its first
 	#leaseReturned). The owner then reads the slot — its own again — but faults on the node, read
-	and write, while the root still holds; released, the root returns its lease with its
-	settlement, and the owner reaches the node."
+	and write, while the root still holds — AccessSuspended: the owner's authority is present and
+	the root's live lease suspends it (ADR-019 I.1) —; released, the root returns its lease with
+	its settlement, and the owner reaches the node."
 	region := OwnedRegion create.
 	existing := region allocateDuring: [ Array new: 1 ].
 	range := region registerRangeOf: existing from: 1 length: 1.
@@ -682,7 +683,7 @@ ConformanceRedelegationTest >> testOwnerExcludedUntilOutermostReturn [
 		self log: (existing at: 1) payload in: log.
 		(existing at: 1) payload: #owner.
 		self log: (existing at: 1) payload in: log ].
-	self assert: #(#OwnershipError #OwnershipError #descendant #owner) equals: (self entriesOf: log)
+	self assert: #(#AccessSuspended #AccessSuspended #descendant #owner) equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -749,8 +750,9 @@ ConformanceRedelegationTest >> testCancelTreeWhileDescendantsHold [
 	owner; §10.5, §10.8 (ADR-018 B.6, C.4, D.3, E.4-E.6). Order cancelTreeWhileDescendantsHold: the
 	owner lends a root child one slot of its Array with a lease; the root installs its
 	node there and returns that borrow, then grows a child, which grows a grandchild, each under
-	fromLease: and linking its node into its parent's. The owner finds the root's node faulting and
-	its body fails: the scope cancels the root and the cancellation travels down; the script holds
+	fromLease: and linking its node into its parent's. The owner finds the root's node faulting
+	(AccessSuspended, its authority suspended by the root's live lease; ADR-019 I.1) and its body
+	fails: the scope cancels the root and the cancellation travels down; the script holds
 	the grandchild in its cleanup while a watcher sees no lease returned and the child and the root
 	waiting in their joins. Released, the grandchild returns first (the watcher's bound
 	#leaseReturned), then the child, then the root — their cleanups and #leaseReturned passes
@@ -802,7 +804,7 @@ ConformanceRedelegationTest >> testCancelTreeWhileDescendantsHold [
 		self log: (existing at: 1) payload in: log.
 		self log: (existing at: 1) link payload in: log.
 		self log: (existing at: 1) link link payload in: log ].
-	self assert: #(#OwnershipError true true true #root #child #grandchild) equals: (self entriesOf: log)
+	self assert: #(#AccessSuspended true true true #root #child #grandchild) equals: (self entriesOf: log)
 ]
 
 { #category : #tests }

@@ -18,7 +18,7 @@ text = "transactional lexical mutation followed by abort"
 source = "spec/foundation_specification.md:8302"
 stage = 5
 tests = ["Conformance-Transactions.ConformanceRollbackTest>>testLexicalAndOwnedMutationAbortedByAnError"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-003"
@@ -90,7 +90,7 @@ text = "reflection across rollback"
 source = "spec/foundation_specification.md:8310"
 stage = 5
 tests = ["Conformance-Transactions.ConformanceRollbackTest>>testReflectiveWritesAreRolledBack"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-011"
@@ -1061,7 +1061,7 @@ text = "an ordinary access suspended by an ordinary grant signaling `AccessSuspe
 source = "spec/foundation_specification.md:8423"
 stage = 5
 tests = ["Conformance-SharedAccess.ConformanceSuspendedAccessTest>>testASuspendedAccessIsAnOwnershipErrorOfItsOwnKind", "Conformance-SharedAccess.ConformanceSuspendedAccessTest>>testAWriteUnderAReadOnlyBorrowIsSuspended"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-216"
@@ -1070,7 +1070,7 @@ text = "a waiting shared-storage write suspended by an ordinary read-only borrow
 source = "spec/foundation_specification.md:8424"
 stage = 5
 tests = ["Conformance-SharedAccess.ConformanceSuspendedAccessTest>>testAWaiterRevalidatesAndWaitsAgainForANewBorrow", "Conformance-SharedAccess.ConformanceSuspendedAccessTest>>testWaitingWritesProceedInTheOrderTheyBeganWaiting"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-217"
@@ -1079,7 +1079,7 @@ text = "a waiting access whose suspending grant is held by the waiting execution
 source = "spec/foundation_specification.md:8425"
 stage = 5
 tests = ["Conformance-SharedAccess.ConformanceSuspendedAccessTest>>testAWaiterHoldingTheSuspendingGrantFailsAtOnce"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-218"
@@ -1088,7 +1088,7 @@ text = "cancellation of a waiting access leaving the slot unchanged and the susp
 source = "spec/foundation_specification.md:8426"
 stage = 5
 tests = ["Conformance-SharedAccess.ConformanceSuspendedAccessTest>>testACancelledWaitingWriteLeavesTheCellAndTheHolderAlone"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-224"

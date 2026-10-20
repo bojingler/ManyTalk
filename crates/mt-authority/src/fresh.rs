@@ -368,6 +368,35 @@ impl AuthorityTables {
         }
     }
 
+    /// Whether `ctx` is a live fresh-storage holder of `sub` or of one of its ancestors (ADR-019
+    /// I.1): the walk of [`live_fresh_holder`](Self::live_fresh_holder) with every live holder
+    /// that `ctx` is not passed over, as if its lease had ended and consolidated (C.4) — the
+    /// fresh-storage authority the context keeps when the rule removes the grants that exclude
+    /// it. The issuer of a redelegated lease, for one, regains the storage of its descendant's at
+    /// the descendant's return, so its alias into it is suspended, not missing (§4.22.6). One map
+    /// lookup while no lease and no default lease lives; it walks only for a refused access.
+    pub(crate) fn holds_fresh_in_chain(&self, ctx: &AuthorityContext, sub: SubdivisionId) -> bool {
+        if self.fresh.leases.is_empty() && self.fresh.live_defaults.load(Ordering::Acquire) == 0 {
+            return false;
+        }
+        let mut at = Some(sub);
+        while let Some(s) = at {
+            let Some(record) = self.subdivision(s.tag()) else {
+                return false;
+            };
+            let holder = match record.kind {
+                SubdivisionKind::Fresh(lease) => Some(FreshHolder::Lease(lease)),
+                SubdivisionKind::Default(pid) => Some(FreshHolder::Default(pid)),
+                _ => None,
+            };
+            if holder.is_some_and(|holder| self.holds_fresh(ctx, holder)) {
+                return true;
+            }
+            at = record.parent;
+        }
+        false
+    }
+
     /// Whether `ctx` completes `object` (tagged `tag`, identity hash `hash`) in its own fresh
     /// storage (ADR-018 C.8, §4.21.4: an allocation lease "does not change value-construction
     /// semantics"): a live allocation lease of the context — or its default allocation lease
@@ -1217,8 +1246,8 @@ mod tests {
             );
             assert_eq!(
                 w.t.verdict(&owner, fresh.tag(), op),
-                Err(AccessFault::Ownership),
-                "the destination owner is excluded while the lease lives"
+                Err(AccessFault::Suspended),
+                "the destination owner is excluded while the lease lives: suspended (ADR-019 I.1)"
             );
             assert_eq!(
                 w.t.verdict(&holder(8, &[l]), fresh.tag(), op),
@@ -1447,7 +1476,13 @@ mod tests {
         );
         assert_eq!(
             t.verdict(&turn, fresh.tag(), Access::Read),
-            Err(AccessFault::Ownership)
+            Err(AccessFault::Suspended),
+            "the turn owns the destination: its authority is suspended (ADR-019 I.1)"
+        );
+        assert_eq!(
+            t.verdict(&plain, fresh.tag(), Access::Read),
+            Err(AccessFault::Ownership),
+            "the same pid outside the turn has none"
         );
     }
 
@@ -1631,7 +1666,10 @@ mod tests {
         // subdivision admits its own holder alone — the issuer is excluded from its descendants'
         // storage, a descendant from its issuer's and a sibling from a sibling's —; a returned
         // descendant's storage consolidates into its issuer's, and only the outermost return gives
-        // the destination owner the whole surviving footprint.
+        // the destination owner the whole surviving footprint. ADR-019 I.1 tells the exclusions
+        // apart: the issuer and the owner, who regain the storage when the leases beneath them
+        // return, are suspended (AccessSuspended); a descendant and a sibling, who never would,
+        // have no authority (OwnershipError).
         let mut w = world();
         let owner = w.owner.clone();
         let (l1, f1) = w
@@ -1659,15 +1697,21 @@ mod tests {
                 .iter()
                 .all(|&op| w.t.verdict(ctx, f.tag(), op).is_ok())
         };
-        let excluded = |w: &World, ctx: &AuthorityContext, f: SubdivisionId| {
+        let refused = |w: &World, ctx: &AuthorityContext, f: SubdivisionId, fault| {
             [Access::Read, Access::Write]
                 .iter()
-                .all(|&op| w.t.verdict(ctx, f.tag(), op) == Err(AccessFault::Ownership))
+                .all(|&op| w.t.verdict(ctx, f.tag(), op) == Err(fault))
+        };
+        let excluded = |w: &World, ctx: &AuthorityContext, f: SubdivisionId| {
+            refused(w, ctx, f, AccessFault::Ownership)
+        };
+        let suspended = |w: &World, ctx: &AuthorityContext, f: SubdivisionId| {
+            refused(w, ctx, f, AccessFault::Suspended)
         };
         assert!(admits(&w, &b, f1) && admits(&w, &g, f2) && admits(&w, &s, f3));
         assert!(
-            excluded(&w, &b, f2),
-            "the issuer is excluded from a live descendant's storage"
+            suspended(&w, &b, f2),
+            "the issuer is excluded from a live descendant's storage, which it regains at its return"
         );
         assert!(
             excluded(&w, &g, f1),
@@ -1678,7 +1722,7 @@ mod tests {
             "siblings exclude each other"
         );
         for f in [f1, f2, f3] {
-            assert!(excluded(&w, &owner, f));
+            assert!(suspended(&w, &owner, f));
         }
         // The descendant returns: its storage consolidates into its issuer's lease.
         {
@@ -1691,7 +1735,7 @@ mod tests {
         );
         assert!(excluded(&w, &g, f2) && excluded(&w, &s, f2));
         assert!(
-            excluded(&w, &owner, f2),
+            suspended(&w, &owner, f2),
             "the owner waits for the outermost return"
         );
         assert_eq!(w.t.fresh_storage_of(f2.tag()).map(|(l, _)| l), Some(l1));
@@ -1946,6 +1990,33 @@ mod tests {
                 "nor the other"
             );
         }
+        // ADR-019 I.1 (F-34.3-136): the builder's alias into a range it lent is suspended — its
+        // allocation lease is its authority there —, and so is the destination owner's into the
+        // live lease's storage; a worker beyond its own range has no authority at all.
+        let class = |w: &World, ctx: &AuthorityContext, first, len| {
+            w.t.verdict_at(ctx, f1.tag(), Access::Write, || {
+                Some(SlotProbe {
+                    target: buffer,
+                    hash,
+                    first,
+                    len,
+                    named: false,
+                })
+            })
+        };
+        assert_eq!(class(&w, &b, 1, 1), Err(AccessFault::Suspended));
+        assert_eq!(
+            class(&w, &b, 0, 6),
+            Err(AccessFault::Suspended),
+            "a bulk access over a lent slot"
+        );
+        assert_eq!(class(&w, &owner, 4, 1), Err(AccessFault::Suspended));
+        assert_eq!(
+            class(&w, &worker8, 3, 1),
+            Err(AccessFault::Ownership),
+            "beyond the worker's range"
+        );
+        assert_eq!(class(&w, &worker9, 0, 1), Err(AccessFault::Ownership));
         // Release: never while lent, nor by another process; an unlent one goes.
         assert_eq!(
             w.t.release_temporary(&b, ranges[0]),
@@ -2118,8 +2189,8 @@ mod tests {
             assert_eq!(w.t.verdict(&child, sub.tag(), op), Ok(Verdict::Owner));
             assert_eq!(
                 w.t.verdict(&w.owner, sub.tag(), op),
-                Err(AccessFault::Ownership),
-                "the destination's owner is excluded until the child settles"
+                Err(AccessFault::Suspended),
+                "the destination's owner is excluded until the child settles (ADR-019 I.1)"
             );
             assert_eq!(
                 w.t.verdict(&sibling, sub.tag(), op),
@@ -2192,7 +2263,9 @@ mod tests {
     fn default_leases_nest_and_consolidate_into_their_invokers() {
         // A9.1, C.4 (§4.22.1, §4.22.5–4.22.6): a grandchild's default lease hangs beneath its
         // invoker's; while both live each holder alone reaches its own storage, the grandchild's
-        // consolidates into the child's when it ends, and the whole into the region at last.
+        // consolidates into the child's when it ends, and the whole into the region at last. The
+        // child, who regains the grandchild's storage then, is suspended meanwhile (ADR-019
+        // I.1); the grandchild has no authority over the child's.
         let mut w = world();
         let root = w.root;
         let c = default_sub(&mut w, 7, root);
@@ -2204,7 +2277,7 @@ mod tests {
         );
         assert_eq!(
             w.t.verdict(&child, g.tag(), Access::Read),
-            Err(AccessFault::Ownership)
+            Err(AccessFault::Suspended)
         );
         assert_eq!(
             w.t.verdict(&grandchild, c.tag(), Access::Read),
@@ -2222,7 +2295,7 @@ mod tests {
         );
         assert_eq!(
             w.t.verdict(&w.owner, g.tag(), Access::Read),
-            Err(AccessFault::Ownership),
+            Err(AccessFault::Suspended),
             "the child's lease still excludes the owner"
         );
         w.t.end_default(Pid(7));

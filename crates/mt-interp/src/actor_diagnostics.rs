@@ -4,16 +4,21 @@
 //! Wait-chain inspection is implementation diagnostics: it answers counts, pids, actor names and
 //! the logical kind of every wait, never actor contents or a resumable context, and it resolves
 //! nothing (§31.1). Known edges — a request to an actor, an independent child's future, a
-//! transfer claim on a producer, mailbox capacity — are followed to the process the wait depends
-//! on; a wait the runtime cannot follow (a service, a sleep, a checkpoint, a lease) is an edge
-//! marked unknown, where the chain ends. A chain is a cycle when it returns to a process or an
-//! actor already on it: A's turn waits for a request to B whose active turn waits for a request
-//! queued behind A's turn (§15.9.1). The computation reads the scheduler and the ledger and
-//! allocates nothing on the heap, so the parallel executor runs it inside a world stop.
+//! transfer claim on a producer, mailbox capacity, a structured operation's first unsettled
+//! member, and a waiting shared-storage access (ADR-019 I.4: to a holder of an ordinary grant
+//! that suspends it, preferring one that waits itself, or to the head of its queue when it waits
+//! only for its turn) — are followed to the process the wait depends on; a wait the runtime
+//! cannot follow (a service, a sleep, a checkpoint, a lease) is an edge marked unknown, where the
+//! chain ends. A chain is a cycle when it returns to a process or an actor already on it: A's
+//! turn waits for a request to B whose active turn waits for a request queued behind A's turn
+//! (§15.9.1), or a waiting access's holder waits for the waiter's future. The computation reads
+//! the scheduler, the ledger and the authority tables and allocates nothing on the heap, so the
+//! parallel executor runs it inside a world stop.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use mt_authority::{AccessDependency, SharedTables};
 use mt_core::layout::actor_message;
 use mt_core::{ActorId, ChildIdx, Oop, Pid, Tag};
 use mt_heap::Heap;
@@ -79,14 +84,15 @@ pub struct WaitChain {
     pub cycle: bool,
 }
 
-/// The edge of a parked process (no heap allocation; the ledger's locks are taken one at a
-/// time).
+/// The edge of a parked process (no heap allocation; the ledger's locks and the tables' are taken
+/// one at a time). `waiting` holds the parked processes' pids: a waiting access's edge goes to a
+/// holder among them when it can, so that a chain goes on through it.
 fn wait_edge(
     ledger: &Ledger,
+    tables: &SharedTables,
     heap: &Heap,
-    pid: Pid,
-    reason: WaitReason,
-    actor: Option<ActorId>,
+    (pid, reason, actor): (Pid, WaitReason, Option<ActorId>),
+    waiting: &HashSet<u64>,
 ) -> WaitEdge {
     let mut edge = WaitEdge {
         pid,
@@ -123,10 +129,26 @@ fn wait_edge(
                 edge.known = true;
             }
         }
-        // A lease return is followed from WS-A6 on (ADR-018 J); a waiting access to the holders
-        // of the grants that suspend it from WS-A9.2 on (ADR-019 I.4).
+        // A waiting shared-storage access (ADR-019 I.4; §31): a known edge to a holder of an
+        // ordinary grant that suspends it, or to the head of its queue when it only waits for
+        // its turn.
+        WaitReason::Access(queue) => match tables.read().access_dependency(queue, pid) {
+            AccessDependency::Holders(holders) => {
+                edge.target_pid = holders
+                    .iter()
+                    .copied()
+                    .find(|h| waiting.contains(&h.0))
+                    .or_else(|| holders.first().copied());
+                edge.known = edge.target_pid.is_some();
+            }
+            AccessDependency::Behind(head) => {
+                edge.target_pid = Some(head);
+                edge.known = true;
+            }
+            AccessDependency::Unknown => {}
+        },
+        // A lease return is followed from WS-A6 on (ADR-018 J).
         WaitReason::Lease(_)
-        | WaitReason::Access(_)
         | WaitReason::Checkpoint(_)
         | WaitReason::Service(_)
         | WaitReason::Sleep(_) => {}
@@ -179,12 +201,19 @@ fn request_edge(ledger: &Ledger, heap: &Heap, edge: &mut WaitEdge, target: Actor
 /// The wait chains of the parked processes (§31.1; ADR-017 F.2): one from every waiting process
 /// no other waits on (a chain's head), then one through every cycle — each process on one
 /// chain. Allocates nothing on the heap; under the parallel executor the caller stops the world
-/// first, so the edges are one consistent snapshot.
-pub fn wait_chains(ledger: &Ledger, sched: &Scheduler, heap: &Heap) -> Vec<WaitChain> {
-    let edges: Vec<WaitEdge> = sched
-        .wait_edges()
+/// first, so the edges are one consistent snapshot. `tables` are the session's authority tables,
+/// whose access queues and grants a waiting access's edge is read from (ADR-019 I.4).
+pub fn wait_chains(
+    ledger: &Ledger,
+    sched: &Scheduler,
+    tables: &SharedTables,
+    heap: &Heap,
+) -> Vec<WaitChain> {
+    let parked = sched.wait_edges();
+    let waiting: HashSet<u64> = parked.iter().map(|(pid, ..)| pid.0).collect();
+    let edges: Vec<WaitEdge> = parked
         .into_iter()
-        .map(|(pid, reason, actor)| wait_edge(ledger, heap, pid, reason, actor))
+        .map(|parked| wait_edge(ledger, tables, heap, parked, &waiting))
         .collect();
     let by_pid: HashMap<u64, usize> = edges
         .iter()
@@ -261,7 +290,12 @@ fn text(heap: &Heap, oop: Oop) -> Option<String> {
 /// The actor terms of a deadlock report (ADR-017 F.2): every chain that involves an actor, as
 /// "actor 'A' (turn 12) waits for #ping to 'B' (active, turn 15); actor 'B' (turn 15) waits for
 /// #pong to 'A' (queued behind turn 12) (cycle)". `None` when no chain does. Allocation-free.
-pub fn describe_actor_waits(ledger: &Ledger, sched: &Scheduler, heap: &Heap) -> Option<String> {
+pub fn describe_actor_waits(
+    ledger: &Ledger,
+    sched: &Scheduler,
+    tables: &SharedTables,
+    heap: &Heap,
+) -> Option<String> {
     let name = |aid: ActorId| -> String {
         let found = ledger.with_actor(aid, |r| (r.name, r.reference));
         match found {
@@ -280,7 +314,7 @@ pub fn describe_actor_waits(ledger: &Ledger, sched: &Scheduler, heap: &Heap) -> 
     let turn =
         |pid: Option<Pid>| pid.map_or_else(|| "no turn".to_owned(), |p| format!("turn {}", p.0));
     let mut parts = Vec::new();
-    for chain in wait_chains(ledger, sched, heap) {
+    for chain in wait_chains(ledger, sched, tables, heap) {
         if !chain
             .edges
             .iter()
@@ -452,9 +486,10 @@ pub fn prim_wait_chains(
 ) -> Out {
     let ledger = Arc::clone(&interp.ledger);
     let sched = Arc::clone(&interp.sched);
+    let tables = Arc::clone(&interp.authority);
     let chains = {
         let stop = interp.stop_world(heap, process);
-        wait_chains(&ledger, &sched, &stop)
+        wait_chains(&ledger, &sched, &tables, &stop)
     };
     let mark = interp.scratch.len();
     // The Symbols first (each an allocation, so a GC point), rooted in the scratch holder. The

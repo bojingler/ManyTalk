@@ -12,7 +12,9 @@ them and never migrate to an ancestor (§4.23.6).
   aliases'), order builderAliasDuringRangeBorrow: while two workers hold the two ranges, the
   builder's aliases into them fault — through the object and through a holder node — while the
   storage outside the ranges stays the builder's; each range comes back with its worker's
-  lease (#leaseReturned), R-4.23.9-01's shape.
+  lease (#leaseReturned), R-4.23.9-01's shape. The builder's faults are AccessSuspended — its
+  allocation lease is its authority, the workers' leases suspend it —, a worker's beyond its
+  own range OwnershipError (ADR-019 I.1).
 - F-34.3-137 ('allocation-lease consolidation not preserving descendant temporary descriptors'):
   a descendant's descriptors are invalid once its lease returned, a borrow of them is refused,
   and the builder describes the consolidated storage anew under its own lease.
@@ -29,7 +31,8 @@ Class {
 
 { #category : #probing }
 ConformanceTemporaryFootprintTest class >> valueOrFault: aBlock [
-	"aBlock's value, or the name of the authority or boundary error it signalled as a Symbol."
+	"aBlock's value, or the name of the authority or boundary error it signalled as a Symbol
+	(#AccessSuspended for an OwnershipError of suspended authority, ADR-019 I.1)."
 	^ [ aBlock value ]
 		on: OwnershipError, BoundaryViolation
 		do: [ :e | e return: e class name asSymbol ]
@@ -188,7 +191,9 @@ ConformanceTemporaryFootprintTest >> testBuilderAliasDuringRangeBorrow [
 	worker writes its range and settles; once its lease has returned (#leaseReturned) the builder
 	reads #b in slot 5 while slot 2 still faults, and writes slot 7. The first worker then faults
 	on slot 4, no longer lent to anyone but the builder, and on slot 8, and writes its own range;
-	after the join the builder reaches every slot: #a #a #a #b #b #b #builder #builder."
+	after the join the builder reaches every slot: #a #a #a #b #b #b #builder #builder. The
+	builder's faults are AccessSuspended, the first worker's OwnershipError (§4.23.5 'the issuing
+	builder's overlapping access is suspended'; ADR-019 I.1)."
 	region := OwnedRegion create.
 	log := self newLog.
 	script := ScheduleScript named: #builderAliasDuringRangeBorrow.
@@ -207,7 +212,7 @@ ConformanceTemporaryFootprintTest >> testBuilderAliasDuringRangeBorrow [
 				under: (AllocationRequest into: region named: #growth).
 			scope join ] ].
 	self
-		assert: #(#OwnershipError #OwnershipError #OwnershipError #builder #OwnershipError #b #OwnershipError #builder #OwnershipError #OwnershipError #a true)
+		assert: #(#AccessSuspended #AccessSuspended #AccessSuspended #builder #AccessSuspended #b #AccessSuspended #builder #OwnershipError #OwnershipError #a true)
 		equals: (self entriesOf: log)
 ]
 

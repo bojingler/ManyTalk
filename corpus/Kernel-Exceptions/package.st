@@ -6,6 +6,6 @@ BlockClosure handler methods on:do:, ensure: and ifCurtailed:. Escape schemas ar
 class headers (#escapeSchema); built-in exceptions declare trusted schemas with typed delivery.
 Any class may declare an export projection (#exportProjection), which a schema field of kind
 #projection uses; the kernel collections and streams have built-in ones. AccessSuspended (stage
-5, ADR-019 I.1; slice M5.0) is the OwnershipError of authority suspended by a live ordinary
-grant."
+5, ADR-019 I.1; slice M5.0, signalled since WS-A9.1) is the OwnershipError of authority suspended
+by a live ordinary grant."
 Package { #name : #'Kernel-Exceptions', #requires : [ #'Kernel-Closures' ] }

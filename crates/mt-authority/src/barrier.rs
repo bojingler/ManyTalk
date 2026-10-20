@@ -68,12 +68,15 @@ pub enum AccessFault {
     /// A store into shared storage (region 0) of a value that may not be shared (§4.9, §7;
     /// ADR-011 E.3): the corpus signals `BoundaryViolation`; nothing was stored.
     Boundary(Violation),
-    /// Authority present but suspended by a live ordinary grant (§4.11.3, §4.15.6; ADR-019 I.1):
-    /// the access would be admitted with every live ordinary grant removed — the owner's or a
-    /// holder's alias into a footprint lent exclusively to another holder, a write under a
+    /// Authority present but suspended by a live ordinary grant (§4.11.3–4.11.4, §4.15.6;
+    /// ADR-019 I.1): the access would be admitted were the live ordinary grants that exclude the
+    /// context removed — the owner's or a holder's alias into a footprint lent exclusively to
+    /// another holder, the owner's alias into another holder's fresh storage, a write under a
     /// read-only grant, an access to a `SharedStorage` a grant suspends. The interpreter signals
     /// `AccessSuspended`, a subclass of `OwnershipError` that every `OwnershipError` handler
-    /// receives (F-34.3-215). Declared by slice M5.0; the verdicts that answer it are WS-A9.1's.
+    /// receives (F-34.3-215). Declared by slice M5.0; since WS-A9.1 the slow path classifies
+    /// every refusal of the grant table by the rule (`AuthorityTables::verdict_at`, the `grants`
+    /// module documentation), and `AuthorityTables::shared_access` answers it for every refusal.
     Suspended,
     /// The access is refused inside a transaction's attempt before effect (§16.6; ADR-019 H.1's
     /// staged limitations, R): the interpreter signals `TransactionEffectError` with this text,
@@ -285,8 +288,9 @@ fn barrier_miss(
 /// Runs the slow path for `tag` and `op` inline (for primitives, which are not dispatch-bound):
 /// `Ok` after a refill, or the fault. A check by tag alone cannot honour what a bulk write under
 /// a lease must do per stored reference (ADR-018 B.4 step 5), nor decide for storage with live
-/// range grants (step 4), so both answer `OwnershipError` here: primitives that hold the object
-/// use [`resolve_object`].
+/// range grants (step 4), so both refuse here — the first with `OwnershipError`, the second
+/// classified as every refusal of the grant table is (ADR-019 I.1: the owner's is
+/// `AccessSuspended`): primitives that hold the object use [`resolve_object`].
 pub fn resolve(
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
@@ -1119,8 +1123,8 @@ mod tests {
         child.leases.push(lease);
         assert_eq!(
             read_slot_resolving(&mut Plain, &tables, &mut owner, &heap, lent, 0),
-            Err(AccessFault::Ownership),
-            "the owner's retained alias faults (§4.15.6)"
+            Err(AccessFault::Suspended),
+            "the owner's retained alias faults, its authority suspended (§4.15.6; ADR-019 I.1)"
         );
         assert_eq!(
             read_slot_resolving(&mut Plain, &tables, &mut owner, &heap, kept, 0),
@@ -1272,9 +1276,10 @@ mod tests {
             Ok(())
         );
         assert!(!owner.permits(tag, Access::Read) && !owner.permits(tag, Access::Write));
+        // The owner over a lent slot: its authority suspended (ADR-019 I.1).
         assert_eq!(
             read_slot(&mut Plain, &tables, &mut owner, &heap, array, 1),
-            Err(Denied::Fault(AccessFault::Ownership))
+            Err(Denied::Fault(AccessFault::Suspended))
         );
         assert_eq!(
             read_slot(&mut Plain, &tables, &mut owner, &heap, other, 1),
@@ -1287,16 +1292,16 @@ mod tests {
         );
         assert_eq!(
             read_byte(&mut Plain, &tables, &mut owner, &heap, bytes, 1),
-            Err(Denied::Fault(AccessFault::Ownership))
+            Err(Denied::Fault(AccessFault::Suspended))
         );
         assert_eq!(
             read_bytes(&mut Plain, &tables, &mut owner, &heap, bytes),
-            Err(Denied::Fault(AccessFault::Ownership)),
+            Err(Denied::Fault(AccessFault::Suspended)),
             "a whole-object read over a lent byte"
         );
         assert_eq!(
             resolve_object(&tables, &mut owner, &heap, array, Access::Read),
-            Err(AccessFault::Ownership)
+            Err(AccessFault::Suspended)
         );
         assert_eq!(
             resolve_object(&tables, &mut owner, &heap, other, Access::Read),
@@ -1304,8 +1309,8 @@ mod tests {
         );
         assert_eq!(
             resolve(&tables, &mut owner, tag, Access::Read),
-            Err(AccessFault::Ownership),
-            "never decided by tag alone"
+            Err(AccessFault::Suspended),
+            "never decided by tag alone: refused, the owner's authority suspended"
         );
         // The holder: the lent slots only, writes validated.
         assert_eq!(

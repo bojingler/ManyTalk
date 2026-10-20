@@ -1440,6 +1440,49 @@ impl Ledger {
         owned
     }
 
+    /// The structured parent of the execution `pid` (Foundation §4.14.2's "structured
+    /// ancestors"; ADR-019 I.2, F-34.3-217): the owner of the live task scope one of whose forks
+    /// it is, or of the live collection or reduction whose pid block holds it. `None` for an
+    /// execution without one — a root process, an independent child, an actor's turn — and once
+    /// its scope record is freed, which happens only after the member has settled. Walks the
+    /// live scope records under the slab's lock; allocates nothing.
+    pub fn structured_parent(&self, pid: Pid) -> Option<Pid> {
+        let scopes = lock(&self.scopes);
+        for slot in scopes.slab.live_slots() {
+            let Some((_, record)) = scopes.slab.entry_at(slot) else {
+                continue;
+            };
+            let member = match record.kind {
+                ScopeKind::Forks => record.members.contains(&pid),
+                _ => pid.0.wrapping_sub(record.base_pid.0) < u64::from(record.count),
+            };
+            if member {
+                return Some(record.owner);
+            }
+        }
+        None
+    }
+
+    /// `pid` and its structured ancestors, nearest first (ADR-019 I.2): what a waiting access's
+    /// at-once rule compares the holders of its suspending grants with — "held by the waiting
+    /// execution or by one of its structured ancestors" (§4.14.2), whose grants cannot return
+    /// before it settles. A fork's parent is its scope's owner, an invocation's its operation's
+    /// owner, recursively ([`structured_parent`](Self::structured_parent)); the chain never
+    /// repeats a pid. Allocates the answer (a waiting access computes it before it queues, never
+    /// in settlement).
+    pub fn structured_ancestry(&self, pid: Pid) -> Vec<Pid> {
+        let mut chain = vec![pid];
+        let mut at = pid;
+        while let Some(parent) = self.structured_parent(at) {
+            if chain.contains(&parent) {
+                break;
+            }
+            chain.push(parent);
+            at = parent;
+        }
+        chain
+    }
+
     /// Live scope records (`ledgerCounts`' `scopes`, `RuntimeDiagnostics scopes`).
     pub fn scope_count(&self) -> u32 {
         lock(&self.scopes).slab.len() as u32
@@ -1634,6 +1677,82 @@ mod tests {
         leases: 0,
         scopes: 1,
     };
+
+    #[test]
+    fn the_structured_ancestry_climbs_scopes_and_operations_to_their_owners() {
+        // ADR-019 I.2 (F-34.3-217; §4.14.2): root 7 forks 20 and 21 in a task scope; fork 20 runs
+        // a collection of three invocations (pids 100–102), and invocation 101 forks 30 in a
+        // scope of its own. 30's ancestry is 30, 101, 20, 7; a sibling is not an ancestor; an
+        // execution without a structured parent — the root, an independent child — is its own
+        // whole ancestry. A freed record ends the chain where it was.
+        let ledger = Ledger::new(Capacities::default());
+        let child = |pid: u64, owner: u64, scope: ScopeIdx| crate::ChildInit {
+            pid: Pid(pid),
+            handle: Oop::NULL,
+            requested: ledger.scope_word(scope).unwrap(),
+            hash: 0,
+            id: None,
+            pool: mt_core::PoolId::DEFAULT,
+            base_priority: 1,
+            control_principal: Pid(owner),
+            result_mode: crate::ResultMode::Repeated,
+            parent: None,
+            actor: None,
+        };
+        let forks = |owner: u64| ScopeInit {
+            owner: Pid(owner),
+            base_pid: Pid(0),
+            ..init(ScopeKind::Forks, Topology::default())
+        };
+        let mut reservation = ledger
+            .reserve(Plan {
+                children: 3,
+                scopes: 3,
+                ..Plan::default()
+            })
+            .unwrap();
+        let root_scope = ledger.accept_scope(&mut reservation, forks(7));
+        for pid in [20, 21] {
+            ledger
+                .accept_fork(&mut reservation, root_scope, child(pid, 7, root_scope))
+                .unwrap();
+        }
+        ledger.accept_scope(
+            &mut reservation,
+            ScopeInit {
+                owner: Pid(20),
+                ..init(ScopeKind::Collect, Topology::collection(3))
+            },
+        );
+        let inner = ledger.accept_scope(&mut reservation, forks(101));
+        ledger
+            .accept_fork(&mut reservation, inner, child(30, 101, inner))
+            .unwrap();
+        drop(reservation);
+        assert_eq!(
+            ledger.structured_ancestry(Pid(30)),
+            vec![Pid(30), Pid(101), Pid(20), Pid(7)]
+        );
+        assert_eq!(ledger.structured_parent(Pid(102)), Some(Pid(20)));
+        assert_eq!(
+            ledger.structured_parent(Pid(103)),
+            None,
+            "beyond the pid block"
+        );
+        assert_eq!(
+            ledger.structured_ancestry(Pid(21)),
+            vec![Pid(21), Pid(7)],
+            "a sibling's ancestry is not the other's"
+        );
+        assert_eq!(ledger.structured_ancestry(Pid(7)), vec![Pid(7)], "the root");
+        assert_eq!(
+            ledger.structured_ancestry(Pid(55)),
+            vec![Pid(55)],
+            "an independent child"
+        );
+        ledger.free_scope(inner);
+        assert_eq!(ledger.structured_ancestry(Pid(30)), vec![Pid(30)]);
+    }
 
     #[test]
     fn a_collections_successes_settle_without_the_lock_and_the_last_records() {

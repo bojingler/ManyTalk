@@ -2708,3 +2708,68 @@ in six before the change and passes since, and the test passed 40 release runs i
 dates from M2 and was harmless until attempts ran on several workers. The three test pools
 (`executor.rs`, `transactions.rs`, `tx_rows.rs`) skip the join while their thread panics, so such
 a test fails instead of hanging.
+
+
+## Implementation notes (WS-A9.1 and WS-A9.2, 2026-10-20)
+
+Slice A9.1 classifies the grant table's refusals (I.1): a refusal is `AccessFault::Suspended`
+when the context's authority is present — ownership or the active turn, a lease of its context, a
+fresh-storage lease it holds — and `AccessFault::Ownership` otherwise; every refusal by
+`shared_access` is a suspension, and `sharedAt` and `sharedAtPut` signal `AccessSuspended`. The
+stage-4 comparisons that observe a suspension moved to `#AccessSuspended`, with their
+`stage4-plan.toml` assertions, and the stage-4 gate kept all 188 rows. Slice A9.2 builds the
+waiting forms (I.2, I.4): `AccessQueues` in the authority tables, one FIFO per storage behind the
+tables' lock, keyed by the storage's oop and traced as a root; `Ledger::structured_ancestry` for
+the at-once rule; `sharedAwaitAt` and `sharedAwaitAtPut` (`mt_facilities::shared::await_in`)
+validate, then decide under the tables' write lock to perform the access, to signal
+`AccessSuspended` at once, or to queue it — an `AccessWait` frame below the `Resend` frame,
+`#awaitParked`, a park on `WaitReason::Access` —; `Interpreter::return_lease` wakes the queue's
+head under the lock; the frame's allocation-free drop hook (`mt_process::AccessExit`) passes the
+turn on every exit, and `Executor::settle` calls `leave_access_waits` at a fatal end; `waitChains`
+follows the `#access` edge to the suspending grants' holders. F-34.3-215 to F-34.3-218 pass.
+
+Where the record left room:
+
+- **I.1's rule** is read as removing the grants that exclude the context while keeping its own
+  leases: removing those too would make a holder's access through a part it lent on, and
+  F-34.3-136's builder, look like missing authority.
+- By that rule F-34.3-019, which I.1's list does not name, compares with `#AccessSuspended`, and
+  F-34.3-020 moves only in part: the borrower's own write under its read-only lease stays
+  `OwnershipError`, since its authority there is read-only.
+- Two suspensions the list does not name: a read-only sub-lease holder writing through a
+  read-write reference, and the owner under the tag-only check of a subdivision with range
+  grants.
+- Transaction-local grants are not told apart yet (WS-A9.3).
+- A return wakes the queue's head unconditionally rather than skipping a ticket whose process no
+  longer waits: the head revalidates, and the scheduler's `wake_pending` covers a head that is
+  running. A hold at `#awaitParked` is flagged per ticket, so a spurious wake arrives there again.
+- A queued access writes after `#awaitBeforeAccess` without arriving at
+  `#sharedWriteBeforeAcceptance`; an access that never queued behaves exactly as `at:put:`.
+- Inside an attempt both waiting forms signal `TransactionEffectError` until the in-attempt form
+  (I.3) follows WS-T1.2; a process its host steps outside the scheduler gets `AccessSuspended` at
+  once.
+- The ancestry query lives in `mt-ledger`'s `scopes.rs`, the comparison in the tables, the wake in
+  `Interpreter::return_lease`. `Process` gains `access_exit` (cleared by `rearm`) and the
+  `AccessExit` trait; `describe_actor_waits` and `wait_chains` take the tables; no `step_native`
+  arm was needed.
+- A failed revalidation cannot be produced from Smalltalk at stage 5, so its exit is tested in Rust
+  by editing the waiter's stack, as is the fatal end's; both tests fail when their exit stops
+  passing the turn.
+
+For WS-T1.2: the in-attempt form replaces `await_in`'s `process.txn.is_some()` branch —
+`AccessSuspended` at once through `suspended_by_ancestry`, otherwise a retry with
+`RetryWait::Grants` over `suspending_grants` —, and `mode_failed` still needs its conflict arm.
+For WS-A9.3: reuse `WaitReason::Access`, the `AccessWait` frame and `access_dependency` for
+external waits on transaction-local grants, which still need their own classification.
+
+**Verification.** `scripts/check.sh` green on each slice and on the final tree; the suite 916, 886
+and 30 after A9.1 and 922, 892 and 30 after A9.2 (base 915, 885, 30), and after merging main and
+unskipping WS-D5's six tests 973, 898 and 75, under each executor with identical per-test outcomes;
+the new tests under `MANYTALK_GC_STRESS` 17 and 3 in both executors, in debug builds at 17 over 10
+to 20 seeds, and over 100 to 200 seeds of each executor, `Conformance-SharedAccess` over seeds
+1..300 of each; the stage-4 gate on the A9.1 tree and on the final tree with all 188 rows, every
+test over 200 seeds. At the merge (integrator), after WS-T1.1: 1000 SUnit tests, 931 passing and 69
+skipped, under each executor; the stage-4 gate's 188 rows passing; `Conformance-SharedAccess`,
+`AwaitAccessTest`, `BorrowTest`, `PrimitiveBarrierTest`, `TransactionTest`, `HandOverTest` and
+`Conformance-Transactions` over 100 parallel seeds; F-34.3-002 and F-34.3-010 (WS-T1.1's) and
+F-34.3-215 to F-34.3-218 recorded as passing.

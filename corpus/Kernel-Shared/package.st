@@ -13,6 +13,8 @@ Processor yield polling until a wait primitive for shared cells exists.
 
 From stage 5 (ADR-019; slice M5.0 declares, the streams build): SharedReference >> awaitAt: and
 awaitAt:put:, the waiting forms of at: and at:put: under a suspending ordinary grant (§4.14.2;
-WS-A9.2), and SharedRegion, a shared region of ordinary objects whose every slot is a shared
-location (§4.14.5; WS-A9.4); their primitives fail into their method bodies until then."
+built by WS-A9.2: a FIFO queue per storage, woken at the borrow's return, no progress promised
+against a borrower that never settles; inside a transaction TransactionEffectError until
+ADR-019 I.3), and SharedRegion, a shared region of ordinary objects whose every slot is a shared
+location (§4.14.5; WS-A9.4), whose primitives fail into their method bodies until then."
 Package { #name : #'Kernel-Shared', #requires : [ #'Kernel-Exceptions', #'Kernel-Collections' ] }

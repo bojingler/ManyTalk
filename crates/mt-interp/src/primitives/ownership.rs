@@ -1512,6 +1512,13 @@ impl Interpreter {
     /// parent's, and is freed. Allocates nothing and stops no world (§27.6.8): a return only
     /// restores authority, and a restored verdict was never cached as a denial. The returning
     /// holder flushes its own caches (an explicit return; a settled holder has none).
+    ///
+    /// The return of a grant over a `SharedStorage` wakes the head of the storage's access queue
+    /// (ADR-019 I.2; ADR-018 B.6 as amended), read under the write lock that removes the grant —
+    /// the lock a waiting access holds while it checks the grants and queues, so no wake is lost
+    /// — and woken once the storage's marks are restored: the head revalidates and performs, or
+    /// waits again for a grant that still suspends it. Allocation-free: the head's ticket was
+    /// secured when it queued.
     pub fn return_lease(&self, lease: LeaseIdx) -> LeaseReturn {
         let _zone = NoAllocZone::enter();
         match self.ledger.begin_lease_return(lease) {
@@ -1519,7 +1526,18 @@ impl Interpreter {
             ReturnStep::Wait(child) => return LeaseReturn::Wait(child),
             ReturnStep::Ready => {}
         }
-        let removed = self.authority.write().remove_grant(lease);
+        let (removed, head) = {
+            let mut tables = self.authority.write();
+            let removed = tables.remove_grant(lease);
+            let head = match &removed {
+                Some(grant) => match grant.coverage {
+                    Coverage::SharedCells { storage } => tables.access_queue_head(storage),
+                    _ => None,
+                },
+                None => None,
+            };
+            (removed, head)
+        };
         // A shared storage's marks are restored without a stop: nobody else reached its cells
         // (B.5, B.6); the grant's storage is a root of the tables until here.
         if let Some(grant) = removed
@@ -1530,6 +1548,9 @@ impl Interpreter {
             } else {
                 cells::return_read_only(&self.shared_heap, storage);
             }
+        }
+        if let Some(pid) = head {
+            self.sched.wake(pid);
         }
         if self
             .ledger

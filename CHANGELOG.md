@@ -8,6 +8,20 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-A9.2, the waiting forms (2026-10-20; ADR-019 I.2, I.4; §4.14.2, §31):
+  `SharedReference >> awaitAt:` and `awaitAt:put:` wait while a borrow suspends them, queued in
+  the order they began waiting, woken at the borrow's return to revalidate and perform or wait
+  again, the turn passing on at every exit, `AccessSuspended` at once when the waiter or a
+  structured ancestor holds the grant; `RuntimeDiagnostics processes` reports `#access` and
+  `waitChains` follows the wait to the borrower (F-34.3-216 to F-34.3-218); inside a transaction
+  they signal `TransactionEffectError` until I.3.
+
+- M5 slice WS-A9.1, `AccessSuspended` (2026-10-20; ADR-019 I.1, Q.3; §4.11.4, §4.15.6, D23): an
+  access whose authority a live ordinary grant suspends signals `AccessSuspended`, the
+  `OwnershipError` refinement every `OwnershipError` handler receives, while missing authority
+  stays `OwnershipError`; the stage-4 comparisons that observe a suspended access (F-34.3-018 to
+  F-34.3-020, -098, -104, -136, -165, -170, -204) and their plan assertions name it.
+
 - M5 slice WS-T1.1, attempts over owner-only state (2026-10-20; ADR-019 B, C, R): `Transaction
   atomic:` — entry and flattened nesting, `exec::step`, `send` and the native frames' steps generic
   over the access mode (`Plain`, `InAttempt`), the undo log of owned slots, units, older contexts

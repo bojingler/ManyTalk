@@ -836,7 +836,13 @@ the attempt's own allocations told by its chunks, the entry checkpoint, the comm
 return and of every valid transfer out, the abort of an `Error` (through `mt-tx`'s interim hooks)
 and of a cancellation, a fatal end rolled back by its settlement, an allocation-free rollback, the
 chunks attached per quantum — while writes to region 0 and to `SharedStorage` cells inside an
-attempt are refused before effect until WS-T2.2 and WS-T1.2.
+attempt are refused before effect until WS-T2.2 and WS-T1.2. WS-A9.1 (2026-10-20): an access whose
+authority a live ordinary grant suspends signals `AccessSuspended`, the `OwnershipError` refinement,
+while missing authority stays `OwnershipError` (ADR-019 I.1), and the stage-4 tests that observe a
+suspended access compare with it, the stage-4 counts unchanged. WS-A9.2 (2026-10-20): `awaitAt:` and
+`awaitAt:put:` wait in the storage's FIFO queue for the suspending borrow's return, the turn passing
+on at every exit, and the diagnostics follow the wait to the borrower (ADR-019 I.2, I.4); their
+in-attempt form (I.3) follows WS-T1.2.
 
 ### M6 Closed parallel transactions
 

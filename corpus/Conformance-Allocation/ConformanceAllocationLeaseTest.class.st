@@ -27,13 +27,16 @@ AllocationRequest private where the child must allocate privately (privateSlotPl
 - F-34.3-098 and F-34.3-099 (interleavings ownerReadsInstalledFreshNode and
   siblingReadsInstalledFreshNode): once the child returned its slot borrow (#leaseReturned) but
   not its lease, the owner, and a sibling with a read-only borrow of the slot, read the installed
-  reference and fault on the node's contents (§4.21.5, §4.21.7).
+  reference and fault on the node's contents (§4.21.5, §4.21.7) — the owner with
+  AccessSuspended, its authority over its region suspended by the live lease, the sibling with
+  OwnershipError, having none (ADR-019 I.1).
 - F-34.3-100: a read-only whole-region grant forbids growth into the region, an exclusive one
   admits it for its own holder only (§4.21.6; BorrowConflict for a live grant, B.3 step 1).
 - F-34.3-101: failure and cancellation after an insertion keep the inserted node (§4.21.8).
 - F-34.3-104 (interleaving cancelledChildHoldsLeaseInCleanup): a child cancelled by a failing
   sibling keeps its allocation lease through its ensure: block; the owner faults on the fresh
-  node until the cleanup ends and the lease returns (§4.21.3, §4.21.8, §4.16.2).
+  node (AccessSuspended) until the cleanup ends and the lease returns (§4.21.3, §4.21.8,
+  §4.16.2).
 
 Written by WS-D4 (round 1) as skeletons; every test runs since WS-F3.6 (ADR-018 N)."
 Class {
@@ -471,7 +474,8 @@ ConformanceAllocationLeaseTest >> testOwnerReadsAnInstalledFreshNodeButNotItsCon
 	fresh node into the borrowed slot and returns the slot borrow explicitly (#leaseReturned, its
 	first arrival there), keeping its allocation lease; the owner, held until then, reads the
 	installed reference from its own slot and faults reading and writing the node
-	(OwnershipError); released, the child settles, its lease returns, and the owner reads the very
+	(AccessSuspended: the owner's authority over its region is present, the live lease suspends
+	it; ADR-019 I.1); released, the child settles, its lease returns, and the owner reads the very
 	node."
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
@@ -501,8 +505,8 @@ ConformanceAllocationLeaseTest >> testOwnerReadsAnInstalledFreshNodeButNotItsCon
 			Checkpoint reach: #ownerLooks.
 			seen := slots at: 1.
 			self assert: (seen isKindOf: ConformanceGraphNode).
-			self assert: #OwnershipError equals: (self class faultOf: [ seen payload ]).
-			self assert: #OwnershipError equals: (self class faultOf: [ seen payload: #ownerWrites ]).
+			self assert: #AccessSuspended equals: (self class faultOf: [ seen payload ]).
+			self assert: #AccessSuspended equals: (self class faultOf: [ seen payload: #ownerWrites ]).
 			Checkpoint reach: #ownerLooked.
 			scope join.
 			self assert: #installed equals: installer value.
@@ -730,7 +734,8 @@ ConformanceAllocationLeaseTest >> testACancelledChildKeepsItsLeaseThroughItsClea
 	polls; a sibling, held until the installation (#holderInstalled), fails, which cancels the
 	holder; the holder's ensure: block is held at #cleanupRuns. Meanwhile its allocation lease is
 	still live (the ledger's lease count above the baseline) and the owner, reading the installed
-	node from its own slot, faults on it (OwnershipError). Released, the cleanup ends, the lease
+	node from its own slot, faults on it (AccessSuspended, its authority suspended by the live
+	lease; ADR-019 I.1). Released, the cleanup ends, the lease
 	returns, and the join delivers the sibling's failure with the cancellation incorporated; then
 	the owner reads the node and the lease count is back to the baseline."
 	region := OwnedRegion create.
@@ -767,7 +772,7 @@ ConformanceAllocationLeaseTest >> testACancelledChildKeepsItsLeaseThroughItsClea
 			self waitUntil: [ self isProcessNamed: 'holder104' waitingOn: #checkpoint ].
 			seen := slots at: 1.
 			self assert: self liveLeases > baseLeases.
-			self assert: #OwnershipError equals: (self class faultOf: [ seen payload ]).
+			self assert: #AccessSuspended equals: (self class faultOf: [ seen payload ]).
 			Checkpoint reach: #ownerLooked.
 			failure := [ scope join. nil ] on: ScopeFailure do: [ :e | e return: e ].
 			self assert: 1 equals: failure failures size.
