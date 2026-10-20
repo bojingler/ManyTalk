@@ -82,24 +82,52 @@ pub fn exception_retry_using(
     )))
 }
 
-/// `Exception >> primResume:`. A reconstructed exception (`Interpreter::non_resumable`,
-/// ADR-011 F.3) has no resumption authority: `ProtectedSemanticsError` (F-34.3-185).
+/// `Exception >> primResume:` and, by arity, `Exception >> primRefuseIfReconstructed` (ADR-019
+/// L.5). A reconstructed exception has no resumption authority, so both signal before any effect,
+/// by the kind its record carries (`Interpreter::non_resumable_kind`): `TransactionBoundaryError`
+/// for one reconstructed at a transaction's abort boundary — the signal point it would resume
+/// was discarded with the attempt (§18.3) — and `ProtectedSemanticsError` for one reconstructed
+/// from a failure description (ADR-011 F.3; F-34.3-185). A `TransactionFailure` (exactly that
+/// class) without a record is of the boundary kind by its class: the runtime creates it only at
+/// an abort boundary — the descriptive delivery, the reservation delivered under exhaustion,
+/// which therefore needs no record and so no allocation (L.6–L.7). Otherwise `primResume:`
+/// resumes and `primRefuseIfReconstructed` fails into its body, which answers nil:
+/// `Exception >> resume:` sends it before it consults `isResumable`, so resuming an `Error`
+/// reconstructed at a boundary reports the boundary rather than its non-resumability.
 pub fn exception_resume(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let value = call.arg(process, 0);
     let receiver = call.receiver(process);
-    if interp.is_non_resumable(receiver) {
+    let kind = interp.non_resumable_kind(receiver).or_else(|| {
+        interp
+            .is_instance_of_well_known(
+                heap,
+                receiver,
+                mt_core::layout::well_known_classes::TRANSACTION_FAILURE,
+            )
+            .then_some(crate::NonResumable::Boundary)
+    });
+    if let Some(kind) = kind {
+        let (class, message) = match kind {
+            crate::NonResumable::Boundary => (
+                crate::placeholders::global_names::TRANSACTION_BOUNDARY_ERROR,
+                "an exception reconstructed at a transaction's abort boundary cannot be resumed: its signal point was discarded with the aborted attempt",
+            ),
+            crate::NonResumable::Reconstructed => (
+                crate::placeholders::global_names::PROTECTED_SEMANTICS_ERROR,
+                "a reconstructed exception cannot be resumed",
+            ),
+        };
         process.stack.truncate(call.base - 1);
         return Ok(
             match interp.signal_named(
                 heap,
                 process,
-                crate::placeholders::global_names::PROTECTED_SEMANTICS_ERROR,
-                "a reconstructed exception cannot be resumed",
+                class,
+                message,
                 mt_process::FaultCompletion::PushValue,
             ) {
                 Some(step) => PrimResult::Control(step),
@@ -107,6 +135,10 @@ pub fn exception_resume(
             },
         );
     }
+    if call.arity == 0 {
+        return Ok(PrimResult::Fail);
+    }
+    let value = call.arg(process, 0);
     let Some(activation) = process.find_handler(receiver) else {
         return Ok(PrimResult::Fail);
     };

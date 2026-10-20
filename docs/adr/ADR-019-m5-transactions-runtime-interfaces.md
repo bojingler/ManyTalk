@@ -2862,3 +2862,80 @@ interleaving packages over 100 reference seeds, no seed failing; the release run
 `shared_cells`, `tx_rows`, `transactions` and `executor` green; F-34.3-008, F-34.3-009,
 F-34.3-014, F-34.3-090, F-34.3-124, F-34.3-155, F-34.3-195, F-34.3-198 and R-17.2-01 recorded as
 passing.
+
+
+## Implementation notes (WS-X1.1, 2026-10-20)
+
+Slice WS-X1.1 replaces WS-T1.1's interim `TxHooks` bodies with L.3–L.7. `mt_tx::export` holds the
+three hooks: `reserve_failure` with the reuse rule (a held reservation whose tag is the one
+`Interpreter::runtime_tag` answers now) after the fault hook `(BeforeCompoundAcceptance,
+Reporting, AttemptEntry)`; `export`, which arms the reservation — its tag Symbol and its `origin`,
+decided by `Interpreter::is_error`'s class test — and then runs the trusted encoder with
+`Recipient::AbortBoundary`; and `reconstruct`, a typed delivery as a fresh instance of the
+schema's class recorded `NonResumable::Boundary`, every other one as a `TransactionFailure`, and
+under exhaustion the armed reservation finished without allocating. `mt-authority`'s `boundary.rs`
+gives `Recipient::AbortBoundary` its body: an object the attempt allocated (`Heap::attempt_of`)
+fails with the new `Violation::DiscardedAllocation`, a completed value from the attempt is walked
+into, and outside the chunks the receiving domain's own storage passes as for `Recipient::Owner`,
+without the walk descending and without marking an escape. `mt-facilities`' encoder places every
+allocation of an export outside the attempt's chunks (`Placement`), copies values the attempt
+built out of them (bounded by `payload_nodes` and `MAX_DEPTH`, descriptive past the bound), reads
+the fields of an exception in region 0 through the attempt's mode (`Encoded::Retry` on a
+conflict), and `reconstruct_in` tells descriptive, unsupported and exhausted deliveries apart.
+`TransactionFailure` gains its escape schema, `messageText`, `isExhaustion` and `defaultAction`
+(L.6), and `Exception >> resume:` asks the runtime before `isResumable` (L.5).
+
+Where the record left room:
+
+- **L.3's verdicts** sit in `boundary.rs`'s `classify` (WS-A9's file): they must hold for every
+  node the walk visits, an embedded reference included.
+- **Conservatively**, an ordinary block, a `Context` and an owner-bound handle are refused at the
+  abort boundary even when the receiving domain owns them, as for every recipient, and storage the
+  process reaches through a borrow or a default allocation lease is not the receiving domain's own:
+  such a payload is delivered descriptively.
+- **L.5.** A `TransactionFailure` (exactly that class) is of the boundary kind by its class, without
+  a record in the weak table: the runtime creates one only at an abort boundary, so delivering the
+  reservation allocates nothing. Only typed reconstructions take a record, in a second weak table
+  (`World::boundary_non_resumable`).
+- **O.** The registry keeps its 225 rows: `Exception >> primRefuseIfReconstructed` is a second
+  method on the primitive `exceptionResume`, told apart by its arity. Resuming an `Error`
+  reconstructed from a future's failure therefore signals `ProtectedSemanticsError` (F-34.3-185)
+  where it signalled "not resumable" before, since the runtime is asked before `isResumable`.
+- **L.3, L.7.** The boundary carries one oop across the rollback, so the export arms the reservation
+  before the rollback; the boundary's calls are unchanged.
+- **L.6.** `messageText` is the tag Symbol itself; the reason `#unsupported` marks a typed
+  description whose schema names no class a reconstruction could establish.
+- WS-D5's `ConformanceTransactionExhaustionTest >> abortUnderInjectionAt:` read the owned cell after
+  the follow-up transaction had written `#later` into it; it reads both cells right after the abort
+  now, its assertions unchanged.
+- **The retry leg** (L.3's failed extension): an export answering `Export::Retry` retries the
+  attempt through WS-T1.2's transition and the next attempt's export delivers. A read failing
+  inside the export cannot occur yet: the export reads no `SharedStorage` cell, and the region-0
+  fields it reads are plain loads until WS-T2.2.
+
+For WS-T1.3: B.10's code-epoch comparison at the export is one line in `mt_tx::export::export`
+answering `Export::Retry`; an exception that is not an `Error` crosses with the `origin`
+`#nonError` without a change here; `Compiler evaluate:` inside an attempt — possible until the gate
+refuses it — interns Symbols into the attempt's chunks through `mt-boot`'s live heap, so an abort
+leaves the symbol table referring into discarded chunks. For WS-T1.4: the export's trusted stores
+into objects outside the chunks while the attempt is attached are bookkeeping stores. For WS-X1.2
+and WS-A9.4: projections already allocate outside the chunks and copy values out, but read plainly;
+the fields of shared-region objects belong in `Encoder::field`.
+
+**Verification.** `scripts/check.sh` green on the slice and on its merge with `main` (8232aec,
+WS-T1.2); 1020 SUnit tests, 967 passing and 53 skipped, under each executor with identical
+per-test outcomes (base 1011, 954, 57), and in the fault-injection build 1020, 1003 and 17 (base
+1011, 984, 27) — `--filter Conformance-Exhaustion --filter Example29` 23 of 23 (base 20, 3
+skipped), `--filter Conformance-Schemas` 17 of 18 (base 12, 6 skipped); the new tests, the rows and
+the touched suites under `MANYTALK_GC_STRESS` 1 and 7 in debug builds of both executors; 100
+reference and 100 parallel seeds in both builds; the parallel export tests 20 release runs in 20.
+At the merge (integrator), with `main` unmoved since the slice merged it: the same counts under each
+executor and in the fault-injection build; the stage-4 gate's 188 rows passing; the transaction,
+schema and safe-callable packages, `TransactionFailureTest`, `TransactionTest`,
+`TransactionLitmusTest`, `ExportProjectionTest`, `ReferenceFreeValueTest`, `HandOverTest` and
+`FailureDescriptionTest` over 100 parallel seeds, `Conformance-Exhaustion`, `Example29` and
+`Conformance-Schemas` over 100 parallel seeds of the fault-injection build, and the transaction
+packages over 100 reference seeds, no seed failing; the release runs of `hooks`, `abort_export`,
+`transaction_export`, `transactions`, `executor`, `tx_stress`, `shared_cells` and `tx_rows` green.
+Rows recorded as passing: F-34.3-055, F-34.3-056, F-34.3-057, F-34.3-156, F-34.3-180, F-34.3-181,
+F-34.3-184, F-34.3-196 and X-27.6.10-03.

@@ -6,8 +6,8 @@ and commits, a Warning's text reaches the Transcript at the commit and not at al
 (F-34.3-229) —; and a Warning an inner handler forwards with pass, outer or signal crossing the
 boundary, aborting the transaction and reaching the outside handler as a fresh, non-resumable
 reconstruction, whose retry runs a new transaction (F-34.3-230). Skeletons of WS-D5's round 1:
-F-34.3-196 skips until WS-X1.1 (export and reconstruction), F-34.3-229 until WS-T1.3 (the
-boundary's interception with the Transcript's deferral), F-34.3-230 until both."
+F-34.3-196 runs since WS-X1.1 (export and reconstruction); F-34.3-229 and F-34.3-230 skip until
+WS-T1.3 (the boundary's interception with the Transcript's deferral, and the forwarding)."
 Class {
 	#name : #ConformanceAbortBoundaryTest,
 	#superclass : #ConformanceTransactionCase,
@@ -82,7 +82,6 @@ ConformanceAbortBoundaryTest >> testAnExceptionFromAnInScopeEnsureReplacesTheCro
 	ConformanceCleanupFailure. E2 reaches the boundary and replaces the transfer: the outside
 	handler receives E2 reconstructed — its class and its text, never E1's —, every write is
 	discarded, and the outer ensure:, which runs after the rollback, finds the restored state."
-	self skip: 'needs WS-X1.1 (ADR-019 R)'.
 	pair := ConformanceTransactionalPair left: #entry right: #entry.
 	outerSaw := nil.
 	caught := [ [ Transaction atomic: [
@@ -167,7 +166,7 @@ ConformanceAbortBoundaryTest >> testAWarningForwardedWithPassCrossesTheBoundary 
 	"§34.3 'a Warning forwarded by a handler within a transaction aborting the transaction and
 	reaching an outside handler as a non-resumable reconstruction' (§18.1 as revised, §18.2–18.3;
 	ADR-019 L.1, L.4, L.5), the inner handler forwarding with pass: see assertForwardedWarning:."
-	self skip: 'needs WS-T1.3, WS-X1.1 (ADR-019 R)'.
+	self skip: 'needs WS-T1.3 (ADR-019 R)'.
 	self assertForwardedWarning: (self forwardWarningWith: [ :w | w pass ])
 ]
 
@@ -177,7 +176,7 @@ ConformanceAbortBoundaryTest >> testAWarningForwardedWithOuterCrossesTheBoundary
 	"§34.3 the same, the inner handler forwarding with outer (ADR-019 L.1: the search continues
 	from the handler's on:do: frame and reaches the marker with the handler activation above
 	the boundary): see assertForwardedWarning:."
-	self skip: 'needs WS-T1.3, WS-X1.1 (ADR-019 R)'.
+	self skip: 'needs WS-T1.3 (ADR-019 R)'.
 	self assertForwardedWarning: (self forwardWarningWith: [ :w | w outer ])
 ]
 
@@ -188,6 +187,6 @@ ConformanceAbortBoundaryTest >> testAWarningForwardedWithSignalCrossesTheBoundar
 	(ADR-019 L.1: the search starts from the top of the stack and, finding no other inner
 	handler, reaches the marker with the exception's handler activation above the boundary):
 	see assertForwardedWarning:."
-	self skip: 'needs WS-T1.3, WS-X1.1 (ADR-019 R)'.
+	self skip: 'needs WS-T1.3 (ADR-019 R)'.
 	self assertForwardedWarning: (self forwardWarningWith: [ :w | w signal ])
 ]

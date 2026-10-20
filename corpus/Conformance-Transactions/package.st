@@ -24,8 +24,8 @@ every checkpoint, so scripts bind arrivals by occurrence (ADR-018 I). The interl
 ScheduleScript named after its order, binding the runtime-internal checkpoints of ADR-019 P.
 
 WS-D5 wrote them in its round 1 (ADR-019 R) as the specification demands; each skipped until the
-slices it names merged. Those of WS-T1.1 (attempts over owner-only state) and of WS-T1.2 with
-WS-T2.1 (TL2 over SharedStorage cells inside attempts and the retry) run; the others skip until
-WS-T1.3 (the effect gate, the boundary's interception of Warning and Notification and the
-Transcript's deferral) and WS-X1.1 (failure export and reconstruction)."
+slices it names merged. Those of WS-T1.1 (attempts over owner-only state), of WS-T1.2 with
+WS-T2.1 (TL2 over SharedStorage cells inside attempts and the retry) and of WS-X1.1 (failure
+export and reconstruction) run; the others skip until WS-T1.3 (the effect gate, the boundary's
+interception of Warning and Notification and the Transcript's deferral)."
 Package { #name : #'Conformance-Transactions', #requires : [ #SUnit, #'Kernel-Transactions', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Transfer' ] }

@@ -847,9 +847,17 @@ in-attempt form (I.3) follows WS-T1.2. Slice WS-T1.2 (2026-10-20): inside an att
 commit — and a failed commit or a read that cannot be made consistent retries the attempt
 internally, its frames dropped without their cleanups, at a retry point that is a cancellation
 point and backs off (ADR-019 B.6, B.9, D.3–D.5), so that the retry rows of stage 5 run. Slice
-WS-A9.2b (2026-10-20): inside an attempt `awaitAt:` and `awaitAt:put:` under a borrow roll the
-attempt back to wait at its retry point, outside the storage's FIFO, and re-execute it at the
-borrow's return (ADR-019 I.3).
+WS-X1.1 (2026-10-20) replaced WS-T1.1's interim hooks with the failure export of ADR-019 L.3–L.7:
+the trusted encoder with `Recipient::AbortBoundary` refuses every identity object the aborted
+attempt allocated, also embedded in a value, copies out the values it built and allocates the
+description outside its chunks; a typed description is reconstructed fresh, anything else arrives
+as a `TransactionFailure` with its tag, reason and origin, whose default action ends the process
+only for an `Error`; resuming either signals `TransactionBoundaryError`; and when reporting cannot
+allocate, the `TransactionFailure` reserved at the entry is delivered, filled without allocating
+(F-34.3-055 to F-34.3-057, F-34.3-156, F-34.3-180, F-34.3-181, F-34.3-184, F-34.3-196 and
+X-27.6.10-03 pass; F-34.3-187 waits for WS-T1.3's gate). Slice WS-A9.2b (2026-10-20): inside an
+attempt `awaitAt:` and `awaitAt:put:` under a borrow roll the attempt back to wait at its retry
+point, outside the storage's FIFO, and re-execute it at the borrow's return (ADR-019 I.3).
 
 ### M6 Closed parallel transactions
 
