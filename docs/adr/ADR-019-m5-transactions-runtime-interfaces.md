@@ -714,7 +714,8 @@ objects as well as shared regions'.
   other shared location but a `SharedStorage` cell keeps its orec in the striped table at the
   default 2¹⁸: slots of region-0 objects, of shared regions' objects, and class-side `var` slots,
   which the fallback does not cover and which measure like striped bindings (2.47 ns with 16
-  readers).
+  readers). The owner confirmed the same day that class-side `var` slots stay striped ("Owner
+  decisions", item 7).
 - Hook 1's padding of hot class-side state onto a line of its own follows only if the measurement
   shows false sharing. WS-T2.0's probe shows it for writers whose locations share a line — 12 ns
   to 1.4 µs per write instead of 2.4 ns, for neighbouring inline cells and for an object's
@@ -2202,7 +2203,9 @@ accessors (L.6).
 6. **The reserved failure pool** (open question 6): L.7 as proposed.
 7. **The orec layout** (open question 7): the striped table, subject to WS-T2.0's measurement,
    with the inline orec for `var` bindings as the fallback (D.1). The measurement took the
-   fallback the same day (Evidence).
+   fallback the same day (Evidence). Asked whether class-side `var` slots, which the fallback does
+   not cover, should take an inline orec too, the owner kept them in the striped table, the
+   integrator's recommendation: only test fixtures declare such state.
 8. **Services inside transactions** (open question 8): `afterCommit:`, the `Transcript`
    deferring through it (H.4).
 9. **Exceptions at the abort boundary** (open question 9). The owner proposed a combination of
