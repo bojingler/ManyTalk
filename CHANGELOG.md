@@ -8,6 +8,17 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-T1.1, attempts over owner-only state (2026-10-20; ADR-019 B, C, R): `Transaction
+  atomic:` — entry and flattened nesting, `exec::step`, `send` and the native frames' steps generic
+  over the access mode (`Plain`, `InAttempt`), the undo log of owned slots, units, older contexts
+  and reflective stores with its 64-entry filter, the attempt's own allocations told by its
+  chunks' ranges, the entry checkpoint, the commit of a normal return and of every valid transfer
+  out, the abort of an `Error` and of a cancellation, a fatal end rolled back by its settlement,
+  an allocation-free rollback with quota credits, the chunks attached per quantum and runtime
+  metadata allocated outside the attempt — with `mt-tx`'s interim export hooks, region-0 and
+  `SharedStorage`-cell writes refused inside attempts until WS-T2.2 and WS-T1.2, `TransactionTest`
+  and `HandOverTest`'s attempt case.
+
 - WS-D5 round 1, the stage-5 plan and every row's test (2026-10-20; ADR-019 Q, R;
   docs/conformance.md "Stage 5 plan"): `conformance/stage5-plan.toml` plans the 39 stage-5 rows (26
   `sunit`, 10 `interleaving`, 2 `fault-injection`, 1 `rust-harness`); the new packages
@@ -1487,6 +1498,12 @@ once 0.1.0 is cut at milestone M7.
   under a sequential plan — use the fixed tree; F-34.3-070 keeps its tree test.
 
 ### Fixed
+
+- Workers opening allocation chunks at the same time could append them to the chunk table out
+  of address order, while the collector looks an object's chunk up by halves: with transaction
+  attempts on several workers, a collection met an object "in no chunk" and stopped. A worker
+  now bumps the space and appends its chunk as one step under the table's lock (found at the
+  merge of M5's slice WS-T1.1; ADR-006 hook 11).
 
 - Mixed numeric comparisons converted their other operand to a Float, so `(1/3) >
   0.3333333333333333` answered false although the two are not equal, `Float infinity > (2

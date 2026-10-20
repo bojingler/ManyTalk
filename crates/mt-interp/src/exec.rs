@@ -1,8 +1,19 @@
 //! The bytecode loop: one instruction per `step`, every slot access through the barrier,
 //! safepoints at sends and backward jumps (cancellation delivery), special-selector fast paths
 //! with ordinary-send fallback.
+//!
+//! **Generic over the access mode** (ADR-019 C.1; slice WS-T1.1): `step` and `exec` are
+//! instantiated once per [`Mode`] — `mt_authority::Plain` and `transactions::InAttempt` — and
+//! hand the barrier the mode's access (`M::access(&mut process.attempt)`), which in `Plain` is a
+//! unit struct and costs nothing. A send is `Interpreter::send_in::<M>`, a native frame's step
+//! `Interpreter::step_native::<M>`. Inside an attempt (`M::IN_ATTEMPT`, a constant) the arms
+//! that the attempt alone needs run: a store into an older `Context` is undo-logged (C.3), and a
+//! class-side `var` slot's store is refused before effect as region 0 is in round 1 (ADR-019 R).
+//! Temporaries of the running frame need nothing: inside an attempt it is always one of the
+//! attempt's own frames, which a rollback discards (C.3).
 
-use mt_authority::{AccessFault, Denied, Plain, read_slot, write_slot};
+use mt_authority::tm::Location;
+use mt_authority::{AccessFault, AccessMode, Denied, read_slot, write_slot};
 use mt_bytecode::layout::{block, method};
 use mt_bytecode::{Instruction, SpecialSelector};
 use mt_core::Oop;
@@ -12,6 +23,7 @@ use mt_process::{FaultCompletion, FrameKind, Pending, Process, ProcessState};
 
 use crate::blocks::HomeStatus;
 use crate::runtime::{require, rt_bytes, rt_int, rt_slot, special};
+use crate::transactions::{Mode, REGION_ZERO_STAGED};
 use crate::{Interpreter, Step, VmError};
 
 /// How an instruction ended.
@@ -29,8 +41,12 @@ enum Exec {
     Control(Step),
 }
 
-/// One bytecode, or one native-frame transition.
-pub(crate) fn step(interp: &mut Interpreter, heap: &mut Heap, process: &mut Process) -> Step {
+/// One bytecode, or one native-frame transition, in mode `M` (ADR-019 C.1).
+pub(crate) fn step<M: Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+) -> Step {
     process.steps += 1;
     match process.state {
         ProcessState::Finished(v) => return Step::Done(v),
@@ -41,7 +57,7 @@ pub(crate) fn step(interp: &mut Interpreter, heap: &mut Heap, process: &mut Proc
         return Step::Error(VmError::NotRunnable);
     };
     if let FrameKind::Native(kind) = process.frames[fi].kind {
-        return interp.step_native(heap, process, fi, kind);
+        return interp.step_native::<M>(heap, process, fi, kind);
     }
     let (bytecodes, pc) = (process.frames[fi].bytecodes, process.frames[fi].pc as usize);
     let (instruction, next) =
@@ -51,7 +67,7 @@ pub(crate) fn step(interp: &mut Interpreter, heap: &mut Heap, process: &mut Proc
             Err(e) => return Step::Error(e),
         };
     process.frames[fi].pc = next as u32;
-    match exec(interp, heap, process, fi, instruction) {
+    match exec::<M>(interp, heap, process, fi, instruction) {
         Exec::Next => {}
         Exec::Retry => process.frames[fi].pc = pc as u32,
         Exec::Attention => {
@@ -98,7 +114,7 @@ fn peek(process: &Process) -> Result<Oop, VmError> {
     process.stack.last().copied().ok_or(VmError::StackUnderflow)
 }
 
-fn exec(
+fn exec<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -109,14 +125,15 @@ fn exec(
     let frame = process.frames[fi];
     let result: Result<Exec, VmError> = (|| match instruction {
         I::PushReceiverVariable(n) => {
-            match read_slot(
-                &mut Plain,
+            let accessed = read_slot(
+                &mut M::access(&mut process.attempt),
                 &interp.authority,
                 &mut process.authority,
                 heap,
                 frame.receiver,
                 n as usize,
-            ) {
+            );
+            match accessed {
                 Ok(v) => {
                     process.stack.push(v);
                     Ok(Exec::Next)
@@ -159,14 +176,15 @@ fn exec(
         }
         I::PushGlobal(n) => {
             let binding = rt_slot(heap, frame.code, method::LITERALS_START + n as usize)?;
-            match read_slot(
-                &mut Plain,
+            let accessed = read_slot(
+                &mut M::access(&mut process.attempt),
                 &interp.authority,
                 &mut process.authority,
                 heap,
                 binding,
                 global_binding::VALUE,
-            ) {
+            );
+            match accessed {
                 Ok(v) => {
                     process.stack.push(v);
                     Ok(Exec::Next)
@@ -204,17 +222,17 @@ fn exec(
         I::StoreReceiverVariable(n) | I::PopStoreReceiverVariable(n) => {
             let pops = matches!(instruction, I::PopStoreReceiverVariable(_));
             let value = peek(process)?;
-            match write_slot(
-                &mut Plain,
+            let accessed = write_slot(
+                &mut M::access(&mut process.attempt),
                 &interp.authority,
                 &mut process.authority,
                 heap,
                 frame.receiver,
                 n as usize,
                 value,
-            ) {
+            );
+            match accessed {
                 Ok(()) => {
-                    interp.epoch_store_hook(frame.epoch);
                     if pops {
                         process.stack.pop();
                     }
@@ -254,10 +272,23 @@ fn exec(
                                 FaultCompletion::Discard,
                             )));
                         }
+                        // Inside an attempt a class-side `var` slot is a region-0 location,
+                        // refused before effect until WS-T2.2 brings it under its orec (ADR-019
+                        // R, D.7); validated first, as the barrier validates a region-0 store.
+                        if M::IN_ATTEMPT && process.attempt.is_some() {
+                            if pops {
+                                process.stack.pop();
+                            }
+                            return Ok(Exec::Control(interp.raise_fault(
+                                heap,
+                                process,
+                                AccessFault::TransactionEffect(REGION_ZERO_STAGED),
+                                FaultCompletion::Discard,
+                            )));
+                        }
                         // A sequentially consistent store, as every shared access (§3.3–3.4,
                         // ADR-015 §1); the barrier checked the slot index.
                         heap.set_slot_seqcst(frame.receiver, n as usize, value);
-                        interp.epoch_store_hook(frame.epoch);
                         if pops {
                             process.stack.pop();
                         }
@@ -278,18 +309,42 @@ fn exec(
         I::StoreTemporary(n) | I::PopStoreTemporary(n) => {
             let value = peek(process)?;
             interp.write_temp(heap, process, fi, n as usize, value)?;
-            interp.epoch_store_hook(frame.epoch);
             if matches!(instruction, I::PopStoreTemporary(_)) {
                 process.stack.pop();
             }
             Ok(Exec::Next)
         }
         I::StoreOuterTemporary { level, index } | I::PopStoreOuterTemporary { level, index } => {
+            let pops = matches!(instruction, I::PopStoreOuterTemporary { .. });
             let value = peek(process)?;
             let ctx = interp.outer_context(heap, &frame, level)?;
-            crate::runtime::rt_set_slot(heap, ctx, context::NAMED_SLOTS + index as usize, value)?;
-            interp.epoch_store_hook(frame.epoch);
-            if matches!(instruction, I::PopStoreOuterTemporary { .. }) {
+            let slot = context::NAMED_SLOTS + index as usize;
+            // C.3: a store into an older `Context` — the defining context of the `atomic:` block
+            // or of a block created before the attempt — is undo-logged like an object slot; the
+            // attempt's own contexts need nothing, since a discard takes them away.
+            let logged = if M::IN_ATTEMPT && slot < heap.len(ctx) {
+                M::access(&mut process.attempt)
+                    .write_owned(heap, Location::Slot { object: ctx, slot })
+            } else {
+                Ok(())
+            };
+            if let Err(fault) = logged {
+                if pops {
+                    process.stack.pop();
+                }
+                let f = match fault {
+                    mt_authority::ModeFault::Access(f) => f,
+                    _ => AccessFault::NoSuchSlot,
+                };
+                return Ok(Exec::Control(interp.raise_fault(
+                    heap,
+                    process,
+                    f,
+                    FaultCompletion::Discard,
+                )));
+            }
+            crate::runtime::rt_set_slot(heap, ctx, slot, value)?;
+            if pops {
                 process.stack.pop();
             }
             Ok(Exec::Next)
@@ -298,17 +353,17 @@ fn exec(
             let pops = matches!(instruction, I::PopStoreGlobal(_));
             let value = peek(process)?;
             let binding = rt_slot(heap, frame.code, method::LITERALS_START + n as usize)?;
-            match write_slot(
-                &mut Plain,
+            let accessed = write_slot(
+                &mut M::access(&mut process.attempt),
                 &interp.authority,
                 &mut process.authority,
                 heap,
                 binding,
                 global_binding::VALUE,
                 value,
-            ) {
+            );
+            match accessed {
                 Ok(()) => {
-                    interp.epoch_store_hook(frame.epoch);
                     if pops {
                         process.stack.pop();
                     }
@@ -341,7 +396,7 @@ fn exec(
                 return Ok(Exec::Control(step));
             }
             let selector = rt_slot(heap, frame.code, method::LITERALS_START + selector as usize)?;
-            Ok(Exec::Control(interp.send(
+            Ok(Exec::Control(interp.send_in::<M>(
                 heap,
                 process,
                 selector,
@@ -366,7 +421,7 @@ fn exec(
             if superclass.is_null() || superclass == interp.nil {
                 return Err(VmError::Layout("super send from a root class"));
             }
-            Ok(Exec::Control(interp.send(
+            Ok(Exec::Control(interp.send_in::<M>(
                 heap,
                 process,
                 selector,
@@ -393,7 +448,9 @@ fn exec(
             }
             let selectors = special(heap, interp, special_objects::SPECIAL_SELECTORS)?;
             let selector = rt_slot(heap, selectors, s.index() as usize)?;
-            Ok(Exec::Control(interp.send(heap, process, selector, 1, None)))
+            Ok(Exec::Control(
+                interp.send_in::<M>(heap, process, selector, 1, None),
+            ))
         }
         I::Jump(d) => {
             process.frames[fi].pc += u32::from(d);
@@ -413,7 +470,9 @@ fn exec(
                 }
                 Ok(Exec::Next)
             } else {
-                Ok(Exec::Control(must_be_boolean(interp, heap, process, v)))
+                Ok(Exec::Control(must_be_boolean::<M>(
+                    interp, heap, process, v,
+                )))
             }
         }
         I::JumpBackward(d) => {
@@ -471,7 +530,7 @@ fn exec(
 
 /// A non-boolean reached a conditional jump: send `mustBeBoolean` to it and continue after the
 /// jump without jumping (the answer is discarded).
-fn must_be_boolean(
+fn must_be_boolean<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -488,7 +547,7 @@ fn must_be_boolean(
         nil,
     );
     process.stack.push(value);
-    interp.send(heap, process, selector, 0, None)
+    interp.send_in::<M>(heap, process, selector, 0, None)
 }
 
 /// The SmallInteger and identity fast paths of `sendSpecial`; `None` falls back to a send.
@@ -644,10 +703,4 @@ impl Interpreter {
         }
         true
     }
-
-    /// The store hook of ADR-006 hook 4 for outer temporaries, captured cells, dynamic bindings,
-    /// process-local state and the allocation-domain binding: a no-op until M5a logs old values
-    /// and restamps frames older than the current attempt.
-    #[inline]
-    pub(crate) fn epoch_store_hook(&self, _frame_epoch: u64) {}
 }

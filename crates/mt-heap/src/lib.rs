@@ -56,7 +56,11 @@
 //!   committed frame, the bottom of its attempt stack, whatever attempt is open: what the runtime
 //!   allocates inside an attempt for later than it (an interned Symbol, the `Context` of an
 //!   older frame, the reserved `TransactionFailure`, an export's description, §16.1, §17.2,
-//!   §19.9) is committed state from its allocation on.
+//!   §19.9) is committed state from its allocation on. An attempt is attached to the worker that
+//!   runs its process only while it runs (`mt_interp`'s executor, ADR-019 B.8), and its record
+//!   tells its own allocations by the address ranges [`Heap::attempt_chunk_ranges`] answers,
+//!   read again when [`Heap::attempt_stamp`] changes — a new chunk, a collection, another
+//!   worker (slice WS-T1.1).
 //! - **Nothing moves outside a round of the handshake.** A collection is led by the worker whose
 //!   allocation found the space above the threshold (or by [`Heap::collect`]); every other
 //!   worker is parked or held with its roots lent before anything is copied (`handshake`).
@@ -92,7 +96,9 @@ use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
-pub use alloc::{AllocError, AllocRequest, AllocStats, Allocator, AttemptError, MAX_LEN};
+pub use alloc::{
+    AllocError, AllocRequest, AllocStats, Allocator, AttemptError, AttemptStamp, MAX_LEN,
+};
 pub use classes::{CLASS_CAPACITY, ClassRecord, ClassTable, ClassTableError, ImmediateClasses};
 pub use gc::{GcStats, RootSet, Roots};
 pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, WorkerSlot};

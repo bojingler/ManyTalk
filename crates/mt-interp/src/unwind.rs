@@ -9,6 +9,15 @@
 //! with a bounded hook, because the exit waits and may allocate; handler search for an `Error`
 //! does not continue below such a frame (`Interpreter::scope_body_failure`). The exit frame and
 //! the structured join are stepped by `mt_interp::structured`.
+//!
+//! **The abort boundary** (ADR-019 B.5, B.7, L.1–L.2; §18.2): a transaction's boundary frame is
+//! a boundary of the same kind while its attempt is open — the unwinder hands it the transfers
+//! that leave the attempt (`Interpreter::begin_atomic_exit`) after the in-scope cleanups ran —,
+//! and handler search ends there: an `Error` no handler inside accepted crosses
+//! (`Interpreter::abort_boundary_crossing`), any other exception ends its search unhandled and
+//! runs its default action inside the attempt (round 1; L.1's full rule is WS-T1.3's). The
+//! boundary frame is stepped by `mt_interp::transactions`. The native frames' steps are generic
+//! over the access mode (ADR-019 C.1): their sends are the mode's.
 
 use mt_authority::AccessFault;
 use mt_core::layout::{class_object, context, method_dictionary, well_known_classes};
@@ -23,6 +32,7 @@ use crate::placeholders::{exception_object, global_names};
 use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{require, rt_bytes, rt_int, rt_set_slot, rt_slot, small};
 use crate::send::activate_method;
+use crate::transactions::Mode;
 use crate::{Interpreter, Step, VmError};
 
 /// The value on top of frame `index`'s operand area, if any.
@@ -99,16 +109,22 @@ impl Interpreter {
         };
         let cleanup = process.next_cleanup_above(floor);
         // ADR-018 E.6: a task scope's boundary stops the unwind as an `ensure:` does; whichever
-        // is innermost acts first.
+        // is innermost acts first. ADR-019 B.5, B.7: so does a transaction's boundary while its
+        // attempt is open — every transfer out of the attempt reaches it, after the in-scope
+        // cleanups ran tentatively, and it commits or aborts before the transfer goes on.
         if let Some(boundary) = crate::structured::innermost_boundary(process, floor)
             && cleanup.is_none_or(|i| boundary > i)
         {
             process.drop_frames_above(boundary);
-            self.begin_scope_exit(
-                process,
-                boundary,
-                mt_process::ExitTransfer::Pending(pending),
-            );
+            let transfer = mt_process::ExitTransfer::Pending(pending);
+            if matches!(
+                process.frames[boundary].kind,
+                FrameKind::Native(NativeKind::AtomicBoundary { .. })
+            ) {
+                self.begin_atomic_exit(process, boundary, transfer);
+            } else {
+                self.begin_scope_exit(process, boundary, transfer);
+            }
             return Step::Continue;
         }
         if let Some(i) = cleanup {
@@ -182,8 +198,10 @@ impl Interpreter {
         }
     }
 
-    /// Steps the native continuation frame `index` (which is on top).
-    pub(crate) fn step_native(
+    /// Steps the native continuation frame `index` (which is on top) in mode `M` (ADR-019 C.1):
+    /// the sends a native frame makes — a handler's `handles:`, a parked send reissued, a
+    /// dictionary's `at:put:` — are the mode's.
+    pub(crate) fn step_native<M: Mode>(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -192,7 +210,7 @@ impl Interpreter {
     ) -> Step {
         match kind {
             NativeKind::HandlerSearch { exception, cursor } => {
-                self.step_handler_search(heap, process, index, exception, cursor as usize)
+                self.step_handler_search::<M>(heap, process, index, exception, cursor as usize)
             }
             NativeKind::HandlerRun { handler, .. } => {
                 let Some(value) = pop_operand(process, index) else {
@@ -227,7 +245,7 @@ impl Interpreter {
                 self.return_from_top(heap, process, value)
             }
             NativeKind::BuildDictionary { dictionary, cursor } => {
-                self.step_build_dictionary(heap, process, index, dictionary, cursor as usize)
+                self.step_build_dictionary::<M>(heap, process, index, dictionary, cursor as usize)
             }
             NativeKind::Resend {
                 selector,
@@ -252,7 +270,7 @@ impl Interpreter {
                     return Step::Error(VmError::NotRunnable);
                 }
                 let lookup = (!lookup_class.is_null()).then_some(lookup_class);
-                self.send(heap, process, selector, arity as usize, lookup)
+                self.send_in::<M>(heap, process, selector, arity as usize, lookup)
             }
             NativeKind::FaultScope => {
                 // The block of `faultInject` completed: the drop hook removes the governor; the
@@ -276,12 +294,13 @@ impl Interpreter {
             NativeKind::StructuredJoin { scope, accepts } => {
                 self.step_structured_join(heap, process, index, scope, accepts)
             }
-            // ADR-019 A.4 (slice M5.0): the frames of a transaction's boundary and of a queued
-            // waiting access are declared; nothing pushes them before WS-T1.1 and WS-A9.2,
-            // which step them. One on top is a broken stack.
-            NativeKind::AtomicBoundary { .. } => Step::Error(VmError::Layout(
-                "an AtomicBoundary frame (stepped from WS-T1.1 on, ADR-019 B.4)",
-            )),
+            // ADR-019 B.4–B.7: a transaction's boundary frame — its body returned, a hold at
+            // `#atomicEntered` released, or the exit protocol (`mt_interp::transactions`).
+            NativeKind::AtomicBoundary { phase } => {
+                self.step_atomic_boundary(heap, process, index, phase)
+            }
+            // ADR-019 A.4 (slice M5.0): a queued waiting access's frame lies below its `Resend`
+            // frame and is WS-A9.2's; one on top is a broken stack.
             NativeKind::AccessWait { .. } => Step::Error(VmError::Layout(
                 "an AccessWait frame on top (it lies below its Resend frame, ADR-019 I.2)",
             )),
@@ -313,7 +332,7 @@ impl Interpreter {
         }
     }
 
-    fn step_handler_search(
+    fn step_handler_search<M: Mode>(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -334,6 +353,13 @@ impl Interpreter {
                 Marker::Handler { active: false } => {
                     candidate = Some(i);
                     break;
+                }
+                // ADR-019 L.1 as round 1 builds it: an `Error` no handler inside the attempt
+                // accepted crosses the boundary, and the attempt aborts; any other exception
+                // ends its search here unhandled, its default action running inside the attempt
+                // (`Warning`, `Notification` and the forwarding rule are WS-T1.3's).
+                Marker::AbortBoundary if self.is_error(heap, exception) => {
+                    return self.abort_boundary_crossing(heap, process, exception);
                 }
                 Marker::AbortBoundary => break,
                 // ADR-018 E.6: an `Error` no handler inside a scope's body accepted does not
@@ -362,7 +388,25 @@ impl Interpreter {
         };
         process.stack.push(selector_object);
         process.stack.push(exception);
-        self.send(heap, process, handles, 1, None)
+        self.send_in::<M>(heap, process, handles, 1, None)
+    }
+
+    /// An `Error` signalled inside a transaction's attempt found no handler above the attempt's
+    /// boundary (ADR-019 L.1, L.2; §18.2 steps 1–2): the search ends there, before any handler,
+    /// predicate or `ensure:` block of the receiving domain runs, and the attempt aborts — the
+    /// in-scope cleanups run tentatively, then the unwind reaches the boundary frame, which
+    /// exports, rolls back and signals the reconstruction below itself.
+    pub(crate) fn abort_boundary_crossing(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        exception: Oop,
+    ) -> Step {
+        self.unwind(
+            heap,
+            process,
+            Pending::Terminate(Termination::Unhandled(exception)),
+        )
     }
 
     /// Handler frame `handler_index` accepted `exception`: record the activation, turn the
@@ -457,6 +501,17 @@ impl Interpreter {
         };
         // Materialising allocated (a GC point): re-read the receiver.
         let exception = call.receiver(process);
+        // Inside an attempt the store into an exception older than the attempt is undo-logged,
+        // so an abort restores the field instead of leaving it on a discarded `Context` (ADR-019
+        // C.11's rule for this site, §17.4, §19.5).
+        if records_context && let Some(attempt) = process.attempt.as_deref_mut() {
+            crate::transactions::log_runtime_store(
+                attempt,
+                heap,
+                exception,
+                exception_object::PLACEHOLDER_SIGNAL_CONTEXT,
+            );
+        }
         if records_context
             && let Err(e) = rt_set_slot(
                 heap,
@@ -500,7 +555,7 @@ impl Interpreter {
 
     /// `behaviorMethodDictionary` continuation: `IdentityDictionary new`, then one `at:put:` per
     /// entry of the receiver's method dictionary, then the dictionary.
-    fn step_build_dictionary(
+    fn step_build_dictionary<M: Mode>(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -522,7 +577,7 @@ impl Interpreter {
                         Err(e) => return Step::Error(e),
                     };
                     process.stack.push(dict_class);
-                    return self.send(heap, process, new, 0, None);
+                    return self.send_in::<M>(heap, process, new, 0, None);
                 }
                 Some(d) => dictionary = d,
             }
@@ -562,7 +617,7 @@ impl Interpreter {
         process.stack.push(dictionary);
         process.stack.push(selector);
         process.stack.push(method);
-        self.send(heap, process, at_put, 2, None)
+        self.send_in::<M>(heap, process, at_put, 2, None)
     }
 
     /// Signals `CannotReturn` (§5.4) from the current point.
@@ -612,6 +667,18 @@ impl Interpreter {
                 well_known_classes::ACCESS_SUSPENDED,
                 "a live grant suspends this access",
             ),
+            // ADR-019 R: a staged limitation of an attempt's mode, refused before effect.
+            AccessFault::TransactionEffect(message) => {
+                return self
+                    .signal_named(
+                        heap,
+                        process,
+                        global_names::TRANSACTION_EFFECT_ERROR,
+                        message,
+                        completion,
+                    )
+                    .unwrap_or(Step::Error(VmError::MissingClass("TransactionEffectError")));
+            }
         };
         self.signal_well_known(heap, process, position, message, completion)
     }

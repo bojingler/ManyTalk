@@ -27,7 +27,9 @@ pub const ATTEMPT_CHUNK_WORDS: usize = 1 << 10;
 ///
 /// Every object lies in exactly one chunk; the chunk's `attempt` is the attempt that was current
 /// when it was opened (`None` for committed state). The chunk table is sorted by `start`
-/// because chunks are carved from a space by a monotone bump pointer. A worker's current chunk
+/// because chunks are carved from a space by a monotone bump pointer, and a worker bumps it and
+/// appends its chunk under the table's lock, so workers opening chunks at once append them in
+/// address order. A worker's current chunk
 /// is its TLAB: `top` is published at every safepoint and refill (the worker bumps a private
 /// copy in between), so the table is exact whenever the world is stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

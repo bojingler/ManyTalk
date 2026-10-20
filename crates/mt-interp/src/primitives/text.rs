@@ -17,6 +17,7 @@ use mt_process::Process;
 
 use super::{PrimCall, PrimResult, fault, int_arg};
 use crate::runtime::small;
+use crate::transactions::Mode;
 use crate::{Interpreter, VmError};
 
 type Out = Result<PrimResult, VmError>;
@@ -252,7 +253,7 @@ pub fn bytes_decode_utf8(
 /// builder and the buffer untouched (`OwnershipError`). The builder's own slots are stored
 /// through the barrier too: a builder in region 0 refuses a process-owned buffer
 /// (`BoundaryViolation`, §4.9; ADR-011 E.3).
-fn append_to_builder(
+fn append_to_builder<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -337,15 +338,16 @@ fn append_to_builder(
             write_byte_trusted(heap, grown, i, *b, Trusted::primitive())
                 .map_err(|_| VmError::Layout("buffer copy"))?;
         }
-        if let Err(f) = write_slot_resolving(
-            &mut Plain,
+        let written = write_slot_resolving(
+            &mut M::access(&mut process.attempt),
             &interp.authority,
             &mut process.authority,
             heap,
             builder,
             sb::PLACEHOLDER_BUFFER,
             grown,
-        ) {
+        );
+        if let Err(f) = written {
             return Ok(Some(fault(interp, heap, process, call, f)));
         }
     }
@@ -363,7 +365,7 @@ fn append_to_builder(
         (sb::PLACEHOLDER_CHARACTER_COUNT, small(chars_before + chars)),
     ] {
         write_slot_resolving(
-            &mut Plain,
+            &mut M::access(&mut process.attempt),
             &interp.authority,
             &mut process.authority,
             heap,
@@ -373,12 +375,14 @@ fn append_to_builder(
         )
         .map_err(|_| VmError::Layout("builder counts"))?;
     }
-    interp.epoch_store_hook(0);
     Ok(None)
 }
 
-/// `StringBuilder >> nextPut: aCharacter`: appends the UTF-8 bytes of the character.
-pub fn string_builder_next_put(
+/// `StringBuilder >> nextPut: aCharacter`: appends the UTF-8 bytes of the character. In mode `M`
+/// (ADR-019 C.5): inside an attempt the builder's buffer and counts are written through the
+/// attempt's undo log, so an abort restores a builder older than the attempt — the bytes appended
+/// past its restored count are no longer its contents.
+pub fn string_builder_next_put<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -390,14 +394,15 @@ pub fn string_builder_next_put(
     };
     let mut buf = [0u8; 4];
     let encoded = c.encode_utf8(&mut buf);
-    if let Some(r) = append_to_builder(interp, heap, process, call, encoded.as_bytes(), 1)? {
+    if let Some(r) = append_to_builder::<M>(interp, heap, process, call, encoded.as_bytes(), 1)? {
         return Ok(r);
     }
     Ok(PrimResult::Return(character))
 }
 
-/// `StringBuilder >> nextPutAll: aString` (a String or Symbol).
-pub fn string_builder_next_put_all(
+/// `StringBuilder >> nextPutAll: aString` (a String or Symbol), in mode `M` (see
+/// [`string_builder_next_put`]).
+pub fn string_builder_next_put_all<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -414,7 +419,7 @@ pub fn string_builder_next_put_all(
         Err(f) => return Ok(fault(interp, heap, process, call, f)),
     };
     let chars = char_count(&bytes) as i64;
-    if let Some(r) = append_to_builder(interp, heap, process, call, &bytes, chars)? {
+    if let Some(r) = append_to_builder::<M>(interp, heap, process, call, &bytes, chars)? {
         return Ok(r);
     }
     Ok(PrimResult::Return(call.arg(process, 0)))

@@ -1,6 +1,7 @@
 //! Access modes (ADR-019 C.1; ADR-015 §4; §3.4.1, §16): how an access the barrier admitted is
-//! performed — in ordinary execution ([`Plain`]) or inside a transaction's attempt (`InAttempt`,
-//! WS-T1.1).
+//! performed — in ordinary execution ([`Plain`]) or inside a transaction's attempt (the
+//! interpreter's `mt_interp::transactions::AttemptAccess`, the access of its `InAttempt` mode,
+//! which wraps the attempt's record; WS-T1.1).
 //!
 //! Everything a step reaches is generic over the mode and instantiated once per mode, so the mode
 //! is chosen per quantum and switched only where an attempt begins or ends, never tested per
@@ -26,6 +27,11 @@
 //! ([`crate::shared::plain_read`], [`crate::shared::plain_write`]), which WS-T2 owns: WS-T2.2
 //! brings region 0 and `var` bindings under their orecs there without editing the barrier. `Plain`
 //! holds no reference to an attempt, so no ordinary access can test one.
+//!
+//! **The attempt's mode in round 1** (slice WS-T1.1): its owned-write hook undo-logs; its shared
+//! read is `Plain`'s, untracked, and its shared write is refused before effect with
+//! `AccessFault::TransactionEffect` — region 0 until WS-T2.2, cells until WS-T1.2, which bring TL2
+//! inside attempts — but for an object the attempt allocated itself.
 
 use mt_core::Oop;
 use mt_heap::Heap;
@@ -43,7 +49,8 @@ pub enum ModeFault {
     /// primitives fail into their method bodies.
     Cell(CellError),
     /// The access is refused before effect with this fault: inside an attempt, `AccessSuspended`
-    /// under a suspending ordinary grant (`AccessFault::Suspended`, I.3).
+    /// under a suspending ordinary grant (`AccessFault::Suspended`, I.3), or a staged limitation
+    /// of round 1 (`AccessFault::TransactionEffect`: region-0 writes until WS-T2.2, R).
     Access(AccessFault),
     /// The attempt must retry (B.6): internal conflict recovery, never an application exception
     /// (§16.5). Only an attempt's mode answers it.
@@ -51,8 +58,8 @@ pub enum ModeFault {
 }
 
 /// An access mode (ADR-019 C.1, A.5); see the module documentation. Implemented by [`Plain`]
-/// here and by `InAttempt`, which wraps the running attempt's record, in the interpreter
-/// (WS-T1.1).
+/// here and by `mt_interp::transactions::AttemptAccess`, which wraps the running attempt's
+/// record, in the interpreter (WS-T1.1).
 pub trait AccessMode {
     /// Owner-only storage at `location` is about to be written: the barrier admitted the write
     /// under the authority it was checked under, and stores after this hook answers `Ok` (C.2).

@@ -114,7 +114,6 @@ ConformanceTransactionalCallableTest >> testACallableBuiltInAnAbortedAttemptIsDi
 	ADR-019 C.8, C.3): a safe callable built inside a transaction that then aborts, and kept in an
 	outer cell, is discarded with the attempt — after the abort the cell is nil again and no
 	handle remains —, though the attempt itself invoked it: its answer is the abort's message."
-	self skip: 'needs WS-T1.1 (ADR-019 R)'.
 	kept := nil.
 	seen := [ Transaction atomic: [
 			| callable |

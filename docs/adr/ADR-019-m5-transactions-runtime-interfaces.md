@@ -2629,3 +2629,82 @@ and the wait kind `#access`. The Rust row expects the census undo 1 + 1, reads {
 each executor (915, 885 and 30 before), 915 passing and 51 skipped in the fault-injection build;
 no earlier test's outcome changed and no new test errors. At the merge (integrator): the same
 counts on the merged tree, with WS-T2.1 merged before it.
+
+## Implementation notes (WS-T1.1, 2026-10-20)
+
+Slice WS-T1.1 builds attempts over owner-only state (B.1–B.5, B.7–B.8, C.1–C.7) on M5.0's
+vocabulary. `transactions::Mode` has `Plain` and `InAttempt`, whose `AttemptAccess` implements
+`AccessMode` over the record; `exec::step` and `exec::exec`, `send_in`, `step_native` and the
+handler search are generic over the mode, and `run_for` dispatches on `Process.txn`, switching
+with `Step::ModeSwitch`. `atomicRun` enters with flattened nesting; the boundary frame commits an
+attempt with an empty redo buffer (no lock, no tick), aborts it on a crossing `Error` (export
+before the rollback, `#atomicRolledBack`, the reconstruction signalled at the `atomic:` send) and
+on a cancellation, and a fatal end is rolled back at settlement. The rollback runs inside a
+`NoAllocZone`; the executor attaches the attempt in `run_one` and `run_claimed` and detaches it in
+`end_run`; a debug assertion keeps `discarded_refs_cleared` at zero. `instVarAt:put:`,
+`basicAt:put:`, `contextTempAt:put:` and the string builder's appends have `fun_in_attempt` arms;
+`epoch_store_hook` is gone. `mt-heap` gains `AttemptStamp` and `attempt_chunk_ranges`, so that
+`Attempt::owns` re-reads its chunks' ranges after a collection moved them. The interim `TxHooks`
+bodies are in `mt_tx::hooks`.
+
+Where the record left room, or round 1 stages:
+
+- Inside an attempt a region-0 write and every `SharedStorage` cell write — a holder's `Granted`
+  cell included — are refused before effect with `TransactionEffectError`
+  (`AccessFault::TransactionEffect`), reads staying `Plain`'s, untracked: R's region-0 rule, and
+  for cells, which R does not stage, the same conservative choice until WS-T1.2.
+- Only an `Error` crosses before T1.3 (L.1's last bullet): any other exception ends its search at
+  the boundary and runs its default action inside. One whose default action ends the process —
+  SUnit's `TestFailure` — then reaches the boundary through the unwind and is exported and
+  reconstructed as a crossing.
+- `Process.epoch` is the attempt's id inside an attempt and 0 outside, so the entry checkpoint
+  carries no epoch of its own.
+- The boundary frame keeps `Marker::AbortBoundary` through its `Exit` phase, until the commit or
+  the rollback, so an exception signalled before either still crosses it.
+- `#atomicEntered` is reached inside `atomicRun`; a released hold re-arrives when the frame is
+  stepped, told apart from a returned block by the operand height. `#atomicRolledBack` also follows
+  a cancellation's rollback.
+- A fatal end is rolled back in `Executor::settle`, before the mask is raised, rather than in
+  `settle_from`.
+- B.7's discard assertion is session-wide: nothing but a rollback discards chunks.
+- Ahead of T1.4 (C.11): `begin_signal`'s `signalContext` store into an exception older than the
+  attempt is undo-logged, and the non-resumable table grows outside the attempt.
+- `send` keeps one dynamic entry, one load of `Process.txn`, for callers that do not know their
+  mode.
+
+For WS-T1.2: `retry_attempt` is still M5.0's stub, a fatal error, which `Export::Retry` already
+calls; `commit_attempt` debug-asserts an empty redo buffer and read set, which D.5's commit
+replaces; `mt_facilities::shared::at_put_in` takes the mode and the `Process` separately while
+`AttemptAccess` borrows `process.attempt`, so the call takes the record out first or the
+signature changes; the rollback already replays cell undo entries (C.2's `Granted` cells). For
+WS-T1.3: the gate belongs in `send_in::<InAttempt>`, L.1 at the handler search's arm
+`Marker::AbortBoundary if is_error`, `afterCommit:` at `commit_exit`'s step 5 and B.10's compare in
+`commit_attempt`; `#atomicAbortIntercepted` is not built. For WS-X1.1: `export` runs before the
+rollback, the exception rooted by the boundary's transfer; its result is held in the `Exit`
+transfer across `#atomicRolledBack` — a description oop, or a minimal record as a packed
+SmallInteger whose origin is reset to the pid —; `reconstruct` runs after the frame's pop and
+roots its own oops.
+
+**Verification.** `scripts/check.sh` green; 993 SUnit tests, 918 passing and 75 skipped, under
+each executor (main before: 966, 885, 81), and no test that passed before fails; WS-D5's nine
+tests of the slice pass with their assertions unchanged, 23 of `TransactionTest`'s 26 (the others
+skip, naming T1.2 or T1.3), `HandOverTest`'s attempt case and 13 Rust tests; the 36 new or
+unskipped tests over 100 parallel and 100 reference seeds, and under `MANYTALK_GC_STRESS=1` in a
+debug build with the reference executor — the parallel one timed out `HandOverTest`'s attempt case
+once at the default 10 s, at load 10 to 13 (about 10.6 s under stress in either executor; M4's
+`testOwnedWordsSurviveMigration` takes 11.4 s there), passing with `--timeout 600`; the whole suite
+in a debug build with the rollback guard and the discard assertion silent; the `Plain` benchmark
+within noise (medians 3252 ms on main and 3252 ms on the slice; 3282 ms on 37405c2 and 3261 ms).
+
+**At the merge.** Under the parallel executor in a release build,
+`attempts_migrate_between_workers_under_collector_stress` hung in about one run in two. Two
+workers opening chunks at once could append them to the chunk table out of address order — the
+space's bump and the append under the table's lock were two steps —, and the collector, which
+looks up an object's chunk by halves once attempts exist, met an object "in no chunk"; the test
+thread, leading that round, panicked, and the pool's drop then joined workers parked in the round
+for ever. `Heap::open_chunk` now bumps and appends under the lock, with a debug assertion on the
+order; `mt-heap`'s `workers_opening_chunks_at_once_keep_the_chunk_table_sorted` failed six runs
+in six before the change and passes since, and the test passed 40 release runs in 40. The race
+dates from M2 and was harmless until attempts ran on several workers. The three test pools
+(`executor.rs`, `transactions.rs`, `tx_rows.rs`) skip the join while their thread panics, so such
+a test fails instead of hanging.

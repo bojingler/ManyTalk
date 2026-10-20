@@ -830,7 +830,13 @@ every row's test as the specification demands — 51 SUnit tests in the new `Con
 and `Conformance-SharedAccess` and in five existing packages, and the Rust row
 `mt-conformance/tests/tx_rows.rs` — each skipping with the slices of ADR-019 R it waits for, so that
 35 rows are `planned` and the four examples wait for WS-C6 (966 tests, 885 passing and 81 skipped,
-under each executor).
+under each executor). Slice WS-T1.1 (2026-10-20): `Transaction atomic:` runs over owner-only state —
+entry and flattened nesting, the step generic over the access mode, the undo log with its filter and
+the attempt's own allocations told by its chunks, the entry checkpoint, the commit of a normal
+return and of every valid transfer out, the abort of an `Error` (through `mt-tx`'s interim hooks)
+and of a cancellation, a fatal end rolled back by its settlement, an allocation-free rollback, the
+chunks attached per quantum — while writes to region 0 and to `SharedStorage` cells inside an
+attempt are refused before effect until WS-T2.2 and WS-T1.2.
 
 ### M6 Closed parallel transactions
 

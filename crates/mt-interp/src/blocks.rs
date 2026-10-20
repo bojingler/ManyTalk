@@ -54,11 +54,20 @@ impl Interpreter {
         }
         let class = self.require_class(well_known_classes::CONTEXT)?;
         let num_temps = process.frames[index].num_temps as usize;
-        let ctx = self.alloc(
-            heap,
-            process,
-            AllocRequest::pointers(class, context::NAMED_SLOTS + num_temps).with_tag(Tag::RUNTIME),
-        )?;
+        let mut request =
+            AllocRequest::pointers(class, context::NAMED_SLOTS + num_temps).with_tag(Tag::RUNTIME);
+        // ADR-019 C.3: the context of a frame older than the running attempt (a smaller epoch)
+        // takes the frame's temporaries for good, so it must survive the attempt's discard: it
+        // is allocated outside the attempt's chunks, and the attempt's stores into it are
+        // undo-logged. A context of one of the attempt's own frames is tentative.
+        if process
+            .attempt
+            .as_ref()
+            .is_some_and(|attempt| process.frames[index].epoch < attempt.epoch)
+        {
+            request = request.outside_attempt();
+        }
+        let ctx = self.alloc(heap, process, request)?;
         // Re-read the frame: the collector may have moved everything it refers to.
         let f = process.frames[index];
         rt_set_slot(heap, ctx, context::PROCESS, process.object)?;
@@ -94,8 +103,10 @@ impl Interpreter {
         )
     }
 
-    /// Writes a temporary of frame `index` (the epoch store hook of ADR-006 hook 4 is a no-op
-    /// here until M5a).
+    /// Writes a temporary of frame `index`. Inside a transaction's attempt the running frame is
+    /// one of the attempt's own, which a rollback discards, so the store needs no undo entry
+    /// (ADR-019 C.3); a store into an older frame's materialised `Context` goes through
+    /// `StoreOuterTemporary` or `contextTempAt:put:`, which log it.
     pub fn write_temp(
         &self,
         heap: &mut Heap,

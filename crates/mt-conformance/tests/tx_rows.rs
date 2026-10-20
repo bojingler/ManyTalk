@@ -144,6 +144,11 @@ impl Drop for WorkerPool {
             }
         }
         self.sched.wake_workers();
+        // A panic of the test thread may have left the world stopped (a round it led, the
+        // workers parked in it): the test fails instead of joining them for ever.
+        if std::thread::panicking() {
+            return;
+        }
         for thread in self.threads.drain(..) {
             let _ = thread.join();
         }

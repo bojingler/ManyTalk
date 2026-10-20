@@ -596,6 +596,9 @@ impl<'vm> Executor<'vm> {
             self.interp.ledger.mark_running(idx);
             process.marked_running = true;
         }
+        // ADR-019 B.8: a process inside an attempt allocates into the attempt's chunks on the
+        // worker that took it; `end_run` detaches the attempt again.
+        self.interp.attach_attempt(self.heap, &process);
         let before = process.steps;
         let step = self.run_quanta(&mut process, RUN_ON_QUANTA);
         let ran = process.steps.saturating_sub(before);
@@ -644,8 +647,14 @@ impl<'vm> Executor<'vm> {
     }
 
     /// Ends a run of the process `pid` by `step`: requeued after a yield, parked — its awaited
-    /// producer preferred (helping, B.5) —, or settled.
+    /// producer preferred (helping, B.5) —, or settled. A process inside a transaction's attempt
+    /// detaches the attempt from this worker first, whatever the step (ADR-019 B.8): another
+    /// process on the worker never allocates into the attempt's chunks, and the resumed attempt
+    /// opens a fresh chunk wherever it runs. Debug builds check that no collection of the run
+    /// cleared a reference into a discarded attempt's chunks (B.7).
     fn end_run(&mut self, pid: Pid, process: Box<Process>, step: Step) {
+        self.interp.detach_attempt(self.heap, &process);
+        self.interp.check_discards(self.heap);
         match step {
             // `run_for` absorbs a mode switch (ADR-019 C.1); were one to reach here, the process
             // would go on from its next instruction like after a yield.
@@ -767,6 +776,8 @@ impl<'vm> Executor<'vm> {
             let pool = self.interp.operation_pool(self.heap, scope);
             self.sched.install_running(pid, child.priority, pool);
             let mut process = child;
+            // ADR-019 B.8, as in `run_one` (a fresh invocation runs in no attempt yet).
+            self.interp.attach_attempt(self.heap, &process);
             let before = process.steps;
             let step = self.run_quanta(&mut process, 1);
             ran += process.steps.saturating_sub(before);
@@ -788,8 +799,14 @@ impl<'vm> Executor<'vm> {
 
     /// Settlement of ADR-011 C.3 (see the module documentation): result assembly, which may
     /// allocate and may park at a settlement checkpoint, then the allocation-free settlement
-    /// proper. Cancellation is masked from here on (§8.4: mandatory settlement).
+    /// proper. Cancellation is masked from here on (§8.4: mandatory settlement). A process that
+    /// ended fatally inside a transaction's attempt is rolled back first (ADR-019 B.7): the
+    /// frames at and above the attempt's boundary go and the attempt is undone and discarded,
+    /// allocation-free, before anything of the outcome is assembled — no attempt outlives its
+    /// process, and no chunk stays undecided.
     pub fn settle(&mut self, pid: Pid, mut process: Box<Process>, raw: Step) {
+        self.interp
+            .end_attempt_at_settlement(self.heap, &mut process);
         process.cancel.mask_depth += 1;
         // A process that ends while it waits for mailbox capacity, or holds a slot handed to
         // it, gives both up (ADR-017 B.5): the slot passes to the next waiting sender. One

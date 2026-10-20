@@ -13,8 +13,12 @@
 //! Every row carries its transaction class (slice M5.0; ADR-019 H.1–H.2, [`TxClass`]): its
 //! effect category's ([`TxClass::of`]) or, for the rows H.2's table lists as exceptions, the one
 //! [`PrimitiveEntry::classified`] gives it; and a second function slot for the primitives whose
-//! behaviour depends on the access mode ([`PrimitiveEntry::fun_in_attempt`], C.1), empty in every
-//! row of M5.0. Nothing reads either before WS-T1.3's gate.
+//! behaviour depends on the access mode ([`PrimitiveEntry::fun_in_attempt`], C.1), which the
+//! attempt's send calls instead of `fun`: since slice WS-T1.1 the reflective stores
+//! `instVarAt:put:`, `basicAt:put:` and `contextTempAt:put:` and the string builder's appends,
+//! each the `InAttempt` instantiation of a function generic over `transactions::Mode` (C.5), and
+//! the facilities' `sharedAtPut`, refused inside an attempt in round 1. Nothing reads the class
+//! before WS-T1.3's gate.
 
 mod blocks;
 pub mod concurrency;
@@ -35,6 +39,7 @@ use mt_core::Oop;
 use mt_heap::Heap;
 use mt_process::{FaultCompletion, Process, WaitReason};
 
+use crate::transactions::InAttempt;
 use crate::{Interpreter, Step, VmError};
 
 /// The acceptance and return of grants (ADR-018 B.3, B.6; WS-A6): what a compound acceptance
@@ -218,6 +223,14 @@ impl PrimitiveEntry {
             fun_in_attempt: None,
         }
     }
+
+    /// The same row with `fun` as its function inside an attempt (ADR-019 C.1): a primitive whose
+    /// behaviour depends on the access mode, typically the `InAttempt` instantiation of the
+    /// function whose `Plain` instantiation is the row's [`fun`](Self::fun).
+    pub const fn in_attempt(mut self, fun: PrimFn) -> PrimitiveEntry {
+        self.fun_in_attempt = Some(fun);
+        self
+    }
 }
 
 const fn entry(name: &'static str, effect: E, fun: PrimFn) -> PrimitiveEntry {
@@ -261,10 +274,16 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry(
         "instVarAtPut",
         E::ManagedReadWrite,
-        objects::inst_var_at_put,
-    ),
+        objects::inst_var_at_put::<Plain>,
+    )
+    .in_attempt(objects::inst_var_at_put::<InAttempt>),
     entry("basicAt", E::ManagedReadWrite, objects::basic_at),
-    entry("basicAtPut", E::ManagedReadWrite, objects::basic_at_put),
+    entry(
+        "basicAtPut",
+        E::ManagedReadWrite,
+        objects::basic_at_put::<Plain>,
+    )
+    .in_attempt(objects::basic_at_put::<InAttempt>),
     entry("basicSize", E::ImmutableRead, objects::basic_size),
     // A structural change that invalidates registrations (ADR-019 H.2, C.2).
     entry_tx(
@@ -408,13 +427,15 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry(
         "stringBuilderNextPut",
         E::ManagedReadWrite,
-        text::string_builder_next_put,
-    ),
+        text::string_builder_next_put::<Plain>,
+    )
+    .in_attempt(text::string_builder_next_put::<InAttempt>),
     entry(
         "stringBuilderNextPutAll",
         E::ManagedReadWrite,
-        text::string_builder_next_put_all,
-    ),
+        text::string_builder_next_put_all::<Plain>,
+    )
+    .in_attempt(text::string_builder_next_put_all::<InAttempt>),
     // Processes, contexts, dynamic bindings, process-local state
     entry("activeProcess", E::ProcessState, processes::active_process),
     // Preemption and yields are scheduling points an attempt allows (ADR-019 B.8, H.2).
@@ -457,8 +478,9 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry(
         "contextTempAtPut",
         E::ManagedReadWrite,
-        processes::context_temp_at_put,
-    ),
+        processes::context_temp_at_put::<Plain>,
+    )
+    .in_attempt(processes::context_temp_at_put::<InAttempt>),
     entry(
         "dynamicBindingIsBound",
         E::ProcessState,
@@ -1090,7 +1112,8 @@ mod tests {
     #[test]
     fn every_row_carries_its_transaction_class() {
         // ADR-019 H.1-H.2 (slice M5.0): the category's class, but for the seven kernel rows H.2
-        // lists as exceptions; no row has a second function yet.
+        // lists as exceptions. C.1, C.5 (slice WS-T1.1): the reflective and builder stores have a
+        // second function, their `InAttempt` instantiation, which the attempt's send calls.
         let exceptions: Vec<(&str, TxClass)> = PRIMITIVES
             .iter()
             .filter(|e| e.tx != TxClass::of(e.effect))
@@ -1108,7 +1131,21 @@ mod tests {
                 ("taskCancel", TxClass::Forbidden),
             ]
         );
-        assert!(PRIMITIVES.iter().all(|e| e.fun_in_attempt.is_none()));
+        let with_second: Vec<&str> = PRIMITIVES
+            .iter()
+            .filter(|e| e.fun_in_attempt.is_some())
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(
+            with_second,
+            [
+                "instVarAtPut",
+                "basicAtPut",
+                "stringBuilderNextPut",
+                "stringBuilderNextPutAll",
+                "contextTempAtPut"
+            ]
+        );
         assert_eq!(TxClass::of(E::Diagnostics), TxClass::Diagnostic);
         assert_eq!(TxClass::of(E::Unclassified), TxClass::Transactional);
         assert_eq!(TxClass::of(E::IndependentCreation), TxClass::Forbidden);

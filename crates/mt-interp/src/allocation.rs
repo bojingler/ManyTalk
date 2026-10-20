@@ -540,7 +540,6 @@ pub(crate) fn select_lease(
             Some(top) => *top = authority,
             None => process.alloc_authorities.push(authority),
         }
-        interp.epoch_store_hook(0);
         return Ok(crate::PrimResult::Return(call.receiver(process)));
     }
     let selection = match interp.allocation_lease_selection(process, handle) {
@@ -574,7 +573,6 @@ pub(crate) fn select_lease(
         Some(top) => *top = authority,
         None => process.alloc_authorities.push(authority),
     }
-    interp.epoch_store_hook(0);
     Ok(crate::PrimResult::Return(call.receiver(process)))
 }
 
@@ -709,6 +707,14 @@ impl Interpreter {
                 return Err(AllocFault::HeapExhausted.into());
             }
         };
+        // ADR-019 C.6: inside an attempt the charge is tentative too — the record keeps it, and a
+        // discard credits it back, so internal retries and aborts never wear the lease down.
+        if let Some(root) = selection.quota
+            && let Some(attempt) = process.attempt.as_deref_mut()
+            && !request.outside_attempt
+        {
+            attempt.quota.charge(root, words);
+        }
         if process.reserved_exhaustion.is_null() {
             let mark = self.scratch.len();
             self.scratch.push(object);

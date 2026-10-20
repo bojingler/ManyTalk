@@ -224,6 +224,25 @@ pub(crate) struct WorkerState {
     block_next: u64,
     block_end: u64,
     pub(crate) frames: Vec<Frame>,
+    /// How many times this worker changed what an attempt's chunks are: a chunk opened for an
+    /// attempt's frame, an attempt attached or detached ([`Heap::attempt_stamp`], ADR-019 C.2).
+    attempt_changes: u64,
+}
+
+/// When the chunks of the attempts a worker allocates for last changed (ADR-019 C.2, B.8): the
+/// worker, the heap's collection count — a collection moves every chunk — and the worker's own
+/// count of chunks opened for an attempt and of attaches and detaches. An attempt's record keeps
+/// its chunks' address ranges with the stamp it read them under (`mt_process::attempt::
+/// ChunkRanges`) and reads them again only once the stamp of the worker it runs on differs: after
+/// a collection, a new chunk or a migration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AttemptStamp {
+    /// The worker whose handle answered the stamp.
+    pub worker: WorkerId,
+    /// The heap's collections so far.
+    pub collections: u64,
+    /// The worker's changes to attempt chunks so far.
+    pub changes: u64,
 }
 
 impl WorkerState {
@@ -237,6 +256,7 @@ impl WorkerState {
             block_next: 0,
             block_end: 0,
             frames: vec![Frame::fresh(None, usize::MAX)],
+            attempt_changes: 0,
         }
     }
 
@@ -383,9 +403,16 @@ impl Heap {
         fi: usize,
     ) -> Option<usize> {
         let space = self.shared.active_space();
-        let start = space.acquire(words, limit)?;
-        let frame = &mut self.state.frames[fi];
+        // The bump and the append are one step under the table's lock, so the table stays
+        // sorted by `start` while workers open chunks at once (`Chunk`; the collector finds an
+        // object's chunk by halves).
         let mut chunks = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        let start = space.acquire(words, limit)?;
+        debug_assert!(
+            chunks.last().is_none_or(|c| c.end <= start),
+            "the chunk table stays sorted by start"
+        );
+        let frame = &mut self.state.frames[fi];
         // The chunk the frame leaves behind keeps its exact top.
         if let Some(ci) = frame.chunk
             && let Some(c) = chunks.get_mut(ci)
@@ -401,6 +428,11 @@ impl Heap {
             discarded: false,
         });
         drop(chunks);
+        if frame.attempt.is_some() {
+            // An attempt's record reads its ranges again (ADR-019 C.2; `Heap::attempt_stamp`).
+            self.state.attempt_changes += 1;
+        }
+        let frame = &mut self.state.frames[fi];
         if !dedicated {
             frame.chunk = Some(index);
             frame.top = start;
@@ -541,11 +573,19 @@ impl Heap {
 
     /// Opens attempt `attempt` on this worker: from now on its allocations go to chunks labelled
     /// with the attempt. Attempts nest (closed children, §20). `worker` is this handle's worker.
+    ///
+    /// An attempt is attached to the worker that runs its process, never to a worker: the
+    /// interpreter attaches it when its process enters it and whenever the executor takes the
+    /// process, and detaches it whenever the run ends — a yield, a park, a settlement — and
+    /// before it commits or discards (ADR-019 B.8). So another process on the worker never
+    /// allocates into the attempt's chunks, and a resumed attempt opens a fresh chunk with its
+    /// label on whichever worker runs it.
     pub fn begin_attempt(&mut self, worker: WorkerId, attempt: AttemptId) {
         debug_assert_eq!(worker, self.worker);
         self.state
             .frames
             .push(Frame::fresh(Some(attempt), ATTEMPT_CHUNK_WORDS));
+        self.state.attempt_changes += 1;
         self.shared
             .open_attempts
             .lock()
@@ -555,6 +595,7 @@ impl Heap {
 
     /// Closes the worker's current attempt, which must be `attempt`; its chunks keep their label
     /// until [`Heap::commit_attempt`] or [`Heap::discard_attempt`] decides their fate.
+    /// Allocation-free (a rollback detaches inside a `NoAllocZone`, ADR-019 B.7).
     pub fn end_attempt(
         &mut self,
         worker: WorkerId,
@@ -564,6 +605,7 @@ impl Heap {
         let frames = &mut self.state.frames;
         if frames.len() > 1 && frames.last().is_some_and(|f| f.attempt == Some(attempt)) {
             let frame = frames.pop().expect("checked");
+            self.state.attempt_changes += 1;
             if let Some(ci) = frame.chunk {
                 let mut chunks = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(c) = chunks.get_mut(ci) {
@@ -585,6 +627,35 @@ impl Heap {
     pub fn current_attempt(&self, worker: WorkerId) -> Option<AttemptId> {
         debug_assert_eq!(worker, self.worker);
         self.state.current().attempt
+    }
+
+    /// When the chunks of the attempts this worker allocates for last changed (ADR-019 C.2):
+    /// see [`AttemptStamp`]. Two loads.
+    #[inline]
+    pub fn attempt_stamp(&self) -> AttemptStamp {
+        AttemptStamp {
+            worker: self.worker,
+            collections: self.shared.collections(),
+            changes: self.state.attempt_changes,
+        }
+    }
+
+    /// The virtual address ranges `[start, end)` of every chunk of `attempt` not discarded, on any
+    /// worker, appended to `out` (ADR-019 C.2, J.7): an object lies in one of them exactly when
+    /// the attempt allocated it, outside [`AllocRequest::outside_attempt`]. A chunk's range runs
+    /// to its end, not its top, so the TLAB filling it changes nothing; a new chunk or a
+    /// collection does ([`Heap::attempt_stamp`]). This worker's chunk tops are published first;
+    /// one pass over the chunk table under its lock.
+    pub fn attempt_chunk_ranges(&self, attempt: AttemptId, out: &mut Vec<(u64, u64)>) {
+        self.publish_tlab();
+        let space = self.shared.active_space();
+        let chunks = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        out.extend(
+            chunks
+                .iter()
+                .filter(|c| c.attempt == Some(attempt) && !c.discarded)
+                .map(|c| (space.address(c.start).raw(), space.address(c.end).raw())),
+        );
     }
 
     /// Relabels every chunk of `attempt` as belonging to `into` (the parent attempt, or `None`
