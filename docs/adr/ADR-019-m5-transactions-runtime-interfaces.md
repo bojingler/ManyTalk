@@ -1696,9 +1696,9 @@ original class).
 **mt-conformance** (1, `rust-harness`, linked by hand): R-3.4.1-01,
 `mt-conformance::tx_rows::owner_only_access_records_rollback_state_only` (C.10; T1 with T2).
 
-**Counts.** By form: 24 `sunit` (4 of them examples), 10 `interleaving`, 2 `fault-injection`, 1
-`rust-harness`. By primary stream: WS-T1 13, WS-X1 9, WS-A9 8, WS-C6 4, WS-T2 3. By package:
-Conformance-Transactions 11, Conformance-SharedAccess 9, Conformance-Schemas 6,
+**Counts.** By form: 26 `sunit` (4 of them examples), 10 `interleaving`, 2 `fault-injection`, 1
+`rust-harness`. By primary stream: WS-T1 15, WS-X1 9, WS-A9 8, WS-C6 4, WS-T2 3. By package:
+Conformance-Transactions 13, Conformance-SharedAccess 9, Conformance-Schemas 6,
 Examples-ProgrammingModel 4, Conformance-SafeCallables 3, Conformance-Exhaustion 2,
 Conformance-ValueEvolution 1, mt-conformance 1. Under F's option (b) the twelve rows of F join as
 interleavings of a `Conformance-TransactionLocal` package; under option (c) as `rust-harness` rows
@@ -1708,7 +1708,8 @@ in `tx_grants.rs`.
 
 Under option (a), F-34.3-080 to F-34.3-089, F-34.3-091 and R-34.3-01 move to stage 6 through the
 matrix's hand-maintained `stage` and `notes` fields (never by editing generated text), each note
-naming this record; their tests are M6a's. The gate then covers 225 rows (188 + 37).
+naming this record; their tests are M6a's. The gate then covers 227 rows: the 188 of stages 1 to 4
+and the 39 of stage 5, two of which the Foundation's revision of 2026-10-20 added (D33).
 
 #### Q.3 Rows of earlier stages that gain legs
 
@@ -1797,7 +1798,7 @@ MT_RESULTS=build/rust.json cargo test -p mt-conformance --test ledger_rows --tes
     --coverage -o build/results-fi-soak.json
 MT_RESULTS=build/results-soak.json MT_SOAK_SEEDS=1000 cargo test -p mt-conformance \
     --test ledger_rows --test lease_rows --test tx_rows
-# 4. Both executors, every row of stages 1 to 5 (225 under F's option (a)), every test over 1000 seeds
+# 4. Both executors, every row of stages 1 to 5 (227 with D33), every test over 1000 seeds
 python3 tools/conformance_results.py build/results.json build/results-fi.json build/rust.json \
     build/results-soak.json build/results-fi-soak.json --stage 5 --require-mode reference,parallel \
     --require-soak 1000
