@@ -863,13 +863,17 @@ without a transactional variant before effect, a `Warning` or `Notification` tha
 inside forwards stays inside while every other exception crosses, `afterCommit:` defers the
 `Transcript` to the commit, a code change retries every open attempt before it runs new code, and
 `RuntimeDiagnostics attempts` lists the live transactions (ADR-019 H, L.1, B.10, N; F-34.3-111,
-F-34.3-154, F-34.3-187, F-34.3-229 and F-34.3-230 pass). Slice WS-C6.1 (2026-10-21) opens round 2
-with the failure-export examples 16–19 over `Transaction atomic:` — typed reconstruction of a
-domain exception, an explicit omission, a value payload refused for the discarded identity it
-embeds, a descriptive domain tag — and the kernel's first adoption of transactions:
-`SharedDictionary`'s updates and enumerations and the many-producer and many-consumer modes of
-`SharedQueue` (`AtomicSharedQueue`) run as transactions (ADR-019 H.3, Q.1; E-33.6-16 to
-E-33.6-19 run, none waiting for WS-X1.2).
+F-34.3-154, F-34.3-187, F-34.3-229 and F-34.3-230 pass). Slice WS-E6.1 (2026-10-21) shows them in
+the web tools: the Processes view's *Provisional attempts* over `diag.attempts`, labelled
+diagnostics, with the processes inside a transaction marked and waiting shared-storage accesses
+and their cycles in the wait chains, nothing of an attempt under `lifecycle.*`, and
+`tools/browser_check.py --attempts` (ADR-019 N, I.4; shared regions under `lifecycle.regions`
+follow as WS-E6.2). Slice WS-C6.1 (2026-10-21) adds the failure-export examples 16–19 over
+`Transaction atomic:` — typed reconstruction of a domain exception, an explicit omission, a value
+payload refused for the discarded identity it embeds, a descriptive domain tag — and the kernel's
+first adoption of transactions: `SharedDictionary`'s updates and enumerations and the
+many-producer and many-consumer modes of `SharedQueue` (`AtomicSharedQueue`) run as transactions
+(ADR-019 H.3, Q.1; E-33.6-16 to E-33.6-19 run, none waiting for WS-X1.2).
 
 ### M6 Closed parallel transactions
 

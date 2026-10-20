@@ -7,6 +7,7 @@ DevTools protocol, with the Python standard library only.
     python3 tools/browser_check.py --two-tabs 'http://127.0.0.1:8788/?token=...' build/two-tabs.png
     python3 tools/browser_check.py --actor-cycle 'http://127.0.0.1:8788/?token=...' build/actor-cycle.png
     python3 tools/browser_check.py --regions 'http://127.0.0.1:8788/?token=...' build/regions.png
+    python3 tools/browser_check.py --attempts 'http://127.0.0.1:8788/?token=...' build/attempts.png
 
 Single tab (the default): loads the page, waits for the status element to report "connected",
 records which main-menu item is selected (the Browser opens first), switches to the Workspace
@@ -74,13 +75,41 @@ operation is pending, which a served image always has —, it works on either cl
 `serve` sleeps on the monotonic clock, ADR-011 notes "WS-K3").
 `regions.ok` summarises the checks that ran.
 
-Chrome is expected at CHROME; the DevTools port is PORT; a throw-away profile is used.
+Attempts (--attempts; ADR-019 N, I.4, the provisional-attempts view of the processes tool): opens
+two tabs, the owner and the observer. (1) Held: the owner starts (not awaited) a doit that installs
+a ScheduleScript and runs a transaction in a future named `attempt <suffix>` whose body writes a
+SharedStorage cell and then arrives at a checkpoint the script holds until a second checkpoint has
+been arrived at; the observer refreshes its Processes view until the attempt is listed under
+*Provisional attempts* (badge *diagnostics*) — parked on the checkpoint, no retry, one read and one
+buffered write — and its process is marked in the processes table, the owner's and the observer's
+connection tasks not, while lifecycle.self and lifecycle.regions answer nothing of it; then the
+screenshot, and the observer releases the hold by arriving at the second checkpoint from its own
+workspace: the owner's doit answers 'committed 1', and the observer finds the attempt and the mark
+gone. (2) Rendering: the view renders synthetic answers through its own refresh, the page's client
+stubbed for diag.processes, diag.attempts and diag.waitChains — attempts in every state, one with a
+field the page does not know by name, and a wait cycle through an access edge — and the check finds
+the rows, the unknown field as a column of its own, the totals line, the access edge's sentence and
+the cycle highlighted with its processes and attempt; the view then refreshes for real. (3) Access:
+the owner starts a doit that lends a SharedStorage read-only to a task scope's child named
+`holder <suffix>` and runs, in a task named `waiter <suffix>`, a transaction whose `awaitAt:put:`
+the borrow suspends, so that it waits at its retry point (ADR-019 I.3), then hands the waiter's
+observation to the holder, which waits for it: a wait cycle through the access edge. The observer
+refreshes until the waiter is listed retrying on access and the wait chains show its access edge
+to the holder, the chain a cycle, highlighted with both processes (a second screenshot,
+<name>-access.png); it releases the doit through a checkpoint, the doit cancels the waiter at its
+retry point and answers '#cancelled, cell 0', and the observer finds the chain and the attempt gone.
+Each doit gives up after a minute and releases its hold itself. `attempts.ok` summarises the
+checks; `attempts.complete` is false when the access leg could not be set up (its reason recorded).
+
+Chrome is expected at CHROME; the DevTools port is PORT (MT_DEVTOOLS_PORT, default 9333): the
+check refuses to start while something listens there already — another check's browser —, so that
+it never drives or closes a browser it did not start; a throw-away profile is used.
 """
 import base64, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.request
 from http.client import HTTPConnection
 
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-PORT = 9333
+PORT = int(os.environ.get("MT_DEVTOOLS_PORT", "9333"))
 
 class WebSocketClient:
     def __init__(self, url):
@@ -895,8 +924,397 @@ def regions(page_url, shot_path):
         pass
     return summary
 
+# --attempts (ADR-019 N, I.4) -----------------------------------------------------------------
+
+def held_attempt_doit(suffix):
+    """A transaction held at a checkpoint inside its body (ADR-019 N's browser check), as
+    TransactionTest holds one: a ScheduleScript binds the checkpoint `#held<suffix>` to the process
+    named `attempt <suffix>` and orders `#released<suffix>` before it, so the attempt — which has
+    read a SharedStorage cell and buffered a write — stays parked there until some process arrives
+    at `#released<suffix>` (the observer's workspace). The doit waits for the transaction's future
+    on the monotonic clock and, after a minute, uninstalls the script, which releases the hold."""
+    return ("| cell script task until waited | "
+            "cell := SharedStorage size: 1 initial: 0. "
+            f"script := ScheduleScript named: #heldAttempt{suffix}. "
+            f"script checkpoint: #held{suffix} for: 'attempt {suffix}'. "
+            f"script checkpoint: #released{suffix}. "
+            f"script order: #released{suffix} before: #held{suffix}. "
+            "script install. "
+            f"task := [ Processor activeProcess name: 'attempt {suffix}'. "
+            "Transaction atomic: [ "
+            "cell at: 1 put: (cell at: 1) + 1. "
+            f"Checkpoint reach: #held{suffix}. "
+            "cell at: 1 ] ] future. "
+            "until := SystemClock monotonicMillis + 60000. "
+            "waited := [ [ task isPending and: [ SystemClock monotonicMillis < until ] ] "
+            "whileTrue: [ SystemClock sleepMillis: 20 ]. task isPending ] "
+            "ensure: [ script uninstall ]. "
+            "(waited ifTrue: [ 'timed out, ' ] ifFalse: [ '' ]), 'committed ', task value printString")
+
+def access_cycle_doit(suffix):
+    """A transaction waiting at its retry point for a borrow's return (ADR-019 I.3), and a wait
+    cycle through its access edge (I.4), as AwaitAccessTest builds them: a task scope's child
+    named `holder <suffix>` holds a read-only borrow of a SharedStorage; a task named
+    `waiter <suffix>` runs `Transaction atomic: [ ref awaitAt: 1 put: #w ]`, which the borrow
+    suspends, so the attempt rolls back and waits at its retry point; the holder is then handed
+    the waiter's observation and waits for it. A ScheduleScript declares `#accessReleased<suffix>`
+    only, so that its status says when someone (the observer) has arrived there; the doit then
+    cancels the waiter at its retry point and joins the scope. After a minute it goes on by
+    itself."""
+    waiting = (f"(RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = 'waiter {suffix}' "
+               "and: [ (row at: 5) == #access ] ])")
+    released = "((ScheduleScript status at: 1) or: [ SystemClock monotonicMillis >= until ])"
+    return ("| control ref handoff script until | "
+            "control := SharedStorage managedSize: 1 initial: 0. "
+            "ref := control readWrite. "
+            "handoff := SharedStorage size: 3 initial: nil. "
+            f"script := ScheduleScript named: #accessCycle{suffix}. "
+            f"script checkpoint: #accessReleased{suffix}. "
+            "script install. "
+            "until := SystemClock monotonicMillis + 60000. "
+            "[ TaskScope run: [ :scope | | w | "
+            "scope "
+            "fork: [ "
+            f"Processor activeProcess name: 'holder {suffix}'. "
+            "handoff at: 2 put: #holding. "
+            "[ (handoff at: 1) isNil ] whileTrue: [ Processor yield ]. "
+            "handoff at: 3 put: ([ (handoff at: 1) value. #completed ] on: Error do: [ :e | e return: #cancelled ]) ] "
+            "under: (BorrowRequest readOnly: control footprint). "
+            "[ (handoff at: 2) = #holding ] whileFalse: [ Processor yield ]. "
+            f"w := Task execute: [ Processor activeProcess name: 'waiter {suffix}'. "
+            "Transaction atomic: [ ref awaitAt: 1 put: #w ] ]. "
+            f"[ {waiting} or: [ {released} ] ] whileFalse: [ SystemClock sleepMillis: 10 ]. "
+            "handoff at: 1 put: w observation. "
+            f"[ {released} ] whileFalse: [ SystemClock sleepMillis: 20 ]. "
+            "w cancel. "
+            "w awaitOutcome. "
+            "scope join ] ] "
+            "ensure: [ script uninstall ]. "
+            "(handoff at: 3) printString, ', cell ', (ref at: 1) printString")
+
+def processes_view(cdp, refresh=False):
+    """The Processes view as the component shows it, after one more refresh when `refresh`."""
+    return json.loads(cdp.evaluate("""
+      (async () => { const p = document.querySelector('mt-processes');
+                     if (%s) { await p.refresh(); }
+                     const text = (selector) => (p.querySelector(selector) || {}).textContent ?? null;
+                     const section = p.querySelector('.mt-attempts');
+                     return JSON.stringify({ selfName: p.selfName, processes: p.processes, attempts: p.attempts,
+                                             attemptTotals: p.attemptTotals, chains: p.waitChains,
+                                             status: text('.mt-processes-status'),
+                                             attemptsNote: text('.mt-attempts-count'),
+                                             attemptsBadge: section ? (section.querySelector('.mt-kind') || {}).dataset?.kind ?? null : null,
+                                             attemptsHeading: section ? (section.querySelector('.mt-processes-heading') || {}).textContent ?? null : null,
+                                             attemptsProblem: p.querySelector('.mt-attempts-problem').hidden ? null : text('.mt-attempts-problem'),
+                                             attemptRows: [...p.querySelectorAll('.mt-attempts-table tbody tr')].map((tr) => ({ name: tr.dataset.name, state: tr.dataset.state, cycle: tr.dataset.cycle })),
+                                             attemptHeads: [...p.querySelectorAll('.mt-attempts-table th')].map((th) => th.textContent),
+                                             attemptExtraHeads: [...p.querySelectorAll('.mt-attempts-table th.mt-table-extra')].map((th) => th.textContent),
+                                             lifecycle: text('.mt-processes-self'),
+                                             chainTexts: [...p.querySelectorAll('.mt-chain')].map((c) => c.textContent),
+                                             accessEdgeTexts: [...p.querySelectorAll('.mt-chain-edge[data-wait-kind="access"]')].map((e) => e.textContent),
+                                             highlightedChains: p.querySelectorAll('.mt-chain[data-cycle="true"]').length,
+                                             markedProcesses: p.querySelectorAll('.mt-table-rows tr[data-transaction="true"]').length }); })()
+    """ % ("true" if refresh else "false"), await_promise=True))
+
+def poll_processes(cdp, predicate, seconds):
+    """Refreshes the Processes view until predicate(view) holds; answers (view, held)."""
+    deadline = time.time() + seconds
+    view = processes_view(cdp, refresh=True)
+    while not predicate(view) and time.time() < deadline:
+        time.sleep(0.25)
+        view = processes_view(cdp, refresh=True)
+    return view, predicate(view)
+
+def named(rows, name):
+    """The row of rows whose name is name, or None."""
+    return next((row for row in rows if row.get("name") == name), None)
+
+def lifecycle_keys(cdp):
+    """The keys of lifecycle.self's and lifecycle.regions' answers, asked through the page's client."""
+    return json.loads(cdp.evaluate("""
+      (async () => { const { client } = await import('/web/app.js');
+                     const self = await client.request('lifecycle.self');
+                     const regions = await client.request('lifecycle.regions');
+                     return JSON.stringify({ self: Object.keys(self).sort(), regions: Object.keys(regions).sort(),
+                                             regionCount: (regions.regions || []).length }); })()
+    """, await_promise=True))
+
+def release(cdp, checkpoint):
+    """Arrives at `checkpoint` from this tab's own session (eval.evaluate through the page's
+    client, not the workspace: a best-effort release after a failure)."""
+    try:
+        cdp.evaluate("""
+          (async () => { const { client } = await import('/web/app.js');
+                         await client.request('eval.evaluate', { source: %s }); return 'released'; })()
+        """ % json.dumps(f"Checkpoint reach: #{checkpoint}. 'released'"), await_promise=True)
+    except Exception:
+        pass
+
+def release_from_workspace(cdp, checkpoint):
+    """Arrives at `checkpoint` through this tab's workspace (the Workspace view, a real click on the
+    menu item), and comes back to the Processes view; answers the workspace's status."""
+    show_workspace(cdp)
+    status = run_doit(cdp, f"Checkpoint reach: #{checkpoint}. 'released'")
+    refresh_processes(cdp)
+    return status
+
+SYNTHETIC_PROCESSES = {
+    "processes": [
+        {"pid": 9101, "name": "synthetic parked", "band": 1, "pool": "default", "state": "waiting",
+         "waitKind": "checkpoint", "steps": 10, "inTransaction": True},
+        {"pid": 9102, "name": "synthetic retrying", "band": 1, "pool": "default", "state": "waiting",
+         "waitKind": "access", "steps": 20, "inTransaction": True},
+        {"pid": 9103, "name": None, "band": 1, "pool": "default", "state": "waiting",
+         "waitKind": "checkpoint", "steps": 30, "inTransaction": True},
+        {"pid": 9104, "name": "synthetic holder", "band": 1, "pool": "default", "state": "waiting",
+         "waitKind": "future", "steps": 40, "inTransaction": False}],
+    "ledger": {"children": 4, "childrenCapacity": 65536, "endpoints": 0, "endpointsCapacity": 16384,
+               "pendingEndpoints": 0, "readyEndpoints": 0, "abandonedEndpoints": 0, "discardedUnits": 0,
+               "regions": 3, "sharedStorages": 2},
+}
+
+SYNTHETIC_ATTEMPTS = {
+    "total": 4, "byState": {"committing": 1, "parked": 1, "retrying": 1, "running": 1}, "retries": 4,
+    "attempts": [
+        {"pid": 9101, "name": "synthetic parked", "retries": 0, "state": "parked", "waitKind": "checkpoint",
+         "reads": 2, "redo": 1, "undo": 3},
+        {"pid": 9102, "name": "synthetic retrying", "retries": 3, "state": "retrying", "waitKind": "access",
+         "reads": 0, "redo": 0, "undo": 0, "field9": 2},
+        {"pid": 9103, "name": None, "retries": 1, "state": "committing", "waitKind": "checkpoint",
+         "reads": 5, "redo": 2, "undo": 0}],
+}
+
+SYNTHETIC_CHAINS = {
+    "total": 1, "cycles": 1,
+    "chains": [{"cycle": True, "edges": [
+        {"pid": 9102, "actor": None, "waitKind": "access", "request": None, "target": None, "targetPid": 9104,
+         "known": True},
+        {"pid": 9104, "actor": None, "waitKind": "future", "request": None, "target": None, "targetPid": 9102,
+         "known": True}]}],
+}
+
+def synthetic_attempts_rendering(cdp):
+    """Renders SYNTHETIC_PROCESSES, SYNTHETIC_ATTEMPTS and SYNTHETIC_CHAINS through the processes
+    tool's own refresh, the page's client stubbed for those three operations alone, and refreshes
+    for real afterwards."""
+    script = """
+      (async () => {
+        const { client } = await import('/web/app.js');
+        const view = document.querySelector('mt-processes');
+        const synthetic = { 'diag.processes': %s, 'diag.attempts': %s, 'diag.waitChains': %s };
+        const real = Object.getPrototypeOf(client).request;
+        client.request = (op, args) => (op in synthetic ? Promise.resolve(synthetic[op]) : real.call(client, op, args));
+        try {
+          await view.refresh();
+          const table = view.querySelector('.mt-attempts-table');
+          return JSON.stringify({
+            rows: view.attempts.map((row) => ({ pid: row.pid, state: row.state, cycle: row.cycle })),
+            heads: table ? [...table.querySelectorAll('th')].map((th) => th.textContent) : [],
+            extraHeads: table ? [...table.querySelectorAll('th.mt-table-extra')].map((th) => th.textContent) : [],
+            cells: table ? [...table.querySelectorAll('tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent)) : [],
+            note: view.querySelector('.mt-attempts-count').textContent,
+            totals: view.attemptTotals,
+            marked: view.processes.filter((row) => row.inTransaction).map((row) => row.pid),
+            markText: [...view.querySelectorAll('.mt-table-rows tr[data-transaction="true"] .mt-table-inTransaction')].map((td) => td.textContent),
+            cycleProcesses: view.processes.filter((row) => row.cycle).map((row) => row.pid),
+            highlightedChains: view.querySelectorAll('.mt-chain[data-cycle="true"]').length,
+            edges: [...view.querySelectorAll('.mt-chain-edge')].map((e) => e.textContent),
+            accessEdges: [...view.querySelectorAll('.mt-chain-edge[data-wait-kind="access"]')].map((e) => e.textContent) });
+        } finally {
+          delete client.request;
+          await view.refresh();
+        }
+      })()
+    """ % (json.dumps(SYNTHETIC_PROCESSES), json.dumps(SYNTHETIC_ATTEMPTS), json.dumps(SYNTHETIC_CHAINS))
+    shown = json.loads(cdp.evaluate(script, await_promise=True))
+    access = shown["accessEdges"][0] if shown["accessEdges"] else ""
+    by_pid = {row["pid"]: row for row in shown["rows"]}
+    unnamed = shown["cells"][2] if len(shown["cells"]) > 2 else []
+    shown["ok"] = (len(shown["rows"]) == 3 and [row["state"] for row in shown["rows"]] == ["parked", "retrying", "committing"]
+                   and shown["extraHeads"] == ["field9"]
+                   and shown["heads"][:8] == ["Pid", "Name", "State", "Wait", "Retries", "Read set", "Redo buffer", "Undo log"]
+                   and "(unnamed)" in unnamed
+                   and "4 live transactions" in shown["note"] and "1 retrying" in shown["note"]
+                   and "4 attempts discarded so far" in shown["note"] and "showing 3, the oldest first" in shown["note"]
+                   and (shown["totals"] or {}).get("total") == 4
+                   and shown["marked"] == [9101, 9102, 9103] and shown["markText"] == ["attempt"] * 3
+                   and sorted(shown["cycleProcesses"]) == [9102, 9104]
+                   and by_pid.get(9102, {}).get("cycle") is True and by_pid.get(9101, {}).get("cycle") is False
+                   and shown["highlightedChains"] == 1
+                   and "process 9102 'synthetic retrying', a transaction at its retry point," in access
+                   and "shared storage" in access and "process 9104 'synthetic holder'" in access
+                   and "process 9104 'synthetic holder' waits on a future produced by process 9102 'synthetic retrying'"
+                       in shown["edges"])
+    return shown
+
+def attempts(page_url, shot_path):
+    """--attempts (ADR-019 N, I.4): the provisional-attempts view and the access edges in two tabs."""
+    summary = {"attempts": {}}
+    result = summary["attempts"]
+    owner = open_tab(page_url)
+    result["owner_state"] = wait_connected(owner)
+    observer = open_tab(page_url)
+    result["observer_state"] = wait_connected(observer)
+    suffix = str(int(time.time()))
+    stem, ext = os.path.splitext(shot_path)
+    access_shot = f"{stem}-access{ext or '.png'}"
+    pending = []  # the checkpoints still to release should a step fail
+    try:
+        # The owner's connection task, before its tab is busy evaluating.
+        refresh_processes(owner)
+        owner_name = processes_view(owner)["selfName"]
+        result["owner_name"] = owner_name
+
+        # 1. an attempt held at a checkpoint in the owner's tab, listed in the observer's
+        name = f"attempt {suffix}"
+        held = {"name": name}
+        result["held"] = held
+        show_workspace(owner)
+        start_doit(owner, held_attempt_doit(suffix))
+        pending.append(f"released{suffix}")
+        refresh_processes(observer)
+        view, seen = poll_processes(observer, lambda v: named(v["attempts"], name) is not None
+                                    or workspace_status(owner)["kind"] != "busy", 20.0)
+        record = named(view["attempts"], name)
+        held["record"] = record
+        held["totals"] = view["attemptTotals"]
+        held["note"] = view["attemptsNote"]
+        held["badge"] = view["attemptsBadge"]
+        held["heading"] = view["attemptsHeading"]
+        held["problem"] = view["attemptsProblem"]
+        held["lifecycle_text"] = view["lifecycle"]
+        held["lifecycle_keys"] = lifecycle_keys(observer)
+        row = next((r for r in view["processes"] if record and r["pid"] == record.get("pid")), None)
+        owner_row = named(view["processes"], owner_name)
+        self_row = next((r for r in view["processes"] if r["self"]), None)
+        held["process_row"] = row
+        held["owner_marked"] = owner_row["inTransaction"] if owner_row else None
+        held["self_marked"] = self_row["inTransaction"] if self_row else None
+        held["table_row"] = named(view["attemptRows"], name)
+        # the processes table with the attempt's mark, the Provisional attempts section below it
+        observer.evaluate("document.querySelector('mt-processes .mt-processes-section[data-kind=\"diagnostics\"]').scrollIntoView({block: 'start'})")
+        screenshot(observer, shot_path)
+        held["release"] = release_from_workspace(observer, f"released{suffix}")
+        pending.remove(f"released{suffix}")
+        wait_until(owner, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", 30.0)
+        held["doIt"] = workspace_status(owner)
+        view, gone = poll_processes(observer, lambda v: named(v["attempts"], name) is None
+                                    and not any(r["inTransaction"] for r in v["processes"] if r["name"] == name), 10.0)
+        held["gone_after_commit"] = gone
+        keys = held["lifecycle_keys"]
+        held["ok"] = bool(seen and record is not None and record.get("state") == "parked"
+                          and record.get("waitKind") == "checkpoint" and record.get("retries") == 0
+                          and record.get("reads") == 1 and record.get("redo") == 1 and record.get("undo") == 0
+                          and isinstance(record.get("pid"), int)
+                          and row is not None and row["inTransaction"] is True
+                          and held["owner_marked"] is False and held["self_marked"] is False
+                          and held["table_row"] is not None and held["badge"] == "diagnostics"
+                          and "Provisional attempts" in (held["heading"] or "") and held["problem"] is None
+                          and "attempt" not in (held["lifecycle_text"] or "")
+                          and keys["self"] == ["name", "priority"] and keys["regions"] == ["kept", "limit", "regions"]
+                          and (held["totals"] or {}).get("total", 0) >= 1
+                          and held["release"]["kind"] == "result" and held["release"]["result"] == "'released'"
+                          and held["doIt"]["kind"] == "result" and held["doIt"]["result"] == "'committed 1'"
+                          and gone)
+
+        # 2. rendering: every state, a field the page does not know by name, a cycle through an
+        #    access edge
+        result["rendering"] = synthetic_attempts_rendering(observer)
+
+        # 3. a transaction waiting at its retry point for a borrow's return, its access edge and
+        #    the cycle the holder closes
+        waiter, holder = f"waiter {suffix}", f"holder {suffix}"
+        access = {"waiter": waiter, "holder": holder}
+        result["access"] = access
+        show_workspace(owner)
+        start_doit(owner, access_cycle_doit(suffix))
+        pending.append(f"accessReleased{suffix}")
+        refresh_processes(observer)
+
+        def access_seen(v):
+            w, h = named(v["processes"], waiter), named(v["processes"], holder)
+            if w is None or h is None:
+                return False
+            edge = next((e for c in v["chains"] if c["cycle"] for e in c["edges"]
+                         if e.get("pid") == w["pid"] and e.get("waitKind") == "access"), None)
+            return edge is not None and edge.get("targetPid") == h["pid"] and named(v["attempts"], waiter) is not None
+
+        view, seen = poll_processes(observer, lambda v: access_seen(v) or workspace_status(owner)["kind"] != "busy", 20.0)
+        seen = access_seen(view)
+        access["available"] = seen
+        if seen:
+            w, h = named(view["processes"], waiter), named(view["processes"], holder)
+            record = named(view["attempts"], waiter)
+            chain = next(c for c in view["chains"] if c["cycle"] and any(e.get("pid") == w["pid"] for e in c["edges"]))
+            access["waiter_row"] = w
+            access["holder_row"] = h
+            access["record"] = record
+            access["chain"] = chain
+            access["edge_texts"] = [t for t in view["accessEdgeTexts"] if waiter in t]
+            access["highlighted_chains"] = view["highlightedChains"]
+            access["attempt_row"] = named(view["attemptRows"], waiter)
+            observer.evaluate("document.querySelector('mt-processes .mt-chains').scrollIntoView({block: 'center'})")
+            screenshot(observer, access_shot)
+            result["access_screenshot"] = access_shot
+            access["release"] = release_from_workspace(observer, f"accessReleased{suffix}")
+            pending.remove(f"accessReleased{suffix}")
+            wait_until(owner, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", 30.0)
+            access["doIt"] = workspace_status(owner)
+            view, gone = poll_processes(observer, lambda v: named(v["attempts"], waiter) is None
+                                        and not any(waiter in text for text in v["accessEdgeTexts"]), 10.0)
+            access["gone_after_cancel"] = gone
+            texts = access["edge_texts"]
+            access["ok"] = bool(record.get("state") == "retrying" and record.get("waitKind") == "access"
+                                and record.get("retries", 0) >= 1 and record.get("reads") == 0
+                                and w["inTransaction"] is True and w["waitKind"] == "access" and w["cycle"] is True
+                                and h["inTransaction"] is False and h["cycle"] is True
+                                and access["attempt_row"] is not None and access["attempt_row"]["cycle"] == "true"
+                                and access["highlighted_chains"] >= 1
+                                and any("a transaction at its retry point" in t and "shared storage" in t
+                                        and f"process {h['pid']} '{holder}'" in t for t in texts)
+                                and access["release"]["kind"] == "result"
+                                and access["doIt"]["kind"] == "result" and access["doIt"]["result"] == "'#cancelled, cell 0'"
+                                and gone)
+            result["complete"] = True
+        else:
+            answered = workspace_status(owner)
+            access["reason"] = answered["result"] if answered["kind"] != "busy" else "the access edge never appeared"
+            access["ok"] = False
+            result["complete"] = False
+            release(observer, f"accessReleased{suffix}")
+            pending.remove(f"accessReleased{suffix}")
+            wait_until(owner, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", 70.0)
+            access["doIt"] = workspace_status(owner)
+        result["ok"] = bool(result["held"]["ok"] and result["rendering"]["ok"] and result["access"]["ok"])
+    except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+        result["error"] = str(e)
+        result["ok"] = False
+        for checkpoint in pending:
+            release(observer, checkpoint)
+        try:
+            screenshot(observer, shot_path)
+        except Exception:
+            pass
+    owner.drain(0.5)
+    observer.drain(0.5)
+    summary["screenshot"] = shot_path
+    summary["browser_problems"] = problems_of(owner) + problems_of(observer)
+    try:
+        observer.call("Browser.close")
+    except Exception:
+        pass
+    return summary
+
+def devtools_port_in_use():
+    """Whether something listens on the DevTools port already (another check's browser)."""
+    try:
+        with socket.create_connection(("127.0.0.1", PORT), timeout=1):
+            return True
+    except OSError:
+        return False
+
 def main():
-    flags = {"--two-tabs", "--actor-cycle", "--regions"}
+    flags = {"--two-tabs", "--actor-cycle", "--regions", "--attempts"}
     args = [a for a in sys.argv[1:] if a not in flags]
     if "--two-tabs" in sys.argv[1:]:
         mode = two_tabs
@@ -904,9 +1322,13 @@ def main():
         mode = actor_cycle
     elif "--regions" in sys.argv[1:]:
         mode = regions
+    elif "--attempts" in sys.argv[1:]:
+        mode = attempts
     else:
         mode = single_tab
     page_url, shot_path = args[0], args[1]
+    if devtools_port_in_use():
+        sys.exit(f"browser_check: port {PORT} is in use (another browser check?); set MT_DEVTOOLS_PORT to a free port")
     profile = tempfile.mkdtemp(prefix="mt-chrome-")
     chrome = subprocess.Popen([CHROME, "--headless=new", f"--remote-debugging-port={PORT}", f"--user-data-dir={profile}",
                                "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--window-size=1200,800",

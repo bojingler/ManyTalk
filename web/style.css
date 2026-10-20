@@ -596,9 +596,33 @@ body {
 }
 
 .mt-actors-rows tr[data-cycle="true"],
+.mt-table-rows tr[data-cycle="true"],
 .mt-chain[data-cycle="true"] {
   background: color-mix(in srgb, var(--mt-error) 12%, transparent);
   box-shadow: inset 3px 0 0 var(--mt-error);
+}
+
+/* Provisional attempts (ADR-019 N): a process that runs a transaction is marked in the processes
+   table; the attempts table shares the generic .mt-table rules of the region inspector. */
+
+.mt-table-rows tr[data-transaction="true"] .mt-table-inTransaction {
+  color: var(--mt-warn);
+  font-weight: 600;
+}
+
+.mt-table-retries,
+.mt-table-reads,
+.mt-table-redo,
+.mt-table-undo {
+  text-align: right;
+}
+
+.mt-attempts-empty {
+  margin: 0;
+}
+
+.mt-attempts-problem {
+  color: var(--mt-error);
 }
 
 .mt-table-activeTurn,

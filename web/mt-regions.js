@@ -25,7 +25,9 @@
 // Records are rendered generically: the known keys in fixed columns, every other key a record
 // carries in a column of its own named after it, every value as it comes — so the lease kinds
 // and the fields a later runtime adds (WS-A8's allocation leases, their temporary footprints)
-// appear without a change here.
+// appear without a change here. The generic helpers (formatValue, processLabel, columnsFor,
+// describeTally, tableOf) are exported: <mt-processes> renders its Provisional attempts with them
+// (ADR-019 N).
 //
 // A grant lives while the structured operation that lends it runs, and that operation runs in the
 // lending task: a tab whose evaluation lends is busy until the lease has returned, so the lease is
@@ -133,9 +135,10 @@ function counted(count, noun, plural = `${noun}s`) {
 
 /**
  * A table over records with the columns of columnsFor; mark(tr, record) sets a row's data
- * attributes. Answers the table element; its tbody carries data-count.
+ * attributes. Answers the table element; its tbody carries data-count. The processes tool
+ * renders diag.attempts with it too (ADR-019 N: generically, like diag.grants).
  */
-function tableOf(records, known, className, mark) {
+export function tableOf(records, known, className, mark) {
   const columns = columnsFor(records, known);
   const table = document.createElement('table');
   table.className = `mt-table ${className}`;

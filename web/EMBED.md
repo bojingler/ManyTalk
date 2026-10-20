@@ -65,7 +65,8 @@ header (`HttpResponse class >> contentSecurityPolicy`): `default-src 'self'` plu
 forbidden by that policy, the custom elements build light DOM and are styled by `style.css`
 rather than by shadow-DOM style sheets. Scripts are loaded as six `<script type="module">`
 elements in order (`app.js` first); the tool modules import `client` from `app.js`, and `app.js`
-imports nothing from them, so there is no circular import. The session token reaches the page
+imports nothing from them, so there is no circular import; `mt-processes.js` also imports the
+generic record helpers of `mt-regions.js` (the same module URL, so it runs once). The session token reaches the page
 through the URL query (`/?token=…`, which the server requires to serve the page at all and which
 therefore stays in the address bar so that a reload works), this tab's `sessionStorage`, or the
 token form; it is never passed to `prompt()`, `alert()` or the console.

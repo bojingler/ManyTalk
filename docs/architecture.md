@@ -727,6 +727,14 @@ runs them one at a time as ordinary code after the commit point — no native fr
 them —, and the `Transcript` defers through it. The diagnostics read the records and retry points
 of the processes in their scheduler slots.
 
+**The provisional-attempts view (WS-E6.1; ADR-019 N, ADR-008).** The web tools show a
+transaction in progress only as diagnostics (§4.16.7): `diag.attempts` reads one snapshot of
+`RuntimeDiagnostics attempts` and answers its records generically, through the readers of
+`diag.grants`, so the fields M6 appends need no change of the tools; the Processes view lists
+them under *Provisional attempts*, marks the processes of `diag.processes` that run one, and
+words a waiting shared-storage access in the wait chains with the processes' names, highlighting
+a cycle through it. No `lifecycle.*` operation shows an attempt.
+
 **WS-C6.1 (ADR-019 H.3, Q.1, built 2026-10-21).** The corpus adopts transactions where a kernel
 structure updates several cells, with no runtime change. `SharedDictionary` runs each update — the
 bucket's new chain and the count — as one `Transaction atomic:`, and takes its enumerations from

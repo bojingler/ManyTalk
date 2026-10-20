@@ -2,9 +2,11 @@
 
 Transcript (ADR-017 J). transcript.subscribe creates this session's SharedQueue (transcriptQueueCapacity pieces) once and subscribes its reference with the Transcript service (Transcript subscribe:), which puts every later piece of output on it while it has room — the service is the queue's one producer, the session its one consumer; run pushes each piece as a transcript.output event ({ text }) between two polls. transcript.unsubscribe, and the end of the session, withdraw the subscription (Transcript unsubscribe:, a one-way message, safe in the ensure: of run); whatever is still queued is dropped at the next pump. Output written while the session is not subscribed never reaches it; a session that does not drain its queue (an evaluation in progress) loses the pieces beyond its capacity.
 
-Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only — and answers { printString, className }; session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged); code.classes { package } answers [{ name, superclass, kind, category }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor); code.class { name } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being a Tonel-style class header rendered for display (without #type, which the corpus cannot read); code.protocols { class, side } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector } answers { source, category, primitive, pragmas } with source nil in an image built without sources and pragmas as [{ selector, arguments }] (printStrings). lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. The diagnostic operations (section 31; ADR-011 H.10, ADR-017 F) answer what RuntimeDiagnostics answers — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics: diag.processes { processes: [{ pid, name, band, pool, state, waitKind, steps }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } } (no worker identity, record index or other process's priority); diag.actors { limit } { total, terminated, reclaimed, capacity, actors: [{ name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] } (section 31.1: counts and pids, never actor contents; at most limit records, 50 by default, the actors that are not terminated first; total and terminated count the actors whose records exist, reclaimed the terminated actors whose records were reclaimed in this session, which are not listed, and capacity the actors that may exist at once — RuntimeDiagnostics actorCounts, ADR-017 M4 slice 0); diag.waitChains { limit } { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind, request, target, targetPid, known }] }] } (the known wait dependencies of processes and actor turns, cycle true where a chain returns to a process or actor already on it, unknown edges marked known false; at most limit chains, the cycles first). server.stop asks the listener actor that serves this connection to stop (ADR-008, ADR-017 J): it answers true first, then sends #stop, which cancels every connection task, this one included, and ends manytalk serve; a session not served by a listener actor answers the error tag unavailable.
+Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only — and answers { printString, className }; session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged); code.classes { package } answers [{ name, superclass, kind, category }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor); code.class { name } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being a Tonel-style class header rendered for display (without #type, which the corpus cannot read); code.protocols { class, side } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector } answers { source, category, primitive, pragmas } with source nil in an image built without sources and pragmas as [{ selector, arguments }] (printStrings). lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. The diagnostic operations (section 31; ADR-011 H.10, ADR-017 F) answer what RuntimeDiagnostics answers — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics: diag.processes { processes: [{ pid, name, band, pool, state, waitKind, steps, inTransaction }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } } (no worker identity, record index or other process's priority; inTransaction true for a process that runs a transaction, inside an attempt or at its retry point, as diag.attempts lists it — ADR-019 N); diag.actors { limit } { total, terminated, reclaimed, capacity, actors: [{ name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] } (section 31.1: counts and pids, never actor contents; at most limit records, 50 by default, the actors that are not terminated first; total and terminated count the actors whose records exist, reclaimed the terminated actors whose records were reclaimed in this session, which are not listed, and capacity the actors that may exist at once — RuntimeDiagnostics actorCounts, ADR-017 M4 slice 0); diag.waitChains { limit } { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind, request, target, targetPid, known }] }] } (the known wait dependencies of processes and actor turns — a waiting shared-storage access, waitKind access, is a known edge to a holder of an ordinary grant that suspends it, or to the access queued ahead of it, the targetPid; ADR-019 I.4, section 31 —, cycle true where a chain returns to a process or actor already on it, unknown edges marked known false; at most limit chains, the cycles first). server.stop asks the listener actor that serves this connection to stop (ADR-008, ADR-017 J): it answers true first, then sends #stop, which cancels every connection task, this one included, and ends manytalk serve; a session not served by a listener actor answers the error tag unavailable.
 
 The region and lease inspector (ADR-018 K; two kinds, labelled apart on the page). lifecycle.regions answers the ordinary authority state of this session's own regions (section 4.16.7's second treatment: the ordinary state, without claiming that an access is available now): the session keeps every OwnedRegion an evaluation answers — the regions its task created and handed to the tool, at most keptRegionsLimit, the oldest dropped — and answers { kept, limit, regions: [{ id, sealed, owner, registrations: [{ kind, valid, first, length, target, parts }], grants: [{ mode, footprintKind, holderPid, state }] }] }, newest first, the registrations as registeredFootprints and the grants as OwnedRegion >> grants answer them to the owner (owner false, and no registrations or grants, for a region that belongs to another domain now). A connection task is an independent child, which no plan with requests reaches, so it holds no lease of its own; every lease is in diag.grants. diag.grants { limit } answers the diagnostics of grants, leases and structured operations across the image (section 31; RuntimeDiagnostics leases, scopes and ledgerCounts): { leases: { total, byKind, byClass, byState, byCoverage, byDepth, maxDepth, records: [{ kind, class, state, holderPid, holderName, depth, coverage }] }, scopes: { total, byKind, byState, unsettled, records: [{ kind, state, ownerPid, ownerName, positions, unsettled, cancelled }] }, ledger: { regions, leases, leasesCapacity, scopes, aggregatesCapacity, temporaryFootprints } } — counts, kinds, states and pids with the process names diag.processes shows, never contents; at most limit records of each kind (50 by default, 1 to 1000), the active leases and the open scopes first. Both read diagnostic records generically: an element a later runtime appends to a record appears under field<n> (count<n> in the ledger), and a value that is not nil, a Boolean, a number, a String, a Symbol or an Array of those appears as its class name only (describeRecord:named:, jsonValue:).
+
+Provisional attempts (ADR-019 N; section 31, section 4.16.7). A transaction in progress is provisional state, shown only as diagnostics: diag.attempts { limit } answers RuntimeDiagnostics attempts — every live transaction of a process the scheduler holds, oldest first, up to that snapshot's own bound — as { total, byState, retries, attempts: [{ pid, name, retries, state, waitKind, reads, redo, undo }] }: the process's pid and name, the attempts the transaction discarded so far, its state (running, parked, committing, retrying: at its retry point, between two attempts), the wait kind of a parked one, and the sizes of its read set, redo buffer and undo log; counts and pids, never contents, locations or versions. At most limit records (50 by default, 1 to 1000), in the snapshot's order; total, byState (the records by state) and retries (summed) count them all. The records are read generically, like diag.grants', so the transaction-local grants M6 appends appear as field9. No lifecycle operation shows an attempt — lifecycle.self answers only the session's own name and priority, lifecycle.regions the ordinary authority state (section 4.16.7's second treatment) — and diag.processes only marks the processes inside one (inTransaction).
 
 Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:), an unknown package, class or selector notFound, server.stop without a listener unavailable."
 Class {
@@ -27,14 +29,20 @@ ToolSession class >> pollTimeoutMillis [
 
 { #category : #constants }
 ToolSession class >> diagnosticsLimit [
-	"How many records diag.actors and diag.waitChains answer without a limit argument: every answer is rendered as JSON by this session's task, and a session may hold as many actors as the actor table admits at once (manytalk --ledger-actors) and as many wait chains as it has parked processes."
+	"How many records diag.actors, diag.waitChains, diag.grants (of each kind) and diag.attempts answer without a limit argument: every answer is rendered as JSON by this session's task, and a session may hold as many actors as the actor table admits at once (manytalk --ledger-actors), as many wait chains as it has parked processes and as many transactions as it has processes."
 	^ 50
 ]
 
 { #category : #constants }
 ToolSession class >> diagnosticsLimitMaximum [
-	"The largest limit argument diag.actors and diag.waitChains accept."
+	"The largest limit argument diag.actors, diag.waitChains, diag.grants and diag.attempts accept."
 	^ 1000
+]
+
+{ #category : #constants }
+ToolSession class >> attemptFieldNames [
+	"The names diag.attempts gives the elements of a RuntimeDiagnostics attempts record (ADR-019 N; the fields WS-T1.3 chose)."
+	^ #('pid' 'name' 'retries' 'state' 'waitKind' 'reads' 'redo' 'undo')
 ]
 
 { #category : #constants }
@@ -192,6 +200,7 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'diag.actors' ifTrue: [ ^ self actors: args id: id ].
 	op = 'diag.waitChains' ifTrue: [ ^ self waitChains: args id: id ].
 	op = 'diag.grants' ifTrue: [ ^ self grants: args id: id ].
+	op = 'diag.attempts' ifTrue: [ ^ self attempts: args id: id ].
 	op = 'server.stop' ifTrue: [ ^ self stopServer: id ].
 	^ self replyError: id tag: 'unknownOperation' text: 'unknown operation ', op
 ]
@@ -569,7 +578,7 @@ ToolSession >> transcriptOutput: aString [
 
 { #category : #'operations - lifecycle' }
 ToolSession >> selfDescription [
-	"lifecycle.self: the lifecycle facts this session's own process holds authority for (section 8.11.7; ADR-011 H.10) — its name (connection <handle>, set by the connection task) and its base priority. Nothing about another process is answered here."
+	"lifecycle.self: the lifecycle facts this session's own process holds authority for (section 8.11.7; ADR-011 H.10) — its name (connection <handle>, set by the connection task) and its base priority. Nothing about another process is answered here, and no attempt: a transaction in progress is provisional state, shown only as diagnostics (diag.attempts; section 4.16.7, ADR-019 N)."
 	| process |
 	process := Processor activeProcess.
 	^ Dictionary new
@@ -580,7 +589,7 @@ ToolSession >> selfDescription [
 
 { #category : #'operations - lifecycle' }
 ToolSession >> regionsDescription [
-	"lifecycle.regions (ADR-018 K): the ordinary authority state of the OwnedRegions this session keeps, newest first, as their owner — this session's task — inspects it: section 4.16.7's second treatment, the ordinary state reported without claiming that an access is available now (from M5, transaction-local grants are not listed). { kept, limit, regions }."
+	"lifecycle.regions (ADR-018 K): the ordinary authority state of the OwnedRegions this session keeps, newest first, as their owner — this session's task — inspects it: section 4.16.7's second treatment, the ordinary state reported without claiming that an access is available now (no attempt and, from M6, no transaction-local grant is listed: those are diagnostics, ADR-019 N). { kept, limit, regions }."
 	^ Dictionary new
 		at: 'kept' put: regions size;
 		at: 'limit' put: self class keptRegionsLimit;
@@ -636,7 +645,7 @@ ToolSession >> processesDiagnostics [
 
 { #category : #'operations - diagnostics' }
 ToolSession >> describeProcessRow: anArray [
-	"One record of RuntimeDiagnostics processes ({ pid. name. band. state. waitKind. steps. pool }) as { pid, name, band, pool, state, waitKind, steps }: the name a String or null, pool default or secondary (the pool the process is eligible for, section 6.6), state runnable, running, waiting or terminal, waitKind the logical kind of the wait or null."
+	"One record of RuntimeDiagnostics processes ({ pid. name. band. state. waitKind. steps. pool. inTransaction }) as { pid, name, band, pool, state, waitKind, steps, inTransaction }: the name a String or null, pool default or secondary (the pool the process is eligible for, section 6.6), state runnable, running, waiting or terminal, waitKind the logical kind of the wait or null, inTransaction whether the process runs a transaction — inside an attempt or at its retry point, as diag.attempts lists it (ADR-019 N) —, false for a record without the element."
 	^ Dictionary new
 		at: 'pid' put: (anArray at: 1);
 		at: 'name' put: (anArray at: 2);
@@ -645,12 +654,13 @@ ToolSession >> describeProcessRow: anArray [
 		at: 'state' put: (anArray at: 4) asString;
 		at: 'waitKind' put: ((anArray at: 5) isNil ifTrue: [ nil ] ifFalse: [ (anArray at: 5) asString ]);
 		at: 'steps' put: (anArray at: 6);
+		at: 'inTransaction' put: (anArray size >= 8 and: [ (anArray at: 8) == true ]);
 		yourself
 ]
 
 { #category : #'operations - diagnostics' }
 ToolSession >> limitArgument: args [
-	"The limit argument of diag.actors and diag.waitChains: a positive Integer up to diagnosticsLimitMaximum, diagnosticsLimit when absent, nil when invalid."
+	"The limit argument of diag.actors, diag.waitChains, diag.grants and diag.attempts: a positive Integer up to diagnosticsLimitMaximum, diagnosticsLimit when absent, nil when invalid."
 	| limit |
 	limit := args at: 'limit' ifAbsent: [ ^ self class diagnosticsLimit ].
 	(limit isInteger and: [ limit between: 1 and: self class diagnosticsLimitMaximum ]) ifFalse: [ ^ nil ].
@@ -751,7 +761,7 @@ ToolSession >> describeChain: anArray [
 
 { #category : #'operations - diagnostics' }
 ToolSession >> describeWaitEdge: anArray [
-	"One edge { pid. actor. waitKind. request. target. targetPid. known } as { pid, actor, waitKind, request, target, targetPid, known }: the waiting process, the actor whose turn it runs (or null), the logical kind of its wait, for a request to an actor whether it is queued or active (pending: a sender waiting for mailbox capacity), the actor waited on, the process the wait depends on, and whether the edge is known (section 31.1: unknown edges — services, sleeps, checkpoints — end their chain)."
+	"One edge { pid. actor. waitKind. request. target. targetPid. known } as { pid, actor, waitKind, request, target, targetPid, known }: the waiting process, the actor whose turn it runs (or null), the logical kind of its wait, for a request to an actor whether it is queued or active (pending: a sender waiting for mailbox capacity), the actor waited on, the process the wait depends on, and whether the edge is known (section 31.1: unknown edges — services, sleeps, checkpoints — end their chain). A waiting shared-storage access (waitKind access; ADR-019 I.4, section 31) has no actor, request or target: its targetPid is a holder of an ordinary grant that suspends it — always, for a transaction waiting at its retry point — or, while it only waits for its turn, the access queued ahead of it in the storage's queue; the edge does not say which."
 	^ Dictionary new
 		at: 'pid' put: (anArray at: 1);
 		at: 'actor' put: (anArray at: 2);
@@ -913,6 +923,36 @@ ToolSession >> first: limit of: aCollection [
 	^ aCollection size <= limit
 		ifTrue: [ aCollection asArray ]
 		ifFalse: [ (aCollection copyFrom: 1 to: limit) asArray ]
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> attempts: args id: id [
+	"diag.attempts: the bounded answer of attemptsDiagnosticsLimitedTo:."
+	| limit |
+	limit := self limitArgument: args.
+	limit isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'limit must be an Integer from 1 to ', self class diagnosticsLimitMaximum printString ].
+	self reply: id result: (self attemptsDiagnosticsLimitedTo: limit)
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> attemptsDiagnostics [
+	"diag.attempts with the default limit."
+	^ self attemptsDiagnosticsLimitedTo: self class diagnosticsLimit
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> attemptsDiagnosticsLimitedTo: limit [
+	"diag.attempts (ADR-019 N; section 31, section 4.16.7: provisional transactional state is shown only as diagnostics, never under lifecycle): { total, byState, retries, attempts } over one snapshot of RuntimeDiagnostics attempts — every live transaction of a process the scheduler holds, oldest first, up to the snapshot's own bound: the records by state (running, parked, committing, retrying), the retries summed, and at most limit records in the snapshot's order, each { pid, name, retries, state, waitKind, reads, redo, undo } read generically (describeRecord:named:, so an element a later runtime appends appears as field9, ...). Counts and pids, never contents, locations or versions."
+	| records |
+	records := RuntimeDiagnostics attempts collect: [ :row | self describeRecord: row named: self class attemptFieldNames ].
+	^ Dictionary new
+		at: 'total' put: records size;
+		at: 'byState' put: (self tally: records key: 'state');
+		at: 'retries' put: (records inject: 0 into: [ :sum :each | | count |
+			count := each at: 'retries' ifAbsent: [ 0 ].
+			count isInteger ifTrue: [ sum + count ] ifFalse: [ sum ] ]);
+		at: 'attempts' put: (self first: limit of: records);
+		yourself
 ]
 
 { #category : #'operations - server' }
