@@ -19,9 +19,11 @@
 //! through a `tm::Tx` over the record's fields for every `SharedStorage` cell access and at the
 //! commit; a retry drops the record with its logs at the rollback, and the next attempt's record
 //! takes a fresh id with the transaction's age and its count of retries ([`Attempt::retrying`]),
-//! which the boundary frame carries across the retry point (`AtomicPhase::Retry`). WS-T1.3 adds
-//! the `afterCommit:` registrations (H.4)
-//! and [`Attempt::census`]'s use in `RuntimeDiagnostics attempts` (N). M6 fills
+//! which the boundary frame carries across the retry point (`AtomicPhase::Retry`). WS-T1.3 fills
+//! [`Attempt::after_commit`] with the `afterCommit:` registrations (H.4) — the commit moves them
+//! onto the boundary frame's operand stack, to run in its `AtomicPhase::Committed`, and a retry
+//! or an abort drops them with the record — and reads the record's ids, retries and log sizes
+//! for `RuntimeDiagnostics attempts` (N). M6 fills
 //! [`Attempt::local_grants`], [`Attempt::parent`] and [`Attempt::marks`] (closed children, B.11).
 //! The logs keep their entries private so that their owner may change the representation without
 //! changing a caller.

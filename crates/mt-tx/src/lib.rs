@@ -21,8 +21,10 @@
 //!   `attemptsSnapshot` —, joined to the registry after the facilities' table
 //!   (`PrimitiveRegistry::with(&[kernel, facilities, mt_tx::PRIMITIVES])`), as
 //!   `mt_facilities::structured` registers `mt_interp::structured`'s rows. `atomicRun` runs
-//!   attempts over owner-only state since WS-T1.1; the others fail into their method bodies
-//!   until WS-T1.3.
+//!   attempts since WS-T1.1; since WS-T1.3 `transactionIsActive` answers whether the process
+//!   runs in an attempt, `afterCommit` registers a deferred block inside one (its
+//!   `fun_in_attempt`; outside one the method body evaluates the block at once) and
+//!   `attemptsSnapshot` answers `RuntimeDiagnostics attempts` (ADR-019 B.1, H.4, N).
 //! - [`install`]: sets the hooks ([`HOOKS`]). WS-T1.1 gave them interim bodies; slice WS-X1.1
 //!   wrote the final ones in [`export`]: the reservation with its reuse rule, the export through
 //!   the trusted encoder with `Recipient::AbortBoundary` — no reference into the attempt's
@@ -62,11 +64,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         transactions::prim_transaction_is_active,
     ),
+    // Outside an attempt the row fails into its body, which evaluates the block at once; inside
+    // one its attempt instantiation registers the block (ADR-019 H.4, C.1).
     PrimitiveEntry::new(
         "afterCommit",
         E::ProcessState,
         transactions::prim_after_commit,
-    ),
+    )
+    .in_attempt(transactions::prim_after_commit_in_attempt),
     PrimitiveEntry::new(
         "attemptsSnapshot",
         E::Diagnostics,
@@ -107,9 +112,10 @@ mod tests {
 
     #[test]
     fn the_rows_fail_into_their_bodies_and_the_hooks_are_installed() {
-        // ADR-019 A.6-A.7: without a block, without hooks or before their slice, every row fails
-        // into its method body (atomicRun takes a block of no argument; isActive, afterCommit:
-        // and attemptsSnapshot are WS-T1.3's).
+        // ADR-019 A.6-A.7: without a block, outside an attempt, without hooks, the rows fail into
+        // their method bodies — atomicRun takes a block of no argument; afterCommit: outside an
+        // attempt is its body's, which evaluates the block at once (H.4) —; isActive answers
+        // false outside an attempt (B.1, WS-T1.3). attemptsSnapshot is checked over an image.
         let mut heap = mt_heap::Heap::new(mt_heap::HeapConfig::default());
         let mut interp = Interpreter::new(&heap);
         let mut process = mt_process::Process::new(
@@ -122,7 +128,10 @@ mod tests {
             ),
         );
         process.stack.push(mt_core::Oop::NULL);
-        for entry in PRIMITIVES {
+        for entry in PRIMITIVES
+            .iter()
+            .filter(|e| ["atomicRun", "afterCommit"].contains(&e.name))
+        {
             let call = PrimCall {
                 name: entry.name,
                 method_slot: 0,
@@ -137,6 +146,22 @@ mod tests {
                 entry.name
             );
         }
+        let is_active = PRIMITIVES
+            .iter()
+            .find(|e| e.name == "transactionIsActive")
+            .unwrap();
+        let call = PrimCall {
+            name: is_active.name,
+            method_slot: 0,
+            selector_slot: 0,
+            base: 1,
+            arity: 0,
+        };
+        let false_object = interp.boolean(false);
+        assert_eq!(
+            (is_active.fun)(&mut interp, &mut heap, &mut process, &call),
+            Ok(PrimResult::Return(false_object))
+        );
         assert!(interp.tx_hooks().is_none());
         install(&mut interp);
         let hooks = interp.tx_hooks().expect("installed");
@@ -154,7 +179,9 @@ mod tests {
         // ADR-019 H.1-H.2: the 217 rows of M4 and M5's eight, each in its category's class but
         // for the exceptions H.2's table lists. C.1 (slice WS-T1.1): the rows whose behaviour
         // depends on the access mode have a second function, the attempt's — since WS-A9.2b the
-        // waiting forms' too (I.3).
+        // waiting forms' too (I.3), since WS-T1.3 the observations of another process and
+        // `outer`, which refuse inside an attempt (H.1, L.1), and `afterCommit`, which registers
+        // there (H.4).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
@@ -243,11 +270,16 @@ mod tests {
                 "basicAtPut",
                 "stringBuilderNextPut",
                 "stringBuilderNextPutAll",
+                "processName",
+                "processPriority",
+                "processIsTerminated",
                 "contextTempAtPut",
+                "exceptionOuter",
                 "sharedAt",
                 "sharedAtPut",
                 "sharedAwaitAt",
-                "sharedAwaitAtPut"
+                "sharedAwaitAtPut",
+                "afterCommit"
             ]
         );
     }

@@ -16,9 +16,16 @@
 //! behaviour depends on the access mode ([`PrimitiveEntry::fun_in_attempt`], C.1), which the
 //! attempt's send calls instead of `fun`: since slice WS-T1.1 the reflective stores
 //! `instVarAt:put:`, `basicAt:put:` and `contextTempAt:put:` and the string builder's appends,
-//! each the `InAttempt` instantiation of a function generic over `transactions::Mode` (C.5), and
-//! the facilities' `sharedAtPut`, refused inside an attempt in round 1. Nothing reads the class
-//! before WS-T1.3's gate.
+//! each the `InAttempt` instantiation of a function generic over `transactions::Mode` (C.5); since
+//! WS-T1.2 the facilities' `sharedAt` and `sharedAtPut` (TL2); since WS-T1.3 the observations
+//! `processName`, `processPriority` and `processIsTerminated`, which refuse another process
+//! (H.1), `exceptionOuter`, which refuses an exception handled below the boundary (L.1), and
+//! `mt-tx`'s `afterCommit`, which registers inside an attempt (H.4).
+//!
+//! **The effect gate** (H.1; slice WS-T1.3): `Interpreter::send_in::<InAttempt>` refuses a
+//! `Forbidden` or `Staged` row with `TransactionEffectError` before its function runs, whatever
+//! it would have done; `send_in::<Plain>` reads no class at all, so ordinary execution pays
+//! nothing for the classification.
 
 mod blocks;
 pub mod concurrency;
@@ -445,7 +452,10 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         TxClass::Transactional,
         processes::process_yield,
     ),
-    entry("processName", E::ImmutableRead, processes::process_name),
+    // Another process's name, priority or termination is refused inside an attempt (ADR-019
+    // H.1): another execution's state.
+    entry("processName", E::ImmutableRead, processes::process_name)
+        .in_attempt(processes::process_name_in_attempt),
     entry(
         "processSetName",
         E::ProcessState,
@@ -455,12 +465,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "processPriority",
         E::ProcessState,
         processes::process_priority,
-    ),
+    )
+    .in_attempt(processes::process_priority_in_attempt),
     entry(
         "processIsTerminated",
         E::ProcessState,
         processes::process_is_terminated,
-    ),
+    )
+    .in_attempt(processes::process_is_terminated_in_attempt),
     entry("contextSender", E::ProcessState, processes::context_sender),
     entry("contextMethod", E::ProcessState, processes::context_method),
     entry(
@@ -608,11 +620,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         exceptions::exception_resume,
     ),
+    // Inside an attempt `outer` (and `pass`) of an exception handled below the boundary is
+    // refused (ADR-019 L.1).
     entry(
         "exceptionOuter",
         E::Unclassified,
         exceptions::exception_outer,
-    ),
+    )
+    .in_attempt(exceptions::exception_outer_in_attempt),
     entry(
         "unhandledException",
         E::External,
@@ -1113,7 +1128,8 @@ mod tests {
     fn every_row_carries_its_transaction_class() {
         // ADR-019 H.1-H.2 (slice M5.0): the category's class, but for the seven kernel rows H.2
         // lists as exceptions. C.1, C.5 (slice WS-T1.1): the reflective and builder stores have a
-        // second function, their `InAttempt` instantiation, which the attempt's send calls.
+        // second function, their `InAttempt` instantiation, which the attempt's send calls; H.1
+        // and L.1 (slice WS-T1.3): so do the observations of another process and `outer`.
         let exceptions: Vec<(&str, TxClass)> = PRIMITIVES
             .iter()
             .filter(|e| e.tx != TxClass::of(e.effect))
@@ -1143,7 +1159,11 @@ mod tests {
                 "basicAtPut",
                 "stringBuilderNextPut",
                 "stringBuilderNextPutAll",
-                "contextTempAtPut"
+                "processName",
+                "processPriority",
+                "processIsTerminated",
+                "contextTempAtPut",
+                "exceptionOuter"
             ]
         );
         assert_eq!(TxClass::of(E::Diagnostics), TxClass::Diagnostic);

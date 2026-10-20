@@ -5,7 +5,7 @@ callableAcrossRetry) and a failure carrying a callable of the aborted attempt de
 descriptively, while one built before survives (F-34.3-156). The scripted task's body is a
 class-side method; it reports through a SharedStorage log written after its transaction and
 through checkpoint arrivals, which no rollback removes. Written by WS-D5 in round 1:
-F-34.3-154 skips until WS-T1.3 (the effect gate); F-34.3-155's abort leg runs since WS-T1.1 and
+F-34.3-154 runs since WS-T1.3 (the effect gate); F-34.3-155's abort leg runs since WS-T1.1 and
 its retry since WS-T1.2 (with WS-T2.1's TL2), whose attempt writes back the cell it read so that
 its commit validates the read (ADR-019 D.5), and F-34.3-156 since WS-X1.1."
 Class {
@@ -60,7 +60,6 @@ ConformanceTransactionalCallableTest >> testAShareableCallableReachesNoForbidden
 	inside Transaction atomic:, the clock read in its body signals TransactionEffectError before
 	effect, as the same read does without the callable, because the gate is per primitive. A
 	callable that spawns a task is refused the same way, and both work again afterwards."
-	self skip: 'needs WS-T1.3 (ADR-019 R)'.
 	clock := [ SystemClock monotonicMillis ] asSafeCallable.
 	spawner := [ (Task execute: [ 3 ]) observation value ] asSafeCallable.
 	shared := SharedStorage size: 2 initial: nil.

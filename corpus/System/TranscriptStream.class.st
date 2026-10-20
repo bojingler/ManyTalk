@@ -17,8 +17,16 @@ before it reads the device). contents answers the service's recent output (a bou
 subscribe: and unsubscribe: take an ActorReference, which receives transcriptOutput: aString for
 every later piece, or the SharedReference of a SharedQueue, which receives the pieces while it
 has room (ServiceSubscribers): one-way messages, ordered with the subscriber's own writes; follow
-them with flush to know they are in effect. Writing inside a transaction is an effect the
-baseline rejects (§6.7, §16.6): TransactionEffectError.
+them with flush to know they are in effect.
+
+Inside a transaction (ADR-019 H.4, open question 8 as the owner decided it; §30.3) the transcript
+defers: nextPutAll: — and so every show:, cr, print:, << — and flush register their effect with
+Transaction afterCommit: instead of performing it, so the output appears in order when the
+transaction commits, in the committing process, and never when it aborts or for an attempt a
+retry discards; the listeners run then too. That is also where the text of a Warning that no
+handler inside the transaction accepts goes, its default action running inside (L.1). Every
+other request of the service — contents, subscribe:, unsubscribe: — has no deferred form and is
+refused inside a transaction before effect with TransactionEffectError (§16.6).
 
 The listener registry (addListener:) stays for in-image listeners: it admits SafeCallables only
 (it is shared storage, ADR-011 E.3) and invokes them synchronously in the writing process before
@@ -71,9 +79,13 @@ TranscriptStream >> isDirect [
 TranscriptStream >> nextPutAll: aString [
 	"Append aString (a String or Symbol) to the transcript: every listener is invoked
 	synchronously with the String, then the text goes to the service as a one-way write: (or
-	to the device, see isDirect). Answers the receiver."
+	to the device, see isDirect). Inside a transaction all of it is deferred to the commit
+	(ADR-019 H.4). Answers the receiver."
 	| text |
 	text := aString asString.
+	Transaction isActive ifTrue: [
+		Transaction afterCommit: [ self nextPutAll: text ].
+		^ self ].
 	listeners do: [ :each | each value: text ].
 	text isEmpty ifTrue: [ ^ self ].
 	self isDirect ifTrue: [ ^ self primWrite: text ].
@@ -84,7 +96,11 @@ TranscriptStream >> nextPutAll: aString [
 TranscriptStream >> flush [
 	"Answer once everything this process sent to the service before has been written to the
 	device — a request the service answers after every message accepted before it (§15.3) —
-	and make the device's output visible to the hosting tool."
+	and make the device's output visible to the hosting tool. Inside a transaction, deferred to
+	the commit with the writes it follows (ADR-019 H.4)."
+	Transaction isActive ifTrue: [
+		Transaction afterCommit: [ self flush ].
+		^ self ].
 	self isDirect ifFalse: [ (Service request: #flush) value ].
 	self primFlush
 ]

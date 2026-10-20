@@ -8,6 +8,18 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-T1.3, the effect gate, the boundary's rule for exceptions, `afterCommit:` and code
+  changes dooming attempts (2026-10-20; ADR-019 H, L.1, B.10, N; §16.6, §18.1 as revised,
+  §28.3, §30.3, §31): inside a transaction every primitive without a transactional variant is
+  refused before effect with `TransactionEffectError` whatever its state, the parallel
+  collections naming their staging, another process's name, priority and termination too; a
+  `Warning` or `Notification` no handler inside accepts stays inside, a forwarded one and every
+  other exception crosses (`#atomicAbortIntercepted`), `outer` and `pass` from below the boundary
+  are refused; `Transaction afterCommit:` and `isActive`, the `Transcript` writing at the commit;
+  a code change retries every open attempt at its next send, backward jump, read of a sealed
+  binding or class-side slot, commit or export; `RuntimeDiagnostics attempts` and the processes'
+  transaction mark; F-34.3-111, -154, -187, -229 and -230 run.
+
 - M5 slice WS-A9.2b, the waiting forms inside an attempt (2026-10-20; ADR-019 I.3, I.4; §4.14.2,
   §16.5–16.6, §31): inside `Transaction atomic:` `awaitAt:` and `awaitAt:put:` are performed in the
   attempt when no borrow suspends them, signal `AccessSuspended` at once under the at-once rule,

@@ -51,7 +51,16 @@ transactions and the internal retry — retries forced by scripts, the discarded
 dropped without their cleanups, cancellation at the retry point (ADR-019 B.6, D.3-D.5) — and adds
 TransactionLitmusTest (Q.4's memory-model exit tests over cells: ordinary readers never seeing a
 commit in part, live attempts never seeing an inconsistent view — testZombieNeverRuns, scripted
-and unscripted —, SB, MP and IRIW with transactional writers and readers). WS-A9.1 adds AwaitAccessTest (ADR-019 I.1: authority a live
+and unscripted —, SB, MP and IRIW with transactional writers and readers). WS-T1.3 adds to
+TransactionTest the effect gate per category, an explicit lease return and another process's
+observations refused, the
+boundary's rule for Warning and Notification with their forwarding, a failed assertion and a
+skip inside a transaction, outer and pass from below the boundary refused, a hold at
+#atomicAbortIntercepted, afterCommit: and isActive, the Transcript's deferral to the commit,
+retries forced by code changes at a send, a backward jump and a rebound constant, and
+RuntimeDiagnostics attempts with the processes' mark (ADR-019 H, L.1, B.10, N), with the fixtures
+TransactionCodeChangeFixture and TransactionSchemalessNotificationFixture.
+WS-A9.1 adds AwaitAccessTest (ADR-019 I.1: authority a live
 grant suspends signals AccessSuspended, missing authority OwnershipError), and WS-A9.2 its tests
 of the waiting forms (I.2, I.4: awaitAt: and awaitAt:put: performed at once without a borrow,
 queued in order under one, revalidated when woken, AccessSuspended at once for the borrower and

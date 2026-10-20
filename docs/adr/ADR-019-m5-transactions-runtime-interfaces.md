@@ -254,11 +254,15 @@ body runs (B.4), and `RetryWait::{ None, Grants { storage, op } }` — the stora
 frame waits, `op` the waiting access's `mt_authority::Access`, since the grants that suspend a
 read and a write differ (I.3; amended by WS-A9.2b, which also gives the frame waiting in
 `Retry { wait: Grants { .. } }` a drop hook that leaves its registration,
-`AccessExit::leave_retry`; `NativeKind` stays 48 bytes); `NativeKind::AccessWait { queue,
-ticket }`, marked `RuntimeCleanup`, which a queued waiting access holds below its `Resend`
-(I.2); `WaitReason::Access(AccessWaitIdx)`, kind `#access` (I.2, I.3, F.3); the module
-`mt_process::attempt` with the record's types and `Attempt::census` (C.10); `Process::trace`
-covering the record.
+`AccessExit::leave_retry`; `NativeKind` stays 48 bytes) — amended by WS-T1.3 with `Committed {
+transfer: ExitTransfer, deferred: u32 }`, the phase after the commit and the arrival at
+`#atomicCommitted` in which the frame, unmarked, runs the `afterCommit:` blocks that wait on its
+operand stack above the block's value, `deferred` of them still to run, and then completes the
+transfer (B.5 steps 5–6, H.4; `NativeKind` stays 48 bytes; no heap or image layout changes);
+`NativeKind::AccessWait { queue, ticket }`, marked `RuntimeCleanup`, which a queued waiting
+access holds below its `Resend` (I.2); `WaitReason::Access(AccessWaitIdx)`, kind `#access` (I.2,
+I.3, F.3); the module `mt_process::attempt` with the record's types and `Attempt::census`
+(C.10); `Process::trace` covering the record.
 
 **A.5 Access modes and verdicts** (`mt-authority`): the trait `mode::AccessMode` and its `Plain`
 implementation (C.1) — `write_owned`, `read_shared`, `write_shared` over `tm::Location { Cell {
@@ -3013,3 +3017,82 @@ executor; the stage-4 gate's 188 rows passing; `Conformance-SharedAccess`, `Awai
 reference seeds, no seed failing; the release runs of `tx_stress`, `shared_cells`, `tx_rows`,
 `tx_grants`, `transactions`, `executor`, `transaction_export` and the return-window test green. No
 row changes status: I.3 has no row of its own.
+
+
+## Implementation notes (WS-T1.3, 2026-10-20)
+
+Slice WS-T1.3 completes round 1's transaction core. **The gate** (H.1–H.3): `send_in::<InAttempt>`
+refuses a `Forbidden` or `Staged` primitive with `TransactionEffectError` before it runs, its
+receiver and arguments dropped untouched (`Interpreter::refuse_effect`; a `Staged` refusal names
+stage 6), and `send_in::<Plain>` keeps no test; `fun_in_attempt` arms refuse another process's
+`processName`, `processPriority` and `processIsTerminated`; `exceptionOuter` refuses an exception
+whose handler lies below the boundary; `Compiler evaluate:` is refused, which closes WS-X1.1's
+symbol-table bug (tested), and `compilerWarnings` only reads the heap. **L.1**: a `Warning` or
+`Notification` nothing inside handles stays inside; a forwarded one and every other exception
+cross after `#atomicAbortIntercepted`, a schema-less `Notification` subclass as a
+`TransactionFailure` whose `origin` is `#nonError`. **H.4**: `Transaction afterCommit:` and
+`isActive`; the blocks run in registration order after the commit, in the boundary's new phase
+`AtomicPhase::Committed`, and a retry or an abort drops them; `TranscriptStream` defers
+`nextPutAll:` and `flush` to the commit. **B.10**: the code epoch is compared at every send of the
+attempt's mode, at its backward jumps, at reads of sealed globals and of class-side slots, at the
+commit (`commit_code_epoch`) and at the export, a change retrying the attempt
+(`RetryWait::None`). **N**: `RuntimeDiagnostics attempts` and `attempts:` (`attemptsSnapshot`);
+the processes' rows gain an eighth field, `inTransaction`. **The fatal end** (B.7) was checked
+against `Executor::settle`: no gap, with tests under both executors.
+
+Where the record left room:
+
+- **A.4** (amended in the slice): `AtomicPhase::Committed { transfer, deferred }`; `NativeKind`
+  stays 48 bytes, no heap or image layout change.
+- **B.10.** Every class-side slot read inside an attempt compares the epoch, a `var` slot's too,
+  because telling sealed from `var` there costs a metaclass walk; a `var` binding's read compares
+  nothing (it is shared state no code change rebinds).
+- **N.** The bound is 1024, or the `attempts:` argument; a process another worker is running at the
+  snapshot is not listed (its record cannot be read safely); each record is `{ pid. name. retries.
+  state. waitKind. reads. redo. undo }`, oldest first by (age, pid), counts only; the processes'
+  mark is a Boolean. A WS-A9.2b grant wait at the retry point is `#retrying` with the wait kind
+  `#access`.
+- **H.4.** `afterCommit:` answers nil inside and outside an attempt; the `Transcript`'s `flush` is
+  deferred as well as its writes.
+- **P.** `#atomicAbortIntercepted` is reached from the handler-search frame; a script's error there
+  is dropped.
+- **H.1.** The gate and the arms act only while an attempt record exists: a process whose
+  `Process.txn` a test set by hand, without a boundary, runs as outside — refusing an `Error`'s
+  `unhandledException` there would signal for ever (an `mt-interp` image test hung on it).
+- **H.2 against M5.0's classification**: no row of the table disagrees with `PrimitiveEntry::tx`.
+  H.3's prose is broader than the table — it calls temporary footprints and borrow establishment,
+  return and delegation `Staged`, while the table stages only `leaseTemporaryFootprints` and
+  `footprintRelease`, `regionWholeFootprint`, `sharedStorageFootprint` and `scopeFork` are
+  `Forbidden` by their category —; both refuse before effect and only the message differs, so the
+  classification is kept. `callbackLeaseGranted` is `Forbidden` and cannot be reached inside an
+  attempt. `leaseReturn` is refused inside attempts (tested), as WS-T1.2 asked.
+
+For WS-T1.4: the gate is one test at the top of `send_in::<InAttempt>`; the Context's older ad hoc
+transaction checks remain, unreachable through the attempt's send, and are candidates for the
+audit; `afterCommit:` blocks run once the record is gone, as `Plain` code. For WS-T2.2: `var`
+binding reads compare no epoch; the class-side compare sits in `exec.rs` beside the class-side
+path; `TransactionTest`'s backward-jump test spins on the `var` class variable `Released` inside an
+attempt and asserts at least one retry, so tracking those reads will not break it. For WS-A9.3:
+`attempt_row` takes the wait kind from `process.wait_edge`, so a bytecode park with a record shows
+as `#parked` with its kind. For WS-X1.2: the crossing order is `stays_inside_attempt`,
+`abort_intercepted`, `abort_boundary_crossing`, then the export, which compares the code epoch
+first and answers `Export::Retry`. For WS-E6: the record shape and the processes' eighth field
+above.
+
+**Verification.** `scripts/check.sh` green on the merged tree (with `main` at 8526fc9); 1045 SUnit
+tests, 1002 passing and 43 skipped, under each executor with identical per-test outcomes (main
+1028, 975, 53; base de2257a 1020, 967, 53), 1045, 1038 and 7 in the fault-injection build (its
+`Conformance-Exhaustion` and `Example29` 23 of 23, `Conformance-Schemas` 18 of 18): seventeen new
+`TransactionTest` tests and ten unskipped; the 56 new and unskipped tests over 100 parallel and 100
+reference seeds, the interleaving filter's 89 tests over reference seeds 1..300, under
+`MANYTALK_GC_STRESS` 7 and 1 in debug builds of both executors; the release runs of `mt-interp`'s
+`transactions` and `executor` and of `tx_stress`, `shared_cells` and `tx_rows` green; the `Plain`
+benchmark within noise (medians 3342 ms on the base and 3256 ms on the slice, at load 2.2 to 2.6).
+At the merge (integrator), with `main` unmoved since the slice merged it: the same counts under each
+executor and in the fault-injection build; the stage-4 gate's 188 rows passing; the transaction,
+schema, safe-callable and shared-access packages, `TransactionFailureTest`, `TransactionTest`,
+`TransactionLitmusTest`, `AwaitAccessTest` and `HandOverTest` over 100 parallel seeds, the
+fault-injection rows over 100 parallel seeds of that build, and the interleaving packages over 100
+reference seeds, no seed failing; the release runs of `transactions`, `executor`,
+`transaction_export`, `tx_stress`, `shared_cells`, `tx_rows`, `tx_grants` and `mt-tx` green. Rows
+recorded as passing: F-34.3-111, F-34.3-154, F-34.3-187, F-34.3-229 and F-34.3-230.

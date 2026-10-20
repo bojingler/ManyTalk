@@ -6,8 +6,9 @@ typed (§19.8); and TransactionBoundaryError, signalled by resuming an exception
 an abort boundary (§18.3). Standard Smalltalk: every protocol here is ordinary class-side
 messages, and nothing desugars (D6).
 
-This package is the skeleton of slice M5.0 (ADR-019 A.7): the classes with their comments and
-every primitive registered as failing into its method body, which signals that transactions are
-not available yet. The attempts, their rollback and their retry arrive with WS-T1 (T1.1 to
-T1.3, M5's round 1), the export and reconstruction of failures with WS-X1.1."
+Slice M5.0 declared the classes with their comments and registered their primitives failing into
+their method bodies (ADR-019 A.7); M5's round 1 built them: the attempts with their rollback, TL2
+and the retry (WS-T1.1, WS-T1.2), the effect gate, the boundary's rule for Warning and
+Notification, afterCommit: with the Transcript's deferral, isActive and code changes dooming
+attempts (WS-T1.3), and the export and reconstruction of failures (WS-X1.1)."
 Package { #name : #'Kernel-Transactions', #requires : [ #'Kernel-Exceptions', #'Kernel-Concurrency', #'Kernel-Shared' ] }

@@ -748,7 +748,7 @@ text = "a `Warning` or `Notification` that no handler within a transaction accep
 source = "spec/foundation_specification.md:8382"
 stage = 5
 tests = ["Conformance-Transactions.ConformanceAbortBoundaryTest>>testAnAbortedTransactionPrintsNoWarning", "Conformance-Transactions.ConformanceAbortBoundaryTest>>testAnUnhandledWarningOrNotificationStaysInside"]
-status = "planned"
+status = "passing"
 notes = "Added by the specification's revision of 2026-10-20 (§18.1: a `Warning` or `Notification` that no handler within the transaction accepts stays inside; a forwarded one crosses), the owner's decision on ADR-019 open question 9 (roadmap D33)."
 
 [[requirement]]
@@ -758,7 +758,7 @@ text = "a `Warning` forwarded by a handler within a transaction aborting the tra
 source = "spec/foundation_specification.md:8383"
 stage = 5
 tests = ["Conformance-Transactions.ConformanceAbortBoundaryTest>>testAWarningForwardedWithOuterCrossesTheBoundary", "Conformance-Transactions.ConformanceAbortBoundaryTest>>testAWarningForwardedWithPassCrossesTheBoundary", "Conformance-Transactions.ConformanceAbortBoundaryTest>>testAWarningForwardedWithSignalCrossesTheBoundary"]
-status = "planned"
+status = "passing"
 notes = "Added by the specification's revision of 2026-10-20 (§18.1: a `Warning` or `Notification` that no handler within the transaction accepts stays inside; a forwarded one crosses), the owner's decision on ADR-019 open question 9 (roadmap D33)."
 
 [[requirement]]
@@ -1358,7 +1358,7 @@ text = "transactional rejection even for an already-terminal producer"
 source = "spec/foundation_specification.md:8462"
 stage = 5
 tests = ["Conformance-Transactions.ConformanceTransactionEffectTest>>testObservingTerminalProducersIsRefusedInsideATransaction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-112"
@@ -1746,7 +1746,7 @@ text = "callable shareability not bypassing transaction-effect restrictions"
 source = "spec/foundation_specification.md:8541"
 stage = 5
 tests = ["Conformance-SafeCallables.ConformanceTransactionalCallableTest>>testAShareableCallableReachesNoForbiddenEffect"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-155"
@@ -2043,7 +2043,7 @@ text = "transaction-forbidden schema establishment being rejected before effect"
 source = "spec/foundation_specification.md:8580"
 stage = 5
 tests = ["Conformance-Schemas.ConformanceTransactionExportTest>>testSchemaEstablishmentIsRefusedInsideATransaction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-188"
