@@ -1541,6 +1541,14 @@ once 0.1.0 is cut at milestone M7.
 
 ### Fixed
 
+- The return of a borrow over a `SharedStorage` restored the storage's marks only after it had
+  released the authority tables' lock, so an access admitted in between still saw the grant's
+  `STATE`: its write went into the cell in place, as the holder's does — no orec lock, no new
+  version, inside a transaction visible before the commit and undone over later commits — and a
+  transaction's read of a `Granted` cell stayed out of its read set, losing updates (§16.3,
+  §17.2). The marks are now restored in the step, under the lock, that removes the grant
+  (ADR-018 B.6; found in M5's slice WS-A9.2b).
+
 - Workers opening allocation chunks at the same time could append them to the chunk table out
   of address order, while the collector looks an object's chunk up by halves: with transaction
   attempts on several workers, a collection met an object "in no chunk" and stopped. A worker

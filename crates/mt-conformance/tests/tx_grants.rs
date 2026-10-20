@@ -16,6 +16,10 @@
 //!   the parallel executor with four and eight workers: every attempt commits its round's value
 //!   (a lost wake would leave one waiting for ever: the reference executor reports a deadlock,
 //!   the parallel one runs into the time limit), some retried, and nothing is left registered;
+//! - `increments_lose_nothing_across_returns`: transactional increments of a cell racing a
+//!   borrower that takes and returns exclusive and read-only grants over its storage count
+//!   exactly — the return restores the storage's marks in the step, under the tables' lock, that
+//!   removes the grant, so no access is admitted in between to take the holder's in-place path;
 //! - `a_cancelled_retry_wait_leaves_nothing_registered`: a transaction cancelled while it waits
 //!   at its retry point leaves no registration behind, while the borrow it waited for still
 //!   lives;
@@ -114,6 +118,73 @@ fn retry_waits_lose_no_wake_under_either_executor() {
             (0, 0, 0),
             "{executors:?}: no queue, ticket or retry waiter is left"
         );
+    }
+}
+
+/// Incrementers racing a borrower's returns over the first cell of a storage the doit lends:
+/// `tasks` tasks each add 1 to the cell `per_task` times inside `Transaction atomic:` with `at:`
+/// and `at:put:` — an access a borrow suspends signals `AccessSuspended` inside the attempt,
+/// which crosses its boundary, and the task yields and tries again —, while the doit lends the
+/// storage to a child that returns it at once, exclusively and read-only by turns, until every
+/// task is done. The storage has `cells` cells: an exclusive return releases every cell's orec
+/// before it clears `EXCLUSIVE_ACTIVE`, so a wide storage widens the window a return that restored
+/// the marks after the tables' lock would leave open. Answers the cell, which must hold every
+/// increment, and the number of borrows.
+fn increments_across_returns_workload(cells: u64, tasks: u64, per_task: u64) -> String {
+    format!(
+        "| control ref done var borrows | \
+         control := SharedStorage managedSize: {cells} initial: 0. \
+         ref := control readWrite. \
+         done := SharedStorage size: {tasks} initial: false. \
+         borrows := 0. \
+         1 to: {tasks} do: [ :k | \
+            Task execute: [ \
+                1 to: {per_task} do: [ :i | \
+                    [ Transaction atomic: [ ref at: 1 put: (ref at: 1) + 1 ] ] \
+                        on: AccessSuspended do: [ :e | Processor yield. e retry ] ]. \
+                done at: k put: true ] ]. \
+         [ (1 to: {tasks}) allSatisfy: [ :k | done at: k ] ] whileFalse: [ \
+            borrows := borrows + 1. \
+            TaskScope run: [ :scope | \
+                scope \
+                    fork: [ #held ] \
+                    under: (borrows odd \
+                        ifTrue: [ BorrowRequest exclusive: control footprint ] \
+                        ifFalse: [ BorrowRequest readOnly: control footprint ]). \
+                scope join ] ]. \
+         Array with: (ref at: 1) with: borrows"
+    )
+}
+
+#[test]
+fn increments_lose_nothing_across_returns() {
+    // ADR-018 B.5–B.6 as amended (WS-A9.2b): the return restores a storage's marks in the step,
+    // under the tables' lock, that removes the grant. Were the marks restored after the lock,
+    // an access admitted in between would still see the grant's `STATE`: its write would go in
+    // place like the holder's — no orec lock, no version — and inside an attempt its read of a
+    // `Granted` cell would stay out of the read set, so increments would be lost (§16.3, §17.2).
+    // Transactional increments race a borrower that takes and returns exclusive and read-only
+    // grants over a storage of 1000 cells; every increment counts. With the marks restored after
+    // the lock, the parallel executor lost increments in 30 runs of 30 (release build; 1 or 2 in
+    // 30 over a storage of one cell, whose window is a single store); the reference executor, one
+    // worker, cannot interleave a return. `mt-interp`'s
+    // `a_return_restores_the_marks_in_the_step_that_removes_the_grant` checks the step itself.
+    let (tasks, per_task) = (12, scaled(100));
+    for executors in [
+        Executors::Reference(1),
+        Executors::Parallel(4),
+        Executors::Parallel(8),
+    ] {
+        let mut s = ExecSession::open(executors);
+        let answer = s.ints(&increments_across_returns_workload(1000, tasks, per_task));
+        assert_eq!(
+            answer[0] as u64,
+            tasks * per_task,
+            "{executors:?}: every increment counted across {} borrows",
+            answer[1]
+        );
+        assert!(answer[1] > 0, "{executors:?}: the borrower lent the cell");
+        assert_eq!(registrations(&s), (0, 0, 0), "{executors:?}");
     }
 }
 

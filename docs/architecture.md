@@ -685,6 +685,10 @@ the marks are restored, so the decision and the wake cannot interleave into a lo
 return allocates nothing. The registration lives in the tables rather than on the leases'
 `waiters`, which a return wakes later under the ledger's lock — the two locks never nest. The
 boundary frame's drop hook (`AccessExit::leave_retry`) removes a registration on every other exit.
+The return restores the storage's marks (`return_exclusive`, `return_read_only`) in the same
+step, under the tables' lock, that removes the grant: every access is admitted under that lock,
+so none sees the grant gone while the marks still record it — which would send its write down the
+holder's in-place path, without the orec's version.
 
 **WS-X1.1 (ADR-019 L.3–L.7, built 2026-10-20).** The abort boundary's export is three pieces. The
 boundary engine's `Recipient::AbortBoundary` arm (`mt_authority::boundary`) first asks the chunk
