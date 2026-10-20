@@ -7,9 +7,12 @@ use mt_core::layout::{class_object, method_dictionary, well_known_classes};
 use mt_heap::Heap;
 use mt_process::{Frame, FrameKind, Marker, NativeKind, Process};
 
+use mt_authority::Plain;
+
 use crate::placeholders::{message_object, primitive_declaration};
 use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{require, rt_bytes, rt_int, rt_set_slot, rt_slot};
+use crate::transactions::{InAttempt, Mode};
 use crate::{Interpreter, Step, VmError};
 
 /// What a method's `PRIMITIVE` header resolved to.
@@ -210,8 +213,32 @@ impl Interpreter {
     }
 
     /// Sends `selector` to the receiver below the `arity` arguments on top of the stack, looking
-    /// the method up in `lookup_class` (super sends) or the receiver's class.
+    /// the method up in `lookup_class` (super sends) or the receiver's class, in the mode of the
+    /// process (ADR-019 C.1): the entry for the callers that do not know their mode statically
+    /// — a primitive that re-dispatches (`perform:`), the signal helpers, a block invocation
+    /// that falls back to `value` — which pays one load of `Process.txn`. The bytecode loop and
+    /// the native frames send through [`send_in`](Self::send_in) in their own mode.
     pub(crate) fn send(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        selector: Oop,
+        arity: usize,
+        lookup_class: Option<Oop>,
+    ) -> Step {
+        if process.txn.is_some() {
+            self.send_in::<InAttempt>(heap, process, selector, arity, lookup_class)
+        } else {
+            self.send_in::<Plain>(heap, process, selector, arity, lookup_class)
+        }
+    }
+
+    /// [`send`](Self::send) in mode `M` (ADR-019 C.1): `send_in::<Plain>` calls a primitive's
+    /// `fun` with no transaction test at all; `send_in::<InAttempt>` calls its `fun_in_attempt`
+    /// when the primitive's behaviour depends on the mode (the reflective and builder stores
+    /// through the attempt's undo log, round 1's refusal of shared-cell writes), `fun` otherwise.
+    /// The effect gate (H.1) and B.10's code-epoch compare join the attempt's send with WS-T1.3.
+    pub(crate) fn send_in<M: Mode>(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -233,7 +260,7 @@ impl Interpreter {
             Err(e) => return Step::Error(e),
         };
         let Some((method, resolved)) = found else {
-            return self.does_not_understand(heap, process, selector, arity);
+            return self.does_not_understand::<M>(heap, process, selector, arity);
         };
         let marker = match resolved {
             Resolved::Body | Resolved::Unknown => Marker::None,
@@ -253,7 +280,12 @@ impl Interpreter {
                     arity,
                 };
                 let frames = process.frames.len();
-                let result = (entry.fun)(self, heap, process, &call);
+                let fun = if M::IN_ATTEMPT {
+                    entry.fun_in_attempt.unwrap_or(entry.fun)
+                } else {
+                    entry.fun
+                };
+                let result = fun(self, heap, process, &call);
                 let method = self.scratch[mark];
                 let result = match result {
                     Ok(r) => r,
@@ -315,7 +347,7 @@ impl Interpreter {
     }
 
     /// Lookup failed: wrap the arguments in a `Message` and send `doesNotUnderstand:`.
-    fn does_not_understand(
+    fn does_not_understand<M: Mode>(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -372,6 +404,6 @@ impl Interpreter {
         process.stack.truncate(base);
         process.stack.push(message);
         let dnu = self.selectors.does_not_understand;
-        self.send(heap, process, dnu, 1, None)
+        self.send_in::<M>(heap, process, dnu, 1, None)
     }
 }

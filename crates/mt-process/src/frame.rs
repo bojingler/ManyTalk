@@ -53,9 +53,10 @@ pub enum Marker {
     /// A native frame whose discard runs a runtime hook (`Process::run_drop_hook`).
     RuntimeCleanup,
     /// A transaction's abort boundary (§18.2; ADR-019 B.4, L.1): the
-    /// [`NativeKind::AtomicBoundary`] frame below the `Transaction atomic:` block while the body
-    /// runs ([`AtomicPhase::Body`]). Handler search ends the in-scope search here, and the
-    /// unwinder hands the frame the transfers that leave the attempt (WS-T1.1).
+    /// [`NativeKind::AtomicBoundary`] frame below the `Transaction atomic:` block while its
+    /// attempt is open — from the entry to the commit or the rollback. Handler search ends the
+    /// in-scope search here, and the unwinder hands the frame the transfers that leave the
+    /// attempt (WS-T1.1).
     AbortBoundary,
     /// A task scope's boundary (ADR-018 E.6, A.4): the [`NativeKind::ScopeExit`] frame below a
     /// `TaskScope run:` block while the body runs. The unwinder stops here as at an `ensure:`
@@ -211,8 +212,9 @@ pub enum NativeKind {
     /// [`Marker::AbortBoundary`] while the body runs. It commits when the block returns to it or
     /// the unwinder hands it a transfer whose target lies below (B.5), retries internally (B.6)
     /// and aborts an exception's crossing (L.1–L.4); its phase records what is done, so a hold at
-    /// a post-effect checkpoint resumes the frame instead of re-sending (ADR-019 P). Declared by
-    /// slice M5.0; nothing pushes it before WS-T1.1.
+    /// a post-effect checkpoint resumes the frame instead of re-sending (ADR-019 P). Pushed by
+    /// `atomicRun` and stepped by `mt_interp::transactions` (WS-T1.1; the `Retry` phase is
+    /// WS-T1.2's).
     AtomicBoundary {
         /// The body runs, the attempt exits, or it retries.
         phase: AtomicPhase,

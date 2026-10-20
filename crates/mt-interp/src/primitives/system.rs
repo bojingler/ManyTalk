@@ -152,7 +152,6 @@ pub fn global_at_put(
         if let Some(i) = global_index(interp, &stop, key)? {
             let binding = rt_slot(&stop, bindings, i)?;
             rebind(&mut stop, binding, value);
-            interp.epoch_store_hook(0);
             interp.bump_code_epoch();
             drop(stop);
             interp.scratch.truncate(mark);

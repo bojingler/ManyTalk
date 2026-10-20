@@ -29,9 +29,23 @@ registers aBlock to run after the outer commit, in registration order, and evalu
 outside a transaction (§30.3; a retry or an abort drops the registration). The receiver, isActive
 and afterCommit: are corpus choices (ADR-019 B.1, H.4; the owner's decision on its question 2).
 
-Not available before ADR-019's round 1: the primitives fail into their method bodies, which
-signal so. WS-T1.1 builds the attempts over owner-only state, T1.2 their retry over shared cells,
-T1.3 the effect gate, the boundary's interception, isActive and afterCommit:."
+What is built (ADR-019 R, round 1). Slice WS-T1.1: atomic: over owner-only state — the attempt
+and its boundary, an eager undo log of every owned slot, indexed, byte and word the attempt
+writes that it did not allocate itself, of lexical variables declared outside it and of
+reflective stores (instVarAt:put:, basicAt:put:, Context >> tempAt:put:), the dynamic bindings,
+process-local state, allocation domain and process name restored by an abort, the attempt's
+allocations committed or discarded with it; the commit on a normal return and on every valid
+transfer out of the block; flattened nesting; a cancellation delivered inside it, which rolls it
+back and goes on below; a process ending fatally inside it, rolled back by its settlement. An
+Error that no handler inside accepts crosses the boundary and reaches the handlers outside as a
+fresh instance of its class with its messageText, which cannot be resumed (interim: WS-X1.1 builds
+the typed reconstruction and the TransactionFailure of §19). Staged limitations of round 1,
+refused before effect with TransactionEffectError: a write inside a transaction to a var class
+variable, a class-side var slot or a region-0 object (until WS-T2.2), and a SharedStorage cell
+write (until WS-T1.2); reads of those are plain, untracked reads. Until WS-T1.3 any exception but
+an Error ends its search at the boundary and runs its default action inside the transaction, no
+effect is refused by the effect gate, and isActive and afterCommit: fail into their bodies, which
+signal so; WS-T1.2 brings the internal retry with the shared-memory protocol."
 Class {
 	#name : #Transaction,
 	#superclass : #IdentityObject,
@@ -56,9 +70,13 @@ Transaction class >> privateAtomic: aBlock [
 	"The atomicRun primitive (ADR-019 B.1-B.7, L): reserves the receiving domain's
 	TransactionFailure (ResourceExhausted before any effect when it cannot), begins an attempt
 	above a boundary frame and activates aBlock in the attempt's mode; commits on every valid
-	exit, retries internally, aborts an exception's crossing."
+	exit, aborts an exception's crossing and a cancellation; inside a transaction it evaluates
+	aBlock in place (flattened nesting). Fails for anything but a block of no argument, and in a
+	runtime without the transaction hooks."
 	<primitive: #atomicRun>
-	^ self error: 'Transaction atomic: is not available yet (primitive #atomicRun, ADR-019 B; WS-T1.1)'
+	((aBlock isKindOf: BlockClosure) and: [ aBlock numArgs = 0 ])
+		ifFalse: [ ^ InvalidArgument signal: 'Transaction atomic: takes a block of no argument' ].
+	^ self error: 'Transaction atomic: is not available in this runtime (primitive #atomicRun without the transaction hooks, ADR-019 A.6)'
 ]
 
 { #category : #testing }

@@ -75,6 +75,12 @@ pub enum AccessFault {
     /// `AccessSuspended`, a subclass of `OwnershipError` that every `OwnershipError` handler
     /// receives (F-34.3-215). Declared by slice M5.0; the verdicts that answer it are WS-A9.1's.
     Suspended,
+    /// The access is refused inside a transaction's attempt before effect (§16.6; ADR-019 H.1's
+    /// staged limitations, R): the interpreter signals `TransactionEffectError` with this text,
+    /// which names the slice that lifts the limitation. Only an attempt's mode answers it —
+    /// slice WS-T1.1's round-1 refusal of region-0 writes ("region 0 inside transactions arrives
+    /// with WS-T2.2", R) — so ordinary execution never meets it.
+    TransactionEffect(&'static str),
 }
 
 /// The outcome of a barrier miss.

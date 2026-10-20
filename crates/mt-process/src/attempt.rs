@@ -8,17 +8,27 @@
 //! keeps no record of an attempt: rollback and the end of its process allocate nothing (B.7), and
 //! its one reporting reservation is the process's (`Process.reserved_failure`, L.7).
 //!
-//! **Slice M5.0 declares the types** (ADR-019 A.4): nothing creates a record yet. WS-T1.1 builds
-//! entry, the undo log, the entry checkpoint, the chunks and the quota credits, commit and abort;
-//! WS-T1.2 the retry (B.6) with WS-T2.1's read set and redo buffer (`mt_authority::tm`); WS-T1.3
-//! the `afterCommit:` registrations (H.4) and [`Attempt::census`]'s use in `RuntimeDiagnostics
-//! attempts` (N). M6 fills [`Attempt::local_grants`], [`Attempt::parent`] and
-//! [`Attempt::marks`] (closed children, B.11). The logs keep their entries private so that their
-//! owner may change the representation without changing a caller.
+//! **Slice M5.0 declared the types** (ADR-019 A.4); **WS-T1.1 builds** what an attempt over
+//! owner-only state needs (`mt_interp::transactions` drives it): the record created at entry
+//! (B.3–B.4), the undo log with its 64-entry filter ([`UndoLog::log`], C.2), the attempt's own
+//! allocations recognised by the address ranges of its chunks ([`Attempt::owns`],
+//! [`ChunkRanges`]), the entry checkpoint copied at entry and restored by a rollback
+//! ([`EntryCheckpoint::capture`], [`EntryCheckpoint::restore_into`], C.4) and the quota charges
+//! credited back at a discard ([`QuotaCharges`], C.6). WS-T1.2 adds the retry (B.6) with WS-T2.1's
+//! read set and redo buffer (`mt_authority::tm`); WS-T1.3 the `afterCommit:` registrations (H.4)
+//! and [`Attempt::census`]'s use in `RuntimeDiagnostics attempts` (N). M6 fills
+//! [`Attempt::local_grants`], [`Attempt::parent`] and [`Attempt::marks`] (closed children, B.11).
+//! The logs keep their entries private so that their owner may change the representation without
+//! changing a caller.
+//!
+//! **Allocation-free rollback** (B.7, §27.6.8): everything a rollback calls here —
+//! [`UndoLog::entries`], [`EntryCheckpoint::restore_into`], [`QuotaCharges::charges`] and the
+//! `clear`s — swaps, truncates or reads, and allocates nothing.
 
 use mt_authority::Selection;
 use mt_authority::tm::{Location, ReadCounts, ReadSet, RedoBuffer, RedoCounts};
 use mt_core::{AttemptId, LeaseIdx, Oop};
+use mt_heap::{AttemptStamp, Heap};
 
 use crate::frame::FrameRef;
 
@@ -80,16 +90,32 @@ impl UndoEntry {
 /// The number of entries of the undo log's direct-mapped filter (ADR-019 C.2, open question 13).
 pub const UNDO_FILTER_WAYS: usize = 64;
 
+/// The unit of a location within its object: the slot (or 64-bit unit) of a slot, the cell of a
+/// cell. A storage object's cells are never written as slots, so the two never meet.
+const fn unit_of(location: Location) -> usize {
+    match location {
+        Location::Slot { slot, .. } => slot,
+        Location::Cell { index, .. } => index,
+    }
+}
+
+/// The way of the filter that `(identity hash, unit)` maps to: the top six bits of a
+/// multiplicative mix, so consecutive slots of one object spread over the ways.
+const fn filter_way(hash: u32, unit: usize) -> usize {
+    let key = ((hash as u64) << 20) ^ (unit as u64);
+    (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 58) as usize
+}
+
 /// The undo log of owner-only storage (ADR-019 C.2; §3.4.1's second row, §17.2): eager, in place,
 /// one entry per first write of a unit while the filter remembers it — a miss logs again, which a
 /// backward replay makes harmless. The attempt's own allocations take no entry (a discard takes
 /// them away), and neither does anything of the attempt's frames (C.3). The filter, keyed by
-/// `(identity hash, unit)`, holds oops and is cleared at every collection rather than relocated
-/// ([`UndoLog::trace`]), as the interpreter's method cache is.
+/// `(identity hash, unit)`, holds the locations it remembers — oops — and is cleared at every
+/// collection rather than relocated ([`UndoLog::trace`]), as the interpreter's method cache is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UndoLog {
     entries: Vec<UndoEntry>,
-    filter: [Option<(Oop, usize)>; UNDO_FILTER_WAYS],
+    filter: [Option<Location>; UNDO_FILTER_WAYS],
 }
 
 impl Default for UndoLog {
@@ -120,6 +146,21 @@ impl UndoLog {
     /// The entries in logging order (a rollback replays them backwards).
     pub fn entries(&self) -> &[UndoEntry] {
         &self.entries
+    }
+
+    /// Records that `location` — of an object whose identity hash is `hash` — is about to be
+    /// written and held `old` (ADR-019 C.2), unless the filter remembers that it was logged
+    /// already: answers whether an entry was added. A miss logs again, which the backward replay
+    /// makes harmless (the oldest value is restored last). The caller read `old` just before
+    /// the store, under the authority the store was checked under.
+    pub fn log(&mut self, location: Location, old: Undone, hash: u32) -> bool {
+        let way = filter_way(hash, unit_of(location));
+        if self.filter[way] == Some(location) {
+            return false;
+        }
+        self.entries.push(UndoEntry { location, old });
+        self.filter[way] = Some(location);
+        true
     }
 
     /// Empties the log and its filter, keeping the capacity (a commit, a rollback;
@@ -167,6 +208,42 @@ pub struct EntryCheckpoint {
 }
 
 impl EntryCheckpoint {
+    /// The checkpoint of `process` at an attempt's entry (ADR-019 B.4 step 2, C.4): copies of its
+    /// dynamic bindings, process-local state, allocation selections and their authorities, its
+    /// reserved exhaustion, mask depth and handler count; `operand_height` the value-stack height
+    /// below the boundary frame's receiver, `name` the `NAME` slot of its `Process` object (read
+    /// by the caller, which holds the heap). Allocates the copies (an entry is no settlement).
+    pub fn capture(process: &crate::Process, operand_height: usize, name: Oop) -> EntryCheckpoint {
+        EntryCheckpoint {
+            operand_height,
+            dyn_bindings: process.dyn_bindings.clone(),
+            proc_local: process.proc_local.clone(),
+            alloc_stack: process.authority.alloc_stack.clone(),
+            alloc_authorities: process.alloc_authorities.clone(),
+            name,
+            reserved_exhaustion: process.reserved_exhaustion,
+            mask_depth: process.cancel.mask_depth,
+            handlers: process.handlers.len(),
+        }
+    }
+
+    /// Restores `process` to this checkpoint wholesale (ADR-019 C.4; a retry, an abort, a fatal
+    /// end), after its frames above the boundary are gone: the vectors are swapped in — the
+    /// checkpoint keeps the tentative ones, which go with the record — and the counts assigned,
+    /// so the restore allocates nothing (B.7). These are per-process vectors that only their
+    /// process writes, so the restore overwrites nobody's change. The `Process` object's `NAME`
+    /// slot is the caller's to restore from [`name`](Self::name). The cancellation request word
+    /// is not snapshot data (§16.7.2) and is left alone.
+    pub fn restore_into(&mut self, process: &mut crate::Process) {
+        std::mem::swap(&mut process.dyn_bindings, &mut self.dyn_bindings);
+        std::mem::swap(&mut process.proc_local, &mut self.proc_local);
+        std::mem::swap(&mut process.authority.alloc_stack, &mut self.alloc_stack);
+        std::mem::swap(&mut process.alloc_authorities, &mut self.alloc_authorities);
+        process.reserved_exhaustion = self.reserved_exhaustion;
+        process.cancel.mask_depth = self.mask_depth;
+        process.handlers.truncate(self.handlers);
+    }
+
     /// Visits every oop the copies hold (ADR-019 M).
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         for (k, v) in self
@@ -189,17 +266,37 @@ impl EntryCheckpoint {
 /// The address ranges of an attempt's chunks (ADR-019 C.2, J.7): an `InAttempt` access tells the
 /// attempt's own allocations — written in place and read plainly, wherever they live, a shared
 /// region included — from older storage by a range check. Addresses are the heap's virtual
-/// addresses (`Oop::raw`), which a collection moves: the record keeps them current after every
-/// collection (WS-T1.1). No oop, so nothing to trace.
+/// addresses (`Oop::raw`), which a collection moves, and an attempt's allocations open chunks on
+/// whichever worker runs it: the ranges carry the [`AttemptStamp`] they were read under, and
+/// [`Attempt::owns`] reads them again (`Heap::attempt_chunk_ranges`) when a range check misses
+/// under another stamp — after a collection, a new chunk or a migration. No oop, so nothing to
+/// trace.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChunkRanges {
     ranges: Vec<(u64, u64)>,
+    stamp: Option<AttemptStamp>,
 }
 
 impl ChunkRanges {
     /// No range.
     pub const fn new() -> ChunkRanges {
-        ChunkRanges { ranges: Vec::new() }
+        ChunkRanges {
+            ranges: Vec::new(),
+            stamp: None,
+        }
+    }
+
+    /// Whether the ranges were read under the stamp `heap`'s worker answers now.
+    pub fn is_current(&self, heap: &Heap) -> bool {
+        self.stamp == Some(heap.attempt_stamp())
+    }
+
+    /// Reads the ranges of `attempt`'s chunks again from the heap's chunk table, under the
+    /// current stamp.
+    pub fn refresh(&mut self, heap: &Heap, attempt: AttemptId) {
+        self.ranges.clear();
+        heap.attempt_chunk_ranges(attempt, &mut self.ranges);
+        self.stamp = Some(heap.attempt_stamp());
     }
 
     /// Number of ranges.
@@ -224,6 +321,7 @@ impl ChunkRanges {
     /// Forgets every range (a commit, a rollback).
     pub fn clear(&mut self) {
         self.ranges.clear();
+        self.stamp = None;
     }
 }
 
@@ -260,6 +358,20 @@ impl QuotaCharges {
             .filter(|(l, _)| *l == lease)
             .map(|(_, words)| words)
             .sum()
+    }
+
+    /// Records that an allocation of the attempt charged `words` to the quota `lease` carries
+    /// (ADR-019 C.6): added to the lease's entry, a new entry for a lease charged first.
+    pub fn charge(&mut self, lease: LeaseIdx, words: u64) {
+        match self.charges.iter_mut().find(|(l, _)| *l == lease) {
+            Some((_, charged)) => *charged += words,
+            None => self.charges.push((lease, words)),
+        }
+    }
+
+    /// Every `(lease, words)` charged, for the credit-back of a discard (allocation-free).
+    pub fn charges(&self) -> impl Iterator<Item = (LeaseIdx, u64)> + '_ {
+        self.charges.iter().copied()
     }
 
     /// Forgets every charge (a commit keeps them, a credit-back has returned them).
@@ -396,6 +508,24 @@ impl Attempt {
         }
     }
 
+    /// Whether this attempt allocated `oop` (ADR-019 C.2, J.7): a range check against its chunks
+    /// — such an object is written in place and read plainly, with no undo, read-set or redo
+    /// entry, since a discard takes it away. Ranges read under another stamp are read again
+    /// first ([`ChunkRanges`]): a new chunk would be missing from them, and after a collection
+    /// they may even cover an older object, the semispaces taking turns, so neither a hit nor a
+    /// miss is trusted then. The answer is exact; an object allocated
+    /// `AllocRequest::outside_attempt` — an interned Symbol, an older frame's `Context` — is
+    /// older storage.
+    pub fn owns(&mut self, heap: &Heap, oop: Oop) -> bool {
+        if !oop.is_reference() {
+            return false;
+        }
+        if !self.chunks.is_current(heap) {
+            self.chunks.refresh(heap, self.id);
+        }
+        self.chunks.contains(oop)
+    }
+
     /// Visits every oop the record holds (ADR-019 M): the undo entries' targets and old values,
     /// the redo entries' targets and values, the read-set entries of cells and bindings, the
     /// `afterCommit:` blocks and the checkpoint's copies. Stripe entries and the chunks' ranges
@@ -467,7 +597,10 @@ mod tests {
     fn the_logs_trace_their_oops_and_the_filter_is_cleared() {
         let mut log = UndoLog::new();
         assert!(log.is_empty() && log.entries().is_empty());
-        log.filter[3] = Some((int(1), 0));
+        log.filter[3] = Some(Location::Slot {
+            object: int(1),
+            slot: 0,
+        });
         let mut entry = UndoEntry {
             location: Location::Slot {
                 object: int(2),
@@ -497,5 +630,214 @@ mod tests {
         let ranges = ChunkRanges::new();
         assert!(!ranges.contains(int(1)) && ranges.is_empty());
         assert_eq!(QuotaCharges::new().charged(LeaseIdx::new(0, 0)), 0);
+    }
+
+    #[test]
+    fn the_filter_skips_a_unit_logged_already_and_a_miss_logs_again() {
+        // ADR-019 C.2: the first write of a unit logs its old contents; a second write of the
+        // same unit finds it in the filter; a unit that another location evicted logs again,
+        // which the backward replay makes harmless (the oldest value comes back last).
+        let mut log = UndoLog::new();
+        let a = Location::Slot {
+            object: int(10),
+            slot: 2,
+        };
+        assert!(log.log(a, Undone::Oop(int(1)), 77));
+        assert!(
+            !log.log(a, Undone::Oop(int(2)), 77),
+            "the filter remembers it"
+        );
+        let b = Location::Slot {
+            object: int(10),
+            slot: 3,
+        };
+        assert!(
+            log.log(b, Undone::Oop(int(5)), 77),
+            "another unit of the object"
+        );
+        // A location that maps to `a`'s way evicts it: `a` then logs again.
+        let way = filter_way(77, 2);
+        let evictor = (0..10_000usize)
+            .map(|slot| Location::Slot {
+                object: int(11),
+                slot,
+            })
+            .find(|l| filter_way(99, unit_of(*l)) == way)
+            .expect("some slot maps to the way");
+        assert!(log.log(evictor, Undone::Oop(int(0)), 99));
+        assert!(log.log(a, Undone::Oop(int(3)), 77), "a miss logs again");
+        let olds: Vec<Undone> = log.entries().iter().map(|e| e.old).collect();
+        assert_eq!(
+            olds,
+            [
+                Undone::Oop(int(1)),
+                Undone::Oop(int(5)),
+                Undone::Oop(int(0)),
+                Undone::Oop(int(3))
+            ]
+        );
+        // Replayed backwards, the first entry of `a` is restored last: its oldest contents (1).
+        let restored_last = log
+            .entries()
+            .iter()
+            .find(|e| e.location == a)
+            .map(|e| e.old);
+        assert_eq!(restored_last, Some(Undone::Oop(int(1))));
+        let cell = Location::Cell {
+            storage: int(12),
+            index: 0,
+        };
+        assert!(log.log(cell, Undone::Oop(int(4)), 5));
+        assert!(!log.log(cell, Undone::Oop(int(6)), 5));
+        log.clear();
+        assert!(log.is_empty());
+        assert!(
+            log.log(a, Undone::Oop(int(9)), 77),
+            "a cleared filter forgets"
+        );
+    }
+
+    #[test]
+    fn quota_charges_accumulate_per_lease() {
+        // ADR-019 C.6: what the attempt's allocations charged, per lease, for the credit-back.
+        let (one, two) = (LeaseIdx::new(1, 0), LeaseIdx::new(2, 0));
+        let mut quota = QuotaCharges::new();
+        quota.charge(one, 10);
+        quota.charge(two, 3);
+        quota.charge(one, 5);
+        assert_eq!(
+            (quota.len(), quota.charged(one), quota.charged(two)),
+            (2, 15, 3)
+        );
+        assert_eq!(quota.charges().collect::<Vec<_>>(), [(one, 15), (two, 3)]);
+        quota.clear();
+        assert!(quota.is_empty());
+    }
+
+    #[test]
+    fn the_checkpoint_is_copied_at_entry_and_restored_wholesale() {
+        // ADR-019 C.4 (F-34.3-014's mechanism): the per-process state at entry is copied; what
+        // the attempt then binds, stores, selects or masks is replaced by the copies at a
+        // rollback, without allocating; a commit would simply keep the current values.
+        use mt_authority::{AuthorityContext, RegionId, SubdivisionId};
+        let mut process = crate::Process::new(
+            1,
+            int(1),
+            AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+        );
+        process.bind(int(20), int(21));
+        process.set_local(int(30), int(31));
+        let home = process.authority.home;
+        process.authority.push_selection(home);
+        process.alloc_authorities.push(int(40));
+        process.reserved_exhaustion = int(50);
+        process.cancel.mask_depth = 0;
+        let mut checkpoint = EntryCheckpoint::capture(&process, 7, int(60));
+        assert_eq!(checkpoint.operand_height, 7);
+        assert_eq!(checkpoint.name, int(60));
+        assert_eq!(checkpoint.dyn_bindings, [(int(20), int(21))]);
+        // The attempt changes everything the checkpoint covers.
+        process.bind(int(20), int(22));
+        process.bind(int(23), int(24));
+        process.set_local(int(30), int(32));
+        process.authority.restore_selection_depth(0);
+        process.alloc_authorities.clear();
+        process.reserved_exhaustion = Oop::NULL;
+        process.cancel.mask_depth = 2;
+        process.handlers.push(crate::HandlerActivation {
+            exception: int(70),
+            handler: FrameRef {
+                index: 0,
+                generation: 1,
+            },
+            run: FrameRef {
+                index: 1,
+                generation: 2,
+            },
+        });
+        {
+            let _zone = mt_core::no_alloc::NoAllocZone::enter();
+            checkpoint.restore_into(&mut process);
+        }
+        assert_eq!(process.binding(int(20)), Some(int(21)));
+        assert_eq!(process.binding(int(23)), None);
+        assert_eq!(process.local(int(30)), Some(int(31)));
+        assert_eq!(process.authority.alloc_stack.len(), 1);
+        assert_eq!(process.alloc_authorities, [int(40)]);
+        assert_eq!(process.reserved_exhaustion, int(50));
+        assert_eq!(process.cancel.mask_depth, 0);
+        assert!(process.handlers.is_empty());
+        // The checkpoint now holds the tentative vectors, which go with the record.
+        assert_eq!(checkpoint.dyn_bindings.len(), 2);
+    }
+
+    #[test]
+    fn an_attempts_own_objects_are_told_by_the_ranges_of_its_chunks() {
+        // ADR-019 C.2, B.8: objects allocated while the attempt is attached lie in its chunks,
+        // older ones and those allocated outside the attempt do not; the ranges are read again
+        // after a new chunk and after a collection moved everything.
+        use mt_core::{ClassIndex, WorkerId};
+        use mt_heap::{AllocRequest, HeapConfig, RootSet};
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 14,
+            max_words: 1 << 20,
+            ..HeapConfig::default()
+        });
+        let mut roots = RootSet::new();
+        let class = ClassIndex::new(1).unwrap();
+        let alloc = |heap: &mut Heap, roots: &mut RootSet, outside: bool| {
+            let mut request = AllocRequest::pointers(class, 4);
+            if outside {
+                request = request.outside_attempt();
+            }
+            let oop = heap.alloc(WorkerId(0), roots, request).unwrap();
+            roots.push(oop);
+            roots.len() - 1
+        };
+        let older = alloc(&mut heap, &mut roots, false);
+        let id = AttemptId(5);
+        heap.begin_attempt(WorkerId(0), id);
+        let mut attempt = Attempt::new(
+            id,
+            FrameRef {
+                index: 0,
+                generation: 1,
+            },
+            id.0,
+            0,
+            0,
+            EntryCheckpoint::default(),
+        );
+        let fresh = alloc(&mut heap, &mut roots, false);
+        let outside = alloc(&mut heap, &mut roots, true);
+        assert!(attempt.owns(&heap, roots[fresh]));
+        assert!(!attempt.owns(&heap, roots[older]));
+        assert!(!attempt.owns(&heap, roots[outside]));
+        assert!(!attempt.owns(&heap, int(3)), "an immediate is nobody's");
+        // Enough allocations to open further chunks: each fresh object is told as the
+        // attempt's own, whichever chunk it landed in.
+        let many: Vec<usize> = (0..2_000)
+            .map(|_| alloc(&mut heap, &mut roots, false))
+            .collect();
+        assert!(many.iter().all(|&h| attempt.owns(&heap, roots[h])));
+        // A collection moves every object and every chunk: the ranges are read again. Two
+        // collections bring the objects back into the semispace they started in, where the
+        // ranges read before the first one could cover an older object: never trusted.
+        for _ in 0..2 {
+            heap.collect(&mut [&mut roots]);
+            assert!(attempt.owns(&heap, roots[fresh]));
+            assert!(many.iter().all(|&h| attempt.owns(&heap, roots[h])));
+            assert!(!attempt.owns(&heap, roots[older]));
+            assert!(!attempt.owns(&heap, roots[outside]));
+        }
+        let before = attempt.chunks.clone();
+        heap.collect(&mut [&mut roots]);
+        heap.collect(&mut [&mut roots]);
+        assert!(
+            !attempt.owns(&heap, roots[older]),
+            "read again, not {before:?}"
+        );
+        heap.end_attempt(WorkerId(0), id).unwrap();
+        heap.discard_attempt(id).unwrap();
     }
 }

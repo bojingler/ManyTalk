@@ -484,17 +484,33 @@ impl Interpreter {
         bytes: &[u8],
         alloc_class: mt_core::AllocationClass,
     ) -> Result<Oop, VmError> {
+        self.new_byte_value_for(heap, process, position, bytes, alloc_class, false)
+    }
+
+    /// As [`Interpreter::new_byte_value_in`], allocated outside the running attempt's chunks
+    /// when `outside_attempt` holds (`AllocRequest::outside_attempt`; ADR-019 C.6): a value that
+    /// must outlive the attempt, such as an interned Symbol or a text the abort boundary's export
+    /// copies out (L.3). Outside an attempt the flag changes nothing.
+    pub fn new_byte_value_for(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        position: usize,
+        bytes: &[u8],
+        alloc_class: mt_core::AllocationClass,
+        outside_attempt: bool,
+    ) -> Result<Oop, VmError> {
         let class = self.require_class(position)?;
         let tag = self.runtime_tag(process)?;
-        let oop = self.alloc(
-            heap,
-            process,
-            AllocRequest::bytes(class, bytes.len())
-                .in_branch(Branch::Value)
-                .with_tag(tag)
-                .in_class(alloc_class)
-                .for_runtime(),
-        )?;
+        let mut request = AllocRequest::bytes(class, bytes.len())
+            .in_branch(Branch::Value)
+            .with_tag(tag)
+            .in_class(alloc_class)
+            .for_runtime();
+        if outside_attempt {
+            request = request.outside_attempt();
+        }
+        let oop = self.alloc(heap, process, request)?;
         heap.set_bytes(oop, bytes);
         self.values
             .complete_bytes(heap, oop)
@@ -525,7 +541,10 @@ impl Interpreter {
     }
 
     /// The Symbol spelled `name`, interned in the symbol table (created when absent; the table
-    /// stays sorted by UTF-8 bytes, as the image builder leaves it, and grows by doubling).
+    /// stays sorted by UTF-8 bytes, as the image builder leaves it, and grows by doubling). An
+    /// interned Symbol is runtime metadata: inside a transaction's attempt it and a grown table
+    /// are allocated outside the attempt's chunks (ADR-019 C.6), so an abort's discard takes no
+    /// entry of the shared table with it; the Symbol survives the abort harmlessly.
     pub fn intern(
         &mut self,
         heap: &mut Heap,
@@ -543,7 +562,14 @@ impl Interpreter {
         // interned meanwhile wins.
         let shared = Arc::clone(heap.shared());
         let mark = self.scratch.len();
-        let symbol = self.new_byte_value(heap, process, well_known_classes::SYMBOL, name)?;
+        let symbol = self.new_byte_value_for(
+            heap,
+            process,
+            well_known_classes::SYMBOL,
+            name,
+            mt_core::AllocationClass::Application,
+            true,
+        )?;
         self.scratch.push(symbol);
         loop {
             let full = {
@@ -577,7 +603,7 @@ impl Interpreter {
             // when nobody grew or filled the table meanwhile, and try again.
             let (symbols, size) = full;
             self.scratch.push(symbols);
-            let grown = self.grow_array(heap, process, symbols, (size * 2).max(8))?;
+            let grown = self.grow_symbols(heap, process, symbols, (size * 2).max(8))?;
             let old = self.scratch.pop().expect("pushed above");
             let _symbols = shared.symbols_lock();
             let table = special(heap, self, special_objects::SYMBOL_TABLE)?;
@@ -592,6 +618,33 @@ impl Interpreter {
     /// The interned Symbol spelled `name` (under the heap's symbol lock, as every lookup).
     pub fn symbol_named(&self, heap: &Heap, name: &str) -> Option<Oop> {
         find_symbol(heap, self, name)
+    }
+
+    /// [`grow_array`](Self::grow_array) for the symbol table's array, outside the running
+    /// attempt's chunks (ADR-019 C.6): the table outlives every attempt.
+    fn grow_symbols(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        array: Oop,
+        new_len: usize,
+    ) -> Result<Oop, VmError> {
+        self.scratch.push(array);
+        let class = heap.class_index(array);
+        let tag = heap.tag(array);
+        let grown = self.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(class, new_len)
+                .with_tag(tag)
+                .outside_attempt(),
+        )?;
+        let array = self.scratch.pop().expect("pushed above");
+        for i in 0..heap.len(array).min(new_len) {
+            let v = rt_slot(heap, array, i)?;
+            rt_set_slot(heap, grown, i, v)?;
+        }
+        Ok(grown)
     }
 
     /// A copy of the pointer object `array` with `new_len` slots (the extra ones nil), allocated

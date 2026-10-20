@@ -51,13 +51,17 @@
 //!   accepts the owner's cancellation itself ([`Cancellation::accept_in_join`]) when the owner
 //!   was unmasked as it began. A child's admission secures a tag credit ([`Process::tag_credit`],
 //!   ADR-018 D.2, G.3).
-//! - **Transactions** (ADR-019 A.4; §16–18; slice M5.0 declares, the streams build): a process
-//!   inside a transaction carries its attempt record ([`Process::attempt`], the module
-//!   [`attempt`]) beside [`Process::txn`], the one-load test, and keeps the receiving domain's
-//!   reserved `TransactionFailure` ([`Process::reserved_failure`], L.7); both are traced with the
-//!   process. A transaction's boundary is [`Marker::AbortBoundary`] on a
-//!   [`NativeKind::AtomicBoundary`] frame in [`AtomicPhase::Body`]; a queued waiting access
-//!   holds an [`NativeKind::AccessWait`] frame and parks on [`WaitReason::Access`] (I.2).
+//! - **Transactions** (ADR-019 A.4; §16–18; slice M5.0 declared, WS-T1.1 builds the attempts
+//!   over owner-only state): a process inside a transaction carries its attempt record
+//!   ([`Process::attempt`], the module [`attempt`]) beside [`Process::txn`], the one-load test,
+//!   and keeps the receiving domain's reserved `TransactionFailure` ([`Process::reserved_failure`],
+//!   L.7); both are traced with the process. A transaction's boundary is [`Marker::AbortBoundary`]
+//!   on a [`NativeKind::AtomicBoundary`] frame, from the entry to the commit or the rollback; the
+//!   frames above it carry the attempt's epoch ([`Process::epoch`], the attempt's id; 0 outside
+//!   transactions), so an older frame is told by a smaller one (C.3). The entry checkpoint is
+//!   copied from the process and restored into it wholesale ([`attempt::EntryCheckpoint`], C.4).
+//!   A queued waiting access holds an [`NativeKind::AccessWait`] frame and parks on
+//!   [`WaitReason::Access`] (I.2).
 
 pub mod attempt;
 mod frame;
@@ -321,7 +325,8 @@ pub struct Process {
     pub txn: Option<AttemptId>,
     /// The record of the attempt the process runs in (ADR-019 B.3; [`attempt::Attempt`]): boxed,
     /// it moves with the process between workers (H1) and is traced with it; `None` outside
-    /// transactions. Nothing creates one before WS-T1.1.
+    /// transactions. `atomicRun` creates it at an attempt's entry; the commit and the rollback
+    /// drop it (WS-T1.1).
     pub attempt: Option<Box<Attempt>>,
     /// The receiving domain's `TransactionFailure` the process reserved at an attempt's entry
     /// (ADR-019 L.7; §27.6.4, §19.11.11): allocated with `Interpreter::runtime_tag`'s tag outside

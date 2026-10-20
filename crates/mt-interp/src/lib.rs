@@ -68,17 +68,20 @@
 //!   executed and the step answers `Step::Yield` with the `pc` back at the instruction, which the
 //!   executor turns into the park at the handshake (`Heap::safepoint`) before stepping the same
 //!   process on.
-//! - **The access mode is chosen per dispatch** (ADR-019 C.1; §16, §3.4.1; slice M5.0).
-//!   [`Interpreter::run_for`] runs the steps of the process's mode and re-dispatches when a step
-//!   answers [`Step::ModeSwitch`] — the steps that begin or end a transaction's attempt —, so the
-//!   next instruction already runs in the new mode; [`Interpreter::run`] and the public
-//!   [`Interpreter::step`] absorb the switch, which no caller sees. Slice M5.0 has one mode,
-//!   `mt_authority::Plain`, passed to every barrier call: ordinary execution is what it was.
-//!   Every primitive carries its transaction class ([`TxClass`], ADR-019 H.2) and an empty
-//!   second function slot for the attempt's mode; the [`transactions`] module holds the stubs of
-//!   `atomicRun` and its kin, the hooks the abort boundary will call ([`TxHooks`], set by
-//!   `mt_tx::install`) and the signature of the retry ([`Interpreter::retry_attempt`]). The
-//!   attempt's mode, the boundary and the gate are WS-T1's.
+//! - **The access mode is chosen per dispatch** (ADR-019 C.1; §16, §3.4.1; slice M5.0, WS-T1.1).
+//!   [`Interpreter::run_for`] reads `Process.txn` once and runs the steps of the process's mode —
+//!   `mt_authority::Plain`, or [`transactions::InAttempt`] inside a transaction's attempt —, the
+//!   bytecode loop, the sends and the native frames' steps being generic over
+//!   [`transactions::Mode`] and instantiated once per mode; it re-dispatches when a step answers
+//!   [`Step::ModeSwitch`] — the steps that begin or end an attempt —, so the next instruction
+//!   already runs in the new mode; [`Interpreter::run`] and the public [`Interpreter::step`]
+//!   absorb the switch, which no caller sees. Ordinary execution passes `Plain` to every barrier
+//!   call and calls every primitive's `fun` with no transaction test. Every primitive carries its
+//!   transaction class ([`TxClass`], ADR-019 H.2) and, where its behaviour depends on the mode, a
+//!   second function the attempt's send calls. The [`transactions`] module holds `atomicRun`
+//!   with its boundary frame, the attempt's undo-logging mode, commit and rollback (WS-T1.1), the
+//!   hooks the abort boundary calls ([`TxHooks`], set by `mt_tx::install`) and the signature of
+//!   the retry ([`Interpreter::retry_attempt`], WS-T1.2); the gate is WS-T1.3's.
 //!
 //! # Hosts
 //!
@@ -164,8 +167,8 @@ pub enum Step {
     /// would be, which a send's step skips. **Internal to the interpreter**: `run_for` and `run`
     /// absorb it and go on, and the public [`Interpreter::step`] answers [`Step::Continue`] for
     /// it, so no caller of those ever sees it. Answered only by the steps that begin or end an
-    /// attempt (`atomicRun`, the boundary's commit, its rollback, a cancellation at a retry
-    /// point; WS-T1), none of which exists before WS-T1.1.
+    /// attempt (`atomicRun`, the boundary's commit, its rollback; from WS-T1.2 on a cancellation
+    /// at a retry point).
     ModeSwitch,
 }
 
@@ -691,8 +694,9 @@ pub struct Interpreter {
     pub(crate) failure_encoder: Option<executor::FailureEncoder>,
     /// The transaction hooks (ADR-019 A.6, L): the reporting reservation, the export at the
     /// abort boundary and the reconstruction after the rollback, installed by `mt_tx::install`
-    /// as the encoder is by `mt_facilities::install` (the bodies live above this crate). Nothing
-    /// calls them before WS-T1.1's boundary.
+    /// as the encoder is by `mt_facilities::install` (the bodies live above this crate). The
+    /// entry calls the reservation, the abort boundary the export and the reconstruction; without
+    /// hooks `atomicRun` fails into its method body.
     pub(crate) tx_hooks: Option<transactions::TxHooks>,
     /// Set while a settlement runs: `alloc` asserts against it in debug builds.
     pub(crate) settling: bool,
@@ -1202,29 +1206,40 @@ impl Interpreter {
     /// budget is spent or `processYield` ran, else the step that ended the run. A stale yield
     /// request from another process is discarded first.
     ///
-    /// The mode is chosen per dispatch (ADR-019 C.1): the loop runs the steps of the process's
-    /// mode and, when one answers [`Step::ModeSwitch`], dispatches again on `Process.txn` within
-    /// the same budget, so the next instruction already runs in the new mode. Slice M5.0 has one
-    /// mode, `mt_authority::Plain`; WS-T1.1 adds the attempt's.
+    /// The mode is chosen per dispatch (ADR-019 C.1): the loop reads `Process.txn` once and runs
+    /// the steps of that mode — `mt_authority::Plain`, or [`transactions::InAttempt`] inside a
+    /// transaction's attempt — and, when one answers [`Step::ModeSwitch`] (an attempt began or
+    /// ended), dispatches again within the same budget, so the next instruction already runs in
+    /// the new mode.
     pub fn run_for(&mut self, heap: &mut Heap, process: &mut Process, budget: u32) -> Step {
         self.yield_requested = false;
         let mut left = budget.max(1);
         loop {
-            match self.run_plain(heap, process, &mut left) {
+            let step = if process.txn.is_some() {
+                self.run_mode::<transactions::InAttempt>(heap, process, &mut left)
+            } else {
+                self.run_mode::<mt_authority::Plain>(heap, process, &mut left)
+            };
+            match step {
                 Step::ModeSwitch => {}
                 other => return other,
             }
         }
     }
 
-    /// The steps of `Plain` (ADR-019 C.1), at most `left` of them: answers `Step::Yield` when
+    /// The steps of mode `M` (ADR-019 C.1), at most `left` of them: answers `Step::Yield` when
     /// they are spent, `Step::ModeSwitch` for the dispatch to re-run, else the step that ended
     /// the run.
     #[inline]
-    fn run_plain(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
+    fn run_mode<M: transactions::Mode>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        left: &mut u32,
+    ) -> Step {
         while *left > 0 {
             *left -= 1;
-            match exec::step(self, heap, process) {
+            match exec::step::<M>(self, heap, process) {
                 Step::Continue => {}
                 other => return other,
             }
@@ -1237,7 +1252,12 @@ impl Interpreter {
     /// call and answers [`Step::Continue`] for a mode switch (ADR-019 C.1), which its callers
     /// never see.
     pub fn step(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
-        match exec::step(self, heap, process) {
+        let step = if process.txn.is_some() {
+            exec::step::<transactions::InAttempt>(self, heap, process)
+        } else {
+            exec::step::<mt_authority::Plain>(self, heap, process)
+        };
+        match step {
             Step::ModeSwitch => Step::Continue,
             other => other,
         }
@@ -1474,7 +1494,9 @@ impl Interpreter {
                 }
                 set.capacity(&self.shared_heap)
             };
-            // No lock is held across the allocation: a collection traces the table.
+            // No lock is held across the allocation: a collection traces the table. The table
+            // is the session's, so inside a transaction's attempt it is allocated outside the
+            // attempt's chunks (ADR-019 C.6): an abort's discard must not take it away.
             let mark = self.scratch.len();
             self.scratch.push(exception);
             let array = mt_core::layout::well_known_classes::ARRAY;
@@ -1487,7 +1509,8 @@ impl Interpreter {
                         mt_core::Format::Weak,
                         (capacity * 2).max(16),
                     )
-                    .with_tag(mt_core::Tag::RUNTIME),
+                    .with_tag(mt_core::Tag::RUNTIME)
+                    .outside_attempt(),
                 )
             });
             exception = self.scratch[mark];

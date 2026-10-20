@@ -403,8 +403,9 @@ impl Interpreter {
 
     /// Arrives at a runtime-internal checkpoint from a native frame (ADR-018 I): `Some(step)`
     /// when the process must park there (a hold) or a script error is signalled; an unscripted
-    /// yield is ignored, since the caller is about to park or deliver anyway.
-    fn frame_checkpoint(
+    /// yield is ignored, since the caller is about to park or deliver anyway. A transaction's
+    /// boundary frame arrives at its `#atomic…` checkpoints through it (ADR-019 P).
+    pub(crate) fn frame_checkpoint(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -1313,17 +1314,23 @@ enum ExitAction {
     Cancel,
 }
 
-/// The innermost scope exit frame at or above `floor` whose body still runs: where an unwind
-/// stops (E.6).
+/// The innermost boundary frame at or above `floor`: where an unwind stops (E.6). Two kinds — a
+/// scope exit frame whose body still runs, and a transaction's boundary frame while its attempt
+/// is open, which keeps `Marker::AbortBoundary` from the entry to the commit or the rollback
+/// (ADR-019 B.5, B.7: `Interpreter::unwind` hands either one the transfer).
 pub(crate) fn innermost_boundary(process: &Process, floor: usize) -> Option<usize> {
     (floor..process.frames.len()).rev().find(|&i| {
-        matches!(
-            process.frames[i].kind,
+        let frame = &process.frames[i];
+        match frame.kind {
             FrameKind::Native(NativeKind::ScopeExit {
                 phase: ScopePhase::Body,
                 ..
-            })
-        )
+            }) => true,
+            FrameKind::Native(NativeKind::AtomicBoundary { .. }) => {
+                frame.marker == Marker::AbortBoundary
+            }
+            _ => false,
+        }
     })
 }
 

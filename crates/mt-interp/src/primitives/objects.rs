@@ -13,6 +13,7 @@ use mt_process::{FaultCompletion, Marker, NativeKind, Process};
 use super::{PrimCall, PrimResult, fault, int_arg, read_arguments};
 use crate::placeholders::global_names;
 use crate::runtime::{rt_int, rt_set_slot, rt_slot, small, symbol_is};
+use crate::transactions::Mode;
 use crate::{Interpreter, VmError};
 
 type Out = Result<PrimResult, VmError>;
@@ -173,8 +174,10 @@ pub fn inst_var_at(
     }
 }
 
-/// `Object >> instVarAt:put:` through the barrier.
-pub fn inst_var_at_put(
+/// `Object >> instVarAt:put:` through the barrier, in mode `M` (ADR-019 C.5): inside an attempt
+/// the store into an owned object older than the attempt is undo-logged, the attempt's own
+/// objects are written in place, and a region-0 store is refused (round 1).
+pub fn inst_var_at_put<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -188,19 +191,17 @@ pub fn inst_var_at_put(
     if !receiver.is_reference() || index < 1 || index as usize > instance_size(heap, receiver) {
         return Ok(PrimResult::Fail);
     }
-    match write_slot_resolving(
-        &mut Plain,
+    let written = write_slot_resolving(
+        &mut M::access(&mut process.attempt),
         &interp.authority,
         &mut process.authority,
         heap,
         receiver,
         index as usize - 1,
         value,
-    ) {
-        Ok(()) => {
-            interp.epoch_store_hook(0);
-            ret(value)
-        }
+    );
+    match written {
+        Ok(()) => ret(value),
         Err(AccessFault::NoSuchSlot) => Ok(PrimResult::Fail),
         Err(f) => Ok(fault(interp, heap, process, call, f)),
     }
@@ -274,8 +275,9 @@ pub fn basic_at(
     }
 }
 
-/// `Object >> basicAt:put:` through the barrier.
-pub fn basic_at_put(
+/// `Object >> basicAt:put:` through the barrier, in mode `M` (ADR-019 C.5; see
+/// [`inst_var_at_put`]): a byte or word write is logged by its 64-bit unit.
+pub fn basic_at_put<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -296,7 +298,7 @@ pub fn basic_at_put(
     let result = match heap.format(receiver) {
         Format::Bytes => match value.small_integer_value() {
             Some(b @ 0..=255) => mt_authority::write_byte(
-                &mut Plain,
+                &mut M::access(&mut process.attempt),
                 &interp.authority,
                 &mut process.authority,
                 heap,
@@ -308,7 +310,7 @@ pub fn basic_at_put(
         },
         Format::Words => match value.small_integer_value() {
             Some(w) if w >= 0 => mt_authority::write_word(
-                &mut Plain,
+                &mut M::access(&mut process.attempt),
                 &interp.authority,
                 &mut process.authority,
                 heap,
@@ -319,7 +321,7 @@ pub fn basic_at_put(
             _ => return Ok(PrimResult::Fail),
         },
         _ => mt_authority::write_slot(
-            &mut Plain,
+            &mut M::access(&mut process.attempt),
             &interp.authority,
             &mut process.authority,
             heap,
@@ -329,11 +331,8 @@ pub fn basic_at_put(
         ),
     };
     match result {
-        Ok(()) => {
-            interp.epoch_store_hook(0);
-            ret(value)
-        }
-        Err(mt_authority::Denied::Retry) => basic_at_put(interp, heap, process, call),
+        Ok(()) => ret(value),
+        Err(mt_authority::Denied::Retry) => basic_at_put::<M>(interp, heap, process, call),
         Err(mt_authority::Denied::Fault(AccessFault::NoSuchSlot)) => Ok(PrimResult::Fail),
         Err(mt_authority::Denied::Fault(f)) => Ok(fault(interp, heap, process, call, f)),
     }

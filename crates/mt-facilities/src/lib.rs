@@ -102,7 +102,10 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         shared::storage_create,
     ),
     entry("sharedAt", E::ManagedReadWrite, shared::at),
-    entry("sharedAtPut", E::ManagedReadWrite, shared::at_put),
+    // Inside an attempt, round 1 refuses a cell write before effect (slice WS-T1.1's staged
+    // limitation); WS-T1.2 registers `shared::at_put_in`'s attempt instantiation with TL2.
+    entry("sharedAtPut", E::ManagedReadWrite, shared::at_put)
+        .in_attempt(mt_interp::transactions::prim_shared_write_staged),
     // The waiting forms (ADR-019 I.2–I.3; slice M5.0: failing into their bodies until WS-A9.2).
     // Inside an attempt they never wait: the at-once rule, else a retry (I.3).
     entry_tx(
@@ -459,8 +462,8 @@ mod tests {
     fn the_rows_of_transactions_fail_into_their_bodies_and_carry_their_classes() {
         // ADR-019 A.7, H.2, O (slice M5.0): the waiting forms and the shared-region rows are
         // registered failing into their method bodies; the facilities' rows carry the classes
-        // of H.2's table, the category's or the exception it lists; no row has a second
-        // function yet.
+        // of H.2's table, the category's or the exception it lists; one row has a second
+        // function, `sharedAtPut`'s round-1 refusal inside an attempt (slice WS-T1.1).
         let mut heap = mt_heap::Heap::new(mt_heap::HeapConfig::default());
         let mut interp = Interpreter::new(&heap);
         let mut process = mt_process::Process::new(
@@ -503,6 +506,11 @@ mod tests {
         assert_eq!(class("actorMessageRun"), TxClass::Forbidden);
         assert_eq!(class("futureState"), TxClass::Forbidden);
         assert_eq!(class("futureValue"), TxClass::Forbidden, "the category's");
-        assert!(PRIMITIVES.iter().all(|e| e.fun_in_attempt.is_none()));
+        let with_second: Vec<&str> = PRIMITIVES
+            .iter()
+            .filter(|e| e.fun_in_attempt.is_some())
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(with_second, ["sharedAtPut"]);
     }
 }

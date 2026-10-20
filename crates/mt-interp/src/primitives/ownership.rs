@@ -357,7 +357,6 @@ pub fn allocation_domain_select(
         Some(top) => *top = authority,
         None => process.alloc_authorities.push(authority),
     }
-    interp.epoch_store_hook(0);
     Ok(PrimResult::Return(call.receiver(process)))
 }
 

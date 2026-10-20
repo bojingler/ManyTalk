@@ -1,7 +1,7 @@
 //! Processes, contexts, dynamic bindings and process-local state (`corpus/PRIMITIVES.md`
 //! "Processes, contexts, dynamic bindings, process-local state").
 
-use mt_authority::AccessFault;
+use mt_authority::{AccessFault, AccessMode};
 use mt_bytecode::layout::block;
 use mt_core::Oop;
 use mt_core::layout::{context, process_object, well_known_classes};
@@ -10,6 +10,7 @@ use mt_process::Process;
 
 use super::{PrimCall, PrimResult, fault, int_arg};
 use crate::runtime::{rt_int, rt_set_slot, rt_slot, small, symbol_is};
+use crate::transactions::Mode;
 use crate::{Interpreter, VmError};
 
 type Out = Result<PrimResult, VmError>;
@@ -234,8 +235,11 @@ fn is_binding_slot(heap: &Heap, code: Oop, i: usize) -> Result<bool, VmError> {
 }
 
 /// `Context >> tempAt:put:`; an argument or binding slot answers `ImmutableError` (§6.8.4,
-/// ADR-004, ADR-012 §5), another process's activation `OwnershipError`.
-pub fn context_temp_at_put(
+/// ADR-004, ADR-012 §5), another process's activation `OwnershipError`. In mode `M` (ADR-019
+/// C.3, C.5): inside an attempt the store into a context older than the attempt is undo-logged
+/// like an object slot, so an abort restores the temporary; the attempt's own contexts need
+/// nothing.
+pub fn context_temp_at_put<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -259,8 +263,19 @@ pub fn context_temp_at_put(
     if i <= num_args || is_binding_slot(heap, code, i as usize)? {
         return Ok(fault(interp, heap, process, call, AccessFault::Immutable));
     }
-    rt_set_slot(heap, ctx, context::NAMED_SLOTS + i as usize - 1, value)?;
-    interp.epoch_store_hook(0);
+    let slot = context::NAMED_SLOTS + i as usize - 1;
+    if M::IN_ATTEMPT {
+        let location = mt_authority::tm::Location::Slot { object: ctx, slot };
+        let logged = M::access(&mut process.attempt).write_owned(heap, location);
+        if let Err(f) = logged {
+            let f = match f {
+                mt_authority::ModeFault::Access(f) => f,
+                _ => AccessFault::NoSuchSlot,
+            };
+            return Ok(fault(interp, heap, process, call, f));
+        }
+    }
+    rt_set_slot(heap, ctx, slot, value)?;
     ret(value)
 }
 
@@ -288,16 +303,16 @@ pub fn dynamic_binding_value(
     })
 }
 
-/// `DynamicBinding >> privateBind:`.
+/// `DynamicBinding >> privateBind:` (inside an attempt the entry checkpoint restores the
+/// bindings at a rollback, ADR-019 C.4).
 pub fn dynamic_binding_bind(
-    interp: &mut Interpreter,
+    _: &mut Interpreter,
     _: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
     let (key, value) = (call.receiver(process), call.arg(process, 0));
     process.bind(key, value);
-    interp.epoch_store_hook(0);
     ret(value)
 }
 
@@ -337,16 +352,16 @@ pub fn process_local_value(
     })
 }
 
-/// `ProcessLocal >> value:`.
+/// `ProcessLocal >> value:` (inside an attempt the entry checkpoint restores the process-local
+/// state at a rollback, ADR-019 C.4).
 pub fn process_local_set(
-    interp: &mut Interpreter,
+    _: &mut Interpreter,
     _: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
     let (key, value) = (call.receiver(process), call.arg(process, 0));
     process.set_local(key, value);
-    interp.epoch_store_hook(0);
     ret(value)
 }
 

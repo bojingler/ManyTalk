@@ -8,6 +8,17 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-T1.1, attempts over owner-only state (2026-10-20; ADR-019 B, C, R): `Transaction
+  atomic:` — entry and flattened nesting, `exec::step`, `send` and the native frames' steps generic
+  over the access mode (`Plain`, `InAttempt`), the undo log of owned slots, units, older contexts
+  and reflective stores with its 64-entry filter, the attempt's own allocations told by its
+  chunks' ranges, the entry checkpoint, the commit of a normal return and of every valid transfer
+  out, the abort of an `Error` and of a cancellation, a fatal end rolled back by its settlement,
+  an allocation-free rollback with quota credits, the chunks attached per quantum and runtime
+  metadata allocated outside the attempt — with `mt-tx`'s interim export hooks, region-0 and
+  `SharedStorage`-cell writes refused inside attempts until WS-T2.2 and WS-T1.2, `TransactionTest`
+  and `HandOverTest`'s attempt case.
+
 - M5 slice M5.0, the vocabulary of transactions (2026-10-20; ADR-019 A, R; "Implementation notes
   (M5.0)"; amendments in ADR-001, -002, -003, -005, -006, -008, -011, -014, -015, -016, -017 and
   -018): runtime layout version 7 — every global binding gains its inline `OREC` (`Unlocked(0)`),

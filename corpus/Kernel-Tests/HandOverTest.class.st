@@ -10,9 +10,12 @@ completed by a child arrive whole. Under the reference executor the hand-overs a
 and these are plain functional checks; under the parallel executor (manytalk test --parallel,
 the 1000-seed soak of docs/conformance.md) they cross workers. H5 (M3): successive turns of an
 actor, fresh processes on any worker, hand its behaviour's words over through the actor's lock
-(HandOverActorFixture). H3 (borrows) waits for stage 4. The patterns live on the class side so
-that spawned blocks and actor turns reach them without capturing the test case, which is
-process-owned."
+(HandOverActorFixture). H3 (borrows) waits for stage 4. H1 with a transaction's chunks (M5,
+ADR-019 B.8): a process inside a transaction is preempted and yields round after round — any
+worker may resume it — while another process's transaction aborts beside it; its attempt is
+detached whenever its run ends and attached wherever it resumes, so it keeps allocating into its
+own chunks and commits them whole. The patterns live on the class side so that spawned blocks
+and actor turns reach them without capturing the test case, which is process-owned."
 Class {
 	#name : #HandOverTest,
 	#superclass : #TestCase,
@@ -77,6 +80,34 @@ HandOverTest >> testActorTurnsHandOverTheBehaviour [
 	1 to: 40 do: [ :i | actor send: #nextRound ].
 	self assert: 40 equals: (actor request: #round) value.
 	self assert: 0 equals: (actor request: #mismatches) value
+]
+
+{ #category : #tests }
+HandOverTest >> testAnAttemptKeepsAllocatingIntoItsOwnChunksAcrossWorkers [
+	"H1 with chunks (ADR-019 B.8): this process fills twenty Arrays — 63 SmallIntegers and a
+	ByteBuffer each — inside a transaction, yielding after each, while a future's transaction
+	allocates as much, yielding too, and aborts. Preempted or yielding, either one may be resumed on
+	another worker; each allocates into its own attempt's chunks wherever it runs. The aborted
+	attempt's chunks are discarded, a collection runs, and every word and byte of the committed
+	Arrays is checked."
+	| aborter committed |
+	aborter := [ [ Transaction atomic: [ | junk |
+			junk := OrderedCollection new.
+			1 to: 20 do: [ :round |
+				junk add: (HandOverTest filled: 64 round: round + 100).
+				Processor yield ].
+			1 / 0 ] ] on: ZeroDivide do: [ :e | #aborted ] ] future.
+	committed := Transaction atomic: [ | kept |
+		kept := OrderedCollection new.
+		1 to: 20 do: [ :round |
+			kept add: (HandOverTest filled: 64 round: round).
+			Processor yield ].
+		kept ].
+	self assert: #aborted equals: aborter value.
+	RuntimeDiagnostics collectGarbage.
+	self assert: 20 equals: committed size.
+	1 to: 20 do: [ :round |
+		self assert: (HandOverTest mismatchesIn: (committed at: round) round: round) equals: 0 ]
 ]
 
 { #category : #tests }

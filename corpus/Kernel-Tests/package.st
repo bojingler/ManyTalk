@@ -41,6 +41,11 @@ footprints to lend, borrow requests and plans holding them, the lease handles an
 diagnostics of grants) and AllocationLeaseTest (ADR-018 C: allocation requests as values, leases
 made by acceptance only; the runtime side of allocation leases runs over the kernel image in
 mt-interp's tests); WS-C5 adds ParallelSortTest (SequenceableCollection >> parallelSort: and Array
->> asReadOnlyCopy, ADR-018 F.7). Kernel packages never require SUnit;
+>> asReadOnlyCopy, ADR-018 F.7). M5's slice WS-T1.1 adds TransactionTest (Transaction atomic: over
+owner-only state: entry, flattening, commit and the transfers that commit, the abort of an Error
+and of a cancellation, a fatal end, the rollback of owned, lexical, reflective, dynamic and
+process-local state, holds at the boundary's checkpoints, round 1's refusals of region-0 and
+shared-cell writes; ADR-019 B, C, R) and HandOverTest's attempt case (an attempt's chunks follow
+its process across workers, B.8). Kernel packages never require SUnit;
 this package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }
