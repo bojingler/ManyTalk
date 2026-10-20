@@ -727,6 +727,14 @@ runs them one at a time as ordinary code after the commit point — no native fr
 them —, and the `Transcript` defers through it. The diagnostics read the records and retry points
 of the processes in their scheduler slots.
 
+**The provisional-attempts view (WS-E6.1; ADR-019 N, ADR-008).** The web tools show a
+transaction in progress only as diagnostics (§4.16.7): `diag.attempts` reads one snapshot of
+`RuntimeDiagnostics attempts` and answers its records generically, through the readers of
+`diag.grants`, so the fields M6 appends need no change of the tools; the Processes view lists
+them under *Provisional attempts*, marks the processes of `diag.processes` that run one, and
+words a waiting shared-storage access in the wait chains with the processes' names, highlighting
+a cycle through it. No `lifecycle.*` operation shows an attempt.
+
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at
 once — shared regions, `var` class variables, live-shared lexical cells — needs conflict

@@ -5,7 +5,9 @@
 //! concurrently — one task per connection — with `diag.processes` listing both connection tasks
 //! and the listener actor's turn, `diag.actors` and `diag.waitChains`, the region and lease
 //! inspector of ADR-018 K (`lifecycle.regions` over a region one tab's evaluation answered,
-//! `diag.grants` listing that tab's task scope from another tab), sleeps in real time while the
+//! `diag.grants` listing that tab's task scope from another tab), the provisional-attempts view of
+//! ADR-019 N (`diag.attempts` listing a transaction one tab's evaluation holds, from another tab,
+//! and `diag.processes` marking it), sleeps in real time while the
 //! listener waits (ADR-011 notes "WS-K3"), and the clean stop of ADR-008 (decided in M3): a
 //! `stop` line or the end of standard input when it is a pipe, the `server.stop` operation from
 //! a WebSocket, and standard input at `/dev/null` stopping nothing.
@@ -884,6 +886,103 @@ fn the_region_inspector_shows_regions_and_structured_diagnostics() {
     );
     let reply = read_text(&mut observer);
     assert!(!reply.contains(&owned), "{reply}");
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "");
+    assert!(
+        !err.contains(&token),
+        "the token leaked to standard error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// The provisional-attempts view (ADR-019 N; Foundation §31, §4.16.7): while one tab's evaluation
+/// holds a transaction at a checkpoint inside its body — a `ScheduleScript` orders a second
+/// checkpoint before it —, `diag.attempts` from a second tab lists the attempt parked there, with
+/// its read and its buffered write, `diag.processes` marks its process `inTransaction` and
+/// `lifecycle.self` shows nothing of it; the second tab releases the hold by arriving at the
+/// second checkpoint, the evaluation answers once the transaction has committed, and the attempt
+/// is gone.
+#[test]
+fn the_provisional_attempts_view_lists_a_held_attempt_from_another_tab() {
+    let Some(image) = kernel("attempts") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+    let mut owner = upgrade(port, &token);
+    let mut observer = upgrade(port, &token);
+
+    // The evaluation gives up after 30 s by uninstalling the script, which releases the hold.
+    send_text(
+        &mut owner,
+        r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "| cell script task until waited | cell := SharedStorage size: 1 initial: 0. script := ScheduleScript named: #servedAttempt. script checkpoint: #servedHeld for: 'servedAttempt'. script checkpoint: #servedReleased. script order: #servedReleased before: #servedHeld. script install. task := [ Processor activeProcess name: 'servedAttempt'. Transaction atomic: [ cell at: 1 put: (cell at: 1) + 1. Checkpoint reach: #servedHeld. cell at: 1 ] ] future. until := SystemClock monotonicMillis + 30000. waited := [ [ task isPending and: [ SystemClock monotonicMillis < until ] ] whileTrue: [ SystemClock sleepMillis: 20 ]. task isPending ] ensure: [ script uninstall ]. (waited ifTrue: [ 'timed out, ' ] ifFalse: [ '' ]), 'committed ', task value printString"}}"#,
+    );
+    let mut seen = None;
+    for attempt in 0..100 {
+        send_text(
+            &mut observer,
+            &format!(
+                r#"{{"id": {}, "op": "diag.attempts", "args": {{}}}}"#,
+                10 + attempt
+            ),
+        );
+        let reply = read_text(&mut observer);
+        if reply.contains("\"name\":\"servedAttempt\"") {
+            seen = Some(reply);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let reply =
+        seen.unwrap_or_else(|| panic!("the held attempt never appeared under diag.attempts"));
+    for field in [
+        "\"total\":1",
+        "\"state\":\"parked\"",
+        "\"waitKind\":\"checkpoint\"",
+        "\"retries\":0",
+        "\"reads\":1",
+        "\"redo\":1",
+        "\"undo\":0",
+        "\"byState\":{\"parked\":1}",
+    ] {
+        assert!(reply.contains(field), "{field} missing in {reply}");
+    }
+    send_text(
+        &mut observer,
+        r#"{"id": 200, "op": "diag.processes", "args": {}}"#,
+    );
+    let reply = read_text(&mut observer);
+    assert!(reply.contains("\"inTransaction\":true"), "{reply}");
+    assert!(reply.contains("\"inTransaction\":false"), "{reply}");
+    send_text(
+        &mut observer,
+        r#"{"id": 201, "op": "lifecycle.self", "args": {}}"#,
+    );
+    let reply = read_text(&mut observer);
+    assert!(!reply.contains("ttempt"), "{reply}");
+    send_text(
+        &mut observer,
+        r#"{"id": 202, "op": "diag.attempts", "args": {"limit": 0}}"#,
+    );
+    let reply = read_text(&mut observer);
+    assert!(reply.contains("\"tag\":\"badRequest\""), "{reply}");
+
+    // The release: the observer's own evaluation arrives at the checkpoint ordered first.
+    send_text(
+        &mut observer,
+        r#"{"id": 203, "op": "eval.evaluate", "args": {"source": "Checkpoint reach: #servedReleased. 'released'"}}"#,
+    );
+    let reply = read_text(&mut observer);
+    assert!(reply.contains("'released'"), "{reply}");
+    let reply = read_text(&mut owner);
+    assert!(reply.contains("'committed 1'"), "{reply}");
+    send_text(
+        &mut observer,
+        r#"{"id": 204, "op": "diag.attempts", "args": {}}"#,
+    );
+    let reply = read_text(&mut observer);
+    assert!(reply.contains("\"total\":0"), "{reply}");
+    assert!(!reply.contains("servedAttempt"), "{reply}");
     let (rest, err) = server.finish();
     assert_eq!(rest, "");
     assert!(
