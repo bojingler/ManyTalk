@@ -250,10 +250,15 @@ encoder keeps `FailureEncode`), `SharedRegionCreate` (`#sharedRegionCreate`).
 `txn`, which stays the one-load test and equals the record's id; `Process.reserved_failure: Oop`
 (L.7); `NativeKind::AtomicBoundary { phase: AtomicPhase }` with `AtomicPhase::{ Body, Exit {
 transfer: ExitTransfer }, Retry { wait: RetryWait } }`, marked `Marker::AbortBoundary` while the
-body runs (B.4); `NativeKind::AccessWait { queue, ticket }`, marked `RuntimeCleanup`, which a
-queued waiting access holds below its `Resend` (I.2); `WaitReason::Access(AccessWaitIdx)`, kind
-`#access` (I.2, F.3); the module `mt_process::attempt` with the record's types and
-`Attempt::census` (C.10); `Process::trace` covering the record.
+body runs (B.4), and `RetryWait::{ None, Grants { storage, op } }` — the storage a root while the
+frame waits, `op` the waiting access's `mt_authority::Access`, since the grants that suspend a
+read and a write differ (I.3; amended by WS-A9.2b, which also gives the frame waiting in
+`Retry { wait: Grants { .. } }` a drop hook that leaves its registration,
+`AccessExit::leave_retry`; `NativeKind` stays 48 bytes); `NativeKind::AccessWait { queue,
+ticket }`, marked `RuntimeCleanup`, which a queued waiting access holds below its `Resend`
+(I.2); `WaitReason::Access(AccessWaitIdx)`, kind `#access` (I.2, I.3, F.3); the module
+`mt_process::attempt` with the record's types and `Attempt::census` (C.10); `Process::trace`
+covering the record.
 
 **A.5 Access modes and verdicts** (`mt-authority`): the trait `mode::AccessMode` and its `Plain`
 implementation (C.1) — `write_owned`, `read_shared`, `write_shared` over `tm::Location { Cell {
@@ -1179,14 +1184,14 @@ primitives `sharedAwaitAt`, `sharedAwaitAtPut`):
 `AccessSuspended` inside the attempt. `awaitAt:` and `awaitAt:put:` cannot wait there — an
 attempt never waits holding tentative state, and an ordinary grant ends only when its holder
 settles, an application event (§16.6) —: under the at-once rule they signal `AccessSuspended`;
-otherwise the attempt retries (B.6) with `RetryWait::Grants(storage)`: rolled back, it waits at
-the retry point on the suspending leases themselves (their `waiters`, which ADR-018 B.6's return
-wakes), outside the storage's FIFO, and re-executes from its start when woken. It checks the
-grants and registers on the leases' `waiters` under the lock a return takes to wake them, as I.2
-enqueues, so no wake is lost. An attempt never
-holds a ticket, so a retried attempt — which may not repeat its `awaitAt:` at all — can strand no
-queue; it follows the transaction's rules instead of the FIFO (§4.14.2: "Inside a transaction, a
-waiting access follows the transaction's coordination and recovery rules").
+otherwise the attempt retries (B.6) with `RetryWait::Grants { storage, op }` (A.4): rolled back,
+it waits at the retry point on the suspending leases themselves (their `waiters`, which ADR-018
+B.6's return wakes), outside the storage's FIFO, and re-executes from its start when woken. It
+checks the grants and registers on the leases' `waiters` under the lock a return takes to wake
+them, as I.2 enqueues, so no wake is lost. An attempt never holds a ticket, so a retried
+attempt — which may not repeat its `awaitAt:` at all — can strand no queue; it follows the
+transaction's rules instead of the FIFO (§4.14.2: "Inside a transaction, a waiting access follows
+the transaction's coordination and recovery rules").
 
 **I.4 Diagnostics (§31).** `RuntimeDiagnostics processes` reports the wait kind `#access`;
 `waitChains` (`mt_interp::actor_diagnostics::wait_chains`, which follows `#future`, `#claim`,

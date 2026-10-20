@@ -317,7 +317,8 @@ mod tests {
     fn the_registry_carries_the_classification_of_h2() {
         // ADR-019 H.1-H.2: the 217 rows of M4 and M5's eight, each in its category's class but
         // for the exceptions H.2's table lists. C.1 (slice WS-T1.1): the rows whose behaviour
-        // depends on the access mode have a second function, the attempt's.
+        // depends on the access mode have a second function, the attempt's — since WS-A9.2b the
+        // waiting forms' too (I.3).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
@@ -408,7 +409,9 @@ mod tests {
                 "stringBuilderNextPutAll",
                 "contextTempAtPut",
                 "sharedAt",
-                "sharedAtPut"
+                "sharedAtPut",
+                "sharedAwaitAt",
+                "sharedAwaitAtPut"
             ]
         );
     }

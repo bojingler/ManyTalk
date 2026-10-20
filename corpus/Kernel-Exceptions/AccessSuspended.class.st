@@ -20,7 +20,9 @@ SharedStorage's grants is classified by the rule — and moved the stage-4 compa
 a suspended access to my name (ADR-019 I.1, Q.3). The waiting forms of SharedReference,
 awaitAt: and awaitAt:put: (WS-A9.2, I.2), wait for the suspending grant instead of signalling me,
 and signal me at once only when the waiting execution itself or one of its structured ancestors
-holds that grant, which cannot return before the waiter settles (§4.14.2; F-34.3-217)."
+holds that grant, which cannot return before the waiter settles (§4.14.2; F-34.3-217) — inside a
+transaction too, where they otherwise roll the transaction back to wait for the grant's return
+outside it (I.3, WS-A9.2b)."
 Class {
 	#name : #AccessSuspended,
 	#superclass : #OwnershipError,

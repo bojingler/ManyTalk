@@ -55,6 +55,10 @@ and unscripted —, SB, MP and IRIW with transactional writers and readers). WS-
 grant suspends signals AccessSuspended, missing authority OwnershipError), and WS-A9.2 its tests
 of the waiting forms (I.2, I.4: awaitAt: and awaitAt:put: performed at once without a borrow,
 queued in order under one, revalidated when woken, AccessSuspended at once for the borrower and
-its fork, a cancelled waiter passing the turn, the #access wait kind and waitChains). Kernel
+its fork, a cancelled waiter passing the turn, the #access wait kind and waitChains); WS-A9.2b
+adds their in-attempt form (I.3: at: and at:put: AccessSuspended inside a transaction, the
+waiting forms performed in the attempt, AccessSuspended at once, or the attempt rolled back to
+wait at its retry point outside the FIFO and re-executed at the return; cancellation there, a
+retry that no longer awaits, the diagnostics). Kernel
 packages never require SUnit; this package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

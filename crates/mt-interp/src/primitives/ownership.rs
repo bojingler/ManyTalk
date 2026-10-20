@@ -9,7 +9,7 @@
 use mt_authority::shared as cells;
 use mt_authority::{
     AccessFault, AuthorityContext, Coverage, FootprintId, FootprintKind, GrantRefusal,
-    GrantRequest, Principal, RegionId, Selection, SubdivisionId, resolve_object,
+    GrantRequest, Principal, RegionId, RetryWaiters, Selection, SubdivisionId, resolve_object,
 };
 use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes};
 use mt_core::{
@@ -1517,8 +1517,12 @@ impl Interpreter {
     /// (ADR-019 I.2; ADR-018 B.6 as amended), read under the write lock that removes the grant —
     /// the lock a waiting access holds while it checks the grants and queues, so no wake is lost
     /// — and woken once the storage's marks are restored: the head revalidates and performs, or
-    /// waits again for a grant that still suspends it. Allocation-free: the head's ticket was
-    /// secured when it queued.
+    /// waits again for a grant that still suspends it. Beside the head it wakes every
+    /// transaction waiting at its retry point for the storage's grants (I.3, WS-A9.2b), taken
+    /// out of the queue under the same lock, under which each registered with its grant check:
+    /// each re-executes its attempt, or registers again while another grant suspends it.
+    /// Allocation-free: the head's ticket was secured when it queued, and the retry waiters'
+    /// lists move out whole.
     pub fn return_lease(&self, lease: LeaseIdx) -> LeaseReturn {
         let _zone = NoAllocZone::enter();
         match self.ledger.begin_lease_return(lease) {
@@ -1526,17 +1530,20 @@ impl Interpreter {
             ReturnStep::Wait(child) => return LeaseReturn::Wait(child),
             ReturnStep::Ready => {}
         }
-        let (removed, head) = {
+        let (removed, head, mut retrying) = {
             let mut tables = self.authority.write();
             let removed = tables.remove_grant(lease);
-            let head = match &removed {
+            let (head, retrying) = match &removed {
                 Some(grant) => match grant.coverage {
-                    Coverage::SharedCells { storage } => tables.access_queue_head(storage),
-                    _ => None,
+                    Coverage::SharedCells { storage } => (
+                        tables.access_queue_head(storage),
+                        tables.take_retry_waiters(storage),
+                    ),
+                    _ => (None, RetryWaiters::default()),
                 },
-                None => None,
+                None => (None, RetryWaiters::default()),
             };
-            (removed, head)
+            (removed, head, retrying)
         };
         // A shared storage's marks are restored without a stop: nobody else reached its cells
         // (B.5, B.6); the grant's storage is a root of the tables until here.
@@ -1552,6 +1559,8 @@ impl Interpreter {
         if let Some(pid) = head {
             self.sched.wake(pid);
         }
+        self.sched.wake_all(&mut retrying.reads);
+        self.sched.wake_all(&mut retrying.writes);
         if self
             .ledger
             .finish_lease_return(lease, |waiters| self.sched.wake_all(waiters))

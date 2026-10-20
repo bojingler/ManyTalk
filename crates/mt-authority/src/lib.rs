@@ -100,7 +100,10 @@
 //! documentation states the rule). WS-A9.2 (I.2, I.4; §4.14.2) keeps the waiting forms' queues
 //! here, behind the tables' lock: [`AccessQueues`], one FIFO of [`AccessTicket`]s per storage, the
 //! at-once comparison [`AuthorityTables::suspended_by_ancestry`] and the diagnostics' edge
-//! [`AuthorityTables::access_dependency`].
+//! [`AuthorityTables::access_dependency`]. WS-A9.2b (I.3) adds beside each FIFO the transactions
+//! that wait at their retry point for the storage's grants ([`RetryWaiters`]: registered under the
+//! write lock with the grant check, taken whole by a grant's return under the lock that removes
+//! it, allocation-free), which hold no ticket.
 //!
 //! Slice WS-T2.1 (ADR-019 D.2–D.6, B.9, A.1; §3.3–3.4, §16.3, §16.5) builds [`tm`]'s bodies over
 //! `SharedStorage` cells: [`tm::Tx`], which borrows an attempt record's age, read version, read
@@ -143,7 +146,7 @@ pub use fresh::{
 };
 pub use grants::{
     AccessDependency, AccessQueues, AccessTicket, Coverage, Delegation, Grant, GrantRefusal,
-    GrantRequest, SlotProbe, Verdict,
+    GrantRequest, RetryWaiters, SlotProbe, Verdict,
 };
 pub use mode::{AccessMode, ModeFault, Plain};
 pub use mt_ledger::GrantClass;

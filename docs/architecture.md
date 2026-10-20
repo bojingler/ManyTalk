@@ -675,6 +675,17 @@ off with yields and begin the next attempt. A conflict met while a delivered can
 the attempt's cleanups ends the attempt as a cancellation instead, which a retry would erase.
 `RetryWait::Grants`'s wait is a hook the in-attempt waiting forms install (`RetryWaitHook`).
 
+**WS-A9.2b (ADR-019 I.3, built 2026-10-20).** Inside an attempt the waiting forms never queue: a
+suspended access retries the attempt with `RetryWait::Grants { storage, op }`, and the boundary
+frame's retry point calls `mt_facilities::shared::retry_wait`, which checks the grants and
+registers the process among the storage's retry waiters (`mt_authority::RetryWaiters`, beside the
+FIFO in the same `AccessQueues` entry, no ticket) under the tables' write lock; the return takes
+them whole under the lock that removes the grant and reads the FIFO's head, and wakes them after
+the marks are restored, so the decision and the wake cannot interleave into a lost wake and the
+return allocates nothing. The registration lives in the tables rather than on the leases'
+`waiters`, which a return wakes later under the ledger's lock — the two locks never nest. The
+boundary frame's drop hook (`AccessExit::leave_retry`) removes a registration on every other exit.
+
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at
 once — shared regions, `var` class variables, live-shared lexical cells — needs conflict

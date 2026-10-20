@@ -701,8 +701,9 @@ pub struct Interpreter {
     pub(crate) tx_hooks: Option<transactions::TxHooks>,
     /// The wait of a retry that a waiting access inside an attempt asked for (ADR-019 I.3,
     /// `RetryWait::Grants`; [`transactions::RetryWaitHook`]): WS-A9's in-attempt form installs
-    /// it with [`set_retry_wait`](Self::set_retry_wait); without one such a retry waits for
-    /// nothing beyond its backoff (B.9). Siblings created afterwards share it.
+    /// it with [`set_retry_wait`](Self::set_retry_wait) (`mt_facilities::install`, slice
+    /// WS-A9.2b); without one such a retry waits for nothing beyond its backoff (B.9). Siblings
+    /// created afterwards share it.
     pub(crate) retry_wait: Option<transactions::RetryWaitHook>,
     /// Set while a settlement runs: `alloc` asserts against it in debug builds.
     pub(crate) settling: bool,

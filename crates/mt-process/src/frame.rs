@@ -215,7 +215,10 @@ pub enum NativeKind {
     /// a post-effect checkpoint resumes the frame instead of re-sending (ADR-019 P). Pushed by
     /// `atomicRun` and stepped by `mt_interp::transactions` (WS-T1.1; the `Retry` phase,
     /// WS-T1.2's, is marked [`Marker::None`]: the rolled-back attempt is gone, the next one not
-    /// begun, and the frame marks its abort boundary again when it begins it).
+    /// begun, and the frame marks its abort boundary again when it begins it). Waiting at its
+    /// retry point for the grants over a storage (`RetryWait::Grants`, I.3), its drop hook
+    /// leaves the process's registration among the storage's retry waiters (WS-A9.2b,
+    /// `crate::AccessExit::leave_retry`).
     AtomicBoundary {
         /// The body runs, the attempt exits, or it retries.
         phase: AtomicPhase,

@@ -846,7 +846,10 @@ in-attempt form (I.3) follows WS-T1.2. Slice WS-T1.2 (2026-10-20): inside an att
 `SharedStorage` cells go through TL2 — reads in the attempt's view, writes published by its
 commit — and a failed commit or a read that cannot be made consistent retries the attempt
 internally, its frames dropped without their cleanups, at a retry point that is a cancellation
-point and backs off (ADR-019 B.6, B.9, D.3–D.5), so that the retry rows of stage 5 run.
+point and backs off (ADR-019 B.6, B.9, D.3–D.5), so that the retry rows of stage 5 run. Slice
+WS-A9.2b (2026-10-20): inside an attempt `awaitAt:` and `awaitAt:put:` under a borrow roll the
+attempt back to wait at its retry point, outside the storage's FIFO, and re-execute it at the
+borrow's return (ADR-019 I.3).
 
 ### M6 Closed parallel transactions
 

@@ -8,6 +8,13 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-A9.2b, the waiting forms inside an attempt (2026-10-20; ADR-019 I.3, I.4; §4.14.2,
+  §16.5–16.6, §31): inside `Transaction atomic:` `awaitAt:` and `awaitAt:put:` are performed in the
+  attempt when no borrow suspends them, signal `AccessSuspended` at once under the at-once rule,
+  and otherwise roll the attempt back to wait at its retry point — registered beside the storage's
+  FIFO under the tables' lock, woken by the borrow's return allocation-free, `#access` in the
+  diagnostics — and re-execute it; `RetryWait::Grants` carries the access's operation.
+
 - M5 slice WS-T1.2, TL2 inside attempts and the internal retry (2026-10-20; ADR-019 B.6, B.9,
   D.3–D.5, C.10; §16.3, §16.5, §17.1–17.3): inside `Transaction atomic:` a `SharedStorage` cell is
   read in the attempt's view and written for its commit through WS-T2.1's TL2 (`sharedAt` and
