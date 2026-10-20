@@ -140,9 +140,10 @@ What already exists and is reused, verified in the code on e4b4bfb:
   (`unwind.rs`) records `signalContext` into the exception with `rt_set_slot`, and `globalAt`
   (`primitives/system.rs`) reads a binding's `VALUE` with `rt_slot` (C.11).
 - **A world stop is not a quiescence.** `Interpreter::stop_world` parks every other worker and
-  flushes no authority cache; `Interpreter::quiesce` also flushes the caller's caches, has every
-  other worker flush its running process's, and has the scheduler flush the parked ones
-  (`Scheduler::flush_parked_caches`) (J.6).
+  flushes no authority cache; `Interpreter::quiesce` flushes the caller's caches, runs a round
+  (`Heap::quiesce` with an empty closure) in which every other worker flushes its running
+  process's, and then, after the round has released the world, has the scheduler flush the parked
+  ones (`Quiescer::quiesce`, `Scheduler::flush_parked_caches`) (J.6).
 - **The trusted encoder and reconstructor.** `mt_facilities::failure::{encode, reconstruct,
   encode_for_publication, Limits, Encoded, Reconstructed}` (causal depth 16 by default);
   `boundary::Recipient` (`mt-authority/src/boundary.rs`) has no abort-boundary recipient;
@@ -224,7 +225,8 @@ it is unique among live transactions, and it is what a commit writes into the or
 transaction_failure  the exception_object prefix (MESSAGE_TEXT, SIGNAL_CONTEXT, CAUSE), then
                      DESCRIPTION (the FailureDescription, or nil), TAG (Symbol or nil), REASON
                      (#descriptive #unsupported #encodingExhaustion #reconstructionExhaustion),
-                     MINIMAL (the packed MinimalFailure, or nil)
+                     MINIMAL (the packed MinimalFailure, or nil), ORIGIN (#error or #nonError,
+                     L.6)
 shared_region        REGION (SmallInteger RegionId), DESCRIPTOR (RegionDescriptor), MANAGER
                      (SmallInteger pid), CONTROL (the RegionControl)       -- runtime-protected
 ```
@@ -467,10 +469,16 @@ inconsistent view a live attempt must not act on (§16.3). So the change dooms e
 before any of them runs a new method: `send::<InAttempt>` (C.1) — every send, `perform:` and every
 send a native frame makes — compares the record's code epoch with `Interpreter::code_epoch` before
 it looks the method up, and a change retries the attempt at once, which then runs from its start
-under the new code. A world stop releases a worker only at a safepoint before an instruction, and
-an activation already running keeps the code it began with, as outside attempts, so no new code
-runs in a doomed attempt. Commit and export compare the epoch once more (D.5, L.3). Code metadata
-— method dictionaries, the globals table, layouts — is validated this way, never through orecs.
+under the new code. Code metadata is also read without a send: code modification may rebind a
+constant global or a sealed class-side slot (§4.9.1, §28.3), which `PushGlobal` and
+`PushReceiverVariable` read as plain loads, and a loop of inlined special selectors never sends.
+So `InAttempt`'s backward-jump safepoint and its reads of sealed bindings and sealed class-side
+slots compare the epoch as well, one load each. A world stop releases a worker only at a
+safepoint before an instruction, and an activation already running keeps the code it began with,
+as outside attempts, so no new code and no rebound constant reaches a doomed attempt before it
+retries. Commit and export compare the epoch once more (D.5, L.3). Code metadata — method
+dictionaries, the globals table, sealed bindings, layouts — is validated this way, never through
+orecs.
 
 **B.11 Room for M6.** The record keeps `parent` (None) and its layer marks (zero); the boundary
 frame's phases serve a nested boundary unchanged; `commit_attempt(child, Some(parent))` already
@@ -499,7 +507,12 @@ for the attempt: region creation, conversion and transfer are refused inside it 
   quantum. The next
   instruction therefore always runs in the new mode — not one instruction late, as a switch riding
   on the `yield_requested` check would be, since a send's step returns through `Exec::Control`
-  and skips that check (Context).
+  and skips that check (Context). `Step::ModeSwitch` never leaves the interpreter: besides
+  `run_for`, `Interpreter::run` (which loops `step` until a step ends the run, `lib.rs`) absorbs
+  it and goes on, and the public `Interpreter::step` reads `process.txn` on each call, dispatches
+  to `step::<Plain>` or `step::<InAttempt>` and answers `Step::Continue` for a switch. That
+  one-step API is what `mt-interp/tests/image.rs` and the boot loop drive directly, and C.10's
+  harness is modelled on it; neither sees the new variant.
 - A primitive whose behaviour depends on the mode has two instantiations in the registry
   (`PrimitiveEntry.fun` and `fun_in_attempt`); a mode-independent one has one. `send::<Plain>`
   calls `fun` with no transaction test at all; `send::<InAttempt>` applies H.1's gate and calls
@@ -645,8 +658,11 @@ attempt, a store into an object outside the attempt's chunks. Two sites the audi
 `begin_signal`'s `signalContext` store into an exception older than the attempt is logged through
 the mode, so an abort restores it instead of leaving a discarded `Context` in it (§17.4, §19.5);
 `globalAt` reads a `var` binding through `read_shared`, so the attempt sees its own redo and
-records the read (§16.3). J.3's audit of `resolve_object`'s callers covers region 0's objects as
-well as shared regions'.
+records the read (§16.3). The audit holds `Plain` to the same rule for reads: outside an attempt a
+trusted read of a shared location — a region-0 object's slot, a `var` binding, a shared region's
+object — goes through `Plain`'s versioned read (D.2), so that it never observes a commit in part
+(§3.4); `globalAt`'s read is one. J.3's audit of `resolve_object`'s callers covers region 0's
+objects as well as shared regions'.
 
 ### D. The shared-memory protocol (§3.3–3.4, §16.3; ADR-006 "TL2-hybrid")
 
@@ -741,8 +757,8 @@ point. A store into a shared location after P is made by one of:
   shared by unrelated objects): its writes are never in place — ordinary versioned writes outside
   an attempt, redo entries inside its own (C.2) — so they are one of the first three cases. No
   process writes under a `Verdict::Shared` cached before a grant that suspends it, because grants
-  and registrations over a shared region are accepted inside `Interpreter::quiesce`, which
-  flushes every process's `cache_sh`, the parked ones' included (J.6).
+  and registrations over a shared region are installed inside a quiescence round that flushes
+  every process's `cache_sh` in the same round, the parked and queued ones' included (J.6).
 
 A location read at a version `≤ rv` therefore held that value at P, and the read set describes
 one state, the state at P (§16.3; §16.7.2's "one consistent serialization view"); a holder's lock
@@ -807,9 +823,11 @@ slots, `var` class variables (`global_binding`'s `VALUE`) and class-side `var` i
 (`exec.rs`'s class-side path) are shared locations under stripes, ordinary and transactional alike:
 globals and class-side state are fully transactional, with no carve-outs, as §3.4.1 (mutable
 global and class-side bindings are shared storage with conflict detection and validation) and
-§4.9.1 require — ADR-006's open question 3 is the specification's answer, not a choice. Sealed
-bindings (tag 1) and sealed class-side slots are immutable (ADR-014): plain loads,
-untracked. Rebinding a sealed binding is code modification, refused in attempts (B.10, H). `once`
+§4.9.1 require — ADR-006's open question 3 is the specification's answer, not a choice. Until
+WS-T2.2 brings these locations under stripes, a write to one inside an attempt is refused as a
+staged limitation and a read stays a plain load (R, round 1). Sealed bindings (tag 1) and sealed
+class-side slots are immutable (ADR-014): plain loads, untracked, with B.10's epoch compare inside
+an attempt. Rebinding a sealed binding is code modification, refused in attempts (B.10, H). `once`
 bindings: K.1.
 
 **D.8 The commit clock (ADR-006 open question 4).** Default: one `GVC`; a writing commit takes
@@ -1141,7 +1159,9 @@ attempt never waits holding tentative state, and an ordinary grant ends only whe
 settles, an application event (§16.6) —: under the at-once rule they signal `AccessSuspended`;
 otherwise the attempt retries (B.6) with `RetryWait::Grants(storage)`: rolled back, it waits at
 the retry point on the suspending leases themselves (their `waiters`, which ADR-018 B.6's return
-wakes), outside the storage's FIFO, and re-executes from its start when woken. An attempt never
+wakes), outside the storage's FIFO, and re-executes from its start when woken. It checks the
+grants and registers on the leases' `waiters` under the lock a return takes to wake them, as I.2
+enqueues, so no wake is lost. An attempt never
 holds a ticket, so a retried attempt — which may not repeat its `awaitAt:` at all — can strand no
 queue; it follows the transaction's rules instead of the FIFO (§4.14.2: "Inside a transaction, a
 waiting access follows the transaction's coordination and recovery rules").
@@ -1217,14 +1237,24 @@ event that ordinary readers never observe in part (D.2, D.5).
 subregions and ranges of the region and lends them, or the whole region, through a structured
 operation's one `under:` plan, as for owned regions (ADR-018 B). Because any process may be
 accessing the region's objects, a registration (a retag) and a grant's acceptance over a shared
-region run inside `Interpreter::quiesce`, which flushes every process's authority caches,
-`cache_sh` included — the running processes' through their workers, the parked ones' through
-`Scheduler::flush_parked_caches` —; a world stop (`Interpreter::stop_world`, ADR-018 B.3's rule
-for `SharedStorage`) flushes none (Context). A stripe has no `Granted` state, so a `Verdict::Shared`
-cached before the grant would let a parked process write straight through it (D.3). While a
-grant lives the covered subdivisions are decided per access and never cached: an exclusive grant
-admits its holder and its delegates and suspends everyone else, a read-only grant admits every
-read and suspends every write (`AccessSuspended`, I.1). A borrower's writes stay versioned —
+region are installed inside one quiescence round, with every authority cache flushed in that same
+round: `Interpreter::quiesce` gains an install step that `Heap::quiesce` runs as its closure,
+while every other worker is parked at its safepoint — each having flushed the caches of the
+process it runs —; the step installs the grants or the retag under the tables' write lock and
+flushes the caches of every process the scheduler holds, parked and queued
+(`Scheduler::flush_parked_caches`), before the round releases the world; the caller flushes its
+own. As built, `Interpreter::quiesce` runs the round with an empty closure and flushes the parked
+processes only after the release (`lib.rs`), and a world stop (`Interpreter::stop_world`, ADR-018
+B.3's rule for `SharedStorage`) flushes nothing (Context). Neither order works for a stripe, which
+has no `Granted` state to stop a write: installed before the round, a grant meets a running
+process writing under its cached `Verdict::Shared`; installed after it, it meets a verdict cached
+again since the flush, or a parked process dispatched between the release and the late flush.
+Inside the round no process runs, so the first access after it takes the slow path and finds the
+grant (D.3). Owned regions' grants keep today's order, which ADR-018 B.3 argues is harmless there:
+the issuer is the one affected principal. While a grant lives the covered subdivisions are
+decided per access and never cached: an exclusive grant admits its holder and its delegates and
+suspends everyone else, a read-only grant admits every read and suspends every write
+(`AccessSuspended`, I.1). A borrower's writes stay versioned —
 ordinary versioned writes outside an attempt, redo entries inside its own (C.2) — so every write
 during the grant advances a stripe, and a return needs neither a stop nor a version change. The
 region and its objects never become a transfer unit or owned storage (§4.14.5):
@@ -1305,8 +1335,15 @@ What happens there to an exception that is not an `Error` is a language decision
   prints and `atomic:` answers nil, an unhandled `Notification` answers nil — the transaction
   aborted in each case. `Warning`, `Notification` and SUnit's `TestFailure` and `TestSkipped`
   declare typed schemas, so each crosses as itself and a failed assertion inside `atomic:` is still
-  a test failure. The scope boundary lets non-`Error` exceptions pass (ADR-018 E.6): it guards no
-  tentative state, and an abort boundary does.
+  a test failure. Schemas are not inherited, though (§19.11.2: "a concrete subclass requires its
+  own complete schema"), and the corpus has no subclass of `Notification` or `Warning`: an
+  application's subclass without a schema of its own crosses descriptively, as a
+  `TransactionFailure` tagged with its class name (L.3, L.6), which no handler of the original
+  class receives (§19.11.7: descriptive delivery "does not masquerade"). Such a failure records
+  that its original was not an `Error`, and its `defaultAction` then answers nil, as the original's
+  would have unhandled outside a transaction, instead of ending the process (L.6). The scope
+  boundary lets non-`Error` exceptions pass (ADR-018 E.6): it guards no tentative state, and an
+  abort boundary does.
 - **Alternative** (the first draft's rule): a resumable exception ends its search unhandled at the
   boundary and its `defaultAction` runs inside the attempt, so an unhandled warning or notification
   leaves the transaction running and its `Transcript` output defers to the commit (H.4); an outside
@@ -1401,8 +1438,26 @@ reconstructed typed. It carries the description (the tag, the explicitly convert
 minimal record; it answers `isDescriptive`, and its `messageText` is the tag's name. It never
 masquerades as the original class (§19.11.7), retains no hidden reference (§19.8), and its own
 typed schema lets it cross later boundaries. The specification names the class and what it
-carries, not its protocol: the accessors `description`, `tag`, `reason`, `minimal` and
+carries, not its protocol: the accessors `description`, `tag`, `reason`, `minimal`, `origin` and
 `isDescriptive` are corpus choices.
+
+Its `origin` is `#error` when the exception that crossed was an `Error` and `#nonError`
+otherwise, decided by the class test the scope boundary uses (`Interpreter::is_error`), since
+extraction may run no application method (§19.11.5), `isResumable` included. Its `defaultAction`
+ends the process, as an unhandled `Error`'s does, for `#error`, and answers nil for `#nonError`:
+under L.1's default an application's `Notification` or `Warning` subclass without a schema of its
+own crosses as a `TransactionFailure` (§19.11.2), and unhandled it must not end a process that
+the original, unhandled outside a transaction, would have left running with nil. The choice keeps
+the delivery what §19.8 requires — "a standardized non-resumable `TransactionFailure`" with a
+safe type name, nothing hidden —; it does not masquerade (§19.11.7): it is no instance of the
+original class, whose handlers do not run, and it stays an `Error`, so `on: Error do:` around
+`atomic:` sees the abort, which a failure of the transaction is. A `Warning` subclass's own
+default action, application code of a discarded exception, never runs, so its text is not
+printed. A schema-less exception that is neither an `Error` nor resumable — none in the corpus;
+SUnit's two declare schemas — answers nil as well; a class that must end the process unhandled
+declares its schema. The other variant the review offered, a second standardized class that is
+not an `Error`, would split §19.8's one `TransactionFailure` in two, and `on: Error do:` around
+`atomic:` would miss the aborts it reports.
 
 **L.7 Exhaustion and the reserved failure pool** (ADR-011's open item; decision queue 5;
 X-27.6.10-03, F-34.3-184).
@@ -1419,7 +1474,8 @@ X-27.6.10-03, F-34.3-184).
 - When encoding or reconstruction cannot allocate, or a fault hook fires, the rollback and the
   boundary complete regardless — they allocate nothing (B.7) — and the receiving domain receives
   the reserved instance filled without allocation: the reason, the tag Symbol when the schema names
-  one, the packed minimal record; no rejected reference is kept (§27.6.4, §19.11.11). The
+  one, the origin (L.6), the packed minimal record; no rejected reference is kept (§27.6.4,
+  §19.11.11). The
   reservation is spent, and the next entry takes a new one.
 - Causal depth: the schema's `causalLimit`, by default `Limits::causal_depth` (16), as built; the
   boundary encodes the escaping exception's `cause` chain as the futures' encoder does, cut by
@@ -1796,9 +1852,20 @@ and `manytalk inspect` otherwise unchanged; the `Plain` benchmark within noise (
   and every row's test written as the specification demands, skipping with `needs <slices>
   (ADR-019 R)` until those slices merge.
 
-Until T2.2, region 0's locations inside an attempt are written in place under the undo log and
-read plainly — rollback without isolation —, and the tests that need their isolation skip, naming
-T2.2.
+**Region 0 until T2.2.** A write inside an attempt to a region-0 location — a `var` class
+variable, a class-side `var` slot, a region-0 object's slot — is refused before effect with
+`TransactionEffectError` naming the staging ("region 0 inside transactions arrives with WS-T2.2"),
+a staged limitation in H.1's sense; T1.1 builds the refusal into `InAttempt`'s `write_shared` for
+region 0 and T2.2 removes it. Writing in place under the undo log would show tentative values to
+other processes and let an abort's replay overwrite their later writes (§3.4; §17.2: rollback
+"must not overwrite another process's valid changes by restoring an old physical snapshot").
+Reads of region-0 locations inside an attempt stay today's single sequentially consistent loads,
+untracked: until T2.2 an attempt may see two `var` bindings as of different moments, a documented
+gap of round 1's builds only. What depends on region-0 writes inside attempts is verified at T2.2
+or later — R-3.4.1-01's `var` leg (complete at A9.4), and the isolation stress and litmus tests
+over `var` bindings —; F-34.3-002's "outer `var` cell" is a lexical cell, owner-only (C.3), and
+unaffected. A kernel method that writes a `var` class variable meets the same refusal inside an
+attempt, and round 1's tests that would run one skip, naming T2.2.
 
 **Round 2** (M5b, E.1):
 
@@ -1851,17 +1918,17 @@ D.9), the browser checks, and M5's close in README, roadmap, architecture and CH
 |---|---|
 | T2.0 | D.1's measurement and decision in Evidence, before M5.0 |
 | M5.0 | `scripts/check.sh` green, suite counts unchanged, the image at layout version 7, the `Plain` benchmark within noise |
-| T1.1 | F-34.3-002 (through the interim hooks; again at X1.1), F-34.3-008, F-34.3-010 (its `CannotReturn` leg an `mt-interp` executor test) and R-17.2-01's success and abort legs; chunks follow a migrated and a preempted attempt; the attempt's own objects take no undo entry; rollback allocation-free under the guard; no reference cleared into discarded chunks over the suite |
+| T1.1 | F-34.3-002 (through the interim hooks; again at X1.1), F-34.3-008, F-34.3-010 (its `CannotReturn` leg an `mt-interp` executor test) and R-17.2-01's success and abort legs; chunks follow a migrated and a preempted attempt; the attempt's own objects take no undo entry; a region-0 write inside an attempt refused before effect; rollback allocation-free under the guard; no reference cleared into discarded chunks over the suite |
 | T2.1 | TL2's unit tests with `extension_samples_before_revalidating`; `tx_stress` and `shared_cells` over cells — isolation, SB, MP, IRIW, opacity, an exclusive borrow across read-only attempts — under both executors |
 | T1.2 | F-34.3-009, F-34.3-014, F-34.3-090, F-34.3-124, F-34.3-155, F-34.3-195, F-34.3-198, R-17.2-01's retry leg, R-3.4.1-01's cell legs, `testZombieNeverRuns` |
-| T1.3 | F-34.3-111, F-34.3-154; L.1's tests — a warning, a notification and a `TestFailure` inside `atomic:`, `outer` and `pass` from below the boundary — with `afterCommit:` and the `Transcript`; retries forced by code changes; `TransactionTest` complete |
-| T1.4 | every trusted-accessor call site classified; the debug assertion silent over both suites; `begin_signal`'s and `globalAt`'s tests |
-| X1.1 | F-34.3-196 (over T1.1), F-34.3-055 to F-34.3-057, F-34.3-156, F-34.3-180, F-34.3-181, F-34.3-187, and in the fault-injection build F-34.3-184 and X-27.6.10-03 |
+| T1.3 | F-34.3-111, F-34.3-154; L.1's tests — a warning, a notification and a `TestFailure` inside `atomic:`, a schema-less `Notification` subclass crossing as a `TransactionFailure` that answers nil unhandled (with X1.1), `outer` and `pass` from below the boundary — with `afterCommit:` and the `Transcript`; retries forced by code changes, at a send, at a backward jump of an inlined loop and at a rebound constant; `ModeSwitch` absorbed by `run` and `step`; `TransactionTest` complete |
+| T1.4 | every trusted-accessor call site classified, `Plain`'s trusted reads of shared locations included; the debug assertion silent over both suites; `begin_signal`'s and `globalAt`'s tests |
+| X1.1 | F-34.3-196 (over T1.1), F-34.3-055 to F-34.3-057, F-34.3-156, F-34.3-180, F-34.3-181, F-34.3-187, and in the fault-injection build F-34.3-184 and X-27.6.10-03; `TransactionFailure`'s `origin` and its default action (L.6) |
 | A9.1 | F-34.3-215; I.1's stage-4 comparisons re-derived, `stage4-plan.toml` updated, the stage-4 gate's counts unchanged |
 | A9.2 | F-34.3-216 to F-34.3-218; the baton on every exit — a cancelled head, a failed revalidation, a fatal end; `#access` edges in `waitChains`; the in-attempt form |
-| T2.2 | the harness over stripes and `var` bindings; F-34.3-017's region-0 leg (Q.3) |
+| T2.2 | round 1's refusal of region-0 writes inside attempts lifted; the harness over stripes and `var` bindings; F-34.3-017's region-0 leg (Q.3) |
 | A9.3 | `tx_grants.rs` under both executors |
-| A9.4 | F-34.3-224 to F-34.3-228 (F-34.3-227 with T1.2 and T2.2); R-3.4.1-01 complete; F-34.3-017's shared-region leg; D.3's shared-region grant cases |
+| A9.4 | F-34.3-224 to F-34.3-228 (F-34.3-227 with T1.2 and T2.2); R-3.4.1-01 complete; F-34.3-017's shared-region leg; D.3's shared-region grant cases, a grant installed inside the quiescence round with every cache flushed there (J.6) |
 | T2.3 | D.8's decision and D.9's numbers in Evidence |
 | X1.2 | projections in the attempt's view; E-33.6-16 to E-33.6-19 with WS-C6 |
 | D5 | the plan checked against the matrix; every skeleton skipping with its slices named, then every row green |
@@ -1877,7 +1944,8 @@ CHANGELOG line and the roadmap's progress.
 - Ordinary execution pays nothing for transactions on owned and immutable data: the mode is chosen
   per quantum and switched only where an attempt begins or ends, never tested per access or per
   primitive call (`send::<Plain>` has no test); a process inside an attempt pays an attach and a
-  detach of its chunks per quantum and a code-epoch compare per send.
+  detach of its chunks per quantum and a code-epoch compare per send, backward jump and
+  sealed-binding read.
 - Shared locations outside `SharedStorage` — `var` bindings, class-side `var` slots, region-0
   objects, shared regions — pay the versioned protocol over a striped orec: about 0.4 ns more than
   today's single sequentially consistent load per L1-resident read, one CAS and one release more per
@@ -1889,15 +1957,19 @@ CHANGELOG line and the roadmap's progress.
   `Warning`, a `Notification` — aborts the transaction and reaches outer handlers as a fresh
   reconstruction, a typed instance or a `TransactionFailure`, never as the original object, and
   cannot be resumed; code that caught the original class outside keeps working for typed schemas.
-  `outer` and `pass` of an exception handled below the attempt are refused inside it.
+  A subclass without its own schema arrives as a `TransactionFailure`, which answers nil unhandled
+  when the original was no `Error`. `outer` and `pass` of an exception handled below the attempt
+  are refused inside it.
 - Inside a transaction every effect without a transactional variant is refused before effect, the
   observation of futures, tasks and other executions' lifecycles included; `Transcript` output
   appears at the commit.
 - A suspended access is `AccessSuspended`, still an `OwnershipError`, and eight stage-4 tests
   compare the new class name; `awaitAt:` waits in arrival order, passes the turn on every exit and
   promises no progress against ordinary grants.
-- Grants and registrations over shared regions quiesce every worker instead of stopping the world;
-  an exclusive `SharedStorage` borrow returns its cells at a version above the clock.
+- Grants and registrations over shared regions are installed inside a quiescence round that
+  flushes every process's caches, parked ones included, before it releases the world; an
+  exclusive `SharedStorage` borrow returns its cells at a version above the clock.
+- Until slice T2.2, round 1's builds refuse writes to region-0 locations inside attempts.
 - Shared regions let class-side and cross-process mutable objects exist without a service, at the
   shared-access cost, with compound updates under `atomic:`.
 - The runtime layout version advances to 7 and images are rebuilt; an image keeps region 0 as its
@@ -1918,8 +1990,10 @@ measurement before M5.0, and at its close D.8's commit clock and D.9's §34.4 co
 - **ADR-002.** Rule 3 restated (D.1, D.2, J.3): region 0 and shared regions follow the versioned
   protocol over striped orecs, their tags never enter `cache_rd` or `cache_wr` and are recognised
   through `cache_sh`; the barrier generic over the access mode (C.1); `AccessFault::Suspended`
-  (I.1) and `Denied::Wait` (F.3); `Resolution::Shared` (J.3); registrations and grants over shared
-  regions inside `Interpreter::quiesce` (J.6); the note on D25 answered.
+  (I.1) and `Denied::Wait` (F.3); `Resolution::Shared` (J.3); the implementation note's three
+  quiescence steps (M2 slice 2) gain an install step inside the round, where a registration or
+  grant over a shared region is installed and the parked and queued processes' caches are
+  flushed before the world is released (J.6); the note on D25 answered.
 - **ADR-003.** The process's attempt record and reserved failure; the boundary frame and its
   phases, the `AccessWait` frame of a queued waiting access (I.2) and the `ReExecute` frame of a
   parked bytecode (A.5, F.3); `WaitReason::Access`; `Step::ModeSwitch` (C.1); the checkpoint as
@@ -1946,7 +2020,10 @@ measurement before M5.0, and at its close D.8's commit clock and D.9's §34.4 co
   arrived (`frame_checkpoint`) instead of re-sending (P). B.2 and B.3: a FIFO access queue's entry
   leaves with its `AccessWait` frame on every exit, so "wakers never need to remove entries" holds
   for `WaitList`s only, and a grant's return wakes the queue's head and the attempts that wait on
-  the grant (I.2, I.3). E.2's `wait_for_hold` waits for commits (D.6); E.3's `global_binding {
+  the grant (I.2, I.3). The "Quiescence (ADR-002)" paragraph: for a registration or grant over
+  a shared region, the installation and the parked processes' flush run inside the round, before
+  its release, instead of the flush after it (J.6). E.2's `wait_for_hold` waits for commits
+  (D.6); E.3's `global_binding {
   KEY, VALUE, OREC }` superseded by stripes unless WS-T2.0's measurement falls back to it; F.2's
   encoder gains the abort-boundary recipient and copies values out of an aborted attempt (L.3);
   the reserved failure pool proposed (L.7, open question 6); F.3's non-resumable record gains a
@@ -2001,9 +2078,13 @@ The owner's:
    deferring through it (default), or every service refused.
 9. **Exceptions at the abort boundary** (L.1): (a) every exception that no in-scope handler
    accepted crosses, aborting the transaction — §18.2 read literally (default); (b) a resumable
-   exception ends its search at the boundary and runs its default action inside the attempt. And
-   `outer` or `pass` of an exception handled below the boundary: refused inside the attempt with
-   `TransactionEffectError` (default), or a crossing.
+   exception ends its search at the boundary and runs its default action inside the attempt.
+   Under (a) an application's `Notification` or `Warning` subclass without a schema of its own —
+   schemas are not inherited, §19.11.2 — crosses as a `TransactionFailure`: handlers of the
+   original class never fire, `on: Error do:` handlers do, and unhandled it answers nil instead of
+   ending the process, its `origin` being `#nonError` (L.6); under (b) a resumable exception never
+   crosses. And `outer` or `pass` of an exception handled below the boundary: refused inside the
+   attempt with `TransactionEffectError` (default), or a crossing.
 
 Questions with defaults that need no decision unless a stream raises them:
 
@@ -2037,10 +2118,10 @@ Nothing in this record is decided by the owner; every open question above stays 
 2. *Grants broke D.3's invariant and J.6's exclusion.* `return_exclusive` releases
    `Unlocked(max(GVC, saved) + 1)` (D.3, amending ADR-018 B.5); a borrower's writes
    to a shared region's objects stay versioned — ordinary versioned writes outside an attempt, redo
-   inside its own (C.2, J.6) —; grants and registrations over shared regions are accepted inside
-   `Interpreter::quiesce`, which flushes `cache_sh` for running and parked processes (J.6; Context:
-   a world stop flushes none). D.3's argument covers all three, and `tx_stress` gains a case for
-   each (D.3, Q.4, R: T2.1 and A9.4).
+   inside its own (C.2, J.6) —; grants and registrations over shared regions are installed inside
+   a quiescence round that flushes every cache, the parked ones' included, before the world is
+   released (J.6, as the re-check below corrected; Context: a world stop flushes none). D.3's
+   argument covers all three, and `tx_stress` gains a case for each (D.3, Q.4, R: T2.1 and A9.4).
 
 **Major**
 
@@ -2139,3 +2220,31 @@ executors with no serialized switch; no orec held across a step; lock-free read-
 `max(wv, v + 1)` and no `rv + 1` shortcut; chunks attached per quantum; a gate that refuses before
 effect regardless of state; `afterCommit:` with §30.3's contract; L following §18.2's steps; the
 at-once rule; measurement-gated stripes; standard syntax (D6), ADR-012 and ADR-013 in the samples.
+
+### Re-check (2026-10-20)
+
+The reviewer's re-check of f62dadf found nine of the twelve blocking and major findings resolved
+and agreed on F-34.3-163 and on keeping `sharedAt`/`sharedAtPut`'s routing in M5.0. The rest:
+
+- *2(c), the installation against the flush.* `Interpreter::quiesce` as built releases the world
+  before it flushes the parked processes (`lib.rs`), so a shared region's grant installed before
+  or after the round can meet a stale `Verdict::Shared`. J.6 now installs the grant or retag and
+  flushes every cache, parked and queued processes' included, inside the stopped round; the
+  Context, D.3 and the amendments of ADR-002 and ADR-011 say so.
+- *3.* `Interpreter::run` and the public `Interpreter::step` absorb `Step::ModeSwitch`; `step`
+  dispatches on `process.txn` per call, so `mt-interp/tests/image.rs` and C.10's harness see no
+  new variant (C.1).
+- *4.* T1.4's audit holds `Plain`'s trusted reads of shared locations to the versioned read
+  (§3.4; C.11).
+- *6.* `InAttempt`'s backward-jump safepoint and its sealed-binding and sealed class-side reads
+  compare the code epoch too, one load each, for constants rebound under the world stop and
+  inlined loops that never send (B.10).
+- *7.* I.3 registers on the leases' `waiters` under the lock a return takes.
+- *N1, schema-less non-`Error` exceptions.* Schemas are not inherited (§19.11.2), so under L.1's
+  default a `Notification` or `Warning` subclass without its own schema crosses as a
+  `TransactionFailure`. It records `origin: #nonError` and its `defaultAction` answers nil, so it
+  no longer ends the process; it stays §19.8's one standardized class and an `Error`, and does
+  not masquerade (§19.11.7) (L.1, L.6, A.2, open question 9).
+- *N2, region 0 in round 1.* Until T2.2, writes to region-0 locations inside attempts are refused
+  with `TransactionEffectError` as a staged limitation instead of being written in place, reads
+  stay plain and documented, and the dependent rows and slices are listed (R, D.7).
