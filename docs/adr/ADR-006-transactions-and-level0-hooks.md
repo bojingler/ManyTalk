@@ -276,6 +276,27 @@ and M6's; this record's transaction design takes them up when it is completed:
   shared region is forbidden in a transaction and allocating into one is tentative (§17, §29).
   The orec layout for such objects (a word per slot or per object) is M5's design question.
 
+## Note (2026-10-20): ADR-019 proposes how to complete the transaction design
+
+M5's design round, ADR-019 (Proposed, revised the same day after an independent review; nothing
+in it is decided by the owner yet, and its defaults apply until the owner decides), proposes how
+to complete this record's Proposed sections "TL2-hybrid transactional memory" and "Failure
+export". It proposes answers to open questions 1 and 4 below — wait on the grant, with
+`pending_external` blocking re-grants (ADR-019 F.3), and one clock ticking at writing commits
+until M5's measurement decides (D.8) —; it notes that question 2 is M6's, M5 having no closed
+children and so no recovery but the whole attempt's retry (B.6), and that question 3 is answered by
+the specification, whose §3.4.1 and §4.9.1 make mutable global and class-side bindings shared
+storage with conflict detection and validation (D.7). It proposes changes in four places, each
+open to the owner: every shared location but a `SharedStorage` cell takes its orec from a striped
+table keyed by identity hash instead of a word of its own, subject to a measurement before M5's
+first slice (ADR-019 D.1, its open question 7); a read-version extension samples the clock before
+it revalidates (D.3); a commit releases `Unlocked(max(wv, v + 1))` (D.5); and one TM runs in both
+executors instead of a global-mutex reference TM (E, its open question 3). Hook 4 would become the
+mode-specialised dispatch of ADR-015 §4 (ADR-019 C.1); hook 1's padding of class-side state
+follows only if the measurement shows false sharing; the reserved failure replaces a
+`MinimalFailure` in every checkpoint (L.7); the read-set datum waits for M6's witnesses. "Closed
+children" stays M6's and "Level 0 staging" M8's.
+
 ## Open questions (decision queue items 6–8, plus the commit clock)
 
 *Assigned to M5's design round (acceptance review, 2026-10-18); the defaults below apply until

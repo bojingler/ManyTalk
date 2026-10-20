@@ -49,7 +49,7 @@ and the production VM must agree on every row.
 | [M2 Scheduler and independent concurrency](#m2-scheduler-and-independent-concurrency) | 2 | L | done (2026-10-18) |
 | [M3 Actors](#m3-actors) | 3 | M | done (2026-10-18) |
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
-| [M5 Transactions](#m5-transactions) | 5 | L | planned |
+| [M5 Transactions](#m5-transactions) | 5 | L | design round (ADR-019, Proposed) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | planned |
 | [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | M | planned |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
@@ -764,6 +764,36 @@ transaction-local-grant groups and the "Required illustrative outcome"; the rema
 bullets; §27.6.10 row 3; §33.6 examples 16–19; strong-isolation stress, SC litmus and opacity
 tests; reference and production agree.
 
+Progress (2026-10-20): started with a design round. ADR-019 (Proposed, revised the same day after
+an independent review; nothing in it is decided by the owner yet, and its defaults apply until the
+owner decides) proposes the runtime interfaces: `Transaction atomic:` (the receiver a corpus
+choice), flattened nesting, an attempt record in the process with an entry checkpoint that is no
+stack copy, a boundary frame that commits on normal exit and on every valid transfer out, retries
+internally without `ensure:` blocks and aborts through tentative in-scope unwinding;
+mode-specialised dispatch (`Plain` and `InAttempt`, the switch at an attempt's entry and end), so
+ordinary execution carries no attempt test, with an undo log for owner-only storage and TL2 for
+shared storage, per-attempt chunks attached to whichever worker runs the attempt; as defaults the
+owner may change, one TM in both executors, with a lazy clock sampled before each revalidation, a
+lock-free read-only commit, older-wins commits and orecs from a striped table for every shared
+location but `SharedStorage` cells (region 0 fully transactional, shared regions of ordinary
+objects), subject to a stripe measurement before the first slice; one effect gate per primitive
+with `afterCommit:` as the only deferred effect (the `Transcript`); `AccessSuspended`, `awaitAt:`
+with a FIFO queue that passes the turn on every exit, and §4.16.6's wait on transaction-local
+grants; failure export through the abort boundary — every exception unhandled inside crossing it,
+by default, as §18.2 reads — with references validated against the discarded chunks,
+`TransactionFailure`, `TransactionBoundaryError` and a reserved failure per boundary. It proposes
+re-staging the twelve transaction-local-grant rows that need closed children (F-34.3-080 to
+F-34.3-089, F-34.3-091, R-34.3-01) to stage 6, keeping 37 rows at stage 5 — the owner's question.
+The stripe measurement (WS-T2.0) comes first, then slice M5.0 (the vocabulary, runtime layout
+version 7); round 1 (M5a): WS-T1 (attempts over owner-only state; TL2 inside attempts, paired with
+WS-T2.1's TL2 over cells; the effect gate with the boundary's interception and `afterCommit:`; the
+trusted-accessor audit), WS-X1.1 (failure export), WS-A9.1–A9.2 (`AccessSuspended`, `awaitAt:`)
+and WS-D5 (the harness and the row skeletons); round 2 (M5b): region 0 under stripes and the
+commit-clock and §34.4 measurements (WS-T2.2–T2.3), §4.16.6's mechanism and shared regions
+(WS-A9.3–A9.4), projections in the attempt's view (WS-X1.2), WS-C6 (examples and kernel adoption)
+and WS-E6 (the provisional-attempts view); round 3: the soak and the stage-5 gate (`--stage 5
+--require-mode reference,parallel --require-soak 1000`).
+
 ### M6 Closed parallel transactions
 
 Scope: §12.5, §16.3–16.4, §16.7, §20 incl. §20.11 and §20.13, Companion §2.3–2.6 and §4.6.
@@ -831,12 +861,15 @@ parcel — `docs/compatibility-plan.md` is the running list.
 4. Immediate set and `identityHash` width: 32 bits — decided 2026-10-18 (ADR-001 accepted).
 5. Ledger capacities and aggregate retention `K` = 16 — decided 2026-10-18 (ADR-003 accepted; the
    lease and aggregate capacities are M4's targets); causal depth and the reserved failure pool
-   go to M5.
+   go to M5 — ADR-019 L.7 proposes one `TransactionFailure` reserved per abort boundary at entry
+   and the schema's `causalLimit` (default 16) as built; open for the owner (its open question 6).
 6. §4.16.6 external-conflict default: wait on the grant (default) vs invalidate the attempt —
-   M5's design round (ADR-006).
+   M5's design round (ADR-006); ADR-019 F.3 proposes waiting, with `pending_external` blocking
+   re-grants; open for the owner (its open question 4).
 7. Whole-outer-attempt retry as the sole v1 invalidation recovery (default yes) — M5's design
-   round (ADR-006).
-8. Globals and class-side state fully transactional (default yes); since ADR-014 this concerns `var` class variables — sealed bindings are immutable and need no tracking, and rebinding one is code modification, refused inside transactions. M5's design round (ADR-006).
+   round (ADR-006); ADR-019 B.6 notes that M5, without closed children, has no other recovery, so
+   the question is M6's.
+8. Globals and class-side state fully transactional (default yes); since ADR-014 this concerns `var` class variables — sealed bindings are immutable and need no tracking, and rebinding one is code modification, refused inside transactions. The specification's revision answers it: §3.4.1 and §4.9.1 make mutable global and class-side bindings shared storage with conflict detection and validation (ADR-019 D.7). How their orecs are laid out — a striped table (ADR-019's default) or an inline orec — is ADR-019's open question 7, the owner's.
 9. Vocabulary flavour where the spec leaves a choice: the spec's illustrative selectors,
    VisualWorks flavour for packaging and parcels — decided 2026-10-18 (ADR-004 accepted).
 10. Rust dependency policy: std-only in the runtime crates — decided 2026-10-18 (ADR-007
