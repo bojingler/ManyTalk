@@ -622,7 +622,22 @@ the inline `OREC` of every global binding (`Unlocked(0)`), the `transaction_fail
 `TxHooks`, the `transactions` stubs and `retry_attempt`'s signature, `sharedAt` and `sharedAtPut`
 through the mode (`mt-interp`, `mt-facilities`); `mt_tx::PRIMITIVES` and `mt_tx::install`; the
 `Kernel-Transactions` package, `AccessSuspended`, `SharedRegion` and `awaitAt:` as skeletons whose
-primitives fail into their bodies. No attempt exists before WS-T1.1.
+primitives fail into their bodies. No attempt exists before WS-T1.1. The stage-5 rows are planned
+in `conformance/stage5-plan.toml`, and the conformance packages `Conformance-Transactions` and
+`Conformance-SharedAccess`, additions to five earlier ones and the Rust row
+`mt-conformance/tests/tx_rows.rs` hold their tests, which skip until the slices of ADR-019 R land
+(docs/conformance.md "Stage 5 plan").
+
+**Slice WS-T2.1 (ADR-019 D.2–D.6, B.9; built 2026-10-20).** TL2 over `SharedStorage` cells in
+`mt_authority::tm`: a `Tx` borrows an attempt record's age, read version, read set and redo buffer
+for one access or one commit. A read answers the attempt's own write first, records a version
+within the read version, and extends past it in D.3's order — sample the clock with
+`fetch_max`, revalidate, recheck, only then raise the read version —; a write is buffered, keyed by
+identity hash and unit; a commit locks with the transaction's age (older wins), ticks the clock,
+validates, writes back and releases at `max(wv, v + 1)`, and a read-only one takes no lock and no
+tick. Readers and writers wait for a commit's hold as for an ordinary writer's, which the reference
+executor's single worker never meets, and an exclusive grant returns its cells above the clock.
+Region 0 and `var` bindings stay outside the TM until WS-T2.2.
 
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at

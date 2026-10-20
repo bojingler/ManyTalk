@@ -17,8 +17,8 @@ group = "general"
 text = "transactional lexical mutation followed by abort"
 source = "spec/foundation_specification.md:8302"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRollbackTest>>testLexicalAndOwnedMutationAbortedByAnError"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-003"
@@ -71,8 +71,8 @@ group = "general"
 text = "hashes observed before publication"
 source = "spec/foundation_specification.md:8308"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRollbackTest>>testHashesObservedInsideAnAttemptAreKeptByTheCommit", "Conformance-Transactions.ConformanceRollbackTest>>testHashesSurviveARetryAndFreshObjectsAreNotReissued"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-009"
@@ -80,8 +80,8 @@ group = "general"
 text = "cancellation during retry"
 source = "spec/foundation_specification.md:8309"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRetryTest>>testCancellationHeldAtTheRetryPointEndsTheProcess", "Conformance-Transactions.ConformanceRetryTest>>testCancellationRecordedBeforeTheConflictSurvivesTheRetry"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-010"
@@ -89,8 +89,8 @@ group = "general"
 text = "reflection across rollback"
 source = "spec/foundation_specification.md:8310"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRollbackTest>>testReflectiveWritesAreRolledBack"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-011"
@@ -125,8 +125,8 @@ group = "general"
 text = "allocation-domain restoration on exception, cancellation, and transaction retry"
 source = "spec/foundation_specification.md:8314"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRollbackTest>>testAllocationDomainRestoredAcrossARetry", "Conformance-Transactions.ConformanceRollbackTest>>testAllocationDomainRestoredWhenAnAttemptIsCancelled", "Conformance-Transactions.ConformanceRollbackTest>>testAllocationDomainRestoredWhenAnExceptionCrosses"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-015"
@@ -152,7 +152,7 @@ group = "general"
 text = "shared writes rejecting owned references before mutation"
 source = "spec/foundation_specification.md:8317"
 stage = 2
-tests = ["Conformance-Transfer.ConformanceTransferTest>>testSharedWriteRejectsOwnedReferenceBeforeMutation"]
+tests = ["Conformance-Transfer.ConformanceTransferTest>>testRegionZeroWritesRejectOwnedReferencesBeforeMutation", "Conformance-Transfer.ConformanceTransferTest>>testSharedRegionWritesRejectOwnedReferencesBeforeMutation", "Conformance-Transfer.ConformanceTransferTest>>testSharedWriteRejectsOwnedReferenceBeforeMutation"]
 status = "passing"
 
 [[requirement]]
@@ -494,8 +494,8 @@ group = "general"
 text = "failure export preserving non-key representation fields"
 source = "spec/foundation_specification.md:8355"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceTransactionExportTest>>testAValuePayloadKeepsItsNonKeyFieldsAcrossAnAbort"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-056"
@@ -503,8 +503,8 @@ group = "general"
 text = "failure export rejecting an embedded discarded identity despite valid value equality"
 source = "spec/foundation_specification.md:8356"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceTransactionExportTest>>testAValueEmbeddingADiscardedIdentityIsDeliveredDescriptively"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-057"
@@ -512,8 +512,8 @@ group = "general"
 text = "reconstruction invoking no application constructor or serializer"
 source = "spec/foundation_specification.md:8357"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceTransactionExportTest>>testReconstructionRunsNoConstructorAccessorOrPrinter"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-058"
@@ -727,8 +727,8 @@ group = "general"
 text = "cancellation delivered during transaction retry, with `ensure:` blocks (pinning the §16.5 asymmetry)"
 source = "spec/foundation_specification.md:8380"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRetryTest>>testCancellationAtTheRetryPointRunsOnlyTheOuterEnsure", "Conformance-Transactions.ConformanceRetryTest>>testCancellationInTheRetriedBodyRunsItsEnsureOnce"]
+status = "planned"
 notes = "Added by the specification's editorial revision of 2026-10-19."
 
 [[requirement]]
@@ -737,8 +737,8 @@ group = "general"
 text = "`ensure:` signaling during final-abort unwinding"
 source = "spec/foundation_specification.md:8381"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAbortBoundaryTest>>testAnExceptionFromAnInScopeEnsureReplacesTheCrossingOne"]
+status = "planned"
 notes = "Added by the specification's editorial revision of 2026-10-19."
 
 [[requirement]]
@@ -747,8 +747,8 @@ group = "general"
 text = "a `Warning` or `Notification` that no handler within a transaction accepts running its default action within the transaction, which continues, without reaching a handler outside it"
 source = "spec/foundation_specification.md:8382"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAbortBoundaryTest>>testAnAbortedTransactionPrintsNoWarning", "Conformance-Transactions.ConformanceAbortBoundaryTest>>testAnUnhandledWarningOrNotificationStaysInside"]
+status = "planned"
 notes = "Added by the specification's revision of 2026-10-20 (§18.1: a `Warning` or `Notification` that no handler within the transaction accepts stays inside; a forwarded one crosses), the owner's decision on ADR-019 open question 9 (roadmap D33)."
 
 [[requirement]]
@@ -757,8 +757,8 @@ group = "general"
 text = "a `Warning` forwarded by a handler within a transaction aborting the transaction and reaching an outside handler as a non-resumable reconstruction"
 source = "spec/foundation_specification.md:8383"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceAbortBoundaryTest>>testAWarningForwardedWithOuterCrossesTheBoundary", "Conformance-Transactions.ConformanceAbortBoundaryTest>>testAWarningForwardedWithPassCrossesTheBoundary", "Conformance-Transactions.ConformanceAbortBoundaryTest>>testAWarningForwardedWithSignalCrossesTheBoundary"]
+status = "planned"
 notes = "Added by the specification's revision of 2026-10-20 (§18.1: a `Warning` or `Notification` that no handler within the transaction accepts stays inside; a forwarded one crosses), the owner's decision on ADR-019 open question 9 (roadmap D33)."
 
 [[requirement]]
@@ -777,8 +777,8 @@ group = "general"
 text = "transactional captured cell written by another process between snapshot and abort (§17.2's no-physical-snapshot rule)"
 source = "spec/foundation_specification.md:8385"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRetryTest>>testAChildsSnapshotIsUntouchedByTheParentsAbort", "Conformance-Transactions.ConformanceRetryTest>>testAnotherWritersValueStandsAfterAnAbort"]
+status = "planned"
 notes = "Added by the specification's editorial revision of 2026-10-19."
 
 [[requirement]]
@@ -1041,8 +1041,8 @@ group = "general"
 text = "internal conflict recovery producing no application exception, cancellation, or conflict callback in another execution"
 source = "spec/foundation_specification.md:8421"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRetryTest>>testConflictRecoveryIsSilent"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-091"
@@ -1060,8 +1060,8 @@ group = "general"
 text = "an ordinary access suspended by an ordinary grant signaling `AccessSuspended`, distinguishable from missing authority and received by an `OwnershipError` handler"
 source = "spec/foundation_specification.md:8423"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceSuspendedAccessTest>>testASuspendedAccessIsAnOwnershipErrorOfItsOwnKind", "Conformance-SharedAccess.ConformanceSuspendedAccessTest>>testAWriteUnderAReadOnlyBorrowIsSuspended"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-216"
@@ -1069,8 +1069,8 @@ group = "general"
 text = "a waiting shared-storage write suspended by an ordinary read-only borrow proceeding, revalidated, once the borrow returns, waiting writes proceeding in the order they began waiting"
 source = "spec/foundation_specification.md:8424"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceSuspendedAccessTest>>testAWaiterRevalidatesAndWaitsAgainForANewBorrow", "Conformance-SharedAccess.ConformanceSuspendedAccessTest>>testWaitingWritesProceedInTheOrderTheyBeganWaiting"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-217"
@@ -1078,8 +1078,8 @@ group = "general"
 text = "a waiting access whose suspending grant is held by the waiting execution or one of its structured ancestors signaling `AccessSuspended` at once"
 source = "spec/foundation_specification.md:8425"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceSuspendedAccessTest>>testAWaiterHoldingTheSuspendingGrantFailsAtOnce"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-218"
@@ -1087,8 +1087,8 @@ group = "general"
 text = "cancellation of a waiting access leaving the slot unchanged and the suspending grant unaffected"
 source = "spec/foundation_specification.md:8426"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceSuspendedAccessTest>>testACancelledWaitingWriteLeavesTheCellAndTheHolderAlone"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-224"
@@ -1096,8 +1096,8 @@ group = "general"
 text = "an ordinary object allocated in a shared region read and written through its methods by several processes, each slot access linearizable"
 source = "spec/foundation_specification.md:8427"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceSharedRegionTest>>testSlotAccessesOfARegionObjectAreLinearizable"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-225"
@@ -1105,8 +1105,8 @@ group = "general"
 text = "a store of an exclusively owned reference into an object of a shared region failing with `BoundaryViolation` before changing the slot"
 source = "spec/foundation_specification.md:8428"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceSharedRegionTest>>testStoringAnOwnedReferenceIntoARegionObjectFails"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-226"
@@ -1114,8 +1114,8 @@ group = "general"
 text = "a read-only borrow of a shared region suspending writes to its objects through every alias while reads proceed"
 source = "spec/foundation_specification.md:8429"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceSharedRegionTest>>testWritesDuringAReadOnlyRegionBorrowAreSuspended"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-227"
@@ -1123,8 +1123,8 @@ group = "general"
 text = "a compound update of objects of a shared region atomic inside a transaction and never partially observed by ordinary readers"
 source = "spec/foundation_specification.md:8430"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceSharedRegionTest>>testACompoundUpdateIsNeverObservedInPart"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-228"
@@ -1132,8 +1132,8 @@ group = "general"
 text = "allocation into a shared region by a process holding only the region capability, without conversion of any existing object"
 source = "spec/foundation_specification.md:8431"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceSharedRegionTest>>testAFutureHoldingOnlyTheRegionAllocatesIntoIt"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-092"
@@ -1357,8 +1357,8 @@ group = "Outcome observation"
 text = "transactional rejection even for an already-terminal producer"
 source = "spec/foundation_specification.md:8462"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceTransactionEffectTest>>testObservingTerminalProducersIsRefusedInsideATransaction"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-112"
@@ -1492,8 +1492,8 @@ group = "Value evolution"
 text = "transactional replacement rolling back managed-state changes"
 source = "spec/foundation_specification.md:8483"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-ValueEvolution.ValueEvolutionTest>>testTransactionalReplacementRollsBackManagedState"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-125"
@@ -1745,8 +1745,8 @@ group = "Safe callables"
 text = "callable shareability not bypassing transaction-effect restrictions"
 source = "spec/foundation_specification.md:8541"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-SafeCallables.ConformanceTransactionalCallableTest>>testAShareableCallableReachesNoForbiddenEffect"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-155"
@@ -1754,8 +1754,8 @@ group = "Safe callables"
 text = "transactional construction being discarded on retry or abort"
 source = "spec/foundation_specification.md:8542"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-SafeCallables.ConformanceTransactionalCallableTest>>testACallableBuiltInARetriedAttemptIsDiscarded", "Conformance-SafeCallables.ConformanceTransactionalCallableTest>>testACallableBuiltInAnAbortedAttemptIsDiscarded"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-156"
@@ -1763,8 +1763,8 @@ group = "Safe callables"
 text = "failure export rejecting a callable handle allocated in the aborted scope"
 source = "spec/foundation_specification.md:8543"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-SafeCallables.ConformanceTransactionalCallableTest>>testAFailureCarryingACallableOfTheAbortedAttemptIsDescriptive"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-157"
@@ -1979,8 +1979,8 @@ group = "Declarative exception schemas"
 text = "embedded discarded identities causing safe export failure"
 source = "spec/foundation_specification.md:8573"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceTransactionExportTest>>testAnEmbeddedDiscardedIdentityMakesTheExportDescriptive"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-181"
@@ -1988,8 +1988,8 @@ group = "Declarative exception schemas"
 text = "surviving references being validated relative to each receiving boundary"
 source = "spec/foundation_specification.md:8574"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceTransactionExportTest>>testASurvivingReferenceIsValidatedAgainstTheReceivingBoundary"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-182"
@@ -2015,8 +2015,8 @@ group = "Declarative exception schemas"
 text = "reporting exhaustion preserving rollback and settlement"
 source = "spec/foundation_specification.md:8577"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testAnEntryWithoutItsReservationIsRefusedBeforeEffect", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionDeliversTheReservedFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionDeliversTheReservedFailure"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-185"
@@ -2042,8 +2042,8 @@ group = "Declarative exception schemas"
 text = "transaction-forbidden schema establishment being rejected before effect"
 source = "spec/foundation_specification.md:8580"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceTransactionExportTest>>testSchemaEstablishmentIsRefusedInsideATransaction"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-188"
@@ -2249,8 +2249,8 @@ group = "exhaustion"
 text = "During failure encoding or reconstruction → Correct rollback and settlement; minimal safe failure without rejected references"
 source = "spec/foundation_specification.md:7671"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionDeliversTheReservedFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionDeliversTheReservedFailure"]
+status = "planned"
 
 [[requirement]]
 id = "X-27.6.10-04"
@@ -2576,8 +2576,8 @@ group = "normative-examples"
 text = "Normative example: transactional assignment to an outer lexical variable — each retry restarts from 0, success leaves 1, final abort leaves 0"
 source = "spec/foundation_specification.md:5804"
 stage = 5
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRollbackTest>>testEveryForcedRetryRestartsFromZero", "Conformance-Transactions.ConformanceRollbackTest>>testOuterVariableAssignedInASuccessfulTransactionIsKept", "Conformance-Transactions.ConformanceRollbackTest>>testOuterVariableAssignedInAnAbortedTransactionIsRestored"]
+status = "planned"
 
 [[requirement]]
 id = "R-20.11-01"
@@ -2640,8 +2640,8 @@ group = "instrumentation"
 text = "Instrumentation follows authority: inside a transaction attempt, an access to owner-only storage records rollback state and no read-validation or conflict-detection entry, while an access to shared storage records both (Rust harness)"
 source = "spec/foundation_specification.md:653"
 stage = 5
-tests = []
-status = "missing"
+tests = ["mt-conformance::tx_rows::owner_only_access_records_rollback_state_only"]
+status = "planned"
 
 [[requirement]]
 id = "R-33.5-01"

@@ -11,15 +11,36 @@
 //! accesses, and the main thread waits for the others in a managed wait (`Heap::idle`). The
 //! matrix has no row for §3.3/§3.4 (they are not §34.3 bullets), so these tests carry no
 //! `// conforms:` comment; they are the Rust-side evidence ADR-011 asks for.
+//!
+//! **With a transactional writer** (ADR-019 D.2, D.5, Q.4; slice WS-T2.1): SB, MP and IRIW again,
+//! a writer being a commit of `mt_authority::tm` — MP's data and flag published by one commit —
+//! over the cells of a booted kernel session (`tm_support`), each read both ordinarily and inside
+//! read-only attempts. Every orec operation is sequentially consistent, so the shapes hold for
+//! ordinary and transactional accesses alike (the spike's argument: `spikes/versioned-cell`,
+//! `RESULTS.md` "What was built"). The legs over shared-region slots and `var` bindings are
+//! WS-T2.2's and WS-A9.4's, the in-image `TransactionLitmusTest` WS-T1.2's.
+
+mod tm_support;
 
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Barrier};
+use std::sync::{Arc, Barrier, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use mt_authority::shared::{GVC, Orec, initialise, read_cell, write_cell};
+use mt_authority::tm::Location;
+use mt_authority::{ModeFault, SharedTables};
 use mt_core::layout::shared_storage_object as so;
 use mt_core::{Branch, ClassIndex, Format, Oop, Tag, WorkerId};
 use mt_heap::{AllocRequest, ClassRecord, Heap, HeapConfig, RootSet, SharedHeap};
+use mt_interp::World;
+
+/// Serialises the tests that move the global clock (commits tick it) with the one that asserts
+/// that ordinary writes leave it alone: the clock is one per OS process, and the harness runs the
+/// tests of this binary on several threads.
+fn clock_lock() -> MutexGuard<'static, ()> {
+    static CLOCK: Mutex<()> = Mutex::new(());
+    CLOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn int(v: i64) -> Oop {
     Oop::small_integer(v).expect("a SmallInteger")
@@ -109,6 +130,7 @@ fn contended_writers_get_unique_increasing_versions_and_never_tick_the_clock() {
     const WRITERS: u32 = 4;
     const CELLS: usize = 3;
     const WRITES: i64 = 2_000;
+    let _clock = clock_lock();
     let (mut heap, mut roots, _) = world(WRITERS + 2, CELLS, 1 << 16);
     let storage = roots[0];
     let clock = GVC.load(Ordering::SeqCst);
@@ -353,5 +375,262 @@ fn independent_reads_of_independent_writes_agree_on_one_order() {
             !(r2.0 == 1 && r2.1 == 0 && r3.0 == 1 && r3.1 == 0),
             "IRIW: the readers disagree on the order of the writes"
         );
+    }
+}
+
+// ───────────────────── with a transactional writer (ADR-019 Q.4, WS-T2.1) ─────────────────────
+
+fn location(storage: Oop, index: usize) -> Location {
+    Location::Cell { storage, index }
+}
+
+/// Commits `writes` — `(cell, value)` pairs — in one transaction, retried until it commits.
+fn commit(
+    heap: &Heap,
+    tables: &SharedTables,
+    world: &World,
+    storage: Oop,
+    writes: &[(usize, i64)],
+) {
+    let mut a = tm_support::attempt(world);
+    loop {
+        let outcome = (|| {
+            let mut tx = tm_support::tx(&mut a);
+            for &(cell, v) in writes {
+                tx.write(heap, location(storage, cell), int(v))?;
+            }
+            tx.commit(tables, heap)
+        })();
+        match outcome {
+            Ok(_) => return,
+            Err(ModeFault::Conflict(_)) => tm_support::retry(world, &mut a),
+            Err(fault) => panic!("a transactional writer: {fault:?}"),
+        }
+    }
+}
+
+/// Reads `cells` in order inside one read-only attempt, retried until it commits.
+fn snapshot<const N: usize>(
+    heap: &Heap,
+    tables: &SharedTables,
+    world: &World,
+    storage: Oop,
+    cells: [usize; N],
+) -> [i64; N] {
+    let mut a = tm_support::attempt(world);
+    loop {
+        let outcome = (|| {
+            let mut tx = tm_support::tx(&mut a);
+            let mut seen = [0; N];
+            for (v, &cell) in seen.iter_mut().zip(&cells) {
+                *v = tx
+                    .read(tables, heap, location(storage, cell))?
+                    .small_integer_value()
+                    .expect("a SmallInteger");
+            }
+            tx.commit(tables, heap).map(|_| seen)
+        })();
+        match outcome {
+            Ok(seen) => return seen,
+            Err(ModeFault::Conflict(_)) => tm_support::retry(world, &mut a),
+            Err(fault) => panic!("a transactional reader: {fault:?}"),
+        }
+    }
+}
+
+/// What a litmus thread reaches: its heap handle, the session's tables and world, the storage.
+struct Litmus<'a> {
+    heap: &'a Heap,
+    tables: &'a SharedTables,
+    world: &'a World,
+    storage: Oop,
+}
+
+impl Litmus<'_> {
+    fn commit(&self, writes: &[(usize, i64)]) {
+        commit(self.heap, self.tables, self.world, self.storage, writes);
+    }
+
+    fn snapshot<const N: usize>(&self, cells: [usize; N]) -> [i64; N] {
+        snapshot(self.heap, self.tables, self.world, self.storage, cells)
+    }
+
+    fn read(&self, cell: usize) -> i64 {
+        read(self.heap, self.storage, cell)
+    }
+
+    fn write(&self, cell: usize, v: i64) {
+        write(self.heap, self.storage, cell, v);
+    }
+}
+
+/// [`litmus`] over the cells of a booted kernel session (`tm_support`): `threads` workers run
+/// `body` after a barrier, round after round, thread 0 resetting the cells to 0 with ordinary
+/// writes before each; `transactional` tells the body whether its readers read inside attempts.
+fn tx_litmus(
+    threads: usize,
+    rounds: usize,
+    cells: usize,
+    transactional: bool,
+    body: fn(usize, &Litmus<'_>, bool) -> (i64, i64),
+) -> Vec<Vec<(i64, i64)>> {
+    let mut session = tm_support::Session::open();
+    let k = session.storage(cells);
+    let storage = session.pinned(k);
+    let (tables, world) = (session.tables(), session.world());
+    let start = Arc::new(Barrier::new(threads));
+    let end = Arc::new(Barrier::new(threads));
+    let bodies: Vec<tm_support::Body<Vec<(i64, i64)>>> = (0..threads)
+        .map(|t| {
+            let (start, end) = (Arc::clone(&start), Arc::clone(&end));
+            let (tables, world) = (Arc::clone(&tables), Arc::clone(&world));
+            Box::new(move |heap: Heap, _roots: RootSet| {
+                let litmus = Litmus {
+                    heap: &heap,
+                    tables: &tables,
+                    world: &world,
+                    storage,
+                };
+                let mut seen = Vec::with_capacity(rounds);
+                for _ in 0..rounds {
+                    if t == 0 {
+                        for cell in 0..cells {
+                            litmus.write(cell, 0);
+                        }
+                    }
+                    start.wait();
+                    seen.push(body(t, &litmus, transactional));
+                    end.wait();
+                }
+                seen
+            }) as tm_support::Body<Vec<(i64, i64)>>
+        })
+        .collect();
+    // Nothing allocates in a round, so no collection runs and no thread needs to poll.
+    tm_support::run_threads(&mut session, &[storage], bodies)
+}
+
+#[test]
+fn store_buffering_with_a_transactional_writer_never_shows_both_old_values() {
+    // SB: T0 commits x := 1 and then reads y; T1 writes y := 1 and then reads x. Under SC at
+    // least one sees 1 — with ordinary reads and with reads inside read-only attempts.
+    let _clock = clock_lock();
+    for transactional in [false, true] {
+        let seen = tx_litmus(
+            2,
+            tm_support::scaled(2_000) as usize,
+            2,
+            transactional,
+            |t, l, transactional| match t {
+                0 => {
+                    l.commit(&[(0, 1)]);
+                    let y = if transactional {
+                        l.snapshot([1])[0]
+                    } else {
+                        l.read(1)
+                    };
+                    (y, 0)
+                }
+                _ => {
+                    l.write(1, 1);
+                    let x = if transactional {
+                        l.snapshot([0])[0]
+                    } else {
+                        l.read(0)
+                    };
+                    (x, 0)
+                }
+            },
+        );
+        for (a, b) in seen[0].iter().zip(&seen[1]) {
+            assert!(
+                a.0 == 1 || b.0 == 1,
+                "SB (transactional reads: {transactional}): both threads read the old value"
+            );
+        }
+    }
+}
+
+#[test]
+fn message_passing_published_by_one_commit_never_shows_the_flag_without_the_data() {
+    // MP: T0 publishes data and flag in one commit; T1 reads flag then data, ordinarily or inside
+    // a read-only attempt. flag = 1 implies data = 1: the commit holds both orecs before it
+    // writes either value (ADR-019 D.5).
+    let _clock = clock_lock();
+    for transactional in [false, true] {
+        let seen = tx_litmus(
+            2,
+            tm_support::scaled(2_000) as usize,
+            2,
+            transactional,
+            |t, l, transactional| match t {
+                0 => {
+                    l.commit(&[(0, 1), (1, 1)]);
+                    (0, 0)
+                }
+                _ if transactional => {
+                    let [flag, data] = l.snapshot([1, 0]);
+                    (flag, data)
+                }
+                _ => {
+                    let flag = l.read(1);
+                    (flag, l.read(0))
+                }
+            },
+        );
+        for (flag, data) in &seen[1] {
+            assert!(
+                *flag == 0 || *data == 1,
+                "MP (transactional reads: {transactional}): the flag without the data"
+            );
+        }
+    }
+}
+
+#[test]
+fn independent_reads_of_transactional_writes_agree_on_one_order() {
+    // IRIW: T0 commits x := 1, T1 writes y := 1 ordinarily; T2 reads x then y, T3 reads y then x,
+    // ordinarily or inside read-only attempts. T2 seeing x without y and T3 seeing y without x
+    // would need two orders of the writes.
+    let _clock = clock_lock();
+    for transactional in [false, true] {
+        let seen = tx_litmus(
+            4,
+            tm_support::scaled(1_500) as usize,
+            2,
+            transactional,
+            |t, l, transactional| match t {
+                0 => {
+                    l.commit(&[(0, 1)]);
+                    (0, 0)
+                }
+                1 => {
+                    l.write(1, 1);
+                    (0, 0)
+                }
+                2 if transactional => {
+                    let [x, y] = l.snapshot([0, 1]);
+                    (x, y)
+                }
+                2 => {
+                    let x = l.read(0);
+                    (x, l.read(1))
+                }
+                _ if transactional => {
+                    let [y, x] = l.snapshot([1, 0]);
+                    (y, x)
+                }
+                _ => {
+                    let y = l.read(1);
+                    (y, l.read(0))
+                }
+            },
+        );
+        for (r2, r3) in seen[2].iter().zip(&seen[3]) {
+            assert!(
+                !(r2.0 == 1 && r2.1 == 0 && r3.0 == 1 && r3.1 == 0),
+                "IRIW (transactional reads: {transactional}): the readers disagree on the order"
+            );
+        }
     }
 }

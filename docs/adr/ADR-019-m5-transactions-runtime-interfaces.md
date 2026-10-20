@@ -714,7 +714,8 @@ objects as well as shared regions'.
   other shared location but a `SharedStorage` cell keeps its orec in the striped table at the
   default 2¹⁸: slots of region-0 objects, of shared regions' objects, and class-side `var` slots,
   which the fallback does not cover and which measure like striped bindings (2.47 ns with 16
-  readers).
+  readers). The owner confirmed the same day that class-side `var` slots stay striped ("Owner
+  decisions", item 7).
 - Hook 1's padding of hot class-side state onto a line of its own follows only if the measurement
   shows false sharing. WS-T2.0's probe shows it for writers whose locations share a line — 12 ns
   to 1.4 µs per write instead of 2.4 ns, for neighbouring inline cells and for an object's
@@ -2202,7 +2203,9 @@ accessors (L.6).
 6. **The reserved failure pool** (open question 6): L.7 as proposed.
 7. **The orec layout** (open question 7): the striped table, subject to WS-T2.0's measurement,
    with the inline orec for `var` bindings as the fallback (D.1). The measurement took the
-   fallback the same day (Evidence).
+   fallback the same day (Evidence). Asked whether class-side `var` slots, which the fallback does
+   not cover, should take an inline orec too, the owner kept them in the striped table, the
+   integrator's recommendation: only test fixtures declare such state.
 8. **Services inside transactions** (open question 8): `afterCommit:`, the `Transcript`
    deferring through it (H.4).
 9. **Exceptions at the abort boundary** (open question 9). The owner proposed a combination of
@@ -2523,3 +2526,106 @@ layout byte), the corpus hash, the sizes and counts the five classes and eightee
 million iterations — `at:put:` and `at:` primitives, `max:` and `OrderedCollection` sends with their
 instance-variable bytecodes — through `manytalk run --eval`, five alternating runs of the release
 builds of d82943a and of the slice: medians of 3200 ms and 3177 ms, within noise.
+
+## Implementation notes (WS-T2.1, 2026-10-20)
+
+Slice WS-T2.1 builds `tm`'s bodies over `SharedStorage` cells (D.2–D.6, B.9, A.1) on M5.0's
+vocabulary; no attempt calls them before WS-T1.2, and the suite's counts are unchanged. The API
+`InAttempt` calls: `tm::Tx::new(age, &mut rv, &mut reads, &mut redo)` borrows an attempt record's
+fields for one access or one commit; `read(tables, heap, location)` and `write(heap, location,
+value)` (after the caller's value validation and authority check) answer `ModeFault`s;
+`commit(tables, heap)` answers `Committed::ReadOnly { rv }` or `Committed::Written { wv }`;
+`begin` (entry and retry: both logs dropped, `rv` resampled through `tm::read_version`) and
+`discard` (rollback, allocation-free) close the set. `Conflict` names the retry's reasons:
+`ReadInvalidated`, `OlderHolder`, `ValidationFailed`, `AuthorityChanged`, `CodeChanged`.
+
+Where D left room:
+
+- `GVC` stays ADR-011 E.2's process-wide static: a clock shared by two sessions of one OS process
+  only advances faster, which no rule relies on; the clock-sensitive Rust tests take a lock.
+- `wait_for_hold` waits for an ordinary writer's hold and a commit's alike — 2¹² spins, then up to
+  2²⁰ yields of the thread —, so `CellError::Locked` now means a hold that outlasted that budget,
+  which only a corrupt image produces. Its debug assertion that the reference executor never meets
+  a hold keys on `heap.worker_count() <= 1`, since `mt-authority` cannot see the executor.
+- B.10's code-epoch comparison is the caller's, in the commit's step before `Tx::commit`.
+- `commit` empties both logs whatever it answers; a retry starts from empty logs.
+- A log longer than 4 096 entries is freed whole when it is cleared, since shrinking it would
+  reallocate inside a rollback.
+- The read set skips re-recording a location through a 64-way filter keyed by `(identity hash,
+  unit)`, as C.2's undo filter does.
+- The `Binding` and `Stripe` read entries M5.0 declared already revalidate against their orecs,
+  for WS-T2.2.
+
+For WS-T1.2: a `ModeFault::Conflict` retries the attempt (`retry_attempt` with
+`RetryWait::None`), never through the barrier's `Denied::Retry`, the authority refill;
+`mt-facilities`' `mode_failed` turns every mode fault into a primitive failure and needs a conflict
+arm in the attempt's instantiation (the file is WS-A9's, so the arm merges through it); `Tx::write`
+of a slot answers `Cell(Bounds)`, so `InAttempt` refuses a region-0 write before it, and a slot
+read is a plain load (round 1); the holder of an exclusive ordinary grant reads its `Granted`
+cells through `Tx::read` without a read-set entry and writes them in place under the undo log
+(C.2). The legs that need `Transaction atomic:` — the in-image `TransactionLitmusTest`,
+`testZombieNeverRuns`, attempts preempted by the executor, the backoff, conflicts through
+`sharedAt` and `sharedAtPut` — are T1.2's.
+
+For WS-T2.2: the commit locks and releases `Location::Cell` only; stripes need one lock per
+distinct orec, since two locations may share one, and `Location` must tell a binding from a
+striped slot; the stripe table must be installed before any commit, because its lazy allocation
+inside the commit's `NoAllocZone` panics in debug builds. WS-A9: `return_exclusive` now reads the
+clock.
+
+**Verification.** `scripts/check.sh` green; 915 SUnit tests, 885 passing, 30 skipped, under each
+executor with identical per-test outcomes; `tx_stress` and `shared_cells` 30 times in a row in a
+release build and 5 times in a debug build, the isolation stress reading 4.4 M consistent pairs
+over 320 k commits, both negative controls firing; `tm`'s unit tests 20 times in a row; the 103
+tests that cross the cell protocol over 100 parallel seeds and under `MANYTALK_GC_STRESS=17` with
+the reference executor. Under that stress the parallel executor times out three allocation-heavy
+tests at the default 10 s, two of them already at 37405c2; they pass with `--timeout 300`.
+At the merge: `scripts/check.sh` green and the suite's counts unchanged under both executors on the
+merged tree, `tx_stress` and `shared_cells` passing five times more in a release build.
+
+## Implementation notes (WS-D5 round 1, 2026-10-20)
+
+WS-D5's round 1 plans the 39 stage-5 rows in `conformance/stage5-plan.toml` — 26 `sunit`, 10
+`interleaving`, 2 `fault-injection`, 1 `rust-harness`; primary streams WS-T1 15, WS-X1 9, WS-A9 8,
+WS-C6 4, WS-T2 3; 25 rows with an `ambiguity` entry — and writes 51 SUnit tests in
+`Conformance-Transactions` and `Conformance-SharedAccess` (new) and in five existing packages,
+with the Rust row R-3.4.1-01 in `mt-conformance/tests/tx_rows.rs`, a driver of C.10's scenario over
+`ConformanceInstrumentationProbe`. Each test skips with the slices it waits for, `self skip:
+'needs <slices> (ADR-019 R)'` as its first statement (the Rust row's `NEEDS`), so a stream deletes
+one line to run it. The 35 linked rows are `planned`; the four examples wait for WS-C6.
+
+Departures from Q:
+
+- F-34.3-009 gains a second order, `cancelBeforeConflict`, for its leg "a request recorded before
+  the conflict survives the retry".
+- A row whose legs need different slices has one test per leg: F-34.3-008, F-34.3-014, F-34.3-155,
+  F-34.3-198 and R-17.2-01. F-34.3-008's retry leg needs T1.2, although R's slice table lists the
+  row under T1.1.
+- R-3.4.1-01 waits for WS-T2.1 and WS-A9.4 as well as T1.2 and T2.2, since C.10's scenario writes a
+  shared-region object.
+- `ConformanceCountingValue` counts its constructor's calls through checkpoint arrivals, which
+  survive a rollback; a counter in shared storage would roll back with the attempt.
+- F-34.3-184 carries the entry reservation's leg, X-27.6.10-03 the encoding's and the
+  reconstruction's.
+
+Ambiguities the plan records, among them: P does not say whether a hold at `#atomicBeforeCommit`
+is a cancellation point, so F-34.3-009's second order asserts only what holds either way;
+F-34.3-187 covers the run-time routes of class declaration that exist before M7; F-34.3-180's "the
+next collection clears none" is the runtime's debug assertion, which the image cannot read;
+F-34.3-010's `CannotReturn` leg is an `mt-interp` executor test, and the child legs are M6's.
+
+For the streams that unskip: a held checkpoint arrival enters the trace only once it passes, and
+`Checkpoint await:` returns at a name's first arrival, so the tests wait for later held occurrences
+through the process's `#checkpoint` or `#access` wait kind. T1.2's retries are forced by holding
+an attempt at `#atomicBeforeCommit` while a conflicting write lands, or by re-reading a cell inside
+the body after the test wrote it; a retried attempt must arrive again at every checkpoint, and an
+attempt's arrivals survive its rollback. No test asserts inside an attempt (T1.3). X1.1's tests use
+`TransactionFailure`'s `tag`, `reason`, `description`, `minimal` and `origin` and expect an
+omitted field to be absent (`fieldAt:ifAbsent:`). WS-A9's expect `#AccessSuspended` from `faultOf:`
+and the wait kind `#access`. The Rust row expects the census undo 1 + 1, reads { cells 1, bindings
+1, stripes 1 }, redo { cells 1, slots 2 }.
+
+**Verification.** `scripts/check.sh` green; 966 SUnit tests, 885 passing and 81 skipped, under
+each executor (915, 885 and 30 before), 915 passing and 51 skipped in the fault-injection build;
+no earlier test's outcome changed and no new test errors. At the merge (integrator): the same
+counts on the merged tree, with WS-T2.1 merged before it.

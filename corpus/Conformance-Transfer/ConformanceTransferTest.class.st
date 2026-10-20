@@ -1,10 +1,13 @@
 "Conformance tests for shared storage as versioned cells (spec §4.14; ADR-011 E), transfer units
 (§4.17) and transfer endpoints (§4.18–4.20; Companion §1.5, §5; ADR-011 C.3–C.6): a write of a
 process-owned reference is rejected with BoundaryViolation before the cell changes while values,
-shared objects and protocol objects are stored (F-34.3-017); the read-only mode is checked before
-anything else; the management control is owner-bound; global bindings are shared storage under
-the same rule (§4.9, ADR-011 E.3); shared references outlive their manager (C-6-003); a transfer
-unit seals its region and dissolves again; and the endpoint protocol — publication racing
+shared objects and protocol objects are stored (F-34.3-017; M5 adds the same rule for a shared
+region's object and for a var class variable, outside and inside Transaction atomic:, ADR-019
+Q.3 — skeletons of WS-D5's round 1 that skip until WS-A9.4 and WS-T2.2); the read-only mode is
+checked before anything else; the management control is owner-bound; global bindings are shared
+storage under the same rule (§4.9, ADR-011 E.3); shared references outlive their manager
+(C-6-003); a transfer unit seals its region and dissolves again; and the endpoint protocol —
+publication racing
 recipient termination and claim (F-34.3-011), re-validation after a mutation of a defined unit
 (F-34.3-026), cancellation before and after claim acceptance (F-34.3-028), repeated claims
 (F-34.3-029), the sequential orders of claim and abandonment (F-34.3-030), recipient termination
@@ -106,6 +109,62 @@ ConformanceTransferTest >> testSharedWriteRejectsOwnedReferenceBeforeMutation [
 	self should: [ shared at: 'x' ] raise: SubscriptOutOfBounds.
 	self assert: shared size equals: 3.
 	self assert: readOnly size equals: 3
+]
+
+{ #category : #tests }
+ConformanceTransferTest >> testSharedRegionWritesRejectOwnedReferencesBeforeMutation [
+	<conforms: 'F-34.3-017'>
+	| shared slots owned refused |
+	"§34.3 'shared writes rejecting owned references before mutation', the shared-region leg of
+	stage 5 (§4.14.5 'Stored references'; ADR-019 J.4, D.4, Q.3): a store into an object of a
+	shared region is validated for repeated sharing before the slot changes, outside a
+	transaction and inside one alike. A process-owned Array stored into an Array the region
+	allocated is BoundaryViolation outside a transaction and inside one, where the transaction
+	handles it, goes on and commits its other write; the slot keeps its value."
+	self skip: 'needs WS-A9.4 (ADR-019 R)'.
+	shared := SharedRegion create.
+	slots := shared allocateDuring: [ Array with: #entry with: #entry ].
+	owned := Array with: #owned.
+	self should: [ slots at: 1 put: owned ] raise: BoundaryViolation.
+	self assert: #entry equals: (slots at: 1).
+	refused := Transaction atomic: [
+		| fault |
+		fault := [ slots at: 1 put: owned. #stored ]
+			on: BoundaryViolation
+			do: [ :e | e return: #BoundaryViolation ].
+		slots at: 2 put: #committed.
+		fault ].
+	self assert: #BoundaryViolation equals: refused.
+	self assert: #entry equals: (slots at: 1).
+	self assert: #committed equals: (slots at: 2)
+]
+
+{ #category : #tests }
+ConformanceTransferTest >> testRegionZeroWritesRejectOwnedReferencesBeforeMutation [
+	<conforms: 'F-34.3-017'>
+	| owned refused |
+	"§34.3 'shared writes rejecting owned references before mutation', the region-0 leg of stage 5
+	(§3.4.1, §4.9.1: a mutable class-side binding is shared storage; ADR-019 D.7, D.4, Q.3): a var
+	class variable is a region-0 location that ordinary and transactional writes reach under its
+	orec. Storing a process-owned Array into it fails with BoundaryViolation before the binding
+	changes — outside a transaction, and inside one, where the transaction handles it and goes
+	on —; a value stored inside the transaction is published by its commit."
+	self skip: 'needs WS-T2.2 (ADR-019 R)'.
+	owned := Array with: #owned.
+	ConformanceSharedBinding current: #entry.
+	self should: [ ConformanceSharedBinding current: owned ] raise: BoundaryViolation.
+	self assert: #entry equals: ConformanceSharedBinding current.
+	refused := Transaction atomic: [
+		| fault |
+		fault := [ ConformanceSharedBinding current: owned. #stored ]
+			on: BoundaryViolation
+			do: [ :e | e return: #BoundaryViolation ].
+		ConformanceSharedBinding current: #committed.
+		fault ].
+	self assert: #BoundaryViolation equals: refused.
+	self assert: #committed equals: ConformanceSharedBinding current.
+	ConformanceSharedBinding current: nil.
+	self assert: ConformanceSharedBinding current isNil
 ]
 
 { #category : #tests }

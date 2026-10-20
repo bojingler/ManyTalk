@@ -820,14 +820,23 @@ an empty stage-5 plan. Nothing transactional runs yet. 915 SUnit tests (885 pass
 under each executor, unchanged, all 915 passing in the fault-injection build; the 91 tests of
 the changed paths pass under collector stress; the image rebuilt at layout version 7; the `Plain`
 path within noise of the base (a dispatch-bound loop, medians 3177 ms against 3200 ms). Round 1
-(WS-T1, WS-T2.1, WS-X1.1, WS-A9.1–A9.2, WS-D5) starts from here. Slice WS-T1.1 (2026-10-20):
-`Transaction atomic:` runs over owner-only state — entry and flattened nesting, the step generic
-over the access mode, the undo log with its filter and the attempt's own allocations told by its
-chunks, the entry checkpoint, the commit of a normal return and of every valid transfer out, the
-abort of an `Error` (through `mt-tx`'s interim hooks) and of a cancellation, a fatal end rolled
-back by its settlement, an allocation-free rollback, the chunks attached per quantum — while
-writes to region 0 and to `SharedStorage` cells inside an attempt are refused before effect
-until WS-T2.2 and WS-T1.2.
+(WS-T1, WS-T2.1, WS-X1.1, WS-A9.1–A9.2, WS-D5) starts from here. Slice WS-T2.1 (2026-10-20) built
+TL2 over `SharedStorage` cells — reads with the lazy clock and the sample-first extension, the redo
+buffer, commits with older wins released above both versions, commits' holds waited for, a grant's
+return above the clock — with the Rust isolation, opacity, grant and litmus tests under both
+executors' disciplines, for WS-T1.2 to join to the attempts. WS-D5's round 1 (2026-10-20) planned
+the 39 stage-5 rows (`conformance/stage5-plan.toml`, docs/conformance.md "Stage 5 plan") and wrote
+every row's test as the specification demands — 51 SUnit tests in the new `Conformance-Transactions`
+and `Conformance-SharedAccess` and in five existing packages, and the Rust row
+`mt-conformance/tests/tx_rows.rs` — each skipping with the slices of ADR-019 R it waits for, so that
+35 rows are `planned` and the four examples wait for WS-C6 (966 tests, 885 passing and 81 skipped,
+under each executor). Slice WS-T1.1 (2026-10-20): `Transaction atomic:` runs over owner-only state —
+entry and flattened nesting, the step generic over the access mode, the undo log with its filter and
+the attempt's own allocations told by its chunks, the entry checkpoint, the commit of a normal
+return and of every valid transfer out, the abort of an `Error` (through `mt-tx`'s interim hooks)
+and of a cancellation, a fatal end rolled back by its settlement, an allocation-free rollback, the
+chunks attached per quantum — while writes to region 0 and to `SharedStorage` cells inside an
+attempt are refused before effect until WS-T2.2 and WS-T1.2.
 
 ### M6 Closed parallel transactions
 

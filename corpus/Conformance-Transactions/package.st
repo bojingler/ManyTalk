@@ -1,0 +1,29 @@
+"Conformance tests of transactions (spec §16–18, §17.2, §2.5, §3.4.1; ADR-019 B, C, D, H, L, Q.1;
+docs/conformance.md 'Stage 5 plan'): the 13 stage-5 rows of attempts, rollback coverage,
+cancellation, effects and the shared-memory protocol. ConformanceRollbackTest covers
+transactional lexical and owned mutation followed by abort (F-34.3-002), hashes observed before
+publication (F-34.3-008), reflection across rollback (F-34.3-010), the allocation domain
+restored after an exception, a cancellation and a retry (F-34.3-014) and §17.2's example
+(R-17.2-01); ConformanceRetryTest the cancellation of a retrying attempt (F-34.3-009, F-34.3-195),
+silent conflict recovery (F-34.3-090) and another writer's value standing after an abort
+(F-34.3-198); ConformanceAbortBoundaryTest an ensure: block failing during the final abort
+(F-34.3-196) and the Warning and Notification rule of §18.1 as revised on 2026-10-20 (F-34.3-229,
+F-34.3-230); ConformanceTransactionEffectTest the rejection of observations of terminal
+producers (F-34.3-111). ConformanceTransactionCase is the shared harness, ConformanceTransactionalPair
+and ConformanceCleanupFailure its fixtures.
+
+Logs are written outside attempts — a write inside one is tentative and leaves with it —, and
+what a discarded attempt saw is read from checkpoint arrivals, which no rollback removes. Retries
+are forced either by a script holding an attempt at #atomicBeforeCommit while the test writes a
+cell it read (the commit fails validation) or by an attempt reading a cell again after the test
+wrote it (the read-version extension fails inside the body); retried attempts arrive again at
+every checkpoint, so scripts bind arrivals by occurrence (ADR-018 I). The interleaving rows
+(F-34.3-009, -014, -090, -195, -198, R-17.2-01) are one method per scripted order, each with a
+ScheduleScript named after its order, binding the runtime-internal checkpoints of ADR-019 P.
+
+WS-D5 wrote them in its round 1 (ADR-019 R) as the specification demands; each skips until the
+slices it names merge: WS-T1.1 (attempts over owner-only state), WS-T1.2 with WS-T2.1 (TL2 over
+SharedStorage cells inside attempts and the retry), WS-T1.3 (the effect gate, the boundary's
+interception of Warning and Notification and the Transcript's deferral) and WS-X1.1 (failure
+export and reconstruction)."
+Package { #name : #'Conformance-Transactions', #requires : [ #SUnit, #'Kernel-Transactions', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Transfer' ] }
