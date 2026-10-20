@@ -863,12 +863,17 @@ without a transactional variant before effect, a `Warning` or `Notification` tha
 inside forwards stays inside while every other exception crosses, `afterCommit:` defers the
 `Transcript` to the commit, a code change retries every open attempt before it runs new code, and
 `RuntimeDiagnostics attempts` lists the live transactions (ADR-019 H, L.1, B.10, N; F-34.3-111,
-F-34.3-154, F-34.3-187, F-34.3-229 and F-34.3-230 pass). Slice WS-T1.4 (2026-10-21) closes round 1
-with C.11's trusted-accessor audit: inside an attempt the runtime's trusted stores write only the
-attempt's own objects or declared bookkeeping, its stores on the program's behalf — an
-exception's `signalContext`, older contexts, the string builder's buffer — and every read of a
-shared location go through the mode in both modes, and debug builds panic on any other trusted
-store, so round 2's slices are held to the rule.
+F-34.3-154, F-34.3-187, F-34.3-229 and F-34.3-230 pass). Slice WS-E6.1 (2026-10-21) shows them in
+the web tools: the Processes view's *Provisional attempts* over `diag.attempts`, labelled
+diagnostics, with the processes inside a transaction marked and waiting shared-storage accesses
+and their cycles in the wait chains, nothing of an attempt under `lifecycle.*`, and
+`tools/browser_check.py --attempts` (ADR-019 N, I.4; shared regions under `lifecycle.regions`
+follow as WS-E6.2). Slice WS-T1.4 (2026-10-21) closes round 1 with C.11's trusted-accessor
+audit: inside an attempt the runtime's trusted stores write only the attempt's own objects or
+declared bookkeeping, its stores on the program's behalf — an exception's `signalContext`, older
+contexts, the string builder's buffer — and every read of a shared location go through the mode
+in both modes, and debug builds panic on any other trusted store, so round 2's slices are held to
+the rule.
 
 ### M6 Closed parallel transactions
 

@@ -727,6 +727,14 @@ runs them one at a time as ordinary code after the commit point — no native fr
 them —, and the `Transcript` defers through it. The diagnostics read the records and retry points
 of the processes in their scheduler slots.
 
+**The provisional-attempts view (WS-E6.1; ADR-019 N, ADR-008).** The web tools show a
+transaction in progress only as diagnostics (§4.16.7): `diag.attempts` reads one snapshot of
+`RuntimeDiagnostics attempts` and answers its records generically, through the readers of
+`diag.grants`, so the fields M6 appends need no change of the tools; the Processes view lists
+them under *Provisional attempts*, marks the processes of `diag.processes` that run one, and
+words a waiting shared-storage access in the wait chains with the processes' names, highlighting
+a cycle through it. No `lifecycle.*` operation shows an attempt.
+
 **WS-T1.4 (ADR-019 C.11, built 2026-10-21).** The runtime's trusted accessors bypass the mode as
 well as the authority, so they follow one rule: inside an attempt a trusted store writes only an
 object the attempt allocated, or runtime bookkeeping that §16.7.2 keeps out of snapshot data, which

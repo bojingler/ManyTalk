@@ -1,9 +1,10 @@
 # Web tools
 
 The image is headless; its development tools are a web application the image itself serves
-(mission statement, ADR-008). This guide covers what exists in milestone M4 — the view-only
+(mission statement, ADR-008). This guide covers what exists in milestone M5 — the view-only
 **system browser**, the **workspace**, the **transcript**, the **processes** tool with its
-actor inspector and the **region and lease inspector** (ADR-018 K) behind one main menu — how
+actor inspector and, since M5, its **provisional attempts** (ADR-019 N), and the **region and
+lease inspector** (ADR-018 K) behind one main menu — how
 `manytalk serve` starts and stops them, the URL and
 token flow, the WebSocket protocol of `ToolSession`, the security headers, the process model (a
 listener actor, one task per connection, the `Transcript` service; ADR-017 J, ADR-011 H.5), how
@@ -35,7 +36,8 @@ workspace (type `3 + 4`, press **Do it** or Ctrl/Cmd-D; **Print it** or Ctrl/Cmd
 result after the selection) next to the transcript, which shows what the image writes to
 `Transcript` (`Transcript show: 'hi'` evaluated in the workspace appears there); the Transcript
 view shows the same transcript full width; the Processes view shows this connection's task and
-the scheduler's processes and actors; the Regions view shows the regions this connection's
+the scheduler's processes, the transactions in progress and the actors; the Regions view shows
+the regions this connection's
 evaluations created and kept, and the leases and structured operations of the whole image. Every
 browser tab is served by its own task, so an evaluation that takes long holds up its own tab only.
 
@@ -106,7 +108,7 @@ Restarting `serve` rotates the token; an old URL then answers `403`.
 | Browser (view-only) | `<mt-browser>` | `web/mt-browser.js` | `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source` | logical reflection (§28.1), read-only: `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; nothing is compiled or installed |
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J) |
 | Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in the connection's own task (§9), with the task's authority and allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line |
-| Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `diag.processes`, `diag.actors`, `diag.waitChains`, `server.stop` | two kinds, labelled on the page: *lifecycle* — the session's own task name and priority, facts it holds authority for (§8.11.7); *diagnostics* — `RuntimeDiagnostics processes`, `ledgerCounts`, `actors` and `waitChains` (§31, §31.1): implementation observations, never lifecycle APIs; `server.stop` is a control operation of the server (ADR-008) |
+| Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `diag.processes`, `diag.attempts`, `diag.actors`, `diag.waitChains`, `server.stop` | two kinds, labelled on the page: *lifecycle* — the session's own task name and priority, facts it holds authority for (§8.11.7); *diagnostics* — `RuntimeDiagnostics processes`, `attempts`, `ledgerCounts`, `actors` and `waitChains` (§31, §31.1): implementation observations, never lifecycle APIs; a transaction in progress is provisional state and appears only there (§4.16.7, ADR-019 N); `server.stop` is a control operation of the server (ADR-008) |
 | Regions (the region and lease inspector) | `<mt-regions>` | `web/mt-regions.js` | `lifecycle.self`, `lifecycle.regions`, `diag.grants` | two kinds, labelled on the page (ADR-018 K): *lifecycle* — the ordinary authority state of the `OwnedRegion`s this session's task created and kept, as their owner inspects it (`registeredFootprints`, `OwnedRegion >> grants`; §4.16.7's second treatment: the ordinary state, without claiming that an access is available now); *diagnostics* — `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts` across the image (§31): kinds, states, counts and pids, never contents |
 | Main menu, connection status and token form | (page glue) | `web/app.js` | `session.ping` | session housekeeping, neither lifecycle nor diagnostic |
 
@@ -132,20 +134,33 @@ the selectors list, so screen readers and the `find` tools cannot address them b
 
 ### The processes tool
 
-Four sections and a toolbar. **This connection** (badge *lifecycle*) names the task serving
+Five sections and a toolbar. **This connection** (badge *lifecycle*) names the task serving
 this tab — `connection <handle>`, the socket handle `mt-net` handed out — and its base
 priority, from `lifecycle.self`: the only lifecycle facts the session holds authority for
-(§8.11.7); nothing about another process is answered there. **Processes of the scheduler**
-(badge *diagnostics*) is the table `diag.processes` answers from `RuntimeDiagnostics
+(§8.11.7); nothing about another process is answered there, and no attempt. **Processes of the
+scheduler** (badge *diagnostics*) is the table `diag.processes` answers from `RuntimeDiagnostics
 processes` (§31; ADR-011 A.1, H.10): pid, name, band, pool (`default`, or `secondary` for a
 task created with `Task execute:on: #secondary` when the image runs with `--secondary-pool N`;
 §6.6), state (`runnable`, `running`, `waiting`, `terminal`), the logical kind of a wait
-(`service` for a socket read or accept, `future`, `checkpoint`, `sleep`, …) and the interpreter
-steps so far — one row per process the scheduler
+(`service` for a socket read or accept, `future`, `checkpoint`, `sleep`, `access` for a waiting
+shared-storage access, …), the interpreter steps so far and, in the **Transaction** column, the
+mark `attempt` on a process that runs a transaction (inside an attempt or at its retry point;
+ADR-019 N) — one row per process the scheduler
 knows: the listener actor's current turn `web server` (each serving slice is a fresh process
 named after the actor, so its pid changes from slice to slice), one `connection <n>` per
 connection (served asset requests included), the turns of the actors that are running, and
-whatever the evaluations spawned. The row of this connection's own task is marked. **Actors**
+whatever the evaluations spawned. The row of this connection's own task is marked.
+**Provisional attempts** (badge *diagnostics*, ADR-019 N; §31, §4.16.7) lists `RuntimeDiagnostics
+attempts`: the transactions in progress, whose reads and writes stay provisional until they
+commit, oldest first — pid, process name, state (`running`; `parked` on a wait, with its kind;
+`committing`, held before its commit; `retrying`, at its retry point between two attempts, with no
+log), the attempts discarded so far and the sizes of the read set, the redo buffer and the undo
+log; counts and pids, never contents, locations or versions. A totals line counts them by state,
+with the discarded attempts summed, and says when more exist than are shown (at most 50). The
+records are rendered generically, as the Regions view renders leases: a field a later runtime
+appends — M6's transaction-local grants — gets a column of its own. A transaction is shown only
+here, as diagnostics: no lifecycle operation lists an attempt (§4.16.7's second treatment).
+**Actors**
 (badge *diagnostics*, ADR-017 J, §31.1) lists `RuntimeDiagnostics actors` — name, state, the
 active turn's pid, queued messages, the mailbox capacity (`unbounded` for a mailbox declared so;
 one spawned without a declaration shows the default, 1024), senders
@@ -153,9 +168,18 @@ waiting for room, turns and failures; counts and pids only, never actor contents
 rows, the live actors first, with a note when there are more — and below it
 the **wait chains** of `RuntimeDiagnostics waitChains`, one sentence per edge ("process 12 (turn
 of 'A') waits for a request to 'B', active (turn 15)"; an edge the runtime cannot follow, such
-as the listener's accept, is marked an unknown dependency). A chain that returns to a process or
+as the listener's accept, is marked an unknown dependency). A waiting shared-storage access
+(`awaitAt:`, `awaitAt:put:`; ADR-019 I.4, §31) is a known edge to a holder of an ordinary grant
+that suspends it — or, while it only waits for its turn, to the access queued ahead of it, which
+the edge does not tell apart — named with the process names of the table: "process 17 'writer'
+waits for access to a shared storage on process 15 'borrower', which holds a grant suspending it
+or is queued ahead of it"; a transaction waiting at its retry point for a grant's return (I.3) is
+named so, "process 18 'w', a transaction at its retry point, waits for access to a shared storage
+that a grant held by process 15 'borrower' suspends". A chain that returns to a process or
 actor already on it is a **cycle** — a logical deadlock the runtime names but does not resolve
-(§15.9.1) — and is highlighted, together with the rows of the actors on it. **Admission ledger**
+(§15.9.1) — and is highlighted, together with the rows of the actors, processes and attempts on
+it: a borrower that waits for the task its borrow keeps waiting closes one through an access
+edge. **Admission ledger**
 (badge *diagnostics*) lists the ten counts of `RuntimeDiagnostics ledgerCounts`. The toolbar has **Refresh**, **Auto-refresh every second** (while the view is
 shown and the connection is up), **Show ended processes** and, at its end, **Stop server…** (the
 `server.stop` operation after a confirmation: every connection closes, this tab's included, and
@@ -207,7 +231,7 @@ leases and temporary footprints appear without a change of the page.
 Planned for milestone M7 (ADR-008): editing in `<mt-browser>` over the rest of `code.*`
 (method saves through the synchronised code-modification protocol, §28.3, class-header edits
 classified per §28.6.1), `<mt-inspector>`, the rest of `lifecycle.*` (actors as the logical
-lifecycle APIs expose them) and of `diag.*` (workers, attempts), and `<mt-debugger>`. The rule for
+lifecycle APIs expose them) and of `diag.*` (workers), and `<mt-debugger>`. The rule for
 every operation: anything an application could not observe through the logical APIs is a `diag.*`
 operation and is shown as such.
 
@@ -255,9 +279,9 @@ The processes tool (one logical operation and, since M3, three diagnostic ones a
 { "id": 11, "result": { "name": "connection 7", "priority": 1 } }
 
 { "id": 12, "op": "diag.processes", "args": {} }
-{ "id": 12, "result": { "processes": [ { "pid": 1, "name": "web server", "band": 1, "pool": "default", "state": "waiting", "waitKind": "service", "steps": 92734 },
-                                       { "pid": 7, "name": "connection 7", "band": 1, "pool": "default", "state": "running", "waitKind": null, "steps": 4120 },
-                                       { "pid": 9, "name": "connection 9", "band": 1, "pool": "default", "state": "runnable", "waitKind": null, "steps": 1510325 } ],
+{ "id": 12, "result": { "processes": [ { "pid": 1, "name": "web server", "band": 1, "pool": "default", "state": "waiting", "waitKind": "service", "steps": 92734, "inTransaction": false },
+                                       { "pid": 7, "name": "connection 7", "band": 1, "pool": "default", "state": "running", "waitKind": null, "steps": 4120, "inTransaction": false },
+                                       { "pid": 9, "name": "connection 9", "band": 1, "pool": "default", "state": "runnable", "waitKind": null, "steps": 1510325, "inTransaction": true } ],
                         "ledger": { "children": 3, "childrenCapacity": 65536, "endpoints": 0, "endpointsCapacity": 16384,
                                     "pendingEndpoints": 0, "readyEndpoints": 0, "abandonedEndpoints": 0, "discardedUnits": 0,
                                     "regions": 12, "sharedStorages": 20 } } }
@@ -265,9 +289,42 @@ The processes tool (one logical operation and, since M3, three diagnostic ones a
 
 `lifecycle.self` answers `{ name, priority }` of the session's own process (`name` is `null`
 for an unnamed process); `diag.processes` answers `{ processes, ledger }` — `processes` the
-records of `RuntimeDiagnostics processes` as `[{ pid, name, band, pool, state, waitKind, steps }]`
-(`pool` `default` or `secondary`; `state` one of `runnable`, `running`, `waiting`, `terminal`;
-`waitKind` a wait's logical kind or `null`), `ledger` the ten counts of `RuntimeDiagnostics ledgerCounts` under their names.
+records of `RuntimeDiagnostics processes` as `[{ pid, name, band, pool, state, waitKind, steps,
+inTransaction }]` (`pool` `default` or `secondary`; `state` one of `runnable`, `running`,
+`waiting`, `terminal`; `waitKind` a wait's logical kind or `null`; `inTransaction` `true` for a
+process that runs a transaction, inside an attempt or at its retry point, as `diag.attempts` lists
+it — ADR-019 N, since M5), `ledger` the ten counts of `RuntimeDiagnostics ledgerCounts` under
+their names.
+
+The provisional attempts (ADR-019 N; one diagnostic operation, since M5):
+
+```json
+{ "id": 19, "op": "diag.attempts", "args": { "limit": 50 } }
+{ "id": 19, "result": { "total": 2, "byState": { "parked": 1, "retrying": 1 }, "retries": 1,
+                        "attempts": [ { "pid": 133, "name": "attempt 1", "retries": 0, "state": "parked", "waitKind": "checkpoint",
+                                        "reads": 1, "redo": 1, "undo": 0 },
+                                      { "pid": 137, "name": "w", "retries": 1, "state": "retrying", "waitKind": "access",
+                                        "reads": 0, "redo": 0, "undo": 0 } ] } }
+```
+
+`diag.attempts` answers one snapshot of `RuntimeDiagnostics attempts` (WS-T1.3) — every live
+transaction of a process the scheduler holds, oldest first (by the transaction's age, then the
+pid), up to that snapshot's own bound of 1024 — as `{ total, byState, retries, attempts }`:
+`attempts` at most `limit` records (1 to 1000, default 50; an invalid `limit` is a `badRequest`)
+in the snapshot's order, each `{ pid, name, retries, state, waitKind, reads, redo, undo }` — the
+process's pid and name (`null` for an unnamed process), the attempts the transaction discarded so
+far, `state` `running`, `parked` (a wait, of kind `waitKind`), `committing` (held before its
+commit) or `retrying` (at its retry point between two attempts: rolled back, no log; `waitKind`
+`access` while it waits there for a grant's return, ADR-019 I.3), and the sizes of the read set,
+the redo buffer and the undo log —; `total` counts the records, `byState` tallies them by state
+and `retries` sums their retries. Counts and pids, never contents, locations or versions (§31). A
+process another worker runs at the moment of the snapshot (the parallel executor) is not listed.
+The records are read generically, as `diag.grants` reads its records: an element a later runtime
+appends is answered as `field9`, …, a value that is not `nil`, a Boolean, a number, a String, a
+Symbol or an Array of those as its class name. **No lifecycle operation shows an attempt**: `lifecycle.self` answers
+only the session's own name and priority and `lifecycle.regions` the ordinary authority state of
+its kept regions (§4.16.7's second treatment; from M6 no transaction-local grant either) — a
+transaction in progress is provisional state, observable only as these diagnostics.
 
 The actor inspector (ADR-017 J; two diagnostic operations) and the server's stop:
 
@@ -311,7 +368,11 @@ target, targetPid, known }]` —
 `actor` the actor whose turn the waiting process runs (or `null`), `request` `queued` or `active`
 for a request to an actor and `pending` for a sender waiting for mailbox room, `target` the actor
 waited on, `targetPid` the process the wait depends on, `known` `false` for the dependencies the
-runtime cannot follow (a service, a sleep, a checkpoint), which end their chain. `server.stop`
+runtime cannot follow (a service, a sleep, a checkpoint), which end their chain. A waiting
+shared-storage access has `waitKind` `access`, no `actor`, `request` or `target`, and `targetPid`
+a holder of an ordinary grant that suspends it (preferring one that waits itself) or, while no
+grant suspends it and it waits for its turn, the access queued ahead of it (ADR-019 I.4, §31); a
+transaction waiting at its retry point always depends on a holder (I.3). `server.stop`
 answers `true` and then sends `#stop` to the listener actor that serves the connection, which
 cancels every connection task — this one included, so the socket closes right after the reply —
 and makes `manytalk serve` exit 0; a session that no listener actor serves (a test's) answers the
@@ -619,7 +680,13 @@ is on standard error and the exit status is 0. Since M4 it checks the region and
 too: `lifecycle.regions` describes the region one WebSocket's evaluation answered (both
 registrations, nothing lent), and `diag.grants`, asked from a second WebSocket while the first
 one's evaluation holds a task scope open, lists that scope with the first connection's task as
-its owner and one unsettled member — and no longer once the evaluation has answered. `tools/browser_check.py --two-tabs` does the same
+its owner and one unsettled member — and no longer once the evaluation has answered. Since M5 it
+checks the provisional attempts: while one WebSocket's evaluation holds a transaction at a
+checkpoint inside its body (a `ScheduleScript` orders a second checkpoint before it),
+`diag.attempts` from a second WebSocket lists it parked with its read and its buffered write,
+`diag.processes` marks its process `inTransaction` and `lifecycle.self` shows nothing of it; the
+second WebSocket's own evaluation arrives at the second checkpoint, the first evaluation answers
+`'committed 1'`, and the attempt is gone. `tools/browser_check.py --two-tabs` does the same
 through the page and also checks that every row is in the `default` pool. `manytalk test
 --filter Web` runs the SUnit suites of `Web-Server` and `Web-Tools` inside the image (use the
 release binary; the SHA-1 and asset tests are slow under a debug interpreter): among them the
@@ -628,7 +695,12 @@ handle no socket answers to (it ends on the network failure and `pruneFinished` 
 `shutDown` cancels it through the capability the table keeps), the listener actor bound to a free
 loopback port and stopped (`HttpServerTest >> testListenerActorServesUntilStopped`), the session's
 transcript subscription with the `Transcript` service, `diag.actors`, `diag.waitChains` and
-`server.stop` (`ToolSessionTest`).
+`server.stop` (`ToolSessionTest`), and since M5 `diag.attempts` — an attempt held at a checkpoint
+listed with its eight fields and its process marked, the bound with the oldest transaction first,
+nothing of it under `lifecycle.*` — and the access edges of `diag.waitChains`: a task waiting in
+`awaitAt:put:` under a child's read-only borrow, and a transaction waiting at its retry point,
+each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter
+answered first.
 
 ### In a real browser
 
@@ -641,12 +713,15 @@ python3 tools/browser_check.py 'http://127.0.0.1:8788/?token=…' build/first-li
 python3 tools/browser_check.py --two-tabs 'http://127.0.0.1:8788/?token=…' build/two-tabs.png
 python3 tools/browser_check.py --actor-cycle 'http://127.0.0.1:8788/?token=…' build/actor-cycle.png
 python3 tools/browser_check.py --regions 'http://127.0.0.1:8788/?token=…' build/regions.png
+python3 tools/browser_check.py --attempts 'http://127.0.0.1:8788/?token=…' build/attempts.png
 kill %1
 ```
 
 Every mode waits, once the page reports connected, until every tool element is defined: the
 modules load beside the WebSocket, each asset one request to the image's server, so a page can
-connect before its last module has run.
+connect before its last module has run. Chrome's DevTools port is 9333 unless `MT_DEVTOOLS_PORT`
+names another; the check refuses to start while something listens there already — another
+check's browser —, so that it never drives or closes a browser it did not start.
 
 The single-tab check waits for the connection, records that the Browser is the selected menu
 item, switches to the Workspace view with a real click on the menu item, evaluates through the
@@ -684,7 +759,28 @@ borrow requests arrived with ADR-018's round 2 (WS-F3.6), under which the lendin
 `'lent and returned'` on both executors; an image before it refuses the doit (`refused:
 InvalidCapture`), and the check says so (`regions.complete` false,
 `regions.lease.reason`) and watches a plain scope whose child holds instead. `regions.ok`
-summarises the checks that ran. A doit that holds something open in a served image waits on the
+summarises the checks that ran. The attempts check (`--attempts`, ADR-019 N and I.4) opens two
+tabs too. The first starts a doit that installs a `ScheduleScript` and runs a transaction, in a
+future named `attempt <n>`, whose body writes a `SharedStorage` cell and arrives at a checkpoint
+the script holds until a second checkpoint has been arrived at; the second tab refreshes its
+Processes view until the attempt is listed under *Provisional attempts* (badge *diagnostics*:
+parked on the checkpoint, no retry, one read, one buffered write) and its row in the processes
+table is marked, the two connection tasks not, while `lifecycle.self` and `lifecycle.regions`
+answer nothing of it (the screenshot); then the second tab releases the hold from its own
+workspace (`Checkpoint reach:` the second checkpoint), the first doit answers `'committed 1'`, and
+the attempt and the mark are gone. The view then renders synthetic answers through its own
+refresh — attempts in every state, one with a field the page does not know by name, and a cycle
+through an access edge — and the check finds the rows, the unknown field as a column, the totals
+line, the edges' sentences and the highlights. Last, the first tab lends a `SharedStorage`
+read-only to a task scope's child named `holder <n>` and runs, in a task named `waiter <n>`, a
+transaction whose `awaitAt:put:` the borrow suspends, so it waits at its retry point; the holder
+is handed the waiter's observation and waits for it. The second tab finds the waiter listed
+`retrying` on `access`, its access edge to the holder in a chain marked a cycle and highlighted
+with both processes and the attempt (`build/attempts-access.png`), and releases the doit through a
+checkpoint; the doit cancels the waiter at its retry point and answers `'#cancelled, cell 0'`, and
+chain and attempt are gone. Each doit gives up after a minute and releases its hold itself.
+`attempts.ok` summarises the checks, `attempts.complete` says whether the access leg could be set
+up. A doit that holds something open in a served image waits on the
 monotonic clock with yields (`[ SystemClock monotonicMillis < until ] whileTrue: [ Processor
 yield ]`): written while a sleep in a served image could last until the server stopped, it works
 on either clock, and since WS-K3 `SystemClock sleepMillis:` would serve as well (see "Process

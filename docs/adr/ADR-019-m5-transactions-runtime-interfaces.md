@@ -3099,3 +3099,45 @@ fault-injection rows over 100 parallel seeds of that build, and the interleaving
 reference seeds, no seed failing; the release runs of `transactions`, `executor`,
 `transaction_export`, `tx_stress`, `shared_cells`, `tx_rows`, `tx_grants` and `mt-tx` green. Rows
 recorded as passing: F-34.3-111, F-34.3-154, F-34.3-187, F-34.3-229 and F-34.3-230.
+
+
+## Implementation notes (WS-E6.1, 2026-10-21)
+
+Slice WS-E6.1 builds N's view over T1.3's `RuntimeDiagnostics attempts` and processes' mark and
+A9.2/A9.2b's access edges, in `corpus/Web-Tools`, `web/` and `tools/browser_check.py`; it adds no
+primitive and changes no runtime file. The protocol's details are ADR-008's notes "M5, the
+provisional attempts view": `diag.attempts { limit }` answers `{ total, byState, retries,
+attempts }`, the records `{ pid, name, retries, state, waitKind, reads, redo, undo }` read
+generically like `diag.grants`', at most `limit` of them (default 50) in the snapshot's order;
+`diag.processes` passes `inTransaction` on; `<mt-processes>` shows *Provisional attempts* under
+*diagnostics* and marks the process rows; the wait chains name an access edge's processes and
+highlight a cycle through one with its processes and attempts; nothing under `lifecycle.*` shows an
+attempt.
+
+Where the record left room:
+
+- **N's bound.** The session reads the whole snapshot once (`RuntimeDiagnostics attempts`, its
+  bound of 1024) and renders at most its `limit`, rather than asking `attempts:` for its limit, so
+  that the totals and the records come from one moment; the totals stop at 1024.
+- **I.4's edge** names one process: a holder of a suspending grant (one that waits itself first)
+  or, while the access only waits for its turn, the FIFO's head (`AccessDependency::Behind`); the
+  edge does not say which, so the page's sentence names both possibilities, and a transaction at
+  its retry point — which `diag.attempts` lists `retrying` — is always waiting for a holder (I.3).
+  A field telling the two apart, or listing every holder, would be WS-A9's (the edge's `request`
+  element is unused for access edges); the view needs neither to identify a cycle.
+- **The browser check** holds the attempt with a `ScheduleScript` and releases it from the second
+  tab (`Checkpoint reach:`), and adds the access leg N leaves optional: a transaction waiting at
+  its retry point under a read-only borrow whose holder waits for it, a cycle through the access
+  edge, which the doit breaks by cancelling the waiter once released.
+
+**Verification.** `scripts/check.sh` green; 1050 SUnit tests, 1007 passing and 43 skipped, under
+each executor with identical per-test outcomes (base ca70bde: 1045, 1002, 43): five new
+`ToolSessionTest` tests and `testListsProcessesAsDiagnostics` reading eight keys; the six over
+300 parallel and 300 reference seeds and under `MANYTALK_GC_STRESS` 7 in both executors (20
+seeds); `cargo test -p manytalk --test serve` with the new held-attempt round trip;
+`tools/browser_check.py` single, `--two-tabs`, `--actor-cycle`, `--regions` and `--attempts`
+against a throw-away server, every `ok` true.
+At the merge (integrator), with `main` unmoved since the slice's base: `scripts/check.sh` green, the
+same counts under each executor, `ToolSessionTest` and the `Web-` packages over 100 parallel seeds,
+`ToolSessionTest` over 100 reference seeds and `serve.rs` in a release build green; the browser
+checks were not repeated, the merged tree being the one the slice checked. No row changes status.
