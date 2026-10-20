@@ -820,7 +820,13 @@ an empty stage-5 plan. Nothing transactional runs yet. 915 SUnit tests (885 pass
 under each executor, unchanged, all 915 passing in the fault-injection build; the 91 tests of
 the changed paths pass under collector stress; the image rebuilt at layout version 7; the `Plain`
 path within noise of the base (a dispatch-bound loop, medians 3177 ms against 3200 ms). Round 1
-(WS-T1, WS-T2.1, WS-X1.1, WS-A9.1–A9.2, WS-D5) starts from here.
+(WS-T1, WS-T2.1, WS-X1.1, WS-A9.1–A9.2, WS-D5) starts from here. WS-D5's round 1 (2026-10-20)
+planned the 39 stage-5 rows (`conformance/stage5-plan.toml`, docs/conformance.md "Stage 5 plan")
+and wrote every row's test as the specification demands — 51 SUnit tests in the new
+`Conformance-Transactions` and `Conformance-SharedAccess` and in five existing packages, and the
+Rust row `mt-conformance/tests/tx_rows.rs` — each skipping with the slices of ADR-019 R it waits
+for, so that 35 rows are `planned` and the four examples wait for WS-C6 (966 tests, 885 passing
+and 81 skipped, under each executor).
 
 ### M6 Closed parallel transactions
 

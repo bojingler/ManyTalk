@@ -622,7 +622,11 @@ the inline `OREC` of every global binding (`Unlocked(0)`), the `transaction_fail
 `TxHooks`, the `transactions` stubs and `retry_attempt`'s signature, `sharedAt` and `sharedAtPut`
 through the mode (`mt-interp`, `mt-facilities`); `mt_tx::PRIMITIVES` and `mt_tx::install`; the
 `Kernel-Transactions` package, `AccessSuspended`, `SharedRegion` and `awaitAt:` as skeletons whose
-primitives fail into their bodies. No attempt exists before WS-T1.1.
+primitives fail into their bodies. No attempt exists before WS-T1.1. The stage-5 rows are planned
+in `conformance/stage5-plan.toml`, and the conformance packages `Conformance-Transactions` and
+`Conformance-SharedAccess`, additions to five earlier ones and the Rust row
+`mt-conformance/tests/tx_rows.rs` hold their tests, which skip until the slices of ADR-019 R land
+(docs/conformance.md "Stage 5 plan").
 
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at

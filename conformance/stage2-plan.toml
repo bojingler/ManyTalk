@@ -61,7 +61,7 @@ form = "sunit"
 package = "Conformance-Transfer"
 blocked_by = ["SharedStorage (size:initial:, at:put:, readOnly)", "boundary validation of stored values"]
 streams = ["WS-F", "WS-C"]
-assertion = "shared at: 1 put: OrderedCollection new signals BoundaryViolation and shared at: 1 still answers the initial value; a value, a Symbol and another SharedStorage reference are stored; (shared readOnly) at: 1 put: 0 is rejected before the slot is touched."
+assertion = "shared at: 1 put: OrderedCollection new signals BoundaryViolation and shared at: 1 still answers the initial value; a value, a Symbol and another SharedStorage reference are stored; (shared readOnly) at: 1 put: 0 is rejected before the slot is touched. M5 appends a shared-region leg and a region-0 leg, ordinary and transactional (ADR-019 Q.3, J.4, D.7: two tests of ConformanceTransferTest that skip until WS-A9.4 and WS-T2.2, docs/conformance.md 'Stage 5 plan')."
 
 [[row]]
 id = "F-34.3-026"

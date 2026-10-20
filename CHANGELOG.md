@@ -8,6 +8,16 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- WS-D5 round 1, the stage-5 plan and every row's test (2026-10-20; ADR-019 Q, R; docs/conformance.md
+  "Stage 5 plan"): `conformance/stage5-plan.toml` plans the 39 stage-5 rows (26 `sunit`, 10
+  `interleaving`, 2 `fault-injection`, 1 `rust-harness`); the new packages `Conformance-Transactions`
+  and `Conformance-SharedAccess`, additions to `Conformance-Schemas`, `-Exhaustion`, `-SafeCallables`,
+  `-ValueEvolution` and F-34.3-017's shared-region and region-0 legs in `Conformance-Transfer` hold 51
+  tests, and `mt-conformance/tests/tx_rows.rs` the Rust row R-3.4.1-01 over
+  `ConformanceInstrumentationProbe`; each skips with `needs <slices> (ADR-019 R)` until its slices
+  merge, and the 35 linked rows are `planned` (the four examples are WS-C6's). The suite is 966 tests,
+  885 passing and 81 skipped, under each executor.
+
 - M5 slice M5.0, the vocabulary of transactions (2026-10-20; ADR-019 A, R; "Implementation notes
   (M5.0)"; amendments in ADR-001, -002, -003, -005, -006, -008, -011, -014, -015, -016, -017 and
   -018): runtime layout version 7 — every global binding gains its inline `OREC` (`Unlocked(0)`),
