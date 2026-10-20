@@ -7,7 +7,9 @@ collection (ADR-013). Children report into SharedStorage logs through the class-
 logEntry:in: and faultOf:, which they reach as a global: a child never captures the test case,
 whose storage is process-owned and crosses no boundary (ADR-018 B.4). Authority is read through
 the faults a test provokes (OwnershipError, BorrowConflict, InvalidFootprint, BoundaryViolation),
-the lease records through RuntimeDiagnostics ledgerCounts (element 11, the live leases; ADR-018
+faultOf: naming an AccessSuspended — the OwnershipError of authority a live grant suspends —
+apart from an OwnershipError of missing authority (ADR-019 I.1, WS-A9.1); the lease records
+through RuntimeDiagnostics ledgerCounts (element 11, the live leases; ADR-018
 J), the waits through RuntimeDiagnostics processes. Waits are polling loops that yield, which
 both executors serve."
 Class {
@@ -31,7 +33,8 @@ ConformanceBorrowCase class >> logEntry: anObject in: aLog [
 ConformanceBorrowCase class >> faultOf: aBlock [
 	"Evaluate aBlock and answer #ok, or the name of the authority, boundary or plan error it
 	signalled, as a Symbol: how a child reports a fault into a log without handing the
-	exception over."
+	exception over. An AccessSuspended is caught as the OwnershipError it is and answered as
+	#AccessSuspended."
 	^ [ aBlock value. #ok ]
 		on: OwnershipError, BorrowConflict, InvalidFootprint, BoundaryViolation, InvalidCapture, InvalidArgument
 		do: [ :e | e return: e class name asSymbol ]

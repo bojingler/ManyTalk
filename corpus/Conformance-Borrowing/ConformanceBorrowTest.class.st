@@ -22,15 +22,18 @@ ConformanceBorrowTest >> testReadOnlyCapabilityIsNotAReadOnlyBorrow [
 	§4.15.2, §4.15.5; ADR-018 B.5): a read-only SharedReference restricts its holder only — the
 	holder of a read-write reference, in this process or in another, keeps writing —, whereas a
 	read-only borrow of the storage's footprint, which only its manager may issue, stops every
-	writer: the borrower, the manager's own read-write reference and another process's, all
-	with OwnershipError, while reads proceed. Once the borrowing child has settled, writes work
-	again, and the read-only capability still refuses its holder."
+	writer: the borrower, the manager's own read-write reference and another process's, while
+	reads proceed. Once the borrowing child has settled, writes work again, and the read-only
+	capability still refuses its holder. The two refusals are told apart (§4.11.4, §4.14.2;
+	ADR-019 I.1, WS-A9.1): a writer the borrow stops has its authority suspended and signals
+	AccessSuspended, the refinement of OwnershipError; the read-only capability lacks the
+	authority and signals OwnershipError itself."
 	control := SharedStorage managedSize: 2 initial: 0.
 	writer := control readWrite.
 	reader := writer readOnly.
 	log := self newLog.
 	flag := self newFlag.
-	self should: [ reader at: 1 put: 1 ] raise: OwnershipError.
+	self assert: #OwnershipError equals: (ConformanceBorrowCase faultOf: [ reader at: 1 put: 1 ]).
 	writer at: 1 put: 1.
 	self assert: 1 equals: (reader at: 1).
 	self assert: #ok equals: [ ConformanceBorrowCase faultOf: [ writer at: 2 put: 2 ] ] future value.
@@ -46,18 +49,18 @@ ConformanceBorrowTest >> testReadOnlyCapabilityIsNotAReadOnlyBorrow [
 				#settled ]
 			under: (BorrowRequest readOnly: control footprint).
 		self waitUntil: [ (self entriesOf: log) includes: #holding ].
-		self should: [ writer at: 2 put: 3 ] raise: OwnershipError.
-		self assert: #OwnershipError equals: [ ConformanceBorrowCase faultOf: [ writer at: 2 put: 4 ] ] future value.
+		self should: [ writer at: 2 put: 3 ] raise: AccessSuspended.
+		self assert: #AccessSuspended equals: [ ConformanceBorrowCase faultOf: [ writer at: 2 put: 4 ] ] future value.
 		self assert: 1 equals: (writer at: 1).
 		self assert: 2 equals: (reader at: 2).
 		flag at: 1 put: 1.
 		scope join.
 		self assert: #settled equals: borrower value ].
-	self assert: #(1 #OwnershipError #holding) equals: (self entriesOf: log).
+	self assert: #(1 #AccessSuspended #holding) equals: (self entriesOf: log).
 	self assert: 2 equals: (writer at: 2).
 	writer at: 2 put: 5.
 	self assert: 5 equals: (reader at: 2).
-	self should: [ reader at: 2 put: 6 ] raise: OwnershipError
+	self assert: #OwnershipError equals: (ConformanceBorrowCase faultOf: [ reader at: 2 put: 6 ])
 ]
 
 { #category : #tests }
@@ -67,11 +70,13 @@ ConformanceBorrowTest >> testOwnerAliasFaultsDuringExclusiveBorrow [
 	"§34.3 'exclusive borrowing revoking access through retained aliases' (§4.15.4, §4.15.6;
 	ADR-018 B.3–B.4, B.6), order ownerAliasDuringExclusiveBorrow: the owner lends the subregion
 	holding data exclusively to a child. While the child holds the lease — the script holds it
-	after its first write — every retained alias of the owner into the subregion faults with
-	OwnershipError before touching contents, for reads and writes, directly and through another
-	object that refers to it, while the owner's storage outside the subregion stays usable. The
-	owner reaches the subregion again once the child has settled and its lease is returned
-	(#leaseReturned precedes the owner's next step), and finds the child's writes there."
+	after its first write — every retained alias of the owner into the subregion faults before
+	touching contents, for reads and writes, directly and through another object that refers to
+	it, while the owner's storage outside the subregion stays usable. The fault is
+	AccessSuspended, an OwnershipError: the owner's authority is present and the live grant
+	suspends it (§4.11.4, §4.15.6; ADR-019 I.1). The owner reaches the subregion again once the
+	child has settled and its lease is returned (#leaseReturned precedes the owner's next step),
+	and finds the child's writes there."
 	region := self newRegion.
 	data := self arrayOf: 3 in: region.
 	spare := self arrayOf: 1 in: region.
@@ -100,9 +105,9 @@ ConformanceBorrowTest >> testOwnerAliasFaultsDuringExclusiveBorrow [
 					#done ]
 				under: (BorrowRequest exclusive: part).
 			Checkpoint reach: #ownerProbes.
-			self should: [ data at: 1 ] raise: OwnershipError.
-			self should: [ data at: 3 put: #owner ] raise: OwnershipError.
-			self should: [ (holder at: 1) at: 1 ] raise: OwnershipError.
+			self should: [ data at: 1 ] raise: AccessSuspended.
+			self should: [ data at: 3 put: #owner ] raise: AccessSuspended.
+			self should: [ (holder at: 1) at: 1 ] raise: AccessSuspended.
 			spare at: 1 put: #free.
 			self assert: #free equals: (spare at: 1).
 			Checkpoint reach: #ownerProbed.
@@ -125,9 +130,13 @@ ConformanceBorrowTest >> testNoAliasWritesDuringReadOnlyBorrow [
 	owner's Array and the whole of a shared storage read-only, one plan; a sibling borrows the
 	range read-only too (compatible read-only leases coexist). While the reader holds — the
 	script holds it after its checks — nobody writes: the borrower's own writes, the owner's
-	retained alias, the manager's read-write SharedReference and another process's all fail with
-	OwnershipError, the borrower checking its own before the owner checks the others; everybody
-	reads. After the join the owner writes both again."
+	retained alias, the manager's read-write SharedReference and another process's all fail, the
+	borrower checking its own before the owner checks the others; everybody reads. After the join
+	the owner writes both again. Every refusal is an OwnershipError, and ADR-019 I.1 (§4.11.4,
+	§4.15.6) tells them apart: the borrower's write into the owner's Array is OwnershipError — a
+	read-only lease is all the authority it has there, and it never permitted a write —, while
+	the owner's write and every write through a read-write SharedReference have their authority
+	suspended by the read-only grants: AccessSuspended."
 	region := self newRegion.
 	data := region allocateDuring: [ Array with: 1 with: 2 ].
 	cells := region registerRangeOf: data from: 1 length: 2.
@@ -164,15 +173,15 @@ ConformanceBorrowTest >> testNoAliasWritesDuringReadOnlyBorrow [
 			Checkpoint reach: #ownerStarts.
 			self assert: 1 equals: (data at: 1).
 			self assert: 0 equals: (shared at: 1).
-			self should: [ data at: 1 put: #owner ] raise: OwnershipError.
-			self should: [ shared at: 1 put: #owner ] raise: OwnershipError.
-			self assert: #OwnershipError equals: [ ConformanceBorrowCase faultOf: [ shared at: 1 put: #holder ] ] future value.
+			self should: [ data at: 1 put: #owner ] raise: AccessSuspended.
+			self should: [ shared at: 1 put: #owner ] raise: AccessSuspended.
+			self assert: #AccessSuspended equals: [ ConformanceBorrowCase faultOf: [ shared at: 1 put: #holder ] ] future value.
 			Checkpoint reach: #ownerChecked.
 			scope join.
 			Checkpoint reach: #ownerJoined.
 			self assert: #read equals: reader value.
 			self assert: 2 equals: sibling value ] ].
-	self assert: #(1 0 #OwnershipError #OwnershipError) equals: (self entriesOf: log).
+	self assert: #(1 0 #OwnershipError #AccessSuspended) equals: (self entriesOf: log).
 	data at: 1 put: #owner.
 	shared at: 1 put: #owner.
 	self assert: #owner equals: (data at: 1).

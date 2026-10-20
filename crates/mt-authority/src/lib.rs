@@ -91,6 +91,13 @@
 //! flushed with the others (J.3, the verdicts by WS-A9.4); and [`Recipient::AbortBoundary`], whose
 //! verdicts are interim until WS-X1.1 (L.3). Nothing here behaves differently: no attempt exists,
 //! and nothing answers the new fault, resolution or recipient.
+//!
+//! WS-A9.1 (ADR-019 I.1; §4.11.4, §4.15.6) answers [`AccessFault::Suspended`]: the slow path
+//! classifies each refusal of the grant table — `AccessSuspended` when the context's authority is
+//! present and only the live grants that exclude it refuse the access, `OwnershipError` when it
+//! has none — and [`AuthorityTables::shared_access`] answers the suspension for every refusal,
+//! the `SharedReference` being the authority to a storage's cells (the [`grants`] module
+//! documentation states the rule).
 
 mod barrier;
 pub mod boundary;

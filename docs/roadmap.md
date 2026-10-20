@@ -820,7 +820,10 @@ an empty stage-5 plan. Nothing transactional runs yet. 915 SUnit tests (885 pass
 under each executor, unchanged, all 915 passing in the fault-injection build; the 91 tests of
 the changed paths pass under collector stress; the image rebuilt at layout version 7; the `Plain`
 path within noise of the base (a dispatch-bound loop, medians 3177 ms against 3200 ms). Round 1
-(WS-T1, WS-T2.1, WS-X1.1, WS-A9.1–A9.2, WS-D5) starts from here.
+(WS-T1, WS-T2.1, WS-X1.1, WS-A9.1–A9.2, WS-D5) starts from here. WS-A9.1 (2026-10-20): an access
+whose authority a live ordinary grant suspends signals `AccessSuspended`, the `OwnershipError`
+refinement, while missing authority stays `OwnershipError` (ADR-019 I.1), and the stage-4 tests
+that observe a suspended access compare with it, the stage-4 counts unchanged.
 
 ### M6 Closed parallel transactions
 

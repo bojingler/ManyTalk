@@ -8,7 +8,8 @@ had selected when the child was accepted, excluded from everyone else until the 
   member of the region the owner had selected around the fork —, keeping their identity.
 - F-34.3-204 (interleaving ownerReadsInstalledDefaultNode): the owner reads the reference a child
   installed once the slot's borrow has returned, but faults on the node's contents until the child
-  has settled; then it reads and writes the very node.
+  has settled — AccessSuspended, the owner's authority suspended by the live default lease
+  (ADR-019 I.1) —; then it reads and writes the very node.
 - F-34.3-207: the blocks a child creates are allocations of its default domain, kept in its
   storage and handed over with it; another process evaluating one gains no authority over the
   child's mutable cells (OwnershipError), while one over immutable bindings runs; the child's
@@ -94,7 +95,8 @@ ConformanceDefaultAllocationTest >> testTheInvokerReachesDefaultAllocationsOnlyA
 	ownerReadsInstalledDefaultNode: the child installs a node of its default storage into the
 	borrowed slot and returns the slot borrow explicitly (#leaseReturned, its first arrival
 	there); the owner, held until then, reads the installed reference from its own slot and faults
-	reading and writing the node (OwnershipError); released, the child settles, and the owner
+	reading and writing the node (AccessSuspended: the owner's authority is present, the child's
+	live default lease suspends it; ADR-019 I.1); released, the child settles, and the owner
 	reads and writes the node — and the result handle answers it only after the join."
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
@@ -124,8 +126,8 @@ ConformanceDefaultAllocationTest >> testTheInvokerReachesDefaultAllocationsOnlyA
 			Checkpoint reach: #ownerLooks.
 			seen := slots at: 1.
 			self assert: (seen isKindOf: ConformanceGraphNode).
-			self assert: #OwnershipError equals: (self class faultOf: [ seen payload ]).
-			self assert: #OwnershipError equals: (self class faultOf: [ seen payload: #ownerWrites ]).
+			self assert: #AccessSuspended equals: (self class faultOf: [ seen payload ]).
+			self assert: #AccessSuspended equals: (self class faultOf: [ seen payload: #ownerWrites ]).
 			Checkpoint reach: #ownerLooked.
 			scope join.
 			self assert: installer value == seen ] ].

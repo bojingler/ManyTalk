@@ -202,8 +202,10 @@ fn mode_failed(fault: ModeFault) -> Out {
 
 /// A grant over the storage suspends the access (ADR-018 B.5; §4.15.4–4.15.6, F-34.3-018): an
 /// exclusive grant admits its holder alone (and a holder of a read-only sub-lease of it to
-/// read), read-only grants admit every reader and no writer. `OwnershipError` before any cell is
-/// touched; `None` when the access proceeds. One load of `STATE` while nothing is lent.
+/// read), read-only grants admit every reader and no writer. `AccessSuspended` before any cell
+/// is touched (§4.14.2 "Suspended access"; ADR-019 I.1: the reference's authority is present, a
+/// live ordinary grant suspends it), which every `OwnershipError` handler receives
+/// (F-34.3-215); `None` when the access proceeds. One load of `STATE` while nothing is lent.
 fn suspended(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -226,7 +228,7 @@ fn suspended(
             heap,
             process,
             call,
-            w::OWNERSHIP_ERROR,
+            w::ACCESS_SUSPENDED,
             "a borrow of the shared storage suspends this access",
         )),
     }

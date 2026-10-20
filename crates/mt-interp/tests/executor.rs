@@ -1177,8 +1177,9 @@ fn lease_to_a_spawned_process(stress: Option<u32>) {
         .unwrap();
     let lease = reservation.lease_idx(0).unwrap();
     let issuer = owner.authority.clone();
-    // The owner's alias faults while the lease lives. (Every oop is read afresh after a GC
-    // point: the collector moves the image's objects too.)
+    // The owner's alias faults while the lease lives, its authority suspended: AccessSuspended,
+    // an OwnershipError (ADR-019 I.1). (Every oop is read afresh after a GC point: the collector
+    // moves the image's objects too.)
     let at = s.interp.symbol_named(&s.heap, "at:").unwrap();
     let array = s.interp.pinned()[0];
     s.interp
@@ -1194,7 +1195,7 @@ fn lease_to_a_spawned_process(stress: Option<u32>) {
     executor.admit(owner).unwrap();
     match executor.run_until(owner_pid, Some(10_000_000), None) {
         Run::Terminated(Termination::Unhandled(e)) => {
-            assert_eq!(s.interp.class_name_of(&s.heap, e), "OwnershipError")
+            assert_eq!(s.interp.class_name_of(&s.heap, e), "AccessSuspended")
         }
         other => panic!("the owner read through its alias: {other:?}"),
     }

@@ -8,6 +8,12 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-A9.1, `AccessSuspended` (2026-10-20; ADR-019 I.1, Q.3; §4.11.4, §4.15.6, D23): an
+  access whose authority a live ordinary grant suspends signals `AccessSuspended`, the
+  `OwnershipError` refinement every `OwnershipError` handler receives, while missing authority
+  stays `OwnershipError`; the stage-4 comparisons that observe a suspended access (F-34.3-018 to
+  F-34.3-020, -098, -104, -136, -165, -170, -204) and their plan assertions name it.
+
 - M5 slice M5.0, the vocabulary of transactions (2026-10-20; ADR-019 A, R; "Implementation notes
   (M5.0)"; amendments in ADR-001, -002, -003, -005, -006, -008, -011, -014, -015, -016, -017 and
   -018): runtime layout version 7 — every global binding gains its inline `OREC` (`Unlocked(0)`),

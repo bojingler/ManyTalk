@@ -27,6 +27,24 @@
 //! A delegated request must lie inside the lease it is delegated from (§4.15.2: delegation cannot
 //! enlarge a footprint).
 //!
+//! **Suspended or missing authority** (ADR-019 I.1, slice WS-A9.1; §4.11.4, §4.15.6): a refusal
+//! is [`Suspended`](crate::AccessFault::Suspended) — the interpreter signals `AccessSuspended`,
+//! the refinement of `OwnershipError` that every handler of `OwnershipError` receives
+//! (F-34.3-215) — exactly when the access would be admitted were the live ordinary grants that
+//! exclude the context removed: the owner's alias into a footprint lent exclusively to another
+//! holder, or into another holder's fresh storage (a live allocation lease or default allocation
+//! lease); a holder's alias into a part it lent on; anybody's write under a read-only grant over
+//! storage it may otherwise write; every refused access to a `SharedStorage`, whose authority is
+//! the `SharedReference` the primitive checked before ([`AuthorityTables::shared_access`]).
+//! Everything else stays [`Ownership`](crate::AccessFault::Ownership): no ownership and no lease
+//! of the context that covers the access in its mode — a stranger, a sibling or a descendant, a
+//! write under one's own read-only lease, a retired tag, an escrowed or discarded unit. The
+//! leases through which the context itself holds its authority are kept when the rule removes the
+//! others: removing the builder's own allocation lease too would make its alias into a range it
+//! lent (F-34.3-136) missing authority, which I.1 counts as suspended. The slow path decides as
+//! before and classifies a refusal only then ([`AuthorityTables::verdict_at`]), so an admitted
+//! access pays nothing for it.
+//!
 //! Slice A6.1 accepts subtree coverages (a registered subregion, a whole region) and unions of
 //! them; A6.2 adds ranges, A6.3 shared storage, WS-A8 fresh storage.
 
@@ -250,6 +268,32 @@ pub struct SlotProbe {
     pub len: u32,
     /// Whether named slots are touched.
     pub named: bool,
+}
+
+/// The [`SlotProbe`] of one access, computed at most once: the decision and, for a refusal, its
+/// classification (ADR-019 I.1) both ask for it, and the barrier's probe reads the class table.
+struct LazyProbe<F> {
+    make: Option<F>,
+    value: Option<Option<SlotProbe>>,
+}
+
+impl<F: FnOnce() -> Option<SlotProbe>> LazyProbe<F> {
+    fn new(make: F) -> LazyProbe<F> {
+        LazyProbe {
+            make: Some(make),
+            value: None,
+        }
+    }
+
+    /// The probe, computed at the first call.
+    fn get(&mut self) -> Option<SlotProbe> {
+        if let Some(value) = self.value {
+            return value;
+        }
+        let value = self.make.take().and_then(|make| make());
+        self.value = Some(value);
+        value
+    }
 }
 
 type GrantMap<K, V> = HashMap<K, V, BuildHasherDefault<IdHasher>>;
@@ -950,15 +994,18 @@ impl AuthorityTables {
     /// over it (ADR-018 B.5; §4.15.4–4.15.6, F-34.3-018): with an exclusive grant only its holder
     /// reaches the cells — the manager included, everyone else is refused — and a holder of a
     /// read-only sub-lease of it may read; with read-only grants everyone reads and nobody
-    /// writes. `OwnershipError` before any cell is touched. The shared primitives ask only when
-    /// the storage's `STATE` records a grant.
+    /// writes. A refusal is [`Suspended`](crate::AccessFault::Suspended) (ADR-019 I.1,
+    /// `AccessSuspended`) before any cell is touched: the authority to access the cells is the
+    /// `SharedReference`, a bearer capability whose mode the primitive checked first, so a
+    /// refusal here is always a live grant's suspension. The shared primitives ask only when the
+    /// storage's `STATE` records a grant.
     pub fn shared_access(
         &self,
         ctx: &AuthorityContext,
         storage: Oop,
         op: Access,
     ) -> Result<(), crate::AccessFault> {
-        let refused = Err(crate::AccessFault::Ownership);
+        let refused = Err(crate::AccessFault::Suspended);
         let over =
             |g: &&Grant| matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage);
         let live: Vec<&Grant> = self
@@ -1084,12 +1131,37 @@ impl AuthorityTables {
     /// of those slots suspends the context there — an exclusive range lent to another holder,
     /// or any read-only range for a write. A bulk access is thereby admitted only when the whole
     /// interval is. `probe` runs only for such a subdivision; `None` refuses.
+    ///
+    /// A refusal is classified by ADR-019 I.1's rule (the module documentation):
+    /// [`Suspended`](crate::AccessFault::Suspended) when the context's authority is present and
+    /// only the live grants that exclude it refuse the access,
+    /// [`Ownership`](crate::AccessFault::Ownership) otherwise. Admitted accesses never reach the
+    /// classification.
     pub fn verdict_at(
         &self,
         ctx: &AuthorityContext,
         tag: mt_core::Tag,
         op: Access,
         probe: impl FnOnce() -> Option<SlotProbe>,
+    ) -> Result<Verdict, crate::AccessFault> {
+        let mut probe = LazyProbe::new(probe);
+        match self.decide(ctx, tag, op, &mut probe) {
+            Err(crate::AccessFault::Ownership)
+                if self.authority_present(ctx, tag, op, &mut probe) =>
+            {
+                Err(crate::AccessFault::Suspended)
+            }
+            decided => decided,
+        }
+    }
+
+    /// The decision of [`verdict_at`](Self::verdict_at) before a refusal is classified.
+    fn decide<F: FnOnce() -> Option<SlotProbe>>(
+        &self,
+        ctx: &AuthorityContext,
+        tag: mt_core::Tag,
+        op: Access,
+        probe: &mut LazyProbe<F>,
     ) -> Result<Verdict, crate::AccessFault> {
         use crate::AccessFault::Ownership;
         let Some(sub) = self.subdivision(tag) else {
@@ -1098,7 +1170,7 @@ impl AuthorityTables {
         if sub.range_grants == 0 {
             return self.subtree_verdict(ctx, tag, op);
         }
-        let Some(probe) = probe() else {
+        let Some(probe) = probe.get() else {
             return Err(Ownership);
         };
         let domain = self.region(sub.region).map(|r| r.domain);
@@ -1209,6 +1281,59 @@ impl AuthorityTables {
         }
         Err(Ownership)
     }
+
+    /// ADR-019 I.1's rule for a refused access (§4.11.4, §4.15.6): whether `ctx` has the
+    /// authority `op` needs on objects tagged `tag` — the slots `probe` names when the
+    /// subdivision has live range grants — once the live grants that exclude it are removed:
+    /// ownership of a process or actor region (or the active turn of its actor, ADR-017 A.3);
+    /// a lease of its context whose mode permits `op` and which covers the subdivision, or every
+    /// slot touched; or a live fresh-storage holder at the subdivision or above it that the
+    /// context is ([`holds_fresh_in_chain`](Self::holds_fresh_in_chain)), the others' leases
+    /// having ended and consolidated (ADR-018 C.4). No suspension is consulted: an exclusive
+    /// grant to another holder, a sub-lease delegated from the context's own lease, a read-only
+    /// grant before a write and another holder's fresh storage are what the rule removes, while
+    /// the leases the context holds stay. Unknown and retired tags, and escrowed, discarded and
+    /// runtime regions, have no such authority. Called for refusals only, so it may walk.
+    ///
+    /// The rule removes ordinary grants only; a transaction-local grant's exclusion is §4.16.6's
+    /// coordination (WS-A9.3, ADR-019 F.3), and none exists before M6 (F.2), so this walk does
+    /// not tell the two classes apart.
+    fn authority_present<F: FnOnce() -> Option<SlotProbe>>(
+        &self,
+        ctx: &AuthorityContext,
+        tag: mt_core::Tag,
+        op: Access,
+        probe: &mut LazyProbe<F>,
+    ) -> bool {
+        let Some(sub) = self.subdivision(tag) else {
+            return false;
+        };
+        let region_id = sub.region;
+        let Some(region) = self.region(region_id) else {
+            return false;
+        };
+        if !matches!(region.domain, Domain::Process(_) | Domain::Actor(_)) {
+            return false;
+        }
+        let sub_id = SubdivisionId(tag.0);
+        let permitting = || {
+            ctx.leases
+                .iter()
+                .filter_map(|&l| self.grants.get(l))
+                .filter(|g| {
+                    g.holds(ctx.pid) && g.region == Some(region_id) && mode_permits(g.kind, op)
+                })
+        };
+        if sub.range_grants > 0
+            && let Some(p) = probe.get()
+            && permitting().any(|g| range_contains(&g.coverage, &p))
+        {
+            return true;
+        }
+        self.holds_fresh_in_chain(ctx, sub_id)
+            || Principal::of(ctx).holds(region.domain)
+            || permitting().any(|g| self.covers_sub(&g.coverage, sub_id))
+    }
 }
 
 #[cfg(test)]
@@ -1301,8 +1426,10 @@ mod tests {
 
     #[test]
     fn an_exclusive_subtree_grant_suspends_the_owner_and_admits_the_holder() {
-        // §4.15.4, B.4 step 3: the owner's retained aliases fault while the holder works; the
-        // owner's other subdivisions are untouched; the return restores the owner.
+        // §4.15.4, B.4 step 3: the owner's retained aliases fault while the holder works — their
+        // authority suspended (ADR-019 I.1: AccessSuspended), while a context without the lease
+        // has none (OwnershipError); the owner's other subdivisions are untouched; the return
+        // restores the owner.
         let mut w = world();
         let owner = w.owner.clone();
         let r = request(&w, LeaseKind::Exclusive, w.a, 7);
@@ -1311,11 +1438,11 @@ mod tests {
         for op in [Access::Read, Access::Write] {
             assert_eq!(
                 w.t.verdict(&w.owner, w.a.0.tag(), op),
-                Err(crate::AccessFault::Ownership)
+                Err(crate::AccessFault::Suspended)
             );
             assert_eq!(
                 w.t.verdict(&w.owner, w.a1.0.tag(), op),
-                Err(crate::AccessFault::Ownership),
+                Err(crate::AccessFault::Suspended),
                 "a descendant subregion is covered"
             );
             assert_eq!(w.t.verdict(&w.owner, w.b.0.tag(), op), Ok(Verdict::Owner));
@@ -1358,8 +1485,10 @@ mod tests {
 
     #[test]
     fn a_read_only_grant_stops_every_writer_and_admits_every_reader() {
-        // §4.15.5: no alias writes while a read-only lease lives — not the owner's, not the
-        // borrower's; reads proceed; compatible read-only grants coexist.
+        // §4.15.5: no alias writes while a read-only lease lives — not the owner's, whose write
+        // is suspended (ADR-019 I.1), not the borrower's, which a read-only lease never
+        // authorized (OwnershipError, §4.15.6: its permitted mode); reads proceed; compatible
+        // read-only grants coexist.
         let mut w = world();
         let owner = w.owner.clone();
         let leases = w
@@ -1378,7 +1507,7 @@ mod tests {
             assert_eq!(w.t.verdict(&w.owner, tag, Access::Read), Ok(Verdict::Owner));
             assert_eq!(
                 w.t.verdict(&w.owner, tag, Access::Write),
-                Err(crate::AccessFault::Ownership)
+                Err(crate::AccessFault::Suspended)
             );
             assert_eq!(
                 w.t.verdict(&first, tag, Access::Read),
@@ -1409,6 +1538,102 @@ mod tests {
         assert!(
             w.install(&owner, vec![request(&w, LeaseKind::ReadOnly, w.b, 9)], 5)
                 .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_refusal_is_suspended_exactly_when_the_authority_is_present() {
+        // ADR-019 I.1, §4.11.4, §4.15.6 (F-34.3-215's distinction): AccessSuspended for authority
+        // present but suspended by a live grant — the owner's, the actor's turn's, a holder's over
+        // a part it lent on —, OwnershipError for authority missing — a stranger's, a holder's
+        // write under its own read-only lease (its permitted mode), an unknown or escrowed
+        // region's —; an admitted access is untouched.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let mut lent = request(&w, LeaseKind::Exclusive, w.a, 7);
+        lent.delegation = Delegation::Partition;
+        let leases = w
+            .install(
+                &owner,
+                vec![lent, request(&w, LeaseKind::ReadOnly, w.b, 8)],
+                0,
+            )
+            .unwrap();
+        let lender = holder(7, &w, &leases[..1]);
+        let sub = w
+            .install(&lender, vec![request(&w, LeaseKind::Exclusive, w.a1, 9)], 2)
+            .unwrap();
+        let reader = holder(8, &w, &leases[1..]);
+        let stranger = holder(5, &w, &[]);
+        use crate::AccessFault::{Ownership, Suspended};
+        let cases = [
+            (&owner, w.a.0, Access::Read, Err(Suspended)),
+            (&owner, w.b.0, Access::Write, Err(Suspended)),
+            (&owner, w.b.0, Access::Read, Ok(Verdict::Owner)),
+            (&lender, w.a1.0, Access::Write, Err(Suspended)),
+            (&lender, w.b.0, Access::Write, Err(Ownership)),
+            (&reader, w.b.0, Access::Write, Err(Ownership)),
+            (
+                &reader,
+                w.b.0,
+                Access::Read,
+                Ok(Verdict::Lease(Domain::Process(1))),
+            ),
+            (&stranger, w.a.0, Access::Read, Err(Ownership)),
+            (&stranger, w.root, Access::Read, Err(Ownership)),
+        ];
+        for (ctx, at, op, expected) in cases {
+            assert_eq!(
+                w.t.verdict(ctx, at.tag(), op),
+                expected,
+                "pid {} {op:?} {at:?}",
+                ctx.pid
+            );
+        }
+        assert_eq!(
+            w.t.verdict(&holder(9, &w, &sub), w.a1.0.tag(), Access::Write),
+            Ok(Verdict::Lease(Domain::Process(1)))
+        );
+        assert_eq!(
+            w.t.verdict(&owner, Tag(0x7FFF_FFFF), Access::Read),
+            Err(Ownership),
+            "an unknown tag"
+        );
+        let escrowed = w.t.create_region(Domain::Escrow);
+        assert_eq!(
+            w.t.verdict(&owner, w.t.root_tag(escrowed), Access::Read),
+            Err(Ownership),
+            "an escrowed unit"
+        );
+        // A turn over its actor's region: suspended, not missing, while a grant covers it.
+        let actor = ActorId::new(4, 0);
+        let home = w.t.create_region(Domain::Actor(actor));
+        let root = SubdivisionId(w.t.root_tag(home).0);
+        let turn = AuthorityContext::for_turn(6, home, root, actor);
+        let part =
+            w.t.register_subregion(
+                Principal {
+                    pid: 6,
+                    actor: Some(actor),
+                },
+                root,
+            )
+            .unwrap();
+        let mut turns = request(&w, LeaseKind::Exclusive, part, 10);
+        turns.region = Some(home);
+        w.install(&turn, vec![turns], 3).unwrap();
+        assert_eq!(
+            w.t.verdict(&turn, part.0.tag(), Access::Read),
+            Err(Suspended)
+        );
+        assert_eq!(
+            w.t.verdict(
+                &AuthorityContext::new(6, home, root),
+                part.0.tag(),
+                Access::Read
+            ),
+            Err(Ownership),
+            "the turn's pid outside the turn"
         );
     }
 
@@ -1573,8 +1798,8 @@ mod tests {
         let borrower = holder(8, &w, &leases);
         assert_eq!(
             w.t.verdict(&lender, w.a1.0.tag(), Access::Read),
-            Err(crate::AccessFault::Ownership),
-            "the lent part is suspended for the lender"
+            Err(crate::AccessFault::Suspended),
+            "the lent part is suspended for the lender: its own lease is its authority (ADR-019 I.1)"
         );
         assert_eq!(
             w.t.verdict(&lender, w.a.0.tag(), Access::Write),
@@ -1587,7 +1812,12 @@ mod tests {
         );
         assert_eq!(
             w.t.verdict(&w.owner, w.a.0.tag(), Access::Read),
-            Err(crate::AccessFault::Ownership)
+            Err(crate::AccessFault::Suspended)
+        );
+        assert_eq!(
+            w.t.verdict(&borrower, w.b.0.tag(), Access::Read),
+            Err(crate::AccessFault::Ownership),
+            "outside every lease of the borrower's"
         );
         // Enlarging, or lending what another holder holds, is refused.
         let mut wider = vec![request(&w, LeaseKind::Exclusive, w.b, 9)];
@@ -1798,8 +2028,8 @@ mod tests {
         };
         assert_eq!(
             w.t.verdict(&w.owner, tag, Access::Read),
-            Err(crate::AccessFault::Ownership),
-            "never decided by tag alone"
+            Err(crate::AccessFault::Suspended),
+            "never decided by tag alone: refused, the owner's authority suspended (ADR-019 I.1)"
         );
         for op in [Access::Read, Access::Write] {
             assert_eq!(
@@ -1809,11 +2039,11 @@ mod tests {
             );
             assert_eq!(
                 at(&w.t, &w.owner, probe(array, hash, 3, 1), op),
-                Err(crate::AccessFault::Ownership)
+                Err(crate::AccessFault::Suspended)
             );
             assert_eq!(
                 at(&w.t, &w.owner, probe(array, hash, 0, 10), op),
-                Err(crate::AccessFault::Ownership),
+                Err(crate::AccessFault::Suspended),
                 "a bulk access over the lent slots"
             );
             assert_eq!(
@@ -1940,8 +2170,8 @@ mod tests {
         };
         assert_eq!(
             at(&lender, probe(array, hash, 1, 1)),
-            Err(crate::AccessFault::Ownership),
-            "the lent slots"
+            Err(crate::AccessFault::Suspended),
+            "the lent slots: the lender's alias into a part it lent on (ADR-019 I.1)"
         );
         assert_eq!(
             at(&lender, probe(array, hash, 3, 1)),
@@ -1966,7 +2196,8 @@ mod tests {
     fn shared_storage_is_lent_by_its_manager_and_suspends_every_other_access() {
         // ADR-018 B.5; §4.15.2, §4.15.4–4.15.5, F-34.3-018: only the manager lends; an
         // exclusive grant admits its holder alone (a read-only sub-lease of it reads), read-only
-        // grants coexist and stop every writer; another storage is untouched.
+        // grants coexist and stop every writer; another storage is untouched. Every refusal is a
+        // suspension (ADR-019 I.1): the SharedReference is the authority to the cells.
         let mut w = world();
         let storage = Oop::small_integer(500).unwrap();
         let other = Oop::small_integer(501).unwrap();
@@ -2004,12 +2235,12 @@ mod tests {
         for op in [Access::Read, Access::Write] {
             assert_eq!(
                 w.t.shared_access(&manager, storage, op),
-                Err(crate::AccessFault::Ownership),
+                Err(crate::AccessFault::Suspended),
                 "the manager too"
             );
             assert_eq!(
                 w.t.shared_access(&reader(&w, 9), storage, op),
-                Err(crate::AccessFault::Ownership)
+                Err(crate::AccessFault::Suspended)
             );
             assert_eq!(
                 w.t.shared_access(&manager, other, op),
@@ -2030,11 +2261,12 @@ mod tests {
         assert_eq!(w.t.shared_access(&holder8, storage, Access::Read), Ok(()));
         assert_eq!(
             w.t.shared_access(&holder8, storage, Access::Write),
-            Err(crate::AccessFault::Ownership)
+            Err(crate::AccessFault::Suspended),
+            "a reference writes unless a grant suspends it: no grant is write authority here"
         );
         assert_eq!(
             w.t.shared_access(&holder7, storage, Access::Write),
-            Err(crate::AccessFault::Ownership),
+            Err(crate::AccessFault::Suspended),
             "lent read-only: its holder's writes are suspended"
         );
         assert_eq!(w.t.shared_access(&holder7, storage, Access::Read), Ok(()));
@@ -2055,7 +2287,7 @@ mod tests {
             assert_eq!(w.t.shared_access(ctx, storage, Access::Read), Ok(()));
             assert_eq!(
                 w.t.shared_access(ctx, storage, Access::Write),
-                Err(crate::AccessFault::Ownership)
+                Err(crate::AccessFault::Suspended)
             );
         }
         w.t.set_saved_version(readers[0], 9);

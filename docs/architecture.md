@@ -624,6 +624,13 @@ through the mode (`mt-interp`, `mt-facilities`); `mt_tx::PRIMITIVES` and `mt_tx:
 `Kernel-Transactions` package, `AccessSuspended`, `SharedRegion` and `awaitAt:` as skeletons whose
 primitives fail into their bodies. No attempt exists before WS-T1.1.
 
+**WS-A9.1 (ADR-019 I.1, built 2026-10-20).** The authority tables tell suspended authority from
+missing authority: the slow path decides as before and classifies a refusal of the grant table
+— `AccessFault::Suspended`, signalled as `AccessSuspended`, when the context's authority (its
+ownership, a lease of its context, a fresh-storage lease it holds) is present and only the live
+grants that exclude it refuse the access; `AccessFault::Ownership` otherwise —, and every refusal
+of a `SharedStorage`'s grants is a suspension, the reference being the authority.
+
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at
 once — shared regions, `var` class variables, live-shared lexical cells — needs conflict

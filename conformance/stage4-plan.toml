@@ -43,7 +43,7 @@ form = "sunit"
 package = "Conformance-Borrowing"
 blocked_by = ["shared-storage borrows and their footprint (ADR-018 B.5)", "compound acceptance of a fork's plan (B.3)", "task scopes with fork:under: (E.1, E.3)"]
 streams = ["WS-A6", "WS-F3", "WS-D4"]
-assertion = "A read-only SharedReference refuses its holder only: a read-write reference, in this process or a future, keeps writing. A read-only borrow of SharedStorageControl footprint (manager only) stops every writer - the borrower, the manager's read-write reference, another process's - with OwnershipError while reads proceed; after the borrowing child settled writes work again and the read-only capability still refuses its holder."
+assertion = "A read-only SharedReference refuses its holder only (OwnershipError): a read-write reference, in this process or a future, keeps writing. A read-only borrow of SharedStorageControl footprint (manager only) stops every writer - the borrower, the manager's read-write reference, another process's - with AccessSuspended, the OwnershipError of suspended authority (ADR-019 I.1, WS-A9.1), while reads proceed; after the borrowing child settled writes work again and the read-only capability still refuses its holder with OwnershipError."
 
 [[row]]
 id = "F-34.3-019"
@@ -54,7 +54,7 @@ blocked_by = ["grant table, subtree grants of registered subregions and the barr
 streams = ["WS-A6", "WS-F3", "WS-D4"]
 orders = ["ownerAliasDuringExclusiveBorrow"]
 checkpoints = ["leaseReturned"]
-assertion = "The owner lends the subregion holding an Array exclusively; while the child holds (held after its first write) every retained owner alias into it faults with OwnershipError before touching contents - reads, writes, and through another object referring to it - while owner storage outside the subregion stays usable; after the child settled and its #leaseReturned passed, the owner reaches the subregion and finds the child's writes."
+assertion = "The owner lends the subregion holding an Array exclusively; while the child holds (held after its first write) every retained owner alias into it faults with AccessSuspended (the owner's authority suspended, ADR-019 I.1) before touching contents - reads, writes, and through another object referring to it - while owner storage outside the subregion stays usable; after the child settled and its #leaseReturned passed, the owner reaches the subregion and finds the child's writes."
 
 [[row]]
 id = "F-34.3-020"
@@ -65,7 +65,7 @@ blocked_by = ["range grants checked per object and index (ADR-018 B.4 step 4)", 
 streams = ["WS-A6", "WS-F3", "WS-D4"]
 orders = ["writersDuringReadOnlyBorrow"]
 checkpoints = ["leaseReturned"]
-assertion = "One plan lends a range of the owner's Array and a whole shared storage read-only; a sibling borrows the range read-only too (compatible). While the reader holds, no alias writes - the borrower's own writes, the owner's retained alias, the manager's read-write SharedReference and another process's all fail with OwnershipError - and everybody reads; after the join and #leaseReturned the owner writes both again."
+assertion = "One plan lends a range of the owner's Array and a whole shared storage read-only; a sibling borrows the range read-only too (compatible). While the reader holds, no alias writes - the borrower's own write into the Array fails with OwnershipError (its read-only lease never permitted it), the owner's retained alias, the manager's read-write SharedReference and every other write through a SharedReference with AccessSuspended (ADR-019 I.1) - and everybody reads; after the join and #leaseReturned the owner writes both again."
 
 [[row]]
 id = "F-34.3-021"
@@ -416,7 +416,7 @@ blocked_by = ["allocation leases with fresh-storage exclusion (ADR-018 B.4 step 
 streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
 orders = ["ownerReadsInstalledFreshNode"]
 checkpoints = ["leaseReturned"]
-assertion = "The child installs a fresh node into its borrowed slot and returns the slot borrow (its first #leaseReturned, bound by occurrence) keeping its allocation lease; the owner, held until then, reads the installed reference from its own slot and faults reading and writing the node (OwnershipError); released, the child settles, its lease returns and the owner reads the very node."
+assertion = "The child installs a fresh node into its borrowed slot and returns the slot borrow (its first #leaseReturned, bound by occurrence) keeping its allocation lease; the owner, held until then, reads the installed reference from its own slot and faults reading and writing the node (AccessSuspended: the owner's authority suspended by the live lease, ADR-019 I.1); released, the child settles, its lease returns and the owner reads the very node."
 
 [[row]]
 id = "F-34.3-099"
@@ -457,7 +457,7 @@ package = "Conformance-Allocation"
 blocked_by = ["mandatory lease return at settlement (ADR-018 B.6, D.3)", "cancellation linkage of scopes (E.4)", "allocation leases with fresh-storage exclusion (C.2)", "scope failure delivery and arbitration (D.5, E.5)", "RuntimeDiagnostics ledgerCounts lease count (J)"]
 streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
 orders = ["cancelledChildHoldsLeaseInCleanup"]
-assertion = "The holder installs a fresh node, returns its slot borrow and polls; a sibling held until the installation fails and so cancels the holder, whose ensure: block the script holds at a test checkpoint: meanwhile the lease count is above the baseline and the owner, reading the installed node from its own slot, faults on it (OwnershipError). Released, the cleanup ends, the lease returns, the join delivers the sibling's failure with the cancellation incorporated, the holder's handle is NoResult (cancelled), and the owner reads the node with the lease count back at the baseline."
+assertion = "The holder installs a fresh node, returns its slot borrow and polls; a sibling held until the installation fails and so cancels the holder, whose ensure: block the script holds at a test checkpoint: meanwhile the lease count is above the baseline and the owner, reading the installed node from its own slot, faults on it (AccessSuspended, ADR-019 I.1). Released, the cleanup ends, the lease returns, the join delivers the sibling's failure with the cancellation incorporated, the holder's handle is NoResult (cancelled), and the owner reads the node with the lease count back at the baseline."
 ambiguity = "RuntimeDiagnostics leases has no specified layout yet (ADR-018 K); the test reads the lease count of RuntimeDiagnostics ledgerCounts (J) and the owner's fault on the fresh node. The script binds test checkpoints only: the cancellation is the scope's own propagation, which no runtime checkpoint marks."
 
 # --- §34.3 "Delegated allocation": default allocation leases (slice A9, ADR-018 amendment A9) --------
@@ -489,7 +489,7 @@ blocked_by = ["default allocation leases excluding everyone but their holder (AD
 streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
 orders = ["ownerReadsInstalledDefaultNode"]
 checkpoints = ["leaseReturned"]
-assertion = "ConformanceDefaultAllocationTest: the child installs a node of its default storage into the borrowed slot and returns the slot borrow (its first #leaseReturned); the owner, held until then, reads the installed reference from its own slot and faults reading and writing the node (OwnershipError); released, the child settles, the result handle answers the very node after the join, and the owner reads and writes it."
+assertion = "ConformanceDefaultAllocationTest: the child installs a node of its default storage into the borrowed slot and returns the slot borrow (its first #leaseReturned); the owner, held until then, reads the installed reference from its own slot and faults reading and writing the node (AccessSuspended: the owner's authority suspended by the child's live default lease, ADR-019 I.1); released, the child settles, the result handle answers the very node after the join, and the owner reads and writes it."
 
 [[row]]
 id = "F-34.3-205"
@@ -530,7 +530,7 @@ blocked_by = ["temporary footprints (ADR-018 C.7)", "range grants checked per ob
 streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
 orders = ["builderAliasDuringRangeBorrow"]
 checkpoints = ["leaseReturned"]
-assertion = "R-4.23.9-01's shape: a builder lends the ranges 1-3 and 4-6 of a fresh Array of 8 to two workers (exclusiveEach:). Held before they write, the builder faults on slots 2 and 5 through the Array and through a holder node's alias, and writes slot 8, outside every range. After the second worker's lease returned (#leaseReturned bound to its role), slot 5 reads #b while slot 2 still faults; the first worker faults on slot 4 and slot 8, outside its own range; after the join the builder reaches every slot."
+assertion = "R-4.23.9-01's shape: a builder lends the ranges 1-3 and 4-6 of a fresh Array of 8 to two workers (exclusiveEach:). Held before they write, the builder faults on slots 2 and 5 through the Array and through a holder node's alias (AccessSuspended: its allocation lease is its authority, the workers' leases suspend it; ADR-019 I.1), and writes slot 8, outside every range. After the second worker's lease returned (#leaseReturned bound to its role), slot 5 reads #b while slot 2 still faults; the first worker faults on slot 4 and slot 8, outside its own range (OwnershipError); after the join the builder reaches every slot."
 
 [[row]]
 id = "F-34.3-137"
@@ -637,7 +637,7 @@ blocked_by = ["consolidation into the issuing lease (ADR-018 C.4)", "explicit le
 streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
 orders = ["ownerExcludedUntilOutermostReturn"]
 checkpoints = ["leaseReturned"]
-assertion = "A descendant's node consolidates into the root's lease; the root installs it in the owner's slot it borrows and returns that borrow (its first #leaseReturned). The owner reads its slot again but faults on the node, read and write, while the root holds; after the root's settlement returned the outermost lease, the owner reads #descendant and writes the node."
+assertion = "A descendant's node consolidates into the root's lease; the root installs it in the owner's slot it borrows and returns that borrow (its first #leaseReturned). The owner reads its slot again but faults on the node, read and write, while the root holds (AccessSuspended, ADR-019 I.1); after the root's settlement returned the outermost lease, the owner reads #descendant and writes the node."
 
 [[row]]
 id = "F-34.3-166"
@@ -666,7 +666,7 @@ blocked_by = ["cancellation propagated level by level through joins (ADR-018 E.4
 streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
 orders = ["cancelTreeWhileDescendantsHold"]
 checkpoints = ["leaseReturned"]
-assertion = "A root grows a child and a grandchild under fromLease:, linking their nodes; the owner faults on the root's node, then its body fails and the scope cancels the tree. The script holds the grandchild in its cleanup while a watcher sees the child and the root parked in their joins and no lease returned; after the grandchild's first #leaseReturned fewer are live. The cleanups and #leaseReturned passes run grandchild, child, root in the trace, the owner's ScopeFailure carries its own error and no child failure, and only then does the owner reach all three nodes."
+assertion = "A root grows a child and a grandchild under fromLease:, linking their nodes; the owner faults on the root's node (AccessSuspended, ADR-019 I.1), then its body fails and the scope cancels the tree. The script holds the grandchild in its cleanup while a watcher sees the child and the root parked in their joins and no lease returned; after the grandchild's first #leaseReturned fewer are live. The cleanups and #leaseReturned passes run grandchild, child, root in the trace, the owner's ScopeFailure carries its own error and no child failure, and only then does the owner reach all three nodes."
 ambiguity = "The owner cannot cancel one fork (ADR-018 E.4), so the root is cancelled by the owner's body failure (section 10.8); whether a mandatory return passes #leaseReturned once per child or once per lease is left open by ADR-018 I, so the script binds the grandchild's first pass and the trace assertions only order the passes against the cleanups."
 
 [[row]]

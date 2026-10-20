@@ -1141,6 +1141,22 @@ packages are `passing`, F-34.3-137 is `planned`, and the 13 examples and pattern
 its round 2 wrote their tests in `Examples-ProgrammingModel` (`planned` until the gate ingests
 their results; ADR-018 "Implementation notes (WS-C5)").
 
+**Suspended authority (D23; ADR-019 I.1, Q.3; WS-A9.1).** Since M5's slice WS-A9.1 an access
+whose authority a live ordinary grant suspends signals `AccessSuspended`, the refinement of
+`OwnershipError` its handlers also receive, and the stage-4 tests that observe one compare with
+`#AccessSuspended` (`faultOf:` answers the class name; a `should:raise:` names the class):
+F-34.3-018 and F-34.3-020 (the writers of a read-only borrow, through the owner's alias and every
+read-write `SharedReference`), F-34.3-019 (the owner's aliases during an exclusive borrow, whose
+`should:raise:` the subclass satisfied before), F-34.3-098, F-34.3-104 and F-34.3-204 (the owner's
+probes of a node under a live allocation or default lease), F-34.3-136 (the builder's aliases into
+ranges it lent) and F-34.3-165 and F-34.3-170 (the owner while the lease tree holds). Missing
+authority keeps `OwnershipError` — a sibling's, a descendant's or a stranger's access, a write
+under the writer's own read-only lease (F-34.3-020's borrower), a write through a read-only
+`SharedReference` (F-34.3-018), a slot not lent (F-34.3-092), a child's activation and blocks
+(F-34.3-207), a stranger's scope operations (F-34.3-076) —, and so do refused establishments
+(F-34.3-097, F-34.3-134, F-34.3-161, F-34.3-208). `conformance/stage4-plan.toml`'s assertions
+say which; the row counts are unchanged.
+
 ### Vocabulary
 
 Facilities (`STAGES[4]` of `tools/stage_plan.py`): `borrowing` (§4.11, §4.15–4.16.2),

@@ -41,6 +41,7 @@ footprints to lend, borrow requests and plans holding them, the lease handles an
 diagnostics of grants) and AllocationLeaseTest (ADR-018 C: allocation requests as values, leases
 made by acceptance only; the runtime side of allocation leases runs over the kernel image in
 mt-interp's tests); WS-C5 adds ParallelSortTest (SequenceableCollection >> parallelSort: and Array
->> asReadOnlyCopy, ADR-018 F.7). Kernel packages never require SUnit;
-this package does, so it loads after the kernel and the system."
+>> asReadOnlyCopy, ADR-018 F.7). M5's WS-A9.1 adds AwaitAccessTest (ADR-019 I.1: authority a live
+grant suspends signals AccessSuspended, missing authority OwnershipError). Kernel packages never
+require SUnit; this package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }
