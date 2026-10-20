@@ -7,7 +7,7 @@ suspending grant its own execution or a structured ancestor holds failing at onc
 and a waiting write cancelled while queued (F-34.3-218, order cancelWaitingWrite). The writers
 are tasks named after their role (awaitWrite:into:named:); the scripts bind #awaitParked and
 #awaitBeforeAccess by role and occurrence, and #leaseReturned of the holder's return.
-Skeletons of WS-D5's round 1: F-34.3-215 skips until WS-A9.1, the waiting forms until WS-A9.2."
+Written by WS-D5's round 1; F-34.3-215 runs since WS-A9.1, the waiting forms since WS-A9.2."
 Class {
 	#name : #ConformanceSuspendedAccessTest,
 	#superclass : #ConformanceSharedAccessCase,
@@ -54,7 +54,6 @@ ConformanceSuspendedAccessTest >> testASuspendedAccessIsAnOwnershipErrorOfItsOwn
 	nobody lent it, through data: its access faults with OwnershipError, authority it never had,
 	and not AccessSuspended. The owner's access to other works meanwhile, and after the child
 	settled the owner reaches data again."
-	self skip: 'needs WS-A9.1 (ADR-019 R)'.
 	region := OwnedRegion create.
 	data := region allocateDuring: [ Array new: 2 ].
 	other := region allocateDuring: [ Array new: 1 ].
@@ -98,7 +97,6 @@ ConformanceSuspendedAccessTest >> testAWriteUnderAReadOnlyBorrowIsSuspended [
 	OwnershipError handler receives, and reads proceed; a write through a read-only reference is
 	OwnershipError — the capability lacks the authority, grant or not —, never AccessSuspended.
 	After the child settled the manager writes again."
-	self skip: 'needs WS-A9.1 (ADR-019 R)'.
 	control := SharedStorage managedSize: 1 initial: 0.
 	writer := control readWrite.
 	reader := writer readOnly.
@@ -138,7 +136,6 @@ ConformanceSuspendedAccessTest >> testWaitingWritesProceedInTheOrderTheyBeganWai
 	with the cell unchanged. The child's settlement returns the borrow (#leaseReturned): W1 is
 	woken, revalidates and writes, and its exit passes the turn to W2, which writes after it — the
 	cell ends with W2's value; each write ran once (two #awaitBeforeAccess) and nothing raised."
-	self skip: 'needs WS-A9.2 (ADR-019 R)'.
 	control := SharedStorage managedSize: 1 initial: #initial.
 	writer := control readWrite.
 	log := self newLog.
@@ -183,7 +180,6 @@ ConformanceSuspendedAccessTest >> testAWaiterRevalidatesAndWaitsAgainForANewBorr
 	arrival) while the test forks child B under a second read-only borrow of the storage.
 	Released, W1 re-executes its access from the start, finds B's grant suspending it and waits
 	again — its second #awaitParked — without writing; once B's borrow returns W1 writes."
-	self skip: 'needs WS-A9.2 (ADR-019 R)'.
 	control := SharedStorage managedSize: 1 initial: #initial.
 	writer := control readWrite.
 	log := self newLog.
@@ -233,7 +229,6 @@ ConformanceSuspendedAccessTest >> testAWaiterHoldingTheSuspendingGrantFailsAtOnc
 	child's own scope. The grant returns only when the child settles, which waits for both, so
 	each access signals AccessSuspended at once — neither waits, nothing is queued (no
 	#awaitParked) — and the cell keeps its value."
-	self skip: 'needs WS-A9.2 (ADR-019 R)'.
 	control := SharedStorage managedSize: 1 initial: #initial.
 	writer := control readWrite.
 	log := self newLog.
@@ -259,7 +254,6 @@ ConformanceSuspendedAccessTest >> testACancelledWaitingWriteLeavesTheCellAndTheH
 	the turn on; the holder is unaffected — it still holds, reads the cell and completes —, the
 	cell keeps its value until the borrow returns, and then the next waiter, W2, performs: its
 	value is the one written."
-	self skip: 'needs WS-A9.2 (ADR-019 R)'.
 	control := SharedStorage managedSize: 1 initial: #initial.
 	writer := control readWrite.
 	log := self newLog.
