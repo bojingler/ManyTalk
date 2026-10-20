@@ -9,16 +9,17 @@ once 0.1.0 is cut at milestone M7.
 ### Added
 
 - M5 design round (2026-10-20): ADR-019 (Proposed, revised the same day after an independent review;
-  the owner decided its questions 1 to 8 the same day as recommended, roadmap D32) proposes the
+  the owner decided all nine of its questions the same day, roadmap D32 and D33) proposes the
   runtime interfaces of transactions — `Transaction atomic:` with flattened nesting, the attempt
   record and its abort boundary (commit on every valid exit, internal retry without `ensure:`
   blocks, final abort through tentative in-scope unwinding, every exception unhandled inside
-  crossing by default), mode-specialised dispatch switched at an attempt's entry and end, with an
-  undo log for owner-only storage and TL2 for shared storage (a lazy clock sampled before each
-  revalidation, older-wins commits, grant returns above the clock, a striped orec table that makes
-  region 0 fully transactional, subject to a measurement), one TM in both executors, per-attempt
-  chunks that follow the process, one effect gate with `afterCommit:` as the only deferred effect, a
-  trusted-accessor audit, failure export through the abort boundary with `TransactionFailure`,
+  crossing but a `Warning` or `Notification`, which stays inside unless a handler there forwards
+  it), mode-specialised dispatch switched at an attempt's entry and end, with an undo log for
+  owner-only storage and TL2 for shared storage (a lazy clock sampled before each revalidation,
+  older-wins commits, grant returns above the clock, a striped orec table that makes region 0 fully
+  transactional, subject to a measurement), one TM in both executors, per-attempt chunks that follow
+  the process, one effect gate with `afterCommit:` as the only deferred effect, a trusted-accessor
+  audit, failure export through the abort boundary with `TransactionFailure`,
   `TransactionBoundaryError` and a reserved failure per boundary, D23's `AccessSuspended` and
   `awaitAt:` with a FIFO that passes the turn on every exit, D25's shared regions of ordinary
   objects, D19's transactional rules for `once` bindings and `SharedCache`, the stage-5 gate and the
@@ -1188,15 +1189,16 @@ once 0.1.0 is cut at milestone M7.
 
 - The twelve transaction-local-grant rows that need closed children — F-34.3-080 to F-34.3-089,
   F-34.3-091 and R-34.3-01 — move from stage 5 to stage 6 (the owner's decision on ADR-019's open
-  question 1, 2026-10-20): a transaction-local grant arises only through the callbacks of a
-  parallel collection or reduction inside a transaction, which are closed child transactions
-  (§4.16.5, §20.1). Stage 5 keeps 37 rows, stage 6 has 50 live rows; M5 still builds the
-  coordination mechanism and tests it in the Rust harness. The owner also decided ADR-019's
-  questions 2 to 8 as recommended (roadmap D32): `Transaction atomic:`, one TM in both executors —
-  so reference mode runs TL2 deterministically instead of the first plan's global mutex
-  (`docs/conformance.md`) —, waiting on transaction-local grants, one ticking commit clock until
-  measured, D19's transactional rules, one reserved failure per abort boundary, striped orecs
-  subject to a measurement, and `afterCommit:`; question 9 is open.
+  question 1, 2026-10-20): a transaction-local grant arises only through the callbacks of a parallel
+  collection or reduction inside a transaction, which are closed child transactions (§4.16.5,
+  §20.1). Stage 5 keeps 37 rows, stage 6 has 50 live rows; M5 still builds the coordination
+  mechanism and tests it in the Rust harness. The owner also decided ADR-019's questions 2 to 8 as
+  recommended (roadmap D32): `Transaction atomic:`, one TM in both executors — so reference mode
+  runs TL2 deterministically instead of the first plan's global mutex (`docs/conformance.md`) —,
+  waiting on transaction-local grants, one ticking commit clock until measured, D19's transactional
+  rules, one reserved failure per abort boundary, striped orecs subject to a measurement, and
+  `afterCommit:`; question 9 through a revision of the Foundation's §18.1 (Specification, roadmap
+  D33).
 - The admission ledger's slabs keep a live bitmap (slice A15, 2026-10-20; Foundation §29.1,
   roadmap D31): the walks of their records — sweeps, snapshots and the collector's root trace —
   skip the 64-slot runs that hold no record. After a burst of 65 536 children with three live, the
@@ -1763,3 +1765,14 @@ once 0.1.0 is cut at milestone M7.
   should follow live obligations, not declared capacities or past peaks; a transaction family
   keeps its evidence until publication or abort; bounded admission capacities bound these roots.
   §34.4 measures collection apart. No §34.3 bullet changed (roadmap D31).
+- 2026-10-20 (revision after the owner proposed combining ADR-019's two options for exceptions at
+  the abort boundary, approved by them): §18.1 now states which exceptions cross an abort boundary.
+  A `Warning` or `Notification` that no handler within the transaction accepts does not cross: its
+  handler search ends at the boundary and its default action runs at the signal point within the
+  transaction (§16.6). A handler within the transaction may forward the exception it handles with
+  `pass`, `outer`, or `signal`, and a forwarded exception that no further handler within the
+  transaction accepts crosses under §18.2. Every other exception that no handler within the
+  transaction accepts crosses under §18.2. §34.3 gained F-34.3-229 (an unhandled warning or
+  notification leaving its transaction running) and F-34.3-230 (a forwarded warning aborting the
+  transaction and arriving outside non-resumable), both stage 5 (ADR-019 open question 9; roadmap
+  D33).

@@ -1,7 +1,7 @@
 # ADR-019: M5 runtime interfaces — transactions: attempts and rollback coverage, the shared-memory protocol, failure export, suspended and waiting access, shared regions of ordinary objects
 
-Status: Proposed. The owner decided open questions 1 to 8 on 2026-10-20 ("Owner decisions");
-question 9 is open, its default applying until the owner decides. Written as the design round of
+Status: Proposed. The owner decided all nine open questions on 2026-10-20 ("Owner decisions"), the
+ninth through a revision of the Foundation's §18.1 (roadmap D33). Written as the design round of
 milestone M5 (2026-10-20), as ADR-011 was M2's, ADR-017 M3's and ADR-018 M4's, and revised the
 same day after an independent review (see "Review and revision (2026-10-20)"). It completes the
 transaction design that ADR-006 left Proposed ("TL2-hybrid transactional memory", "Failure
@@ -1040,7 +1040,7 @@ the receiver's identity, before effect. The Context's ad hoc checks stay as asse
 | Authority (20) | Forbidden (§16.6) | Transactional: `allocationDomainSelect` of an existing region, lease or shared region (C.4, C.6), `actorCurrentControl` (the turn's own); Staged: `leaseTemporaryFootprints` (§4.23.8) |
 | Suspension (16) | Forbidden: futures, claims, joins, scoped results, sleep, sockets ("even when the target has already completed", §16.6) | Transactional: `processYield`; Diagnostic: `checkpointReach`, `checkpointAwait`; Staged: `collectionRun`, `reductionRun` |
 | IndependentCreation (3) | Forbidden: `childCreate`, `actorSpawn`, `actorSend` | one-way sends deferred through `afterCommit:` (H.4) |
-| External (12) | Forbidden (§16.6; clocks and entropy, §30.4) | no default action reaches `unhandledException` inside an attempt: an `Error` or `TestFailure` unhandled in scope crosses (L.1) |
+| External (12) | Forbidden (§16.6; clocks and entropy, §30.4) | no default action reaches `unhandledException` inside an attempt: an `Error`, `TestFailure` or `TestSkipped` unhandled in scope crosses (L.1) |
 | ReflectiveModification (6) | Forbidden (§28.3; schema establishment, §19.11.12, F-34.3-187) | — |
 | Diagnostics (17) | Diagnostic | — |
 | Unclassified (8) | Transactional: their effect is the code they run, which the gate sees | Forbidden: `actorMessageRun`, the entry send of a turn (ADR-017 C.5): a turn never begins inside an attempt; `exceptionOuter` refuses an exception handled below the boundary (L.1) |
@@ -1063,7 +1063,7 @@ abandonment and an explicit lease return are forbidden. The rest:
 | `OwnedRegion create`, registrations, `SharedStorage` creation | Forbidden (§16.6) |
 | safe callables | construction transactional, invocation inside the attempt (C.8) |
 | `DynamicBinding`, `ProcessLocal`, `AllocationDomain` | transactional (C.4) |
-| `Transcript` | deferred to the commit (H.4); an unhandled `Warning` crosses and prints outside after the rollback (L.1), or under L.1's alternative prints at the commit |
+| `Transcript` | deferred to the commit (H.4); an unhandled `Warning` prints at the commit, and a forwarded one crosses and, when no outside handler takes it, prints outside after the rollback (L.1) |
 | `SystemChangeNotifier`, `Smalltalk at:put:`, the compiler, class and value-class definition | Forbidden (§28.3) |
 | `RuntimeDiagnostics`, `Checkpoint`, `ScheduleScript`, `RuntimeFaultInjection` | Diagnostic |
 
@@ -1084,8 +1084,9 @@ afterCommit: aBlock` (a corpus choice):
 
 `TranscriptStream` defers through it inside an attempt (`Transaction isActive ifTrue: [ ^
 Transaction afterCommit: [ Service write: aString ] ]`), so `Transcript` output appears exactly when
-and if the transaction commits — and so does a `Warning`'s default action under L.1's alternative,
-where it runs inside the attempt. Every other service request stays refused. The alternative,
+and if the transaction commits — and so does the text of a `Warning` that no handler inside the
+attempt accepts, whose default action runs inside it (L.1). Every other service request stays
+refused. The alternative,
 refusing the `Transcript` too, makes every `Transcript` write inside a transaction abort it with
 `TransactionEffectError` (open question 8). H.4 lands with L.1 and the gate (WS-T1.3).
 
@@ -1318,53 +1319,70 @@ to a concurrent writer costs a recomputation, which the cache's contract allows.
 
 ### L. Failure export (§18–19, §19.11; ADR-006 as amended by ADR-016)
 
-**L.1 Interception (§18.2; hook 3's remainder).** Inside an attempt `step_handler_search` ends
-the in-scope search at the abort boundary (its break at `Marker::AbortBoundary`, `unwind.rs`).
-What happens there to an exception that is not an `Error` is a language decision, the owner's
-(open question 9); this record proposes the specification's literal reading:
+**L.1 Interception (§18.1–18.2 as revised on 2026-10-20; hook 3's remainder).** Inside an attempt
+`step_handler_search` ends the in-scope search at the abort boundary (its break at
+`Marker::AbortBoundary`, `unwind.rs`). What happens there is §18.1's rule, which the owner's
+decision on open question 9 added to the Foundation (roadmap D33):
 
-- **Default: every exception crosses.** An exception that no in-scope handler accepted — an
-  `Error`, a `Warning`, a `Notification`, SUnit's `TestFailure` — is intercepted before any
-  handler-selection predicate of the receiving domain runs (§18.2: "when propagation would cross
-  an abort boundary, the runtime must intercept it … This includes handler-selection predicates"),
-  and the boundary begins the final abort (`unwind(Pending::Terminate(Unhandled(e)))`, which stops
-  at the boundary, L.2). The reconstruction is signalled at the `atomic:` send (L.4): an outside
-  `on: Warning do:` handles a warning raised inside, and resuming it signals
-  `TransactionBoundaryError` (§18.3, which presumes that resumable exceptions cross). When no
-  outside handler accepts the reconstruction, its `defaultAction` runs there, after the rollback,
-  and answers the `atomic:` send: an `Error` ends the process as it would outside, a `Warning`
-  prints and `atomic:` answers nil, an unhandled `Notification` answers nil — the transaction
-  aborted in each case. `Warning`, `Notification` and SUnit's `TestFailure` and `TestSkipped`
-  declare typed schemas, so each crosses as itself and a failed assertion inside `atomic:` is still
-  a test failure. Schemas are not inherited, though (§19.11.2: "a concrete subclass requires its
-  own complete schema"), and the corpus has no subclass of `Notification` or `Warning`: an
-  application's subclass without a schema of its own crosses descriptively, as a
-  `TransactionFailure` tagged with its class name (L.3, L.6), which no handler of the original
-  class receives (§19.11.7: descriptive delivery "does not masquerade"). Such a failure records
-  that its original was not an `Error`, and its `defaultAction` then answers nil, as the original's
-  would have unhandled outside a transaction, instead of ending the process (L.6). The scope
-  boundary lets non-`Error` exceptions pass (ADR-018 E.6): it guards no tentative state, and an
-  abort boundary does.
-- **Alternative** (the first draft's rule): a resumable exception ends its search unhandled at the
-  boundary and its `defaultAction` runs inside the attempt, so an unhandled warning or notification
-  leaves the transaction running and its `Transcript` output defers to the commit (H.4); an outside
-  handler for it then never fires. Non-resumable exceptions cross under both.
-- **`outer` and `pass` from below the boundary.** An attempt entered in a handler block can send
-  `outer` or `pass` to the exception being handled. Its search continues from the handler's
-  `on:do:` frame, below the boundary, never meets the marker, and would run outside handlers'
-  predicates and blocks in the `InAttempt` mode on the attempt's tentative state (§18.2: "an
-  outside handler must never execute against the aborting scope's tentative state"). Default:
-  `exceptionOuter` (which `pass` reaches through `outer`) refuses, inside an attempt and before
-  effect, an exception whose active handler frame lies below the attempt's boundary frame, with
-  `TransactionEffectError` inside the attempt. Alternative: a crossing — the attempt aborts and the
-  search continues below with the reconstruction. Such an exception's `return:`, `retry`,
-  `retryUsing:` and `resume:` are transfers out of the attempt and commit (B.5).
+- **A `Warning` or `Notification` stays inside unless forwarded.** The search reaches the marker
+  for an instance of `Warning`, `Notification` or a subclass — a class test like
+  `Interpreter::is_error`'s, since the boundary runs no application method, `isResumable`
+  included —, and no handler inside the attempt is handling that exception. Then the search ends
+  there unhandled, as at the bottom of any search (`native_fail_into_body`): `defaultAction` runs
+  at the signal point, inside the attempt and in the `InAttempt` mode. A `Warning` prints through
+  the `Transcript`, which defers to the commit (H.4), and `signal` answers nil; a `Notification`
+  answers nil; the transaction goes on, and no outside handler, predicate or `ensure:` block runs.
+- **Forwarded, it crosses.** A handler inside the attempt forwards the exception it handles by
+  sending it `pass`, `outer` (which `pass` reaches) or `signal`. The search then continues from the
+  handler's `on:do:` frame, or from the top of the stack for `signal`, and when it reaches the
+  marker with no further inside handler accepting, the exception still has its handler activation
+  above the boundary: `Process::find_handler` answers one whose handler frame lies above the
+  marker. That is the test, and the boundary begins the final abort as for an `Error` below. A new
+  exception signalled inside a handler block is not forwarded: it is treated like any other
+  exception signalled inside the attempt, so a handler that reports a warning and carries on does
+  not abort its transaction.
+- **Every other exception crosses.** An `Error`, SUnit's `TestFailure` and `TestSkipped`, a plain
+  `Exception` — any exception but a `Warning` or `Notification` — that no in-scope handler accepted
+  is intercepted before any handler-selection predicate of the receiving domain runs (§18.2: "when
+  propagation would cross an abort boundary, the runtime must intercept it … This includes
+  handler-selection predicates"), and the boundary begins the final abort
+  (`unwind(Pending::Terminate(Unhandled(e)))`, which stops at the boundary, L.2).
+- **After a crossing.** The reconstruction is signalled at the `atomic:` send (L.4), and resuming
+  it signals `TransactionBoundaryError` (§18.3). When no outside handler accepts it, its
+  `defaultAction` runs there, after the rollback, and answers the `atomic:` send: an `Error` ends
+  the process as it would outside, a forwarded `Warning` prints and `atomic:` answers nil, and a
+  forwarded `Notification` answers nil — the transaction aborted in each case. `Warning`,
+  `Notification` and SUnit's `TestFailure` and `TestSkipped` declare typed schemas, so each crosses
+  as itself: an outside `on: Warning do:` receives a forwarded warning, and a failed assertion
+  inside `atomic:` is still a test failure. Schemas are not inherited, though (§19.11.2: "a
+  concrete subclass requires its own complete schema"), and the corpus has no subclass of
+  `Notification` or `Warning`. A forwarded application subclass without a schema of its own
+  crosses descriptively, as a `TransactionFailure` tagged with its class name (L.3, L.6), which no
+  handler of the original class receives (§19.11.7: descriptive delivery "does not masquerade").
+  Such a failure records that its original was not an `Error`, and its `defaultAction` answers
+  nil, as the original's would have unhandled outside a transaction, instead of ending the process
+  (L.6). A subclass meant to reach outside handlers of its own class declares its schema.
+- **The scope boundary differs.** It lets non-`Error` exceptions pass (ADR-018 E.6): it guards no
+  tentative state, and an abort boundary does, so there an outer handler can see an exception only
+  after the rollback.
+- **`outer` and `pass` from below the boundary** (question 9's second half, its default kept). An
+  attempt entered in a handler block can send `outer` or `pass` to the exception being handled.
+  Its search continues from the handler's `on:do:` frame, below the boundary, never meets the
+  marker, and would run outside handlers' predicates and blocks in the `InAttempt` mode on the
+  attempt's tentative state (§18.2: "an outside handler must never execute against the aborting
+  scope's tentative state"). `exceptionOuter` (which `pass` reaches through `outer`) therefore
+  refuses, inside an attempt and before effect, an exception whose active handler frame lies below
+  the attempt's boundary frame, with `TransactionEffectError` inside the attempt. Code that means
+  to forward such an exception does so after `atomic:` returns. The alternative the question
+  offered, a crossing that aborts the attempt and continues the search below, was not taken. Such
+  an exception's `return:`, `retry`, `retryUsing:` and `resume:` are transfers out of the attempt
+  and commit (B.5).
 - The interception arrives at `#atomicAbortIntercepted`; an enabled describer (ADR-016 §4: off by
   default, not built in M5) would run here.
 - L.1 lands in one slice with H.4 and the gate (WS-T1.3), so no build lets a `Warning`'s default
-  action meet a refused `Transcript` inside an attempt, whichever option the owner takes. Before
-  it (T1.1, T1.2) only an `Error` crosses, any other exception ends its search at the boundary,
-  and the tests that signal one inside an attempt skip, naming T1.3.
+  action meet a refused `Transcript` inside an attempt. Before it (T1.1, T1.2) only an `Error`
+  crosses, any other exception ends its search at the boundary, and the tests that signal one
+  inside an attempt skip, naming T1.3.
 
 **L.2 Tentative in-scope unwinding (§17.5; §18.2 step 2).** The unwinder runs the cleanups of the
 frames above the boundary — inside the attempt, so their writes are tentative — and hands the
@@ -1446,9 +1464,9 @@ Its `origin` is `#error` when the exception that crossed was an `Error` and `#no
 otherwise, decided by the class test the scope boundary uses (`Interpreter::is_error`), since
 extraction may run no application method (§19.11.5), `isResumable` included. Its `defaultAction`
 ends the process, as an unhandled `Error`'s does, for `#error`, and answers nil for `#nonError`:
-under L.1's default an application's `Notification` or `Warning` subclass without a schema of its
-own crosses as a `TransactionFailure` (§19.11.2), and unhandled it must not end a process that
-the original, unhandled outside a transaction, would have left running with nil. The choice keeps
+a forwarded application `Notification` or `Warning` subclass without a schema of its own crosses
+as a `TransactionFailure` (§19.11.2, L.1), and unhandled it must not end a process that the
+original, unhandled outside a transaction, would have left running with nil. The choice keeps
 the delivery what §19.8 requires — "a standardized non-resumable `TransactionFailure`" with a
 safe type name, nothing hidden —; it does not masquerade (§19.11.7): it is no instance of the
 original class, whose handlers do not run, and it stays an `Error`, so `on: Error do:` around
@@ -1580,11 +1598,12 @@ retried attempt arrives again, and a script binds the *n*-th arrival with
 
 #### Q.1 The rows
 
-Under F's recommendation 37 rows stay at stage 5. The conformance packages' tests are WS-D5's, the
-examples WS-C6's; the stream named is the one whose code makes the row pass; an interleaving row
+Under F's option (a), the owner's choice, 37 rows stayed at stage 5, and the Foundation's revision
+of 2026-10-20 added two (F-34.3-229, F-34.3-230): 39. The conformance packages' tests are WS-D5's,
+the examples WS-C6's; the stream named is the one whose code makes the row pass; an interleaving row
 names its orders, one test method each.
 
-**Conformance-Transactions** (new, 11):
+**Conformance-Transactions** (new, 13):
 
 | Row | Facility | Form | Stream | Assertion |
 |---|---|---|---|---|
@@ -1599,6 +1618,8 @@ names its orders, one test method each.
 | F-34.3-196 | attempts | sunit | T1 (with X1) | the body signals E1 and an in-scope `ensure:` signals E2 while unwinding: the outside handler receives E2 reconstructed, the writes are discarded, the outer `ensure:` sees the restored state |
 | F-34.3-198 | shared-memory | interleaving `otherWriterBeforeAbort` | T2 | an attempt reads and writes a cell and holds; another process writes the cell; the attempt aborts: the other value stands. Lexical leg: a child's snapshot of a `var` cell, written by the child, is untouched by the parent's abort |
 | R-17.2-01 | rollback-coverage | interleaving `retryRestartsFromZero` | T1 | §17.2's example: every forced retry starts from 0, success leaves 1, a final abort 0 |
+| F-34.3-229 | attempts | sunit | T1 | inside `Transaction atomic:` a `Warning` and a `Notification` that no inner handler accepts: the transaction continues and commits, `signal` answers nil, the warning's text appears on the `Transcript` at the commit and not at all after a forced abort, and the outer `on: Warning do:` and `on: Notification do:` never run; a new `Warning` signalled inside an inner `on: ZeroDivide do:` block also stays inside |
+| F-34.3-230 | attempts | sunit | T1 (with X1) | an inner `on: Warning do:` forwards with `pass`, `outer` and `signal` in turn: each aborts the transaction (owned and shared writes back at their entry values), the outer `on: Warning do:` receives a fresh `Warning` with the message text, resuming it signals `TransactionBoundaryError`, and `retry` in the outer handler runs a new transaction that commits |
 
 **Conformance-SharedAccess** (new, 9):
 
@@ -1922,7 +1943,7 @@ D.9), the browser checks, and M5's close in README, roadmap, architecture and CH
 | T1.1 | F-34.3-002 (through the interim hooks; again at X1.1), F-34.3-008, F-34.3-010 (its `CannotReturn` leg an `mt-interp` executor test) and R-17.2-01's success and abort legs; chunks follow a migrated and a preempted attempt; the attempt's own objects take no undo entry; a region-0 write inside an attempt refused before effect; rollback allocation-free under the guard; no reference cleared into discarded chunks over the suite |
 | T2.1 | TL2's unit tests with `extension_samples_before_revalidating`; `tx_stress` and `shared_cells` over cells — isolation, SB, MP, IRIW, opacity, an exclusive borrow across read-only attempts — under both executors |
 | T1.2 | F-34.3-009, F-34.3-014, F-34.3-090, F-34.3-124, F-34.3-155, F-34.3-195, F-34.3-198, R-17.2-01's retry leg, R-3.4.1-01's cell legs, `testZombieNeverRuns` |
-| T1.3 | F-34.3-111, F-34.3-154; L.1's tests — a warning, a notification and a `TestFailure` inside `atomic:`, a schema-less `Notification` subclass crossing as a `TransactionFailure` that answers nil unhandled (with X1.1), `outer` and `pass` from below the boundary — with `afterCommit:` and the `Transcript`; retries forced by code changes, at a send, at a backward jump of an inlined loop and at a rebound constant; `ModeSwitch` absorbed by `run` and `step`; `TransactionTest` complete |
+| T1.3 | F-34.3-111, F-34.3-154, F-34.3-229, F-34.3-230; L.1's tests — a warning and a notification unhandled inside `atomic:` and forwarded by an inner handler, a `TestFailure` inside `atomic:`, a forwarded schema-less `Notification` subclass crossing as a `TransactionFailure` that answers nil unhandled (with X1.1), `outer` and `pass` from below the boundary — with `afterCommit:` and the `Transcript`; the class comments of `Warning` and `Notification` stating their behaviour inside a transaction; retries forced by code changes, at a send, at a backward jump of an inlined loop and at a rebound constant; `ModeSwitch` absorbed by `run` and `step`; `TransactionTest` complete |
 | T1.4 | every trusted-accessor call site classified, `Plain`'s trusted reads of shared locations included; the debug assertion silent over both suites; `begin_signal`'s and `globalAt`'s tests |
 | X1.1 | F-34.3-196 (over T1.1), F-34.3-055 to F-34.3-057, F-34.3-156, F-34.3-180, F-34.3-181, F-34.3-187, and in the fault-injection build F-34.3-184 and X-27.6.10-03; `TransactionFailure`'s `origin` and its default action (L.6) |
 | A9.1 | F-34.3-215; I.1's stage-4 comparisons re-derived, `stage4-plan.toml` updated, the stage-4 gate's counts unchanged |
@@ -1954,13 +1975,16 @@ CHANGELOG line and the roadmap's progress.
 - Inside an attempt an owned write adds an undo entry (once per unit while the filter holds it), a
   shared read a read-set entry, a shared write a redo entry, and the attempt's own objects none; a
   transaction with no shared write commits without a lock or a clock tick.
-- Under L.1's default every exception unhandled inside `Transaction atomic:` — an `Error`, a
-  `Warning`, a `Notification` — aborts the transaction and reaches outer handlers as a fresh
-  reconstruction, a typed instance or a `TransactionFailure`, never as the original object, and
-  cannot be resumed; code that caught the original class outside keeps working for typed schemas.
-  A subclass without its own schema arrives as a `TransactionFailure`, which answers nil unhandled
-  when the original was no `Error`. `outer` and `pass` of an exception handled below the attempt
-  are refused inside it.
+- Under §18.1 as revised (L.1), an `Error`, or any exception but a `Warning` or `Notification`,
+  unhandled inside `Transaction atomic:` aborts the transaction and reaches outer handlers as a
+  fresh reconstruction, a typed instance or a `TransactionFailure`, never as the original object,
+  and cannot be resumed; code that caught the original class outside keeps working for typed
+  schemas. A `Warning` or `Notification` unhandled inside leaves the transaction running — its
+  default action runs there, a warning's text printed at the commit — and outer handlers see it
+  only when a handler inside forwards it with `pass`, `outer` or `signal`, which aborts the
+  transaction. A forwarded subclass without its own schema arrives as a `TransactionFailure`,
+  which answers nil unhandled. `outer` and `pass` of an exception handled below the attempt are
+  refused inside it.
 - Inside a transaction every effect without a transactional variant is refused before effect, the
   observation of futures, tasks and other executions' lifecycles included; `Transcript` output
   appears at the commit.
@@ -2003,7 +2027,8 @@ measurement before M5.0, and at its close D.8's commit clock and D.9's §34.4 co
   attempt rolls back before settlement (B.7); attempts attached and detached per quantum (B.8).
 - **ADR-005.** Runtime layout version 7 (A.2); images keep only region 0 among shared regions
   (J.8); the stripe table and `GVC` are not saved (M).
-- **ADR-006.** This record proposes the completion of its transaction design: D (the TL2-hybrid,
+- **ADR-006.** Hook 3's remainder, the abort boundary's interception, is §18.1's rule as revised
+  (L.1). This record proposes the completion of its transaction design: D (the TL2-hybrid,
   with a sample-first extension, released at `max(wv, v + 1)`, with stripes for every shared
   location but `SharedStorage` cells and a lock-free read-only commit) and L (failure export).
   Open question 1 is proposed by F.3 (wait on the grant, `pending_external` fairness) and 4 by D.8
@@ -2043,7 +2068,9 @@ measurement before M5.0, and at its close D.8's commit clock and D.9's §34.4 co
   read in the attempt's view and join its read set, values allocated in an aborted attempt are
   copied out within the reporting limits (L.3).
 - **ADR-017.** `waitChains` follows `#access` edges (I.4).
-- **ADR-018.** B.3: an establishment that meets only a transaction-local grant parks before
+- **ADR-018.** E.6: the scope boundary keeps passing non-`Error` exceptions on, while the abort
+  boundary keeps an unforwarded `Warning` or `Notification` inside (L.1). B.3: an establishment
+  that meets only a transaction-local grant parks before
   acceptance (F.3), and a grant over a shared region is accepted inside `Interpreter::quiesce`
   (J.6); B.4 and B.5: suspension verdicts are `AccessSuspended` (I.1); B.5's `Granted` cells are
   owner-only for their holder inside its attempts (C.2), and an exclusive return — B.5 and the
@@ -2088,7 +2115,9 @@ The owner's:
    original class never fire, `on: Error do:` handlers do, and unhandled it answers nil instead of
    ending the process, its `origin` being `#nonError` (L.6); under (b) a resumable exception never
    crosses. And `outer` or `pass` of an exception handled below the boundary: refused inside the
-   attempt with `TransactionEffectError` (default), or a crossing.
+   attempt with `TransactionEffectError` (default), or a crossing. *Decided 2026-10-20: a
+   combination of (a) and (b), stated by a revision of §18.1 ("Owner decisions", item 9); the
+   second half's default.*
 
 Questions with defaults that need no decision unless a stream raises them:
 
@@ -2133,11 +2162,21 @@ accessors (L.6).
    with the inline orec for `var` bindings as the fallback (D.1).
 8. **Services inside transactions** (open question 8): `afterCommit:`, the `Transcript`
    deferring through it (H.4).
-
-Question 9, the exceptions that cross the abort boundary, stays open: the owner asked for an
-assessment of a combination of its two options, in which handlers for a `Warning` inside and
-outside the transaction both have a meaning and the outer one fires only for a warning that an
-inner handler sends on.
+9. **Exceptions at the abort boundary** (open question 9). The owner proposed a combination of
+   (a) and (b): handlers for a `Warning` inside and outside the transaction both have a meaning,
+   and the outer one fires only for a warning that an inner handler sends on. The owner approved
+   the integrator's assessment and the revision of the Foundation that states it (roadmap D33).
+   - §18.1 now says that a `Warning` or `Notification` that no handler within the transaction
+     accepts does not cross: its default action runs at the signal point within the
+     transaction. A handler within the transaction may forward the exception it handles with
+     `pass`, `outer` or `signal`, and a forwarded exception crosses under §18.2. Every other
+     exception crosses.
+   - §34.3 gains F-34.3-229 and F-34.3-230, both at stage 5, which now has 39 rows.
+   - The assessment's refinement holds: a new exception signalled inside a handler block is not
+     forwarded.
+   - The question's second half keeps its default: `outer` and `pass` of an exception handled
+     below the boundary are refused inside the attempt.
+   - L.1, H.2–H.4, L.6, Q.1, the T1.3 slice and Consequences follow.
 
 ## Review and revision (2026-10-20)
 

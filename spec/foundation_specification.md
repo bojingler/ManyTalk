@@ -5865,6 +5865,12 @@ A handler within a transaction may handle or resume an exception according to or
 
 Handling does not automatically abort the transaction.
 
+A `Warning` or `Notification` that no handler within the transaction accepts does not cross the abort boundary: its handler search ends there and its default action runs at the signal point within the transaction (§16.6).
+
+A handler within the transaction may forward the exception it handles with `pass`, `outer`, or `signal`. A forwarded exception that no further handler within the transaction accepts crosses under §18.2.
+
+Every other exception that no handler within the transaction accepts crosses under §18.2.
+
 Synchronous nested `atomic:` blocks are flattened and do not create separate abort boundaries. A handler inside the outer transaction that handles an exception escaping a flattened inner block therefore keeps that block’s preceding writes, which the outer transaction commits.
 
 A synchronous `atomicNested:` block creates a separate abort boundary: a synchronous closed child transaction (§20.14).
@@ -8373,6 +8379,8 @@ Conformance testing must cover combinations, including:
 - nested parallel collections inside a transaction (once §3.1 item 3 is resolved);
 - cancellation delivered during transaction retry, with `ensure:` blocks (pinning the §16.5 asymmetry);
 - `ensure:` signaling during final-abort unwinding;
+- a `Warning` or `Notification` that no handler within a transaction accepts running its default action within the transaction, which continues, without reaching a handler outside it;
+- a `Warning` forwarded by a handler within a transaction aborting the transaction and reaching an outside handler as a non-resumable reconstruction;
 - actor termination with pending transfers and children holding borrows of actor storage;
 - transactional captured cell written by another process between snapshot and abort (§17.2's no-physical-snapshot rule);
 - replay divergence handling and cancellation-observation-point fidelity

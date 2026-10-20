@@ -5,6 +5,7 @@ The specification uses a precise vocabulary. Section references are to
 
 | Term | Meaning | Where |
 |---|---|---|
+| Abort boundary | The point a transaction's failure crosses: rollback first, then a reconstruction outside, never resumable. An exception that no handler inside accepts crosses it, except a `Warning` or `Notification`, whose default action runs inside unless a handler there forwards it | §18.1–18.3 |
 | Acceptance (point) | The single indivisible event at which an effectful operation takes effect; before it nothing has happened, after it the operation is never reported as a pre-acceptance failure | §4.11.3, Companion §0 |
 | Admission | The decision to accept a logical obligation (child, lease, endpoint, message) after securing the capacity to settle it | §27.6, Companion §3–4 |
 | Admission ledger | Pre-reserved runtime records (child, lease, endpoint, aggregate) that make settlement possible without allocation | §27.6.9 |
@@ -42,6 +43,7 @@ The specification uses a precise vocabulary. Section references are to
 | Established outcome | A child outcome accepted at its logical position in the current parent attempt | §16.7.8 |
 | Export projection | A class-header declaration of which fields describe an instance when a failure crosses a boundary; the trusted encoder applies it with raw slot reads (ADR-016 §3) | §19.11.5, §19.11.7 |
 | Failure witness | Evidence justifying a failed child's outcome that survives the child's rollback | §16.7.9 |
+| Forwarded exception | An exception a handler sends on with `pass`, `outer` or `signal`; inside a transaction, a forwarded `Warning` or `Notification` that no further handler inside accepts crosses the abort boundary | §18.1 |
 | Footprint | Registered storage (subregion, range or union) that a borrow covers; never a transitive graph | §4.13.1 |
 | Fresh-storage footprint | The storage allocated under an allocation lease, accessible only to its designated child until return | §4.21.5 |
 | Grant (ordinary / transaction-local) | An accepted borrow; ordinary grants cause `BorrowConflict`/`OwnershipError` on conflict, transaction-local grants coordinate transparently with external operations | §4.11.6, §4.16.6 |
