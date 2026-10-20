@@ -1,6 +1,7 @@
 # ADR-019: M5 runtime interfaces — transactions: attempts and rollback coverage, the shared-memory protocol, failure export, suspended and waiting access, shared regions of ordinary objects
 
-Status: Proposed (defaults apply until the owner decides). Written as the design round of
+Status: Proposed. The owner decided open questions 1 and 2 on 2026-10-20 ("Owner decisions"); the
+defaults of the others apply until the owner decides. Written as the design round of
 milestone M5 (2026-10-20), as ADR-011 was M2's, ADR-017 M3's and ADR-018 M4's, and revised the
 same day after an independent review (see "Review and revision (2026-10-20)"). It completes the
 transaction design that ADR-006 left Proposed ("TL2-hybrid transactional memory", "Failure
@@ -1779,24 +1780,24 @@ D.9's measurements recorded.
 `spikes/versioned-cell` and its decision in Evidence. It comes first because its fallback, an
 inline orec in `var` bindings, would change `global_binding`, whose layout M5.0 fixes.
 
-**Slice M5.0, vocabulary** (integrator): A.1–A.7 and nothing that behaves differently —
-`mt-core` (ids, layouts, well-known classes, fault operations, layout version 7, with D.1's
-fallback layout if WS-T2.0 calls for it), `mt-process` (the `attempt` types, `Process.attempt` and
-`reserved_failure`, `AtomicBoundary`, `AccessWait`, `WaitReason::Access`, tracing), `mt-authority`
-(`mode` with `Plain`, the barrier generic over it, the `tm` and `orecs` types,
-`AccessFault::Suspended`, `Resolution::Shared`, `cache_sh` and its flush, the signature of
-`Recipient::AbortBoundary`), `mt-heap` (`outside_attempt`), `mt-interp` (`run_for` over `Plain`
-with `Step::ModeSwitch`, `PrimitiveEntry.tx` with the classification table and the empty
-`fun_in_attempt` slot, the `TxHooks` type, the `transactions` stubs, the signature of
-`retry_attempt`; `sharedAt` and `sharedAtPut` routed through the mode, behaviour unchanged),
-`mt-tx` (the registration table, `install`), the corpus skeletons with class comments,
-`corpus/PRIMITIVES.md`, `STAGES[5]` with an empty `stage5-plan.toml` and `test_stage_plan.py`
-pinning `[2, 3, 4, 5]`, `--orec-stripes`, the amendments below, and the matrix's re-staging once
-the owner has decided F's question. What M5.0 leaves out belongs to the slice that first needs it:
-the interim `TxHooks` bodies and the `InAttempt` mode to WS-T1.1, the recipient's body to
-WS-X1.1, the bytecode park (`Denied::Wait`, `ReExecute`) to WS-A9.3. *Verifies*:
-`scripts/check.sh` green; both suites with unchanged counts; the image rebuilt at layout version 7
-and `manytalk inspect` otherwise unchanged; the `Plain` benchmark within noise (C.1).
+**Slice M5.0, vocabulary** (integrator): A.1–A.7 and nothing that behaves differently — `mt-core`
+(ids, layouts, well-known classes, fault operations, layout version 7, with D.1's fallback layout if
+WS-T2.0 calls for it), `mt-process` (the `attempt` types, `Process.attempt` and `reserved_failure`,
+`AtomicBoundary`, `AccessWait`, `WaitReason::Access`, tracing), `mt-authority` (`mode` with `Plain`,
+the barrier generic over it, the `tm` and `orecs` types, `AccessFault::Suspended`,
+`Resolution::Shared`, `cache_sh` and its flush, the signature of `Recipient::AbortBoundary`),
+`mt-heap` (`outside_attempt`), `mt-interp` (`run_for` over `Plain` with `Step::ModeSwitch`,
+`PrimitiveEntry.tx` with the classification table and the empty `fun_in_attempt` slot, the `TxHooks`
+type, the `transactions` stubs, the signature of `retry_attempt`; `sharedAt` and `sharedAtPut`
+routed through the mode, behaviour unchanged), `mt-tx` (the registration table, `install`), the
+corpus skeletons with class comments, `corpus/PRIMITIVES.md`, `STAGES[5]` with an empty
+`stage5-plan.toml` and `test_stage_plan.py` pinning `[2, 3, 4, 5]`, `--orec-stripes` and the
+amendments below. The matrix's re-staging, which F's question decided, landed before M5.0 ("Owner
+decisions"). What M5.0 leaves out belongs to the slice that first needs it: the interim `TxHooks`
+bodies and the `InAttempt` mode to WS-T1.1, the recipient's body to WS-X1.1, the bytecode park
+(`Denied::Wait`, `ReExecute`) to WS-A9.3. *Verifies*: `scripts/check.sh` green; both suites with
+unchanged counts; the image rebuilt at layout version 7 and `manytalk inspect` otherwise unchanged;
+the `Plain` benchmark within noise (C.1).
 
 **Round 1** (M5a, E.1) — four streams branching from M5.0, and the harness:
 
@@ -1974,7 +1975,8 @@ CHANGELOG line and the roadmap's progress.
   shared-access cost, with compound updates under `atomic:`.
 - The runtime layout version advances to 7 and images are rebuilt; an image keeps region 0 as its
   only shared region.
-- Under F's recommendation M5's exit gives twelve rows to M6, whose 38 live rows become 50.
+- Under F's option (a), the owner's choice, M5's exit gives twelve rows to M6, whose 38 live rows
+  become 50.
 
 ## Evidence
 
@@ -2058,8 +2060,9 @@ The owner's:
 1. **Staging of the transaction-local-grant group** (F): (a) re-stage F-34.3-080 to F-34.3-089,
    F-34.3-091 and R-34.3-01 to stage 6 and build the mechanism in M5 (recommended, the default);
    (b) serial closed children for collections in M5; (c) the rows at 5 in Rust-harness form.
+   *Decided 2026-10-20: (a).*
 2. **The receiver of `atomic:`** (a corpus choice, B.1): `Transaction atomic:` (default); `[ … ]
-   atomic`; `self atomic:`.
+   atomic`; `self atomic:`. *Decided 2026-10-20: `Transaction atomic:`.*
 3. **Reference and production** (E): one TM in both executors, no serialized switch (default),
    and the plan's M5a/M5b restated by facility, one round each.
 4. **ADR-006's open questions 1 and 4** (F.3, D.8): wait on the grant with `pending_external`
@@ -2101,6 +2104,18 @@ Corpus choices, marked where they appear and open to the owner's taste without c
 design: `Transaction` as the receiver and its `isActive` and `afterCommit:` (B.1), `SharedRegion
 >> control` (J.1), `RuntimeDiagnostics attempts` and its fields (N), `TransactionFailure`'s
 accessors (L.6).
+
+## Owner decisions (2026-10-20)
+
+1. **Staging** (open question 1): option (a). F-34.3-080 to F-34.3-089, F-34.3-091 and R-34.3-01
+   are re-staged to stage 6 in `conformance/matrix.toml`, each with a note naming this decision,
+   ahead of slice M5.0, which R gave the re-staging to. Stage 5 keeps 37 rows, F-34.3-090 among
+   them; stage 6 has 50 live rows. M5 still builds F.3's coordination mechanism and tests it in
+   the Rust harness; M6a links the in-image tests.
+2. **The receiver of `atomic:`** (open question 2): `Transaction atomic:`, as B.1 proposes.
+
+Questions 3 to 9 stay open, with their defaults applying. On question 3 the owner first asked how
+the choice affects performance on machines with few and with many cores.
 
 ## Review and revision (2026-10-20)
 

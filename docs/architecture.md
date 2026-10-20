@@ -593,16 +593,16 @@ Level 0 is to speculate on (Part VI).
 
 ## 5. Transactions (ADR-006)
 
-*M5's design round (2026-10-20):* ADR-019 (Proposed, revised after an independent review; nothing
-in it is decided by the owner yet) proposes how to complete this design and M5's runtime
-interfaces — `Transaction atomic:`, the attempt record and its abort boundary, mode-specialised
-dispatch (`Plain` and `InAttempt`) instead of the `TxPolicy` trait named in §1, which was never
-built, an undo log for owner-only storage and TL2 for shared storage, the effect gate, failure
-export with `TransactionFailure`, `AccessSuspended` and `awaitAt:`, shared regions of ordinary
-objects, and the stage-5 gate. Among its open questions for the owner are a striped orec table for
-every shared location but `SharedStorage` cells (its default, subject to a measurement), one TM in
-both executors (its default) and which exceptions cross the abort boundary. Where the paragraphs
-below differ from it, ADR-019 is the newer proposal.
+*M5's design round (2026-10-20):* ADR-019 (Proposed, revised after an independent review; the owner
+decided its staging and receiver questions the same day) proposes how to complete this design and
+M5's runtime interfaces — `Transaction atomic:`, the attempt record and its abort boundary,
+mode-specialised dispatch (`Plain` and `InAttempt`) instead of the `TxPolicy` trait named in §1,
+which was never built, an undo log for owner-only storage and TL2 for shared storage, the effect
+gate, failure export with `TransactionFailure`, `AccessSuspended` and `awaitAt:`, shared regions of
+ordinary objects, and the stage-5 gate. Among its open questions for the owner are a striped orec
+table for every shared location but `SharedStorage` cells (its default, subject to a measurement),
+one TM in both executors (its default) and which exceptions cross the abort boundary. Where the
+paragraphs below differ from it, ADR-019 is the newer proposal.
 
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at

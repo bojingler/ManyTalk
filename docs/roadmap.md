@@ -759,40 +759,42 @@ ADR-006's hooks 1 and 3, and (D19) how the first store of a `once` binding and t
 §4.16.6's transparent suspension needs, and shared regions of ordinary objects (D25; F-34.3-224
 to F-34.3-228), whose every slot is a versioned shared location like a `SharedStorage` cell.
 
-Exit: every stage-5 matrix row green — §17.2 example; §34.3 transactional-state and
-transaction-local-grant groups and the "Required illustrative outcome"; the remaining escape-schema
-bullets; §27.6.10 row 3; §33.6 examples 16–19; strong-isolation stress, SC litmus and opacity
-tests; reference and production agree.
+Exit: every stage-5 matrix row green — §17.2 example; §34.3 transactional-state group and F-34.3-090
+of the transaction-local-grant group (the rest of that group and the "Required illustrative outcome"
+are stage 6's since the owner's decision of 2026-10-20); the remaining escape-schema bullets;
+§27.6.10 row 3; §33.6 examples 16–19; strong-isolation stress, SC litmus and opacity tests;
+reference and production agree.
 
-Progress (2026-10-20): started with a design round. ADR-019 (Proposed, revised the same day after
-an independent review; nothing in it is decided by the owner yet, and its defaults apply until the
-owner decides) proposes the runtime interfaces: `Transaction atomic:` (the receiver a corpus
-choice), flattened nesting, an attempt record in the process with an entry checkpoint that is no
-stack copy, a boundary frame that commits on normal exit and on every valid transfer out, retries
-internally without `ensure:` blocks and aborts through tentative in-scope unwinding;
-mode-specialised dispatch (`Plain` and `InAttempt`, the switch at an attempt's entry and end), so
-ordinary execution carries no attempt test, with an undo log for owner-only storage and TL2 for
-shared storage, per-attempt chunks attached to whichever worker runs the attempt; as defaults the
-owner may change, one TM in both executors, with a lazy clock sampled before each revalidation, a
-lock-free read-only commit, older-wins commits and orecs from a striped table for every shared
-location but `SharedStorage` cells (region 0 fully transactional, shared regions of ordinary
-objects), subject to a stripe measurement before the first slice; one effect gate per primitive
-with `afterCommit:` as the only deferred effect (the `Transcript`); `AccessSuspended`, `awaitAt:`
-with a FIFO queue that passes the turn on every exit, and §4.16.6's wait on transaction-local
-grants; failure export through the abort boundary — every exception unhandled inside crossing it,
-by default, as §18.2 reads — with references validated against the discarded chunks,
-`TransactionFailure`, `TransactionBoundaryError` and a reserved failure per boundary. It proposes
-re-staging the twelve transaction-local-grant rows that need closed children (F-34.3-080 to
-F-34.3-089, F-34.3-091, R-34.3-01) to stage 6, keeping 37 rows at stage 5 — the owner's question.
-The stripe measurement (WS-T2.0) comes first, then slice M5.0 (the vocabulary, runtime layout
-version 7); round 1 (M5a): WS-T1 (attempts over owner-only state; TL2 inside attempts, paired with
-WS-T2.1's TL2 over cells; the effect gate with the boundary's interception and `afterCommit:`; the
-trusted-accessor audit), WS-X1.1 (failure export), WS-A9.1–A9.2 (`AccessSuspended`, `awaitAt:`)
-and WS-D5 (the harness and the row skeletons); round 2 (M5b): region 0 under stripes and the
-commit-clock and §34.4 measurements (WS-T2.2–T2.3), §4.16.6's mechanism and shared regions
-(WS-A9.3–A9.4), projections in the attempt's view (WS-X1.2), WS-C6 (examples and kernel adoption)
-and WS-E6 (the provisional-attempts view); round 3: the soak and the stage-5 gate (`--stage 5
---require-mode reference,parallel --require-soak 1000`).
+Progress (2026-10-20): started with a design round. ADR-019 (Proposed, revised the same day after an
+independent review; the owner decided its first two questions the same day, and the defaults of the
+others apply until the owner decides) proposes the runtime interfaces: `Transaction atomic:` (the
+receiver a corpus choice, confirmed by the owner), flattened nesting, an attempt record in the
+process with an entry checkpoint that is no stack copy, a boundary frame that commits on normal exit
+and on every valid transfer out, retries internally without `ensure:` blocks and aborts through
+tentative in-scope unwinding; mode-specialised dispatch (`Plain` and `InAttempt`, the switch at an
+attempt's entry and end), so ordinary execution carries no attempt test, with an undo log for
+owner-only storage and TL2 for shared storage, per-attempt chunks attached to whichever worker runs
+the attempt; as defaults the owner may change, one TM in both executors, with a lazy clock sampled
+before each revalidation, a lock-free read-only commit, older-wins commits and orecs from a striped
+table for every shared location but `SharedStorage` cells (region 0 fully transactional, shared
+regions of ordinary objects), subject to a stripe measurement before the first slice; one effect
+gate per primitive with `afterCommit:` as the only deferred effect (the `Transcript`);
+`AccessSuspended`, `awaitAt:` with a FIFO queue that passes the turn on every exit, and §4.16.6's
+wait on transaction-local grants; failure export through the abort boundary — every exception
+unhandled inside crossing it, by default, as §18.2 reads — with references validated against the
+discarded chunks, `TransactionFailure`, `TransactionBoundaryError` and a reserved failure per
+boundary. The owner re-staged the twelve transaction-local-grant rows that need closed children
+(F-34.3-080 to F-34.3-089, F-34.3-091, R-34.3-01) to stage 6, keeping 37 rows at stage 5; M5 still
+builds the coordination mechanism they exercise and tests it in the Rust harness. The stripe
+measurement (WS-T2.0) comes first, then slice M5.0 (the vocabulary, runtime layout version 7); round
+1 (M5a): WS-T1 (attempts over owner-only state; TL2 inside attempts, paired with WS-T2.1's TL2 over
+cells; the effect gate with the boundary's interception and `afterCommit:`; the trusted-accessor
+audit), WS-X1.1 (failure export), WS-A9.1–A9.2 (`AccessSuspended`, `awaitAt:`) and WS-D5 (the
+harness and the row skeletons); round 2 (M5b): region 0 under stripes and the commit-clock and §34.4
+measurements (WS-T2.2–T2.3), §4.16.6's mechanism and shared regions (WS-A9.3–A9.4), projections in
+the attempt's view (WS-X1.2), WS-C6 (examples and kernel adoption) and WS-E6 (the
+provisional-attempts view); round 3: the soak and the stage-5 gate (`--stage 5 --require-mode
+reference,parallel --require-soak 1000`).
 
 ### M6 Closed parallel transactions
 
@@ -803,7 +805,9 @@ cancellation, whole-outer-attempt retry) and their synchronous single-child form
 
 Exit: every stage-6 matrix row green — §20.13.2 counterexample verbatim; §20.11 under a forced
 C1-before-C0 schedule; the §34.3 witness-model group; transactional delegated-allocation and
-recursive-delegation bullets; Companion §6 callback-identity bullets; §33.6 examples 4, 15, 24–26.
+recursive-delegation bullets; Companion §6 callback-identity bullets; §33.6 examples 4, 15, 24–26;
+and, re-staged from 5 by the owner's decision on ADR-019 (2026-10-20), the §34.3
+transaction-local-grant rows but F-34.3-090 and the "Required illustrative outcome" (R-34.3-01).
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 

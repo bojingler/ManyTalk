@@ -9,7 +9,7 @@ once 0.1.0 is cut at milestone M7.
 ### Added
 
 - M5 design round (2026-10-20): ADR-019 (Proposed, revised the same day after an independent
-  review; nothing in it is decided by the owner yet) proposes the runtime interfaces of
+  review; the owner decided its first two questions the same day) proposes the runtime interfaces of
   transactions — `Transaction atomic:` with flattened nesting, the attempt record and its abort
   boundary (commit on every valid exit, internal retry without `ensure:` blocks, final abort
   through tentative in-scope unwinding, every exception unhandled inside crossing by default),
@@ -22,8 +22,7 @@ once 0.1.0 is cut at milestone M7.
   `TransactionBoundaryError` and a reserved failure per boundary, D23's `AccessSuspended` and
   `awaitAt:` with a FIFO that passes the turn on every exit, D25's shared regions of ordinary
   objects, D19's transactional rules for `once` bindings and `SharedCache`, the stage-5 gate and
-  the streams of M5; it proposes re-staging the twelve transaction-local-grant rows that need
-  closed children to stage 6 (the owner's question).
+  the streams of M5.
 
 - **Default-bounded mailboxes, slice A14 (2026-10-19; ADR-017 amendment "default-bounded
   mailboxes", accepted as built; roadmap D30)**: the published default mailbox capacity
@@ -1187,6 +1186,13 @@ once 0.1.0 is cut at milestone M7.
 
 ### Changed
 
+- The twelve transaction-local-grant rows that need closed children — F-34.3-080 to F-34.3-089,
+  F-34.3-091 and R-34.3-01 — move from stage 5 to stage 6 (the owner's decision on ADR-019's open
+  question 1, 2026-10-20): a transaction-local grant arises only through the callbacks of a
+  parallel collection or reduction inside a transaction, which are closed child transactions
+  (§4.16.5, §20.1). Stage 5 keeps 37 rows, stage 6 has 50 live rows; M5 still builds the
+  coordination mechanism and tests it in the Rust harness. The owner also confirmed
+  `Transaction atomic:` as the receiver (open question 2).
 - The admission ledger's slabs keep a live bitmap (slice A15, 2026-10-20; Foundation §29.1,
   roadmap D31): the walks of their records — sweeps, snapshots and the collector's root trace —
   skip the 64-slot runs that hold no record. After a burst of 65 536 children with three live, the

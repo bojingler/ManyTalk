@@ -920,90 +920,100 @@ id = "F-34.3-080"
 group = "general"
 text = "a transaction-local read-only borrow delaying an ordinary shared write without producing `OwnershipError`"
 source = "spec/foundation_specification.md:8403"
-stage = 5
+stage = 6
 tests = []
 status = "missing"
+notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
 id = "F-34.3-081"
 group = "general"
 text = "the same scenario followed by transaction retry"
 source = "spec/foundation_specification.md:8404"
-stage = 5
+stage = 6
 tests = []
 status = "missing"
+notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
 id = "F-34.3-082"
 group = "general"
 text = "the same scenario followed by final transaction abort"
 source = "spec/foundation_specification.md:8405"
-stage = 5
+stage = 6
 tests = []
 status = "missing"
+notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
 id = "F-34.3-083"
 group = "general"
 text = "a delayed write proceeding only after borrowers and authorized descendants can no longer access the returned grant"
 source = "spec/foundation_specification.md:8406"
-stage = 5
+stage = 6
 tests = []
 status = "missing"
+notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
 id = "F-34.3-084"
 group = "general"
 text = "an external borrow-establishment operation coordinating rather than receiving `BorrowConflict` solely because of a transaction-local grant"
 source = "spec/foundation_specification.md:8407"
-stage = 5
+stage = 6
 tests = []
 status = "missing"
+notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
 id = "F-34.3-085"
 group = "general"
 text = "an independent ordinary grant still producing the specified authority or borrow-conflict error"
 source = "spec/foundation_specification.md:8408"
-stage = 5
+stage = 6
 tests = []
 status = "missing"
+notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
 id = "F-34.3-086"
 group = "general"
 text = "a write through a read-only shared reference still failing despite concurrent transaction-local borrowing"
 source = "spec/foundation_specification.md:8409"
-stage = 5
+stage = 6
 tests = []
 status = "missing"
+notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
 id = "F-34.3-087"
 group = "general"
 text = "cancellation of an operation suspended by a transaction-local grant leaving that operation unperformed"
 source = "spec/foundation_specification.md:8410"
-stage = 5
+stage = 6
 tests = []
 status = "missing"
+notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
 id = "F-34.3-088"
 group = "general"
 text = "revalidation detecting an independent authority change after transparent suspension"
 source = "spec/foundation_specification.md:8411"
-stage = 5
+stage = 6
 tests = []
 status = "missing"
+notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
 id = "F-34.3-089"
 group = "general"
 text = "repeated transaction-local reacquisition not permanently starving an eligible external access"
 source = "spec/foundation_specification.md:8412"
-stage = 5
+stage = 6
 tests = []
 status = "missing"
+notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
 id = "F-34.3-090"
@@ -1019,9 +1029,10 @@ id = "F-34.3-091"
 group = "general"
 text = "diagnostic grant observations remaining distinct from ordinary authority inspection"
 source = "spec/foundation_specification.md:8414"
-stage = 5
+stage = 6
 tests = []
 status = "missing"
+notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
 id = "F-34.3-215"
@@ -2580,9 +2591,10 @@ id = "R-34.3-01"
 group = "normative-examples"
 text = "Required illustrative outcome: transaction-local read-only borrow by A versus an otherwise authorized ordinary write by B — behaviours 1 to 5"
 source = "spec/foundation_specification.md:8479"
-stage = 5
+stage = 6
 tests = []
 status = "missing"
+notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
 id = "R-4.22.11-02"
