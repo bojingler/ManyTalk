@@ -1,7 +1,7 @@
 # ADR-019: M5 runtime interfaces — transactions: attempts and rollback coverage, the shared-memory protocol, failure export, suspended and waiting access, shared regions of ordinary objects
 
-Status: Proposed. The owner decided open questions 1 and 2 on 2026-10-20 ("Owner decisions"); the
-defaults of the others apply until the owner decides. Written as the design round of
+Status: Proposed. The owner decided open questions 1 to 8 on 2026-10-20 ("Owner decisions");
+question 9 is open, its default applying until the owner decides. Written as the design round of
 milestone M5 (2026-10-20), as ADR-011 was M2's, ADR-017 M3's and ADR-018 M4's, and revised the
 same day after an independent review (see "Review and revision (2026-10-20)"). It completes the
 transaction design that ADR-006 left Proposed ("TL2-hybrid transactional memory", "Failure
@@ -2064,21 +2064,22 @@ The owner's:
 2. **The receiver of `atomic:`** (a corpus choice, B.1): `Transaction atomic:` (default); `[ … ]
    atomic`; `self atomic:`. *Decided 2026-10-20: `Transaction atomic:`.*
 3. **Reference and production** (E): one TM in both executors, no serialized switch (default),
-   and the plan's M5a/M5b restated by facility, one round each.
+   and the plan's M5a/M5b restated by facility, one round each. *Decided 2026-10-20: the default.*
 4. **ADR-006's open questions 1 and 4** (F.3, D.8): wait on the grant with `pending_external`
    fairness (default) or invalidate the granting attempt; one clock ticking at writing commits
    until D.8's measurement decides (default) or no tick. Its question 2 is M6's and its question 3
-   is decided by §3.4.1 and §4.9.1 (Amendments, ADR-006).
+   is decided by §3.4.1 and §4.9.1 (Amendments, ADR-006). *Decided 2026-10-20: the defaults.*
 5. **D19's two questions** (K): a `once` binding's first store publishes with the transaction
    through a transactional read of the unbound binding; `SharedCache` lookups are tracked and its
-   fills deferred to the commit.
+   fills deferred to the commit. *Decided 2026-10-20: as proposed.*
 6. **The reserved failure pool** (L.7): one `TransactionFailure` per boundary, reserved at entry,
-   kept by the process for entries in the same receiving domain.
+   kept by the process for entries in the same receiving domain. *Decided 2026-10-20: as
+   proposed.*
 7. **The orec layout** (D.1): a striped table outside the heap for every shared location but
    `SharedStorage` cells (default, subject to WS-T2.0's measurement), with an inline orec for
-   `var` bindings as the fallback.
+   `var` bindings as the fallback. *Decided 2026-10-20: the default.*
 8. **Services inside transactions** (H.4, ADR-014's question): `afterCommit:` with the `Transcript`
-   deferring through it (default), or every service refused.
+   deferring through it (default), or every service refused. *Decided 2026-10-20: the default.*
 9. **Exceptions at the abort boundary** (L.1): (a) every exception that no in-scope handler
    accepted crosses, aborting the transaction — §18.2 read literally (default); (b) a resumable
    exception ends its search at the boundary and runs its default action inside the attempt.
@@ -2113,9 +2114,30 @@ accessors (L.6).
    them; stage 6 has 50 live rows. M5 still builds F.3's coordination mechanism and tests it in
    the Rust harness; M6a links the in-image tests.
 2. **The receiver of `atomic:`** (open question 2): `Transaction atomic:`, as B.1 proposes.
+3. **One TM in both executors** (open question 3), after the owner asked how the choice affects
+   machines with few and with many cores. The integrator's answer: the parallel executor runs
+   D's TL2-hybrid under either option — the plan's global mutex was only ever meant for the
+   one-worker reference executor —, so the choice changes no production cost on any machine; it
+   decides whether reference mode produces conflicts, retries and extensions under seeded
+   preemption, which a mutex there never would. The core-count profile of the TL2-hybrid itself
+   — a constant few nanoseconds per shared access in an attempt on any machine; on many cores
+   the commit clock, hot-spot aborts and cross-cluster line transfers — is what WS-T2.0, D.8 and
+   D.9 measure, with the rules they state; a serial mode after repeated retries stays open
+   question 11's, a mode of the same TM if D.9 calls for it.
+4. **ADR-006's open questions 1 and 4** (open question 4): wait on the grant with
+   `pending_external` fairness (F.3); one clock ticking at writing commits until D.8's
+   measurement decides.
+5. **D19's two questions** (open question 5): K as proposed.
+6. **The reserved failure pool** (open question 6): L.7 as proposed.
+7. **The orec layout** (open question 7): the striped table, subject to WS-T2.0's measurement,
+   with the inline orec for `var` bindings as the fallback (D.1).
+8. **Services inside transactions** (open question 8): `afterCommit:`, the `Transcript`
+   deferring through it (H.4).
 
-Questions 3 to 9 stay open, with their defaults applying. On question 3 the owner first asked how
-the choice affects performance on machines with few and with many cores.
+Question 9, the exceptions that cross the abort boundary, stays open: the owner asked for an
+assessment of a combination of its two options, in which handlers for a `Warning` inside and
+outside the transaction both have a meaning and the outer one fires only for a warning that an
+inner handler sends on.
 
 ## Review and revision (2026-10-20)
 

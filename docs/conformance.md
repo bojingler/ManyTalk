@@ -230,12 +230,14 @@ scripts/check.sh                                    # all gates, including spec_
 
 ## Reference mode
 
-`manytalk --reference` runs the same binary with: Level 0 off, no check elision, serialized
-transactions (one global mutex on shared-domain access, eager undo), and a single-worker
-deterministic seedable scheduler with named checkpoints (`Checkpoint reach: #beforeClaim`).
-Race requirements are written as scripted interleavings against those checkpoints. The parallel
-scheduler and production transactional memory then run the suite as an N-seed soak; both modes
-must agree. From stage 7 reference mode is the differential oracle for Level 0 (§21.4).
+`manytalk --reference` runs the same binary with: Level 0 off, no check elision, and a single-worker
+deterministic seedable scheduler with named checkpoints (`Checkpoint reach: #beforeClaim`). Race
+requirements are written as scripted interleavings against those checkpoints. The parallel scheduler
+then runs the suite as an N-seed soak; both modes must agree. Both run the same transactional memory
+(ADR-019 E.1, decided 2026-10-20 as roadmap D32): the reference executor runs it deterministically,
+its conflicts arising from seeded preemption inside attempts and from scripts, instead of the global
+mutex the first plan named. From stage 7 reference mode is the differential oracle for Level 0
+(§21.4).
 
 Since M2 slice 1 (ADR-011 A.1) reference mode is the default executor. `manytalk test --seed N`
 fixes the quantum, the band, the wake order and the yield at an unscripted checkpoint, and
