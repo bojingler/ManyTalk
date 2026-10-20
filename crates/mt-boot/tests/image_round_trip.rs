@@ -589,6 +589,11 @@ fn builds_and_reloads_a_small_kernel() {
         view.find_symbol("Default")
     );
     assert_eq!(view.slot(default_binding, global_binding::VALUE), Some(nil));
+    // Layout version 7 (ADR-019 A.2): the inline orec of the binding's VALUE, Unlocked(0).
+    assert_eq!(
+        view.slot(default_binding, global_binding::OREC),
+        Oop::small_integer(global_binding::OREC_UNLOCKED_ZERO)
+    );
     let counter_meta = class_of(&view, counter);
     let default = view.method_at(counter_meta, "default").unwrap();
     let literals = view.slots(default);
@@ -643,6 +648,11 @@ fn builds_and_reloads_a_small_kernel() {
     assert_eq!(
         view.slot(binding, global_binding::KEY),
         view.find_symbol("Object")
+    );
+    assert_eq!(
+        view.slot(binding, global_binding::OREC),
+        Oop::small_integer(0),
+        "every binding's orec starts Unlocked(0) (layout version 7)"
     );
     assert_eq!(heap.tag(view.special(special_objects::GLOBALS)), SHARED);
     let mut global_names = view.global_names();

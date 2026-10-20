@@ -120,6 +120,7 @@ dependencies = [
  "mt-ledger",
  "mt-process",
  "mt-sched",
+ "mt-tx",
  "mt-values",
 ]
 
@@ -167,6 +168,7 @@ name = "mt-tx"
 version = "0.0.0"
 dependencies = [
  "mt-authority",
+ "mt-bytecode",
  "mt-core",
  "mt-facilities",
  "mt-heap",

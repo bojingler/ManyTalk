@@ -18,5 +18,6 @@ mt-authority = { path = "../mt-authority" }
 mt-process = { path = "../mt-process" }
 mt-sched = { path = "../mt-sched" }
 mt-ledger = { path = "../mt-ledger" }
+mt-bytecode = { path = "../mt-bytecode" }
 mt-interp = { path = "../mt-interp" }
 mt-facilities = { path = "../mt-facilities" }

@@ -78,6 +78,10 @@ Runtime options (before or after the command; ADR-011 A):
   --secondary-pool <n>      configure the secondary pool (§6.6; `Task execute:on: #secondary`):
                             under the parallel executor <n> worker threads of its own beside
                             the default pool's; the reference executor's one worker serves both
+  --orec-stripes <n>        the size of the striped orec table of the shared locations outside
+                            `SharedStorage` cells and `var` bindings: a power of two between 16
+                            and 268435456 (default 262144 = 2^18, 2 MiB; ADR-019 D.1; `run`,
+                            `test`, `serve`)
 ";
 
 /// Help of `manytalk build`.
@@ -363,6 +367,12 @@ fn parse_runtime_flag(
                     format!("`{text}` is not a secondary-pool worker count between 1 and 4096")
                 })?;
             runtime.secondary_pool = Some(workers);
+        }
+        "--orec-stripes" => {
+            // ADR-019 D.1: the session's striped orecs, a power of two.
+            let stripes = parse_u64(&value(args, i, "--orec-stripes")?)?;
+            runtime.orec_stripes =
+                mt_authority::StripeTable::check(stripes).map_err(|e| e.to_string())?;
         }
         _ => return Ok(false),
     }
@@ -1175,6 +1185,37 @@ mod tests {
         assert_eq!(parse_seeds("1..1000"), Ok((1, 1000)));
         assert_eq!(parse_weights("1, 4, 16"), Ok([1, 4, 16]));
         assert!(USAGE.contains("--seeds") && TEST_USAGE.contains("--timeout"));
+    }
+
+    #[test]
+    fn orec_stripes_are_a_power_of_two_for_run_test_and_serve() {
+        // ADR-019 D.1, A.7 (slice M5.0): default 2^18.
+        assert_eq!(RuntimeOptions::default().orec_stripes, 1 << 18);
+        for command in ["run", "test", "serve"] {
+            let parsed = parse(&args(&[command, "--orec-stripes", "1024"])).unwrap();
+            let runtime = match parsed {
+                Command::Run(r) => r.runtime,
+                Command::Test(t) => t.runtime,
+                Command::Serve(s) => s.runtime,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(runtime.orec_stripes, 1024, "{command}");
+        }
+        let before = parse(&args(&["--orec-stripes", "0x10000", "test"])).unwrap();
+        assert!(matches!(before, Command::Test(t) if t.runtime.orec_stripes == 1 << 16));
+        for bad in ["1000", "8", "0", "536870912"] {
+            assert_eq!(
+                parse(&args(&["test", "--orec-stripes", bad])).unwrap_err(),
+                format!(
+                    "`{bad}` is not a power of two between 16 and 268435456 (the orec stripes, ADR-019 D.1)"
+                )
+            );
+        }
+        assert_eq!(
+            parse(&args(&["run", "--orec-stripes"])).unwrap_err(),
+            "--orec-stripes needs a value"
+        );
+        assert!(USAGE.contains("--orec-stripes"));
     }
 
     #[test]

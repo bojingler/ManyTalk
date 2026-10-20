@@ -1,5 +1,6 @@
 //! The per-process authority context: home domain, allocation-domain stack and the two
-//! per-operation tag-set caches (ADR-002).
+//! per-operation tag-set caches (ADR-002), with the third set of shared regions' tags that slice
+//! M5.0 declares (`cache_sh`, ADR-019 J.3).
 
 use mt_core::{ActorId, LeaseIdx, Tag};
 
@@ -129,6 +130,12 @@ pub struct AuthorityContext {
     pub cache_rd: [u32; CACHE_WAYS],
     /// Tags that may be written.
     pub cache_wr: [u32; CACHE_WAYS],
+    /// Tags of shared regions of ordinary objects (§4.14.5; ADR-019 J.3), whose every slot is a
+    /// shared location: a shared region's tag never enters [`cache_rd`](Self::cache_rd) or
+    /// [`cache_wr`](Self::cache_wr); the slow path's shared verdict is cached here, a set the
+    /// barrier probes only after the other two missed, and a hit sends the access to the mode's
+    /// shared accessors. Declared by slice M5.0 and filled by WS-A9.4; flushed with the others.
+    pub cache_sh: [u32; CACHE_WAYS],
 }
 
 /// The value of an empty cache entry: no subdivision ever carries it (the table would need
@@ -148,6 +155,7 @@ impl AuthorityContext {
             leases: Vec::new(),
             cache_rd: [EMPTY; CACHE_WAYS],
             cache_wr: [EMPTY; CACHE_WAYS],
+            cache_sh: [EMPTY; CACHE_WAYS],
         }
     }
 
@@ -271,10 +279,25 @@ impl AuthorityContext {
         set[way] == tag.0
     }
 
-    /// Empties both caches (quiescence handshake, grant acceptance, registration, sealing).
+    /// Admits `tag`, a shared region's subdivision, into [`cache_sh`](Self::cache_sh) after the
+    /// slow path answered its shared verdict (ADR-019 J.3; WS-A9.4).
+    #[inline]
+    pub fn admit_shared(&mut self, tag: Tag) {
+        self.cache_sh[(tag.0 as usize) & (CACHE_WAYS - 1)] = tag.0;
+    }
+
+    /// The probe of [`cache_sh`](Self::cache_sh): one load and one compare (ADR-019 J.3).
+    #[inline]
+    pub fn permits_shared(&self, tag: Tag) -> bool {
+        self.cache_sh[(tag.0 as usize) & (CACHE_WAYS - 1)] == tag.0
+    }
+
+    /// Empties the three caches (quiescence handshake, grant acceptance, registration, sealing;
+    /// ADR-019 J.3, J.6: the shared set with the other two).
     pub fn flush(&mut self) {
         self.cache_rd = [EMPTY; CACHE_WAYS];
         self.cache_wr = [EMPTY; CACHE_WAYS];
+        self.cache_sh = [EMPTY; CACHE_WAYS];
     }
 }
 
@@ -302,6 +325,17 @@ mod tests {
         assert!(!c.permits(Tag(19), Access::Read) && !c.permits(Tag(19), Access::Write));
         // The empty marker never matches a reserved tag.
         assert!(!c.permits(Tag::RUNTIME, Access::Read) && !c.permits(Tag::VALUE, Access::Read));
+        // ADR-019 J.3: the shared set is a third set, apart from the two, and flushed with them.
+        assert!(!c.permits_shared(Tag(21)));
+        c.admit_shared(Tag(21));
+        assert!(c.permits_shared(Tag(21)));
+        assert!(
+            !c.permits(Tag(21), Access::Read) && !c.permits(Tag(21), Access::Write),
+            "a shared verdict never enters the read and write sets"
+        );
+        c.flush();
+        assert!(!c.permits_shared(Tag(21)));
+        assert!(!c.permits_shared(Tag::RUNTIME));
     }
 
     #[test]

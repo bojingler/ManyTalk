@@ -802,6 +802,26 @@ commit-clock and §34.4 measurements (WS-T2.2–T2.3), §4.16.6's mechanism and 
 and WS-E6 (the provisional-attempts view); round 3: the soak and the stage-5 gate (`--stage 5
 --require-mode reference,parallel --require-soak 1000`).
 
+Slice M5.0 progress (integrator, 2026-10-20; ADR-019 "Implementation notes (M5.0)"): done. The
+shared vocabulary of the streams is in place — the attempt ids with a session counter from 1,
+runtime layout version 7 (every global binding's inline `OREC`, `Unlocked(0)`; the
+`transaction_failure` and `shared_region` layouts; the well-known classes `TransactionFailure`,
+`AccessSuspended` and `SharedRegion`), the fault operations `AttemptEntry`, `FailureReconstruct`
+and `SharedRegionCreate`; `AllocRequest::outside_attempt`; the access modes with `Plain`, the
+barrier generic over them and `sharedAt`/`sharedAtPut` routed through them; the `tm` types, the
+session's striped orec table (`--orec-stripes`, default 2¹⁸), `AccessFault::Suspended`,
+`Resolution::Shared`, `cache_sh` and `Recipient::AbortBoundary`; the attempt record, the
+boundary and access-wait frames, `WaitReason::Access`; `Step::ModeSwitch` absorbed by the run
+loop; every primitive's transaction class with H.2's 28 exceptions and an empty `fun_in_attempt`
+slot; `TxHooks`, the `transactions` stubs, `retry_attempt`'s signature, `mt-tx`'s registration
+table and `install`; `Kernel-Transactions`, `AccessSuspended`, `SharedRegion` and the waiting
+forms of `SharedReference` as skeletons whose primitives fail into their bodies; `STAGES[5]` with
+an empty stage-5 plan. Nothing transactional runs yet. 915 SUnit tests (885 passing, 30 skipped)
+under each executor, unchanged, all 915 passing in the fault-injection build; the 91 tests of
+the changed paths pass under collector stress; the image rebuilt at layout version 7; the `Plain`
+path within noise of the base (a dispatch-bound loop, medians 3177 ms against 3200 ms). Round 1
+(WS-T1, WS-T2.1, WS-X1.1, WS-A9.1–A9.2, WS-D5) starts from here.
+
 ### M6 Closed parallel transactions
 
 Scope: §12.5, §16.3–16.4, §16.7, §20 incl. §20.11 and §20.13, Companion §2.3–2.6 and §4.6.

@@ -23,8 +23,8 @@
 //!   construct; application-level accesses (bytecodes, reflection primitives) never hold one.
 //! - **Dispatch order (ADR-002):** `Tag::VALUE` → reads succeed, writes are
 //!   [`AccessFault::Immutable`]; `Tag::RUNTIME` → [`AccessFault::Ownership`] unless trusted;
-//!   [`mt_core::layout::IMAGE_SHARED_TAG`] → sequentially consistent single-word access (shared
-//!   storage, §3.3–3.4; ADR-015 §1);
+//!   [`mt_core::layout::IMAGE_SHARED_TAG`] → a shared access of the mode (with [`Plain`] a
+//!   sequentially consistent single-word access: shared storage, §3.3–3.4; ADR-015 §1);
 //!   any other tag → probe `cache_rd[tag & 15]` or `cache_wr[tag & 15]` for equality with the
 //!   tag; a miss calls the `#[cold]` slow path, which refills the set and answers
 //!   [`Denied::Retry`] so that the interpreter loop re-executes the bytecode.
@@ -79,16 +79,31 @@
 //! actor's home region), and batched retirement of the regions of forgotten processes and
 //! reclaimed actors ([`SharedTables::retire_owners`]) with no verdict or descriptor answer
 //! changing.
+//!
+//! Slice M5.0 (ADR-019 A.5; §3.3–3.4, §3.4.1, §4.11.3, §4.14.2, §4.14.5, §16) lands the shared
+//! vocabulary of M5's transactions so that its streams start apart: [`mode`] — the trait
+//! [`AccessMode`] and [`Plain`], ordinary execution's mode, keeping today's behaviour — with the
+//! barrier's slot, byte and word functions generic over it (ADR-019 C.1); [`tm`], the types of
+//! TL2 ([`tm::Location`], [`tm::ReadSet`], [`tm::RedoBuffer`], [`tm::Conflict`]; bodies by WS-T2);
+//! [`orecs`], the striped orec table ([`StripeTable`], one per session in [`SharedTables`], sized
+//! by `--orec-stripes` and unused yet; D.1); [`AccessFault::Suspended`] (I.1, the verdicts by
+//! WS-A9.1); [`Resolution::Shared`] and the third cache set [`AuthorityContext::cache_sh`],
+//! flushed with the others (J.3, the verdicts by WS-A9.4); and [`Recipient::AbortBoundary`], whose
+//! verdicts are interim until WS-X1.1 (L.3). Nothing here behaves differently: no attempt exists,
+//! and nothing answers the new fault, resolution or recipient.
 
 mod barrier;
 pub mod boundary;
 mod context;
 pub mod fresh;
 pub mod grants;
+pub mod mode;
+pub mod orecs;
 mod quiesce;
 pub mod shared;
 mod shared_tables;
 pub mod tables;
+pub mod tm;
 
 pub use barrier::{
     AccessFault, Denied, Resolution, Trusted, bytes_trusted, publish_slot_once_trusted, read_byte,
@@ -107,7 +122,9 @@ pub use fresh::{
     DefaultLeaseRecord, FreshHolder, NAMED_SLOTS, NO_FOOTPRINT,
 };
 pub use grants::{Coverage, Delegation, Grant, GrantRefusal, GrantRequest, SlotProbe, Verdict};
+pub use mode::{AccessMode, ModeFault, Plain};
 pub use mt_ledger::GrantClass;
+pub use orecs::{StripeCountError, StripeTable};
 pub use quiesce::{Quiescer, SingleWorker};
 pub use shared_tables::{SharedTables, TagCredit};
 pub use tables::{

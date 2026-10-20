@@ -43,6 +43,26 @@ SharedReference >> at: index put: anObject [
 	^ BoundaryViolation signal: 'the value is not admissible for repeated sharing: only values, shared objects and protocol objects may be stored'
 ]
 
+{ #category : #'waiting access' }
+SharedReference >> awaitAt: index [
+	"The value of cell index (1-based), as at: reads it, but waiting while a live ordinary grant
+	suspends the read instead of signalling AccessSuspended (spec §4.14.2; ADR-019 I.2): the
+	waiting accesses to one storage proceed in the order they began waiting, and each
+	revalidates when woken. AccessSuspended at once when the waiter or a structured ancestor
+	holds the suspending grant; inside a transaction the transaction's rules apply (I.3)."
+	<primitive: #sharedAwaitAt>
+	^ self error: 'SharedReference >> awaitAt: is not available yet (primitive #sharedAwaitAt, ADR-019 I.2; WS-A9.2)'
+]
+
+{ #category : #'waiting access' }
+SharedReference >> awaitAt: index put: anObject [
+	"Store anObject into cell index (1-based) as at:put: does — the same checks in the same order
+	—, but waiting while a live ordinary grant suspends the write (spec §4.14.2; ADR-019 I.2).
+	Cancellation while waiting leaves the cell unchanged (F-34.3-218)."
+	<primitive: #sharedAwaitAtPut>
+	^ self error: 'SharedReference >> awaitAt:put: is not available yet (primitive #sharedAwaitAtPut, ADR-019 I.2; WS-A9.2)'
+]
+
 { #category : #accessing }
 SharedReference >> size [
 	"The number of cells."

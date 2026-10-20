@@ -123,8 +123,10 @@ fn wait_edge(
                 edge.known = true;
             }
         }
-        // A lease return is followed from WS-A6 on (ADR-018 J).
+        // A lease return is followed from WS-A6 on (ADR-018 J); a waiting access to the holders
+        // of the grants that suspend it from WS-A9.2 on (ADR-019 I.4).
         WaitReason::Lease(_)
+        | WaitReason::Access(_)
         | WaitReason::Checkpoint(_)
         | WaitReason::Service(_)
         | WaitReason::Sleep(_) => {}

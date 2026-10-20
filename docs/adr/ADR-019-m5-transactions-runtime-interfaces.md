@@ -1,7 +1,8 @@
 # ADR-019: M5 runtime interfaces — transactions: attempts and rollback coverage, the shared-memory protocol, failure export, suspended and waiting access, shared regions of ordinary objects
 
 Status: Proposed. The owner decided all nine open questions on 2026-10-20 ("Owner decisions"), the
-ninth through a revision of the Foundation's §18.1 (roadmap D33). Written as the design round of
+ninth through a revision of the Foundation's §18.1 (roadmap D33); slice M5.0 built A's vocabulary
+the same day ("Implementation notes (M5.0, integrator, 2026-10-20)"). Written as the design round of
 milestone M5 (2026-10-20), as ADR-011 was M2's, ADR-017 M3's and ADR-018 M4's, and revised the
 same day after an independent review (see "Review and revision (2026-10-20)"). It completes the
 transaction design that ADR-006 left Proposed ("TL2-hybrid transactional memory", "Failure
@@ -2365,3 +2366,159 @@ and agreed on F-34.3-163 and on keeping `sharedAt`/`sharedAtPut`'s routing in M5
 - *N2, region 0 in round 1.* Until T2.2, writes to region-0 locations inside attempts are refused
   with `TransactionEffectError` as a staged limitation instead of being written in place, reads
   stay plain and documented, and the dependent rows and slices are listed (R, D.7).
+
+## Implementation notes (M5.0, integrator, 2026-10-20)
+
+Slice M5.0 builds the vocabulary of R's paragraph "Slice M5.0, vocabulary" on top of the WS-T2.0
+merge (d82943a): A.1–A.7 in `mt-core`, `mt-heap`, `mt-authority`, `mt-process`, `mt-interp`,
+`mt-facilities` and `mt-tx`, the corpus skeletons, `corpus/PRIMITIVES.md`, `STAGES[5]` with an
+empty `conformance/stage5-plan.toml`, `--orec-stripes`, and the amendments of the list above in
+each record. Nothing of B–Q's machinery runs: no attempt exists, `Process.txn` and
+`Process.attempt` stay `None`, the run loop dispatches to `Plain` alone, and every new primitive
+fails into its method body, which says which slice builds it. Where the record left a choice or
+the code showed it imprecise, the smallest choice that keeps behaviour unchanged was taken:
+
+**Ids and layouts (A.1–A.3).**
+
+- `AttemptId` gains `FIRST` (1), `LIMIT` (2⁶⁰) and `is_valid`; the session counter is
+  `World::next_attempt_id`, which answers `None` from the limit on. `AccessWaitIdx` names its
+  halves `slot` and `generation`, as `LeaseIdx` does (A.1 writes `gen`).
+- `global_binding::OREC` is slot 2 (`SLOT_COUNT` 3), and every binding is created with it
+  `Unlocked(0)` — the SmallInteger 0, `global_binding::OREC_UNLOCKED_ZERO` — by the image builder
+  (`lower.rs`), by `Smalltalk at:put:` (`globalAtPut`) and by the interpreter tests' hand-built
+  images; nothing reads it before WS-T2.2. `transaction_failure` and `shared_region` are A.2's;
+  the well-known classes 73–75 are appended. Layout version 7; ADR-005's notes record the image.
+- The three fault operations precede `Any` (`FaultOperation::ALL` has 25).
+
+**The heap (C.6).** `AllocRequest::outside_attempt` is built, not only declared: the allocator
+draws such a request from the worker's committed frame, frame 0 of its attempt stack, whatever
+attempt is open (`Heap::frame_for`); without an open attempt both are frame 0, so no allocation of
+M5.0 changes. `mt-heap`'s property test `outside_attempt_allocations_survive_the_attempts_discard`
+interleaves both kinds inside a nested attempt and discards it.
+
+**Modes and the barrier (A.5, C.1).**
+
+- `mode::AccessMode` has the three methods of A.5 over `tm::Location`:
+  `write_owned(heap, location) -> Result<(), ModeFault>` — the hook the barrier calls after the
+  dispatch admitted an owned write and before it stores, which may refuse (an attempt's staged
+  refusal of region 0, R) —, `read_shared(tables, heap, location) -> Result<Oop, ModeFault>` and
+  `write_shared(tables, heap, location, value) -> Result<(), ModeFault>`. `ModeFault` is
+  `Cell(CellError)` (the cell protocol's refusals, as before), `Access(AccessFault)`
+  (`AccessSuspended` inside an attempt, I.3) or `Conflict(tm::Conflict)` (a retry, B.6). The
+  tables are passed so that the stripes are reachable (below); the record named no signature.
+- `Plain`'s bodies are `shared::plain_read` and `plain_write` — `read_cell` and `write_cell` for a
+  cell, one sequentially consistent load or store for a slot —, so WS-T2 changes them in
+  `shared.rs` alone (R, "Shared files"). `Plain` is a unit struct; every barrier call passes
+  `&mut Plain` as its first argument (`exec.rs`, the reflection and text primitives, the
+  barrier's tests).
+- The barrier sends a region-0 slot to `read_shared` and `write_shared` (the store validated
+  first) and every other admitted pointer, byte and word write through `write_owned`. **Byte and
+  word objects stay plain in every region**, as before: their reads are plain loads and their
+  writes — a region-0 one included — go through `write_owned` with the byte's 64-bit unit
+  (`Location::byte_unit`). D.1 stripes byte and word objects by their units; the record does not
+  say how their shared writes reach a mode, so WS-T2.2 (region 0) and WS-A9.4 (shared regions)
+  extend the mode for them.
+- A `ModeFault` reaches the barrier's caller as `Denied`: `Access(f)` as `Fault(f)`, `Cell` as
+  `NoSuchSlot` (a cell is never a barrier location), and `Conflict` as `Retry`. The last is
+  provisional: no mode answers a conflict for a slot before WS-T2.2 (R: region-0 reads inside an
+  attempt stay plain loads in round 1), and T2.2 with WS-T1 decide how a step meets the attempt's
+  retry; A.5 leaves `Denied`'s new variants (`Wait`, the conflict) to the slices that need them.
+- `tm::Location` keeps A.5's two variants. A `var` binding's `VALUE` is `Slot { object: binding,
+  slot: VALUE }`, whose orec is the binding's own (D.1's fallback); the callers that know they
+  hold a binding (`PushGlobal`, `StoreGlobal`, `globalAt`) are where WS-T2.2 tells it from a
+  striped slot. `tm::ReadEntry` has three kinds, `Cell` and `Binding` (both rooted) and `Stripe`
+  (no oop); `tm::RedoEntry` is `(location, value)`. The containers keep their entries private.
+- `orecs::StripeTable`: 2ᵏ orecs in 128-byte lines of 16 (`#[repr(align(128))]`, std only), `k`
+  from 4 to 28, each the word of an `Orec` (`Orec::to_word`, `from_word`), `Unlocked(0)` at
+  creation; `mix(hash, unit)` is the spike's Knuth mix. **One per session in `SharedTables`**,
+  beside the lock, so every path holding the tables reaches it without a new argument:
+  `SharedTables::set_stripes` installs the session's table once (the CLI, when it wires a session,
+  with `--orec-stripes`), and `stripes` answers it, or the default allocated at the first call.
+  Nothing calls `stripes` in M5.0.
+- `AccessFault::Suspended` (`raise_fault` signals `AccessSuspended`, well-known 74);
+  `Resolution::Shared` (`validate_store` validates it with `Recipient::Shared`, J.4;
+  `begin_signal` refuses to record a `Context` into it); `AuthorityContext.cache_sh` with
+  `admit_shared`, `permits_shared` and `flush` emptying it with the other two. Nothing answers the
+  fault, the resolution or the shared verdict before WS-A9.1 and WS-A9.4.
+- `Recipient::AbortBoundary { attempt, receiving }` gives `Recipient::Repeated`'s verdicts until
+  WS-X1.1, which never admit what the final ones refuse; `SharedRegion` is a protocol object of
+  the boundary engine's class table (A.2).
+
+**Processes and frames (A.4).** `mt_process::attempt` holds B.3's record — `Attempt` with
+`UndoLog` (entries `(location, old)`, `Undone::{Oop, Word}`, and C.2's 64-entry filter, which
+`trace` clears as the method cache is cleared), `EntryCheckpoint` (C.4's copies and B.4's operand
+height), `ChunkRanges` (virtual address ranges), `QuotaCharges`, `LayerMarks`, `Census` (C.10, N)
+and `RetryWait::{None, Grants(storage)}`. `Process.attempt` and `reserved_failure` are traced,
+emptied and re-armed. `NativeKind::AtomicBoundary { phase }` with `AtomicPhase::{Body, Exit {
+transfer }, Retry { wait }}` and `NativeKind::AccessWait { queue, ticket }` fit the largest
+existing kind (`NativeKind` stays 48 bytes); stepping either is a broken stack until WS-T1.1 and
+WS-A9.2, and `AccessWait`'s drop hook is A9.2's, which needs the queues. `WaitReason::Access`
+has the kind `access`; `waitChains` treats it as an unknown edge until A9.2.
+
+**The interpreter (A.6).**
+
+- `Step::ModeSwitch` is a variant of the public `Step`, because it must travel the paths a step
+  result takes — a primitive's `Control`, a native frame's step, a send. `run_for` loops the steps
+  of `Plain` (`run_plain`) and re-dispatches within its budget on a switch; `run` and the public
+  `step` absorb it (`step` answers `Continue`), and `start_send` treats it as `Continue`. The
+  exhaustive matches outside — the executor's `end_run` and result assembly, the CLI's run, test
+  and session loops, `mt-interp/tests/image.rs` — group it with `Continue` and `Yield`; no caller
+  of `run_for`, `run` or `step` receives it. `exec::step` and `send` stay non-generic: making them
+  generic over the mode belongs with the mode they would serve (WS-T1.1).
+- `PrimitiveEntry` gains `tx: TxClass` and `fun_in_attempt: Option<PrimFn>` (`None` everywhere),
+  with the constructors `PrimitiveEntry::new` (the category's class, `TxClass::of`) and
+  `classified` (an exception). H.2's table gives 28 exceptions among the 217 rows of M4; M5's own
+  eight rows take their category's class but `sharedAwaitAt` and `sharedAwaitAtPut`
+  (transactional suspensions, I.3). Over the 225 rows: 134 transactional, 68 forbidden, 3
+  staged, 20 diagnostic (`mt-tx`'s test `the_registry_carries_the_classification_of_h2` lists
+  every exception). Nothing reads the class before WS-T1.3's gate.
+- `transactions::TxHooks { reserve_failure, export, reconstruct }` are function pointers of the
+  types `ReserveFailure`, `ExportFailure` and `Reconstruct`, around `transactions::Export
+  { Description(oop), Minimal(MinimalFailure), Retry }`; `Interpreter::set_tx_hooks` installs
+  them, and every sibling copies them. `retry_attempt(heap, process, RetryWait) -> Step` answers a
+  fatal layout error until WS-T1.2 builds it.
+- The registration follows O: `atomicRun`, `transactionIsActive`, `afterCommit` and
+  `attemptsSnapshot` are implemented in `mt_interp::transactions` and registered by `mt-tx`
+  (`mt_tx::PRIMITIVES`, joined after the facilities' table); `sharedAwaitAt` and
+  `sharedAwaitAtPut` in `mt_facilities::shared`, `sharedRegionCreate` and `sharedRegionControl` in
+  `mt_interp::primitives`' ownership module, both registered by `mt-facilities`. Each stub is a
+  function of its own, so `manytalk inspect` counts it implemented, as M4.0's were.
+  `mt_tx::install` sets placeholder hooks (`mt_tx::hooks`) that answer a fatal error naming the
+  slice that writes them; nothing calls them. `mt-tx` depends on `mt-bytecode` for the effect
+  categories, and `mt-interp`'s tests on `mt-tx` (the primitive-contract test checks the registry
+  `manytalk` assembles), the permitted cycle `mt-facilities` already makes.
+- `sharedAt` and `sharedAtPut` are the `Plain` instantiations of `at_in` and `at_put_in` in
+  `mt_facilities::shared`: the mode reads and writes the cell, and the holder of an exclusive
+  grant writes its `Granted` cell in place after the mode's `write_owned` (C.2). The stage-2
+  shared-storage rows and `SharedCellLitmusTest` pass unchanged.
+
+**Corpus (A.7).** `Kernel-Transactions` (`#requires` A.7's three packages): `Transaction` (an
+`IdentityObject` subclass used by its class side: `atomic:` → `privateAtomic:`, `isActive`,
+`afterCommit:`), `TransactionFailure` (an `Error` with L.6's five instance variables and their
+accessors; its escape schema, its default action and its instantiation are WS-X1.1's, since its
+fields' kinds are the export's decision) and `TransactionBoundaryError` (an `Error` with a typed
+schema of `messageText`, as `TransactionEffectError` has). `AccessSuspended` in
+`Kernel-Exceptions` is an `OwnershipError` with the same typed schema as its superclass (schemas
+are not inherited, §19.11.2). `SharedRegion` (`create`, `control`, `allocateDuring:` through
+`AllocationDomain select:during:`) and `SharedReference >> awaitAt:` and `awaitAt:put:` in
+`Kernel-Shared`; `RuntimeDiagnostics class >> attempts` in `System`. The image has 357 classes;
+the suite's counts do not change (915 tests, 885 passing, 30 skipped, under each executor). The
+two schemas raise the image's escape schemas from 48 to 50, which only the build's summary shows.
+
+**Tools and flags.** `STAGES[5]` is Q.5's vocabulary, with P's nine checkpoints and the three
+earlier ones its interleavings bind; the empty plan reports the 39 stage-5 rows unplanned.
+`--orec-stripes N` (run, test, serve; checked by `StripeTable::check`) sets
+`RuntimeOptions::orec_stripes`, and the session installs the table.
+
+**Verification.** `scripts/check.sh` is green; the suite keeps its base counts under both
+executors with identical per-test outcomes, and all 915 tests pass in the fault-injection build
+under each executor; the 91 tests of the suites the changed paths cross — shared cells, global
+bindings, class-side state, borrows, the facilities, the runtime tables — pass under collector
+stress (`MANYTALK_GC_STRESS=17`, debug build) under each executor; the image is rebuilt at layout
+version 7, and `manytalk inspect` differs from the base image's only in the layout version (and
+the flags' layout byte), the corpus hash, the sizes and counts the five classes and eighteen
+methods add, the 76 well-known classes and the 225 primitives the image uses (223 implemented:
+`handlerMarker` and `unwindMarker` stay markers). The `Plain` path (D.9's last bullet): a dispatch-bound loop of one
+million iterations — `at:put:` and `at:` primitives, `max:` and `OrderedCollection` sends with
+their instance-variable bytecodes — through `manytalk run --eval`, five alternating runs of the
+release builds of d82943a and of the slice: medians of 3200 ms and 3177 ms, within noise.

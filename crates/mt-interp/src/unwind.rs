@@ -276,6 +276,15 @@ impl Interpreter {
             NativeKind::StructuredJoin { scope, accepts } => {
                 self.step_structured_join(heap, process, index, scope, accepts)
             }
+            // ADR-019 A.4 (slice M5.0): the frames of a transaction's boundary and of a queued
+            // waiting access are declared; nothing pushes them before WS-T1.1 and WS-A9.2,
+            // which step them. One on top is a broken stack.
+            NativeKind::AtomicBoundary { .. } => Step::Error(VmError::Layout(
+                "an AtomicBoundary frame (stepped from WS-T1.1 on, ADR-019 B.4)",
+            )),
+            NativeKind::AccessWait { .. } => Step::Error(VmError::Layout(
+                "an AccessWait frame on top (it lies below its Resend frame, ADR-019 I.2)",
+            )),
         }
     }
 
@@ -421,9 +430,13 @@ impl Interpreter {
             );
             let fault = match resolution {
                 Ok(mt_authority::Resolution::Plain) => None,
-                Ok(mt_authority::Resolution::ValidateStores(_)) => Some(
-                    mt_authority::AccessFault::Boundary(mt_authority::Violation::Context),
-                ),
+                // Neither the destination of a lease nor a shared region (ADR-019 J.4) may
+                // hold a `Context`.
+                Ok(
+                    mt_authority::Resolution::ValidateStores(_) | mt_authority::Resolution::Shared,
+                ) => Some(mt_authority::AccessFault::Boundary(
+                    mt_authority::Violation::Context,
+                )),
                 Err(f) => Some(f),
             };
             if let Some(f) = fault {
@@ -592,6 +605,13 @@ impl Interpreter {
             AccessFault::Boundary(violation) => {
                 (well_known_classes::BOUNDARY_VIOLATION, violation.describe())
             }
+            // ADR-019 I.1: authority present but suspended by a live ordinary grant, an
+            // `OwnershipError` every handler of that class receives (F-34.3-215). Nothing answers
+            // it before WS-A9.1.
+            AccessFault::Suspended => (
+                well_known_classes::ACCESS_SUSPENDED,
+                "a live grant suspends this access",
+            ),
         };
         self.signal_well_known(heap, process, position, message, completion)
     }
@@ -720,6 +740,7 @@ impl Interpreter {
             len: record.instance_size as usize + indexed,
             alloc_class: mt_core::AllocationClass::Application,
             runtime: false,
+            outside_attempt: false,
         };
         self.alloc(heap, process, request)
     }
@@ -747,6 +768,7 @@ impl Interpreter {
             len: record.instance_size as usize + indexed,
             alloc_class: mt_core::AllocationClass::Application,
             runtime: true,
+            outside_attempt: false,
         };
         self.alloc(heap, process, request)
     }

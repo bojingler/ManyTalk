@@ -295,6 +295,11 @@ fn small(v: i64) -> Oop {
     Oop::small_integer(v).expect("fits")
 }
 
+/// The OREC of a fresh binding: `Unlocked(0)` (layout version 7; ADR-019 A.2).
+fn unlocked_orec() -> Oop {
+    small(global_binding::OREC_UNLOCKED_ZERO)
+}
+
 /// The SmallIntegers of a log.
 pub fn ints(log: &[Oop]) -> Vec<i64> {
     log.iter()
@@ -697,6 +702,8 @@ impl World {
         );
         let key = self.intern(name);
         self.set_h(binding, global_binding::KEY, key);
+        // The inline orec starts Unlocked(0) (layout version 7; ADR-019 A.2).
+        self.set(binding, global_binding::OREC, unlocked_orec());
         let table = self.globals_table;
         let keys = self.heap.slot(self.oop(table), globals_table::KEYS);
         let bindings = self.heap.slot(self.oop(table), globals_table::BINDINGS);
@@ -970,6 +977,7 @@ impl World {
                 );
                 let key = self.intern(name);
                 self.set_h(binding, global_binding::KEY, key);
+                self.set(binding, global_binding::OREC, unlocked_orec());
                 let old_len = if vars == nil { 0 } else { self.heap.len(vars) };
                 let grown = self.table(old_len + 1);
                 for i in 0..old_len {

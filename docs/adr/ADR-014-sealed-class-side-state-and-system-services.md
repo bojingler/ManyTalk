@@ -406,3 +406,28 @@ Timing: M5's design round decides the transactional questions of items 2 and 3; 
 built with the main corpus work (roadmap M7); item 4 follows M5 if its measurement pays; item 5
 comes with the compatibility parcel (M10).
 
+## Amendment (ADR-019: services, `var` bindings and the amendment's items inside transactions, 2026-10-20)
+
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20 as
+proposed) answers this record's open question on services and gives the amendment above its
+transactional rules:
+
+- **Services inside transactions** (ADR-019 H.4, its question 8): every service protocol stays
+  refused inside a transaction except through one deferred-effect protocol, `Transaction
+  afterCommit: aBlock`; `TranscriptStream` defers through it, so `Transcript` output appears
+  exactly when and if the transaction commits.
+- **Items 2 and 3** (ADR-019 K, its question 5): a `once` binding's first store publishes with the
+  transaction through a transactional read of the unbound binding; a bound `once` binding is read
+  with an acquire load, not item 2's plain load — the acquire makes the winner's earlier writes
+  visible to a reader on another worker (K.1). `SharedCache` lookups inside an attempt are
+  transactional reads of their bucket, and its fills are deferred to the commit through
+  `afterCommit:` (K.2).
+- **`var` bindings are fully transactional** (ADR-019 D.7): a `var` class variable is a shared
+  location of region 0 under its binding's own orec, ordinary and transactional accesses alike;
+  sealed bindings stay immutable and untracked, and rebinding one stays code modification, refused
+  in attempts.
+
+*Built in slice M5.0 (2026-10-20; ADR-019 "Implementation notes (M5.0)"):* every binding gains the
+`OREC` slot of layout version 7, `Unlocked(0)` at creation — a sealed binding's is never read —,
+and `Transaction afterCommit:` exists in the corpus over a primitive that fails into its body until
+WS-T1.3. `var` bindings come under their orec with WS-T2.2.

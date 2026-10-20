@@ -51,7 +51,15 @@
 //!   accepts the owner's cancellation itself ([`Cancellation::accept_in_join`]) when the owner
 //!   was unmasked as it began. A child's admission secures a tag credit ([`Process::tag_credit`],
 //!   ADR-018 D.2, G.3).
+//! - **Transactions** (ADR-019 A.4; §16–18; slice M5.0 declares, the streams build): a process
+//!   inside a transaction carries its attempt record ([`Process::attempt`], the module
+//!   [`attempt`]) beside [`Process::txn`], the one-load test, and keeps the receiving domain's
+//!   reserved `TransactionFailure` ([`Process::reserved_failure`], L.7); both are traced with the
+//!   process. A transaction's boundary is [`Marker::AbortBoundary`] on a
+//!   [`NativeKind::AtomicBoundary`] frame in [`AtomicPhase::Body`]; a queued waiting access
+//!   holds an [`NativeKind::AccessWait`] frame and parks on [`WaitReason::Access`] (I.2).
 
+pub mod attempt;
 mod frame;
 
 use std::sync::Arc;
@@ -59,14 +67,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use mt_authority::AuthorityContext;
 use mt_core::{
-    ActorId, AttemptId, CheckpointId, ChildIdx, Deadline, EndpointIdx, LeaseIdx, Oop, ScopeIdx,
-    ServiceId,
+    AccessWaitIdx, ActorId, AttemptId, CheckpointId, ChildIdx, Deadline, EndpointIdx, LeaseIdx,
+    Oop, ScopeIdx, ServiceId,
 };
 use mt_heap::Roots;
 
+pub use attempt::{Attempt, RetryWait};
 pub use frame::{
-    ExitTransfer, FaultCompletion, Frame, FrameKind, FrameRef, Marker, NativeKind, Pending,
-    ScopePhase, TempLocation, Termination,
+    AtomicPhase, ExitTransfer, FaultCompletion, Frame, FrameKind, FrameRef, Marker, NativeKind,
+    Pending, ScopePhase, TempLocation, Termination,
 };
 pub use mt_ledger::{MessageKind, WaitList};
 
@@ -114,11 +123,17 @@ pub enum WaitReason {
     /// reference mode advances to it when nothing else can run, the monotonic one passes it in
     /// real time (B.3; `mt_sched::Clock`).
     Sleep(Deadline),
+    /// A waiting shared-storage access (`awaitAt:`, `awaitAt:put:`) queued under a suspending
+    /// ordinary grant (§4.14.2; ADR-019 A.4, I.2), or an external access waiting on a
+    /// transaction-local grant (§4.16.6, F.3): a managed wait and a cancellation point, kind
+    /// `#access`. Declared by slice M5.0; WS-A9.2 and A9.3 park on it.
+    Access(AccessWaitIdx),
 }
 
 impl WaitReason {
     /// The logical kind of the wait, as `diag.processes` reports it ("waiting on a future"):
-    /// `future`, `claim`, `lease`, `scope`, `mailbox`, `checkpoint`, `service` or `sleep`.
+    /// `future`, `claim`, `lease`, `scope`, `mailbox`, `checkpoint`, `service`, `sleep` or
+    /// `access`.
     pub const fn kind(self) -> &'static str {
         match self {
             WaitReason::Future(_) => "future",
@@ -129,6 +144,7 @@ impl WaitReason {
             WaitReason::Checkpoint(_) => "checkpoint",
             WaitReason::Service(_) => "service",
             WaitReason::Sleep(_) => "sleep",
+            WaitReason::Access(_) => "access",
         }
     }
 }
@@ -299,8 +315,20 @@ pub struct Process {
     pub proc_local: Vec<(Oop, Oop)>,
     /// Active handler activations, innermost last.
     pub handlers: Vec<HandlerActivation>,
-    /// The transaction attempt the process runs in (`None` outside transactions; M5).
+    /// The id of the attempt the process runs in (`None` outside transactions): the one-load
+    /// test of a transaction (ADR-019 A.4), equal to [`attempt`](Self::attempt)'s id while there
+    /// is one.
     pub txn: Option<AttemptId>,
+    /// The record of the attempt the process runs in (ADR-019 B.3; [`attempt::Attempt`]): boxed,
+    /// it moves with the process between workers (H1) and is traced with it; `None` outside
+    /// transactions. Nothing creates one before WS-T1.1.
+    pub attempt: Option<Box<Attempt>>,
+    /// The receiving domain's `TransactionFailure` the process reserved at an attempt's entry
+    /// (ADR-019 L.7; §27.6.4, §19.11.11): allocated with `Interpreter::runtime_tag`'s tag outside
+    /// any attempt, filled without allocating when an export cannot allocate, kept for the next
+    /// entry in the same receiving domain while unused; `Oop::NULL` when none is held. A root
+    /// while held.
+    pub reserved_failure: Oop,
     /// The attempt epoch stamped on new frames (ADR-006 hook 3).
     pub epoch: u64,
     /// Interpreter steps executed (diagnostics).
@@ -367,6 +395,8 @@ impl Process {
             proc_local: Vec::new(),
             handlers: Vec::new(),
             txn: None,
+            attempt: None,
+            reserved_failure: Oop::NULL,
             epoch: 0,
             steps: 0,
             priority: 1,
@@ -407,6 +437,8 @@ impl Process {
             proc_local: _,
             handlers: _,
             txn,
+            attempt,
+            reserved_failure,
             epoch,
             steps,
             priority,
@@ -427,6 +459,8 @@ impl Process {
         *state = ProcessState::Runnable;
         *own_authority = authority;
         *txn = None;
+        *attempt = None;
+        *reserved_failure = Oop::NULL;
         *epoch = 0;
         *steps = 0;
         *priority = 1;
@@ -454,6 +488,9 @@ impl Process {
         self.handlers.clear();
         self.object = Oop::NULL;
         self.reserved_exhaustion = Oop::NULL;
+        // No attempt outlives its process (ADR-019 B.7); the reservation goes with it.
+        self.attempt = None;
+        self.reserved_failure = Oop::NULL;
         self.state = ProcessState::Runnable;
     }
 
@@ -753,6 +790,13 @@ impl Roots for Process {
         if !self.reserved_exhaustion.is_null() {
             visitor(&mut self.reserved_exhaustion);
         }
+        // ADR-019 M: the attempt record with its logs and copies, and the reserved failure.
+        if let Some(attempt) = &mut self.attempt {
+            attempt.trace(visitor);
+        }
+        if !self.reserved_failure.is_null() {
+            visitor(&mut self.reserved_failure);
+        }
         if let ProcessState::Finished(v) = &mut self.state {
             visitor(v);
         }
@@ -982,6 +1026,7 @@ mod tests {
             WaitReason::Checkpoint(CheckpointId(0)),
             WaitReason::Service(ServiceId(0)),
             WaitReason::Sleep(Deadline(0)),
+            WaitReason::Access(AccessWaitIdx::new(0, 0)),
         ]
         .iter()
         .map(|r| r.kind())
@@ -996,7 +1041,8 @@ mod tests {
                 "mailbox",
                 "checkpoint",
                 "service",
-                "sleep"
+                "sleep",
+                "access"
             ]
         );
         let mut waiters = WaitList::new();
@@ -1095,6 +1141,99 @@ mod tests {
         p.trace(&mut |o| seen.push(*o));
         assert_eq!(seen.len(), without + 1);
         assert!(seen.contains(&Oop::small_integer(42).unwrap()));
+    }
+
+    #[test]
+    fn an_attempt_record_and_a_reserved_failure_are_roots_while_held() {
+        // ADR-019 M (slice M5.0): the record is traced with its process, and so is the reserved
+        // TransactionFailure; a re-armed or emptied process holds neither.
+        let mut p = process();
+        let mut before = 0;
+        p.trace(&mut |_| before += 1);
+        let checkpoint = attempt::EntryCheckpoint {
+            name: int(30),
+            ..Default::default()
+        };
+        let mut record = Attempt::new(
+            AttemptId(1),
+            FrameRef {
+                index: 0,
+                generation: 1,
+            },
+            1,
+            0,
+            0,
+            checkpoint,
+        );
+        record.after_commit.push(int(31));
+        p.attempt = Some(Box::new(record));
+        p.txn = Some(AttemptId(1));
+        p.reserved_failure = int(32);
+        let mut seen = Vec::new();
+        p.trace(&mut |o| seen.push(*o));
+        assert_eq!(seen.len(), before + 3);
+        assert!([int(30), int(31), int(32)].iter().all(|o| seen.contains(o)));
+        p.empty();
+        assert!(p.attempt.is_none() && p.reserved_failure.is_null());
+        p.attempt = Some(Box::new(Attempt::new(
+            AttemptId(2),
+            FrameRef {
+                index: 0,
+                generation: 1,
+            },
+            1,
+            0,
+            0,
+            attempt::EntryCheckpoint::default(),
+        )));
+        p.rearm(
+            5,
+            Oop::NULL,
+            AuthorityContext::new(5, RegionId(1), SubdivisionId(3)),
+        );
+        assert_eq!((p.txn, p.attempt.is_none()), (None, true));
+    }
+
+    #[test]
+    fn the_transaction_frames_trace_what_they_hold() {
+        // ADR-019 A.4: an exiting boundary holds its pending transfer, a retrying one its
+        // storage; a queued access holds ids only. Neither variant grows a frame.
+        let mut exit = NativeKind::AtomicBoundary {
+            phase: AtomicPhase::Exit {
+                transfer: ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(int(
+                    40,
+                )))),
+            },
+        };
+        let mut retry = NativeKind::AtomicBoundary {
+            phase: AtomicPhase::Retry {
+                wait: RetryWait::Grants(int(41)),
+            },
+        };
+        let mut wait = NativeKind::AccessWait {
+            queue: AccessWaitIdx::new(1, 2),
+            ticket: 3,
+        };
+        let mut seen = Vec::new();
+        for kind in [&mut exit, &mut retry, &mut wait] {
+            kind.trace(&mut |o| seen.push(*o));
+        }
+        assert_eq!(seen, [int(40), int(41)]);
+        let mut body = NativeKind::AtomicBoundary {
+            phase: AtomicPhase::Body,
+        };
+        body.trace(&mut |_| panic!("a running body's frame holds no oop of its own"));
+        assert_eq!(
+            std::mem::size_of::<NativeKind>(),
+            48,
+            "the new kinds fit the largest existing one (ScopeExit)"
+        );
+        // The boundary marker drops without a hook, like a scope's body.
+        let mut p = process();
+        p.push_native_fresh(body, Marker::AbortBoundary, int(1));
+        p.push_native_fresh(wait, Marker::RuntimeCleanup, int(2));
+        p.drop_all_frames();
+        assert_eq!(p.cancel.mask_depth, 0);
     }
 
     #[test]

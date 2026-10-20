@@ -29,3 +29,6 @@ mt-boot = { path = "../mt-boot" }
 # The kernel-image tests boot the corpus, whose class-side initialisers use the facility
 # primitives (ADR-011 E); a dev-dependency cycle is permitted by cargo.
 mt-facilities = { path = "../mt-facilities" }
+# The primitive contract test checks the registry `manytalk` assembles, whose last table is the
+# transactions' (ADR-019 A.7); the same permitted cycle.
+mt-tx = { path = "../mt-tx" }

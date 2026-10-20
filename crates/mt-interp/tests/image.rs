@@ -362,7 +362,8 @@ fn run_case(s: &mut Session, class: Oop, selector: &str) -> Outcome {
                 return Outcome::Raised(format!("{class_name}: {message}"));
             }
             Step::Terminated(t) => return Outcome::Raised(format!("{t:?}")),
-            Step::Yield => {}
+            // `Interpreter::step` absorbs a mode switch (ADR-019 C.1): never answered here.
+            Step::Yield | Step::ModeSwitch => {}
             // A process stepped outside the scheduler cannot be woken: a park is a fatal
             // outcome here (the suites below never park; the executor tests cover waits).
             Step::Parked(reason) => {

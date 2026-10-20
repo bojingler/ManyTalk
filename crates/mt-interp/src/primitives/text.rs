@@ -2,7 +2,7 @@
 //! characters").
 
 use mt_authority::{
-    Access, AccessFault, Denied, Trusted, read_bytes, resolve_object, write_byte_trusted,
+    Access, AccessFault, Denied, Plain, Trusted, read_bytes, resolve_object, write_byte_trusted,
     write_slot_resolving,
 };
 use mt_core::Tag;
@@ -41,7 +41,13 @@ fn app_bytes_in<'h>(
     oop: Oop,
 ) -> Result<&'h [u8], AccessFault> {
     for _ in 0..2 {
-        match read_bytes(&interp.authority, &mut process.authority, heap, oop) {
+        match read_bytes(
+            &mut Plain,
+            &interp.authority,
+            &mut process.authority,
+            heap,
+            oop,
+        ) {
             Ok(b) => return Ok(b),
             Err(Denied::Retry) => continue,
             Err(Denied::Fault(f)) => return Err(f),
@@ -332,6 +338,7 @@ fn append_to_builder(
                 .map_err(|_| VmError::Layout("buffer copy"))?;
         }
         if let Err(f) = write_slot_resolving(
+            &mut Plain,
             &interp.authority,
             &mut process.authority,
             heap,
@@ -356,6 +363,7 @@ fn append_to_builder(
         (sb::PLACEHOLDER_CHARACTER_COUNT, small(chars_before + chars)),
     ] {
         write_slot_resolving(
+            &mut Plain,
             &interp.authority,
             &mut process.authority,
             heap,

@@ -1,7 +1,7 @@
 //! Objects, reflection, behaviours and values (`corpus/PRIMITIVES.md` "Objects and reflection",
 //! "Values").
 
-use mt_authority::{AccessFault, read_slot_resolving, write_slot_resolving};
+use mt_authority::{AccessFault, Plain, read_slot_resolving, write_slot_resolving};
 use mt_bytecode::layout::method;
 use mt_core::layout::{
     class_object, global_binding, method_dictionary, special_objects, well_known_classes,
@@ -160,6 +160,7 @@ pub fn inst_var_at(
         return Ok(PrimResult::Fail);
     }
     match read_slot_resolving(
+        &mut Plain,
         &interp.authority,
         &mut process.authority,
         heap,
@@ -188,6 +189,7 @@ pub fn inst_var_at_put(
         return Ok(PrimResult::Fail);
     }
     match write_slot_resolving(
+        &mut Plain,
         &interp.authority,
         &mut process.authority,
         heap,
@@ -236,15 +238,26 @@ pub fn basic_at(
     }
     let i = index as usize - 1;
     let result = match heap.format(receiver) {
-        Format::Bytes => {
-            mt_authority::read_byte(&interp.authority, &mut process.authority, heap, receiver, i)
-                .map(|b| small(i64::from(b)))
-        }
-        Format::Words => {
-            mt_authority::read_word(&interp.authority, &mut process.authority, heap, receiver, i)
-                .map(|w| Oop::small_integer(w as i64).unwrap_or(Oop::NULL))
-        }
+        Format::Bytes => mt_authority::read_byte(
+            &mut Plain,
+            &interp.authority,
+            &mut process.authority,
+            heap,
+            receiver,
+            i,
+        )
+        .map(|b| small(i64::from(b))),
+        Format::Words => mt_authority::read_word(
+            &mut Plain,
+            &interp.authority,
+            &mut process.authority,
+            heap,
+            receiver,
+            i,
+        )
+        .map(|w| Oop::small_integer(w as i64).unwrap_or(Oop::NULL)),
         _ => mt_authority::read_slot(
+            &mut Plain,
             &interp.authority,
             &mut process.authority,
             heap,
@@ -283,6 +296,7 @@ pub fn basic_at_put(
     let result = match heap.format(receiver) {
         Format::Bytes => match value.small_integer_value() {
             Some(b @ 0..=255) => mt_authority::write_byte(
+                &mut Plain,
                 &interp.authority,
                 &mut process.authority,
                 heap,
@@ -294,6 +308,7 @@ pub fn basic_at_put(
         },
         Format::Words => match value.small_integer_value() {
             Some(w) if w >= 0 => mt_authority::write_word(
+                &mut Plain,
                 &interp.authority,
                 &mut process.authority,
                 heap,
@@ -304,6 +319,7 @@ pub fn basic_at_put(
             _ => return Ok(PrimResult::Fail),
         },
         _ => mt_authority::write_slot(
+            &mut Plain,
             &interp.authority,
             &mut process.authority,
             heap,

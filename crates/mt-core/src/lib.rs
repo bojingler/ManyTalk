@@ -12,7 +12,12 @@
 //! settlement guard ([`NoAllocZone`], §27.6.8) and the runtime layouts of the concurrency
 //! facilities (`layout`); ADR-018 A.1–A.3 the structured-execution vocabulary of M4.0 — the
 //! 48-bit [`Pid`], [`LeaseIdx`], [`ScopeIdx`], the layouts of task scopes, scoped results, child
-//! authorities, leases, requests and structured failures, and the fault operations of M4.
+//! authorities, leases, requests and structured failures, and the fault operations of M4; ADR-019
+//! A.1–A.3 the transaction vocabulary of M5.0 — what an [`AttemptId`] names (§16.5: one attempt,
+//! a retry taking a fresh id), [`AccessWaitIdx`] (§4.14.2), runtime layout version 7 with the
+//! `transaction_failure` and `shared_region` layouts, the `OREC` slot of every global binding
+//! (§3.3–3.4, §4.9.1) and the well-known classes 73–75, and the fault operations `AttemptEntry`,
+//! `FailureReconstruct` and `SharedRegionCreate` (§27.6.10).
 //!
 //! # Invariants maintained
 //!
@@ -25,8 +30,9 @@
 //! - An [`ObjectId`] is a 48-bit counter value plus 16 reserved high bits that are stored and
 //!   returned verbatim and never interpreted (decision D5).
 //! - A packed record index ([`ChildIdx::pack`], [`EndpointIdx::pack`], [`ActorId::pack`],
-//!   [`LeaseIdx::pack`], [`ScopeIdx::pack`]) is a non-negative SmallInteger and unpacks to the
-//!   same slot and generation; a [`Pid`] is below 2⁴⁸ and so is a SmallInteger too.
+//!   [`LeaseIdx::pack`], [`ScopeIdx::pack`], [`AccessWaitIdx::pack`]) is a non-negative
+//!   SmallInteger and unpacks to the same slot and generation; a [`Pid`] is below 2⁴⁸ and so is a
+//!   SmallInteger too; a valid [`AttemptId`] lies in `1..2⁶⁰`, the payload of an orec.
 //!
 //! This crate performs no allocation, no I/O and no `unsafe` operations; it only names bits
 //! (the xorshift generator is integer arithmetic).
@@ -46,9 +52,9 @@ pub use categories::{
 };
 pub use header::{Branch, ClassIndex, Format, Header0, Header1, Tag};
 pub use ids::{
-    ActorId, AttemptId, CheckpointId, ChildIdx, Deadline, EndpointIdx, INDEX_HALF_BITS,
-    INDEX_HALF_MAX, INDEX_MAX, InvalidObjectId, LeaseIdx, ObjectId, Pid, PoolId, ScopeIdx,
-    ServiceId, WorkerId,
+    AccessWaitIdx, ActorId, AttemptId, CheckpointId, ChildIdx, Deadline, EndpointIdx,
+    INDEX_HALF_BITS, INDEX_HALF_MAX, INDEX_MAX, InvalidObjectId, LeaseIdx, ObjectId, Pid, PoolId,
+    ScopeIdx, ServiceId, WorkerId,
 };
 pub use no_alloc::NoAllocZone;
 pub use oop::{Oop, OopKind};

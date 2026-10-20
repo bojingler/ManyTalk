@@ -834,6 +834,62 @@ fn attempt_chunks_discard_reclaims_exactly_the_discarded_objects() {
     );
 }
 
+#[test]
+fn outside_attempt_allocations_survive_the_attempts_discard() {
+    // ADR-019 C.6 (slice M5.0): inside an open attempt — nested here — a request marked
+    // `outside_attempt` is allocated in the worker's committed frame, interleaved with the
+    // attempt's own allocations; a discard of the attempt takes the attempt's objects and leaves
+    // the others, and the committed frame's chunk goes on serving committed allocations.
+    let mut heap = heap(3, 1);
+    let mut roots = RootSet::new();
+    let alloc = |heap: &mut Heap, roots: &mut RootSet, outside: bool| -> Oop {
+        let request = AllocRequest::pointers(class(2), 1);
+        let request = if outside {
+            request.outside_attempt()
+        } else {
+            request
+        };
+        let r = heap.alloc(W0, roots, request).unwrap();
+        roots.push(r);
+        r
+    };
+    let before = alloc(&mut heap, &mut roots, false);
+    heap.begin_attempt(W0, AttemptId(1));
+    heap.begin_attempt(W0, AttemptId(2));
+    let mut inside = Vec::new();
+    let mut outside = Vec::new();
+    for i in 0..300 {
+        if i % 3 == 0 {
+            outside.push(alloc(&mut heap, &mut roots, true));
+        } else {
+            inside.push(alloc(&mut heap, &mut roots, false));
+        }
+    }
+    assert!(
+        inside
+            .iter()
+            .all(|&o| heap.attempt_of(o) == Some(AttemptId(2)))
+    );
+    assert!(outside.iter().all(|&o| heap.attempt_of(o).is_none()));
+    assert_eq!(heap.attempt_of(before), None);
+    heap.end_attempt(W0, AttemptId(2)).unwrap();
+    heap.end_attempt(W0, AttemptId(1)).unwrap();
+    heap.commit_attempt(AttemptId(2), Some(AttemptId(1)))
+        .unwrap();
+    heap.discard_attempt(AttemptId(1)).unwrap();
+    let after = alloc(&mut heap, &mut roots, false);
+    assert_eq!(heap.attempt_of(after), None);
+    let copied = heap.stats().objects_copied;
+    heap.collect(&mut [&mut roots]);
+    assert_eq!(
+        heap.stats().objects_copied - copied,
+        1 + 100 + 1,
+        "the committed objects survive, the attempt's are gone"
+    );
+    assert_eq!(roots.iter().filter(|o| o.is_null()).count(), 200);
+    assert_eq!(heap.open_attempt(), None);
+}
+
 /// A holder with several fields, each a root.
 struct Holder {
     a: Oop,

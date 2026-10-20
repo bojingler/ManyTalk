@@ -2847,9 +2847,13 @@ fn primitive_table_covers_the_corpus_contract() {
             (!name.is_empty() && !name.contains(' ')).then_some(name)
         })
         .collect();
-    // The registry `manytalk` assembles (ADR-011 C.4): the kernel table and the facilities.
-    let registry =
-        PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, mt_facilities::PRIMITIVES]);
+    // The registry `manytalk` assembles (ADR-011 C.4): the kernel table, the facilities and the
+    // transactions (ADR-019 A.7).
+    let registry = PrimitiveRegistry::with(&[
+        mt_interp::primitives::PRIMITIVES,
+        mt_facilities::PRIMITIVES,
+        mt_tx::PRIMITIVES,
+    ]);
     for name in &documented {
         assert!(
             registry.lookup(name.as_bytes()).is_some(),

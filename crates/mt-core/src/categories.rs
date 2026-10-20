@@ -287,6 +287,11 @@ impl FromStr for InjectionPoint {
 /// (F-34.3-027; harness requirement 9 of `docs/conformance.md`). M4.0 adds the operations of
 /// structured execution (ADR-018 A.3), whose call sites are D.4's: scopes, collections and
 /// reductions, sequential-lending grants, lease returns, temporary footprints and aggregates.
+/// M5.0 adds the three of transactions (ADR-019 A.3): the reporting reservation at an attempt's
+/// entry, the reconstruction after a rollback — the encoder at the abort boundary keeps
+/// [`FailureEncode`](Self::FailureEncode) — and a shared region's creation (§27.6.10 rows 1 and
+/// 3; X-27.6.10-03, F-34.3-184). Slice M5.0 declares them; the streams call them (WS-T1.1,
+/// WS-X1.1, WS-A9.4).
 ///
 /// `Any` plays two roles: as a governor's filter it matches every operation; as the operation
 /// a call site passes it means "not operation-specific" and is matched only by an `Any` filter
@@ -336,13 +341,23 @@ pub enum FaultOperation {
     TemporaryFootprint,
     /// The delivered aggregate failure of a structured operation (ADR-018 D.5; row 7).
     AggregateBuild,
+    /// The reporting reservation at an attempt's entry (ADR-019 B.4 step 1, L.7): the
+    /// receiving domain's `TransactionFailure`, `(BeforeCompoundAcceptance, Reporting,
+    /// AttemptEntry)`; a failure signals `ResourceExhausted` before any effect.
+    AttemptEntry,
+    /// The reconstruction after an attempt's rollback (ADR-019 L.4), `(DuringFailureEncoding,
+    /// Reporting, FailureReconstruct)`: the receiving domain then gets the reserved failure.
+    FailureReconstruct,
+    /// A shared region's creation (`sharedRegionCreate`, ADR-019 J.1), `(BeforeCompoundAcceptance,
+    /// Admission, SharedRegionCreate)`.
+    SharedRegionCreate,
     /// Every operation (filter), or no specific operation (call site).
     Any,
 }
 
 impl FaultOperation {
     /// Every operation, `Any` last.
-    pub const ALL: [FaultOperation; 22] = [
+    pub const ALL: [FaultOperation; 25] = [
         FaultOperation::ChildCreate,
         FaultOperation::EndpointCreate,
         FaultOperation::EscrowPublish,
@@ -364,6 +379,9 @@ impl FaultOperation {
         FaultOperation::LeaseReturn,
         FaultOperation::TemporaryFootprint,
         FaultOperation::AggregateBuild,
+        FaultOperation::AttemptEntry,
+        FaultOperation::FailureReconstruct,
+        FaultOperation::SharedRegionCreate,
         FaultOperation::Any,
     ];
 
@@ -392,6 +410,9 @@ impl FaultOperation {
             FaultOperation::LeaseReturn => "leaseReturn",
             FaultOperation::TemporaryFootprint => "temporaryFootprint",
             FaultOperation::AggregateBuild => "aggregateBuild",
+            FaultOperation::AttemptEntry => "attemptEntry",
+            FaultOperation::FailureReconstruct => "failureReconstruct",
+            FaultOperation::SharedRegionCreate => "sharedRegionCreate",
             FaultOperation::Any => "any",
         }
     }
@@ -518,8 +539,20 @@ mod tests {
             assert!(operation.matches(operation));
         }
         assert!(!FaultOperation::EscrowPublish.matches(FaultOperation::ChildCreate));
-        // ADR-018 A.3: the nine operations of structured execution, by their corpus symbols.
-        assert_eq!(FaultOperation::ALL.len(), 22);
+        // ADR-018 A.3: the nine operations of structured execution, by their corpus symbols, and
+        // ADR-019 A.3's three of transactions.
+        assert_eq!(FaultOperation::ALL.len(), 25);
+        for (symbol, operation) in [
+            ("#attemptEntry", FaultOperation::AttemptEntry),
+            ("#failureReconstruct", FaultOperation::FailureReconstruct),
+            ("#sharedRegionCreate", FaultOperation::SharedRegionCreate),
+        ] {
+            assert_eq!(symbol.parse::<FaultOperation>(), Ok(operation));
+        }
+        assert!(
+            !FaultOperation::FailureEncode.matches(FaultOperation::FailureReconstruct),
+            "the encoder and the reconstruction are told apart (X-27.6.10-03)"
+        );
         for (symbol, operation) in [
             ("#scopeRun", FaultOperation::ScopeRun),
             ("#scopeFork", FaultOperation::ScopeFork),

@@ -55,7 +55,14 @@ use crate::Format;
 /// [`allocation_lease`] handle its `KIND` (`#explicit`, `#nondelegable` or `#default`) instead of
 /// the remaining depth, and the well-known class 73, `AllocationDelegationDepthExceeded`, is gone
 /// (the last position, so no other moves).
-pub const RUNTIME_LAYOUT_VERSION: u16 = 6;
+///
+/// 7 since slice M5.0, the vocabulary of transactions (ADR-019 A.2; ADR-005 notes "runtime layout
+/// version 7"): every [`global_binding`] gains its [`global_binding::OREC`] — the inline orec of a
+/// `var` binding's `VALUE`, D.1's fallback that the stripe measurement WS-T2.0 took (a sealed
+/// binding's stays `Unlocked(0)` and is never read) —, the layouts [`transaction_failure`] and
+/// [`shared_region`] are new, and the well-known classes 73–75 are `TransactionFailure`,
+/// `AccessSuspended` and `SharedRegion` (appended, so no other moves).
+pub const RUNTIME_LAYOUT_VERSION: u16 = 7;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
@@ -252,8 +259,19 @@ pub mod well_known_classes {
     pub const NO_RESULT: usize = 71;
     /// `ScopeStateError`: a control operation on a scope in the wrong state (§10.9).
     pub const SCOPE_STATE_ERROR: usize = 72;
+    /// `TransactionFailure` (ADR-019 A.2, L.6; §19.8, §19.11.11; positions 73–75 are M5's, layout
+    /// version 7): the standardized failure of a transaction abort whose information is not
+    /// reconstructed typed, instantiated by the runtime at the abort boundary and reserved at an
+    /// attempt's entry ([`super::transaction_failure`]).
+    pub const TRANSACTION_FAILURE: usize = 73;
+    /// `AccessSuspended` (ADR-019 I.1; §4.11.3–4.11.4, §4.15.6): an `OwnershipError` for authority
+    /// present but suspended by a live ordinary grant, signalled by the runtime.
+    pub const ACCESS_SUSPENDED: usize = 74;
+    /// `SharedRegion` (ADR-019 J.1; §4.14.5): the boundary-shareable capability to allocate into a
+    /// shared region of ordinary objects ([`super::shared_region`]).
+    pub const SHARED_REGION: usize = 75;
     /// Number of well-known classes.
-    pub const COUNT: usize = 73;
+    pub const COUNT: usize = 76;
 
     /// Corpus class name at each position.
     pub const NAMES: [&str; COUNT] = [
@@ -330,6 +348,9 @@ pub mod well_known_classes {
         "ReductionFailure",
         "NoResult",
         "ScopeStateError",
+        "TransactionFailure",
+        "AccessSuspended",
+        "SharedRegion",
     ];
 }
 
@@ -432,13 +453,28 @@ pub mod method_dictionary {
 /// phase), tag 1 (read-only) once sealed — the access barrier then refuses every ordinary and
 /// reflective store with `ImmutableError`, reads stay plain loads, and only code modification
 /// (`Smalltalk at:put:`, §28.3) rebinds it.
+///
+/// Since layout version 7 (ADR-019 A.2, D.1, D.7) every binding carries
+/// [`OREC`](global_binding::OREC), the orec of its `VALUE`: a `var` binding is a shared location
+/// of region 0 whose ordinary and transactional accesses run the versioned protocol over this
+/// inline orec (§3.3–3.4, §16.3; WS-T2.2 brings them under it) — the fallback of D.1 that the
+/// stripe measurement WS-T2.0 took. A sealed binding is immutable and untracked: its orec stays
+/// `Unlocked(0)` and is never read.
 pub mod global_binding {
     /// Symbol: the variable name.
     pub const KEY: usize = 0;
     /// The current value.
     pub const VALUE: usize = 1;
+    /// SmallInteger: the orec of [`VALUE`] in the encoding of `mt_authority::shared::Orec` (two
+    /// state bits, a 60-bit payload; [`super::shared_storage_object::OREC_STATE_BITS`]) —
+    /// [`OREC_UNLOCKED_ZERO`], `Unlocked(0)`, when the binding is created, by the image builder
+    /// as by `Smalltalk at:put:`. An immediate, never a reference, so the collector ignores it.
+    pub const OREC: usize = 2;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 2;
+    pub const SLOT_COUNT: usize = 3;
+    /// The SmallInteger of [`OREC`] in a fresh binding: `Unlocked(0)`, state
+    /// [`super::shared_storage_object::OREC_UNLOCKED`] with version 0.
+    pub const OREC_UNLOCKED_ZERO: i64 = super::shared_storage_object::OREC_UNLOCKED;
 }
 
 /// The table behind `Smalltalk` (`SystemDictionary` has no instance variables).
@@ -1047,6 +1083,55 @@ pub mod structured_failure {
     pub const SLOT_COUNT: usize = 10;
 }
 
+/// `TransactionFailure` instances (ADR-019 A.2, L.6–L.7; §19.8, §19.11.11; layout version 7):
+/// the corpus `#instVars : [ 'description', 'tag', 'reason', 'minimal', 'origin' ]` after the
+/// [`exception_object`] prefix. The standardized non-resumable `Error` of a transaction abort
+/// whose information is not reconstructed typed: the runtime fills a fresh instance after the
+/// rollback (descriptive delivery, L.4) or the one the process reserved at the attempt's entry,
+/// without allocating (exhaustion, L.7). It retains no hidden reference (§19.8).
+pub mod transaction_failure {
+    /// `messageText` (the [`super::exception_object`] prefix): the tag's name.
+    pub const MESSAGE_TEXT: usize = super::exception_object::MESSAGE_TEXT;
+    /// `signalContext`.
+    pub const SIGNAL_CONTEXT: usize = super::exception_object::SIGNAL_CONTEXT;
+    /// `cause`.
+    pub const CAUSE: usize = super::exception_object::CAUSE;
+    /// The `FailureDescription` the export produced (the tag, the explicitly converted payloads,
+    /// `isOmitted`, `isTruncated`, the bounded causes), or `nil` under exhaustion.
+    pub const DESCRIPTION: usize = 3;
+    /// The tag Symbol (the schema's tag, or the original class name), or `nil`.
+    pub const TAG: usize = 4;
+    /// Symbol: `#descriptive`, `#unsupported`, `#encodingExhaustion` or
+    /// `#reconstructionExhaustion` (L.6).
+    pub const REASON: usize = 5;
+    /// The packed `MinimalFailure` (a SmallInteger, §27.6.4) under exhaustion, or `nil`.
+    pub const MINIMAL: usize = 6;
+    /// Symbol: `#error` when the exception that crossed was an `Error`, `#nonError` otherwise —
+    /// decided by a class test, since extraction runs no application method (L.6).
+    pub const ORIGIN: usize = 7;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 8;
+}
+
+/// A `SharedRegion` (ADR-019 A.2, J.1; §4.14.5; layout version 7): the boundary-shareable
+/// capability to allocate into a shared region of ordinary objects — any holder may select it for
+/// allocation — holding the region's owner-bound management capability, which `control` answers
+/// to the managing principal only. Runtime-protected (the corpus declares no instance variables);
+/// the `sharedRegion*` primitives reach the slots. No image carries one (J.8).
+pub mod shared_region {
+    /// SmallInteger: the `RegionId` of the region, of domain `Shared`.
+    pub const REGION: usize = 0;
+    /// The `RegionDescriptor` of the region.
+    pub const DESCRIPTOR: usize = 1;
+    /// SmallInteger: the pid of the managing principal (the creating process, or its actor's
+    /// turn).
+    pub const MANAGER: usize = 2;
+    /// The `RegionControl` of the region (owner-bound, J.6).
+    pub const CONTROL: usize = 3;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 4;
+}
+
 /// A `Task` (ADR-011 C.2; §8.11.3, §8.11.5–8.11.6): the owner-bound control handle of an
 /// independent child; every use checks [`task_object::PRINCIPAL`] against the active process and fails with
 /// `OwnershipError` otherwise, and a boundary rejects it (ADR-011 C.5). Runtime-protected, no
@@ -1489,8 +1574,13 @@ mod tests {
         assert_eq!(NAMES[BORROW_LEASE], "BorrowLease");
         assert_eq!(NAMES[STRUCTURED_FAILURE], "StructuredFailure");
         assert_eq!(NAMES[SCOPE_STATE_ERROR], "ScopeStateError");
-        // Layout version 6 dropped the last one, AllocationDelegationDepthExceeded.
-        assert_eq!(COUNT, 73);
+        // Layout version 6 dropped the last one, AllocationDelegationDepthExceeded, and version 7
+        // appended ADR-019's three in its place and after it.
+        assert_eq!(TRANSACTION_FAILURE, 73);
+        assert_eq!(NAMES[TRANSACTION_FAILURE], "TransactionFailure");
+        assert_eq!(NAMES[ACCESS_SUSPENDED], "AccessSuspended");
+        assert_eq!(NAMES[SHARED_REGION], "SharedRegion");
+        assert_eq!(COUNT, 76);
         let mut sorted = NAMES.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
@@ -1791,10 +1881,69 @@ mod tests {
     fn layout_version_6_drops_the_redelegation_depth() {
         // ADR-018 A9.3–A9.4 (slice A9): the depth slots now hold a request's mode and a lease
         // handle's kind, and the depth's exception class is no longer well known.
-        assert_eq!(RUNTIME_LAYOUT_VERSION, 6);
-        assert_eq!(well_known_classes::COUNT, 73);
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 6) };
         assert_eq!(allocation_request::MODE, 2);
         assert_eq!(allocation_lease::KIND, 4);
+    }
+
+    #[test]
+    fn layout_version_7_adds_transactions() {
+        // ADR-019 A.2 (slice M5.0): every binding carries the inline orec of its VALUE (D.1's
+        // fallback, WS-T2.0), which starts Unlocked(0); a TransactionFailure is the exception
+        // prefix, then its five fields; a SharedRegion is four runtime-protected slots; the
+        // well-known classes 73-75 follow ScopeStateError.
+        assert_eq!(RUNTIME_LAYOUT_VERSION, 7);
+        assert_eq!(well_known_classes::COUNT, 76);
+        assert_eq!(
+            well_known_classes::TRANSACTION_FAILURE,
+            well_known_classes::SCOPE_STATE_ERROR + 1
+        );
+        distinct(
+            &[
+                global_binding::KEY,
+                global_binding::VALUE,
+                global_binding::OREC,
+            ],
+            global_binding::SLOT_COUNT,
+        );
+        assert_eq!(global_binding::OREC, global_binding::VALUE + 1);
+        assert_eq!(
+            global_binding::OREC_UNLOCKED_ZERO,
+            0,
+            "Unlocked(0) is the SmallInteger 0"
+        );
+        use transaction_failure as tf;
+        distinct(
+            &[
+                tf::MESSAGE_TEXT,
+                tf::SIGNAL_CONTEXT,
+                tf::CAUSE,
+                tf::DESCRIPTION,
+                tf::TAG,
+                tf::REASON,
+                tf::MINIMAL,
+                tf::ORIGIN,
+            ],
+            tf::SLOT_COUNT,
+        );
+        assert_eq!(
+            [tf::MESSAGE_TEXT, tf::SIGNAL_CONTEXT, tf::CAUSE],
+            [
+                exception_object::MESSAGE_TEXT,
+                exception_object::SIGNAL_CONTEXT,
+                exception_object::CAUSE
+            ],
+            "the exception prefix"
+        );
+        distinct(
+            &[
+                shared_region::REGION,
+                shared_region::DESCRIPTOR,
+                shared_region::MANAGER,
+                shared_region::CONTROL,
+            ],
+            shared_region::SLOT_COUNT,
+        );
     }
 
     #[test]

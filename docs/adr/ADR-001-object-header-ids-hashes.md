@@ -234,3 +234,16 @@ domain. No header word or format changes; what changes is what the runtime answe
   which fixed `(1/3) > 0.3333333333333333`, `Float infinity > (2 raisedTo: 2000)` and
   `Float nan <= Float nan`.
 
+## Amendment (ADR-019: transactions, 2026-10-20)
+
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20)
+changes no header word: H0 bits 6–7 stay reserved, and the striped orecs of every shared location
+but a `SharedStorage` cell and a `var` binding's `VALUE` are keyed on `IDENT_HASH` (ADR-019 D.1):
+the hash is fixed at allocation and address-independent, so a stripe survives collections and
+saves and a read-set entry for it holds no oop. A hash observed inside an attempt is definitive
+(ADR-019 C.7): the object keeps it after the commit, and a discarded object takes it away.
+
+*Built in slice M5.0 (2026-10-20; ADR-019 "Implementation notes (M5.0)"):* the stripe table
+(`mt_authority::orecs::StripeTable`) indexes an orec as `mix(IDENT_HASH, unit) mod 2ᵏ`, Knuth's
+multiplicative hash of the identity hash plus the slot or 64-bit unit; nothing uses it before
+WS-T2.2. Runtime layout version 7 adds no header bit.

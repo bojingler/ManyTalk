@@ -430,3 +430,18 @@ data leaves the image beyond the compiler's own messages about the client's sour
 `evaluationFailed` text is now the exception's class name and message text
 (`ToolSession >> failureText:`) rather than `description`, which for most exceptions is the class
 name alone.
+
+## Amendment (ADR-019 N: the provisional attempts view, 2026-10-20)
+
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20)
+adds `diag.attempts` to the diagnostics namespace: it answers `RuntimeDiagnostics attempts` — the
+live attempts with their pid, process name, retries, state, wait kind and log sizes; counts and
+pids, never contents — and `<mt-processes>` gains a section *Provisional attempts* under the badge
+*diagnostics*, rendered generically like `diag.grants` (ADR-018 K). `lifecycle.*` shows no attempt
+and, from M6, no transaction-local grant (§4.16.7's second treatment). `lifecycle.regions` lists
+shared regions and `diag.waitChains` shows `#access` edges (ADR-019 J.9, I.4).
+`tools/browser_check.py --attempts` checks the view against a throw-away server.
+
+*Built in slice M5.0 (2026-10-20; ADR-019 "Implementation notes (M5.0)"):* the corpus side's
+entry, `RuntimeDiagnostics class >> attempts` over the primitive `attemptsSnapshot`, registered
+failing into its body until WS-T1.3; the protocol's operations and the view are WS-E6's.

@@ -51,7 +51,12 @@
 //!   makes a chunk's objects unreachable for the next collection and references into discarded
 //!   chunks are cleared to `nil` (counted in [`GcStats::discarded_refs_cleared`]). A worker's
 //!   current chunk top is private between safepoints and published at every safepoint, refill
-//!   and detach, so the table is exact whenever the world is stopped.
+//!   and detach, so the table is exact whenever the world is stopped. A request marked
+//!   [`AllocRequest::outside_attempt`] (slice M5.0; ADR-019 C.6) draws from the worker's
+//!   committed frame, the bottom of its attempt stack, whatever attempt is open: what the runtime
+//!   allocates inside an attempt for later than it (an interned Symbol, the `Context` of an
+//!   older frame, the reserved `TransactionFailure`, an export's description, §16.1, §17.2,
+//!   §19.9) is committed state from its allocation on.
 //! - **Nothing moves outside a round of the handshake.** A collection is led by the worker whose
 //!   allocation found the space above the threshold (or by [`Heap::collect`]); every other
 //!   worker is parked or held with its roots lent before anything is copied (`handshake`).

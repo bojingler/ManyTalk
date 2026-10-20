@@ -413,7 +413,7 @@ fn run_spawned(session: &mut Session, pid: Pid, deadline: Option<Instant>) -> (S
                 live_processes(session)
             ),
         ),
-        Ok(Outcome::Step(Step::Continue | Step::Yield | Step::Parked(_))) => {
+        Ok(Outcome::Step(Step::Continue | Step::Yield | Step::Parked(_) | Step::ModeSwitch)) => {
             unreachable!("the executor runs through these")
         }
         Err(error) => (Status::Error, format!("cannot send runCase: {error}")),

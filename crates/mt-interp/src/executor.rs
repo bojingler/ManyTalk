@@ -647,7 +647,9 @@ impl<'vm> Executor<'vm> {
     /// producer preferred (helping, B.5) —, or settled.
     fn end_run(&mut self, pid: Pid, process: Box<Process>, step: Step) {
         match step {
-            Step::Continue | Step::Yield => self.sched.requeue(pid, process),
+            // `run_for` absorbs a mode switch (ADR-019 C.1); were one to reach here, the process
+            // would go on from its next instruction like after a yield.
+            Step::Continue | Step::Yield | Step::ModeSwitch => self.sched.requeue(pid, process),
             Step::Parked(reason) => {
                 // Helping (B.5): run the awaited producer next when it is runnable.
                 let ledger = Arc::clone(&self.interp.ledger);
@@ -1084,9 +1086,12 @@ impl<'vm> Executor<'vm> {
             Step::Terminated(Termination::Cancelled) => {
                 Assembled::Settled(self.cancellation_description(process))
             }
-            Step::Error(_) | Step::Continue | Step::Yield | Step::Parked(_) => Assembled::Settled(
-                Settled::Failed(Oop::NULL, MinimalFailure::new(Reason::VmFault, origin)),
-            ),
+            Step::Error(_) | Step::Continue | Step::Yield | Step::Parked(_) | Step::ModeSwitch => {
+                Assembled::Settled(Settled::Failed(
+                    Oop::NULL,
+                    MinimalFailure::new(Reason::VmFault, origin),
+                ))
+            }
         }
     }
 

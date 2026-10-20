@@ -134,7 +134,7 @@ pub fn run(args: &RunArgs) -> ExitCode {
             eprintln!("manytalk run: timeout");
             ExitCode::from(1)
         }
-        Outcome::Step(Step::Continue | Step::Yield | Step::Parked(_)) => {
+        Outcome::Step(Step::Continue | Step::Yield | Step::Parked(_) | Step::ModeSwitch) => {
             unreachable!("the executor runs through these")
         }
     };

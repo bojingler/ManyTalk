@@ -28,7 +28,8 @@
 //! band, the wake order and the yield at an unscripted checkpoint are drawn from the seed, so
 //! a run replays from it; `--band-weights`, `--ledger-children`, `--ledger-endpoints`,
 //! `--ledger-actors`, `--ledger-leases` and `--ledger-aggregates` configure the scheduler and the
-//! ledger ([`RuntimeOptions`]).
+//! ledger ([`RuntimeOptions`]), and `--orec-stripes` the session's striped orec table (ADR-019
+//! D.1), which the session installs in the authority tables before anything runs.
 //!
 //! # The clock (ADR-011 notes "WS-K3")
 //!
@@ -123,6 +124,10 @@ pub struct RuntimeOptions {
     /// `--secondary-pool N`: a secondary pool (ADR-011 H.1, §6.6) with N worker threads of its
     /// own under the parallel executor; the reference executor's one worker serves it too.
     pub secondary_pool: Option<u32>,
+    /// `--orec-stripes N`: the size of the session's striped orec table (ADR-019 D.1), a power
+    /// of two between 16 and 2²⁸, default 2¹⁸ (`mt_authority::StripeTable::DEFAULT_STRIPES`).
+    /// Allocated when the session is wired; no access uses it before WS-T2.2.
+    pub orec_stripes: usize,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
     /// of `manytalk build`: a test device, deterministic), the monotonic clock for `manytalk
@@ -142,6 +147,7 @@ impl Default for RuntimeOptions {
             capacities: Capacities::default(),
             quantum: DEFAULT_QUANTUM,
             secondary_pool: None,
+            orec_stripes: mt_authority::StripeTable::DEFAULT_STRIPES,
             clock: Clock::Virtual,
         }
     }
@@ -225,9 +231,14 @@ impl Drop for WorkerPool {
 
 /// The primitive registry of this binary (ADR-011 C.4): the interpreter's kernel table first,
 /// then the facilities' table (`mt-facilities`: shared storage, transfer units, boundary
-/// assessment, failure publication).
+/// assessment, failure publication, actors, structured execution, shared regions), then the
+/// transactions' (`mt-tx`, ADR-019 A.7).
 pub fn primitive_registry() -> PrimitiveRegistry {
-    PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, mt_facilities::PRIMITIVES])
+    PrimitiveRegistry::with(&[
+        mt_interp::primitives::PRIMITIVES,
+        mt_facilities::PRIMITIVES,
+        mt_tx::PRIMITIVES,
+    ])
 }
 
 /// The primitive table of this binary as the planner and compiler want it.
@@ -384,6 +395,12 @@ impl Session {
         let mut interp = Interpreter::new(&heap);
         interp.set_registry(primitive_registry());
         mt_facilities::install(&mut interp);
+        mt_tx::install(&mut interp);
+        // The session's striped orecs (ADR-019 D.1), before anything runs; `--orec-stripes` was
+        // checked when it was parsed.
+        let stripes = mt_authority::StripeTable::new(options.orec_stripes)
+            .unwrap_or_else(|_| mt_authority::StripeTable::default());
+        let _ = interp.authority.set_stripes(stripes);
         interp.set_scheduler(Arc::clone(&sched));
         interp.set_ledger(Arc::clone(&ledger));
         interp.set_value_semantics(Box::new(ValuesAdapter(values.clone())));
@@ -596,7 +613,7 @@ impl Session {
             Outcome::Looped => Err("Smalltalk bootstrap exhausted the step budget".to_string()),
             Outcome::Deadlock(report) => Err(format!("Smalltalk bootstrap: {report}")),
             Outcome::Timeout => Err("Smalltalk bootstrap timed out".to_string()),
-            Outcome::Step(Step::Continue | Step::Yield | Step::Parked(_)) => {
+            Outcome::Step(Step::Continue | Step::Yield | Step::Parked(_) | Step::ModeSwitch) => {
                 unreachable!("the executor runs through these")
             }
         }

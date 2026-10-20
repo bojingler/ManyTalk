@@ -3004,6 +3004,38 @@ park: 80 MB live copied in 65 ms under 16 workers, the stop itself 4.9 µs):
 - **A parallel copying collector** — work-stealing copy over the workers the stop already holds —
   is considered after M7, only if that baseline shows collection limiting speedup.
 
+## Amendment (ADR-019: transactions over M2's machinery, 2026-10-20)
+
+ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-20)
+amends this record:
+
+- **A.1 and B.2**: a hold at a checkpoint that follows an effect — the six `#atomic…` checkpoints
+  of a transaction's boundary — resumes the frame that arrived (`frame_checkpoint`) instead of
+  re-sending, which would repeat the effect (ADR-019 P).
+- **B.2 and B.3**: a FIFO access queue's entry leaves with its `AccessWait` frame on every exit, so
+  "wakers never need to remove entries" holds for `WaitList`s only; a grant's return wakes the
+  queue's head and the attempts that wait on the grant (ADR-019 I.2, I.3).
+- **"Quiescence (ADR-002)"**: for a registration or a grant over a shared region, the installation
+  and the parked processes' flush run inside the round, before its release, instead of the flush
+  after it (ADR-019 J.6).
+- **E.2**: `wait_for_hold` waits for commits too (a transactional hold is one allocation-free
+  step, D.6), and the reference executor never meets a hold. **E.3**: `global_binding { KEY,
+  VALUE, OREC }` is built at layout version 7, WS-T2.0's measurement having taken D.1's fallback,
+  while the other region-0 locations — `#globals` instances, objects the boot process allocated,
+  class-side `var` slots — take striped orecs instead of E.3's plan.
+- **F.2**: the encoder gains the abort-boundary recipient and copies values out of an aborted
+  attempt (ADR-019 L.3); the reserved failure pool is one `TransactionFailure` per boundary,
+  reserved at entry (L.7). **F.3**: the non-resumable record of a reconstruction gains a kind,
+  `Reconstructed` or `Boundary`, so that resuming a boundary's reconstruction signals
+  `TransactionBoundaryError` (L.5).
+
+*Built in slice M5.0 (2026-10-20; ADR-019 "Implementation notes (M5.0)"):* the binding's `OREC`
+at layout version 7 (`Unlocked(0)` at creation, unread); the `AccessWait` frame and
+`WaitReason::Access`; the signature of `Recipient::AbortBoundary` with interim verdicts; the fault
+operations `AttemptEntry`, `FailureReconstruct` and `SharedRegionCreate`. The waits, the queues,
+the install step, the encoder's recipient and the non-resumable kind are the streams' (WS-A9,
+WS-T2, WS-X1).
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

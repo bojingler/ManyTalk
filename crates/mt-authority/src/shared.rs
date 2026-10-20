@@ -21,12 +21,24 @@
 //! Bounds, the read-only mode of a reference and boundary validation of the stored value are the
 //! callers' business (the `shared*` primitives of `mt-facilities`): this module touches a cell
 //! only after they have all passed, so a failed write leaves the cell unchanged (§4.14.2).
+//!
+//! **The bodies of `mode::Plain`'s shared accesses** (slice M5.0; ADR-019 A.5, C.1, D.2) are
+//! [`plain_read`] and [`plain_write`]: the barrier and the shared primitives reach a shared
+//! location through the mode, and the mode's ordinary bodies are here, so that WS-T2 brings
+//! region 0 and `var` bindings under their orecs (WS-T2.2) without editing the barrier. As built
+//! they are today's protocol: a cell is the versioned cell, a slot of region 0 one sequentially
+//! consistent load or store. [`Orec::to_word`] and [`Orec::from_word`] give the encoding of an
+//! orec kept outside the heap (`crate::orecs::StripeTable`, D.1).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use mt_core::Oop;
 use mt_core::layout::shared_storage_object as so;
 use mt_heap::{Heap, SharedHeap};
+
+use crate::mode::ModeFault;
+use crate::shared_tables::SharedTables;
+use crate::tm::Location;
 
 /// The global version clock of ADR-006 (`GVC`). Read by every shared write, advanced by no
 /// one before M5's transactional commits.
@@ -53,13 +65,8 @@ impl Orec {
     /// The SmallInteger word; a payload above [`Orec::PAYLOAD_MAX`] is truncated, which a
     /// version reaches after 2⁶⁰ writes of one cell.
     pub fn to_oop(self) -> Oop {
-        let (state, payload) = match self {
-            Orec::Unlocked(v) => (so::OREC_UNLOCKED, v),
-            Orec::TxLocked(a) => (so::OREC_TX_LOCKED, a),
-            Orec::Granted(l) => (so::OREC_GRANTED, u64::from(l)),
-        };
-        let word = ((payload & Self::PAYLOAD_MAX) as i64) << so::OREC_STATE_BITS | state;
-        Oop::small_integer(word).expect("an orec fits a SmallInteger by construction")
+        Oop::small_integer(self.to_word() as i64)
+            .expect("an orec fits a SmallInteger by construction")
     }
 
     /// Decodes a cell's orec word; `None` for anything that is not a non-negative SmallInteger
@@ -69,8 +76,30 @@ impl Orec {
         if word < 0 {
             return None;
         }
-        let payload = (word >> so::OREC_STATE_BITS) as u64;
-        match word & so::OREC_STATE_MASK {
+        Orec::from_word(word as u64)
+    }
+
+    /// The orec as a 62-bit word — the payload above [`so::OREC_STATE_BITS`] state bits — the
+    /// value of an inline orec's SmallInteger and of an orec kept outside the heap (the stripe
+    /// table, ADR-019 D.1). `Unlocked(0)` is the word 0. A payload above [`Orec::PAYLOAD_MAX`]
+    /// is truncated.
+    pub const fn to_word(self) -> u64 {
+        let (state, payload) = match self {
+            Orec::Unlocked(v) => (so::OREC_UNLOCKED, v),
+            Orec::TxLocked(a) => (so::OREC_TX_LOCKED, a),
+            Orec::Granted(l) => (so::OREC_GRANTED, l as u64),
+        };
+        ((payload & Self::PAYLOAD_MAX) << so::OREC_STATE_BITS) | state as u64
+    }
+
+    /// Decodes an orec word ([`to_word`](Self::to_word)); `None` for a word with an unknown state
+    /// or beyond 62 bits.
+    pub const fn from_word(word: u64) -> Option<Orec> {
+        if word >> (Self::PAYLOAD_BITS + so::OREC_STATE_BITS) != 0 {
+            return None;
+        }
+        let payload = word >> so::OREC_STATE_BITS;
+        match (word as i64) & so::OREC_STATE_MASK {
             so::OREC_UNLOCKED => Some(Orec::Unlocked(payload)),
             so::OREC_TX_LOCKED => Some(Orec::TxLocked(payload)),
             so::OREC_GRANTED => Some(Orec::Granted(payload as u32)),
@@ -245,6 +274,48 @@ pub fn write_cell(heap: &Heap, storage: Oop, i: usize, value: Oop) -> Result<u64
     Ok(version)
 }
 
+/// `mode::Plain`'s read of a shared location (ADR-019 C.1, D.2), as built: a cell is the
+/// versioned-cell read ([`read_cell`]); a slot is one sequentially consistent load — region 0's
+/// access since M2 (§3.3–3.4, ADR-015 §1) — until WS-T2.2 brings region-0 slots under the stripe
+/// table and a `var` binding's `VALUE` under the binding's own orec (D.1, D.7). The barrier calls
+/// it for region 0 after its dispatch admitted the read, with the slot index checked.
+#[inline]
+pub fn plain_read(
+    _tables: &SharedTables,
+    heap: &Heap,
+    location: Location,
+) -> Result<Oop, ModeFault> {
+    match location {
+        Location::Cell { storage, index } => {
+            read_cell(heap, storage, index).map_err(ModeFault::Cell)
+        }
+        Location::Slot { object, slot } => Ok(heap.slot_seqcst(object, slot)),
+    }
+}
+
+/// `mode::Plain`'s write of a shared location (ADR-019 C.1, D.2), as built: a cell is the
+/// versioned-cell write ([`write_cell`], its `STATE` check included); a slot is one sequentially
+/// consistent store, until WS-T2.2 (see [`plain_read`]). The caller validated `value` for
+/// repeated sharing and checked the authority (`shared_store_check`, the reference's mode, the
+/// storage's grants).
+#[inline]
+pub fn plain_write(
+    _tables: &SharedTables,
+    heap: &Heap,
+    location: Location,
+    value: Oop,
+) -> Result<(), ModeFault> {
+    match location {
+        Location::Cell { storage, index } => write_cell(heap, storage, index, value)
+            .map(drop)
+            .map_err(ModeFault::Cell),
+        Location::Slot { object, slot } => {
+            heap.set_slot_seqcst(object, slot, value);
+            Ok(())
+        }
+    }
+}
+
 /// Adds `delta` to the storage's `STATE` word with a compare-exchange loop (grants are accepted
 /// inside a world stop, but returns run concurrently with other returns). Answers the new word.
 fn update_state(heap: &SharedHeap, storage: Oop, f: impl Fn(i64) -> i64) -> Option<i64> {
@@ -408,6 +479,66 @@ mod tests {
         assert_eq!(Orec::from_oop(int(0b11)), None, "state 3 is unassigned");
         assert_eq!(Orec::from_oop(Oop::NULL), None);
         assert_eq!(Orec::PAYLOAD_BITS, 60);
+        // ADR-019 D.1: the word an orec outside the heap holds is the SmallInteger's value.
+        for orec in [
+            Orec::Unlocked(0),
+            Orec::Unlocked(Orec::PAYLOAD_MAX),
+            Orec::TxLocked(3),
+            Orec::Granted(11),
+        ] {
+            assert_eq!(Orec::from_word(orec.to_word()), Some(orec));
+            assert_eq!(
+                Some(orec.to_word() as i64),
+                orec.to_oop().small_integer_value()
+            );
+        }
+        assert_eq!(
+            Orec::Unlocked(0).to_word(),
+            0,
+            "a fresh stripe is Unlocked(0)"
+        );
+        assert_eq!(Orec::from_word(0b11), None, "state 3 is unassigned");
+        assert_eq!(Orec::from_word(1 << 62), None, "beyond 62 bits");
+    }
+
+    #[test]
+    fn the_plain_mode_runs_todays_protocol() {
+        // ADR-019 C.1 (slice M5.0): a cell through the mode is the versioned cell, a slot one
+        // sequentially consistent access; refusals are the cell protocol's.
+        use crate::mode::{AccessMode, Plain};
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storage(&mut heap, &mut roots, 2, int(0));
+        let cell = Location::Cell {
+            storage: s,
+            index: 1,
+        };
+        assert_eq!(Plain.write_shared(&tables, &heap, cell, int(7)), Ok(()));
+        assert_eq!(Plain.read_shared(&tables, &heap, cell), Ok(int(7)));
+        assert_eq!(read_cell(&heap, s, 1), Ok(int(7)));
+        assert_eq!(load_orec(&heap, s, 1), Ok(Orec::Unlocked(1)));
+        let outside = Location::Cell {
+            storage: s,
+            index: 2,
+        };
+        assert_eq!(
+            Plain.read_shared(&tables, &heap, outside),
+            Err(ModeFault::Cell(CellError::Bounds))
+        );
+        heap.set_slot(s, so::STATE, int(1));
+        assert_eq!(
+            Plain.write_shared(&tables, &heap, cell, int(8)),
+            Err(ModeFault::Cell(CellError::ReadOnlyGranted))
+        );
+        heap.set_slot(s, so::STATE, int(0));
+        let slot = Location::Slot {
+            object: s,
+            slot: so::MANAGER,
+        };
+        assert_eq!(Plain.write_shared(&tables, &heap, slot, int(5)), Ok(()));
+        assert_eq!(Plain.read_shared(&tables, &heap, slot), Ok(int(5)));
+        assert_eq!(Plain.write_owned(&heap, slot), Ok(()), "no hook in Plain");
     }
 
     #[test]
