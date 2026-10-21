@@ -1,10 +1,12 @@
 # ADR-019: M5 runtime interfaces — transactions: attempts and rollback coverage, the shared-memory protocol, failure export, suspended and waiting access, shared regions of ordinary objects
 
-Status: Proposed, built. The owner decided all nine open questions on 2026-10-20 ("Owner
+Status: Accepted (owner approval 2026-10-21 after the acceptance review, roadmap D34: accepted as
+built, with the departures in its implementation notes and the amendments made at the merges).
+The owner decided all nine open questions on 2026-10-20 ("Owner
 decisions"), the ninth through a revision of the Foundation's §18.1 (roadmap D33); slice M5.0
 built A's vocabulary the same day ("Implementation notes (M5.0, integrator, 2026-10-20)"). M5's
 streams built the rest, with the departures in their implementation notes, and M5 closed on
-2026-10-21 ("Verification at M5's close"); the acceptance review is the owner's. Written as the design round of
+2026-10-21 ("Verification at M5's close"). Written as the design round of
 milestone M5 (2026-10-20), as ADR-011 was M2's, ADR-017 M3's and ADR-018 M4's, and revised the
 same day after an independent review (see "Review and revision (2026-10-20)"). It completes the
 transaction design that ADR-006 left Proposed ("TL2-hybrid transactional memory", "Failure
@@ -4043,16 +4045,18 @@ M5's exit (Q.6) is met:
 The owner's questions at the close; defaults apply until they are decided:
 
 1. **This record's acceptance**: as built, with the departures in its implementation notes and
-   the amendments made at the merges (default), as for ADR-017 and ADR-018.
+   the amendments made at the merges (default), as for ADR-017 and ADR-018. *Decided 2026-10-21:
+   accepted as built (D34).*
 2. **Thin LTO** (Evidence, D.9 "Inlining"). Adopt a thin-LTO release profile now, or keep the
    profile and let M7's §34.4 baseline first try `#[inline]` on the few heap accessors the reads
    cross crates for (default). Thin LTO lengthens every release build, and most of its read gain
-   is those accessors.
+   is those accessors. *Decided 2026-10-21: the default; M7 measures both (D34).*
 3. **The reference executor's clear of a moot wake** (ADR-011 "Fix notes (WS-K4, M5)", owner
    question 1). Leave `wake_pending` set for a wake from the blocking-service pool, as parallel mode
-   does (recommended; a small slice), or keep the clear (the default until decided).
+   does (recommended; a small slice), or keep the clear (the default until decided). *Decided
+   2026-10-21: the recommendation, built as fix slice WS-K5 before M6 (D34).*
 4. **The five ambiguities WS-D5's round 2 left open** for M6 and M7 (docs/conformance.md, stage 5's
-   "Rows ambiguous or only partly testable as written").
+   "Rows ambiguous or only partly testable as written"): M6 and M7 take them up (D34).
 
 Follow-ups recorded in the notes, none needed for stage 5:
 - Shared regions never retire (WS-A9.4); WS-A9 takes it up after M5, retiring unreachable shared

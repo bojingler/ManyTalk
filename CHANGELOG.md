@@ -1409,6 +1409,12 @@ once 0.1.0 is cut at milestone M7.
 
 ### Changed
 
+- ADR-019 is accepted as built, with the departures in its implementation notes and the
+  amendments made at the merges, after the acceptance review of 2026-10-21 (roadmap decision
+  D34). The commit clock stays one `GVC` ticked by writing commits. Thin LTO stays out of the
+  release profile: M7's §34.4 baseline first tries `#[inline]` on the heap accessors that shared
+  reads cross crates for. The reference executor's clear of a moot wake from the blocking-service
+  pool goes to fix slice WS-K5, and WS-D5's five open ambiguities to M6 and M7.
 - The twelve transaction-local-grant rows that need closed children — F-34.3-080 to F-34.3-089,
   F-34.3-091 and R-34.3-01 — move from stage 5 to stage 6 (the owner's decision on ADR-019's open
   question 1, 2026-10-20): a transaction-local grant arises only through the callbacks of a parallel

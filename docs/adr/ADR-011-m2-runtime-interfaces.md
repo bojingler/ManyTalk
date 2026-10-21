@@ -3163,7 +3163,8 @@ true and no browser problems, and was still serving afterwards.
 1. **The reference executor's clear of a moot wake.** Should a wake from a thread that is not the
    executor's (a service completion) leave `wake_pending` for the next park, as the parallel
    executor's wakes do? That closes the theoretical lost wake above. At worst it causes a spurious
-   wake, which the re-executed primitive tolerates.
+   wake, which the re-executed primitive tolerates. *Decided 2026-10-21 (roadmap D34): yes, built
+   as fix slice WS-K5.*
 
 ### At the merge (integrator, 2026-10-21)
 
