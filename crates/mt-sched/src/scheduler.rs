@@ -320,6 +320,51 @@ pub enum Parked {
     WokenMeanwhile,
 }
 
+/// Whose wake the scheduler performs (ADR-011 B.2–B.3; WS-K5): it decides what a moot wake — its
+/// target neither waiting nor running — does with the target's `wake_pending`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WokenBy {
+    /// The executor's own thread ([`Scheduler::wake`]): in reference mode a moot wake clears the
+    /// flag, as it always has; in parallel mode it leaves it.
+    Executor,
+    /// A thread of the blocking-service pool handing over a completion (§27.1;
+    /// [`Scheduler::service_completed`]): a moot wake leaves the flag for the next park under
+    /// either executor.
+    ServicePool,
+}
+
+/// A point inside [`Scheduler::park`] or a wake where a test holds its thread ([`pause`]), so that
+/// another thread's step falls into a window a few instructions wide (WS-K5). It exists only in
+/// this crate's test build: no other build has the points, the hook or its look-up.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pause {
+    /// In `park`, after the slot is published `Waiting` and before the remembered wake is taken.
+    ParkPublished,
+    /// In a wake, after its transition from `Waiting` failed and before a moot wake's clear.
+    WakeMissed,
+}
+
+/// What a thread does at a [`Pause`].
+#[cfg(test)]
+type PauseHook = Box<dyn Fn(Pause)>;
+
+#[cfg(test)]
+thread_local! {
+    /// This thread's [`PauseHook`]: a test installs it on the thread it holds.
+    static PAUSE: RefCell<Option<PauseHook>> = const { RefCell::new(None) };
+}
+
+/// Runs this thread's [`PAUSE`] hook at `at`, if a test installed one.
+#[cfg(test)]
+fn pause(at: Pause) {
+    PAUSE.with(|hook| {
+        if let Some(hook) = hook.borrow().as_ref() {
+            hook(at);
+        }
+    });
+}
+
 /// The frame context a runtime-internal checkpoint is reached in (ADR-003: "park inside
 /// primitive X" is ambiguous once cleanups run; a script pins it with `checkpoint:in:`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1720,6 +1765,8 @@ impl Scheduler {
         self.count_escaped(&slot);
         *lock(&slot.process) = Some(process);
         slot.set_state(SlotState::Waiting);
+        #[cfg(test)]
+        pause(Pause::ParkPublished);
         if slot.wake_pending.swap(false, Ordering::AcqRel)
             && slot.transition(SlotState::Waiting, SlotState::Runnable)
         {
@@ -1743,8 +1790,21 @@ impl Scheduler {
 
     /// Wakes a `Waiting` process (idempotent): `true` iff it was waiting. A wake of a
     /// `Running` process is remembered for its next `park`; a wake of a `Runnable` or
-    /// `Terminal` process is a no-op.
+    /// `Terminal` process is moot and queues nothing (ADR-011 B.2).
+    ///
+    /// The executor's own wakes: settlements, cancellations, checkpoint releases, timers, a host
+    /// between its runs. In reference mode a moot one clears the flag again, which is safe only on
+    /// the one worker's thread, where no park can come between the check and the clear. A
+    /// completion handed over on a thread of the blocking-service pool wakes through
+    /// [`service_completed`](Self::service_completed) instead, whose wake leaves the flag (§27.1;
+    /// ADR-011 notes "WS-K5").
     pub fn wake(&self, pid: Pid) -> bool {
+        self.wake_by(pid, WokenBy::Executor)
+    }
+
+    /// [`wake`](Self::wake) on `by`'s behalf: a moot wake clears `wake_pending` only when it is
+    /// the reference executor's own ([`WokenBy`]).
+    fn wake_by(&self, pid: Pid, by: WokenBy) -> bool {
         let Some(slot) = self.slot(pid) else {
             return false;
         };
@@ -1757,12 +1817,19 @@ impl Scheduler {
             self.push_slot(pid, &slot, true);
             return true;
         }
-        // A wake of a process that is neither waiting nor running is moot. Reference mode clears
-        // the flag; under several workers the check and the clear are not one step, and a clear
-        // that lands after the target was picked would erase the wake of its next park (a lost
-        // wake), so parallel mode leaves the flag for the next park to consume — at worst a
-        // spurious wake, which the re-executed primitive tolerates (ADR-011 B.2, A.2).
-        if self.is_reference() && slot.state() != SlotState::Running {
+        #[cfg(test)]
+        pause(Pause::WakeMissed);
+        // A wake of a process that is neither waiting nor running is moot. Under several workers
+        // the check and the clear are not one step, and a clear that lands after the target was
+        // picked would erase the wake of its next park (a lost wake), so parallel mode leaves the
+        // flag for the next park to consume — at worst a spurious wake, which the re-executed
+        // primitive tolerates (ADR-011 B.2, A.2). Reference mode clears the flag of its worker's
+        // own wakes, as it always has: that worker alone parks there, so no park comes between
+        // its check and its clear. A completion's wake from the blocking-service pool leaves the
+        // flag in either mode (WS-K5; roadmap D34): it can read the slot `Waiting` between a
+        // park's publication and the park's look at the flag, and its clear would then take the
+        // wake it had just remembered — the process waiting for ever on a completed operation.
+        if by == WokenBy::Executor && self.is_reference() && slot.state() != SlotState::Running {
             slot.wake_pending.store(false, Ordering::Release);
         }
         false
@@ -2293,6 +2360,15 @@ impl Scheduler {
     /// parked for good beside it as a deadlock (WS-K4: `manytalk serve` exited on such a report
     /// while its listener's accept completed beside an evaluation's actor cycle; ADR-011
     /// A.1–A.2, notes "WS-K4").
+    ///
+    /// The wake is not the executor's own, so a wake that finds its process anything but
+    /// waiting leaves `wake_pending` set under either executor (WS-K5; ADR-011 B.2, notes
+    /// "WS-K5"). A completion can arrive while its process still runs, between the registration
+    /// and the park: the wake's transition fails, and the flag is where the park finds it. Were
+    /// this wake to clear the flag, as the reference executor's own moot wakes do, the clear
+    /// could land after the park had published `Waiting` and before it looked at the flag, and
+    /// the process would wait for ever on a completed operation. At worst a flag left so is a
+    /// spurious wake at a later park, which the re-executed primitive tolerates (B.2).
     pub fn service_completed(&self, id: ServiceId) -> Option<Pid> {
         let pid = {
             let mut services = lock(&self.services);
@@ -2304,7 +2380,7 @@ impl Scheduler {
                 }
             }
         };
-        self.wake(pid);
+        self.wake_by(pid, WokenBy::ServicePool);
         lock(&self.services).waiting.remove(&id);
         Some(pid)
     }
@@ -3870,6 +3946,130 @@ mod tests {
         drop(submit);
         completer.join().unwrap();
         assert!(next > 5_000, "only {next} rounds ran");
+    }
+
+    /// This thread's [`PAUSE`] hook, installed until the guard is dropped (WS-K5).
+    struct Paused;
+
+    impl Paused {
+        fn at(hook: impl Fn(Pause) + 'static) -> Paused {
+            PAUSE.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+            Paused
+        }
+    }
+
+    impl Drop for Paused {
+        fn drop(&mut self) {
+            PAUSE.with(|slot| *slot.borrow_mut() = None);
+        }
+    }
+
+    #[test]
+    fn a_completion_that_meets_its_process_running_is_kept_for_its_park() {
+        // WS-K5 (§27.1; ADR-011 B.2–B.3; roadmap D34): the blocking-service pool's thread completes
+        // an operation while its process still runs, between the registration and the park. The
+        // completion's wake finds the slot `Running`, so its transition fails, and it is held
+        // there until the park has published `Waiting`; the park is held in turn, before it looks
+        // at the flag, until the wake has ended. Before the fix the wake then read `Waiting`, took
+        // itself for a moot wake and cleared the flag: the park found no wake remembered and the
+        // process waited for ever on a completed operation — a hang, not a deadlock report, its
+        // wait edge being a service. The completion's wake now leaves the flag for the park.
+        let sched = Arc::new(reference(1));
+        let pid = spawn_n(&sched, 1, 1)[0];
+        assert_eq!(sched.pick(WorkerId(0)), Some(pid));
+        let p = sched.take(pid).unwrap();
+        let id = ServiceId(5);
+        sched.register_service(id, pid);
+        let limit = Duration::from_secs(60);
+        let (met, wake_met) = std::sync::mpsc::channel::<SlotState>();
+        let (published, park_published) = std::sync::mpsc::channel::<()>();
+        let (ended, wake_ended) = std::sync::mpsc::channel::<()>();
+        let completer = {
+            let sched = Arc::clone(&sched);
+            let slot = sched.slot(pid).unwrap();
+            std::thread::spawn(move || {
+                let _held = Paused::at(move |at| {
+                    if at == Pause::WakeMissed {
+                        met.send(slot.state()).unwrap();
+                        park_published
+                            .recv_timeout(limit)
+                            .expect("the park published `Waiting`");
+                    }
+                });
+                let woke = sched.service_completed(id);
+                ended.send(()).unwrap();
+                woke
+            })
+        };
+        assert_eq!(
+            wake_met.recv_timeout(limit),
+            Ok(SlotState::Running),
+            "the completion's wake meets its process running"
+        );
+        let parked = {
+            let _held = Paused::at(move |at| {
+                if at == Pause::ParkPublished {
+                    published.send(()).unwrap();
+                    wake_ended
+                        .recv_timeout(limit)
+                        .expect("the wake ends inside the park");
+                }
+            });
+            sched.park(pid, p, WaitReason::Service(id))
+        };
+        assert_eq!(completer.join().unwrap(), Some(pid));
+        assert_eq!(
+            parked,
+            Parked::WokenMeanwhile,
+            "the completion's wake is kept for the park, not lost"
+        );
+        assert_eq!(sched.pending_services(), 0);
+        assert_eq!(sched.pick(WorkerId(0)), Some(pid), "the process runs again");
+        assert_eq!(
+            sched.with_process(pid, |p| p.last_wait),
+            Some(Some(WaitReason::Service(id))),
+            "and its re-executed primitive takes the completion"
+        );
+    }
+
+    #[test]
+    fn the_executors_moot_wake_clears_the_flag_and_a_completions_leaves_it() {
+        // WS-K5: a completion whose process another wake has queued meanwhile — a cancellation's,
+        // say, while it waited on the operation — is moot. Its wake leaves the flag, under either
+        // executor, and the next pick takes it, so the process meets no spurious wake. The
+        // reference executor's own moot wake still clears the flag, so a seeded run without
+        // services replays as before.
+        let sched = reference(1);
+        let pid = spawn_n(&sched, 1, 1)[0];
+        let slot = sched.slot(pid).unwrap();
+        assert_eq!(sched.pick(WorkerId(0)), Some(pid));
+        let p = sched.take(pid).unwrap();
+        let id = ServiceId(6);
+        sched.register_service(id, pid);
+        assert_eq!(sched.park(pid, p, WaitReason::Service(id)), Parked::Waiting);
+        assert!(sched.wake(pid), "a cancellation's wake queues it");
+        assert!(!sched.wake(pid), "moot: it is runnable");
+        assert!(
+            !slot.wake_pending.load(Ordering::Acquire),
+            "the executor's moot wake clears the flag"
+        );
+        assert_eq!(sched.service_completed(id), Some(pid));
+        assert_eq!(sched.pending_services(), 0);
+        assert!(
+            slot.wake_pending.load(Ordering::Acquire),
+            "the completion's moot wake leaves it"
+        );
+        assert_eq!(sched.pick(WorkerId(0)), Some(pid));
+        assert!(
+            !slot.wake_pending.load(Ordering::Acquire),
+            "the pick takes it"
+        );
+        let p = sched.take(pid).unwrap();
+        assert_eq!(
+            sched.park(pid, p, WaitReason::Future(ChildIdx::new(1, 1))),
+            Parked::Waiting,
+            "no spurious wake at the next park"
+        );
     }
 
     #[test]
