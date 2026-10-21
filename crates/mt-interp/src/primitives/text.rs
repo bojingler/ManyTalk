@@ -36,9 +36,9 @@ fn app_bytes(
 /// for the primitives that only look at them (`String >> at:` and `size`), so that a look
 /// costs no copy of the whole string. In the process's own mode (ADR-019 C.11): the attempt's
 /// when it runs in one, `Plain`'s otherwise — one load of `Process.attempt`, and nothing more as
-/// built, byte objects being read plainly in every mode until WS-T2.2 and WS-A9.4 bring the
-/// byte units of shared objects under their orecs (M5.0's notes), which then reach this read
-/// without a second audit.
+/// built: a whole byte object is one bulk read, plain in every mode. Since WS-T2.2 the barrier's
+/// per-byte accesses of a region-0 object go through the mode under the units' stripes; the bulk
+/// reads of shared byte objects are WS-A9.4's audit (J.3), which then reaches this read.
 fn app_bytes_in<'h>(
     interp: &Interpreter,
     heap: &'h Heap,
@@ -365,7 +365,8 @@ fn append_to_builder<M: Mode>(
     // The append writes the buffer in place through the mode (ADR-019 C.2, C.11): inside an
     // attempt a buffer older than the attempt has each 64-bit unit's old contents undo-logged
     // first, so an abort restores its bytes as well as the builder's counts; the attempt's own
-    // buffer is written in place, a region-0 one refused before any byte changes (round 1).
+    // buffer is written in place, a region-0 one refused before any byte changes: an in-place
+    // append into shared storage cannot be buffered (`REGION_ZERO_OWNED_STORE`).
     for (i, b) in bytes.iter().enumerate() {
         let appended = rt_set_owned_byte(
             &mut M::access(&mut process.attempt),
@@ -401,7 +402,7 @@ fn append_to_builder<M: Mode>(
         match written {
             Ok(()) => {}
             Err(AccessFault::NoSuchSlot) => return Err(VmError::Layout("builder counts")),
-            // A builder the mode refuses — a region-0 one inside an attempt (round 1) — is an
+            // A builder the mode refuses — a region-0 one inside an attempt — is an
             // exception of the attempt, not a fatal error; the bytes written past its count are
             // no contents of it, and an abort restores them.
             Err(f) => return Ok(Some(fault(interp, heap, process, call, f))),

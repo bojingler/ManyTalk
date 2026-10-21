@@ -11,11 +11,13 @@ Array's slot twice and reads it, writes an object it allocated itself, writes th
 the borrowed storage, and reads and writes another storage's cell, a shared region's object and
 the var class variable Shared; C.10 expects undo entries for the owned slot (once) and the
 Granted cell only, read-set entries for the three shared reads only and redo entries for the
-three shared writes only. Shared's only writer is accessOwned:granted:other:regionObject:
-(ADR-014). The whole scenario runs once the slices the harness names have merged (ADR-019 R);
-runCellScenario, the same without the shared region and the var class variable, runs C.10's
-cell legs since WS-T1.2 (mt-conformance::tx_rows::cell_legs_record_rollback_state_only, a
-companion of the row)."
+three shared writes only. Shared's only writer is bumpShared (ADR-014). The whole scenario runs
+once the slices the harness names have merged (ADR-019 R); runCellScenario, the same without the
+shared region and the var class variable, runs C.10's cell legs since WS-T1.2
+(mt-conformance::tx_rows::cell_legs_record_rollback_state_only), and runBindingScenario, the
+same without the shared region, adds the var class variable since WS-T2.2, under its binding's
+own orec (mt-conformance::tx_rows::binding_legs_record_rollback_state_only; both companions of
+the row)."
 Class {
 	#name : #ConformanceInstrumentationProbe,
 	#superclass : #IdentityObject,
@@ -77,7 +79,7 @@ ConformanceInstrumentationProbe class >> runScenario [
 { #category : #scenario }
 ConformanceInstrumentationProbe class >> runCellScenario [
 	"C.10's cell legs (WS-T1.2): runScenario without the shared region and the var class
-	variable, which wait for WS-A9.4 and WS-T2.2 — the same holds over the same child, whose
+	variable, which waited for WS-A9.4 and WS-T2.2 — the same holds over the same child, whose
 	attempt writes the owned Array, its own object, the Granted cell and the other storage's
 	cell."
 	| script granted reference other |
@@ -94,6 +96,43 @@ ConformanceInstrumentationProbe class >> runCellScenario [
 			scope join.
 			child value ] ]
 		ensure: [ script uninstall ]
+]
+
+{ #category : #scenario }
+ConformanceInstrumentationProbe class >> runBindingScenario [
+	"C.10's legs without the shared region (WS-T2.2): runCellScenario's child, whose attempt also
+	reads and writes the var class variable Shared — a region-0 location under its binding's own
+	orec (ADR-019 D.1, D.7) — while the shared region's leg waits for WS-A9.4."
+	| script granted reference other |
+	script := self holdingScript.
+	granted := SharedStorage managedSize: 1 initial: 0.
+	reference := granted readWrite.
+	other := SharedStorage size: 1 initial: 0.
+	script install.
+	^ [ TaskScope run: [ :scope |
+			| child |
+			child := scope
+				fork: [ ConformanceInstrumentationProbe accessBindings: reference other: other ]
+				under: (BorrowRequest exclusive: granted footprint).
+			scope join.
+			child value ] ]
+		ensure: [ script uninstall ]
+]
+
+{ #category : #scenario }
+ConformanceInstrumentationProbe class >> accessBindings: aGrantedReference other: aCell [
+	"The instrumented child of runBindingScenario: the cell legs and the var class variable inside
+	Transaction atomic:, then the same accesses outside it, held at #outsideAttempt341."
+	| owned |
+	Processor activeProcess name: 'instrumented341'.
+	owned := Array with: 0 with: 0.
+	Transaction atomic: [
+		ConformanceInstrumentationProbe accessOwned: owned granted: aGrantedReference other: aCell.
+		ConformanceInstrumentationProbe bumpShared ].
+	ConformanceInstrumentationProbe accessOwned: owned granted: aGrantedReference other: aCell.
+	ConformanceInstrumentationProbe bumpShared.
+	Checkpoint reach: #outsideAttempt341.
+	^ #done
 ]
 
 { #category : #scenario }
@@ -131,6 +170,13 @@ ConformanceInstrumentationProbe class >> accessOwned: anOwnedArray granted: aGra
 	a var class variable each read and written."
 	self accessOwned: anOwnedArray granted: aGrantedReference other: aCell.
 	anObject at: 1 put: (anObject at: 1) + 1.
+	self bumpShared
+]
+
+{ #category : #scenario }
+ConformanceInstrumentationProbe class >> bumpShared [
+	"The var class variable's writer (ADR-014): one read and one write of a region-0 location under
+	its binding's own orec (ADR-019 D.1, D.7)."
 	Shared := Shared + 1
 ]
 

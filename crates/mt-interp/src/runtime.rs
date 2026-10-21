@@ -4,7 +4,8 @@
 //! **The trusted accessors under ADR-019 C.11** (slice WS-T1.4; §16.7.2, §17.2, §3.4): they skip
 //! the access mode as well as the authority. `rt_slot` is a plain load — runtime state, code
 //! metadata, immutable data, owner-only storage, the attempt's own objects; `rt_shared_slot`
-//! reads a slot that may be a shared location through the mode in every mode. `rt_set_slot`
+//! reads a slot that may be a shared location through the mode in every mode, `rt_binding_value`
+//! a binding's `VALUE` under the binding's own orec (WS-T2.2). `rt_set_slot`
 //! stores into an object the attempt allocated, or outside attempts (debug builds panic on
 //! anything else while an attempt is attached); `rt_set_bookkeeping_slot` stores runtime
 //! bookkeeping a rollback must not undo, its reason beside the call; `rt_set_owned_slot` and
@@ -70,8 +71,9 @@ impl std::fmt::Display for AllocFault {
 /// A plain load in every mode, which is the attempt's mode's own read of every location but a
 /// shared one (ADR-019 C.1, C.11): runtime state, code metadata and sealed bindings (untracked,
 /// C.9; a code change is B.10's), owner-only storage and the attempt's own objects. A slot that
-/// may be a **shared location** — a region-0 object's slot, a `var` binding's `VALUE` — is read
-/// with [`rt_shared_slot`] instead, in ordinary execution too (§3.4).
+/// may be a **shared location** is read through the mode instead, in ordinary execution too
+/// (§3.4): a region-0 object's slot with [`rt_shared_slot`], a `var` binding's `VALUE` with
+/// [`rt_binding_value`].
 #[inline]
 pub(crate) fn rt_slot(heap: &Heap, oop: Oop, index: usize) -> Result<Oop, VmError> {
     read_slot_trusted(heap, oop, index, T).map_err(|_| VmError::Layout("slot read"))
@@ -122,8 +124,9 @@ pub(crate) fn rt_set_bookkeeping_slot(
 
 /// A trusted store into owner-only storage **through the mode** (ADR-019 C.2, C.3, C.11): `mode`
 /// is told the slot is about to change — inside an attempt its old contents join the undo log
-/// unless the attempt allocated the object, and a location the mode refuses (a region-0 object in
-/// round 1) answers its fault with the slot unchanged — and the slot is stored
+/// unless the attempt allocated the object, and a location the mode refuses (a region-0 object,
+/// whose in-place store cannot be buffered) answers its fault with the slot unchanged — and the
+/// slot is stored
 /// (`mt_authority::write_owned_slot_trusted`). For the stores the runtime makes on the program's
 /// behalf into storage the program could write itself: an older frame's `Context`
 /// (`StoreOuterTemporary`, `contextTempAt:put:`), an exception's `signalContext` (§17.4, §19.5).
@@ -156,14 +159,18 @@ pub(crate) fn rt_set_owned_byte<A: mt_authority::AccessMode>(
 }
 
 /// A trusted read of slot `index` of `oop` that may be a **shared location** (ADR-019 C.11;
-/// §3.4, §16.3): a region-0 object's slot — a `var` binding's `VALUE`, a slot of a `#globals`
-/// instance or of an object the boot process allocated — is read through `mode`'s `read_shared`
+/// §3.4, §16.3): a region-0 object's slot — a slot of a `#globals` instance or of an object the
+/// boot process allocated — is read through `mode`'s `read_shared`
 /// (`mt_authority::read_shared_slot_trusted`): with `Plain` the ordinary protocol, which never
 /// observes a commit in part (D.2), inside an attempt its view, its own redo first (D.3); any
 /// other slot is [`rt_slot`]'s load. A conflict answers `Err(AccessFault::Conflict)`, which the
-/// caller hands to `raise_fault` (the attempt's retry); a missing slot is `NoSuchSlot`. As built in
-/// round 1 the mode's read of a region-0 slot is one sequentially consistent load, untracked,
-/// until WS-T2.2 brings it under its orec (ADR-019 R); a shared region's object is WS-A9.4's.
+/// caller hands to `raise_fault` (the attempt's retry); a missing slot is `NoSuchSlot`. Since
+/// WS-T2.2 the mode reads a region-0 slot under its stripe (ADR-019 D.1, D.7); a binding's
+/// `VALUE` is [`rt_binding_value`]'s, a shared region's object WS-A9.4's. No runtime path of
+/// this crate reads a region-0 object's slot by trusted access since `Smalltalk at:` and
+/// [`Interpreter::global`] read bindings through [`rt_binding_value`]; the accessor stays the one
+/// C.11 names for such a read, which WS-A9.4's audit of the bulk reads of shared objects reaches.
+#[cfg_attr(not(test), allow(dead_code))]
 #[inline]
 pub(crate) fn rt_shared_slot<A: mt_authority::AccessMode>(
     mode: &mut A,
@@ -173,6 +180,21 @@ pub(crate) fn rt_shared_slot<A: mt_authority::AccessMode>(
     index: usize,
 ) -> Result<Oop, AccessFault> {
     mt_authority::read_shared_slot_trusted(mode, tables, heap, oop, index, T)
+}
+
+/// A trusted read of the `VALUE` of the binding `binding` in `mode` (ADR-019 C.11, D.1, D.7;
+/// `mt_authority::read_binding_trusted`): a `var` binding through the mode under the binding's
+/// own `OREC` — `Plain`'s versioned read, an attempt's view with a read-set entry —, a sealed one a
+/// plain load (immutable, untracked, C.9). The caller knows it holds a binding (the globals table,
+/// `Smalltalk at:`); a conflict answers `Err(AccessFault::Conflict)`.
+#[inline]
+pub(crate) fn rt_binding_value<A: mt_authority::AccessMode>(
+    mode: &mut A,
+    tables: &mt_authority::SharedTables,
+    heap: &Heap,
+    binding: Oop,
+) -> Result<Oop, AccessFault> {
+    mt_authority::read_binding_trusted(mode, tables, heap, binding, T)
 }
 
 /// Trusted read of the bytes of a byte object, under the rule of [`rt_slot`].
@@ -396,19 +418,13 @@ impl Interpreter {
     /// name the classes and system globals it needs — bindings the boot phase seals (ADR-014),
     /// immutable and untracked (ADR-019 C.9), whose rebinding is code modification that B.10's
     /// epoch compare covers inside an attempt. An unsealed binding (the boot phase's, a hand-built
-    /// image's) is a shared location, read with `Plain`'s ordinary protocol, so that the read
-    /// never observes a commit in part (C.11, D.2); no attempt holds a redo entry of a binding
-    /// this reads, since rebinding a global is refused inside an attempt (§28.3).
+    /// image's) is a shared location under its own orec, read with `Plain`'s versioned protocol,
+    /// so that the read never observes a commit in part (C.11, D.1, D.2); no attempt holds a redo
+    /// entry of a binding this reads, since rebinding a global is refused inside an attempt
+    /// (§28.3).
     pub fn global(&self, heap: &Heap, name: &str) -> Option<Oop> {
         let binding = self.global_binding(heap, name)?;
-        rt_shared_slot(
-            &mut mt_authority::Plain,
-            &self.authority,
-            heap,
-            binding,
-            mt_core::layout::global_binding::VALUE,
-        )
-        .ok()
+        rt_binding_value(&mut mt_authority::Plain, &self.authority, heap, binding).ok()
     }
 
     /// The binding object of the global `name`, if any.

@@ -8,7 +8,7 @@ into the region by a future that holds nothing but the region (F-34.3-228). The 
 ConformanceRegionSlots allocated with SharedRegion >> allocateDuring:; futures share them as
 boundary-shareable references and report through logs of their own. Skeletons of WS-D5's round
 1: every test skips until WS-A9.4 (shared regions, which follow WS-T2.2's striped orecs);
-F-34.3-227 names WS-T2.2 as well — and named WS-T1.2, which has merged —, as ADR-019 R's slice
+F-34.3-227 named WS-T2.2 as well — and WS-T1.2; both have merged —, as ADR-019 R's slice
 table does."
 Class {
 	#name : #ConformanceSharedRegionTest,
@@ -202,7 +202,7 @@ ConformanceSharedRegionTest >> testACompoundUpdateIsNeverObservedInPart [
 	event and an ordinary read never observes it in part, so a reader that saw a value in first
 	never finds an older one in second afterwards; every increment lands. The soak runs it under
 	both executors."
-	self skip: 'needs WS-T2.2, WS-A9.4 (ADR-019 R)'.
+	self skip: 'needs WS-A9.4 (ADR-019 R)'.
 	shared := SharedRegion create.
 	first := shared allocateDuring: [ ConformanceRegionSlots a: 0 b: nil ].
 	second := shared allocateDuring: [ ConformanceRegionSlots a: 0 b: nil ].

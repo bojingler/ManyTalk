@@ -8,6 +8,16 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-T2.2, region 0 under its orecs (2026-10-21; ADR-019 D.1, D.2, D.7; §3.3–3.4,
+  §3.4.1, §4.9.1): `var` class variables (under their bindings' own orecs), class-side `var` slots
+  and region-0 objects' slots and byte and word units (under the session's striped orecs) run the
+  versioned protocol outside transactions and TL2 inside them — read-set entries, redo writes the
+  commit publishes, a stripe that several locations share locked once —, so globals and class-side
+  state are fully transactional and round 1's refusal of region-0 writes inside a transaction is
+  gone; `tx_stress`, `shared_cells` and `TransactionLitmusTest` run their isolation, opacity, SB,
+  MP and IRIW cases over bindings, stripes and their mixes with cells; F-34.3-017's region-0 leg
+  runs.
+
 - M5 slice WS-T1.4, the trusted-accessor audit (2026-10-21; ADR-019 C.11; §16.3, §16.7.2, §17.2,
   §17.4, §3.4): inside a transaction the runtime's trusted stores write only objects the attempt
   allocated or declared runtime bookkeeping (`rt_set_bookkeeping_slot`), the stores it makes on

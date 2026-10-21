@@ -82,8 +82,8 @@ pub(crate) fn or_nil(interp: &Interpreter, oop: Oop) -> Oop {
 /// ([`mt_authority::Trusted`], ADR-002).
 ///
 /// A plain load in every mode (ADR-019 C.11, as `mt_interp`'s own `rt_slot`): a slot that may be
-/// a shared location — a region-0 object's, a `var` binding's `VALUE` — is read with
-/// [`rt_shared_slot`].
+/// a shared location — a region-0 object's — is read with [`rt_shared_slot`] (a `var` binding's
+/// `VALUE`, which no facility reads, with `mt_authority::read_binding_trusted`).
 pub(crate) fn rt_slot(heap: &Heap, oop: Oop, index: usize) -> Result<Oop, VmError> {
     read_slot_trusted(heap, oop, index, T).map_err(|_| VmError::Layout("slot read"))
 }

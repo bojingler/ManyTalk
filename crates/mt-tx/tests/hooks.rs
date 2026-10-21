@@ -363,7 +363,8 @@ fn an_export_that_answers_a_retry_retries_the_attempt_and_the_next_one_delivers(
     // attempt's abort exports and delivers its reconstruction; the owned slot is at its entry
     // value, no attempt is left open, and no collection clears a reference into the two
     // attempts' discarded chunks. (The export's own reads through the mode are of a region-0
-    // exception's fields, plain loads until WS-T2.2, so the conflict itself cannot arise yet.)
+    // exception's fields — under their stripes since WS-T2.2 —, which the kernel image does not
+    // hold after the boot phase, so the hook stands in for the conflict.)
     let mut s = Session::open(7);
     s.interp.set_tx_hooks(TxHooks {
         reserve_failure: export::reserve_failure,

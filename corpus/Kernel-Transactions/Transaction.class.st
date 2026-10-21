@@ -91,10 +91,14 @@ examples 16 to 19 show what crosses an abort boundary: a domain exception recons
 its payload, an omitted working object, a value payload refused for the discarded identity it
 embeds, a descriptive delivery under a domain tag (Examples-ProgrammingModel).
 
-Staged limitation of round 1, refused before effect with TransactionEffectError: a write inside
-a transaction to a var class variable, a class-side var slot or a region-0 object (until
-WS-T2.2); reads of those are plain, untracked reads, so a transaction may see two of them as of
-different moments."
+Region 0 is transactional (slice WS-T2.2; ADR-019 D.1, D.7; §3.4.1, §4.9.1): a var class
+variable, a class-side var slot and a slot of an object the boot process allocated — a #globals
+instance's, an Array a class-side initialize bound — are shared storage like a SharedStorage's
+cells. Inside a transaction they are read in its one consistent view and written at its commit,
+together with its other writes, and an abort publishes none of them; outside, every read and
+write of one is a single event that never sees a commit in part. Constants (sealed class
+variables and globals, ADR-014) are read as they are. Round 1 refused writes of these locations
+inside a transaction; that refusal is gone."
 Class {
 	#name : #Transaction,
 	#superclass : #IdentityObject,

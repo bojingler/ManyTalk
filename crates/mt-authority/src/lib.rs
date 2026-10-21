@@ -24,11 +24,12 @@
 //!   The trusted variants also skip the access mode, so inside a transaction's attempt they
 //!   write only objects the attempt allocated, or runtime bookkeeping through
 //!   [`write_bookkeeping_slot_trusted`], and a shared location is read through
-//!   [`read_shared_slot_trusted`] in every mode (ADR-019 C.11; debug builds check the writes).
+//!   [`read_shared_slot_trusted`] (a `var` binding's `VALUE` through [`read_binding_trusted`]) in
+//!   every mode (ADR-019 C.11; debug builds check the writes).
 //! - **Dispatch order (ADR-002):** `Tag::VALUE` → reads succeed, writes are
 //!   [`AccessFault::Immutable`]; `Tag::RUNTIME` → [`AccessFault::Ownership`] unless trusted;
-//!   [`mt_core::layout::IMAGE_SHARED_TAG`] → a shared access of the mode (with [`Plain`] a
-//!   sequentially consistent single-word access: shared storage, §3.3–3.4; ADR-015 §1);
+//!   [`mt_core::layout::IMAGE_SHARED_TAG`] → a shared access of the mode (with [`Plain`] the
+//!   versioned protocol over the location's orec: shared storage, §3.3–3.4; ADR-019 D.2);
 //!   any other tag → probe `cache_rd[tag & 15]` or `cache_wr[tag & 15]` for equality with the
 //!   tag; a miss calls the `#[cold]` slow path, which refills the set and answers
 //!   [`Denied::Retry`] so that the interpreter loop re-executes the bytecode.
@@ -90,7 +91,7 @@
 //! barrier's slot, byte and word functions generic over it (ADR-019 C.1); [`tm`], the types of
 //! TL2 ([`tm::Location`], [`tm::ReadSet`], [`tm::RedoBuffer`], [`tm::Conflict`]; bodies by WS-T2);
 //! [`orecs`], the striped orec table ([`StripeTable`], one per session in [`SharedTables`], sized
-//! by `--orec-stripes` and unused yet; D.1); [`AccessFault::Suspended`] (I.1, the verdicts by
+//! by `--orec-stripes`, used from WS-T2.2; D.1); [`AccessFault::Suspended`] (I.1, the verdicts by
 //! WS-A9.1); [`Resolution::Shared`] and the third cache set [`AuthorityContext::cache_sh`],
 //! flushed with the others (J.3, the verdicts by WS-A9.4); and [`Recipient::AbortBoundary`], whose
 //! verdicts are interim until WS-X1.1 (L.3). Nothing here behaves differently: no attempt exists,
@@ -116,8 +117,18 @@
 //! `max(wv, v + 1)`, read-only commits without a lock or a tick —, with the contract its caller,
 //! `InAttempt` (WS-T1.2), relies on. [`shared`]'s accesses wait for a commit's hold as for an
 //! ordinary writer's (a single-worker heap, the reference executor's, never meets one), and an
-//! exclusive grant returns its cells above the clock (amending ADR-018 B.5). Region 0 and `var`
-//! bindings stay outside the TM until WS-T2.2, the stripe table unused.
+//! exclusive grant returns its cells above the clock (amending ADR-018 B.5).
+//!
+//! Slice WS-T2.2 (ADR-019 D.1, D.2, D.7; §3.3–3.4, §3.4.1, §4.9.1) brings region 0 under its
+//! orecs, for ordinary and transactional accesses alike: a `var` binding's `VALUE` under the
+//! binding's own `OREC` ([`tm::Location::Binding`], which the callers holding a binding name:
+//! [`read_binding`], [`write_binding`], [`read_binding_trusted`]), and every other region-0
+//! location — a slot of a region-0 object, a class-side `var` slot, the 64-bit units of a byte or
+//! word object — under the session's [`StripeTable`] at `mix(identity hash, unit)`. The barrier's
+//! byte and word accessors send a region-0 object's units to the mode
+//! ([`AccessMode::read_shared_unit`], [`AccessMode::write_shared_unit`]); [`tm::Tx`] reads them in
+//! the attempt's view with read-set entries (a stripe's holds no oop), buffers their writes and
+//! commits them under their orecs, locking a stripe several locations share once.
 
 mod barrier;
 pub mod boundary;
@@ -133,12 +144,13 @@ pub mod tables;
 pub mod tm;
 
 pub use barrier::{
-    AccessFault, Denied, Resolution, Trusted, bytes_trusted, publish_slot_once_trusted, read_byte,
-    read_byte_trusted, read_bytes, read_shared_slot_trusted, read_slot, read_slot_resolving,
-    read_slot_trusted, read_word, read_word_trusted, resolve, resolve_object, shared_store_check,
-    validate_store, write_bookkeeping_slot_trusted, write_byte, write_byte_trusted,
-    write_owned_byte_trusted, write_owned_slot_trusted, write_slot, write_slot_resolving,
-    write_slot_trusted, write_word, write_word_trusted,
+    AccessFault, Denied, Resolution, Trusted, bytes_trusted, publish_slot_once_trusted,
+    read_binding, read_binding_trusted, read_byte, read_byte_trusted, read_bytes,
+    read_shared_slot_trusted, read_slot, read_slot_resolving, read_slot_trusted, read_word,
+    read_word_trusted, resolve, resolve_object, shared_store_check, validate_store, write_binding,
+    write_bookkeeping_slot_trusted, write_byte, write_byte_trusted, write_owned_byte_trusted,
+    write_owned_slot_trusted, write_slot, write_slot_resolving, write_slot_trusted, write_word,
+    write_word_trusted,
 };
 pub use boundary::{
     BoundaryKinds, CoveredFootprint, Mode, Recipient, Violation, validate_result,

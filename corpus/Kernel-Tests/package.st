@@ -69,6 +69,11 @@ its fork, a cancelled waiter passing the turn, the #access wait kind and waitCha
 adds their in-attempt form (I.3: at: and at:put: AccessSuspended inside a transaction, the
 waiting forms performed in the attempt, AccessSuspended at once, or the attempt rolled back to
 wait at its retry point outside the FIFO and re-executed at the return; cancellation there, a
-retry that no longer awaits, the diagnostics). Kernel
+retry that no longer awaits, the diagnostics). WS-T2.2 replaces TransactionTest's refusal of
+region-0 writes with their commit and abort, their invisibility to another process before the
+commit and a conflict's retry, and adds to TransactionLitmusTest isolation, opacity, SB, MP and
+IRIW over var class variables, a region-0 Array's slots, class-side var slots and a mix with a
+cell (ADR-019 D.1, D.2, D.7), with the fixtures TransactionRegionZeroBindings,
+TransactionRegionZeroClassSide and TransactionRegionZeroMixed. Kernel
 packages never require SUnit; this package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

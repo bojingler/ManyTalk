@@ -15,19 +15,23 @@
 //! running frame need nothing: inside an attempt it is always one of the attempt's own frames,
 //! which a rollback discards (C.3).
 //!
-//! **Shared locations go through the mode** (ADR-019 C.11, D.2–D.4; slice WS-T1.4): a region-0
-//! slot through the barrier, and a class-side slot — a runtime-protected class object's, which the
-//! barrier refuses — through the mode's `read_shared` and `write_shared` directly: `Plain`'s
-//! ordinary protocol, and inside an attempt its view, with round 1's refusal of the write before
-//! effect (`REGION_ZERO_STAGED`) until WS-T2.2 brings the slot under its stripe in the mode's
-//! bodies. A store into an older `Context` goes through the mode too (`rt_set_owned_slot`).
+//! **Shared locations go through the mode** (ADR-019 C.11, D.2–D.4, D.7; slices WS-T1.4,
+//! WS-T2.2): a region-0 slot through the barrier, a binding's `VALUE` through the barrier's
+//! binding accessors (`read_binding`, `write_binding`), which name a `var` binding to the mode as
+//! `Location::Binding` — its orec the binding's own `OREC` —, and a class-side slot — a
+//! runtime-protected class object's, which the barrier refuses — through the mode's `read_shared`
+//! and `write_shared` directly, under its stripe: `Plain`'s versioned protocol, and inside an
+//! attempt its view and its redo buffer, which the commit publishes. A store into an older
+//! `Context` goes through the mode too (`rt_set_owned_slot`).
 
 use mt_authority::tm::Location;
-use mt_authority::{AccessFault, AccessMode, Denied, read_slot, write_slot};
+use mt_authority::{
+    AccessFault, AccessMode, Denied, read_binding, read_slot, write_binding, write_slot,
+};
 use mt_bytecode::layout::{block, method};
 use mt_bytecode::{Instruction, SpecialSelector};
 use mt_core::Oop;
-use mt_core::layout::{class_object, context, global_binding, special_objects};
+use mt_core::layout::{class_object, context, special_objects};
 use mt_heap::Heap;
 use mt_process::{FaultCompletion, FrameKind, Pending, Process, ProcessState, RetryWait};
 
@@ -37,7 +41,7 @@ use crate::transactions::Mode;
 use crate::{Interpreter, Step, VmError};
 
 /// The fault a mode's refusal of a slot access raises (ADR-019 A.5, C.11): the mode's own — a
-/// round-1 staged limitation, `AccessSuspended` —, a conflict as `AccessFault::Conflict`, which
+/// staged limitation, `AccessSuspended` —, a conflict as `AccessFault::Conflict`, which
 /// `raise_fault` turns into the attempt's retry, and a cell refusal, which no slot meets, as
 /// `NoSuchSlot`.
 fn mode_fault(fault: mt_authority::ModeFault) -> AccessFault {
@@ -176,12 +180,12 @@ fn exec<M: Mode>(
                                 RetryWait::None,
                             )));
                         }
-                        // Class-side state is shared storage (§3.3–3.4, §3.4.1; ADR-015 §1): a
-                        // shared location read through the mode (ADR-019 C.11, D.2–D.3) —
-                        // `Plain`'s ordinary protocol, the attempt's view with its own redo
-                        // first; in round 1 both one sequentially consistent load, until WS-T2.2
-                        // brings the slot under its stripe in the mode's bodies. The barrier
-                        // checked the slot index.
+                        // Class-side state is shared storage (§3.3–3.4, §3.4.1, §4.9.1): a shared
+                        // location read through the mode under its stripe (ADR-019 C.11, D.1–D.3,
+                        // D.7) — `Plain`'s versioned read, the attempt's view with its own redo
+                        // first and a read-set entry, a sealed slot's too (telling it from a `var`
+                        // one costs a metaclass walk; its stripe changes only with a location
+                        // that shares it). The barrier checked the slot index.
                         let location = Location::Slot {
                             object: frame.receiver,
                             slot: n as usize,
@@ -245,13 +249,14 @@ fn exec<M: Mode>(
                     RetryWait::None,
                 )));
             }
-            let accessed = read_slot(
+            // A `var` binding is the shared location `Location::Binding`, under the binding's
+            // own orec (ADR-019 D.1, D.7); a sealed one a plain load.
+            let accessed = read_binding(
                 &mut M::access(&mut process.attempt),
                 &interp.authority,
                 &mut process.authority,
                 heap,
                 binding,
-                global_binding::VALUE,
             );
             match accessed {
                 Ok(v) => {
@@ -341,12 +346,10 @@ fn exec<M: Mode>(
                                 FaultCompletion::Discard,
                             )));
                         }
-                        // A shared location written through the mode (ADR-019 C.11, D.2, D.4),
-                        // validated first as the barrier validates a region-0 store: `Plain`'s
-                        // ordinary write — in round 1 one sequentially consistent store
-                        // (§3.3–3.4, ADR-015 §1) — and inside an attempt round 1's refusal before
-                        // effect, a region-0 location until WS-T2.2 brings it under its stripe
-                        // (`REGION_ZERO_STAGED`, ADR-019 R, D.7), but for a class object the
+                        // A shared location written through the mode under its stripe (ADR-019
+                        // C.11, D.1, D.2, D.4, D.7), validated first as the barrier validates a
+                        // region-0 store: `Plain`'s versioned write, and inside an attempt a redo
+                        // entry the commit publishes, but in place for a class object the
                         // attempt allocated itself (J.7). The barrier checked the slot index.
                         let location = Location::Slot {
                             object: frame.receiver,
@@ -428,13 +431,14 @@ fn exec<M: Mode>(
             let pops = matches!(instruction, I::PopStoreGlobal(_));
             let value = peek(process)?;
             let binding = rt_slot(heap, frame.code, method::LITERALS_START + n as usize)?;
-            let accessed = write_slot(
+            // A `var` binding takes the value through the mode under its own orec, validated for
+            // repeated sharing first (ADR-019 D.1, D.4, D.7); a sealed one refuses (ADR-014).
+            let accessed = write_binding(
                 &mut M::access(&mut process.attempt),
                 &interp.authority,
                 &mut process.authority,
                 heap,
                 binding,
-                global_binding::VALUE,
                 value,
             );
             match accessed {

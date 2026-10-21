@@ -151,7 +151,8 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
   capacities of lease records (default 16384) and of scope records with their aggregates (default
   4096; ADR-018 A.5), which bound the leases and the structured operations alive at once;
   `--orec-stripes N` sizes the session's striped orec table (a power of two from 16 to 2²⁸,
-  default 2¹⁸ = 2 MiB; ADR-019 D.1), allocated when a session is wired and unused until WS-T2.2;
+  default 2¹⁸ = 2 MiB; ADR-019 D.1), allocated when a session is wired: the orecs of region 0's
+  slots, class-side `var` slots and byte and word units since WS-T2.2;
   `--timeout S` bounds one test by the wall clock (no limit by default in reference mode: a
   parked test is reported as `deadlock: parked at #x waiting for #y` at once and a runaway one
   exhausts the step budget); what a test that did not settle left running is cancelled before the

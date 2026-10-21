@@ -3,7 +3,8 @@
 process-owned reference is rejected with BoundaryViolation before the cell changes while values,
 shared objects and protocol objects are stored (F-34.3-017; M5 adds the same rule for a shared
 region's object and for a var class variable, outside and inside Transaction atomic:, ADR-019
-Q.3 — skeletons of WS-D5's round 1 that skip until WS-A9.4 and WS-T2.2); the read-only mode is
+Q.3 — skeletons of WS-D5's round 1; the var class variable's runs since WS-T2.2, the shared
+region's skips until WS-A9.4); the read-only mode is
 checked before anything else; the management control is owner-bound; global bindings are shared
 storage under the same rule (§4.9, ADR-011 E.3); shared references outlive their manager
 (C-6-003); a transfer unit seals its region and dissolves again; and the endpoint protocol —
@@ -149,7 +150,6 @@ ConformanceTransferTest >> testRegionZeroWritesRejectOwnedReferencesBeforeMutati
 	orec. Storing a process-owned Array into it fails with BoundaryViolation before the binding
 	changes — outside a transaction, and inside one, where the transaction handles it and goes
 	on —; a value stored inside the transaction is published by its commit."
-	self skip: 'needs WS-T2.2 (ADR-019 R)'.
 	owned := Array with: #owned.
 	ConformanceSharedBinding current: #entry.
 	self should: [ ConformanceSharedBinding current: owned ] raise: BoundaryViolation.

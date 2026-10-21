@@ -21,7 +21,7 @@
 //! stepped by `mt_interp::transactions`. The native frames' steps are generic over the access
 //! mode (ADR-019 C.1): their sends are the mode's.
 
-use mt_authority::AccessFault;
+use mt_authority::{AccessFault, AccessMode};
 use mt_core::layout::{class_object, context, method_dictionary, well_known_classes};
 use mt_core::{ClassIndex, Oop};
 use mt_heap::Heap;
@@ -468,9 +468,11 @@ impl Interpreter {
     /// (`rt_set_owned_slot`). With `Plain` it is the store above. Inside an attempt an exception
     /// the attempt did not allocate has the field's old contents undo-logged first, so an abort
     /// restores it and never leaves it on a `Context` of a discarded activation; one the attempt
-    /// allocated is written in place; a region-0 exception the attempt did not allocate — one the
-    /// boot process left in the image — is a shared location whose write round 1 refuses before
-    /// effect with `TransactionEffectError` (ADR-019 R; WS-T2.2 lifts it).
+    /// allocated is written in place. A region-0 exception — one the boot process left in the
+    /// image — is a shared location (D.7; WS-T2.2): its field is written through the mode's shared
+    /// write under its stripe, unvalidated as a runtime-handled field — `Plain`'s versioned write,
+    /// and inside an attempt a redo entry the commit publishes and an abort drops, which the
+    /// attempt's own reads of the field answer (§16.3).
     pub(crate) fn begin_signal<M: Mode>(
         &mut self,
         heap: &mut Heap,
@@ -524,17 +526,38 @@ impl Interpreter {
         // inside an attempt an exception older than the attempt has the field's old contents
         // undo-logged first, so an abort restores it instead of leaving it on a discarded
         // `Context`, and one the attempt allocated is written in place; a region-0 exception
-        // (the boot process's own) is a shared location, refused before the store with
-        // `TransactionEffectError` as every region-0 write inside an attempt is until WS-T2.2
-        // (ADR-019 R). With `Plain` it is the trusted store.
+        // (the boot process's own) is a shared location, written through the mode's shared write
+        // under its stripe (D.7, WS-T2.2): versioned with `Plain`, buffered for the commit inside
+        // an attempt. With `Plain` the store of any other exception is the trusted store.
         if records_context {
-            let stored = rt_set_owned_slot(
-                &mut M::access(&mut process.attempt),
-                heap,
-                exception,
-                exception_object::PLACEHOLDER_SIGNAL_CONTEXT,
-                ctx,
-            );
+            let slot = exception_object::PLACEHOLDER_SIGNAL_CONTEXT;
+            let stored = if heap.tag(exception).0 == mt_core::layout::IMAGE_SHARED_TAG {
+                M::access(&mut process.attempt)
+                    .write_shared(
+                        &self.authority,
+                        heap,
+                        mt_authority::tm::Location::Slot {
+                            object: exception,
+                            slot,
+                        },
+                        ctx,
+                    )
+                    .map_err(|fault| match fault {
+                        mt_authority::ModeFault::Access(f) => f,
+                        mt_authority::ModeFault::Conflict(c) => {
+                            mt_authority::AccessFault::Conflict(c)
+                        }
+                        mt_authority::ModeFault::Cell(_) => mt_authority::AccessFault::NoSuchSlot,
+                    })
+            } else {
+                rt_set_owned_slot(
+                    &mut M::access(&mut process.attempt),
+                    heap,
+                    exception,
+                    slot,
+                    ctx,
+                )
+            };
             match stored {
                 Ok(()) => {}
                 Err(

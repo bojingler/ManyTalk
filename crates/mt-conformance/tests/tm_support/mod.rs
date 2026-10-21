@@ -16,6 +16,15 @@
 //! a seed, or the parallel executor with a pool of workers —: the executor-level legs, whose
 //! attempts the executor preempts, which conflict through `sharedAt` and `sharedAtPut` and retry
 //! with their backoff (ADR-019 B.6, B.9).
+//!
+//! **Region 0** (slice WS-T2.2; ADR-019 D.1, D.7): the same harness runs over every kind of shared
+//! location ([`Kind`]) — a `SharedStorage` cell under its inline orec, a `var` binding's `VALUE`
+//! under the binding's own `OREC`, a region-0 object's slot under its stripe of the session's
+//! table — and over mixes of them: [`Session::location`] makes one, [`Kind::at`] names it, and
+//! [`orec_of`] reads its orec. [`ExecSession::booted`] runs the boot phase first, so that the
+//! executor-level legs reach region 0 through the corpus's fixtures (`TransactionRegionZero*` in
+//! `Kernel-Tests`): `var` class variables, class-side `var` slots, an Array the boot process
+//! allocated.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -31,8 +40,11 @@ use mt_boot::{
     plan_corpus,
 };
 use mt_bytecode::EffectCategory;
+use mt_core::Tag;
+use mt_core::layout::{IMAGE_SHARED_TAG, global_binding, well_known_classes};
 use mt_core::layout::{shared_reference as sr, shared_storage_object as so};
 use mt_core::{AttemptId, Oop, WorkerId};
+use mt_heap::AllocRequest;
 use mt_heap::{Heap, HeapConfig, RootSet, Roots};
 use mt_interp::{
     CompletionFailure, Executor, Interpreter, PrimitiveRegistry, Run, ValueSemantics, World,
@@ -170,6 +182,38 @@ impl Session {
         self.interp.pinned_roots().len() - 1
     }
 
+    /// A fresh shared location of `kind` holding 0 (ADR-019 D.1), its object pinned in the
+    /// interpreter; answers the pin's index for [`Session::pinned`]. A cell is cell 0 of a
+    /// `SharedStorage` the corpus creates; a binding and a region-0 object are `Array`s allocated
+    /// here tagged region 0 — a binding of three slots with its `OREC` `Unlocked(0)`, as the image
+    /// builder makes it, a region-0 object of two slots, as the boot process allocates one.
+    pub fn location(&mut self, kind: Kind) -> usize {
+        if kind == Kind::Cell {
+            return self.storage(1);
+        }
+        let array = self
+            .interp
+            .well_known_class(well_known_classes::ARRAY)
+            .expect("the image has Array");
+        let len = match kind {
+            Kind::Binding => global_binding::SLOT_COUNT,
+            _ => 2,
+        };
+        let request = AllocRequest::pointers(array, len).with_tag(Tag(IMAGE_SHARED_TAG));
+        let Session { heap, interp, .. } = self;
+        let object = heap
+            .alloc(WorkerId(0), interp, request)
+            .expect("a region-0 object");
+        for slot in 0..len {
+            heap.set_slot(object, slot, int(0));
+        }
+        if kind == Kind::Binding {
+            heap.set_slot(object, global_binding::OREC, Orec::Unlocked(0).to_oop());
+        }
+        self.interp.pinned().push(object);
+        self.interp.pinned_roots().len() - 1
+    }
+
     /// The pinned storage `k`, as relocated by every collection since.
     pub fn pinned(&self, k: usize) -> Oop {
         self.interp.pinned_roots()[k]
@@ -254,6 +298,75 @@ pub fn small(oop: Oop) -> i64 {
 
 pub fn cell(storage: Oop, index: usize) -> Location {
     Location::Cell { storage, index }
+}
+
+/// A kind of shared location (ADR-019 D.1): where its orec lives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Cell 0 of a `SharedStorage`, its orec inline beside its value.
+    Cell,
+    /// A `var` binding's `VALUE`, under the binding's own `OREC` (D.1's fallback).
+    Binding,
+    /// Slot 0 of a region-0 object, under its stripe of the session's table.
+    Stripe,
+}
+
+impl Kind {
+    /// The location of this kind in `object`, which [`Session::location`] made.
+    pub fn at(self, object: Oop) -> Location {
+        match self {
+            Kind::Cell => Location::Cell {
+                storage: object,
+                index: 0,
+            },
+            Kind::Binding => Location::Binding { binding: object },
+            Kind::Stripe => Location::Slot { object, slot: 0 },
+        }
+    }
+}
+
+/// The pairs of location kinds the region-0 legs run over (slice WS-T2.2): bindings, stripes,
+/// and mixes of cells, bindings and stripes.
+pub const REGION_ZERO_PAIRS: [(Kind, Kind); 5] = [
+    (Kind::Binding, Kind::Binding),
+    (Kind::Stripe, Kind::Stripe),
+    (Kind::Binding, Kind::Stripe),
+    (Kind::Cell, Kind::Binding),
+    (Kind::Stripe, Kind::Cell),
+];
+
+/// The orec of `location` as it is now, one sequentially consistent load (ADR-019 D.1): a cell's
+/// or a binding's inline orec, a slot's stripe.
+pub fn orec_of(tables: &SharedTables, heap: &Heap, location: Location) -> Orec {
+    match location {
+        Location::Cell { storage, index } => orec(heap, storage, index),
+        Location::Binding { binding } => {
+            Orec::from_oop(heap.slot_seqcst(binding, global_binding::OREC)).expect("a state word")
+        }
+        Location::Slot { object, slot } => {
+            let stripes = tables.stripes();
+            let index = stripes.index_of(heap.ident_hash(object), slot);
+            Orec::from_word(
+                stripes
+                    .orec(index)
+                    .load(std::sync::atomic::Ordering::SeqCst),
+            )
+            .expect("a state word")
+        }
+    }
+}
+
+/// Stores `value` into `location` without its orec — the negative controls' torn writer.
+pub fn store_bypassing_the_orec(heap: &Heap, location: Location, value: Oop) {
+    match location {
+        Location::Cell { storage, index } => {
+            heap.set_slot_seqcst(storage, so::value_slot(index), value)
+        }
+        Location::Binding { binding } => {
+            heap.set_slot_seqcst(binding, global_binding::VALUE, value)
+        }
+        Location::Slot { object, slot } => heap.set_slot_seqcst(object, slot, value),
+    }
 }
 
 /// The orec of cell `i`, one sequentially consistent load.
@@ -358,6 +471,19 @@ pub struct ExecSession {
 impl ExecSession {
     /// Opens the kernel image under `executors`.
     pub fn open(executors: Executors) -> ExecSession {
+        Self::open_with(executors, false)
+    }
+
+    /// Opens the kernel image under `executors` after its boot phase (`Smalltalk bootstrap` in a
+    /// shared boot process, then the processes it left, as `manytalk build` runs it): the
+    /// class-side `initialize`s have run in region 0 — the fixtures' `var` class variables and
+    /// class-side slots bound, their Arrays and storages allocated by the boot process — and the
+    /// boot phase has sealed every other binding (ADR-014, ADR-009).
+    pub fn booted(executors: Executors) -> ExecSession {
+        Self::open_with(executors, true)
+    }
+
+    fn open_with(executors: Executors, boot: bool) -> ExecSession {
         let opened =
             open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
         let persisted = opened.roots.clone();
@@ -376,6 +502,10 @@ impl ExecSession {
         interp
             .restore_actors(&heap, &persisted)
             .expect("the image's actors restore");
+        let mut heap = heap;
+        if boot {
+            bootstrap(&mut heap, &mut interp);
+        }
         let pool = match executors {
             Executors::Reference(_) => None,
             Executors::Parallel(workers) => {
@@ -467,4 +597,32 @@ impl ExecSession {
     pub fn is_parallel(&self) -> bool {
         self.pool.is_some()
     }
+}
+
+/// The boot phase of a pre-boot image (ADR-009): `Smalltalk bootstrap` stepped in a shared boot
+/// process, whose allocations carry region 0's tag, then the processes it left run to the end.
+fn bootstrap(heap: &mut Heap, interp: &mut Interpreter) {
+    let smalltalk = heap.slot(
+        heap.image_root(),
+        mt_core::layout::special_objects::SMALLTALK,
+    );
+    let selector = mt_interp::runtime::find_symbol(heap, interp, "bootstrap")
+        .expect("SystemDictionary>>bootstrap is in the image");
+    let mut boot = interp.new_shared_process(heap).expect("a boot process");
+    interp
+        .start_send(heap, &mut boot, smalltalk, selector, &[])
+        .expect("the bootstrap starts");
+    loop {
+        match interp.step(heap, &mut boot) {
+            mt_interp::Step::Continue | mt_interp::Step::Yield | mt_interp::Step::ModeSwitch => {}
+            mt_interp::Step::Done(_) => break,
+            other => panic!("Smalltalk bootstrap: {other:?}"),
+        }
+    }
+    let nil = interp.nil();
+    assert_eq!(
+        Executor::new(interp, heap).run_all(Some(50_000_000)),
+        Run::Done(nil),
+        "the processes the boot left settle"
+    );
 }

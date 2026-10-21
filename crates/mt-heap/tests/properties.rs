@@ -1371,6 +1371,45 @@ fn byte_word_and_overflow_length_objects() {
 }
 
 #[test]
+fn units_of_byte_and_word_objects_read_and_update_whole() {
+    // ADR-019 D.1 (WS-T2.2): shared byte and word objects stripe by their 64-bit units, which the
+    // protocol reads and updates whole: a word object's words, the words holding a byte object's
+    // bytes (little-endian). An update keeps the bits its mask leaves out, and a byte object's
+    // bytes past its end stay zero whatever the mask selects.
+    let mut heap = heap(4, 1);
+    let mut roots = RootSet::new();
+    let s = heap
+        .allocator(W0, &mut [&mut roots])
+        .alloc_bytes(
+            class(3),
+            b"ManyTalk!",
+            Tag::RUNTIME,
+            AllocationClass::Application,
+        )
+        .unwrap();
+    roots.push(s);
+    let w = heap
+        .alloc(W0, &mut roots, AllocRequest::words(class(3), 2))
+        .unwrap();
+    roots.push(w);
+    assert_eq!((heap.units(s), heap.units(w)), (Some(2), Some(2)));
+    assert_eq!(heap.unit_seqcst(s, 0), u64::from_le_bytes(*b"ManyTalk"));
+    assert_eq!(heap.unit_seqcst(s, 1), u64::from(b'!'));
+    heap.update_unit_seqcst(s, 1, u64::MAX, u64::MAX);
+    assert_eq!(heap.unit_seqcst(s, 1), 0xFF, "past the end stays zero");
+    assert_eq!(heap.byte(s, 8), 0xFF);
+    heap.update_unit_seqcst(s, 0, 0xFF << 8, u64::from(b'A') << 8);
+    assert_eq!(heap.bytes(s), b"MAnyTalk\xFF");
+    heap.update_unit_seqcst(w, 1, 0xFFFF, 0x1234_5678);
+    assert_eq!(heap.word(w, 1), 0x5678, "the mask selects");
+    assert_eq!(heap.unit_seqcst(w, 1), 0x5678);
+    let p = heap
+        .alloc(W0, &mut roots, AllocRequest::pointers(class(3), 1))
+        .unwrap();
+    assert_eq!(heap.units(p), None, "a pointer object has no units");
+}
+
+#[test]
 fn class_table_oops_are_roots_and_immediates_resolve() {
     let mut heap = heap(12, 1);
     let mut roots = RootSet::new();

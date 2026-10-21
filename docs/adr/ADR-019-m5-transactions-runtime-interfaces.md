@@ -3280,3 +3280,81 @@ rows passing; the transaction, schema, safe-callable, shared-access, example and
 tests over 100 parallel seeds and the transaction tests over 100 reference seeds, no seed failing;
 the release runs of `transactions`, `executor`, `transaction_export`, `tx_stress`,
 `shared_cells`, `tx_rows` and `tx_grants` green. No row changes status. Round 1 is complete.
+
+
+## Implementation notes (WS-T2.2, 2026-10-21)
+
+Slice WS-T2.2 brings region 0 under its orecs (D.1, D.2, D.7), for ordinary and transactional
+accesses alike. A `var` binding's `VALUE` is read and written under the binding's own `OREC` as
+`tm::Location::Binding { binding }`, which the barrier's new binding accessors (`read_binding`,
+`write_binding`, `read_binding_trusted`) name to the mode for `pushGlobal`, `storeGlobal` and
+`Smalltalk at:`; a region-0 object's slot and a class-side `var` slot go under the stripe at
+`mix(identity hash, slot)`, and byte and word objects of region 0 under the stripe of their 64-bit
+unit (`AccessMode::read_shared_unit`, `write_shared_unit`; `mt-heap`'s `pointer_body`, `units`,
+`unit_seqcst`, `update_unit_seqcst`). `Plain` runs D.2's protocol over them; `tm::Tx` reads them in
+the attempt's view with read-set entries (a stripe's entry holds no oop), buffers their writes and
+commits them under their orecs, locking an orec several redo entries share once and validating
+against a sorted scratch of the stripes it holds, which `prepare_commit` reserves before the
+allocation-free zone. Round 1's refusal `REGION_ZERO_STAGED` is gone: inside an attempt a region-0
+write joins the redo buffer — a region-0 exception's `signalContext` store too —, an object the
+attempt allocated is written in place (J.7), and every caller that maps a mode fault to a
+primitive failure passes `AccessFault::Conflict` on to the retry. The census's `untracked_reads`
+is gone (B.3 as amended by WS-T1.4).
+
+Where the record left room:
+
+- **A.5's `Location`** gains a third variant, `Binding`: a binding cannot be told from an Array by
+  inspection, so the callers that hold one name it. No layout changes.
+- **D.7's sealed class-side slots** are not told apart from `var` ones, which would take a walk to
+  the metaclass: outside attempts they take the versioned read, inside one a stripe read-set entry,
+  where D.7 has them plain and untracked — conservative and correct, slower.
+- **A unit write** reads its unit first, so two attempts writing different bytes of one 64-bit unit
+  conflict.
+- **Bulk reads** of region-0 objects — `resolve_object`'s and the bulk byte reads — stay plain
+  until WS-A9.4's audit (J.3).
+- **A runtime `write_owned` store into region 0** that the attempt did not allocate — the string
+  builder's buffer, a boot `Context` — is refused before effect (`REGION_ZERO_OWNED_STORE`), a
+  staged limitation in H.1's sense.
+- **K** has no code to adapt: no `once` form and no `SharedCache` exist. K.1 needs an unbound marker
+  in `VALUE` under the binding's `OREC` (`Location::Binding`, `Tx`'s reads and validation serve as
+  they are), bound reads as untracked acquire loads, a conditional first store beside
+  `shared::write_versioned`, and a way for the barrier to recognise the form (`is_var_binding` tests
+  tag 2); K.2 builds on the transactional reads and `afterCommit:`.
+- **D.1's budget.** On a throw-away Rust harness over the runtime's accessors, a single-thread `var`
+  binding read costs 5.1 ns and a striped slot 5.6 ns against 3.3 ns for round 1's single SeqCst
+  load, and 7.9 and 8.5 ns per thread with 16 readers of one location against 4.25 ns: the protocol
+  adds 1.8 and 3.6 ns, above D.1's budget (1 ns L1-resident, 2 ns per thread at 16 readers), and the
+  plain load itself costs 3.3 ns because the heap's accessors are not inlined across crates. In the
+  image a `var` class-variable read costs 4.0 ns more (1.8 % on a loop doing nothing else), and
+  sealed global reads are unchanged (16 M reads, 1304 against 1313 ms); the slice's first
+  `read_binding` had added a call level and a second tag load to every sealed `pushGlobal` (+3.5
+  ns), fixed before its commit. D.9 measures it again (WS-T2.3).
+- `Class`'s `var` comment and the data-globals clause of the roadmap's M5–M6 row, which WS-C6.1 left
+  to the slice, are updated.
+
+For WS-A9.4: route the shared regions' tags to the same mode methods — `read_shared_slot_trusted`
+and the byte and word routing test only `IMAGE_SHARED_TAG` today —; `Tx::lock` checks no grant for
+`Location::Slot`, where a cell's lock checks its `STATE`, so §4.15.6's grants over shared regions
+need that check (a `Granted` stripe reads as corrupt today); audit the plain bulk reads and extend
+the `write_owned` refusal to shared regions. For WS-T2.3: the commit locks in redo order and
+settles holds by age; it finds a stripe's self-collisions by a linear search and sorts them for
+validation; the clock ticks (`fetch_add`) after locking and orecs release at `max(wv, v + 1)`,
+every access SeqCst; a read's cost is dominated by the out-of-line heap accessors (`pointer_body`,
+`tag`). For WS-X1.2: the encoder's region-0 field reads are transactional inside an attempt, so its
+`Export::Retry` path is live; the projections still read plainly.
+
+**Verification.** `scripts/check.sh` green on the slice and on its merge with `main` (84f46a6,
+README only); 1082 SUnit tests, 1040 passing and 42 skipped, under each executor (base d28e043:
+1074, 1031, 43) — nine new tests, round 1's refusal test removed, F-34.3-017's region-0 leg
+(`ConformanceTransferTest >> testRegionZeroWritesRejectOwnedReferencesBeforeMutation`) unskipped,
+and in Rust `global_at_sees_the_attempts_own_write_of_a_var_binding` and `tx_rows`' binding legs —;
+1082, 1076 and 6 in the fault-injection build (base 1074, 1067, 7); the new and unskipped tests
+under `MANYTALK_GC_STRESS` 7 (seeds 1..3) and 1 in debug builds of both executors, over parallel
+seeds 1..200 and reference seeds 1..300; the release runs of `tx_stress`, `shared_cells`,
+`tx_rows` and `tx_grants` 20 in a row, and of `transactions`, `executor` and `transaction_export`,
+green; the `Plain` benchmark within noise (medians 3254 ms base and 3223 ms slice at load 3 to 8).
+Still waiting for WS-A9.4: `ConformanceSharedRegionTest`'s five rows (F-34.3-224 to F-34.3-228),
+F-34.3-017's shared-region leg and `tx_rows`' R-3.4.1-01.
+At the merge (integrator), with `main` unmoved since the slice merged it: the merged tree is the
+slice's verified `a3926b5`, verified again together with WS-A9.3's merge, which follows. No row
+changes status.

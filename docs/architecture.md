@@ -192,7 +192,8 @@ levers that short futures need:
 
 - *Semispaces.* Two semispaces of atomic words are reserved at their maximum size, so a word
   never moves and every access is a single-word atomic (§3.2); shared cells and region 0
-  (`var` class variables, class-side cells) use SeqCst (§3.3).
+  (`var` class variables, class-side cells, region-0 objects) run the versioned protocol over
+  their orecs, every access of it SeqCst (§3.3; ADR-019 D.2, since WS-T2.2 for region 0).
 - *Worker handles.* Each worker holds a `Heap` handle with its own TLAB, attempt chunks,
   identity-hash stream and ID block.
 - *Rounds.* An allocation that finds the space above the threshold leads a round of the
@@ -637,7 +638,7 @@ identity hash and unit; a commit locks with the transaction's age (older wins), 
 validates, writes back and releases at `max(wv, v + 1)`, and a read-only one takes no lock and no
 tick. Readers and writers wait for a commit's hold as for an ordinary writer's, which the reference
 executor's single worker never meets, and an exclusive grant returns its cells above the clock.
-Region 0 and `var` bindings stay outside the TM until WS-T2.2.
+Region 0 and `var` bindings followed with WS-T2.2 (below).
 
 **WS-A9.1 (ADR-019 I.1, built 2026-10-20).** The authority tables tell suspended authority from
 missing authority: the slow path decides as before and classifies a refusal of the grant table
@@ -757,19 +758,50 @@ on the program's behalf into storage the program could write itself goes through
 (`rt_set_owned_slot`, `rt_set_owned_byte`: `write_owned` first): `StoreOuterTemporary`,
 `contextTempAt:put:`, an exception's `signalContext` — so an abort restores it (§17.4) — and the
 string builder's in-place appends. A read of a shared location goes through the mode in every mode
-(`rt_shared_slot`, `mt_authority::read_shared_slot_trusted`, and the class-side path of `exec`):
+(`rt_shared_slot`, `mt_authority::read_shared_slot_trusted`, for a binding's `VALUE`
+`rt_binding_value` and `read_binding_trusted` since WS-T2.2, and the class-side path of `exec`):
 `Smalltalk at:` of a `var` binding, the encoder's region-0 fields, reflective reads (`instVarAt:`,
 `basicAt:`, now mode-instantiated) and the argument Arrays a primitive spreads; outside an attempt
 that is `Plain`'s ordinary protocol, inside one the attempt's view, its own redo first. In round 1
-the mode reads region 0 with one sequentially consistent load, which the attempt's census counts
-as untracked (`Census::untracked_reads`) until WS-T2.2 brings it under its orecs in the mode's
-bodies, with no call site to change. Debug builds panic on a trusted store, inside an attempt
-attached to the worker, into an object outside its chunks (`Heap::current_attempt`,
-`Heap::attempt_of`); both suites, the fault-injection build's and the Rust tests run with it
-silent. Completing construction storage older than the attempt — a header rewrite no undo entry
+the mode read region 0 with one sequentially consistent load, which the attempt's census counted
+as untracked; WS-T2.2 brought it under its orecs in the mode's bodies (below). Debug builds panic
+on a trusted store, inside an attempt attached to the worker, into an object outside its chunks
+(`Heap::current_attempt`, `Heap::attempt_of`); both suites, the fault-injection build's and the
+Rust tests run with it silent. Completing construction storage older than the attempt — a header rewrite no undo entry
 restores — is refused inside an attempt. The bulk reads behind `resolve_object` (`shallowCopy`,
 the builder, `arrayAsReadOnlyCopy`, the encoder's projections) stay plain loads, owner-only
 storage's read, until WS-A9.4's audit (J.3) and WS-X1.2.
+
+**WS-T2.2 (ADR-019 D.1, D.2, D.7, built 2026-10-21).** Region 0 is under its orecs, for ordinary and
+transactional accesses alike, so globals and class-side state are fully transactional (§3.4.1,
+§4.9.1). Every shared location runs one protocol over its orec — read: the orec, a wait while it is
+held, the value, the orec again; write: CAS `Unlocked(v)` to `TxLocked(0)`, store, release
+`Unlocked(max(GVC, v) + 1)` without a tick — and `mt_authority::shared`'s `OrecAt` puts the orec
+where D.1 does: a cell's inline, a `var` binding's `VALUE` under the binding's own `OREC` slot
+(`tm::Location::Binding`), and every other region-0 location — a slot of a `#globals` instance or of
+an object the boot process allocated, a class-side `var` slot of a class object, the 64-bit unit of
+a byte or word object — under the session's stripe at `mix(identity hash, unit)`
+(`orecs::StripeTable`, one per session in `SharedTables`); an access locates its object once
+(`SharedHeap::pointer_body`) and loads the orec, the value and the orec again from its words. A
+binding is an `Array` like other region-0 objects, so the callers that know they hold one name it:
+`pushGlobal` and `storeGlobal` (`mt_authority::read_binding`, `write_binding`) and `Smalltalk at:`
+with the runtime's reads of globals by name (`read_binding_trusted`); no other path reaches a
+binding, so its `VALUE` has one orec. The barrier's byte and word accessors send a region-0 object's
+units to the mode (`AccessMode::read_shared_unit`, `write_shared_unit`; `Heap::unit_seqcst`,
+`update_unit_seqcst`). Inside an attempt `tm::Tx` reads these locations in the attempt's view — its
+own redo first, a read-set entry of the binding or of the stripe's index (no oop, so the collector
+traces nothing of it), the extension —, buffers their writes (a unit read first, then buffered
+whole) and commits them under their orecs with the cells: each distinct orec locked once — two
+locations of one stripe are one lock, the commit's sorted scratch of held stripes answering a
+read-set entry's validation —, the clock ticked, the read set validated, the values and units
+written back, every orec released at `max(wv, v + 1)`. The scratch and the table are reached before
+the commit's allocation-free step (`Tx::prepare_commit`). The attempt's own allocations stay
+owner-only wherever they live (J.7), and a region-0 exception's `signalContext` is written through
+the shared write. Round 1's refusal of region-0 writes inside an attempt is gone, and with it the
+census's count of untracked reads; sealed bindings stay plain loads, while a sealed class-side slot
+read inside an attempt takes a stripe's entry like a `var` one, since telling them apart costs a
+metaclass walk. The bulk byte reads of a region-0 object stay plain loads until WS-A9.4's audit; the
+kernel image keeps no region-0 byte object after the boot phase.
 
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at

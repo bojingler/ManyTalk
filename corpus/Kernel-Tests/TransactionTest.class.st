@@ -9,9 +9,10 @@ attempt's fresh objects kept by the commit (§2.5, F-34.3-008); the in-scope cle
 tentatively and are rolled back with the rest (§17.5); a cancellation delivered inside, which
 rolls back and goes on below; a process that ends fatally inside, rolled back by its settlement
 (a borrower's writes undone for the lender, B.7); holds at the boundary's checkpoints, which
-resume the frame after what it did; and round 1's staged limitation, refused before effect with
-TransactionEffectError: region-0 writes (var class variables, class-side var slots; WS-T2.2),
-whose reads stay plain. Slice WS-T1.2 adds SharedStorage cells through TL2 (writes buffered for
+resume the frame after what it did. Slice WS-T2.2 lifts round 1's refusal of region-0 writes:
+var class variables, class-side var slots and a region-0 object's slots (the
+TransactionRegionZero* fixtures) commit together, an abort publishes none, another process sees
+none before the commit, and a conflict over them retries the transaction. Slice WS-T1.2 adds SharedStorage cells through TL2 (writes buffered for
 the commit, which publishes them together; none published by an abort, none visible to another
 process before the commit; ADR-019 D.3-D.5) and the internal retry (B.6): retries forced by
 scripts — a commit that fails its validation after the test wrote a cell the attempt read, a
@@ -439,22 +440,118 @@ TransactionTest >> isWaitingAtACheckpoint: aName [
 ]
 
 { #category : #tests }
-TransactionTest >> testRegionZeroWritesAreRefusedBeforeEffectInRoundOne [
-	"ADR-019 R ('Region 0 until T2.2'): inside a transaction a write to a var class variable or a
-	class-side var slot is refused before effect with TransactionEffectError naming WS-T2.2; reads
-	stay plain loads. Outside, the same writes work."
-	| hits visits var refused |
+TransactionTest >> testRegionZeroWritesCommitTogetherAndAnAbortPublishesNone [
+	"ADR-019 D.3–D.5, D.7 (WS-T2.2; §3.4.1, §4.9.1: mutable global and class-side bindings are
+	shared storage with conflict detection and validation): inside a transaction a write to a
+	var class variable, to a class-side var slot and to a region-0 object's slot is buffered for
+	the commit — a read inside answers the attempt's own write — and the commit publishes all of
+	them; an aborted transaction publishes none, and the outside handler meets them as they were."
+	| hits visits slots inside received |
 	hits := ClassSideStateFixture hits.
 	visits := ClassSideStateFixture visits.
-	refused := [ Transaction atomic: [ ClassSideStateFixture hits: #inside ] ]
-		on: TransactionEffectError do: [ :e | e messageText ].
-	self assert: (refused includesSubstring: 'WS-T2.2').
-	self assert: hits equals: ClassSideStateFixture hits.
-	refused := [ Transaction atomic: [ ClassSideStateFixture visits: #inside ] ]
-		on: TransactionEffectError do: [ :e | e messageText ].
-	self assert: (refused includesSubstring: 'WS-T2.2').
-	self assert: visits equals: ClassSideStateFixture visits.
-	self assert: hits equals: (Transaction atomic: [ ClassSideStateFixture hits ])
+	slots := TransactionRegionZeroMixed slots.
+	TransactionRegionZeroMixed reset.
+	inside := Transaction atomic: [
+		ClassSideStateFixture hits: 5.
+		ClassSideStateFixture visits: ClassSideStateFixture hits + 1.
+		slots at: 1 put: ClassSideStateFixture visits + 1.
+		Array
+			with: ClassSideStateFixture hits
+			with: ClassSideStateFixture visits
+			with: (slots at: 1) ].
+	self assert: #(5 6 7) equals: inside.
+	self assert: 5 equals: ClassSideStateFixture hits.
+	self assert: 6 equals: ClassSideStateFixture visits.
+	self assert: 7 equals: (slots at: 1).
+	received := [ Transaction atomic: [
+			ClassSideStateFixture hits: 50.
+			ClassSideStateFixture visits: 60.
+			slots at: 1 put: 70.
+			Error signal: ClassSideStateFixture hits printString , ' ' ,
+				ClassSideStateFixture visits printString , ' ' , (slots at: 1) printString ] ]
+		on: Error do: [ :e | e messageText ].
+	self assert: '50 60 70' equals: received.
+	self assert: 5 equals: ClassSideStateFixture hits.
+	self assert: 6 equals: ClassSideStateFixture visits.
+	self assert: 7 equals: (slots at: 1).
+	ClassSideStateFixture hits: hits.
+	ClassSideStateFixture visits: visits.
+	TransactionRegionZeroMixed reset
+]
+
+{ #category : #tests }
+TransactionTest >> testAnotherProcessSeesNoRegionZeroWriteBeforeTheCommit [
+	"ADR-019 D.4–D.5, D.7 (WS-T2.2; §3.4, §16.1): an attempt's writes to region 0 — a var class
+	variable, a class-side var slot, a region-0 object's slot — wait in its redo buffer, so while
+	it is held at #atomicBeforeCommit another process reads them as they were; the commit then
+	publishes all three."
+	| script var seen var holder |
+	TransactionRegionZeroBindings reset.
+	TransactionRegionZeroClassSide reset.
+	TransactionRegionZeroMixed reset.
+	script := ScheduleScript named: #uncommittedRegionZeroWrites.
+	script checkpoint: #atomicBeforeCommit for: 'writer' occurrence: 1.
+	script checkpoint: #looked.
+	script order: #looked before: #atomicBeforeCommit.
+	self runSchedule: script during: [
+		holder := [
+			Processor activeProcess name: 'writer'.
+			Transaction atomic: [
+				TransactionRegionZeroBindings at: 1 put: 8.
+				TransactionRegionZeroClassSide at: 1 put: 9.
+				TransactionRegionZeroMixed slots at: 1 put: 10 ].
+			#done ] future.
+		Checkpoint await: #atomicBeforeCommit.
+		seen := Array
+			with: (TransactionRegionZeroBindings at: 1)
+			with: (TransactionRegionZeroClassSide at: 1)
+			with: (TransactionRegionZeroMixed slots at: 1).
+		Checkpoint reach: #looked.
+		self assert: #done equals: holder value ].
+	self assert: #(0 0 0) equals: seen.
+	self assert: 8 equals: (TransactionRegionZeroBindings at: 1).
+	self assert: 9 equals: (TransactionRegionZeroClassSide at: 1).
+	self assert: 10 equals: (TransactionRegionZeroMixed slots at: 1).
+	TransactionRegionZeroBindings reset.
+	TransactionRegionZeroClassSide reset.
+	TransactionRegionZeroMixed reset
+]
+
+{ #category : #tests }
+TransactionTest >> testARegionZeroConflictRetriesTheTransaction [
+	"§16.5, ADR-019 B.6, D.5, D.7 (WS-T2.2): a transaction that read a var class variable and a
+	class-side var slot fails its commit's validation when another process writes them while it
+	is held at #atomicBeforeCommit, and retries from its start against the new values: the
+	binding's own orec and the slot's stripe carry the conflict as a SharedStorage cell's orec
+	does. No exception reaches the process; only the runtime's checkpoints show the retry."
+	| script var answer var holder |
+	TransactionRegionZeroBindings reset.
+	TransactionRegionZeroClassSide reset.
+	script := ScheduleScript named: #regionZeroConflictRetries.
+	script checkpoint: #atomicBeforeCommit for: 'incrementer' occurrence: 1.
+	script checkpoint: #conflictWritten.
+	script order: #conflictWritten before: #atomicBeforeCommit.
+	self runSchedule: script during: [
+		holder := [
+			Processor activeProcess name: 'incrementer'.
+			[ Transaction atomic: [
+				Checkpoint reach: #incrementing.
+				TransactionRegionZeroBindings at: 1 put: (TransactionRegionZeroBindings at: 1) + 1.
+				TransactionRegionZeroClassSide at: 1 put: (TransactionRegionZeroClassSide at: 1) + 1.
+				(TransactionRegionZeroBindings at: 1) + (TransactionRegionZeroClassSide at: 1) ] ]
+				on: Error do: [ :e | e return: #exception ] ] future.
+		Checkpoint await: #atomicBeforeCommit.
+		TransactionRegionZeroBindings at: 1 put: 10.
+		TransactionRegionZeroClassSide at: 1 put: 20.
+		Checkpoint reach: #conflictWritten.
+		answer := holder value ].
+	self assert: 32 equals: answer.
+	self assert: 11 equals: (TransactionRegionZeroBindings at: 1).
+	self assert: 21 equals: (TransactionRegionZeroClassSide at: 1).
+	self assert: 2 equals: (self arrivalsAt: #incrementing).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying).
+	TransactionRegionZeroBindings reset.
+	TransactionRegionZeroClassSide reset
 ]
 
 { #category : #tests }
@@ -1148,7 +1245,7 @@ TransactionTest >> testACodeChangeRetriesAnInlinedLoopAtItsBackwardJump [
 	jump compares the code epoch and retries the transaction, whose next attempt arrives at the
 	loop again; only then does the test release the loop. Without the comparison the first
 	attempt would spin on and never arrive again. (The release may retry the second attempt too
-	once WS-T2.2 tracks reads of var class variables, D.3: so at least one retry.)"
+	since WS-T2.2 tracks reads of var class variables, D.3: so at least one retry.)"
 	| var holder |
 	TransactionCodeChangeFixture released: false.
 	[ holder := [ Transaction atomic: [ TransactionCodeChangeFixture spinUntilReleased ] ] future.

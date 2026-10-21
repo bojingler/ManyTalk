@@ -17,8 +17,11 @@
 //! the table nor the global clock is saved: a restored session's table starts unlocked at
 //! version zero (ADR-019 M).
 //!
-//! **Slice M5.0 sizes the table and uses it nowhere** (ADR-019 A.5): WS-T2.2 brings region 0
-//! under it, WS-A9.4 shared regions. Every orec holds the word of a [`crate::shared::Orec`]
+//! **Slice M5.0 sized the table** (ADR-019 A.5); **WS-T2.2 brings region 0 under it** — the slots
+//! of region-0 objects, class-side `var` slots, the 64-bit units of region-0 byte and word objects,
+//! for ordinary and transactional accesses alike (`crate::shared`'s versioned protocol,
+//! `crate::tm`'s reads, writes and commits) —, and WS-A9.4 shared regions. A commit locks a stripe
+//! that several of its locations share once. Every orec holds the word of a [`crate::shared::Orec`]
 //! ([`crate::shared::Orec::to_word`]: two state bits, a 60-bit payload), and every orec starts as
 //! `Unlocked(0)`, the word 0. The table is laid out in 128-byte lines of 16 orecs, so orec `i`
 //! lies on line `i / 16`, as in the spike.

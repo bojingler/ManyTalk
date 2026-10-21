@@ -40,8 +40,15 @@
 //! on several workers under the parallel one, conflicting through the shared primitives
 //! (`sharedAt`, `sharedAtPut` in an attempt) and retrying with the backoff — over the isolation
 //! and opacity invariants, counting the attempts the session's id counter issued to show the
-//! retries happened. The legs over stripes and `var` bindings are WS-T2.2's, the shared-region
-//! grant cases WS-A9.4's.
+//! retries happened.
+//!
+//! **Region 0** (slice WS-T2.2; ADR-019 D.1, D.2, D.7): the isolation and opacity cases run again
+//! with `x` and `y` region-0 locations and mixes of the three kinds of orec
+//! ([`tm_support::REGION_ZERO_PAIRS`]: two `var` bindings under their own orecs, two region-0
+//! slots under their stripes, a binding beside a stripe, a cell beside a binding, a stripe beside
+//! a cell) — from threads, step-interleaved and through the executor over the corpus's
+//! `TransactionRegionZero*` fixtures in a booted session —, and the negative control bypasses a
+//! binding's orec and a stripe. The shared-region grant cases are WS-A9.4's.
 //!
 //! The matrix has no row for these (they are exit tests, not §34.3 bullets), so they carry no
 //! `// conforms:` comment.
@@ -52,6 +59,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use mt_authority::shared::{self as cells, Orec};
+use mt_authority::tm::Location;
 use mt_authority::{ModeFault, SharedTables};
 use mt_conformance::Xorshift64Star;
 use mt_core::Oop;
@@ -60,8 +68,9 @@ use mt_heap::{Heap, RootSet, Roots};
 use mt_interp::World;
 use mt_process::attempt::Attempt;
 use tm_support::{
-    AttemptRoots, Body, ExecSession, Executors, Session, any_held, attempt, cell, int, orec, poll,
-    retry, run_threads, scaled, small, tx,
+    AttemptRoots, Body, ExecSession, Executors, Kind, REGION_ZERO_PAIRS, Session, any_held,
+    attempt, cell, int, orec_of, poll, retry, run_threads, scaled, small, store_bypassing_the_orec,
+    tx,
 };
 
 /// The two cells that keep `x + y = 0`.
@@ -71,6 +80,80 @@ const Y: usize = 1;
 /// The lease slot an exclusive grant writes into the orecs (any value: these grants have no
 /// lease record).
 const LEASE: u32 = 1;
+
+/// Where a run's `x` and `y` live, read from a worker's roots: cells `X` and `Y` of one storage
+/// in `roots[0]` — the cells' cases, and the grant case's, whose borrows lend that storage —, or
+/// `x` of one kind in `roots[0]` and `y` of another in `roots[1]` (ADR-019 D.1: cells, bindings,
+/// stripes and their mixes; WS-T2.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layout {
+    /// Cells `X` and `Y` of the storage in `roots[0]`.
+    OneStorage,
+    /// `x` of the first kind in `roots[0]`, `y` of the second in `roots[1]`.
+    Kinds(Kind, Kind),
+}
+
+impl Layout {
+    fn x(self, roots: &[Oop]) -> Location {
+        match self {
+            Layout::OneStorage => cell(roots[0], X),
+            Layout::Kinds(k, _) => k.at(roots[0]),
+        }
+    }
+
+    fn y(self, roots: &[Oop]) -> Location {
+        match self {
+            Layout::OneStorage => cell(roots[0], Y),
+            Layout::Kinds(_, k) => k.at(roots[1]),
+        }
+    }
+
+    /// Whether an exclusive grant suspends the readers now (the grant case's storage).
+    fn granted(self, heap: &Heap, roots: &[Oop]) -> bool {
+        self == Layout::OneStorage && cells::has_grants(heap, roots[0])
+    }
+}
+
+/// The pins of a run's locations in its session: `x`'s object, `y`'s (the same storage for
+/// [`Layout::OneStorage`]), and the ticker's storage `z`.
+#[derive(Clone, Copy, Debug)]
+struct Pins {
+    layout: Layout,
+    x: usize,
+    y: usize,
+    z: usize,
+}
+
+impl Pins {
+    /// The locations of `layout` in a fresh session, and a ticker's storage.
+    fn new(session: &mut Session, layout: Layout) -> Pins {
+        let (x, y) = match layout {
+            Layout::OneStorage => {
+                let xy = session.storage(2);
+                (xy, xy)
+            }
+            Layout::Kinds(kx, ky) => (session.location(kx), session.location(ky)),
+        };
+        Pins {
+            layout,
+            x,
+            y,
+            z: session.storage(1),
+        }
+    }
+
+    /// The roots a worker starts with: `x`'s object, `y`'s, then `z`.
+    fn rooted(self, session: &Session) -> Vec<Oop> {
+        match self.layout {
+            Layout::OneStorage => vec![session.pinned(self.x), session.pinned(self.z)],
+            Layout::Kinds(..) => vec![
+                session.pinned(self.x),
+                session.pinned(self.y),
+                session.pinned(self.z),
+            ],
+        }
+    }
+}
 
 /// What the processes of a run counted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -119,22 +202,22 @@ fn transfer_attempt(
     heap: &mut Heap,
     roots: &mut RootSet,
     a: &mut Attempt,
-    tables: &SharedTables,
+    (tables, layout): (&SharedTables, Layout),
     d: i64,
     tally: &mut Tally,
 ) -> Result<(), ModeFault> {
     poll(heap, roots, a);
-    let x = small(tx(a).read(tables, heap, cell(roots[0], X))?);
+    let x = small(tx(a).read(tables, heap, layout.x(roots))?);
     poll(heap, roots, a);
-    let y = small(tx(a).read(tables, heap, cell(roots[0], Y))?);
+    let y = small(tx(a).read(tables, heap, layout.y(roots))?);
     tally.views += 1;
     if x + y != 0 {
         tally.violations += 1;
     }
     poll(heap, roots, a);
-    tx(a).write(heap, cell(roots[0], X), int(x + d))?;
+    tx(a).write(heap, layout.x(roots), int(x + d))?;
     poll(heap, roots, a);
-    tx(a).write(heap, cell(roots[0], Y), int(y - d))?;
+    tx(a).write(heap, layout.y(roots), int(y - d))?;
     poll(heap, roots, a);
     tx(a).commit(tables, heap).map(drop)
 }
@@ -144,7 +227,7 @@ fn transfers(
     mut heap: Heap,
     mut roots: RootSet,
     world: &World,
-    tables: &SharedTables,
+    (tables, layout): (&SharedTables, Layout),
     rounds: u64,
     d: i64,
 ) -> Tally {
@@ -152,7 +235,14 @@ fn transfers(
     for _ in 0..rounds {
         let mut a = attempt(world);
         loop {
-            match transfer_attempt(&mut heap, &mut roots, &mut a, tables, d, &mut tally) {
+            match transfer_attempt(
+                &mut heap,
+                &mut roots,
+                &mut a,
+                (tables, layout),
+                d,
+                &mut tally,
+            ) {
                 Ok(()) => break,
                 Err(ModeFault::Conflict(_)) => {
                     tally.retries += 1;
@@ -166,26 +256,28 @@ fn transfers(
     tally
 }
 
-/// An ordinary reader of pairs until `finished`: reads `x` and then `y` with the cell protocol and
-/// counts the pair when `x`'s orec is the same `Unlocked` word after `y`'s read — then `x` held its
-/// value throughout, and the pair is a state the cells were in.
+/// An ordinary reader of pairs until `finished`: reads `x` and then `y` with the ordinary protocol
+/// of their orecs (D.2) and counts the pair when `x`'s orec is the same `Unlocked` word after
+/// `y`'s read — then `x` held its value throughout, and the pair is a state the locations were
+/// in.
 fn ordinary_pairs(
     mut heap: Heap,
     mut roots: RootSet,
+    (tables, layout): (&SharedTables, Layout),
     finished: impl Fn(&Tally) -> bool,
     found: Option<&AtomicBool>,
 ) -> Tally {
     let mut tally = Tally::default();
     while !finished(&tally) {
         heap.safepoint(&mut [&mut roots]);
-        let s = roots[0];
-        let before = orec(&heap, s, X);
+        let (x_at, y_at) = (layout.x(&roots), layout.y(&roots));
+        let before = orec_of(tables, &heap, x_at);
         if !matches!(before, Orec::Unlocked(_)) {
             continue;
         }
-        let x = small(cells::read_cell(&heap, s, X).expect("x reads"));
-        let y = small(cells::read_cell(&heap, s, Y).expect("y reads"));
-        if orec(&heap, s, X) == before {
+        let x = small(cells::plain_read(tables, &heap, x_at).expect("x reads"));
+        let y = small(cells::plain_read(tables, &heap, y_at).expect("y reads"));
+        if orec_of(tables, &heap, x_at) == before {
             tally.pairs += 1;
             if x + y != 0 {
                 tally.torn += 1;
@@ -220,7 +312,7 @@ fn snapshots(
     mut heap: Heap,
     mut roots: RootSet,
     world: &World,
-    tables: &SharedTables,
+    (tables, layout): (&SharedTables, Layout),
     finished: impl Fn() -> bool,
     pacing: Option<&Pacing>,
 ) -> Tally {
@@ -232,10 +324,10 @@ fn snapshots(
             attempts += 1;
             let outcome = (|| -> Result<bool, ModeFault> {
                 poll(&mut heap, &mut roots, &mut a);
-                if cells::has_grants(&heap, roots[0]) {
+                if layout.granted(&heap, &roots) {
                     return Ok(false);
                 }
-                let x = small(tx(&mut a).read(tables, &heap, cell(roots[0], X))?);
+                let x = small(tx(&mut a).read(tables, &heap, layout.x(&roots))?);
                 if let Some(pacing) = pacing.filter(|_| attempts.is_multiple_of(4)) {
                     let seen = pacing.borrows.load(Ordering::SeqCst);
                     for _ in 0..PACING_POLLS {
@@ -247,10 +339,10 @@ fn snapshots(
                     }
                 }
                 poll(&mut heap, &mut roots, &mut a);
-                if cells::has_grants(&heap, roots[0]) {
+                if layout.granted(&heap, &roots) {
                     return Ok(false);
                 }
-                let y = small(tx(&mut a).read(tables, &heap, cell(roots[0], Y))?);
+                let y = small(tx(&mut a).read(tables, &heap, layout.y(&roots))?);
                 tally.views += 1;
                 if x + y != 0 {
                     tally.violations += 1;
@@ -287,10 +379,11 @@ fn snapshots(
 }
 
 /// The session's `x` and `y` after a run: they keep `x + y = 0`, and `x` counts every transfer.
-fn final_pair(session: &mut Session, storage: usize) -> (i64, i64) {
-    let s = session.pinned(storage);
-    let x = small(cells::read_cell(&session.heap, s, X).unwrap());
-    let y = small(cells::read_cell(&session.heap, s, Y).unwrap());
+fn final_pair(session: &mut Session, pins: Pins) -> (i64, i64) {
+    let tables = session.tables();
+    let roots = pins.rooted(session);
+    let x = small(cells::plain_read(&tables, &session.heap, pins.layout.x(&roots)).unwrap());
+    let y = small(cells::plain_read(&tables, &session.heap, pins.layout.y(&roots)).unwrap());
     (x, y)
 }
 
@@ -298,60 +391,93 @@ const WRITERS: u32 = 8;
 const READERS: u32 = 8;
 const TRANSFERS: u64 = scaled(4_000);
 
-/// The sum of the transfers `WRITERS` writers of `d = w + 1` commit `TRANSFERS` times each.
-fn transferred() -> i64 {
-    (1..=i64::from(WRITERS)).sum::<i64>() * TRANSFERS as i64
+/// The transfers each writer commits in each region-0 layout's run (five layouts).
+const REGION_ZERO_TRANSFERS: u64 = scaled(1_000);
+
+/// The sum of the transfers `WRITERS` writers of `d = w + 1` commit `rounds` times each.
+fn transferred_by(rounds: u64) -> i64 {
+    (1..=i64::from(WRITERS)).sum::<i64>() * rounds as i64
 }
 
-#[test]
-fn readers_never_see_a_partial_commit() {
-    // §3.4 (ADR-019 D.2, D.5, Q.4): a commit holds every orec it writes before it stores a value
-    // and releases them after, and an ordinary reader waits while an orec is held.
+/// The isolation stress over `layout` (§3.4; ADR-019 D.2, D.5, Q.4): `WRITERS` transactional
+/// writers commit `transfers` transfers each while `READERS` ordinary readers read `x` and then
+/// `y`. Answers the tally, the final pair checked.
+fn isolation(layout: Layout, transfers_each: u64) -> Tally {
     let mut session = Session::open();
-    let xy = session.storage(2);
+    let pins = Pins::new(&mut session, layout);
     let (world, tables) = (session.world(), session.tables());
     let done = Arc::new(AtomicU32::new(0));
     let mut bodies: Vec<Body<Tally>> = Vec::new();
     for w in 0..WRITERS {
         let (world, tables, done) = (Arc::clone(&world), Arc::clone(&tables), Arc::clone(&done));
         bodies.push(Box::new(move |heap, roots| {
-            let tally = transfers(heap, roots, &world, &tables, TRANSFERS, i64::from(w) + 1);
+            let tally = transfers(
+                heap,
+                roots,
+                &world,
+                (&tables, layout),
+                transfers_each,
+                i64::from(w) + 1,
+            );
             done.fetch_add(1, Ordering::SeqCst);
             tally
         }));
     }
     for _ in 0..READERS {
-        let done = Arc::clone(&done);
+        let (tables, done) = (Arc::clone(&tables), Arc::clone(&done));
         bodies.push(Box::new(move |heap, roots| {
             ordinary_pairs(
                 heap,
                 roots,
+                (&tables, layout),
                 |t| done.load(Ordering::SeqCst) == WRITERS && t.pairs > 0,
                 None,
             )
         }));
     }
-    let oop = session.pinned(xy);
-    let total = Tally::sum(&run_threads(&mut session, &[oop], bodies));
-    assert_eq!(total.torn, 0, "torn pairs: {total:?}");
-    assert!(total.pairs > 0, "{total:?}");
+    let rooted = pins.rooted(&session);
+    let total = Tally::sum(&run_threads(&mut session, &rooted, bodies));
+    assert_eq!(total.torn, 0, "{layout:?}: torn pairs: {total:?}");
+    assert!(total.pairs > 0, "{layout:?}: {total:?}");
     assert_eq!(
         total.violations, 0,
-        "a writer saw an inconsistent view: {total:?}"
+        "{layout:?}: a writer saw an inconsistent view: {total:?}"
     );
-    assert_eq!(total.commits, u64::from(WRITERS) * TRANSFERS);
+    assert_eq!(total.commits, u64::from(WRITERS) * transfers_each);
+    let moved = transferred_by(transfers_each);
     assert_eq!(
-        final_pair(&mut session, xy),
-        (transferred(), -transferred())
+        final_pair(&mut session, pins),
+        (moved, -moved),
+        "{layout:?}"
     );
+    total
 }
 
 #[test]
-fn the_isolation_harness_finds_torn_pairs_when_a_writer_bypasses_the_orecs() {
-    // The negative control (the spike's): one writer stores x := n and y := -n without taking
-    // the orecs, so readers between its two stores see a torn pair at an unchanged version.
+fn readers_never_see_a_partial_commit() {
+    // §3.4 (ADR-019 D.2, D.5, Q.4): a commit holds every orec it writes before it stores a value
+    // and releases them after, and an ordinary reader waits while an orec is held.
+    isolation(Layout::OneStorage, TRANSFERS);
+}
+
+#[test]
+fn readers_never_see_a_partial_commit_of_region_zero() {
+    // §3.4, §3.4.1, §4.9.1 (ADR-019 D.1, D.2, D.5, D.7; WS-T2.2): the isolation stress with `x`
+    // and `y` `var` bindings under their own orecs, region-0 slots under their stripes, and mixes
+    // of bindings, stripes and cells — a commit holds every orec it writes, of whatever kind,
+    // before it stores, and an ordinary reader of a binding or a slot waits while its orec is held.
+    for (x, y) in REGION_ZERO_PAIRS {
+        isolation(Layout::Kinds(x, y), REGION_ZERO_TRANSFERS);
+    }
+}
+
+/// The negative control over `layout` (the spike's): one writer stores `x := n` and `y := -n`
+/// without taking the orecs, so readers between its two stores see a torn pair at an unchanged
+/// version. Answers the tally.
+fn bypassing(layout: Layout) -> Tally {
     let mut session = Session::open();
-    let xy = session.storage(2);
+    let pins = Pins::new(&mut session, layout);
+    let tables = session.tables();
     let found = Arc::new(AtomicBool::new(false));
     let stopped = Arc::new(AtomicBool::new(false));
     let mut bodies: Vec<Body<Tally>> = Vec::new();
@@ -362,47 +488,70 @@ fn the_isolation_harness_finds_torn_pairs_when_a_writer_bypasses_the_orecs() {
             while !found.load(Ordering::SeqCst) && n < 100_000_000 {
                 heap.safepoint(&mut [&mut roots]);
                 n += 1;
-                heap.set_slot_seqcst(roots[0], so::value_slot(X), int(n));
-                heap.set_slot_seqcst(roots[0], so::value_slot(Y), int(-n));
+                store_bypassing_the_orec(&heap, layout.x(&roots), int(n));
+                store_bypassing_the_orec(&heap, layout.y(&roots), int(-n));
             }
             stopped.store(true, Ordering::SeqCst);
             Tally::default()
         }));
     }
     for _ in 0..READERS {
-        let (found, stopped) = (Arc::clone(&found), Arc::clone(&stopped));
+        let (tables, found, stopped) = (
+            Arc::clone(&tables),
+            Arc::clone(&found),
+            Arc::clone(&stopped),
+        );
         bodies.push(Box::new(move |heap, roots| {
             ordinary_pairs(
                 heap,
                 roots,
+                (&tables, layout),
                 |_| stopped.load(Ordering::SeqCst),
                 Some(&found),
             )
         }));
     }
-    let oop = session.pinned(xy);
-    let total = Tally::sum(&run_threads(&mut session, &[oop], bodies));
-    assert!(
-        total.torn > 0,
-        "the harness must see a write that bypasses the orecs: {total:?}"
-    );
+    let rooted = pins.rooted(&session);
+    Tally::sum(&run_threads(&mut session, &rooted, bodies))
 }
 
 #[test]
-fn live_attempts_never_see_an_inconsistent_snapshot() {
-    // Opacity (§16.3; ADR-019 B.9, D.3): every shared read is validated against rv when it is
-    // made and rv is extended only after the whole read set revalidates, so a live attempt never
-    // runs on a view no serialization explains. A collector moves the storage under the live
-    // attempts, whose logs hold it (ADR-019 M).
+fn the_isolation_harness_finds_torn_pairs_when_a_writer_bypasses_the_orecs() {
+    // The negative control over cells, a binding beside a stripe, and two stripes: the harness
+    // sees partial publication over every kind of orec.
+    for layout in [
+        Layout::OneStorage,
+        Layout::Kinds(Kind::Binding, Kind::Stripe),
+        Layout::Kinds(Kind::Stripe, Kind::Stripe),
+    ] {
+        let total = bypassing(layout);
+        assert!(
+            total.torn > 0,
+            "{layout:?}: the harness must see a write that bypasses the orecs: {total:?}"
+        );
+    }
+}
+
+/// The opacity stress over `layout` (§16.3; ADR-019 B.9, D.3): `WRITERS` writers transfer while
+/// `READERS` readers check `x + y = 0` inside live attempts, and a collector moves the locations'
+/// objects under them. Answers the tally, the final pair checked.
+fn opacity(layout: Layout, transfers_each: u64) -> Tally {
     let mut session = Session::open();
-    let xy = session.storage(2);
+    let pins = Pins::new(&mut session, layout);
     let (world, tables) = (session.world(), session.tables());
     let done = Arc::new(AtomicU32::new(0));
     let mut bodies: Vec<Body<Tally>> = Vec::new();
     for w in 0..WRITERS {
         let (world, tables, done) = (Arc::clone(&world), Arc::clone(&tables), Arc::clone(&done));
         bodies.push(Box::new(move |heap, roots| {
-            let tally = transfers(heap, roots, &world, &tables, TRANSFERS, i64::from(w) + 1);
+            let tally = transfers(
+                heap,
+                roots,
+                &world,
+                (&tables, layout),
+                transfers_each,
+                i64::from(w) + 1,
+            );
             done.fetch_add(1, Ordering::SeqCst);
             tally
         }));
@@ -414,7 +563,7 @@ fn live_attempts_never_see_an_inconsistent_snapshot() {
                 heap,
                 roots,
                 &world,
-                &tables,
+                (&tables, layout),
                 || done.load(Ordering::SeqCst) == WRITERS,
                 None,
             )
@@ -436,22 +585,48 @@ fn live_attempts_never_see_an_inconsistent_snapshot() {
             tally
         }));
     }
-    let oop = session.pinned(xy);
-    let total = Tally::sum(&run_threads(&mut session, &[oop], bodies));
+    let rooted = pins.rooted(&session);
+    let total = Tally::sum(&run_threads(&mut session, &rooted, bodies));
     assert_eq!(
         total.violations, 0,
-        "a live attempt saw x + y ≠ 0: {total:?}"
+        "{layout:?}: a live attempt saw x + y ≠ 0: {total:?}"
     );
-    assert!(total.views > u64::from(WRITERS) * TRANSFERS, "{total:?}");
     assert!(
-        total.commits > u64::from(WRITERS) * TRANSFERS,
-        "readers committed: {total:?}"
+        total.views > u64::from(WRITERS) * transfers_each,
+        "{layout:?}: {total:?}"
     );
-    assert!(total.collections > 0, "{total:?}");
+    assert!(
+        total.commits > u64::from(WRITERS) * transfers_each,
+        "{layout:?}: readers committed: {total:?}"
+    );
+    assert!(total.collections > 0, "{layout:?}: {total:?}");
+    let moved = transferred_by(transfers_each);
     assert_eq!(
-        final_pair(&mut session, xy),
-        (transferred(), -transferred())
+        final_pair(&mut session, pins),
+        (moved, -moved),
+        "{layout:?}"
     );
+    total
+}
+
+#[test]
+fn live_attempts_never_see_an_inconsistent_snapshot() {
+    // Opacity (§16.3; ADR-019 B.9, D.3): every shared read is validated against rv when it is
+    // made and rv is extended only after the whole read set revalidates, so a live attempt never
+    // runs on a view no serialization explains. A collector moves the storage under the live
+    // attempts, whose logs hold it (ADR-019 M).
+    opacity(Layout::OneStorage, TRANSFERS);
+}
+
+#[test]
+fn live_attempts_never_see_an_inconsistent_snapshot_of_region_zero() {
+    // Opacity over region 0 (§16.3, §3.4.1; ADR-019 B.9, D.3, D.7; WS-T2.2): read-set entries of
+    // bindings and stripes are validated and revalidated as a cell's, and a stripe's entry holds no
+    // oop, so the collector moving the bindings and region-0 objects under the live attempts
+    // invalidates nothing (ADR-019 M).
+    for (x, y) in REGION_ZERO_PAIRS {
+        opacity(Layout::Kinds(x, y), REGION_ZERO_TRANSFERS);
+    }
 }
 
 const BORROWS: u64 = scaled(200);
@@ -464,8 +639,7 @@ const BORROWS: u64 = scaled(200);
 /// Answers the tally and the final pair.
 fn exclusive_borrows(amended: bool) -> (Tally, (i64, i64)) {
     let mut session = Session::open();
-    let xy = session.storage(2);
-    let z = session.storage(1);
+    let pins = Pins::new(&mut session, Layout::OneStorage);
     let (world, tables) = (session.world(), session.tables());
     let done = Arc::new(AtomicBool::new(false));
     let pacing = Arc::new(Pacing::default());
@@ -543,15 +717,15 @@ fn exclusive_borrows(amended: bool) -> (Tally, (i64, i64)) {
                 heap,
                 roots,
                 &world,
-                &tables,
+                (&tables, Layout::OneStorage),
                 || done.load(Ordering::SeqCst),
                 Some(&pacing),
             )
         }));
     }
-    let (xy_oop, z_oop) = (session.pinned(xy), session.pinned(z));
-    let total = Tally::sum(&run_threads(&mut session, &[xy_oop, z_oop], bodies));
-    (total, final_pair(&mut session, xy))
+    let rooted = pins.rooted(&session);
+    let total = Tally::sum(&run_threads(&mut session, &rooted, bodies));
+    (total, final_pair(&mut session, pins))
 }
 
 #[test]
@@ -650,11 +824,14 @@ enum Proc {
     Bypass { phase: u8, n: i64, left: u64 },
 }
 
-/// What a step reaches.
+/// What a step reaches: `x` and `y` of the run's layout, the grant case's storage `xy` (when the
+/// layout has one), the ticker's storage `z`.
 struct Ctx<'a> {
     heap: &'a Heap,
     tables: &'a SharedTables,
     world: &'a World,
+    x: Location,
+    y: Location,
     xy: Oop,
     z: Oop,
     tally: &'a mut Tally,
@@ -730,6 +907,7 @@ impl Proc {
 
     fn step(&mut self, c: &mut Ctx<'_>) {
         let (heap, tables, world, xy) = (c.heap, c.tables, c.world, c.xy);
+        let (x_at, y_at) = (c.x, c.y);
         match self {
             Proc::Writer {
                 a,
@@ -740,10 +918,10 @@ impl Proc {
                 left,
             } => {
                 let outcome = match *phase {
-                    0 => tx(a).read(tables, heap, cell(xy, X)).map(|v| *x = small(v)),
-                    1 => tx(a).read(tables, heap, cell(xy, Y)).map(|v| *y = small(v)),
-                    2 => tx(a).write(heap, cell(xy, X), int(*x + *d)),
-                    3 => tx(a).write(heap, cell(xy, Y), int(*y - *d)),
+                    0 => tx(a).read(tables, heap, x_at).map(|v| *x = small(v)),
+                    1 => tx(a).read(tables, heap, y_at).map(|v| *y = small(v)),
+                    2 => tx(a).write(heap, x_at, int(*x + *d)),
+                    3 => tx(a).write(heap, y_at, int(*y - *d)),
                     _ => tx(a).commit(tables, heap).map(drop),
                 };
                 match outcome {
@@ -771,7 +949,7 @@ impl Proc {
                 }
             }
             Proc::Reader { a, phase, x, left } => {
-                if *phase < 2 && cells::has_grants(heap, xy) {
+                if *phase < 2 && !xy.is_null() && cells::has_grants(heap, xy) {
                     // AccessSuspended inside the attempt: it aborts, and the reader starts over.
                     c.tally.suspended += 1;
                     tx(a).discard();
@@ -780,8 +958,8 @@ impl Proc {
                     return;
                 }
                 let outcome = match *phase {
-                    0 => tx(a).read(tables, heap, cell(xy, X)).map(|v| *x = small(v)),
-                    1 => tx(a).read(tables, heap, cell(xy, Y)).map(|v| {
+                    0 => tx(a).read(tables, heap, x_at).map(|v| *x = small(v)),
+                    1 => tx(a).read(tables, heap, y_at).map(|v| {
                         c.tally.views += 1;
                         if *x + small(v) != 0 {
                             c.tally.violations += 1;
@@ -813,16 +991,18 @@ impl Proc {
                 left,
             } => match *phase {
                 0 => {
-                    *before = orec(heap, xy, X);
-                    *x = small(cells::read_cell(heap, xy, X).unwrap());
+                    *before = orec_of(tables, heap, x_at);
+                    *x = small(cells::plain_read(tables, heap, x_at).unwrap());
                     *phase = 1;
                 }
                 1 => {
-                    *y = small(cells::read_cell(heap, xy, Y).unwrap());
+                    *y = small(cells::plain_read(tables, heap, y_at).unwrap());
                     *phase = 2;
                 }
                 _ => {
-                    if matches!(*before, Orec::Unlocked(_)) && orec(heap, xy, X) == *before {
+                    if matches!(*before, Orec::Unlocked(_))
+                        && orec_of(tables, heap, x_at) == *before
+                    {
                         c.tally.pairs += 1;
                         if *x + *y != 0 {
                             c.tally.torn += 1;
@@ -889,10 +1069,10 @@ impl Proc {
             Proc::Bypass { phase, n, left } => {
                 if *phase == 0 {
                     *n += 1;
-                    heap.set_slot_seqcst(xy, so::value_slot(X), int(*n));
+                    store_bypassing_the_orec(heap, x_at, int(*n));
                     *phase = 1;
                 } else {
-                    heap.set_slot_seqcst(xy, so::value_slot(Y), int(-*n));
+                    store_bypassing_the_orec(heap, y_at, int(-*n));
                     *left -= 1;
                     *phase = 0;
                 }
@@ -904,18 +1084,19 @@ impl Proc {
 /// A step-interleaved run under `seed`: the next process is drawn from the seed among those not
 /// done, steps one access or one commit, and leaves no orec held (D.6: the reference executor
 /// never meets a hold); every `collect_every` steps a collection runs with every attempt record
-/// lent, as the reference executor collects between steps. `xy` and `z` are pinned storages.
+/// lent, as the reference executor collects between steps. `pins` names the run's locations.
 fn interleave(
     session: &mut Session,
     seed: u64,
     procs: &mut [Proc],
-    (xy, z): (usize, usize),
+    pins: Pins,
     collect_every: Option<u64>,
 ) -> Tally {
     let (tables, world) = (session.tables(), session.world());
     // Each run starts from x = y = 0, by ordinary writes.
-    for i in [X, Y] {
-        cells::write_cell(&session.heap, session.pinned(xy), i, int(0)).unwrap();
+    let rooted = pins.rooted(session);
+    for at in [pins.layout.x(&rooted), pins.layout.y(&rooted)] {
+        cells::plain_write(&tables, &session.heap, at, int(0)).unwrap();
     }
     let mut rng = Xorshift64Star::new(seed);
     let mut tally = Tally::default();
@@ -929,21 +1110,30 @@ fn interleave(
             "seed {seed}: no progress after {steps} steps"
         );
         let next = live[rng.next_below(live.len() as u64) as usize];
-        let (xy_oop, z_oop) = (session.pinned(xy), session.pinned(z));
+        let rooted = pins.rooted(session);
+        let (x_at, y_at) = (pins.layout.x(&rooted), pins.layout.y(&rooted));
+        let xy_oop = match pins.layout {
+            Layout::OneStorage => session.pinned(pins.x),
+            Layout::Kinds(..) => Oop::NULL,
+        };
+        let z_oop = session.pinned(pins.z);
         procs[next].step(&mut Ctx {
             heap: &session.heap,
             tables: &tables,
             world: &world,
+            x: x_at,
+            y: y_at,
             xy: xy_oop,
             z: z_oop,
             tally: &mut tally,
         });
-        for storage in [xy_oop, z_oop] {
-            assert!(
-                !any_held(&session.heap, storage),
-                "seed {seed}, step {steps}: an orec is held between steps"
-            );
-        }
+        assert!(
+            !any_held(&session.heap, z_oop)
+                && [x_at, y_at]
+                    .iter()
+                    .all(|&at| !matches!(orec_of(&tables, &session.heap, at), Orec::TxLocked(_))),
+            "seed {seed}, step {steps}: an orec is held between steps"
+        );
         if collect_every.is_some_and(|every| steps.is_multiple_of(every)) {
             let mut lent: Vec<AttemptRoots<'_>> = procs
                 .iter_mut()
@@ -963,16 +1153,20 @@ fn interleave(
 /// The seeds of the step-interleaved runs.
 const SEEDS: std::ops::RangeInclusive<u64> = 1..=scaled(64);
 
-#[test]
-fn step_interleaved_readers_never_see_a_partial_commit() {
-    // The reference executor's discipline: a commit is one step, so an ordinary reader's every
-    // read lies before or after it; with a writer that bypasses the orecs a reader between its two
-    // stores sees a torn pair (the negative control), which the harness must find.
+/// The seeds of each region-0 layout's step-interleaved runs (five layouts).
+const REGION_ZERO_SEEDS: std::ops::RangeInclusive<u64> = 1..=scaled(16);
+
+/// The step-interleaved isolation runs over `layout` and `seeds`, with the negative control:
+/// answers `(tally, control's tally)`.
+fn step_interleaved_isolation(
+    layout: Layout,
+    seeds: std::ops::RangeInclusive<u64>,
+) -> (Tally, Tally) {
     let mut session = Session::open();
-    let (xy, z) = (session.storage(2), session.storage(1));
+    let pins = Pins::new(&mut session, layout);
     let world = session.world();
     let (mut total, mut control) = (Tally::default(), Tally::default());
-    for seed in SEEDS {
+    for seed in seeds {
         let mut procs = vec![
             Proc::writer(&world, 1, 20),
             Proc::writer(&world, 2, 20),
@@ -983,7 +1177,7 @@ fn step_interleaved_readers_never_see_a_partial_commit() {
         ];
         total = Tally::sum(&[
             total,
-            interleave(&mut session, seed, &mut procs, (xy, z), None),
+            interleave(&mut session, seed, &mut procs, pins, None),
         ]);
         let mut procs = vec![
             Proc::Bypass {
@@ -996,31 +1190,46 @@ fn step_interleaved_readers_never_see_a_partial_commit() {
         ];
         control = Tally::sum(&[
             control,
-            interleave(&mut session, seed, &mut procs, (xy, z), None),
+            interleave(&mut session, seed, &mut procs, pins, None),
         ]);
     }
-    assert_eq!(total.torn, 0, "{total:?}");
-    assert_eq!(total.violations, 0, "{total:?}");
+    assert_eq!(total.torn, 0, "{layout:?}: {total:?}");
+    assert_eq!(total.violations, 0, "{layout:?}: {total:?}");
     assert!(
         total.pairs > 0 && total.retries > 0,
-        "conflicts arose: {total:?}"
+        "{layout:?}: conflicts arose: {total:?}"
     );
     assert!(
         control.torn > 0,
-        "the control must find torn pairs: {control:?}"
+        "{layout:?}: the control must find torn pairs: {control:?}"
     );
+    (total, control)
 }
 
 #[test]
-fn step_interleaved_live_attempts_never_see_an_inconsistent_snapshot() {
-    // Opacity under the reference executor's discipline, conflicts arising from the seeded
-    // interleaving (ADR-019 E.1), with collections between steps moving the storage under the
-    // live attempts.
+fn step_interleaved_readers_never_see_a_partial_commit() {
+    // The reference executor's discipline: a commit is one step, so an ordinary reader's every
+    // read lies before or after it; with a writer that bypasses the orecs a reader between its two
+    // stores sees a torn pair (the negative control), which the harness must find.
+    step_interleaved_isolation(Layout::OneStorage, SEEDS);
+}
+
+#[test]
+fn step_interleaved_readers_never_see_a_partial_commit_of_region_zero() {
+    // The same over region 0 and the mixes (ADR-019 D.7; WS-T2.2): no orec of any kind is held
+    // between steps, and the control bypassing a binding's orec or a stripe finds torn pairs.
+    for (x, y) in REGION_ZERO_PAIRS {
+        step_interleaved_isolation(Layout::Kinds(x, y), REGION_ZERO_SEEDS);
+    }
+}
+
+/// The step-interleaved opacity runs over `layout` and `seeds`: answers the tally.
+fn step_interleaved_opacity(layout: Layout, seeds: std::ops::RangeInclusive<u64>) -> Tally {
     let mut session = Session::open();
-    let (xy, z) = (session.storage(2), session.storage(1));
+    let pins = Pins::new(&mut session, layout);
     let world = session.world();
     let mut total = Tally::default();
-    for seed in SEEDS {
+    for seed in seeds {
         let mut procs = vec![
             Proc::writer(&world, 1, 15),
             Proc::writer(&world, 2, 15),
@@ -1030,21 +1239,38 @@ fn step_interleaved_live_attempts_never_see_an_inconsistent_snapshot() {
             Proc::reader(&world, 15),
         ];
         let collect = seed.is_multiple_of(8).then_some(97);
-        let tally = interleave(&mut session, seed, &mut procs, (xy, z), collect);
+        let tally = interleave(&mut session, seed, &mut procs, pins, collect);
         total = Tally::sum(&[total, tally]);
-        let s = session.pinned(xy);
-        let (x, y) = (
-            small(cells::read_cell(&session.heap, s, X).unwrap()),
-            small(cells::read_cell(&session.heap, s, Y).unwrap()),
+        assert_eq!(
+            final_pair(&mut session, pins),
+            (90, -90),
+            "{layout:?}, seed {seed}: every transfer landed once"
         );
-        assert_eq!((x, y), (90, -90), "seed {seed}: every transfer landed once");
     }
-    assert_eq!(total.violations, 0, "{total:?}");
+    assert_eq!(total.violations, 0, "{layout:?}: {total:?}");
     assert!(
         total.views > 0 && total.retries > 0,
-        "conflicts arose: {total:?}"
+        "{layout:?}: conflicts arose: {total:?}"
     );
-    assert!(total.collections > 0, "{total:?}");
+    assert!(total.collections > 0, "{layout:?}: {total:?}");
+    total
+}
+
+#[test]
+fn step_interleaved_live_attempts_never_see_an_inconsistent_snapshot() {
+    // Opacity under the reference executor's discipline, conflicts arising from the seeded
+    // interleaving (ADR-019 E.1), with collections between steps moving the storage under the
+    // live attempts.
+    step_interleaved_opacity(Layout::OneStorage, SEEDS);
+}
+
+#[test]
+fn step_interleaved_live_attempts_never_see_an_inconsistent_snapshot_of_region_zero() {
+    // The same over region 0 and the mixes (ADR-019 D.3, D.7; WS-T2.2), the collections moving
+    // the bindings and region-0 objects under the live attempts.
+    for (x, y) in REGION_ZERO_PAIRS {
+        step_interleaved_opacity(Layout::Kinds(x, y), REGION_ZERO_SEEDS);
+    }
 }
 
 #[test]
@@ -1054,7 +1280,7 @@ fn step_interleaved_read_only_attempts_see_an_exclusive_borrow_whole() {
     // at or below a read version the ticker's commits carried past the cells — one does: it read
     // x before the borrow and y after it, both at versions within rv, and never revalidated.
     let mut session = Session::open();
-    let (xy, z) = (session.storage(2), session.storage(1));
+    let pins = Pins::new(&mut session, Layout::OneStorage);
     let world = session.world();
     let (mut amended, mut m4) = (Tally::default(), Tally::default());
     for seed in SEEDS {
@@ -1066,7 +1292,7 @@ fn step_interleaved_read_only_attempts_see_an_exclusive_borrow_whole() {
                 Proc::reader(&world, 20),
                 Proc::reader(&world, 20),
             ];
-            let tally = interleave(&mut session, seed, &mut procs, (xy, z), None);
+            let tally = interleave(&mut session, seed, &mut procs, pins, None);
             *total = Tally::sum(&[*total, tally]);
         }
     }
@@ -1096,9 +1322,43 @@ const EXECUTORS: [Executors; 4] = [
 /// cell 2 ordinarily `reads` times and count a pair whose second value is below the first: a
 /// commit seen in part. Answers `{ torn pairs. cell 1. cell 2 }`.
 fn isolation_workload(writers: u64, readers: u64, commits: u64, reads: u64) -> String {
+    isolation_workload_over(FRESH_CELLS, writers, readers, commits, reads)
+}
+
+/// The storage of the cells' executor-level legs: a fresh `SharedStorage` of three cells.
+const FRESH_CELLS: &str = "SharedStorage size: 3 initial: 0";
+
+/// The storages of the region-0 executor-level legs (ADR-019 D.1, D.7; WS-T2.2), expressions over
+/// the `Kernel-Tests` fixtures of a booted session, each reset to 0 first: `var` class variables
+/// under their bindings' own orecs, the slots of an Array the boot process allocated and
+/// class-side `var` slots under their stripes, and a mix of a binding, a stripe and a cell.
+const REGION_ZERO_STORAGES: [&str; 4] = [
+    "TransactionRegionZeroBindings",
+    "TransactionRegionZeroMixed slots",
+    "TransactionRegionZeroClassSide",
+    "TransactionRegionZeroMixed",
+];
+
+/// The statements that put every location of the region-0 fixtures back to 0.
+const REGION_ZERO_RESET: &str = "TransactionRegionZeroBindings reset. \
+     TransactionRegionZeroClassSide reset. TransactionRegionZeroMixed reset.";
+
+/// [`isolation_workload`] over the storage `cells` answers, which `at:` and `at:put:` reach.
+fn isolation_workload_over(
+    cells: &str,
+    writers: u64,
+    readers: u64,
+    commits: u64,
+    reads: u64,
+) -> String {
+    let reset = if cells == FRESH_CELLS {
+        ""
+    } else {
+        REGION_ZERO_RESET
+    };
     format!(
-        "| cells writers readers torn | \
-         cells := SharedStorage size: 3 initial: 0. \
+        "| cells writers readers torn | {reset} \
+         cells := {cells}. \
          writers := (1 to: {writers}) collect: [ :w | \
              [ [ (cells at: 3) = 0 ] whileTrue: [ Processor yield ]. \
                1 to: {commits} do: [ :k | Transaction atomic: [ | next | \
@@ -1124,9 +1384,19 @@ fn isolation_workload(writers: u64, readers: u64, commits: u64, reads: u64) -> S
 /// yield and read `y` and signal an Error from a live attempt that sees another sum — which would
 /// cross the boundary and be counted. Answers `{ violations. x + y. x }`.
 fn opacity_workload(writers: u64, readers: u64, attempts: u64) -> String {
+    opacity_workload_over(FRESH_CELLS, writers, readers, attempts)
+}
+
+/// [`opacity_workload`] over the storage `cells` answers.
+fn opacity_workload_over(cells: &str, writers: u64, readers: u64, attempts: u64) -> String {
+    let reset = if cells == FRESH_CELLS {
+        ""
+    } else {
+        REGION_ZERO_RESET
+    };
     format!(
-        "| cells writers readers var violations | \
-         cells := SharedStorage size: 3 initial: 0. \
+        "| cells writers readers var violations | {reset} \
+         cells := {cells}. \
          writers := (1 to: {writers}) collect: [ :w | \
              [ [ (cells at: 3) = 0 ] whileTrue: [ Processor yield ]. \
                1 to: {attempts} do: [ :k | Transaction atomic: [ \
@@ -1215,6 +1485,110 @@ fn executor_attempts_keep_isolation_and_opacity_under_collector_stress() {
         let isolation = s.ints(&isolation_workload(3, 2, 5, 20));
         assert_eq!(isolation, [0, 15, 15], "{executors:?}");
         let opacity = s.ints(&opacity_workload(2, 2, 5));
+        assert_eq!(opacity, [0, 0, 10], "{executors:?}");
+        s.heap.set_gc_stress(false);
+        s.heap.set_gc_stress_every(0);
+    }
+}
+
+#[test]
+fn executor_readers_never_see_a_partial_commit_of_region_zero() {
+    // §3.4, §3.4.1, §4.9.1, ADR-019 D.2, D.5, D.7 through the executor (WS-T2.2): the isolation
+    // workload over the region-0 fixtures of a booted session — `var` class variables, a region-0
+    // object's slots, class-side `var` slots, a mix of a binding, a stripe and a cell — under
+    // three seeds of the reference executor and the parallel executor: writers commit through
+    // `storeGlobal`, the class-side store and `at:put:` of region 0, ordinary readers read through
+    // `pushGlobal`, the class-side read and `at:`, no pair is seen in part, every commit lands, and
+    // the writers' conflicts retried.
+    let (writers, commits) = (3, scaled(10));
+    let mut retries = 0;
+    for executors in EXECUTORS {
+        let mut s = ExecSession::booted(executors);
+        for cells in REGION_ZERO_STORAGES {
+            let mark = s.attempt_mark();
+            let seen = s.ints(&isolation_workload_over(
+                cells,
+                writers,
+                3,
+                commits,
+                scaled(100),
+            ));
+            let attempts = s.attempts_since(mark);
+            assert_eq!(
+                seen[0], 0,
+                "{executors:?}, {cells}: a reader saw a commit in part"
+            );
+            let total = (writers * commits) as i64;
+            assert_eq!(
+                (seen[1], seen[2]),
+                (total, total),
+                "{executors:?}, {cells}: every commit landed once"
+            );
+            assert!(attempts >= writers * commits, "{executors:?}, {cells}");
+            retries += attempts - writers * commits;
+        }
+    }
+    assert!(retries > 0, "the writers conflicted and retried");
+}
+
+#[test]
+fn executor_live_attempts_never_see_an_inconsistent_snapshot_of_region_zero() {
+    // §16.3, ADR-019 B.9, D.3, D.7 through the executor (WS-T2.2): the opacity workload over the
+    // region-0 fixtures of a booted session, under both executors: transactions over `var` class
+    // variables, region-0 slots, class-side `var` slots and the mix keep x + y = 0, readers inside
+    // attempts that yield between their reads never see another sum, and every commit lands.
+    let (writers, readers, attempts) = (3, 3, scaled(10));
+    let mut retries = 0;
+    for executors in EXECUTORS {
+        let mut s = ExecSession::booted(executors);
+        for cells in REGION_ZERO_STORAGES {
+            let mark = s.attempt_mark();
+            let seen = s.ints(&opacity_workload_over(cells, writers, readers, attempts));
+            let made = s.attempts_since(mark);
+            assert_eq!(
+                seen[0], 0,
+                "{executors:?}, {cells}: a live attempt saw x + y ~= 0"
+            );
+            assert_eq!(seen[1], 0, "{executors:?}, {cells}: the sum");
+            assert_eq!(
+                seen[2],
+                (writers * attempts) as i64,
+                "{executors:?}, {cells}"
+            );
+            let transactions = (writers + readers) * attempts;
+            assert!(made >= transactions, "{executors:?}, {cells}");
+            retries += made - transactions;
+        }
+    }
+    assert!(retries > 0, "attempts retried");
+}
+
+#[test]
+fn executor_region_zero_attempts_keep_isolation_and_opacity_under_collector_stress() {
+    // The two region-0 workloads, smaller, over the mix of a binding, a stripe and a cell, with
+    // the collector moving everything under the live attempts — read-set entries of bindings hold
+    // the binding, a stripe's no oop (ADR-019 D.1, M) —: at every allocation under the reference
+    // executor, at every seventh of each worker under the parallel one.
+    for executors in [Executors::Reference(4), Executors::Parallel(4)] {
+        let mut s = ExecSession::booted(executors);
+        match executors {
+            Executors::Reference(_) => s.heap.set_gc_stress(true),
+            Executors::Parallel(_) => s.heap.set_gc_stress_every(7),
+        }
+        let isolation = s.ints(&isolation_workload_over(
+            "TransactionRegionZeroMixed",
+            3,
+            2,
+            5,
+            20,
+        ));
+        assert_eq!(isolation, [0, 15, 15], "{executors:?}");
+        let opacity = s.ints(&opacity_workload_over(
+            "TransactionRegionZeroMixed",
+            2,
+            2,
+            5,
+        ));
         assert_eq!(opacity, [0, 0, 10], "{executors:?}");
         s.heap.set_gc_stress(false);
         s.heap.set_gc_stress_every(0);
