@@ -1,4 +1,4 @@
-"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), and server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one). The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
+"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), and server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one). The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
 Class {
 	#name : #ToolSessionTest,
 	#superclass : #TestCase,
@@ -304,6 +304,7 @@ ToolSessionTest >> testKeepsTheRegionsItsEvaluationsAnswer [
 	self assert: ToolSession keptRegionsLimit equals: (regions at: 'limit').
 	self assert: 1 equals: (regions at: 'regions') size.
 	region := (regions at: 'regions') first.
+	self assert: 'owned' equals: (region at: 'kind').
 	self assert: (region at: 'owner').
 	self deny: (region at: 'sealed').
 	self assert: ((((replies at: 1) at: 'result') at: 'printString') includesSubstring: (region at: 'id') printString).
@@ -335,6 +336,207 @@ ToolSessionTest >> testBoundsTheKeptRegions [
 	self assert: session keptRegions last descriptor regionId equals: ids first.
 	self assert: session keptRegions first descriptor regionId equals: ids last.
 	self assert: ids first > ids last
+]
+
+{ #category : #support }
+ToolSessionTest >> keysOf: aDictionary [
+	"The keys of aDictionary, sorted, as an Array."
+	^ aDictionary keys sorted
+]
+
+{ #category : #support }
+ToolSessionTest >> regionsReplyKeeping: someRegions [
+	"The result of lifecycle.regions asked through the protocol — over a fresh RecordingConnection — of a session of this process that keeps someRegions, oldest first."
+	| session |
+	connection := RecordingConnection new.
+	connection queue: '{"id": 9, "op": "lifecycle.regions", "args": {}}'.
+	session := ToolSession on: connection.
+	someRegions do: [ :each | session keepIfRegion: each ].
+	session run.
+	^ connection sentObjects first at: 'result'
+]
+
+{ #category : #tests }
+ToolSessionTest >> testKeepsASharedRegionItManages [
+	"lifecycle.regions over a SharedRegion the session's task created (ADR-019 J.9; section 4.14.5, section 4.16.7's second treatment): the session keeps it as it keeps an OwnedRegion — the two listed newest first, each with its kind — and describes it as its manager sees it: managed, never sealed, its id (the descriptor its control names), its registrations (a subregion; a range with its bounds and its target's class) and the ordinary grants its manager lends from it now: none outside a lending operation, and while a scope's child borrows the subregion exclusively — held at a checkpoint — the one grant, exclusive over a subregion, with the borrower's pid, active. Once the scope has joined, nothing is lent."
+	| session replies regions shared owned sharedId registrations range script footprint var holderPid var lending lent grant after |
+	session := ToolSession on: connection.
+	connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "OwnedRegion create"}}'.
+	connection queue: '{"id": 2, "op": "eval.evaluate", "args": {"source": "| shared box counters | shared := SharedRegion create. box := shared allocateDuring: [ Array new: 4 ]. counters := shared allocateDuring: [ Array new: 8 ]. shared registerSubregionContaining: { box }. shared control registerRangeOf: counters from: 1 length: 4. shared"}}'.
+	connection queue: '{"id": 3, "op": "lifecycle.regions", "args": {}}'.
+	session run.
+	replies := connection sentObjects.
+	self assert: 3 equals: replies size.
+	self assert: 'SharedRegion' equals: (((replies at: 2) at: 'result') at: 'className').
+	self assert: 'a SharedRegion' equals: (((replies at: 2) at: 'result') at: 'printString').
+	regions := (replies at: 3) at: 'result'.
+	self assert: 2 equals: (regions at: 'kept').
+	self assert: 2 equals: (regions at: 'regions') size.
+	shared := (regions at: 'regions') first.
+	owned := (regions at: 'regions') last.
+	self assert: #('grants' 'id' 'kind' 'managed' 'registrations' 'sealed') equals: (self keysOf: shared).
+	self assert: #('grants' 'id' 'kind' 'owner' 'registrations' 'sealed') equals: (self keysOf: owned).
+	self assert: 'shared' equals: (shared at: 'kind').
+	self assert: 'owned' equals: (owned at: 'kind').
+	self assert: (shared at: 'managed').
+	self deny: (shared at: 'sealed').
+	sharedId := session keptRegions last descriptor regionId.
+	self assert: sharedId equals: (shared at: 'id').
+	self deny: (owned at: 'id') = sharedId.
+	self assert: #() equals: (shared at: 'grants').
+	registrations := shared at: 'registrations'.
+	self assert: #('range' 'subregion') equals: (registrations collect: [ :each | each at: 'kind' ]) sorted.
+	self assert: (registrations allSatisfy: [ :each | each at: 'valid' ]).
+	range := registrations detect: [ :each | (each at: 'kind') = 'range' ].
+	self assert: { 1. 4. 'Array' } equals: { range at: 'first'. range at: 'length'. range at: 'target' }.
+	"The lending: the session's task, the manager, lends the subregion to a scope's child, which
+	the script holds at a checkpoint until this process has asked lifecycle.regions of a session
+	keeping the same regions."
+	footprint := session keptRegions last registeredFootprints detect: [ :each | each kind == #subregion ].
+	script := ScheduleScript named: #toolSessionSharedLending.
+	script checkpoint: #toolSharedLent for: 'toolSharedBorrower'.
+	script checkpoint: #toolSharedLooked.
+	script order: #toolSharedLooked before: #toolSharedLent.
+	self runSchedule: script during: [
+		lending := TaskScope run: [ :scope | | seen |
+			scope
+				fork: [
+					Processor activeProcess name: 'toolSharedBorrower'.
+					Checkpoint reach: #toolSharedLent.
+					#returned ]
+				under: (BorrowRequest exclusive: footprint).
+			self waitUntil: [ self isProcessNamed: 'toolSharedBorrower' waitingOn: #checkpoint ].
+			holderPid := self pidOf: 'toolSharedBorrower'.
+			seen := self regionsReplyKeeping: session keptRegions.
+			Checkpoint reach: #toolSharedLooked.
+			scope join.
+			seen ] ].
+	lent := (lending at: 'regions') first.
+	self assert: 'shared' equals: (lent at: 'kind').
+	self assert: 2 equals: (lent at: 'registrations') size.
+	self assert: 1 equals: (lent at: 'grants') size.
+	grant := (lent at: 'grants') first.
+	self assert: #('footprintKind' 'holderPid' 'mode' 'state') equals: (self keysOf: grant).
+	self assert: { 'exclusive'. 'subregion'. holderPid. 'active' }
+		equals: { grant at: 'mode'. grant at: 'footprintKind'. grant at: 'holderPid'. grant at: 'state' }.
+	self assert: #() equals: (((lending at: 'regions') last) at: 'grants').
+	after := (session regionsDescription at: 'regions') first.
+	self assert: #() equals: (after at: 'grants').
+	self assert: 2 equals: (after at: 'registrations') size
+]
+
+{ #category : #tests }
+ToolSessionTest >> testDescribesASharedRegionItDoesNotManage [
+	"A SharedRegion another process created and handed over (ADR-019 J.1, J.9; section 4.14.5: the region is a boundary-shareable capability, its management capability owner-bound): the session keeps the one an evaluation answers, and describes it as any holder may know it — kind shared, never sealed, not managed — without its id, registrations or grants, which are its manager's to inspect, although that manager registered a subregion. The session's task may still allocate into it, as any holder may."
+	| session replies regions region kept |
+	session := ToolSession on: connection.
+	connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "[ | region | region := SharedRegion create. region registerSubregionContaining: { region allocateDuring: [ Array new: 2 ] }. region ] future value"}}'.
+	connection queue: '{"id": 2, "op": "lifecycle.regions", "args": {}}'.
+	session run.
+	replies := connection sentObjects.
+	self assert: 2 equals: replies size.
+	self assert: 'SharedRegion' equals: (((replies at: 1) at: 'result') at: 'className').
+	regions := (replies at: 2) at: 'result'.
+	self assert: 1 equals: (regions at: 'kept').
+	region := (regions at: 'regions') first.
+	self assert: #('grants' 'id' 'kind' 'managed' 'registrations' 'sealed') equals: (self keysOf: region).
+	self assert: { 'shared'. false. false. nil. nil. nil }
+		equals: { region at: 'kind'. region at: 'managed'. region at: 'sealed'. region at: 'id'. region at: 'registrations'. region at: 'grants' }.
+	kept := session keptRegions first.
+	self assert: #OwnershipError equals: ([ kept control. #managed ] on: OwnershipError do: [ :e | e return: #OwnershipError ]).
+	self assert: 3 equals: (kept allocateDuring: [ Array new: 3 ]) size
+]
+
+{ #category : #tests }
+ToolSessionTest >> testBoundsOwnedAndSharedRegionsTogether [
+	"keptRegionsLimit bounds the regions of both kinds together (ADR-019 J.9): a SharedRegion is kept once, counts toward the bound as an OwnedRegion does and is dropped first when it is the oldest, a newer one taking the place of the oldest owned region; lifecycle.regions lists the kinds newest first. No other value is kept — region 0, the boot shared region, has no SharedRegion (ADR-019 J.8), so a global or a class, its objects, are not regions."
+	| session shared newer kinds |
+	session := ToolSession on: connection.
+	shared := SharedRegion create.
+	session keepIfRegion: shared; keepIfRegion: shared; keepIfRegion: Smalltalk; keepIfRegion: Transcript; keepIfRegion: Array.
+	self assert: { shared } equals: session keptRegions.
+	1 to: ToolSession keptRegionsLimit - 1 do: [ :each | session keepIfRegion: OwnedRegion create ].
+	self assert: ToolSession keptRegionsLimit equals: session keptRegions size.
+	self assert: shared == session keptRegions first.
+	session keepIfRegion: OwnedRegion create.
+	self deny: (session keptRegions includes: shared).
+	newer := SharedRegion create.
+	session keepIfRegion: newer.
+	self assert: ToolSession keptRegionsLimit equals: session keptRegions size.
+	self assert: newer == session keptRegions last.
+	kinds := (session regionsDescription at: 'regions') collect: [ :each | each at: 'kind' ].
+	self assert: ToolSession keptRegionsLimit equals: kinds size.
+	self assert: 'shared' equals: kinds first.
+	self assert: 1 equals: (kinds select: [ :each | each = 'shared' ]) size.
+	self assert: (kinds allButFirst allSatisfy: [ :each | each = 'owned' ])
+]
+
+{ #category : #tests }
+ToolSessionTest >> testShowsNoAttemptOfASharedRegion [
+	"Section 4.16.7's second treatment for a shared region (ADR-019 J.9, N): while a transaction that allocated into a kept SharedRegion and wrote one of its objects is held in progress at a checkpoint, lifecycle.regions shows the region's ordinary state only — its registration, nothing lent, no further key —, while diag.attempts lists the attempt; its commit then publishes the write."
+	| shared box script var holder var description var attempts region |
+	shared := SharedRegion create.
+	box := shared allocateDuring: [ Array new: 2 ].
+	shared registerSubregionContaining: { box }.
+	script := ScheduleScript named: #toolSessionSharedAttempt.
+	script checkpoint: #toolSharedAttemptHeld for: 'toolSharedAttempt'.
+	script checkpoint: #toolSharedAttemptLooked.
+	script order: #toolSharedAttemptLooked before: #toolSharedAttemptHeld.
+	self runSchedule: script during: [
+		holder := [
+			Processor activeProcess name: 'toolSharedAttempt'.
+			Transaction atomic: [
+				box at: 1 put: (shared allocateDuring: [ Array with: #tentative ]).
+				Checkpoint reach: #toolSharedAttemptHeld.
+				#held ] ] future.
+		self waitUntil: [ self isProcessNamed: 'toolSharedAttempt' waitingOn: #checkpoint ].
+		description := self regionsReplyKeeping: { shared }.
+		attempts := (self replyTo: '{"id": 1, "op": "diag.attempts", "args": {}}') at: 'result'.
+		Checkpoint reach: #toolSharedAttemptLooked.
+		self assert: #held equals: holder value ].
+	self assert: 1 equals: (description at: 'kept').
+	region := (description at: 'regions') first.
+	self assert: #('grants' 'id' 'kind' 'managed' 'registrations' 'sealed') equals: (self keysOf: region).
+	self assert: (region at: 'managed').
+	self assert: #() equals: (region at: 'grants').
+	self assert: 1 equals: (region at: 'registrations') size.
+	self assert: (self attemptNamed: 'toolSharedAttempt' in: attempts) notNil.
+	self assert: #tentative equals: ((box at: 1) at: 1)
+]
+
+{ #category : #tests }
+ToolSessionTest >> testListsAGrantOverASharedRegionAsDiagnostics [
+	"diag.grants lists a grant over a shared region among the rest, read generically as every lease (ADR-019 N, J.9; ADR-018 K): while a scope's child — held at a checkpoint — borrows a registered range of a shared region's object read-only, its lease is listed with its kind, class, state, holder (pid and name), depth and coverage, the holder pid the one SharedRegion >> grants names to the manager; once the scope has joined, no lease of that holder is left. The record does not name the region it covers."
+	| shared counters footprint script var managerView var diagnostics record grant |
+	shared := SharedRegion create.
+	counters := shared allocateDuring: [ Array new: 8 ].
+	footprint := shared control registerRangeOf: counters from: 3 length: 2.
+	script := ScheduleScript named: #toolSessionSharedLease.
+	script checkpoint: #toolSharedLeaseHeld for: 'toolSharedReader'.
+	script checkpoint: #toolSharedLeaseLooked.
+	script order: #toolSharedLeaseLooked before: #toolSharedLeaseHeld.
+	self runSchedule: script during: [
+		TaskScope run: [ :scope |
+			scope
+				fork: [
+					Processor activeProcess name: 'toolSharedReader'.
+					Checkpoint reach: #toolSharedLeaseHeld.
+					#read ]
+				under: (BorrowRequest readOnly: footprint).
+			self waitUntil: [ self isProcessNamed: 'toolSharedReader' waitingOn: #checkpoint ].
+			managerView := shared grants.
+			diagnostics := (self replyTo: '{"id": 1, "op": "diag.grants", "args": {}}') at: 'result'.
+			Checkpoint reach: #toolSharedLeaseLooked.
+			scope join ] ].
+	self assert: 1 equals: managerView size.
+	grant := managerView first.
+	record := ((diagnostics at: 'leases') at: 'records') detect: [ :each | (each at: 'holderName') = 'toolSharedReader' ] ifNone: [ nil ].
+	self assert: record notNil.
+	self assert: { 'readOnly'. 'ordinary'. 'active'. grant at: 3. 0. 'range' }
+		equals: { record at: 'kind'. record at: 'class'. record at: 'state'. record at: 'holderPid'. record at: 'depth'. record at: 'coverage' }.
+	self assert: ((((diagnostics at: 'leases') at: 'byCoverage') at: 'range') >= 1).
+	diagnostics := (self replyTo: '{"id": 2, "op": "diag.grants", "args": {}}') at: 'result'.
+	self deny: (((diagnostics at: 'leases') at: 'records') anySatisfy: [ :each | (each at: 'holderPid') = (grant at: 3) ])
 ]
 
 { #category : #support }

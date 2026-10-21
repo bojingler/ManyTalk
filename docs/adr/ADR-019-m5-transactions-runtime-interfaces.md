@@ -3702,3 +3702,49 @@ over 100 reference seeds (187 tests, none failing); the release runs of `transac
 rows passing. No row changes status. The reservation that a retried export leaves armed with the
 retried attempt's tag and origin is harmless in M5 — every later export arms it again before a
 delivery reads it — and is recorded for M6's nested boundaries.
+
+## Implementation notes (WS-E6.2, 2026-10-21)
+
+Slice WS-E6.2 builds J.9 and the rest of N's web-tool part in `corpus/Web-Tools`, `web/` and
+`tools/browser_check.py`; it adds no primitive and changes no runtime file. The protocol's details
+are ADR-008's notes "M5, shared regions in the region inspector": `lifecycle.regions` keeps a
+`SharedRegion` an evaluation answers in the bound it shares with the owned regions, every region
+gains `kind`, and a shared region answers `managed` — whether `control` answers the session's task
+— with, for a managed region, its id, registrations and ordinary grants read through the
+management capability (`control descriptor`, `control registeredFootprints`, `SharedRegion >>
+grants`), and for a region the task only holds nothing beyond what any holder may know; no record
+carries an attempt, a tentative allocation or a transaction-local grant, and region 0, having no
+`SharedRegion`, is never kept (J.8). `diag.grants` reads a lease over a shared region as any other;
+the Regions view groups owned and shared regions and says who may allocate, read and write.
+
+What WS-A9.4 left sufficed: the session asks `control` itself, so neither `is_shared_region` nor
+`manager_of` was needed. Left open for WS-A9, the view working without either: a lease record
+(`leasesSnapshot`) names neither the region it covers nor whether it is shared, so `diag.grants`
+cannot mark a shared region's lease; and a holder that does not manage a shared region cannot read
+its id (`SharedRegion >> descriptor` goes through `control`), although a descriptor grants nothing
+(§4.11.2). A shared region's live grant shows under `lifecycle.regions` only in principle, as an
+owned region's does (ADR-008's M4 notes): only the manager lends, in its own tab's evaluation, during
+which that session answers nothing, so `ToolSessionTest` reads the description from the lending
+process and the browser check from inside the lending doit.
+
+**Verification.** `scripts/check.sh` green; 1111 SUnit tests, 1075 passing and 36 skipped, under
+each executor with identical per-test outcomes (base 7231293: 1106, 1070, 36): five new
+`ToolSessionTest` tests and an owned region's `kind` asserted in one more; `ToolSessionTest` over
+300 reference and 300 parallel seeds; the five under `MANYTALK_GC_STRESS=7` in debug builds of both
+executors (20 seeds); `cargo test --release -p manytalk --test serve` with the shared regions on
+two sockets; `tools/browser_check.py` single, `--two-tabs`, `--actor-cycle`, `--regions` (with its
+shared leg) and `--attempts` against a throw-away server, every `ok` true. No row changes status.
+
+At the merge (integrator), after WS-X1.2 (b8a7a33; conflicts in `CHANGELOG.md`, `docs/roadmap.md`
+and these notes, both sides kept): `scripts/check.sh` green; 1117 SUnit tests, 1081 passing and
+36 skipped, under each executor in release and in debug builds, and 1117, all passing, in the
+fault-injection build under each executor; `ToolSessionTest` and the `Web-` packages over 100
+parallel and 100 reference seeds (119 tests, none failing); `ToolSessionTest` under
+`MANYTALK_GC_STRESS=7` in debug builds, 38 passing under the reference executor and, with
+`--timeout 120`, under the parallel one — at its default of 10 s a test there timed out at load
+16 to 26, and a timed-out test's process still running slowed the ones after it (10 timeouts and
+one assertion over the processes listing); the transaction and shared-access soak over 20
+parallel seeds (302 tests, none failing); `cargo test --release -p manytalk --test serve` green;
+the stage-4 gate's 188 rows and all 39 stage-5 rows passing. No row changes status. The browser
+checks were the slice's, against its base, and are run again at the gate. The server's exit with
+a deadlock report that the slice observed once after `--actor-cycle` goes to fix slice WS-K4.

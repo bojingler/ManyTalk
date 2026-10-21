@@ -905,6 +905,11 @@ report the attempt's own tentative writes and join its read set, a read that can
 consistent retrying the transaction instead of exporting, and a reference read out of shared
 storage is validated against the discarded attempt like any other (E-33.6-16 to E-33.6-19, which
 read no projection, unchanged).
+Slice WS-E6.2 (2026-10-21; ADR-019 J.9) shows shared regions in the Regions view:
+`lifecycle.regions` keeps a `SharedRegion` an evaluation answers beside the owned regions and
+describes it as the session's task sees it — as its manager, with its registrations and the ordinary
+grants lent from it, or as any holder —, `diag.grants` lists leases over shared regions among the
+rest, and `tools/browser_check.py --regions` gains a shared-region leg.
 
 ### M6 Closed parallel transactions
 

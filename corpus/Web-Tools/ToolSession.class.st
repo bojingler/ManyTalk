@@ -4,7 +4,7 @@ Transcript (ADR-017 J). transcript.subscribe creates this session's SharedQueue 
 
 Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only — and answers { printString, className }; session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged); code.classes { package } answers [{ name, superclass, kind, category }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor); code.class { name } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being a Tonel-style class header rendered for display (without #type, which the corpus cannot read); code.protocols { class, side } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector } answers { source, category, primitive, pragmas } with source nil in an image built without sources and pragmas as [{ selector, arguments }] (printStrings). lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. The diagnostic operations (section 31; ADR-011 H.10, ADR-017 F) answer what RuntimeDiagnostics answers — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics: diag.processes { processes: [{ pid, name, band, pool, state, waitKind, steps, inTransaction }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } } (no worker identity, record index or other process's priority; inTransaction true for a process that runs a transaction, inside an attempt or at its retry point, as diag.attempts lists it — ADR-019 N); diag.actors { limit } { total, terminated, reclaimed, capacity, actors: [{ name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] } (section 31.1: counts and pids, never actor contents; at most limit records, 50 by default, the actors that are not terminated first; total and terminated count the actors whose records exist, reclaimed the terminated actors whose records were reclaimed in this session, which are not listed, and capacity the actors that may exist at once — RuntimeDiagnostics actorCounts, ADR-017 M4 slice 0); diag.waitChains { limit } { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind, request, target, targetPid, known }] }] } (the known wait dependencies of processes and actor turns — a waiting shared-storage access, waitKind access, is a known edge to a holder of an ordinary grant that suspends it, or to the access queued ahead of it, the targetPid; ADR-019 I.4, section 31 —, cycle true where a chain returns to a process or actor already on it, unknown edges marked known false; at most limit chains, the cycles first). server.stop asks the listener actor that serves this connection to stop (ADR-008, ADR-017 J): it answers true first, then sends #stop, which cancels every connection task, this one included, and ends manytalk serve; a session not served by a listener actor answers the error tag unavailable.
 
-The region and lease inspector (ADR-018 K; two kinds, labelled apart on the page). lifecycle.regions answers the ordinary authority state of this session's own regions (section 4.16.7's second treatment: the ordinary state, without claiming that an access is available now): the session keeps every OwnedRegion an evaluation answers — the regions its task created and handed to the tool, at most keptRegionsLimit, the oldest dropped — and answers { kept, limit, regions: [{ id, sealed, owner, registrations: [{ kind, valid, first, length, target, parts }], grants: [{ mode, footprintKind, holderPid, state }] }] }, newest first, the registrations as registeredFootprints and the grants as OwnedRegion >> grants answer them to the owner (owner false, and no registrations or grants, for a region that belongs to another domain now). A connection task is an independent child, which no plan with requests reaches, so it holds no lease of its own; every lease is in diag.grants. diag.grants { limit } answers the diagnostics of grants, leases and structured operations across the image (section 31; RuntimeDiagnostics leases, scopes and ledgerCounts): { leases: { total, byKind, byClass, byState, byCoverage, byDepth, maxDepth, records: [{ kind, class, state, holderPid, holderName, depth, coverage }] }, scopes: { total, byKind, byState, unsettled, records: [{ kind, state, ownerPid, ownerName, positions, unsettled, cancelled }] }, ledger: { regions, leases, leasesCapacity, scopes, aggregatesCapacity, temporaryFootprints } } — counts, kinds, states and pids with the process names diag.processes shows, never contents; at most limit records of each kind (50 by default, 1 to 1000), the active leases and the open scopes first. Both read diagnostic records generically: an element a later runtime appends to a record appears under field<n> (count<n> in the ledger), and a value that is not nil, a Boolean, a number, a String, a Symbol or an Array of those appears as its class name only (describeRecord:named:, jsonValue:).
+The region and lease inspector (ADR-018 K, ADR-019 J.9; two kinds, labelled apart on the page). lifecycle.regions answers the ordinary authority state of this session's own regions (section 4.16.7's second treatment: the ordinary state, without claiming that an access is available now): the session keeps every OwnedRegion and every SharedRegion an evaluation answers — the regions its task created and handed to the tool, or a shared region another process handed it —, at most keptRegionsLimit of both kinds together, the oldest dropped, and answers { kept, limit, regions }, newest first, each region with its kind. An owned region (section 4.12) is { id, kind: owned, sealed, owner, registrations: [{ kind, valid, first, length, target, parts }], grants: [{ mode, footprintKind, holderPid, state }] }, the registrations as registeredFootprints and the grants as OwnedRegion >> grants answer them to the owner (owner false, and no registrations or grants, for a region that belongs to another domain now). A shared region of ordinary objects (section 4.14.5) is { id, kind: shared, sealed, managed, registrations, grants }: never sealed; managed whether this session's task manages it — SharedRegion >> control answers it the region's RegionControl: the task created it —, and for a managed one its id, its registrations and the ordinary grants its manager lends from it now, read through the management capability as an owned region's are read through its owner (ADR-019 J.9); for one it holds without managing only what any holder may know: managed false, and no id, registrations or grants (the descriptor, the registrations and the grants are the manager's to inspect). No attempt and no transaction-local grant is listed (those are diagnostics, ADR-019 N), and region 0, the boot shared region, has no SharedRegion and is never kept (ADR-019 J.8). A connection task is an independent child, which no plan with requests reaches, so it holds no lease of its own; every lease is in diag.grants, a lease over a shared region's subregion or range among the rest (its record does not name the region it covers). diag.grants { limit } answers the diagnostics of grants, leases and structured operations across the image (section 31; RuntimeDiagnostics leases, scopes and ledgerCounts): { leases: { total, byKind, byClass, byState, byCoverage, byDepth, maxDepth, records: [{ kind, class, state, holderPid, holderName, depth, coverage }] }, scopes: { total, byKind, byState, unsettled, records: [{ kind, state, ownerPid, ownerName, positions, unsettled, cancelled }] }, ledger: { regions, leases, leasesCapacity, scopes, aggregatesCapacity, temporaryFootprints } } — counts, kinds, states and pids with the process names diag.processes shows, never contents; at most limit records of each kind (50 by default, 1 to 1000), the active leases and the open scopes first. Both read diagnostic records generically: an element a later runtime appends to a record appears under field<n> (count<n> in the ledger), and a value that is not nil, a Boolean, a number, a String, a Symbol or an Array of those appears as its class name only (describeRecord:named:, jsonValue:).
 
 Provisional attempts (ADR-019 N; section 31, section 4.16.7). A transaction in progress is provisional state, shown only as diagnostics: diag.attempts { limit } answers RuntimeDiagnostics attempts — every live transaction of a process the scheduler holds, oldest first, up to that snapshot's own bound — as { total, byState, retries, attempts: [{ pid, name, retries, state, waitKind, reads, redo, undo }] }: the process's pid and name, the attempts the transaction discarded so far, its state (running, parked, committing, retrying: at its retry point, between two attempts), the wait kind of a parked one, and the sizes of its read set, redo buffer and undo log; counts and pids, never contents, locations or versions. At most limit records (50 by default, 1 to 1000), in the snapshot's order; total, byState (the records by state) and retries (summed) count them all. The records are read generically, like diag.grants', so the transaction-local grants M6 appends appear as field9. No lifecycle operation shows an attempt — lifecycle.self answers only the session's own name and priority, lifecycle.regions the ordinary authority state (section 4.16.7's second treatment) — and diag.processes only marks the processes inside one (inTransaction).
 
@@ -47,13 +47,13 @@ ToolSession class >> attemptFieldNames [
 
 { #category : #constants }
 ToolSession class >> keptRegionsLimit [
-	"How many OwnedRegions a session keeps for lifecycle.regions — the regions its evaluations answered —; beyond it the oldest is dropped. The session's task owns the regions it created, so they retire with the task when the connection ends (ADR-018 G.3)."
+	"How many regions a session keeps for lifecycle.regions — the OwnedRegions and SharedRegions its evaluations answered, both kinds counted together —; beyond it the oldest is dropped, whatever its kind. The session's task owns the OwnedRegions it created, so they retire with the task when the connection ends (ADR-018 G.3); a shared region stays usable through the references to it whoever manages it (section 4.14.4, 4.14.5)."
 	^ 16
 ]
 
 { #category : #constants }
 ToolSession class >> grantFieldNames [
-	"The names lifecycle.regions gives the elements of an OwnedRegion >> grants record (ADR-018 K)."
+	"The names lifecycle.regions gives the elements of an OwnedRegion >> grants or SharedRegion >> grants record (ADR-018 K; ADR-019 J.9)."
 	^ #('mode' 'footprintKind' 'holderPid' 'state')
 ]
 
@@ -241,16 +241,22 @@ ToolSession >> warningsFor: aString [
 
 { #category : #'operations - lifecycle' }
 ToolSession >> keepIfRegion: anObject [
-	"Keep anObject for lifecycle.regions when it is an OwnedRegion the session does not keep yet — the value of an evaluation, so a region this session's task created and handed to the tool —, dropping the oldest beyond keptRegionsLimit; answer anObject."
-	((anObject isKindOf: OwnedRegion) and: [ (regions includes: anObject) not ]) ifTrue: [
+	"Keep anObject for lifecycle.regions when it is an OwnedRegion or a SharedRegion the session does not keep yet — the value of an evaluation: a region this session's task created and handed to the tool, or a shared region another process handed it —, dropping the oldest of either kind beyond keptRegionsLimit; answer anObject. Region 0, the boot shared region, has no SharedRegion (ADR-019 J.8), so no value names it here."
+	((self isRegion: anObject) and: [ (regions includes: anObject) not ]) ifTrue: [
 		regions add: anObject.
 		regions size > self class keptRegionsLimit ifTrue: [ regions removeFirst ] ].
 	^ anObject
 ]
 
 { #category : #'operations - lifecycle' }
+ToolSession >> isRegion: anObject [
+	"Whether anObject is a region lifecycle.regions describes: an OwnedRegion (section 4.12) or a SharedRegion (section 4.14.5)."
+	^ (anObject isKindOf: OwnedRegion) or: [ anObject isKindOf: SharedRegion ]
+]
+
+{ #category : #'operations - lifecycle' }
 ToolSession >> keptRegions [
-	"The OwnedRegions this session keeps, oldest first."
+	"The OwnedRegions and SharedRegions this session keeps, oldest first."
 	^ regions asArray
 ]
 
@@ -589,7 +595,7 @@ ToolSession >> selfDescription [
 
 { #category : #'operations - lifecycle' }
 ToolSession >> regionsDescription [
-	"lifecycle.regions (ADR-018 K): the ordinary authority state of the OwnedRegions this session keeps, newest first, as their owner — this session's task — inspects it: section 4.16.7's second treatment, the ordinary state reported without claiming that an access is available now (no attempt and, from M6, no transaction-local grant is listed: those are diagnostics, ADR-019 N). { kept, limit, regions }."
+	"lifecycle.regions (ADR-018 K, ADR-019 J.9): the ordinary authority state of the regions this session keeps, newest first, as this session's task inspects it — the OwnedRegions as their owner, the SharedRegions as their manager or as any holder: section 4.16.7's second treatment, the ordinary state reported without claiming that an access is available now (no attempt and, from M6, no transaction-local grant is listed: those are diagnostics, ADR-019 N). { kept, limit, regions }."
 	^ Dictionary new
 		at: 'kept' put: regions size;
 		at: 'limit' put: self class keptRegionsLimit;
@@ -598,12 +604,21 @@ ToolSession >> regionsDescription [
 ]
 
 { #category : #'operations - lifecycle' }
-ToolSession >> describeRegion: anOwnedRegion [
-	"One kept region as { id, sealed, owner, registrations, grants }: the region's id (RegionDescriptor >> regionId), whether a transfer unit seals it, and — through the owner-only protocol (registeredFootprints, grants) — its valid registrations and the ordinary grants lent from it now (what a holder lends on from its lease is the holder's, not listed); owner false, registrations and grants nil, once the region belongs to another domain."
+ToolSession >> describeRegion: aRegion [
+	"One kept region with its kind: a SharedRegion as describeSharedRegion: answers it, an OwnedRegion as describeOwnedRegion: does."
+	^ (aRegion isKindOf: SharedRegion)
+		ifTrue: [ self describeSharedRegion: aRegion ]
+		ifFalse: [ self describeOwnedRegion: aRegion ]
+]
+
+{ #category : #'operations - lifecycle' }
+ToolSession >> describeOwnedRegion: anOwnedRegion [
+	"One kept OwnedRegion (section 4.12) as { id, kind, sealed, owner, registrations, grants }: the region's id (RegionDescriptor >> regionId), kind owned, whether a transfer unit seals it, and — through the owner-only protocol (registeredFootprints, grants) — its valid registrations and the ordinary grants lent from it now (what a holder lends on from its lease is the holder's, not listed); owner false, registrations and grants nil, once the region belongs to another domain."
 	| result |
 	result := Dictionary new.
 	result
 		at: 'id' put: anOwnedRegion descriptor regionId;
+		at: 'kind' put: 'owned';
 		at: 'sealed' put: anOwnedRegion isSealed.
 	[ result
 		at: 'registrations' put: (anOwnedRegion registeredFootprints collect: [ :each | self describeFootprint: each ]) asArray;
@@ -615,6 +630,31 @@ ToolSession >> describeRegion: anOwnedRegion [
 				at: 'registrations' put: nil;
 				at: 'grants' put: nil;
 				at: 'owner' put: false ].
+	^ result
+]
+
+{ #category : #'operations - lifecycle' }
+ToolSession >> describeSharedRegion: aSharedRegion [
+	"One kept SharedRegion — a shared region of ordinary objects, section 4.14.5 — as { id, kind, sealed, managed, registrations, grants }, as this session's task sees it (ADR-019 J.9): kind shared; sealed false, for a shared region never becomes a transfer unit; managed whether the task manages the region, which is whether control answers it the RegionControl (the manager is the process that created the region, or its actor; J.1). For a managed region its id (the RegionDescriptor its control names) and, through the management capability as an owned region's through its owner (registeredFootprints, SharedRegion >> grants; ADR-018 K's ordinary treatment), its valid registrations and the ordinary grants its manager lends from it now. For a region the task holds without managing it — another process created it and handed it over — only what any holder may know: that it is a shared region, never sealed, not managed here; id, registrations and grants nil, being the manager's to inspect. Every holder may allocate into the region and read and write its objects (section 4.14.5); nothing here claims that an access is available now."
+	| result |
+	result := Dictionary new.
+	result
+		at: 'kind' put: 'shared';
+		at: 'sealed' put: aSharedRegion isSealed.
+	[ | control |
+	control := aSharedRegion control.
+	result
+		at: 'id' put: control descriptor regionId;
+		at: 'registrations' put: (control registeredFootprints collect: [ :each | self describeFootprint: each ]) asArray;
+		at: 'grants' put: (aSharedRegion grants collect: [ :each | self describeRecord: each named: self class grantFieldNames ]) asArray;
+		at: 'managed' put: true ]
+		on: OwnershipError
+		do: [ :e |
+			result
+				at: 'id' put: nil;
+				at: 'registrations' put: nil;
+				at: 'grants' put: nil;
+				at: 'managed' put: false ].
 	^ result
 ]
 

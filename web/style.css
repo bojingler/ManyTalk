@@ -688,7 +688,20 @@ body {
 /* Regions: the region and lease inspector (shares the .mt-processes-* section, note, ledger and
    status rules) */
 
+/* The lifecycle part groups the kept regions by kind (ADR-019 J.9): owned regions, then shared
+   regions of ordinary objects, each group with its explanatory note and its cards. */
+
 .mt-regions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mt-regions-group-heading {
+  margin-top: 0;
+}
+
+.mt-regions-cards {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -700,7 +713,12 @@ body {
   border-radius: 6px;
 }
 
-.mt-region[data-owner="false"] {
+.mt-region[data-kind="shared"] {
+  border-left: 3px solid var(--mt-accent);
+}
+
+.mt-region[data-owner="false"],
+.mt-region[data-managed="false"] {
   color: var(--mt-muted);
 }
 

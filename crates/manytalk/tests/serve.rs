@@ -4,8 +4,9 @@
 //! `code.source` round trip (the browser's read-only reflection), two tabs evaluating
 //! concurrently — one task per connection — with `diag.processes` listing both connection tasks
 //! and the listener actor's turn, `diag.actors` and `diag.waitChains`, the region and lease
-//! inspector of ADR-018 K (`lifecycle.regions` over a region one tab's evaluation answered,
-//! `diag.grants` listing that tab's task scope from another tab), the provisional-attempts view of
+//! inspector of ADR-018 K (`lifecycle.regions` over a region one tab's evaluation answered, and
+//! over shared regions — ADR-019 J.9 —, `diag.grants` listing that tab's task scope from another
+//! tab), the provisional-attempts view of
 //! ADR-019 N (`diag.attempts` listing a transaction one tab's evaluation holds, from another tab,
 //! and `diag.processes` marking it), sleeps in real time while the
 //! listener waits (ADR-011 notes "WS-K3"), and the clean stop of ADR-008 (decided in M3): a
@@ -795,9 +796,11 @@ fn the_actor_diagnostics_list_the_services_and_the_listener() {
 }
 
 /// The region and lease inspector (ADR-018 K): `lifecycle.regions` describes the region a tab's
-/// evaluation answered — its registrations, nothing lent —, and `diag.grants`, asked from a
-/// second tab while the first tab's evaluation holds a task scope open, lists that scope with its
-/// owner, the first tab's connection task; once the evaluation has answered, it is gone.
+/// evaluation answered — its kind, its registrations, nothing lent —, and since M5 a shared region
+/// (ADR-019 J.9) as its manager sees it in that tab and as any holder sees it in a second tab;
+/// `diag.grants`, asked from the second tab while the first tab's evaluation holds a task scope
+/// open, lists that scope with its owner, the first tab's connection task; once the evaluation
+/// has answered, it is gone.
 #[test]
 fn the_region_inspector_shows_regions_and_structured_diagnostics() {
     let Some(image) = kernel("regions") else {
@@ -821,10 +824,44 @@ fn the_region_inspector_shows_regions_and_structured_diagnostics() {
     let reply = read_text(&mut owner);
     assert!(reply.contains("\"kept\":1"), "{reply}");
     assert!(reply.contains("\"owner\":true"), "{reply}");
+    assert!(reply.contains("\"kind\":\"owned\""), "{reply}");
     assert!(reply.contains("\"kind\":\"subregion\""), "{reply}");
     assert!(reply.contains("\"kind\":\"range\""), "{reply}");
     assert!(reply.contains("\"target\":\"Array\""), "{reply}");
     assert!(reply.contains("\"grants\":[]"), "{reply}");
+
+    // Shared regions (ADR-019 J.9): the one the owner's task creates is kept beside the owned one
+    // and described as its manager sees it; one another process created — a future's — is kept by
+    // the observer's session as any holder sees it, without id, registrations or grants.
+    send_text(
+        &mut owner,
+        r#"{"id": 5, "op": "eval.evaluate", "args": {"source": "| shared | shared := SharedRegion create. shared registerSubregionContaining: { shared allocateDuring: [ Array new: 2 ] }. shared"}}"#,
+    );
+    let reply = read_text(&mut owner);
+    assert!(reply.contains("\"className\":\"SharedRegion\""), "{reply}");
+    send_text(
+        &mut owner,
+        r#"{"id": 6, "op": "lifecycle.regions", "args": {}}"#,
+    );
+    let reply = read_text(&mut owner);
+    assert!(reply.contains("\"kept\":2"), "{reply}");
+    assert!(reply.contains("\"kind\":\"shared\""), "{reply}");
+    assert!(reply.contains("\"managed\":true"), "{reply}");
+    send_text(
+        &mut observer,
+        r#"{"id": 7, "op": "eval.evaluate", "args": {"source": "[ SharedRegion create ] future value"}}"#,
+    );
+    let reply = read_text(&mut observer);
+    assert!(reply.contains("\"className\":\"SharedRegion\""), "{reply}");
+    send_text(
+        &mut observer,
+        r#"{"id": 8, "op": "lifecycle.regions", "args": {}}"#,
+    );
+    let reply = read_text(&mut observer);
+    assert!(reply.contains("\"kept\":1"), "{reply}");
+    assert!(reply.contains("\"managed\":false"), "{reply}");
+    assert!(reply.contains("\"id\":null"), "{reply}");
+    assert!(reply.contains("\"registrations\":null"), "{reply}");
     send_text(
         &mut owner,
         r#"{"id": 3, "op": "lifecycle.self", "args": {}}"#,

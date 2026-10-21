@@ -8,6 +8,13 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-E6.2, shared regions in the region and lease inspector (2026-10-21; ADR-019 J.9, N;
+  ADR-018 K; ADR-008; §4.14.5, §4.16.7): `lifecycle.regions` keeps a `SharedRegion` an evaluation
+  answers beside the owned regions, every region with its `kind`, and describes it as the
+  session's task sees it — as its manager, with its id, registrations and ordinary grants, or as
+  any holder (`managed` false) —, `diag.grants` lists leases over shared regions among the rest,
+  the Regions view groups owned and shared regions with sentences on who may allocate, read and
+  write, and `tools/browser_check.py --regions` gains a shared-region leg (`regions.shared`).
 - M5 slice WS-X1.2, projections and surviving references in the attempt's view (2026-10-21;
   ADR-019 L.3; ADR-016 §3; §19.2, §19.4–19.5): at a transaction's abort boundary and in a
   `FailureDescription of:` inside a transaction, the trusted encoder reads every shared location —
