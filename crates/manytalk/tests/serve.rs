@@ -9,9 +9,10 @@
 //! tab), the provisional-attempts view of
 //! ADR-019 N (`diag.attempts` listing a transaction one tab's evaluation holds, from another tab,
 //! and `diag.processes` marking it), sleeps in real time while the
-//! listener waits (ADR-011 notes "WS-K3"), and the clean stop of ADR-008 (decided in M3): a
-//! `stop` line or the end of standard input when it is a pipe, the `server.stop` operation from
-//! a WebSocket, and standard input at `/dev/null` stopping nothing.
+//! listener waits (ADR-011 notes "WS-K3"), an actor cycle an evaluation leaves parked for good
+//! not ending the server under either executor (ADR-011 notes "WS-K4"), and the clean stop of
+//! ADR-008 (decided in M3): a `stop` line or the end of standard input when it is a pipe, the
+//! `server.stop` operation from a WebSocket, and standard input at `/dev/null` stopping nothing.
 //! Over a hand-rolled RFC 6455 client. Standard library only (ADR-007).
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -201,6 +202,18 @@ fn get(port: u16, target: &str) -> (u16, String, Vec<u8>) {
         .and_then(|s| s.parse().ok())
         .unwrap_or_else(|| panic!("no status in {head:?}"));
     (status, head, response[split + 4..].to_vec())
+}
+
+/// The status code of one HTTP request, or `None` when the server refuses the connection or closes
+/// it without an answer.
+fn status_of(port: u16, target: &str) -> Option<u16> {
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).ok()?;
+    stream.set_read_timeout(Some(PATIENCE)).ok()?;
+    write!(stream, "GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").ok()?;
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).ok()?;
+    let head = String::from_utf8_lossy(&response);
+    head.split(' ').nth(1)?.parse().ok()
 }
 
 /// Reads until the end of the HTTP head and answers it.
@@ -737,6 +750,58 @@ fn the_server_stop_operation_stops_the_server_cleanly() {
     let mut byte = [0u8; 1];
     assert!(matches!(socket.read(&mut byte), Ok(0) | Err(_)));
     assert!(refuses_connections(port));
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// Work an evaluation leaves parked for good — two actors in a request cycle (§15.9.1) — is not a
+/// deadlock while the listener serves, under either executor: the server keeps serving (ADR-017
+/// J; ADR-011 A.1–A.2). WS-K4: the reference executor could report one while the listener's
+/// accept was being handed over from the blocking-service pool (§27.1), and the server exited.
+/// That window lasts about a microsecond, so this test only watches the server for a while; the
+/// regression tests that hold it open are `mt-sched`'s
+/// (`a_completion_handed_over_to_its_process_is_never_a_deadlock` and its stress form).
+#[test]
+fn an_actor_cycle_an_evaluation_leaves_does_not_end_the_server() {
+    let Some(image) = kernel("cycle-watch") else {
+        return;
+    };
+    for extra in [&[][..], &["--workers", "2"][..]] {
+        let mut server = Server::start(&image, extra);
+        let (port, token) = (server.port, server.token.clone());
+        let mut socket = upgrade(port, &token);
+        send_text(
+            &mut socket,
+            r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "| a b | a := (Actor spawn: ActorTestRecorder with: (ActorSpec named: 'cycleA')) reference. b := (Actor spawn: ActorTestRecorder with: (ActorSpec named: 'cycleB')) reference. a send: #relayTo: with: b. 'cycle'"}}"#,
+        );
+        assert!(read_text(&mut socket).contains("'cycle'"));
+        // Its connection task ends with the socket: the listener's accept is then the only
+        // service operation left, completing every 250 ms or at each connection.
+        drop(socket);
+        let watched = Instant::now() + Duration::from_secs(3);
+        let mut served = 0;
+        while Instant::now() < watched {
+            // A request the server does not answer: it exited, or is about to.
+            let status = status_of(port, "/web/style.css");
+            if status != Some(200) {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while server.child.try_wait().unwrap().is_none() && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                let exited = server.child.try_wait().unwrap();
+                let (_, err) = server.finish();
+                panic!(
+                    "{extra:?}: request {} answered {status:?}; the server's exit status: \
+                     {exited:?}; standard error: {err}",
+                    served + 1
+                );
+            }
+            served += 1;
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let (rest, err) = server.finish();
+        assert_eq!(rest, "", "{extra:?}");
+        assert!(!err.contains("deadlock"), "{extra:?}: {err}");
+    }
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 

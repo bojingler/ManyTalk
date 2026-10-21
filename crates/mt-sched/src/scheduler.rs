@@ -2280,13 +2280,24 @@ impl Scheduler {
         }
     }
 
-    /// A completion arrived (the `CompletionQueue` waker): wakes the registered process, or
-    /// remembers the completion for a registration still to come.
+    /// A completion arrived (the `CompletionQueue` waker, on a thread of the blocking-service
+    /// pool, §27.1): wakes the registered process, or remembers the completion for a
+    /// registration still to come.
+    ///
+    /// The registration is removed only after the wake, once the process is in a run queue (or,
+    /// still running, has the wake remembered for its park), so the operation stays pending
+    /// ([`pending_services`](Self::pending_services)) while it is handed over. An executor may
+    /// ask for the [deadlock report](Self::deadlock_report) at any moment of the handover; were
+    /// the registration removed first, it could see the operation gone and its process not yet
+    /// queued — a `Runnable` slot, which the reference executor skips — and report the processes
+    /// parked for good beside it as a deadlock (WS-K4: `manytalk serve` exited on such a report
+    /// while its listener's accept completed beside an evaluation's actor cycle; ADR-011
+    /// A.1–A.2, notes "WS-K4").
     pub fn service_completed(&self, id: ServiceId) -> Option<Pid> {
         let pid = {
             let mut services = lock(&self.services);
-            match services.waiting.remove(&id) {
-                Some(pid) => pid,
+            match services.waiting.get(&id) {
+                Some(&pid) => pid,
                 None => {
                     services.early.insert(id);
                     return None;
@@ -2294,10 +2305,13 @@ impl Scheduler {
             }
         };
         self.wake(pid);
+        lock(&self.services).waiting.remove(&id);
         Some(pid)
     }
 
-    /// Service operations submitted, registered and not yet completed.
+    /// Service operations registered and not yet handed back: from their registration until
+    /// the completion's wake has made their process runnable again
+    /// ([`service_completed`](Self::service_completed); §27.1).
     pub fn pending_services(&self) -> usize {
         lock(&self.services).waiting.len()
     }
@@ -2932,8 +2946,16 @@ impl Scheduler {
     /// The `deadlock: parked at #x waiting for #y` report (ADR-011 A.1) when nothing is
     /// runnable, no service or timer wait is pending and a process is parked; `None`
     /// otherwise.
+    ///
+    /// A service completion may be handed over while this runs, under either executor: the
+    /// threads of the blocking-service pool (§27.1) are never stopped. The operation stays
+    /// pending until its process is queued ([`service_completed`](Self::service_completed)),
+    /// and the services are read before the run queues, so no handover escapes both reads —
+    /// read the other way round, a handover that queued its process after the first read and
+    /// left the services before the second was seen by neither (WS-K4; ADR-011 A.1–A.2, notes
+    /// "WS-K4").
     pub fn deadlock_report(&self) -> Option<String> {
-        if self.runnable_count() > 0 || self.pending_services() > 0 || self.pending_timers() > 0 {
+        if self.pending_services() > 0 || self.runnable_count() > 0 || self.pending_timers() > 0 {
             return None;
         }
         // A live driver of a structured operation (ADR-018 G.1) is queued or stepping: it may be
@@ -2955,8 +2977,11 @@ impl Scheduler {
             match slot.state() {
                 SlotState::Waiting => {}
                 // Parallel mode (ADR-011 A.2): another worker is stepping it, or it sits in a
-                // queue, so progress is possible. The reference worker asks between steps only,
-                // and its report lists the parked processes whatever the others do.
+                // queue, so progress is possible. The reference worker asks between steps, when
+                // only a completion's wake from the blocking-service pool changes a slot — and
+                // its operation stays pending until the process is queued (WS-K4) —, so with the
+                // services and the run queue read empty no slot is `Runnable` or `Running`, and
+                // this skips the settled ones.
                 SlotState::Running | SlotState::Runnable if !self.is_reference() => return None,
                 _ => continue,
             }
@@ -3728,6 +3753,123 @@ mod tests {
         assert_eq!(snapshot[1].state, SlotState::Runnable);
         assert_eq!(snapshot[1].wait_kind, None);
         assert_eq!(SlotState::Terminal.name(), "terminal");
+    }
+
+    /// Spawns a listener and a process parked for good on a future (an evaluation's actor cycle),
+    /// and parks the listener on the service operation `id`, as `manytalk serve` has them.
+    fn a_listener_beside_a_stuck_process(sched: &Scheduler, id: ServiceId) -> (Pid, Pid) {
+        let pids = spawn_n(sched, 2, 1);
+        let (listener, stuck) = (pids[0], pids[1]);
+        sched.pick(WorkerId(0));
+        sched.pick(WorkerId(0));
+        let p = sched.take(stuck).unwrap();
+        sched.park(stuck, p, WaitReason::Future(ChildIdx::new(3, 1)));
+        let p = sched.take(listener).unwrap();
+        sched.register_service(id, listener);
+        assert_eq!(
+            sched.park(listener, p, WaitReason::Service(id)),
+            Parked::Waiting
+        );
+        (listener, stuck)
+    }
+
+    #[test]
+    fn a_completion_handed_over_to_its_process_is_never_a_deadlock() {
+        // WS-K4 (§27.1; ADR-011 A.1–A.2): the blocking-service pool's thread wakes the process a
+        // completion belongs to while the executor may be asking whether anything can run. Held
+        // inside that wake — the slot already `Runnable`, the process not yet in a run queue —
+        // the operation must still count as pending: `manytalk serve` ended on the report.
+        let sched = Arc::new(reference(1));
+        let (listener, stuck) = a_listener_beside_a_stuck_process(&sched, ServiceId(7));
+        assert_eq!(sched.deadlock_report(), None, "the accept is pending");
+        let slot = sched.slot(listener).unwrap();
+        // The wake takes the slot's process lock after its transition and before its push.
+        let held = lock(&slot.process);
+        let completer = {
+            let sched = Arc::clone(&sched);
+            std::thread::spawn(move || sched.service_completed(ServiceId(7)))
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while slot.state() != SlotState::Runnable {
+            assert!(
+                Instant::now() < deadline,
+                "the completion never woke the listener"
+            );
+            std::thread::yield_now();
+        }
+        assert_eq!(sched.runnable_count(), 0, "inside the wake: not yet queued");
+        assert_eq!(
+            sched.deadlock_report(),
+            None,
+            "a completion being handed over is still pending"
+        );
+        drop(held);
+        assert_eq!(completer.join().unwrap(), Some(listener));
+        assert_eq!(sched.pending_services(), 0);
+        assert_eq!(sched.pick(WorkerId(0)), Some(listener));
+        // A listener that then parks on anything but a service is in a real deadlock.
+        let p = sched.take(listener).unwrap();
+        sched.park(listener, p, WaitReason::Future(ChildIdx::new(5, 1)));
+        assert_eq!(
+            sched.deadlock_report(),
+            Some(format!(
+                "deadlock: process {} waiting on a future; process {} waiting on a future",
+                listener.0, stuck.0
+            ))
+        );
+    }
+
+    #[test]
+    fn completions_from_another_thread_never_look_like_a_deadlock() {
+        // WS-K4: the stress form of the test above, every window at once. This thread is the
+        // reference executor — it alone picks, parks and asks for the deadlock report, as
+        // `Executor::run_one` does whenever nothing is runnable — and another thread completes
+        // each operation the listener registers, as the blocking-service pool does (§27.1).
+        // Before the fix the report came at the second round (50 runs of 50); with the
+        // registration held but the run queues read before the services, between the 2nd and
+        // the 1822nd (50 of 50). So at least 5000 rounds run whatever the load, then more, up to
+        // 20 000, for up to 2 s (20 000 take about 0.1 s on an idle machine).
+        let sched = Arc::new(reference(1));
+        let (listener, _stuck) = a_listener_beside_a_stuck_process(&sched, ServiceId(1));
+        let (submit, submitted) = std::sync::mpsc::channel::<u64>();
+        let completer = {
+            let sched = Arc::clone(&sched);
+            std::thread::spawn(move || {
+                for id in submitted {
+                    sched.service_completed(ServiceId(id));
+                }
+            })
+        };
+        submit.send(1).unwrap();
+        let (mut next, mut checks) = (2u64, 0u64);
+        let started = Instant::now();
+        while next <= 20_000 && (next <= 5_000 || started.elapsed() < Duration::from_secs(2)) {
+            assert!(
+                started.elapsed() < Duration::from_secs(120),
+                "only {next} rounds in 120 s"
+            );
+            match sched.pick(WorkerId(0)) {
+                Some(pid) => {
+                    assert_eq!(pid, listener);
+                    let p = sched.take(pid).unwrap();
+                    let id = ServiceId(next);
+                    next += 1;
+                    sched.register_service(id, pid);
+                    submit.send(id.0).unwrap();
+                    // A completion faster than the park is a wake remembered for it (B.3).
+                    sched.park(pid, p, WaitReason::Service(id));
+                }
+                None => {
+                    checks += 1;
+                    if let Some(report) = sched.deadlock_report() {
+                        panic!("round {next}, check {checks}: {report}");
+                    }
+                }
+            }
+        }
+        drop(submit);
+        completer.join().unwrap();
+        assert!(next > 5_000, "only {next} rounds ran");
     }
 
     #[test]

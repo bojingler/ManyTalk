@@ -2318,6 +2318,15 @@ fn run_invocations_in_parallel(workers: u32, stress: Option<u32>, k: i64) {
     s.heap.set_gc_stress_every(0);
     let counts = s.interp.ledger.counts();
     assert_eq!((counts.children, counts.scopes), (0, 0));
+    // A driver retires on its next step that finds nothing ready (`Scheduler::retire_driver`),
+    // which may come after the owner's result is in: the worker that holds the last driver can
+    // be descheduled meanwhile on a loaded machine (WS-D5 round 2 met "left 1" at load 30–57),
+    // and this thread's own deque, worker 0's, is served only while it runs the loop. The test
+    // checks the retirement, not its timing: worker 0 runs the loop until nothing is live,
+    // within the deadline (WS-K4).
+    let nil = s.interp.nil();
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert_eq!(executor.run_all_until(None, deadline()), Run::Done(nil));
     assert_eq!(s.sched.driver_count(), 0, "every driver retired");
     assert_eq!(s.sched.live_count(), 0, "the live count did not drift");
     assert_eq!(s.interp.authority.read().tag_budget().credits, 0);

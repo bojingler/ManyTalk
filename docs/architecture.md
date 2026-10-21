@@ -172,6 +172,9 @@ its implementation notes):
   and no service operation is pending, so a test's sleeps replay with its seed. Under `manytalk
   run` and `manytalk serve` it is the monotonic clock, and its idle wait ends at the earliest
   deadline.
+- A deadlock is reported only while no service operation is pending, and an operation stays
+  pending until its completion, handed over on a thread of the blocking-service pool (§27.1), has
+  queued its process (`Scheduler::service_completed`; ADR-011 notes "WS-K4").
 
 At M2's exit (ADR-011, "Implementation notes (M2 exit)") the parallel scheduler gained the
 levers that short futures need:
