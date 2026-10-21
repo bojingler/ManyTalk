@@ -118,6 +118,33 @@
 //! - **No `wv == rv + 1` shortcut** (ADR-006's adjustment (ii)): ordinary writes do not tick the
 //!   clock, so the shortcut would miss them; every writing commit validates its read set.
 //!
+//! # The commit clock (ADR-019 D.8; ADR-006 open question 4)
+//!
+//! A writing commit releases every orec it locked at `Unlocked(max(wv, v + 1))`; where its write
+//! version `wv` comes from is the commit clock, a [`CommitClock`] type parameter of
+//! [`Tx::commit_with`]:
+//!
+//! - **[`Tick`], the default**: one global [`GVC`] that a writing commit ticks after locking,
+//!   `wv := GVC.fetch_add(1) + 1` (D.5 step 2; an `ldaddal`, which cannot fail). Read-only commits
+//!   and ordinary writes never tick.
+//! - **[`NoTick`], the alternative D.8 measures**: no tick at commit either. The commit reads the
+//!   clock after its write-back and releases `Unlocked(max(GVC, v) + 1)`, as an ordinary write
+//!   does — `wv := GVC + 1` —, and relies on the lazy clock D.3 needs anyway: a read that meets a
+//!   version above its `rv` raises the clock and extends. It is sound by the argument above with
+//!   the clock read in place of the tick: the read follows every store of the commit, so a commit
+//!   that stores after a view point `P` reads the clock after `P` and releases above its sample
+//!   `s`, and every store after `P` carries a version above `s`; one whose read precedes `P`
+//!   stored before `P` and still holds its orecs, or has released them at new versions, so an
+//!   older read-set entry fails its revalidation and a later read finds the value final.
+//!
+//! [`Tx::commit`] commits under [`DefaultClock`]: `Tick`, or `NoTick` in a build with the cargo
+//! feature `commit-no-tick` (`cargo test -p mt-conformance --features commit-no-tick` runs the TM's
+//! stress, litmus and row tests and the interpreter's transactions under it). The switch is a type,
+//! not a run-time flag, so each variant is its own monomorphised commit and the default pays
+//! nothing for the other: its commit is the code it was before the switch. `mt-conformance`'s
+//! bench `commit_clock` measures both side by side in one binary (`Tx::commit_with::<Tick>`,
+//! `::<NoTick>`), with D.8's rule for adopting `NoTick`.
+//!
 //! # Coverage
 //!
 //! Every shared location is under the TM (WS-T2.2): a `SharedStorage` cell under its inline orec,
@@ -742,8 +769,9 @@ pub enum Committed {
         /// The read version the attempt's reads are consistent at.
         rv: u64,
     },
-    /// The redo buffer was written back at write version `wv` (`GVC.fetch_add(1) + 1`); every
-    /// orec it wrote was released at `max(wv, v + 1)`, at least `wv` and above its previous
+    /// The redo buffer was written back at write version `wv` — under [`Tick`]
+    /// `GVC.fetch_add(1) + 1`, under [`NoTick`] `GVC + 1` read after the write-back (D.8) —;
+    /// every orec it wrote was released at `max(wv, v + 1)`, at least `wv` and above its previous
     /// version `v`.
     Written {
         /// The commit's write version.
@@ -756,6 +784,85 @@ pub enum Committed {
 pub fn read_version() -> u64 {
     GVC.load(Ordering::SeqCst)
 }
+
+/// The commit clock of a writing commit (ADR-019 D.8; ADR-006 open question 4; §16.3): where
+/// [`Tx::commit_with`] takes the write version `wv` its releases start from (D.5 steps 2 and 5).
+/// Two variants exist, [`Tick`] (the default) and [`NoTick`]; the module documentation says why
+/// each is sound and how the default is chosen ([`DefaultClock`]). The trait is sealed: the
+/// soundness argument covers these two and nothing else.
+pub trait CommitClock: sealed::Sealed {
+    /// Whether a writing commit ticks [`GVC`].
+    const TICKS: bool;
+    /// The variant's name, as `mt-conformance`'s benches print it.
+    const NAME: &'static str;
+
+    /// D.5 step 2, after every lock and before the validation: [`Tick`] ticks the clock and
+    /// answers `GVC.fetch_add(1) + 1`; [`NoTick`] does nothing and answers 0.
+    fn tick() -> u64;
+
+    /// The write version, taken after the write-back (D.5 step 4) from what [`tick`](Self::tick)
+    /// answered: [`Tick`] answers its tick; [`NoTick`] reads the clock now and answers `GVC + 1`,
+    /// so that `max(wv, v + 1)` is an ordinary write's `max(GVC, v) + 1`.
+    fn write_version(ticked: u64) -> u64;
+}
+
+mod sealed {
+    /// Seals [`super::CommitClock`].
+    pub trait Sealed {}
+    impl Sealed for super::Tick {}
+    impl Sealed for super::NoTick {}
+}
+
+/// D.8's default commit clock: one [`GVC`], which a writing commit ticks after it has locked its
+/// orecs, `wv := GVC.fetch_add(1) + 1`. Read-only commits and ordinary writes never tick.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Tick;
+
+impl CommitClock for Tick {
+    const TICKS: bool = true;
+    const NAME: &'static str = "tick";
+
+    #[inline(always)]
+    fn tick() -> u64 {
+        GVC.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    #[inline(always)]
+    fn write_version(ticked: u64) -> u64 {
+        ticked
+    }
+}
+
+/// D.8's alternative commit clock: no tick at commit either. The commit reads [`GVC`] after its
+/// write-back and releases every orec at `Unlocked(max(GVC, v) + 1)`, as an ordinary write does,
+/// relying on D.3's lazy clock (the module documentation has the soundness argument).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct NoTick;
+
+impl CommitClock for NoTick {
+    const TICKS: bool = false;
+    const NAME: &'static str = "no-tick";
+
+    #[inline(always)]
+    fn tick() -> u64 {
+        0
+    }
+
+    #[inline(always)]
+    fn write_version(_ticked: u64) -> u64 {
+        GVC.load(Ordering::SeqCst) + 1
+    }
+}
+
+/// The commit clock [`Tx::commit`] commits under (ADR-019 D.8): [`Tick`], or [`NoTick`] in a build
+/// with the cargo feature `commit-no-tick`.
+#[cfg(not(feature = "commit-no-tick"))]
+pub type DefaultClock = Tick;
+
+/// The commit clock [`Tx::commit`] commits under (ADR-019 D.8): [`NoTick`] in this build, which has
+/// the cargo feature `commit-no-tick`; [`Tick`] otherwise.
+#[cfg(feature = "commit-no-tick")]
+pub type DefaultClock = NoTick;
 
 /// The TM state of one attempt, borrowed from its record for one access or one commit (ADR-019
 /// D.3–D.5; see the module documentation for the contract). The fields are the record's
@@ -970,11 +1077,24 @@ impl<'a> Tx<'a> {
         Ok(())
     }
 
-    /// Commits the attempt's shared writes (D.5), leaving both logs empty whatever it answers.
+    /// Commits the attempt's shared writes (D.5) under the [`DefaultClock`] (D.8: [`Tick`], or
+    /// [`NoTick`] in a build with the feature `commit-no-tick`), leaving both logs empty whatever
+    /// it answers: [`Tx::commit_with`], which says what each step does.
+    #[inline]
+    pub fn commit(
+        &mut self,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+    ) -> Result<Committed, ModeFault> {
+        self.commit_with::<DefaultClock>(tables, heap)
+    }
+
+    /// Commits the attempt's shared writes (D.5; §16.3) under the commit clock `C` (D.8), leaving
+    /// both logs empty whatever it answers.
     ///
     /// An empty redo buffer commits at the last `rv` sample: no lock, no tick, no validation
-    /// ([`Committed::ReadOnly`]). Otherwise, in one step that neither allocates nor reaches a
-    /// safepoint (D.6):
+    /// ([`Committed::ReadOnly`]), under either clock. Otherwise, in one step that neither
+    /// allocates nor reaches a safepoint (D.6):
     ///
     /// 1. **lock**: each distinct orec of the redo buffer — a cell's, a binding's `OREC`, a
     ///    stripe (D.1) — from `Unlocked(v)` to `TxLocked(age)`, remembering `v`; a stripe two
@@ -983,19 +1103,20 @@ impl<'a> Tx<'a> {
     ///    orec — authority changed under the attempt (§4.15.6). An orec another holder has is
     ///    settled by age (B.9): an ordinary writer (`TxLocked(0)`) and a younger commit are waited
     ///    for, an older commit wins and this one gives way;
-    /// 2. **clock**: `wv := GVC.fetch_add(1) + 1`;
+    /// 2. **clock**: under [`Tick`] `wv := GVC.fetch_add(1) + 1`; under [`NoTick`] nothing;
     /// 3. **validate**: every read-set entry's orec still `Unlocked` at its version, or
     ///    `TxLocked(age)` by this commit with the version its lock remembered;
     /// 4. **write back** every value, and every unit of a byte or word object whole (SeqCst);
+    ///    under [`NoTick`] then `wv := GVC + 1`, the clock read after the last store;
     /// 5. **release** every orec once as `Unlocked(max(wv, v + 1))` ([`Committed::Written`]).
     ///
     /// A failure in steps 1–3 releases what it locked as `Unlocked(v)` — nothing was written —
     /// and answers `ModeFault::Conflict` (`OlderHolder`, `AuthorityChanged` or
     /// `ValidationFailed`: the attempt retries, B.6) or, for a corrupt orec or a hold beyond the
     /// wait budget, `ModeFault::Cell`. The linearization point of a writing commit is the end of
-    /// step 3: every orec it writes is held and every read is current. B.10's code-epoch
-    /// comparison is the caller's, in the same step before this call.
-    pub fn commit(
+    /// step 3 under either clock: every orec it writes is held and every read is current. B.10's
+    /// code-epoch comparison is the caller's, in the same step before this call.
+    pub fn commit_with<C: CommitClock>(
         &mut self,
         tables: &SharedTables,
         heap: &SharedHeap,
@@ -1003,7 +1124,7 @@ impl<'a> Tx<'a> {
         let outcome = if self.redo.is_empty() {
             Ok(Committed::ReadOnly { rv: *self.rv })
         } else {
-            self.commit_writes(tables, heap)
+            self.commit_writes::<C>(tables, heap)
         };
         self.discard();
         outcome
@@ -1022,8 +1143,8 @@ impl<'a> Tx<'a> {
         stripes
     }
 
-    /// Steps 1–5 of [`Tx::commit`] over a non-empty redo buffer.
-    fn commit_writes(
+    /// Steps 1–5 of [`Tx::commit_with`] over a non-empty redo buffer, under the commit clock `C`.
+    fn commit_writes<C: CommitClock>(
         &mut self,
         tables: &SharedTables,
         heap: &SharedHeap,
@@ -1046,7 +1167,8 @@ impl<'a> Tx<'a> {
                 return Err(fault);
             }
         }
-        let wv = GVC.fetch_add(1, Ordering::SeqCst) + 1;
+        // Step 2 (D.8): `Tick` ticks the clock here, after every lock; `NoTick` does nothing.
+        let ticked = C::tick();
         // In place, allocation-free: the validation looks a held stripe's version up by index.
         self.redo.locks.sort_unstable_by_key(|&(index, _)| index);
         if !self.validate(tables, heap) {
@@ -1056,6 +1178,8 @@ impl<'a> Tx<'a> {
         for entry in &self.redo.entries {
             write_back(heap, entry);
         }
+        // `Tick`'s tick, or `NoTick`'s clock read after the last store (D.8).
+        let wv = C::write_version(ticked);
         for entry in &self.redo.entries {
             if let Some(orec) = shared::inline_orec(heap, entry.location) {
                 orec.store(Orec::Unlocked(wv.max(entry.locked + 1)));
@@ -1248,6 +1372,12 @@ mod tests {
     }
 
     const RETRY_READ: Result<Oop, ModeFault> = Err(ModeFault::Conflict(Conflict::ReadInvalidated));
+
+    /// The ticks of one writing commit under the [`DefaultClock`] (D.8): 1 under [`Tick`], 0
+    /// under [`NoTick`] (the feature `commit-no-tick`), for the assertions of the default path.
+    fn ticks() -> u64 {
+        u64::from(<DefaultClock as CommitClock>::TICKS)
+    }
 
     #[test]
     fn locations_name_their_object_and_unit_and_trace_it() {
@@ -1476,13 +1606,13 @@ mod tests {
     }
 
     /// The commit the extension's hook runs (D.3's unit test): `a := 1` and `c := −1` in one
-    /// transaction of its own, so `a + c = 0` holds before and after.
-    fn conflicting_commit(tables: &SharedTables, heap: &SharedHeap, s: Oop) -> u64 {
+    /// transaction of its own, so `a + c = 0` holds before and after, under the commit clock `C`.
+    fn conflicting_commit<C: CommitClock>(tables: &SharedTables, heap: &SharedHeap, s: Oop) -> u64 {
         let mut b = Record::new(2);
         let mut tx = b.tx();
         tx.write(heap, cell(s, 0), int(1)).unwrap();
         tx.write(heap, cell(s, 1), int(-1)).unwrap();
-        match tx.commit(tables, heap) {
+        match tx.commit_with::<C>(tables, heap) {
             Ok(Committed::Written { wv }) => wv,
             other => panic!("the hook's commit: {other:?}"),
         }
@@ -1497,8 +1627,16 @@ mod tests {
         // read itself (the revalidation, then the recheck, fails), the third at its next read
         // of a location the commit wrote, and at its commit, because rv was sampled before the
         // commit's tick. Sampling last, as the first draft did, would put the commit's versions
-        // within rv in the third window and let the attempt accept a = 1 beside c = 0.
+        // within rv in the third window and let the attempt accept a = 1 beside c = 0. Under both
+        // commit clocks (D.8): without the tick the commit reads the clock after its write-back,
+        // which follows the sample, so it releases above rv all the same.
         let _clock = shared::clock_lock();
+        extension_windows::<Tick>();
+        extension_windows::<NoTick>();
+    }
+
+    /// The three windows of [`extension_samples_before_revalidating`], every commit under `C`.
+    fn extension_windows<C: CommitClock>() {
         for target in [
             Window::AfterSample,
             Window::AfterRevalidation,
@@ -1519,7 +1657,7 @@ mod tests {
             let read = tx.read_with(&tables, &heap, cell(s, 1), |w| {
                 reached.push(w);
                 if w == target {
-                    wv = Some(conflicting_commit(&tables, &heap, s));
+                    wv = Some(conflicting_commit::<C>(&tables, &heap, s));
                 }
             });
             let wv = wv.expect("the hook ran its commit");
@@ -1544,7 +1682,8 @@ mod tests {
                     );
                     assert!(
                         *tx.rv < wv,
-                        "rv was sampled before the commit's tick: {} < {wv}",
+                        "{}: rv was sampled before the commit's tick or clock read: {} < {wv}",
+                        C::NAME,
                         tx.rv
                     );
                     // Its view stays the state before the commit, so it cannot go on with it:
@@ -1553,7 +1692,7 @@ mod tests {
                     // ...and so does a commit that would publish a + c.
                     tx.write(&heap, cell(s, 2), int(0)).unwrap();
                     assert_eq!(
-                        tx.commit(&tables, &heap),
+                        tx.commit_with::<C>(&tables, &heap),
                         Err(ModeFault::Conflict(Conflict::ValidationFailed))
                     );
                 }
@@ -1610,8 +1749,16 @@ mod tests {
             Ok(Committed::Written { wv }) => wv,
             other => panic!("{other:?}"),
         };
-        assert_eq!(wv, clock + 1, "wv := GVC.fetch_add(1) + 1");
-        assert_eq!(read_version(), wv, "one tick");
+        assert_eq!(
+            wv,
+            clock + 1,
+            "wv := GVC.fetch_add(1) + 1, or GVC + 1 without the tick"
+        );
+        assert_eq!(
+            read_version(),
+            clock + ticks(),
+            "one tick under Tick, none under NoTick"
+        );
         for (i, v) in [(0, 10), (1, 11), (2, 12)] {
             assert_eq!(value(&heap, s, i), int(v), "written back");
             assert_eq!(shared::read_cell(&heap, s, i), Ok(int(v)));
@@ -1626,6 +1773,98 @@ mod tests {
         assert!(
             a.reads.is_empty() && a.redo.is_empty(),
             "the logs are dropped"
+        );
+    }
+
+    #[test]
+    fn both_commit_clocks_release_above_every_old_version_and_only_tick_ticks() {
+        // ADR-019 D.8: a writing commit releases every orec at max(wv, v + 1) under either clock.
+        // `Tick` takes wv := GVC.fetch_add(1) + 1 after locking, so the clock moves with every
+        // writing commit, a failed one included; `NoTick` reads the clock after the write-back,
+        // wv := GVC + 1, and leaves it where it was, so a later attempt that reads what the commit
+        // wrote meets a version above its rv and extends through the lazy clock (D.3), which
+        // raises the clock to that version. `DefaultClock` is `Tick` unless the feature
+        // `commit-no-tick` is on.
+        assert_eq!(
+            <DefaultClock as CommitClock>::TICKS,
+            !cfg!(feature = "commit-no-tick")
+        );
+        let _clock = shared::clock_lock();
+        commit_clock_case::<Tick>();
+        commit_clock_case::<NoTick>();
+    }
+
+    /// [`both_commit_clocks_release_above_every_old_version_and_only_tick_ticks`] under `C`.
+    fn commit_clock_case<C: CommitClock>() {
+        let name = C::NAME;
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storage(&mut heap, &mut roots, 3);
+        // Cell 2 is far ahead of the clock (ordinary writes, or versions an image restored).
+        let clock = read_version();
+        set_orec(&heap, s, 2, Orec::Unlocked(clock + 100));
+        let mut a = Record::new(1);
+        let mut tx = a.tx();
+        for i in 0..3 {
+            tx.write(&heap, cell(s, i), int(i as i64 + 1)).unwrap();
+        }
+        let wv = match tx.commit_with::<C>(&tables, &heap) {
+            Ok(Committed::Written { wv }) => wv,
+            other => panic!("{name}: {other:?}"),
+        };
+        assert_eq!(
+            wv,
+            clock + 1,
+            "{name}: the tick, or the clock read after the write-back"
+        );
+        assert_eq!(
+            read_version(),
+            clock + u64::from(C::TICKS),
+            "{name}: only Tick ticks"
+        );
+        assert_eq!(orec(&heap, s, 0), Orec::Unlocked(wv), "{name}");
+        assert_eq!(orec(&heap, s, 1), Orec::Unlocked(wv), "{name}");
+        assert_eq!(
+            orec(&heap, s, 2),
+            Orec::Unlocked(clock + 101),
+            "{name}: max(wv, v + 1) = v + 1 for a cell ahead of the clock"
+        );
+        // A later attempt reads what the commit wrote.
+        let mut b = Record::new(2);
+        let rv = b.rv;
+        let mut tx = b.tx();
+        assert_eq!(tx.read(&tables, &heap, cell(s, 0)), Ok(int(1)), "{name}");
+        if C::TICKS {
+            assert_eq!(
+                *tx.rv, rv,
+                "{name}: the version lies within rv, no extension"
+            );
+        } else {
+            assert_eq!(*tx.rv, wv, "{name}: the extension raised rv to the version");
+            assert_eq!(
+                read_version(),
+                wv,
+                "{name}: and the clock with it (the lazy clock)"
+            );
+        }
+        // A commit whose validation fails: only Tick's step 2 moved the clock.
+        let mut c = Record::new(3);
+        let mut tx = c.tx();
+        tx.read(&tables, &heap, cell(s, 1)).unwrap();
+        shared::write_cell(&heap, s, 1, int(9)).unwrap();
+        tx.write(&heap, cell(s, 0), int(5)).unwrap();
+        let before = read_version();
+        assert_eq!(
+            tx.commit_with::<C>(&tables, &heap),
+            Err(ModeFault::Conflict(Conflict::ValidationFailed)),
+            "{name}"
+        );
+        assert_eq!(read_version(), before + u64::from(C::TICKS), "{name}");
+        assert_eq!(value(&heap, s, 0), int(1), "{name}: nothing written");
+        assert!(
+            matches!(orec(&heap, s, 0), Orec::Unlocked(_)),
+            "{name}: released"
         );
     }
 
@@ -1738,7 +1977,11 @@ mod tests {
             tx.commit(&tables, &heap),
             Err(ModeFault::Conflict(Conflict::ValidationFailed))
         );
-        assert_eq!(read_version(), clock + 1, "the tick of step 2 happened");
+        assert_eq!(
+            read_version(),
+            clock + ticks(),
+            "Tick's tick of step 2 happened (NoTick has none)"
+        );
         untouched(&heap);
         assert!(
             a.reads.is_empty() && a.redo.is_empty(),
@@ -2227,7 +2470,11 @@ mod tests {
             Ok(Committed::Written { wv }) => wv,
             other => panic!("{other:?}"),
         };
-        assert_eq!(wv, clock + 1, "one tick");
+        assert_eq!(
+            wv,
+            clock + 1,
+            "one tick, or the clock read after the write-back"
+        );
         assert_eq!(heap.slot(b, global_binding::VALUE), int(11));
         assert_eq!(heap.slot(o, 2), int(12));
         assert_eq!(binding_orec(&heap, b), Orec::Unlocked(wv));
@@ -2240,7 +2487,11 @@ mod tests {
         assert_eq!(stripe_orec(&tables, &heap, o, 2), Orec::Unlocked(wv + 1));
         assert_eq!(shared::plain_write(&tables, &heap, at, int(14)), Ok(()));
         assert_eq!(binding_orec(&heap, b), Orec::Unlocked(wv + 1));
-        assert_eq!(read_version(), wv, "ordinary writes never tick the clock");
+        assert_eq!(
+            read_version(),
+            clock + ticks(),
+            "ordinary writes never tick the clock"
+        );
         // Bounds: a binding without its OREC slot, a slot past the object's end.
         let short = shared_object(&mut heap, &mut roots, Format::Pointers, 2);
         let mut a = Record::new(2);

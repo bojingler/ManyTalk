@@ -6,9 +6,10 @@
 //! (`Unlocked`, `TxLocked`, `Granted`) and whose remaining bits are the version, the holder's age
 //! or the lease id ([`Orec`]). Being an immediate the orec is invisible to the collector and never
 //! a reference. [`GVC`] is the global clock of ADR-006; it exists from the first `SharedStorage`
-//! and **only transactions move it** (ADR-019 D.3, D.5, D.8): a writing commit ticks it
-//! (`wv := GVC.fetch_add(1) + 1`) and a transactional read that meets a newer version raises it to
-//! that version (the lazy clock, `fetch_max`), while an ordinary write releases its cell with
+//! and **only transactions move it** (ADR-019 D.3, D.5, D.8): a writing commit ticks it under D.8's
+//! default commit clock (`wv := GVC.fetch_add(1) + 1`, `tm::Tick`; `tm::NoTick` reads it after the
+//! write-back instead) and a transactional read that meets a newer version raises it to that
+//! version (the lazy clock, `fetch_max`), while an ordinary write releases its cell with
 //! `Unlocked(max(GVC, old) + 1)` without ticking the clock (ADR-006 Evidence: a per-write tick on
 //! one global clock serialises every shared write machine-wide). The transactional side is
 //! [`crate::tm`].
@@ -73,8 +74,9 @@ use crate::shared_tables::SharedTables;
 use crate::tm::Location;
 
 /// The global version clock of ADR-006 (`GVC`; ADR-019 D.3, D.5, D.8). Read by every shared
-/// write and every grant return; ticked by writing commits and raised by transactional reads that
-/// meet a newer version ([`crate::tm`]); never moved by an ordinary access. One per OS process: a
+/// write and every grant return; ticked by writing commits under D.8's default commit clock
+/// (`tm::Tick`; read after the write-back under `tm::NoTick`) and raised by transactional reads
+/// that meet a newer version ([`crate::tm`]); never moved by an ordinary access. One per OS process: a
 /// clock that unrelated sessions also tick stays a valid clock for each, since it only has to be
 /// monotonic, and it is not saved with an image (ADR-019 M).
 pub static GVC: AtomicU64 = AtomicU64::new(0);

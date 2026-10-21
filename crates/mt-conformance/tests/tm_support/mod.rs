@@ -583,6 +583,27 @@ impl ExecSession {
         }
     }
 
+    /// Compiles `source` and creates a process running it on `nil`, outside the scheduler, for
+    /// the caller to step (`Interpreter::step`) and admit afterwards: nothing else may run
+    /// meanwhile, since only its own steps root it (slice WS-T2.3's retry measurement, D.9).
+    pub fn spawn(&mut self, source: &str) -> mt_process::Process {
+        let nil = self.interp.nil();
+        let method = compile_doit_into_image(
+            &mut self.heap,
+            &mut self.interp,
+            &self.values,
+            source,
+            nil,
+            None,
+            &effects(),
+            true,
+        )
+        .unwrap_or_else(|e| panic!("{source}: {e}"));
+        self.interp
+            .spawn(&mut self.heap, nil, method, &[])
+            .expect("spawn")
+    }
+
     /// [`eval`](Self::eval) of a doit that answers an Array of SmallIntegers.
     pub fn ints(&mut self, source: &str) -> Vec<i64> {
         let array = self.eval(source);

@@ -891,7 +891,10 @@ under a `ReExecute` frame (`Denied::Wait`), a `SharedStorage` access in the stor
 executes again from its start, another attempt retries and waits at its retry point, every end of
 the holding attempt returns the grant, and `pending_external` stops a conflicting re-grant while an
 external waiter waits (`mt-conformance/tests/tx_grants.rs` under both executors; the rows stay stage
-6's).
+6's). Slice WS-T2.3 (2026-10-21; ADR-019 D.8, D.9) makes the commit clock a switch — `tm::Tick`,
+the default, and `tm::NoTick`, which does not tick at commit — and adds `mt-conformance`'s benches
+of D.8's rule and D.9's §34.4 costs (`crates/mt-conformance/benches/RESULTS.md`), whose
+measurements decide the clock.
 
 ### M6 Closed parallel transactions
 

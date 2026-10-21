@@ -411,6 +411,19 @@ fn commit(heap: &Heap, tables: &SharedTables, world: &World, writes: &[(Location
     }
 }
 
+#[test]
+fn transactional_tests_run_under_the_commit_clock_this_build_selects() {
+    // ADR-019 D.8 (slice WS-T2.3): `Tx::commit` commits under `tm::DefaultClock` — `Tick`, D.8's
+    // default, or `NoTick` in a build with this crate's feature `commit-no-tick` — and every
+    // transactional test of this binary, the executor's included, runs under it.
+    use mt_authority::tm::{CommitClock, DefaultClock};
+    assert_eq!(
+        <DefaultClock as CommitClock>::TICKS,
+        !cfg!(feature = "commit-no-tick"),
+        "the feature commit-no-tick selects tm::NoTick"
+    );
+}
+
 /// Reads `locations` in order inside one read-only attempt, retried until it commits.
 fn snapshot<const N: usize>(
     heap: &Heap,
