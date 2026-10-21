@@ -1934,7 +1934,16 @@ time in system calls), the injection tests of `ConformanceTransactionExhaustionT
 packages' 53 tests and those 208 over reference seeds 1..300; the 208 over 1000 parallel seeds
 (489 s) and the injection tests among them over 1000 parallel seeds of the fault-injection build;
 the exit tests 20
-release runs in 20; the Rust rows in release over 100 soak seeds. No test failed.
+release runs in 20; the Rust rows in release over 100 soak seeds. No test failed. After merging
+main at b8a7a33 (WS-X1.2; 1112 tests, 1076 passing and 36 skipped under each executor, 1112 in the
+fault-injection build) the script passed every step over 100 seeds as a dry run (the soak 729
+tests in 111 s, 139 MB; the fault-injection soak 163), `scripts/check.sh` is green, and the export
+tests with WS-X1.2's ran under both stresses and over 1000 parallel seeds of the fault-injection
+build. Outside the stage-5 tests one test failed once, only under load (30 to 57, in
+`scripts/check.sh`): `mt-interp`'s `invocations_run_on_their_drivers_worker_and_leave_nothing_behind`
+asserts that every driver retired as soon as the owner has its last result, while a driver retires
+only on its next step that finds nothing ready (ADR-018 G.1) — reported, not weakened (ADR-019
+notes "WS-D5 round 2").
 
 **The soak's growth.** Shared regions never retire in M5 (ADR-019 notes "WS-A9.4"): each `SharedRegion
 create` keeps its region record, root tag and `RegionControl` for the session, and the

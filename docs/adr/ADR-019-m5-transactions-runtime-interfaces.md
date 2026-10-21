@@ -3742,9 +3742,19 @@ the Rust rows in release over 100 soak seeds. Beyond the brief, to find what a 1
 meet first: the 208 tests over 1000 parallel seeds (489 s) and the stage-5 injection tests with
 `TransactionFailureTest`'s over 1000 parallel seeds of the fault-injection build (12 tests, 11 s).
 
-**Failures and flakes.** None: no run failed or timed out a test at any seed, in either executor
-or build, so the round has no harness fix and no runtime report. No test failed only under load
-either, though the machine ran at load 9 to 24 for most of the round.
+**Failures and flakes.** No stage-5 test and no test of M5's suites failed or timed out at any seed,
+in either executor or build, so the round has no harness fix and no runtime report. One test
+outside them failed once, only under load: in `scripts/check.sh` on the merged tree (below), at a
+load of 30 to 57, `mt-interp`'s executor test
+`invocations_run_on_their_drivers_worker_and_leave_nothing_behind` (WS-A7's slice A7.3) asserted
+"every driver retired" with one driver left. A driver retires on its next step that finds nothing
+ready (ADR-018 G.1, `Scheduler::retire_driver`); the owner of the last collection can have its
+result before a worker steps the operation's last driver once more, and the test asserts
+`driver_count() == 0` at once — a worker the system deschedules in between leaves the count at 1.
+It passed 20 runs alone, 10 runs of the whole `executor` binary and 20 copies run four at a time
+(load 36), and `scripts/check.sh` passed when run again. Reported for its stream, not weakened:
+waiting for the count with the test's deadline, as `int_until` waits for the result, makes the
+assertion exact.
 
 **The selection.** Q.6 step 3's filters select every package that holds a stage-5 test
 (`Conformance-`, `Examples-ProgrammingModel`) and every Q.4 suite. Three M5 suites were missing
@@ -3800,6 +3810,19 @@ dry run — writes the matrix only when every step before it passed. The Rust te
 about 4 GB resident per test running, whatever the seeds (the rows 12.6 GB, the exit tests 61 GB at
 their peak), which the machine must have free.
 
+**After merging `main` at b8a7a33 (WS-X1.2).** The whole suite is 1112 tests, 1076 passing and 36
+skipped, under each executor with identical per-test outcomes, and all 1112 pass in the
+fault-injection build under each executor; `scripts/stage5-gate.sh --seeds 100 --dry-run` passed
+every step — the soak 729 tests in 111 s (peak 139 MB), the fault-injection soak 163 in 11 s, the
+Rust rows, the exit tests, the interleavings — with `stage gate 5 passed: all 227 row(s) passing`,
+the soak gate and stage 4's 188 rows; `scripts/check.sh` is green; the 227 stage-5 and M5-suite
+tests with `ExportProjectionTest` pass under `MANYTALK_GC_STRESS=7` with the reference executor
+(220 passing, 7 injection tests skipped), `ExportProjectionTest` and `TransactionFailureTest` with
+their injection tests under it with the parallel one in the fault-injection build (28), the 57
+export, abort-boundary, safe-callable, exhaustion and example tests under `MANYTALK_GC_STRESS=1`
+with the reference one in that build and over 1000 parallel seeds of it; the exit tests 20 release
+runs in 20. `ExportProjectionTest` is in both soaks' selections, as Q.6 had it.
+
 **For the integrator.** Q.6 step 3 as amended above; the gate is `scripts/stage5-gate.sh --seeds
-1000`, about 35 minutes on a quiet machine by these runs' rates — the soak about 18 (105 s per 100
-seeds), the Rust rows' soak in the debug build about 11, the fault-injection soak 2.
+1000`, about 35 minutes on a quiet machine by these runs' rates — the soak about 18 (105 to 111 s
+per 100 seeds), the Rust rows' soak in the debug build about 11, the fault-injection soak 2.
