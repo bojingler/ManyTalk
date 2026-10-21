@@ -21,7 +21,11 @@ once 0.1.0 is cut at milestone M7.
   streams of slice M6.0 and three rounds (ADR-006's "Closed children" completed, Proposed). Revised
   the same day after an independent review — rollback coverage inside layers, the family's writes to
   objects the parent owns, heap labels across workers, the slice plan, a cancellation delivered once
-  —, with ten open questions, each with a default and a recommendation.
+  —; its ten questions decided by the owner the same day (D35): questions 1–6, 8 and 9 as proposed,
+  the scaling target left until WS-F4.3 has measured ("Measure first"), and the owner's own answer
+  for authority, which a third revision builds in — a child's witness records each authority verdict
+  its evaluation depends on, an establishment validates them against the child's actual entry state,
+  and a candidate that meets a preceding position's grant waits for its turn.
 - **Milestone M5 complete (2026-10-21)**: spec stage 5 under both executors — `Transaction
   atomic:` with its abort boundary, rollback of owner-only storage and of execution state, internal
   retry, `afterCommit:` and code changes dooming attempts; TL2 over every shared location inside

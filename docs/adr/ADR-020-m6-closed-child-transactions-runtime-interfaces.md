@@ -1,21 +1,24 @@
 # ADR-020: M6 runtime interfaces — closed child transactions: child attempts and families, ordered establishment and witnesses, recovery, failure across child boundaries, `atomicNested:`, transaction-compatible structured operations, transaction-local grants for families
 
-Status: Proposed (defaults apply until the owner decides). Written as the design round of milestone
-M6 (2026-10-21), as ADR-019 was M5's, ADR-018 M4's, ADR-017 M3's and ADR-011 M2's. It completes the
-design that ADR-006 left Proposed under "Closed children (§20)", answers that record's open question
-2 with a proposal (whole-outer-attempt retry, default yes), and takes up every item ADR-019 handed
-to M6: its B.11 room (`Attempt.parent`, `LayerMarks`, the relabelling of a child's chunks into its
-parent, `ChildRecord.derived_cancel`, `atomicNested:`), its staged refusals (ADR-019 G), the
-reservation per nested boundary (ADR-019 L.7), the child legs of its rows (ADR-019 L.8), and the
-open items of the implementation notes of WS-A9.3, WS-A9.4, WS-X1.2 and WS-D5's round 2. Nothing in
-it is decided by the owner; the questions are listed at the end, each with its default and a
-recommendation. Revised the same day after an independent review: rollback coverage inside layers
-(B.2), the family's writes to objects the parent owns (C.6), heap labels across workers (A.5,
-B.4–B.5), the slice plan (S), a cancellation delivered once (E.5), and minor points throughout,
-three of them now open questions (8–10); and once more after the review's re-check: each layer's
-reservation kept in its `Layer` (F.5), a consumed cancellation request re-armed by every rollback
-but its own (E.5), a re-executed member's leases (E.1), sequential regrants under I.5's age order,
-and every read set growing with `try_reserve` (F.6).
+Status: Proposed; its ten questions decided by the owner (D35, 2026-10-21). Written as the design
+round of milestone M6 (2026-10-21), as ADR-019 was M5's, ADR-018 M4's, ADR-017 M3's and ADR-011
+M2's. It completes the design that ADR-006 left Proposed under "Closed children (§20)", answers that
+record's open question 2 (whole-outer-attempt retry, decided by D35), and takes up every item
+ADR-019 handed to M6: its B.11 room (`Attempt.parent`, `LayerMarks`, the relabelling of a child's
+chunks into its parent, `ChildRecord.derived_cancel`, `atomicNested:`), its staged refusals (ADR-019
+G), the reservation per nested boundary (ADR-019 L.7), the child legs of its rows (ADR-019 L.8), and
+the open items of the implementation notes of WS-A9.3, WS-A9.4, WS-X1.2 and WS-D5's round 2. The
+owner decided its ten questions on 2026-10-21 (D35), listed at the end: questions 1–6, 8 and 9 as
+proposed, question 7 otherwise ("Measure first"), and question 10 with their own answer, which a
+third revision builds in — every authority verdict a child's evaluation depends on is recorded in
+its witness and validated at its establishment (D.2–D.3, J.3). Revised the same day after an
+independent review: rollback coverage inside layers (B.2), the family's writes to objects the parent
+owns (C.6), heap labels across workers (A.5, B.4–B.5), the slice plan (S), a cancellation delivered
+once (E.5), and minor points throughout, three of them turned into questions 8–10; and once more
+after the review's re-check: each layer's reservation kept in its `Layer` (F.5), a consumed
+cancellation request re-armed by every rollback but its own (E.5), a re-executed member's leases
+(E.1), sequential regrants under I.5's age order, and every read set growing with `try_reserve`
+(F.6).
 Date: 2026-10-21
 Spec: §12.5 (transactional order), §16.3–16.6 (consistency, provisional candidates, retry, effects
 as they apply to children), §16.7 entirely (§16.7.1–16.7.14, the witness model), §20 entirely
@@ -60,7 +63,8 @@ carries a condition that refers to nothing the specification contains: §3.1 is 
 locations", whose third example (a global-binding cell) is unrelated. §4.22.9 ("descendant successes
 merged into a subsequently aborted child are also discarded") and §4.22.11's transactional rollback
 require nested transaction-compatible collections anyway, so this record treats the row as
-unconditional (open question 6).
+unconditional — decided (D35, question 6), the broken reference noted for a correction of the
+specification.
 
 What already exists and is reused, verified in the code on a66cf3c:
 
@@ -215,7 +219,7 @@ pub struct Layer {                      // one atomicNested: in progress (B.2)
     pub chunks: ChunkRanges,            // its label's ranges, for the innermost-label test (B.2)
     pub boundary: FrameRef,             // its NestedBoundary frame
     pub checkpoint: EntryCheckpoint,    // the per-process state at its entry (C.4 of ADR-019)
-        pub reserved: Oop,                  // its own reservation, which only its boundary spends (F.5)
+    pub reserved: Oop,                  // its own reservation, which only its boundary spends (F.5)
     pub spare: Oop,                     // an unspent reservation of a layer it enclosed, reused
 }
 pub struct MemberLink {                 // the record of a member (B.3)
@@ -226,7 +230,7 @@ pub struct MemberLink {                 // the record of a member (B.3)
 //   member: Option<MemberLink>         None for an outer attempt
 //   operation: Option<Arc<TxFamily>>   the transaction-compatible operation it is parked in, if any
 //   root: Option<Arc<TxRoot>>          shared by the transaction's attempts once a family exists
-//   witness: WitnessLog                a candidate's reads from views other than its own (D.3; M6b)
+//   witness: WitnessLog                a candidate's datums, every member's verdicts (D.3)
 //   nested_spare: Oop                  an unspent reservation of an outermost layer, reused (F.5)
 //   accepted_request: bool             its join consumed its owner's cancellation request (E.5)
 //   deferred_returns: Vec<LeaseIdx>    a member's explicit returns, due at its establishment (H.7)
@@ -242,21 +246,26 @@ ExitTransfer }`) and `NativeKind::ChildBoundary { phase: ChildPhase }` (`Body`, 
 ExitTransfer }`, `Awaiting`, `Reexecute`, `Settling`), both marked `Marker::AbortBoundary` while
 their body runs; `NativeKind` stays 48 bytes (M6.0 asserts it). `WaitReason::Turn(ScopeIdx)`, kind
 `#turn`: a member that has handed its outcome to its family and waits for its establishment, or
-(M6b) a candidate waiting for its turn before it admits a nested operation (J.3). `Process::trace`
-covers the new fields (M). `Attempt::owns` comes to mean "a label of the record or of one of its
-open layers" and `Attempt::owns_innermost` joins it, and `QuotaCharges::charge` coalesces only above
-the innermost layer's mark (B.2).
+(M6b) a candidate waiting for its turn before it admits a nested operation or performs an access
+that a preceding position's grant decides (J.3) — parked for the access at ADR-019 F.3's `ReExecute`
+frame, which gains that wait within `NativeKind`'s 48 bytes. `Process::trace` covers the new fields
+(M). `Attempt::owns` comes to mean "a label of the record or of one of its open layers" and
+`Attempt::owns_innermost` joins it, and `QuotaCharges::charge` coalesces only above the innermost
+layer's mark (B.2).
 
 **A.3 Authority and the TM** (`mt-authority`):
 
 - `tm`: `RedoBuffer::mark() -> u32`, `truncate_to(mark)`, `fold_above(mark)` and the layered
   `put_layered(heap, location, value, unit, mark)` (B.2); the frozen forms `FrozenRedo` and
-  `FrozenReads`, whose oops are atomic words (M); `WitnessLog` and `WitnessEntry { location, datum:
-  u64 }` (D.3); `Tx::with_view(self, view: ViewRef<'a>) -> Tx<'a>`, the family view a member's reads
+  `FrozenReads`, whose oops are atomic words (M); `WitnessLog` with `WitnessEntry { location, datum:
+  u64 }` and `VerdictEntry { subject, op, verdict, decider }`, the decider a `Decider` (`None`,
+  `Own`, `Parent`, `Position { scope, position }`, `External`), duplicates dropped by a small filter
+  (D.3); `Tx::with_view(self, view: ViewRef<'a>) -> Tx<'a>`, the family view a member's reads
   consult (C.3); `tm::revalidate(entries) -> bool`, the extension's revalidation over several read
   sets (C.4); `tm::witness_holds(&WitnessLog, &Delta) -> bool` (D.3); `Conflict::Doomed`.
 - `AuthorityContext.family: Option<AttemptId>`, the age of the transaction the context's process is
-  in, set where the mode switches; every verdict path passes it (I.1).
+  in, set where the mode switches; every verdict path passes it (I.1) and answers its decider with
+  its verdict — `verdict_at`, `shared_verdict`, `validate_grants` and the boundary checks (D.3).
 - `cells::grant_exclusive_local` and `return_exclusive_local` (I.3); the per-footprint pending count
   of `AccessQueues`, keyed by a storage or a region footprint (`PendingKey`), its registrations
   carrying the waiter's kind and a transaction's age, and `RetryWait::Pending` keyed by it (I.5).
@@ -527,31 +536,35 @@ decided by measurement), and a family extension samples it with `fetch_max` as a
 transaction meeting a family's transaction-local grant follows I.4.
 
 **C.8 The model check** (the risk register's "model check of the family-coherent view before M6b";
-open question 4). A model of the protocol of C and D — not of the interpreter — in `mt-conformance`,
+D35, question 4). A model of the protocol of C and D — not of the interpreter — in `mt-conformance`,
 over two or three members, two or three shared locations, the owner's acceptor, an ordinary writer
 and an external transaction: member reads (own redo, D, P, base with per-read validation and the
-sample-first extension), member writes, completion, promotion (J.3), establishment with its
-validation and merge, family extension, doom, the fold and the outer commit. It checks in every
-reachable state: (I) above; (O) every member's observations so far are explained by one state S_t ⊕
-P ⊕ D_f for its frontier f; (E) no outcome is established unless its witness holds against E_i (D.3)
-and its base reads are current; (S) every successful outer publication is serializable at its
-linearization point with the ordinary writes and the other transaction; and, as a liveness property
-under weak fairness, (L) with finitely many external writes every operation eventually establishes
-every position or dooms its transaction. Default tool: **`stateright`** (ADR-007's list of
-dev-dependencies, "model checking of protocols"), as `crates/mt-conformance/tests/family_model.rs` —
-a bounded configuration in `cargo test` (so `scripts/check.sh` runs it in seconds) and the full
-bound in the stage-6 gate's exit tests (R.6). `loom` checks the real atomics of a small piece of
-code and would need the TM's locks rewritten over `loom::sync`; a hand-written exhaustive search
-needs no dependency but rebuilds what `stateright` provides (state hashing, breadth-first search,
-counterexample traces). The real implementation is held to the model by `tx_families.rs` (R.4): at
-the tm level first, then with members, ordinary writers and transactions on both executors, each
-member checking its view's invariant before it completes.
+sample-first extension), member writes, accesses to footprints that positions' grants exclude — with
+their verdict entries, J.3's parking rule and D.2's item 3 —, completion, promotion (J.3),
+establishment with its validation and merge, family extension, doom, the fold and the outer commit.
+It checks in every reachable state: (I) above; (O) every member's observations so far are explained
+by one state S_t ⊕ P ⊕ D_f for its frontier f; (E) no outcome is established unless its witness
+holds against E_i (D.3) and its base reads are current; (S) every successful outer publication is
+serializable at its linearization point with the ordinary writes and the other transaction; (V)
+every established member's verdicts are those E_i gives at their evaluation points (D.3); and, as a
+liveness property under weak fairness, (L) with finitely many external writes every operation
+eventually establishes every position or dooms its transaction. The tool, decided (D35, question 4):
+**`stateright`** (ADR-007's list of dev-dependencies, "model checking of protocols"), as
+`crates/mt-conformance/tests/family_model.rs` — a bounded configuration in `cargo test` (so
+`scripts/check.sh` runs it in seconds) and the full bound in the stage-6 gate's exit tests (R.6).
+`loom` checks the real atomics of a small piece of code and would need the TM's locks rewritten over
+`loom::sync`; a hand-written exhaustive search needs no dependency but rebuilds what `stateright`
+provides (state hashing, breadth-first search, counterexample traces). The real implementation is
+held to the model by `tx_families.rs` (R.4): at the tm level first, then with members, ordinary
+writers and transactions on both executors, each member checking its view's invariant before it
+completes.
 
 **What the model leaves out.** The model is of the protocol over abstract locations. It has no
 layers (B.2's two predicates, the shadowing redo, the quota marks), no owner-only storage and no
 in-place path (ADR-019 J.7 and the fold's application of D, C.6), no heap labels (attachment, the
-hand-in's detach, relabelling and its stamp; A.5, B.4), no grants (I) and no nested families (H.6),
-so it would not find a defect there. Those are held by targeted legs instead (R.4):
+hand-in's detach, relabelling and its stamp; A.5, B.4), no grants beyond the family's exclusions
+that (V) needs — no external grants, pending counts or age order (I.4–I.5) — and no nested families
+(H.6), so it would not find a defect there. Those are held by targeted legs instead (R.4):
 `NestedTransactionTest` for the layers, `TransactionalCollectionTest` for the in-place paths and
 nested families, executor tests for the labels, and `tx_grants.rs` for the grants.
 
@@ -575,14 +588,14 @@ lock, wakes the owner if its position is the frontier (checked under the same lo
 while the frontier's slot is Complete:
     i := frontier; c := the contribution
     1. if c.rv > family.rv: family extension over R_P ∪ R_est (C.5); failure → doom (E.3)
-    2. validate c (D.2): its base reads current, its witness against D (candidates), its code epoch
+    2. validate c (D.2): base reads current, witness against D (candidates), verdicts, code epoch
     3. valid   → establish (D.4): merge or discard; return c's grants (I.6); aggregate entry;
                  frontier += 1; derived decision (E.4); wake member i to settle;
                  request drivers for the positions now ready (K.4); #childEstablished
        invalid → discard c's contribution, keep its grants, slot := Reexecute(record);
                  wake member i to re-execute as the head (E.1); #childInvalidated
 if the frontier's member is a running candidate: set its turn flag (J.3),
-    and wake it if it waits for its turn at a nested admission (H.6)
+    and wake it if it waits for its turn at a nested admission or an access (J.3)
 if every position is established and every member settled: fold (C.6), deliver (H.4)
 else park on WaitReason::Scope, helping drivers of the operation first (K.3)
 ```
@@ -600,11 +613,15 @@ and the ledger's (`retire_driver`: the driver table's lock is never taken under 
    the read, which would otherwise surface only at the outer commit;
 2. **its witness holds against its actual entry state** (candidates only, D.3) — for every witness
    entry `(L, datum)`, D holds no value for L, or holds exactly `datum`;
-3. **its code epoch is the transaction's** — a code change dooms the transaction (E.3), as it dooms
+3. **its verdict entries hold under its actual entry state** (D.3; D35, question 10) — none is
+   decided by the grant of a position that precedes it, which E_i has returned, so that the verdict
+   there would differ;
+4. **its code epoch is the transaction's** — a code change dooms the transaction (E.3), as it dooms
    an attempt (ADR-019 B.10).
 
-A head needs only 1 and 3: it read the actual entry state, D included, and nothing was established
-while it ran.
+A head needs only 1 and 4, and 3 holds for it by construction: it read the actual entry state, D
+included, met the authority E_i gives — its predecessors' grants had returned before it started —,
+and nothing was established while it ran.
 
 **D.3 The witness W_i** (§16.7.6). §16.7.1 lets "a version check, dependency graph, verified
 analysis, or another mechanism" establish a witness and lets an implementation "conservatively
@@ -614,21 +631,81 @@ invalidate execution when a witness might still exist"; ManyTalk's W_i is:
   the **datum** of every read answered by a view other than its own redo — `(location, datum)`,
   `datum` the slot's 64-bit word (an oop's bits or a byte or word object's unit), the datum ADR-019
   B.11 deferred to M6;
+- **authority verdicts**: an entry per verdict its evaluation depends on (below);
 - **the code epoch** at its start;
 - **its outcome's material**: the validated result (F.4 of ADR-018: validated for the invoker at
   completion) or the encoded failure description (F.2).
 
 Comparing datums by their exact word is §16.7.6's "observational agreement, not merely
 application-defined `=`": identical words are observationally identical, and equal values held as
-different oops compare unequal, a conservative invalidation. **No authority-plan epoch** (ADR-006
-named one): authority is not snapshot data (§16.7.2), a member's checks are made against the
-authority then applicable, which §20.13.3 makes a permitted execution whatever their timing, and an
-operation changes its family's authority only at admission, at establishments and through sequential
-lending, all in logical order (H.5, I.6); and the boundary verdicts a member meets cannot change
-under it, since conversion, transfer and region creation are refused inside a transaction (§16.6).
-This reading of §16.7.6's "authority and boundary checks", §16.7.7's "missing required result or
-authority" and §16.7.9's "relevant authority and lifetime conditions" is open question 10. **No
-branch or dispatch log**, as ADR-006 argued: a member's private inputs are its own process's,
+different oops compare unequal, a conservative invalidation.
+
+**Authority verdicts** (D35, question 10, in the owner's words: "A child's witness records each
+authority verdict on which its evaluation depends. At establishment, validate those verdicts against
+the authority that would apply at their corresponding evaluation points, starting from the child's
+actual entry state. A differing verdict invalidates the candidate."). This replaces ADR-006's
+authority-plan epoch and this record's earlier "no epoch". A **verdict entry** `(subject, operation,
+verdict, decider)` records:
+
+- the **subject**: a tag (the barrier's checks), a footprint (a plan's, an establishment's or a
+  structural operation's), a `SharedStorage`, or an object's slots (the checks ADR-018 B.4 and
+  ADR-019 J.6 decide per object);
+- the **operation**: a read, a write, an establishment's kind, a lease or structural operation, or a
+  boundary check's recipient;
+- the **verdict**: admitted, or the fault the evaluation met — `OwnershipError`, `AccessSuspended`,
+  `BorrowConflict`, a boundary refusal —, whether its domain handles it or not;
+- the **decider**: the authority whose removal would change the verdict — *none* (a value, an
+  immutable object, region 0), *own* (the member's home, leases and fresh storage, its own returns),
+  the *parent's* (the parent's and the operation's storage and leases, which do not change while the
+  operation runs), *position j* (a transaction-local grant held for position j of one of the
+  transaction's operations, which precedes the member when j does in its family or j's family hangs
+  under a position that does), or *external* (another process's ordinary grant, a registration, a
+  region's state). Every verdict path decides the independent reasons first — the member's own
+  authority, a read-only reference, an external grant (§4.16.6) — and a family grant only when
+  nothing else refuses, so each verdict has one decider (A.3).
+
+**Where entries are taken: at every check whose outcome the member's evaluation depends on**, where
+the check is made — the barrier's slow path (`verdict_at`) on a miss, at a refill and for every
+verdict it never caches (a write under a lease, a subdivision with live range grants, a shared
+region a grant covers); every `SharedStorage` verdict (`shared_verdict`); a nested admission's plan
+checks and establishments (`validate_borrows`, `validate_grants`); a deferred return (H.7); and the
+boundary checks — a store into lent storage (ADR-018 B.4 step 5), the result's validation (ADR-018
+F.4), the export's recipient checks (F.2). A negative verdict is an entry like a positive one, and a
+direct-mapped filter, as the read set's, drops a duplicate. The fast path records nothing, and that
+is complete: the caches hold positive verdicts only (`AuthorityContext::admit`: "denials are never
+admitted"), each recorded at its refill, and no family event between a refill and the establishment
+can revoke one — an establishment only returns grants, and the one family event that newly excludes
+a member, a sequential regrant, meets no cached verdict of another member: a member caches a
+positive verdict only for storage it may access, and the storage a sequential plan lends is the
+parent's or the operation's, which a member reaches only through a lease of its own — but shared
+storage, whose verdicts are taken at each access (a `SharedStorage`) or flushed by the regrant's
+round (a shared region, `flush_every_cache_in_round`; ADR-019 J.6). A member starts with empty
+caches, and a re-execution empties them with the context it re-gives (E.1).
+
+**Which entries can differ under E_i.** Only those whose decider is a position preceding the
+member's: E_i has every predecessor established and its grants returned (I.6), so there the verdict
+would be the one the grant's removal gives — another one, by the decider's definition. Every other
+decider holds by construction: the member's own authority changes are the same from E_i; the
+parent's and the operation's do not change while the operation runs; a later position's grant is
+active from admission to its establishment, after the member's (§20.13.1: "the later child's grant
+may already be active before the earlier child begins"); a boundary check compares the domains of
+objects the member reaches, which no preceding establishment changes for it — conversion, transfer
+and region creation are refused in a transaction (§16.6), and a predecessor's fresh storage is out
+of a candidate's reach until its establishment —; and external authority is not part of the entry
+state: it is "not ordinary snapshot data" (§16.7.2) and the authority then applicable (§20.13.3),
+which no establishment of the family changes, so an external entry holds as recorded, a later
+external grant or return belonging to the external history after the evaluation point. D.2's item 3
+therefore needs no recomputation against the tables: an entry differs exactly when its decider
+precedes the member. A head starts after its predecessors are established, so it can meet no such
+grant and its entries hold by construction — every member in M6a, H.5's sequentially lent members,
+H.6's nested admissions. In M6b a candidate that meets one parks for its turn before the verdict
+reaches its evaluation (J.3), so it records none either: item 3 is the check that keeps that rule
+honest, and the one a policy letting a candidate run on would answer to. Entries are checked once,
+at the establishment, and do not join R_est: nothing after an establishment changes the authority
+that applied at the established position's evaluation points. A layer of an outer attempt has no
+predecessors (§20.14) and keeps none; a layer inside a member records into the member's log.
+
+**No branch or dispatch log**, as ADR-006 argued: a member's private inputs are its own process's,
 deterministic under ownership; every shared input is a recorded read; the dispatch it observes is
 the code epoch's and the classes of objects it read; effects without a transactional variant are
 refused (L). A read answered by its own redo is no witness entry (§16.7.9: "validation must not
@@ -637,17 +714,17 @@ incorrectly compare every read directly with the entry state").
 **D.4 Candidate, established, published** (§16.7.8). A contribution in its slot is a **candidate
 outcome**: success, failure or cancellation. Establishment requires §16.7.8's seven conditions, met
 in this order: (1) every earlier position established — the loop's order; (2) the predecessor
-assumptions discharged — D.2's witness check, §16.7.7's relevant-execution validation (an incorrect
-prediction about a location the member never read does not invalidate it); (3) the witness valid
-against E_i — D.2; (4) cleanup and descendant settlement complete — the member's in-scope unwinding
-ran before it completed, and a member's nested operations settle inside it (H.6); (5) authority
-returned — the owner returns the member's grants (I.6) before it records the outcome; (6) result
-validation or failure reconstruction complete in the correct domain — the result was validated for
-the invoker at completion; a failure is delivered as its description (ADR-018 D.5's aggregate,
-delivered by E.5's join through `build_failure`), a read-only identity object admissible for
-repeated observation (§19.11.10) that the establishment relabels into the parent's attempt (F.2),
-and the `StructuredFailure` that carries it is allocated in the parent's attempt at delivery (H.4;
-§19.9); (7) the evidence retained — the member's reads join R_est in every outcome (F.1).
+assumptions discharged — D.2's witness and verdict checks, §16.7.7's relevant-execution validation
+(an incorrect prediction about a location the member never read does not invalidate it); (3) the
+witness valid against E_i — D.2; (4) cleanup and descendant settlement complete — the member's
+in-scope unwinding ran before it completed, and a member's nested operations settle inside it (H.6);
+(5) authority returned — the owner returns the member's grants (I.6) before it records the outcome;
+(6) result validation or failure reconstruction complete in the correct domain — the result was
+validated for the invoker at completion; a failure is delivered as its description (ADR-018 D.5's
+aggregate, delivered by E.5's join through `build_failure`), a read-only identity object admissible
+for repeated observation (§19.11.10) that the establishment relabels into the parent's attempt
+(F.2), and the `StructuredFailure` that carries it is allocated in the parent's attempt at delivery
+(H.4; §19.9); (7) the evidence retained — the member's reads join R_est in every outcome (F.1).
 Establishment then:
 
 - **success** merges: redo into D, reads into R_est (deduplicated, F.6), undo entries appended to
@@ -684,13 +761,14 @@ the entire parent transaction is always a permitted conservative recovery strate
 ### E. Recovery (§16.5, §16.7.11–16.7.12, §20.6–20.8, §20.11.3)
 
 **E.1 An invalid member that is not yet established: discard and re-execute** (§20.11.3, §16.7.11's
-"re-execution from a valid checkpoint"). A candidate whose witness fails, a head or candidate whose
-base read went stale before its establishment (D.2), and a member whose own extension fails (C.4)
-are discarded — their undo replayed, chunks discarded, quota refunded, redo, reads, witness and
-outcome dropped — and re-executed **with the same `Process`** (B.5): a fresh record and label — the
-old record's open layers go with it, their reservations and spares included (F.5) —, `rv` from the
-family, its entry checkpoint restored, its `AuthorityContext` given the position's leases again as
-its materialisation did (H.3) — `EntryCheckpoint` does not hold the context's leases, which a
+"re-execution from a valid checkpoint"). A candidate whose witness fails or one of whose verdict
+entries differs (D.2; none does while J.3's parking rule holds), a head or candidate whose base read
+went stale before its establishment, and a member whose own extension fails (C.4) are discarded —
+their undo replayed, chunks discarded, quota refunded, redo, reads, witness and outcome dropped —
+and re-executed **with the same `Process`** (B.5): a fresh record and label — the old record's open
+layers go with it, their reservations and spares included (F.5) —, `rv` from the family, its entry
+checkpoint restored, its `AuthorityContext` given the position's leases again as its materialisation
+did (H.3), with empty caches — `EntryCheckpoint` does not hold the context's leases, which a
 deferred return removes (H.7) —, and its callback re-entered from its `ChildBoundary`. Its grants
 are kept (I.6), and a deferred return of the discarded execution is dropped with it (H.7), so the
 re-execution runs under the same accepted plan. This is internal recovery, not failure followed by
@@ -708,8 +786,8 @@ same itself without the owner, as ADR-019 B.6's transition does for an attempt (
 boundary dropped without cleanups).
 
 **E.3 An established outcome invalidated: retry the whole outer attempt** (ADR-006 open question 2;
-§16.7.11; open question 1). While a family lives, a failed family extension (C.4; D.1, step 1), a
-stale read of the parent's own (R_P), a code change (D.2, item 3), a sequential regrant of one of
+§16.7.11; D35, question 1). While a family lives, a failed family extension (C.4; D.1, step 1), a
+stale read of the parent's own (R_P), a code change (D.2, item 4), a sequential regrant of one of
 its operations that meets an older transaction's registration (I.5), and a member that would wait —
 on another transaction's transaction-local grant (I.4) or, through `awaitAt:`, on an ordinary grant
 (ADR-019 I.3) — all **doom** the transaction: the detector sets `TxRoot.doomed` — and, when it met a
@@ -724,12 +802,12 @@ member has settled, returns the operation's grants (I.6), releases the scope rec
 own attempt, performing the root's `wait` at its retry point (ADR-019 B.6, F.3's retry wait) — or,
 when it is itself a member, abandons as its members did, so the outermost attempt retries and waits.
 Internal invalidation is no exception and runs no `ensure:` block; settlement and authority return
-still happen (§16.7.11). **Default: this is M6's only recovery of an established outcome**, the
-answer to ADR-006's question 2. Partial recovery of established outcomes — keeping the unaffected
-prefix after "evidence that it remains valid" (§16.7.11) — needs a dependency graph per read and a
-checkpoint per position; whole-transaction retry is always permitted (§16.7.11, §20.6) and leaves
-M8's finer recovery open. §20.14's permission to retry only an `atomicNested:` child when "the retry
-is indistinguishable from it" is not used either (G.6).
+still happen (§16.7.11). **Decided (D35, question 1): this is M6's only recovery of an established
+outcome**, the answer to ADR-006's question 2. Partial recovery of established outcomes — keeping
+the unaffected prefix after "evidence that it remains valid" (§16.7.11) — needs a dependency graph
+per read and a checkpoint per position; whole-transaction retry is always permitted (§16.7.11,
+§20.6) and leaves M8's finer recovery open. §20.14's permission to retry only an `atomicNested:`
+child when "the retry is indistinguishable from it" is not used either (G.6).
 
 **E.4 Derived cancellation is ledger state** (§16.7.12, §20.7). An established failure or
 cancellation of position *i* — never a candidate's (§20.5, §16.7.12's last line) — records
@@ -886,12 +964,15 @@ constrain execution, or establish a valid resource failure through the appropria
 domain"). Every read set and witness vector of an attempt grows with `try_reserve` —
 `ReadSet::record` and every append, the fold's included — so no failed growth aborts the VM, and a
 family's vectors are bounded too: R_est, deduplicated by (orec, version) as reads join it (C.6), and
-each member's own read set hold at most `RETAINED_READS` entries (2^20), a candidate's witness log
-at most `WITNESS_ENTRIES` (2^16; open question 16). Passing a bound or failing a growth is a
-**witness exhaustion**, recovered where it happens:
+each member's own read set hold at most `RETAINED_READS` entries (2^20), a member's witness log — a
+candidate's datums and every member's verdict entries — at most `WITNESS_ENTRIES` (2^16; stream
+default 16). Passing a bound or failing a growth is a **witness exhaustion**, recovered where it
+happens:
 
 - in a candidate's witness log: the candidate stops recording and waits for its turn, where it is
-  discarded and re-executed as the head, which keeps no witness log — constraining execution;
+  discarded and re-executed as the head, which keeps no datums — constraining execution; a head past
+  the bound records no more verdict entries, which hold for it by construction (D.3), so none is a
+  dependency a later check could need (§27.6.6);
 - in a member's read set, its layers' and its nested folds' included, or in R_est at an
   establishment: the member stops, discards its contribution and hands in an exhaustion in place of
   an outcome; at its turn the owner returns its grants, cancels the operation's unfinished positions
@@ -921,7 +1002,7 @@ transaction-compatible collections (WS-C7: `Collection`'s class comment, example
 
 **G.1 The form.** Standard Smalltalk first (D6): §20.14's `atomicNested: [ … ]` has no receiver,
 which standard syntax requires, so ManyTalk sends it to the class that receives `atomic:` (a corpus
-choice, open question 2), and nothing desugars:
+choice, decided: D35, question 2), and nothing desugars:
 
 ```smalltalk
 Transaction atomic: [
@@ -1066,12 +1147,13 @@ explicit or default lease — and only there, as part of the collection authorit
 a member creates temporary footprints over its fresh allocations, to lend them to its nested
 members, as attempt-local runtime bookkeeping, invalidated at its lease's return (ADR-018 C.7, as
 built) and at the discard of the attempt or layer that created them (F-34.3-135); over an ordinary
-lease, held from outside the transaction, it signals `TransactionEffectError` before effect (open
+lease, held from outside the transaction, it signals `TransactionEffectError` before effect (D35,
 question 8). Sequential lending in a transaction grants the footprint to position *i* + 1 only once
 position *i* is established and its grant returned (§4.16.5's sixth rule): a sequentially lent
-member therefore always runs as the head. The recursive pattern of §4.22.11 runs inside a
-transaction unchanged: each level's callbacks are members of their invoker's family (H.6), and a
-failure anywhere discards that subtree's allocation graph (E-33.6-15).
+member therefore always runs as the head, and its verdicts over the lent footprint hold by
+construction (D.3). The recursive pattern of §4.22.11 runs inside a transaction unchanged: each
+level's callbacks are members of their invoker's family (H.6), and a failure anywhere discards that
+subtree's allocation graph (E-33.6-15).
 
 **H.6 Nested operations** (F-34.3-194; §4.22.9, §4.22.11). A member may admit a
 transaction-compatible operation of its own: it becomes the parent of a nested family whose frozen
@@ -1082,7 +1164,7 @@ its members' merged state and retained reads into the member's record, from wher
 outer family when the member is established. A candidate (M6b) does not admit a nested operation
 ahead of its turn: it parks on `WaitReason::Turn` until it is the frontier and is promoted (J.3), so
 nested families always hang under heads and never need a witness of their own about the outer
-family.
+family, and a nested plan's checks and establishments are a head's, holding by construction (D.3).
 
 **H.7 What stays refused** (§16.6), with `TransactionEffectError` before effect, whatever the state:
 
@@ -1097,7 +1179,7 @@ family.
 | code modification, external I/O, clocks, entropy | §16.6, §28.3, §30.4 |
 
 **An explicit return of a transaction-local lease** (§4.16.1) by its holder, a member, is not
-refused (open question 9): §4.11.5 makes "a transaction-local lease return" "mandatory settlement,
+refused (D35, question 9): §4.11.5 makes "a transaction-local lease return" "mandatory settlement,
 not a forbidden external authority operation", and §16.6 permits borrow return "through the
 structured transaction-compatible collection protocol". It is a **deferred return**. It begins at
 once — no new delegation under the lease, the lease out of the member's `AuthorityContext`, its
@@ -1127,7 +1209,9 @@ grant `g` refuses:
   delegated grant, a member of an enclosing or nested family — gets the verdict its own authority
   gives under the grant's exclusion: `OwnershipError` (§20.13, §4.15.6; ADR-006's "intra-family
   non-principal access"). Not `AccessSuspended`: ADR-019 I.1's rule gives that class to authority
-  suspended by an *ordinary* grant;
+  suspended by an *ordinary* grant. A candidate (M6b) that meets the grant of a position preceding
+  it does not receive this verdict but waits for its turn (J.3; D35, question 10), so the family's
+  own authority is met in logical order;
 - **an external execution** — outside the transaction (§4.11.6's definition) — gets
   `Coordinate(lease)` and waits (ADR-019 F.3) when it is ordinary, and dooms its transaction when it
   is another transaction's attempt or member (I.4).
@@ -1168,6 +1252,14 @@ runs C0 before C1 in enumeration order as §20.13.2 asks (serial members in M6a,
 The plan is never implemented by withholding C1's grant (§20.13.2's last paragraph). The corpus
 provides the fixture's and the plan's selectors (WS-C7, WS-D6; §20.13.2: "concrete selectors").
 
+D35's question 10 leaves the counterexample unchanged: C0's denial is decided by C1's grant, which
+is active in E_0 — all-at-once, accepted at admission, returned only at C1's establishment —, so
+C0's verdict entry holds (D.3), and C1's write is admitted by its own grant. §20.13.3's "different
+permitted execution", in which a grant has already returned before an access, is now always the
+logical one for the family's own grants: a candidate that meets a preceding position's grant waits
+for its turn and is then checked against E_i's authority (J.3), and only external authority is the
+authority then applicable (D.3).
+
 **I.3 Grants over shared storage keep its class** (§3.4.1; ADR-019 C.2, D.3, D.6). An ordinary
 exclusive grant over a `SharedStorage` marks its orecs `Granted`, and its holder writes in place
 (owner-only for it, ADR-019 C.2); a transaction-local one must not, because its holder's writes are
@@ -1196,40 +1288,40 @@ obstruction through lock ordering), and a family settles in bounded time because
 waits on application events (§16.6).
 
 **I.5 Progress between transactions, and fairness for ordinary waiters** (§4.16.6 "Progress";
-WS-A9.3's "the older winning"; open question 5). A transaction that meets a holder's grant never
+WS-A9.3's "the older winning"; D35, question 5). A transaction that meets a holder's grant never
 dooms the holder: the meeting transaction retries and waits for the return (I.4), and the holder
 settles in bounded time. That alone lets two transactions doom each other symmetrically, and lets a
 holder that re-establishes the grant transaction after transaction starve a waiting one; and §4.11.6
 counts another transaction's execution as external, so §4.16.6's "must not permanently starve an
-otherwise continuously eligible external operation" covers it. **Default: constraining reacquisition
-by age**, one of the policies §4.16.6 names. A doomed transaction registers, with its age, in the
-pending count of the footprint whose grant it waits for. An establishment of a conflicting
-transaction-local grant by a transaction younger than a registered one, or over a footprint an
-ordinary waiter's registration holds, is an internal conflict of the establishing attempt, which
-retries and waits for the count (`RetryWait::Pending`); an older transaction's establishment ignores
-a younger one's registration, and every transaction ignores its own. A wait on a count therefore
-goes from a younger transaction to an older one or to an ordinary waiter, which waits only for a
-grant's return, so the waits form no cycle (I.4's argument holds), the oldest waiting transaction is
-served at the grant's next return, and symmetric doom resolves in age order, as commits are ordered
-by age already (ADR-019 B.9). The holder's own sequential regrants meet the registrations too, each
-being an acceptance of its own (§4.16.4: "the grant to each invocation has its own acceptance
-point"): a regrant over a footprint that an older transaction's registration holds dooms the
-holder's transaction (E.3), and one that meets an ordinary waiter's count waits until the count
-clears (the position stays unmaterialised, registered among the count's waiters, and the last
-release requests a driver for it, K.4). Waiting is safe only there: an ordinary waiter waits for
-nothing the holder's transaction holds and performs once the footprint is free, and no new waiter
-registers while no grant covers the footprint, so the count drains; an older transaction's retry may
-need the holder's other grants, so waiting for its count could close a cycle, and the holder returns
-them instead. The trade-off: a younger holder is doomed at a regrant until the older transactions
-that want its footprint are served — finitely many, since its age is kept across retries —, and
-ordinary writers delay a sequential operation by the waiters already registered at a regrant, never
-doom it. A transaction's registration is released when its retried attempt's access or establishment
-over the footprint has its verdict, or when the transaction ends. The alternatives are no
-registration, as built — starvation of a waiting transaction under repeated re-grants is then §36's
-"successful transaction commit under indefinite contention", and the retry backoff (ADR-019 B.9)
-breaks symmetric doom only in practice —, or older wins, the younger holder's family stopped,
-settled and doomed first (§4.16.6's option 2), a cross-transaction stop that the registration makes
-unnecessary.
+otherwise continuously eligible external operation" covers it. **Decided (D35, question 5):
+constraining reacquisition by age**, one of the policies §4.16.6 names. A doomed transaction
+registers, with its age, in the pending count of the footprint whose grant it waits for. An
+establishment of a conflicting transaction-local grant by a transaction younger than a registered
+one, or over a footprint an ordinary waiter's registration holds, is an internal conflict of the
+establishing attempt, which retries and waits for the count (`RetryWait::Pending`); an older
+transaction's establishment ignores a younger one's registration, and every transaction ignores its
+own. A wait on a count therefore goes from a younger transaction to an older one or to an ordinary
+waiter, which waits only for a grant's return, so the waits form no cycle (I.4's argument holds),
+the oldest waiting transaction is served at the grant's next return, and symmetric doom resolves in
+age order, as commits are ordered by age already (ADR-019 B.9). The holder's own sequential regrants
+meet the registrations too, each being an acceptance of its own (§4.16.4: "the grant to each
+invocation has its own acceptance point"): a regrant over a footprint that an older transaction's
+registration holds dooms the holder's transaction (E.3), and one that meets an ordinary waiter's
+count waits until the count clears (the position stays unmaterialised, registered among the count's
+waiters, and the last release requests a driver for it, K.4). Waiting is safe only there: an
+ordinary waiter waits for nothing the holder's transaction holds and performs once the footprint is
+free, and no new waiter registers while no grant covers the footprint, so the count drains; an older
+transaction's retry may need the holder's other grants, so waiting for its count could close a
+cycle, and the holder returns them instead. The trade-off: a younger holder is doomed at a regrant
+until the older transactions that want its footprint are served — finitely many, since its age is
+kept across retries —, and ordinary writers delay a sequential operation by the waiters already
+registered at a regrant, never doom it. A transaction's registration is released when its retried
+attempt's access or establishment over the footprint has its verdict, or when the transaction ends.
+The alternatives were no registration, as built — starvation of a waiting transaction under repeated
+re-grants is then §36's "successful transaction commit under indefinite contention", and the retry
+backoff (ADR-019 B.9) breaks symmetric doom only in practice —, or older wins, the younger holder's
+family stopped, settled and doomed first (§4.16.6's option 2), a cross-transaction stop that the
+registration makes unnecessary.
 
 **Fairness for ordinary waiters** is `pending_external`, and M6 fixes its gap: a region's flag lives
 in its grant entry and dies with it at the return, so another family could establish a conflicting
@@ -1285,19 +1377,21 @@ settles the member and returns the grant before B proceeds; (5) B then writes, a
 cancellation (F-34.3-087) or fails for an independent reason (F-34.3-088). One test method per
 order: A retries (forced by R.5's trigger), A aborts.
 
-### J. M6a and M6b (open question 3)
+### J. M6a and M6b (D35, question 3)
 
 **J.1 M6a: serial members.** M6a builds everything above with a window of zero: position *i* is
 ready only when position *i* − 1 is established, so every member runs as the head, sees its actual
-entry state and needs no witness log. M6a delivers `atomicNested:` (G), the layered logs (B.2),
-families with the frozen view, the delta and the retained reads (C), the acceptor with validation of
-base reads and code epochs (D), recovery — re-execution of a stale head, doom and whole-transaction
-retry, derived cancellation (E) —, failure across child boundaries and its exhaustion legs (F),
+entry state and records no datums: its witness log holds its verdict entries only, which hold by
+construction (D.3). M6a delivers `atomicNested:` (G), the layered logs (B.2), families with the
+frozen view, the delta and the retained reads (C), the acceptor with validation of base reads and
+code epochs (D), recovery — re-execution of a stale head, doom and whole-transaction retry, derived
+cancellation (E) —, failure across child boundaries and its exhaustion legs (F),
 transaction-compatible collections and reductions with nested operations (H), transaction-local
-grants for families (I), the model check (C.8), and 41 of the 50 live rows (R.1). M6a is correct but
-not parallel inside a transaction; serialized, it is still no ordinary loop (§20.9): each member is
-a closed child with its own rollback, and the operation keeps sibling cancellation, settlement,
-aggregation and parent recovery.
+grants for families (I), the model check (C.8), and 41 of the 50 live rows (R.1). No authority
+verdict can differ in M6a: every member starts after its predecessors' grants have returned (D.3).
+M6a is correct but not parallel inside a transaction; serialized, it is still no ordinary loop
+(§20.9): each member is a closed child with its own rollback, and the operation keeps sibling
+cancellation, settlement, aggregation and parent recovery.
 
 **J.2 M6b: ahead execution under the family's view.** M6b adds the window: position *i* is ready
 when *i* < frontier + W (`--speculation-window N`; default 16, the drivers' claim chunk; 0 restores
@@ -1309,15 +1403,22 @@ can waste.
 
 **J.3 Promotion at a member's turn.** When the frontier reaches a position whose member is still a
 candidate, the owner sets its turn flag, and wakes the member when it waits for its turn at a nested
-admission (H.6); the member, at its next safepoint or as it wakes, validates its witness against D
-(stable now) and its base reads — raising the family's `rv` first, as D.1's step 1 does, when its
-own exceeds it —, arrives at `#childPromoted`, and either continues as the head — its later reads
-consult D — or, invalid, discards itself and re-executes as the head (E.2). Promotion is what keeps
-M6b live: a candidate that waits on shared state its predecessor writes — `[ flag ] whileFalse: [ …
-]` on a view that cannot show the write — is promoted or restarted when its turn comes, instead of
-spinning until a validation that never comes. A candidate that reaches a nested admission parks for
-its turn (H.6); one that reaches `atomicNested:` does not, since a layer is part of its member's
-record and runs under the same view.
+admission (H.6) or at an access (below); the member, at its next safepoint or as it wakes, validates
+its witness against D (stable now) and its base reads — raising the family's `rv` first, as D.1's
+step 1 does, when its own exceeds it —, arrives at `#childPromoted`, and either continues as the
+head — its later reads consult D — or, invalid, discards itself and re-executes as the head (E.2).
+Promotion is what keeps M6b live: a candidate that waits on shared state its predecessor writes — `[
+flag ] whileFalse: [ … ]` on a view that cannot show the write — is promoted or restarted when its
+turn comes, instead of spinning until a validation that never comes. A candidate that reaches a
+nested admission parks for its turn (H.6), and so does one whose access meets a grant whose decider
+precedes it (D.3; D35, question 10): the access parks at ADR-019 F.3's `ReExecute` frame, waiting on
+`WaitReason::Turn`, before its verdict reaches the candidate's evaluation, and after the candidate's
+promotion it re-executes under the authority then applicable — E_i's, in which that grant has
+returned. Running on would only produce work that D.2's item 3 invalidates. Which verdicts can
+differ is thus settled per half: none in M6a, where every member is a head; in M6b exactly those a
+candidate meets on a preceding position's grant, which it never acts on. A candidate that reaches
+`atomicNested:` does not park, since a layer is part of its member's record and runs under the same
+view.
 
 **J.4 The forced schedules.** §20.11 runs with C1 forced before C0 (K.2; R-20.11-01), and the
 witness-model group's scripts split between the halves: a summary recorded and then contradicted
@@ -1330,8 +1431,9 @@ and holds at `#atomicBeforeCommit` (R.1).
 
 **J.5 What M6b adds to the rows.** F-34.3-003, 058, 064, 078, 138, 139, R-20.11-01, E-33.6-24 and
 E-33.6-25 need a member executed before its predecessor's establishment; they are M6b's (R.1). The
-TM paths of M6b are the candidate's view without D, its witness log and the datum validation; the
-model check covers them from round 1.
+TM paths of M6b are the candidate's view without D, its witness log and the datum validation, and
+its authority path is the park at a preceding position's grant (J.3); the model check covers them
+from round 1, (V) included (C.8).
 
 ### K. Scheduling and the reference executor (§27, §21.5, §34.2)
 
@@ -1396,11 +1498,12 @@ dropped on failure"). The `Transcript` defers through it inside members as insid
 - **Roots.** A member's record is traced with its process while it runs and with its family's slot
   once handed in; a family is traced with its parent's record (`Attempt.operation`), which
   `Process::trace` visits: the frozen view, the delta, the retained reads, the slots' contributions,
-  the witness logs (their locations' oops and their datums when they are oops), the layers'
-  checkpoints and reservations, and the root's `wait`. The frozen view is shared by the members
-  behind an `Arc` and read without its lock, so its oops are atomic words that the collector
-  relocates in place during the world stop (as heap objects' words are, ADR-015 §5 rule 5); the
-  delta and the slots are under their locks, which no stopped worker holds (C.2).
+  the witness logs (their locations' oops, their datums when they are oops, and their verdict
+  entries' subjects when they are objects), the layers' checkpoints and reservations, and the root's
+  `wait`. The frozen view is shared by the members behind an `Arc` and read without its lock, so its
+  oops are atomic words that the collector relocates in place during the world stop (as heap
+  objects' words are, ADR-015 §5 rule 5); the delta and the slots are under their locks, which no
+  stopped worker holds (C.2).
 - **Address-free keys** stay (ADR-019 M): the redo buffers' and the frozen view's indexes key on
   `(identity hash, unit)` and compare their relocated oops.
 - **Proportional to live obligations** (§29.1). A family lives from admission to its fold; a
@@ -1485,6 +1588,9 @@ kernel image and in `mt-conformance` benches, on a quiet machine (total CPU usag
   retry, by members and by logged entries;
 - **the read path inside a member**: a hit in its own redo, in D under the delta lock, in the frozen
   view, a base read, and a family extension by retained reads;
+- **the authority witness** (D35, question 10): a verdict entry's recording on the slow path and its
+  filter, the share of a member's checks that take the slow path, the accesses M6b's candidates park
+  at a preceding position's grant (how often, how long), and D.2's item 3 per establishment;
 - **the heap's and the witness's share**: a relabel and a discard per member and per layer over the
   label's chunk list, the space partly used nested chunks keep until the next collection, and
   R_est's size after deduplication, by family size and by how many members read one input;
@@ -1493,16 +1599,18 @@ kernel image and in `mt-conformance` benches, on a quiet machine (total CPU usag
   workers, with M6a's serial readiness and M6b's default window, and the same with every body
   incrementing one shared counter (full conflict, serial by construction).
 
-**Q.2 The scaling target** (proposed, the owner's to confirm as G.5's was): with M6b's default
-window, conflict-free bodies of about 10 µs reach at least 4× on 15 workers from one invoking
-transaction, and a member's overhead on one parallel worker — elapsed minus the inline loop, over K
-— is at most 5 µs. M6a's serial readiness promises no speedup. The bound is the owner's one process
+**Q.2 No scaling target yet** (D35, question 7: "Measure first"). The owner sets M6's scaling target
+after WS-F4.3 has measured, so no gate or slice depends on a target: F4.3 measures and reports. It
+reports, with M6b's default window, the speedup of Q.1's conflict-free bodies of about 1, 10 and 100
+µs on 1, 2, 4, 8 and 15 workers from one invoking transaction, the full-conflict case, and a
+member's overhead on one parallel worker — elapsed minus the inline loop, over K —; M6a's serial
+readiness promises no speedup. The bound to expect is the operation's owner, one process
 establishing in order: at a few microseconds per establishment it caps at a few hundred thousand
-members per second. If the measurement misses it, the levers, none observable, are: a head
-establishing itself under the family's lock without waking the owner (the owner keeping failures and
-derived decisions); a delta published as an immutable snapshot instead of read under a lock; a
-larger window; members' small allocations sharing a chunk the family holds instead of a first chunk
-per label.
+members per second. Should the target the owner then sets ask for more, the levers, none observable,
+are: a head establishing itself under the family's lock without waking the operation's owner (which
+keeps failures and derived decisions); a delta published as an immutable snapshot instead of read
+under a lock; a larger window; members' small allocations sharing a chunk the family holds instead
+of a first chunk per label.
 
 ### R. Tests and the stage-6 gate
 
@@ -1600,7 +1708,8 @@ Examples-ProgrammingModel 6. By half: M6a 41, M6b 9.
   passes, at any stage, and keeps its status while one is skipped. WS-C7.1 fills E-33.6-15's test,
   and the row passes again when it does. No re-staging: the row stays at 6.
 - **F-34.3-194**'s condition ("once §3.1 item 3 is resolved") names nothing in the specification;
-  the row is tested unconditionally (Context; open question 6).
+  the row is tested unconditionally (Context; D35, question 6), its broken reference noted for a
+  correction of the specification.
 - **F-34.3-078** is only partly testable as written. A ManyTalk callback is cancelled only through
   its operation's word (ADR-018 E.4: no handle cancels one invocation), set by the owner's accepted
   request or by a decision derived from an established outcome (E.4), so no member reaches a
@@ -1650,10 +1759,12 @@ plan inside a transaction (WS-A10.2, which needs F4.1's collections).
   cancellation, an acceptance re-armed by a forced retry, and F with C handled then an abort by
   another exception, the request delivered after it, E.5; a re-executed member holding its
   position's leases after a deferred return, E.1; a sequential regrant waiting out an ordinary
-  waiter's count and dooming its holder at an older transaction's registration, I.5) and
-  `FamilyLitmusTest` (opacity in the image: `testNoMemberRunsOnAnInconsistentView`, scripted — a
-  head reads `x`, a commit changes `x` and `y`, the head reads `y` and must restart before it can
-  observe `x + y ≠ 0` — and unscripted under the soak).
+  waiter's count and dooming its holder at an older transaction's registration, I.5; in M6b, a
+  candidate that meets a preceding position's grant waiting for its turn and then performing the
+  access, and one whose denial by a later position's grant holds, each callback run once, J.3 and
+  D.3) and `FamilyLitmusTest` (opacity in the image: `testNoMemberRunsOnAnInconsistentView`,
+  scripted — a head reads `x`, a commit changes `x` and `y`, the head reads `y` and must restart
+  before it can observe `x + y ≠ 0` — and unscripted under the soak).
 - Rust: `mt-authority` (the layered redo's shadowing, truncation and fold; witness validation; the
   family extension; the deduplicated, bounded retained reads; every read set growing with
   `try_reserve`, a member's and an outer attempt's exhaustion taking F.6's paths), `mt-process`
@@ -1664,10 +1775,13 @@ plan inside a transaction (WS-A10.2, which needs F4.1's collections).
   the guard; the acceptor's order under every completion order of three members), and
   `mt-conformance`'s `tx_families.rs` (new: a family harness at the tm level from T4.1 — views,
   deltas, establishment validation and extensions on threads, without the interpreter —, and members
-  under both executors from F4.1) and `tx_grants.rs`, moved to the local grant forms (I.3), with the
+  under both executors from F4.1; and D.2's item 3 failing, a harness candidate run on past a
+  preceding position's grant — the parking rule switched off, which only the harness can do —
+  invalidated after that position's establishment and re-executed with the access permitted, beside
+  one whose verdict holds) and `tx_grants.rs`, moved to the local grant forms (I.3), with the
   pending count across a return and the age-ordered registration of waiting transactions (I.5).
-- **The model check** (exit): `mt-conformance/tests/family_model.rs` (C.8), bounded in `cargo test`,
-  the full bound in the gate.
+- **The model check** (exit): `mt-conformance/tests/family_model.rs` (C.8), (V) included, bounded in
+  `cargo test`, the full bound in the gate.
 - **Family opacity** (exit): `tx_families::members_never_see_an_inconsistent_view` — members of
   concurrent families keep `x + y = 0` in their view while ordinary writers and transactions move
   the pair, each member checking before it completes, counting a violation —, with a negative
@@ -1757,34 +1871,36 @@ M5.0), and the model check runs in round 1, before any member executes ahead (th
 
 **Slice M6.0, vocabulary** (integrator): A.1–A.7 and nothing that behaves differently — `mt-process`
 (`Layer`, the extended `LayerMarks`, `MemberLink`, the record's and the process's new fields,
-`mt_process::family`'s types, `NestedBoundary`, `ChildBoundary`, `WaitReason::Turn`, tracing),
-`mt-authority` (the signatures of A.3, bodies left to the streams; `AuthorityContext.family`, `None`
-everywhere), `mt-ledger` (A.4, the scope record's fields unset, `ChildRecord.derived_cancel`
-removed), `mt-core` (`FaultOperation::NestedEntry`), `mt-heap` (A.5, built: the chunk list per
-label, the relabel stamp, the nested first chunk and the one-worker assertion, none of it observable
-by M5), `mt-interp` (the `families` and `atomicNestedRun` stubs, the declared `fun_in_attempt`
-slots, `--speculation-window`, `TxHooks`' two new signatures with `mt-tx`'s bodies, A.6), `mt-tx`
-(the registration), the corpus skeleton of `atomicNested:` and its comments, `corpus/PRIMITIVES.md`,
-`STAGES[6]` with an empty `stage6-plan.toml` and `test_stage_plan.py` pinning `[2, 3, 4, 5, 6]`, the
-matrix's fields with the skipping skeleton of E-33.6-15's test (A.7, R.2), and the amendments below.
-*Verifies*: `scripts/check.sh` green; both suites' counts unchanged; `NativeKind` at 48 bytes;
-`manytalk inspect` unchanged (no layout change); `mt-heap`'s property test and ADR-019's attempt
-tests unchanged; the `Plain` benchmark within noise (ADR-019 C.1).
+`mt_process::family`'s types, `NestedBoundary`, `ChildBoundary`, `WaitReason::Turn` and
+`ReExecute`'s turn wait, the witness log's verdict entries, tracing), `mt-authority` (the signatures
+of A.3, bodies left to the streams; `AuthorityContext.family`, `None` everywhere; `VerdictEntry` and
+`Decider`, every verdict path answering `Own` or `External` until A10.1), `mt-ledger` (A.4, the
+scope record's fields unset, `ChildRecord.derived_cancel` removed), `mt-core`
+(`FaultOperation::NestedEntry`), `mt-heap` (A.5, built: the chunk list per label, the relabel stamp,
+the nested first chunk and the one-worker assertion, none of it observable by M5), `mt-interp` (the
+`families` and `atomicNestedRun` stubs, the declared `fun_in_attempt` slots, `--speculation-window`,
+`TxHooks`' two new signatures with `mt-tx`'s bodies, A.6), `mt-tx` (the registration), the corpus
+skeleton of `atomicNested:` and its comments, `corpus/PRIMITIVES.md`, `STAGES[6]` with an empty
+`stage6-plan.toml` and `test_stage_plan.py` pinning `[2, 3, 4, 5, 6]`, the matrix's fields with the
+skipping skeleton of E-33.6-15's test (A.7, R.2), and the amendments below. *Verifies*:
+`scripts/check.sh` green; both suites' counts unchanged; `NativeKind` at 48 bytes; `manytalk
+inspect` unchanged (no layout change); `mt-heap`'s property test and ADR-019's attempt tests
+unchanged; the `Plain` benchmark within noise (ADR-019 C.1).
 
 **Round 1** (M6a, J.1):
 
 - **WS-T4, the family TM.** Owns `mt-authority` (`tm.rs`: the layered redo, the frozen views and
-  their index, the read path through a view, witness logs and their validation, member and family
-  extensions, the retained reads' deduplication and bound), `mt-conformance` (`tx_families.rs`,
-  `family_model.rs`, the `tx_stress.rs` additions, the companion of F-34.3-059 in `tx_rows.rs`),
-  `FamilyLitmusTest`. Slices: **T4.0** the model check (C.8) against this record, independent of the
-  code; **T4.1** the layered redo (`put_layered`, `truncate_to`, `fold_above`) merged first, then
-  the frozen view, the head's read path through D, the members' `rv` and extensions, the family
-  extension and invariant (I), the fold's application of D and the outer commit after it — verified
-  at the tm level by `tx_families.rs`'s family harness, which drives views, deltas, establishment
-  validation and extensions on threads without the interpreter; the harness's executor legs need
-  members and are F4.1's. The view's construction in `transactions.rs`'s `tx()` merges through
-  WS-T3.
+  their index, the read path through a view, witness logs — datums and verdict entries — and their
+  validation, member and family extensions, the retained reads' deduplication and bound),
+  `mt-conformance` (`tx_families.rs`, `family_model.rs`, the `tx_stress.rs` additions, the companion
+  of F-34.3-059 in `tx_rows.rs`), `FamilyLitmusTest`. Slices: **T4.0** the model check (C.8), (V)
+  included, against this record, independent of the code; **T4.1** the layered redo (`put_layered`,
+  `truncate_to`, `fold_above`) merged first, then the frozen view, the head's read path through D,
+  the members' `rv` and extensions, the family extension and invariant (I), the fold's application
+  of D and the outer commit after it — verified at the tm level by `tx_families.rs`'s family
+  harness, which drives views, deltas, establishment validation and extensions on threads without
+  the interpreter; the harness's executor legs need members and are F4.1's. The view's construction
+  in `transactions.rs`'s `tx()` merges through WS-T3.
 - **WS-T3, layers.** Owns `mt-process` (`attempt.rs`'s layers, the two ownership predicates and the
   quota marks; `frame.rs`'s `NestedBoundary`), `mt-interp` (`transactions.rs`: `atomicNestedRun`,
   the nested boundary's phases, the label stack in `attach_attempt` and `detach_attempt`;
@@ -1796,15 +1912,17 @@ tests unchanged; the `Plain` benchmark within noise (ADR-019 C.1).
   allocated outside the attempt until X2.1 (F.5) —, which X2.1 then corrects to the layer's label,
   the enclosing layer's chunks and arming at delivery.
 - **WS-A10, transaction-local grants for families.** Owns `mt-authority` (`grants.rs`, `tables.rs`,
-  `context.rs`'s family, `grants/access_queues.rs`, the storage marks of `cells`), `mt-interp`
-  (`local_grants.rs`, `primitives/ownership.rs`'s returns, `plans.rs`, `allocation.rs`'s leases and
-  temporary footprints), `mt-facilities/src/shared.rs`, `mt-ledger/src/leases.rs`, `tx_grants.rs`,
+  `context.rs`'s family, `barrier.rs`'s and `boundary.rs`'s verdict recording,
+  `grants/access_queues.rs`, the storage marks of `cells`), `mt-interp` (`local_grants.rs`,
+  `primitives/ownership.rs`'s returns, `plans.rs`, `allocation.rs`'s leases and temporary
+  footprints), `mt-facilities/src/shared.rs`, `mt-ledger/src/leases.rs`, `tx_grants.rs`,
   `SharedRegionTest`'s lending case. Slices: **A10.1** from M6.0, beside T4.1 and T3.1: the family
-  in every verdict, the local grant forms over shared storage, the pending count with its release by
-  the re-executed access and the age-ordered registration of waiting transactions, the shared
-  epoch's flush, and `tx_grants` on them (I.1, I.3–I.5, I.7); **A10.2** after F4.1: plans' grants
-  inside attempts, their returns at establishment and abandonment, a member's deferred return,
-  allocation leases and temporary footprints in transactions (H.2, H.5, H.7, I.6, I.8).
+  and the decider in every verdict and the verdict entries recorded at every check D.3 lists, the
+  local grant forms over shared storage, the pending count with its release by the re-executed
+  access and the age-ordered registration of waiting transactions, the shared epoch's flush, and
+  `tx_grants` on them (I.1, I.3–I.5, I.7); **A10.2** after F4.1: plans' grants inside attempts,
+  their returns at establishment and abandonment, a member's deferred return, allocation leases and
+  temporary footprints in transactions (H.2, H.5, H.7, I.6, I.8).
 - **WS-F4, transaction-compatible structured operations.** Owns `mt-interp` (`structured.rs`'s
   transactional admission, join and delivery; `families.rs`: the member lifecycle, the acceptor,
   establishment, re-execution, doom and abandonment; `executor.rs`'s member settlement and
@@ -1816,10 +1934,11 @@ tests unchanged; the `Plain` benchmark within noise (ADR-019 C.1).
   decision, the new position states), the registry rows of `collectionRun`, `reductionRun` and
   `callbackLeaseGranted` (`mt-facilities/src/lib.rs`, the registry file, WS-F4's in M6; WS-A10's
   rows of `leaseTemporaryFootprints` and `leaseReturn` merge through it),
-  `TransactionalCollectionTest`, `TransactionTest`'s staged assertion. Slice **F4.1**: D, E, F.1 and
-  F.3, H with serial readiness, nested operations and reductions, built over T4.1 and merged after
-  T3.1 and A10.1 — it reads `AuthorityContext.family` at materialisation, and its `ChildBoundary`
-  arms merge through T3's `transactions.rs` and `unwind.rs` —, with `tx_families`' executor legs.
+  `TransactionalCollectionTest`, `TransactionTest`'s staged assertion. Slice **F4.1**: D — D.2's
+  item 3 included, which no head fails —, E, F.1 and F.3, H with serial readiness, nested operations
+  and reductions, built over T4.1 and merged after T3.1 and A10.1 — it reads
+  `AuthorityContext.family` at materialisation, and its `ChildBoundary` arms merge through T3's
+  `transactions.rs` and `unwind.rs` —, with `tx_families`' executor legs.
 - **WS-X2, failure across child boundaries.** Owns `mt-tx` (`export.rs`: reservations per layer,
   arming at delivery, the member's recipient and report label), `mt-facilities/src/failure.rs`,
   `mt-interp/src/primitives/exceptions.rs` (the layer's resumption). Slice **X2.1**, after F4.1 and
@@ -1834,17 +1953,19 @@ tests unchanged; the `Plain` benchmark within noise (ADR-019 C.1).
 - **WS-D6, conformance harness.** Owns `STAGES[6]`, `conformance/stage6-plan.toml`,
   `corpus/Conformance-ClosedChildren` and `Conformance-TransactionLocal` (new), the additions to
   `Conformance-Allocation`, `-Transactions`, `-Schemas` and `-Exhaustion`, `docs/conformance.md`'s
-  "Stage 6 plan". Round 1: the plan — its ambiguity entries recording open questions 8 to 10 at the
+  "Stage 6 plan". Round 1: the plan — its ambiguity entries recording D35's decisions 8 to 10 at the
   rows they touch — and every row's test written as the specification demands, skipping with `needs
   <slices> (ADR-020 S)` until those slices merge.
 
 **Round 2** (M6b, J.2–J.5):
 
 - **WS-T4**: **T4.2** the candidate's view without D, its witness log with datums, D.2's validation
-  by datum, promotion's validation, and `tx_families` with candidates.
+  by datum, promotion's validation, and `tx_families` with candidates and D.2's item 3 failing.
 - **WS-F4**: **F4.2** the window, candidates' completion and establishment, invalidation and
-  re-execution, promotion at a safepoint, the turn wait at a nested admission, forced schedules;
-  **F4.3** Q's measurements on M6's merged tree, on a quiet machine.
+  re-execution, promotion at a safepoint, the turn wait at a nested admission and at a preceding
+  position's grant (J.3), forced schedules; **F4.3** Q's measurements on M6's merged tree, on a
+  quiet machine, reported to the owner, who sets the scaling target from them (D35, question 7:
+  "Measure first"); no gate or slice depends on a target.
 - **WS-C7**: **C7.2** examples 24 and 25 with their narratives.
 - **WS-E7, web tools**: **E7.1** N.2 — families in the provisional-attempts view, `browser_check.py
   --attempts`' family leg, `web/embed.py`, `docs/web-tools.md`, ADR-008's note.
@@ -1882,18 +2003,18 @@ browser checks, and M6's close in README, roadmap, architecture and CHANGELOG.
 | Slice | Verifies |
 |---|---|
 | M6.0 | `scripts/check.sh` green, suite counts unchanged, `NativeKind` 48 bytes, no layout change, `mt-heap`'s property and attempt tests unchanged, the `Plain` benchmark within noise |
-| T4.0 | the model of C.8 explores its bound with (I), (O), (E), (S) and (L) holding; a seeded defect (a candidate reading D, an establishment without base-read validation, a family `rv` raised without revalidating R_est) is found |
+| T4.0 | the model of C.8 explores its bound with (I), (O), (E), (S) and (L) holding; a seeded defect (a candidate reading D, an establishment without base-read validation, a family `rv` raised without revalidating R_est) is found; (V) holds, and a candidate run on past a preceding position's grant with D.2's item 3 skipped is found |
 | T4.1 | the layered redo's unit tests (shadow, truncate, fold, write-back order); `tx_families`' family harness at the tm level — views, deltas, establishment validation, the family extension and invariant (I), the fold's application of D |
 | T3.1 | F-34.3-219 to F-34.3-223 (222's placement with X2.1); the two ownership predicates and the quota marks; a layer's chunks across preemption and migration; the filter per layer; discard allocation-free under the guard; an internal retry, an abort and a fatal end with a layer open — and, with F4.1, a member discarded, re-executed or doomed with one open — leaving no reservation root under `MANYTALK_GC_STRESS`, the outer boundary's still delivered by a later exhausted export |
-| F4.1 | F-34.3-004, 043, 062, 063, 065, 102, 168, 169, 194, C-6-005, and T4's F-34.3-059, 060, 061 and 066, which need members; R-20.13.2-01 with A10.2; `tx_families` with members under both executors; `TransactionalCollectionTest`; the stage-5 suites unchanged |
-| A10.1 | `tx_grants` on the local forms; verdicts with the family (a sibling's `OwnershipError`, an external `Coordinate`); the pending count across a return, released after the re-executed access; the age-ordered registration (a transaction waiting on a loop of younger transactions' grants performs at the next return); the shared epoch at `establish_local_grant` |
+| F4.1 | F-34.3-004, 043, 062, 063, 065, 102, 168, 169, 194, C-6-005, and T4's F-34.3-059, 060, 061 and 066, which need members; R-20.13.2-01 with A10.2; `tx_families` with members under both executors; `TransactionalCollectionTest`; heads' verdict entries hold (item 3); the stage-5 suites unchanged |
+| A10.1 | `tx_grants` on the local forms; verdicts with the family (a sibling's `OwnershipError`, an external `Coordinate`); the pending count across a return, released after the re-executed access; the age-ordered registration (a transaction waiting on a loop of younger transactions' grants performs at the next return); the shared epoch at `establish_local_grant`; the decider of every verdict, and an entry recorded at each check D.3 lists |
 | A10.2 | F-34.3-025, 080 to 089, 091, 105, 135, R-34.3-01, R-20.13.2-01; F-34.3-090's grant leg; a member's deferred return |
 | X2.1 | F-34.3-103, C-6-006; F-34.3-181's, F-34.3-184's and X-27.6.10-03's child legs in the fault-injection build; arming at delivery (a retried export leaves the reservation unarmed); a member's description relabelled into the parent at its establishment; T3.1's layer-dropping paths again in the fault-injection build, with the layers' reservations in their enclosing chunks |
 | C7.1 | E-33.6-04, 15, 26 with narratives; R-4.22.11-02's legs |
 | D6.1 | the plan checked against the matrix; every skeleton skipping with its slices named |
-| T4.2 | `tx_families` with candidates; datum validation's unit tests |
-| F4.2 | F-34.3-003, 058, 064, 078, 138, 139, R-20.11-01 |
-| F4.3 | Q.1's numbers and Q.2's target in Evidence |
+| T4.2 | `tx_families` with candidates and D.2's item 3 failing; datum validation's unit tests |
+| F4.2 | F-34.3-003, 058, 064, 078, 138, 139, R-20.11-01; a candidate parked at a preceding position's grant, and one whose denial by a later position's grant holds |
+| F4.3 | Q.1's and Q.2's measurements in Evidence, reported to the owner for a target (D35, question 7); none to meet |
 | C7.2 | E-33.6-24, E-33.6-25 with narratives |
 | E7.1 | `browser_check.py --attempts`' family leg |
 | D6.2 | every row green; the gate as one command |
@@ -1926,6 +2047,10 @@ plus system in the second sample of `top -l 2 -n 0 -s 2`) is below 5 %, not by i
   older waiting one keeping younger ones from re-granting the footprint (I.5). A member may return a
   transaction-local lease explicitly; the return completes at its establishment (H.7).
   Transaction-local grants over shared storage leave its orecs alone.
+- A member's authority verdicts follow logical order (D35, question 10): its witness records each
+  one its evaluation depends on, its establishment checks them against its actual entry state, and
+  in M6b a candidate that meets a preceding position's grant waits for its turn rather than act on a
+  verdict E_i would not give; external authority stays the authority then applicable.
 - `ChildRecord` loses its unused `derived_cancel`; `ScopeRecord` gains the transactional flag and
   the derived decision; `NativeKind` gains two frame kinds within its 48 bytes; ADR-015 gains
   hand-over H9; `mt-heap` keeps a chunk list per label; no object or image layout changes, and
@@ -1937,8 +2062,8 @@ plus system in the second sample of `top -l 2 -n 0 -s 2`) is below 5 %, not by i
 No spike precedes this record: no layout decision waits for a measurement. The costs it relies on
 are ADR-019's (D.9): an empty transaction 1.0 µs, a read-set entry 2.8–3.9 ns, a redo write 9–15 ns,
 an internal retry 0.12 µs plus 3.1 ns per undo entry, an export 13.6–15.8 µs — and ADR-018 G.5's per
-invocation overhead of at most 1 µs. Q.1 lists what M6 records at its close, and Q.2 the target it
-is held to.
+invocation overhead of at most 1 µs. Q.1 lists what M6 records at its close, and Q.2 what F4.3
+reports for the target the owner sets after it (D35, question 7).
 
 ## Amendments to earlier ADRs (for the integrator, with slice M6.0)
 
@@ -1946,7 +2071,8 @@ is held to.
   a transaction-local grant admits its holder and delegates, answers `OwnershipError` to the rest of
   its transaction and `Coordinate` to external executions; a transaction-local exclusive grant over
   a `SharedStorage` marks its `STATE` and leaves its orecs `Unlocked` (I.3); a member's explicit
-  return of a transaction-local lease completes at its establishment (H.7).
+  return of a transaction-local lease completes at its establishment (H.7); every verdict answers
+  its decider, and a member's verdicts are witness entries (D.3).
 - **ADR-003.** The ledger still keeps no attempt record; `ScopeRecord` gains `transactional` and the
   derived decision (E.4), its positions `complete` and `reexecuting`, its oops the members'
   `Process` objects (A.4); `ChildRecord.derived_cancel` is removed — external and derived
@@ -1961,20 +2087,22 @@ is held to.
   one frontier, instead of tagging each base read with the frontier at read time (C.3); the acceptor
   in the owner's join (D.1); validation of a candidate's reads against the predecessors' writes by
   datum identity and of every member's base reads against the current versions (D.2); the minimum
-  witness without the authority-plan epoch (D.3); invalid candidates discarded and re-executed with
-  the same `Process`, failures encoded before the discard and delivered as descriptions, derived
-  cancellation only after establishment, as proposed. Its open question 2 is answered by E.3,
-  Proposed: whole-outer-attempt retry as the only recovery of an established outcome.
-  "Transaction-local grants set `Granted(lease)`" holds no longer for shared storage (I.3), and "an
-  external transaction uses its own retry (older attempt wins)" becomes, by default, a retry and
-  wait in which a meeting transaction never dooms the holder and an older waiting transaction keeps
-  younger ones from re-granting (I.5).
+  witness with an entry per authority verdict instead of the authority-plan epoch (D.3; D35,
+  question 10); invalid candidates discarded and re-executed with the same `Process`, failures
+  encoded before the discard and delivered as descriptions, derived cancellation only after
+  establishment, as proposed. Its open question 2 is answered by E.3, decided (D35, question 1):
+  whole-outer-attempt retry as the only recovery of an established outcome. "Transaction-local
+  grants set `Granted(lease)`" holds no longer for shared storage (I.3), and "an external
+  transaction uses its own retry (older attempt wins)" becomes, by default, a retry and wait in
+  which a meeting transaction never dooms the holder and an older waiting transaction keeps younger
+  ones from re-granting (I.5).
 - **ADR-008.** `diag.attempts` gains the families and N.1's fields, and `diag.grants` the
   `#transactionLocal` mark (I.8); `lifecycle.*` still shows no attempt, member or transaction-local
   grant (N.2).
-- **ADR-011.** A.1's runtime-internal checkpoints gain P's eight; B.1's wait reasons gain `Turn`;
-  F.3's non-resumable kind `Boundary` covers a layer's reconstruction; the reference executor's
-  seeded decisions order members as any processes (K.1).
+- **ADR-011.** A.1's runtime-internal checkpoints gain P's eight; B.1's wait reasons gain `Turn`,
+  which a candidate's access also waits on (J.3); F.3's non-resumable kind `Boundary` covers a
+  layer's reconstruction; the reference executor's seeded decisions order members as any processes
+  (K.1).
 - **ADR-013.** A plan admitted inside an attempt grants transaction-locally (H.2); one `under:` per
   operation is unchanged.
 - **ADR-015.** §2's table gains **H9, closed-child families**: a member's record handed to its
@@ -2013,13 +2141,14 @@ is held to.
   and exit (B.2). C.2 and J.7: an attempt's allocations are owner-only for the record whose label
   they carry; a family's writes to an object of the parent's labels stay in the delta and are
   applied in place at the fold, and a relabel bumps the worker's stamp (C.6, A.5). D.3: the read
-  path through the family's view and the candidate's datum (C.3, D.3); D.5 is unchanged, its
-  read-only shortcut sound after a fold (C.6). D.6: "from M6 a transaction-local grant" marks no
-  orec `Granted`, the verdict suspending or coordinating the access before any orec is read (I.3).
-  F.3: verdicts know the family (I.1); a meeting transaction never dooms the holder, an older
-  waiting transaction constrains a younger one's reacquisition, a younger holder's sequential
-  regrant included, and a regrant waits out an ordinary waiter's count (I.5); a region's pending
-  count outlives the return and is released by the re-executed access (I.5); the shared epoch at
+  path through the family's view, the candidate's datum and every member's verdict entries (C.3,
+  D.3); F.3's `ReExecute` frame gains the turn's wait (J.3); D.5 is unchanged, its read-only
+  shortcut sound after a fold (C.6). D.6: "from M6 a transaction-local grant" marks no orec
+  `Granted`, the verdict suspending or coordinating the access before any orec is read (I.3). F.3:
+  verdicts know the family (I.1); a meeting transaction never dooms the holder, an older waiting
+  transaction constrains a younger one's reacquisition, a younger holder's sequential regrant
+  included, and a regrant waits out an ordinary waiter's count (I.5); a region's pending count
+  outlives the return and is released by the re-executed access (I.5); the shared epoch at
   `establish_local_grant` (I.7). G is superseded for collections and reductions (H.1, H.7). H.1: the
   class `Staged` is retired once `leaseTemporaryFootprints` lifts (O). H.3: an explicit return of an
   ordinary lease stays refused, a member's transaction-local lease returns deferred (H.7). H.4: a
@@ -2032,82 +2161,59 @@ is held to.
   layers, the witness logs and the root's wait, and a member's chunks — its report label's included
   — are discarded at its establishment or abandonment (M). N: N.1's fields. P: P's names.
 
-## Open questions (defaults apply)
+## Owner decisions (D35, 2026-10-21)
 
-Each question names its default, which applies until the owner decides, and this record's
-recommendation.
+The owner decided the ten questions on 2026-10-21 (D35): questions 1–6, 8 and 9 as this record
+proposed them, question 7 otherwise, and question 10 with their own answer, which D.2–D.3 and J.3
+build in.
 
-The owner's:
-
-1. **ADR-006's open question 2: whole-outer-attempt retry** (E.3) as the only recovery of an
+1. **Whole-outer-attempt retry** (E.3; ADR-006's open question 2) as the only recovery of an
    established outcome, with the re-execution of members not yet established (E.1) as the only
-   partial recovery; or partial recovery of established outcomes, which needs a dependency graph per
-   read and a checkpoint per position. *Default*: whole-outer-attempt retry. *Recommendation*: the
-   default; M8 can still add partial recovery behind it, since §16.7.11 permits both.
-2. **The receiver of `atomicNested:`** (a corpus choice, G.1): `Transaction atomicNested:`, `[ … ]
-   atomicNested`, or `Transaction nested:`. *Default*: `Transaction atomicNested:`.
-   *Recommendation*: the default — one receiver for both transaction entries, and §20.14's name.
-3. **The M6a/M6b split** (J): two rounds — serial members with 41 rows first, then ahead execution
-   with the other nine —, or one round building both. Deferring M6b past M7 would re-stage nine rows
-   and leave the first outcome without stage 6 (D3), so it is not offered. *Default*: two rounds.
-   *Recommendation*: the default; the model check then runs before any member executes ahead.
-4. **The model-check tool** (C.8): `stateright`, a hand-written exhaustive search over the same
-   model, or `loom` over the real primitives. *Default*: `stateright`. *Recommendation*: the
-   default, with C.8's targeted tests for what no model of the protocol covers.
-5. **Progress between transactions over transaction-local grants** (I.5): (a) a transaction that
-   meets a grant never dooms its holder, an older waiting transaction keeps younger ones from
-   re-granting the footprint — a younger holder's own sequential regrant included, which dooms that
-   holder —, and a regrant waits out an ordinary waiter's count; (b) no registration, as built,
-   starvation under repeated re-grants being §36's "successful transaction commit under indefinite
-   contention"; (c) older wins, the younger holder's family stopped, settled and doomed first.
-   *Default*: (a). *Recommendation*: (a) — §4.16.6's progress rule covers another transaction's
-   executions (§4.11.6), and (a) meets it with the pending count M6 builds anyway and without a
-   cross-transaction stop.
-6. **Re-staging**: none proposed. F-34.3-194's condition names nothing in the specification and is
-   treated as met; the alternative is to ask for the specification's correction first and keep the
-   row out of M6's gate until then. *Default*: the row tested unconditionally. *Recommendation*: the
-   default, with the correction asked for beside it.
-7. **The scaling target** (Q.2): at least 4× at 15 workers for conflict-free 10 µs bodies, and at
-   most 5 µs per member on one parallel worker. *Default*: that target, the owner's to confirm as
-   G.5's was. *Recommendation*: confirm it now and review it with F4.3's numbers.
-8. **Temporary footprints inside transactions** (§4.23.8; H.5): `leaseTemporaryFootprints` over an
-   allocation lease of the current transaction only — the collection authority setup to which
-   §4.23.8 confines it —, or in any attempt over any lease, as this record's first revision had it.
-   *Default*: the transaction's own leases only; over an ordinary lease it signals
-   `TransactionEffectError`. *Recommendation*: the default; no stage-6 row needs more.
+   partial recovery. *Decided*: yes, as proposed; M8 can still add partial recovery behind it.
+2. **The receiver of `atomicNested:`** (a corpus choice, G.1). *Decided*: `Transaction
+   atomicNested:`.
+3. **The M6a/M6b split** (J). *Decided*: two rounds — serial members with 41 rows first, then ahead
+   execution with the other nine.
+4. **The model-check tool** (C.8). *Decided*: `stateright`, with C.8's targeted tests for what no
+   model of the protocol covers.
+5. **Progress between transactions over transaction-local grants** (I.5). *Decided*: (a) — a
+   transaction that meets a grant never dooms its holder, an older waiting transaction keeps younger
+   ones from re-granting the footprint — a younger holder's own sequential regrant included, which
+   dooms that holder —, and a regrant waits out an ordinary waiter's count.
+6. **Re-staging** (R.2). *Decided*: none; F-34.3-194 is tested unconditionally, and its broken
+   reference ("§3.1 item 3") is noted for a correction of the specification.
+7. **The scaling target** (Q.2). *Decided*: "Measure first" — no target now; the owner decides one
+   after WS-F4.3 has measured. No gate or slice depends on a target: F4.3 measures and reports the
+   measurements Q.2 names.
+8. **Temporary footprints inside transactions** (§4.23.8; H.5). *Decided*:
+   `leaseTemporaryFootprints` over the transaction's own leases only; over an ordinary lease it
+   signals `TransactionEffectError`.
 9. **An explicit return of a transaction-local lease** (§4.11.5's last sentence, §4.16.1, §16.6;
-   H.7): a deferred return, completing at the member's establishment, or a refusal with
-   `TransactionEffectError`, as for an ordinary lease (ADR-019 H.3). *Default*: the deferred return.
-   *Recommendation*: the default — it conforms whether §4.11.5's "not a forbidden external authority
-   operation" covers an explicit return or only the runtime's, and it keeps a re-execution under the
-   accepted plan; the refusal is simpler but conforms under the second reading only.
-10. **No authority-plan epoch in the witness** (§16.7.6's "authority and boundary checks", §16.7.7,
-    §16.7.9's "relevant authority and lifetime conditions"; D.3): a member's authority verdicts are
-    checked against the authority then applicable and not revalidated at establishment; or every
-    verdict that a sibling's grant decided is recorded in the witness, and a candidate whose verdict
-    would differ under its actual entry state is invalidated. *Default*: no epoch. *Recommendation*:
-    the default — authority is not snapshot data (§16.7.2), §20.13.3 makes the verdict then
-    applicable a permitted execution, a member's own grants never return before its establishment,
-    and a sequentially lent member always runs as the head (H.5).
+   H.7). *Decided*: the deferred return, completing at the member's establishment.
+10. **Authority in the witness** (§16.7.6's "authority and boundary checks", §16.7.7, §16.7.9's
+    "relevant authority and lifetime conditions"; D.3). *Decided*, in the owner's words: "A child's
+    witness records each authority verdict on which its evaluation depends. At establishment,
+    validate those verdicts against the authority that would apply at their corresponding evaluation
+    points, starting from the child's actual entry state. A differing verdict invalidates the
+    candidate." This replaces both ADR-006's authority-plan epoch and the "no epoch" this record had
+    proposed: verdict entries (D.3), D.2's item 3, and J.3's parking of a candidate at a preceding
+    position's grant.
 
-Defaults a stream may revisit without the owner — each also this record's recommendation unless a
-slice's measurement or test says otherwise:
+Stream defaults, standing (D35); a stream may revisit one without the owner when a slice's
+measurement or test says so:
 
-11. The window (J.2). *Default and recommendation*: 16 positions ahead of the frontier, the drivers'
-    claim chunk; 0 serial.
-12. A candidate admits a nested operation only at its turn (H.6). *Default and recommendation*: yes,
-    so nested families hang under heads only.
-13. A completed candidate keeps its own outcome under a later derived decision (E.4). *Default and
-    recommendation*: yes (§20.7: "already accepted successful children are not retroactively
-    cancelled").
-14. Who establishes a head (Q.2). *Default and recommendation*: the owner, until F4.3's numbers miss
-    Q.2's target; self-establishment is a lever.
-15. R-4.22.11-02's status (R.2). *Default and recommendation*: `planned` from M6.0, with a skipping
-    skeleton of E-33.6-15's test, until that test passes.
-16. The witness bounds (F.6). *Default and recommendation*: 2^20 retained reads per family and per
-    member's read set, 2^16 witness entries per candidate, every read set growing with
-    `try_reserve`; revisited with Q.1's measurements.
+11. The window (J.2): 16 positions ahead of the frontier, the drivers' claim chunk; 0 serial.
+12. A candidate admits a nested operation only at its turn (H.6).
+13. A completed candidate keeps its own outcome under a later derived decision (E.4; §20.7: "already
+    accepted successful children are not retroactively cancelled").
+14. The owner establishes heads; self-establishment is a lever, should the target the owner sets
+    after F4.3 ask for it (Q.2).
+15. R-4.22.11-02 stays `planned` from M6.0, with a skipping skeleton of E-33.6-15's test, until that
+    test passes (R.2).
+16. The witness bounds (F.6): 2^20 retained reads per family and per member's read set, 2^16 witness
+    entries — datums and verdicts — per member, every read set growing with `try_reserve`; revisited
+    with Q.1's measurements.
 
 Corpus choices, marked where they appear and open to the owner's taste without changing the design:
-`Transaction atomicNested:` (G.1), `RuntimeDiagnostics attempts`' new fields (N.1), the
-`#transactionLocal` mark (I.8), the new packages' names (R.1).
+`RuntimeDiagnostics attempts`' new fields (N.1), the `#transactionLocal` mark (I.8), the new
+packages' names (R.1); `Transaction atomicNested:` (G.1) is decided (question 2).

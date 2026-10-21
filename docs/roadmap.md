@@ -970,14 +970,13 @@ Plus two exit tests that are not rows, which ADR-020 R.4 proposes: a model check
 with closed children and ordinary writers, and the opacity of a family — no "zombie" read by a
 parallel child.
 
-Progress (2026-10-21): started with a design round. ADR-020 (Proposed; defaults apply until the
-owner decides its ten questions, each with a default and a recommendation; revised the same day
-after an independent review) proposes the runtime interfaces of closed children and completes
-ADR-006's "Closed children (§20)". A closed child is a layer of its process's attempt record for
-`Transaction atomicNested:` (the receiver a corpus choice) or, for each invocation of a
-transaction-compatible `parallelCollect:`, `parallelDo:` or reduction, a member with an attempt
-record of its own; the members of one operation form a family that shares one base view, the
-parent's frozen tentative state and, for the member that runs after its predecessors are
+Progress (2026-10-21): started with a design round. ADR-020 (Proposed; revised the same day after an
+independent review; its ten questions decided by the owner, D35) proposes the runtime interfaces of
+closed children and completes ADR-006's "Closed children (§20)". A closed child is a layer of its
+process's attempt record for `Transaction atomicNested:` (the receiver a corpus choice) or, for each
+invocation of a transaction-compatible `parallelCollect:`, `parallelDo:` or reduction, a member with
+an attempt record of its own; the members of one operation form a family that shares one base view,
+the parent's frozen tentative state and, for the member that runs after its predecessors are
 established, their delta. The owner's join establishes outcomes in logical order, validating base
 reads by version and — for members run ahead — reads by datum against the predecessors' writes; an
 invalid member is re-executed with the same `Process`, and an established outcome that loses its
