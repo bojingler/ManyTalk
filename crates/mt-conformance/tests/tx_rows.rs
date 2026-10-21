@@ -22,17 +22,18 @@
 //! the test thread among them), as C.10 asks.
 //!
 //! WS-D5's round 1 wrote the row against M5.0's vocabulary (ADR-019 A); the whole scenario
-//! cannot run before the slices that build its legs: WS-T1.2 with WS-T2.1 (an attempt reading and
-//! writing `SharedStorage` cells, C.10's cell legs), WS-T2.2 (the `var` binding under its orec)
-//! and WS-A9.4 (shared regions, which completes the row; ADR-019 R). Until then the row's test
-//! records itself `skipped` with the slices still missing ([`NEEDS`]) before it builds anything,
-//! as a corpus test calls `self skip:`; the stream whose slice completes the row empties
-//! [`NEEDS`]. Since WS-T1.2 its companion `cell_legs_record_rollback_state_only` runs C.10's cell
-//! legs — the probe's `runCellScenario`: the owned slot, the attempt's own object, the `Granted`
-//! cell and another storage's cell, without the shared region and the `var` binding —, and since
-//! WS-T2.2 `binding_legs_record_rollback_state_only` adds the `var` class variable — the probe's
-//! `runBindingScenario`, every leg but the shared region's —; both record no result: the matrix
-//! links the row's test alone.
+//! could not run before the slices that build its legs: WS-T1.2 with WS-T2.1 (an attempt reading
+//! and writing `SharedStorage` cells, C.10's cell legs), WS-T2.2 (the `var` binding under its
+//! orec) and WS-A9.4 (shared regions, which completes the row; ADR-019 R). Until then the row's
+//! test recorded itself `skipped` with the slices still missing ([`NEEDS`]) before it built
+//! anything, as a corpus test calls `self skip:`; WS-A9.4 emptied [`NEEDS`], and the row runs the
+//! whole scenario. Its companions run the earlier legs alone:
+//! `cell_legs_record_rollback_state_only` C.10's cell legs (since WS-T1.2) — the probe's
+//! `runCellScenario`: the owned slot, the attempt's own object, the `Granted` cell and another
+//! storage's cell, without the shared region and the `var` binding —, and
+//! `binding_legs_record_rollback_state_only` (since WS-T2.2) the `var` class variable beside them
+//! — the probe's `runBindingScenario`, every leg but the shared region's —; both record no
+//! result: the matrix links the row's test alone.
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -56,10 +57,11 @@ use mt_values::Values;
 const MODULE: &str = "tx_rows";
 
 /// The slices of ADR-019 R the row waits for, as `self skip:` names them in the corpus; `None`
-/// once they have all merged (WS-T1.2 and WS-T2.1 have: the cell legs run in
-/// `cell_legs_record_rollback_state_only`; WS-T2.2 has: the `var` binding's leg runs in
-/// `binding_legs_record_rollback_state_only`).
-const NEEDS: Option<&str> = Some("needs WS-A9.4 (ADR-019 R)");
+/// once they have all merged — as they have: WS-T1.2 and WS-T2.1 (the cell legs, which
+/// `cell_legs_record_rollback_state_only` runs), WS-T2.2 (the `var` binding's leg,
+/// `binding_legs_record_rollback_state_only`) and WS-A9.4 (the shared region's leg, which
+/// completes the row).
+const NEEDS: Option<&str> = None;
 
 /// The name the probe gives the instrumented child (`ConformanceInstrumentationProbe`).
 const INSTRUMENTED: &str = "instrumented341";

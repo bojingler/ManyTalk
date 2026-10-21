@@ -5,11 +5,13 @@ use mt_authority::{
     Access, AccessFault, Denied, Trusted, read_bytes, resolve_object, write_byte_trusted,
     write_slot_resolving,
 };
+use std::borrow::Cow;
+
 use mt_core::Tag;
 use mt_heap::AllocRequest;
 
 use crate::placeholders::string_builder_object as sb;
-use crate::runtime::{rt_bytes, rt_set_owned_byte, rt_slot};
+use crate::runtime::rt_set_owned_byte;
 use mt_core::Oop;
 use mt_core::layout::well_known_classes;
 use mt_heap::Heap;
@@ -29,22 +31,22 @@ fn app_bytes(
     process: &mut Process,
     oop: Oop,
 ) -> Result<Vec<u8>, AccessFault> {
-    app_bytes_in(interp, heap, process, oop).map(<[u8]>::to_vec)
+    app_bytes_in(interp, heap, process, oop).map(Cow::into_owned)
 }
 
 /// The bytes of `oop` read with the process's authority, borrowed from the heap, or the fault:
 /// for the primitives that only look at them (`String >> at:` and `size`), so that a look
 /// costs no copy of the whole string. In the process's own mode (ADR-019 C.11): the attempt's
-/// when it runs in one, `Plain`'s otherwise — one load of `Process.attempt`, and nothing more as
-/// built: a whole byte object is one bulk read, plain in every mode. Since WS-T2.2 the barrier's
-/// per-byte accesses of a region-0 object go through the mode under the units' stripes; the bulk
-/// reads of shared byte objects are WS-A9.4's audit (J.3), which then reaches this read.
+/// when it runs in one, `Plain`'s otherwise — one load of `Process.attempt`. A byte object whose
+/// 64-bit units are shared locations — a region-0 object's or a shared region's (D.1, D.7,
+/// J.3) — is read unit by unit through the mode into a copy (`mt_authority::read_bytes`,
+/// WS-A9.4's audit of bulk reads): `Plain`'s versioned reads, an attempt's view.
 fn app_bytes_in<'h>(
     interp: &Interpreter,
     heap: &'h Heap,
     process: &mut Process,
     oop: Oop,
-) -> Result<&'h [u8], AccessFault> {
+) -> Result<Cow<'h, [u8]>, AccessFault> {
     for _ in 0..2 {
         match read_bytes(
             &mut InAttempt::access(&mut process.attempt),
@@ -140,7 +142,7 @@ pub fn string_at(
         return Ok(PrimResult::Fail);
     };
     let found = match app_bytes_in(interp, heap, process, call.receiver(process)) {
-        Ok(bytes) if index >= 1 => char_at(bytes, index as usize - 1),
+        Ok(bytes) if index >= 1 => char_at(&bytes, index as usize - 1),
         Ok(_) | Err(AccessFault::NoSuchSlot) => return Ok(PrimResult::Fail),
         Err(f) => return Ok(fault(interp, heap, process, call, f)),
     };
@@ -158,7 +160,7 @@ pub fn string_size(
     call: &PrimCall,
 ) -> Out {
     let count = match app_bytes_in(interp, heap, process, call.receiver(process)) {
-        Ok(bytes) => char_count(bytes),
+        Ok(bytes) => char_count(&bytes),
         Err(AccessFault::NoSuchSlot) => return Ok(PrimResult::Fail),
         Err(f) => return Ok(fault(interp, heap, process, call, f)),
     };
@@ -246,6 +248,26 @@ pub fn bytes_decode_utf8(
     Ok(PrimResult::Return(interp.new_string(heap, process, &text)?))
 }
 
+/// Slot `slot` of the builder `object`, which the caller authorized: a plain load, or — for a
+/// builder that is a region-0 or shared region's object — one shared access through the
+/// process's mode (ADR-019 J.3, C.11; `rt_shared_slot`). A conflict answers
+/// `AccessFault::Conflict`, which `fault` turns into the attempt's retry.
+fn builder_slot<M: Mode>(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    object: Oop,
+    slot: usize,
+) -> Result<Oop, AccessFault> {
+    crate::runtime::rt_shared_slot(
+        &mut M::access(&mut process.attempt),
+        &interp.authority,
+        heap,
+        object,
+        slot,
+    )
+}
+
 /// Appends `bytes` (`chars` characters) to the `StringBuilder` receiver. The builder and its
 /// buffer are application storage, and both go through the barrier under the process's
 /// authority (§4.1, ADR-002). The builder must be writable. The `ByteBuffer` in its slot
@@ -292,18 +314,32 @@ fn append_to_builder<M: Mode>(
     ) {
         return Ok(Some(fault(interp, heap, process, call, f)));
     }
-    // The builder is authorized (Write includes Read): its slots are read directly — plain loads,
-    // the attempt's mode's own read of owner-only storage (ADR-019 C.1, C.11); a region-0
-    // builder's slots and bytes are shared locations, read through the mode by WS-A9.4's audit
-    // of `resolve_object`'s callers (J.3, region 0 included).
-    let buffer = rt_slot(heap, builder, sb::PLACEHOLDER_BUFFER)?;
-    let Some(count) = rt_slot(heap, builder, sb::PLACEHOLDER_BYTE_COUNT)?.small_integer_value()
-    else {
+    // The builder is authorized (Write includes Read): its slots are read as plain loads, the
+    // attempt's mode's own read of owner-only storage (ADR-019 C.1, C.11), or — a builder that is
+    // a region-0 or shared region's object — through the mode, each slot one shared access in
+    // `Plain`'s versioned protocol or the attempt's view, its own redo first (J.3; WS-A9.4's
+    // audit of `resolve_object`'s callers).
+    let (buffer, count, chars_before) = match (|| {
+        Ok::<_, AccessFault>((
+            builder_slot::<M>(interp, heap, process, builder, sb::PLACEHOLDER_BUFFER)?,
+            builder_slot::<M>(interp, heap, process, builder, sb::PLACEHOLDER_BYTE_COUNT)?,
+            builder_slot::<M>(
+                interp,
+                heap,
+                process,
+                builder,
+                sb::PLACEHOLDER_CHARACTER_COUNT,
+            )?,
+        ))
+    })() {
+        Ok((buffer, count, chars)) => (buffer, count, chars),
+        Err(AccessFault::NoSuchSlot) => return Err(VmError::Layout("builder slots")),
+        Err(f) => return Ok(Some(fault(interp, heap, process, call, f))),
+    };
+    let Some(count) = count.small_integer_value() else {
         return Ok(Some(PrimResult::Fail));
     };
-    let Some(chars_before) =
-        rt_slot(heap, builder, sb::PLACEHOLDER_CHARACTER_COUNT)?.small_integer_value()
-    else {
+    let Some(chars_before) = chars_before.small_integer_value() else {
         return Ok(Some(PrimResult::Fail));
     };
     if !buffer.is_reference()
@@ -338,12 +374,29 @@ fn append_to_builder<M: Mode>(
             process,
             AllocRequest::bytes(class, new_len).with_tag(tag),
         )?;
-        // The allocation was a GC point: re-read the builder and its (authorized) old buffer.
-        // The copy fills the fresh buffer, an object the attempt allocated inside one (ADR-019
-        // C.11): the trusted store.
+        // The allocation was a GC point: re-read the builder and its (authorized) old buffer —
+        // a shared one through the mode, unit by unit (ADR-019 J.3). The copy fills the fresh
+        // buffer, an object the attempt allocated inside one (C.11): the trusted store. A builder
+        // that is a shared object takes the fresh buffer only when it is admissible for repeated
+        // sharing — allocated in a shared region the process selected —, as any store into it
+        // (J.4): `BoundaryViolation` otherwise, the builder unchanged.
         let builder = call.receiver(process);
-        let old = rt_slot(heap, builder, sb::PLACEHOLDER_BUFFER)?;
-        let kept = rt_bytes(heap, old)?[..count].to_vec();
+        let old = builder_slot::<M>(interp, heap, process, builder, sb::PLACEHOLDER_BUFFER)
+            .and_then(|old| {
+                mt_authority::bytes_in_trusted(
+                    &mut M::access(&mut process.attempt),
+                    &interp.authority,
+                    heap,
+                    old,
+                    Trusted::primitive(),
+                )
+                .map(|bytes| bytes.get(..count).map(<[u8]>::to_vec))
+            });
+        let kept = match old {
+            Ok(Some(kept)) => kept,
+            Ok(None) | Err(AccessFault::NoSuchSlot) => return Err(VmError::Layout("buffer copy")),
+            Err(f) => return Ok(Some(fault(interp, heap, process, call, f))),
+        };
         for (i, b) in kept.iter().enumerate() {
             write_byte_trusted(heap, grown, i, *b, Trusted::primitive())
                 .map_err(|_| VmError::Layout("buffer copy"))?;
@@ -362,20 +415,35 @@ fn append_to_builder<M: Mode>(
         }
     }
     let builder = call.receiver(process);
-    let buffer = rt_slot(heap, builder, sb::PLACEHOLDER_BUFFER)?;
+    let buffer = match builder_slot::<M>(interp, heap, process, builder, sb::PLACEHOLDER_BUFFER) {
+        Ok(buffer) => buffer,
+        Err(AccessFault::NoSuchSlot) => return Err(VmError::Layout("builder buffer")),
+        Err(f) => return Ok(Some(fault(interp, heap, process, call, f))),
+    };
     // The append writes the buffer in place through the mode (ADR-019 C.2, C.11): inside an
     // attempt a buffer older than the attempt has each 64-bit unit's old contents undo-logged
     // first, so an abort restores its bytes as well as the builder's counts; the attempt's own
-    // buffer is written in place, a region-0 one refused before any byte changes: an in-place
-    // append into shared storage cannot be buffered (`REGION_ZERO_OWNED_STORE`).
+    // buffer is written in place. A buffer that is a shared object — a region-0 or shared
+    // region's byte object (J.3) — is written unit by unit through the mode's shared write
+    // instead: `Plain`'s versioned writes, an attempt's redo entries, which an abort drops.
+    let shared = mt_authority::shares(&interp.authority, heap, buffer);
     for (i, b) in bytes.iter().enumerate() {
-        let appended = rt_set_owned_byte(
-            &mut M::access(&mut process.attempt),
-            heap,
-            buffer,
-            count + i,
-            *b,
-        );
+        let appended = {
+            let mut mode = M::access(&mut process.attempt);
+            if shared {
+                mt_authority::write_shared_byte_trusted(
+                    &mut mode,
+                    &interp.authority,
+                    heap,
+                    buffer,
+                    count + i,
+                    *b,
+                    Trusted::primitive(),
+                )
+            } else {
+                rt_set_owned_byte(&mut mode, &interp.authority, heap, buffer, count + i, *b)
+            }
+        };
         match appended {
             Ok(()) => {}
             Err(AccessFault::NoSuchSlot | AccessFault::Immutable) => {

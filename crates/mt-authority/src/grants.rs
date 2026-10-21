@@ -335,14 +335,27 @@ pub enum Verdict {
     /// for its object and slots, and nothing is cached. `Some(domain)` when a lease of the
     /// context admitted it — a write then validates its stored value as under [`Verdict::Lease`].
     RangeChecked(Option<Domain>),
+    /// An object of a shared region of ordinary objects (§4.14.5; ADR-019 J.3, J.6): every slot
+    /// is a shared location, so the barrier performs the access through the mode's shared
+    /// accessors (`AccessMode::read_shared`, `write_shared`) and validates a stored reference for
+    /// repeated sharing first (`Recipient::Shared`, J.4). `cached`: no live grant covers the
+    /// subdivision, so the barrier keeps the verdict in its third set
+    /// (`AuthorityContext::cache_sh`), never in the other two; otherwise a grant covers it and
+    /// this one access is admitted, decided per access and never cached (J.6) — the holder of a
+    /// covering lease, or any execution the covering grants do not suspend.
+    Shared {
+        /// Whether the barrier may cache the verdict in `cache_sh`.
+        cached: bool,
+    },
 }
 
 impl Verdict {
     /// The domain a write under this verdict stores into when a lease admitted it (B.4 step 5),
-    /// `None` under ownership.
+    /// `None` under ownership and for a shared region's object, whose stores are validated for
+    /// repeated sharing instead (ADR-019 J.4).
     pub fn lease_domain(self) -> Option<Domain> {
         match self {
-            Verdict::Owner => None,
+            Verdict::Owner | Verdict::Shared { .. } => None,
             Verdict::Lease(domain) => Some(domain),
             Verdict::RangeChecked(domain) => domain,
         }
@@ -894,7 +907,7 @@ impl AuthorityTables {
         let refused = GrantRefusal::new(
             ErrorCategory::OwnershipError,
             i,
-            "only the owner of the footprint's region, the manager of the shared storage or the holder of a lease that may delegate it can lend it",
+            "only the owner of the footprint's region, the manager of the shared storage or shared region or the holder of a lease that may delegate it can lend it",
         );
         if !matches!(request.kind, LeaseKind::Exclusive | LeaseKind::ReadOnly) {
             // Allocation requests are validated by C.1 (WS-A8), never as a borrow.
@@ -930,10 +943,12 @@ impl AuthorityTables {
         }
         match request.region {
             Some(region) => {
-                let Some(record) = self.region(region) else {
+                if self.region(region).is_none() {
                     return Err(refused);
-                };
-                if principal.holds(record.domain) {
+                }
+                // The owner — or a shared region's manager, who lends it through its management
+                // capability (§4.14.5 "Management"; ADR-019 J.6).
+                if self.manages(principal, region) {
                     return Ok(None);
                 }
             }
@@ -1706,6 +1721,9 @@ impl AuthorityTables {
             return Err(Ownership);
         };
         let domain = self.region(sub.region).map(|r| r.domain);
+        // A shared region's object stays a shared access, decided per access and never cached
+        // while a range grant lives over its subdivision (ADR-019 J.3, J.6).
+        let shared = self.is_shared_region(sub.region);
         // A range lease of the context containing every slot touched.
         for &lease in &ctx.leases {
             let Some(g) = self.grants.get(lease) else {
@@ -1726,7 +1744,11 @@ impl AuthorityTables {
                 })
             });
             if !lent_on && let Some(domain) = domain {
-                return Ok(Verdict::RangeChecked(Some(domain)));
+                return Ok(if shared {
+                    Verdict::Shared { cached: false }
+                } else {
+                    Verdict::RangeChecked(Some(domain))
+                });
             }
         }
         // The subdivision's verdict, unless a range over a slot touched suspends the context.
@@ -1739,7 +1761,10 @@ impl AuthorityTables {
         if suspended {
             return Err(Ownership);
         }
-        Ok(Verdict::RangeChecked(verdict.lease_domain()))
+        Ok(match verdict {
+            Verdict::Shared { .. } => Verdict::Shared { cached: false },
+            _ => Verdict::RangeChecked(verdict.lease_domain()),
+        })
     }
 
     /// The verdict by subdivision alone (steps 1 and 3 of B.4), ranges aside, over the live
@@ -1762,7 +1787,12 @@ impl AuthorityTables {
         };
         let sub_id = SubdivisionId(tag.0);
         match region.domain {
-            Domain::Shared => return Ok(Verdict::Owner),
+            // Region 0, which the barrier dispatches by its constant tag before any table.
+            Domain::Shared if region_id == self.shared_region() => return Ok(Verdict::Owner),
+            // A shared region of ordinary objects (ADR-019 J.3, J.6).
+            Domain::Shared => {
+                return self.shared_region_verdict(ctx, region_id, sub_id, op, consulted);
+            }
             // An alias into an escrowed or discarded unit fails before touching contents
             // (§4.19, §4.20.1; F-34.3-033; ADR-011 E.3).
             Domain::Escrow | Domain::Discarded | Domain::Runtime => return Err(Ownership),
@@ -1816,6 +1846,69 @@ impl AuthorityTables {
         Err(Ownership)
     }
 
+    /// The verdict by subdivision over an object of the shared region of ordinary objects
+    /// `region` (§4.14.5 "Access", §4.15.4–4.15.6; ADR-019 J.3, J.6), ranges aside, over the live
+    /// grants `consulted` names. The region is open: every execution may read and write its
+    /// objects' slots unless an accepted borrow suspends the access. So:
+    ///
+    /// - no live grant covers the subdivision: [`Verdict::Shared`] with `cached` — the barrier
+    ///   keeps it in `cache_sh`, which every grant's or registration's acceptance over a shared
+    ///   region flushes inside its quiescence round (J.6);
+    /// - a grant covers it: the access is decided per access and never cached — admitted for the
+    ///   holder of a covering lease of the context whose mode permits it (an exclusive borrower,
+    ///   or a read-only one reading) unless a sub-lease it delegated suspends it there, and for
+    ///   everyone else unless a covering grant suspends the operation (an exclusive grant held by
+    ///   another, any read-only grant before a write); a refusal is `OwnershipError` here, which
+    ///   [`verdict_at`](Self::verdict_at) classifies `AccessSuspended`, since the region's
+    ///   openness is authority every context has ([`authority_present`](Self::authority_present)),
+    ///   or `Coordinate` when only another attempt's transaction-local grant refuses it (F.3).
+    fn shared_region_verdict(
+        &self,
+        ctx: &AuthorityContext,
+        region: RegionId,
+        sub: SubdivisionId,
+        op: Access,
+        consulted: Consulted,
+    ) -> Result<Verdict, crate::AccessFault> {
+        let grants: &[LeaseIdx] = if self.grants.is_empty() {
+            &[]
+        } else {
+            self.grants.of_region(region)
+        };
+        let covering = || {
+            grants
+                .iter()
+                .filter_map(|&l| self.grants.get(l))
+                .filter(move |g| self.covers_sub(&g.coverage, sub))
+        };
+        if covering().next().is_none() {
+            return Ok(Verdict::Shared { cached: true });
+        }
+        // A lease of the context (§4.15.4–4.15.5), unless one of its sub-leases suspends it here.
+        for &lease in &ctx.leases {
+            let Some(g) = self.grants.get(lease) else {
+                continue;
+            };
+            if g.region != Some(region)
+                || !g.holds(ctx.pid)
+                || !mode_permits(g.kind, op)
+                || !self.covers_sub(&g.coverage, sub)
+            {
+                continue;
+            }
+            let lent_on =
+                covering().any(|h| h.parent == Some(lease) && consulted.suspends(h, ctx.pid, op));
+            if !lent_on {
+                return Ok(Verdict::Shared { cached: false });
+            }
+        }
+        // The region's openness, suspended by a covering grant (§4.15.6).
+        if covering().any(|g| consulted.suspends(g, ctx.pid, op)) {
+            return Err(crate::AccessFault::Ownership);
+        }
+        Ok(Verdict::Shared { cached: false })
+    }
+
     /// ADR-019 I.1's rule for a refused access (§4.11.4, §4.15.6): whether `ctx` has the
     /// authority `op` needs on objects tagged `tag` — the slots `probe` names when the
     /// subdivision has live range grants — once the live grants that exclude it are removed:
@@ -1848,6 +1941,13 @@ impl AuthorityTables {
         let Some(region) = self.region(region_id) else {
             return false;
         };
+        // A shared region of ordinary objects is open to every execution (§4.14.5 "Access";
+        // ADR-019 J.3): only a live grant can refuse an access to it, so every refusal there is
+        // a suspension (`AccessSuspended`, F-34.3-226) — the borrower's own write under its
+        // read-only lease included, which the region's openness would otherwise admit.
+        if self.is_shared_region(region_id) {
+            return true;
+        }
         if !matches!(region.domain, Domain::Process(_) | Domain::Actor(_)) {
             return false;
         }
@@ -3444,6 +3544,135 @@ mod tests {
         assert_eq!(
             w.t.shared_verdict(&reader, storage, Access::Write),
             SharedVerdict::Admitted
+        );
+    }
+
+    /// A shared region of ordinary objects managed by process 1 (ADR-019 J), with subregions `a`
+    /// (and `a1` inside it) and `b`, and a footprint of the whole region.
+    fn shared_world() -> World {
+        let mut t = AuthorityTables::new();
+        let region = t.try_create_shared_region(Principal::process(1)).unwrap();
+        let root = SubdivisionId(t.root_tag(region).0);
+        let a = t.register_subregion(1, root).unwrap();
+        let a1 = t.register_subregion(1, a.0).unwrap();
+        let b = t.register_subregion(1, root).unwrap();
+        let whole = t.whole_region_footprint(1, region).unwrap();
+        let owner = AuthorityContext::new(1, RegionId(99), root);
+        World {
+            t,
+            region,
+            root,
+            whole,
+            a,
+            a1,
+            b,
+            owner,
+        }
+    }
+
+    #[test]
+    fn a_shared_region_is_open_and_its_grants_are_decided_per_access() {
+        // ADR-019 J.3, J.6 (§4.14.5 "Access", "Management"; §4.15.4–4.15.6): every execution
+        // reads and writes a shared region's objects — a verdict the barrier caches in its third
+        // set — until a grant covers them; then each access is decided anew: a read-only grant
+        // admits every read and suspends every write, the borrower's own included
+        // (F-34.3-226); an exclusive grant admits its holder and suspends everyone else, the
+        // manager included; a sub-lease suspends its lender there. Every refusal is
+        // `AccessSuspended`: the region's openness is everyone's authority (I.1). Only the
+        // manager lends.
+        let mut w = shared_world();
+        let manager = w.owner.clone();
+        let stranger = holder(9, &w, &[]);
+        let tag = |sub: SubdivisionId| sub.tag();
+        for op in [Access::Read, Access::Write] {
+            for ctx in [&manager, &stranger] {
+                assert_eq!(
+                    w.t.verdict(ctx, tag(w.a.0), op),
+                    Ok(Verdict::Shared { cached: true })
+                );
+            }
+        }
+        assert!(!w.t.owns(1, w.region), "nobody owns a shared region");
+        assert!(w.t.manages(1, w.region) && !w.t.manages(9, w.region));
+        // Only the manager lends (B.3 step 1).
+        let mut by_stranger = vec![request(&w, LeaseKind::ReadOnly, (w.root, w.whole), 7)];
+        assert_eq!(
+            w.t.validate_grants(&stranger, &mut by_stranger)
+                .map_err(|r| r.category),
+            Err(ErrorCategory::OwnershipError)
+        );
+        // A read-only borrow of the whole region.
+        let r = request(&w, LeaseKind::ReadOnly, (w.root, w.whole), 7);
+        let leases = w.install(&manager, vec![r], 0).unwrap();
+        let child = holder(7, &w, &leases);
+        for ctx in [&manager, &stranger, &child] {
+            assert_eq!(
+                w.t.verdict(ctx, tag(w.b.0), Access::Read),
+                Ok(Verdict::Shared { cached: false }),
+                "reads proceed, never cached while the grant lives"
+            );
+            assert_eq!(
+                w.t.verdict(ctx, tag(w.b.0), Access::Write),
+                Err(crate::AccessFault::Suspended),
+                "every write is suspended, the borrower's own included"
+            );
+        }
+        w.t.remove_grant(leases[0]).unwrap();
+        assert_eq!(
+            w.t.verdict(&stranger, tag(w.b.0), Access::Write),
+            Ok(Verdict::Shared { cached: true }),
+            "the return restores the openness"
+        );
+        // An exclusive borrow of `a`, lent on in part (`a1`) by its holder.
+        let mut r = request(&w, LeaseKind::Exclusive, w.a, 7);
+        r.delegation = Delegation::Partition;
+        let leases = w.install(&manager, vec![r], 1).unwrap();
+        let lender = holder(7, &w, &leases);
+        let sub_lease = w
+            .install(&lender, vec![request(&w, LeaseKind::Exclusive, w.a1, 8)], 2)
+            .unwrap();
+        let borrower = holder(8, &w, &sub_lease);
+        for op in [Access::Read, Access::Write] {
+            assert_eq!(
+                w.t.verdict(&lender, tag(w.a.0), op),
+                Ok(Verdict::Shared { cached: false })
+            );
+            assert_eq!(
+                w.t.verdict(&lender, tag(w.a1.0), op),
+                Err(crate::AccessFault::Suspended),
+                "lending a part suspends the lender there (§4.15.2)"
+            );
+            assert_eq!(
+                w.t.verdict(&borrower, tag(w.a1.0), op),
+                Ok(Verdict::Shared { cached: false })
+            );
+            for ctx in [&manager, &stranger] {
+                assert_eq!(
+                    w.t.verdict(ctx, tag(w.a.0), op),
+                    Err(crate::AccessFault::Suspended)
+                );
+                assert_eq!(
+                    w.t.verdict(ctx, tag(w.b.0), op),
+                    Ok(Verdict::Shared { cached: true }),
+                    "an uncovered subdivision stays open and cached"
+                );
+            }
+        }
+        // A transaction-local grant of another attempt over `b`: an otherwise authorized access
+        // coordinates (F.3), never an error.
+        let local_lease = w
+            .install(
+                &manager,
+                vec![GrantRequest {
+                    class: GrantClass::TransactionLocal(mt_core::AttemptId(5)),
+                    ..request(&w, LeaseKind::Exclusive, w.b, 3)
+                }],
+                4,
+            )
+            .unwrap();
+        assert_eq!(
+            w.t.verdict(&stranger, tag(w.b.0), Access::Read),
+            Err(crate::AccessFault::Coordinate(local_lease[0]))
         );
     }
 }

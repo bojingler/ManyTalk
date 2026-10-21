@@ -74,6 +74,18 @@ region-0 writes with their commit and abort, their invisibility to another proce
 commit and a conflict's retry, and adds to TransactionLitmusTest isolation, opacity, SB, MP and
 IRIW over var class variables, a region-0 Array's slots, class-side var slots and a mix with a
 cell (ADR-019 D.1, D.2, D.7), with the fixtures TransactionRegionZeroBindings,
-TransactionRegionZeroClassSide and TransactionRegionZeroMixed. Kernel
+TransactionRegionZeroClassSide and TransactionRegionZeroMixed. WS-A9.4 adds SharedRegionTest
+(ADR-019 J.1-J.8: creation and its manager, the control, allocation by selection without
+conversion, every execution's slot, byte and bulk accesses, stores validated for repeated sharing,
+compound updates under atomic:, lending a subregion and a range — the whole region is
+Conformance-SharedAccess's F-34.3-226 —, the transfer unit's and basicResize:'s refusals, staged
+lending inside a transaction) and the shared-region legs of
+TransactionLitmusTest and SharedCellLitmusTest, with the fixture TransactionSharedRegionCells.
+WS-X1.2 adds to ExportProjectionTest and TransactionFailureTest the failure export's reads in the
+attempt's view (ADR-019 L.3): projections of region-0 and shared-region objects and a region-0
+exception's own fields reporting the attempt's tentative writes at its abort boundary and in a
+FailureDescription of: it runs, the committed values outside, references read out of them validated
+against the discarded attempt, and a read a commit invalidated retrying the transaction instead of
+exporting — with the fixtures ProjectionRegionZeroFixture and TransactionRegionZeroFailure. Kernel
 packages never require SUnit; this package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

@@ -448,6 +448,10 @@ failing into its body until WS-T1.3; the protocol's operations and the view are 
 *Built in slice WS-E6.1 (2026-10-21):* `diag.attempts`, the *Provisional attempts* section, the
 processes' mark and the access edges; the notes below. Shared regions under `lifecycle.regions`
 follow in WS-E6.2, after WS-A9.4.
+*Built in slice WS-E6.2 (2026-10-21):* shared regions under `lifecycle.regions` — each region of
+the answer carries its `kind`, a shared one whether the session's task manages it — and their
+leases among the rest in `diag.grants`; the notes "M5, shared regions in the region inspector"
+below.
 
 ## Implementation notes (M5, the provisional attempts view, WS-E6.1, 2026-10-21)
 
@@ -509,3 +513,74 @@ runtime file. What landed, with the decisions the stream had to make:
   `crates/manytalk/tests/serve.rs` (a held attempt from a second socket); `tools/browser_check.py`
   single, `--two-tabs`, `--actor-cycle`, `--regions` and `--attempts` against a throw-away
   server.
+
+## Implementation notes (M5, shared regions in the region inspector, WS-E6.2, 2026-10-21)
+
+ADR-019 J.9 and N assigned shared regions in the inspector to work stream E6; slice E6.2 builds
+them over WS-A9.4's `SharedRegion` (`control`, `descriptor` through it, `registeredFootprints`,
+`grants` over `regionGrants`), in `corpus/Web-Tools`, `web/` and `tools/browser_check.py`. It adds
+no primitive and changes no runtime file. What landed, with the decisions the stream had to make:
+
+- **The answer.** `lifecycle.regions` keeps its shape `{ kept, limit, regions }`; every region
+  gains `kind`, `owned` or `shared`, and a shared region answers `{ id, kind, sealed, managed,
+  registrations, grants }` where an owned one answers `owner` (shapes in `docs/web-tools.md`).
+  **Decided here:** the two kinds share one list, newest first, and the bound of 16
+  (`keptRegionsLimit`), so that what a session keeps stays bounded whatever its kind; a shared
+  region answers `managed` rather than `owner` — §4.14.5 gives it a manager, the principal holding
+  its management capability, and no owner —; `sealed` stays, always `false`, so that the page reads
+  both kinds alike.
+- **Which shared regions, seen how.** The session keeps every `SharedRegion` an evaluation answers,
+  as it keeps an `OwnedRegion`: one its task created, and one another process created and handed
+  over (through a global, as a future's value) — a `SharedRegion` is a boundary-shareable
+  capability. Whether the task manages it is whether `control` answers it the `RegionControl`
+  (`OwnershipError` otherwise; ADR-019 J.1). For a managed region the session reads through that
+  capability the id (`control descriptor`), the registrations and `SharedRegion >> grants` — the
+  ordinary grants the manager lends, as for an owned region (ADR-018 K's ordinary treatment,
+  §4.16.7's second treatment); for a region it only holds it answers what any holder may know —
+  the kind, never sealed, not managed — and `null` for id, registrations and grants. Region 0 has
+  no `SharedRegion` (ADR-019 J.8) and no value names it, so it is never kept. No record carries an
+  attempt, a tentative allocation into a shared region or, from M6, a transaction-local grant: a
+  test holds a transaction that allocated into a kept region and wrote one of its objects, and the
+  region's record is its ordinary state.
+- **`diag.grants`** is unchanged: a lease over a shared region's subregion, range or whole region
+  is a lease record like any other, read generically, with the coverage an owned region's would
+  have (`subtree`, `range`, `union`).
+- **The page.** `<mt-regions>` groups the lifecycle part by kind — *Owned regions*, then *Shared
+  regions*, each with sentences saying what such a region is and who may allocate into it, read
+  and write it, register and lend it —, one card per region; a region of a kind the page does not
+  know gets a group of its own. A shared card says whether this connection's task manages the
+  region; one managed elsewhere is muted and names no id. The Leases section says that a lease over
+  a shared region is listed among the rest. Light DOM, no new asset path.
+- **What the runtime's records leave open for the view** (reported, not changed: the primitives
+  are WS-A9's): a lease record (`RuntimeDiagnostics leases`) names neither the region it covers
+  nor whether that region is shared, so `diag.grants` cannot mark a shared region's lease (the page
+  says so); and a holder that does not manage a shared region cannot learn its id —
+  `SharedRegion >> descriptor` goes through `control` —, although a descriptor grants nothing
+  (§4.11.2), so the page shows a held region without one. Neither stops the view; a region element
+  in the lease record, or a descriptor any holder may read, would be WS-A9's.
+- **A live grant under lifecycle.** As for owned regions (the M4 notes), a grant lives while the
+  structured operation lending it runs, and only the manager lends a shared region: that operation
+  is the managing tab's own evaluation, during which its session answers nothing. The protocol
+  therefore shows a shared region's live grant only in principle — `ToolSessionTest` shows it,
+  the test's process, the manager, asking its session for the description between the lending
+  fork and the join —, and
+  the browser check takes the lifecycle description from inside the lending doit:
+  `ToolSession >> regionsDescription` run by the manager's task while the child holds, answered as
+  JSON, its grant matched with the lease the second tab finds under diagnostics, and that answer
+  rendered through the first tab's view.
+- **The browser check** (`tools/browser_check.py --regions`, a throw-away server) renders
+  synthetic regions of both kinds and of an unknown one, and gains the shared leg
+  (`regions.shared`): a `SharedRegion` created, allocated into, registered (a subregion and a
+  range) and bound to a global in the first tab and found among the shared regions apart from the
+  owned one; the global evaluated in the second tab and the region found managed elsewhere; the
+  subregion lent from the first tab, the lease in the second tab's diagnostics, the grant in the
+  description the lending doit took, rendered, and nothing lent after the return. The global and
+  the region outlive the check: shared regions do not retire in M5.
+- **Verification.** `ToolSessionTest` (38 tests, 5 new — a managed shared region kept beside an
+  owned one with its grant while a scope's child borrows its subregion, a held one, the shared
+  bound, nothing of a held transaction, a read-only lease over a shared range in `diag.grants` —,
+  one changed: an owned region's `kind`) under both executors, over 300 seeds of each, and the new
+  tests under `MANYTALK_GC_STRESS=7` in debug builds of both executors;
+  `crates/manytalk/tests/serve.rs` (a managed shared region on one socket, a held one on a
+  second); `tools/browser_check.py` single, `--two-tabs`, `--actor-cycle`, `--regions` with its
+  shared leg and `--attempts` against a throw-away server.

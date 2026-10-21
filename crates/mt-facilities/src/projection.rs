@@ -45,28 +45,62 @@
 //! [`Pins`] frame of the interpreter and is re-read after it; the current path is a list of
 //! pin handles of the enclosing frames.
 //!
-//! # Transactions
+//! # Transactions: the reads are the attempt's (ADR-019 L.3; WS-X1.1, WS-X1.2)
 //!
-//! Projection reads are payload extraction: from M5 they belong to the failing attempt's
-//! witness (§19.11.5, §16.7, §20; ADR-006 amendment). The description is a fresh value, so no
-//! discarded identity survives (§19.5). At an abort boundary (ADR-019 L.3; WS-X1.1) every
-//! allocation of a projection goes where the encoder's go — outside the aborted attempt's chunks,
-//! with the runtime tag (`Placement::OutsideAttempt`) —, a value crossing as itself that the
-//! attempt allocated is copied out (`Encoder::out`), and an identity object the attempt
-//! allocated is not admissible as itself, so it is described. The reads stay plain loads under
-//! the producer's authority: reading in the attempt's view, joining its read set, is WS-X1.2's.
+//! Projection reads are payload extraction: they belong to the failing attempt's view and
+//! witness (§19.11.5, §16.7, §20; ADR-016 §3 as amended by ADR-019 L). Every read of a projected
+//! object's storage goes through `Encoder::field` and `Encoder::bytes_of` (`occupied` reads a
+//! table's slots through `field`), which read a shared location — a slot or 64-bit unit of a
+//! region-0 object or of a shared region's object — through the process's access mode: inside an
+//! attempt, at its abort boundary before the rollback or in a `FailureDescription of:` it runs, the
+//! attempt's view (D.3) — its own tentative writes first, from its redo buffer, every other read
+//! joining its read set, an extension past its read version revalidating the rest —, so a
+//! description reports what the attempt saw and wrote (§19.2: "Descriptive values may report valid
+//! tentative computations") and its reads are validated with the attempt's; outside an attempt
+//! `Plain`'s versioned read, the committed value, never a commit in part (§3.4, D.2). A read that
+//! cannot be made consistent marks the export a retry and ends its reads: the attempt retries
+//! instead of exporting and the next attempt's export describes its own view (§19.2: "internal
+//! conflict retries do not export application failure descriptions"). Owner-only storage is read
+//! plainly, the tentative values the attempt's mode reads plainly too (C.1).
 //!
-//! **ADR-019 C.11** (WS-T1.4's audit): the stores of this module fill objects the projection
-//! allocated itself under the export's placement (`Placement::fill`): in the current allocation
-//! frame — inside an attempt its chunks — for an ordinary export, outside the aborted attempt's
-//! chunks at an abort boundary, which makes them bookkeeping (C.6). The reads of projection
-//! metadata (a class's `EXPORT_PROJECTION`, its fields, limits and kernel kind) and of completed
-//! values are untracked (C.9). The reads of the projected objects' slots — application storage
-//! the producer's authority admitted through `resolve_object` (`readable`) — stay plain loads:
-//! owner-only storage is what the attempt's mode reads plainly too (C.1), while a region-0 or
-//! shared-region object read here is a shared location whose read through the mode belongs to
-//! `resolve_object`'s audit (WS-A9.4, J.3, which covers region 0's objects as well) and to the
-//! projections' attempt view (WS-X1.2); each such site says so.
+//! The description is a fresh value, so no discarded identity survives (§19.5): every allocation
+//! of a projection at an abort boundary goes where the encoder's go — outside the aborted
+//! attempt's chunks, with the runtime tag (`Placement::OutsideAttempt`) —, a value crossing as
+//! itself that the attempt allocated is copied out (`Encoder::out`), and an identity object the
+//! attempt allocated — also one read out of a shared slot, possibly out of the attempt's redo
+//! buffer — is not admissible as itself, so it is described; a projection never makes a delivery
+//! descriptive (ADR-016 §3, "Delivery"). A reference from before the attempt that a
+//! `#survivingReference` field of a projection holds is admissible and keeps its identity
+//! (§19.4).
+//!
+//! **ADR-019 C.11** (WS-T1.4's audit; the eleven projection reads it left to WS-A9.4 and WS-X1.2,
+//! resolved): the stores of this module fill objects the projection allocated itself under the
+//! export's placement (`Placement::fill`): in the current allocation frame — inside an attempt its
+//! chunks — for an ordinary export, outside the aborted attempt's chunks at an abort boundary,
+//! which makes them bookkeeping (C.6). The reads fall in three kinds:
+//!
+//! - **shared locations, through the mode** (L.3, D.3, J.3): a declared field's slot
+//!   (`declared_fields`), a sequence's or a collection's element (`encoded_elements`), a hashed
+//!   table's slots (`occupied`), a kernel layout's named slots (`kernel_fields`' `slot_of`: an
+//!   `OrderedCollection`'s `array`, `firstIndex` and `lastIndex`, a `Set`'s and a `Dictionary`'s
+//!   `array`, a `StringBuilder`'s `buffer`, `byteCount` and `characterCount`, a stream's
+//!   `collection`, `position` and `readLimit`), a dictionary's associations and their `key` and
+//!   `value` (`encoded_association`), a builder's buffer and a `ByteBuffer`'s bytes (`bytes_of`)
+//!   — each a plain load when the object is owner-only, one shared access when it is a region-0
+//!   or shared region's object;
+//! - **owner-only storage, plainly**: the same sites over an object no other execution can reach
+//!   (C.1), and an object the attempt allocated itself, which the attempt's mode reads plainly
+//!   wherever it lives (J.7);
+//! - **untracked** (C.9): projection metadata — a class's `EXPORT_PROJECTION` and `SUPERCLASS`, a
+//!   projection's `fields`, limits and `kernel`, instance-variable names (`find_projection`,
+//!   `declared_limit`, `KernelKind::of`, `named_slot`) —, headers (class, format, length) and
+//!   completed values (`carried_bytes`' text, the boundary engine's walk in `admissible`), whose
+//!   change is a code modification B.10 compares or that cannot change at all.
+//!
+//! The authority check of `readable` (`resolve_object`, §19.11.5: "Extraction must respect the
+//! source execution's valid access") is no read of a location: authority is not snapshot data
+//! (§16.7.2), and an object the producer may not read, or whose access a grant coordinates, is
+//! described `#unreadable`. A slot that cannot be read marks the description unreadable.
 
 use mt_authority::{Access, resolve_object};
 use mt_core::layout::{
@@ -162,7 +196,10 @@ macro_rules! attempt {
     };
 }
 
-/// Whether the failing execution may read `object` (§19.11.5): the producer's authority.
+/// Whether the failing execution may read `object` (§19.11.5): the producer's authority. No read
+/// of a location, so nothing joins an attempt's read set here: authority is not snapshot data
+/// (§16.7.2), and an object a grant coordinates or suspends for the producer reads as unreadable
+/// rather than waiting (ADR-019 F.3, I.1).
 fn readable(interp: &Interpreter, heap: &Heap, process: &mut Process, object: Oop) -> bool {
     resolve_object(
         &interp.authority,
@@ -186,7 +223,8 @@ fn safe_class_name(interp: &Interpreter, heap: &Heap, object: Oop) -> Oop {
 
 /// The projection that describes instances of `class`: its own, or the nearest superclass's
 /// (`true`: inherited); `None` when no class of the chain has one or the class objects predate
-/// the slot (runtime layout version 3).
+/// the slot (runtime layout version 3). ADR-019 C.9: class metadata, read untracked — a change of
+/// it is code modification, which an attempt compares (B.10) and which is refused inside one.
 fn find_projection(
     interp: &Interpreter,
     heap: &Heap,
@@ -211,7 +249,8 @@ fn find_projection(
     Ok(None)
 }
 
-/// A declared limit of `projection` (a positive SmallInteger), or `None`.
+/// A declared limit of `projection` (a positive SmallInteger), or `None`. ADR-019 C.9: the
+/// projection is an immutable descriptor, read untracked.
 fn declared_limit(heap: &Heap, projection: Oop, slot: usize) -> Result<Option<usize>, VmError> {
     Ok(rt_slot(heap, projection, slot)?
         .small_integer_value()
@@ -399,6 +438,7 @@ impl Encoder<'_> {
             self.projection_nodes,
             self.projection_bytes,
         )?;
+        // C.9: the projection's kernel kind, an immutable descriptor's slot.
         let kernel = KernelKind::of(heap, rt_slot(heap, projection, ep::KERNEL)?);
         draft.projection = Some(pins.hold(interp, projection));
         let object_h = pins.hold(interp, object);
@@ -434,6 +474,7 @@ impl Encoder<'_> {
         let projection_h = draft
             .projection
             .expect("a described object has a projection");
+        // C.9: the projection's `fields` and their pairs are an immutable descriptor's.
         let count = heap.len(rt_slot(heap, pins.get(interp, projection_h), ep::FIELDS)?);
         for i in 0..count {
             let fields = rt_slot(heap, pins.get(interp, projection_h), ep::FIELDS)?;
@@ -454,9 +495,16 @@ impl Encoder<'_> {
             else {
                 continue;
             };
-            // C.11: a projected object's slot, a plain load (owner-only: the mode's own read); a
-            // region-0 or shared-region object's is WS-A9.4's (J.3) and WS-X1.2's (module doc).
-            let value = rt_slot(heap, object, slot)?;
+            // C.11, J.3, L.3 (WS-X1.2): a projected object's slot — a plain load of owner-only
+            // storage (the mode's own read), one shared access through the mode for a region-0
+            // or shared region's object (`Encoder::field`): inside an attempt in its view, its
+            // own redo first, else a read-set entry. Unreadable — or a read that cannot be made
+            // consistent, which marks the export a retry and ends its reads —, the object is
+            // marked so.
+            let Some(value) = self.field(interp, heap, process, object, slot)? else {
+                draft.marks |= pd::MARK_UNREADABLE;
+                break;
+            };
             let name_h = pins.hold(interp, name);
             let encoded = attempt!(self.project_field(
                 interp, heap, process, pins, draft, value, kind, caps, depth, path
@@ -537,6 +585,7 @@ impl Encoder<'_> {
         caps: Caps,
         position: usize,
     ) -> Attempt<Oop> {
+        // C.9: a completed text or byte value, immutable, read untracked.
         let bytes = heap.bytes(value);
         let remaining = caps.bytes.saturating_sub(self.projection_bytes);
         if bytes.len() <= remaining {
@@ -602,14 +651,43 @@ impl Encoder<'_> {
                 break;
             }
             self.projection_nodes += 1;
-            // C.11: a read-only sequence's element (untracked), or an element of a projected
-            // collection's storage — WS-A9.4's and WS-X1.2's when shared (module doc).
-            let element = rt_slot(heap, pins.get(interp, holder), index)?;
+            // C.11, J.3, L.3 (WS-X1.2): a read-only sequence's element (untracked, C.9), or an
+            // element of a projected collection's storage — through the mode, in the attempt's
+            // view inside one, when it is a region-0 or shared region's object (`Encoder::field`);
+            // unreadable, or marking the export a retry, the description is marked so.
+            let Some(element) =
+                self.field(interp, heap, process, pins.get(interp, holder), index)?
+            else {
+                draft.marks |= pd::MARK_UNREADABLE;
+                break;
+            };
             let value =
                 attempt!(self.project(interp, heap, process, element, caps, depth + 1, path));
             encoded.push(pins.hold(interp, value));
         }
         self.frozen_array(interp, heap, process, pins, &encoded)
+    }
+
+    /// The indices of the slots of `array` — a hashed collection's table — that hold anything
+    /// but nil, each slot read as [`Encoder::field`] reads it (ADR-019 C.11, J.3, L.3: through the
+    /// mode for a region-0 or shared region's table, in the attempt's view inside one, so the
+    /// occupancy the description lists is the attempt's); `None` when one cannot be read.
+    fn occupied(
+        &mut self,
+        interp: &Interpreter,
+        heap: &Heap,
+        process: &mut Process,
+        array: Oop,
+    ) -> Result<Option<Vec<usize>>, VmError> {
+        let mut indices = Vec::new();
+        for i in 0..interp.logical_len(heap, array) {
+            match self.field(interp, heap, process, array, i)? {
+                Some(slot) if !is_nil(interp, slot) => indices.push(i),
+                Some(_) => {}
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(indices))
     }
 
     /// A fresh read-only Array (Reporting, the export's placement) of the pinned values `items`.
@@ -652,17 +730,26 @@ impl Encoder<'_> {
         path: &mut Vec<usize>,
     ) -> Attempt<()> {
         let object = pins.get(interp, object_h);
-        // C.11: the kernel layouts are read with plain loads of the projected object and of the
-        // storage it holds (its `array`, a builder's `buffer`, a byte object's bytes), which
-        // `readable` admitted — owner-only storage, the mode's own plain read; a shared one's
-        // reads belong to WS-A9.4 (J.3) and WS-X1.2 (module doc).
-        let slot_of =
-            |interp: &Interpreter, heap: &Heap, name: &str| -> Result<Option<Oop>, VmError> {
-                match named_slot(interp, heap, object, name)? {
-                    Some(slot) => Ok(Some(rt_slot(heap, object, slot)?)),
-                    None => Ok(None),
-                }
-            };
+        // C.11, J.3, L.3 (WS-X1.2): the kernel layouts are read slot by slot from the projected
+        // object and the storage it holds (its `array`, a builder's `buffer`, a byte object's
+        // bytes), which `readable` admitted — plain loads of owner-only storage, the mode's own
+        // plain read, and through the mode for a region-0 or shared region's object
+        // (`Encoder::field`, `Encoder::bytes_of`), each slot or unit one shared access, in the
+        // attempt's view inside one: the size, the bounds and the elements described are then of
+        // one state, the attempt's. A slot that cannot be read (a conflict or a hold beyond the
+        // wait budget inside an attempt, which marks the export a retry; a refused access) reads
+        // as absent.
+        let slot_of = |encoder: &mut Self,
+                       interp: &Interpreter,
+                       heap: &Heap,
+                       process: &mut Process,
+                       name: &str|
+         -> Result<Option<Oop>, VmError> {
+            match named_slot(interp, heap, object, name)? {
+                Some(slot) => encoder.field(interp, heap, process, object, slot),
+                None => Ok(None),
+            }
+        };
         match kind {
             KernelKind::Indexed | KernelKind::Ordered | KernelKind::Set => {
                 // The element source: the holder whose slots hold the elements, and which.
@@ -676,11 +763,11 @@ impl Encoder<'_> {
                         (object, indices, size)
                     }
                     KernelKind::Ordered => {
-                        let array = slot_of(interp, heap, "array")?;
-                        let first =
-                            slot_of(interp, heap, "firstIndex")?.and_then(Oop::small_integer_value);
-                        let last =
-                            slot_of(interp, heap, "lastIndex")?.and_then(Oop::small_integer_value);
+                        let array = slot_of(self, interp, heap, process, "array")?;
+                        let first = slot_of(self, interp, heap, process, "firstIndex")?
+                            .and_then(Oop::small_integer_value);
+                        let last = slot_of(self, interp, heap, process, "lastIndex")?
+                            .and_then(Oop::small_integer_value);
                         let (Some(array), Some(first), Some(last)) = (array, first, last) else {
                             return Ok(Ok(()));
                         };
@@ -699,7 +786,7 @@ impl Encoder<'_> {
                         (array, indices, size)
                     }
                     _ => {
-                        let array = slot_of(interp, heap, "array")?;
+                        let array = slot_of(self, interp, heap, process, "array")?;
                         let Some(array) =
                             array.filter(|a| a.is_reference() && heap.format(*a).holds_oops())
                         else {
@@ -709,9 +796,10 @@ impl Encoder<'_> {
                             draft.marks |= pd::MARK_UNREADABLE;
                             return Ok(Ok(()));
                         }
-                        let indices: Vec<usize> = (0..interp.logical_len(heap, array))
-                            .filter(|&i| !is_nil(interp, heap.slot(array, i)))
-                            .collect();
+                        let Some(indices) = self.occupied(interp, heap, process, array)? else {
+                            draft.marks |= pd::MARK_UNREADABLE;
+                            return Ok(Ok(()));
+                        };
                         let size = indices.len();
                         (array, indices, size)
                     }
@@ -729,7 +817,7 @@ impl Encoder<'_> {
                 Ok(Ok(()))
             }
             KernelKind::Dictionary => {
-                let array = slot_of(interp, heap, "array")?;
+                let array = slot_of(self, interp, heap, process, "array")?;
                 let Some(array) =
                     array.filter(|a| a.is_reference() && heap.format(*a).holds_oops())
                 else {
@@ -739,9 +827,10 @@ impl Encoder<'_> {
                     draft.marks |= pd::MARK_UNREADABLE;
                     return Ok(Ok(()));
                 }
-                let indices: Vec<usize> = (0..interp.logical_len(heap, array))
-                    .filter(|&i| !is_nil(interp, heap.slot(array, i)))
-                    .collect();
+                let Some(indices) = self.occupied(interp, heap, process, array)? else {
+                    draft.marks |= pd::MARK_UNREADABLE;
+                    return Ok(Ok(()));
+                };
                 let array_h = pins.hold(interp, array);
                 let size_name = hold_symbol(interp, heap, process, pins, "size")?;
                 let size_value = pins.hold(interp, small(indices.len() as i64));
@@ -757,7 +846,13 @@ impl Encoder<'_> {
                         break;
                     }
                     self.projection_nodes += 1;
-                    let association = rt_slot(heap, pins.get(interp, array_h), index)?;
+                    // C.11, J.3, L.3: an entry of the table, read as `occupied` read it.
+                    let Some(association) =
+                        self.field(interp, heap, process, pins.get(interp, array_h), index)?
+                    else {
+                        draft.marks |= pd::MARK_UNREADABLE;
+                        break;
+                    };
                     let value = attempt!(self.encoded_association(
                         interp,
                         heap,
@@ -780,11 +875,11 @@ impl Encoder<'_> {
                 // The bytes and the logical size: a StringBuilder's UTF-8 buffer up to
                 // `byteCount` (size: `characterCount`), a ByteBuffer's bytes.
                 let (bytes, size, position) = if kind == KernelKind::Text {
-                    let buffer = slot_of(interp, heap, "buffer")?;
-                    let count =
-                        slot_of(interp, heap, "byteCount")?.and_then(Oop::small_integer_value);
-                    let characters =
-                        slot_of(interp, heap, "characterCount")?.and_then(Oop::small_integer_value);
+                    let buffer = slot_of(self, interp, heap, process, "buffer")?;
+                    let count = slot_of(self, interp, heap, process, "byteCount")?
+                        .and_then(Oop::small_integer_value);
+                    let characters = slot_of(self, interp, heap, process, "characterCount")?
+                        .and_then(Oop::small_integer_value);
                     let (Some(buffer), Some(count), Some(characters)) = (buffer, count, characters)
                     else {
                         return Ok(Ok(()));
@@ -796,21 +891,22 @@ impl Encoder<'_> {
                         draft.marks |= pd::MARK_UNREADABLE;
                         return Ok(Ok(()));
                     }
-                    let all = heap.bytes(buffer);
+                    let Some(all) = self.bytes_of(interp, heap, process, buffer)? else {
+                        draft.marks |= pd::MARK_UNREADABLE;
+                        return Ok(Ok(()));
+                    };
                     let count = (count.max(0) as usize).min(all.len());
                     (all[..count].to_vec(), characters, w::STRING)
                 } else {
                     if heap.format(object) != Format::Bytes {
                         return Ok(Ok(()));
                     }
-                    let len = interp
-                        .logical_len(heap, object)
-                        .min(heap.bytes(object).len());
-                    (
-                        heap.bytes(object)[..len].to_vec(),
-                        len as i64,
-                        w::BYTE_ARRAY,
-                    )
+                    let Some(all) = self.bytes_of(interp, heap, process, object)? else {
+                        draft.marks |= pd::MARK_UNREADABLE;
+                        return Ok(Ok(()));
+                    };
+                    let len = interp.logical_len(heap, object).min(all.len());
+                    (all[..len].to_vec(), len as i64, w::BYTE_ARRAY)
                 };
                 let remaining = caps.bytes.saturating_sub(self.projection_bytes);
                 let mut end = bytes.len().min(remaining);
@@ -834,9 +930,9 @@ impl Encoder<'_> {
                 Ok(Ok(()))
             }
             KernelKind::Stream => {
-                let collection = slot_of(interp, heap, "collection")?;
-                let position = slot_of(interp, heap, "position")?;
-                let read_limit = slot_of(interp, heap, "readLimit")?;
+                let collection = slot_of(self, interp, heap, process, "collection")?;
+                let position = slot_of(self, interp, heap, process, "position")?;
+                let read_limit = slot_of(self, interp, heap, process, "readLimit")?;
                 let (Some(collection), Some(position), Some(read_limit)) =
                     (collection, position, read_limit)
                 else {
@@ -906,16 +1002,24 @@ impl Encoder<'_> {
         let pins = Pins::open(interp);
         let result = (|| -> Attempt<Oop> {
             let association_h = pins.hold(interp, association);
-            // C.11: an identity Association of the projected dictionary, read plainly as the
-            // kernel layouts are (WS-A9.4, WS-X1.2 for shared storage; module doc).
-            let key = rt_slot(heap, association, association_object::KEY)?;
+            // C.11, J.3, L.3 (WS-X1.2): an identity Association of the projected dictionary, read
+            // as the kernel layouts are — through the mode, in the attempt's view inside one, when
+            // it is a region-0 or shared region's object (`Encoder::field`); an unreadable slot
+            // reads as nil, and one that marked the export a retry ends its reads.
+            let key = self
+                .field(interp, heap, process, association, association_object::KEY)?
+                .unwrap_or_else(|| interp.nil());
             let key = attempt!(self.project(interp, heap, process, key, caps, depth + 1, path));
             let key_h = pins.hold(interp, key);
-            let value = rt_slot(
-                heap,
-                pins.get(interp, association_h),
-                association_object::VALUE,
-            )?;
+            let value = self
+                .field(
+                    interp,
+                    heap,
+                    process,
+                    pins.get(interp, association_h),
+                    association_object::VALUE,
+                )?
+                .unwrap_or_else(|| interp.nil());
             let value = attempt!(self.project(interp, heap, process, value, caps, depth + 1, path));
             let value_h = pins.hold(interp, value);
             if let Err(e) = reporting_check() {

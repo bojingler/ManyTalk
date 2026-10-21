@@ -48,6 +48,19 @@ pub fn unit_define(
     call: &PrimCall,
 ) -> Out {
     let owned = call.arg(process, 0);
+    // A shared region of ordinary objects never becomes a transfer unit, nor do its objects
+    // (§4.14.5 "Management"; ADR-019 J.6): `OwnershipError` before any effect, whoever asks — its
+    // manager included, whose management capability registers and lends but never transfers.
+    if is_well_known(interp, heap, owned, w::SHARED_REGION) && process.txn.is_none() {
+        return crate::support::signal_named(
+            interp,
+            heap,
+            process,
+            call,
+            "OwnershipError",
+            "a shared region and its objects never become a transfer unit (§4.14.5)",
+        );
+    }
     if !is_well_known(interp, heap, owned, w::OWNED_REGION)
         || heap.len(owned) < owned_region_object::DESCRIPTOR + 1
         || process.txn.is_some()

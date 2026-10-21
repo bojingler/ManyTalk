@@ -891,9 +891,39 @@ under a `ReExecute` frame (`Denied::Wait`), a `SharedStorage` access in the stor
 executes again from its start, another attempt retries and waits at its retry point, every end of
 the holding attempt returns the grant, and `pending_external` stops a conflicting re-grant while an
 external waiter waits (`mt-conformance/tests/tx_grants.rs` under both executors; the rows stay stage
-6's). Slice WS-T2.3 (2026-10-21; ADR-019 D.8, D.9) makes the commit clock a switch — `tm::Tick`,
-the default, and `tm::NoTick`, which does not tick at commit — and adds `mt-conformance`'s benches
-of D.8's rule and D.9's §34.4 costs (`crates/mt-conformance/benches/RESULTS.md`), whose
+6's). Slice WS-A9.4 (2026-10-21; ADR-019 J) builds shared regions of ordinary objects: `SharedRegion
+create` makes an empty region its creator manages, any holder allocates into it under
+`allocateDuring:`, every execution reads and writes its objects through the barrier's third cache set
+and its mode — versioned outside transactions, TL2 inside them, every store validated for repeated
+sharing —, the manager registers and lends through its `RegionControl` with every registration and
+grant over the region installed inside one quiescence round that flushes every cache, and a save
+refuses while one is live (F-34.3-224 to F-34.3-228, R-3.4.1-01 and F-34.3-017's shared-region leg
+run).
+Slice WS-X1.2 (2026-10-21; ADR-019 L.3) puts the failure export's reads in the attempt's view: a
+projection of region-0 or shared-region storage, and the fields of such an exception or cause,
+report the attempt's own tentative writes and join its read set, a read that cannot be made
+consistent retrying the transaction instead of exporting, and a reference read out of shared
+storage is validated against the discarded attempt like any other (E-33.6-16 to E-33.6-19, which
+read no projection, unchanged).
+Slice WS-E6.2 (2026-10-21; ADR-019 J.9) shows shared regions in the Regions view:
+`lifecycle.regions` keeps a `SharedRegion` an evaluation answers beside the owned regions and
+describes it as the session's task sees it — as its manager, with its registrations and the ordinary
+grants lent from it, or as any holder —, `diag.grants` lists leases over shared regions among the
+rest, and `tools/browser_check.py --regions` gains a shared-region leg.
+WS-D5's round 2 (2026-10-21; ADR-019 Q.6) ran every stage-5 row under both executors, under
+`MANYTALK_GC_STRESS` 1 and 7 and over 100 parallel seeds — the gate's 227 rows of stages 1 to 5
+passing, the stage-4 gate's 188 unchanged —, reviewed the plan's ambiguities against what the
+slices built (five stay open for M6 and M7), and wrote the gate as one command for round 3's
+1000-seed run (`scripts/stage5-gate.sh --seeds 1000`; docs/conformance.md "The stage-5 gate").
+Fix slice WS-K4 (2026-10-21; ADR-011 "Fix notes (WS-K4, M5)") ends the server exit that WS-E6.2
+saw once: a blocking-service completion dropped its operation from the pending ones before its
+process was queued (§27.1), so a reference executor asking in that window reported an
+evaluation's actor cycle as a deadlock while the listener served. The operation now stays pending
+through its handover, and the report reads the services first. The same slice makes WS-A7's
+executor test wait for its last driver to retire, the load-only failure of WS-D5's round 2.
+Slice WS-T2.3 (2026-10-21; ADR-019 D.8, D.9) makes the commit clock a switch — `tm::Tick`, the
+default, and `tm::NoTick`, which does not tick at commit — and adds `mt-conformance`'s benches of
+D.8's rule and D.9's §34.4 costs (`crates/mt-conformance/benches/RESULTS.md`), whose
 measurements decide the clock.
 
 ### M6 Closed parallel transactions

@@ -449,22 +449,53 @@ impl Interpreter {
     /// signalling `Context` in it (§19.11.1), process-private state that must never become
     /// destination-owned (ADR-018 C.2), and whose store into fresh storage the barrier refuses
     /// (B.4 step 5) — so an exception created inside `allocateDuring:` signals as any other.
+    ///
+    /// Under a selected shared region of ordinary objects (ADR-019 J.2) an exception takes the
+    /// home region's tag for the same reason — a `Context` is never admissible in a shared
+    /// region's object (J.4), so an exception allocated there could never signal —, and so does a
+    /// value class's construction storage: a completed value leaves the region anyway (§4.14.5:
+    /// "Values completed from construction storage in the region are deeply immutable and leave
+    /// it"), and construction storage that every holder of a reference could write while its
+    /// completion reads the fields and rewrites the header would be no construction storage.
     pub fn instance_tag(
         &self,
         heap: &Heap,
         process: &mut Process,
         class: Oop,
     ) -> Result<Tag, AllocFault> {
-        if process
-            .authority
-            .alloc_stack
-            .last()
-            .is_some_and(|s| s.lease.is_some())
-            && self.is_exception_class(heap, class)
-        {
-            return self.runtime_tag(process);
+        match process.authority.alloc_stack.last().copied() {
+            Some(selection) if selection.lease.is_some() => {
+                if self.is_exception_class(heap, class) {
+                    return self.runtime_tag(process);
+                }
+            }
+            Some(selection)
+                if self.selects_shared_region(selection)
+                    && (self.is_exception_class(heap, class)
+                        || self.is_value_class(heap, class)) =>
+            {
+                return self.runtime_tag(process);
+            }
+            _ => {}
         }
         self.alloc_tag(process)
+    }
+
+    /// Whether `selection` selects a shared region of ordinary objects (ADR-019 J.2): one atomic
+    /// load while no shared region lives, the tables' read lock otherwise.
+    pub fn selects_shared_region(&self, selection: Selection) -> bool {
+        selection.lease.is_none()
+            && self.authority.has_shared_regions()
+            && self.authority.is_shared_region(selection.region)
+    }
+
+    /// Whether the class object `class` declares values (§1.7): its instances are construction
+    /// storage until completed.
+    fn is_value_class(&self, heap: &Heap, class: Oop) -> bool {
+        self.class_index_of_class(heap, class)
+            .ok()
+            .and_then(|index| heap.classes().get(index))
+            .is_some_and(|record| record.branch == mt_core::Branch::Value)
     }
 
     /// How a primitive fills an object it allocates now with [`alloc_tag`](Self::alloc_tag)
@@ -472,16 +503,24 @@ impl Interpreter {
     /// the object is fresh storage the destination owns from allocation on and every reference
     /// stored into it must pass `Recipient::Owner` of the destination's domain
     /// ([`Resolution::ValidateStores`]), as a bytecode store under a lease does (B.4 step 5).
+    ///
+    /// Under a selected shared region of ordinary objects (ADR-019 J.2, J.4) the object belongs to
+    /// the region from allocation on, so every reference stored into it must be admissible for
+    /// repeated sharing ([`Resolution::Shared`], `Recipient::Shared`), as every store into one of
+    /// the region's objects is. The fill itself stays the trusted store: the object is fresh, no
+    /// other process can reach it before a later shared write publishes a reference to it, and
+    /// inside an attempt it is the attempt's own allocation (J.7).
     pub fn fill_rule(&self, process: &Process) -> Resolution {
-        match process.authority.alloc_stack.last() {
+        match process.authority.alloc_stack.last().copied() {
             Some(Selection {
                 lease: Some(_),
                 region,
                 ..
-            }) => match self.authority.read().region(*region) {
+            }) => match self.authority.read().region(region) {
                 Some(record) => Resolution::ValidateStores(record.domain),
                 None => Resolution::Plain,
             },
+            Some(selection) if self.selects_shared_region(selection) => Resolution::Shared,
             _ => Resolution::Plain,
         }
     }
@@ -499,7 +538,7 @@ impl Interpreter {
         index: usize,
         value: Oop,
     ) -> Result<(), VmError> {
-        if let Resolution::ValidateStores(_) = rule
+        if let Resolution::ValidateStores(_) | Resolution::Shared = rule
             && let Err(mt_authority::AccessFault::Boundary(violation)) =
                 validate_store(&self.authority, heap, rule, heap.tag(object), value)
         {

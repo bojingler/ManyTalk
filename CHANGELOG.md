@@ -15,6 +15,46 @@ once 0.1.0 is cut at milestone M7.
   releases them) — and `Tx::commit` commits under `tm::DefaultClock`, `NoTick` with
   `mt-authority`'s feature `commit-no-tick`; `mt-conformance`'s benches `commit_clock`, `tm_costs`
   and `tx_costs` measure D.8's rule and D.9's costs (`crates/mt-conformance/benches/RESULTS.md`).
+- WS-D5 round 2, every stage-5 row green under both executors and the gate as one command
+  (2026-10-21; ADR-019 Q.6, R; docs/conformance.md "The stage-5 gate"): `scripts/stage5-gate.sh
+  [--seeds N] [--out DIR] [--dry-run] [--no-build]` runs Q.6 — the release binaries and a fresh
+  image, the reference runs, the Rust rows, the soaks over seeds 1..N, the exit tests, the
+  interleaving rows over reference seeds 1..300, the plans and the matrix, and last the stage-5
+  ingestion after the stage-4 count, which writes the matrix only when every step before it
+  passed — each step under a wall-clock limit that stops its whole process group, with its wall
+  time and peak resident size; the soak selection adds `TransactionFailureTest`,
+  `SharedDictionaryTest` and `SharedQueueTest`, the fault-injection soak every suite that injects,
+  and `tools/tests/test_stage5_gate.py` keeps the selections covering every row's test.
+  The plan's 25 ambiguities are reviewed against the slices' notes (20 settled, five open for M6
+  or M7). Over 100 parallel seeds the gate passes with all 227 rows of stages 1 to 5 (188 at
+  stage 4); the stage-5 tests and M5's runtime suites pass under `MANYTALK_GC_STRESS` 1 and 7 in
+  debug builds of both executors and over 1000 parallel seeds, and the shared regions a 1000-seed
+  soak accumulates (none retires in M5) cost it a few per cent, no batching.
+- M5 slice WS-E6.2, shared regions in the region and lease inspector (2026-10-21; ADR-019 J.9, N;
+  ADR-018 K; ADR-008; §4.14.5, §4.16.7): `lifecycle.regions` keeps a `SharedRegion` an evaluation
+  answers beside the owned regions, every region with its `kind`, and describes it as the
+  session's task sees it — as its manager, with its id, registrations and ordinary grants, or as
+  any holder (`managed` false) —, `diag.grants` lists leases over shared regions among the rest,
+  the Regions view groups owned and shared regions with sentences on who may allocate, read and
+  write, and `tools/browser_check.py --regions` gains a shared-region leg (`regions.shared`).
+- M5 slice WS-X1.2, projections and surviving references in the attempt's view (2026-10-21;
+  ADR-019 L.3; ADR-016 §3; §19.2, §19.4–19.5): at a transaction's abort boundary and in a
+  `FailureDescription of:` inside a transaction, the trusted encoder reads every shared location —
+  the fields of a region-0 or shared-region exception or cause, every slot and byte a projection
+  describes — in the attempt's view, its own tentative writes first and every other read joining
+  its read set; a read that cannot be made consistent retries the transaction instead of exporting,
+  and the next attempt delivers; a reference read out of shared storage is validated against the
+  discarded attempt like any other, so a fresh one makes the delivery descriptive and one from
+  before survives with its identity; outside transactions the export reads committed values.
+- M5 slice WS-A9.4, shared regions of ordinary objects (2026-10-21; ADR-019 J; §4.5, §4.14.5,
+  §4.9.2): `SharedRegion create` (outside transactions) makes an empty region its creator manages;
+  any holder allocates into it under `allocateDuring:`; every execution reads and writes its
+  objects through the barrier's third cache set and its mode — versioned outside transactions, TL2
+  inside them, each store validated for repeated sharing —; the manager registers and lends through
+  `control`, every registration and grant over the region installed inside one quiescence round
+  that flushes every cache; `basicResize:` and `TransferUnit define:` refuse the region and its
+  objects, and a save refuses while one is live; F-34.3-224 to F-34.3-228, R-3.4.1-01 and
+  F-34.3-017's shared-region leg run, beside `SharedRegionTest` and the shared-region litmus legs.
 - M5 slice WS-A9.3, waits on transaction-local grants and the bytecode park (2026-10-21; ADR-019
   F.3, A.5; §4.16.5–4.16.7): an access, primitive, borrow establishment, registration or
   unregistration that only another attempt's transaction-local grant excludes waits for the
@@ -1605,6 +1645,15 @@ once 0.1.0 is cut at milestone M7.
   under a sequential plan — use the fixed tree; F-34.3-070 keeps its tree test.
 
 ### Fixed
+
+- `manytalk serve` could exit with a `deadlock:` report while its listener served, when an
+  evaluation had left work parked for good, such as `tools/browser_check.py --actor-cycle`'s actor
+  cycle (WS-K4, M5; ADR-011 "Fix notes (WS-K4, M5)", found by WS-E6.2). A completion of the
+  blocking-service pool dropped its operation from the pending ones before its process was queued,
+  and the reference executor's report, asked in that window, saw nothing that could run. The
+  operation now stays pending until its process is queued, and the report reads the services
+  first. The executor test of WS-A7's A7.3 waits for its last driver to retire, instead of failing
+  under load ("every driver retired: left 1", found by WS-D5's round 2).
 
 - The return of a borrow over a `SharedStorage` restored the storage's marks only after it had
   released the authority tables' lock, so an access admitted in between still saw the grant's

@@ -1914,7 +1914,7 @@ mod tests {
             Err(GrantRefusal {
                 category: ErrorCategory::OwnershipError,
                 request: 0,
-                reason: "only the owner of the footprint's region, the manager of the shared storage or the holder of a lease that may delegate it can lend it",
+                reason: "only the owner of the footprint's region, the manager of the shared storage or shared region or the holder of a lease that may delegate it can lend it",
                 local: None,
             }),
             "a temporary footprint is lent by its lease's holder"

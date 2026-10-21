@@ -42,7 +42,8 @@
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use mt_core::layout::IMAGE_SHARED_TAG;
 use mt_core::{ActorId, ErrorCategory, LeaseIdx, Oop, Tag};
@@ -456,11 +457,18 @@ impl Bits {
 /// acceptance and discounted when the child settles or the operation ends; atomic, so the read
 /// lock suffices). While it is positive the region neither retires, nor becomes a transfer
 /// unit, nor is lent whole.
+///
+/// A shared region of ordinary objects (§4.14.5; ADR-019 J.1) records its managing principal
+/// besides — the creating process, or its actor during a turn —, the one principal that holds
+/// its management capability: it registers subregions and ranges and lends them
+/// ([`AuthorityTables::manages`]). Its domain is [`Domain::Shared`], which nobody owns; `None`
+/// for every other region, region 0 included (it has no management capability, J.8).
 #[derive(Debug)]
 struct RegionEntry {
     region: Region,
     control: Oop,
     default_leases: AtomicU32,
+    manager: Option<Principal>,
 }
 
 /// The authority tables: regions, subdivisions and footprints, held by id in maps (ADR-018
@@ -511,6 +519,47 @@ pub struct AuthorityTables {
     /// well-known classes; the barrier's shared branch (E.3) validates every region-0 store
     /// with it. Empty until installed, which admits immediates, values and shared objects only.
     boundary_kinds: BoundaryKinds,
+    /// The tags of the shared regions of ordinary objects as a lock-free filter (ADR-019 J.3),
+    /// shared with [`crate::SharedTables`], which answers `is_shared_tag` from it without the
+    /// lock for every tag no shared region carries.
+    pub(crate) shared_tags: Arc<SharedTagFilter>,
+}
+
+/// The words of a [`SharedTagFilter`]: 256 × 64 bits.
+const SHARED_TAG_FILTER_WORDS: usize = 256;
+
+/// A lock-free, conservative set of the tags of shared regions of ordinary objects (ADR-019 J.3;
+/// WS-A9.4): one bit per `tag mod 16384`, set under the tables' write lock when a subdivision of
+/// such a region takes its tag — before any object can carry it — and never cleared, since shared
+/// regions never retire and tags are never reissued. A clear bit says that no shared region
+/// carries the tag, which the trusted accessors and an attempt's owned writes ask on their paths
+/// (one atomic load); a set bit only that one may, which the tables then decide under the lock.
+/// Empty while no shared region lives, region 0 never in it.
+#[derive(Debug)]
+pub(crate) struct SharedTagFilter([AtomicU64; SHARED_TAG_FILTER_WORDS]);
+
+impl SharedTagFilter {
+    fn new() -> SharedTagFilter {
+        SharedTagFilter(std::array::from_fn(|_| AtomicU64::new(0)))
+    }
+
+    fn bit(tag: Tag) -> (usize, u64) {
+        let i = (tag.0 as usize) % (SHARED_TAG_FILTER_WORDS * 64);
+        (i / 64, 1u64 << (i % 64))
+    }
+
+    /// Records `tag` as a shared region's.
+    fn insert(&self, tag: Tag) {
+        let (word, bit) = Self::bit(tag);
+        self.0[word].fetch_or(bit, Ordering::AcqRel);
+    }
+
+    /// Whether `tag` may be a shared region's: `false` is certain.
+    #[inline]
+    pub(crate) fn may_contain(&self, tag: Tag) -> bool {
+        let (word, bit) = Self::bit(tag);
+        self.0[word].load(Ordering::Acquire) & bit != 0
+    }
 }
 
 impl Default for AuthorityTables {
@@ -540,6 +589,7 @@ impl AuthorityTables {
             access_queues: crate::grants::AccessQueues::default(),
             next_unit: 1,
             boundary_kinds: BoundaryKinds::default(),
+            shared_tags: Arc::new(SharedTagFilter::new()),
         };
         let shared = tables.create_region(Domain::Shared);
         debug_assert_eq!(tables.root_tag(shared), Tag(IMAGE_SHARED_TAG));
@@ -584,6 +634,7 @@ impl AuthorityTables {
                 },
                 control: Oop::NULL,
                 default_leases: AtomicU32::new(0),
+                manager: None,
             },
         );
         region
@@ -595,6 +646,80 @@ impl AuthorityTables {
     pub fn try_create_region(&mut self, domain: Domain) -> Result<RegionId, TagSpaceExhausted> {
         self.take_tag()?;
         Ok(self.create_region(domain))
+    }
+
+    /// Run-time creation of a **shared region of ordinary objects** (`SharedRegion create`,
+    /// §4.14.5; ADR-019 J.1): an empty region of [`Domain::Shared`] with a fresh root tag from
+    /// the budget — refused before any effect once the budget is spent, as
+    /// [`try_create_region`](Self::try_create_region) —, managed by `manager`, the creating
+    /// process or, during a turn, its actor ([`manages`](Self::manages)). Its objects are shared
+    /// storage for every execution (§3.4.1): the barrier's slow path answers
+    /// [`crate::Verdict::Shared`] for its tags, never ownership.
+    pub fn try_create_shared_region(
+        &mut self,
+        manager: Principal,
+    ) -> Result<RegionId, TagSpaceExhausted> {
+        let region = self.try_create_region(Domain::Shared)?;
+        if let Some(entry) = self.regions.get_mut(&region.0) {
+            entry.manager = Some(manager);
+        }
+        // Before any object carries the root tag (J.3: the lock-free filter of shared tags); a
+        // subregion's tag enters it in `new_subdivision`.
+        self.shared_tags.insert(self.root_tag(region));
+        Ok(region)
+    }
+
+    /// Whether `region` is a shared region of ordinary objects (§4.14.5; ADR-019 J): a live region
+    /// of [`Domain::Shared`] other than region 0, the boot shared region, which has no manager and
+    /// is dispatched by its constant tag before any table is consulted (J.8).
+    pub fn is_shared_region(&self, region: RegionId) -> bool {
+        region != self.shared_region()
+            && self
+                .regions
+                .get(&region.0)
+                .is_some_and(|entry| entry.region.domain == Domain::Shared)
+    }
+
+    /// The shared region of ordinary objects whose objects carry `tag` (ADR-019 J.3), `None` for
+    /// region 0, the reserved tags, owned regions and retired tags.
+    pub fn shared_region_of_tag(&self, tag: Tag) -> Option<RegionId> {
+        self.region_of_tag(tag)
+            .filter(|&region| self.is_shared_region(region))
+    }
+
+    /// A live shared region of ordinary objects, if any (ADR-019 J.8: an image keeps region 0 as
+    /// its only shared region, so a save refuses while one lives).
+    pub fn live_shared_region(&self) -> Option<RegionId> {
+        self.regions
+            .iter()
+            .map(|(&id, _)| RegionId(id))
+            .find(|&region| self.is_shared_region(region))
+    }
+
+    /// The principal that manages the shared region `region` (ADR-019 J.1), `None` for any other
+    /// region.
+    pub fn manager_of(&self, region: RegionId) -> Option<Principal> {
+        self.regions.get(&region.0).and_then(|entry| entry.manager)
+    }
+
+    /// Whether `principal` holds the **structural authority** over `region` (§4.13, §4.15.2,
+    /// §4.14.5 "Management"): the owner of an owned region ([`owns`](Self::owns)), or the manager
+    /// of a shared region — the creating process, or any turn of its actor when an actor's turn
+    /// created it (ADR-019 J.1). Registrations, whole-region footprints and the lending of
+    /// footprints ask this; access to the region's objects never does — a shared region's
+    /// objects are open to every execution (J.3).
+    pub fn manages(&self, principal: impl Into<Principal>, region: RegionId) -> bool {
+        let principal = principal.into();
+        match self.regions.get(&region.0) {
+            Some(entry) if entry.region.domain == Domain::Shared => {
+                entry.manager.is_some_and(|manager| match manager.actor {
+                    Some(actor) => principal.actor == Some(actor),
+                    None => manager.pid == principal.pid,
+                })
+            }
+            Some(entry) => principal.holds(entry.region.domain),
+            None => false,
+        }
     }
 
     /// Run-time creation of a region from a tag credit an admission secured (ADR-018 D.2, G.3: a
@@ -655,6 +780,12 @@ impl AuthorityTables {
         );
         if let Some(p) = parent {
             self.subdivision_mut(p).children.push(id);
+            // A subdivision of a shared region of ordinary objects (a registration, J.6) enters
+            // the filter of shared tags before any object carries its tag; a root's has no region
+            // entry yet, which `try_create_shared_region` adds.
+            if self.is_shared_region(region) {
+                self.shared_tags.insert(id.tag());
+            }
         }
         id
     }
@@ -1011,6 +1142,10 @@ impl AuthorityTables {
     /// Answers its root tag, or what it holds.
     pub fn persistable_region(&self, region: RegionId) -> Result<Tag, &'static str> {
         let r = self.region(region).ok_or("an unknown region")?;
+        // ADR-019 J.8: an image keeps region 0 as its only shared region.
+        if self.is_shared_region(region) {
+            return Err("a shared region");
+        }
         if r.sealed.is_some() || r.escrow.is_some() {
             return Err("a sealed transfer unit");
         }
@@ -1052,6 +1187,7 @@ impl AuthorityTables {
                     },
                     control: Oop::NULL,
                     default_leases: AtomicU32::new(0),
+                    manager: None,
                 },
             );
             self.next_region += 1;
@@ -1141,7 +1277,8 @@ impl AuthorityTables {
         principal: impl Into<Principal>,
         region: RegionId,
     ) -> Result<FootprintId, ErrorCategory> {
-        if !self.owns(principal, region) {
+        // The owner, or a shared region's manager (§4.14.5 "Management"; ADR-019 J.6).
+        if !self.manages(principal, region) {
             return Err(ErrorCategory::OwnershipError);
         }
         let root = self.regions[&region.0].region.root_sub;
@@ -1161,7 +1298,8 @@ impl AuthorityTables {
         principal: Principal,
         region: RegionId,
     ) -> Result<(), ErrorCategory> {
-        if !self.owns(principal, region) {
+        // The owner, or a shared region's manager (§4.13, §4.14.5 "Management"; ADR-019 J.6).
+        if !self.manages(principal, region) {
             return Err(ErrorCategory::OwnershipError);
         }
         if self.region(region).is_some_and(|r| r.sealed.is_some()) {
@@ -1316,7 +1454,7 @@ impl AuthorityTables {
             return Err(ErrorCategory::InvalidFootprint);
         };
         let region = record.region;
-        if !self.owns(principal, region) {
+        if !self.manages(principal, region) {
             return Err(ErrorCategory::OwnershipError);
         }
         if !record.valid
@@ -2293,5 +2431,76 @@ mod tests {
             Some(u.shared_region())
         );
         assert_eq!(u.region_is_sealed(placeholders[0]), Some(false));
+    }
+
+    #[test]
+    fn a_shared_region_is_managed_by_its_creator_and_owned_by_nobody() {
+        // ADR-019 J.1, J.6, J.8 (§4.14.5): a shared region of ordinary objects belongs to the
+        // shared domain; its manager — the creating process, or any turn of the creating actor —
+        // holds the structural authority (registration, whole-region footprints, lending), nobody
+        // owns it, it never seals, retires or travels in an image, and region 0 has no manager.
+        let mut t = AuthorityTables::new();
+        assert_eq!(t.live_shared_region(), None);
+        let budget = t.tag_budget().issued;
+        let region = t.try_create_shared_region(Principal::process(3)).unwrap();
+        assert_eq!(
+            t.tag_budget().issued,
+            budget + 1,
+            "its tag comes from the budget"
+        );
+        assert_eq!(t.region(region).unwrap().domain, Domain::Shared);
+        assert!(t.is_shared_region(region) && !t.is_shared_region(t.shared_region()));
+        assert_eq!(t.shared_region_of_tag(t.root_tag(region)), Some(region));
+        assert_eq!(t.shared_region_of_tag(Tag(IMAGE_SHARED_TAG)), None);
+        assert_eq!(t.live_shared_region(), Some(region));
+        assert_eq!(t.manager_of(region), Some(Principal::process(3)));
+        assert!(t.manages(3, region) && !t.manages(4, region));
+        assert!(!t.owns(3, region), "the shared domain is nobody's");
+        assert!(
+            !t.manages(3, t.shared_region()),
+            "region 0 has no manager (J.8)"
+        );
+        let root = SubdivisionId(t.root_tag(region).0);
+        assert_eq!(
+            t.register_subregion(4, root),
+            Err(ErrorCategory::OwnershipError)
+        );
+        // J.3's lock-free filter holds the root's tag and every subregion's, never region 0's or
+        // an owned region's (but by a collision of their bits).
+        let (sub, _) = t.register_subregion(3, root).unwrap();
+        assert!(t.shared_tags.may_contain(root.tag()) && t.shared_tags.may_contain(sub.tag()));
+        assert!(!t.shared_tags.may_contain(Tag(IMAGE_SHARED_TAG)));
+        let owned = t.create_region(Domain::Process(3));
+        let (owned_sub, _) = t
+            .register_subregion(3, SubdivisionId(t.root_tag(owned).0))
+            .unwrap();
+        assert!(!t.shared_tags.may_contain(t.root_tag(owned)));
+        assert!(!t.shared_tags.may_contain(owned_sub.tag()));
+        assert_eq!(
+            t.whole_region_footprint(4, region),
+            Err(ErrorCategory::OwnershipError)
+        );
+        assert!(t.whole_region_footprint(3, region).is_ok());
+        // Never a transfer unit, never retired, never in an image (J.6, J.8).
+        assert_eq!(t.seal(3, region), Err(ErrorCategory::OwnershipError));
+        assert!(!t.retire_region(region));
+        assert_eq!(t.persistable_region(region), Err("a shared region"));
+        // An actor's turn creates one its actor manages, whichever turn asks.
+        let turn = Principal {
+            pid: 5,
+            actor: Some(actor(2)),
+        };
+        let managed = t.try_create_shared_region(turn).unwrap();
+        assert!(t.manages(
+            Principal {
+                pid: 6,
+                actor: Some(actor(2))
+            },
+            managed
+        ));
+        assert!(
+            !t.manages(5, managed),
+            "the turn's process alone is not the actor"
+        );
     }
 }

@@ -232,3 +232,41 @@ fn usage_and_unimplemented_commands() {
     assert_eq!(verified.status.code(), Some(1));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_build_whose_boot_phase_leaves_a_shared_region_writes_no_image() {
+    // ADR-019 J.8 (§4.14.5; WS-A9.4): an image keeps region 0 as its only shared region, so a
+    // save refuses while a shared region of ordinary objects the boot phase created is live.
+    let corpus = corpus_dir();
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let dir = temp_dir("shared-region");
+    let edited = dir.join("corpus");
+    copy_dir(&corpus, &edited);
+    std::fs::write(
+        edited.join("Kernel-Tests/SharedRegionAtBoot.class.st"),
+        "\"A boot phase that creates a shared region of ordinary objects (ADR-019 J.8).\"\n\
+         Class {\n\t#name : #SharedRegionAtBoot,\n\t#superclass : #Object,\n\
+         \t#classVars : [ 'Region' ],\n\t#category : 'Kernel-Tests'\n}\n\n\
+         { #category : #'class initialization' }\n\
+         SharedRegionAtBoot class >> initialize [\n\tRegion := SharedRegion create\n]\n",
+    )
+    .unwrap();
+    let image = dir.join("kernel.mtimage");
+    let built = manytalk(&[
+        "build",
+        edited.to_str().unwrap(),
+        "-o",
+        image.to_str().unwrap(),
+    ]);
+    assert_eq!(built.status.code(), Some(1), "{}", stdout(&built));
+    let err = stderr(&built);
+    assert!(
+        err.contains("cannot save the image: a shared region is live"),
+        "{err}"
+    );
+    assert!(!image.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

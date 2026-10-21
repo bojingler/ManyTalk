@@ -1041,7 +1041,11 @@ mod tests {
             "the stripe released above the clock"
         );
         assert_eq!(GVC.load(Ordering::SeqCst), clock, "no tick");
-        assert_eq!(Plain.write_owned(&heap, slot), Ok(()), "no hook in Plain");
+        assert_eq!(
+            Plain.write_owned(&tables, &heap, slot),
+            Ok(()),
+            "no hook in Plain"
+        );
     }
 
     #[test]

@@ -22,5 +22,10 @@ built by WS-A9.2: a FIFO queue per storage, woken at the borrow's return, no pro
 against a borrower that never settles; inside a transaction, since WS-A9.2b, the transaction
 rolls back and waits for the borrow's return outside the queue, then runs again, ADR-019 I.3),
 and SharedRegion, a shared region of ordinary objects whose every slot is a shared
-location (§4.14.5; WS-A9.4), whose primitives fail into their method bodies until then."
+location (§4.14.5; built by WS-A9.4): created empty, filled by allocation under allocateDuring:
+by any holder, read and written by every execution through the objects' methods — each access
+one linearizable event, every store validated for repeated sharing —, and managed through its
+RegionControl, which lends subregions, ranges or the whole region (ADR-019 J). Existing objects
+never move into one; a transaction neither creates one nor makes its allocations visible before
+it commits; an image keeps none (a build whose boot phase leaves one live refuses to save)."
 Package { #name : #'Kernel-Shared', #requires : [ #'Kernel-Exceptions', #'Kernel-Collections' ] }

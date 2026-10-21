@@ -38,7 +38,8 @@ result after the selection) next to the transcript, which shows what the image w
 view shows the same transcript full width; the Processes view shows this connection's task and
 the scheduler's processes, the transactions in progress and the actors; the Regions view shows
 the regions this connection's
-evaluations created and kept, and the leases and structured operations of the whole image. Every
+evaluations answered and kept — owned regions and, since M5, shared regions of ordinary objects —,
+and the leases and structured operations of the whole image. Every
 browser tab is served by its own task, so an evaluation that takes long holds up its own tab only.
 
 ### Stopping the server (ADR-008, decided in M3)
@@ -109,7 +110,7 @@ Restarting `serve` rotates the token; an old URL then answers `403`.
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J) |
 | Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in the connection's own task (§9), with the task's authority and allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line |
 | Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `diag.processes`, `diag.attempts`, `diag.actors`, `diag.waitChains`, `server.stop` | two kinds, labelled on the page: *lifecycle* — the session's own task name and priority, facts it holds authority for (§8.11.7); *diagnostics* — `RuntimeDiagnostics processes`, `attempts`, `ledgerCounts`, `actors` and `waitChains` (§31, §31.1): implementation observations, never lifecycle APIs; a transaction in progress is provisional state and appears only there (§4.16.7, ADR-019 N); `server.stop` is a control operation of the server (ADR-008) |
-| Regions (the region and lease inspector) | `<mt-regions>` | `web/mt-regions.js` | `lifecycle.self`, `lifecycle.regions`, `diag.grants` | two kinds, labelled on the page (ADR-018 K): *lifecycle* — the ordinary authority state of the `OwnedRegion`s this session's task created and kept, as their owner inspects it (`registeredFootprints`, `OwnedRegion >> grants`; §4.16.7's second treatment: the ordinary state, without claiming that an access is available now); *diagnostics* — `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts` across the image (§31): kinds, states, counts and pids, never contents |
+| Regions (the region and lease inspector) | `<mt-regions>` | `web/mt-regions.js` | `lifecycle.self`, `lifecycle.regions`, `diag.grants` | two kinds, labelled on the page (ADR-018 K, ADR-019 J.9): *lifecycle* — the ordinary authority state of the regions this session kept: the `OwnedRegion`s its task created, as their owner inspects them (`registeredFootprints`, `OwnedRegion >> grants`), and the `SharedRegion`s it manages, through the management capability (`control`, `SharedRegion >> grants`), or only holds, as any holder may know them (§4.16.7's second treatment: the ordinary state, without claiming that an access is available now); *diagnostics* — `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts` across the image (§31): kinds, states, counts and pids, never contents |
 | Main menu, connection status and token form | (page glue) | `web/app.js` | `session.ping` | session housekeeping, neither lifecycle nor diagnostic |
 
 ### The browser
@@ -190,27 +191,52 @@ scheduler forgets it (ADR-011 A.2). The badges are the §31 distinction made vis
 observations outside the logical lifecycle APIs and outside the Level 0 guarantee, and the
 operation exposes no worker identity, record index or other process's priority.
 
-### The region and lease inspector (M4, ADR-018 K)
+### The region and lease inspector (M4, ADR-018 K; shared regions since M5, ADR-019 J.9)
 
 The **Regions** view (`<mt-regions>`) shows two kinds of facts under their badges, with a
 toolbar (**Refresh**, **Auto-refresh every second**) and a status line like the processes tool's.
 
 **This connection's regions** (badge *lifecycle*, `lifecycle.regions`): the session keeps every
-`OwnedRegion` an evaluation answers — evaluate `OwnedRegion create`, or a doit whose last
-statement is a region, and it is kept; any other value is not — at most 16, the oldest dropped;
-a reload is a new connection and starts with none. The session's task created those regions, so
-it is their owner and inspects them through the ordinary owner-only protocol: one card per
-region, newest first, with its id, whether a transfer unit seals it, its registrations (§4.13:
-subregions, ranges with their first slot, length and target class, unions with their number of
-parts, each with its validity) and the ordinary grants lent from it now (mode, footprint kind,
-holder pid, state — `OwnedRegion >> grants`). This is §4.16.7's second treatment — the ordinary
-authority state, reported without claiming that an access is available now; transaction-local
-grants (M5) will not be listed. A region that belongs to another domain after a transfer shows
-only its id and sealing. A grant lives while the structured operation that lends it runs, and
-that operation is the lending tab's own evaluation — the tab is busy until the lease has
-returned — so a lease is watched from another tab, under diagnostics. A connection task is an
-independent child, which no plan with requests reaches (ADR-013), so the session holds no lease
-of its own.
+`OwnedRegion` and every `SharedRegion` an evaluation answers — evaluate `OwnedRegion create` or
+`SharedRegion create`, or a doit whose last statement is a region, and it is kept; any other value
+is not — at most 16 of both kinds together, the oldest dropped; a reload is a new connection and
+starts with none. Region 0, the boot shared region of `#globals` instances and class-side cells,
+has no `SharedRegion` and is never listed (ADR-019 J.8). The kept regions are shown in two groups,
+each with a sentence saying what such a region is and who may use it, one card per region, newest
+first:
+
+- **Owned regions** (§4.12): the session's task created them and owns them — the owner allocates
+  into one, reads and writes its objects, registers subregions and ranges and lends them to
+  structured children, and no other execution accesses it but under such a borrow — so the task
+  inspects them through the ordinary owner-only protocol: each card shows the region's id,
+  whether a transfer unit seals it, its registrations (§4.13: subregions, ranges with their first
+  slot, length and target class, unions with their number of parts, each with its validity) and
+  the ordinary grants lent from it now (mode, footprint kind, holder pid, state — `OwnedRegion >>
+  grants`). A region that belongs to another domain after a transfer shows only its id and
+  sealing.
+- **Shared regions** (§4.14.5): a shared region of ordinary objects is shared by every execution:
+  whoever holds the `SharedRegion` may allocate into it (`allocateDuring:`), and every execution
+  holding a reference to one of its objects may read and write the object's slots through its
+  methods — each read and each write one shared access, linearizable on its own and atomic with
+  others only inside `Transaction atomic:`, a store taking only values admissible for repeated
+  sharing — unless a borrow suspends the access. Only its manager — the process that created it,
+  or the actor whose turn did — holds its management capability (`control`): it registers
+  subregions and ranges of the region's objects and lends them, and it alone inspects them. A
+  region the session's task manages — it created it in this tab — shows its id, that it is never
+  sealed, its registrations and the ordinary grants its manager lends from it now (`SharedRegion
+  >> grants`), read through the management capability as an owned region's are read through its
+  owner. A region the session only holds — another process created it and handed it over, through
+  a global or a future's value — shows only what any holder may know: that it is a shared region
+  managed elsewhere, without id, registrations or grants.
+
+This is §4.16.7's second treatment — the ordinary authority state, reported without claiming that
+an access is available now: no transaction in progress is shown here — a transaction's tentative
+allocations and writes in a shared region included — and no transaction-local grant (M6). A grant
+lives while the structured operation that lends it runs, and that operation is the lending tab's
+own evaluation — for a shared region its manager's — so the tab is busy until the lease has
+returned and its session answers nothing meanwhile: a lease is watched from another tab, under
+diagnostics. A connection task is an independent child, which no plan with requests reaches
+(ADR-013), so the session holds no lease of its own.
 
 **Leases**, **Structured operations** and **Counts** (badge *diagnostics*, `diag.grants`):
 `RuntimeDiagnostics leases` across the whole image — every live lease with its kind (`exclusive`,
@@ -223,7 +249,9 @@ with its kind, state, owner (pid and name), positions, unsettled members and whe
 cancelled; and the counts of `ledgerCounts` that bound them (live leases, lease capacity,
 temporary footprints, live structured operations, aggregate capacity, live regions). Counts and
 pids only, never contents (§31); at most 50 records of each kind, the active leases and the open
-scopes first. A row held or owned by this connection's task is marked. Records are rendered
+scopes first. A lease over a shared region's subregion or range is listed among the rest, with
+the coverage an owned region's would have (`subtree`, `range`, `union`): its record does not name
+the region it covers. A row held or owned by this connection's task is marked. Records are rendered
 generically: a field the page does not know by name (one a later runtime appends, which the
 session answers as `field<n>`) gets a column of its own under that name, so WS-A8's allocation
 leases and temporary footprints appear without a change of the page.
@@ -378,7 +406,8 @@ cancels every connection task — this one included, so the socket closes right 
 and makes `manytalk serve` exit 0; a session that no listener actor serves (a test's) answers the
 error `unavailable`.
 
-The region and lease inspector (ADR-018 K; one logical and one diagnostic operation):
+The region and lease inspector (ADR-018 K, and since M5 ADR-019 J.9 for shared regions; one
+logical and one diagnostic operation):
 
 ```json
 { "id": 16, "op": "eval.evaluate", "args": { "source": "| region box items | region := OwnedRegion create. box := region allocateDuring: [ Array new: 4 ]. items := region allocateDuring: [ Array new: 8 ]. region registerSubregionContaining: { box }. region registerRangeOf: items from: 1 length: 4. region" } }
@@ -386,10 +415,25 @@ The region and lease inspector (ADR-018 K; one logical and one diagnostic operat
 
 { "id": 17, "op": "lifecycle.regions", "args": {} }
 { "id": 17, "result": { "kept": 1, "limit": 16,
-                        "regions": [ { "id": 12, "sealed": false, "owner": true,
+                        "regions": [ { "id": 12, "kind": "owned", "sealed": false, "owner": true,
                                        "registrations": [ { "kind": "subregion", "valid": true, "first": null, "length": null, "target": null, "parts": null },
                                                           { "kind": "range", "valid": true, "first": 1, "length": 4, "target": "Array", "parts": null } ],
                                        "grants": [] } ] } }
+
+{ "id": 20, "op": "eval.evaluate", "args": { "source": "| shared box | shared := SharedRegion create. box := shared allocateDuring: [ Array new: 4 ]. shared registerSubregionContaining: { box }. shared" } }
+{ "id": 20, "result": { "printString": "a SharedRegion", "className": "SharedRegion" } }
+
+{ "id": 21, "op": "eval.evaluate", "args": { "source": "[ SharedRegion create ] future value" } }
+{ "id": 21, "result": { "printString": "a SharedRegion", "className": "SharedRegion" } }
+
+{ "id": 22, "op": "lifecycle.regions", "args": {} }
+{ "id": 22, "result": { "kept": 3, "limit": 16,
+                        "regions": [ { "id": null, "kind": "shared", "sealed": false, "managed": false,
+                                       "registrations": null, "grants": null },
+                                     { "id": 31, "kind": "shared", "sealed": false, "managed": true,
+                                       "registrations": [ { "kind": "subregion", "valid": true, "first": null, "length": null, "target": null, "parts": null } ],
+                                       "grants": [] },
+                                     { "id": 12, "kind": "owned", "sealed": false, "owner": true, "registrations": [ … ], "grants": [] } ] } }
 
 { "id": 18, "op": "diag.grants", "args": { "limit": 50 } }
 { "id": 18, "result": { "leases": { "total": 1, "byKind": { "exclusive": 1 }, "byClass": { "ordinary": 1 }, "byState": { "active": 1 },
@@ -403,22 +447,35 @@ The region and lease inspector (ADR-018 K; one logical and one diagnostic operat
                                     "aggregatesCapacity": 4096, "regions": 31 } } }
 ```
 
-`lifecycle.regions` answers `{ kept, limit, regions: [{ id, sealed, owner, registrations, grants
-}] }` for the `OwnedRegion`s the session keeps — every one an `eval.evaluate` answered, at most
-`limit` (16), the newest first —: `id` the region's `RegionDescriptor >> regionId`, `sealed`
-whether a transfer unit seals it, `owner` whether the session's task still owns it (`false`, with
-`registrations` and `grants` `null`, once it belongs to another domain), `registrations` the valid
-registered footprints as `[{ kind, valid, first, length, target, parts }]` (`kind` `subregion`,
-`range` or `union`; `first`, `length` and `target` — the class name of the range's object — for a
-range, `parts` for a union, `null` otherwise) and `grants` the ordinary grants lent from the region
-now as `OwnedRegion >> grants` answers them, `[{ mode, footprintKind, holderPid, state }]` (`mode`
-`exclusive` or `readOnly`, `footprintKind` `subregion`, `range`, `union`, `region` or
-`sharedStorage`, `state` `active` or `returning`). `diag.grants` answers `{ leases, scopes,
+`lifecycle.regions` answers `{ kept, limit, regions }` for the regions the session keeps — every
+`OwnedRegion` and `SharedRegion` an `eval.evaluate` answered, at most `limit` (16) of both kinds
+together, the newest first —, each region with its `kind`. An owned region is `{ id, kind:
+"owned", sealed, owner, registrations, grants }`: `id` the region's `RegionDescriptor >>
+regionId`, `sealed` whether a transfer unit seals it, `owner` whether the session's task still
+owns it (`false`, with `registrations` and `grants` `null`, once it belongs to another domain),
+`registrations` the valid registered footprints as `[{ kind, valid, first, length, target, parts
+}]` (`kind` `subregion`, `range` or `union`; `first`, `length` and `target` — the class name of
+the range's object — for a range, `parts` for a union, `null` otherwise) and `grants` the ordinary
+grants lent from the region now as `OwnedRegion >> grants` answers them, `[{ mode, footprintKind,
+holderPid, state }]` (`mode` `exclusive` or `readOnly`, `footprintKind` `subregion`, `range`,
+`union`, `region` or `sharedStorage`, `state` `active` or `returning`). A shared region of ordinary
+objects (since M5; ADR-019 J.9) is `{ id, kind: "shared", sealed, managed, registrations, grants
+}`: `sealed` always `false` (a shared region never becomes a transfer unit), `managed` whether the
+session's task manages the region — `SharedRegion >> control` answers it the region's
+`RegionControl`, which it does for the process that created the region —, and for a managed region
+`id` (the descriptor its control names), `registrations` and `grants` as for an owned region, read
+through the management capability (`grants` is `SharedRegion >> grants`, footprint kind `region`
+for the whole region lent); for a region the task only holds, `managed` is `false` and `id`,
+`registrations` and `grants` are `null` — what any holder may know, the descriptor, the
+registrations and the grants being the manager's to inspect. No record carries an attempt, a
+tentative allocation or, from M6, a transaction-local grant. `diag.grants` answers `{ leases, scopes,
 ledger }`: `leases` the records of `RuntimeDiagnostics leases` — `{ total, byKind, byClass,
 byState, byCoverage, byDepth, maxDepth, records: [{ kind, class, state, holderPid, holderName,
 depth, coverage }] }`, the tallies over every live lease (`maxDepth` `null` without one),
 `holderName` the name `diag.processes` shows for the holder's pid (`null` for a process without a
-row, such as an invocation not started yet) —, `scopes` the rows of `RuntimeDiagnostics scopes` —
+row, such as an invocation not started yet); a lease over a shared region's footprint is among
+them, with the coverage an owned region's would have, its record not naming the region it covers
+—, `scopes` the rows of `RuntimeDiagnostics scopes` —
 `{ total, byKind, byState, unsettled, records: [{ kind, state, ownerPid, ownerName, positions,
 unsettled, cancelled }] }`, `kind` `scope`, `collect`, `do`, `collectTransfer`, `fold`,
 `fixedTree` or `associative`, `state` `open`, `settling`, `settled` or `exited`, `unsettled`
@@ -677,8 +734,10 @@ a line `stop` and the end of standard input when it is a pipe, and the `server.s
 from a WebSocket with standard input at `/dev/null`, which on its own stops nothing — each time
 the open WebSocket is closed, the port refuses connections afterwards, `manytalk serve: stopped`
 is on standard error and the exit status is 0. Since M4 it checks the region and lease inspector
-too: `lifecycle.regions` describes the region one WebSocket's evaluation answered (both
-registrations, nothing lent), and `diag.grants`, asked from a second WebSocket while the first
+too: `lifecycle.regions` describes the region one WebSocket's evaluation answered (its kind, both
+registrations, nothing lent) — and since M5 a shared region beside it, managed, and on a second
+WebSocket a shared region a future created, held without managing it, with no id —, and
+`diag.grants`, asked from a second WebSocket while the first
 one's evaluation holds a task scope open, lists that scope with the first connection's task as
 its owner and one unsettled member — and no longer once the evaluation has answered. Since M5 it
 checks the provisional attempts: while one WebSocket's evaluation holds a transaction at a
@@ -700,7 +759,12 @@ listed with its eight fields and its process marked, the bound with the oldest t
 nothing of it under `lifecycle.*` — and the access edges of `diag.waitChains`: a task waiting in
 `awaitAt:put:` under a child's read-only borrow, and a transaction waiting at its retry point,
 each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter
-answered first.
+answered first — and the shared regions under `lifecycle.regions` (ADR-019 J.9): one the
+session's task created, kept beside an owned region and described as its manager sees it, the
+grant listed while a scope's child borrows its subregion; one another process created, described
+as any holder sees it; the bound both kinds share; nothing of a transaction held over a shared
+region's objects; and `diag.grants` listing a read-only lease over a shared region's range with
+its holder.
 
 ### In a real browser
 
@@ -758,9 +822,26 @@ screenshot), the lease gone while the scope lives, and both gone after the answe
 borrow requests arrived with ADR-018's round 2 (WS-F3.6), under which the lending doit answers
 `'lent and returned'` on both executors; an image before it refuses the doit (`refused:
 InvalidCapture`), and the check says so (`regions.complete` false,
-`regions.lease.reason`) and watches a plain scope whose child holds instead. `regions.ok`
-summarises the checks that ran. The attempts check (`--attempts`, ADR-019 N and I.4) opens two
-tabs too. The first starts a doit that installs a `ScheduleScript` and runs a transaction, in a
+`regions.lease.reason`) and watches a plain scope whose child holds instead. Since M5 the
+synthetic answers include a shared region its connection manages, lending one grant, one it only
+holds and a region of a kind the page does not know, each found in its kind's group, and a
+shared-region leg follows (ADR-019 J.9, `regions.shared`): the first tab evaluates a doit that
+creates a `SharedRegion`, allocates two objects into it, registers a subregion and a range and
+binds the region to a global `SharedRegionCheck<n>`, and finds it under *lifecycle* among the
+shared regions, apart from the owned one — managed, with its id and both registrations, nothing
+lent (`build/regions-shared.png`); the second tab evaluates the global and keeps the same region
+as any holder sees it, managed elsewhere, without id (`build/regions-shared-held.png`); then the
+first tab lends the subregion exclusively to a scope's child for four seconds, and the second tab
+finds the lease under *diagnostics* with its holder (`build/regions-shared-lease.png`). The
+lending tab's session answers no request while its evaluation runs, so the doit itself takes the
+session's lifecycle description of the region while the child holds — `ToolSession >>
+regionsDescription` in the manager's task, which is what `lifecycle.regions` answers — and
+answers it as JSON: the check finds the grant there with the holder pid the diagnostics showed,
+renders that answer through the first tab's view, the grant row in the shared region's card
+(`build/regions-shared-lent.png`), and refreshes for real once the lease has returned, nothing
+lent. The global stays bound and shared regions do not retire in M5: a throw-away server.
+`regions.ok` summarises the checks that ran. The attempts check (`--attempts`, ADR-019 N and
+I.4) opens two tabs too. The first starts a doit that installs a `ScheduleScript` and runs a transaction, in a
 future named `attempt <n>`, whose body writes a `SharedStorage` cell and arrives at a checkpoint
 the script holds until a second checkpoint has been arrived at; the second tab refreshes its
 Processes view until the attempt is listed under *Provisional attempts* (badge *diagnostics*:

@@ -242,6 +242,16 @@ The well-known classes after `ScopeStateError` (72): `TransactionFailure` (73), 
 a protocol object, boundary-shareable (§4.14.5: "a boundary-shareable capability to allocate into
 it"); the `RegionControl` it holds is owner-bound and answered to the manager only (J.1).
 
+*Amended by WS-A9.4 (authority structures; no heap or image layout change).* The region record
+(`mt_authority::tables`' `RegionEntry`) gains `manager: Option<Principal>` — the creating process,
+or its actor during a turn, for a shared region of ordinary objects; `None` for every other region,
+region 0 included — which `AuthorityTables::manages` asks wherever an owned region's operations ask
+for the owner (J.1, J.6). The tables gain a lock-free filter of the shared regions' tags
+(`SharedTagFilter`, 16384 bits, shared with `SharedTables`; J.3 as built). `AuthorityContext`
+gains `sh_epoch: u64` and `SharedTables` the session's shared epoch, an `AtomicU64` beside the
+count of live shared regions (J.6 as built). No image records any of them: a save refuses while a
+shared region lives (J.8).
+
 **A.3 Fault operations** (`FaultOperation`): `AttemptEntry` (`#attemptEntry`, the reservation at
 entry, L.7), `FailureReconstruct` (`#failureReconstruct`, the reconstruction after rollback; the
 encoder keeps `FailureEncode`), `SharedRegionCreate` (`#sharedRegionCreate`).
@@ -1342,7 +1352,12 @@ suspends everyone else, a read-only grant admits every read and suspends every w
 ordinary versioned writes outside an attempt, redo entries inside its own (C.2) — so every write
 during the grant advances a stripe, and a return needs neither a stop nor a version change. The
 region and its objects never become a transfer unit or owned storage (§4.14.5):
-`transferUnitDefine` refuses them.
+`transferUnitDefine` refuses them. *As built (WS-A9.4):* the round is a world stop the installing
+process leads (`Interpreter::install_in_round`), with the install and the flush inside it; the
+round also advances a shared epoch that every context compares before it probes `cache_sh`,
+because a worker that parks through the round inside an allocation's collection request flushes
+no cache; and a commit checks its shared-region writes against the grants (implementation notes,
+WS-A9.4).
 
 **J.7 Transactions.** Creating a shared region is refused inside an attempt (H.2); allocating into
 one is tentative (C.6): the attempt's chunks carry the region's tag and a discard takes the objects
@@ -1855,10 +1870,12 @@ MT_RESULTS=build/rust.json cargo test -p mt-conformance --test ledger_rows --tes
     --filter TaskScopeTest --filter ParallelCollectionTest --filter ReductionTest \
     --filter StructuredPlanTest --filter StructuredTurnTest --filter CapturePlanTest \
     --filter TransactionTest --filter TransactionLitmusTest --filter SharedRegionTest \
-    --filter AwaitAccessTest --coverage -o build/results-soak.json
+    --filter AwaitAccessTest --filter TransactionFailureTest --filter SharedDictionaryTest \
+    --filter SharedQueueTest --coverage -o build/results-soak.json
 ./target/fi/release/manytalk test --parallel --seeds 1..1000 --filter Conformance-Exhaustion \
     --filter ExportProjectionTest --filter ActorTest --filter Example29 \
-    --coverage -o build/results-fi-soak.json
+    --filter TransactionFailureTest --filter TaskScopeTest --filter ParallelCollectionTest \
+    --filter StructuredPlanTest --coverage -o build/results-fi-soak.json
 MT_RESULTS=build/results-soak.json MT_SOAK_SEEDS=1000 cargo test -p mt-conformance \
     --test ledger_rows --test lease_rows --test tx_rows
 # 4. Both executors, every row of stages 1 to 5 (227 with D33), every test over 1000 seeds
@@ -1877,6 +1894,16 @@ interleaving); the new tests run under `MANYTALK_GC_STRESS` in both executors
 before their stream merges. **M5's exit** is this gate, `manytalk test --parallel --timeout 120`
 with the counts of `manytalk test`, the browser checks including `--attempts`, and D.1's, D.8's and
 D.9's measurements recorded.
+
+*Amended at the merge of WS-D5's round 2 (2026-10-21):* step 3's soak adds
+`TransactionFailureTest`, `SharedDictionaryTest` and `SharedQueueTest`, and the fault-injection
+soak `TransactionFailureTest` with M4's `TaskScopeTest`, `ParallelCollectionTest` and
+`StructuredPlanTest`, whose injection tests no earlier soak ran in that build. The gate is one
+command, `scripts/stage5-gate.sh --seeds 1000` (docs/conformance.md "The stage-5 gate"): it builds
+the release binaries and a fresh image, runs the steps above with the exit tests, the interleaving
+rows and the checks before step 4, each under a wall-clock limit, and ingests last, writing the
+matrix only when every step before it passed; `tools/tests/test_stage5_gate.py` keeps its
+selections covering every row's test.
 
 ### R. Streams, rounds and slices
 
@@ -3491,3 +3518,380 @@ with `TransactionTest` and `TransactionLitmusTest` over 100 reference seeds (132
 failing); the release runs of `transactions`, `executor`, `transaction_export`, `local_grants`,
 `tx_stress`, `shared_cells`, `tx_rows` and `tx_grants` green. No row changes status; 33 of the 39
 stage-5 rows pass, the six left waiting for WS-A9.4.
+
+## Implementation notes (WS-A9.4, 2026-10-21)
+
+Slice WS-A9.4 builds J, shared regions of ordinary objects. `SharedRegion create`
+(`sharedRegionCreate`) passes the fault hook and `#sharedRegionCreateBeforeAcceptance`, creates a
+region of `Domain::Shared` whose record names its manager (A.2 as amended) and answers A.2's
+`SharedRegion`, made in the process's default domain; the gate refuses it inside a transaction.
+`control` answers the manager its `RegionControl`, whose operations — and the whole-region
+footprint, the grants and their inspection, `SharedRegion >> grants` reusing `regionGrants` — ask
+`AuthorityTables::manages` where an owned region's ask for the owner. `allocateDuring:` selects the
+region through `AllocationDomain select:during:` for any holder (J.2). The grant table answers
+`Verdict::Shared { cached }`: cached while no grant covers the subdivision, decided per access
+while one does — an exclusive grant admits its holder and delegates, a read-only one every read,
+and every other access is `AccessSuspended`, a shared region's authority being present for everyone
+(I.1). The barrier's dispatch answers `Admit::{Owned, Shared}`, probing `cache_sh` in its cold miss
+path; the slot, byte and word accessors route a shared admission to the mode as region 0's
+(`read_bytes` answers a `Cow`, a copy read unit by unit for shared storage), and a store is
+validated with `Recipient::Shared` before the mode writes (J.4). Inside an attempt an allocation in
+a selected shared region is the attempt's own (J.7), and a runtime store on the program's behalf
+into another shared region's object is refused like a region-0 one (`REGION_ZERO_OWNED_STORE`,
+reworded for all shared storage). A save refuses while a shared region lives (J.8).
+
+Where the record left room:
+
+- **J.6's round** is `Interpreter::install_in_round`: the installing process flushes, leads a world
+  stop, installs under the tables' write lock — a retag rewrites headers through the stopped heap —,
+  advances the shared epoch and flushes every process the scheduler holds
+  (`flush_every_cache_in_round`), releases, flushes again. `install_borrows`, a plan's
+  `install_requests` and the sequential regrant keep that order inline for shared regions; owned
+  regions keep ADR-018 B.3's. A unit test fails for the install before the round, after it, the
+  flush after the release and a round without the epoch's advance.
+- **The shared epoch** (added): a worker that parks through a round inside an allocation's
+  collection request (`Heap::lead`) or inside its own `stop_world` flushes no authority cache — only
+  the executor's safepoint does — and its running process is not one the scheduler holds, so no
+  flush of the round reaches it. The round advances `SharedTables::shared_epoch`, and the barrier's
+  miss path and `resolve_object` empty a context's `cache_sh` when its `sh_epoch` is older
+  (`AuthorityContext::sync_shared`): one atomic load and a compare, on the shared path only. The
+  same gap is open for WS-A9.3's transaction-local grants (`establish_local_grant` flushes the
+  parked processes inside its stop, with no epoch) and harmless for owned regions (ADR-018 B.3).
+- **The commit's check** (D.5 step 1 for J.6): a stripe has no `Granted` state for `Tx::lock` to
+  meet, so `commit_attempt` asks `shared_writes_admitted` for every buffered write of a shared
+  region's object before the commit's allocation-free step, answering `Conflict::AuthorityChanged`;
+  the retry meets the grant at the access (I.3). Kept outside `tm.rs`; no round falls between the
+  check and the write-back, since no step contains one.
+- **Allocation under a shared selection**: an exception and a value's construction storage go to
+  the process's own domain (`Interpreter::instance_tag`), and so do the children of a structured
+  operation started while the region is selected (`children_default` ignores the selection).
+- **`resolve_object`'s callers** (J.3's audit): `shallowCopy` copies a shared object slot by slot
+  through the process's mode; the string builder reads a shared builder's slots through the mode,
+  copies a shared buffer unit by unit and appends through `write_shared_byte_trusted`, a grown
+  buffer allocated in the current selection (`BoundaryViolation` when the shared builder could not
+  hold it); the text primitives' byte reads copy shared bytes unit by unit; value completion of
+  construction storage in a shared region runs inside a world stop outside attempts (defensive:
+  the kernel's protocols allocate construction storage in the home region under a shared
+  selection, and `ValueObject >> shallowCopy` answers the receiver); the host's
+  graph reads refuse a shared region's object (the primitive fails) and its byte arguments are
+  copied through `Plain`; `arrayAsReadOnlyCopy` reads per slot; the failure encoder and the
+  projections read every projected slot and byte through `Encoder::field`, `bytes_of` and
+  `occupied`; `basicResize:` refuses a shared region's object and `transferUnitDefine` the region.
+- `AccessMode::write_owned`, `write_owned_slot_trusted` and `write_owned_byte_trusted` take the
+  tables, to tell a shared region's tag. That test (`SharedTables::is_shared_tag`), which the
+  trusted accessors, the bulk primitives and an attempt's owned writes make without a context,
+  consults a lock-free filter of the shared regions' tags (`tag mod 16384`, set under the write lock
+  before any object carries the tag, never cleared) and takes the tables' read lock only for a tag
+  the filter may hold, so a session's paths stay one load per check once shared regions live.
+- **J.8** refuses when a shared region's record lives (`SharedTables::has_shared_regions`), in
+  `manytalk build`, whether or not an object of it survives: regions never retire in M5.
+- The park serves bytecode accesses to shared regions' objects unchanged; `mark_pending_external`
+  stays where WS-A9.3 put it; no transaction-local grant over a shared region enters `tx_grants`
+  (J.7 stages grants in attempts until M6).
+
+For WS-X1.2: every projected slot and byte goes through `Encoder::field` and `bytes_of`, which
+read shared locations in the process's mode already; owner-only storage stays a plain load there,
+the one place to make it a read in the attempt's view. For WS-E6.2: `AuthorityTables::is_shared_region`
+and `manager_of` tell the shared regions and their managers in the region table (no iterator was
+added), `SharedRegion >> descriptor` names one, and `regionGrants` lists its ordinary grants. For
+M6: a transaction-local grant over a shared region must be installed in a round with the epoch's
+advance, and the commit's check answers a write it coordinates with as `AuthorityChanged`.
+
+At the merge (integrator), with `main` unmoved since the slice's base (3fa0e4f; no conflicts):
+`scripts/check.sh` green; 1106 SUnit tests, 1070 passing and 36 skipped, under each executor in
+release and in debug builds, and 1106, all passing, in the fault-injection build under each
+executor; `SharedRegionTest`, `ConformanceSharedRegionTest` and the litmus suites under
+`MANYTALK_GC_STRESS=7` in debug builds of both executors (45 tests each, none failing); the
+transaction, schema, safe-callable, shared-access, transfer, example and shared-collection tests
+with `TransactionTest`, `TransactionLitmusTest`, `TransactionFailureTest`, `SharedCellLitmusTest`,
+`AwaitAccessTest`, `HandOverTest` and `SharedRegionTest` over 100 parallel seeds (283 tests, none
+failing) and the transaction, shared-access and transfer packages with the transaction and
+shared-region suites over 100 reference seeds (159 tests, none failing); the release runs of
+`transactions`, `executor`, `transaction_export`, `local_grants`, `tx_stress`, `shared_cells`,
+`tx_rows` and `tx_grants` green; the stage-4 gate's 188 rows passing. Six rows become passing —
+F-34.3-224 to F-34.3-228 and R-3.4.1-01 —, so **all 39 stage-5 rows pass** under both executors
+(the stage-5 dry gate: 227 rows of stages 1 to 5); the 1000-seed gate (Q.6) waits for round 2's
+last slices. Recorded for WS-D5's round 2: shared regions never retire in M5, so a long soak's
+region table grows with every seed and the filter of shared tags fills.
+
+## Implementation notes (WS-X1.2, 2026-10-21)
+
+Slice WS-X1.2 proves and finishes L.3's reads in the attempt's view, which WS-A9.4's audit of
+`resolve_object`'s callers had routed: every read of a shared location the failure export makes —
+a field of a region-0 or shared region's exception or cause, a slot, 64-bit unit or table entry of
+an object a projection describes — goes through `Encoder::field` or `Encoder::bytes_of`, which ask
+`mt_authority::shares` and read through the process's mode built over `Process.attempt`
+(`rt_shared_slot`, and `rt_shared_bytes`, both now answering the mode's `ModeFault` as the mode gave
+it); owner-only storage is read plainly. **The mode at the export points**: the abort boundary
+exports before the rollback with the record in place (`abort_crossing`), and a `FailureDescription
+of:` inside an attempt runs in it — the attempt's view, its own redo first, every other read a
+read-set entry, an extension revalidating the rest —; a settlement exports after
+`end_attempt_at_settlement` (B.7) and ordinary execution has no record — `Plain`, the committed
+values. **The retry**: a read that cannot be made consistent marks the export a retry
+(`failure::refused`), after which the encoder reads and builds nothing (`Encoder::field` answers
+`None`, `encode_one` stops before its next field and builds no description); `encode` answers
+`Encoded::Retry`, `mt_tx::export` `Export::Retry`, the boundary retries through WS-T1.2's
+transition, and the first attempt delivers nothing — no description, no minimal record — while the
+next attempt's export delivers. The code-epoch comparison stays first (B.10). **References** read
+out of a shared location, possibly out of the redo buffer, meet `Recipient::AbortBoundary`'s
+verdicts like every other: one into the chunks violates a `#survivingReference` field — the delivery
+descriptive, the field omitted (F-34.3-180's shape) — and is described by a projection; one from
+before the attempt keeps its identity, and the shared slot it was read from shows its pre-attempt
+value after the rollback, which drops the redo entry.
+
+The projection sites (T1.4's eleven, resolved; `projection.rs`'s module documentation lists them):
+through the mode for a region-0 or shared region's object and plainly for owner-only storage —
+`declared_fields`, `encoded_elements`, `occupied`, the kernel layouts' `slot_of` (an
+`OrderedCollection`'s `array`, `firstIndex` and `lastIndex`, a `Set`'s and a `Dictionary`'s `array`,
+a `StringBuilder`'s `buffer`, `byteCount` and `characterCount`, a stream's `collection`, `position`
+and `readLimit`), a dictionary's entries and its associations' `key` and `value`, a builder's and a
+`ByteBuffer`'s bytes (`bytes_of`) —; untracked (C.9) — a class's `EXPORT_PROJECTION` and
+`SUPERCLASS`, a projection's fields, limits and kernel kind, instance-variable names, headers and
+completed values. The producer's authority check (`readable`) reads no location.
+
+Where the record left room:
+
+- **A hold that outlasted the wait budget** (D.6's `CellError::Locked`: only a holder whose thread
+  the operating system starved for the whole budget, or a corrupt image) retries the attempt inside
+  one, like a failed extension, the retry point backing off before the next attempt reads again;
+  outside an attempt, where nothing can retry, the field reads as unreadable — a violation that
+  makes the delivery descriptive, or a projection's `#unreadable` —, where both were the fatal
+  `VmError::Layout("slot read")` before. `Bounds` and `Corrupt` stay layout errors. The barrier's
+  bytecode and primitive reads still answer `NoSuchSlot` for such a hold (WS-T2's and WS-A9's
+  files).
+- **The export stops at its first unkeepable read** — no further shared read, which would act on a
+  view the attempt cannot keep (B.9), and no description built —, a refinement L.3 does not state.
+- **`FailureDescription of:` inside an attempt** reads in the attempt's view too and its reads join
+  the read set; L.3 speaks of the abort boundary, but the primitive is part of the attempt's
+  execution, and WS-X1.1's `prim_encode` already retries the attempt on `Encoded::Retry`.
+- **The producer's authority check** joins no read set (§16.7.2: authority is not snapshot data),
+  and an object a grant coordinates or suspends is described `#unreadable` rather than waited for,
+  as WS-A9.3 left it.
+- **Region-0 and shared-region exceptions.** A region-0 exception exists only when the boot process
+  allocates one (a class-side `initialize`: the fixture `TransactionRegionZeroFailure`). A shared
+  region's exception object cannot be made by the corpus (J.2 as built: an exception allocated under
+  a shared selection goes to the process's own domain) nor signalled (`begin_signal` refuses to
+  store a `Context` into a shared region's object), so it reaches the encoder only through
+  `FailureDescription of:` or as a cause; `transaction_export.rs` retags one into a region to cover
+  `Encoder::field` over it.
+- **Examples 16–19** read no projection and no shared location; they run unchanged, and their
+  narratives need no sentence about projections.
+
+For M6: a closed child's export reads in the child's view the same way, its `Process.attempt` being
+the child's, and the witness validation L.3's validity bullet adds before the export finds the
+export's reads in the read set already. The reservation armed by an export that then retries keeps
+the retried attempt's tag and origin until the next export arms it again.
+
+**Verification.** `scripts/check.sh` green; 1112 SUnit tests, 1076 passing and 36 skipped, under
+each executor with identical per-test outcomes (base 7231293: 1106, 1070, 36), the six new tests the
+only change, and 1112, all passing, in the fault-injection build under each executor (base 1106);
+the new tests under `MANYTALK_GC_STRESS` 7 (seeds 1..3) and 1 in debug builds of both executors;
+the new tests with `ExportProjectionTest`, `TransactionFailureTest`,
+`ConformanceTransactionExportTest` (F-34.3-055 to F-34.3-057, F-34.3-180, F-34.3-181, F-34.3-187),
+`ConformanceTransactionalCallableTest` (F-34.3-156) and the examples 16 to 19 over 100 parallel and
+100 reference seeds, the scripted ones over reference seeds 1..300, and `Conformance-Exhaustion`,
+`Example29` and `Conformance-Schemas` over 100 parallel seeds of the fault-injection build, no seed
+failing; the release runs of `tx_stress`, `shared_cells`, `tx_rows`, `tx_grants`, `transactions`,
+`executor`, `transaction_export` and `mt-facilities`' tests green. Each new test was checked against
+a source edit removing its mechanism: the shared reads made plainly, or in `Plain`'s view inside an
+attempt (every new test fails); a failed extension read as unreadable (the retry tests, SUnit and
+Rust, and `refused`'s unit test); the boundary delivering instead of retrying (the scripted SUnit
+retries and the executor-level ones); the early stop removed
+(`the_export_reads_nothing_after_a_read_it_cannot_keep`); a hold beyond the wait budget unreadable
+inside an attempt (`refused`'s unit test). No row changes status.
+
+At the merge (integrator), with `main` unmoved since the slice's base (7231293; no conflicts), on
+a machine loaded by WS-D5's stress runs (load average 12 to 23): `scripts/check.sh` green; 1112
+SUnit tests, 1076 passing and 36 skipped, under each executor in release and in debug builds, and
+1112, all passing, in the fault-injection build under each executor; `ExportProjectionTest`,
+`TransactionFailureTest` and `ConformanceTransactionExportTest` under `MANYTALK_GC_STRESS=7` in
+debug builds of both executors (34 tests, 4 skipped, none failing); the transaction, schema,
+safe-callable, shared-access, transfer, example and shared-collection tests with the transaction,
+litmus, shared-region and projection suites over 100 parallel seeds (302 tests, none failing) and
+over 100 reference seeds (187 tests, none failing); the release runs of `transactions`,
+`executor`, `transaction_export`, `local_grants`, `mt-facilities`' tests, `tx_stress`,
+`shared_cells`, `tx_rows` and `tx_grants` green; the stage-4 gate's 188 rows and all 39 stage-5
+rows passing. No row changes status. The reservation that a retried export leaves armed with the
+retried attempt's tag and origin is harmless in M5 — every later export arms it again before a
+delivery reads it — and is recorded for M6's nested boundaries.
+
+## Implementation notes (WS-E6.2, 2026-10-21)
+
+Slice WS-E6.2 builds J.9 and the rest of N's web-tool part in `corpus/Web-Tools`, `web/` and
+`tools/browser_check.py`; it adds no primitive and changes no runtime file. The protocol's details
+are ADR-008's notes "M5, shared regions in the region inspector": `lifecycle.regions` keeps a
+`SharedRegion` an evaluation answers in the bound it shares with the owned regions, every region
+gains `kind`, and a shared region answers `managed` — whether `control` answers the session's task
+— with, for a managed region, its id, registrations and ordinary grants read through the
+management capability (`control descriptor`, `control registeredFootprints`, `SharedRegion >>
+grants`), and for a region the task only holds nothing beyond what any holder may know; no record
+carries an attempt, a tentative allocation or a transaction-local grant, and region 0, having no
+`SharedRegion`, is never kept (J.8). `diag.grants` reads a lease over a shared region as any other;
+the Regions view groups owned and shared regions and says who may allocate, read and write.
+
+What WS-A9.4 left sufficed: the session asks `control` itself, so neither `is_shared_region` nor
+`manager_of` was needed. Left open for WS-A9, the view working without either: a lease record
+(`leasesSnapshot`) names neither the region it covers nor whether it is shared, so `diag.grants`
+cannot mark a shared region's lease; and a holder that does not manage a shared region cannot read
+its id (`SharedRegion >> descriptor` goes through `control`), although a descriptor grants nothing
+(§4.11.2). A shared region's live grant shows under `lifecycle.regions` only in principle, as an
+owned region's does (ADR-008's M4 notes): only the manager lends, in its own tab's evaluation, during
+which that session answers nothing, so `ToolSessionTest` reads the description from the lending
+process and the browser check from inside the lending doit.
+
+**Verification.** `scripts/check.sh` green; 1111 SUnit tests, 1075 passing and 36 skipped, under
+each executor with identical per-test outcomes (base 7231293: 1106, 1070, 36): five new
+`ToolSessionTest` tests and an owned region's `kind` asserted in one more; `ToolSessionTest` over
+300 reference and 300 parallel seeds; the five under `MANYTALK_GC_STRESS=7` in debug builds of both
+executors (20 seeds); `cargo test --release -p manytalk --test serve` with the shared regions on
+two sockets; `tools/browser_check.py` single, `--two-tabs`, `--actor-cycle`, `--regions` (with its
+shared leg) and `--attempts` against a throw-away server, every `ok` true. No row changes status.
+
+At the merge (integrator), after WS-X1.2 (b8a7a33; conflicts in `CHANGELOG.md`, `docs/roadmap.md`
+and these notes, both sides kept): `scripts/check.sh` green; 1117 SUnit tests, 1081 passing and
+36 skipped, under each executor in release and in debug builds, and 1117, all passing, in the
+fault-injection build under each executor; `ToolSessionTest` and the `Web-` packages over 100
+parallel and 100 reference seeds (119 tests, none failing); `ToolSessionTest` under
+`MANYTALK_GC_STRESS=7` in debug builds, 38 passing under the reference executor and, with
+`--timeout 120`, under the parallel one — at its default of 10 s a test there timed out at load
+16 to 26, and a timed-out test's process still running slowed the ones after it (10 timeouts and
+one assertion over the processes listing); the transaction and shared-access soak over 20
+parallel seeds (302 tests, none failing); `cargo test --release -p manytalk --test serve` green;
+the stage-4 gate's 188 rows and all 39 stage-5 rows passing. No row changes status. The browser
+checks were the slice's, against its base, and are run again at the gate. The server's exit with
+a deadlock report that the slice observed once after `--actor-cycle` goes to fix slice WS-K4.
+
+## Implementation notes (WS-D5 round 2, 2026-10-21)
+
+WS-D5's round 2 (R, "Round 2") makes sure every stage-5 row is green under both executors, under
+`MANYTALK_GC_STRESS` and over many seeds, ahead of the integrator's 1000-seed gate, on `main` at
+7231293, where all 39 rows pass since WS-A9.4. It changes no runtime file and no test's
+assertion: it reviews the plan's ambiguities against what the slices built, brings
+docs/conformance.md's "Stage 5 plan" to its final form, and writes Q.6 as one command,
+`scripts/stage5-gate.sh`, with `tools/tests/test_stage5_gate.py` checking its selections. Every
+run below was made on the 16-core machine while two other streams built and tested on it (load 3
+to 22).
+
+**The rows.** The whole suite is 1106 tests, 1070 passing and 36 skipped (`needs feature
+fault-injection`), under each executor with identical per-test outcomes, and all 1106 pass in the
+fault-injection build under each executor. Q.6's steps 1, 2 and 4 as written, with step 3's soaks
+over 100 seeds — the soak selection, 723 tests with the three suites added below, in 105 s under
+15 workers with a peak resident size of 123 MB; the fault-injection build's 157 tests in 11 s;
+the Rust rows with `MT_SOAK_SEEDS=100` — answer `stage gate 5 passed: all 227 row(s) passing` and
+`soak gate passed` at `--require-mode reference,parallel --require-soak 100`, and `--stage 4` all
+188 rows; nothing was ingested (the integrator records the statuses at the gate). The script ran
+end to end at two seeds as a dry run.
+
+**Stress.** The 208 tests of the stage-5 rows and of M5's runtime suites — the conformance
+packages' stage-5 tests and F-34.3-017's two legs, the examples 16 to 19, `TransactionTest`,
+`TransactionLitmusTest`, `SharedRegionTest`, `AwaitAccessTest`, `HandOverTest`'s attempt case,
+`SharedCellLitmusTest`, and `TransactionFailureTest`, `SharedDictionaryTest` and `SharedQueueTest` —
+pass under `MANYTALK_GC_STRESS=7` in debug builds of both executors (202 passing, the 6 injection
+tests skipped; 264 s and 293 s) and under `MANYTALK_GC_STRESS=1` (the reference executor 1691 s;
+the parallel one with 15 workers through `SharedDictionaryTest`'s first seven tests and with four
+for the remaining Kernel suites, 118 tests in 1211 s with `--timeout 1200`: at stress 1 a world stop
+at every allocation of 15 workers spent 10 732 s of system time in 1095 s); the fault-injection rows and
+`TransactionFailureTest`'s injection tests (12) pass under both stresses in a debug
+fault-injection build of each executor. Over reference seeds 1..300 the interleaving packages' 53
+tests pass, and the 208 tests too; the fault-injection soak's 157 tests over 100 parallel seeds;
+the exit tests `tx_stress` (26), `shared_cells` (17) and `tx_grants` (14) 20 release runs in 20;
+the Rust rows in release over 100 soak seeds. Beyond the brief, to find what a 1000-seed gate would
+meet first: the 208 tests over 1000 parallel seeds (489 s) and the stage-5 injection tests with
+`TransactionFailureTest`'s over 1000 parallel seeds of the fault-injection build (12 tests, 11 s).
+
+**Failures and flakes.** No stage-5 test and no test of M5's suites failed or timed out at any seed,
+in either executor or build, so the round has no harness fix and no runtime report. One test
+outside them failed once, only under load: in `scripts/check.sh` on the merged tree (below), at a
+load of 30 to 57, `mt-interp`'s executor test
+`invocations_run_on_their_drivers_worker_and_leave_nothing_behind` (WS-A7's slice A7.3) asserted
+"every driver retired" with one driver left. A driver retires on its next step that finds nothing
+ready (ADR-018 G.1, `Scheduler::retire_driver`); the owner of the last collection can have its
+result before a worker steps the operation's last driver once more, and the test asserts
+`driver_count() == 0` at once — a worker the system deschedules in between leaves the count at 1.
+It passed 20 runs alone, 10 runs of the whole `executor` binary and 20 copies run four at a time
+(load 36), and `scripts/check.sh` passed when run again. Reported for its stream, not weakened:
+waiting for the count with the test's deadline, as `int_until` waits for the result, makes the
+assertion exact.
+
+**The selection.** Q.6 step 3's filters select every package that holds a stage-5 test
+(`Conformance-`, `Examples-ProgrammingModel`) and every Q.4 suite. Three M5 suites were missing
+and are added to the soak: `TransactionFailureTest` (X1's runtime suite, which WS-X1.2 extends with
+retries from a projection's read and surviving references), `SharedDictionaryTest` and
+`SharedQueueTest` (WS-C6.1's compound updates as transactions, with writers in parallel). The
+fault-injection soak adds `TransactionFailureTest` and M4's `TaskScopeTest`,
+`ParallelCollectionTest` and `StructuredPlanTest`, whose injection tests (3, 3, 3 and 2) no stage's
+soak ran in the fault-injection build. Q.6 step 3 should read so; the script carries it, and
+`tools/tests/test_stage5_gate.py` fails when a row's test of stages 1 to 5, a Q.4 suite or a class
+with an injection test falls outside the selections.
+
+**The soak's growth** (WS-A9.4's note). Every `SharedRegion create` keeps a region record, its
+root tag and its `RegionControl` for the session: the shared-region tests create 32 regions per
+seed (17 in `SharedRegionTest`, 5 in `ConformanceSharedRegionTest`, 9 litmus legs and
+F-34.3-017's leg), so a 1000-seed soak holds about 32 000, and the lock-free filter of shared tags
+(16 384 bits) is then mostly set. Measured with the release build, 15 workers: the shared-region
+tests (30) take 2.5 s over 100 seeds (peak 70 MB), 7.8 s over 300 (74 MB) and 25.7 s over 1000
+(80 MB) — linear in the seeds, about 330 bytes resident per region. What the filter costs falls on
+the tests that run after them (the soak runs test by test in name order, so the Kernel suites
+from `SharedRegionTest` on run with it mostly set): `TransactionTest` over 1000 seeds took 254 s and
+258 s alone and 270 s and 273 s after the shared-region tests' 1000 seeds (their own 26 s taken
+off; two pairs, in both orders) — 5 to 7 % more wall time and 30 to 50 s more system time, the
+tables' read lock that `is_shared_tag` takes for a tag the filter may hold. Only the Kernel suites
+after `SharedRegionTest` pay it, so the soak pays a few per cent, and its memory grows by the
+regions' few megabytes over the 123 MB it peaks at over 100 seeds. The gate needs nothing for
+it — no batches of seeds. For WS-A9: a
+long-lived session (a server whose application creates a shared region per request) keeps every
+region and loses the filter's fast path for good; retiring a shared region once nothing refers to
+its control or its objects, or a filter that is rebuilt as regions retire, would bound both.
+
+**The ambiguities.** Each of the plan's 25 entries now says "Settled" or "Open". Twenty are
+settled, each stating the stance the code takes and the slices' notes that say so — among them
+F-34.3-009's delivery point (WS-T1.2: a hold of the boundary frame is no cancellation point, the
+request delivered at `#atomicRetrying`), the tasks that write back the cell they read (D.5),
+F-34.3-010's `CannotReturn` leg (`mt-interp`'s
+`a_return_through_an_activation_the_abort_discarded_is_cannot_return`), F-34.3-180's collection
+assertion (B.7's session-wide debug assertion), F-34.3-198's export without revalidation
+(WS-X1.1), I.1's rule as WS-A9.1 reads it and R-3.4.1-01 completed by WS-A9.4. Five stay open:
+F-34.3-090's leg over a transaction-local grant, F-34.3-181's child-abort leg and the settlement of
+children under exhaustion (F-34.3-184, X-27.6.10-03) wait for M6's closed children; F-34.3-187's
+declaration route for an exception class waits for M7's code-modification protocol. No test skips
+with a slice's name (`grep -rn "needs WS-" corpus crates` finds nothing); the only skips are the
+injection tests' `needs feature fault-injection` in a build without the feature.
+
+**The gate script.** `scripts/stage5-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build]`
+(default 1000 seeds, `build/stage5-gate`): the release binaries, a fresh image passed to every run
+with `--image`, Q.6's steps with the selections above, each under a wall-clock limit in a process
+group of its own that is stopped whole when the limit passes (exit 124), each step's log, wall time
+and peak resident size; the exit tests, the interleaving rows over reference seeds 1..300 and the
+plan and matrix checks run before step 4, and the stage-5 ingestion — after stage 4's count as a
+dry run — writes the matrix only when every step before it passed. The Rust test binaries keep
+about 4 GB resident per test running, whatever the seeds (the rows 12.6 GB, the exit tests 61 GB at
+their peak), which the machine must have free.
+
+**After merging `main` at b8a7a33 (WS-X1.2).** The whole suite is 1112 tests, 1076 passing and 36
+skipped, under each executor with identical per-test outcomes, and all 1112 pass in the
+fault-injection build under each executor; `scripts/stage5-gate.sh --seeds 100 --dry-run` passed
+every step — the soak 729 tests in 111 s (peak 139 MB), the fault-injection soak 163 in 11 s, the
+Rust rows, the exit tests, the interleavings — with `stage gate 5 passed: all 227 row(s) passing`,
+the soak gate and stage 4's 188 rows; `scripts/check.sh` is green; the 227 stage-5 and M5-suite
+tests with `ExportProjectionTest` pass under `MANYTALK_GC_STRESS=7` with the reference executor
+(220 passing, 7 injection tests skipped), `ExportProjectionTest` and `TransactionFailureTest` with
+their injection tests under it with the parallel one in the fault-injection build (28), the 57
+export, abort-boundary, safe-callable, exhaustion and example tests under `MANYTALK_GC_STRESS=1`
+with the reference one in that build and over 1000 parallel seeds of it; the exit tests 20 release
+runs in 20. `ExportProjectionTest` is in both soaks' selections, as Q.6 had it.
+
+**For the integrator.** Q.6 step 3 as amended above; the gate is `scripts/stage5-gate.sh --seeds
+1000`, about 35 minutes on a quiet machine by these runs' rates — the soak about 18 (105 to 111 s
+per 100 seeds), the Rust rows' soak in the debug build about 11, the fault-injection soak 2.
+
+At the merge (integrator), after WS-E6.2 (deee47c; conflicts in `CHANGELOG.md`,
+`docs/roadmap.md` and these notes, both sides kept): Q.6 amended as the round asks (step 3's
+selections and the gate as one command); `scripts/check.sh` green, with `test_stage5_gate.py`;
+1117 SUnit tests, 1081 passing and 36 skipped, under each executor; `scripts/stage5-gate.sh
+--seeds 10 --dry-run` passing every step on the merged tree in under two minutes — the soak's
+729 tests and the fault-injection soak's 163 over 10 parallel seeds, the interleaving packages'
+53 over reference seeds 1..300, the exit tests, the plans, and the stage-4 (188) and stage-5 (227)
+gates. No row changes status. The load-only failure of the executor test that the round reported
+goes to fix slice WS-K4 with the server's deadlock exit; the shared regions' growth over a
+1000-seed soak needs no batching, and retiring unreachable shared regions (or a filter that can
+be rebuilt) is left for WS-A9 after M5.

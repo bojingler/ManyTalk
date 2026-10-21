@@ -3036,6 +3036,149 @@ operations `AttemptEntry`, `FailureReconstruct` and `SharedRegionCreate`. The wa
 the install step, the encoder's recipient and the non-resumable kind are the streams' (WS-A9,
 WS-T2, WS-X1).
 
+## Fix notes (WS-K4, M5): the server's spurious deadlock exit (2026-10-21)
+
+WS-E6.2 saw a throw-away `manytalk serve` exit on its own a few seconds after
+`tools/browser_check.py --actor-cycle`, with `manytalk serve: deadlock: …`, while its listener
+actor was alive and accepting (ADR-019 "Implementation notes (WS-E6.2)"). The check's doit leaves
+two actors in a request cycle that no turn can leave (§15.9.1), by design. A.1 reports such work
+parked for good only once nothing else can make progress, and `serve.rs` ends the server on a
+report while the listener lives, on the rule that the listener's turn then waits on a service
+operation. The rule held. The accounting under the report did not.
+
+### Cause
+
+A blocking-service operation completes on a thread of the pool (§27.1), which hands it over to
+the scheduler (B.3). `Scheduler::service_completed` removed the operation's registration first.
+Then it woke the process: the slot's transition to `Runnable`, then the push onto the run queue.
+Between the removal and the push, the operation was not pending (`pending_services`) and its
+process was not queued (`runnable_count`). And the reference executor's report skips a `Runnable`
+slot: its worker asks between its own steps, and the report took no other thread into account.
+
+The listener's accept completes every 250 ms, or at each connection. When it was the only
+operation pending, a report inside that window saw nothing runnable, nothing pending and the
+cycle's processes parked. It reported `deadlock: process 8 waiting on a future; process 9 waiting
+on a future; wait chains: actor 'cycleA' (turn 8) waits for #ask: to 'cycleB' (active, turn 9);
+…`, which names the cycle and not the listener. The report read the run queues before the
+services, which left a second form of the same gap: a whole handover between the two reads was
+seen by neither.
+
+The parallel executor's report treats a `Runnable` or `Running` slot as progress (A.2). That closed
+the main window there, but a narrow form remained. The confirming report could read a slot
+`Waiting` just before the wake's transition, and the wake could take its wait edge before the
+report locked the process. The report would then list it as `parked`.
+
+A served image is exposed only while some work is parked for good beside its listener: an
+evaluation's actor cycle, or a process waiting on a future nothing settles. Without such work the
+report finds nothing parked and returns `None`.
+
+### Evidence
+
+- **The scheduler.** `a_completion_handed_over_to_its_process_is_never_a_deadlock` holds the
+  wake between the transition and the push. The code before the fix reported `deadlock: process 2
+  waiting on a future` there. The stress form, a thread completing every operation the listener
+  registers, reported at its second round in 50 runs of 50. Each half of the fix is needed (20 to
+  50 runs of each variant):
+
+  | Variant | Held window | Stress |
+  |---|---|---|
+  | before the fix | fails | fails at round 2 |
+  | registration kept through the wake, run queues read first | passes | fails between rounds 2 and 1822 |
+  | services read first, registration removed first | fails | fails at round 2 to 4 |
+  | the fix | passes | passes |
+
+- **Servers, window widened.** A scratch build slept 3 ms on the pool thread between the
+  transition and the push (never committed). Before the fix, reference servers left with the cycle
+  exited with the report above: 3 of 4 within 60 s, after 10.3, 10.4 and 51.0 s, and 8 of 8 within
+  5 minutes, after 1.3 to 70.2 s. Under `--workers 2` none of 4 exited in 60 s. With the fix, none
+  of 12 exited under either executor (4 for 60 s and 8 for 5 minutes each). With a 10 ms sleep, the
+  new serve test (below) failed in 10 runs of 10 before the fix and passed in 10 of 10 with it.
+- **Servers, natural.** None of 16 reference and none of 8 parallel servers built before the fix
+  exited within 10 minutes with the cycle, at load 70 to 110 (32 busy loops beside them). None of 8
+  exited while serving about 25 requests a second each for 2 minutes. The window is the span of
+  one wake, about a microsecond or less, so the exit is rare, not impossible: one report inside it
+  ends the server.
+
+### Fix
+
+- **`Scheduler::service_completed`** removes the registration only after the wake, once the
+  process is queued (or, still running, has the wake remembered for its park). The operation stays
+  pending throughout its handover.
+- **`Scheduler::deadlock_report`** reads the services before the run queues, so a handover that
+  ends after the first read is seen by the second.
+
+Together, no deadlock is reported while a service operation is pending or completing, under either
+executor. A.1's rule is unchanged, and so is `serve.rs`. A real deadlock of the listener, its turn
+parked on anything but a service operation, still ends the server. Work parked for good beside a
+serving listener never does.
+
+### Not changed
+
+- **The report's content** (§31.1, `diag.waitChains`), and what `--actor-cycle` evaluates.
+- **The virtual clock.** `manytalk test`'s clock jumps only while no operation is pending. A
+  completion's handover now keeps the operation pending for the span of its wake, so a jump that
+  falls inside it waits one idle slice (20 ms, real time) longer. Service completions were never
+  deterministic in reference mode (open question "Deterministic service completions").
+- **A wake from the pool that meets a running process.** In reference mode `wake` clears
+  `wake_pending` when its transition fails and the slot is not `Running`, which is safe for the
+  worker's own wakes. A completion that arrives while its process runs, between its registration
+  and its park, could in principle have that clear land between the park's `set_state(Waiting)` and
+  its swap of the flag. That would be a lost wake, not a report: the process would wait on a
+  completed operation. A scratch probe ran 3 000 000 such races at load 74, 283 791 of them
+  completing before the park, and lost none, since the window is two adjacent instructions of the
+  park. It is left as it is (owner question 1).
+
+### Tests
+
+- **`mt-sched`**: `a_completion_handed_over_to_its_process_is_never_a_deadlock`, deterministic. It
+  holds the slot's process lock, which the wake takes after its transition and before its push,
+  and then checks that a listener parked on anything but a service is still reported.
+  `completions_from_another_thread_never_look_like_a_deadlock` runs at least 5000 rounds whatever
+  the load, and up to 20 000 within 2 s.
+- **`crates/manytalk/tests/serve.rs`**: `an_actor_cycle_an_evaluation_leaves_does_not_end_the_server`
+  watches a server for 3 s under each executor after the cycle's doit. It is a guard, not the
+  reproduction: the natural window is too narrow to meet in 3 s.
+- **`mt-interp/tests/executor.rs`**: WS-D5's round 2 met a load-only failure there, "every driver
+  retired: left 1". The A7.3 helper behind `invocations_run_on_their_drivers_worker_and_leave_nothing_behind`
+  and its two siblings asserted no live driver as soon as the owner's result was in, but a driver
+  retires on its next step that finds nothing ready (ADR-018 G.1), which a descheduled worker
+  delays. The helper now runs worker 0's loop until nothing is live, within the test's deadline,
+  and then checks. Before: 1 of 400 runs failed at load 90. After: none of 400.
+
+### Verification
+
+On the final code (2026-10-21, base 88a0eba): `scripts/check.sh` green. The whole suite has 1117
+SUnit tests, 1081 passing and 36 skipped, under each executor, and 1117, all passing, in the
+fault-injection build under each executor; each run's per-test outcomes equal the base's.
+`cargo test --release -p manytalk --test serve` passed 20 runs in a row (11 tests each); `-p
+mt-sched` passes 41 tests and `-p mt-interp --test executor` 35. Each scheduler variant ran 20
+more times against the final tests, with the same outcome as the table above. Ten throw-away
+servers on port 8798, one after the other, each passed `tools/browser_check.py --actor-cycle` and
+then stayed alive for 5 minutes, answering a request every 10 s, with nothing on standard error.
+The tenth then passed the single check, `--two-tabs`, `--regions` and `--attempts`, every `ok`
+true and no browser problems, and was still serving afterwards.
+
+### Owner questions
+
+1. **The reference executor's clear of a moot wake.** Should a wake from a thread that is not the
+   executor's (a service completion) leave `wake_pending` for the next park, as the parallel
+   executor's wakes do? That closes the theoretical lost wake above. At worst it causes a spurious
+   wake, which the re-executed primitive tolerates.
+
+### At the merge (integrator, 2026-10-21)
+
+Merged onto `main` 88a0eba, unmoved since the slice's base, without conflicts. The merged tree,
+verified on a quiet machine (load 1.8 to 5.2): `scripts/check.sh` green; 1117 SUnit tests, 1081
+passing and 36 skipped, under each executor in the release and the debug build, and 1117 passing
+in the fault-injection build under each; in release, `-p mt-sched` 41 tests, `-p mt-interp --test
+executor` 35 and `-p manytalk --test serve` 11 in each of three runs; the web suites (`Web-` and
+`ToolSessionTest`, 119 tests) over 20 seeds under each executor, and the stage-5 soak selection
+(302 tests, 297 passing and 5 skipped) over 20 parallel seeds, without a failed seed; the stage-4
+gate's 188 rows and stage 5's 39 passing in a dry run, no row changed. Owner question 1 is put to
+the owner at this merge. The owner's own server (port 8790) runs a binary built before the fix:
+it is exposed only while an evaluation it ran has left work parked for good, and a restart on a
+binary built from this merge closes the gap.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

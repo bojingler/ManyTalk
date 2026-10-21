@@ -172,6 +172,9 @@ its implementation notes):
   and no service operation is pending, so a test's sleeps replay with its seed. Under `manytalk
   run` and `manytalk serve` it is the monotonic clock, and its idle wait ends at the earliest
   deadline.
+- A deadlock is reported only while no service operation is pending, and an operation stays
+  pending until its completion, handed over on a thread of the blocking-service pool (§27.1), has
+  queued its process (`Scheduler::service_completed`; ADR-011 notes "WS-K4").
 
 At M2's exit (ADR-011, "Implementation notes (M2 exit)") the parallel scheduler gained the
 levers that short futures need:
@@ -530,6 +533,10 @@ bounded like `diag.actors`. Both read the runtime's records by position and pass
 they do not know on generically (`field<n>`, a value shown by its class name only), and the page
 renders unknown fields as columns, so a record the runtime extends — WS-A8's allocation leases —
 needs no change of the tools.
+Since M5 (WS-E6.2, ADR-019 J.9) the session keeps the `SharedRegion`s its evaluations answer in the
+same bound and describes each with its kind, as its manager through the management capability
+(`control`, `SharedRegion >> grants`) or, for one another process created, as any holder may know
+it; a lease over a shared region is one more lease record in `diag.grants`.
 
 **Default allocation leases, slice A9 (ADR-018 amendment A9 after the Foundation revision of
 2026-10-19; built 2026-10-19).** A structured child allocates, without a plan element, as fresh
@@ -626,8 +633,9 @@ through the mode (`mt-interp`, `mt-facilities`); `mt_tx::PRIMITIVES` and `mt_tx:
 primitives fail into their bodies. No attempt exists before WS-T1.1. The stage-5 rows are planned
 in `conformance/stage5-plan.toml`, and the conformance packages `Conformance-Transactions` and
 `Conformance-SharedAccess`, additions to five earlier ones and the Rust row
-`mt-conformance/tests/tx_rows.rs` hold their tests, which skip until the slices of ADR-019 R land
-(docs/conformance.md "Stage 5 plan").
+`mt-conformance/tests/tx_rows.rs` hold their tests, which skipped until the slices of ADR-019 R
+landed — every one runs since WS-A9.4 — (docs/conformance.md "Stage 5 plan"); the stage-5 gate is
+one command, `scripts/stage5-gate.sh` (WS-D5's round 2).
 
 **Slice WS-T2.1 (ADR-019 D.2–D.6, B.9; built 2026-10-20).** TL2 over `SharedStorage` cells in
 `mt_authority::tm`: a `Tx` borrows an attempt record's age, read version, read set and redo buffer
@@ -769,8 +777,9 @@ on a trusted store, inside an attempt attached to the worker, into an object out
 (`Heap::current_attempt`, `Heap::attempt_of`); both suites, the fault-injection build's and the
 Rust tests run with it silent. Completing construction storage older than the attempt — a header rewrite no undo entry
 restores — is refused inside an attempt. The bulk reads behind `resolve_object` (`shallowCopy`,
-the builder, `arrayAsReadOnlyCopy`, the encoder's projections) stay plain loads, owner-only
-storage's read, until WS-A9.4's audit (J.3) and WS-X1.2.
+the builder, `arrayAsReadOnlyCopy`, the encoder's projections) stayed plain loads, owner-only
+storage's read, until WS-A9.4's audit (J.3, below); the projections in the attempt's view are
+WS-X1.2's.
 
 **WS-T2.2 (ADR-019 D.1, D.2, D.7, built 2026-10-21).** Region 0 is under its orecs, for ordinary and
 transactional accesses alike, so globals and class-side state are fully transactional (§3.4.1,
@@ -800,8 +809,8 @@ owner-only wherever they live (J.7), and a region-0 exception's `signalContext` 
 the shared write. Round 1's refusal of region-0 writes inside an attempt is gone, and with it the
 census's count of untracked reads; sealed bindings stay plain loads, while a sealed class-side slot
 read inside an attempt takes a stripe's entry like a `var` one, since telling them apart costs a
-metaclass walk. The bulk byte reads of a region-0 object stay plain loads until WS-A9.4's audit; the
-kernel image keeps no region-0 byte object after the boot phase.
+metaclass walk. The bulk byte reads of a region-0 object stayed plain loads until WS-A9.4's audit
+(below); the kernel image keeps no region-0 byte object after the boot phase.
 
 **WS-A9.3 (ADR-019 F.3, A.5, built 2026-10-21).** What an execution does when it meets another
 attempt's transaction-local grant (§4.16.6). Such a grant — class `TransactionLocal(attempt)`, held
@@ -830,6 +839,64 @@ establishing attempt, which retries and waits until the flag clears (`RetryWait:
 storage). The diagnostics follow such a wait as an `#access` edge to the granting attempt's
 process; the ordinary inspection omits the grants (§4.16.7). `mt-conformance/tests/tx_grants.rs`
 and `mt-interp/tests/local_grants.rs` drive it.
+
+**WS-A9.4 (ADR-019 J, built 2026-10-21).** Shared regions of ordinary objects (§4.5, §4.14.5).
+`SharedRegion create` makes an empty region of `Domain::Shared` whose record names its manager —
+the creating process, or the actor its turn runs for —, after the fault hook `(BeforeCompoundAcceptance,
+Admission, SharedRegionCreate)` and outside any transaction; nobody owns its objects, and
+`AuthorityTables::manages` stands for ownership wherever the owned region's control rows ask
+(registrations, the whole-region footprint, grants and their inspection). Any holder allocates into
+it through `allocateDuring:` (`AllocationDomain select:during:`): the selecting execution's
+allocations take the region's tag from allocation on, while an exception, a value's construction
+storage and a structured child's allocations stay in the process's own domain; existing objects are
+never converted. Access: the grant table answers a shared region's tag `Verdict::Shared` — cached in
+the third set `cache_sh` while no grant covers the region, decided per access and never cached
+while one does —, the barrier's dispatch probes the third set on a miss (region 0 keeps its
+constant-tag test first) and answers `Admit::Shared`, and the slot, byte and word accessors route
+such an access to the mode's `read_shared`/`write_shared` (and the unit forms) as they route region
+0's: `Plain`'s versioned protocol under the object's stripes, an attempt's TL2, every store validated
+with `Recipient::Shared` before the slot changes (J.4). `resolve_object` answers
+`Resolution::Shared`, and its callers outside the barrier — which tell a shared region's tag by a
+lock-free filter of those tags, taking the tables' lock only for a tag the filter may hold — read
+and write the region's objects as shared locations — `shallowCopy` slot by slot through the mode,
+the string builder's slots and in-place appends, `arrayAsReadOnlyCopy`, a String argument's
+bytes, the encoder's fields and projections — or refuse them: the host primitives' graph reads,
+`basicResize:`, `transferUnitDefine`. Inside an attempt the region's allocations are tentative,
+owner-only to the attempt until it commits, and a write to another of its objects goes through TL2
+(J.7). Lending (J.6): a registration's retagging and every grant over a shared region —
+`install_borrows`, a plan's `install_requests`, a sequential regrant — are installed inside one
+world stop that flushes every parked process's caches and advances a shared epoch
+(`Interpreter::install_in_round`), the caller flushing its own after it; a context empties
+`cache_sh` when its epoch is older, which reaches a process whose worker parked through the round
+inside an allocation's collection request and so flushed nothing. No execution keeps a cached
+shared verdict across the install; a borrower's writes stay versioned, and a commit checks that
+every shared-region location it writes is still open to it before it locks
+(`shared_writes_admitted`). A save refuses while a shared region is live (J.8: an image keeps
+region 0 as its only shared region). `SharedRegionTest`, the shared-region legs of the litmus tests
+(`TransactionLitmusTest`, `SharedCellLitmusTest`, `shared_cells.rs`) and of `tx_stress.rs`, and the
+rows F-34.3-224 to F-34.3-228 and R-3.4.1-01 exercise it.
+
+**WS-X1.2 (ADR-019 L.3, built 2026-10-21).** The failure export reads what the execution that fails
+sees (§19.2). `Encoder::field` and `Encoder::bytes_of` — through which the exception's fields, a
+cause's and every slot, 64-bit unit and table entry a projection describes are read — ask
+`mt_authority::shares` and read a shared location, region 0's or a shared region's, through the
+process's mode built over `Process.attempt` (`rt_shared_slot`, `rt_shared_bytes`, which answer the
+mode's refusal as the mode gave it), owner-only storage plainly. The abort boundary exports before
+the rollback with the attempt's record in place, and a `FailureDescription of:` inside an attempt
+runs in it, so both read in the attempt's view — its own redo first, every other read a read-set
+entry, an extension past `rv` revalidating the rest —; a settlement exports after B.7 rolled the
+attempt back and ordinary execution has no record, so both read `Plain`'s committed values. A read
+that cannot be made consistent — a failed extension, or inside an attempt a hold that outlasted the
+wait budget (D.6) — marks the export a retry (`failure::refused`): the encoder reads and builds
+nothing more, `encode` answers `Encoded::Retry` and `mt_tx::export` `Export::Retry`, the boundary
+retries the attempt through WS-T1.2's transition, and the next attempt's export delivers. A
+reference read out of a shared location, possibly out of the redo buffer, meets the boundary
+engine's verdicts like any other: one into the aborted attempt's chunks makes a `#survivingReference`
+field a violation, so the delivery is descriptive, and is described by a projection; one from
+before the attempt keeps its identity. `ExportProjectionTest`, `TransactionFailureTest`,
+`abort_export.rs` (an attempt record installed by hand: read-set entries, redo first, extension,
+retry, units) and `transaction_export.rs` (the retry under both executors and collector stress, an
+exception object of a shared region) exercise it.
 
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at

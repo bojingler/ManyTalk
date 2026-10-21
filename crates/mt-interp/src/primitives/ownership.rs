@@ -18,6 +18,18 @@
 //! `Staged`), and the acceptance and return of grants run only outside an attempt (structured
 //! admission, settlement, `leaseReturn`), so their stores keep `rt_set_slot`, which a debug
 //! build holds to that.
+//!
+//! **Shared regions of ordinary objects** (ADR-019 J; §4.14.5; slice WS-A9.4). `sharedRegionCreate`
+//! creates an empty region of `Domain::Shared` whose record names the creating principal — the
+//! process, or the actor a turn runs for — as its manager; `sharedRegionControl` answers its
+//! `RegionControl` to the manager alone, and the registrations, the whole-region footprint, the
+//! grants and their inspection run through the owned region's primitives with
+//! `AuthorityTables::manages` in place of ownership. `allocationDomainSelect` accepts a
+//! `SharedRegion`, which any holder selects (J.2). A registration's retagging and every grant
+//! over a shared region are installed inside one quiescence round that flushes every cache
+//! (`Interpreter::install_in_round`, J.6), because the region's objects are open to every
+//! execution and a cached shared verdict must not outlive the install; `basicResize:` refuses a
+//! shared region's object, and `transferUnitDefine` (`mt-facilities`) the region itself.
 
 use mt_authority::shared as cells;
 use mt_authority::{
@@ -355,6 +367,10 @@ pub fn allocation_domain_select(
     if let Some(handle) = interp.allocation_lease_of(heap, authority) {
         return crate::allocation::select_lease(interp, heap, process, call, handle);
     }
+    // ADR-019 J.2: a `SharedRegion`, for any holder.
+    if let Some(region) = shared_region_of(interp, heap, authority)? {
+        return select_shared_region(interp, process, call, authority, region);
+    }
     let Some(region) = control_region(interp, heap, authority)? else {
         return Ok(PrimResult::Fail);
     };
@@ -377,7 +393,9 @@ pub fn allocation_domain_select(
 // Registration (§4.13)
 // ---------------------------------------------------------------------------------------------
 
-/// Signals `OwnershipError` unless the current process owns `region`.
+/// Signals `OwnershipError` unless the current process owns `region` — or manages it, a shared
+/// region of ordinary objects whose management capability it holds (§4.14.5 "Management";
+/// ADR-019 J.1, J.6).
 fn owner_or_signal(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -385,7 +403,7 @@ fn owner_or_signal(
     call: &PrimCall,
     region: RegionId,
 ) -> Option<PrimResult> {
-    if interp.authority.owns(&process.authority, region) {
+    if interp.authority.manages(&process.authority, region) {
         return None;
     }
     process.stack.truncate(call.base - 1);
@@ -448,7 +466,7 @@ pub(super) fn lent_storage_conflict(
         let lent = tables.storage_lent_by(tag, target, hash, Some(process.pid));
         let owner = tables
             .region_of_tag(tag)
-            .is_some_and(|r| tables.owns(&process.authority, r));
+            .is_some_and(|r| tables.manages(&process.authority, r));
         (
             lent,
             owner || tables.context_leases_cover(&process.authority, tag, target, hash),
@@ -902,14 +920,22 @@ pub fn region_register_subregion(
             return Ok(out);
         }
     }
-    let (subdivision, id) = match interp
-        .authority
-        .register_subregion(&process.authority, SubdivisionId(root.0))
-    {
-        Ok(registered) => registered,
+    // The registration and the retag of its members as one step. Over a shared region of ordinary
+    // objects any process may be accessing the members under a verdict cached for the root's tag,
+    // so both happen inside a quiescence round that flushes every authority cache in it (ADR-019
+    // J.6): the round is a GC point, after which the members are read and checked again.
+    let registered = if interp.authority.is_shared_region(region) {
+        interp.install_in_round(heap, process, |interp, heap, process| {
+            register_members(interp, heap, call.arg(process, 0), count, root, process)
+        })?
+    } else {
+        register_members(interp, heap, members, count, root, process)?
+    };
+    let id = match registered {
+        Some(Ok((_, id))) => id,
         // The subregion's tag: a spent budget is a resource failure before any effect (ADR-018
         // G.3).
-        Err(mt_core::ErrorCategory::ResourceFailure) => {
+        Some(Err(mt_core::ErrorCategory::ResourceFailure)) => {
             return interp.signal_well_known_from_primitive(
                 heap,
                 process,
@@ -918,12 +944,9 @@ pub fn region_register_subregion(
                 "the tag space is exhausted",
             );
         }
-        Err(_) => return Ok(PrimResult::Fail),
+        Some(Err(_)) | None => return Ok(PrimResult::Fail),
     };
-    for i in 0..count {
-        let member = rt_slot(heap, members, i)?;
-        heap.set_tag(member, subdivision.tag());
-    }
+    let members = call.arg(process, 0);
     let parts = interp.copy_runtime_array(heap, process, members, count)?;
     let descriptor = new_descriptor(
         interp,
@@ -945,6 +968,39 @@ pub fn region_register_subregion(
     let descriptor = interp.scratch[mark];
     interp.scratch.truncate(mark);
     Ok(PrimResult::Return(descriptor))
+}
+
+/// What the tables answer a subregion's registration: the subregion and its footprint, or the
+/// refusal.
+type Registration = Result<(SubdivisionId, FootprintId), mt_core::ErrorCategory>;
+
+/// The registration of `registerSubregionContaining:` (§4.13.2): the `count` members of
+/// `members` — still direct members of the root subdivision tagged `root` — move into a fresh
+/// child subregion, the tables' record and every member's H1 tag in one step. `None` when a
+/// member no longer is one (checked again after a quiescence round's GC point); the tables'
+/// refusal otherwise (`ResourceFailure` for a spent tag budget).
+fn register_members(
+    interp: &Interpreter,
+    heap: &Heap,
+    members: Oop,
+    count: usize,
+    root: Tag,
+    process: &Process,
+) -> Result<Option<Registration>, VmError> {
+    for i in 0..count {
+        if heap.tag(rt_slot(heap, members, i)?) != root {
+            return Ok(None);
+        }
+    }
+    let registered = interp
+        .authority
+        .register_subregion(&process.authority, SubdivisionId(root.0));
+    if let Ok((subdivision, _)) = registered {
+        for i in 0..count {
+            heap.set_tag(rt_slot(heap, members, i)?, subdivision.tag());
+        }
+    }
+    Ok(Some(registered))
 }
 
 /// `RegionControl >> unregister:` (§4.13.5).
@@ -1007,7 +1063,7 @@ pub fn region_registered_footprints(
     let Some(region) = control_region(interp, heap, control)? else {
         return Ok(PrimResult::Fail);
     };
-    if !interp.authority.owns(&process.authority, region) {
+    if !interp.authority.manages(&process.authority, region) {
         return Ok(PrimResult::Fail);
     }
     let valid: Vec<usize> = registrations(heap, control)?
@@ -1199,6 +1255,14 @@ pub fn basic_resize(
     // A resize of lent storage is a layout change no grant permits (ADR-018 C.8, §4.13.4).
     if let Some(out) = lent_storage_conflict(interp, heap, process, call, receiver) {
         return Ok(out);
+    }
+    // A shared region's object is no owned storage (§4.14.5: the region and its objects never
+    // become owned storage; ADR-019 J.3): every execution may be accessing its slots, and a
+    // structural change of it is no part of the minimum protocol — refused before effect.
+    if interp.authority.has_shared_regions()
+        && interp.authority.read().shared_region_of_tag(tag).is_some()
+    {
+        return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
     }
     if tag.0 != IMAGE_SHARED_TAG
         && let Err(f) = resolve_object(
@@ -1425,6 +1489,11 @@ impl Interpreter {
     /// while the storage's marks are set. The world stop is a GC point: the requests' oops are
     /// rooted across it. The ledger records follow with [`accept_borrows`](Self::accept_borrows)
     /// once the holders' own records exist; nothing can fail in between.
+    ///
+    /// A grant over a shared region of ordinary objects is accepted inside a quiescence round that
+    /// flushes every authority cache in the same round (ADR-019 J.6;
+    /// [`Interpreter::install_in_round`]): any process may hold a `Verdict::Shared` for the
+    /// region's tags, and no stripe can stop its write the way a cell's `Granted` orec does.
     pub fn install_borrows(
         &mut self,
         heap: &mut Heap,
@@ -1433,21 +1502,51 @@ impl Interpreter {
         reservation: &Reservation<'_>,
     ) -> Result<(), GrantRefusal> {
         let leases = &reservation.lease_indices()[..requests.len()];
-        let shared = requests
+        let cells = requests
             .iter()
             .any(|r| matches!(r.coverage, Coverage::SharedCells { .. }));
-        if !shared {
+        let region = {
+            let tables = self.authority.read();
+            requests.iter().any(|r| {
+                r.region
+                    .is_some_and(|region| tables.is_shared_region(region))
+            })
+        };
+        if !cells && !region {
             self.authority
                 .write()
                 .install_grants(&process.authority, requests, leases)?;
             process.authority.flush();
             return Ok(());
         }
+        // The world stop is a GC point: the requests' oops ride in the scratch holder across it.
         let mark = self.scratch.len();
         for request in requests.iter_mut() {
             request.trace(&mut |oop| self.scratch.push(*oop));
         }
-        let stop = self.stop_world(heap, process);
+        let installed = if region {
+            self.install_in_round(heap, process, |interp, heap, process| {
+                interp.restore_request_oops(requests, mark);
+                interp.install_grants_stopped(heap, &process.authority, requests, leases)
+            })
+        } else {
+            let stop = self.stop_world(heap, process);
+            self.restore_request_oops(requests, mark);
+            let installed =
+                self.install_grants_stopped(&stop, &process.authority, requests, leases);
+            drop(stop);
+            installed
+        };
+        installed?;
+        process.authority.flush();
+        Ok(())
+    }
+
+    /// The requests' oops back from the scratch holder at `mark`, where [`install_borrows`]
+    /// rooted them across its world stop, which may have moved them; the holder truncated.
+    ///
+    /// [`install_borrows`]: Self::install_borrows
+    fn restore_request_oops(&mut self, requests: &mut [GrantRequest], mark: usize) {
         let mut at = mark;
         for request in requests.iter_mut() {
             request.trace(&mut |oop| {
@@ -1456,28 +1555,36 @@ impl Interpreter {
             });
         }
         self.scratch.truncate(mark);
-        let installed = {
-            let mut tables = self.authority.write();
-            let installed = tables.install_grants(&process.authority, requests, leases);
-            if installed.is_ok() {
-                for (request, &lease) in requests.iter().zip(leases) {
-                    let Coverage::SharedCells { storage } = request.coverage else {
-                        continue;
-                    };
-                    if request.kind == mt_ledger::LeaseKind::Exclusive {
-                        let saved = cells::grant_exclusive(&stop, storage, lease.slot);
-                        tables.set_saved_version(lease, saved);
-                    } else {
-                        cells::grant_read_only(&stop, storage);
-                    }
+    }
+
+    /// The acceptance of [`install_borrows`] with the world stopped (B.3 step 4, B.5): the grants
+    /// installed under the tables' write lock, all or none, and — for a `SharedStorage`'s cells —
+    /// the storage's marks set in the same locked step, no `shared*` primitive in flight.
+    ///
+    /// [`install_borrows`]: Self::install_borrows
+    fn install_grants_stopped(
+        &self,
+        heap: &Heap,
+        issuer: &AuthorityContext,
+        requests: &mut [GrantRequest],
+        leases: &[LeaseIdx],
+    ) -> Result<(), GrantRefusal> {
+        let mut tables = self.authority.write();
+        let installed = tables.install_grants(issuer, requests, leases);
+        if installed.is_ok() {
+            for (request, &lease) in requests.iter().zip(leases) {
+                let Coverage::SharedCells { storage } = request.coverage else {
+                    continue;
+                };
+                if request.kind == mt_ledger::LeaseKind::Exclusive {
+                    let saved = cells::grant_exclusive(heap, storage, lease.slot);
+                    tables.set_saved_version(lease, saved);
+                } else {
+                    cells::grant_read_only(heap, storage);
                 }
             }
-            installed
-        };
-        drop(stop);
-        installed?;
-        process.authority.flush();
-        Ok(())
+        }
+        installed
     }
 
     /// The ledger's half of step 4 (ADR-018 B.3), after [`install_borrows`](Self::install_borrows):
@@ -2585,7 +2692,8 @@ pub fn leases_snapshot(
 /// `footprintKind` the lent descriptor's kind (`#subregion`, `#range`, `#union`, `#region`),
 /// `state` `#active` or `#returning`. What a holder lends on from its lease is the holder's, not
 /// listed here (`RuntimeDiagnostics leases` shows every lease). The owner only
-/// (`OwnershipError`).
+/// (`OwnershipError`). `SharedRegion >> grants` is the same primitive for a shared region of
+/// ordinary objects and its manager (ADR-019 J.9; the receiver's class tells them apart).
 pub fn region_grants(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2593,12 +2701,17 @@ pub fn region_grants(
     call: &PrimCall,
 ) -> Out {
     let owned = call.receiver(process);
-    if !interp.is_instance_of_well_known(heap, owned, well_known_classes::OWNED_REGION)
-        || heap.len(owned) <= owned_region_object::PLACEHOLDER_CONTROL
+    // A `SharedRegion`'s grants for its manager (ADR-019 J.9: the ordinary inspection of the
+    // shared regions a task manages), else an `OwnedRegion`'s for its owner.
+    let control = if let Some(region) = shared_region_of(interp, heap, owned)? {
+        interp.authority.region_control(region)
+    } else if interp.is_instance_of_well_known(heap, owned, well_known_classes::OWNED_REGION)
+        && heap.len(owned) > owned_region_object::PLACEHOLDER_CONTROL
     {
+        rt_slot(heap, owned, owned_region_object::PLACEHOLDER_CONTROL)?
+    } else {
         return Ok(PrimResult::Fail);
-    }
-    let control = rt_slot(heap, owned, owned_region_object::PLACEHOLDER_CONTROL)?;
+    };
     let Some(region) = control_region(interp, heap, control)? else {
         return Ok(PrimResult::Fail);
     };
@@ -2667,32 +2780,211 @@ pub fn region_grants(
     Ok(PrimResult::Return(outer))
 }
 
-/// `SharedRegion class >> create` (`sharedRegionCreate`, ADR-019 J.1; §4.14.5): a region of
-/// `Domain::Shared` with a fresh tag, answered as a runtime-protected, boundary-shareable
-/// `SharedRegion` holding its owner-bound `RegionControl` (`mt_core::layout::shared_region`),
-/// after the fault hook `(BeforeCompoundAcceptance, Admission, SharedRegionCreate)` and
-/// `#sharedRegionCreateBeforeAcceptance`; forbidden in a transaction (H.2). Slice M5.0 registers
-/// it failing into the method body, which signals that shared regions are not available yet
-/// (WS-A9.4 builds it).
+/// `SharedRegion class >> create` (`sharedRegionCreate`, ADR-019 J.1; §4.14.5): an empty region
+/// of `Domain::Shared` with a fresh tag from the budget, managed by the invoking process — or, in
+/// a turn, its actor (`AuthorityTables::manages`) —, answered as a runtime-protected,
+/// boundary-shareable `SharedRegion` (`mt_core::layout::shared_region`: the region id, its
+/// read-only `RegionDescriptor`, the manager's pid and its owner-bound `RegionControl`, whose
+/// registration list starts empty). The fault hook `(BeforeCompoundAcceptance, Admission,
+/// SharedRegionCreate)` and the runtime checkpoint `#sharedRegionCreateBeforeAcceptance` precede
+/// the acceptance, which creates the region; `ResourceExhausted` before any effect for a denied
+/// admission or a spent tag budget. Forbidden in a transaction (H.2: the gate refuses it with
+/// `TransactionEffectError` before this function runs; the test below is the assertion). The
+/// capability objects are the runtime's, made for the execution itself (ADR-018 C.2): in the
+/// process's default domain whatever allocation domain is selected.
 pub fn shared_region_create(
-    _: &mut Interpreter,
-    _: &mut Heap,
-    _: &mut Process,
-    _: &PrimCall,
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
 ) -> Out {
-    Ok(PrimResult::Fail)
+    use mt_core::layout::shared_region as sr;
+    let (Some(descriptor_class), Some(control_class)) = (
+        interp.global_class(heap, global_names::REGION_DESCRIPTOR),
+        interp.global_class(heap, global_names::REGION_CONTROL),
+    ) else {
+        return Ok(PrimResult::Fail);
+    };
+    let Some(shared_class) = interp.well_known_class(well_known_classes::SHARED_REGION) else {
+        return Ok(PrimResult::Fail);
+    };
+    let array_class = interp.require_class(well_known_classes::ARRAY)?;
+    if process.txn.is_some() {
+        return Ok(PrimResult::Fail);
+    }
+    // The admission hook before anything is established (ADR-011 G; ADR-019 A.3): a denied
+    // allocation leaves no region and no capability behind.
+    if interp
+        .ledger
+        .check(
+            InjectionPoint::BeforeCompoundAcceptance,
+            AllocationClass::Admission,
+            FaultOperation::SharedRegionCreate,
+        )
+        .is_err()
+    {
+        return interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            well_known_classes::RESOURCE_EXHAUSTED,
+            "shared region bookkeeping could not be allocated",
+        );
+    }
+    // The runtime-internal checkpoint before acceptance (ADR-019 P): a hold here has established
+    // nothing, and the re-executed send repeats the checks above.
+    if let Some(out) = interp.runtime_checkpoint(
+        heap,
+        process,
+        call,
+        "sharedRegionCreateBeforeAcceptance",
+        true,
+    ) {
+        return out;
+    }
+    // The acceptance: the region, managed by the invoking principal; its tag from the budget
+    // (ADR-018 G.3).
+    let principal = Principal::of(&process.authority);
+    let Ok((region, _)) = interp.authority.try_create_shared_region(principal) else {
+        return interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            well_known_classes::RESOURCE_EXHAUSTED,
+            "the tag space is exhausted",
+        );
+    };
+    let mark = interp.scratch.len();
+    let descriptor = interp.alloc_runtime_instance(heap, process, descriptor_class, 0)?;
+    if heap.len(descriptor) < region_descriptor_object::PLACEHOLDER_REGION_ID + 1 {
+        return Err(VmError::Layout("RegionDescriptor regionId"));
+    }
+    rt_set_slot(
+        heap,
+        descriptor,
+        region_descriptor_object::PLACEHOLDER_REGION_ID,
+        small(i64::from(region.0)),
+    )?;
+    // A descriptor grants nothing and never changes (as `OwnedRegion create` makes it).
+    heap.set_tag(descriptor, Tag::VALUE);
+    interp.scratch.push(descriptor);
+    let registrations = interp.alloc(
+        heap,
+        process,
+        AllocRequest::pointers(array_class, 4).with_tag(Tag::RUNTIME),
+    )?;
+    interp.scratch.push(registrations);
+    let control = interp.alloc(
+        heap,
+        process,
+        AllocRequest::pointers(control_class, rc::PLACEHOLDER_SLOT_COUNT).with_tag(Tag::RUNTIME),
+    )?;
+    let (descriptor, registrations) = (interp.scratch[mark], interp.scratch[mark + 1]);
+    rt_set_slot(
+        heap,
+        control,
+        rc::PLACEHOLDER_REGION_ID,
+        small(i64::from(region.0)),
+    )?;
+    rt_set_slot(heap, control, rc::PLACEHOLDER_DESCRIPTOR, descriptor)?;
+    rt_set_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS, registrations)?;
+    rt_set_slot(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT, small(0))?;
+    interp.scratch.push(control);
+    // The capability itself: runtime-protected (no program reads its slots, the control among
+    // them), boundary-shareable by its class (A.2).
+    let shared = interp.alloc(
+        heap,
+        process,
+        AllocRequest::pointers(shared_class, sr::SLOT_COUNT).with_tag(Tag::RUNTIME),
+    )?;
+    let (descriptor, control) = (interp.scratch[mark], interp.scratch[mark + 2]);
+    interp.scratch.truncate(mark);
+    for (slot, value) in [
+        (sr::REGION, small(i64::from(region.0))),
+        (sr::DESCRIPTOR, descriptor),
+        (sr::MANAGER, small(Pid(process.pid).as_small())),
+        (sr::CONTROL, control),
+    ] {
+        rt_set_slot(heap, shared, slot, value)?;
+    }
+    interp.authority.set_region_control(region, control);
+    Ok(PrimResult::Return(shared))
 }
 
-/// `SharedRegion >> control` (`sharedRegionControl`, ADR-019 J.1, J.6): the region's
-/// `RegionControl`, for the managing principal only (`OwnershipError` otherwise). Slice M5.0
-/// registers it failing into the method body (WS-A9.4).
+/// The shared region a `SharedRegion` object names, `None` for anything else (ADR-019 A.2).
+fn shared_region_of(
+    interp: &Interpreter,
+    heap: &Heap,
+    shared: Oop,
+) -> Result<Option<RegionId>, VmError> {
+    use mt_core::layout::shared_region as sr;
+    if !interp.is_instance_of_well_known(heap, shared, well_known_classes::SHARED_REGION)
+        || heap.len(shared) < sr::SLOT_COUNT
+    {
+        return Ok(None);
+    }
+    let id = rt_int(heap, shared, sr::REGION)?;
+    Ok(u32::try_from(id)
+        .ok()
+        .map(RegionId)
+        .filter(|&region| interp.authority.is_shared_region(region)))
+}
+
+/// `SharedRegion >> control` (`sharedRegionControl`, ADR-019 J.1, J.6; §4.14.5 "Management"): the
+/// region's owner-bound `RegionControl`, for the managing principal only — the creating process,
+/// or any turn of its actor (`AuthorityTables::manages`) —; `OwnershipError` for anyone else, who
+/// may still allocate into the region and access its objects (J.2, J.3). Possessing the control
+/// grants nothing more: its every operation checks the manager again.
 pub fn shared_region_control(
-    _: &mut Interpreter,
-    _: &mut Heap,
-    _: &mut Process,
-    _: &PrimCall,
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
 ) -> Out {
-    Ok(PrimResult::Fail)
+    let shared = call.receiver(process);
+    let Some(region) = shared_region_of(interp, heap, shared)? else {
+        return Ok(PrimResult::Fail);
+    };
+    if !interp.authority.manages(&process.authority, region) {
+        return interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            well_known_classes::OWNERSHIP_ERROR,
+            "only the managing principal of a shared region holds its control (§4.14.5)",
+        );
+    }
+    Ok(PrimResult::Return(rt_slot(
+        heap,
+        shared,
+        mt_core::layout::shared_region::CONTROL,
+    )?))
+}
+
+/// `AllocationDomain class >> privateSelect:` with a `SharedRegion` (ADR-019 J.2; §4.14.5
+/// "Allocation", §4.12.2): any holder selects it — holding the `SharedRegion` is the authority to
+/// allocate into the region — and every allocation of the selecting execution, a constructor's
+/// included, belongs to the region from allocation on, but for the objects the runtime creates
+/// for the execution, an exception's and a value's construction storage
+/// (`Interpreter::instance_tag`). No existing object is converted (§4.5). Transactional (H.2):
+/// inside an attempt the allocations are tentative, in the attempt's chunks under the region's
+/// tag (J.7). A shared region is never sealed.
+fn select_shared_region(
+    interp: &mut Interpreter,
+    process: &mut Process,
+    call: &PrimCall,
+    authority: Oop,
+    region: RegionId,
+) -> Out {
+    let root = interp.authority.root_tag(region);
+    process
+        .authority
+        .set_selection(Some(Selection::region(region, SubdivisionId(root.0))));
+    match process.alloc_authorities.last_mut() {
+        Some(top) => *top = authority,
+        None => process.alloc_authorities.push(authority),
+    }
+    Ok(PrimResult::Return(call.receiver(process)))
 }
 
 #[cfg(test)]
@@ -2884,6 +3176,185 @@ mod tests {
                 .iter()
                 .all(|o| matches!(o, Some(Orec::Unlocked(0)))),
             "a read-only grant leaves the versions alone: {last:?}"
+        );
+    }
+
+    /// A shared region of ordinary objects managed by process 1 with one registered subregion,
+    /// and a process parked in the scheduler — pid 9 — that accessed the subregion's objects
+    /// before: its `Verdict::Shared` cached in the third set (ADR-019 J.3). Answers the region,
+    /// the subregion's subdivision and footprint, and the parked pid.
+    fn shared_region_with_a_cached_reader(
+        interp: &Interpreter,
+    ) -> (RegionId, SubdivisionId, FootprintId, Pid) {
+        let (region, root) = interp
+            .authority
+            .try_create_shared_region(Principal::process(1))
+            .expect("a shared region");
+        let (sub, footprint) = interp
+            .authority
+            .register_subregion(1, SubdivisionId(root.0))
+            .expect("a subregion");
+        let mut parked = Process::new(9, Oop::NULL, AuthorityContext::unbound(9));
+        parked.authority.admit_shared(sub.tag());
+        let pid = interp
+            .sched
+            .spawn(Box::new(parked), 1, mt_core::PoolId::DEFAULT);
+        (region, sub, footprint, pid)
+    }
+
+    /// An exclusive ordinary grant of `footprint` of `region` to process 7.
+    fn exclusive_to_seven(
+        region: RegionId,
+        sub: SubdivisionId,
+        footprint: FootprintId,
+    ) -> GrantRequest {
+        GrantRequest {
+            kind: LeaseKind::Exclusive,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::None,
+            footprint,
+            region: Some(region),
+            coverage: Coverage::Subtree(sub),
+            holder: Pid(7),
+            parent: None,
+            manager: false,
+        }
+    }
+
+    #[test]
+    fn a_grant_over_a_shared_region_is_installed_inside_the_round_that_flushes_every_cache() {
+        // ADR-019 J.6: a grant over a shared region and the flush of every process's authority
+        // caches happen in one quiescence round — before it nothing is installed, inside it the
+        // grant is installed and no process the scheduler holds keeps a verdict cached for the
+        // lent subdivision, after its release the same holds. Installed before the round, the
+        // grant would meet the parked process's cached verdict (`Before` would see both);
+        // installed after it, the round would release with nothing installed (`Inside` would
+        // not see the grant); flushed after the release, `Inside` would see the grant beside the
+        // cached verdict. Every one of those orders fails this test, and so does a round that
+        // leaves the shared epoch as it was (the verdicts of processes no flush reaches).
+        let mut heap = Heap::new(HeapConfig::default());
+        let mut interp = Interpreter::new(&heap);
+        let (region, sub, footprint, pid) = shared_region_with_a_cached_reader(&interp);
+        let mut manager = Process::new(1, Oop::NULL, AuthorityContext::unbound(1));
+        manager.authority.admit_shared(sub.tag());
+        let request = exclusive_to_seven(region, sub, footprint);
+        let lease = LeaseIdx::new(0, 0);
+        let mut phases = Vec::new();
+        let epoch = interp.authority.shared_epoch();
+        interp.install_in_round_observed(
+            &mut heap,
+            &mut manager,
+            |interp, _, process| {
+                let mut requests = vec![request.clone()];
+                let mut tables = interp.authority.write();
+                tables.reserve_grants(&requests);
+                tables
+                    .install_grants(&process.authority, &mut requests, &[lease])
+                    .expect("the grant is installed");
+            },
+            |phase, interp, _| {
+                let installed = interp.authority.read().grant(lease).is_some();
+                let cached = interp
+                    .sched
+                    .with_process(pid, |p| p.authority.permits_shared(sub.tag()))
+                    .expect("the parked process");
+                let advanced = interp.authority.shared_epoch() - epoch;
+                phases.push((phase, installed, cached, advanced));
+            },
+        );
+        use crate::RoundPhase::{After, Before, Inside};
+        assert_eq!(
+            phases,
+            [
+                (Before, false, true, 0),
+                (Inside, true, false, 1),
+                (After, true, false, 1)
+            ],
+            "installed inside the round, every cache flushed and the shared epoch advanced in it \
+             (J.6)"
+        );
+        assert!(!manager.authority.permits_shared(sub.tag()));
+        // The parked process's next access takes the slow path and meets the grant: suspended.
+        let verdict = interp
+            .sched
+            .with_process(pid, |p| {
+                interp
+                    .authority
+                    .verdict(&p.authority, sub.tag(), mt_authority::Access::Write)
+            })
+            .expect("the parked process");
+        assert_eq!(verdict, Err(AccessFault::Suspended));
+    }
+
+    #[test]
+    fn install_borrows_installs_a_grant_over_a_shared_region_inside_the_round() {
+        // ADR-019 J.6, ADR-018 B.3: the acceptance of a borrow over a shared region flushes every
+        // parked process's caches in its round — a process that cached the region's verdict
+        // before meets the grant at its next access —, while a borrow over an owned region keeps
+        // B.3's order, the issuer alone flushed: no other principal can hold a verdict it
+        // suspends.
+        let mut heap = Heap::new(HeapConfig::default());
+        let mut interp = Interpreter::new(&heap);
+        let (region, sub, footprint, pid) = shared_region_with_a_cached_reader(&interp);
+        let mut manager = Process::new(1, Oop::NULL, AuthorityContext::unbound(1));
+        let mut requests = vec![exclusive_to_seven(region, sub, footprint)];
+        let ledger = std::sync::Arc::clone(&interp.ledger);
+        let reservation = ledger
+            .reserve(mt_ledger::Plan {
+                leases: 1,
+                ..mt_ledger::Plan::default()
+            })
+            .expect("a lease record");
+        interp.reserve_borrows(&requests);
+        interp
+            .install_borrows(&mut heap, &mut manager, &mut requests, &reservation)
+            .expect("the borrow is accepted");
+        let lease = reservation.lease_indices()[0];
+        assert!(interp.authority.read().grant(lease).is_some());
+        assert_eq!(
+            interp
+                .sched
+                .with_process(pid, |p| p.authority.permits_shared(sub.tag())),
+            Some(false),
+            "the parked process's cached verdict went in the round"
+        );
+        drop(reservation);
+        // An owned region's borrow: the parked process keeps what it cached (B.3's order).
+        let (owned, owned_root) = interp
+            .authority
+            .try_create_region(Domain::Process(1))
+            .expect("an owned region");
+        let (owned_sub, owned_footprint) = interp
+            .authority
+            .register_subregion(1, SubdivisionId(owned_root.0))
+            .expect("a subregion");
+        interp.sched.with_process(pid, |p| {
+            p.authority
+                .admit(owned_sub.tag(), mt_authority::Access::Read);
+        });
+        let mut owner = Process::new(
+            1,
+            Oop::NULL,
+            AuthorityContext::new(1, owned, SubdivisionId(owned_root.0)),
+        );
+        let mut requests = vec![exclusive_to_seven(owned, owned_sub, owned_footprint)];
+        let reservation = ledger
+            .reserve(mt_ledger::Plan {
+                leases: 1,
+                ..mt_ledger::Plan::default()
+            })
+            .expect("a lease record");
+        interp.reserve_borrows(&requests);
+        interp
+            .install_borrows(&mut heap, &mut owner, &mut requests, &reservation)
+            .expect("the borrow is accepted");
+        assert_eq!(
+            interp.sched.with_process(pid, |p| {
+                p.authority
+                    .permits(owned_sub.tag(), mt_authority::Access::Read)
+            }),
+            Some(true),
+            "no round for an owned region's borrow"
         );
     }
 }

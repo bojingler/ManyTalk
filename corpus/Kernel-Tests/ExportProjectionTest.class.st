@@ -14,7 +14,14 @@ undeclared fields and classes without a projection, explicit truncation by bytes
 length, depth and nodes, cycles and the absence of aliasing, the absence of any message to the
 described object (as F-34.3-175 for schemas) or of any constructor at reconstruction (as
 F-34.3-176), descriptions crossing further boundaries as values, and the minimal failure on
-exhaustion in the fault-injection build. Runs under both executors and in the parallel soak."
+exhaustion in the fault-injection build. Slice WS-X1.2 (ADR-019 L.3) adds projections of shared
+storage — a region-0 object (the fixture ProjectionRegionZeroFixture) and an object of a shared
+region — read in the view of the execution that fails: the attempt's own tentative write at its
+abort boundary and in a FailureDescription of: it runs, the committed value outside any
+transaction while another transaction holds a tentative one; and a projection read that a commit
+invalidated, scripted at #atomicAbortIntercepted, retrying the transaction, whose first attempt
+exports nothing and whose second delivers its own view. Runs under both executors and in the
+parallel soak."
 Class {
 	#name : #ExportProjectionTest,
 	#superclass : #TestCase,
@@ -33,6 +40,81 @@ ExportProjectionTest >> report [
 		source: 'x := 1 +'
 		errors: (OrderedCollection new add: 'missing argument'; add: #expectedExpression; yourself)
 		tree: (ProjectionNodeFixture chainOf: 3)
+]
+
+{ #category : #fixture }
+ExportProjectionTest >> arrivalsAt: aSymbol [
+	"How many times the checkpoint aSymbol was passed since the test began, by any process: an
+	arrival is recorded and never rolled back (ADR-019 P), so it counts what discarded attempts
+	did too."
+	^ RuntimeDiagnostics checkpointTrace count: [ :each | each == aSymbol ]
+]
+
+{ #category : #fixture }
+ExportProjectionTest >> sourcesProjecting: aReport [
+	"ADR-019 L.3 (WS-X1.2): the source a projection of aReport — a ProjectionReportFixture whose
+	slots are shared locations — reports at each export point, and the source committed after
+	each: at the abort boundary of a transaction that wrote it (1) and after that abort (2); in a
+	FailureDescription of: run by a transaction that wrote it and commits (3); outside any
+	transaction, while another transaction holds a tentative write of it at a checkpoint (4), and
+	after that one commits (5)."
+	| aborted afterAbort inside script var holder var outside |
+	aborted := [ Transaction atomic: [
+			aReport setSource: 'aborted' errors: nil tree: nil.
+			(ProjectionFailureFixture report: aReport) signal: 'aborting' ] ]
+		on: ProjectionFailureFixture
+		do: [ :e | e return: (e report fieldAt: #source) ].
+	afterAbort := aReport source.
+	inside := Transaction atomic: [
+		aReport setSource: 'inside' errors: nil tree: nil.
+		(self describe: aReport) fieldAt: #source ].
+	script := ScheduleScript named: #projectionOutside.
+	script checkpoint: #tentativelyWritten for: 'writer'.
+	script checkpoint: #describedOutside.
+	script order: #describedOutside before: #tentativelyWritten.
+	self runSchedule: script during: [
+		holder := [
+			Processor activeProcess name: 'writer'.
+			Transaction atomic: [
+				aReport setSource: 'later' errors: nil tree: nil.
+				Checkpoint reach: #tentativelyWritten.
+				#committed ] ] future.
+		Checkpoint await: #tentativelyWritten.
+		outside := (self describe: aReport) fieldAt: #source.
+		Checkpoint reach: #describedOutside.
+		self assert: #committed equals: holder value ].
+	^ { aborted. afterAbort. inside. outside. aReport source }
+]
+
+{ #category : #fixture }
+ExportProjectionTest >> projectionRetryOver: aReport [
+	"ADR-019 L.3, D.3 (§19.2; WS-X1.2): a transaction reads aReport's source and signals a failure
+	that projects aReport; the script holds it at #atomicAbortIntercepted — the exception
+	crossing, before the export — while this process commits a new source. Released, the
+	export's projection reads the source past the attempt's read version, the extension finds the
+	attempt's own earlier read of it changed, and the attempt retries instead of exporting; the
+	second attempt reads the new source and its export delivers. Answers what the handler outside
+	received: the message text -> the projected source."
+	| script var delivered |
+	script := ScheduleScript named: #projectionRetries.
+	script checkpoint: #atomicAbortIntercepted for: 'projector' occurrence: 1.
+	script checkpoint: #sourceCommitted.
+	script order: #sourceCommitted before: #atomicAbortIntercepted.
+	self runSchedule: script during: [ | holder |
+		holder := [
+			Processor activeProcess name: 'projector'.
+			[ Transaction atomic: [
+					Checkpoint reach: #projecting.
+					(ProjectionFailureFixture report: aReport) signal: aReport source ] ]
+				on: ProjectionFailureFixture
+				do: [ :e |
+					Checkpoint reach: #delivered.
+					e return: e messageText -> (e report fieldAt: #source) ] ] future.
+		Checkpoint await: #atomicAbortIntercepted.
+		Transaction atomic: [ aReport setSource: 'concurrent' errors: nil tree: nil ].
+		Checkpoint reach: #sourceCommitted.
+		delivered := holder value ].
+	^ delivered
 ]
 
 { #category : #tests }
@@ -297,4 +379,63 @@ ExportProjectionTest >> testExhaustionEndsInTheMinimalFailure [
 	self assert: fired == true.
 	self assert: result isInteger.
 	self assert: (FailureDescription of: (ProjectionFailureFixture report: self report)) isTyped
+]
+
+{ #category : #tests }
+ExportProjectionTest >> testAProjectionOfARegionZeroObjectReadsInTheExportersView [
+	"ADR-019 L.3 (§19.2, §19.11.5; ADR-016 §3 as amended; WS-X1.2): the slots of a region-0
+	object are shared locations, and a projection reads them in the view of the execution that
+	fails. At a transaction's abort boundary the description reports the attempt's own tentative
+	write, read from its redo buffer before the rollback, which then discards it; a
+	FailureDescription of: inside a transaction reports its own write too; outside any transaction
+	a projection reads the committed value, never another transaction's tentative one."
+	ProjectionRegionZeroFixture reset.
+	[ self
+		assert: #('aborted' 'committed' 'inside' 'inside' 'later')
+		equals: (self sourcesProjecting: ProjectionRegionZeroFixture report) ]
+		ensure: [ ProjectionRegionZeroFixture reset ]
+]
+
+{ #category : #tests }
+ExportProjectionTest >> testAProjectionOfASharedRegionsObjectReadsInTheExportersView [
+	"ADR-019 L.3, J.3 (§4.14.5, §19.2; WS-X1.2): an object of a shared region of ordinary objects,
+	allocated in it by selection, is described as a region-0 object is: the attempt's own write at
+	its abort boundary and in a FailureDescription of: it runs, the committed value outside any
+	transaction while another transaction holds a tentative write."
+	| region report |
+	region := SharedRegion create.
+	report := region allocateDuring: [ ProjectionReportFixture source: 'committed' errors: nil tree: nil ].
+	self
+		assert: #('aborted' 'committed' 'inside' 'inside' 'later')
+		equals: (self sourcesProjecting: report)
+]
+
+{ #category : #tests }
+ExportProjectionTest >> testARegionZeroProjectionReadACommitInvalidatedRetriesTheTransaction [
+	"ADR-019 L.3, D.3, B.6 (§19.2: 'internal conflict retries do not export application failure
+	descriptions'; WS-X1.2): a projection's read of a region-0 slot joins the attempt's view, so a
+	commit that changed a slot the attempt had read makes the read fail its extension; the first
+	attempt exports nothing — the handler outside runs once —, retries, and the second attempt
+	delivers its own view: the new source, in the message text it signalled and in the projection."
+	ProjectionRegionZeroFixture reset.
+	[ self assert: 'concurrent' -> 'concurrent' equals: (self projectionRetryOver: ProjectionRegionZeroFixture report).
+	  self assert: 2 equals: (self arrivalsAt: #projecting).
+	  self assert: 1 equals: (self arrivalsAt: #atomicRetrying).
+	  self assert: 1 equals: (self arrivalsAt: #delivered).
+	  self assert: 'concurrent' equals: ProjectionRegionZeroFixture report source ]
+		ensure: [ ProjectionRegionZeroFixture reset ]
+]
+
+{ #category : #tests }
+ExportProjectionTest >> testASharedRegionProjectionReadACommitInvalidatedRetriesTheTransaction [
+	"ADR-019 L.3, D.3, J.3 (WS-X1.2): the same over an object of a shared region of ordinary
+	objects: the retried attempt exports nothing, the second delivers the committed source."
+	| region report |
+	region := SharedRegion create.
+	report := region allocateDuring: [ ProjectionReportFixture source: 'committed' errors: nil tree: nil ].
+	self assert: 'concurrent' -> 'concurrent' equals: (self projectionRetryOver: report).
+	self assert: 2 equals: (self arrivalsAt: #projecting).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying).
+	self assert: 1 equals: (self arrivalsAt: #delivered).
+	self assert: 'concurrent' equals: report source
 ]

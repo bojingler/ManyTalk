@@ -60,8 +60,10 @@ class CommittedStage3PlanTests(unittest.TestCase):
 class CommittedStage5PlanTests(unittest.TestCase):
     """ADR-019 A.7, Q.1, Q.5: slice M5.0 added the stage-5 vocabulary and an empty plan; WS-D5's
     round 1 planned every row, with the tests of the conformance packages and the Rust row, each
-    skipping until the slices it names merge (ADR-019 R). The 39 rows are Q.1's 37 and the two of
-    the Foundation's revision of 2026-10-20 (F-34.3-229, F-34.3-230); the counts are Q.1's."""
+    skipping until the slices it named merged (ADR-019 R) — all of them run since WS-A9.4 —, and
+    its round 2 reviewed every ambiguity against what the slices built. The 39 rows are Q.1's 37
+    and the two of the Foundation's revision of 2026-10-20 (F-34.3-229, F-34.3-230); the counts are
+    Q.1's."""
 
     def test_the_committed_plan_matches_the_committed_matrix(self):
         rows = stage_plan.load_plan(REPO / "conformance" / "stage5-plan.toml")
@@ -93,6 +95,18 @@ class CommittedStage5PlanTests(unittest.TestCase):
         code, out, err = ToolCase.run_main(stage_plan.main, ["--stage", "5", "--check"])
         self.assertEqual(code, 0, err)
         self.assertIn("39 plan entries match the 39 stage-5 rows", out)
+
+    def test_every_ambiguity_is_settled_or_left_open(self):
+        # WS-D5's round 2: each of the 25 entries states whether the slices settled it (the stance
+        # the code takes, citing their notes) or what stays open for a later milestone; the open
+        # questions are M6's closed children and M7's code-modification protocol.
+        rows = stage_plan.load_plan(REPO / "conformance" / "stage5-plan.toml")
+        ambiguous = {r["id"]: r["ambiguity"] for r in rows if "ambiguity" in r}
+        self.assertEqual(len(ambiguous), 25)
+        for rid, text in ambiguous.items():
+            self.assertRegex(text, r"^(Settled|Open)", rid)
+        left_open = sorted(rid for rid, text in ambiguous.items() if "Open for M" in text or "Open until M" in text)
+        self.assertEqual(left_open, ["F-34.3-090", "F-34.3-181", "F-34.3-184", "F-34.3-187", "X-27.6.10-03"])
 
     def test_r_3_4_1_01_links_its_rust_test(self):
         # ADR-019 C.10, Q.1: the row's one test is the Rust harness's, linked by hand; no stage-5

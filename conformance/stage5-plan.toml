@@ -1,12 +1,16 @@
 # Stage-5 conformance plan: one [[row]] per stage-5 requirement of conformance/matrix.toml.
 # Hand-maintained by work stream D (WS-D5, ADR-019 Q, R); the narrative is docs/conformance.md
 # "Stage 5 plan". Slice M5.0 committed it empty (ADR-019 A.7, Q.5); WS-D5's round 1 planned every
-# row and wrote the tests of the conformance packages and the Rust row, each of which skips with
-# 'needs <slices> (ADR-019 R)' until the slices it names merge; the streams remove the skips and
-# WS-D5's round 2 turns the rows green. The rows, their forms, packages, streams and assertions
-# follow ADR-019 Q.1 (departures in the rows' ambiguity fields); the four examples are WS-C6's,
-# whose round-2 slice WS-C6.1 wrote their tests. tools/stage_plan.py --stage 5 --check keeps this file and
-# the matrix in step (gate through tools/tests).
+# row and wrote the tests of the conformance packages and the Rust row, each of which skipped with
+# 'needs <slices> (ADR-019 R)' until the slices it named merged; the streams removed the skips,
+# the last with WS-A9.4, and every test of every row runs. WS-D5's round 2 ran every row under
+# both executors, under MANYTALK_GC_STRESS and over the soak's seeds, and reviewed each ambiguity
+# against what the slices built: a settled entry states the stance the code takes and the slice
+# whose notes say so; an open one keeps the question it leaves and the milestone that answers it.
+# The rows, their forms, packages, streams and assertions follow ADR-019 Q.1 (departures in the
+# rows' ambiguity fields); the four examples are WS-C6's, whose round-2 slice WS-C6.1 wrote their
+# tests. tools/stage_plan.py --stage 5 --check keeps this file and the matrix in step (gate
+# through tools/tests).
 #
 # Fields (as in stage4-plan.toml; the stage-5 vocabulary is tools/stage_plan.py STAGES[5])
 #   id          matrix row (stage = 5)
@@ -46,7 +50,7 @@ package = "Conformance-Transactions"
 blocked_by = ["attempts over owner-only state with their abort boundary (ADR-019 B.1-B.5, B.7)", "rollback coverage of owned storage and lexical cells (C.2, C.3)", "the reconstruction of an Error after the rollback (L.4; through WS-T1.1's interim hooks, then WS-X1.1's)"]
 streams = ["WS-T1", "WS-D5"]
 assertion = "ConformanceRollbackTest: inside Transaction atomic: an outer var cell is assigned and an owned Array written, then an Error crosses: the outside handler receives the reconstructed Error, whose text tells what the attempt saw (the writes happened tentatively), and reads the cell and the Array at their entry values, as the code after it does; the same writes in a committing transaction are kept."
-ambiguity = "The reconstruction arrives through WS-T1.1's interim hooks first and through WS-X1.1's encoder afterwards (ADR-019 R); the test asserts what both deliver for an Error - its class and its text."
+ambiguity = "Settled (ADR-019 notes 'WS-T1.1', 'WS-X1.1'): the reconstruction arrived through WS-T1.1's interim hooks at first and has come through WS-X1.1's encoder since, a typed reconstruction of the Error's class with its messageText (L.4); the test asserts what both delivered - the class and the text."
 
 [[row]]
 id = "F-34.3-008"
@@ -56,7 +60,7 @@ package = "Conformance-Transactions"
 blocked_by = ["allocations inside attempts and identity hashes assigned at allocation (ADR-019 C.6, C.7)", "attempts with commit and abort (B.4-B.7)", "internal retry over SharedStorage cells (B.6, D.3)"]
 streams = ["WS-T1", "WS-T2", "WS-D5"]
 assertion = "ConformanceRollbackTest (2): sixteen objects allocated inside an attempt fill an IdentitySet allocated there, whose placement uses the hashes observed before publication; after the commit the set answers includes: for each and every object keeps its hash; a pre-attempt object shows one hash inside a committing attempt, inside an aborted one and afterwards. Across a retry forced by a re-read of a flag the test set (D.3), the pre-attempt object noted the same hash in both attempts, the two attempts' fresh objects noted different hashes - identifiers of discarded objects are never re-issued (mt-heap's property tests) - and the committed objects answer the second attempt's hashes."
-ambiguity = "The retry leg needs a retry, which arrives with WS-T1.2 although ADR-019 R's slice table lists the row under WS-T1.1: the row has two tests, the commit and abort leg skipping until WS-T1.1, the retry leg until WS-T1.2 with WS-T2.1. What a discarded attempt saw is read from checkpoint names it arrived at (notes, Q.5), since none of its application state survives; 'two attempts' fresh objects are distinct' is observed as distinct identity-hash sequences, a discarded object being out of reach of an identity comparison. Q.1's companion, mt-heap's property test that IDs of discarded objects are never re-issued, is not an mt-conformance test and so not a plan companion."
+ambiguity = "Settled (ADR-019 notes 'WS-T1.1', 'WS-T1.2'): the retry leg needs a retry, which arrived with WS-T1.2 although R's slice table lists the row under WS-T1.1, so the row has two tests - the commit and abort leg running since WS-T1.1, the retry leg since WS-T1.2 with WS-T2.1, whose merge recorded the row passing. What a discarded attempt saw is read from the checkpoint names it arrived at (notes, Q.5), arrivals being recorded and never rolled back (B.8, P, as built); 'two attempts' fresh objects are distinct' is observed as distinct identity-hash sequences, a discarded object being out of reach of an identity comparison. Q.1's companion, mt-heap's property tests that the IDs of discarded objects are never re-issued, is not an mt-conformance test and so not a plan companion."
 
 [[row]]
 id = "F-34.3-009"
@@ -67,8 +71,8 @@ blocked_by = ["internal retry with the retry point as a cancellation point (ADR-
 streams = ["WS-T1", "WS-T2", "WS-D5"]
 orders = ["cancelDuringRetry", "cancelBeforeConflict"]
 checkpoints = ["atomicBeforeCommit", "atomicRetrying"]
-assertion = "ConformanceRetryTest (2): a task's attempt reads a shared cell and writes owned state; held at #atomicBeforeCommit, the test writes the cell, the commit fails validation and the attempt is held at #atomicRetrying, where the test cancels it: no further attempt starts (one #atomicEntered), the outer ensure: finds the entry state, the task ends cancelled. Order 2: the test cancels the task while it is held at #atomicBeforeCommit and only then writes the cell: the request recorded before the conflict is not erased by the rollback - one #atomicEntered, the entry state, a cancelled outcome."
-ambiguity = "ADR-019 Q.1 names one order (cancelDuringRetry); the row's second leg, 'a request recorded before the conflict survives the retry the same way', is a second scripted order, cancelBeforeConflict. P names #atomicRetrying a cancellation point but not #atomicBeforeCommit: order 2 records the request while the attempt is held at #atomicBeforeCommit and asserts what either delivery point gives - no second attempt, the entry state, a cancelled outcome; WS-T1.2 states which point delivers it."
+assertion = "ConformanceRetryTest (2): a task's attempt reads a shared cell, writes it back and writes owned state; held at #atomicBeforeCommit, the test writes the cell, the commit fails validation and the attempt is held at #atomicRetrying, where the test cancels it: no further attempt starts (one #atomicEntered), the outer ensure: finds the entry state, the task ends cancelled. Order 2: the test cancels the task while it is held at #atomicBeforeCommit and only then writes the cell: the request recorded before the conflict is not erased by the rollback - one #atomicEntered, the entry state, a cancelled outcome."
+ambiguity = "Settled (ADR-019 notes 'WS-T1.2', 'B.6, the retry point'): Q.1 names one order (cancelDuringRetry); the row's second leg, 'a request recorded before the conflict survives the retry the same way', is a second scripted order, cancelBeforeConflict (a departure). As built a hold of the boundary frame is no cancellation point - the request wakes the held process, which holds again - and the retry point delivers a request once its arrival at #atomicRetrying has passed, so order 2's request, recorded at #atomicBeforeCommit, is delivered at #atomicRetrying after the failed commit: no second attempt, the entry state, a cancelled outcome. The task writes back the cell it read, since a read-only attempt commits at its read version without validation (D.5) and would not retry (WS-T1.2's change to the task)."
 
 [[row]]
 id = "F-34.3-010"
@@ -78,7 +82,7 @@ package = "Conformance-Transactions"
 blocked_by = ["reflective writes through the access mode (ADR-019 C.5)", "undo of older contexts' temporaries (C.3)", "attempts with their abort (B.4, B.7)"]
 streams = ["WS-T1", "WS-D5"]
 assertion = "ConformanceRollbackTest: in an attempt that then aborts, instVarAt:put: writes an owned object's field, Context >> tempAt:put: writes a temporary of the test method's activation and thisContext is stored into an outer cell; reflective reads inside see the tentative values (the abort's message reports them), and after the abort the field, the temporary and the cell are back at their entry values."
-ambiguity = "The row's contextTempAt:put: is the corpus's Context >> tempAt:put:; the test writes slot 1 of the method's activation, its first declared temporary, a var cell. The CannotReturn leg - a return through an activation the abort discarded - cannot be built in the image, where no reference into the discarded state survives (L.3): it is an mt-interp executor test of WS-T1.1, not an mt-conformance companion."
+ambiguity = "Settled (ADR-019 notes 'WS-T1.1'): the row's contextTempAt:put: is the corpus's Context >> tempAt:put:; the test writes slot 1 of the method's activation, its first declared temporary, a var cell, which the attempt's fun_in_attempt arm undo-logs. The CannotReturn leg - a return through an activation the abort discarded - cannot be built in the image, where no reference into the discarded state survives (L.3): it is WS-T1.1's mt-interp executor test transactions::a_return_through_an_activation_the_abort_discarded_is_cannot_return, not an mt-conformance companion."
 
 [[row]]
 id = "F-34.3-014"
@@ -90,7 +94,7 @@ streams = ["WS-T1", "WS-T2", "WS-D5"]
 orders = ["allocationDomainAcrossRetry"]
 checkpoints = ["atomicRetrying", "atomicEntered"]
 assertion = "ConformanceRollbackTest (3): under region1 allocateDuring: an attempt selects region2 and signals an Error there - the outside handler and the code after it find region1 selected -; a task's attempt selects region2 and is cancelled - its outer ensure: finds region1 -; and, order allocationDomainAcrossRetry, a task's attempt reads a cell, selects region2, is held while the test writes the cell and retries on its re-read: both attempts noted that they started with region1 selected, the second commits, and region1 is selected after the transaction."
-ambiguity = "The row's three legs are three tests: the exception and cancellation legs sunit tests (WS-T1.1), the retry leg the scripted order (WS-T1.2 with WS-T2.1). The retry is forced inside the body - a re-read of a cell the test wrote fails the read-version extension (D.3) - so that it happens while region2 is selected; a retry at commit would follow allocateDuring:'s own restore."
+ambiguity = "Settled (ADR-019 notes 'WS-T1.1', 'WS-T1.2'): the row's three legs are three tests - the exception and cancellation legs sunit tests running since WS-T1.1, the retry leg the scripted order since WS-T1.2 with WS-T2.1. The retry is forced inside the body - a re-read of a cell the test wrote fails the read-version extension (D.3) - so that it happens while region2 is selected; a retry at commit would follow allocateDuring:'s own restore. As built the retry drops the frames above the boundary without their ensure: blocks and the entry checkpoint restores the domain stack (B.6, C.4)."
 
 [[row]]
 id = "F-34.3-090"
@@ -102,7 +106,7 @@ streams = ["WS-T2", "WS-T1", "WS-D5"]
 orders = ["conflictRecoveryIsSilent"]
 checkpoints = ["atomicBeforeCommit", "atomicCommitted", "atomicEntered"]
 assertion = "ConformanceRetryTest: two tasks increment one shared cell inside Transaction atomic:; the first is held at #atomicBeforeCommit after its read and write, the second begins only then and commits (#atomicCommitted), and the first, released, fails validation, retries - its body runs twice: the declared second #atomicEntered - and commits. Both increments land (2); neither task saw an exception inside or around its transaction, neither was cancelled, both completed; only the diagnostics' #atomicRetrying shows the retry."
-ambiguity = "No conflict-callback protocol exists for a test to watch: 'no ... conflict callback in another execution' is asserted as nothing reaching the other execution - no handler in or around either transaction runs, neither task is cancelled, both complete. F.1's stance holds: the row needs no transaction-local grant; M6 adds a leg over one."
+ambiguity = "Settled for stage 5: no conflict-callback protocol exists for a test to watch, so 'no ... conflict callback in another execution' is asserted as nothing reaching the other execution - no handler in or around either transaction runs, neither task is cancelled, both complete (WS-T1.2's merge recorded the row passing). Open for M6: F.1's stance holds - the row needs no transaction-local grant -, and the leg over one waits for M6, since WS-A9.3 built F.3's mechanism with the holder's family accesses and the older attempt's precedence left to M6 (ADR-019 notes 'WS-A9.3')."
 
 [[row]]
 id = "F-34.3-111"
@@ -123,7 +127,7 @@ streams = ["WS-T1", "WS-T2", "WS-D5"]
 orders = ["cancelAtRetryPoint", "cancelInRetriedBody"]
 checkpoints = ["atomicRetrying"]
 assertion = "ConformanceRetryTest (2): inside an in-scope ensure: a task's attempt reads a cell, is held while the test writes it and retries on its re-read, so attempt 1's ensure: never runs. Order 1: held at #atomicRetrying and cancelled there, the task ends at the entry state with no further attempt, only the outer ensure: run. Order 2: attempt 2, held in its body and cancelled, runs its ensure: once - finding its tentative writes -, the boundary restores the entry state and the outer ensure:, which runs afterwards, finds it."
-ambiguity = "Attempt 1's ensure: not running requires the retry inside the protected block: the attempt re-reads a cell the test wrote (D.3), since a commit-time retry follows the ensure: block's normal run. The ensure: blocks' runs are notes (checkpoint arrivals survive the rollback); order 2 holds attempt 2 at a checkpoint only it reaches (#cancelPoint195), a name being declared once with one occurrence."
+ambiguity = "Settled (ADR-019 notes 'WS-T1.2'): attempt 1's ensure: not running requires the retry inside the protected block, so the attempt re-reads a cell the test wrote (D.3); a commit-time retry would follow the ensure: block's normal run. As built the retry drops the frames above the boundary without their ensure: and ifCurtailed: blocks, and the retry point delivers a cancellation once its arrival at #atomicRetrying has passed. The ensure: blocks' runs are notes (checkpoint arrivals survive the rollback); order 2 holds attempt 2 at a checkpoint only it reaches (#cancelPoint195), a name being declared once with one occurrence."
 
 [[row]]
 id = "F-34.3-196"
@@ -143,7 +147,7 @@ blocked_by = ["shared writes buffered until commit and discarded by an abort (AD
 streams = ["WS-T2", "WS-T1", "WS-D5"]
 orders = ["otherWriterBeforeAbort"]
 assertion = "ConformanceRetryTest (2): a task's attempt reads a shared cell (1), writes it (101) and is held; the test writes the cell (7) and releases it; the attempt aborts with an Error: 7 stands and the task's handler got the value the attempt read. Lexical leg (sunit): a future's snapshot of the test's var cell, written while the test's attempt holds, keeps the child's write (6) after the parent's abort restored the parent's cell (5)."
-ambiguity = "The lexical leg is a second test, an sunit one (WS-T1.1). L.3 exports an abort without revalidating its reads in M5; the scripted order asserts the handler saw the value the attempt read, which a revalidation retrying the attempt would change."
+ambiguity = "Settled (ADR-019 notes 'WS-T1.1', 'WS-X1.1'): the lexical leg is a second test, an sunit one running since WS-T1.1. As built an abort exports without revalidating the attempt's read set - only a code change since the attempt began (B.10) or a read the encoder itself makes and cannot make consistent retries it (L.3's failed extension; mt_tx::export), M6's closed children adding witness validation -, and this Error and its text are the attempt's own objects, so the scripted order asserts that the handler saw the value the attempt read, which a revalidation retrying the attempt would change."
 
 [[row]]
 id = "R-17.2-01"
@@ -155,7 +159,7 @@ streams = ["WS-T1", "WS-T2", "WS-D5"]
 orders = ["retryRestartsFromZero"]
 checkpoints = ["atomicBeforeCommit", "atomicEntered"]
 assertion = "ConformanceRollbackTest (3): §17.2's example - attempts := 0, then attempts := attempts + 1 inside Transaction atomic: - leaves 1 on success and 0 after a final abort; order retryRestartsFromZero runs it with a SharedStorage counter and forces two retries, at the commit (held at #atomicBeforeCommit) and in the body (held after the counter's read): every attempt noted attempts = 1, success leaves 1, the counter holds the test's last value plus one."
-ambiguity = "Two retries are forced ('every forced retry'): the first at the commit, the second in the body (#counterRead172, the role's second arrival), since a checkpoint is declared once with one occurrence. The success and abort legs are sunit tests (WS-T1.1) without the shared counter, which only the retry leg needs (WS-T1.2 with WS-T2.1)."
+ambiguity = "Settled (ADR-019 notes 'WS-T1.1', 'WS-T1.2'): two retries are forced ('every forced retry'), the first at the commit, the second in the body (#counterRead172, the role's second arrival), since a checkpoint is declared once with one occurrence. The success and abort legs are sunit tests without the shared counter, running since WS-T1.1; the retry leg, which needs it, since WS-T1.2 with WS-T2.1."
 
 [[row]]
 id = "F-34.3-229"
@@ -165,7 +169,7 @@ package = "Conformance-Transactions"
 blocked_by = ["the boundary's interception of Warning and Notification (ADR-019 L.1; §18.1 as revised on 2026-10-20)", "the Transcript deferred to the commit through afterCommit: (H.4)", "the effect gate (H.1)"]
 streams = ["WS-T1", "WS-D5"]
 assertion = "ConformanceAbortBoundaryTest (2): inside Transaction atomic: a Warning and a Notification no inner handler accepts stay inside - signal answers nil, the transaction continues and commits, the outer on: Warning do: and on: Notification do: never run -, and so does a new Warning signalled inside an on: ZeroDivide do: handler block; after the commit the warnings' texts are on the Transcript; a warning in a transaction that then aborts never reaches it."
-ambiguity = "'At the commit' is observed after the commit (the Transcript's contents hold the text) and never after an abort; reading the Transcript inside the attempt would be a service request, which the gate refuses. The texts carry a token unique to the run, since the Transcript keeps earlier seeds' output."
+ambiguity = "Settled (ADR-019 notes 'WS-T1.3', H.4 as built): TranscriptStream defers nextPutAll: and flush to the commit, running them after it in registration order and dropping them at a retry or an abort, so 'at the commit' is observed after the commit (the Transcript's contents hold the text) and never after an abort; reading the Transcript inside the attempt would be a service request, which the gate refuses. The texts carry a token unique to the run, since the Transcript keeps earlier seeds' output."
 
 [[row]]
 id = "F-34.3-230"
@@ -175,7 +179,7 @@ package = "Conformance-Transactions"
 blocked_by = ["the boundary's interception of a forwarded Warning (ADR-019 L.1)", "failure export and typed reconstruction (L.3, L.4)", "TransactionBoundaryError on resumption (L.5)", "shared writes discarded by an abort (D.4)"]
 streams = ["WS-T1", "WS-X1", "WS-D5"]
 assertion = "ConformanceAbortBoundaryTest (3): an inner on: Warning do: forwards with pass, outer and signal in turn; each aborts the transaction - the owned pair, the shared cell and the var cell back at their entry values -, the outer on: Warning do: receives a fresh Warning with the message text, resuming it signals TransactionBoundaryError, and its retry runs a new transaction that commits."
-ambiguity = "One test per forwarding selector, each asserting the abort, the fresh Warning, the refused resumption and the committing retry."
+ambiguity = "Settled (ADR-019 notes 'WS-T1.3', 'WS-X1.1'): one test per forwarding selector (pass, outer, signal), each asserting the abort, the fresh Warning with the message text, the refused resumption (TransactionBoundaryError: the reconstruction is recorded non-resumable, and Exception >> resume: asks the runtime before isResumable, L.5) and the committing retry; as built a forwarded Warning crosses after #atomicAbortIntercepted (L.1)."
 
 # --- §34.3 D23 and D25 bullets: Conformance-SharedAccess (ADR-019 I, J, Q.1) ------------------
 
@@ -187,7 +191,7 @@ package = "Conformance-SharedAccess"
 blocked_by = ["AccessSuspended: the authority tables' suspended verdict (ADR-019 I.1)", "ordinary exclusive and read-only borrows of subregions and shared storage (ADR-018 B.3-B.5)"]
 streams = ["WS-A9", "WS-D5"]
 assertion = "ConformanceSuspendedAccessTest (2): the owner's alias into a subregion lent exclusively, and writes through a manager's read-write reference - here and in a future - under a read-only borrow of its storage, fault with AccessSuspended, which an OwnershipError handler receives; a borrower reaching an object of a subregion nobody lent it, and a write through a read-only reference, fault with OwnershipError, not AccessSuspended; afterwards both are reached again."
-ambiguity = "'Missing authority' is shown twice: a borrower reaching, through lent storage, an object of a subregion nobody lent it, and a write through a read-only SharedReference, whose capability lacks the authority with or without a grant; I.1's rule decides both."
+ambiguity = "Settled (ADR-019 notes 'WS-A9.1 and WS-A9.2', 'I.1's rule'): 'missing authority' is shown twice - a borrower reaching, through lent storage, an object of a subregion nobody lent it, and a write through a read-only SharedReference, whose capability lacks the authority with or without a grant. As built I.1's rule removes the grants that exclude the context and keeps its own leases: a refusal is AccessSuspended when the context's authority is present and OwnershipError otherwise, which decides both."
 
 [[row]]
 id = "F-34.3-216"
@@ -199,7 +203,7 @@ streams = ["WS-A9", "WS-D5"]
 orders = ["waitingWritersInOrder", "waiterRevalidates"]
 checkpoints = ["awaitParked", "awaitBeforeAccess", "leaseReturned"]
 assertion = "ConformanceSuspendedAccessTest (2): under a child's read-only borrow W1 and then W2 (begun only after W1's #awaitParked) write with awaitAt:put: and wait; at the borrow's return (#leaseReturned) W1 writes, then W2 - the cell ends with W2's value, two #awaitBeforeAccess. Order waiterRevalidates: W1, woken by A's return, is held at #awaitBeforeAccess while a second read-only borrow is accepted; released, it revalidates, waits again (its second #awaitParked) without writing, and writes once the second borrow returned."
-ambiguity = "#awaitBeforeAccess can be declared for one role only (a name is declared once), so the order of the two writes is observed through the cell's final value - W2's, written after W1's - and the two #awaitBeforeAccess arrivals. The second order relies on P: a hold at #awaitBeforeAccess resumes by re-send, so the access revalidates from its start."
+ambiguity = "Settled (ADR-019 notes 'WS-A9.1 and WS-A9.2'): #awaitBeforeAccess can be declared for one role only (a name is declared once), so the order of the two writes is observed through the cell's final value - W2's, written after W1's - and the two #awaitBeforeAccess arrivals. The second order relies on P as built: a hold at #awaitBeforeAccess resumes by re-send, and a return wakes the queue's head, which revalidates, so the access revalidates from its start and waits again."
 
 [[row]]
 id = "F-34.3-217"
@@ -220,7 +224,7 @@ streams = ["WS-A9", "WS-D5"]
 orders = ["cancelWaitingWrite"]
 checkpoints = ["awaitParked"]
 assertion = "ConformanceSuspendedAccessTest: under a child's read-only borrow W1 begins a waiting write and is held at #awaitParked, W2 queues behind it, and the test cancels W1: W1 ends cancelled without writing, the holder still reads the cell and completes, the cell keeps its value until the borrow returns and then holds W2's value."
-ambiguity = "'The slot unchanged after the return' is read as: the cancelled write never happens - the cell keeps its value until the borrow returns and then holds the next waiter's value, not the cancelled one's."
+ambiguity = "Settled (ADR-019 notes 'WS-A9.1 and WS-A9.2'): 'the slot unchanged after the return' is read as the cancelled write never happening - the cell keeps its value until the borrow returns and then holds the next waiter's value, not the cancelled one's; as built the AccessWait frame's drop hook passes the turn on the cancellation (mt_process::AccessExit)."
 
 [[row]]
 id = "F-34.3-224"
@@ -230,7 +234,7 @@ package = "Conformance-SharedAccess"
 blocked_by = ["shared regions: creation and allocation by selection (ADR-019 J.1, J.2)", "slot accesses of region objects as versioned shared accesses (J.3, D.2) over the striped orecs (D.1)"]
 streams = ["WS-A9", "WS-T2", "WS-D5"]
 assertion = "ConformanceSharedRegionTest: four futures share one object of a shared region; in each of twenty rounds a future writes its own increasing value into slots a and b through the object's methods and reads each back: every value read was written (or is the initial one), each future reads each writer's values in that writer's order, and after its own write never an older value of its own - per slot one total order; both executors, the soak."
-ambiguity = "Linearizability is checked through its consequences a test can see: every value read was written, per-slot coherence of each writer's values in each future's reads, and read-your-writes order for a future's own values."
+ambiguity = "Settled (ADR-019 notes 'WS-A9.4'): linearizability is checked through its consequences a test can see - every value read was written, per-slot coherence of each writer's values in each future's reads, and read-your-writes order for a future's own values; as built every slot access of a shared region's object is one access of D.2's protocol over the slot's stripe."
 
 [[row]]
 id = "F-34.3-225"
@@ -260,7 +264,7 @@ package = "Conformance-SharedAccess"
 blocked_by = ["compound updates of region objects under Transaction atomic: (ADR-019 J.5)", "TL2 inside attempts (D.3-D.5)", "the striped orecs of region objects for ordinary and transactional accesses (D.1, D.2)", "shared regions (J.1-J.3)"]
 streams = ["WS-T2", "WS-A9", "WS-T1", "WS-D5"]
 assertion = "ConformanceSharedRegionTest: two writers set the a slots of two region objects to one increasing value inside Transaction atomic:, while two ordinary readers read the first object's slot and then the second's: a reader never finds the second below the first, and every increment lands (20); both executors, the soak."
-ambiguity = "Q.1 gives the row to WS-T2 with WS-A9; ADR-019 R's slice table verifies it at WS-A9.4 with WS-T1.2 and WS-T2.2, the three slices the test's skip names."
+ambiguity = "Settled (ADR-019 notes 'WS-A9.4'): Q.1 gives the row to WS-T2 with WS-A9; R's slice table verifies it at WS-A9.4 with WS-T1.2 and WS-T2.2, the three slices the test's skip named, and WS-A9.4's merge recorded it passing."
 
 [[row]]
 id = "F-34.3-228"
@@ -290,7 +294,7 @@ package = "Conformance-Schemas"
 blocked_by = ["reference validation against the discarded chunks, embedded references included (ADR-019 L.3)", "descriptive delivery as TransactionFailure (L.6)"]
 streams = ["WS-X1", "WS-T1", "WS-D5"]
 assertion = "ConformanceTransactionExportTest: a ConformanceNoteValue whose key is 1 and whose non-key note is an Array of the aborted attempt - equal by key to an admissible value - travels in a ConformanceValueCarrier: the outside handler receives a descriptive TransactionFailure tagged #ConformanceValueCarrier, reason #descriptive, marked as omitting, the payload absent; no ConformanceValueCarrier handler runs."
-ambiguity = "'No reference' is asserted as the payload field absent from the description, marked isOmitted - the stage-2 stance on omissions (F-34.3-178)."
+ambiguity = "Settled (ADR-019 notes 'WS-X1.1'): 'no reference' is asserted as the payload field absent from the description, marked isOmitted - the stage-2 stance on omissions (F-34.3-178); as built the abort boundary's recipient refuses an object the attempt allocated, an embedded one included, with Violation::DiscardedAllocation, and the delivery is descriptive."
 
 [[row]]
 id = "F-34.3-057"
@@ -300,7 +304,7 @@ package = "Conformance-Schemas"
 blocked_by = ["typed reconstruction without constructors, accessors or printers (ADR-019 L.4)", "values copied out of an aborted attempt (L.3)"]
 streams = ["WS-X1", "WS-T1", "WS-D5"]
 assertion = "ConformanceTransactionExportTest: exceptions made before the transaction and signalled in it are reconstructed fresh without new or initialize (ConformanceCountingFailure's counters unchanged) and without an accessor, the printer, = or hash (ConformanceNoisyFailure's counter 0); a ConformanceCountingValue payload built in the attempt is copied out with its class and count, its counting constructor called once."
-ambiguity = "ConformanceCountingValue counts its constructor's calls through checkpoint arrivals, since a shared counter's increment inside the aborted attempt would itself be rolled back; the exceptions are created before the transaction, so that the counters' own writes stay outside it (Q.5: logs written outside attempts)."
+ambiguity = "Settled (ADR-019 notes 'WS-D5 round 1', 'WS-X1.1'): ConformanceCountingValue counts its constructor's calls through checkpoint arrivals, since a shared counter's increment inside the aborted attempt would itself be rolled back; the exceptions are created before the transaction, so that the counters' own writes stay outside it (Q.5: logs written outside attempts). As built a typed delivery is a fresh instance of the schema's class filled by position, without a constructor or initialize (mt_tx::export), and a value built in the attempt is copied out of its chunks by the encoder."
 
 [[row]]
 id = "F-34.3-180"
@@ -310,7 +314,7 @@ package = "Conformance-Schemas"
 blocked_by = ["reference validation against the discarded chunks (ADR-019 L.3)", "descriptive delivery as TransactionFailure (L.6)"]
 streams = ["WS-X1", "WS-T1", "WS-D5"]
 assertion = "ConformanceTransactionExportTest: a ConformancePayloadFailure whose completed-value payload embeds an Array of the attempt (1 -> anArray) crosses as a descriptive TransactionFailure with the tag, marked as omitting, the payload absent; after a collection the failure and its description are unchanged."
-ambiguity = "'The next collection clearing none' is the runtime's debug assertion (ADR-019 B.7, GcStats::discarded_refs_cleared), which the image cannot read; the test runs a collection and checks that the failure and its description are unchanged."
+ambiguity = "Settled (ADR-019 notes 'WS-T1.1'): 'the next collection clearing none' is the runtime's debug assertion (B.7: GcStats::discarded_refs_cleared kept at zero, session-wide, since nothing but a rollback discards chunks), which the image cannot read; the test runs a collection and checks that the failure and its description are unchanged, and every debug run of the suite checks the assertion."
 
 [[row]]
 id = "F-34.3-181"
@@ -320,7 +324,7 @@ package = "Conformance-Schemas"
 blocked_by = ["surviving references validated for the receiving domain (ADR-019 L.3)", "typed reconstruction after the rollback (L.4)"]
 streams = ["WS-X1", "WS-T1", "WS-D5"]
 assertion = "ConformanceTransactionExportTest: an Array allocated before the transaction and written in it, as a ConformancePayloadFailure's #survivingReference, survives the abort - the reconstruction refers to it, its contents rolled back -; one allocated in the attempt makes the delivery a descriptive TransactionFailure; a future's own Array in that field is refused at the future's boundary (descriptive)."
-ambiguity = "The child-abort leg - a parent allocation surviving a child's abort - needs closed children, M6's (L.8). The receiving-boundary contrast is a future's: the same kind of owned reference is admissible at the abort boundary, whose receiving domain owns it, and not at a future's result boundary."
+ambiguity = "Open for M6: the child-abort leg - a parent allocation surviving a child's abort - needs closed children inside an attempt, which M5 has none of (G; L.8). Settled for stage 5 (ADR-019 notes 'WS-X1.1'): the receiving-boundary contrast is a future's - the same kind of owned reference is admissible at the abort boundary, whose receiving domain owns it, and not at a future's result boundary."
 
 [[row]]
 id = "F-34.3-187"
@@ -330,7 +334,7 @@ package = "Conformance-Schemas"
 blocked_by = ["the effect gate refusing code modification and schema establishment (ADR-019 H.1, H.2)", "attempts that commit (B.5)"]
 streams = ["WS-X1", "WS-T1", "WS-D5"]
 assertion = "ConformanceTransactionExportTest: inside Transaction atomic: ValueClass named:fields:equalityKey:, the same with an export projection, and the same declaration through Compiler evaluate: each signal TransactionEffectError before effect; afterwards no class of that name is bound, ValueObject's subclasses and the code-modification epoch are unchanged, and an established exception class keeps its schema descriptor."
-ambiguity = "No run-time protocol declares an exception class with an escape schema before M7's code-modification protocol (§28.3; the stage-2 stance on F-34.3-186): the test refuses the schema-establishing routes that exist and checks an established exception class's schema is unchanged."
+ambiguity = "Open until M7: no run-time protocol declares an exception class with an escape schema before M7's code-modification protocol (§28.3; the stage-2 stance on F-34.3-186), so the test refuses the schema-establishing routes that exist - ValueClass named:fields:equalityKey: with and without an export projection, and Compiler evaluate:, which the effect gate refuses since WS-T1.3 (ADR-019 notes 'WS-T1.3') - and checks that an established exception class's schema is unchanged; M7's declaration route joins the test then."
 
 # --- §27.6.10 row 3 and 'reporting exhaustion': Conformance-Exhaustion (ADR-019 L.7, A.3) ----------
 
@@ -343,7 +347,7 @@ blocked_by = ["the reserved failure pool and its use under exhaustion (ADR-019 L
 streams = ["WS-X1", "WS-T1", "WS-D5"]
 injection = { point = "duringFailureEncoding", class = "reporting" }
 assertion = "ConformanceTransactionExhaustionTest (3): with the encoding's or the reconstruction's first allocation failing, an attempt that wrote an owned Array and a shared cell aborts with the reserved TransactionFailure (#encodingExhaustion, #reconstructionExhaustion; tag, origin, the minimal record, no description), its state back at entry, and the process goes on to commit a later transaction; a fresh task's entry whose reservation fails (beforeCompoundAcceptance, reporting, attemptEntry) signals ResourceExhausted before effect, no attempt begun, and the task then commits and settles; the governor fired each time."
-ambiguity = "Q.1 gives both exhaustion rows the encoding and reconstruction legs; the entry leg claims F-34.3-184, 'reporting exhaustion', since X-27.6.10-03 names encoding and reconstruction only. The attempts write a shared cell ('owned and shared state back at entry values'), so those two tests name WS-T1.2 beside WS-X1.1. The settlement preserved at stage 5 is the process's own; children settling under exhaustion are M6's (L.8)."
+ambiguity = "Settled for stage 5 (ADR-019 notes 'WS-X1.1'): Q.1 gives both exhaustion rows the encoding and reconstruction legs; the entry leg claims F-34.3-184, 'reporting exhaustion', since X-27.6.10-03 names encoding and reconstruction only. The attempts write a shared cell ('owned and shared state back at entry values'), so those two tests waited for WS-T1.2 beside WS-X1.1; as built the export arms the reservation before the rollback and an exhausted delivery finishes it without allocating. Open for M6: the settlement preserved at stage 5 is the process's own; children settling under exhaustion need children inside an attempt, M6's legs of the same tests (G, L.8)."
 
 [[row]]
 id = "X-27.6.10-03"
@@ -354,7 +358,7 @@ blocked_by = ["the reserved failure pool filled without allocation (ADR-019 L.7)
 streams = ["WS-X1", "WS-T1", "WS-D5"]
 injection = { point = "duringFailureEncoding", class = "reporting" }
 assertion = "ConformanceTransactionExhaustionTest (2): §27.6.10 row 3 - the encoding's or the reconstruction's first allocation failing during an abort leaves the rollback complete (owned and shared state at entry) and delivers the minimal safe failure, the reserved TransactionFailure with #encodingExhaustion or #reconstructionExhaustion, no description, no rejected reference; the process goes on; the governor fired."
-ambiguity = "As F-34.3-184: the settlement preserved at stage 5 is the process's own; M6 adds the legs of children settling under exhaustion (L.8)."
+ambiguity = "Open for M6, as F-34.3-184: the settlement preserved at stage 5 is the process's own; M6 adds the legs of children settling under exhaustion (G, L.8). The encoding and reconstruction legs run since WS-X1.1 and WS-T1.2 (ADR-019 notes 'WS-X1.1')."
 
 # --- §34.3 'Safe callables' at stage 5: Conformance-SafeCallables (ADR-019 C.8, L.3) ---------------
 
@@ -376,8 +380,8 @@ blocked_by = ["safe-callable construction inside attempts, its snapshot reads tr
 streams = ["WS-T1", "WS-T2", "WS-D5"]
 orders = ["callableAcrossRetry"]
 checkpoints = ["atomicBeforeCommit", "atomicEntered"]
-assertion = "ConformanceTransactionalCallableTest (2): a task's attempt reads a shared cell (1) into a safe callable's template; held at #atomicBeforeCommit, the test commits a transaction writing 2; the attempt retries, builds a new callable from 2 and commits it: the committed callable answers 2, the first answered 1 in its attempt and is gone. Abort leg: a callable built in an aborted attempt and kept in an outer cell leaves with it - the cell is nil again."
-ambiguity = "The abort leg ('after an abort no handle remains') is a second test, an sunit one (WS-T1.1); 'a conflicting commit' is the test process's own transaction writing the cell while the task's attempt is held."
+assertion = "ConformanceTransactionalCallableTest (2): a task's attempt reads a shared cell (1), writes it back and builds a safe callable whose template holds the value read; held at #atomicBeforeCommit, the test commits a transaction writing 2; the attempt retries, builds a new callable from 2 and commits it: the committed callable answers 2, the first answered 1 in its attempt and is gone. Abort leg: a callable built in an aborted attempt and kept in an outer cell leaves with it - the cell is nil again."
+ambiguity = "Settled (ADR-019 notes 'WS-T1.1', 'WS-T1.2'): the abort leg ('after an abort no handle remains') is a second test, an sunit one running since WS-T1.1; 'a conflicting commit' is the test process's own transaction writing the cell while the task's attempt is held, the held attempt writing back the cell it read so that its commit validates the read (D.5; WS-T1.2's change to the task)."
 
 [[row]]
 id = "F-34.3-156"
@@ -447,4 +451,4 @@ package = "mt-conformance"
 blocked_by = ["the attempt record's census (ADR-019 C.10, B.3)", "TL2 over SharedStorage cells and owner-only Granted cells inside attempts (D.3, D.4, C.2)", "the var binding's orec inside attempts (D.1, D.7)", "shared regions (J.1-J.3)", "the runtime-internal checkpoints of attempts (P)"]
 streams = ["WS-T1", "WS-T2", "WS-A9", "WS-D5"]
 assertion = "mt-conformance::tx_rows::owner_only_access_records_rollback_state_only (over 64 seeds, under both executors): a structured child holding an ordinary exclusive borrow of a SharedStorage runs, in one attempt, ConformanceInstrumentationProbe's accesses and is held at #atomicBeforeCommit, where Attempt::census() shows undo entries for the owned slot (once) and the Granted cell only, none for the attempt's own object, read-set entries for the shared cell, the var binding and the region slot only, redo entries for their writes only; at #atomicCommitted the commit left no record, and the same accesses outside atomic: create none."
-ambiguity = "C.10's scenario writes a shared region's object and a var class variable, so the test names WS-T2.2 and WS-A9.4 beside WS-T1.2 and WS-T2.1 (the slice table completes the row at A9.4). Its driver - the boot, the probe's script, the census read from the held process through Scheduler::with_process - runs under M5.0 as far as SharedRegion create, which fails into its body; the census waits for the attempt."
+ambiguity = "Settled (ADR-019 notes 'WS-T2.2', 'WS-A9.4'): C.10's scenario writes a shared region's object and a var class variable, so the row waited for WS-T2.2 and WS-A9.4 beside WS-T1.2 and WS-T2.1, and WS-A9.4 emptied the test's NEEDS; its companions run the earlier legs alone and record no result - cell_legs_record_rollback_state_only since WS-T1.2, binding_legs_record_rollback_state_only since WS-T2.2. The driver boots the image, runs the probe's script and reads the census from the held process through Scheduler::with_process; as built the census counts no untracked reads (WS-T1.4's count, gone with WS-T2.2's read-set entries for region 0)."

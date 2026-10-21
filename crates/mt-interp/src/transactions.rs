@@ -163,11 +163,13 @@
 //!
 //! # Staged limitations (refusals before effect)
 //!
-//! - **Runtime stores into region 0 on the program's behalf** ([`REGION_ZERO_OWNED_STORE`]): the
-//!   string builder's append into a region-0 buffer and a store into a region-0 `Context` write in
-//!   place and cannot be buffered, so inside an attempt they are refused, but where the attempt
-//!   allocated the object; the kernel image keeps no region-0 object of either kind after the boot
-//!   phase.
+//! - **Runtime stores into shared storage on the program's behalf** ([`REGION_ZERO_OWNED_STORE`]):
+//!   a store the runtime makes in place for the program — into a `Context`, an exception's field,
+//!   a buffer — cannot be buffered, so inside an attempt one that meets an object of region 0 or of
+//!   a shared region of ordinary objects (WS-A9.4) is refused, but where the attempt allocated the
+//!   object; the kernel image keeps no region-0 `Context` or buffer after the boot phase, the
+//!   runtime allocates its `Context`s in the home region, and the string builder writes a shared
+//!   buffer's units through the mode (ADR-019 J.3).
 //! - **The hooks** ([`TxHooks`]) are set by `mt_tx::install`; their bodies, `mt_tx::export`, are
 //!   WS-X1.1's export, reconstruction and reservation of L.3–L.7. Without hooks — an interpreter
 //!   `mt_tx::install` never saw — `atomicRun` fails into its method body. The wait of a retry
@@ -176,9 +178,7 @@
 
 use mt_authority::tm::{self, Location, Tx};
 use mt_authority::{AccessFault, AccessMode, ModeFault, Plain, SharedTables};
-use mt_core::layout::{
-    IMAGE_SHARED_TAG, global_binding, process_object, shared_storage_object, well_known_classes,
-};
+use mt_core::layout::{global_binding, process_object, shared_storage_object, well_known_classes};
 use mt_core::no_alloc::NoAllocZone;
 use mt_core::{AttemptId, Format, Oop};
 use mt_heap::Heap;
@@ -279,13 +279,15 @@ pub type RetryWaitHook = fn(
     mt_authority::Access,
 ) -> Result<Option<WaitReason>, VmError>;
 
-/// The text of the refusal of a runtime store on the program's behalf into a region-0 object the
-/// attempt did not allocate (ADR-019 D.4, D.7): `TransactionEffectError` before effect. Region 0
-/// is shared storage, which an attempt writes into its redo buffer since WS-T2.2 (round 1 refused
-/// every region-0 write inside an attempt, R); the stores the runtime makes for the program in
-/// place — into the string builder's buffer, into a `Context` — cannot be buffered, and the
-/// kernel image keeps no region-0 object of either kind after the boot phase.
-pub const REGION_ZERO_OWNED_STORE: &str = "a runtime store on the program's behalf into region 0 (the string builder's buffer, a Context of the boot process) inside a transaction: region 0 is written through the transaction's redo buffer, which such a store cannot use";
+/// The text of the refusal of a runtime store on the program's behalf into a shared location —
+/// an object of region 0 or of a shared region of ordinary objects — the attempt did not allocate
+/// (ADR-019 D.4, D.7, J.3): `TransactionEffectError` before effect. Shared storage is written
+/// through an attempt's redo buffer (since WS-T2.2 for region 0, WS-A9.4 for shared regions;
+/// round 1 refused every region-0 write inside an attempt, R); a store the runtime makes for the
+/// program in place cannot be buffered. The kernel image keeps no region-0 object of either kind
+/// after the boot phase, and the string builder writes a shared buffer's units through the mode,
+/// so the refusal guards paths that should never meet a shared location.
+pub const REGION_ZERO_OWNED_STORE: &str = "a runtime store on the program's behalf into shared storage (region 0, or a shared region's object) inside a transaction: shared storage is written through the transaction's redo buffer, which such a store cannot use";
 
 /// The yields of the k-th consecutive retry's backoff (ADR-019 B.9): min(2ᵏ, 64), each a yield of
 /// the worker — a seeded scheduling decision under the reference executor, a requeue under the
@@ -436,18 +438,24 @@ fn log_owned(attempt: &mut Attempt, heap: &Heap, location: Location) {
 }
 
 impl AccessMode for AttemptAccess<'_> {
-    fn write_owned(&mut self, heap: &Heap, location: Location) -> Result<(), ModeFault> {
+    fn write_owned(
+        &mut self,
+        tables: &SharedTables,
+        heap: &Heap,
+        location: Location,
+    ) -> Result<(), ModeFault> {
         let Some(attempt) = self.attempt.as_deref_mut() else {
             return Ok(());
         };
         let object = location.object();
-        // Region 0 is shared storage, which the attempt writes into its redo buffer: the barrier
-        // sends a region-0 object's slots, bytes and words to `write_shared` and
-        // `write_shared_unit`, `begin_signal` a region-0 exception's field (ADR-019 D.4, D.7). A
-        // runtime store on the program's behalf that meets one here — the string builder's buffer
-        // or a `Context`, allocated by the boot process — cannot be buffered, so it is refused
-        // before effect, but where the attempt allocated the object itself (J.7).
-        if heap.tag(object).0 == IMAGE_SHARED_TAG && !attempt.owns(heap, object) {
+        // Region 0 and the shared regions of ordinary objects are shared storage, which the
+        // attempt writes into its redo buffer: the barrier sends their objects' slots, bytes and
+        // words to `write_shared` and `write_shared_unit`, `begin_signal` a region-0 exception's
+        // field, the string builder a shared buffer's units (ADR-019 D.4, D.7, J.3). A runtime
+        // store on the program's behalf that meets one here — a buffer or a `Context` the boot
+        // process allocated, anything else in a shared region — cannot be buffered, so it is
+        // refused before effect, but where the attempt allocated the object itself (J.7).
+        if tables.is_shared_tag(heap.tag(object)) && !attempt.owns(heap, object) {
             return Err(ModeFault::Access(AccessFault::TransactionEffect(
                 REGION_ZERO_OWNED_STORE,
             )));
@@ -1312,6 +1320,30 @@ impl Interpreter {
         // (`Tx::prepare_commit`), so that the commit allocates nothing inside it.
         if let Some(record) = process.attempt.as_deref_mut() {
             tx(record).prepare_commit(&self.authority);
+        }
+        // D.5 step 1 for shared regions (J.6; §4.15.6: "It must not publish a write using
+        // authority that ceased to be valid"): a grant over a shared region accepted since the
+        // attempt buffered a write of one of its objects — an exclusive grant to another holder,
+        // any read-only grant — suspends that write, and a stripe has no `Granted` state for the
+        // lock to meet, so the commit asks the barrier's slow path for each such write first:
+        // authority changed under the attempt, which retries and meets the grant at the access
+        // (`AccessSuspended`, I.3). Asked in this step, before anything is locked: a grant over a
+        // shared region is installed only inside a quiescence round, which no step contains, so
+        // the answer holds through the write-back. One atomic load while no shared region lives.
+        if let Some(record) = process.attempt.as_deref()
+            && !record.redo.is_empty()
+            && !mt_authority::shared_writes_admitted(
+                &self.authority,
+                &process.authority,
+                heap,
+                record
+                    .redo
+                    .entries()
+                    .iter()
+                    .map(|entry| (entry.location, entry.unit().is_some())),
+            )
+        {
+            return Err(ModeFault::Conflict(tm::Conflict::AuthorityChanged));
         }
         let _zone = NoAllocZone::enter();
         let Some(record) = process.attempt.as_deref_mut() else {

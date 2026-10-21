@@ -124,9 +124,9 @@ pub(crate) fn rt_set_bookkeeping_slot(
 
 /// A trusted store into owner-only storage **through the mode** (ADR-019 C.2, C.3, C.11): `mode`
 /// is told the slot is about to change — inside an attempt its old contents join the undo log
-/// unless the attempt allocated the object, and a location the mode refuses (a region-0 object,
-/// whose in-place store cannot be buffered) answers its fault with the slot unchanged — and the
-/// slot is stored
+/// unless the attempt allocated the object, and a location the mode refuses (an object of region
+/// 0 or of a shared region, whose in-place store cannot be buffered) answers its fault with the
+/// slot unchanged — and the slot is stored
 /// (`mt_authority::write_owned_slot_trusted`). For the stores the runtime makes on the program's
 /// behalf into storage the program could write itself: an older frame's `Context`
 /// (`StoreOuterTemporary`, `contextTempAt:put:`), an exception's `signalContext` (§17.4, §19.5).
@@ -135,12 +135,13 @@ pub(crate) fn rt_set_bookkeeping_slot(
 #[inline]
 pub(crate) fn rt_set_owned_slot<A: mt_authority::AccessMode>(
     mode: &mut A,
+    tables: &mt_authority::SharedTables,
     heap: &mut Heap,
     oop: Oop,
     index: usize,
     value: Oop,
 ) -> Result<(), AccessFault> {
-    mt_authority::write_owned_slot_trusted(mode, heap, oop, index, value, T)
+    mt_authority::write_owned_slot_trusted(mode, tables, heap, oop, index, value, T)
 }
 
 /// [`rt_set_owned_slot`] for byte `index` of a byte object (ADR-019 C.2, C.11): the mode is told
@@ -150,12 +151,13 @@ pub(crate) fn rt_set_owned_slot<A: mt_authority::AccessMode>(
 #[inline]
 pub(crate) fn rt_set_owned_byte<A: mt_authority::AccessMode>(
     mode: &mut A,
+    tables: &mt_authority::SharedTables,
     heap: &mut Heap,
     oop: Oop,
     index: usize,
     value: u8,
 ) -> Result<(), AccessFault> {
-    mt_authority::write_owned_byte_trusted(mode, heap, oop, index, value, T)
+    mt_authority::write_owned_byte_trusted(mode, tables, heap, oop, index, value, T)
 }
 
 /// A trusted read of slot `index` of `oop` that may be a **shared location** (ADR-019 C.11;
@@ -165,11 +167,12 @@ pub(crate) fn rt_set_owned_byte<A: mt_authority::AccessMode>(
 /// observes a commit in part (D.2), inside an attempt its view, its own redo first (D.3); any
 /// other slot is [`rt_slot`]'s load. A conflict answers `Err(AccessFault::Conflict)`, which the
 /// caller hands to `raise_fault` (the attempt's retry); a missing slot is `NoSuchSlot`. Since
-/// WS-T2.2 the mode reads a region-0 slot under its stripe (ADR-019 D.1, D.7); a binding's
-/// `VALUE` is [`rt_binding_value`]'s, a shared region's object WS-A9.4's. No runtime path of
-/// this crate reads a region-0 object's slot by trusted access since `Smalltalk at:` and
-/// [`Interpreter::global`] read bindings through [`rt_binding_value`]; the accessor stays the one
-/// C.11 names for such a read, which WS-A9.4's audit of the bulk reads of shared objects reaches.
+/// WS-T2.2 the mode reads a region-0 slot under its stripe (ADR-019 D.1, D.7), and since WS-A9.4
+/// a shared region's slot the same way (J.3); a binding's `VALUE` is [`rt_binding_value`]'s. No
+/// runtime path of this crate reads a region-0 object's slot by trusted access since `Smalltalk
+/// at:` and [`Interpreter::global`] read bindings through [`rt_binding_value`]; the accessor stays
+/// the one C.11 names for such a read, and WS-A9.4's audit of `resolve_object`'s callers reads a
+/// shared string builder's slots through it (`primitives::text`).
 #[cfg_attr(not(test), allow(dead_code))]
 #[inline]
 pub(crate) fn rt_shared_slot<A: mt_authority::AccessMode>(
@@ -942,7 +945,14 @@ mod tests {
         );
         heap.end_attempt(WorkerId(0), AttemptId(1)).unwrap();
         assert_eq!(
-            rt_set_owned_slot(&mut mt_authority::Plain, &mut heap, older, 1, small(3)),
+            rt_set_owned_slot(
+                &mut mt_authority::Plain,
+                &tables,
+                &mut heap,
+                older,
+                1,
+                small(3)
+            ),
             Ok(())
         );
         assert_eq!(rt_slot(&heap, older, 1), Ok(small(3)));

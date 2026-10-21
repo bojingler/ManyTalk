@@ -24,6 +24,7 @@
 //! the ledger's, which is never taken inside the tables' lock outside a world stop, ADR-018 D.1),
 //! and the confirmed regions retire under one write lock.
 
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use mt_core::{ActorId, ErrorCategory, Oop, Tag};
@@ -34,7 +35,8 @@ use crate::context::{Access, AuthorityContext};
 use crate::orecs::StripeTable;
 use crate::tables::{
     AuthorityTables, Domain, EndpointId, FootprintId, FootprintRecord, Principal, Region, RegionId,
-    RestoreError, RetiredKind, Subdivision, SubdivisionId, TagBudget, TagSpaceExhausted, UnitId,
+    RestoreError, RetiredKind, SharedTagFilter, Subdivision, SubdivisionId, TagBudget,
+    TagSpaceExhausted, UnitId,
 };
 
 /// The authority tables behind a reader-writer lock; see the module documentation.
@@ -43,10 +45,28 @@ use crate::tables::{
 /// [`StripeTable`] per session, never a static, reached lock-free through
 /// [`stripes`](Self::stripes) by every path that already holds the tables — the barrier, the
 /// modes, a commit. Its size is the session's (`--orec-stripes`, [`set_stripes`](Self::set_stripes)).
+///
+/// And the number of live shared regions of ordinary objects (§4.14.5; ADR-019 J), read without
+/// the lock, with the tables' lock-free filter of their tags: the trusted accessors that must
+/// tell a shared region's tag ([`is_shared_tag`](Self::is_shared_tag)) answer at the cost of one
+/// atomic load for every tag the filter does not hold — every tag of a session that creates no
+/// shared region —, and only a tag the filter may hold takes the lock. Shared regions never
+/// retire, so both only grow.
+///
+/// And the **shared epoch** (ADR-019 J.6): advanced inside every quiescence round that installs a
+/// registration or a grant over a shared region, and compared by the barrier with the epoch at
+/// which a context filled its third set ([`AuthorityContext::sync_shared`]) before it probes the
+/// set — so a shared verdict cached before such a round admits nothing after it, also in a
+/// process no flush reached: one whose worker parked through the round inside an allocation's
+/// collection request (`Heap::lead`), which flushes no authority cache, unlike the executor's
+/// safepoint.
 #[derive(Debug)]
 pub struct SharedTables {
     inner: RwLock<AuthorityTables>,
     stripes: OnceLock<StripeTable>,
+    shared_regions: AtomicU32,
+    shared_epoch: AtomicU64,
+    shared_tags: Arc<SharedTagFilter>,
 }
 
 /// One tag credit an admission secured from the tag budget (ADR-018 D.2, G.3), held by a local
@@ -113,9 +133,14 @@ impl SharedTables {
 
     /// Shares existing tables.
     pub fn from_tables(tables: AuthorityTables) -> SharedTables {
+        let live = u32::from(tables.live_shared_region().is_some());
+        let shared_tags = Arc::clone(&tables.shared_tags);
         let shared = SharedTables {
             inner: RwLock::new(tables),
             stripes: OnceLock::new(),
+            shared_regions: AtomicU32::new(live),
+            shared_epoch: AtomicU64::new(0),
+            shared_tags,
         };
         // A std lock initialises lazily on first use; never inside a settlement.
         drop(shared.read());
@@ -171,6 +196,65 @@ impl SharedTables {
         let mut tables = self.write();
         let region = tables.try_create_region(domain)?;
         Ok((region, tables.root_tag(region)))
+    }
+
+    /// [`AuthorityTables::try_create_shared_region`]: a shared region of ordinary objects managed
+    /// by `manager` (§4.14.5; ADR-019 J.1), refused before any effect once the budget is spent.
+    /// Answers the region and its root tag, read under the same lock, and counts it among the
+    /// live shared regions ([`has_shared_regions`](Self::has_shared_regions)) before the lock is
+    /// released, so no object of it exists before the count says so.
+    pub fn try_create_shared_region(
+        &self,
+        manager: Principal,
+    ) -> Result<(RegionId, Tag), TagSpaceExhausted> {
+        let mut tables = self.write();
+        let region = tables.try_create_shared_region(manager)?;
+        self.shared_regions.fetch_add(1, Ordering::AcqRel);
+        Ok((region, tables.root_tag(region)))
+    }
+
+    /// Whether a shared region of ordinary objects lives in the session (ADR-019 J): one atomic
+    /// load, without the lock.
+    #[inline]
+    pub fn has_shared_regions(&self) -> bool {
+        self.shared_regions.load(Ordering::Acquire) != 0
+    }
+
+    /// The shared epoch (ADR-019 J.6): how many quiescence rounds have installed a registration or
+    /// a grant over a shared region of ordinary objects. One atomic load, without the lock.
+    #[inline]
+    pub fn shared_epoch(&self) -> u64 {
+        self.shared_epoch.load(Ordering::Acquire)
+    }
+
+    /// Advances the shared epoch: called inside the quiescence round of J.6, with the world
+    /// stopped, after the install and before the round's release, so every cached shared verdict
+    /// of every context is stale from the release on, whether or not a flush reached its process.
+    pub fn advance_shared_epoch(&self) {
+        self.shared_epoch.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Whether objects tagged `tag` are **shared locations** (§3.4.1, §4.14.5; ADR-019 J.3, D.7):
+    /// region 0's ([`mt_core::layout::IMAGE_SHARED_TAG`], a constant test) or a shared region's
+    /// of ordinary objects — told under the read lock, and only for a tag the lock-free filter of
+    /// shared tags may hold: one atomic load otherwise, every tag's while no shared region lives.
+    /// For the trusted accessors, the bulk primitives and an attempt's owned writes, which have no
+    /// authority context to consult; the barrier itself knows from its dispatch.
+    #[inline]
+    pub fn is_shared_tag(&self, tag: Tag) -> bool {
+        tag.0 == mt_core::layout::IMAGE_SHARED_TAG
+            || (self.shared_tags.may_contain(tag)
+                && self.read().shared_region_of_tag(tag).is_some())
+    }
+
+    /// [`AuthorityTables::manages`].
+    pub fn manages(&self, principal: impl Into<Principal>, region: RegionId) -> bool {
+        self.read().manages(principal, region)
+    }
+
+    /// [`AuthorityTables::is_shared_region`].
+    pub fn is_shared_region(&self, region: RegionId) -> bool {
+        self.read().is_shared_region(region)
     }
 
     /// [`AuthorityTables::create_region_from_credit`]: spends one tag credit the caller holds —
