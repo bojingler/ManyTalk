@@ -25,6 +25,10 @@
 //! executor-level legs reach region 0 through the corpus's fixtures (`TransactionRegionZero*` in
 //! `Kernel-Tests`): `var` class variables, class-side `var` slots, an Array the boot process
 //! allocated.
+//!
+//! **Shared regions** (slice WS-A9.4; §4.14.5, ADR-019 J.3): [`Kind::Region`] is slot 0 of an
+//! object the corpus allocates in a fresh `SharedRegion` — a shared location under its stripe,
+//! as a region-0 object's slot, whatever region tag its object carries.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -186,10 +190,23 @@ impl Session {
     /// interpreter; answers the pin's index for [`Session::pinned`]. A cell is cell 0 of a
     /// `SharedStorage` the corpus creates; a binding and a region-0 object are `Array`s allocated
     /// here tagged region 0 — a binding of three slots with its `OREC` `Unlocked(0)`, as the image
-    /// builder makes it, a region-0 object of two slots, as the boot process allocates one.
+    /// builder makes it, a region-0 object of two slots, as the boot process allocates one; a
+    /// shared region's object is an `Array` of two slots the corpus allocates in a fresh
+    /// `SharedRegion` (`allocateDuring:`, WS-A9.4).
     pub fn location(&mut self, kind: Kind) -> usize {
         if kind == Kind::Cell {
             return self.storage(1);
+        }
+        if kind == Kind::Region {
+            let object =
+                self.eval("^ SharedRegion create allocateDuring: [ Array with: 0 with: 0 ]");
+            let tag = self.heap.tag(object);
+            assert!(
+                tag != Tag(IMAGE_SHARED_TAG) && self.interp.authority.is_shared_tag(tag),
+                "an object of a shared region of ordinary objects"
+            );
+            self.interp.pinned().push(object);
+            return self.interp.pinned_roots().len() - 1;
         }
         let array = self
             .interp
@@ -309,6 +326,9 @@ pub enum Kind {
     Binding,
     /// Slot 0 of a region-0 object, under its stripe of the session's table.
     Stripe,
+    /// Slot 0 of an object of a shared region of ordinary objects (§4.14.5; ADR-019 J.3; slice
+    /// WS-A9.4), under its stripe as a region-0 object's slot is.
+    Region,
 }
 
 impl Kind {
@@ -320,7 +340,7 @@ impl Kind {
                 index: 0,
             },
             Kind::Binding => Location::Binding { binding: object },
-            Kind::Stripe => Location::Slot { object, slot: 0 },
+            Kind::Stripe | Kind::Region => Location::Slot { object, slot: 0 },
         }
     }
 }
@@ -333,6 +353,14 @@ pub const REGION_ZERO_PAIRS: [(Kind, Kind); 5] = [
     (Kind::Binding, Kind::Stripe),
     (Kind::Cell, Kind::Binding),
     (Kind::Stripe, Kind::Cell),
+];
+
+/// The pairs of location kinds the shared-region legs run over (slice WS-A9.4): two objects of
+/// shared regions, and mixes with a region-0 object's slot and a cell.
+pub const SHARED_REGION_PAIRS: [(Kind, Kind); 3] = [
+    (Kind::Region, Kind::Region),
+    (Kind::Region, Kind::Stripe),
+    (Kind::Cell, Kind::Region),
 ];
 
 /// The orec of `location` as it is now, one sequentially consistent load (ADR-019 D.1): a cell's

@@ -3,7 +3,18 @@ authority and structural authority over the region, usable only by the recorded 
 Copying a reference to me does not change my principal; a non-owner's operation fails with
 OwnershipError before any effect; I never cross an independent boundary as ordinary shared data.
 My storage is runtime-protected; every operation is an authority primitive with one acceptance
-point."
+point.
+
+I am also the management capability of a SharedRegion (§4.14.5 'Management'; ADR-019 J.1, J.6),
+which SharedRegion >> control answers to its managing principal only — the creating process, or
+its actor when a turn created it —; my every operation checks that principal again. There I
+register subregions and ranges of the region's objects and lend them, or the whole region
+(wholeRegionFootprint), through a structured operation's one under: plan; I grant no access of
+my own, since the region's objects are open to every execution, and I hold no allocation
+authority, which the SharedRegion itself carries for any holder. A registration or a grant over a
+shared region is installed inside one quiescence round that flushes every process's authority
+caches (J.6), so no process keeps accessing a lent object under a verdict cached before. A shared
+region is never sealed and never becomes a transfer unit."
 Class {
 	#name : #RegionControl,
 	#superclass : #IdentityObject,

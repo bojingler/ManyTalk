@@ -48,7 +48,15 @@
 //! slots under their stripes, a binding beside a stripe, a cell beside a binding, a stripe beside
 //! a cell) — from threads, step-interleaved and through the executor over the corpus's
 //! `TransactionRegionZero*` fixtures in a booted session —, and the negative control bypasses a
-//! binding's orec and a stripe. The shared-region grant cases are WS-A9.4's.
+//! binding's orec and a stripe.
+//!
+//! **Shared regions of ordinary objects** (slice WS-A9.4; §4.14.5, ADR-019 D.3, J.3, J.6): the
+//! isolation and opacity cases run again with `x` and `y` slots of objects of `SharedRegion`s and
+//! mixes with a region-0 slot and a cell ([`tm_support::SHARED_REGION_PAIRS`]) — from threads,
+//! step-interleaved, and through the executor —, and D.3's grant case runs over a shared region:
+//! read-only attempts read two slots of its object through the barrier across exclusive region
+//! borrows installed inside a quiescence round (J.6), whose holder writes both in place, and a
+//! process whose shared verdict is cached meets a grant at its next write.
 //!
 //! The matrix has no row for these (they are exit tests, not §34.3 bullets), so they carry no
 //! `// conforms:` comment.
@@ -68,9 +76,9 @@ use mt_heap::{Heap, RootSet, Roots};
 use mt_interp::World;
 use mt_process::attempt::Attempt;
 use tm_support::{
-    AttemptRoots, Body, ExecSession, Executors, Kind, REGION_ZERO_PAIRS, Session, any_held,
-    attempt, cell, int, orec_of, poll, retry, run_threads, scaled, small, store_bypassing_the_orec,
-    tx,
+    AttemptRoots, Body, ExecSession, Executors, Kind, REGION_ZERO_PAIRS, SHARED_REGION_PAIRS,
+    Session, any_held, attempt, cell, int, orec_of, poll, retry, run_threads, scaled, small,
+    store_bypassing_the_orec, tx,
 };
 
 /// The two cells that keep `x + y = 0`.
@@ -1592,5 +1600,518 @@ fn executor_region_zero_attempts_keep_isolation_and_opacity_under_collector_stre
         assert_eq!(opacity, [0, 0, 10], "{executors:?}");
         s.heap.set_gc_stress(false);
         s.heap.set_gc_stress_every(0);
+    }
+}
+
+// ─────────────── the shared-region grant cases (slice WS-A9.4; ADR-019 D.3, J.3, J.6) ───────────────
+
+/// The holder of the exclusive region borrows of [`region_borrows`], process 7.
+const REGION_HOLDER: u64 = 7;
+
+/// The lease of every exclusive region borrow of [`region_borrows`]: one at a time, each removed
+/// before the next is installed.
+const REGION_LEASE: mt_core::LeaseIdx = mt_core::LeaseIdx::new(1, 0);
+
+/// An access of a shared region's object through the barrier, re-executed after a refill as the
+/// interpreter re-executes a bytecode (ADR-002): the value read, or what refused it.
+fn region_read(
+    a: &mut Attempt,
+    tables: &SharedTables,
+    ctx: &mut mt_authority::AuthorityContext,
+    heap: &Heap,
+    object: Oop,
+    slot: usize,
+) -> Result<Oop, mt_authority::AccessFault> {
+    loop {
+        let read = mt_authority::read_slot(
+            &mut mt_interp::transactions::AttemptAccess::of(a),
+            tables,
+            ctx,
+            heap,
+            object,
+            slot,
+        );
+        match read {
+            Ok(value) => return Ok(value),
+            Err(mt_authority::Denied::Retry) => continue,
+            Err(mt_authority::Denied::Fault(fault)) => return Err(fault),
+            Err(mt_authority::Denied::Wait(lease)) => {
+                return Err(mt_authority::AccessFault::Coordinate(lease));
+            }
+        }
+    }
+}
+
+/// [`region_read`]'s write, ordinary (`Plain`) or into `a`'s redo buffer.
+fn region_write(
+    a: Option<&mut Attempt>,
+    tables: &SharedTables,
+    ctx: &mut mt_authority::AuthorityContext,
+    heap: &Heap,
+    object: Oop,
+    slot: usize,
+    value: Oop,
+) {
+    let mut a = a;
+    loop {
+        let written = match a.as_deref_mut() {
+            Some(a) => mt_authority::write_slot(
+                &mut mt_interp::transactions::AttemptAccess::of(a),
+                tables,
+                ctx,
+                heap,
+                object,
+                slot,
+                value,
+            ),
+            None => mt_authority::write_slot(
+                &mut mt_authority::Plain,
+                tables,
+                ctx,
+                heap,
+                object,
+                slot,
+                value,
+            ),
+        };
+        match written {
+            Ok(()) => return,
+            Err(mt_authority::Denied::Retry) => continue,
+            Err(other) => panic!("the holder's write of its borrowed object: {other:?}"),
+        }
+    }
+}
+
+/// A worker's poll of its safepoint as the parallel executor makes it (ADR-011 A.2; ADR-019
+/// J.6): only when the attention word asks for a round, the caches of the process it runs flushed
+/// first (`Executor::run_quanta`), its roots and its attempt record lent.
+fn region_poll(
+    heap: &mut Heap,
+    roots: &mut RootSet,
+    a: &mut Attempt,
+    ctx: &mut mt_authority::AuthorityContext,
+) {
+    if heap.attention() & mt_heap::ATTN_SAFEPOINT != 0 {
+        ctx.flush();
+        poll(heap, roots, a);
+    }
+}
+
+/// ADR-019 D.3's shared-region grant case from threads (J.3, J.6): six readers' read-only attempts
+/// read `x` and `y`, the two slots of an object in a shared region's registered subregion, through
+/// the barrier — the region's verdict cached in their third set, the attempt's mode reading in its
+/// view — across `BORROWS` exclusive borrows of the subregion, each accepted inside a world stop
+/// (the round of J.6: every reader flushes its caches when it parks for it, as the executor does)
+/// and returned without one; the holder writes `x := n` and `y := -n` during each borrow, by
+/// ordinary versioned writes for an odd `n` and inside an attempt of its own, which commits under
+/// its lease, for an even one. A ticker's commits keep the clock moving. Every fourth attempt of a
+/// reader reads `x`, waits for a borrow to complete and then reads `y`. A reader's access the
+/// borrow suspends aborts its attempt (`AccessSuspended`, I.3). Answers the tally and the final
+/// pair.
+fn region_borrows() -> (Tally, (i64, i64)) {
+    use mt_authority::{AccessFault, AuthorityContext, Principal, SubdivisionId};
+    let mut session = Session::open();
+    let tables = session.tables();
+    let (region, root) = tables
+        .try_create_shared_region(Principal::process(1))
+        .expect("a shared region");
+    let (sub, footprint) = tables
+        .register_subregion(1, SubdivisionId(root.0))
+        .expect("a subregion");
+    let object = {
+        let array = session
+            .interp
+            .well_known_class(mt_core::layout::well_known_classes::ARRAY)
+            .expect("Array");
+        let request = mt_heap::AllocRequest::pointers(array, 2).with_tag(sub.tag());
+        let Session { heap, interp, .. } = &mut session;
+        let object = heap
+            .alloc(mt_core::WorkerId(0), interp, request)
+            .expect("the region's object");
+        heap.set_slot(object, 0, int(0));
+        heap.set_slot(object, 1, int(0));
+        object
+    };
+    session.interp.pinned().push(object);
+    let x_pin = session.interp.pinned_roots().len() - 1;
+    let z_pin = session.storage(1);
+    let world = session.world();
+    let done = Arc::new(AtomicBool::new(false));
+    let pacing = Arc::new(Pacing::default());
+    let request = mt_authority::GrantRequest {
+        kind: mt_ledger::LeaseKind::Exclusive,
+        class: mt_ledger::GrantClass::Ordinary,
+        delegation: mt_authority::Delegation::None,
+        footprint,
+        region: Some(region),
+        coverage: mt_authority::Coverage::Subtree(sub),
+        holder: mt_core::Pid(REGION_HOLDER),
+        parent: None,
+        manager: false,
+    };
+    let manager = AuthorityContext::unbound(1);
+    let mut bodies: Vec<Body<Tally>> = Vec::new();
+    {
+        let (world, tables, done, pacing) = (
+            Arc::clone(&world),
+            Arc::clone(&tables),
+            Arc::clone(&done),
+            Arc::clone(&pacing),
+        );
+        bodies.push(Box::new(move |mut heap: Heap, mut roots: RootSet| {
+            let mut tally = Tally::default();
+            let mut ctx = AuthorityContext::unbound(REGION_HOLDER);
+            for n in 1..=BORROWS as i64 {
+                heap.safepoint(&mut [&mut roots]);
+                {
+                    // J.6: the acceptance inside the round, with the world stopped.
+                    let _stop = heap.stop_world(&mut [&mut roots]);
+                    let mut requests = vec![request.clone()];
+                    let mut t = tables.write();
+                    t.reserve_grants(&requests);
+                    t.install_grants(&manager, &mut requests, &[REGION_LEASE])
+                        .expect("the borrow is accepted");
+                }
+                ctx.flush();
+                ctx.leases = vec![REGION_LEASE];
+                if n % 2 == 1 {
+                    // A borrower's writes stay versioned outside its attempts (J.6).
+                    heap.safepoint(&mut [&mut roots]);
+                    region_write(None, &tables, &mut ctx, &heap, roots[0], 0, int(n));
+                    heap.safepoint(&mut [&mut roots]);
+                    region_write(None, &tables, &mut ctx, &heap, roots[0], 1, int(-n));
+                } else {
+                    // ... and inside its own: redo entries its commit publishes under its lease.
+                    let mut a = attempt(&world);
+                    loop {
+                        poll(&mut heap, &mut roots, &mut a);
+                        region_write(Some(&mut a), &tables, &mut ctx, &heap, roots[0], 0, int(n));
+                        poll(&mut heap, &mut roots, &mut a);
+                        region_write(Some(&mut a), &tables, &mut ctx, &heap, roots[0], 1, int(-n));
+                        let entries: Vec<(Location, bool)> = a
+                            .redo
+                            .entries()
+                            .iter()
+                            .map(|e| (e.location, e.unit().is_some()))
+                            .collect();
+                        assert!(
+                            mt_authority::shared_writes_admitted(&tables, &ctx, &heap, entries),
+                            "the holder's writes stay admitted under its lease (D.5 step 1)"
+                        );
+                        match tx(&mut a).commit(&tables, &heap) {
+                            Ok(_) => break,
+                            Err(ModeFault::Conflict(_)) => retry(&world, &mut a),
+                            Err(fault) => panic!("the holder's commit: {fault:?}"),
+                        }
+                    }
+                    tally.commits += 1;
+                }
+                heap.safepoint(&mut [&mut roots]);
+                // The return: no stop and no version change (J.6).
+                assert!(tables.write().remove_grant(REGION_LEASE).is_some());
+                ctx.leases.clear();
+                ctx.flush();
+                tally.borrows += 1;
+                let progress = pacing.progress.load(Ordering::SeqCst);
+                pacing.borrows.fetch_add(1, Ordering::SeqCst);
+                for _ in 0..PACING_POLLS {
+                    if pacing.progress.load(Ordering::SeqCst) >= progress + 2 {
+                        break;
+                    }
+                    heap.safepoint(&mut [&mut roots]);
+                    std::thread::yield_now();
+                }
+            }
+            done.store(true, Ordering::SeqCst);
+            tally
+        }));
+    }
+    {
+        // The ticker: transactions z += 1 on a storage of its own (roots[1]).
+        let (world, tables, done) = (Arc::clone(&world), Arc::clone(&tables), Arc::clone(&done));
+        bodies.push(Box::new(move |mut heap: Heap, mut roots: RootSet| {
+            let mut tally = Tally::default();
+            while !done.load(Ordering::SeqCst) {
+                let mut a = attempt(&world);
+                loop {
+                    poll(&mut heap, &mut roots, &mut a);
+                    let outcome = (|| -> Result<(), ModeFault> {
+                        let z = small(tx(&mut a).read(&tables, &heap, cell(roots[1], 0))?);
+                        tx(&mut a).write(&heap, cell(roots[1], 0), int(z + 1))?;
+                        tx(&mut a).commit(&tables, &heap).map(drop)
+                    })();
+                    match outcome {
+                        Ok(()) => break,
+                        Err(ModeFault::Conflict(_)) => retry(&world, &mut a),
+                        Err(fault) => panic!("the ticker: {fault:?}"),
+                    }
+                }
+            }
+            tally.commits = 0;
+            tally
+        }));
+    }
+    for reader in 0..6u64 {
+        let (world, tables, done, pacing) = (
+            Arc::clone(&world),
+            Arc::clone(&tables),
+            Arc::clone(&done),
+            Arc::clone(&pacing),
+        );
+        bodies.push(Box::new(move |mut heap: Heap, mut roots: RootSet| {
+            let mut tally = Tally::default();
+            let mut ctx = AuthorityContext::unbound(10 + reader);
+            let mut attempts = 0u64;
+            while !done.load(Ordering::SeqCst) || tally.views == 0 {
+                let mut a = attempt(&world);
+                loop {
+                    attempts += 1;
+                    let outcome = (|| -> Result<bool, AccessFault> {
+                        region_poll(&mut heap, &mut roots, &mut a, &mut ctx);
+                        let x = small(region_read(&mut a, &tables, &mut ctx, &heap, roots[0], 0)?);
+                        if attempts.is_multiple_of(4) {
+                            let seen = pacing.borrows.load(Ordering::SeqCst);
+                            for _ in 0..PACING_POLLS {
+                                if pacing.borrows.load(Ordering::SeqCst) != seen
+                                    || done.load(Ordering::SeqCst)
+                                {
+                                    break;
+                                }
+                                region_poll(&mut heap, &mut roots, &mut a, &mut ctx);
+                                std::thread::yield_now();
+                            }
+                        }
+                        region_poll(&mut heap, &mut roots, &mut a, &mut ctx);
+                        let y = small(region_read(&mut a, &tables, &mut ctx, &heap, roots[0], 1)?);
+                        tally.views += 1;
+                        if x + y != 0 {
+                            tally.violations += 1;
+                        }
+                        region_poll(&mut heap, &mut roots, &mut a, &mut ctx);
+                        tx(&mut a)
+                            .commit(&tables, &heap)
+                            .map_err(|fault| match fault {
+                                ModeFault::Conflict(c) => AccessFault::Conflict(c),
+                                other => panic!("a reader's commit: {other:?}"),
+                            })?;
+                        Ok(true)
+                    })();
+                    match outcome {
+                        Ok(_) => {
+                            tally.commits += 1;
+                            pacing.progress.fetch_add(1, Ordering::SeqCst);
+                            break;
+                        }
+                        Err(AccessFault::Suspended) => {
+                            tally.suspended += 1;
+                            tx(&mut a).discard();
+                            break;
+                        }
+                        Err(AccessFault::Conflict(_)) => {
+                            tally.retries += 1;
+                            pacing.progress.fetch_add(1, Ordering::SeqCst);
+                            retry(&world, &mut a);
+                        }
+                        Err(fault) => panic!("a reader's access: {fault:?}"),
+                    }
+                }
+            }
+            tally
+        }));
+    }
+    let rooted = [session.pinned(x_pin), session.pinned(z_pin)];
+    let total = Tally::sum(&run_threads(&mut session, &rooted, bodies));
+    let object = session.pinned(x_pin);
+    let pair = (
+        small(
+            cells::plain_read(&tables, &session.heap, Location::Slot { object, slot: 0 }).unwrap(),
+        ),
+        small(
+            cells::plain_read(&tables, &session.heap, Location::Slot { object, slot: 1 }).unwrap(),
+        ),
+    );
+    (total, pair)
+}
+
+#[test]
+fn read_only_attempts_see_an_exclusive_region_borrow_that_writes_both_slots_whole() {
+    // ADR-019 D.3's second grant case (J.3, J.6): no live attempt sees a borrow of a shared
+    // region's subregion in part. A stripe has no `Granted` state; instead the borrow suspends
+    // every reader's access while it lives — accepted inside the round that flushed the readers'
+    // cached verdicts — and the borrower's writes, ordinary or committed, are versioned, so an
+    // attempt that read `x` before a borrow and reads `y` after it finds `y` past its read
+    // version, extends and fails its revalidation of `x`.
+    let (total, pair) = region_borrows();
+    assert_eq!(
+        total.violations, 0,
+        "an attempt saw a region borrow in part: {total:?}"
+    );
+    assert_eq!(total.borrows, BORROWS);
+    assert!(total.views > 0, "{total:?}");
+    assert!(
+        total.suspended > 0,
+        "the borrows suspended the readers' accesses while they lived: {total:?}"
+    );
+    assert!(
+        total.retries > 0,
+        "attempts that straddled a borrow were doomed by the borrower's writes: {total:?}"
+    );
+    let n = BORROWS as i64;
+    assert_eq!(pair, (n, -n));
+}
+
+/// The executor-level workload of D.3's third grant case (ADR-019 J.6): a future writes an object
+/// of a shared region — its `Verdict::Shared` cached — and waits in a polling loop, queued or
+/// running, with the verdict still cached; the manager then lends the whole region exclusively to
+/// a structured child, whose acceptance is the round that flushes every cache; released, the
+/// future writes again, and that write must be suspended (`AccessSuspended`) while the child
+/// holds. Answers `{ the future's result (1 suspended, 0 written). the object's slot }`.
+const PARKED_ACROSS_THE_GRANT: &str = "| shared object flags waiter | \
+     shared := SharedRegion create. \
+     object := shared allocateDuring: [ Array with: 0 ]. \
+     flags := SharedStorage size: 3 initial: 0. \
+     waiter := [ | answer | object at: 1 put: 1. flags at: 1 put: 1. \
+         [ (flags at: 2) = 0 ] whileTrue: [ Processor yield ]. \
+         answer := [ object at: 1 put: 2. 0 ] on: AccessSuspended do: [ :e | e return: 1 ]. \
+         flags at: 3 put: 1. answer ] future. \
+     [ (flags at: 1) = 0 ] whileTrue: [ Processor yield ]. \
+     TaskScope run: [ :scope | \
+         scope \
+             fork: [ flags at: 2 put: 1. \
+                 [ (flags at: 3) = 0 ] whileTrue: [ Processor yield ]. #held ] \
+             under: (BorrowRequest exclusive: shared control wholeRegionFootprint). \
+         scope join ]. \
+     Array with: waiter value with: (object at: 1)";
+
+#[test]
+fn executor_a_process_with_a_cached_shared_verdict_meets_the_grant_at_its_next_write() {
+    // ADR-019 D.3's third grant case (J.6) through the executor: a process that cached a shared
+    // region's verdict before an exclusive borrow of the region was accepted — queued under the
+    // reference executor, queued or running on another worker under the parallel one — writes
+    // after the acceptance: suspended, the object unchanged; under three seeds of the reference
+    // executor and the parallel executor.
+    for executors in EXECUTORS {
+        let mut s = ExecSession::open(executors);
+        let seen = s.ints(PARKED_ACROSS_THE_GRANT);
+        assert_eq!(
+            seen,
+            [1, 1],
+            "{executors:?}: the write under the cached verdict was suspended"
+        );
+    }
+}
+
+/// The executor-level isolation workload over two objects of a shared region (ADR-019 J.5, D.2,
+/// D.5; F-34.3-227's shape): `writers` processes commit increasing values into the first slot of
+/// two region objects by one `Transaction atomic:`, `readers` read them ordinarily; answers `{ torn
+/// pairs. first. second }`.
+fn region_isolation_workload(writers: u64, readers: u64, commits: u64, reads: u64) -> String {
+    format!(
+        "| shared first second go writers readers torn | \
+         shared := SharedRegion create. \
+         first := shared allocateDuring: [ Array with: 0 ]. \
+         second := shared allocateDuring: [ Array with: 0 ]. \
+         go := SharedStorage size: 1 initial: 0. \
+         writers := (1 to: {writers}) collect: [ :w | \
+             [ [ (go at: 1) = 0 ] whileTrue: [ Processor yield ]. \
+               1 to: {commits} do: [ :k | Transaction atomic: [ | next | \
+                   next := (first at: 1) + 1. first at: 1 put: next. second at: 1 put: next ] ]. \
+               0 ] future ]. \
+         readers := (1 to: {readers}) collect: [ :r | \
+             [ | var count | count := 0. \
+               [ (go at: 1) = 0 ] whileTrue: [ Processor yield ]. \
+               1 to: {reads} do: [ :k | | a b | \
+                   a := first at: 1. b := second at: 1. \
+                   b < a ifTrue: [ count := count + 1 ] ]. \
+               count ] future ]. \
+         go at: 1 put: 1. \
+         writers do: [ :each | each value ]. \
+         torn := readers inject: 0 into: [ :sum :each | sum + each value ]. \
+         Array with: torn with: (first at: 1) with: (second at: 1)"
+    )
+}
+
+#[test]
+fn executor_readers_never_see_a_partial_commit_of_a_shared_region() {
+    // §3.4, ADR-019 J.3, J.5, D.2, D.5 through the executor (WS-A9.4): the isolation workload over
+    // two objects of a shared region — the barrier sends their slots to the mode through the third
+    // cache set, the writers' attempts to `Tx` — under three seeds of the reference executor and
+    // the parallel executor: no pair is seen in part, every commit lands once, and the writers
+    // conflicted and retried.
+    let (writers, commits) = (4, scaled(20));
+    let mut retries = 0;
+    for executors in EXECUTORS {
+        let mut s = ExecSession::open(executors);
+        let mark = s.attempt_mark();
+        let seen = s.ints(&region_isolation_workload(writers, 4, commits, scaled(200)));
+        let attempts = s.attempts_since(mark);
+        assert_eq!(seen[0], 0, "{executors:?}: a reader saw a commit in part");
+        let total = (writers * commits) as i64;
+        assert_eq!((seen[1], seen[2]), (total, total), "{executors:?}");
+        assert!(attempts >= writers * commits, "{executors:?}");
+        retries += attempts - writers * commits;
+    }
+    assert!(retries > 0, "the writers conflicted and retried");
+}
+
+#[test]
+fn executor_shared_region_attempts_keep_isolation_under_collector_stress() {
+    // The shared region's isolation workload and the grant case, smaller, with the collector
+    // moving everything under the live attempts: at every allocation under the reference executor,
+    // at every seventh of each worker under the parallel one. A stripe's read-set entry holds no
+    // oop; the region's objects move and keep their identity hashes, so their stripes (ADR-019
+    // D.1, M).
+    for executors in [Executors::Reference(4), Executors::Parallel(4)] {
+        let mut s = ExecSession::open(executors);
+        match executors {
+            Executors::Reference(_) => s.heap.set_gc_stress(true),
+            Executors::Parallel(_) => s.heap.set_gc_stress_every(7),
+        }
+        let isolation = s.ints(&region_isolation_workload(3, 2, 5, 20));
+        assert_eq!(isolation, [0, 15, 15], "{executors:?}");
+        assert_eq!(s.ints(PARKED_ACROSS_THE_GRANT), [1, 1], "{executors:?}");
+        s.heap.set_gc_stress(false);
+        s.heap.set_gc_stress_every(0);
+    }
+}
+
+/// The transfers each writer commits in each shared-region layout's run (three layouts).
+const SHARED_REGION_TRANSFERS: u64 = scaled(1_000);
+
+/// The seeds of each shared-region layout's step-interleaved runs (three layouts).
+const SHARED_REGION_SEEDS: std::ops::RangeInclusive<u64> = 1..=scaled(16);
+
+#[test]
+fn readers_never_see_a_partial_commit_of_a_shared_region() {
+    // §3.4, §4.14.5 (ADR-019 D.2, D.5, J.3; WS-A9.4): the isolation stress with `x` and `y` slots
+    // of shared regions' objects, and mixes with a region-0 slot and a cell — a shared region's
+    // slot is a shared location under its stripe, whatever region tag its object carries.
+    for (x, y) in SHARED_REGION_PAIRS {
+        isolation(Layout::Kinds(x, y), SHARED_REGION_TRANSFERS);
+    }
+}
+
+#[test]
+fn live_attempts_never_see_an_inconsistent_snapshot_of_a_shared_region() {
+    // §16.3, §4.14.5 (ADR-019 B.9, D.3, J.3; WS-A9.4): the opacity stress over shared regions'
+    // slots and mixes, a collector moving their objects under the live attempts.
+    for (x, y) in SHARED_REGION_PAIRS {
+        opacity(Layout::Kinds(x, y), SHARED_REGION_TRANSFERS);
+    }
+}
+
+#[test]
+fn step_interleaved_readers_never_see_a_partial_commit_of_a_shared_region() {
+    // The reference executor's discipline over shared regions' slots and mixes (WS-A9.4).
+    for (x, y) in SHARED_REGION_PAIRS {
+        step_interleaved_isolation(Layout::Kinds(x, y), SHARED_REGION_SEEDS);
+    }
+}
+
+#[test]
+fn step_interleaved_live_attempts_never_see_an_inconsistent_snapshot_of_a_shared_region() {
+    // The reference executor's discipline over shared regions' slots and mixes (WS-A9.4).
+    for (x, y) in SHARED_REGION_PAIRS {
+        step_interleaved_opacity(Layout::Kinds(x, y), SHARED_REGION_SEEDS);
     }
 }

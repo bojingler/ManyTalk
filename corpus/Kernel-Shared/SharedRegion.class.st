@@ -1,28 +1,48 @@
 "I am a shared region of ordinary objects (spec §4.5, §4.14.5; ADR-019 J): a region of the shared
-domain whose objects any process holding a reference to them may read and write, slot by slot,
-each access one linearizable event (§3.3), through the objects' own methods (§4.14.5). I am the
-boundary-shareable capability to allocate into the region: any holder may select me for
-allocation, and what it allocates then belongs to the region from allocation on (§4.12.2; no
-existing object is ever converted, §4.5).
+domain, created empty, whose objects any process holding a reference to one may read and write,
+slot by slot, through the objects' own methods (§4.14.5 'Access'). I am the boundary-shareable
+capability to allocate into the region: whoever holds me may select me for allocation, and what
+the selecting execution allocates then belongs to the region from allocation on, a constructor's
+objects included (§4.12.2). No existing object is ever converted (§4.5): an object allocated
+elsewhere stays where it was.
 
 	| shared counter |
 	shared := SharedRegion create.
 	counter := shared allocateDuring: [ Counter new ].
 	shared control registerSubregionContaining: { counter }.
 
-Every store into one of my objects is validated for repeated sharing before the slot changes
-(BoundaryViolation for a process-owned object, F-34.3-225); a compound update is atomic only
-inside Transaction atomic:, whose commit publishes it as one event (F-34.3-227). The region's
-management capability, a RegionControl, is owner-bound: control answers it to the managing
-principal only — the creating process, or its actor (OwnershipError otherwise) —, which
-registers subregions and ranges and lends them, or the whole region, through a structured
-operation's one under: plan (F-34.3-226). My objects never become a transfer unit or owned
-storage. Creation is refused inside a transaction; allocating into me inside one is tentative.
-An image keeps no shared region but the boot one (region 0). control is a corpus choice; my
-layout is mt_core::layout::shared_region (runtime-protected slots).
+Who may do what:
+- allocate: any holder of me, through allocateDuring: (AllocationDomain select:during:). An
+  exception and a value's construction storage are still allocated in the process's own region —
+  a signalled exception records its Context, which no shared object may hold, and a completed
+  value leaves the region anyway (§4.14.5 'Sharing') —, and the children of a structured
+  operation started while I am selected allocate in their invoker's own domain, not in me.
+- read and write: every execution holding a reference to one of my objects, each read and each
+  write of a slot one shared access (§3.3): linearizable outside a transaction, part of the
+  transaction's coherent view inside one (§16.3). A store is validated for repeated sharing
+  before the slot changes: a process-owned or actor-owned object, an ordinary block or a Context
+  is BoundaryViolation (F-34.3-225); values, SharedReferences, actor references and objects of
+  shared regions are stored. There is no read-only attenuation of an individual object; a
+  compound update over several slots is atomic only inside Transaction atomic:, whose commit
+  publishes it as one event that ordinary readers never observe in part (F-34.3-227).
+- manage: my managing principal only — the process that created me, or its actor when a turn
+  did. control answers my RegionControl to it alone (OwnershipError for anyone else): it
+  registers subregions and ranges of my objects (registerSubregionContaining:,
+  registerRangeOf:from:length:) and lends them, or the whole region (control
+  wholeRegionFootprint), through a structured operation's one under: plan (F-34.3-226). While a
+  borrow lives the lent objects are decided per access: an exclusive borrow admits its holder
+  and suspends every other execution's access, a read-only one admits every read and suspends
+  every write, the borrower's own included — AccessSuspended, an OwnershipError. A borrower's
+  writes stay ordinary shared writes. grants lists the ordinary grants I lend, for my manager.
 
-Slice M5.0 declares me (well-known class 75, a protocol object of the boundary engine); the
-primitives fail into their method bodies until WS-A9.4 builds shared regions (ADR-019 J)."
+My objects never become a transfer unit or owned storage (TransferUnit define: refuses me), and
+an image keeps no shared region but the boot one, region 0: saving an image while one of me lives
+is refused. Transactions: creating me is refused inside Transaction atomic:
+(TransactionEffectError); allocating into me inside one is tentative — the attempt's objects are
+its own until it commits, and an abort takes them away —; lending me inside one is a structured
+transaction-compatible borrow, staged until stage 6. I am runtime-protected
+(mt_core::layout::shared_region: the region, its descriptor, the manager's pid and the control),
+a protocol object every boundary admits; control and grants are corpus choices."
 Class {
 	#name : #SharedRegion,
 	#superclass : #IdentityObject,
@@ -37,11 +57,11 @@ SharedRegion class >> new [
 
 { #category : #'instance creation' }
 SharedRegion class >> create [
-	"A fresh shared region managed by the invoking process (or its actor), answered as its
+	"A fresh, empty shared region managed by the invoking process (or its actor), answered as its
 	boundary-shareable capability (ADR-019 J.1). TransactionEffectError inside a transaction;
 	ResourceExhausted when no region can be established."
 	<primitive: #sharedRegionCreate>
-	^ self error: 'SharedRegion create is not available yet (primitive #sharedRegionCreate, ADR-019 J.1; WS-A9.4)'
+	^ ResourceExhausted signal: 'cannot create a shared region'
 ]
 
 { #category : #accessing }
@@ -49,7 +69,20 @@ SharedRegion >> control [
 	"The region's owner-bound RegionControl, for the managing principal only (ADR-019 J.1, J.6;
 	OwnershipError otherwise)."
 	<primitive: #sharedRegionControl>
-	^ self error: 'SharedRegion >> control is not available yet (primitive #sharedRegionControl, ADR-019 J.1; WS-A9.4)'
+	^ OwnershipError signal: 'only the managing principal of a shared region holds its control'
+]
+
+{ #category : #accessing }
+SharedRegion >> descriptor [
+	"The region's read-only RegionDescriptor, through the control: for the managing principal
+	only (OwnershipError otherwise)."
+	^ self control descriptor
+]
+
+{ #category : #testing }
+SharedRegion >> isSealed [
+	"A shared region is never sealed: it never becomes a transfer unit (§4.14.5)."
+	^ false
 ]
 
 { #category : #allocating }
@@ -58,4 +91,33 @@ SharedRegion >> allocateDuring: aBlock [
 	the execution allocates in it belongs to the region from allocation on (§4.12.2; ADR-019
 	J.2); the previous domain is restored on every exit."
 	^ AllocationDomain select: self during: aBlock
+]
+
+{ #category : #registering }
+SharedRegion >> registerSubregionContaining: members [
+	"Move the listed objects of the region's root subdivision into a fresh registered subregion
+	and answer its FootprintDescriptor (§4.13.2), for the managing principal only."
+	^ self control registerSubregionContaining: members
+]
+
+{ #category : #registering }
+SharedRegion >> registeredFootprints [
+	"The valid registered footprints of the region, in registration order (§4.13.1): an
+	observation for the managing principal only, which grants nothing."
+	^ self control registeredFootprints
+]
+
+{ #category : #inspecting }
+SharedRegion >> grants [
+	"The ordinary grants the manager currently lends from the region, as read-only records {
+	mode. footprintKind. holderPid. state } — the records OwnedRegion >> grants answers (ADR-018
+	K; ADR-019 J.9) —, for the managing principal only (OwnershipError). An ordinary inspection
+	(spec §4.16.7)."
+	<primitive: #regionGrants>
+	^ OwnershipError signal: 'only the managing principal of a shared region inspects its grants'
+]
+
+{ #category : #printing }
+SharedRegion >> printOn: aStream [
+	aStream nextPutAll: 'a SharedRegion'
 ]

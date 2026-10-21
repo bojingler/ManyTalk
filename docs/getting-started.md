@@ -497,11 +497,33 @@ counts at: #hits put: (counts at: #hits ifAbsent: [ 0 ]) + 1 ]` is an atomic inc
 number of writers. `Kernel-Tests/TransactionTest` covers the protocol; the class comment of
 `Transaction` describes what is built.
 
+**Ordinary objects many processes share.** A `SharedRegion` holds ordinary objects that every
+process holding a reference to one reads and writes through their methods (§4.14.5): its creator
+manages it, any holder allocates into it with `allocateDuring:`, and an existing object never moves
+in. Each read and write of a slot is one linearizable event, a store of a process-owned object is
+refused with `BoundaryViolation` before the slot changes, and an update of several slots is atomic
+only inside `Transaction atomic:` (with `manytalk run --parallel`):
+
+```smalltalk
+| region point workers |
+region := SharedRegion create.
+point := region allocateDuring: [ Array with: 0 with: 0 ].
+workers := (1 to: 4) collect: [ :w |
+    [ 1 to: 100 do: [ :i | Transaction atomic: [
+        point at: 1 put: (point at: 1) + 1.
+        point at: 2 put: (point at: 2) - 1 ] ]. w ] future ].
+workers do: [ :each | each value ].
+{ point at: 1. point at: 2 }
+"#(400 -400)"
+```
+
+The class comment of `SharedRegion` lists who may do what; `Kernel-Tests/SharedRegionTest` covers
+it.
+
 ## 10. Not yet available
 
 - Closed child transactions, `atomicNested:` and transactional parallel collections arrive with
-  milestone M6, shared regions of ordinary objects with slice WS-A9.4; see
-  [roadmap.md](roadmap.md). Since slice WS-T2.2 a transaction reads and writes `var` class
+  milestone M6; see [roadmap.md](roadmap.md). Since slice WS-T2.2 a transaction reads and writes `var` class
   variables and class-side `var` slots as it reads and writes a `SharedStorage`'s cells. The web server's
   listener and the system services (`Transcript`, `SystemChangeNotifier`) are actors since M3,
   the connections stay tasks; the browser is view-only (editing, the inspector and the debugger

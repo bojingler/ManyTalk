@@ -1647,7 +1647,7 @@ and `>>testRegionZeroWritesRejectOwnedReferencesBeforeMutation`): a process-owne
 a shared region's object, or into the `var` class variable of the fixture `ConformanceSharedBinding`,
 is `BoundaryViolation` before the location changes, outside a transaction and inside one, which
 handles it and commits its other writes (J.4, D.7, D.4); the region-0 leg runs since WS-T2.2, the
-shared region's skips until WS-A9.4. The stage-4 comparisons that I.1 moves to `#AccessSuspended`
+shared region's since WS-A9.4. The stage-4 comparisons that I.1 moves to `#AccessSuspended`
 are WS-A9.1's.
 
 Counts: 51 SUnit tests (24 in `Conformance-Transactions`, 11 in `Conformance-SharedAccess`, 6 in
@@ -1774,7 +1774,7 @@ case — and add ADR-019 Q.5's patterns (`ConformanceTransactionCase`, `Conforma
   cell legs without the shared region and the `var` binding — over 32 seeds of each executor and
   records no result; since WS-T2.2 `binding_legs_record_rollback_state_only` runs the probe's
   `runBindingScenario` likewise — the cell legs and the `var` class variable, whose read and write
-  are a read-set entry of the binding and a redo entry —, and the row's own test skips until
+  are a read-set entry of the binding and a redo entry —, and the row's own test runs since
   WS-A9.4.
 - **Region 0 in the tests** (since WS-T2.2; ADR-019 D.1, D.7). A `var` class variable, a class-side
   `var` slot and a region-0 object's slot are shared locations under their orecs, so a test
@@ -1788,6 +1788,15 @@ case — and add ADR-019 Q.5's patterns (`ConformanceTransactionCase`, `Conforma
   reads its orec, and `ExecSession::booted` runs the boot phase first so that the executor-level
   workloads reach the fixtures; `tx_stress` and `shared_cells` run their cases over
   `REGION_ZERO_PAIRS`, bindings, stripes and their mixes with cells.
+- **Shared regions in the tests** (since WS-A9.4; ADR-019 J). A shared region's slots are shared
+  locations under their stripes, open to every process: a test allocates its storage fresh with
+  `SharedRegion create allocateDuring: [ ... ]` — no reset needed — and hands it to futures, which
+  may capture a shared region's object. `TransactionSharedRegionCells` (`Kernel-Tests`) is slot 1
+  of three objects of one region answering `at:` and `at:put:`, so the litmus shapes run over it
+  and over a region's `Array`; `tm_support::Kind::Region` is slot 0 of an object the corpus
+  allocates in a fresh region, and `SHARED_REGION_PAIRS` mixes it with a stripe and a cell. A
+  region lives as long as the session (none retires in M5), so a build whose boot phase creates one
+  refuses to save the image.
 
 ### The stage-5 gate
 

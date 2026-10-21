@@ -423,8 +423,14 @@ fn exec<M: Mode>(
             // or of a block created before the attempt — is undo-logged like an object slot,
             // through the mode (ADR-019 C.11); the attempt's own contexts need nothing, since a
             // discard takes them away. With `Plain` the trusted store.
-            let stored =
-                rt_set_owned_slot(&mut M::access(&mut process.attempt), heap, ctx, slot, value);
+            let stored = rt_set_owned_slot(
+                &mut M::access(&mut process.attempt),
+                &interp.authority,
+                heap,
+                ctx,
+                slot,
+                value,
+            );
             match stored {
                 Ok(()) => {}
                 Err(AccessFault::NoSuchSlot | AccessFault::Immutable) => {

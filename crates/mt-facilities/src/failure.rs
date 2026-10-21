@@ -434,20 +434,20 @@ impl Encoder<'_> {
         ))
     }
 
-    /// Slot `slot` of `object`, the exception being encoded or one of its causes (ADR-019 L.3,
-    /// C.11; §19.11.5: extraction reads stored fields directly). A shared location — a slot of a
-    /// region-0 object — is read through the process's access mode in every export
-    /// (`rt_shared_slot`, the mode built dynamically over `Process.attempt` on this cold path):
-    /// inside an attempt — at its abort boundary, or a `FailureDescription of:` the attempt runs —
-    /// the attempt's view, its own redo first, and a read that cannot be made consistent marks
-    /// the export a retry ([`Encoded::Retry`]); outside one `Plain`'s versioned read, which never
-    /// observes a commit in part (§3.4; D.2), both under the slot's stripe since WS-T2.2 (D.1,
-    /// D.7); a shared region's object is WS-A9.4's (J.3; "the fields of shared-region objects
-    /// belong in `Encoder::field`"), read plainly here until then. Every other field is read plainly, the
-    /// attempt's tentative values being what a description may report (§19.2). `Ok(None)`: the
-    /// field could not be read, which the caller treats as a kind violation — never as a silent
-    /// omission (§19.11.6).
-    fn field(
+    /// Slot `slot` of `object`, the exception being encoded, one of its causes, or an object a
+    /// projection describes (ADR-019 L.3, C.11; §19.11.5: extraction reads stored fields
+    /// directly). A shared location — a slot of a region-0 object or of a shared region's object
+    /// (WS-A9.4; J.3: "the fields of shared-region objects belong in `Encoder::field`") — is read
+    /// through the process's access mode in every export (`rt_shared_slot`, the mode built
+    /// dynamically over `Process.attempt` on this cold path): inside an attempt — at its abort
+    /// boundary, or a `FailureDescription of:` the attempt runs — the attempt's view, its own redo
+    /// first, and a read that cannot be made consistent marks the export a retry
+    /// ([`Encoded::Retry`]); outside one `Plain`'s versioned read, which never observes a commit
+    /// in part (§3.4; D.2), both under the slot's stripe (D.1, D.7). Every other field is read
+    /// plainly, the attempt's tentative values being what a description may report (§19.2).
+    /// `Ok(None)`: the field could not be read, which the caller treats as a kind violation —
+    /// never as a silent omission (§19.11.6) —, or a projection as an unreadable object.
+    pub(crate) fn field(
         &mut self,
         interp: &Interpreter,
         heap: &Heap,
@@ -469,6 +469,35 @@ impl Encoder<'_> {
                 Ok(None)
             }
             Err(AccessFault::NoSuchSlot) => Err(VmError::Layout("slot read")),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// The bytes of the byte object `object` a projection describes (ADR-019 J.3, C.11): a copy of
+    /// its bytes, read unit by unit through the process's access mode when it is a region-0 or
+    /// shared region's object — each unit one shared access, a conflict marking the export a retry
+    /// as [`field`](Self::field)'s does —, plainly otherwise. `Ok(None)` when they cannot be read.
+    pub(crate) fn bytes_of(
+        &mut self,
+        interp: &Interpreter,
+        heap: &Heap,
+        process: &mut Process,
+        object: Oop,
+    ) -> Result<Option<Vec<u8>>, VmError> {
+        let read = mt_authority::bytes_in_trusted(
+            &mut InAttempt::access(&mut process.attempt),
+            &interp.authority,
+            heap,
+            object,
+            mt_authority::Trusted::primitive(),
+        );
+        match read {
+            Ok(bytes) => Ok(Some(bytes.into_owned())),
+            Err(AccessFault::Conflict(_)) => {
+                self.retry = true;
+                Ok(None)
+            }
+            Err(AccessFault::NoSuchSlot) => Err(VmError::Layout("byte read")),
             Err(_) => Ok(None),
         }
     }

@@ -136,6 +136,11 @@ pub struct AuthorityContext {
     /// barrier probes only after the other two missed, and a hit sends the access to the mode's
     /// shared accessors. Declared by slice M5.0 and filled by WS-A9.4; flushed with the others.
     pub cache_sh: [u32; CACHE_WAYS],
+    /// The shared epoch (`SharedTables::shared_epoch`) at which [`cache_sh`](Self::cache_sh)'s
+    /// entries were admitted (ADR-019 J.6; WS-A9.4): the barrier syncs it before every probe of
+    /// the third set ([`sync_shared`](Self::sync_shared)), which empties the set when a quiescence
+    /// round has installed a registration or a grant over a shared region since.
+    pub sh_epoch: u64,
 }
 
 /// The value of an empty cache entry: no subdivision ever carries it (the table would need
@@ -156,6 +161,7 @@ impl AuthorityContext {
             cache_rd: [EMPTY; CACHE_WAYS],
             cache_wr: [EMPTY; CACHE_WAYS],
             cache_sh: [EMPTY; CACHE_WAYS],
+            sh_epoch: 0,
         }
     }
 
@@ -286,10 +292,23 @@ impl AuthorityContext {
         self.cache_sh[(tag.0 as usize) & (CACHE_WAYS - 1)] = tag.0;
     }
 
-    /// The probe of [`cache_sh`](Self::cache_sh): one load and one compare (ADR-019 J.3).
+    /// The probe of [`cache_sh`](Self::cache_sh): one load and one compare (ADR-019 J.3). The
+    /// barrier syncs the set with the tables' shared epoch first ([`sync_shared`](Self::sync_shared)).
     #[inline]
     pub fn permits_shared(&self, tag: Tag) -> bool {
         self.cache_sh[(tag.0 as usize) & (CACHE_WAYS - 1)] == tag.0
+    }
+
+    /// Brings [`cache_sh`](Self::cache_sh) to the shared epoch `epoch` (ADR-019 J.6): empties it
+    /// when a quiescence round has installed a registration or a grant over a shared region since
+    /// its entries were admitted, so no execution keeps a shared verdict across such a round —
+    /// also one whose process no flush reached. One compare while nothing was installed.
+    #[inline]
+    pub fn sync_shared(&mut self, epoch: u64) {
+        if self.sh_epoch != epoch {
+            self.cache_sh = [EMPTY; CACHE_WAYS];
+            self.sh_epoch = epoch;
+        }
     }
 
     /// Empties the three caches (quiescence handshake, grant acceptance, registration, sealing;
@@ -336,6 +355,14 @@ mod tests {
         c.flush();
         assert!(!c.permits_shared(Tag(21)));
         assert!(!c.permits_shared(Tag::RUNTIME));
+        // J.6: a later shared epoch empties the third set, alone; the same epoch keeps it.
+        c.admit(Tag(3), Access::Write);
+        c.admit_shared(Tag(21));
+        c.sync_shared(0);
+        assert!(c.permits_shared(Tag(21)));
+        c.sync_shared(1);
+        assert!(!c.permits_shared(Tag(21)) && c.permits(Tag(3), Access::Write));
+        assert_eq!(c.sh_epoch, 1);
     }
 
     #[test]

@@ -19,8 +19,8 @@ class-side helpers, never through the test case; the scripts bind the runtime-in
 checkpoints #awaitParked and #awaitBeforeAccess of a waiting access (ADR-019 P) and the
 #leaseReturned of a borrow's return (ADR-018 I).
 
-WS-D5 wrote them in its round 1 (ADR-019 R) as the specification demands; each skips until the
-slices it names merge: WS-A9.1 (AccessSuspended), WS-A9.2 (the waiting forms) and WS-A9.4
+WS-D5 wrote them in its round 1 (ADR-019 R) as the specification demands; each skipped until the
+slices it names merged: WS-A9.1 (AccessSuspended), WS-A9.2 (the waiting forms) and WS-A9.4
 (shared regions, over WS-T2.2's striped orecs); the compound update needed WS-T1.2 and WS-T2.2
-too, which have merged."
+too. Since WS-A9.4 every row runs."
 Package { #name : #'Conformance-SharedAccess', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Concurrency', #'Kernel-Transactions' ] }

@@ -1097,7 +1097,7 @@ text = "an ordinary object allocated in a shared region read and written through
 source = "spec/foundation_specification.md:8427"
 stage = 5
 tests = ["Conformance-SharedAccess.ConformanceSharedRegionTest>>testSlotAccessesOfARegionObjectAreLinearizable"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-225"
@@ -1106,7 +1106,7 @@ text = "a store of an exclusively owned reference into an object of a shared reg
 source = "spec/foundation_specification.md:8428"
 stage = 5
 tests = ["Conformance-SharedAccess.ConformanceSharedRegionTest>>testStoringAnOwnedReferenceIntoARegionObjectFails"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-226"
@@ -1115,7 +1115,7 @@ text = "a read-only borrow of a shared region suspending writes to its objects t
 source = "spec/foundation_specification.md:8429"
 stage = 5
 tests = ["Conformance-SharedAccess.ConformanceSharedRegionTest>>testWritesDuringAReadOnlyRegionBorrowAreSuspended"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-227"
@@ -1124,7 +1124,7 @@ text = "a compound update of objects of a shared region atomic inside a transact
 source = "spec/foundation_specification.md:8430"
 stage = 5
 tests = ["Conformance-SharedAccess.ConformanceSharedRegionTest>>testACompoundUpdateIsNeverObservedInPart"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-228"
@@ -1133,7 +1133,7 @@ text = "allocation into a shared region by a process holding only the region cap
 source = "spec/foundation_specification.md:8431"
 stage = 5
 tests = ["Conformance-SharedAccess.ConformanceSharedRegionTest>>testAFutureHoldingOnlyTheRegionAllocatesIntoIt"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-092"
@@ -2641,7 +2641,7 @@ text = "Instrumentation follows authority: inside a transaction attempt, an acce
 source = "spec/foundation_specification.md:653"
 stage = 5
 tests = ["mt-conformance::tx_rows::owner_only_access_records_rollback_state_only"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "R-33.5-01"

@@ -353,7 +353,14 @@ pub fn context_temp_at_put<M: Mode>(
     let slot = context::NAMED_SLOTS + i as usize - 1;
     // Through the mode (ADR-019 C.3, C.11): with `Plain` the trusted store, inside an attempt the
     // undo entry first for a context older than the attempt.
-    let stored = rt_set_owned_slot(&mut M::access(&mut process.attempt), heap, ctx, slot, value);
+    let stored = rt_set_owned_slot(
+        &mut M::access(&mut process.attempt),
+        &interp.authority,
+        heap,
+        ctx,
+        slot,
+        value,
+    );
     match stored {
         Ok(()) => ret(value),
         Err(f) => Ok(fault(interp, heap, process, call, f)),

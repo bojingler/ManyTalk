@@ -8,6 +8,15 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-A9.4, shared regions of ordinary objects (2026-10-21; ADR-019 J; §4.5, §4.14.5,
+  §4.9.2): `SharedRegion create` (outside transactions) makes an empty region its creator manages;
+  any holder allocates into it under `allocateDuring:`; every execution reads and writes its
+  objects through the barrier's third cache set and its mode — versioned outside transactions, TL2
+  inside them, each store validated for repeated sharing —; the manager registers and lends through
+  `control`, every registration and grant over the region installed inside one quiescence round
+  that flushes every cache; `basicResize:` and `TransferUnit define:` refuse the region and its
+  objects, and a save refuses while one is live; F-34.3-224 to F-34.3-228, R-3.4.1-01 and
+  F-34.3-017's shared-region leg run, beside `SharedRegionTest` and the shared-region litmus legs.
 - M5 slice WS-A9.3, waits on transaction-local grants and the bytecode park (2026-10-21; ADR-019
   F.3, A.5; §4.16.5–4.16.7): an access, primitive, borrow establishment, registration or
   unregistration that only another attempt's transaction-local grant excludes waits for the

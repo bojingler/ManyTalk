@@ -456,6 +456,20 @@ pub enum NonResumable {
     Boundary,
 }
 
+/// Where [`Interpreter::install_in_round`] stands when its test-only observer is called (ADR-019
+/// J.6): the order that makes a registration or a grant over a shared region visible to every
+/// process at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoundPhase {
+    /// Before the round: the caller's caches flushed, nothing installed, the world running.
+    Before,
+    /// Inside the round, the world stopped: installed, every process the scheduler holds
+    /// flushed.
+    Inside,
+    /// After the round's release, before the caller flushes its own caches again.
+    After,
+}
+
 /// A set of oops held weakly (`World::non_resumable`): a runtime-protected object of format
 /// `Weak` whose first `used` slots are the entries. The world traces the object, not its
 /// slots, so a collection forwards the slot of an entry something else keeps alive and clears
@@ -1416,6 +1430,69 @@ impl Interpreter {
             heap.quiesce(&mut roots, |_, _| ());
         }
         mt_authority::Quiescer::quiesce(&*self.sched, affected);
+    }
+
+    /// The quiescence round of ADR-019 J.6 with its **install step**, for a registration (a retag)
+    /// or a grant's acceptance over a shared region of ordinary objects (§4.14.5 "Management";
+    /// ADR-002's quiescence steps as amended): any process may be accessing the region's objects
+    /// under a `Verdict::Shared` cached in its `cache_sh`, and a stripe has no `Granted` state to
+    /// stop a write (D.3), so the change and the flush of every authority cache happen in one
+    /// round. `process`'s caches are flushed; the world stops — every other worker parked at its
+    /// safepoint, the executor having flushed the caches of the process it runs —; `install`
+    /// runs with the world stopped (it takes the tables' write lock itself, rewrites headers
+    /// through the stopped heap, allocates nothing from the heap); the shared epoch advances and
+    /// the scheduler flushes the caches of every process it holds, parked and queued
+    /// (`flush_every_cache_in_round`), **before** the round releases the world — the epoch
+    /// reaching also a process whose worker parked inside an allocation, which flushed nothing —;
+    /// and the caller flushes its own again afterwards.
+    /// No process runs inside the round, so the first access to the region after it takes the
+    /// slow path and finds the change: installed before the round, a grant would meet a process
+    /// writing under its cached verdict; installed after it, a verdict cached again since the
+    /// flush, or a parked process dispatched between the release and a late flush (J.6).
+    /// `Interpreter::quiesce`, which flushes the parked processes after the release, keeps that
+    /// order for owned regions and escrow, where the issuer is the one affected principal
+    /// (ADR-018 B.3). Waiting to lead is a GC point: `install` re-reads every oop it needs.
+    pub fn install_in_round<R>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        install: impl FnOnce(&mut Self, &mut Heap, &mut Process) -> R,
+    ) -> R {
+        self.install_in_round_observed(heap, process, install, |_, _, _| {})
+    }
+
+    /// [`install_in_round`](Self::install_in_round) with `observe` called before the round, inside
+    /// it once the install and the flush are done, and after its release, before the caller's own
+    /// flush: the test-only hook of J.6's order (`install_in_round` passes a closure that does
+    /// nothing).
+    pub(crate) fn install_in_round_observed<R>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        install: impl FnOnce(&mut Self, &mut Heap, &mut Process) -> R,
+        mut observe: impl FnMut(RoundPhase, &Self, &Heap),
+    ) -> R {
+        process.authority.flush();
+        observe(RoundPhase::Before, self, heap);
+        let mut stop = self.stop_world(heap, process);
+        let installed = install(self, &mut stop, process);
+        self.flush_every_cache_in_round();
+        observe(RoundPhase::Inside, self, &stop);
+        drop(stop);
+        observe(RoundPhase::After, self, heap);
+        process.authority.flush();
+        installed
+    }
+
+    /// The flush of J.6's install round over a shared region, called with the world stopped after
+    /// the install (ADR-019 J.6): the shared epoch advanced (`SharedTables::advance_shared_epoch`),
+    /// which stales every cached shared verdict — also of a process no flush reaches, one whose
+    /// worker parked through the round inside an allocation's collection request (`Heap::lead`
+    /// flushes no authority cache, unlike the executor's safepoint) —, and the caches of every
+    /// process the scheduler holds flushed (`Scheduler::flush_parked_caches`).
+    pub(crate) fn flush_every_cache_in_round(&self) {
+        self.authority.advance_shared_epoch();
+        self.sched.flush_parked_caches();
     }
 
     /// The code-modification boundary of §28.3 (ADR-015 H7): stops the world — every other

@@ -66,6 +66,16 @@ pub fn build(
         session.drain()?;
     }
     let boot_elapsed = boot_started.elapsed();
+    // ADR-019 J.8 (§4.14.5; open question 12): an image keeps region 0 as its only shared region
+    // until a boot-time use of §4.9.2's class-side shared allocation needs it to record more. A
+    // shared region of ordinary objects the boot phase created refuses the save — its record
+    // lives as long as the session, whether or not one of its objects survives.
+    if session.interp.authority.has_shared_regions() {
+        return Err(
+            "cannot save the image: a shared region is live (an image keeps region 0 as its only shared region; ADR-019 J.8)"
+                .to_owned(),
+        );
+    }
     let actors = session
         .interp
         .persist_actors(&mut session.heap)

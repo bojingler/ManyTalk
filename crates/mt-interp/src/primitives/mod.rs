@@ -63,8 +63,8 @@ pub use ownership::{
     region_grants, region_whole_footprint, shared_storage_footprint,
 };
 /// The shared-region primitives of transactions' milestone (ADR-019 J, O), implemented beside
-/// the ownership primitives and registered by `mt-facilities`; each fails into its method body
-/// until WS-A9.4 fills it (slice M5.0).
+/// the ownership primitives and registered by `mt-facilities`: declared by slice M5.0, filled by
+/// WS-A9.4 (§4.14.5: creation with its manager, the manager's control).
 pub use ownership::{shared_region_control, shared_region_create};
 
 /// The activation of a one-shot callable for a process other than the running one, which
@@ -991,7 +991,10 @@ pub(crate) const GRAPH_READ_NODES: usize = 1 << 16;
 /// references (§1.4, §1.6). A runtime-protected object, or one another principal owns, answers
 /// its fault (`OwnershipError`). The walk is breadth-first, visits each object once at its
 /// shallowest step, allocates nothing on the heap, and stops at [`GRAPH_READ_NODES`] objects:
-/// a larger graph answers [`AccessFault::NoSuchSlot`], and the primitive then fails.
+/// a larger graph answers [`AccessFault::NoSuchSlot`], and the primitive then fails. So does a
+/// graph that reaches an object of a shared region of ordinary objects (ADR-019 J.3: its slots
+/// are read only through an access mode, which the code reading the graph has none of); region
+/// 0's objects, which the boot process left, pass as before.
 pub(crate) fn authorize_graph_read(
     interp: &Interpreter,
     heap: &Heap,
@@ -1003,14 +1006,19 @@ pub(crate) fn authorize_graph_read(
         if heap.tag(oop) == mt_core::Tag::VALUE {
             return Ok(());
         }
-        mt_authority::resolve_object(
+        match mt_authority::resolve_object(
             &interp.authority,
             &mut process.authority,
             heap,
             oop,
             mt_authority::Access::Read,
-        )
-        .map(|_| ())
+        )? {
+            // A shared region's object (ADR-019 J.3): its slots are shared locations, read only
+            // through an access mode, which the host has none of — the graph is refused like one
+            // beyond the bound, before the host reads anything.
+            mt_authority::Resolution::Shared => Err(AccessFault::NoSuchSlot),
+            _ => Ok(()),
+        }
     };
     if depth == 0 {
         return roots

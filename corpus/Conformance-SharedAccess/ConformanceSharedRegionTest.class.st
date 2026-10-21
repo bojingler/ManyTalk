@@ -91,7 +91,6 @@ ConformanceSharedRegionTest >> testSlotAccessesOfARegionObjectAreLinearizable [
 	slot, the values a future read of each writer never go back in that writer's order, and after
 	its own write a future reads that value or a later one — each read and write one event of one
 	total order of the slot's accesses. The soak runs it under both executors."
-	self skip: 'needs WS-A9.4 (ADR-019 R)'.
 	shared := SharedRegion create.
 	slots := shared allocateDuring: [ ConformanceRegionSlots a: 0 b: 0 ].
 	logs := (1 to: 4) collect: [ :writer | self newLog ].
@@ -116,7 +115,6 @@ ConformanceSharedRegionTest >> testStoringAnOwnedReferenceIntoARegionObjectFails
 	storing a process-owned Array into a shared region's object — through its method, through
 	instVarAt:put:, and embedded in a value — fails with BoundaryViolation and the slot keeps its
 	value. A value, a SharedReference and another object of a shared region are stored."
-	self skip: 'needs WS-A9.4 (ADR-019 R)'.
 	shared := SharedRegion create.
 	slots := shared allocateDuring: [ ConformanceRegionSlots a: 1 b: 2 ].
 	other := shared allocateDuring: [ ConformanceRegionSlots a: 3 b: 4 ].
@@ -151,7 +149,6 @@ ConformanceSharedRegionTest >> testWritesDuringAReadOnlyRegionBorrowAreSuspended
 	child's alias, the manager's and a future's are AccessSuspended, and every one of them reads;
 	after the child settled and its #leaseReturned passed, the manager and a future write
 	again."
-	self skip: 'needs WS-A9.4 (ADR-019 R)'.
 	shared := SharedRegion create.
 	slots := shared allocateDuring: [ ConformanceRegionSlots a: 1 b: 2 ].
 	log := self newLog.
@@ -202,7 +199,6 @@ ConformanceSharedRegionTest >> testACompoundUpdateIsNeverObservedInPart [
 	event and an ordinary read never observes it in part, so a reader that saw a value in first
 	never finds an older one in second afterwards; every increment lands. The soak runs it under
 	both executors."
-	self skip: 'needs WS-A9.4 (ADR-019 R)'.
 	shared := SharedRegion create.
 	first := shared allocateDuring: [ ConformanceRegionSlots a: 0 b: nil ].
 	second := shared allocateDuring: [ ConformanceRegionSlots a: 0 b: nil ].
@@ -224,7 +220,6 @@ ConformanceSharedRegionTest >> testAFutureHoldingOnlyTheRegionAllocatesIntoIt [
 	allocateDuring: and answers it; the creator reaches the object and reads and writes it. An
 	object the creator allocated before stays where it was — process-owned —, so storing it into
 	the region's object fails with BoundaryViolation, and the creator still writes it."
-	self skip: 'needs WS-A9.4 (ADR-019 R)'.
 	before := Array with: #before.
 	shared := SharedRegion create.
 	made := [ shared allocateDuring: [ ConformanceRegionSlots a: #made b: nil ] ] future value.

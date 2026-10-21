@@ -298,7 +298,7 @@ fn write_in<M: transactions::Mode>(
 ) -> Out {
     let cell = Location::Cell { storage, index: i };
     if cells::has_grants(heap, storage) {
-        let logged = M::access(&mut process.attempt).write_owned(heap, cell);
+        let logged = M::access(&mut process.attempt).write_owned(&interp.authority, heap, cell);
         if let Err(fault) = logged {
             return mode_failed(interp, heap, process, fault);
         }

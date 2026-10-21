@@ -15,9 +15,9 @@
 //! [`AccessMode::write_shared_unit`]; D.1's units). With `Plain` the owned-write hook is empty and
 //! a region-0 location runs the versioned protocol over its orec (slice WS-T2.2; D.2, D.7). The
 //! callers that hold a binding name its `VALUE` to the mode as the location under the binding's
-//! own orec ([`read_binding`], [`write_binding`], [`read_binding_trusted`]). Other regions' bytes
-//! and words are read plainly, as before, and their writes go through `write_owned`; WS-A9.4
-//! sends shared regions' units to the mode as region 0's go.
+//! own orec ([`read_binding`], [`write_binding`], [`read_binding_trusted`]). Owned regions' bytes
+//! and words are read plainly, as before, and their writes go through `write_owned`; since WS-A9.4
+//! a shared region's slots and units go to the mode as region 0's do (J.3).
 //!
 //! **Transaction-local exclusions wait** (ADR-019 F.3, A.5; §4.16.6; slice WS-A9.3): when the slow
 //! path finds that only another attempt's transaction-local grant refuses an otherwise authorized
@@ -43,6 +43,8 @@
 //! [`write_word_trusted`], [`publish_slot_once_trusted`]) panic on a store, inside an attempt,
 //! into an object outside the attempt's chunks; a bookkeeping store says what it is with
 //! [`write_bookkeeping_slot_trusted`], which is exempt, its reason beside the call.
+
+use std::borrow::Cow;
 
 use mt_core::layout::IMAGE_SHARED_TAG;
 use mt_core::{Format, Oop, Tag};
@@ -219,13 +221,33 @@ impl At<'_> {
     }
 }
 
-/// The dispatch of ADR-002 on the H1 tag for an application-level access. `Ok(())` means the
-/// physical access may proceed now; `Err(Denied::Retry)` means the cache was refilled and the
-/// caller must re-execute; `Err(Denied::Fault(_))` is a refusal. Two verdicts are never cached
-/// (ADR-018 B.4): a write under a lease, whose stored value the slow path validates, and any
-/// access to a subdivision with live range grants, decided for its object and slots; for those
-/// the slow path answers `Ok(())` for this one access. `at` describes the access for them
-/// (`None`: a check by tag alone, which they refuse).
+/// How the dispatch admitted an access (ADR-002; ADR-019 J.3): what the accessor does next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Admit {
+    /// Owner-only storage, a lease's, or a completed value's read: a plain access, an owned
+    /// write told to the mode first ([`AccessMode::write_owned`]).
+    Owned,
+    /// A shared location (§3.4.1): a slot or 64-bit unit of a region-0 object (D.7) or of an
+    /// object of a shared region of ordinary objects (J.3). The mode performs it
+    /// ([`AccessMode::read_shared`], [`AccessMode::write_shared`] and their unit forms), a
+    /// stored reference validated for repeated sharing first (J.4).
+    Shared,
+}
+
+/// The dispatch of ADR-002 on the H1 tag for an application-level access. `Ok(admit)` means the
+/// physical access may proceed now, plainly or as a shared access ([`Admit`]);
+/// `Err(Denied::Retry)` means the cache was refilled and the caller must re-execute;
+/// `Err(Denied::Fault(_))` is a refusal. Three verdicts are never cached (ADR-018 B.4; ADR-019
+/// J.6): a write under a lease, whose stored value the slow path validates, any access to a
+/// subdivision with live range grants, decided for its object and slots, and any access to a
+/// shared region's subdivision a live grant covers; for those the slow path answers `Ok` for
+/// this one access. `at` describes the access for them (`None`: a check by tag alone, which they
+/// refuse).
+///
+/// The order (ADR-019 J.3): the reserved tags, region 0's constant test, then the read or write
+/// set; a shared region's tag never enters those two, so its access misses them and reaches
+/// [`dispatch_miss`], which probes the third set, `cache_sh`, before the slow path. An owned
+/// access that hits pays nothing more than before.
 #[inline]
 fn dispatch(
     tables: &SharedTables,
@@ -233,10 +255,10 @@ fn dispatch(
     tag: Tag,
     op: Access,
     at: Option<At<'_>>,
-) -> Result<(), Denied> {
+) -> Result<Admit, Denied> {
     if tag == Tag::VALUE {
         return match op {
-            Access::Read => Ok(()),
+            Access::Read => Ok(Admit::Owned),
             Access::Write => Err(Denied::Fault(AccessFault::Immutable)),
         };
     }
@@ -244,17 +266,38 @@ fn dispatch(
         return Err(Denied::Fault(AccessFault::Ownership));
     }
     if tag.0 == IMAGE_SHARED_TAG {
-        // Region 0 (ADR-011 E.3): reads proceed; writes are boundary validated by the caller
-        // (`write_slot`) before the store. Both are sequentially consistent single-word
-        // accesses (shared storage, §3.3–3.4; ADR-015 §1).
-        return Ok(());
+        // Region 0 (ADR-011 E.3; ADR-019 D.7): every execution reads and writes it, each access
+        // a shared one under its orec; a write is boundary validated by the caller before the
+        // mode writes (shared storage, §3.3–3.4).
+        return Ok(Admit::Shared);
     }
     if ctx.permits(tag, op) {
-        return Ok(());
+        return Ok(Admit::Owned);
+    }
+    dispatch_miss(tables, ctx, tag, op, at)
+}
+
+/// The miss path of [`dispatch`] (ADR-019 J.3), out of line so that the owned fast path keeps
+/// its size: a hit in the third set, `cache_sh`, admits a shared region's access — two failed
+/// probes, the shared epoch's compare (J.6: a set filled before the last install round over a
+/// shared region is emptied first), one hit —; anything else takes the slow path.
+#[cold]
+#[inline(never)]
+fn dispatch_miss(
+    tables: &SharedTables,
+    ctx: &mut AuthorityContext,
+    tag: Tag,
+    op: Access,
+    at: Option<At<'_>>,
+) -> Result<Admit, Denied> {
+    ctx.sync_shared(tables.shared_epoch());
+    if ctx.permits_shared(tag) {
+        return Ok(Admit::Shared);
     }
     match barrier_miss(tables, ctx, tag, op, at) {
         Miss::Retry => Err(Denied::Retry),
-        Miss::Proceed => Ok(()),
+        Miss::Proceed => Ok(Admit::Owned),
+        Miss::ProceedShared => Ok(Admit::Shared),
         // ADR-019 F.3 (WS-A9.3): only another attempt's transaction-local grant excludes it.
         Miss::Fault(AccessFault::Coordinate(lease)) => Err(Denied::Wait(lease)),
         Miss::Fault(fault) => Err(Denied::Fault(fault)),
@@ -268,6 +311,9 @@ enum Miss {
     /// Admitted for this one access, not cached (a write under a lease, its stored value
     /// validated; an access decided per object and slot).
     Proceed,
+    /// A shared region's object a live grant covers, admitted for this one access as a shared
+    /// one, not cached (ADR-019 J.6).
+    ProceedShared,
     /// Refused.
     Fault(AccessFault),
 }
@@ -285,8 +331,8 @@ pub enum Resolution {
     /// An object of a shared region of ordinary objects (§4.14.5; ADR-019 J.3): every slot is a
     /// shared location, so the primitive reads and writes the object slot by slot through the
     /// mode (`AccessMode::read_shared`, `write_shared`), never in bulk, and every reference it
-    /// stores must first pass `Recipient::Shared` (J.4). Declared by slice M5.0; WS-A9.4 answers
-    /// it and audits the callers of [`resolve_object`].
+    /// stores must first pass `Recipient::Shared` (J.4). Declared by slice M5.0; answered since
+    /// WS-A9.4, which audited the callers of [`resolve_object`].
     Shared,
 }
 
@@ -332,6 +378,13 @@ fn barrier_miss(
             ctx.admit(tag, Access::Read);
             Miss::Retry
         }
+        // ADR-019 J.3: a shared region's tag only ever enters the third set; while a grant
+        // covers its subdivision the access is decided here each time (J.6).
+        Ok(Verdict::Shared { cached: true }) => {
+            ctx.admit_shared(tag);
+            Miss::Retry
+        }
+        Ok(Verdict::Shared { cached: false }) => Miss::ProceedShared,
         Ok(verdict) => {
             // B.4 step 5: what a lease installs belongs to the destination's graph.
             if op == Access::Write
@@ -357,7 +410,9 @@ fn barrier_miss(
 /// a lease must do per stored reference (ADR-018 B.4 step 5), nor decide for storage with live
 /// range grants (step 4), so both refuse here — the first with `OwnershipError`, the second
 /// classified as every refusal of the grant table is (ADR-019 I.1: the owner's is
-/// `AccessSuspended`): primitives that hold the object use [`resolve_object`].
+/// `AccessSuspended`): primitives that hold the object use [`resolve_object`]. A write to a
+/// shared region's object (ADR-019 J.3, J.4), whose stores are validated per reference and made
+/// per slot through the mode, refuses here for the same reason.
 pub fn resolve(
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
@@ -365,10 +420,10 @@ pub fn resolve(
     op: Access,
 ) -> Result<(), AccessFault> {
     match dispatch(tables, ctx, tag, op, None) {
-        Ok(()) if op == Access::Write && !ctx.permits(tag, op) && is_dynamic(tag) => {
+        Ok(_) if op == Access::Write && !ctx.permits(tag, op) && is_dynamic(tag) => {
             Err(AccessFault::Ownership)
         }
-        Ok(()) | Err(Denied::Retry) => Ok(()),
+        Ok(_) | Err(Denied::Retry) => Ok(()),
         Err(Denied::Fault(f)) => Err(f),
         Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
     }
@@ -384,6 +439,16 @@ fn is_dynamic(tag: Tag) -> bool {
 /// grants, so it is admitted only when the whole object is —, and a write under a lease answers
 /// [`Resolution::ValidateStores`], which the primitive honours for every reference it stores. An
 /// immediate answers [`Resolution::Plain`] (it has no storage to protect).
+///
+/// An object of a shared region of ordinary objects answers [`Resolution::Shared`] (ADR-019 J.3):
+/// its slots are shared locations, which the primitive reads and writes per slot (or per 64-bit
+/// unit) through the mode — `Plain`'s versioned protocol, an attempt's view —, never in bulk, and
+/// every reference it stores into one passes `Recipient::Shared` first (J.4). A region-0 object
+/// answers [`Resolution::Plain`] as before — its slots are shared locations too, which a
+/// primitive tells by [`shares`] (the boot process's exceptions take their own path through
+/// `begin_signal`) —, so a primitive that reads or writes the slots of whatever it resolved asks
+/// [`shares`] once per object and goes through the mode when it answers `true` (the audit of
+/// J.3 and C.11).
 pub fn resolve_object(
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
@@ -397,10 +462,16 @@ pub fn resolve_object(
     let tag = heap.tag(oop);
     if !is_dynamic(tag) || ctx.permits(tag, op) {
         return match dispatch(tables, ctx, tag, op, None) {
-            Ok(()) | Err(Denied::Retry) => Ok(Resolution::Plain),
+            Ok(_) | Err(Denied::Retry) => Ok(Resolution::Plain),
             Err(Denied::Fault(f)) => Err(f),
             Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
         };
+    }
+    // ADR-019 J.3: a shared region's tag the context cached since the last install round over a
+    // shared region (J.6).
+    ctx.sync_shared(tables.shared_epoch());
+    if ctx.permits_shared(tag) {
+        return Ok(Resolution::Shared);
     }
     let at = At {
         heap,
@@ -412,12 +483,27 @@ pub fn resolve_object(
     match verdict {
         Verdict::Owner => ctx.admit(tag, op),
         Verdict::Lease(_) if op == Access::Read => ctx.admit(tag, Access::Read),
-        Verdict::Lease(_) | Verdict::RangeChecked(_) => {}
+        Verdict::Shared { cached: true } => ctx.admit_shared(tag),
+        Verdict::Lease(_) | Verdict::RangeChecked(_) | Verdict::Shared { cached: false } => {}
     }
-    Ok(match (op, verdict.lease_domain()) {
-        (Access::Write, Some(domain)) => Resolution::ValidateStores(domain),
+    Ok(match (verdict, op, verdict.lease_domain()) {
+        (Verdict::Shared { .. }, _, _) => Resolution::Shared,
+        (_, Access::Write, Some(domain)) => Resolution::ValidateStores(domain),
         _ => Resolution::Plain,
     })
+}
+
+/// Whether the slots of `oop` are **shared locations** (§3.4.1; ADR-019 D.7, J.3): `oop` is an
+/// object of region 0 or of a shared region of ordinary objects, whose every slot, byte and word
+/// is read and written through the mode — `Plain`'s versioned protocol over its orec, an
+/// attempt's view —, never by a plain load or store. One header load and a constant test for
+/// region 0; for any other tag one atomic load while no shared region lives, the tables' read
+/// lock otherwise ([`SharedTables::is_shared_tag`]). A primitive that resolved an object asks it
+/// once and reads or writes every slot accordingly ([`read_shared_location_trusted`]); an
+/// immediate answers `false`.
+#[inline]
+pub fn shares(tables: &SharedTables, heap: &Heap, oop: Oop) -> bool {
+    oop.is_reference() && tables.is_shared_tag(heap.tag(oop))
 }
 
 /// Validates `value` for a store under `resolution` into an object tagged `target` (ADR-018
@@ -461,8 +547,8 @@ fn denied(fault: ModeFault) -> Denied {
 }
 
 /// Reads oop slot `index` of `oop` with the authority of `ctx` in `mode` (bytecode fast path).
-/// A region-0 slot is a shared location the mode reads (ADR-019 D.2, D.7); any other admitted
-/// slot is a plain load in every mode.
+/// A slot of a region-0 object or of a shared region's object is a shared location the mode
+/// reads (ADR-019 D.2, D.7, J.3); any other admitted slot is a plain load in every mode.
 #[inline]
 pub fn read_slot<M: AccessMode>(
     mode: &mut M,
@@ -482,24 +568,35 @@ pub fn read_slot<M: AccessMode>(
         index: Some(index),
         value: None,
     };
-    dispatch(tables, ctx, tag, Access::Read, Some(at))?;
-    if tag.0 == IMAGE_SHARED_TAG {
-        // Region 0 is shared storage (`var` class variables, class-side cells, `#globals`
-        // instances): with `Plain` one sequentially consistent load, as every shared access
-        // (§3.3–3.4, ADR-015 §1).
-        let location = Location::Slot {
-            object: oop,
-            slot: index,
-        };
-        return mode.read_shared(tables, heap, location).map_err(denied);
+    match dispatch(tables, ctx, tag, Access::Read, Some(at))? {
+        Admit::Owned => Ok(heap.slot(oop, index)),
+        // Shared storage (`var` class variables, class-side cells, `#globals` instances, a shared
+        // region's objects): with `Plain` the versioned read under the slot's stripe, one
+        // linearizable event (§3.3–3.4; D.2), inside an attempt its view (D.3).
+        Admit::Shared => read_shared_slot(mode, tables, heap, oop, index),
     }
-    Ok(heap.slot(oop, index))
+}
+
+/// The shared read of [`read_slot`], out of line: the owned load stays the size it was.
+#[inline(never)]
+fn read_shared_slot<M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    heap: &Heap,
+    oop: Oop,
+    index: usize,
+) -> Result<Oop, Denied> {
+    let location = Location::Slot {
+        object: oop,
+        slot: index,
+    };
+    mode.read_shared(tables, heap, location).map_err(denied)
 }
 
 /// Writes oop slot `index` of `oop` with the authority of `ctx` in `mode` (bytecode fast path).
-/// A region-0 slot is a shared location: the value is validated for repeated sharing, then the
-/// mode writes it (ADR-019 D.2, D.4); any other admitted slot is told to the mode as an owned
-/// write about to happen (C.2) and stored.
+/// A slot of a region-0 object or of a shared region's object is a shared location: the value
+/// is validated for repeated sharing, then the mode writes it (ADR-019 D.2, D.4, J.4); any other
+/// admitted slot is told to the mode as an owned write about to happen (C.2) and stored.
 #[inline]
 pub fn write_slot<M: AccessMode>(
     mode: &mut M,
@@ -520,20 +617,34 @@ pub fn write_slot<M: AccessMode>(
         index: Some(index),
         value: Some(value),
     };
-    dispatch(tables, ctx, tag, Access::Write, Some(at))?;
     let location = Location::Slot {
         object: oop,
         slot: index,
     };
-    if tag.0 == IMAGE_SHARED_TAG {
-        shared_store_check(tables, heap, value).map_err(Denied::Fault)?;
-        return mode
-            .write_shared(tables, heap, location, value)
-            .map_err(denied);
+    match dispatch(tables, ctx, tag, Access::Write, Some(at))? {
+        Admit::Owned => {
+            mode.write_owned(tables, heap, location).map_err(denied)?;
+            heap.set_slot(oop, index, value);
+            Ok(())
+        }
+        Admit::Shared => write_shared_slot(mode, tables, heap, location, value),
     }
-    mode.write_owned(heap, location).map_err(denied)?;
-    heap.set_slot(oop, index, value);
-    Ok(())
+}
+
+/// The shared write of [`write_slot`], out of line: the value validated for repeated sharing
+/// before the slot changes (ADR-011 E.3, ADR-019 J.4; `BoundaryViolation` before effect, inside
+/// an attempt as outside), then written through the mode (D.2, D.4).
+#[inline(never)]
+fn write_shared_slot<M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    heap: &Heap,
+    location: Location,
+    value: Oop,
+) -> Result<(), Denied> {
+    shared_store_check(tables, heap, value).map_err(Denied::Fault)?;
+    mode.write_shared(tables, heap, location, value)
+        .map_err(denied)
 }
 
 /// Whether `binding` is a `var` binding of layout version 7: a region-0 binding object whose
@@ -581,8 +692,12 @@ pub fn read_binding<M: AccessMode>(
         index: Some(index),
         value: None,
     };
-    dispatch(tables, ctx, tag, Access::Read, Some(at))?;
-    Ok(heap.slot(binding, index))
+    match dispatch(tables, ctx, tag, Access::Read, Some(at))? {
+        Admit::Owned => Ok(heap.slot(binding, index)),
+        // No binding lives in a shared region of ordinary objects; were one to, its `VALUE`
+        // would be a striped shared location like any other slot there (ADR-019 J.3).
+        Admit::Shared => read_shared_slot(mode, tables, heap, binding, index),
+    }
 }
 
 /// [`read_binding`]'s `var` binding, out of line: the sealed bindings a booted image's methods
@@ -735,8 +850,8 @@ const fn byte_shift(index: usize) -> u32 {
 }
 
 /// Reads byte `index` of a byte object with the authority of `ctx` in `mode`: a plain load,
-/// but for a region-0 object, whose byte is read from its 64-bit unit through the mode (ADR-019
-/// D.1, D.2, D.7: shared byte objects stripe by their units; WS-T2.2).
+/// but for a region-0 object or a shared region's, whose byte is read from its 64-bit unit
+/// through the mode (ADR-019 D.1, D.2, D.7, J.3: shared byte objects stripe by their units).
 pub fn read_byte<M: AccessMode>(
     mode: &mut M,
     tables: &SharedTables,
@@ -755,20 +870,21 @@ pub fn read_byte<M: AccessMode>(
         value: None,
     };
     let tag = heap.tag(oop);
-    dispatch(tables, ctx, tag, Access::Read, Some(at))?;
-    if tag.0 == IMAGE_SHARED_TAG {
-        let unit = mode
-            .read_shared_unit(tables, heap, Location::byte_unit(oop, index))
-            .map_err(denied)?;
-        return Ok((unit >> byte_shift(index)) as u8);
+    match dispatch(tables, ctx, tag, Access::Read, Some(at))? {
+        Admit::Owned => Ok(heap.byte(oop, index)),
+        Admit::Shared => {
+            let unit = mode
+                .read_shared_unit(tables, heap, Location::byte_unit(oop, index))
+                .map_err(denied)?;
+            Ok((unit >> byte_shift(index)) as u8)
+        }
     }
-    Ok(heap.byte(oop, index))
 }
 
 /// Writes byte `index` of a byte object with the authority of `ctx` in `mode`: the mode is told
 /// that the byte's 64-bit unit is about to change (ADR-019 C.2, D.1), then the byte is stored; a
-/// region-0 object's byte is written into its unit through the mode's shared write instead
-/// (D.1, D.2, D.4, D.7; WS-T2.2).
+/// region-0 or shared region's object's byte is written into its unit through the mode's shared
+/// write instead (D.1, D.2, D.4, D.7, J.3).
 pub fn write_byte<M: AccessMode>(
     mode: &mut M,
     tables: &SharedTables,
@@ -788,28 +904,30 @@ pub fn write_byte<M: AccessMode>(
         value: None,
     };
     let tag = heap.tag(oop);
-    dispatch(tables, ctx, tag, Access::Write, Some(at))?;
     let location = Location::byte_unit(oop, index);
-    if tag.0 == IMAGE_SHARED_TAG {
-        let shift = byte_shift(index);
-        return mode
-            .write_shared_unit(
+    match dispatch(tables, ctx, tag, Access::Write, Some(at))? {
+        Admit::Owned => {
+            mode.write_owned(tables, heap, location).map_err(denied)?;
+            heap.set_byte(oop, index, value);
+            Ok(())
+        }
+        Admit::Shared => {
+            let shift = byte_shift(index);
+            mode.write_shared_unit(
                 tables,
                 heap,
                 location,
                 0xFF << shift,
                 u64::from(value) << shift,
             )
-            .map_err(denied);
+            .map_err(denied)
+        }
     }
-    mode.write_owned(heap, location).map_err(denied)?;
-    heap.set_byte(oop, index, value);
-    Ok(())
 }
 
 /// Reads word `index` of a word object with the authority of `ctx` in `mode`: a plain load, but
-/// for a region-0 object, whose word is its unit, read through the mode (ADR-019 D.1, D.2, D.7;
-/// WS-T2.2).
+/// for a region-0 or shared region's object, whose word is its unit, read through the mode
+/// (ADR-019 D.1, D.2, D.7, J.3).
 pub fn read_word<M: AccessMode>(
     mode: &mut M,
     tables: &SharedTables,
@@ -828,22 +946,23 @@ pub fn read_word<M: AccessMode>(
         value: None,
     };
     let tag = heap.tag(oop);
-    dispatch(tables, ctx, tag, Access::Read, Some(at))?;
-    if tag.0 == IMAGE_SHARED_TAG {
-        let location = Location::Slot {
-            object: oop,
-            slot: index,
-        };
-        return mode
-            .read_shared_unit(tables, heap, location)
-            .map_err(denied);
+    match dispatch(tables, ctx, tag, Access::Read, Some(at))? {
+        Admit::Owned => Ok(heap.word(oop, index)),
+        Admit::Shared => {
+            let location = Location::Slot {
+                object: oop,
+                slot: index,
+            };
+            mode.read_shared_unit(tables, heap, location)
+                .map_err(denied)
+        }
     }
-    Ok(heap.word(oop, index))
 }
 
 /// Writes word `index` of a word object with the authority of `ctx` in `mode`: the mode is told
-/// that the word is about to change (ADR-019 C.2), then it is stored; a region-0 object's word is
-/// written through the mode's shared write instead (D.1, D.2, D.4, D.7; WS-T2.2).
+/// that the word is about to change (ADR-019 C.2), then it is stored; a region-0 or shared
+/// region's object's word is written through the mode's shared write instead (D.1, D.2, D.4,
+/// D.7, J.3).
 pub fn write_word<M: AccessMode>(
     mode: &mut M,
     tables: &SharedTables,
@@ -863,33 +982,35 @@ pub fn write_word<M: AccessMode>(
         value: None,
     };
     let tag = heap.tag(oop);
-    dispatch(tables, ctx, tag, Access::Write, Some(at))?;
     let location = Location::Slot {
         object: oop,
         slot: index,
     };
-    if tag.0 == IMAGE_SHARED_TAG {
-        return mode
+    match dispatch(tables, ctx, tag, Access::Write, Some(at))? {
+        Admit::Owned => {
+            mode.write_owned(tables, heap, location).map_err(denied)?;
+            heap.set_word(oop, index, value);
+            Ok(())
+        }
+        Admit::Shared => mode
             .write_shared_unit(tables, heap, location, u64::MAX, value)
-            .map_err(denied);
+            .map_err(denied),
     }
-    mode.write_owned(heap, location).map_err(denied)?;
-    heap.set_word(oop, index, value);
-    Ok(())
 }
 
 /// The whole byte content of a byte object with the authority of `ctx` in `mode` (string
-/// primitives; a plain read in every mode and region, as before slice M5.0). A bulk read of a
-/// region-0 byte object is not one shared access per unit: WS-A9.4's audit of the bulk reads of
-/// shared objects (ADR-019 J.3, C.11) brings it under the units' stripes with shared regions'
-/// objects; the kernel image keeps no region-0 byte object after the boot phase.
+/// primitives): borrowed from the heap for owner-only storage and completed values; for a
+/// region-0 or shared region's object — whose 64-bit units are shared locations (ADR-019 D.1,
+/// D.7, J.3; the audit of bulk reads, C.11) — read unit by unit through the mode into a copy,
+/// each unit one shared access (§4.14.5: "each read ... by a primitive is one shared access"):
+/// `Plain`'s versioned reads, an attempt's view with a read-set entry per unit.
 pub fn read_bytes<'h, M: AccessMode>(
-    _mode: &mut M,
+    mode: &mut M,
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     heap: &'h Heap,
     oop: Oop,
-) -> Result<&'h [u8], Denied> {
+) -> Result<Cow<'h, [u8]>, Denied> {
     if !(oop.is_reference() && heap.format(oop) == Format::Bytes) {
         return Err(Denied::Fault(AccessFault::NoSuchSlot));
     }
@@ -899,8 +1020,38 @@ pub fn read_bytes<'h, M: AccessMode>(
         index: None,
         value: None,
     };
-    dispatch(tables, ctx, heap.tag(oop), Access::Read, Some(at))?;
-    Ok(heap.bytes(oop))
+    match dispatch(tables, ctx, heap.tag(oop), Access::Read, Some(at))? {
+        Admit::Owned => Ok(Cow::Borrowed(heap.bytes(oop))),
+        Admit::Shared => shared_bytes(mode, tables, heap, oop)
+            .map(Cow::Owned)
+            .map_err(denied),
+    }
+}
+
+/// The bytes of the shared byte object `oop`, read unit by unit through the mode (ADR-019 D.1,
+/// J.3): each 64-bit unit one shared access, its bytes in order (little-endian), the bytes past
+/// the object's end dropped.
+fn shared_bytes<M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    heap: &Heap,
+    oop: Oop,
+) -> Result<Vec<u8>, ModeFault> {
+    let len = heap.len(oop);
+    let mut bytes = Vec::with_capacity(len);
+    for unit in 0..len.div_ceil(8) {
+        let word = mode.read_shared_unit(
+            tables,
+            heap,
+            Location::Slot {
+                object: oop,
+                slot: unit,
+            },
+        )?;
+        let take = (len - unit * 8).min(8);
+        bytes.extend_from_slice(&word.to_le_bytes()[..take]);
+    }
+    Ok(bytes)
 }
 
 /// Trusted read of oop slot `index`: no ownership check (the runtime reads its own
@@ -926,17 +1077,19 @@ pub fn read_slot_trusted(
 
 /// A trusted read of oop slot `index` of `oop` in `mode`, for a slot that may be a **shared
 /// location** (ADR-019 C.11; §3.4, §16.3, §3.4.1): a slot of a region-0 object — a `#globals`
-/// instance's, an object's the boot process allocated, an exception's the boot process left — is
-/// read through the mode's [`AccessMode::read_shared`] under its stripe (D.1, D.7; WS-T2.2), so
-/// that outside an attempt `Plain`'s versioned read (D.2) never observes a commit in part (§3.4)
-/// and inside one the attempt's read sees its own redo and joins its view (D.3); any other slot
-/// is [`read_slot_trusted`]'s plain load. No ownership check: the caller reads on the runtime's
-/// behalf what every execution may read, or what the barrier admitted. A binding's `VALUE` is read
-/// with [`read_binding_trusted`], whose orec is the binding's own.
+/// instance's, an object's the boot process allocated, an exception's the boot process left — or
+/// of a shared region's object (§4.14.5; J.3) is read through the mode's
+/// [`AccessMode::read_shared`] under its stripe (D.1, D.7), so that outside an attempt `Plain`'s
+/// versioned read (D.2) never observes a commit in part (§3.4) and inside one the attempt's read
+/// sees its own redo and joins its view (D.3); any other slot is [`read_slot_trusted`]'s plain
+/// load. No ownership check: the caller reads on the runtime's behalf what every execution may
+/// read, or what the barrier admitted. A binding's `VALUE` is read with
+/// [`read_binding_trusted`], whose orec is the binding's own. Whether the object [`shares`] is
+/// asked at every call; a primitive reading many slots of one object asks once and calls
+/// [`read_shared_location_trusted`] or [`read_slot_trusted`].
 ///
-/// A shared region's object (§4.14.5) answers [`read_slot_trusted`]'s load until WS-A9.4, which
-/// adds its tags here with `resolve_object`'s audit (J.3). A conflict reaches the caller as
-/// [`AccessFault::Conflict`], which the interpreter turns into the attempt's retry.
+/// A conflict reaches the caller as [`AccessFault::Conflict`], which the interpreter turns into
+/// the attempt's retry.
 #[inline]
 pub fn read_shared_slot_trusted<M: AccessMode>(
     mode: &mut M,
@@ -949,14 +1102,184 @@ pub fn read_shared_slot_trusted<M: AccessMode>(
     if !slot_ok(heap, oop, index) {
         return Err(AccessFault::NoSuchSlot);
     }
-    if heap.tag(oop).0 == IMAGE_SHARED_TAG {
-        let location = Location::Slot {
-            object: oop,
-            slot: index,
-        };
-        return mode.read_shared(tables, heap, location).map_err(fault_of);
+    if shares(tables, heap, oop) {
+        return read_shared_location_trusted(mode, tables, heap, oop, index, Trusted(()));
     }
     Ok(heap.slot(oop, index))
+}
+
+/// A trusted read of oop slot `index` of `oop`, an object whose slots the caller knows to be
+/// shared locations ([`shares`]; ADR-019 J.3, C.11): through the mode's
+/// [`AccessMode::read_shared`] — `Plain`'s versioned read, an attempt's view —, one shared access.
+/// A conflict reaches the caller as [`AccessFault::Conflict`].
+#[inline]
+pub fn read_shared_location_trusted<M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    heap: &Heap,
+    oop: Oop,
+    index: usize,
+    _: Trusted,
+) -> Result<Oop, AccessFault> {
+    let location = Location::Slot {
+        object: oop,
+        slot: index,
+    };
+    mode.read_shared(tables, heap, location).map_err(fault_of)
+}
+
+/// A trusted read of the 64-bit unit `unit` of a byte or word object (ADR-019 D.1, C.11, J.3):
+/// through the mode's [`AccessMode::read_shared_unit`] when the object [`shares`] — a region-0
+/// object or a shared region's, one shared access —, a plain load of the unit otherwise. The
+/// bytes of a byte object are the unit's, little-endian, those past its end zero.
+pub fn read_unit_trusted<M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    heap: &Heap,
+    oop: Oop,
+    unit: usize,
+    _: Trusted,
+) -> Result<u64, AccessFault> {
+    if !oop.is_reference() || heap.units(oop).is_none_or(|units| unit >= units) {
+        return Err(AccessFault::NoSuchSlot);
+    }
+    let location = Location::Slot {
+        object: oop,
+        slot: unit,
+    };
+    if shares(tables, heap, oop) {
+        return mode
+            .read_shared_unit(tables, heap, location)
+            .map_err(fault_of);
+    }
+    Ok(heap.unit_seqcst(oop, unit))
+}
+
+/// A trusted write of oop slot `index` of `oop`, an object whose slots are shared locations
+/// ([`shares`]; ADR-019 J.3, J.4, C.11), on the program's behalf by a primitive that resolved it
+/// for writing: `value` validated for repeated sharing before the slot changes
+/// (`BoundaryViolation`, inside an attempt as outside), then written through the mode's
+/// [`AccessMode::write_shared`] — `Plain`'s versioned write, an attempt's redo entry (or in place
+/// for an object the attempt allocated, J.7).
+pub fn write_shared_slot_trusted<M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    heap: &Heap,
+    oop: Oop,
+    index: usize,
+    value: Oop,
+    _: Trusted,
+) -> Result<(), AccessFault> {
+    if !slot_ok(heap, oop, index) {
+        return Err(AccessFault::NoSuchSlot);
+    }
+    let location = Location::Slot {
+        object: oop,
+        slot: index,
+    };
+    write_shared_slot(mode, tables, heap, location, value).map_err(|d| match d {
+        Denied::Fault(f) => f,
+        Denied::Retry => AccessFault::Ownership,
+        Denied::Wait(lease) => AccessFault::Coordinate(lease),
+    })
+}
+
+/// A trusted write of byte `index` of `oop`, a byte object whose units are shared locations
+/// ([`shares`]; ADR-019 D.1, J.3, C.11), on the program's behalf by a primitive that resolved it
+/// for writing (the string builder's appends): the byte written into its 64-bit unit through the
+/// mode's [`AccessMode::write_shared_unit`], the unit's other bytes kept — `Plain`'s versioned
+/// write, an attempt's redo entry of the whole unit. A completed value refuses.
+pub fn write_shared_byte_trusted<M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    heap: &Heap,
+    oop: Oop,
+    index: usize,
+    value: u8,
+    _: Trusted,
+) -> Result<(), AccessFault> {
+    if !byte_ok(heap, oop, index) {
+        return Err(AccessFault::NoSuchSlot);
+    }
+    if heap.tag(oop) == Tag::VALUE {
+        return Err(AccessFault::Immutable);
+    }
+    let shift = byte_shift(index);
+    mode.write_shared_unit(
+        tables,
+        heap,
+        Location::byte_unit(oop, index),
+        0xFF << shift,
+        u64::from(value) << shift,
+    )
+    .map_err(fault_of)
+}
+
+/// Whether the shared writes an attempt buffered may still be published under the authority of
+/// `ctx` (§4.15.6: "It must not publish a write using authority that ceased to be valid";
+/// ADR-019 D.5 step 1, J.6): every slot or 64-bit unit of a shared region's object among
+/// `writes` — `(location, unit)`, `unit` for a byte or word object's unit — is admitted for a
+/// write by the barrier's slow path now, as when the attempt buffered it. A grant over a shared
+/// region accepted since — an exclusive grant to another holder, any read-only grant — suspends
+/// such a write, and the commit fails as authority changed; the holder of a covering lease
+/// commits its own writes. Stripes have no `Granted` state to stop a write (D.3), so a commit
+/// asks this in its step before it locks anything: a grant over a shared region is installed only
+/// inside a quiescence round (J.6), which cannot fall inside the step, so the answer holds until
+/// the write-back. Region 0 is never lent; a `SharedStorage` cell's lock checks its `STATE`.
+/// While no shared region lives, one atomic load; otherwise the tables' read lock once. A unit is
+/// decided for its whole object, conservatively, under live range grants.
+pub fn shared_writes_admitted(
+    tables: &SharedTables,
+    ctx: &AuthorityContext,
+    heap: &Heap,
+    writes: impl IntoIterator<Item = (Location, bool)>,
+) -> bool {
+    if !tables.has_shared_regions() {
+        return true;
+    }
+    let t = tables.read();
+    for (location, unit) in writes {
+        let Location::Slot { object, slot } = location else {
+            continue;
+        };
+        let tag = heap.tag(object);
+        if t.shared_region_of_tag(tag).is_none() {
+            continue;
+        }
+        let at = At {
+            heap,
+            oop: object,
+            index: (!unit).then_some(slot),
+            value: None,
+        };
+        if t.verdict_at(ctx, tag, Access::Write, || Some(at.probe()))
+            .is_err()
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// The bytes of a byte object for a trusted bulk read (ADR-019 C.11, J.3): borrowed from the
+/// heap, or — when the object [`shares`], a region-0 object or a shared region's — read unit by
+/// unit through the mode into a copy, each unit one shared access ([`read_bytes`]'s rule).
+pub fn bytes_in_trusted<'h, M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    heap: &'h Heap,
+    oop: Oop,
+    _: Trusted,
+) -> Result<Cow<'h, [u8]>, AccessFault> {
+    if !(oop.is_reference() && heap.format(oop) == Format::Bytes) {
+        return Err(AccessFault::NoSuchSlot);
+    }
+    if shares(tables, heap, oop) {
+        return shared_bytes(mode, tables, heap, oop)
+            .map(Cow::Owned)
+            .map_err(fault_of);
+    }
+    Ok(Cow::Borrowed(heap.bytes(oop)))
 }
 
 /// ADR-019 C.11's rule for a trusted write, checked in debug builds: inside an attempt — the
@@ -1027,6 +1350,7 @@ pub fn write_slot_trusted(
 #[inline]
 pub fn write_owned_slot_trusted<M: AccessMode>(
     mode: &mut M,
+    tables: &SharedTables,
     heap: &mut Heap,
     oop: Oop,
     index: usize,
@@ -1043,12 +1367,7 @@ pub fn write_owned_slot_trusted<M: AccessMode>(
         object: oop,
         slot: index,
     };
-    mode.write_owned(heap, location)
-        .map_err(|fault| match denied(fault) {
-            Denied::Fault(f) => f,
-            Denied::Retry => AccessFault::Ownership,
-            Denied::Wait(lease) => AccessFault::Coordinate(lease),
-        })?;
+    mode.write_owned(tables, heap, location).map_err(fault_of)?;
     heap.set_slot(oop, index, value);
     Ok(())
 }
@@ -1056,10 +1375,14 @@ pub fn write_owned_slot_trusted<M: AccessMode>(
 /// [`write_owned_slot_trusted`] for byte `index` of a byte object (ADR-019 C.2, C.11): `mode` is
 /// told that the byte's 64-bit unit is about to change ([`Location::byte_unit`]; inside an
 /// attempt the unit's old contents join the undo log, once while its filter remembers it), then
-/// the byte is stored — the string builder's appends into a buffer older than the attempt.
+/// the byte is stored — the string builder's appends into a buffer older than the attempt. A
+/// buffer that is a shared location (a region-0 or shared region's byte object) is no owner-only
+/// storage: the string builder writes its units through the mode's shared write instead
+/// (J.3), and an attempt's mode refuses one here before effect.
 #[inline]
 pub fn write_owned_byte_trusted<M: AccessMode>(
     mode: &mut M,
+    tables: &SharedTables,
     heap: &mut Heap,
     oop: Oop,
     index: usize,
@@ -1072,12 +1395,8 @@ pub fn write_owned_byte_trusted<M: AccessMode>(
     if heap.tag(oop) == Tag::VALUE {
         return Err(AccessFault::Immutable);
     }
-    mode.write_owned(heap, Location::byte_unit(oop, index))
-        .map_err(|fault| match denied(fault) {
-            Denied::Fault(f) => f,
-            Denied::Retry => AccessFault::Ownership,
-            Denied::Wait(lease) => AccessFault::Coordinate(lease),
-        })?;
+    mode.write_owned(tables, heap, Location::byte_unit(oop, index))
+        .map_err(fault_of)?;
     heap.set_byte(oop, index, value);
     Ok(())
 }
@@ -1135,9 +1454,10 @@ pub fn publish_slot_once_trusted(
         .map_or_else(|winner| winner, |_| value))
 }
 
-/// Trusted byte read: a plain load in every mode and region. The barrier's own byte and word
-/// accessors read a region-0 object's units under their stripes (WS-T2.2); a trusted read of a
-/// shared object's bytes is WS-A9.4's audit (J.3).
+/// Trusted byte read: a plain load in every mode and region, for runtime-protected objects,
+/// completed values and owner-only storage. A byte of a shared object — a region-0 object's or a
+/// shared region's — is read through the mode with [`read_unit_trusted`], a whole one with
+/// [`bytes_in_trusted`] (ADR-019 J.3, C.11).
 pub fn read_byte_trusted(
     heap: &Heap,
     oop: Oop,
@@ -1460,7 +1780,7 @@ mod tests {
             Ok(7)
         );
         assert_eq!(
-            read_bytes(&mut Plain, &tables, &mut ca, &heap, bytes),
+            read_bytes(&mut Plain, &tables, &mut ca, &heap, bytes).as_deref(),
             Ok(&[0u8, 7, 0][..])
         );
         assert_eq!(
@@ -1488,7 +1808,7 @@ mod tests {
             Err(Denied::Fault(AccessFault::NoSuchSlot))
         );
         assert_eq!(
-            read_bytes(&mut Plain, &tables, &mut cb, &heap, value_bytes),
+            read_bytes(&mut Plain, &tables, &mut cb, &heap, value_bytes).as_deref(),
             Ok(&b"hi"[..])
         );
         assert_eq!(
@@ -1530,7 +1850,12 @@ mod tests {
     }
 
     impl AccessMode for SpyMode {
-        fn write_owned(&mut self, _: &Heap, _: Location) -> Result<(), ModeFault> {
+        fn write_owned(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+        ) -> Result<(), ModeFault> {
             Ok(())
         }
 
@@ -2092,5 +2417,261 @@ mod tests {
             0,
             "the unit's stripe advanced"
         );
+    }
+
+    #[test]
+    fn a_shared_regions_objects_are_shared_locations_cached_in_the_third_set() {
+        // ADR-019 J.3, J.4, J.6 (WS-A9.4): a shared region's object is open to every execution;
+        // the slow path answers `Verdict::Shared`, kept in `cache_sh` and never in the read or
+        // write set; every access goes through the mode, a store validated for repeated sharing
+        // first; while a grant covers the subdivision its accesses are decided one by one and
+        // never cached; a commit's check finds a buffered write a later grant suspends.
+        use crate::grants::{Coverage, Delegation, GrantRequest};
+        use crate::tables::Principal;
+        use mt_core::{LeaseIdx, Pid};
+        use mt_ledger::{GrantClass, LeaseKind};
+        let (tables, mut ca, mut cb) = world();
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let nil = object(&mut heap, &mut roots, Tag::VALUE, Format::Pointers, 0);
+        heap.set_nil(nil);
+        let int = |v: i64| Oop::small_integer(v).unwrap();
+        let (region, root) = tables
+            .try_create_shared_region(Principal::process(ca.pid))
+            .unwrap();
+        assert!(tables.has_shared_regions() && tables.is_shared_tag(root));
+        assert!(!tables.is_shared_tag(ca.home_tag()));
+        let obj = object(&mut heap, &mut roots, root, Format::Pointers, 2);
+        let other = object(&mut heap, &mut roots, root, Format::Pointers, 1);
+        let bytes = object(&mut heap, &mut roots, root, Format::Bytes, 3);
+        let owned = object(&mut heap, &mut roots, ca.home_tag(), Format::Pointers, 1);
+        for i in 0..2 {
+            heap.set_slot(obj, i, nil);
+        }
+        heap.set_slot(other, 0, nil);
+        assert!(shares(&tables, &heap, obj) && !shares(&tables, &heap, owned));
+        // A stranger to the manager reads: one refill into the third set, then every access goes
+        // through the mode — a spy records the read.
+        assert_eq!(
+            read_slot(&mut Plain, &tables, &mut cb, &heap, obj, 0),
+            Err(Denied::Retry)
+        );
+        assert!(cb.permits_shared(root));
+        assert!(
+            !cb.permits(root, Access::Read) && !cb.permits(root, Access::Write),
+            "a shared region's tag never enters the read or write set (J.3)"
+        );
+        let mut spy = SpyMode {
+            shared_reads: Vec::new(),
+        };
+        assert_eq!(
+            read_slot(&mut spy, &tables, &mut cb, &heap, obj, 0),
+            Ok(int(77))
+        );
+        assert_eq!(
+            spy.shared_reads,
+            [Location::Slot {
+                object: obj,
+                slot: 0
+            }]
+        );
+        // Plain writes under the slot's stripe, no refill needed for a write either.
+        let stripes = tables.stripes();
+        let stripe = stripes.orec(stripes.index_of(heap.ident_hash(obj), 1));
+        let before = stripe.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            write_slot(&mut Plain, &tables, &mut cb, &heap, obj, 1, int(5)),
+            Ok(())
+        );
+        assert_ne!(
+            stripe.load(std::sync::atomic::Ordering::SeqCst),
+            before,
+            "the versioned write advanced the stripe (D.2)"
+        );
+        assert_eq!(
+            read_slot(&mut Plain, &tables, &mut cb, &heap, obj, 1),
+            Ok(int(5))
+        );
+        // J.4: a process-owned reference is refused before the slot changes; another shared
+        // region's object (or this one's) is stored.
+        assert_eq!(
+            write_slot(&mut Plain, &tables, &mut cb, &heap, obj, 1, owned),
+            Err(Denied::Fault(AccessFault::Boundary(
+                Violation::ProcessOwned { tag: ca.home_tag() }
+            )))
+        );
+        assert_eq!(
+            read_slot(&mut Plain, &tables, &mut cb, &heap, obj, 1),
+            Ok(int(5))
+        );
+        assert_eq!(
+            write_slot(&mut Plain, &tables, &mut cb, &heap, obj, 1, other),
+            Ok(())
+        );
+        // The bulk accessors: `Resolution::Shared`, the bytes unit by unit through the mode.
+        assert_eq!(
+            resolve_object(&tables, &mut ca, &heap, obj, Access::Write),
+            Ok(Resolution::Shared)
+        );
+        assert_eq!(
+            write_byte(&mut Plain, &tables, &mut cb, &mut heap, bytes, 2, 9),
+            Ok(())
+        );
+        let read = read_bytes(&mut Plain, &tables, &mut cb, &heap, bytes).unwrap();
+        assert!(
+            matches!(read, Cow::Owned(_)),
+            "a copy read through the mode"
+        );
+        assert_eq!(&*read, &[0u8, 0, 9][..]);
+        let mut spy = SpyMode {
+            shared_reads: Vec::new(),
+        };
+        assert_eq!(
+            read_shared_slot_trusted(&mut spy, &tables, &heap, obj, 0, Trusted::primitive()),
+            Ok(int(77)),
+            "a trusted read of a shared region's slot goes through the mode (C.11, J.3)"
+        );
+        assert_eq!(
+            read_shared_slot_trusted(&mut spy, &tables, &heap, owned, 0, Trusted::primitive()),
+            Ok(nil)
+        );
+        assert_eq!(spy.shared_reads.len(), 1);
+        // J.6: the manager registers a subregion and lends it exclusively to `cb`; the caches
+        // are flushed, as the quiescence round of the acceptance does for every process.
+        let (sub, footprint) = tables
+            .register_subregion(Principal::process(ca.pid), SubdivisionId(root.0))
+            .unwrap();
+        assert_eq!(
+            tables.register_subregion(Principal::process(cb.pid), SubdivisionId(root.0)),
+            Err(mt_core::ErrorCategory::OwnershipError),
+            "the manager alone registers"
+        );
+        heap.set_tag(obj, sub.tag());
+        let lease = LeaseIdx::new(0, 0);
+        let mut requests = vec![GrantRequest {
+            kind: LeaseKind::Exclusive,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::None,
+            footprint,
+            region: Some(region),
+            coverage: Coverage::Subtree(sub),
+            holder: Pid(cb.pid),
+            parent: None,
+            manager: false,
+        }];
+        {
+            let mut t = tables.write();
+            t.reserve_grants(&requests);
+            t.install_grants(&ca, &mut requests, &[lease]).unwrap();
+        }
+        ca.flush();
+        cb.flush();
+        cb.leases.push(lease);
+        // The holder reads and writes, each access decided anew and never cached.
+        assert_eq!(
+            write_slot(&mut Plain, &tables, &mut cb, &heap, obj, 0, int(6)),
+            Ok(())
+        );
+        assert_eq!(
+            read_slot(&mut Plain, &tables, &mut cb, &heap, obj, 0),
+            Ok(int(6))
+        );
+        assert!(
+            !cb.permits_shared(sub.tag()),
+            "a covered subdivision is never cached (J.6)"
+        );
+        // Everyone else — the manager included — is suspended, and every refusal of a shared
+        // region is a suspension: its openness is everyone's authority (I.1).
+        assert_eq!(
+            read_slot(&mut Plain, &tables, &mut ca, &heap, obj, 0),
+            Err(Denied::Fault(AccessFault::Suspended))
+        );
+        assert_eq!(
+            resolve_object(&tables, &mut ca, &heap, obj, Access::Read),
+            Err(AccessFault::Suspended)
+        );
+        // The uncovered root stays cached for the manager.
+        assert_eq!(
+            read_slot(&mut Plain, &tables, &mut ca, &heap, other, 0),
+            Err(Denied::Retry)
+        );
+        assert!(ca.permits_shared(root));
+        // A commit's check (D.5 step 1): the manager's buffered write of the lent object is
+        // suspended now, the holder's is not, an uncovered object's is not.
+        let lent = (
+            Location::Slot {
+                object: obj,
+                slot: 0,
+            },
+            false,
+        );
+        let free = (
+            Location::Slot {
+                object: other,
+                slot: 0,
+            },
+            false,
+        );
+        assert!(!shared_writes_admitted(&tables, &ca, &heap, [lent, free]));
+        assert!(shared_writes_admitted(&tables, &ca, &heap, [free]));
+        assert!(shared_writes_admitted(&tables, &cb, &heap, [lent, free]));
+        // The return restores the access without a stop (J.6): nothing was cached for it.
+        assert!(tables.write().remove_grant(lease).is_some());
+        assert_eq!(
+            read_slot(&mut Plain, &tables, &mut ca, &heap, obj, 0),
+            Err(Denied::Retry)
+        );
+        assert_eq!(
+            read_slot(&mut Plain, &tables, &mut ca, &heap, obj, 0),
+            Ok(int(6))
+        );
+        assert!(shared_writes_admitted(&tables, &ca, &heap, [lent, free]));
+        // J.6's shared epoch: a context that cached the root's verdict and that no flush reached
+        // — its worker parked through the install round inside an allocation's collection
+        // request, where no authority cache is flushed — meets a grant over the whole region at
+        // its next access, because the round advanced the epoch; the cached entry alone would
+        // admit the access the grant suspends.
+        let mut unflushed = ca.clone();
+        assert!(unflushed.permits_shared(root));
+        let whole = tables
+            .write()
+            .whole_region_footprint(Principal::process(ca.pid), region)
+            .unwrap();
+        let whole_lease = LeaseIdx::new(1, 0);
+        let mut whole_requests = vec![GrantRequest {
+            kind: LeaseKind::Exclusive,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::None,
+            footprint: whole,
+            region: Some(region),
+            coverage: Coverage::Subtree(SubdivisionId(root.0)),
+            holder: Pid(cb.pid),
+            parent: None,
+            manager: false,
+        }];
+        {
+            let mut t = tables.write();
+            t.reserve_grants(&whole_requests);
+            t.install_grants(&ca, &mut whole_requests, &[whole_lease])
+                .unwrap();
+        }
+        assert_eq!(
+            read_slot(&mut Plain, &tables, &mut unflushed.clone(), &heap, other, 0),
+            Ok(nil),
+            "without the epoch's advance the stale entry admits the access"
+        );
+        tables.advance_shared_epoch();
+        assert_eq!(
+            read_slot(&mut Plain, &tables, &mut unflushed, &heap, other, 0),
+            Err(Denied::Fault(AccessFault::Suspended)),
+            "the advanced epoch empties the third set: the grant is found"
+        );
+        assert!(!unflushed.permits_shared(root));
+        assert_eq!(
+            resolve_object(&tables, &mut ca.clone(), &heap, other, Access::Read),
+            Err(AccessFault::Suspended),
+            "resolve_object syncs the epoch too"
+        );
+        assert!(tables.write().remove_grant(whole_lease).is_some());
     }
 }
