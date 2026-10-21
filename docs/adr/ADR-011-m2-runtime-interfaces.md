@@ -3180,6 +3180,90 @@ the owner at this merge. The owner's own server (port 8790) runs a binary built 
 it is exposed only while an evaluation it ran has left work parked for good, and a restart on a
 binary built from this merge closes the gap.
 
+## Fix notes (WS-K5, M5): a completion's wake keeps its flag in reference mode (2026-10-21)
+
+WS-K4 left a theoretical lost wake in place ("Fix notes (WS-K4, M5)", "Not changed", third
+bullet), and the owner decided to close it (its owner question 1; roadmap D34). In reference mode
+`Scheduler::wake` cleared `wake_pending` when its transition from `Waiting` failed and the slot was
+not `Running`. That is safe for the reference worker's own wakes, since that worker alone parks.
+A completion's wake from the blocking-service pool (§27.1) is not the worker's. Arriving while
+its process ran, between the registration and the park, it failed its transition on `Running`;
+reading the slot after the park's `set_state(Waiting)`, it cleared the flag, and when the clear
+came before the park's swap of the flag, the park found no wake remembered. The process then
+waited for ever on a completed operation: a hang, not a deadlock report, since a process waiting
+on a service operation counts as progress (A.1). The same clear, delayed by a pool thread
+descheduled after it had read the slot `Runnable`, could also erase a wake remembered later for
+another park of the process.
+
+### Fix
+
+- **`Scheduler::service_completed`** wakes through `wake_by(pid, WokenBy::ServicePool)`, whose moot
+  wake leaves the flag under either executor, as parallel mode's wakes have since slice 2 (B.2,
+  A.2). The process's next park consumes it, at worst as a spurious wake, which the re-executed
+  primitive tolerates (B.2). A pick clears it first when the process was already queued, and the
+  slot's next life when the process had settled.
+- **`Scheduler::wake`** is `wake_by(pid, WokenBy::Executor)`: the reference worker's own moot
+  wakes clear the flag as before, so seeded runs without services replay exactly as before.
+- The rest of a wake is unchanged: its transition, its push, and the clear after a transition
+  that succeeded, which comes before the same thread queues the process.
+
+### The audit
+
+The callers of `wake` and `wake_all` that can run on a thread other than the reference worker's:
+
+- **`service_completed`** alone, through the `CompletionQueue` waker that `manytalk::host::NetPool`
+  installs. It runs on the pool's threads (`mt-net-service-N`) at every completion, and on the
+  thread that drops the pool, whose `ServicePool::shutdown` fails the pending operations (under
+  the reference executor, the session's own thread).
+- **No other.** `fire_timers`, the checkpoint releases (`reach`, `pass`, `uninstall_script`) and
+  `register_service`'s wake of an early completion run on the executor's thread. So do the wakes
+  of settlements, cancellations, actors, structured operations and grants in `mt-interp` and
+  `mt-facilities`, and `manytalk test`'s `cancel_leftovers` between runs. The early completion's
+  process is the running one, so its flag stays for the park either way. Under `manytalk serve`
+  the only other thread, `serve-stdin`, sets a flag that the serving loop reads, and the loop
+  sends `#stop` from the session's thread. Parallel mode's workers wake from many threads and
+  never clear.
+- **Tests.** The fake host of `mt-interp/tests/executor.rs` completes on a thread of its own,
+  through `service_completed`. The `wake` calls of `mt-interp`'s `local_grants` and
+  `allocation_leases` tests and of `mt-conformance`'s `tx_grants` come from the thread that drives
+  the executor, between its runs.
+
+### Tests
+
+- **`a_completion_that_meets_its_process_running_is_kept_for_its_park`** (`mt-sched`) is
+  deterministic. Two pause points hold the threads: `Pause`, a thread-local hook compiled into
+  `mt-sched`'s test build alone. The completion's wake is held after its failed transition while
+  the process runs, and the park after it has published `Waiting` until the wake has ended. The
+  park must answer `WokenMeanwhile`, and the process must run again with `last_wait` its service.
+  With `service_completed` waking as the executor does (the code before the fix, plus the two
+  points), the park answered `Waiting` in 3 runs of 3 (`left: Waiting, right: WokenMeanwhile`).
+- **`the_executors_moot_wake_clears_the_flag_and_a_completions_leaves_it`** (`mt-sched`). The
+  process waits on an operation, and a cancellation's wake queues it. The completion's moot wake
+  then leaves the flag, the next pick takes it, and the next park meets no spurious wake; the
+  executor's own moot wake still clears it. Before the fix this failed at "the completion's moot
+  wake leaves it".
+
+### Verification
+
+On the final code (2026-10-21, base 4231ee2): `scripts/check.sh` green. In release, `-p mt-sched`
+passed its 43 tests, `-p mt-interp --test executor` its 35 and `-p manytalk --test serve` its 11,
+in each of five runs in a row. The whole suite has 1117 SUnit tests, 1081 passing and 36 skipped,
+under each executor, and 1117, all passing, in the fault-injection build under each; under the
+parallel executor every test's outcome equals the base build's. The seeded reference runs are
+unchanged, on one image: at seeds 1 and 7 every test's results entry, and the whole output but for
+the timings and the results file's name, equal the base build's, and so do the interleaving
+packages' 53 tests over reference seeds 1..300. The fixed build boots an image byte for byte equal
+to the base build's.
+
+### Owner question
+
+1. **Early completions of synchronous operations.** `netListen`, `netLocalPort`, `netShutdown`
+   and `netClose` run synchronously through the same pool (`SyncNet`), whose waker calls
+   `service_completed` for them too. No registration ever follows, so each leaves its id in the
+   service table's early completions for the session's lifetime, under `manytalk serve` one or two
+   per connection served. Should such operations bypass the waker, or the scheduler drop an early
+   completion that no registration claims?
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

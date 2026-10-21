@@ -1667,6 +1667,13 @@ once 0.1.0 is cut at milestone M7.
 
 ### Fixed
 
+- Under the reference executor, a blocking-service completion that arrived while its process was
+  about to park could in theory be lost, its wake clearing the remembered-wake flag after the park
+  had published `Waiting`, and the process would then wait for ever on a completed operation
+  (WS-K5, M5; ADR-011 "Fix notes (WS-K5, M5)", found by WS-K4, decided in D34). A completion's
+  wake now leaves the flag for the next park, as the parallel executor's wakes do; the reference
+  worker's own wakes are unchanged, so seeded runs replay as before.
+
 - `manytalk serve` could exit with a `deadlock:` report while its listener served, when an
   evaluation had left work parked for good, such as `tools/browser_check.py --actor-cycle`'s actor
   cycle (WS-K4, M5; ADR-011 "Fix notes (WS-K4, M5)", found by WS-E6.2). A completion of the

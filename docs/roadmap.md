@@ -944,6 +944,11 @@ writing commits stays. ADR-019 was accepted as built on 2026-10-21 (D34; "Verifi
 close"), and fix slice WS-K5 closes the reference executor's theoretical lost wake that WS-K4
 found.
 
+Follow-up fix slice WS-K5 (2026-10-21; ADR-011 "Fix notes (WS-K5, M5)") closes that lost wake: a
+completion's wake from the blocking-service pool (§27.1) leaves the remembered-wake flag for its
+process's next park under either executor, as the parallel executor's wakes do, while the
+reference worker's own wakes keep their clear, so seeded runs replay as before.
+
 ### M6 Closed parallel transactions
 
 Scope: §12.5, §16.3–16.4, §16.7, §20 incl. §20.11 and §20.13, Companion §2.3–2.6 and §4.6.
