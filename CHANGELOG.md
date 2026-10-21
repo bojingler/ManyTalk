@@ -8,6 +8,21 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- WS-D5 round 2, every stage-5 row green under both executors and the gate as one command
+  (2026-10-21; ADR-019 Q.6, R; docs/conformance.md "The stage-5 gate"): `scripts/stage5-gate.sh
+  [--seeds N] [--out DIR] [--dry-run] [--no-build]` runs Q.6 — the release binaries and a fresh
+  image, the reference runs, the Rust rows, the soaks over seeds 1..N, the exit tests, the
+  interleaving rows over reference seeds 1..300, the plans and the matrix, and last the stage-5
+  ingestion after the stage-4 count, which writes the matrix only when every step before it
+  passed — each step under a wall-clock limit that stops its whole process group, with its wall
+  time and peak resident size; the soak selection adds `TransactionFailureTest`,
+  `SharedDictionaryTest` and `SharedQueueTest`, the fault-injection soak every suite that injects,
+  and `tools/tests/test_stage5_gate.py` keeps the selections covering every row's test.
+  The plan's 25 ambiguities are reviewed against the slices' notes (20 settled, five open for M6
+  or M7). Over 100 parallel seeds the gate passes with all 227 rows of stages 1 to 5 (188 at
+  stage 4); the stage-5 tests and M5's runtime suites pass under `MANYTALK_GC_STRESS` 1 and 7 in
+  debug builds of both executors and over 1000 parallel seeds, and the shared regions a 1000-seed
+  soak accumulates (none retires in M5) cost it a few per cent, no batching.
 - M5 slice WS-E6.2, shared regions in the region and lease inspector (2026-10-21; ADR-019 J.9, N;
   ADR-018 K; ADR-008; §4.14.5, §4.16.7): `lifecycle.regions` keeps a `SharedRegion` an evaluation
   answers beside the owned regions, every region with its `kind`, and describes it as the

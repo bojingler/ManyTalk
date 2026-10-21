@@ -1561,19 +1561,25 @@ every ambiguous row, and `python3 tools/stage_plan.py --stage 5 --check` keeps i
 matrix; a tool test pins Q.1's counts. The rows' tests are WS-D5's: the new packages
 `Conformance-Transactions` and `Conformance-SharedAccess`, additions to `Conformance-Schemas`,
 `Conformance-Exhaustion`, `Conformance-SafeCallables` and `Conformance-ValueEvolution`, and the Rust
-row `mt-conformance/tests/tx_rows.rs`; the four examples are WS-C6's, which writes their tests and
-narratives in round 2. One stage-2 row gains legs (Q.3): F-34.3-017, a shared-region and a region-0
-leg in `Conformance-Transfer`.
+row `mt-conformance/tests/tx_rows.rs`; the four examples are WS-C6's, whose round-2 slice WS-C6.1
+wrote their tests and narratives. One stage-2 row gains legs (Q.3): F-34.3-017, a shared-region and
+a region-0 leg in `Conformance-Transfer`. Every row passes under both executors since WS-A9.4
+(main 7231293); WS-D5's round 2 ran them under `MANYTALK_GC_STRESS` and over the soak's seeds and
+wrote the gate as one command (`scripts/stage5-gate.sh`, "The stage-5 gate" below).
 
-**Skeletons first.** In round 1 no attempt runs, so every test of a stage-5 row — and the two legs
-— is written as the specification demands, with the assertions it will make, and calls `self skip:
-'needs <slices> (ADR-019 R)'` as its first statement, naming the slices of ADR-019 R's slice table
-it waits for (`WS-T1.1` to `WS-T1.3`, `WS-T2.1`, `WS-T2.2`, `WS-X1.1`, `WS-A9.1`, `WS-A9.2`,
-`WS-A9.4`): a stream removes the one line when its slices have merged, without touching the test.
-`manytalk test` reports such a test `skipped` with that reason in both executors; `conformance_sync.py
---sync` links it, so its row is `planned`, and `tools/conformance_results.py` never counts a skip as
-passing. A row whose legs wait for different slices has a test per leg, each naming its own. The Rust
-row records its skip through the adapter (`RowTest::record`) before it builds anything.
+**Skeletons first, then the slices.** In round 1 no attempt ran, so every test of a stage-5 row — and
+the two legs — was written as the specification demands, with the assertions it would make, and
+called `self skip: 'needs <slices> (ADR-019 R)'` as its first statement, naming the slices of
+ADR-019 R's slice table it waited for (`WS-T1.1` to `WS-T1.3`, `WS-T2.1`, `WS-T2.2`, `WS-X1.1`,
+`WS-A9.1`, `WS-A9.2`, `WS-A9.4`): a stream removed the one line when its slices had merged, without
+touching the test. `manytalk test` reported such a test `skipped` with that reason in both
+executors; `conformance_sync.py --sync` linked it, so its row was `planned`, and
+`tools/conformance_results.py` never counts a skip as passing. A row whose legs waited for different
+slices has a test per leg, each naming its own. The Rust row recorded its skip through the adapter
+(`RowTest::record`) before it built anything. No test skips with a slice's name any more (`grep -rn
+"needs WS-" corpus crates` finds none): the only skips left are the fault-injection tests' `needs
+feature fault-injection` in a build without the cargo feature, which the fault-injection build's
+results outrank.
 
 ### Vocabulary
 
@@ -1592,14 +1598,14 @@ row names the runtime-internal checkpoints of ADR-019 P its scripts bind — `at
 `atomicBeforeCommit`, `atomicCommitted`, `atomicRetrying`, `awaitParked`, `awaitBeforeAccess` — and
 ADR-018 I's `leaseReturned`; `atomicAbortIntercepted`, `atomicRolledBack`,
 `sharedRegionCreateBeforeAcceptance`, `sharedWriteBeforeAcceptance` and `scopeForkAccepted` belong to
-the vocabulary and no round-1 script binds them.
+the vocabulary and no row's script binds them (`TransactionTest`'s scripts bind the first two).
 
 ### Rows
 
-The tests are those `conformance_sync.py` links (the count per class); "skips until" names the
-slices of each test's skip.
+The tests are those `conformance_sync.py` links (the count per class); "runs since" names the
+slices whose merge removed each test's round-1 skip.
 
-| ID | Facility | Form (orders; checkpoints) | Tests | Skips until |
+| ID | Facility | Form (orders; checkpoints) | Tests | Runs since |
 |---|---|---|---|---|
 | F-34.3-002 | rollback-coverage | sunit | `ConformanceRollbackTest` (1) | WS-T1.1 |
 | F-34.3-008 | rollback-coverage | sunit | `ConformanceRollbackTest` (2) | WS-T1.1; the retry leg WS-T1.2, WS-T2.1 |
@@ -1635,10 +1641,10 @@ slices of each test's skip.
 | F-34.3-155 | safe-callables | interleaving (`callableAcrossRetry`; `#atomicBeforeCommit`, `#atomicEntered`) | `ConformanceTransactionalCallableTest` (2) | WS-T1.2, WS-T2.1; the abort leg WS-T1.1 |
 | F-34.3-156 | safe-callables | sunit | `ConformanceTransactionalCallableTest` (1) | WS-X1.1 |
 | F-34.3-124 | value-evolution | sunit | `ValueEvolutionTest` (1) | WS-T1.2, WS-T2.1 |
-| E-33.6-16 | failure-export | sunit | `Example16DomainExceptionKeepsItsClass` (2; WS-C6.1, round 2) | — (none waits for WS-X1.2) |
-| E-33.6-17 | failure-export | sunit | `Example17OmittedWorkingObject` (3; WS-C6.1) | — |
-| E-33.6-18 | failure-export | sunit | `Example18DiscardedIdentityInValue` (3; WS-C6.1) | — |
-| E-33.6-19 | failure-export | sunit | `Example19DescriptiveDomainTag` (2; WS-C6.1) | — |
+| E-33.6-16 | failure-export | sunit | `Example16DomainExceptionKeepsItsClass` (2; WS-C6.1, round 2) | WS-C6.1, written then (none waits for WS-X1.2) |
+| E-33.6-17 | failure-export | sunit | `Example17OmittedWorkingObject` (3; WS-C6.1) | WS-C6.1 |
+| E-33.6-18 | failure-export | sunit | `Example18DiscardedIdentityInValue` (3; WS-C6.1) | WS-C6.1 |
+| E-33.6-19 | failure-export | sunit | `Example19DescriptiveDomainTag` (2; WS-C6.1) | WS-C6.1 |
 | R-3.4.1-01 | instrumentation | rust-harness | `mt-conformance::tx_rows::owner_only_access_records_rollback_state_only`, over `ConformanceInstrumentationProbe` | WS-T1.2, WS-T2.1, WS-T2.2, WS-A9.4 |
 
 Stage-2 rows with an M5 leg (Q.3), skeletons in round 1 (a skip leaves a `passing` row as it is):
@@ -1650,17 +1656,34 @@ handles it and commits its other writes (J.4, D.7, D.4); the region-0 leg runs s
 shared region's since WS-A9.4. The stage-4 comparisons that I.1 moves to `#AccessSuspended`
 are WS-A9.1's.
 
-Counts: 51 SUnit tests (24 in `Conformance-Transactions`, 11 in `Conformance-SharedAccess`, 6 in
-`Conformance-Schemas`, 4 in `Conformance-SafeCallables`, 3 in `Conformance-Exhaustion`, 1 in
-`Conformance-ValueEvolution`, 2 in `Conformance-Transfer`) and the Rust row. By the slices they
-wait for: WS-T1.1 9, WS-T1.2 with WS-T2.1 11, WS-T1.3 4, WS-T1.3 with WS-X1.1 3, WS-X1.1 9, WS-X1.1
-with WS-T1.2 2, WS-A9.1 2, WS-A9.2 4, WS-A9.4 5, WS-T2.2 1, WS-T1.2 with WS-T2.2 and WS-A9.4 1.
+Counts: 51 SUnit tests of WS-D5 (24 in `Conformance-Transactions`, 11 in `Conformance-SharedAccess`,
+6 in `Conformance-Schemas`, 4 in `Conformance-SafeCallables`, 3 in `Conformance-Exhaustion`, 1 in
+`Conformance-ValueEvolution`, 2 in `Conformance-Transfer`) and the Rust row; with WS-C6.1's ten
+example tests the 39 rows list 60 distinct tests. By the slices they waited for: WS-T1.1 9, WS-T1.2
+with WS-T2.1 11, WS-T1.3 4, WS-T1.3 with WS-X1.1 3, WS-X1.1 9, WS-X1.1 with WS-T1.2 2, WS-A9.1 2,
+WS-A9.2 4, WS-A9.4 5, WS-T2.2 1, WS-T1.2 with WS-T2.2 and WS-A9.4 1.
 
 ### Rows ambiguous or only partly testable as written
 
-The plan's `ambiguity` fields carry each stance in full; in short, with the departures from
-ADR-019 Q.1 marked:
+The plan's `ambiguity` fields carry each stance in full. WS-D5's round 2 reviewed every one of the 25
+against what the slices built: 20 are settled — each now states the stance the code takes and the
+slice whose notes say so —, and five keep an open question for a later milestone. In short, with
+the departures from ADR-019 Q.1 marked:
 
+- **Settled by the slices.** F-34.3-009's delivery point: a hold of the boundary frame is no
+  cancellation point, so a request recorded at `#atomicBeforeCommit` is delivered at
+  `#atomicRetrying` (WS-T1.2); the tasks that a commit must retry write back the cell they read,
+  since a read-only attempt commits at its read version without validation (D.5; F-34.3-009,
+  F-34.3-155, WS-T1.2); F-34.3-010's `CannotReturn` leg is `mt-interp`'s executor test
+  `a_return_through_an_activation_the_abort_discarded_is_cannot_return` (WS-T1.1); F-34.3-180's
+  collection assertion is B.7's session-wide debug assertion (WS-T1.1); F-34.3-198's abort exports
+  without revalidating the read set (WS-X1.1); F-34.3-215's reading of I.1's rule (WS-A9.1);
+  F-34.3-216's and F-34.3-218's queue as built (WS-A9.2); F-34.3-229's `Transcript` deferred to the
+  commit (WS-T1.3); R-3.4.1-01's slices, completed by WS-A9.4.
+- **Open.** F-34.3-090's leg over a transaction-local grant, F-34.3-181's child-abort leg and the
+  settlement of children under exhaustion (F-34.3-184, X-27.6.10-03) wait for M6's closed children
+  (G, L.8; WS-A9.3 left the holder's family accesses and the older attempt's precedence to M6);
+  F-34.3-187's declaration route for an exception class waits for M7's code-modification protocol.
 - **Legs as tests.** Where a row's legs wait for different slices, each leg is a test of its own:
   F-34.3-008 (the retry leg, WS-T1.2, though the slice table lists the row under WS-T1.1),
   F-34.3-014 (exception and cancellation legs before the scripted retry), F-34.3-155 (the abort
@@ -1768,14 +1791,16 @@ case — and add ADR-019 Q.5's patterns (`ConformanceTransactionCase`, `Conforma
   `ConformanceInstrumentationProbe runScenario`, whose script holds the instrumented child at
   `#atomicBeforeCommit`, `#atomicCommitted` and `#outsideAttempt341` until the harness arrives at
   their releases; at each hold it reads the child's record through `Scheduler::with_process`
-  (`Attempt::census`, C.10), under the reference executor and a four-worker parallel one. Under
-  M5.0 the driver runs as far as `SharedRegion create`, which fails into its body. Since WS-T1.2
-  its companion `cell_legs_record_rollback_state_only` runs the probe's `runCellScenario` — C.10's
-  cell legs without the shared region and the `var` binding — over 32 seeds of each executor and
-  records no result; since WS-T2.2 `binding_legs_record_rollback_state_only` runs the probe's
-  `runBindingScenario` likewise — the cell legs and the `var` class variable, whose read and write
-  are a read-set entry of the binding and a redo entry —, and the row's own test runs since
-  WS-A9.4.
+  (`Attempt::census`, C.10), under the reference executor and a four-worker parallel one, over 64
+  seeds (`MT_SOAK_SEEDS` in a soak). The row's own test runs since WS-A9.4 (under M5.0 the driver
+  ran as far as `SharedRegion create`, which failed into its body); its companions run the earlier
+  legs alone over 32 seeds of each executor and record no result: `cell_legs_record_rollback_state_only`
+  (since WS-T1.2) the probe's `runCellScenario` — C.10's cell legs without the shared region and
+  the `var` binding —, `binding_legs_record_rollback_state_only` (since WS-T2.2) its
+  `runBindingScenario` — the cell legs and the `var` class variable, whose read and write are a
+  read-set entry of the binding and a redo entry. The test binary's peak resident size is about
+  4 GB per test running and does not grow with the seeds (1, 10, 30: 4.2 GB for the row's test
+  alone; 12.5 GB for the three together, measured in WS-D5's round 2).
 - **Region 0 in the tests** (since WS-T2.2; ADR-019 D.1, D.7). A `var` class variable, a class-side
   `var` slot and a region-0 object's slot are shared locations under their orecs, so a test
   exercises them as it exercises a `SharedStorage`'s cells. In the image the `Kernel-Tests` fixtures
@@ -1808,6 +1833,78 @@ tx_grants`). The interleaving rows also run over reference seeds 1..300 (`--filt
 Conformance-Transactions --filter Conformance-SharedAccess --filter Conformance-SafeCallables`), and
 the new tests under `MANYTALK_GC_STRESS` in both executors before their streams merge.
 
+**One command** (WS-D5's round 2). `scripts/stage5-gate.sh` runs the whole gate:
+
+```sh
+scripts/stage5-gate.sh --seeds 1000                 # the gate (the default seed count)
+scripts/stage5-gate.sh --seeds 100 --dry-run --out DIR   # a rehearsal that writes no matrix
+```
+
+It builds the release binaries — plain, and with the cargo feature `fault-injection` in
+`target/fi` (`--no-build` skips the builds) — and a fresh image from `corpus/` into its output
+directory (default `build/stage5-gate`; `--image` names it on every run, so a stale
+`build/kernel.mtimage` is never used), then runs Q.6's commands with every file in that directory,
+in this order:
+
+```sh
+# 1. The reference runs: the plain build (fault-injection tests skip) and the fault-injection build
+./target/release/manytalk test --image $OUT/kernel.mtimage --coverage -o $OUT/results.json
+./target/fi/release/manytalk test --image ... --filter Conformance-Exhaustion --filter Example29 \
+    --coverage -o $OUT/results-fi.json
+# 2. The Rust rows and companions
+MT_RESULTS=$OUT/rust.json cargo test -p mt-conformance --test ledger_rows --test lease_rows \
+    --test tx_rows
+# 3. The soaks (parallel executor): Q.6's selection with TransactionFailureTest,
+#    SharedDictionaryTest and SharedQueueTest; the fault-injection build's over every suite that
+#    injects; the Rust rows over N seeds into the soak's file
+./target/release/manytalk test --image ... --parallel --seeds 1..$N <Q.6's filters> \
+    --filter TransactionFailureTest --filter SharedDictionaryTest --filter SharedQueueTest \
+    --coverage -o $OUT/results-soak.json
+./target/fi/release/manytalk test --image ... --parallel --seeds 1..$N --filter Conformance-Exhaustion \
+    --filter ExportProjectionTest --filter ActorTest --filter Example29 --filter TransactionFailureTest \
+    --filter TaskScopeTest --filter ParallelCollectionTest --filter StructuredPlanTest \
+    --coverage -o $OUT/results-fi-soak.json
+MT_RESULTS=$OUT/results-soak.json MT_SOAK_SEEDS=$N cargo test -p mt-conformance --test ledger_rows \
+    --test lease_rows --test tx_rows
+# 5. The exit tests that are not rows, release build
+cargo test --release -p mt-conformance --test tx_stress --test shared_cells --test tx_grants
+# The interleaving rows over reference seeds 1..300
+./target/release/manytalk test --image ... --seeds 1..300 --filter Conformance-Transactions \
+    --filter Conformance-SharedAccess --filter Conformance-SafeCallables \
+    --coverage -o $OUT/results-interleavings.json
+python3 tools/stage_plan.py --stage 5 --check      # and --stage 4, 3, 2
+python3 tools/conformance_sync.py --check
+# 4. Both executors, every row of stages 1 to 5 (227), every test over N seeds: stage 4's count
+#    (188) as a dry run, then the gate, which writes the matrix only when every step before passed
+python3 tools/conformance_results.py $OUT/results.json $OUT/results-fi.json $OUT/rust.json \
+    $OUT/results-soak.json $OUT/results-fi-soak.json --stage 4 --require-mode reference,parallel \
+    --require-soak $N --dry-run
+python3 tools/conformance_results.py <the same files> --stage 5 --require-mode reference,parallel \
+    --require-soak $N
+```
+
+Each step runs under a wall-clock limit (a soak's grows with N) in a process group of its own,
+which is stopped whole when the limit passes — a hung `cargo test` binary with its cargo —, so a
+hang ends as a failure (exit 124); a hang in a parallel Rust test usually hides a panic in the
+thread that led a world stop, which the test run alone with `--nocapture` shows. Every step runs
+whatever an earlier one answered; each writes its log into the output directory, and the summary
+lists every step with its outcome, wall time and peak resident size (`/usr/bin/time`); the exit
+status is 1 when any step failed, and a failed step turns the stage-5 ingestion into a dry run,
+so a failed gate never writes `conformance/matrix.toml` or `docs/coverage.md`. The departures from
+Q.6 as written: the selections (below), the order — the exit tests, the interleavings and the
+checks before step 4, so that the ingestion comes last —, the fresh image and the limits.
+`tools/tests/test_stage5_gate.py` checks, with every run of `scripts/check.sh`, that the soak
+selects every test a row of stages 1 to 5 lists and M5's runtime suites, and that the
+fault-injection soak selects every test class that skips without the cargo feature.
+
+**The selection** (WS-D5's round 2, for Q.6). The packages that hold stage-5 tests are all selected
+by `Conformance-` and `Examples-ProgrammingModel`, and Q.4's suites by name. The soak adds
+`TransactionFailureTest` (WS-X1's failure export, which WS-X1.2 extends) and `SharedDictionaryTest`
+and `SharedQueueTest` (WS-C6.1's compound updates as transactions, with writers in parallel); the
+fault-injection soak adds `TransactionFailureTest` and M4's `TaskScopeTest`,
+`ParallelCollectionTest` and `StructuredPlanTest`, whose injection tests (3, 3, 3 and 2) no
+earlier soak ran in the fault-injection build — 157 tests in that build, 11 s over 100 seeds.
+
 **Round 1** (WS-D5, 2026-10-20; base 37405c2). The whole suite is 966 tests, 885 passing and 81
 skipped — the 30 of before and the 51 new tests, each with the slices it names —, under each
 executor, every earlier test's outcome unchanged; in the fault-injection build 915 pass and the 51
@@ -1815,6 +1912,51 @@ skip, and `--filter Conformance-Exhaustion` runs 22 tests, 19 passing and the 3 
 under each executor. `cargo test -p mt-conformance --test tx_rows` records the Rust row `skipped`.
 `stage_plan.py --stage 5 --check` passes with 39 rows, 35 of them `planned`, the four examples
 `missing`.
+
+**Round 2** (WS-D5, 2026-10-21; main 7231293, every row passing since WS-A9.4; the 16-core
+machine shared with two other streams, load 3 to 22). The whole suite is 1106 tests, 1070 passing
+and 36 skipped (the injection tests' `needs feature fault-injection`), under each executor with
+identical per-test outcomes, and all 1106 pass in the fault-injection build under each executor.
+The gate over 100 seeds — the reference runs, the Rust rows, the soak selection above (723 tests,
+687 passing and the 36 injection tests skipped, in 105 s under 15 workers with a peak resident
+size of 123 MB), the fault-injection build's 157 tests (11 s) and the Rust rows with
+`MT_SOAK_SEEDS=100` — answered `stage gate 5 passed: all 227 row(s) passing` and `soak gate
+passed` at `--require-mode reference,parallel --require-soak 100`, and the stage-4 count all 188
+rows; nothing was ingested. Beside it: the 208 tests of the stage-5 rows and of M5's runtime
+suites (the stage-5 packages' tests and F-34.3-017's legs, the examples 16 to 19,
+`TransactionTest`, `TransactionLitmusTest`, `SharedRegionTest`, `AwaitAccessTest`,
+`HandOverTest`'s attempt case, `SharedCellLitmusTest`, `TransactionFailureTest`,
+`SharedDictionaryTest`, `SharedQueueTest`) under `MANYTALK_GC_STRESS` 7 and 1 in debug builds of
+both executors (at stress 1 the parallel executor with four workers for the Kernel suites from
+`SharedDictionaryTest` on: with 15, a world stop at every allocation spent ten times its wall
+time in system calls), the injection tests of `ConformanceTransactionExhaustionTest` and
+`TransactionFailureTest` under both stresses in a debug fault-injection build; the interleaving
+packages' 53 tests and those 208 over reference seeds 1..300; the 208 over 1000 parallel seeds
+(489 s) and the injection tests among them over 1000 parallel seeds of the fault-injection build;
+the exit tests 20
+release runs in 20; the Rust rows in release over 100 soak seeds. No test failed. After merging
+main at b8a7a33 (WS-X1.2; 1112 tests, 1076 passing and 36 skipped under each executor, 1112 in the
+fault-injection build) the script passed every step over 100 seeds as a dry run (the soak 729
+tests in 111 s, 139 MB; the fault-injection soak 163), `scripts/check.sh` is green, and the export
+tests with WS-X1.2's ran under both stresses and over 1000 parallel seeds of the fault-injection
+build. Outside the stage-5 tests one test failed once, only under load (30 to 57, in
+`scripts/check.sh`): `mt-interp`'s `invocations_run_on_their_drivers_worker_and_leave_nothing_behind`
+asserts that every driver retired as soon as the owner has its last result, while a driver retires
+only on its next step that finds nothing ready (ADR-018 G.1) — reported, not weakened (ADR-019
+notes "WS-D5 round 2").
+
+**The soak's growth.** Shared regions never retire in M5 (ADR-019 notes "WS-A9.4"): each `SharedRegion
+create` keeps its region record, root tag and `RegionControl` for the session, and the
+shared-region tests create 32 per seed (17 in `SharedRegionTest`, 5 in
+`ConformanceSharedRegionTest`, the 9 litmus legs and F-34.3-017's), about 32 000 over a 1000-seed
+soak, which sets most of the 16 384 bits of the lock-free filter of shared tags. Those 30 tests
+take 2.5 s over 100 parallel seeds (peak 70 MB), 7.8 s over 300 (74 MB) and 25.7 s over 1000 (80
+MB): linear in the seeds, about 330 bytes resident per region. Tests run one after another in name
+order, so the Kernel suites from `SharedRegionTest` on meet the filter mostly set:
+`TransactionTest` over 1000 seeds took 254 s and 258 s alone and 270 s and 273 s after the
+shared-region tests' 1000 seeds (two pairs, in both orders, their 26 s taken off), 5 to 7 % more
+— the tables' read lock that `is_shared_tag` takes for a tag the filter may hold. The soak pays a
+few per cent and a few megabytes; the gate needs nothing for it — no batches of seeds.
 
 ## Adding a requirement test
 

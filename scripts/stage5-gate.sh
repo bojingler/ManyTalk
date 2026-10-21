@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+# The stage-5 gate of milestone M5 (ADR-019 Q.6; docs/conformance.md "The stage-5 gate") as one
+# command:
+#
+#   scripts/stage5-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build]
+#
+#   --seeds N   the soaks' seeds, 1..N (default 1000, the gate; WS-D5's round 2 ran 100)
+#   --out DIR   where the image, the results files and one log per step go
+#               (default build/stage5-gate; an earlier run's results files there are removed)
+#   --dry-run   step 4 reports without writing conformance/matrix.toml and docs/coverage.md
+#   --no-build  use the binaries in target/release and target/fi/release as they are
+#
+# The steps in the order they run, numbered as ADR-019 Q.6 numbers them, each under a wall-clock
+# limit so that a hang ends as a failure, with its wall time and peak resident size in the summary:
+#   0. the release binaries, plain and with the cargo feature fault-injection (target/fi), and a
+#      fresh image built from corpus/ into DIR — never a stale build/kernel.mtimage;
+#   1. the reference runs: the whole suite in the plain build (the fault-injection tests skip) and
+#      the fault-injection rows in the fault-injection build;
+#   2. the Rust rows and companions through the cargo test adapter;
+#   3. the soaks under the parallel executor over seeds 1..N — stage 4's selection with M5's
+#      runtime suites, and TransactionFailureTest, SharedDictionaryTest and SharedQueueTest
+#      (WS-D5 round 2) —, the fault-injection build's over every suite that injects, and the Rust
+#      rows with MT_SOAK_SEEDS=N merged into the soak's file;
+#   5. the exit tests that are not rows (tx_stress, shared_cells, tx_grants) in a release build;
+#   the interleaving packages over reference seeds 1..300; the stage plans and the matrix against
+#   the corpus; and last
+#   4. both executors, every row of stages 1 to 5 over N seeds (227 rows; the stage-4 count, 188,
+#      checked first as a dry run), which records the rows in conformance/matrix.toml and
+#      docs/coverage.md only when every earlier step passed.
+# Every step runs whatever an earlier one answered; the exit status is 1 when any step failed.
+# The soak's region table grows with every seed, since shared regions never retire in M5
+# (ADR-019 notes "WS-A9.4"); docs/conformance.md records what that costs at 100, 300 and 1000
+# seeds.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+seeds=1000
+out=build/stage5-gate
+dry_run=
+build=1
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --seeds) seeds=${2:?--seeds needs a count}; shift 2 ;;
+        --out) out=${2:?--out needs a directory}; shift 2 ;;
+        --dry-run) dry_run=--dry-run; shift ;;
+        --no-build) build=; shift ;;
+        -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
+        *) echo "stage5-gate: unknown argument $1 (see --help)" >&2; exit 2 ;;
+    esac
+done
+if ! [[ $seeds =~ ^[1-9][0-9]*$ ]]; then
+    echo "stage5-gate: --seeds needs a positive count, not $seeds" >&2
+    exit 2
+fi
+mkdir -p "$out"
+# The files of an earlier run: the Rust adapter merges into an existing results file.
+for name in results results-fi rust results-soak results-fi-soak results-interleavings; do
+    rm -f "$out/$name.json"
+done
+image=$out/kernel.mtimage
+release=./target/release/manytalk
+fi_release=./target/fi/release/manytalk
+
+# Stage 4's soak selection (ADR-018 M.5), M5's runtime suites (ADR-019 Q.4) and the M5 suites
+# WS-D5's round 2 added: TransactionFailureTest (WS-X1's failure export, which WS-X1.2 extends),
+# SharedDictionaryTest and SharedQueueTest (WS-C6.1's compound updates inside transactions).
+soak_filters=(
+    --filter Conformance- --filter Examples-ProgrammingModel --filter SchedulerTest
+    --filter ConcurrencyFacilitiesTest --filter HandOverTest --filter SharedCellLitmusTest
+    --filter TaskSchedulingTest --filter RuntimeTablesTest --filter ReferenceFreeValueTest
+    --filter ExportProjectionTest --filter ActorTest --filter PrimitiveBarrierTest
+    --filter TranscriptServiceTest --filter SystemChangeNotifierTest --filter BorrowTest
+    --filter AllocationLeaseTest --filter TaskScopeTest --filter ParallelCollectionTest
+    --filter ReductionTest --filter StructuredPlanTest --filter StructuredTurnTest
+    --filter CapturePlanTest --filter TransactionTest --filter TransactionLitmusTest
+    --filter SharedRegionTest --filter AwaitAccessTest --filter TransactionFailureTest
+    --filter SharedDictionaryTest --filter SharedQueueTest
+)
+# The fault-injection build's soak: the rows' injection tests and every runtime suite that injects
+# (stage 4's selection with TransactionFailureTest, and M4's TaskScopeTest, ParallelCollectionTest
+# and StructuredPlanTest, whose injection tests no earlier soak ran in that build).
+fi_soak_filters=(
+    --filter Conformance-Exhaustion --filter ExportProjectionTest --filter ActorTest
+    --filter Example29 --filter TransactionFailureTest --filter TaskScopeTest
+    --filter ParallelCollectionTest --filter StructuredPlanTest
+)
+rust_rows=(--test ledger_rows --test lease_rows --test tx_rows)
+
+summary=()
+failed=0
+
+# A wall-clock limit for one step: the command runs in a process group of its own, which is stopped
+# whole (TERM, then KILL) when the limit passes — a cargo test's binary with cargo —, and the step
+# then exits 124; otherwise with the command's status.
+limit_pl='
+my $limit = shift @ARGV;
+my $pid = fork;
+die "fork: $!\n" unless defined $pid;
+if ($pid == 0) { setpgrp(0, 0); exec @ARGV or die "exec $ARGV[0]: $!\n"; }
+setpgrp($pid, $pid);
+my $timed_out = 0;
+$SIG{ALRM} = sub {
+    $timed_out = 1;
+    print STDERR "stage5-gate: the limit of $limit s passed; stopping the step\n";
+    kill "TERM", -$pid; sleep 5; kill "KILL", -$pid;
+};
+alarm $limit;
+my $done;
+do { $done = waitpid($pid, 0) } until $done == $pid || ($done == -1 && !$!{EINTR});
+my $status = $?;
+alarm 0;
+exit 124 if $timed_out;
+exit($status & 127 ? 128 + ($status & 127) : $status >> 8);
+'
+
+# run_step NAME LIMIT COMMAND...: COMMAND's output into $out/NAME.log, stopped after LIMIT seconds;
+# its wall time and, where /usr/bin/time reports it, its peak resident size go to the summary.
+run_step() {
+    local name=$1 limit=$2
+    shift 2
+    local log=$out/$name.log
+    local started=$SECONDS status rss=""
+    printf '==> %s: %s\n' "$name" "$*"
+    case $(uname -s) in
+        Darwin) /usr/bin/time -l perl -e "$limit_pl" "$limit" "$@" > "$log" 2>&1
+                status=$?
+                rss=$(awk '/maximum resident set size/ { printf "%d MB", $1 / 1048576 }' "$log") ;;
+        Linux)  if [[ -x /usr/bin/time ]]; then
+                    /usr/bin/time -v perl -e "$limit_pl" "$limit" "$@" > "$log" 2>&1
+                    status=$?
+                    rss=$(awk -F': ' '/Maximum resident set size/ { printf "%d MB", $2 / 1024 }' "$log")
+                else
+                    perl -e "$limit_pl" "$limit" "$@" > "$log" 2>&1
+                    status=$?
+                fi ;;
+        *)      perl -e "$limit_pl" "$limit" "$@" > "$log" 2>&1
+                status=$? ;;
+    esac
+    local verdict=passed
+    if [[ $status -ne 0 ]]; then
+        verdict="FAILED (exit $status$([[ $status -eq 124 ]] && echo ', time limit'))"
+        failed=1
+    fi
+    local line
+    line=$(printf '%-22s %-28s %6d s  %s' "$name" "$verdict" $((SECONDS - started)) "$rss")
+    summary+=("$line")
+    printf '    %s\n' "$line"
+    grep -E '^[0-9]+ tests: |test result: |stage gate|soak gate|mode gate|plan entries match|matrix and corpus agree' "$log" \
+        | sed 's/^/    /'
+    return 0
+}
+
+if [[ -n $build ]]; then
+    run_step build-release 3600 cargo build --release -p manytalk
+    run_step build-fi 3600 cargo build --release --features fault-injection -p manytalk --target-dir target/fi
+fi
+run_step image 600 "$release" build corpus -o "$image"
+
+# 1. The reference runs: the plain build (fault-injection tests skip) and the fault-injection build.
+run_step reference 1800 "$release" test --image "$image" --coverage -o "$out/results.json"
+run_step reference-fi 1800 "$fi_release" test --image "$image" --filter Conformance-Exhaustion \
+    --filter Example29 --coverage -o "$out/results-fi.json"
+
+# 2. The Rust rows and companions.
+run_step rust-rows 3600 env MT_RESULTS="$out/rust.json" cargo test -p mt-conformance "${rust_rows[@]}"
+
+# 3. The soaks (parallel executor).
+run_step soak $((1800 + 8 * seeds)) "$release" test --image "$image" --parallel --seeds "1..$seeds" \
+    "${soak_filters[@]}" --coverage -o "$out/results-soak.json"
+run_step soak-fi $((1800 + 2 * seeds)) "$fi_release" test --image "$image" --parallel --seeds "1..$seeds" \
+    "${fi_soak_filters[@]}" --coverage -o "$out/results-fi-soak.json"
+run_step soak-rust $((1800 + 4 * seeds)) env MT_RESULTS="$out/results-soak.json" MT_SOAK_SEEDS="$seeds" \
+    cargo test -p mt-conformance "${rust_rows[@]}"
+
+# 5. The exit tests that are not rows, release build.
+run_step exit-tests 3600 cargo test --release -p mt-conformance --test tx_stress --test shared_cells \
+    --test tx_grants
+
+# The interleaving rows over reference seeds 1..300 (F-34.3-155's in Conformance-SafeCallables).
+run_step interleavings 3600 "$release" test --image "$image" --seeds 1..300 \
+    --filter Conformance-Transactions --filter Conformance-SharedAccess \
+    --filter Conformance-SafeCallables --coverage -o "$out/results-interleavings.json"
+
+# The stage plans and the matrix against the corpus.
+for stage in 5 4 3 2; do
+    run_step "plan-stage$stage" 600 python3 tools/stage_plan.py --stage "$stage" --check
+done
+run_step conformance-sync 600 python3 tools/conformance_sync.py --check
+
+# 4. Both executors, every row of stages 1 to 5 (227), every test over N seeds: the stage-4 count
+#    (188) as a dry run, then the stage-5 gate, which records the rows' statuses only when every
+#    step before it passed (a dry run otherwise, or with --dry-run).
+results=("$out/results.json" "$out/results-fi.json" "$out/rust.json" "$out/results-soak.json"
+         "$out/results-fi-soak.json")
+run_step gate-stage4 600 python3 tools/conformance_results.py "${results[@]}" --stage 4 \
+    --require-mode reference,parallel --require-soak "$seeds" --dry-run
+if [[ $failed -ne 0 && -z $dry_run ]]; then
+    echo "    (an earlier step failed: the stage-5 gate runs as a dry run and writes no matrix)"
+    dry_run=--dry-run
+fi
+run_step gate-stage5 600 python3 tools/conformance_results.py "${results[@]}" --stage 5 \
+    --require-mode reference,parallel --require-soak "$seeds" $dry_run
+
+printf '\nstage-5 gate over %s seed(s), results and logs in %s:\n' "$seeds" "$out"
+printf '  %s\n' "${summary[@]}"
+if [[ $failed -ne 0 ]]; then
+    echo "stage-5 gate FAILED"
+    exit 1
+fi
+echo "stage-5 gate passed"

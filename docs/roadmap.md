@@ -910,6 +910,11 @@ Slice WS-E6.2 (2026-10-21; ADR-019 J.9) shows shared regions in the Regions view
 describes it as the session's task sees it — as its manager, with its registrations and the ordinary
 grants lent from it, or as any holder —, `diag.grants` lists leases over shared regions among the
 rest, and `tools/browser_check.py --regions` gains a shared-region leg.
+WS-D5's round 2 (2026-10-21; ADR-019 Q.6) ran every stage-5 row under both executors, under
+`MANYTALK_GC_STRESS` 1 and 7 and over 100 parallel seeds — the gate's 227 rows of stages 1 to 5
+passing, the stage-4 gate's 188 unchanged —, reviewed the plan's ambiguities against what the
+slices built (five stay open for M6 and M7), and wrote the gate as one command for round 3's
+1000-seed run (`scripts/stage5-gate.sh --seeds 1000`; docs/conformance.md "The stage-5 gate").
 
 ### M6 Closed parallel transactions
 

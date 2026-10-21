@@ -6,10 +6,12 @@ alias while reads proceed (F-34.3-226, order writesDuringReadOnlyRegionBorrow); 
 under Transaction atomic: never observed in part by ordinary readers (F-34.3-227); and allocation
 into the region by a future that holds nothing but the region (F-34.3-228). The objects are
 ConformanceRegionSlots allocated with SharedRegion >> allocateDuring:; futures share them as
-boundary-shareable references and report through logs of their own. Skeletons of WS-D5's round
-1: every test skips until WS-A9.4 (shared regions, which follow WS-T2.2's striped orecs);
-F-34.3-227 named WS-T2.2 as well — and WS-T1.2; both have merged —, as ADR-019 R's slice
-table does."
+boundary-shareable references and report through logs of their own. Written by WS-D5 in its
+round 1 as skeletons that skipped until WS-A9.4 (shared regions, which follow WS-T2.2's striped
+orecs) — F-34.3-227 named WS-T1.2 and WS-T2.2 as well, as ADR-019 R's slice table does —; every
+test runs since WS-A9.4. Each test creates a region of its own, and shared regions never retire
+in M5, so a soak's region table grows by one per test and seed (docs/conformance.md 'The
+stage-5 gate')."
 Class {
 	#name : #ConformanceSharedRegionTest,
 	#superclass : #ConformanceSharedAccessCase,

@@ -1870,10 +1870,12 @@ MT_RESULTS=build/rust.json cargo test -p mt-conformance --test ledger_rows --tes
     --filter TaskScopeTest --filter ParallelCollectionTest --filter ReductionTest \
     --filter StructuredPlanTest --filter StructuredTurnTest --filter CapturePlanTest \
     --filter TransactionTest --filter TransactionLitmusTest --filter SharedRegionTest \
-    --filter AwaitAccessTest --coverage -o build/results-soak.json
+    --filter AwaitAccessTest --filter TransactionFailureTest --filter SharedDictionaryTest \
+    --filter SharedQueueTest --coverage -o build/results-soak.json
 ./target/fi/release/manytalk test --parallel --seeds 1..1000 --filter Conformance-Exhaustion \
     --filter ExportProjectionTest --filter ActorTest --filter Example29 \
-    --coverage -o build/results-fi-soak.json
+    --filter TransactionFailureTest --filter TaskScopeTest --filter ParallelCollectionTest \
+    --filter StructuredPlanTest --coverage -o build/results-fi-soak.json
 MT_RESULTS=build/results-soak.json MT_SOAK_SEEDS=1000 cargo test -p mt-conformance \
     --test ledger_rows --test lease_rows --test tx_rows
 # 4. Both executors, every row of stages 1 to 5 (227 with D33), every test over 1000 seeds
@@ -1892,6 +1894,16 @@ interleaving); the new tests run under `MANYTALK_GC_STRESS` in both executors
 before their stream merges. **M5's exit** is this gate, `manytalk test --parallel --timeout 120`
 with the counts of `manytalk test`, the browser checks including `--attempts`, and D.1's, D.8's and
 D.9's measurements recorded.
+
+*Amended at the merge of WS-D5's round 2 (2026-10-21):* step 3's soak adds
+`TransactionFailureTest`, `SharedDictionaryTest` and `SharedQueueTest`, and the fault-injection
+soak `TransactionFailureTest` with M4's `TaskScopeTest`, `ParallelCollectionTest` and
+`StructuredPlanTest`, whose injection tests no earlier soak ran in that build. The gate is one
+command, `scripts/stage5-gate.sh --seeds 1000` (docs/conformance.md "The stage-5 gate"): it builds
+the release binaries and a fresh image, runs the steps above with the exit tests, the interleaving
+rows and the checks before step 4, each under a wall-clock limit, and ingests last, writing the
+matrix only when every step before it passed; `tools/tests/test_stage5_gate.py` keeps its
+selections covering every row's test.
 
 ### R. Streams, rounds and slices
 
@@ -3748,3 +3760,138 @@ parallel seeds (302 tests, none failing); `cargo test --release -p manytalk --te
 the stage-4 gate's 188 rows and all 39 stage-5 rows passing. No row changes status. The browser
 checks were the slice's, against its base, and are run again at the gate. The server's exit with
 a deadlock report that the slice observed once after `--actor-cycle` goes to fix slice WS-K4.
+
+## Implementation notes (WS-D5 round 2, 2026-10-21)
+
+WS-D5's round 2 (R, "Round 2") makes sure every stage-5 row is green under both executors, under
+`MANYTALK_GC_STRESS` and over many seeds, ahead of the integrator's 1000-seed gate, on `main` at
+7231293, where all 39 rows pass since WS-A9.4. It changes no runtime file and no test's
+assertion: it reviews the plan's ambiguities against what the slices built, brings
+docs/conformance.md's "Stage 5 plan" to its final form, and writes Q.6 as one command,
+`scripts/stage5-gate.sh`, with `tools/tests/test_stage5_gate.py` checking its selections. Every
+run below was made on the 16-core machine while two other streams built and tested on it (load 3
+to 22).
+
+**The rows.** The whole suite is 1106 tests, 1070 passing and 36 skipped (`needs feature
+fault-injection`), under each executor with identical per-test outcomes, and all 1106 pass in the
+fault-injection build under each executor. Q.6's steps 1, 2 and 4 as written, with step 3's soaks
+over 100 seeds — the soak selection, 723 tests with the three suites added below, in 105 s under
+15 workers with a peak resident size of 123 MB; the fault-injection build's 157 tests in 11 s;
+the Rust rows with `MT_SOAK_SEEDS=100` — answer `stage gate 5 passed: all 227 row(s) passing` and
+`soak gate passed` at `--require-mode reference,parallel --require-soak 100`, and `--stage 4` all
+188 rows; nothing was ingested (the integrator records the statuses at the gate). The script ran
+end to end at two seeds as a dry run.
+
+**Stress.** The 208 tests of the stage-5 rows and of M5's runtime suites — the conformance
+packages' stage-5 tests and F-34.3-017's two legs, the examples 16 to 19, `TransactionTest`,
+`TransactionLitmusTest`, `SharedRegionTest`, `AwaitAccessTest`, `HandOverTest`'s attempt case,
+`SharedCellLitmusTest`, and `TransactionFailureTest`, `SharedDictionaryTest` and `SharedQueueTest` —
+pass under `MANYTALK_GC_STRESS=7` in debug builds of both executors (202 passing, the 6 injection
+tests skipped; 264 s and 293 s) and under `MANYTALK_GC_STRESS=1` (the reference executor 1691 s;
+the parallel one with 15 workers through `SharedDictionaryTest`'s first seven tests and with four
+for the remaining Kernel suites, 118 tests in 1211 s with `--timeout 1200`: at stress 1 a world stop
+at every allocation of 15 workers spent 10 732 s of system time in 1095 s); the fault-injection rows and
+`TransactionFailureTest`'s injection tests (12) pass under both stresses in a debug
+fault-injection build of each executor. Over reference seeds 1..300 the interleaving packages' 53
+tests pass, and the 208 tests too; the fault-injection soak's 157 tests over 100 parallel seeds;
+the exit tests `tx_stress` (26), `shared_cells` (17) and `tx_grants` (14) 20 release runs in 20;
+the Rust rows in release over 100 soak seeds. Beyond the brief, to find what a 1000-seed gate would
+meet first: the 208 tests over 1000 parallel seeds (489 s) and the stage-5 injection tests with
+`TransactionFailureTest`'s over 1000 parallel seeds of the fault-injection build (12 tests, 11 s).
+
+**Failures and flakes.** No stage-5 test and no test of M5's suites failed or timed out at any seed,
+in either executor or build, so the round has no harness fix and no runtime report. One test
+outside them failed once, only under load: in `scripts/check.sh` on the merged tree (below), at a
+load of 30 to 57, `mt-interp`'s executor test
+`invocations_run_on_their_drivers_worker_and_leave_nothing_behind` (WS-A7's slice A7.3) asserted
+"every driver retired" with one driver left. A driver retires on its next step that finds nothing
+ready (ADR-018 G.1, `Scheduler::retire_driver`); the owner of the last collection can have its
+result before a worker steps the operation's last driver once more, and the test asserts
+`driver_count() == 0` at once — a worker the system deschedules in between leaves the count at 1.
+It passed 20 runs alone, 10 runs of the whole `executor` binary and 20 copies run four at a time
+(load 36), and `scripts/check.sh` passed when run again. Reported for its stream, not weakened:
+waiting for the count with the test's deadline, as `int_until` waits for the result, makes the
+assertion exact.
+
+**The selection.** Q.6 step 3's filters select every package that holds a stage-5 test
+(`Conformance-`, `Examples-ProgrammingModel`) and every Q.4 suite. Three M5 suites were missing
+and are added to the soak: `TransactionFailureTest` (X1's runtime suite, which WS-X1.2 extends with
+retries from a projection's read and surviving references), `SharedDictionaryTest` and
+`SharedQueueTest` (WS-C6.1's compound updates as transactions, with writers in parallel). The
+fault-injection soak adds `TransactionFailureTest` and M4's `TaskScopeTest`,
+`ParallelCollectionTest` and `StructuredPlanTest`, whose injection tests (3, 3, 3 and 2) no stage's
+soak ran in the fault-injection build. Q.6 step 3 should read so; the script carries it, and
+`tools/tests/test_stage5_gate.py` fails when a row's test of stages 1 to 5, a Q.4 suite or a class
+with an injection test falls outside the selections.
+
+**The soak's growth** (WS-A9.4's note). Every `SharedRegion create` keeps a region record, its
+root tag and its `RegionControl` for the session: the shared-region tests create 32 regions per
+seed (17 in `SharedRegionTest`, 5 in `ConformanceSharedRegionTest`, 9 litmus legs and
+F-34.3-017's leg), so a 1000-seed soak holds about 32 000, and the lock-free filter of shared tags
+(16 384 bits) is then mostly set. Measured with the release build, 15 workers: the shared-region
+tests (30) take 2.5 s over 100 seeds (peak 70 MB), 7.8 s over 300 (74 MB) and 25.7 s over 1000
+(80 MB) — linear in the seeds, about 330 bytes resident per region. What the filter costs falls on
+the tests that run after them (the soak runs test by test in name order, so the Kernel suites
+from `SharedRegionTest` on run with it mostly set): `TransactionTest` over 1000 seeds took 254 s and
+258 s alone and 270 s and 273 s after the shared-region tests' 1000 seeds (their own 26 s taken
+off; two pairs, in both orders) — 5 to 7 % more wall time and 30 to 50 s more system time, the
+tables' read lock that `is_shared_tag` takes for a tag the filter may hold. Only the Kernel suites
+after `SharedRegionTest` pay it, so the soak pays a few per cent, and its memory grows by the
+regions' few megabytes over the 123 MB it peaks at over 100 seeds. The gate needs nothing for
+it — no batches of seeds. For WS-A9: a
+long-lived session (a server whose application creates a shared region per request) keeps every
+region and loses the filter's fast path for good; retiring a shared region once nothing refers to
+its control or its objects, or a filter that is rebuilt as regions retire, would bound both.
+
+**The ambiguities.** Each of the plan's 25 entries now says "Settled" or "Open". Twenty are
+settled, each stating the stance the code takes and the slices' notes that say so — among them
+F-34.3-009's delivery point (WS-T1.2: a hold of the boundary frame is no cancellation point, the
+request delivered at `#atomicRetrying`), the tasks that write back the cell they read (D.5),
+F-34.3-010's `CannotReturn` leg (`mt-interp`'s
+`a_return_through_an_activation_the_abort_discarded_is_cannot_return`), F-34.3-180's collection
+assertion (B.7's session-wide debug assertion), F-34.3-198's export without revalidation
+(WS-X1.1), I.1's rule as WS-A9.1 reads it and R-3.4.1-01 completed by WS-A9.4. Five stay open:
+F-34.3-090's leg over a transaction-local grant, F-34.3-181's child-abort leg and the settlement of
+children under exhaustion (F-34.3-184, X-27.6.10-03) wait for M6's closed children; F-34.3-187's
+declaration route for an exception class waits for M7's code-modification protocol. No test skips
+with a slice's name (`grep -rn "needs WS-" corpus crates` finds nothing); the only skips are the
+injection tests' `needs feature fault-injection` in a build without the feature.
+
+**The gate script.** `scripts/stage5-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build]`
+(default 1000 seeds, `build/stage5-gate`): the release binaries, a fresh image passed to every run
+with `--image`, Q.6's steps with the selections above, each under a wall-clock limit in a process
+group of its own that is stopped whole when the limit passes (exit 124), each step's log, wall time
+and peak resident size; the exit tests, the interleaving rows over reference seeds 1..300 and the
+plan and matrix checks run before step 4, and the stage-5 ingestion — after stage 4's count as a
+dry run — writes the matrix only when every step before it passed. The Rust test binaries keep
+about 4 GB resident per test running, whatever the seeds (the rows 12.6 GB, the exit tests 61 GB at
+their peak), which the machine must have free.
+
+**After merging `main` at b8a7a33 (WS-X1.2).** The whole suite is 1112 tests, 1076 passing and 36
+skipped, under each executor with identical per-test outcomes, and all 1112 pass in the
+fault-injection build under each executor; `scripts/stage5-gate.sh --seeds 100 --dry-run` passed
+every step — the soak 729 tests in 111 s (peak 139 MB), the fault-injection soak 163 in 11 s, the
+Rust rows, the exit tests, the interleavings — with `stage gate 5 passed: all 227 row(s) passing`,
+the soak gate and stage 4's 188 rows; `scripts/check.sh` is green; the 227 stage-5 and M5-suite
+tests with `ExportProjectionTest` pass under `MANYTALK_GC_STRESS=7` with the reference executor
+(220 passing, 7 injection tests skipped), `ExportProjectionTest` and `TransactionFailureTest` with
+their injection tests under it with the parallel one in the fault-injection build (28), the 57
+export, abort-boundary, safe-callable, exhaustion and example tests under `MANYTALK_GC_STRESS=1`
+with the reference one in that build and over 1000 parallel seeds of it; the exit tests 20 release
+runs in 20. `ExportProjectionTest` is in both soaks' selections, as Q.6 had it.
+
+**For the integrator.** Q.6 step 3 as amended above; the gate is `scripts/stage5-gate.sh --seeds
+1000`, about 35 minutes on a quiet machine by these runs' rates — the soak about 18 (105 to 111 s
+per 100 seeds), the Rust rows' soak in the debug build about 11, the fault-injection soak 2.
+
+At the merge (integrator), after WS-E6.2 (deee47c; conflicts in `CHANGELOG.md`,
+`docs/roadmap.md` and these notes, both sides kept): Q.6 amended as the round asks (step 3's
+selections and the gate as one command); `scripts/check.sh` green, with `test_stage5_gate.py`;
+1117 SUnit tests, 1081 passing and 36 skipped, under each executor; `scripts/stage5-gate.sh
+--seeds 10 --dry-run` passing every step on the merged tree in under two minutes — the soak's
+729 tests and the fault-injection soak's 163 over 10 parallel seeds, the interleaving packages'
+53 over reference seeds 1..300, the exit tests, the plans, and the stage-4 (188) and stage-5 (227)
+gates. No row changes status. The load-only failure of the executor test that the round reported
+goes to fix slice WS-K4 with the server's deadlock exit; the shared regions' growth over a
+1000-seed soak needs no batching, and retiring unreachable shared regions (or a filter that can
+be rebuilt) is left for WS-A9 after M5.
