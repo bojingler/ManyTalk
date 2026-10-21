@@ -436,6 +436,7 @@ fn string_arg(
             Ok(b) => return Ok(b.to_vec()),
             Err(Denied::Retry) => continue,
             Err(Denied::Fault(f)) => return Err(f),
+            Err(Denied::Wait(lease)) => return Err(AccessFault::Coordinate(lease)),
         }
     }
     Err(AccessFault::Ownership)

@@ -2,7 +2,7 @@
 //! continuation frames of primitives, markers, and the pending control transfer an unwind
 //! carries.
 
-use mt_core::{AccessWaitIdx, AttemptId, Oop, ScopeIdx};
+use mt_core::{AccessWaitIdx, AttemptId, LeaseIdx, Oop, ScopeIdx};
 
 use crate::attempt::RetryWait;
 
@@ -237,6 +237,21 @@ pub enum NativeKind {
         /// The access's ticket, in arrival order.
         ticket: u64,
     },
+    /// A bytecode access parked on a transaction-local grant (ADR-019 A.4, A.5, F.3; §4.16.6;
+    /// slice WS-A9.3): the barrier answered `Denied::Wait(lease)` to an instruction of an
+    /// external execution — otherwise authorized, excluded only by another attempt's
+    /// transaction-local grant —, so the instruction's `pc` was left at it, this frame pushed
+    /// above its frame over a fresh `nil` receiver slot, marked [`Marker::RuntimeCleanup`], and
+    /// the process parked on the grant's lease queue (`WaitReason::Access`, a managed wait and a
+    /// cancellation point). Stepping the frame runs the safepoint — a cancellation requested
+    /// while it waited is delivered there and leaves the instruction unperformed —, pops the
+    /// frame and lets the instruction execute again from its start, revalidating everything
+    /// ("Revalidation after suspension"). Its drop hook leaves the process's registration in the
+    /// lease queue (`crate::AccessExit::leave_lease`), so no exit leaves one behind.
+    ReExecute {
+        /// The transaction-local grant the instruction waits for.
+        lease: LeaseIdx,
+    },
 }
 
 /// The phase of a transaction's boundary frame (ADR-019 A.4, B.4–B.6).
@@ -456,7 +471,8 @@ impl NativeKind {
             | NativeKind::ScopeExit { .. }
             | NativeKind::StructuredJoin { .. }
             | NativeKind::AtomicBoundary { .. }
-            | NativeKind::AccessWait { .. } => {}
+            | NativeKind::AccessWait { .. }
+            | NativeKind::ReExecute { .. } => {}
         }
     }
 }

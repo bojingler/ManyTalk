@@ -803,6 +803,34 @@ read inside an attempt takes a stripe's entry like a `var` one, since telling th
 metaclass walk. The bulk byte reads of a region-0 object stay plain loads until WS-A9.4's audit; the
 kernel image keeps no region-0 byte object after the boot phase.
 
+**WS-A9.3 (ADR-019 F.3, A.5, built 2026-10-21).** What an execution does when it meets another
+attempt's transaction-local grant (§4.16.6). Such a grant — class `TransactionLocal(attempt)`, held
+by the attempt (`mt_ledger::Holder::Attempt`), listed in `Attempt::local_grants` — is given through
+the grant API (`Interpreter::establish_local_grant`: B.3 for one request, accepted inside a world
+stop that flushes every cache in the same round), for M5's Rust harness, until M6's closed children
+establish them; their rows are stage 6. The authority tables classify before they refuse: an access
+that only the transaction-local grants of other attempts refuse is *otherwise authorized* and
+answers `AccessFault::Coordinate(lease)` (`verdict_at`, `shared_verdict`, `GrantRefusal::local`,
+`Lent::Local`), an independent reason — missing authority, an ordinary grant — refusing first.
+Nothing coordinating is ever signalled: a bytecode gets `Denied::Wait(lease)`, its `pc` left at the
+instruction, and parks under a `NativeKind::ReExecute` frame in the grant's lease queue
+(`WaitReason::Access`), whose step runs the safepoint and lets the instruction execute again; a
+primitive (through `primitives::fault`), a borrow establishment (`plans::signal_refusal`) and a
+structural operation (`lent_storage_conflict`, `unregister:`) park through their `Resend` frame,
+before any effect; a `SharedStorage` access — `at:` and `at:put:` too — queues in the storage's FIFO
+as a local ticket, with the waiting forms' frame and baton rule. Another attempt that meets such a
+grant retries and waits at its retry point (`RetryWait::Lease`). Every wait registers under the
+tables' write lock only while the grant lives, and the return takes the registrations under the
+lock that removes it (`take_local_waiters`), so no wake is lost; the commit returns an attempt's
+grants before it locks anything and every rollback returns them (`return_local_grants`). Fairness:
+an external waiter flags the grant's entry (`Grant::pending_external`) and a storage's local
+tickets make it pending external (`PENDING_EXTERNAL` in `STATE`, kept until the last has
+performed); either refuses another transaction-local grant over the footprint inside the
+establishing attempt, which retries and waits until the flag clears (`RetryWait::Pending` for a
+storage). The diagnostics follow such a wait as an `#access` edge to the granting attempt's
+process; the ordinary inspection omits the grants (§4.16.7). `mt-conformance/tests/tx_grants.rs`
+and `mt-interp/tests/local_grants.rs` drive it.
+
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at
 once — shared regions, `var` class variables, live-shared lexical cells — needs conflict

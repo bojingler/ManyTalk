@@ -276,6 +276,13 @@ pub fn basic_at<M: Mode>(
         Err(mt_authority::Denied::Retry) => basic_at::<M>(interp, heap, process, call),
         Err(mt_authority::Denied::Fault(AccessFault::NoSuchSlot)) => Ok(PrimResult::Fail),
         Err(mt_authority::Denied::Fault(f)) => Ok(fault(interp, heap, process, call, f)),
+        Err(mt_authority::Denied::Wait(lease)) => Ok(fault(
+            interp,
+            heap,
+            process,
+            call,
+            AccessFault::Coordinate(lease),
+        )),
     }
 }
 
@@ -339,6 +346,13 @@ pub fn basic_at_put<M: Mode>(
         Err(mt_authority::Denied::Retry) => basic_at_put::<M>(interp, heap, process, call),
         Err(mt_authority::Denied::Fault(AccessFault::NoSuchSlot)) => Ok(PrimResult::Fail),
         Err(mt_authority::Denied::Fault(f)) => Ok(fault(interp, heap, process, call, f)),
+        Err(mt_authority::Denied::Wait(lease)) => Ok(fault(
+            interp,
+            heap,
+            process,
+            call,
+            AccessFault::Coordinate(lease),
+        )),
     }
 }
 

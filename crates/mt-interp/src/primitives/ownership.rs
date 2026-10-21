@@ -425,6 +425,12 @@ fn signal_borrow_conflict(
 /// any effect to a principal that could otherwise perform it (the owner, or a holder of a lease
 /// over it, which has no structural authority, §4.22.10) and `OwnershipError` to anyone else.
 /// `None` when nothing lent covers `target`.
+///
+/// When only transaction-local grants of other attempts lend the storage (ADR-019 F.3; §4.16.6:
+/// "registration, unregistration, or structural modification"; slice WS-A9.3), a principal that
+/// could otherwise perform the operation waits for their return instead — the primitive parks
+/// before any effect and validates everything again when it is re-issued
+/// (`Interpreter::park_on_local_grant`); anyone else has no authority, an independent reason.
 pub(super) fn lent_storage_conflict(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -439,7 +445,7 @@ pub(super) fn lent_storage_conflict(
     let hash = heap.ident_hash(target);
     let (lent, entitled) = {
         let tables = interp.authority.read();
-        let lent = tables.storage_is_lent(tag, target, hash);
+        let lent = tables.storage_lent_by(tag, target, hash, Some(process.pid));
         let owner = tables
             .region_of_tag(tag)
             .is_some_and(|r| tables.owns(&process.authority, r));
@@ -448,8 +454,12 @@ pub(super) fn lent_storage_conflict(
             owner || tables.context_leases_cover(&process.authority, tag, target, hash),
         )
     };
-    if !lent {
-        return None;
+    match lent {
+        mt_authority::Lent::No => return None,
+        mt_authority::Lent::Local(lease) if entitled => {
+            return Some(interp.park_on_local_grant(heap, process, lease));
+        }
+        mt_authority::Lent::Local(_) | mt_authority::Lent::Ordinary => {}
     }
     if entitled {
         return Some(signal_borrow_conflict(
@@ -960,6 +970,16 @@ pub fn region_unregister(
         .is_none_or(|f| f.region != region)
     {
         return Ok(PrimResult::Fail);
+    }
+    // ADR-019 F.3 (WS-A9.3; §4.16.6): a registration only transaction-local grants of other
+    // attempts depend on is waited for — the owner is otherwise authorized —, then unregistered
+    // after everything is validated again.
+    let lent = interp
+        .authority
+        .read()
+        .footprint_lent_by(id, Some(process.pid));
+    if let mt_authority::Lent::Local(lease) = lent {
+        return Ok(interp.park_on_local_grant(heap, process, lease));
     }
     match interp.authority.unregister(&process.authority, id) {
         Ok(()) => Ok(PrimResult::Return(control)),
@@ -1546,9 +1566,13 @@ impl Interpreter {
     /// performs, or waits again for a grant that still suspends it. Beside the head it wakes every
     /// transaction waiting at its retry point for the storage's grants (I.3, WS-A9.2b), taken out
     /// of the queue under the same lock, under which each registered with its grant check: each
-    /// re-executes its attempt, or registers again while another grant suspends it.
+    /// re-executes its attempt, or registers again while another grant suspends it. For a
+    /// transaction-local grant of any coverage it also takes, under the same lock, the processes
+    /// waiting for its return in the grant's lease queue (ADR-019 F.3, WS-A9.3: parked bytecodes,
+    /// primitives and establishments, attempts at their retry point), each registered under that
+    /// lock while the grant lived, and wakes them after it: no wake is lost.
     /// Allocation-free: the restoration stores atomically, the head's ticket was secured when it
-    /// queued, and the retry waiters' lists move out whole.
+    /// queued, and the retry waiters' and the lease queue's lists move out whole.
     pub fn return_lease(&self, lease: LeaseIdx) -> LeaseReturn {
         self.return_lease_with(lease, |_, _| {})
     }
@@ -1570,9 +1594,13 @@ impl Interpreter {
             ReturnStep::Wait(child) => return LeaseReturn::Wait(child),
             ReturnStep::Ready => {}
         }
-        let (storage, head, mut retrying) = {
+        let (storage, head, mut retrying, mut local) = {
             let mut tables = self.authority.write();
-            match tables.remove_grant(lease) {
+            // ADR-019 F.3 (WS-A9.3): the processes waiting for this grant's return — external
+            // executions excluded only by it, attempts at their retry point — are taken under the
+            // lock that removes it, under which each registered while it lived: no wake is lost.
+            let local = tables.take_local_waiters(lease);
+            let (storage, head, retrying) = match tables.remove_grant(lease) {
                 Some(grant) => match grant.coverage {
                     Coverage::SharedCells { storage } => {
                         // The marks go in the step that removes the grant: no access is admitted
@@ -1595,7 +1623,8 @@ impl Interpreter {
                     _ => (None, None, RetryWaiters::default()),
                 },
                 None => (None, None, RetryWaiters::default()),
-            }
+            };
+            (storage, head, retrying, local)
         };
         if let Some(storage) = storage {
             released(self, storage);
@@ -1605,6 +1634,7 @@ impl Interpreter {
         }
         self.sched.wake_all(&mut retrying.reads);
         self.sched.wake_all(&mut retrying.writes);
+        self.sched.wake_all(&mut local);
         if self
             .ledger
             .finish_lease_return(lease, |waiters| self.sched.wake_all(waiters))
@@ -1618,7 +1648,7 @@ impl Interpreter {
     /// Returns `lease` and everything delegated beneath it, descendant-first (ADR-018 B.6, D.3):
     /// the leaf reached by first children returns before its parent, without a traversal stack
     /// (§27.6.8; X-27.6.10-05's concern). Answers how many leases returned.
-    fn return_lease_tree(&self, lease: LeaseIdx) -> usize {
+    pub(crate) fn return_lease_tree(&self, lease: LeaseIdx) -> usize {
         let mut returned = 0;
         loop {
             // Row 5 of §27.6.10 (ADR-018 D.4; WS-A8): the probe at each step of a nested return,
@@ -1650,6 +1680,10 @@ impl Interpreter {
         match holder {
             Holder::Child(idx) => self.ledger.producer_of(idx),
             Holder::Invocation(scope, position) => self.ledger.invocation_pid(scope, position),
+            // ADR-019 F.3: an attempt's transaction-local grants return through its record
+            // (`return_local_grants`) and, at a fatal end, by its process's pid; no settlement
+            // names the attempt as the holder.
+            Holder::Attempt(_) => self.ledger.lease_holder_pid(holder),
         }
     }
 
@@ -2028,6 +2062,7 @@ impl Interpreter {
             category: mt_core::ErrorCategory::ResourceFailure,
             request: 0,
             reason: "the sequential grant could not be made",
+            local: None,
         };
         if self
             .ledger

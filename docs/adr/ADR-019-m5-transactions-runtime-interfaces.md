@@ -262,7 +262,17 @@ transfer (B.5 steps 5–6, H.4; `NativeKind` stays 48 bytes; no heap or image la
 `NativeKind::AccessWait { queue, ticket }`, marked `RuntimeCleanup`, which a queued waiting
 access holds below its `Resend` (I.2); `WaitReason::Access(AccessWaitIdx)`, kind `#access` (I.2,
 I.3, F.3); the module `mt_process::attempt` with the record's types and `Attempt::census`
-(C.10); `Process::trace` covering the record.
+(C.10); `Process::trace` covering the record. Amended by WS-A9.3 (F.3), which builds the frame
+M5.0 left to it: `NativeKind::ReExecute { lease: LeaseIdx }`, marked `RuntimeCleanup` and pushed
+over a fresh `nil` receiver slot above the frame of a bytecode the barrier answered
+`Denied::Wait(lease)` — that frame's `pc` left at the instruction —, whose step runs the safepoint,
+pops it and lets the instruction execute again, and whose drop hook leaves the process's
+registration in the grant's lease queue (`AccessExit::leave_lease`, a third method of the trait);
+and two retry waits, `RetryWait::Lease { lease }` (an attempt that met another attempt's
+transaction-local grant, or a flagged one, waits at its retry point for its return) and
+`RetryWait::Pending { storage }` (an attempt whose transaction-local grant a pending external
+storage refused waits for the flag to clear), whose drop hooks leave their registrations
+(`leave_lease`, `leave_retry`). `NativeKind` stays 48 bytes; no heap or image layout changes.
 
 **A.5 Access modes and verdicts** (`mt-authority`): the trait `mode::AccessMode` and its `Plain`
 implementation (C.1) — `write_owned`, `read_shared`, `write_shared` over `tm::Location { Cell {
@@ -273,7 +283,19 @@ generic over it and `Plain` keeping today's behaviour; the modules `tm` (types `
 `AuthorityContext::flush` clears with the other two (J.3); the signature of
 `Recipient::AbortBoundary { attempt, receiving }`, whose body — the receiving domain's verdicts
 plus "no reference into the attempt's chunks" — is WS-X1's (L.3). The bytecode park of F.3
-(`Denied::Wait` and a `ReExecute` frame) is WS-A9.3's, the only slice that needs it.
+(`Denied::Wait` and a `ReExecute` frame) is WS-A9.3's, the only slice that needs it. Amended by
+WS-A9.3, which builds them: the verdict `Coordinate(lease)` is `AccessFault::Coordinate(LeaseIdx)`,
+which the slow path answers (`AuthorityTables::verdict_at`, before it classifies a refusal) for an
+access that only transaction-local grants of other attempts refuse, naming one that excludes it;
+the dispatch hands it a bytecode as `Denied::Wait(LeaseIdx)`, a third variant of `Denied`, and the
+primitives' accessors (`read_slot_resolving`, `write_slot_resolving`, `resolve`, `resolve_object`)
+as the fault, on which `mt_interp::primitives::fault` parks the send instead of signalling. Beside
+them: `SharedVerdict { Admitted, Suspended, Coordinate(lease) }` for a storage
+(`AuthorityTables::shared_verdict`; `shared_access` keeps answering a suspension for every
+refusal), `GrantRefusal::local: Option<LocalConflict>` with `LocalConflict { Grant(lease),
+Pending(lease), PendingStorage(storage) }` for an establishment, `Lent { No, Ordinary, Local(lease)
+}` for a structural operation (`storage_lent_by`, `footprint_lent_by`), the fairness flag
+`Grant::pending_external`, and lease queues beside the storages' in `AccessQueues`.
 
 **A.6 The interpreter** (`mt-interp`): the module `transactions` with the primitives of O as stubs
 that fail into their bodies; the `Step::ModeSwitch` variant, internal to `run_for` (C.1);
@@ -1023,6 +1045,34 @@ each option.
   independent authority change is caught at revalidation; `pending_external` stops a re-grant; the
   attempt's retry and abort return the grant before the waiter proceeds — under both executors.
   Under option (a) these tests link no row; M6 links its in-image legs beside them.
+- **As built** (WS-A9.3, 2026-10-21), what WS-A9.4 and M6 inherit:
+  - the harness's region objects live in an owned region whose owner is the external execution
+    and the issuer of the grant (shared regions are WS-A9.4's); its storages are managed
+    `SharedStorage`s, their manager the issuer;
+  - the grant API, `Interpreter::establish_local_grant`, takes the issuer's context explicitly
+    (the harness's attempt is not the footprint's owner; M6's children pass `None`, the
+    attempt's own); the lease is held by `Holder::Attempt` with the attempt's process as
+    `holder_pid` and is not added to that process's `AuthorityContext`, so the family's own
+    accesses under it are M6's — in M5 the holder meets its own grant as an ordinary suspension;
+  - the waits register under the authority tables' lock: `SharedStorage` accesses as local
+    tickets of the storage's FIFO (I.2), everything else — parked bytecodes, primitives,
+    establishments, structural operations, attempts at their retry point — in a queue per lease
+    in `AccessQueues`, not the ledger's lease `waiters`, so the return takes them under the lock
+    that removes the grant;
+  - a storage's pending state is its queue's (a local ticket outstanding), decided under that
+    lock; `PENDING_EXTERNAL` mirrors it, set and cleared under the same lock
+    (`mark_pending_external` lives in `grants/access_queues.rs` until WS-T2.2 settles
+    `shared.rs`). A region's flag lives in the grant entry and ends with it: between the return
+    and the woken waiter's re-execution another attempt may establish a conflicting grant first;
+  - the older does not win: an attempt that meets another's grant always retries
+    (`RetryWait::Lease`) and sets no flag, and the holder is never doomed — M6 orders families;
+  - a process its host steps outside the scheduler cannot wait for a cell (`AccessSuspended`),
+    and its bytecodes and primitives park with no slot to be woken in (no such process meets a
+    transaction-local grant in M5); a primitive's park cancelled at its `Resend` frame leaves its
+    lease-queue registration until the return (a spurious wake); `unregister:` checks the
+    transaction-local grants under the read lock before it unregisters, so a grant established
+    in between surfaces as `BorrowConflict`; the failure encoder and the projections read a
+    coordinated field as unreadable rather than waiting.
 
 ### G. Structured and independent operations inside an attempt before M6
 
@@ -3358,3 +3408,86 @@ F-34.3-017's shared-region leg and `tx_rows`' R-3.4.1-01.
 At the merge (integrator), with `main` unmoved since the slice merged it: the merged tree is the
 slice's verified `a3926b5`, verified again together with WS-A9.3's merge, which follows. No row
 changes status.
+
+
+## Implementation notes (WS-A9.3, 2026-10-21)
+
+Slice WS-A9.3 builds F.3's mechanism for `TransactionLocal` grants. The grant API,
+`Interpreter::establish_local_grant`, validates, reserves and accepts inside a world stop that
+flushes every authority cache in the same round; the lease is held by the attempt
+(`mt_ledger::Holder::Attempt`), recorded in `Attempt::local_grants` and returned at every end of
+the attempt — the commit's step 1, before anything is locked (B.5), and the rollback of a retry, an
+abort, a cancellation and a fatal end (B.6 step 2) —, each return waking its waiters under the lock
+that removes the grant. The authority tables classify before they refuse: an access, a shared
+access, an establishment or a structural operation that only other attempts' transaction-local
+grants refuse answers `AccessFault::Coordinate(lease)` (`SharedVerdict::Coordinate`,
+`GrantRefusal::local`, `Lent::Local`), an independent reason refusing first. A bytecode gets
+`Denied::Wait(lease)` and parks under a `NativeKind::ReExecute` frame, which runs the safepoint and
+executes the instruction again; a primitive, a borrow establishment, a registration and an
+unregistration park through their `Resend` frame before any effect; `SharedStorage`'s `at:` and
+`at:put:` queue in the storage's FIFO as local tickets under the baton rule; another attempt
+retries and waits at its retry point (`RetryWait::Lease`). An external waiter flags the grant's
+entry (`Grant::pending_external`) or makes the storage pending external (its queue's state,
+mirrored in `PENDING_EXTERNAL`), and a conflicting transaction-local grant is then an internal
+conflict of the establishing attempt, whose retry waits for the flag (`RetryWait::Pending`,
+`RetryWait::Lease`). The diagnostics show such a wait as an `#access` edge to the granting
+attempt's process. The slice amends A.4 and A.5 for the frame, the retry waits and the verdicts,
+and F.3's "As built" list records what WS-A9.4 and M6 inherit.
+
+Where the record left room (F.3's "As built" has the details):
+
+- **The holder's own accesses** under its grant are not admitted — the lease is not added to its
+  `AuthorityContext` —, so in M5 the holder meets its own grant as an ordinary suspension; the
+  family's accesses are M6's. The grant API takes the issuer's context explicitly for the harness
+  (M6's children pass `None`).
+- **The older does not win** (F.3, B.9): an attempt meeting another's grant always retries, sets
+  no flag, and the holder is never doomed; M6 orders families.
+- **A region's flag ends with its grant entry**: between the return and the woken waiter's
+  re-execution another attempt may establish a conflicting grant first, and the flag is not
+  cleared when the last waiter cancels (conservative).
+- **The waits** other than a storage's register in a queue per lease in `AccessQueues`, not the
+  ledger's lease `waiters`; `mark_pending_external` lives in `grants/access_queues.rs`, not in
+  WS-T2's `shared.rs`, which WS-T2.2 has since settled (R).
+- A process its host steps outside the scheduler cannot wait for a cell (`AccessSuspended`) and
+  parks its bytecodes and primitives with no slot to be woken in; a primitive's park cancelled at
+  its `Resend` frame keeps its lease-queue entry until the return (a spurious wake); `unregister:`
+  checks the transaction-local grants under the read lock before it unregisters, so a grant
+  established in between surfaces as `BorrowConflict`; the failure encoder and the projections read
+  a coordinated field as unreadable rather than waiting.
+- New types: `Holder::Attempt` (ADR-018 B.2), `RetryWait::Lease` and `Pending`,
+  `AccessExit::leave_lease`, `NativeKind::ReExecute` (`NativeKind` stays 48 bytes); notes in
+  ADR-002, ADR-003 and ADR-018.
+
+For WS-A9.4: the park serves bytecode accesses to shared regions' objects as they are
+(`Denied::Wait`); the harness's region objects live in an owned region, so a transaction-local grant
+over a shared region's objects is yours to add to `tx_grants` if J needs it; and `Tx::lock` checks
+no grant for `Location::Slot` (WS-T2.2's notes). For M6: the holder's family accesses, the older
+winning, and a region's flag that outlives the return until the woken waiter has re-executed.
+
+**Verification.** `scripts/check.sh` green on the slice and on its merge with `main` (84f46a6,
+README only); 1074 SUnit tests, 1031 passing and 43 skipped, under each executor, unchanged (the
+slice's tests are Rust); the release runs of `tx_grants` (14 tests, 25 runs in a row), `tx_stress`
+(11), `shared_cells` (9), `tx_rows` (2) and of `mt-interp`'s `transactions` (17, one ignored as
+before), `executor` (35) and the new `local_grants` (4) green; each test checked against a source
+edit removing its mechanism (the grant's record and the commit's return, the verdict, the local
+tickets and the edge, the local exclusion and the return's wake, the cache flush at acceptance, the
+three parks of a borrow, a registration and an unregistration, the `ReExecute` exit and the
+ticket's leave, the revalidation, both fairness refusals and the waiting retry point, the
+rollback's return, and in `local_grants` the `pc` reset); the holders stay alive after their
+transaction, since a settlement's `return_all_of(pid)` would hide a missing commit or abort return;
+the `Plain` benchmark within noise (medians 3299 ms base and 3323 ms slice, +0.7 %, at load 1.7 to
+4.3, after the wait paths were marked cold).
+At the merge (integrator), after WS-T2.2 (62cb82e; conflicts in `barrier.rs` — T2.2's `fault_of`
+gains the `Denied::Wait` arm, answering `Coordinate` as the slice's closure did —, in the module
+documentation of `mt-authority`, `exec.rs` and `transactions.rs`, and in `CHANGELOG.md`,
+`docs/architecture.md` and `docs/roadmap.md`, both sides kept): `scripts/check.sh` green; 1082 SUnit
+tests, 1040 passing and 42 skipped, under each executor in release and in debug builds, and 1082,
+1076 and 6 in the fault-injection build — WS-T2.2's counts, the slice adding only Rust tests —; the
+stage-4 gate's 188 rows passing; the transaction, schema, safe-callable, shared-access, transfer,
+example and shared-collection tests with `TransactionTest`, `TransactionLitmusTest`,
+`TransactionFailureTest`, `SharedCellLitmusTest`, `AwaitAccessTest` and `HandOverTest` over 100
+parallel seeds (259 tests, none failing) and the transaction, shared-access and transfer packages
+with `TransactionTest` and `TransactionLitmusTest` over 100 reference seeds (132 tests, none
+failing); the release runs of `transactions`, `executor`, `transaction_export`, `local_grants`,
+`tx_stress`, `shared_cells`, `tx_rows` and `tx_grants` green. No row changes status; 33 of the 39
+stage-5 rows pass, the six left waiting for WS-A9.4.

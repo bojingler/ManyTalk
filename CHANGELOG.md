@@ -8,6 +8,17 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-A9.3, waits on transaction-local grants and the bytecode park (2026-10-21; ADR-019
+  F.3, A.5; §4.16.5–4.16.7): an access, primitive, borrow establishment, registration or
+  unregistration that only another attempt's transaction-local grant excludes waits for the
+  grant's return — a bytecode parked under a `ReExecute` frame (`Denied::Wait`), `at:` and
+  `at:put:` in the storage's FIFO —, never `OwnershipError`, `AccessSuspended` or
+  `BorrowConflict`, and executes again from its start; another attempt retries and waits at its
+  retry point; the holding attempt's commit, retry, abort, cancellation and fatal end return its
+  grants; `pending_external` stops a conflicting re-grant while an external waiter waits; such
+  waits are `#access` edges to the granting attempt in the diagnostics. The grants come from the
+  grant API (`Interpreter::establish_local_grant`) in the Rust harness until M6's closed children
+  establish them.
 - M5 slice WS-T2.2, region 0 under its orecs (2026-10-21; ADR-019 D.1, D.2, D.7; §3.3–3.4,
   §3.4.1, §4.9.1): `var` class variables (under their bindings' own orecs), class-side `var` slots
   and region-0 objects' slots and byte and word units (under the session's striped orecs) run the

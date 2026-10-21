@@ -129,6 +129,17 @@
 //! ([`AccessMode::read_shared_unit`], [`AccessMode::write_shared_unit`]); [`tm::Tx`] reads them in
 //! the attempt's view with read-set entries (a stripe's holds no oop), buffers their writes and
 //! commits them under their orecs, locking a stripe several locations share once.
+//!
+//! WS-A9.3 (ADR-019 F.3, A.5; §4.16.5–4.16.7) tells transaction-local grants apart: an access, a
+//! shared access, an establishment or a structural operation that only another attempt's
+//! transaction-local grant refuses is otherwise authorized and answers `Coordinate(lease)`
+//! ([`AccessFault::Coordinate`], [`Denied::Wait`] to a bytecode, [`SharedVerdict::Coordinate`],
+//! [`GrantRefusal::local`], [`Lent::Local`]) instead of `OwnershipError`, `AccessSuspended` or
+//! `BorrowConflict`; the waits for such a grant's return queue here — a storage's in its FIFO as
+//! local tickets, every other one in the grant's lease queue — and F.3's fairness flags
+//! ([`Grant::pending_external`], a storage's `PENDING_EXTERNAL`, [`mark_pending_external`]) stop
+//! a conflicting transaction-local re-grant while an external waiter waits (the [`grants`] module
+//! documentation).
 
 mod barrier;
 pub mod boundary;
@@ -163,7 +174,8 @@ pub use fresh::{
 };
 pub use grants::{
     AccessDependency, AccessQueues, AccessTicket, Coverage, Delegation, Grant, GrantRefusal,
-    GrantRequest, RetryWaiters, SlotProbe, Verdict,
+    GrantRequest, Left, Lent, LocalConflict, RetryWaiters, SharedVerdict, SlotProbe, Verdict,
+    mark_pending_external,
 };
 pub use mode::{AccessMode, ModeFault, Plain};
 pub use mt_ledger::GrantClass;

@@ -86,6 +86,14 @@
 //!   `Warning` and `Notification` (L.1), `afterCommit:` (H.4), the code-epoch comparisons that
 //!   retry an attempt after a code change (B.10) and `RuntimeDiagnostics attempts` (N); the
 //!   attempt's send applies the effect gate (H.1).
+//! - **A transaction-local exclusion is waited for, never signalled** (ADR-019 F.3, A.5; §4.16.6;
+//!   slice WS-A9.3; [`local_grants`]). When only another attempt's transaction-local grant
+//!   excludes an otherwise authorized access, the barrier answers a bytecode `Denied::Wait`: the
+//!   instruction's `pc` stays at it and the process parks under a `NativeKind::ReExecute` frame,
+//!   which executes it again once the grant has returned; a primitive parks through its `Resend`
+//!   frame, an establishment before acceptance; inside an attempt the attempt retries and waits at
+//!   its retry point. The grant API (`Interpreter::establish_local_grant`) gives such grants to a
+//!   live attempt, whose every end returns them.
 //!
 //! # Hosts
 //!
@@ -109,6 +117,7 @@ pub mod defaults;
 pub mod exec;
 pub mod executor;
 mod invocations;
+pub mod local_grants;
 pub mod placeholders;
 mod plans;
 pub mod primitives;

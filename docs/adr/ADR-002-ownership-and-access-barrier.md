@@ -552,6 +552,14 @@ Not built: `Denied::Wait` and the bytecode park (WS-A9.3), the suspended verdict
 shared regions, `Verdict::Shared` and the install step (WS-A9.4), the versioned protocol for
 region 0 (WS-T2.2).
 
+*Built in slice WS-A9.3 (2026-10-21; ADR-019 F.3, A.5 as amended):* the slow path classifies a
+refusal that only the transaction-local grants of other attempts cause as
+`AccessFault::Coordinate(lease)` before rule I.1 classifies it, and the dispatch answers it to a
+bytecode as `Denied::Wait(lease)`; neither is cached, as no refusal is. The `*_resolving`
+accessors, `resolve` and `resolve_object` hand it to primitives as the fault. The fast path is
+unchanged: the classification runs for refusals only, one load while no transaction-local grant
+lives.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

@@ -151,6 +151,16 @@
 //! attempt takes a stripe's read-set entry too — conservative: the stripe changes only through a
 //! write of a location that shares it, a false conflict (§16.7.1).
 //!
+//! # What slice WS-A9.3 adds: the ends of an attempt return its transaction-local grants
+//!
+//! An attempt's transaction-local grants (ADR-019 F.3; `Attempt::local_grants`, which the grant
+//! API of `crate::local_grants` fills) end at every end of the attempt, each waking the processes
+//! that wait for it: the commit returns them in its step 1, before `#atomicBeforeCommit` and
+//! before anything is locked (B.5; §4.11.6), and the rollback of a retry, an abort, a cancellation
+//! and a fatal end returns them after the entry checkpoint is restored (B.6 step 2). The retry
+//! point waits for what an attempt that met another attempt's transaction-local grant asks
+//! (`RetryWait::Lease`, `RetryWait::Pending`; `Interpreter::retry_wait_local`).
+//!
 //! # Staged limitations (refusals before effect)
 //!
 //! - **Runtime stores into region 0 on the program's behalf** ([`REGION_ZERO_OWNED_STORE`]): the
@@ -1072,9 +1082,12 @@ impl Interpreter {
         index: usize,
         transfer: ExitTransfer,
     ) -> Step {
-        if process.attempt.is_some() {
-            // Step 1: the attempt's structured descendants and transaction-local grants are M6's;
-            // there are none in M5 (ADR-019 G).
+        if let Some(attempt) = process.attempt.as_deref_mut() {
+            // Step 1: the attempt's structured descendants are M6's, none in M5 (ADR-019 G); its
+            // transaction-local grants return before anything is locked, so every such grant has
+            // ended before the transaction publishes (§4.11.6; F.3, slice WS-A9.3), and the
+            // processes waiting for them are woken. A re-arrival after a hold finds none left.
+            self.return_local_grants(attempt);
             // Step 2: a hold parks before any orec is locked; the re-arrival passes.
             if let Some(step) = self.frame_checkpoint(heap, process, "atomicBeforeCommit") {
                 return step;
@@ -1371,6 +1384,11 @@ impl Interpreter {
         if process.object.is_reference() && !name.is_null() {
             heap.set_slot(process.object, process_object::NAME, name);
         }
+        // B.6 step 2 (ADR-019 F.3, slice WS-A9.3): the transaction-local grants return — the
+        // executions that used them, the attempt's frames, are gone — waking their waiters,
+        // before a reconstruction is signalled or the next attempt begins (§4.11.6, §4.16.5:
+        // "rollback restores authority only after discarded executions can no longer use it").
+        self.return_local_grants(&mut attempt);
         // C.6: internal retries and aborts never wear a lease down.
         for (lease, words) in attempt.quota.charges() {
             self.ledger.refund_quota(lease, words);
@@ -1454,8 +1472,9 @@ impl Interpreter {
     /// a fault scope — and whatever the boundary's own operand stack holds (a failed commit's
     /// block value), rolls back (`rollback_attempt`: the undo log
     /// replayed, the redo buffer and the read set dropped with the record, the entry checkpoint
-    /// restored, the quota charges credited back, the chunks discarded; transaction-local grants
-    /// are M6's), and turns the boundary into its `Retry` phase, which carries the transaction's
+    /// restored, the transaction-local grants returned with their waiters woken (F.3, WS-A9.3),
+    /// the quota charges credited back, the chunks discarded), and turns the boundary into its
+    /// `Retry` phase, which carries the transaction's
     /// age and its count of retries across the retry point. Answers `Step::ModeSwitch` (C.1): the
     /// process runs in no attempt now, and the frame's next steps are the retry point —
     /// `#atomicRetrying`, a cancellation point, the backoff, the `wait` — and the next attempt
@@ -1466,7 +1485,9 @@ impl Interpreter {
     /// `AccessFault::Conflict` through `raise_fault` —, an export whose read could not be made
     /// consistent (`Export::Retry`, L.3); from WS-T1.3 a changed code epoch (B.10), from WS-A9's
     /// in-attempt form a waiting access inside the attempt (I.3, `RetryWait::Grants`: see
-    /// [`RetryWaitHook`]), from M6 a transaction-local conflict with an older attempt (F.3). It is
+    /// [`RetryWaitHook`]), from WS-A9.3 an access or an establishment of the attempt that meets
+    /// another attempt's transaction-local grant, or F.3's fairness flag (`RetryWait::Lease`,
+    /// `RetryWait::Pending`: `Interpreter::retry_wait_local`). It is
     /// internal conflict recovery, never an application exception, a cancellation or a callback
     /// (§16.5, §4.16.6; F-34.3-090). One conflict does not retry: one met while a cancellation
     /// delivered inside the attempt unwinds its in-scope cleanups, which a retry would erase
@@ -1542,7 +1563,9 @@ impl Interpreter {
     ///    the entry was masked;
     /// 3. it backs off: [`backoff_yields`] yields of the worker, one per step;
     /// 4. it waits when the retry asks (`RetryWait::Grants`, through the [`RetryWaitHook`]
-    ///    WS-A9's in-attempt form installs; `RetryWait::None` waits for nothing);
+    ///    WS-A9's in-attempt form installs; `RetryWait::Lease` and `RetryWait::Pending`, a
+    ///    transaction-local grant's return or a storage's pending external state to clear, through
+    ///    `Interpreter::retry_wait_local`, WS-A9.3; `RetryWait::None` waits for nothing);
     /// 5. it begins the next attempt ([`begin_next_attempt`](Self::begin_next_attempt)).
     fn step_retry_point(
         &mut self,
@@ -1593,14 +1616,24 @@ impl Interpreter {
             return Step::Yield;
         }
         // 4.
-        if let RetryWait::Grants { storage, op } = wait
-            && let Some(hook) = self.retry_wait
-        {
-            match hook(self, heap, process, storage, op) {
-                Ok(Some(reason)) => return Step::Parked(reason),
-                Ok(None) => {}
-                Err(e) => return Step::Error(e),
+        match wait {
+            RetryWait::Grants { storage, op } => {
+                if let Some(hook) = self.retry_wait {
+                    match hook(self, heap, process, storage, op) {
+                        Ok(Some(reason)) => return Step::Parked(reason),
+                        Ok(None) => {}
+                        Err(e) => return Step::Error(e),
+                    }
+                }
             }
+            // ADR-019 F.3 (WS-A9.3): a transaction-local grant's return, or a storage's pending
+            // external state to clear.
+            RetryWait::Lease { .. } | RetryWait::Pending { .. } => {
+                if let Some(reason) = self.retry_wait_local(heap, process, wait) {
+                    return Step::Parked(reason);
+                }
+            }
+            RetryWait::None => {}
         }
         // 5.
         self.begin_next_attempt(heap, process, index, age, retries)

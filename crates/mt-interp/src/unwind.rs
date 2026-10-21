@@ -306,6 +306,9 @@ impl Interpreter {
             NativeKind::AccessWait { .. } => Step::Error(VmError::Layout(
                 "an AccessWait frame on top (it lies below its Resend frame, ADR-019 I.2)",
             )),
+            // ADR-019 A.4, F.3 (WS-A9.3): a bytecode access parked on a transaction-local grant:
+            // the safepoint, then the instruction below executes again.
+            NativeKind::ReExecute { .. } => self.step_re_execute(heap, process, index),
         }
     }
 
@@ -733,6 +736,15 @@ impl Interpreter {
             // of re-executing the access as a refill would.
             AccessFault::Conflict(_) => {
                 return self.retry_attempt(heap, process, mt_process::RetryWait::None);
+            }
+            // ADR-019 F.3 (WS-A9.3): a transaction-local exclusion is no fault and is never
+            // signalled (§4.16.6) — the barrier answers it to a bytecode as `Denied::Wait`, whose
+            // arm parks the instruction, and a primitive's `fault` parks its send —, so none
+            // reaches here.
+            AccessFault::Coordinate(_) => {
+                return Step::Error(VmError::Layout(
+                    "a transaction-local coordination reached raise_fault (ADR-019 F.3: it waits, it is never signalled)",
+                ));
             }
         };
         self.signal_well_known(heap, process, position, message, completion)

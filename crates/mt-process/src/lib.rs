@@ -189,6 +189,12 @@ pub trait AccessExit: Send + Sync + std::fmt::Debug {
     /// among the storage's retry waiters, if any is left, goes; nobody is woken, since retry
     /// waiters hold no turn. Idempotent; allocates nothing (§27.6.8).
     fn leave_retry(&self, storage: Oop, pid: Pid);
+
+    /// The wait of process `pid` for the return of the transaction-local grant `lease` has
+    /// ended (ADR-019 F.3; slice WS-A9.3): a `ReExecute` frame or a boundary frame waiting at its
+    /// retry point (`RetryWait::Lease`) leaves the stack. Its registration in the grant's lease
+    /// queue, if any is left, goes; nobody is woken. Idempotent; allocates nothing (§27.6.8).
+    fn leave_lease(&self, lease: LeaseIdx, pid: Pid);
 }
 
 /// Lifecycle state of a process (§8.5: exactly one terminal outcome).
@@ -642,12 +648,25 @@ impl Process {
                 NativeKind::AtomicBoundary {
                     phase:
                         AtomicPhase::Retry {
-                            wait: RetryWait::Grants { storage, .. },
+                            wait: RetryWait::Grants { storage, .. } | RetryWait::Pending { storage },
                             ..
                         },
                 } => {
                     if let Some(exit) = &self.access_exit {
                         exit.leave_retry(storage, Pid(self.pid));
+                    }
+                }
+                // ADR-019 F.3 (WS-A9.3): a wait for a transaction-local grant's return ends.
+                NativeKind::ReExecute { lease }
+                | NativeKind::AtomicBoundary {
+                    phase:
+                        AtomicPhase::Retry {
+                            wait: RetryWait::Lease { lease },
+                            ..
+                        },
+                } => {
+                    if let Some(exit) = &self.access_exit {
+                        exit.leave_lease(lease, Pid(self.pid));
                     }
                 }
                 _ => {}
@@ -659,8 +678,9 @@ impl Process {
     /// process's fatal end"): settlement does not unwind such a process, so it runs the hook of
     /// every [`NativeKind::AccessWait`] frame left on the stack — each ticket leaves its queue,
     /// the turn passing on — and of a boundary frame waiting at its retry point for grants (I.3:
-    /// its registration leaves), and forgets [`access_exit`](Self::access_exit), so frames
-    /// dropped later call nothing again. The frames themselves stay. Allocates nothing.
+    /// its registration leaves) — or for a transaction-local grant (F.3: a `ReExecute` frame, a
+    /// boundary frame's lease or pending wait) —, and forgets [`access_exit`](Self::access_exit),
+    /// so frames dropped later call nothing again. The frames themselves stay. Allocates nothing.
     pub fn leave_access_waits(&mut self) {
         let Some(exit) = self.access_exit.take() else {
             return;
@@ -673,10 +693,20 @@ impl Process {
                 FrameKind::Native(NativeKind::AtomicBoundary {
                     phase:
                         AtomicPhase::Retry {
-                            wait: RetryWait::Grants { storage, .. },
+                            wait: RetryWait::Grants { storage, .. } | RetryWait::Pending { storage },
                             ..
                         },
                 }) => exit.leave_retry(storage, Pid(self.pid)),
+                FrameKind::Native(
+                    NativeKind::ReExecute { lease }
+                    | NativeKind::AtomicBoundary {
+                        phase:
+                            AtomicPhase::Retry {
+                                wait: RetryWait::Lease { lease },
+                                ..
+                            },
+                    },
+                ) => exit.leave_lease(lease, Pid(self.pid)),
                 _ => {}
             }
         }
@@ -1360,12 +1390,13 @@ mod tests {
         assert_eq!(p.cancel.mask_depth, 0);
     }
 
-    /// An [`AccessExit`] that records the tickets and the retry waits that left (its capacity
-    /// reserved, so that recording allocates nothing inside a zone).
+    /// An [`AccessExit`] that records the tickets, the retry waits and the lease waits that left
+    /// (its capacity reserved, so that recording allocates nothing inside a zone).
     #[derive(Debug)]
     struct Recorded(
         std::sync::Mutex<Vec<(AccessWaitIdx, u64)>>,
         std::sync::Mutex<Vec<(Oop, Pid)>>,
+        std::sync::Mutex<Vec<(LeaseIdx, Pid)>>,
     );
 
     impl Default for Recorded {
@@ -1373,10 +1404,12 @@ mod tests {
             let recorded = Recorded(
                 std::sync::Mutex::new(Vec::with_capacity(8)),
                 std::sync::Mutex::new(Vec::with_capacity(8)),
+                std::sync::Mutex::new(Vec::with_capacity(8)),
             );
             // A pthread mutex is boxed at its first lock: lock it once outside every zone.
             drop(recorded.0.lock());
             drop(recorded.1.lock());
+            drop(recorded.2.lock());
             recorded
         }
     }
@@ -1389,6 +1422,75 @@ mod tests {
         fn leave_retry(&self, storage: Oop, pid: Pid) {
             self.1.lock().unwrap().push((storage, pid));
         }
+
+        fn leave_lease(&self, lease: LeaseIdx, pid: Pid) {
+            self.2.lock().unwrap().push((lease, pid));
+        }
+    }
+
+    #[test]
+    fn a_wait_for_a_transaction_local_grant_leaves_its_registration_on_every_exit() {
+        // ADR-019 F.3, A.4 (WS-A9.3): a `ReExecute` frame — a bytecode parked on another
+        // attempt's transaction-local grant — and a boundary frame waiting at its retry point for
+        // a grant's return (`RetryWait::Lease`) or for a storage's pending external state to clear
+        // (`RetryWait::Pending`) leave their registration whenever they leave the stack — popped
+        // (the wake, or the cancellation delivered at the frame's safepoint), dropped by an unwind,
+        // or left on the stack at the fatal end —, once each and allocation-free. The frame
+        // record keeps its size.
+        assert_eq!(std::mem::size_of::<NativeKind>(), 48);
+        let lease = |n| LeaseIdx::new(n, 1);
+        let retrying = |wait| NativeKind::AtomicBoundary {
+            phase: AtomicPhase::Retry {
+                wait,
+                age: AttemptId(3),
+                retries: 1,
+                yields: Some(0),
+            },
+        };
+        let recorded = Arc::new(Recorded::default());
+        let mut p = process();
+        p.access_exit = Some(recorded.clone());
+        p.push_native_fresh(
+            NativeKind::ReExecute { lease: lease(1) },
+            Marker::RuntimeCleanup,
+            int(1),
+        );
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            p.pop_frame();
+        }
+        p.push_native_fresh(
+            retrying(RetryWait::Lease { lease: lease(2) }),
+            Marker::None,
+            int(1),
+        );
+        p.push_native_fresh(
+            NativeKind::ReExecute { lease: lease(3) },
+            Marker::RuntimeCleanup,
+            int(1),
+        );
+        p.drop_frames_above(0);
+        p.push_native_fresh(
+            retrying(RetryWait::Pending { storage: int(9) }),
+            Marker::None,
+            int(1),
+        );
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            p.leave_access_waits();
+        }
+        p.drop_all_frames();
+        assert_eq!(
+            *recorded.2.lock().unwrap(),
+            [(lease(1), Pid(1)), (lease(3), Pid(1)), (lease(2), Pid(1))],
+            "each lease wait once: popped, unwound, and the one the fatal end left"
+        );
+        assert_eq!(
+            *recorded.1.lock().unwrap(),
+            [(int(9), Pid(1))],
+            "the pending wait, at the fatal end"
+        );
+        assert!(recorded.0.lock().unwrap().is_empty(), "no ticket");
     }
 
     #[test]

@@ -68,13 +68,37 @@ pub enum RetryWait {
         /// `mt_authority::AuthorityTables::suspending_grants`).
         op: Access,
     },
+    /// The attempt met another attempt's transaction-local grant `lease` (ADR-019 F.3; §4.16.6
+    /// option 3, "ordinary internal conflict handling"; slice WS-A9.3) — an access of its own
+    /// that only that grant excludes, the establishment of a transaction-local grant that it
+    /// conflicts with, or one over a footprint an external waiter flagged (F.3's fairness): the
+    /// rolled-back attempt waits at its retry point until the grant has returned, registered in
+    /// the grant's lease queue (`mt_authority::AuthorityTables::register_local_wait`), and
+    /// re-executes from its start. No attempt waits while it holds a grant, so the coordination
+    /// forms no wait cycle. The frame's drop hook leaves the registration
+    /// (`crate::AccessExit::leave_lease`).
+    Lease {
+        /// The transaction-local grant waited for.
+        lease: LeaseIdx,
+    },
+    /// The attempt's transaction-local grant over `storage` was refused while an external access
+    /// to the storage waited for a transaction-local grant — the storage pending external (F.3's
+    /// fairness; slice WS-A9.3): the rolled-back attempt, its grants returned, waits at its retry
+    /// point until the flag clears — the last such waiter has performed —, registered among the
+    /// storage's pending waiters. The frame's drop hook leaves the registration
+    /// (`crate::AccessExit::leave_retry`).
+    Pending {
+        /// The storage object: a root while the frame waits.
+        storage: Oop,
+    },
 }
 
 impl RetryWait {
     /// Visits the oop the wait holds, if any.
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
-        if let RetryWait::Grants { storage, .. } = self {
-            visitor(storage);
+        match self {
+            RetryWait::Grants { storage, .. } | RetryWait::Pending { storage } => visitor(storage),
+            RetryWait::None | RetryWait::Lease { .. } => {}
         }
     }
 }

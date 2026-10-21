@@ -4511,4 +4511,11 @@ writes its `Granted` cell after the mode's owned-write hook (`Plain`: nothing), 
 mode can log it; nothing else of the list changes before the streams (WS-A9, WS-T1, WS-T2,
 WS-X1). *Built in slice WS-T2.1 (2026-10-20; ADR-019 "Implementation notes (WS-T2.1)"):* the
 exclusive return releases `Unlocked(max(GVC, saved_version) + 1)` (`return_exclusive`), the B.5
-item of the list.
+item of the list. *Built in slice WS-A9.3 (2026-10-21; ADR-019 F.3, A.5 as amended):* the B.3
+item — an establishment that only another attempt's transaction-local grant conflicts with is
+refused with `GrantRefusal::local` set, after every independent check, and parks before
+acceptance, validating again from step 1 when woken; a structural operation (C.8) and an
+unregistration wait the same way (`Lent::Local`). B.2's tables gain `Grant::pending_external`,
+F.3's fairness flag of a transaction-local grant's entry, and lease queues beside the storages'
+access queues, which `Interpreter::return_lease` takes under the lock that removes the grant;
+`Holder` gains `Attempt(AttemptId)`. Ordinary grants behave as before.
