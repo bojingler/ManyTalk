@@ -29,8 +29,10 @@
 //! as a corpus test calls `self skip:`; the stream whose slice completes the row empties
 //! [`NEEDS`]. Since WS-T1.2 its companion `cell_legs_record_rollback_state_only` runs C.10's cell
 //! legs — the probe's `runCellScenario`: the owned slot, the attempt's own object, the `Granted`
-//! cell and another storage's cell, without the shared region and the `var` binding — and
-//! records no result: the matrix links the row's test alone.
+//! cell and another storage's cell, without the shared region and the `var` binding —, and since
+//! WS-T2.2 `binding_legs_record_rollback_state_only` adds the `var` class variable — the probe's
+//! `runBindingScenario`, every leg but the shared region's —; both record no result: the matrix
+//! links the row's test alone.
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -55,8 +57,9 @@ const MODULE: &str = "tx_rows";
 
 /// The slices of ADR-019 R the row waits for, as `self skip:` names them in the corpus; `None`
 /// once they have all merged (WS-T1.2 and WS-T2.1 have: the cell legs run in
-/// `cell_legs_record_rollback_state_only`).
-const NEEDS: Option<&str> = Some("needs WS-T2.2, WS-A9.4 (ADR-019 R)");
+/// `cell_legs_record_rollback_state_only`; WS-T2.2 has: the `var` binding's leg runs in
+/// `binding_legs_record_rollback_state_only`).
+const NEEDS: Option<&str> = Some("needs WS-A9.4 (ADR-019 R)");
 
 /// The name the probe gives the instrumented child (`ConformanceInstrumentationProbe`).
 const INSTRUMENTED: &str = "instrumented341";
@@ -338,29 +341,31 @@ enum Legs {
     All,
     /// The cell legs (`runCellScenario`): no shared region, no `var` binding.
     Cells,
+    /// The cell legs and the `var` class variable (`runBindingScenario`): no shared region.
+    Bindings,
 }
 
 /// C.10's census at `#atomicBeforeCommit`: the owner-only slot written twice (one undo entry, the
 /// filter skipping the second) and the `Granted` cell (an undo entry: owner-only for its holder,
 /// C.2), nothing for the attempt's own object; one read-set entry each for the shared cell, the
 /// `var` binding and the shared region's slot (a stripe), and one redo entry each for their
-/// writes — the cell's, the binding's and the slot's. The cell legs have the cell's alone.
+/// writes — the cell's, the binding's and the slot's. The cell legs have the cell's alone, the
+/// binding legs the cell's and the binding's.
 fn expected_census(legs: Legs) -> Census {
-    let all = legs == Legs::All;
+    let binding = usize::from(legs != Legs::Cells);
+    let region = usize::from(legs == Legs::All);
     Census {
         undo_slots: 1,
         undo_cells: 1,
         reads: ReadCounts {
             cells: 1,
-            bindings: usize::from(all),
-            stripes: usize::from(all),
+            bindings: binding,
+            stripes: region,
         },
         redo: RedoCounts {
             cells: 1,
-            slots: if all { 2 } else { 0 },
+            slots: binding + region,
         },
-        // Round 1's untracked region-0 reads (ADR-019 C.11) are gone once WS-T2.2 records them.
-        untracked_reads: 0,
         after_commit: 0,
         local_grants: 0,
         retries: 0,
@@ -373,6 +378,7 @@ fn scenario(executors: Executors, seed: u64, legs: Legs) {
     let main = s.admit(match legs {
         Legs::All => "ConformanceInstrumentationProbe runScenario",
         Legs::Cells => "ConformanceInstrumentationProbe runCellScenario",
+        Legs::Bindings => "ConformanceInstrumentationProbe runBindingScenario",
     });
     s.run_until_held(main, "atomicBeforeCommit");
     let child = s.pid_named(INSTRUMENTED);
@@ -439,5 +445,19 @@ fn cell_legs_record_rollback_state_only() {
     for seed in 1..=32 {
         scenario(Executors::Reference, seed, Legs::Cells);
         scenario(Executors::Parallel, seed, Legs::Cells);
+    }
+}
+
+/// R-3.4.1-01's legs without the shared region (ADR-019 C.10, D.7; slice WS-T2.2's share of the
+/// row, which completes at WS-A9.4): the cell legs and the `var` class variable `Shared`, read and
+/// written inside the attempt — a read-set entry of the binding (its own `OREC`, D.1) and a redo
+/// entry beside the cell's —, under the reference and the parallel executor over 32 seeds; the
+/// commit leaves no record and the same accesses outside `atomic:` create none. A companion of
+/// the row: it records no result.
+#[test]
+fn binding_legs_record_rollback_state_only() {
+    for seed in 1..=32 {
+        scenario(Executors::Reference, seed, Legs::Bindings);
+        scenario(Executors::Parallel, seed, Legs::Bindings);
     }
 }

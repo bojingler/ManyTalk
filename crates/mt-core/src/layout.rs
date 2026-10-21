@@ -457,7 +457,7 @@ pub mod method_dictionary {
 /// Since layout version 7 (ADR-019 A.2, D.1, D.7) every binding carries
 /// [`OREC`](global_binding::OREC), the orec of its `VALUE`: a `var` binding is a shared location
 /// of region 0 whose ordinary and transactional accesses run the versioned protocol over this
-/// inline orec (§3.3–3.4, §16.3; WS-T2.2 brings them under it) — the fallback of D.1 that the
+/// inline orec (§3.3–3.4, §16.3; since WS-T2.2) — the fallback of D.1 that the
 /// stripe measurement WS-T2.0 took. A sealed binding is immutable and untracked: its orec stays
 /// `Unlocked(0)` and is never read.
 pub mod global_binding {

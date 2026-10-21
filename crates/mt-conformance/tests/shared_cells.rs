@@ -17,8 +17,13 @@
 //! over the cells of a booted kernel session (`tm_support`), each read both ordinarily and inside
 //! read-only attempts. Every orec operation is sequentially consistent, so the shapes hold for
 //! ordinary and transactional accesses alike (the spike's argument: `spikes/versioned-cell`,
-//! `RESULTS.md` "What was built"). The legs over shared-region slots and `var` bindings are
-//! WS-T2.2's and WS-A9.4's.
+//! `RESULTS.md` "What was built").
+//!
+//! **Over region 0** (slice WS-T2.2; ADR-019 D.1, D.2, D.7): SB, MP and IRIW with a transactional
+//! writer again, `x` and `y` region-0 locations and mixes of the three kinds of orec
+//! (`tm_support::REGION_ZERO_PAIRS`: `var` bindings under their own orecs, region-0 slots under
+//! their stripes, and mixes with cells), and through the executor over the corpus's
+//! `TransactionRegionZero*` fixtures in a booted session. The shared-region legs are WS-A9.4's.
 //!
 //! **Through the executor** (slice WS-T1.2): `executor_litmus_with_transactional_writers` runs MP
 //! and SB with commits of `Transaction atomic:` — and SB as two transactions, which
@@ -32,13 +37,14 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Barrier, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
-use mt_authority::shared::{GVC, Orec, initialise, read_cell, write_cell};
+use mt_authority::shared::{GVC, Orec, initialise, plain_read, plain_write, read_cell, write_cell};
 use mt_authority::tm::Location;
 use mt_authority::{ModeFault, SharedTables};
 use mt_core::layout::shared_storage_object as so;
 use mt_core::{Branch, ClassIndex, Format, Oop, Tag, WorkerId};
 use mt_heap::{AllocRequest, ClassRecord, Heap, HeapConfig, RootSet, SharedHeap};
 use mt_interp::World;
+use tm_support::{Kind, REGION_ZERO_PAIRS};
 
 /// Serialises the tests that move the global clock (commits tick it) with the one that asserts
 /// that ordinary writes leave it alone: the clock is one per OS process, and the harness runs the
@@ -386,24 +392,14 @@ fn independent_reads_of_independent_writes_agree_on_one_order() {
 
 // ───────────────────── with a transactional writer (ADR-019 Q.4, WS-T2.1) ─────────────────────
 
-fn location(storage: Oop, index: usize) -> Location {
-    Location::Cell { storage, index }
-}
-
-/// Commits `writes` — `(cell, value)` pairs — in one transaction, retried until it commits.
-fn commit(
-    heap: &Heap,
-    tables: &SharedTables,
-    world: &World,
-    storage: Oop,
-    writes: &[(usize, i64)],
-) {
+/// Commits `writes` — `(location, value)` pairs — in one transaction, retried until it commits.
+fn commit(heap: &Heap, tables: &SharedTables, world: &World, writes: &[(Location, i64)]) {
     let mut a = tm_support::attempt(world);
     loop {
         let outcome = (|| {
             let mut tx = tm_support::tx(&mut a);
-            for &(cell, v) in writes {
-                tx.write(heap, location(storage, cell), int(v))?;
+            for &(at, v) in writes {
+                tx.write(heap, at, int(v))?;
             }
             tx.commit(tables, heap)
         })();
@@ -415,22 +411,21 @@ fn commit(
     }
 }
 
-/// Reads `cells` in order inside one read-only attempt, retried until it commits.
+/// Reads `locations` in order inside one read-only attempt, retried until it commits.
 fn snapshot<const N: usize>(
     heap: &Heap,
     tables: &SharedTables,
     world: &World,
-    storage: Oop,
-    cells: [usize; N],
+    locations: [Location; N],
 ) -> [i64; N] {
     let mut a = tm_support::attempt(world);
     loop {
         let outcome = (|| {
             let mut tx = tm_support::tx(&mut a);
             let mut seen = [0; N];
-            for (v, &cell) in seen.iter_mut().zip(&cells) {
+            for (v, &at) in seen.iter_mut().zip(&locations) {
                 *v = tx
-                    .read(tables, heap, location(storage, cell))?
+                    .read(tables, heap, at)?
                     .small_integer_value()
                     .expect("a SmallInteger");
             }
@@ -444,30 +439,53 @@ fn snapshot<const N: usize>(
     }
 }
 
-/// What a litmus thread reaches: its heap handle, the session's tables and world, the storage.
+/// What a litmus thread reaches: its heap handle, the session's tables and world, the locations
+/// `x` (0) and `y` (1) — two cells of one storage, or two region-0 locations and mixes (WS-T2.2).
 struct Litmus<'a> {
     heap: &'a Heap,
     tables: &'a SharedTables,
     world: &'a World,
-    storage: Oop,
+    locations: [Location; 2],
 }
 
 impl Litmus<'_> {
     fn commit(&self, writes: &[(usize, i64)]) {
-        commit(self.heap, self.tables, self.world, self.storage, writes);
+        let writes: Vec<(Location, i64)> = writes
+            .iter()
+            .map(|&(i, v)| (self.locations[i], v))
+            .collect();
+        commit(self.heap, self.tables, self.world, &writes);
     }
 
     fn snapshot<const N: usize>(&self, cells: [usize; N]) -> [i64; N] {
-        snapshot(self.heap, self.tables, self.world, self.storage, cells)
+        snapshot(
+            self.heap,
+            self.tables,
+            self.world,
+            cells.map(|i| self.locations[i]),
+        )
     }
 
     fn read(&self, cell: usize) -> i64 {
-        read(self.heap, self.storage, cell)
+        plain_read(self.tables, self.heap, self.locations[cell])
+            .expect("a shared location reads")
+            .small_integer_value()
+            .expect("a SmallInteger")
     }
 
     fn write(&self, cell: usize, v: i64) {
-        write(self.heap, self.storage, cell, v);
+        plain_write(self.tables, self.heap, self.locations[cell], int(v))
+            .expect("a shared location writes");
     }
+}
+
+/// Where a transactional litmus test's `x` and `y` live.
+#[derive(Clone, Copy, Debug)]
+enum Places {
+    /// Cells 0 and 1 of one storage.
+    Cells,
+    /// `x` of the first kind, `y` of the second (`tm_support::Kind`).
+    Kinds(Kind, Kind),
 }
 
 /// [`litmus`] over the cells of a booted kernel session (`tm_support`): `threads` workers run
@@ -480,9 +498,34 @@ fn tx_litmus(
     transactional: bool,
     body: fn(usize, &Litmus<'_>, bool) -> (i64, i64),
 ) -> Vec<Vec<(i64, i64)>> {
+    assert_eq!(cells, 2, "x and y");
+    tx_litmus_over(Places::Cells, threads, rounds, transactional, body)
+}
+
+/// [`tx_litmus`] over the locations `places` names.
+fn tx_litmus_over(
+    places: Places,
+    threads: usize,
+    rounds: usize,
+    transactional: bool,
+    body: fn(usize, &Litmus<'_>, bool) -> (i64, i64),
+) -> Vec<Vec<(i64, i64)>> {
     let mut session = tm_support::Session::open();
-    let k = session.storage(cells);
-    let storage = session.pinned(k);
+    // Both objects exist before either is read, so an allocation's collection moves neither
+    // under the threads: nothing allocates in a round.
+    let (objects, locations) = match places {
+        Places::Cells => {
+            let k = session.storage(2);
+            let storage = session.pinned(k);
+            (vec![storage], [location(storage, 0), location(storage, 1)])
+        }
+        Places::Kinds(kx, ky) => {
+            let (px, py) = (session.location(kx), session.location(ky));
+            let (ox, oy) = (session.pinned(px), session.pinned(py));
+            (vec![ox, oy], [kx.at(ox), ky.at(oy)])
+        }
+    };
+    let cells = 2;
     let (tables, world) = (session.tables(), session.world());
     let start = Arc::new(Barrier::new(threads));
     let end = Arc::new(Barrier::new(threads));
@@ -495,7 +538,7 @@ fn tx_litmus(
                     heap: &heap,
                     tables: &tables,
                     world: &world,
-                    storage,
+                    locations,
                 };
                 let mut seen = Vec::with_capacity(rounds);
                 for _ in 0..rounds {
@@ -513,7 +556,11 @@ fn tx_litmus(
         })
         .collect();
     // Nothing allocates in a round, so no collection runs and no thread needs to poll.
-    tm_support::run_threads(&mut session, &[storage], bodies)
+    tm_support::run_threads(&mut session, &objects, bodies)
+}
+
+fn location(storage: Oop, index: usize) -> Location {
+    Location::Cell { storage, index }
 }
 
 #[test]
@@ -695,5 +742,210 @@ fn executor_litmus_with_transactional_writers() {
         let mut s = tm_support::ExecSession::open(executors);
         let forbidden = s.ints(&litmus_workload(tm_support::scaled(10)));
         assert_eq!(forbidden, [0, 0, 0], "{executors:?}: MP, SB, SB inside");
+    }
+}
+
+// ─────────────── over region 0: bindings, stripes and their mixes (ADR-019 D.7, WS-T2.2) ───────────────
+
+/// The rounds of each region-0 pair's litmus run (five pairs).
+const REGION_ZERO_ROUNDS: u64 = 400;
+
+#[test]
+fn store_buffering_over_region_zero_never_shows_both_old_values() {
+    // SB as above with `x` and `y` region-0 locations and mixes (`var` bindings under their own
+    // orecs, region-0 slots under their stripes, cells): every orec operation of every kind is
+    // SeqCst, so a commit and an ordinary write are ordered with the reads after them (D.2).
+    let _clock = clock_lock();
+    for (kx, ky) in REGION_ZERO_PAIRS {
+        for transactional in [false, true] {
+            let seen = tx_litmus_over(
+                Places::Kinds(kx, ky),
+                2,
+                tm_support::scaled(REGION_ZERO_ROUNDS) as usize,
+                transactional,
+                |t, l, transactional| match t {
+                    0 => {
+                        l.commit(&[(0, 1)]);
+                        let y = if transactional {
+                            l.snapshot([1])[0]
+                        } else {
+                            l.read(1)
+                        };
+                        (y, 0)
+                    }
+                    _ => {
+                        l.write(1, 1);
+                        let x = if transactional {
+                            l.snapshot([0])[0]
+                        } else {
+                            l.read(0)
+                        };
+                        (x, 0)
+                    }
+                },
+            );
+            for (a, b) in seen[0].iter().zip(&seen[1]) {
+                assert!(
+                    a.0 == 1 || b.0 == 1,
+                    "SB over {kx:?}, {ky:?} (transactional reads: {transactional}): both old"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn message_passing_over_region_zero_never_shows_the_flag_without_the_data() {
+    // MP with data and flag region-0 locations and mixes, published by one commit that holds
+    // both orecs — a binding's own, a stripe, a cell's — before it writes either (D.5).
+    let _clock = clock_lock();
+    for (kx, ky) in REGION_ZERO_PAIRS {
+        for transactional in [false, true] {
+            let seen = tx_litmus_over(
+                Places::Kinds(kx, ky),
+                2,
+                tm_support::scaled(REGION_ZERO_ROUNDS) as usize,
+                transactional,
+                |t, l, transactional| match t {
+                    0 => {
+                        l.commit(&[(0, 1), (1, 1)]);
+                        (0, 0)
+                    }
+                    _ if transactional => {
+                        let [flag, data] = l.snapshot([1, 0]);
+                        (flag, data)
+                    }
+                    _ => {
+                        let flag = l.read(1);
+                        (flag, l.read(0))
+                    }
+                },
+            );
+            for (flag, data) in &seen[1] {
+                assert!(
+                    *flag == 0 || *data == 1,
+                    "MP over {kx:?}, {ky:?} (transactional reads: {transactional}): the flag \
+                     without the data"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn independent_reads_over_region_zero_agree_on_one_order() {
+    // IRIW with `x` and `y` region-0 locations and mixes: a commit writes x, an ordinary write y,
+    // and readers in opposite orders, ordinarily or inside read-only attempts, never disagree.
+    let _clock = clock_lock();
+    for (kx, ky) in REGION_ZERO_PAIRS {
+        for transactional in [false, true] {
+            let seen = tx_litmus_over(
+                Places::Kinds(kx, ky),
+                4,
+                tm_support::scaled(REGION_ZERO_ROUNDS) as usize,
+                transactional,
+                |t, l, transactional| match t {
+                    0 => {
+                        l.commit(&[(0, 1)]);
+                        (0, 0)
+                    }
+                    1 => {
+                        l.write(1, 1);
+                        (0, 0)
+                    }
+                    2 if transactional => {
+                        let [x, y] = l.snapshot([0, 1]);
+                        (x, y)
+                    }
+                    2 => {
+                        let x = l.read(0);
+                        (x, l.read(1))
+                    }
+                    _ if transactional => {
+                        let [y, x] = l.snapshot([1, 0]);
+                        (y, x)
+                    }
+                    _ => {
+                        let y = l.read(1);
+                        (y, l.read(0))
+                    }
+                },
+            );
+            for (r2, r3) in seen[2].iter().zip(&seen[3]) {
+                assert!(
+                    !(r2.0 == 1 && r2.1 == 0 && r3.0 == 1 && r3.1 == 0),
+                    "IRIW over {kx:?}, {ky:?} (transactional reads: {transactional}): the \
+                     readers disagree on the order"
+                );
+            }
+        }
+    }
+}
+
+/// [`litmus_workload`] over the region-0 storage `cells` answers — a `Kernel-Tests` fixture of a
+/// booted session (`TransactionRegionZero*`; WS-T2.2) —, every location reset before each shape:
+/// MP published by one commit and read ordinarily and in a read-only attempt, SB with each write
+/// a commit, and SB as two transactions. Answers the forbidden outcomes counted.
+fn region_zero_litmus_workload(cells: &str, rounds: u64) -> String {
+    let reset = "TransactionRegionZeroBindings reset. TransactionRegionZeroClassSide reset. \
+                 TransactionRegionZeroMixed reset.";
+    format!(
+        "| var mp var sb var serial cells | mp := 0. sb := 0. serial := 0. cells := {cells}. \
+         1 to: {rounds} do: [ :round | \
+             | writer ordinary transactional left right first second | \
+             {reset} \
+             writer := [ [ (cells at: 3) = 0 ] whileTrue: [ ]. \
+                 Transaction atomic: [ cells at: 1 put: 42. cells at: 2 put: 1 ]. 0 ] future. \
+             ordinary := [ [ (cells at: 3) = 0 ] whileTrue: [ ]. \
+                 (cells at: 2) = 1 ifTrue: [ cells at: 1 ] ifFalse: [ -1 ] ] future. \
+             transactional := [ [ (cells at: 3) = 0 ] whileTrue: [ ]. \
+                 Transaction atomic: [ (cells at: 2) = 1 ifTrue: [ cells at: 1 ] ifFalse: [ -1 ] ] ] future. \
+             cells at: 3 put: 1. writer value. \
+             (ordinary value = 0 or: [ transactional value = 0 ]) ifTrue: [ mp := mp + 1 ]. \
+             {reset} \
+             left := [ [ (cells at: 3) = 0 ] whileTrue: [ ]. \
+                 Transaction atomic: [ cells at: 1 put: 1 ]. cells at: 2 ] future. \
+             right := [ [ (cells at: 3) = 0 ] whileTrue: [ ]. \
+                 Transaction atomic: [ cells at: 2 put: 1 ]. cells at: 1 ] future. \
+             cells at: 3 put: 1. \
+             left value * 2 + right value = 0 ifTrue: [ sb := sb + 1 ]. \
+             {reset} \
+             first := [ [ (cells at: 3) = 0 ] whileTrue: [ ]. \
+                 Transaction atomic: [ cells at: 1 put: 1. cells at: 2 ] ] future. \
+             second := [ [ (cells at: 3) = 0 ] whileTrue: [ ]. \
+                 Transaction atomic: [ cells at: 2 put: 1. cells at: 1 ] ] future. \
+             cells at: 3 put: 1. \
+             first value * 2 + second value = 0 ifTrue: [ serial := serial + 1 ] ]. \
+         {reset} \
+         Array with: mp with: sb with: serial"
+    )
+}
+
+#[test]
+fn executor_litmus_with_transactional_writers_over_region_zero() {
+    // §3.3, §16.3, ADR-019 D.2, D.5, D.7 through the executor (WS-T2.2): MP and the two SB shapes
+    // over the region-0 fixtures of a booted session — `var` class variables, a region-0 object's
+    // slots, class-side `var` slots, a mix of a binding, a stripe and a cell —, written by
+    // `Transaction atomic:` and read ordinarily and in read-only attempts, under two seeds of the
+    // reference executor and the parallel executor with four workers: no forbidden outcome.
+    for executors in [
+        tm_support::Executors::Reference(1),
+        tm_support::Executors::Reference(2),
+        tm_support::Executors::Parallel(4),
+    ] {
+        let mut s = tm_support::ExecSession::booted(executors);
+        for cells in [
+            "TransactionRegionZeroBindings",
+            "TransactionRegionZeroMixed slots",
+            "TransactionRegionZeroClassSide",
+            "TransactionRegionZeroMixed",
+        ] {
+            let forbidden = s.ints(&region_zero_litmus_workload(cells, tm_support::scaled(5)));
+            assert_eq!(
+                forbidden,
+                [0, 0, 0],
+                "{executors:?}, {cells}: MP, SB, SB inside"
+            );
+        }
     }
 }

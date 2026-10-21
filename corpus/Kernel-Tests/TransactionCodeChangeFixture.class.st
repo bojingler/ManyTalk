@@ -3,8 +3,9 @@ method probe whose code a test replaces while a transaction runs — install: pu
 answerOld or answerNew under the selector probe, a code modification that advances the
 code-modification epoch and dooms every open attempt —, and a var class variable Released, the
 flag that spinUntilReleased polls in an inlined loop without a send (a read of the binding and a
-backward jump per iteration), written by released: outside transactions only, since a write to
-a var class variable inside one is refused until WS-T2.2."
+backward jump per iteration), written by released: outside transactions; since WS-T2.2 the
+loop's reads of the binding are read-set entries, so the release itself retries a spinning
+attempt (ADR-019 D.3, D.7)."
 Class {
 	#name : #TransactionCodeChangeFixture,
 	#superclass : #Object,

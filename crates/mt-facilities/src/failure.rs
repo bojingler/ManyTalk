@@ -83,8 +83,9 @@
 //! The exception's fields and owned payloads are the attempt's tentative values, read plainly
 //! (§19.2 lets a description report them); a field of an exception that lives in a shared
 //! location — a region-0 object's slot — is read through the attempt's access mode
-//! (`AccessMode::read_shared`), so the transactional reads of WS-T1.2 and WS-T2.2 reach the
-//! export unchanged, and a read that cannot be made consistent answers [`Encoded::Retry`]: the
+//! (`AccessMode::read_shared`), so the transactional reads of WS-T1.2 and WS-T2.2 — the latter
+//! under the slot's stripe — reach the export unchanged, and a read that cannot be made consistent
+//! answers [`Encoded::Retry`]: the
 //! attempt retries instead of exporting (§19.2: "internal conflict retries do not export
 //! application failure descriptions"). Projections keep today's plain reads; their attempt view
 //! is WS-X1.2's.
@@ -440,10 +441,9 @@ impl Encoder<'_> {
     /// inside an attempt — at its abort boundary, or a `FailureDescription of:` the attempt runs —
     /// the attempt's view, its own redo first, and a read that cannot be made consistent marks
     /// the export a retry ([`Encoded::Retry`]); outside one `Plain`'s versioned read, which never
-    /// observes a commit in part (§3.4; D.2). As built in round 1 both are one sequentially
-    /// consistent load until WS-T2.2 brings region 0 under its orecs in the mode's bodies; a
-    /// shared region's object is WS-A9.4's (J.3; "the fields of shared-region objects belong in
-    /// `Encoder::field`"), read plainly here until then. Every other field is read plainly, the
+    /// observes a commit in part (§3.4; D.2), both under the slot's stripe since WS-T2.2 (D.1,
+    /// D.7); a shared region's object is WS-A9.4's (J.3; "the fields of shared-region objects
+    /// belong in `Encoder::field`"), read plainly here until then. Every other field is read plainly, the
     /// attempt's tentative values being what a description may report (§19.2). `Ok(None)`: the
     /// field could not be read, which the caller treats as a kind violation — never as a silent
     /// omission (§19.11.6).
@@ -1446,8 +1446,8 @@ pub fn prim_encode(
         Encoded::Minimal(m) => ret(small(m.pack())),
         // A read of a shared field through the attempt's mode could not be made consistent
         // (ADR-019 C.11, D.3): inside an attempt it retries (B.6), internal conflict recovery
-        // rather than the primitive's failure — none occurs in round 1, whose mode reads region 0
-        // with one load (WS-T2.2). Outside an attempt `Plain` never conflicts.
+        // rather than the primitive's failure, since WS-T2.2 reads region 0 under its orecs.
+        // Outside an attempt `Plain` never conflicts.
         Encoded::Retry if process.attempt.is_some() => Ok(PrimResult::Control(
             interp.retry_attempt(heap, process, RetryWait::None),
         )),

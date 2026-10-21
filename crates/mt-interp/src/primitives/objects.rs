@@ -179,7 +179,7 @@ pub fn inst_var_at<M: Mode>(
 
 /// `Object >> instVarAt:put:` through the barrier, in mode `M` (ADR-019 C.5): inside an attempt
 /// the store into an owned object older than the attempt is undo-logged, the attempt's own
-/// objects are written in place, and a region-0 store is refused (round 1).
+/// objects are written in place, and a region-0 store is buffered for the commit (WS-T2.2).
 pub fn inst_var_at_put<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,

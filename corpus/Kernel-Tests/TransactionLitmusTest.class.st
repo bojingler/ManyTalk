@@ -20,9 +20,15 @@ different workers at the same time.
   ordinarily and inside read-only attempts; and store buffering inside transactions, which
   serializability forbids to read both initial values.
 
-The legs over shared-region slots and var bindings are WS-T2.2's and WS-A9.4's. Each future
-spins on a start cell the test sets last; the shapes take the storage as a method argument, an
-immutable binding, so the spawned blocks capture it by value."
+Over region 0 (slice WS-T2.2; ADR-019 D.1, D.7): every shape runs again — isolation, opacity
+unscripted and scripted, SB, MP, IRIW — over var class variables (TransactionRegionZeroBindings,
+each under its binding's own orec), the slots of an Array the boot process allocated and
+class-side var slots (TransactionRegionZeroMixed slots, TransactionRegionZeroClassSide, under
+their stripes), and a mix of a binding, a stripe and a SharedStorage cell
+(TransactionRegionZeroMixed); each answers at: and at:put: as a SharedReference does, and the test
+resets it first. The legs over shared-region slots are WS-A9.4's. Each future spins on a start
+location the test sets last; the shapes take the storage as a method argument, an immutable
+binding, so the spawned blocks capture it by value."
 Class {
 	#name : #TransactionLitmusTest,
 	#superclass : #TestCase,
@@ -254,4 +260,138 @@ TransactionLitmusTest >> testIndependentReadsAgreeOnOneOrderOfTheCommits [
 		| seen |
 		seen := self independentReadsOn: (SharedStorage size: 3 initial: 0).
 		self deny: (seen first = 2 and: [ seen last = 2 ]) ]
+]
+
+{ #category : #fixture }
+TransactionLitmusTest >> regionZeroStorages [
+	"The region-0 storages the shapes run over (ADR-019 D.1, D.7; WS-T2.2), each answering at:
+	and at:put: over three locations: var class variables under their bindings' own orecs; the
+	slots of an Array the boot process allocated and the var class-instance variables of a class,
+	under their stripes; and a mix of a binding, a stripe and a SharedStorage cell."
+	^ Array
+		with: TransactionRegionZeroBindings
+		with: TransactionRegionZeroMixed slots
+		with: TransactionRegionZeroClassSide
+		with: TransactionRegionZeroMixed
+]
+
+{ #category : #fixture }
+TransactionLitmusTest >> resetRegionZero [
+	"Every region-0 location of the fixtures back to 0, by ordinary writes."
+	TransactionRegionZeroBindings reset.
+	TransactionRegionZeroClassSide reset.
+	TransactionRegionZeroMixed reset
+]
+
+{ #category : #fixture }
+TransactionLitmusTest >> regionZeroRounds [
+	"Rounds per litmus test, storage and seed over region 0."
+	^ 5
+]
+
+{ #category : #tests }
+TransactionLitmusTest >> testOrdinaryReadersNeverSeeAPartialCommitOverRegionZero [
+	"§3.4, §3.4.1, §4.9.1, ADR-019 D.2, D.5, D.7, Q.4 (WS-T2.2): the isolation shape over region 0
+	— var class variables, a region-0 object's slots, class-side var slots and a mix of a binding,
+	a stripe and a cell —: two writers commit 25 values each into two locations; two ordinary
+	readers never find the second below the first, and no commit is lost."
+	self regionZeroStorages do: [ :cells |
+		| seen |
+		self resetRegionZero.
+		seen := self isolationOn: cells writers: 2 readers: 2 commits: 25 reads: 100.
+		self assert: 0 equals: (seen at: 1).
+		self assert: 50 equals: (seen at: 2).
+		self assert: 50 equals: (seen at: 3) ]
+]
+
+{ #category : #tests }
+TransactionLitmusTest >> testLiveAttemptsNeverSeeAnInconsistentSnapshotOverRegionZero [
+	"§16.3, ADR-019 B.9, D.3, D.7, Q.4 (WS-T2.2): the opacity shape over region 0 — a var class
+	variable pair, a region-0 object's slots, class-side var slots and the mix —: two writers keep
+	x + y = 0 by transactions while two readers check it inside attempts that yield between their
+	reads; no live attempt sees another sum, the sum stays 0 and every writer's commit lands."
+	self regionZeroStorages do: [ :cells |
+		| seen |
+		self resetRegionZero.
+		seen := self opacityOn: cells writers: 2 readers: 2 attempts: 25.
+		self assert: 0 equals: (seen at: 1).
+		self assert: 0 equals: (seen at: 2).
+		self assert: 50 equals: (seen at: 3) ]
+]
+
+{ #category : #tests }
+TransactionLitmusTest >> testZombieNeverRunsOverRegionZero [
+	"§16.3, ADR-019 B.9, D.3, D.7, Q.4, scripted (WS-T2.2): testZombieNeverRuns with x a var class
+	variable and y a region-0 object's slot (TransactionRegionZeroMixed: a binding under its own
+	orec, a stripe). The attempt reads x and is held; another transaction commits x + 1 and y - 1;
+	resumed, the attempt's read of y finds a version past its read view whose extension fails the
+	revalidation of x's binding, so it retries at once, and its second attempt sees the sum 0."
+	| cells script var reader var seen |
+	cells := TransactionRegionZeroMixed.
+	self resetRegionZero.
+	script := ScheduleScript named: #zombieNeverRunsOverRegionZero.
+	script checkpoint: #xRead for: 'zombie' occurrence: 1.
+	script checkpoint: #committed.
+	script order: #committed before: #xRead.
+	self runSchedule: script during: [
+		reader := [
+			Processor activeProcess name: 'zombie'.
+			[ Transaction atomic: [ | x y |
+				x := cells at: 1.
+				Checkpoint reach: #xRead.
+				y := cells at: 2.
+				Checkpoint reach: #ySeen.
+				x + y = 0 ifFalse: [ Error signal: 'zombie: x + y = ' , (x + y) printString ].
+				x + y ] ]
+				on: Error do: [ :e | e return: e messageText ] ] future.
+		Checkpoint await: #xRead.
+		Transaction atomic: [
+			cells at: 1 put: (cells at: 1) + 1.
+			cells at: 2 put: (cells at: 2) - 1 ].
+		Checkpoint reach: #committed.
+		seen := reader value ].
+	self assert: 0 equals: seen.
+	self assert: 2 equals: (self arrivalsAt: #xRead).
+	self assert: 1 equals: (self arrivalsAt: #ySeen).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying).
+	self assert: 1 equals: (cells at: 1).
+	self assert: -1 equals: (cells at: 2)
+]
+
+{ #category : #tests }
+TransactionLitmusTest >> testStoreBufferingOverRegionZeroNeverReadsBothInitialValues [
+	"§3.3, ADR-019 D.2, D.5, D.7 (WS-T2.2): store buffering over each region-0 storage, every
+	write a commit, read ordinarily and — each side's write and read one transaction — inside
+	transactions, which serializability forbids to read both initial values."
+	self regionZeroStorages do: [ :cells |
+		1 to: self regionZeroRounds do: [ :round |
+			self resetRegionZero.
+			self deny: (self storeBufferingOn: cells inside: false) = 0.
+			self resetRegionZero.
+			self deny: (self storeBufferingOn: cells inside: true) = 0 ] ]
+]
+
+{ #category : #tests }
+TransactionLitmusTest >> testMessagePassingOverRegionZeroNeverShowsTheFlagWithoutTheData [
+	"§3.3, §3.4, ADR-019 D.2, D.5, D.7 (WS-T2.2): data and flag published by one commit into
+	region 0, read ordinarily and inside a read-only attempt: never the flag without the data."
+	self regionZeroStorages do: [ :cells |
+		1 to: self regionZeroRounds do: [ :round |
+			| seen |
+			self resetRegionZero.
+			seen := self messagePassingOn: cells.
+			self assert: ((seen at: 1) = -1 or: [ (seen at: 1) = 42 ]).
+			self assert: ((seen at: 2) = -1 or: [ (seen at: 2) = 42 ]) ] ]
+]
+
+{ #category : #tests }
+TransactionLitmusTest >> testIndependentReadsOverRegionZeroAgreeOnOneOrderOfTheCommits [
+	"§3.3, ADR-019 D.2, D.7 (WS-T2.2): two commits into two region-0 locations, read in opposite
+	orders ordinarily and inside a read-only attempt: the readers never disagree on their order."
+	self regionZeroStorages do: [ :cells |
+		1 to: self regionZeroRounds do: [ :round |
+			| seen |
+			self resetRegionZero.
+			seen := self independentReadsOn: cells.
+			self deny: (seen first = 2 and: [ seen last = 2 ]) ] ]
 ]

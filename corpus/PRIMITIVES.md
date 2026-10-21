@@ -66,14 +66,17 @@ Conventions:
   attempt's send calls instead of the first — `instVarAtPut`, `basicAtPut`, `contextTempAtPut`
   and the builder's `stringBuilderNextPut` and `stringBuilderNextPutAll` store through the
   attempt's undo log (an owned object older than the attempt is logged before the store, the
-  attempt's own allocations are written in place, a region-0 store is refused with
-  `TransactionEffectError` until WS-T2.2), `sharedAt` and `sharedAtPut` go through TL2 (WS-T1.2),
+  attempt's own allocations are written in place; a region-0 object, shared storage, is read and
+  written through the attempt's TL2 since WS-T2.2, the builder's in-place append into a region-0
+  buffer refused with `TransactionEffectError`), `sharedAt` and `sharedAtPut` go through TL2
+  (WS-T1.2),
   and since WS-T1.3 `processName`, `processPriority` and `processIsTerminated` refuse another
   process's receiver (H.1), `exceptionOuter` refuses an exception whose handler lies below the
   attempt's boundary (L.1), and `afterCommit` registers its block (H.4). Since WS-T1.4 (C.11)
   `instVarAt` and `basicAt` read in the attempt's mode, `exceptionSignal` stores the signal
-  context through it (undo-logged for an exception older than the attempt, refused for a
-  region-0 one until WS-T2.2), `globalAt` reads a `var` binding through it, and `valueComplete`
+  context through it (undo-logged for an exception older than the attempt, buffered for the
+  commit for a region-0 one since WS-T2.2), `globalAt` reads a `var` binding through it (under the
+  binding's own orec since WS-T2.2, ADR-019 D.1), and `valueComplete`
   refuses construction storage older than the attempt. Every other row runs as outside, ordinary
   execution calling the first function with no transaction test.
 
@@ -217,7 +220,7 @@ above every other number; `==` compares representations (`1 == 1.0` false).
 |---|---|---|---|---|
 | `handlerMarker` | `BlockClosure >> on: exceptionSelector do: handlerBlock` | Never succeeds. Marks the method so that its activations are handler frames: `exceptionSignal` reads `exceptionSelector` (argument 1) and `handlerBlock` (argument 2) from the frame. | always | pure |
 | `unwindMarker` | `BlockClosure >> ensure: aBlock`, `ifCurtailed: aBlock` | Never succeeds. Marks the method so that the unwinder, when discarding the frame before its normal completion, evaluates argument 1 once (and marks the frame done so a later normal completion cannot run it again); `ifCurtailed:` frames run it only on unwind. Unwinding happens for non-local return, `exceptionReturn`/`exceptionRetry`, cancellation and termination (§8.3). | always | pure |
-| `exceptionSignal` | `Exception >> signal` | Signals `OwnershipError` at the send, with no context recorded and no handler searched, when the process may not write the receiver (another principal's exception). Otherwise records the signalling activation in `signalContext` — inside a transaction through the attempt's mode: undo-logged for an exception older than the attempt, so an abort restores it, refused with `TransactionEffectError` for a region-0 exception until WS-T2.2 (ADR-019 C.11, §17.4) —, searches the current process's handler frames outward from it for one whose `exceptionSelector handles: self` (an ordinary send; ExceptionSet works), skipping frames already active for this exception, records the handler frame in protected per-exception state and runs `handlerBlock` (`cull:` semantics, 0 or 1 argument) above the signal context under a runtime continuation frame. Normal completion of the handler behaves as `exceptionReturn` with its value; `exceptionResume` makes the primitive answer the resumption value. | no handler accepts (the body then sends `defaultAction`) | (that of the handler) |
+| `exceptionSignal` | `Exception >> signal` | Signals `OwnershipError` at the send, with no context recorded and no handler searched, when the process may not write the receiver (another principal's exception). Otherwise records the signalling activation in `signalContext` — inside a transaction through the attempt's mode: undo-logged for an exception older than the attempt, so an abort restores it; for a region-0 exception buffered for the commit since WS-T2.2, its orec a stripe (ADR-019 C.11, D.7, §17.4) —, searches the current process's handler frames outward from it for one whose `exceptionSelector handles: self` (an ordinary send; ExceptionSet works), skipping frames already active for this exception, records the handler frame in protected per-exception state and runs `handlerBlock` (`cull:` semantics, 0 or 1 argument) above the signal context under a runtime continuation frame. Normal completion of the handler behaves as `exceptionReturn` with its value; `exceptionResume` makes the primitive answer the resumption value. | no handler accepts (the body then sends `defaultAction`) | (that of the handler) |
 | `exceptionReturn` | `Exception >> return: anObject` | Unwinds from the current activation down to the active handler's `on:do:` frame, running marked frames, and returns `anObject` from that frame. | no active handler for the receiver | process state |
 | `exceptionRetry` | `Exception >> retry` | Unwinds to the active handler's `on:do:` frame and re-evaluates its receiver block with the handler re-established. | no active handler | process state |
 | `exceptionRetryUsing` | `Exception >> retryUsing: aBlock` | As `exceptionRetry`, evaluating `aBlock` in place of the protected block. | no active handler | process state |

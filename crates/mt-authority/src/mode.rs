@@ -13,32 +13,35 @@
 //! - [`AccessMode::write_owned`]: owner-only storage the barrier admitted a write of is about to
 //!   change. `Plain` does nothing; `InAttempt` appends the unit's old contents to the attempt's
 //!   undo log before the store, unless the attempt allocated the object (C.2).
-//! - [`AccessMode::read_shared`]: a read of a shared location — a `SharedStorage` cell, a
-//!   region-0 object's slot. `Plain` runs the ordinary protocol (D.2); `InAttempt` TL2's
-//!   transactional read (D.3).
+//! - [`AccessMode::read_shared`]: a read of a shared location — a `SharedStorage` cell, a `var`
+//!   binding's `VALUE`, a region-0 object's slot, a class-side `var` slot. `Plain` runs the
+//!   ordinary protocol (D.2); `InAttempt` TL2's transactional read (D.3).
 //! - [`AccessMode::write_shared`]: a write of a shared location, the value validated and the
 //!   authority checked by the caller. `Plain` writes it (D.2); `InAttempt` buffers it (D.4).
+//! - [`AccessMode::read_shared_unit`] and [`AccessMode::write_shared_unit`]: the same for the
+//!   64-bit units of a shared byte or word object (D.1), which hold no reference.
 //!
 //! Owned reads are the same plain loads in both modes, and the barrier makes them itself.
 //!
-//! **Plain keeps today's behaviour** (slice M5.0): its owned-write hook is empty, a cell is the
-//! versioned cell of `crate::shared` (`read_cell`, `write_cell`), and a slot of region 0 is one
-//! sequentially consistent load or store, as before. Its shared bodies live in `crate::shared`
-//! ([`crate::shared::plain_read`], [`crate::shared::plain_write`]), which WS-T2 owns: WS-T2.2
-//! brings region 0 and `var` bindings under their orecs there without editing the barrier. `Plain`
-//! holds no reference to an attempt, so no ordinary access can test one.
+//! **`Plain`** (slice M5.0; WS-T2.2): its owned-write hook is empty, and every shared location
+//! runs the versioned protocol over its orec — a cell's inline orec (`crate::shared::read_cell`,
+//! `write_cell`), a `var` binding's own `OREC`, the session's stripe of a region-0 object's slot,
+//! of a class-side `var` slot and of a byte or word object's unit (D.1, D.2, D.7). Its bodies live
+//! in `crate::shared` ([`crate::shared::plain_read`], [`crate::shared::plain_write`],
+//! [`crate::shared::plain_read_unit`], [`crate::shared::plain_write_unit`]), which WS-T2 owns.
+//! `Plain` holds no reference to an attempt, so no ordinary access can test one.
 //!
-//! **The attempt's mode in round 1** (slices WS-T1.1, WS-T1.2, WS-T1.4): its owned-write hook
-//! undo-logs; a `SharedStorage` cell is read and written through TL2 ([`crate::tm::Tx::read`] and
-//! [`crate::tm::Tx::write`], WS-T1.2), whose [`ModeFault::Conflict`] retries the attempt; a
-//! region-0 slot is read through `Tx::read` too — the attempt's own redo first, otherwise one
-//! sequentially consistent load, untracked — and its write is refused before effect with
-//! `AccessFault::TransactionEffect` until WS-T2.2, but for an object the attempt allocated
-//! itself.
+//! **The attempt's mode** (slices WS-T1.1, WS-T1.2, WS-T1.4, WS-T2.2): its owned-write hook
+//! undo-logs; every shared location is read and written through TL2 ([`crate::tm::Tx::read`],
+//! [`crate::tm::Tx::write`] and their unit forms), whose [`ModeFault::Conflict`] retries the
+//! attempt — `SharedStorage` cells since WS-T1.2, region 0's bindings, slots and units since
+//! WS-T2.2 —, but for an object the attempt allocated itself, which it reads and writes in place
+//! (J.7).
 //!
 //! **The trusted accessors** (`crate::read_slot_trusted` and its kin) bypass the mode; ADR-019
 //! C.11 holds their callers to it (the barrier's module documentation): a shared location is read
-//! with `crate::read_shared_slot_trusted`, which calls [`AccessMode::read_shared`], and a store on
+//! with `crate::read_shared_slot_trusted` (a binding's `VALUE` with `crate::read_binding_trusted`),
+//! which calls [`AccessMode::read_shared`], and a store on
 //! the program's behalf into owner-only storage with `crate::write_owned_slot_trusted`, which
 //! calls [`AccessMode::write_owned`] first.
 
@@ -59,7 +62,8 @@ pub enum ModeFault {
     Cell(CellError),
     /// The access is refused before effect with this fault: inside an attempt, `AccessSuspended`
     /// under a suspending ordinary grant (`AccessFault::Suspended`, I.3), or a staged limitation
-    /// of round 1 (`AccessFault::TransactionEffect`: region-0 writes until WS-T2.2, R).
+    /// (`AccessFault::TransactionEffect`: a runtime store into region 0 on the program's behalf
+    /// that cannot be buffered; round 1 refused every region-0 write, R).
     Access(AccessFault),
     /// The attempt must retry (B.6): internal conflict recovery, never an application exception
     /// (§16.5). Only an attempt's mode answers it. Its callers hand it to the attempt's retry
@@ -92,6 +96,30 @@ pub trait AccessMode {
         heap: &Heap,
         location: Location,
         value: Oop,
+    ) -> Result<(), ModeFault>;
+
+    /// The 64-bit unit at the shared `location` — `Location::Slot { object, slot: unit }` of a
+    /// byte or word object, a region-0 one since WS-T2.2 — one linearizable event (D.1: byte and
+    /// word objects stripe by their units; D.2, D.3). A byte is the unit's byte `index % 8`,
+    /// little-endian.
+    fn read_shared_unit(
+        &mut self,
+        tables: &SharedTables,
+        heap: &Heap,
+        location: Location,
+    ) -> Result<u64, ModeFault>;
+
+    /// Writes the bits of `bits` that `mask` selects into the 64-bit unit at the shared
+    /// `location` of a byte or word object (D.1, D.2, D.4): a byte write selects its byte, a word
+    /// write the whole unit; the unit's other bits are kept. The caller checked the authority
+    /// first; bytes and words hold no reference, so nothing is validated for sharing.
+    fn write_shared_unit(
+        &mut self,
+        tables: &SharedTables,
+        heap: &Heap,
+        location: Location,
+        mask: u64,
+        bits: u64,
     ) -> Result<(), ModeFault>;
 }
 
@@ -126,5 +154,27 @@ impl AccessMode for Plain {
         value: Oop,
     ) -> Result<(), ModeFault> {
         crate::shared::plain_write(tables, heap, location, value)
+    }
+
+    #[inline(always)]
+    fn read_shared_unit(
+        &mut self,
+        tables: &SharedTables,
+        heap: &Heap,
+        location: Location,
+    ) -> Result<u64, ModeFault> {
+        crate::shared::plain_read_unit(tables, heap, location)
+    }
+
+    #[inline(always)]
+    fn write_shared_unit(
+        &mut self,
+        tables: &SharedTables,
+        heap: &Heap,
+        location: Location,
+        mask: u64,
+        bits: u64,
+    ) -> Result<(), ModeFault> {
+        crate::shared::plain_write_unit(tables, heap, location, mask, bits)
     }
 }

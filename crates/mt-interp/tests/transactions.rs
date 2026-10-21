@@ -1122,17 +1122,18 @@ fn census_of(s: &Session, pid: Pid) -> mt_process::attempt::Census {
 
 #[test]
 fn global_at_reads_a_var_binding_through_the_attempts_mode() {
-    // ADR-019 C.11 (WS-T1.4; §16.3, §3.4): `Smalltalk at:` (`globalAt`) reads a `var` binding's
-    // VALUE through the mode — its attempt instantiation inside a transaction, `Plain`'s
-    // ordinary protocol outside — and a sealed binding with a plain load (immutable, C.9). Round
-    // 1's mode reads region 0 with one sequentially consistent load the TM does not record yet
-    // (ADR-019 R): the attempt's census counts it among its untracked reads, which WS-T2.2 turns
-    // into a read-set entry of the binding (`reads.bindings`). The same code over the sealed
-    // global counts one read fewer: exactly the binding's.
+    // ADR-019 C.11, D.1, D.7 (WS-T1.4, WS-T2.2; §16.3, §3.4): `Smalltalk at:` (`globalAt`) reads
+    // a `var` binding's VALUE through the mode — its attempt instantiation inside a transaction,
+    // `Plain`'s versioned protocol outside — under the binding's own OREC, and a sealed binding
+    // with a plain load (immutable, C.9). Inside the attempt the read of the var binding is a
+    // read-set entry of the binding (`reads.bindings`); the same code over the sealed global
+    // records one binding fewer: exactly the var binding's. (The doit's own global references
+    // — `Transaction`, `Smalltalk`, `Checkpoint` — are unsealed bindings of this pre-boot image,
+    // recorded alike in both runs.)
     let mut s = Session::open(1);
     bind_var_and_sealed_globals(&mut s);
     assert_eq!(s.int("Smalltalk at: #T14VarGlobal"), 41, "outside: Plain");
-    let mut untracked = Vec::new();
+    let mut bindings = Vec::new();
     for (name, value) in [("T14VarGlobal", 41), ("T14SealedGlobal", 42)] {
         // A checkpoint name of its own: `Checkpoint await:` returns once a name was reached.
         let holder = s.admit(&format!(
@@ -1145,53 +1146,73 @@ fn global_at_reads_a_var_binding_through_the_attempts_mode() {
             s.transcript.lock().unwrap()
         );
         let census = census_of(&s, holder);
-        assert_eq!(census.reads.bindings, 0, "untracked until WS-T2.2");
-        untracked.push(census.untracked_reads);
+        assert_eq!(census.reads.cells, 0, "{name}");
+        bindings.push(census.reads.bindings);
         let go = s.admit(&format!("Checkpoint reach: #t14read{name}. 0"));
         assert_eq!(s.run(go), Run::Done(int(0)));
         assert_eq!(s.run(holder), Run::Done(int(value)), "{name}");
     }
     assert_eq!(
-        untracked[0],
-        untracked[1] + 1,
-        "the var binding's read went through the attempt's mode: {untracked:?}"
+        bindings[0],
+        bindings[1] + 1,
+        "the var binding's read is a read-set entry of the binding: {bindings:?}"
     );
-    // The attempt's own write of the var binding is round 1's refusal before effect (ADR-019
-    // R); WS-T2.2 lets it happen (`global_at_sees_the_attempts_own_write_of_a_var_binding`).
+    // The attempt's own write of the var binding commits
+    // (`global_at_sees_the_attempts_own_write_of_a_var_binding` holds it before the commit).
     assert_eq!(
-        s.int(
-            "([ Transaction atomic: [ T14VarGlobal := 5 ] ] \
-               on: TransactionEffectError do: [ :e | e messageText ]) \
-             ifNotNil: [ :text | (text includesSubstring: 'WS-T2.2') ifTrue: [ 1 ] ifFalse: [ 2 ] ]"
-        ),
-        1
+        s.int("Transaction atomic: [ T14VarGlobal := 5 ]. Smalltalk at: #T14VarGlobal"),
+        5
     );
-    assert_eq!(s.int("Smalltalk at: #T14VarGlobal"), 41, "unchanged");
     assert_eq!(s.int("T14VarGlobal := 6. Smalltalk at: #T14VarGlobal"), 6);
     assert_eq!(s.heap.open_attempt(), None);
     assert_eq!(s.collect(), 0);
 }
 
 #[test]
-#[ignore = "needs WS-T2.2 (ADR-019 R): region-0 writes inside attempts are refused in round 1"]
 fn global_at_sees_the_attempts_own_write_of_a_var_binding() {
-    // ADR-019 C.11 (§16.3): inside a transaction `Smalltalk at:` of a `var` binding sees the
-    // attempt's own write — its redo first — and records the read in the read set; an abort
-    // leaves the committed value, a commit publishes the write. Round 1 refuses the write; the
-    // read already goes through the mode (`global_at_reads_a_var_binding_through_the_attempts_mode`).
+    // ADR-019 C.11, D.3–D.5 (§16.3): inside a transaction `Smalltalk at:` of a `var` binding sees
+    // the attempt's own write — its redo first —; the write is a redo entry that touches no orec
+    // before the commit, which publishes it under the binding's OREC at a new version; an abort
+    // leaves the committed value.
     let mut s = Session::open(1);
     bind_var_and_sealed_globals(&mut s);
+    let binding_of = |s: &Session| {
+        s.interp
+            .global_binding(&s.heap, "T14VarGlobal")
+            .expect("bound")
+    };
+    let orec_before = s
+        .heap
+        .slot(binding_of(&s), mt_core::layout::global_binding::OREC);
     let holder = s.admit(
-        "Transaction atomic: [ | v | T14VarGlobal := 5. v := Smalltalk at: #T14VarGlobal. \
-         Checkpoint await: #t14own. v ]",
+        "Transaction atomic: [ | v w | v := T14VarGlobal. T14VarGlobal := v - 36. \
+         w := Smalltalk at: #T14VarGlobal. Checkpoint await: #t14own. w ]",
     );
     assert!(matches!(s.run(holder), Run::Deadlock(_)));
     let census = census_of(&s, holder);
-    assert_eq!((census.reads.bindings, census.redo.slots), (1, 1));
+    assert_eq!(census.redo.slots, 1, "{census:?}");
+    assert_eq!(
+        s.heap
+            .slot(binding_of(&s), mt_core::layout::global_binding::VALUE),
+        int(41),
+        "nothing published before the commit"
+    );
+    assert_eq!(
+        s.heap
+            .slot(binding_of(&s), mt_core::layout::global_binding::OREC),
+        orec_before,
+        "no orec touched before the commit"
+    );
     let go = s.admit("Checkpoint reach: #t14own. 0");
     assert_eq!(s.run(go), Run::Done(int(0)));
     assert_eq!(s.run(holder), Run::Done(int(5)), "its own write");
     assert_eq!(s.int("Smalltalk at: #T14VarGlobal"), 5, "committed");
+    assert_ne!(
+        s.heap
+            .slot(binding_of(&s), mt_core::layout::global_binding::OREC),
+        orec_before,
+        "the commit released the binding's orec at a new version"
+    );
     assert_eq!(
         s.int(
             "[ Transaction atomic: [ T14VarGlobal := 7. (Smalltalk at: #T14VarGlobal) = 7 \
@@ -1200,6 +1221,8 @@ fn global_at_sees_the_attempts_own_write_of_a_var_binding() {
         5,
         "an abort publishes nothing"
     );
+    assert_eq!(s.heap.open_attempt(), None);
+    assert_eq!(s.collect(), 0);
 }
 
 #[test]
@@ -1238,6 +1261,84 @@ fn an_older_exceptions_signal_context_is_restored_by_an_abort() {
         "{}",
         s.transcript.lock().unwrap()
     );
+    assert_eq!(s.heap.open_attempt(), None);
+    assert_eq!(s.collect(), 0);
+}
+
+#[test]
+fn a_region_zero_exceptions_signal_context_is_buffered_for_the_commit() {
+    // ADR-019 C.11, D.4, D.7 (WS-T2.2; §17.4, §19.5): a region-0 exception — one the boot process
+    // left in the image — is shared storage, so signalling it inside a transaction writes its
+    // `signalContext` into the attempt's redo buffer (round 1 refused the signal before effect):
+    // held inside, the census shows the redo entry and the field unchanged in the heap; the
+    // commit publishes the attempt's context, an abort publishes nothing, and no collection
+    // clears a reference into a discarded chunk.
+    let mut s = Session::open(1);
+    assert_eq!(s.int("Smalltalk at: #T22SharedError put: nil. 0"), 0);
+    let pid = s.admit("Error new");
+    let error = match s.run(pid) {
+        Run::Done(error) => error,
+        other => panic!("{other:?}"),
+    };
+    // The test plays the boot process: the exception in region 0, bound to the global (nothing
+    // allocates before the binding roots it).
+    s.heap
+        .set_tag(error, mt_core::Tag(mt_core::layout::IMAGE_SHARED_TAG));
+    let binding = s
+        .interp
+        .global_binding(&s.heap, "T22SharedError")
+        .expect("bound");
+    s.heap
+        .set_slot(binding, mt_core::layout::global_binding::VALUE, error);
+    let context_of = |s: &Session| {
+        let binding = s
+            .interp
+            .global_binding(&s.heap, "T22SharedError")
+            .expect("bound");
+        let error = s.heap.slot(binding, mt_core::layout::global_binding::VALUE);
+        s.heap
+            .slot(error, mt_core::layout::exception_object::SIGNAL_CONTEXT)
+    };
+    let before = context_of(&s);
+    let holder = s.admit(
+        "Transaction atomic: [ \
+             [ T22SharedError signal ] on: Error do: [ :e | e return: nil ]. \
+             Checkpoint await: #t22signalled. \
+             T22SharedError signalContext isNil ifTrue: [ 0 ] ifFalse: [ 1 ] ]",
+    );
+    assert!(matches!(s.run(holder), Run::Deadlock(_)));
+    let census = census_of(&s, holder);
+    assert_eq!(
+        census.redo.slots, 1,
+        "the signalContext buffered: {census:?}"
+    );
+    assert_eq!(census.undo_slots, 0, "not undo-logged: {census:?}");
+    assert_eq!(
+        context_of(&s),
+        before,
+        "nothing published before the commit"
+    );
+    let go = s.admit("Checkpoint reach: #t22signalled. 0");
+    assert_eq!(s.run(go), Run::Done(int(0)));
+    assert_eq!(
+        s.run(holder),
+        Run::Done(int(1)),
+        "the attempt reads its own write: {}",
+        s.transcript.lock().unwrap()
+    );
+    let committed = context_of(&s);
+    assert!(
+        committed.is_reference() && committed != before,
+        "the commit published the context"
+    );
+    assert_eq!(
+        s.int(
+            "[ Transaction atomic: [ [ T22SharedError signal ] on: Error do: [ :e | e return: nil ]. \
+               1 / 0 ] ] on: ZeroDivide do: [ :e | e return: nil ]. 0"
+        ),
+        0
+    );
+    assert_eq!(context_of(&s), committed, "an abort publishes nothing");
     assert_eq!(s.heap.open_attempt(), None);
     assert_eq!(s.collect(), 0);
 }

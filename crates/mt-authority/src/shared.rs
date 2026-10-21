@@ -35,12 +35,25 @@
 //! only after they have all passed, so a failed write leaves the cell unchanged (§4.14.2).
 //!
 //! **The bodies of `mode::Plain`'s shared accesses** (slice M5.0; ADR-019 A.5, C.1, D.2) are
-//! [`plain_read`] and [`plain_write`]: the barrier and the shared primitives reach a shared
-//! location through the mode, and the mode's ordinary bodies are here, so that WS-T2 brings
-//! region 0 and `var` bindings under their orecs (WS-T2.2) without editing the barrier. As built
-//! they are today's protocol: a cell is the versioned cell, a slot of region 0 one sequentially
-//! consistent load or store. [`Orec::to_word`] and [`Orec::from_word`] give the encoding of an
-//! orec kept outside the heap (`crate::orecs::StripeTable`, D.1).
+//! [`plain_read`] and [`plain_write`], and for the 64-bit units of byte and word objects
+//! [`plain_read_unit`] and [`plain_write_unit`]: the barrier and the shared primitives reach a
+//! shared location through the mode, and the mode's ordinary bodies are here.
+//!
+//! **Region 0 under its orecs** (slice WS-T2.2; ADR-019 D.1, D.2, D.7; §3.3–3.4, §3.4.1, §4.9.1):
+//! every shared location runs the cell's protocol over its orec — read: the orec, a wait while it
+//! is held, the value, the orec again, a repetition on a change; write: CAS `Unlocked(v)` to
+//! `TxLocked(0)`, store, release `Unlocked(max(GVC, v) + 1)` without ticking — and the orec is
+//! where D.1 puts it: a cell's inline beside its value, a `var` binding's `VALUE` under the
+//! binding's own `OREC` slot (`Location::Binding`, D.1's fallback, layout version 7), and every
+//! other shared location — a slot of a region-0 object (`#globals` instances, objects the boot
+//! process allocated), a class-side `var` slot of a class object, the 64-bit units of a region-0
+//! byte or word object — under a stripe of the session's table (`crate::orecs::StripeTable`) at
+//! `mix(identity hash, unit)`. [`Orec::to_word`] and [`Orec::from_word`] give the encoding of a
+//! stripe; `OrecAt` is the one interface the protocol uses over both kinds of orec, so that a
+//! read, a write and a commit treat cells, bindings and stripes alike. A stripe is shared by
+//! unrelated locations, which costs a brief wait or a false conflict (§16.7.1), never a lost
+//! update: every location has exactly one orec. Shared regions' objects (WS-A9.4) take the same
+//! stripes.
 //!
 //! **An exclusive grant's return** releases every cell at `Unlocked(max(GVC, saved) + 1)`
 //! ([`return_exclusive`]; ADR-019 D.3, amending ADR-018 B.5's `saved + 1`): reading the clock
@@ -51,10 +64,11 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use mt_core::Oop;
-use mt_core::layout::shared_storage_object as so;
+use mt_core::layout::{global_binding, shared_storage_object as so};
 use mt_heap::{Heap, SharedHeap};
 
 use crate::mode::ModeFault;
+use crate::orecs::StripeTable;
 use crate::shared_tables::SharedTables;
 use crate::tm::Location;
 
@@ -356,46 +370,412 @@ pub fn write_cell(heap: &Heap, storage: Oop, i: usize, value: Oop) -> Result<u64
     Ok(version)
 }
 
-/// `mode::Plain`'s read of a shared location (ADR-019 C.1, D.2), as built: a cell is the
-/// versioned-cell read ([`read_cell`]); a slot is one sequentially consistent load — region 0's
-/// access since M2 (§3.3–3.4, ADR-015 §1) — until WS-T2.2 brings region-0 slots under the stripe
-/// table and a `var` binding's `VALUE` under the binding's own orec (D.1, D.7). The barrier calls
-/// it for region 0 after its dispatch admitted the read, with the slot index checked.
+// ─────────────── region 0's locations under their orecs (ADR-019 D.1, D.2, D.7) ───────────────
+
+/// Whether `binding` has the layout of a binding object since layout version 7
+/// (`mt_core::layout::global_binding`: `KEY`, `VALUE`, then the inline `OREC` of `VALUE`).
+#[inline]
+pub fn binding_ok(heap: &SharedHeap, binding: Oop) -> bool {
+    binding.is_reference()
+        && heap.format(binding).holds_oops()
+        && heap.len(binding) >= global_binding::SLOT_COUNT
+}
+
+/// Whether `object` has pointer slot `slot`.
+pub(crate) fn pointer_slot_ok(heap: &SharedHeap, object: Oop, slot: usize) -> bool {
+    object.is_reference() && heap.format(object).holds_oops() && slot < heap.len(object)
+}
+
+/// Whether `object` is a byte or word object with the 64-bit unit `unit` (D.1: such objects
+/// stripe by their units).
+pub(crate) fn unit_ok(heap: &SharedHeap, object: Oop, unit: usize) -> bool {
+    object.is_reference() && heap.units(object).is_some_and(|units| unit < units)
+}
+
+/// Where the orec of a shared location lives (ADR-019 D.1): inline in the heap — a cell's, a
+/// `var` binding's `OREC`, a SmallInteger in the object's word — or in a stripe of the session's
+/// table, which every other shared location shares by `mix(identity hash, unit)`. Every operation
+/// on it is sequentially consistent (D.2), so the stripes and the inline orecs take part in one
+/// total order. Both hold the word itself, found once per access ([`SharedHeap::pointer_body`]),
+/// so an access loads its orec twice and its value once without locating the object again.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum OrecAt<'t> {
+    /// The word of an inline orec, whose SmallInteger is the orec ([`Orec::to_oop`]).
+    Inline(&'t AtomicU64),
+    /// Stripe `index` of the session's table (`crate::orecs::StripeTable`), whose word is the
+    /// orec ([`Orec::to_word`]).
+    Stripe {
+        /// The stripe's word.
+        orec: &'t AtomicU64,
+        /// Its index in the table, what a read-set entry records (no oop, D.1).
+        index: u32,
+    },
+}
+
+impl OrecAt<'_> {
+    /// The orec, one SeqCst load; `None` for a word that is no state word.
+    #[inline]
+    pub(crate) fn load(self) -> Option<Orec> {
+        match self {
+            OrecAt::Inline(word) => Orec::from_oop(Oop::from_raw(word.load(Ordering::SeqCst))),
+            OrecAt::Stripe { orec, .. } => Orec::from_word(orec.load(Ordering::SeqCst)),
+        }
+    }
+
+    /// Takes the orec from `current` to `new` in one SeqCst compare-exchange; whether it took.
+    #[inline]
+    pub(crate) fn compare_exchange(self, current: Orec, new: Orec) -> bool {
+        let (word, current, new) = match self {
+            OrecAt::Inline(word) => (word, current.to_oop().raw(), new.to_oop().raw()),
+            OrecAt::Stripe { orec, .. } => (orec, current.to_word(), new.to_word()),
+        };
+        word.compare_exchange(current, new, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    /// Stores `orec`, SeqCst: a release.
+    #[inline]
+    pub(crate) fn store(self, orec: Orec) {
+        match self {
+            OrecAt::Inline(word) => word.store(orec.to_oop().raw(), Ordering::SeqCst),
+            OrecAt::Stripe { orec: word, .. } => word.store(orec.to_word(), Ordering::SeqCst),
+        }
+    }
+
+    /// The stripe's index, or `None` for an inline orec.
+    #[inline]
+    pub(crate) fn stripe(self) -> Option<u32> {
+        match self {
+            OrecAt::Stripe { index, .. } => Some(index),
+            OrecAt::Inline(_) => None,
+        }
+    }
+}
+
+/// The stripe of unit `unit` of the object whose identity hash is `ident_hash`, in the session's
+/// table (D.1): `mix(identity hash, unit)` modulo its size. The identity hash is
+/// address-independent (ADR-001), so the stripe survives collections.
+#[inline]
+pub(crate) fn stripe_at(stripes: &StripeTable, ident_hash: u32, unit: usize) -> OrecAt<'_> {
+    let index = stripes.index_of(ident_hash, unit);
+    OrecAt::Stripe {
+        orec: stripes.orec(index),
+        index: index as u32,
+    }
+}
+
+/// The stripe of unit `unit` of `object` (see [`stripe_at`]).
+#[inline]
+pub(crate) fn stripe_of<'t>(
+    stripes: &'t StripeTable,
+    heap: &SharedHeap,
+    object: Oop,
+    unit: usize,
+) -> OrecAt<'t> {
+    stripe_at(stripes, heap.ident_hash(object), unit)
+}
+
+/// The inline orec of `location` — a cell's, a binding's `OREC` — or `None` for a striped one
+/// or a location outside its object (D.1).
+#[inline]
+pub(crate) fn inline_orec(heap: &SharedHeap, location: Location) -> Option<OrecAt<'_>> {
+    let (object, slot) = match location {
+        Location::Cell { storage, index } => (storage, so::orec_slot(index)),
+        Location::Binding { binding } => (binding, global_binding::OREC),
+        Location::Slot { .. } => return None,
+    };
+    heap.pointer_body(object)?
+        .slots
+        .get(slot)
+        .map(OrecAt::Inline)
+}
+
+/// The versioned read of D.2 over `orec` (D.3 step 2): load the orec, wait while it is held,
+/// read with `load`, reload the orec, and repeat on a change. `Granted` is a cell's alone (an
+/// exclusive borrow, reached only by its holder): over a binding's orec or a stripe, which have
+/// no `Granted` state (D.3), it is a corrupt word. Answers the value with the version it was read
+/// at, `None` for a `Granted` cell.
+#[inline]
+fn load_versioned<T>(
+    heap: &SharedHeap,
+    orec: OrecAt<'_>,
+    granted: bool,
+    load: impl Fn() -> T,
+) -> Result<(T, Option<u64>), CellError> {
+    let mut waits = 0u32;
+    loop {
+        let before = orec.load().ok_or(CellError::Corrupt)?;
+        let version = match before {
+            Orec::TxLocked(_) => {
+                wait_for_hold(heap, &mut waits)?;
+                continue;
+            }
+            Orec::Unlocked(v) => Some(v),
+            Orec::Granted(_) if granted => None,
+            Orec::Granted(_) => return Err(CellError::Corrupt),
+        };
+        let value = load();
+        if orec.load() == Some(before) {
+            return Ok((value, version));
+        }
+        // A writer took and released the orec in between: contention.
+        wait_for_hold(heap, &mut waits)?;
+    }
+}
+
+/// What one versioned read of a pointer-valued location found ([`load_location`]): the value,
+/// the version it was read at (`None`: a `Granted` cell, the exclusive holder's), and the stripe
+/// it was validated against, for a slot.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LocationRead {
+    /// The value.
+    pub(crate) value: Oop,
+    /// The version both orec loads found, or `None` for a `Granted` cell.
+    pub(crate) version: Option<u64>,
+    /// The stripe's index, for a slot.
+    pub(crate) stripe: Option<u32>,
+}
+
+/// The versioned read of a pointer-valued shared location (ADR-019 D.2, D.3 step 2): a cell
+/// under its inline orec ([`load_cell`]), a binding's `VALUE` under its `OREC`, a pointer slot
+/// under its stripe — the object located once, its words loaded SeqCst. One linearizable event.
+/// A location outside its object is `Bounds`.
+pub(crate) fn load_location(
+    tables: &SharedTables,
+    heap: &SharedHeap,
+    location: Location,
+) -> Result<LocationRead, CellError> {
+    match location {
+        Location::Cell { storage, index } => {
+            let (value, version) = match load_cell(heap, storage, index)? {
+                CellRead::Versioned { value, version } => (value, Some(version)),
+                CellRead::Granted { value } => (value, None),
+            };
+            Ok(LocationRead {
+                value,
+                version,
+                stripe: None,
+            })
+        }
+        Location::Binding { binding } => {
+            let body = heap
+                .pointer_body(binding)
+                .filter(|body| body.slots.len() >= global_binding::SLOT_COUNT)
+                .ok_or(CellError::Bounds)?;
+            let value = &body.slots[global_binding::VALUE];
+            let orec = OrecAt::Inline(&body.slots[global_binding::OREC]);
+            let (value, version) = load_versioned(heap, orec, false, || {
+                Oop::from_raw(value.load(Ordering::SeqCst))
+            })?;
+            Ok(LocationRead {
+                value,
+                version,
+                stripe: None,
+            })
+        }
+        Location::Slot { object, slot } => {
+            let body = heap
+                .pointer_body(object)
+                .filter(|body| slot < body.slots.len())
+                .ok_or(CellError::Bounds)?;
+            let value = &body.slots[slot];
+            let orec = stripe_at(tables.stripes(), body.ident_hash, slot);
+            let (value, version) = load_versioned(heap, orec, false, || {
+                Oop::from_raw(value.load(Ordering::SeqCst))
+            })?;
+            Ok(LocationRead {
+                value,
+                version,
+                stripe: orec.stripe(),
+            })
+        }
+    }
+}
+
+/// The versioned read of the 64-bit unit `unit` of a shared byte or word object (D.1, D.2):
+/// under the unit's stripe, the unit loaded whole (`SharedHeap::unit_seqcst`). Answers the unit,
+/// its version and the stripe's index. A location that is no unit of a byte or word object is
+/// `Bounds`.
+pub(crate) fn load_unit(
+    tables: &SharedTables,
+    heap: &SharedHeap,
+    location: Location,
+) -> Result<(u64, u64, u32), CellError> {
+    let Location::Slot { object, slot: unit } = location else {
+        return Err(CellError::Bounds);
+    };
+    if !unit_ok(heap, object, unit) {
+        return Err(CellError::Bounds);
+    }
+    let orec = stripe_of(tables.stripes(), heap, object, unit);
+    let (bits, version) = load_versioned(heap, orec, false, || heap.unit_seqcst(object, unit))?;
+    Ok((
+        bits,
+        version.ok_or(CellError::Corrupt)?,
+        orec.stripe().ok_or(CellError::Corrupt)?,
+    ))
+}
+
+/// D.2's ordinary write over `orec`, which is not a cell's (a binding's `OREC`, a stripe): CAS
+/// `Unlocked(v)` to `TxLocked(0)` — waiting for another writer's or a commit's hold (D.6) —, run
+/// `store`, read the clock and release `Unlocked(max(GVC, v) + 1)` without ticking it. Answers
+/// the new version. Neither has a `Granted` state, so meeting one is a corrupt word.
+fn write_versioned(
+    heap: &SharedHeap,
+    orec: OrecAt<'_>,
+    store: impl FnOnce(),
+) -> Result<u64, CellError> {
+    let locked = Orec::TxLocked(0);
+    let mut waits = 0u32;
+    let old = loop {
+        match orec.load().ok_or(CellError::Corrupt)? {
+            Orec::Unlocked(v) => {
+                if orec.compare_exchange(Orec::Unlocked(v), locked) {
+                    break v;
+                }
+                // Another writer claimed it first: contention.
+            }
+            Orec::TxLocked(_) => {}
+            Orec::Granted(_) => return Err(CellError::Corrupt),
+        }
+        wait_for_hold(heap, &mut waits)?;
+    };
+    // D.6: the hold allocates nothing; debug builds assert it.
+    #[cfg(debug_assertions)]
+    let zone = mt_core::no_alloc::NoAllocZone::enter();
+    store();
+    let clock = GVC.load(Ordering::SeqCst);
+    let version = clock.max(old) + 1;
+    orec.store(Orec::Unlocked(version));
+    #[cfg(debug_assertions)]
+    drop(zone);
+    Ok(version)
+}
+
+/// The ordinary write of a pointer-valued shared location (ADR-019 D.2): a cell through
+/// [`write_cell`] (its `STATE` check included), a binding's `VALUE` under its `OREC` and a pointer
+/// slot under its stripe through the same protocol — lock, store (SeqCst), release above the
+/// clock without ticking it. Answers the new version. The caller validated `value` for repeated
+/// sharing and checked the authority. A location outside its object is `Bounds`.
+pub(crate) fn write_location(
+    tables: &SharedTables,
+    heap: &Heap,
+    location: Location,
+    value: Oop,
+) -> Result<u64, CellError> {
+    match location {
+        Location::Cell { storage, index } => write_cell(heap, storage, index, value),
+        Location::Binding { binding } => {
+            let body = heap
+                .pointer_body(binding)
+                .filter(|body| body.slots.len() >= global_binding::SLOT_COUNT)
+                .ok_or(CellError::Bounds)?;
+            write_versioned(
+                heap,
+                OrecAt::Inline(&body.slots[global_binding::OREC]),
+                || heap.set_slot_seqcst(binding, global_binding::VALUE, value),
+            )
+        }
+        Location::Slot { object, slot } => {
+            let body = heap
+                .pointer_body(object)
+                .filter(|body| slot < body.slots.len())
+                .ok_or(CellError::Bounds)?;
+            // The table is reached before the hold (D.6: no allocation inside it).
+            let orec = stripe_at(tables.stripes(), body.ident_hash, slot);
+            write_versioned(heap, orec, || heap.set_slot_seqcst(object, slot, value))
+        }
+    }
+}
+
+/// The ordinary write of the bits of `bits` that `mask` selects into the 64-bit unit at
+/// `location` of a shared byte or word object (D.1, D.2): under the unit's stripe, one
+/// read-modify-write of its word (`SharedHeap::update_unit_seqcst`), so another writer's bytes of
+/// the unit are kept. Answers the new version.
+pub(crate) fn write_unit(
+    tables: &SharedTables,
+    heap: &Heap,
+    location: Location,
+    mask: u64,
+    bits: u64,
+) -> Result<u64, CellError> {
+    let Location::Slot { object, slot: unit } = location else {
+        return Err(CellError::Bounds);
+    };
+    if !unit_ok(heap, object, unit) {
+        return Err(CellError::Bounds);
+    }
+    let orec = stripe_of(tables.stripes(), heap, object, unit);
+    write_versioned(heap, orec, || {
+        heap.update_unit_seqcst(object, unit, mask, bits)
+    })
+}
+
+/// `mode::Plain`'s read of a shared location (ADR-019 C.1, D.2, D.7): one linearizable event
+/// under the location's orec — a cell's inline orec ([`read_cell`]), a `var` binding's `OREC`, a
+/// region-0 object's or class-side `var` slot's stripe (slice WS-T2.2). The barrier calls it for
+/// region 0 after its dispatch admitted the read, with the slot index checked, and so do the
+/// callers that hold a binding and the class-side path of the interpreter.
 #[inline]
 pub fn plain_read(
-    _tables: &SharedTables,
+    tables: &SharedTables,
     heap: &Heap,
     location: Location,
 ) -> Result<Oop, ModeFault> {
     match location {
-        Location::Cell { storage, index } => {
-            read_cell(heap, storage, index).map_err(ModeFault::Cell)
+        Location::Cell { storage, index } => read_cell(heap, storage, index),
+        Location::Binding { .. } | Location::Slot { .. } => {
+            load_location(tables, heap, location).map(|read| read.value)
         }
-        Location::Slot { object, slot } => Ok(heap.slot_seqcst(object, slot)),
     }
+    .map_err(ModeFault::Cell)
 }
 
-/// `mode::Plain`'s write of a shared location (ADR-019 C.1, D.2), as built: a cell is the
-/// versioned-cell write ([`write_cell`], its `STATE` check included); a slot is one sequentially
-/// consistent store, until WS-T2.2 (see [`plain_read`]). The caller validated `value` for
-/// repeated sharing and checked the authority (`shared_store_check`, the reference's mode, the
-/// storage's grants).
+/// `mode::Plain`'s write of a shared location (ADR-019 C.1, D.2, D.7): the versioned write under
+/// the location's orec — a cell's ([`write_cell`], its `STATE` check included), a `var`
+/// binding's `OREC`, a slot's stripe — CAS `Unlocked(v)` to `TxLocked(0)`, store, release
+/// `Unlocked(max(GVC, v) + 1)` without ticking the clock (slice WS-T2.2). The caller validated
+/// `value` for repeated sharing and checked the authority (`shared_store_check`, the reference's
+/// mode, the storage's grants).
 #[inline]
 pub fn plain_write(
-    _tables: &SharedTables,
+    tables: &SharedTables,
     heap: &Heap,
     location: Location,
     value: Oop,
 ) -> Result<(), ModeFault> {
-    match location {
-        Location::Cell { storage, index } => write_cell(heap, storage, index, value)
-            .map(drop)
-            .map_err(ModeFault::Cell),
-        Location::Slot { object, slot } => {
-            heap.set_slot_seqcst(object, slot, value);
-            Ok(())
-        }
-    }
+    write_location(tables, heap, location, value)
+        .map(drop)
+        .map_err(ModeFault::Cell)
+}
+
+/// `mode::Plain`'s read of the 64-bit unit at `location` of a shared byte or word object
+/// (ADR-019 D.1, D.2): one linearizable event under the unit's stripe (`load_unit`).
+#[inline]
+pub fn plain_read_unit(
+    tables: &SharedTables,
+    heap: &Heap,
+    location: Location,
+) -> Result<u64, ModeFault> {
+    load_unit(tables, heap, location)
+        .map(|(bits, _, _)| bits)
+        .map_err(ModeFault::Cell)
+}
+
+/// `mode::Plain`'s write of the bits `mask` selects into the 64-bit unit at `location` of a
+/// shared byte or word object (ADR-019 D.1, D.2): the versioned write under the unit's stripe
+/// (`write_unit`).
+#[inline]
+pub fn plain_write_unit(
+    tables: &SharedTables,
+    heap: &Heap,
+    location: Location,
+    mask: u64,
+    bits: u64,
+) -> Result<(), ModeFault> {
+    write_unit(tables, heap, location, mask, bits)
+        .map(drop)
+        .map_err(ModeFault::Cell)
 }
 
 /// Adds `delta` to the storage's `STATE` word with a compare-exchange loop (grants are accepted
@@ -612,9 +992,10 @@ mod tests {
     }
 
     #[test]
-    fn the_plain_mode_runs_todays_protocol() {
-        // ADR-019 C.1 (slice M5.0): a cell through the mode is the versioned cell, a slot one
-        // sequentially consistent access; refusals are the cell protocol's.
+    fn the_plain_mode_runs_the_versioned_protocol() {
+        // ADR-019 C.1, D.2 (slices M5.0, WS-T2.2): a cell through the mode is the versioned cell,
+        // a slot the versioned protocol under its stripe, which it advances without ticking the
+        // clock; refusals are the cell protocol's.
         use crate::mode::{AccessMode, Plain};
         let _clock = clock_lock();
         let mut heap = heap();
@@ -650,7 +1031,137 @@ mod tests {
         };
         assert_eq!(Plain.write_shared(&tables, &heap, slot, int(5)), Ok(()));
         assert_eq!(Plain.read_shared(&tables, &heap, slot), Ok(int(5)));
+        let stripes = tables.stripes();
+        let stripe = stripes.orec(stripes.index_of(heap.ident_hash(s), so::MANAGER));
+        assert_eq!(
+            Orec::from_word(stripe.load(Ordering::SeqCst)),
+            Some(Orec::Unlocked(clock + 1)),
+            "the stripe released above the clock"
+        );
+        assert_eq!(GVC.load(Ordering::SeqCst), clock, "no tick");
         assert_eq!(Plain.write_owned(&heap, slot), Ok(()), "no hook in Plain");
+    }
+
+    #[test]
+    fn a_stripe_with_no_state_word_or_a_grant_is_corrupt() {
+        // ADR-019 D.1, D.3: a stripe has no `Granted` state (shared regions' grants are decided
+        // per access, never in a stripe), so a stripe that holds one — or no state word at all —
+        // is reported, never interpreted, and nothing is written.
+        let _clock = clock_lock();
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let o = storage(&mut heap, &mut roots, 1, int(0));
+        let slot = Location::Slot {
+            object: o,
+            slot: so::MANAGER,
+        };
+        let stripes = tables.stripes();
+        let stripe = stripes.orec(stripes.index_of(heap.ident_hash(o), so::MANAGER));
+        for word in [Orec::Granted(3).to_word(), 0b11] {
+            stripe.store(word, Ordering::SeqCst);
+            assert_eq!(
+                plain_read(&tables, &heap, slot),
+                Err(ModeFault::Cell(CellError::Corrupt))
+            );
+            assert_eq!(
+                plain_write(&tables, &heap, slot, int(9)),
+                Err(ModeFault::Cell(CellError::Corrupt))
+            );
+            assert_eq!(heap.slot(o, so::MANAGER), Oop::NULL, "unwritten");
+        }
+        stripe.store(0, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn readers_and_writers_of_a_stripe_wait_for_its_hold() {
+        // ADR-019 D.2, D.6 under the parallel executor: an ordinary reader and writer of a slot
+        // whose stripe a commit holds spin and then yield until the release, and the reader sees
+        // the commit's value; the writer writes after it, above the release's version.
+        let _clock = clock_lock();
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            workers: 3,
+            ..HeapConfig::default()
+        });
+        let mut roots = RootSet::new();
+        let tables = std::sync::Arc::new(SharedTables::new());
+        let o = storage(&mut heap, &mut roots, 1, int(0));
+        let slot = Location::Slot {
+            object: o,
+            slot: so::MANAGER,
+        };
+        let index = tables.stripes().index_of(heap.ident_hash(o), so::MANAGER);
+        tables
+            .stripes()
+            .orec(index)
+            .store(Orec::TxLocked(9).to_word(), Ordering::SeqCst);
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let spawn = |w: u32, write: bool| {
+            let worker = std::sync::Arc::clone(heap.shared()).attach(WorkerId(w));
+            let (tables, done) = (std::sync::Arc::clone(&tables), std::sync::Arc::clone(&done));
+            std::thread::spawn(move || {
+                let seen = if write {
+                    plain_write(&tables, &worker, slot, int(100)).map(|()| int(0))
+                } else {
+                    plain_read(&tables, &worker, slot)
+                };
+                done.fetch_add(1, Ordering::SeqCst);
+                seen
+            })
+        };
+        let reader = spawn(1, false);
+        let writer = spawn(2, true);
+        for _ in 0..1_000 {
+            std::thread::yield_now();
+            assert_eq!(
+                done.load(Ordering::SeqCst),
+                0,
+                "an access went through a hold"
+            );
+        }
+        // The commit writes back and releases.
+        heap.set_slot_seqcst(o, so::MANAGER, int(42));
+        tables
+            .stripes()
+            .orec(index)
+            .store(Orec::Unlocked(7).to_word(), Ordering::SeqCst);
+        let (read, written) = heap.idle(&mut [&mut roots], || {
+            (reader.join().unwrap(), writer.join().unwrap())
+        });
+        assert!(read == Ok(int(42)) || read == Ok(int(100)), "{read:?}");
+        assert_eq!(written, Ok(int(0)));
+        assert_eq!(heap.slot(o, so::MANAGER), int(100));
+        let after = Orec::from_word(tables.stripes().orec(index).load(Ordering::SeqCst));
+        assert!(
+            matches!(after, Some(Orec::Unlocked(v)) if v > 7),
+            "{after:?}"
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "a single worker met a held orec")]
+    fn a_single_worker_never_meets_a_held_stripe() {
+        // D.6: no orec is held across a step, a stripe's neither, so the reference executor's
+        // one worker meeting a held stripe is a runtime bug, which debug builds report.
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let o = storage(&mut heap, &mut roots, 1, int(0));
+        let stripes = tables.stripes();
+        stripes
+            .orec(stripes.index_of(heap.ident_hash(o), so::MANAGER))
+            .store(Orec::TxLocked(9).to_word(), Ordering::SeqCst);
+        let _ = plain_read(
+            &tables,
+            &heap,
+            Location::Slot {
+                object: o,
+                slot: so::MANAGER,
+            },
+        );
     }
 
     #[test]

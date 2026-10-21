@@ -5,7 +5,13 @@ instances, descriptors or hashes. Its class-side state is constants (ADR-014, sp
 class variables and class-side instance variables are bound by the class-side initialize and
 sealed afterwards — in the boot phase for the classes of the corpus, by the definition for a
 class defined at run time — unless the class header declares them var ('var Armed'), in which
-case they stay shared cells that accept shareable values (ADR-011 E.3)."
+case they stay shared cells that accept shareable values (ADR-011 E.3). Each read and each store
+of a var variable is one shared access (spec §4.9.1, §3.3–3.4): linearizable outside a
+transaction, part of the transaction's coherent view inside one — a class variable's binding
+carries its own version word, a class-side instance variable's slot one of the session's stripes
+(ADR-019 D.1, D.2). A compound update — a read and a store, or several variables kept consistent
+with each other — is atomic only inside a transaction, which publishes its writes together or
+none and retries when another writer intervened: 'Transaction atomic: [Hits := Hits + 1]'."
 Class {
 	#name : #Class,
 	#superclass : #ClassDescription,

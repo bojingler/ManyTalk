@@ -10,11 +10,14 @@
 //! attempt's mode inside a transaction (WS-T1.1) — and, once the dispatch has admitted the
 //! access, hand the mode what it must see: the owned write about to happen
 //! ([`AccessMode::write_owned`], before the store) and every read and write of a region-0 slot
-//! ([`AccessMode::read_shared`], [`AccessMode::write_shared`], the store validated first). With
-//! `Plain` the code is what it was: the owned-write hook is empty, and a region-0 slot is one
-//! sequentially consistent load or store. Byte and word objects are read plainly in every
-//! region, as before, and their writes go through `write_owned` (D.1's units; WS-T2.2 and
-//! WS-A9.4 bring shared byte and word units under their orecs).
+//! ([`AccessMode::read_shared`], [`AccessMode::write_shared`], the store validated first) and of a
+//! region-0 byte or word object's 64-bit unit ([`AccessMode::read_shared_unit`],
+//! [`AccessMode::write_shared_unit`]; D.1's units). With `Plain` the owned-write hook is empty and
+//! a region-0 location runs the versioned protocol over its orec (slice WS-T2.2; D.2, D.7). The
+//! callers that hold a binding name its `VALUE` to the mode as the location under the binding's
+//! own orec ([`read_binding`], [`write_binding`], [`read_binding_trusted`]). Other regions' bytes
+//! and words are read plainly, as before, and their writes go through `write_owned`; WS-A9.4
+//! sends shared regions' units to the mode as region 0's go.
 //!
 //! **The trusted accessors bypass the mode, under ADR-019 C.11's rule** (slice WS-T1.4; §16.3,
 //! §16.7.2, §17.2, §3.4). Inside a transaction's attempt they may touch only objects the attempt
@@ -25,7 +28,8 @@
 //! outlive it (C.6). Every write of application storage older than the attempt goes through the
 //! mode instead — [`AccessMode::write_owned`] before the store (undo), or
 //! [`AccessMode::write_shared`] (redo) — and so does every read of a shared location, outside an
-//! attempt as well, through [`read_shared_slot_trusted`]: `Plain`'s versioned read (D.2) never
+//! attempt as well, through [`read_shared_slot_trusted`] (a `var` binding's `VALUE` through
+//! [`read_binding_trusted`], WS-T2.2): `Plain`'s versioned read (D.2) never
 //! observes a commit in part (§3.4), and an attempt's read sees its own redo (§16.3). In debug
 //! builds the trusted writes ([`write_slot_trusted`], [`write_byte_trusted`],
 //! [`write_word_trusted`], [`publish_slot_once_trusted`]) panic on a store, inside an attempt,
@@ -63,8 +67,8 @@ use crate::tm::Location;
 /// writes follow ADR-019 C.11 (the module documentation): only an object the attempt allocated,
 /// or runtime bookkeeping through [`write_bookkeeping_slot_trusted`]; application storage older
 /// than the attempt is written through the mode, and a shared location is read through
-/// [`read_shared_slot_trusted`] in every mode. Debug builds check the rule for every trusted
-/// write.
+/// [`read_shared_slot_trusted`] (a `var` binding's `VALUE` through [`read_binding_trusted`]) in
+/// every mode. Debug builds check the rule for every trusted write.
 #[derive(Clone, Copy, Debug)]
 pub struct Trusted(());
 
@@ -102,9 +106,10 @@ pub enum AccessFault {
     Suspended,
     /// The access is refused inside a transaction's attempt before effect (§16.6; ADR-019 H.1's
     /// staged limitations, R): the interpreter signals `TransactionEffectError` with this text,
-    /// which names the slice that lifts the limitation. Only an attempt's mode answers it —
-    /// slice WS-T1.1's round-1 refusal of region-0 writes ("region 0 inside transactions arrives
-    /// with WS-T2.2", R) — so ordinary execution never meets it.
+    /// which names the limitation. Only an attempt's mode answers it — since WS-T2.2 for a runtime
+    /// store into region 0 on the program's behalf that cannot be buffered (the string builder's
+    /// buffer, a `Context` of the boot process; round 1 refused every region-0 write, R) — so
+    /// ordinary execution never meets it.
     TransactionEffect(&'static str),
     /// The attempt the access belongs to must retry (§16.3, §16.5; ADR-019 B.6, B.9): its mode
     /// answered a [`ModeFault::Conflict`] — a read that could not be made consistent (D.3). It is
@@ -112,8 +117,8 @@ pub enum AccessFault {
     /// `raise_fault` turns it into the attempt's retry (`Interpreter::retry_attempt` with
     /// `RetryWait::None`, slice WS-T1.2), never into a re-execution of the access, which would
     /// re-read the same inconsistent view, and never into a signal. Only an attempt's mode
-    /// answers it, and in round 1 no slot access does (region-0 reads inside an attempt are plain
-    /// loads until WS-T2.2, ADR-019 R), so ordinary execution never meets it.
+    /// answers it — since WS-T2.2 for a read of a region-0 slot, binding or unit too —, so
+    /// ordinary execution never meets it.
     Conflict(crate::tm::Conflict),
 }
 
@@ -404,13 +409,14 @@ pub fn validate_store(
     }
 }
 
-/// The barrier's outcome for a mode's refusal (ADR-019 A.5). `Plain` refuses no slot access, so
-/// in ordinary execution none of these arms is reached. A conflict is the attempt's retry
+/// The barrier's outcome for a mode's refusal (ADR-019 A.5). `Plain` refuses a region-0 access
+/// only for an orec that is no state word or a hold beyond the wait budget (`ModeFault::Cell`,
+/// answered as `NoSuchSlot`), which no sound image produces. A conflict is the attempt's retry
 /// ([`AccessFault::Conflict`], which the interpreter's `raise_fault` turns into
 /// `Interpreter::retry_attempt`; ADR-019 B.6, slice WS-T1.2), never [`Denied::Retry`]: that
 /// re-executes the instruction, as an authority refill needs, and would re-read the same
-/// inconsistent view. No slot access conflicts before WS-T2.2 (round 1 makes region-0 slot reads
-/// inside an attempt plain loads, ADR-019 R), which needs nothing more here.
+/// inconsistent view. Since WS-T2.2 a read of a region-0 slot, binding or unit inside an attempt
+/// may conflict, as a cell's does.
 #[inline]
 fn denied(fault: ModeFault) -> Denied {
     match fault {
@@ -497,6 +503,146 @@ pub fn write_slot<M: AccessMode>(
     Ok(())
 }
 
+/// Whether `binding` is a `var` binding of layout version 7: a region-0 binding object whose
+/// `VALUE` carries the inline `OREC` (ADR-019 D.1's fallback).
+#[inline]
+fn is_var_binding(heap: &Heap, binding: Oop) -> bool {
+    // One header load: a sealed binding — every one a booted image's methods name but the `var`
+    // class variables — leaves here. The versioned protocol checks the binding's layout itself
+    // (`global_binding::SLOT_COUNT` slots, the OREC last) and answers `NoSuchSlot` without it.
+    binding.is_reference() && heap.tag(binding).0 == IMAGE_SHARED_TAG
+}
+
+/// Reads the `VALUE` of the binding `binding` with the authority of `ctx` in `mode`
+/// (`pushGlobal`; ADR-019 D.1, D.7): a `var` binding — region 0 — is the shared location
+/// [`Location::Binding`], whose orec is the binding's own `OREC`, read through the mode (`Plain`'s
+/// versioned read, an attempt's view); any other binding — a sealed one, read-only — is
+/// [`read_slot`]'s, a plain load. The caller knows it holds a binding (a method's binding
+/// literal), which no inspection of the object could tell: a binding is an `Array` of three
+/// slots like others in region 0 (WS-T2.2).
+#[inline]
+pub fn read_binding<M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    ctx: &mut AuthorityContext,
+    heap: &Heap,
+    binding: Oop,
+) -> Result<Oop, Denied> {
+    let index = mt_core::layout::global_binding::VALUE;
+    if !binding.is_reference() {
+        return Err(Denied::Fault(AccessFault::NoSuchSlot));
+    }
+    // [`read_slot`] with the tag loaded once, first: a `var` binding leaves for its versioned
+    // read, and a sealed one — every binding a booted image's methods name but the `var` class
+    // variables — pays what `read_slot` pays (the physical check, the dispatch, the load).
+    let tag = heap.tag(binding);
+    if tag.0 == IMAGE_SHARED_TAG {
+        return read_var_binding(mode, tables, heap, binding);
+    }
+    if !slot_ok(heap, binding, index) {
+        return Err(Denied::Fault(AccessFault::NoSuchSlot));
+    }
+    let at = At {
+        heap,
+        oop: binding,
+        index: Some(index),
+        value: None,
+    };
+    dispatch(tables, ctx, tag, Access::Read, Some(at))?;
+    Ok(heap.slot(binding, index))
+}
+
+/// [`read_binding`]'s `var` binding, out of line: the sealed bindings a booted image's methods
+/// name keep `pushGlobal` the size it was, and a `var` binding pays one call beside its versioned
+/// read.
+#[inline(never)]
+fn read_var_binding<M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    heap: &Heap,
+    binding: Oop,
+) -> Result<Oop, Denied> {
+    mode.read_shared(tables, heap, Location::Binding { binding })
+        .map_err(denied)
+}
+
+/// Writes `value` into the `VALUE` of the binding `binding` with the authority of `ctx` in
+/// `mode` (`storeGlobal`; ADR-019 D.1, D.2, D.4, D.7): a `var` binding takes the value after its
+/// validation for repeated sharing (ADR-011 E.3, §4.9), through the mode over its own `OREC`
+/// ([`Location::Binding`]); any other binding is [`write_slot`]'s — a sealed one refuses with
+/// [`AccessFault::Immutable`] (ADR-014). See [`read_binding`].
+#[inline]
+pub fn write_binding<M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    ctx: &mut AuthorityContext,
+    heap: &Heap,
+    binding: Oop,
+    value: Oop,
+) -> Result<(), Denied> {
+    if is_var_binding(heap, binding) {
+        return write_var_binding(mode, tables, heap, binding, value);
+    }
+    write_slot(
+        mode,
+        tables,
+        ctx,
+        heap,
+        binding,
+        mt_core::layout::global_binding::VALUE,
+        value,
+    )
+}
+
+/// [`write_binding`]'s `var` binding, out of line as [`read_var_binding`]'s read: the value
+/// validated for repeated sharing, then written through the mode.
+#[inline(never)]
+fn write_var_binding<M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    heap: &Heap,
+    binding: Oop,
+    value: Oop,
+) -> Result<(), Denied> {
+    shared_store_check(tables, heap, value).map_err(Denied::Fault)?;
+    mode.write_shared(tables, heap, Location::Binding { binding }, value)
+        .map_err(denied)
+}
+
+/// A trusted read of the `VALUE` of the binding `binding` in `mode` (`Smalltalk at:`, the
+/// runtime's own reads of globals by name; ADR-019 C.11, D.1, D.7): a `var` binding through the
+/// mode over its own `OREC`, as [`read_binding`]; a sealed one — immutable, untracked (C.9) — a
+/// plain load. No ownership check: every execution may read a global binding. A conflict reaches
+/// the caller as [`AccessFault::Conflict`], which the interpreter turns into the attempt's retry.
+#[inline]
+pub fn read_binding_trusted<M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    heap: &Heap,
+    binding: Oop,
+    _: Trusted,
+) -> Result<Oop, AccessFault> {
+    if is_var_binding(heap, binding) {
+        return mode
+            .read_shared(tables, heap, Location::Binding { binding })
+            .map_err(fault_of);
+    }
+    read_slot_trusted(
+        heap,
+        binding,
+        mt_core::layout::global_binding::VALUE,
+        Trusted(()),
+    )
+}
+
+/// A mode's refusal as the fault of a trusted access (no refill applies there).
+fn fault_of(fault: ModeFault) -> AccessFault {
+    match denied(fault) {
+        Denied::Fault(f) => f,
+        Denied::Retry => AccessFault::Ownership,
+    }
+}
+
 /// [`read_slot`] for primitives: a miss is resolved inline instead of being reported.
 pub fn read_slot_resolving<M: AccessMode>(
     mode: &mut M,
@@ -543,10 +689,17 @@ fn fault_after_refill(d: Denied) -> AccessFault {
     }
 }
 
-/// Reads byte `index` of a byte object with the authority of `ctx` in `mode` (a plain load in
-/// every mode and region, as before slice M5.0).
+/// The shift of byte `index` within its 64-bit unit (little-endian, D.1).
+#[inline]
+const fn byte_shift(index: usize) -> u32 {
+    8 * (index % 8) as u32
+}
+
+/// Reads byte `index` of a byte object with the authority of `ctx` in `mode`: a plain load,
+/// but for a region-0 object, whose byte is read from its 64-bit unit through the mode (ADR-019
+/// D.1, D.2, D.7: shared byte objects stripe by their units; WS-T2.2).
 pub fn read_byte<M: AccessMode>(
-    _mode: &mut M,
+    mode: &mut M,
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     heap: &Heap,
@@ -562,12 +715,21 @@ pub fn read_byte<M: AccessMode>(
         index: Some(index),
         value: None,
     };
-    dispatch(tables, ctx, heap.tag(oop), Access::Read, Some(at))?;
+    let tag = heap.tag(oop);
+    dispatch(tables, ctx, tag, Access::Read, Some(at))?;
+    if tag.0 == IMAGE_SHARED_TAG {
+        let unit = mode
+            .read_shared_unit(tables, heap, Location::byte_unit(oop, index))
+            .map_err(denied)?;
+        return Ok((unit >> byte_shift(index)) as u8);
+    }
     Ok(heap.byte(oop, index))
 }
 
 /// Writes byte `index` of a byte object with the authority of `ctx` in `mode`: the mode is told
-/// that the byte's 64-bit unit is about to change (ADR-019 C.2, D.1), then the byte is stored.
+/// that the byte's 64-bit unit is about to change (ADR-019 C.2, D.1), then the byte is stored; a
+/// region-0 object's byte is written into its unit through the mode's shared write instead
+/// (D.1, D.2, D.4, D.7; WS-T2.2).
 pub fn write_byte<M: AccessMode>(
     mode: &mut M,
     tables: &SharedTables,
@@ -586,17 +748,31 @@ pub fn write_byte<M: AccessMode>(
         index: Some(index),
         value: None,
     };
-    dispatch(tables, ctx, heap.tag(oop), Access::Write, Some(at))?;
-    mode.write_owned(heap, Location::byte_unit(oop, index))
-        .map_err(denied)?;
+    let tag = heap.tag(oop);
+    dispatch(tables, ctx, tag, Access::Write, Some(at))?;
+    let location = Location::byte_unit(oop, index);
+    if tag.0 == IMAGE_SHARED_TAG {
+        let shift = byte_shift(index);
+        return mode
+            .write_shared_unit(
+                tables,
+                heap,
+                location,
+                0xFF << shift,
+                u64::from(value) << shift,
+            )
+            .map_err(denied);
+    }
+    mode.write_owned(heap, location).map_err(denied)?;
     heap.set_byte(oop, index, value);
     Ok(())
 }
 
-/// Reads word `index` of a word object with the authority of `ctx` in `mode` (a plain load in
-/// every mode and region, as before slice M5.0).
+/// Reads word `index` of a word object with the authority of `ctx` in `mode`: a plain load, but
+/// for a region-0 object, whose word is its unit, read through the mode (ADR-019 D.1, D.2, D.7;
+/// WS-T2.2).
 pub fn read_word<M: AccessMode>(
-    _mode: &mut M,
+    mode: &mut M,
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     heap: &Heap,
@@ -612,12 +788,23 @@ pub fn read_word<M: AccessMode>(
         index: Some(index),
         value: None,
     };
-    dispatch(tables, ctx, heap.tag(oop), Access::Read, Some(at))?;
+    let tag = heap.tag(oop);
+    dispatch(tables, ctx, tag, Access::Read, Some(at))?;
+    if tag.0 == IMAGE_SHARED_TAG {
+        let location = Location::Slot {
+            object: oop,
+            slot: index,
+        };
+        return mode
+            .read_shared_unit(tables, heap, location)
+            .map_err(denied);
+    }
     Ok(heap.word(oop, index))
 }
 
 /// Writes word `index` of a word object with the authority of `ctx` in `mode`: the mode is told
-/// that the word is about to change (ADR-019 C.2), then it is stored.
+/// that the word is about to change (ADR-019 C.2), then it is stored; a region-0 object's word is
+/// written through the mode's shared write instead (D.1, D.2, D.4, D.7; WS-T2.2).
 pub fn write_word<M: AccessMode>(
     mode: &mut M,
     tables: &SharedTables,
@@ -636,18 +823,27 @@ pub fn write_word<M: AccessMode>(
         index: Some(index),
         value: None,
     };
-    dispatch(tables, ctx, heap.tag(oop), Access::Write, Some(at))?;
+    let tag = heap.tag(oop);
+    dispatch(tables, ctx, tag, Access::Write, Some(at))?;
     let location = Location::Slot {
         object: oop,
         slot: index,
     };
+    if tag.0 == IMAGE_SHARED_TAG {
+        return mode
+            .write_shared_unit(tables, heap, location, u64::MAX, value)
+            .map_err(denied);
+    }
     mode.write_owned(heap, location).map_err(denied)?;
     heap.set_word(oop, index, value);
     Ok(())
 }
 
 /// The whole byte content of a byte object with the authority of `ctx` in `mode` (string
-/// primitives; a plain read in every mode and region, as before slice M5.0).
+/// primitives; a plain read in every mode and region, as before slice M5.0). A bulk read of a
+/// region-0 byte object is not one shared access per unit: WS-A9.4's audit of the bulk reads of
+/// shared objects (ADR-019 J.3, C.11) brings it under the units' stripes with shared regions'
+/// objects; the kernel image keeps no region-0 byte object after the boot phase.
 pub fn read_bytes<'h, M: AccessMode>(
     _mode: &mut M,
     tables: &SharedTables,
@@ -674,7 +870,8 @@ pub fn read_bytes<'h, M: AccessMode>(
 /// does for every location but a shared one (ADR-019 C.1, C.11): runtime-protected objects,
 /// completed values, sealed bindings and code metadata (untracked, C.9; code changes are B.10's),
 /// owner-only storage and the attempt's own allocations. A slot that may be a shared location —
-/// a region-0 object's, a `var` binding's `VALUE` — is read with [`read_shared_slot_trusted`].
+/// a region-0 object's — is read with [`read_shared_slot_trusted`], a `var` binding's `VALUE`
+/// with [`read_binding_trusted`].
 #[inline]
 pub fn read_slot_trusted(
     heap: &Heap,
@@ -689,18 +886,16 @@ pub fn read_slot_trusted(
 }
 
 /// A trusted read of oop slot `index` of `oop` in `mode`, for a slot that may be a **shared
-/// location** (ADR-019 C.11; §3.4, §16.3, §3.4.1): a slot of a region-0 object — the `VALUE` of a
-/// `var` binding, a slot of a `#globals` instance or of an object the boot process allocated — is
-/// read through the mode's [`AccessMode::read_shared`], so that outside an attempt `Plain`'s
-/// versioned read (D.2) never observes a commit in part (§3.4) and inside one the attempt's read
-/// sees its own redo and joins its view (D.3); any other slot is [`read_slot_trusted`]'s plain
-/// load. No ownership check: the caller reads on the runtime's behalf what every execution may
-/// read (a global binding), or what the barrier admitted.
+/// location** (ADR-019 C.11; §3.4, §16.3, §3.4.1): a slot of a region-0 object — a `#globals`
+/// instance's, an object's the boot process allocated, an exception's the boot process left — is
+/// read through the mode's [`AccessMode::read_shared`] under its stripe (D.1, D.7; WS-T2.2), so
+/// that outside an attempt `Plain`'s versioned read (D.2) never observes a commit in part (§3.4)
+/// and inside one the attempt's read sees its own redo and joins its view (D.3); any other slot
+/// is [`read_slot_trusted`]'s plain load. No ownership check: the caller reads on the runtime's
+/// behalf what every execution may read, or what the barrier admitted. A binding's `VALUE` is read
+/// with [`read_binding_trusted`], whose orec is the binding's own.
 ///
-/// As built in round 1 the mode reads a region-0 slot with one sequentially consistent load,
-/// untracked (ADR-019 R, "Region 0 until T2.2"); WS-T2.2 brings it under its orec in the mode's
-/// bodies (`crate::shared::plain_read`, `crate::tm::Tx::read`) without touching a caller. A
-/// shared region's object (§4.14.5) answers [`read_slot_trusted`]'s load until WS-A9.4, which
+/// A shared region's object (§4.14.5) answers [`read_slot_trusted`]'s load until WS-A9.4, which
 /// adds its tags here with `resolve_object`'s audit (J.3). A conflict reaches the caller as
 /// [`AccessFault::Conflict`], which the interpreter turns into the attempt's retry.
 #[inline]
@@ -720,12 +915,7 @@ pub fn read_shared_slot_trusted<M: AccessMode>(
             object: oop,
             slot: index,
         };
-        return mode
-            .read_shared(tables, heap, location)
-            .map_err(|fault| match denied(fault) {
-                Denied::Fault(f) => f,
-                Denied::Retry => AccessFault::Ownership,
-            });
+        return mode.read_shared(tables, heap, location).map_err(fault_of);
     }
     Ok(heap.slot(oop, index))
 }
@@ -791,8 +981,8 @@ pub fn write_slot_trusted(
 /// older frame's `Context` (`StoreOuterTemporary`, `contextTempAt:put:`), an exception's
 /// `signalContext` (§17.4) — so `mode` is told first ([`AccessMode::write_owned`]): inside an
 /// attempt the slot's old contents join the undo log unless the attempt allocated the object, and
-/// a location the mode refuses (a region-0 object in round 1, `AccessFault::TransactionEffect`) is
-/// left unchanged. With `Plain` the hook is empty and this is [`write_slot_trusted`]'s store. The
+/// a location the mode refuses (a region-0 object, whose in-place store no redo entry can stand
+/// for, `AccessFault::TransactionEffect`) is left unchanged. With `Plain` the hook is empty and this is [`write_slot_trusted`]'s store. The
 /// caller authorized the write (the barrier, or the object being the runtime's); a completed
 /// value refuses.
 #[inline]
@@ -904,8 +1094,9 @@ pub fn publish_slot_once_trusted(
         .map_or_else(|winner| winner, |_| value))
 }
 
-/// Trusted byte read: a plain load in every mode and region, as the barrier's byte reads are
-/// (byte and word units of shared objects come under their orecs with WS-T2.2 and WS-A9.4).
+/// Trusted byte read: a plain load in every mode and region. The barrier's own byte and word
+/// accessors read a region-0 object's units under their stripes (WS-T2.2); a trusted read of a
+/// shared object's bytes is WS-A9.4's audit (J.3).
 pub fn read_byte_trusted(
     heap: &Heap,
     oop: Oop,
@@ -1321,19 +1512,41 @@ mod tests {
         ) -> Result<(), ModeFault> {
             Ok(())
         }
+
+        fn read_shared_unit(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            location: Location,
+        ) -> Result<u64, ModeFault> {
+            self.shared_reads.push(location);
+            Ok(77)
+        }
+
+        fn write_shared_unit(
+            &mut self,
+            _: &SharedTables,
+            _: &Heap,
+            _: Location,
+            _: u64,
+            _: u64,
+        ) -> Result<(), ModeFault> {
+            Ok(())
+        }
     }
 
     #[test]
     fn a_trusted_read_of_a_shared_location_goes_through_the_mode() {
-        // ADR-019 C.11 (WS-T1.4): a region-0 slot — a `var` binding's VALUE, a `#globals`
-        // instance's slot — is a shared location, read through the mode's `read_shared` in every
-        // mode (`Plain`'s versioned read, D.2; the attempt's view, D.3); a runtime-protected or
-        // read-only object's slot is the trusted plain load, and the physical check comes first.
+        // ADR-019 C.11 (WS-T1.4): a region-0 slot — a `#globals` instance's, an object's the
+        // boot process allocated — is a shared location, read through the mode's `read_shared` in
+        // every mode (`Plain`'s versioned read, D.2; the attempt's view, D.3); a runtime-protected
+        // or read-only object's slot is the trusted plain load, and the physical check comes
+        // first. (A `var` binding's VALUE is `read_binding_trusted`'s, WS-T2.2.)
         let tables = SharedTables::new();
         let mut heap = heap();
         let mut roots = RootSet::new();
         let t = Trusted::primitive();
-        let binding = object(
+        let shared = object(
             &mut heap,
             &mut roots,
             Tag(IMAGE_SHARED_TAG),
@@ -1342,20 +1555,20 @@ mod tests {
         );
         let runtime = object(&mut heap, &mut roots, Tag::RUNTIME, Format::Pointers, 1);
         let one = Oop::small_integer(1).unwrap();
-        heap.set_slot(binding, 1, one);
+        heap.set_slot(shared, 1, one);
         heap.set_slot(runtime, 0, one);
         let mut spy = SpyMode {
             shared_reads: Vec::new(),
         };
         assert_eq!(
-            read_shared_slot_trusted(&mut spy, &tables, &heap, binding, 1, t),
+            read_shared_slot_trusted(&mut spy, &tables, &heap, shared, 1, t),
             Ok(Oop::small_integer(77).unwrap()),
             "the mode answers a shared location"
         );
         assert_eq!(
             spy.shared_reads,
             [Location::Slot {
-                object: binding,
+                object: shared,
                 slot: 1
             }]
         );
@@ -1365,13 +1578,13 @@ mod tests {
             "a runtime structure is a plain load"
         );
         assert_eq!(
-            read_shared_slot_trusted(&mut spy, &tables, &heap, binding, 3, t),
+            read_shared_slot_trusted(&mut spy, &tables, &heap, shared, 3, t),
             Err(AccessFault::NoSuchSlot)
         );
         assert_eq!(spy.shared_reads.len(), 1, "neither reached the mode");
         // `Plain` reads region 0 with its ordinary protocol: the value itself.
         assert_eq!(
-            read_shared_slot_trusted(&mut Plain, &tables, &heap, binding, 1, t),
+            read_shared_slot_trusted(&mut Plain, &tables, &heap, shared, 1, t),
             Ok(one)
         );
     }
@@ -1724,5 +1937,119 @@ mod tests {
             Ok(one)
         );
         assert!(owner.permits(tag, Access::Read));
+    }
+    #[test]
+    fn region_zero_bindings_bytes_and_words_reach_the_mode() {
+        // ADR-019 D.1, D.2, D.7 (WS-T2.2): a `var` binding's VALUE is the shared location
+        // `Location::Binding` — read and written through the mode under the binding's own OREC,
+        // the store validated first —, a sealed binding's a plain load that refuses a store; a
+        // region-0 byte or word object's units are read and written through the mode's unit
+        // accessors, under their stripes, while any other region's stay plain.
+        let (tables, mut ca, _) = world();
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let shared = Tag(IMAGE_SHARED_TAG);
+        let one = Oop::small_integer(1).unwrap();
+        let binding = object(&mut heap, &mut roots, shared, Format::Pointers, 3);
+        let sealed = object(&mut heap, &mut roots, Tag::VALUE, Format::Pointers, 3);
+        for b in [binding, sealed] {
+            heap.set_slot(b, 1, Oop::small_integer(5).unwrap());
+            heap.set_slot(
+                b,
+                mt_core::layout::global_binding::OREC,
+                crate::shared::Orec::Unlocked(0).to_oop(),
+            );
+        }
+        let mut spy = SpyMode {
+            shared_reads: Vec::new(),
+        };
+        assert_eq!(
+            read_binding(&mut spy, &tables, &mut ca, &heap, binding),
+            Ok(Oop::small_integer(77).unwrap())
+        );
+        assert_eq!(spy.shared_reads, [Location::Binding { binding }]);
+        assert_eq!(
+            read_binding(&mut spy, &tables, &mut ca, &heap, sealed),
+            Ok(Oop::small_integer(5).unwrap()),
+            "a sealed binding is a plain load"
+        );
+        assert_eq!(spy.shared_reads.len(), 1);
+        assert_eq!(
+            write_binding(&mut Plain, &tables, &mut ca, &heap, binding, one),
+            Ok(())
+        );
+        assert_eq!(
+            read_binding(&mut Plain, &tables, &mut ca, &heap, binding),
+            Ok(one)
+        );
+        assert_eq!(
+            read_binding_trusted(&mut Plain, &tables, &heap, binding, Trusted::primitive()),
+            Ok(one)
+        );
+        assert_ne!(
+            heap.slot(binding, mt_core::layout::global_binding::OREC),
+            crate::shared::Orec::Unlocked(0).to_oop(),
+            "the binding's own orec advanced"
+        );
+        assert_eq!(
+            write_binding(&mut Plain, &tables, &mut ca, &heap, sealed, one),
+            Err(Denied::Fault(AccessFault::Immutable))
+        );
+        let owned = object(&mut heap, &mut roots, ca.home_tag(), Format::Pointers, 1);
+        assert!(matches!(
+            write_binding(&mut Plain, &tables, &mut ca, &heap, binding, owned),
+            Err(Denied::Fault(AccessFault::Boundary(_)))
+        ));
+        assert_eq!(
+            read_binding(&mut Plain, &tables, &mut ca, &heap, binding),
+            Ok(one),
+            "a refused store leaves the binding"
+        );
+        // Bytes and words of region 0: their units through the mode.
+        let bytes = object(&mut heap, &mut roots, shared, Format::Bytes, 9);
+        let words = object(&mut heap, &mut roots, shared, Format::Words, 2);
+        assert_eq!(
+            read_byte(&mut spy, &tables, &mut ca, &heap, bytes, 8),
+            Ok(77),
+            "byte 8 is byte 0 of unit 1"
+        );
+        assert_eq!(
+            read_word(&mut spy, &tables, &mut ca, &heap, words, 1),
+            Ok(77)
+        );
+        assert_eq!(
+            spy.shared_reads[1..],
+            [
+                Location::byte_unit(bytes, 8),
+                Location::Slot {
+                    object: words,
+                    slot: 1
+                }
+            ]
+        );
+        assert_eq!(
+            write_byte(&mut Plain, &tables, &mut ca, &mut heap, bytes, 3, 0xAB),
+            Ok(())
+        );
+        assert_eq!(
+            read_byte(&mut Plain, &tables, &mut ca, &heap, bytes, 3),
+            Ok(0xAB)
+        );
+        assert_eq!(heap.byte(bytes, 4), 0, "the unit's other bytes kept");
+        assert_eq!(
+            write_word(&mut Plain, &tables, &mut ca, &mut heap, words, 0, 9),
+            Ok(())
+        );
+        assert_eq!(
+            read_word(&mut Plain, &tables, &mut ca, &heap, words, 0),
+            Ok(9)
+        );
+        let stripes = tables.stripes();
+        let unit = stripes.orec(stripes.index_of(heap.ident_hash(bytes), 0));
+        assert_ne!(
+            unit.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "the unit's stripe advanced"
+        );
     }
 }

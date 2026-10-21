@@ -23,9 +23,10 @@
 //! [`Attempt::after_commit`] with the `afterCommit:` registrations (H.4) — the commit moves them
 //! onto the boundary frame's operand stack, to run in its `AtomicPhase::Committed`, and a retry
 //! or an abort drops them with the record — and reads the record's ids, retries and log sizes
-//! for `RuntimeDiagnostics attempts` (N). WS-T1.4 counts the shared reads the attempt's mode
-//! makes without the TM recording them ([`Attempt::untracked_reads`], round 1's region-0 slots,
-//! C.11). M6 fills
+//! for `RuntimeDiagnostics attempts` (N). WS-T1.4 counted the shared reads the attempt's mode
+//! made without the TM recording them, round 1's region-0 slots (C.11); since WS-T2.2 the TM
+//! records every one (D.7: `var` bindings and stripes in the read set), and the count is gone.
+//! M6 fills
 //! [`Attempt::local_grants`], [`Attempt::parent`] and [`Attempt::marks`] (closed children, B.11).
 //! The logs keep their entries private so that their owner may change the representation without
 //! changing a caller.
@@ -113,12 +114,10 @@ impl UndoEntry {
 pub const UNDO_FILTER_WAYS: usize = 64;
 
 /// The unit of a location within its object: the slot (or 64-bit unit) of a slot, the cell of a
-/// cell. A storage object's cells are never written as slots, so the two never meet.
+/// cell, a binding's `VALUE`. A storage object's cells are never written as slots, so the two
+/// never meet; a binding is shared storage, never undo-logged (D.4).
 const fn unit_of(location: Location) -> usize {
-    match location {
-        Location::Slot { slot, .. } => slot,
-        Location::Cell { index, .. } => index,
-    }
+    location.unit()
 }
 
 /// The way of the filter that `(identity hash, unit)` maps to: the top six bits of a
@@ -428,12 +427,6 @@ pub struct Census {
     pub reads: ReadCounts,
     /// Redo entries per kind.
     pub redo: RedoCounts,
-    /// The shared reads made through the attempt's mode that the TM does not record yet: round
-    /// 1's region-0 slots — a `var` binding's `VALUE`, a class-side slot, a slot of a region-0
-    /// object — read with one sequentially consistent load, untracked (ADR-019 R, C.11). The
-    /// census shows each such read went through the mode; WS-T2.2 turns them into read-set
-    /// entries (`reads.bindings`, `reads.stripes`) and this count into zero.
-    pub untracked_reads: usize,
     /// The `afterCommit:` blocks registered.
     pub after_commit: usize,
     /// The transaction-local grants held (M6).
@@ -466,9 +459,6 @@ pub struct Attempt {
     pub reads: ReadSet,
     /// Shared writes (D.4).
     pub redo: RedoBuffer,
-    /// The shared reads made through the attempt's mode that the TM does not record yet (round
-    /// 1's region-0 slots, ADR-019 R, C.11; [`Census::untracked_reads`]).
-    pub untracked_reads: usize,
     /// The per-process state at entry (C.4).
     pub checkpoint: EntryCheckpoint,
     /// Its chunks' address ranges, kept current by the collector (C.2).
@@ -508,7 +498,6 @@ impl Attempt {
             undo: UndoLog::new(),
             reads: ReadSet::new(),
             redo: RedoBuffer::new(),
-            untracked_reads: 0,
             checkpoint,
             chunks: ChunkRanges::new(),
             quota: QuotaCharges::new(),
@@ -536,14 +525,13 @@ impl Attempt {
                 .iter()
                 .fold((0, 0), |(cells, slots), entry| match entry.location {
                     Location::Cell { .. } => (cells + 1, slots),
-                    Location::Slot { .. } => (cells, slots + 1),
+                    Location::Slot { .. } | Location::Binding { .. } => (cells, slots + 1),
                 });
         Census {
             undo_slots,
             undo_cells,
             reads: self.reads.counts(),
             redo: self.redo.counts(),
-            untracked_reads: self.untracked_reads,
             after_commit: self.after_commit.len(),
             local_grants: self.local_grants.len(),
             retries: self.retries,

@@ -1646,8 +1646,9 @@ F-34.3-017 (`Conformance-Transfer.ConformanceTransferTest>>testSharedRegionWrite
 and `>>testRegionZeroWritesRejectOwnedReferencesBeforeMutation`): a process-owned Array stored into
 a shared region's object, or into the `var` class variable of the fixture `ConformanceSharedBinding`,
 is `BoundaryViolation` before the location changes, outside a transaction and inside one, which
-handles it and commits its other writes (J.4, D.7, D.4); they skip until WS-A9.4 and WS-T2.2. The
-stage-4 comparisons that I.1 moves to `#AccessSuspended` are WS-A9.1's.
+handles it and commits its other writes (J.4, D.7, D.4); the region-0 leg runs since WS-T2.2, the
+shared region's skips until WS-A9.4. The stage-4 comparisons that I.1 moves to `#AccessSuspended`
+are WS-A9.1's.
 
 Counts: 51 SUnit tests (24 in `Conformance-Transactions`, 11 in `Conformance-SharedAccess`, 6 in
 `Conformance-Schemas`, 4 in `Conformance-SafeCallables`, 3 in `Conformance-Exhaustion`, 1 in
@@ -1771,7 +1772,22 @@ case — and add ADR-019 Q.5's patterns (`ConformanceTransactionCase`, `Conforma
   M5.0 the driver runs as far as `SharedRegion create`, which fails into its body. Since WS-T1.2
   its companion `cell_legs_record_rollback_state_only` runs the probe's `runCellScenario` — C.10's
   cell legs without the shared region and the `var` binding — over 32 seeds of each executor and
-  records no result; the row's own test skips until WS-T2.2 and WS-A9.4.
+  records no result; since WS-T2.2 `binding_legs_record_rollback_state_only` runs the probe's
+  `runBindingScenario` likewise — the cell legs and the `var` class variable, whose read and write
+  are a read-set entry of the binding and a redo entry —, and the row's own test skips until
+  WS-A9.4.
+- **Region 0 in the tests** (since WS-T2.2; ADR-019 D.1, D.7). A `var` class variable, a class-side
+  `var` slot and a region-0 object's slot are shared locations under their orecs, so a test
+  exercises them as it exercises a `SharedStorage`'s cells. In the image the `Kernel-Tests` fixtures
+  `TransactionRegionZeroBindings` (three `var` class variables), `TransactionRegionZeroClassSide`
+  (three class-side `var` slots) and `TransactionRegionZeroMixed` (`slots`, an Array the boot
+  process allocated; and a binding, a stripe and a cell together) answer `at:` and `at:put:` as a
+  `SharedReference` does, so `TransactionLitmusTest`'s shapes run over them unchanged; each test
+  resets them first (`reset`, ordinary writes), since the fixtures outlive it. In the Rust harness
+  `tm_support::Session::location` makes a cell, a binding or a region-0 object (`Kind`), `orec_of`
+  reads its orec, and `ExecSession::booted` runs the boot phase first so that the executor-level
+  workloads reach the fixtures; `tx_stress` and `shared_cells` run their cases over
+  `REGION_ZERO_PAIRS`, bindings, stripes and their mixes with cells.
 
 ### The stage-5 gate
 

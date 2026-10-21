@@ -132,18 +132,32 @@
 //! on the program's behalf go through this module's mode (`rt_set_owned_slot`,
 //! `rt_set_owned_byte`: [`AttemptAccess::write_owned`] first) — an exception's `signalContext`
 //! (`begin_signal`, so an abort restores it), older contexts, the string builder's buffer —, and
-//! every read of a shared location does too (`rt_shared_slot`, the class-side path of `exec`):
-//! [`AttemptAccess::read_shared`] sends a slot to `Tx::read`, which answers the attempt's own redo
-//! first (§16.3) and otherwise, in round 1, one sequentially consistent load the TM does not
-//! record, which the census counts (`Census::untracked_reads`) until WS-T2.2 records it.
+//! every read of a shared location does too (`rt_shared_slot`, `read_binding_trusted`, the
+//! class-side path of `exec`): [`AttemptAccess::read_shared`] sends it to `Tx::read`, which
+//! answers the attempt's own redo first (§16.3).
 //!
-//! # Staged limitations of round 1 (refusals before effect)
+//! # What slice WS-T2.2 builds: region 0 under its orecs
 //!
-//! - **Region 0** (ADR-019 R): a write inside an attempt to a `var` class variable, a class-side
-//!   `var` slot or a region-0 object's slot is refused with `TransactionEffectError`
-//!   ([`REGION_ZERO_STAGED`]); reads are single sequentially consistent loads, untracked, so an
-//!   attempt may see two of them as of different moments until WS-T2.2 brings them under their
-//!   orecs.
+//! Globals and class-side state are fully transactional (ADR-019 D.7; §3.4.1, §4.9.1): inside an
+//! attempt a `var` class variable (`Location::Binding`, under the binding's own `OREC`), a
+//! class-side `var` slot and a region-0 object's slot or 64-bit unit (under the session's stripe
+//! of `(identity hash, unit)`) are read in the attempt's view with read-set entries and written
+//! into its redo buffer, which the commit publishes under their orecs with the attempt's other
+//! shared writes (D.3–D.5); outside one the same locations run the ordinary versioned protocol
+//! (D.2). Round 1's refusal of region-0 writes inside an attempt is gone, and so is its count of
+//! untracked reads; an object the attempt allocated itself stays owner-only wherever it lives,
+//! region 0 included (J.7). Sealed bindings stay plain loads (C.9); class-side reads do not tell a
+//! sealed slot from a `var` one (a metaclass walk), so a sealed class-side slot read inside an
+//! attempt takes a stripe's read-set entry too — conservative: the stripe changes only through a
+//! write of a location that shares it, a false conflict (§16.7.1).
+//!
+//! # Staged limitations (refusals before effect)
+//!
+//! - **Runtime stores into region 0 on the program's behalf** ([`REGION_ZERO_OWNED_STORE`]): the
+//!   string builder's append into a region-0 buffer and a store into a region-0 `Context` write in
+//!   place and cannot be buffered, so inside an attempt they are refused, but where the attempt
+//!   allocated the object; the kernel image keeps no region-0 object of either kind after the boot
+//!   phase.
 //! - **The hooks** ([`TxHooks`]) are set by `mt_tx::install`; their bodies, `mt_tx::export`, are
 //!   WS-X1.1's export, reconstruction and reservation of L.3–L.7. Without hooks — an interpreter
 //!   `mt_tx::install` never saw — `atomicRun` fails into its method body. The wait of a retry
@@ -153,7 +167,7 @@
 use mt_authority::tm::{self, Location, Tx};
 use mt_authority::{AccessFault, AccessMode, ModeFault, Plain, SharedTables};
 use mt_core::layout::{
-    IMAGE_SHARED_TAG, process_object, shared_storage_object, well_known_classes,
+    IMAGE_SHARED_TAG, global_binding, process_object, shared_storage_object, well_known_classes,
 };
 use mt_core::no_alloc::NoAllocZone;
 use mt_core::{AttemptId, Format, Oop};
@@ -255,9 +269,13 @@ pub type RetryWaitHook = fn(
     mt_authority::Access,
 ) -> Result<Option<WaitReason>, VmError>;
 
-/// The text of round 1's refusal of a region-0 write inside an attempt (ADR-019 R, "Region 0
-/// until T2.2"; D.7): `TransactionEffectError` before effect.
-pub const REGION_ZERO_STAGED: &str = "a write to region 0 (a var class variable, a class-side var slot, a region-0 object's slot) inside a transaction: region 0 inside transactions arrives with WS-T2.2";
+/// The text of the refusal of a runtime store on the program's behalf into a region-0 object the
+/// attempt did not allocate (ADR-019 D.4, D.7): `TransactionEffectError` before effect. Region 0
+/// is shared storage, which an attempt writes into its redo buffer since WS-T2.2 (round 1 refused
+/// every region-0 write inside an attempt, R); the stores the runtime makes for the program in
+/// place — into the string builder's buffer, into a `Context` — cannot be buffered, and the
+/// kernel image keeps no region-0 object of either kind after the boot phase.
+pub const REGION_ZERO_OWNED_STORE: &str = "a runtime store on the program's behalf into region 0 (the string builder's buffer, a Context of the boot process) inside a transaction: region 0 is written through the transaction's redo buffer, which such a store cannot use";
 
 /// The yields of the k-th consecutive retry's backoff (ADR-019 B.9): min(2ᵏ, 64), each a yield of
 /// the worker — a seeded scheduling decision under the reference executor, a requeue under the
@@ -326,17 +344,20 @@ impl Mode for InAttempt {
     }
 }
 
-/// The barrier's mode inside an attempt (ADR-019 C.1, C.2, D.3, D.4; `mt_authority::AccessMode`):
-/// wraps the running attempt's record for one access. Owned writes are undo-logged before the
-/// store, unless the attempt allocated the object (a range check over its chunks); owned reads
-/// are the barrier's plain loads. A `SharedStorage` cell is TL2's (WS-T1.2): read in the
-/// attempt's view through `Tx::read`, whose `ModeFault::Conflict` its caller turns into the
-/// attempt's retry, and written into the redo buffer through `Tx::write`; the holder of an
-/// exclusive grant reaches its `Granted` cells through `write_owned` and `Tx::read` (C.2).
-/// A region-0 slot is round 1's: read with `Plain`'s load, untracked, and refused before effect
-/// on a write until WS-T2.2, but for an object the attempt allocated itself, which it writes in
-/// place (J.7). Without a record — a step whose `Process.txn` a test set by hand, or the rest of
-/// the step that ended the attempt — every access is `Plain`'s.
+/// The barrier's mode inside an attempt (ADR-019 C.1, C.2, D.3, D.4, D.7;
+/// `mt_authority::AccessMode`): wraps the running attempt's record for one access. Owned writes
+/// are undo-logged before the store, unless the attempt allocated the object (a range check over
+/// its chunks); owned reads are the barrier's plain loads. Every shared location is TL2's: a
+/// `SharedStorage` cell (WS-T1.2) and, since WS-T2.2, a `var` binding's `VALUE`, a region-0
+/// object's slot, a class-side `var` slot and the 64-bit unit of a region-0 byte or word object
+/// are read in the attempt's view through `Tx::read` (`Tx::read_unit`) — its own redo first, a
+/// read-set entry, the extension —, whose `ModeFault::Conflict` its caller turns into the
+/// attempt's retry, and written into the redo buffer through `Tx::write` (`Tx::write_unit`),
+/// which the commit publishes under the locations' orecs; the holder of an exclusive grant
+/// reaches its `Granted` cells through `write_owned` and `Tx::read` (C.2). An object the attempt
+/// allocated itself is owner-only wherever it lives, region 0 included (§3.4.1; J.7): read
+/// plainly and written in place, with no entry. Without a record — a step whose `Process.txn` a
+/// test set by hand, or the rest of the step that ended the attempt — every access is `Plain`'s.
 pub struct AttemptAccess<'a> {
     attempt: Option<&'a mut Attempt>,
 }
@@ -388,6 +409,7 @@ fn old_contents(heap: &Heap, location: Location) -> Undone {
         Location::Cell { storage, index } => {
             Undone::Oop(heap.slot_seqcst(storage, shared_storage_object::value_slot(index)))
         }
+        Location::Binding { binding } => Undone::Oop(heap.slot(binding, global_binding::VALUE)),
     }
 }
 
@@ -409,12 +431,15 @@ impl AccessMode for AttemptAccess<'_> {
             return Ok(());
         };
         let object = location.object();
-        // A byte or word unit of a region-0 object reaches the owned hook too (the barrier's
-        // byte and word writes, ADR-019 A.5's notes): refused like its pointer slots, but where
-        // the attempt allocated the object itself (J.7).
+        // Region 0 is shared storage, which the attempt writes into its redo buffer: the barrier
+        // sends a region-0 object's slots, bytes and words to `write_shared` and
+        // `write_shared_unit`, `begin_signal` a region-0 exception's field (ADR-019 D.4, D.7). A
+        // runtime store on the program's behalf that meets one here — the string builder's buffer
+        // or a `Context`, allocated by the boot process — cannot be buffered, so it is refused
+        // before effect, but where the attempt allocated the object itself (J.7).
         if heap.tag(object).0 == IMAGE_SHARED_TAG && !attempt.owns(heap, object) {
             return Err(ModeFault::Access(AccessFault::TransactionEffect(
-                REGION_ZERO_STAGED,
+                REGION_ZERO_OWNED_STORE,
             )));
         }
         log_owned(attempt, heap, location);
@@ -427,24 +452,22 @@ impl AccessMode for AttemptAccess<'_> {
         heap: &Heap,
         location: Location,
     ) -> Result<Oop, ModeFault> {
-        match self.attempt.as_deref_mut() {
-            // D.3 (WS-T1.2): the cell in the attempt's view — its own redo first, a read-set entry
-            // at a version within `rv`, the sample-first extension past it; a `Granted` cell of
-            // the holder's exclusive borrow plainly, with no entry (C.2). A read that cannot be
-            // made consistent answers `Conflict`: the caller retries the attempt (B.6). A slot —
-            // a region-0 object's, a `var` binding's `VALUE`, a class-side slot — goes through
-            // `Tx::read` too (ADR-019 C.11, WS-T1.4), which answers the attempt's own redo first
-            // (§16.3) and otherwise, in round 1, one sequentially consistent load, untracked
-            // (ADR-019 R), until WS-T2.2 brings it under its orec there.
-            Some(attempt) => {
-                if matches!(location, Location::Slot { .. }) {
-                    // Counted for the census (round 1): a read the TM leaves untracked.
-                    attempt.untracked_reads += 1;
-                }
-                tx(attempt).read(tables, heap, location)
-            }
-            None => mt_authority::shared::plain_read(tables, heap, location),
+        let Some(attempt) = self.attempt.as_deref_mut() else {
+            return mt_authority::shared::plain_read(tables, heap, location);
+        };
+        // J.7: the attempt's own allocation, owner-only wherever it lives: a plain load, no entry
+        // (a discard takes it away).
+        if let Location::Slot { object, slot } = location
+            && attempt.owns(heap, object)
+        {
+            return Ok(heap.slot(object, slot));
         }
+        // D.3: the location in the attempt's view — its own redo first, a read-set entry at a
+        // version within `rv` (a cell's or a binding's orec, a slot's stripe), the sample-first
+        // extension past it; a `Granted` cell of the holder's exclusive borrow plainly, with no
+        // entry (C.2). A read that cannot be made consistent answers `Conflict`: the caller
+        // retries the attempt (B.6).
+        tx(attempt).read(tables, heap, location)
     }
 
     fn write_shared(
@@ -464,14 +487,51 @@ impl AccessMode for AttemptAccess<'_> {
                 heap.set_slot(object, slot, value);
                 Ok(())
             }
-            Location::Slot { .. } => Err(ModeFault::Access(AccessFault::TransactionEffect(
-                REGION_ZERO_STAGED,
-            ))),
-            // D.4 (WS-T1.2): buffered for the commit, which publishes it atomically with the
-            // attempt's other shared writes; no orec is touched before then, so an abort or a
-            // retry writes nothing here and another process's write meanwhile stands (C.3,
-            // F-34.3-198). The caller validated the value and checked the grants first.
-            Location::Cell { .. } => tx(attempt).write(heap, location, value),
+            // D.4: buffered for the commit, which publishes it atomically with the attempt's other
+            // shared writes under their orecs — cells (WS-T1.2), `var` bindings, region-0 slots
+            // and class-side `var` slots (WS-T2.2) —; no orec is touched before then, so an abort
+            // or a retry writes nothing here and another process's write meanwhile stands (C.3,
+            // F-34.3-198). The caller validated the value and checked the authority first.
+            _ => tx(attempt).write(heap, location, value),
+        }
+    }
+
+    fn read_shared_unit(
+        &mut self,
+        tables: &SharedTables,
+        heap: &Heap,
+        location: Location,
+    ) -> Result<u64, ModeFault> {
+        let Some(attempt) = self.attempt.as_deref_mut() else {
+            return mt_authority::shared::plain_read_unit(tables, heap, location);
+        };
+        if let Location::Slot { object, slot } = location
+            && attempt.owns(heap, object)
+        {
+            return Ok(heap.unit_seqcst(object, slot));
+        }
+        // D.1, D.3: the unit in the attempt's view, under its stripe.
+        tx(attempt).read_unit(tables, heap, location)
+    }
+
+    fn write_shared_unit(
+        &mut self,
+        tables: &SharedTables,
+        heap: &Heap,
+        location: Location,
+        mask: u64,
+        bits: u64,
+    ) -> Result<(), ModeFault> {
+        let Some(attempt) = self.attempt.as_deref_mut() else {
+            return mt_authority::shared::plain_write_unit(tables, heap, location, mask, bits);
+        };
+        match location {
+            Location::Slot { object, slot } if attempt.owns(heap, object) => {
+                heap.update_unit_seqcst(object, slot, mask, bits);
+                Ok(())
+            }
+            // D.1, D.4: the unit read in the attempt's view and buffered whole for the commit.
+            _ => tx(attempt).write_unit(tables, heap, location, mask, bits),
         }
     }
 }
@@ -1235,6 +1295,11 @@ impl Interpreter {
         heap: &mut Heap,
         process: &mut Process,
     ) -> Result<Vec<Oop>, ModeFault> {
+        // D.6: the stripe table reached and the commit's scratch reserved before the zone
+        // (`Tx::prepare_commit`), so that the commit allocates nothing inside it.
+        if let Some(record) = process.attempt.as_deref_mut() {
+            tx(record).prepare_commit(&self.authority);
+        }
         let _zone = NoAllocZone::enter();
         let Some(record) = process.attempt.as_deref_mut() else {
             return Ok(Vec::new());
@@ -1293,7 +1358,11 @@ impl Interpreter {
                 (Location::Cell { storage, index }, Undone::Oop(old)) => {
                     heap.set_slot_seqcst(storage, shared_storage_object::value_slot(index), old)
                 }
-                (Location::Cell { .. }, Undone::Word(_)) => {}
+                // A binding is shared storage, which the attempt buffers and never logs (D.4).
+                (Location::Binding { binding }, Undone::Oop(old)) => {
+                    heap.set_slot(binding, global_binding::VALUE, old)
+                }
+                (Location::Cell { .. } | Location::Binding { .. }, Undone::Word(_)) => {}
             }
         }
         // C.4.

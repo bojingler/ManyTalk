@@ -225,6 +225,15 @@ pub struct SharedHeap {
     config: HeapConfig,
 }
 
+/// A pointer object's oop slots and identity hash in one lookup ([`SharedHeap::pointer_body`]).
+#[derive(Clone, Copy, Debug)]
+pub struct PointerBody<'h> {
+    /// The oop slots, the object's length of them, as their words.
+    pub slots: &'h [AtomicU64],
+    /// The identity hash of H1 (ADR-001): address-independent, fixed at allocation.
+    pub ident_hash: u32,
+}
+
 impl std::fmt::Debug for SharedHeap {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SharedHeap")
@@ -822,6 +831,31 @@ impl SharedHeap {
             .map_err(Oop::from_raw)
     }
 
+    /// The oop slots and the identity hash of a pointer, compiled-code or weak object, found in
+    /// one lookup of its header (ADR-019 D.2; slice WS-T2.2): what the versioned protocol of a
+    /// shared location needs for one access — an orec slot, a value slot and the orec slot again,
+    /// or a value slot and the identity hash its stripe is keyed by — without locating the object
+    /// once per load. The slots are the object's words, which the caller loads with the ordering
+    /// the protocol prescribes; a store of a reference goes through [`SharedHeap::set_slot_seqcst`]
+    /// and its checks, a compare-exchange of an orec — an immediate — may use the word. The view
+    /// is valid until the next safepoint (a collection moves the object). `None` for an
+    /// immediate or any other format.
+    #[inline]
+    pub fn pointer_body(&self, oop: Oop) -> Option<PointerBody<'_>> {
+        if !oop.is_reference() {
+            return None;
+        }
+        let (space, i, shape) = self.object(oop);
+        if !Self::OOP_FORMATS.contains(&shape.format) {
+            return None;
+        }
+        let body = i + shape.body_offset;
+        Some(PointerBody {
+            slots: &space.words[body..body + shape.len],
+            ident_hash: Header1::from_raw(space.load(i + 1)).ident_hash(),
+        })
+    }
+
     /// Reads raw word `index` of a word object.
     pub fn word(&self, oop: Oop, index: usize) -> u64 {
         let (space, b) = self.body(oop, &[Format::Words], index);
@@ -850,6 +884,69 @@ impl SharedHeap {
         let byte = u64::from(value) << shift;
         space.words[b + index / 8]
             .update(Ordering::Relaxed, Ordering::Relaxed, |w| (w & mask) | byte);
+    }
+
+    /// The number of 64-bit units of a byte or word object (ADR-019 D.1: the byte and word
+    /// objects of shared storage stripe by their units): a word object's words, the words that
+    /// hold a byte object's bytes; `None` for any other format.
+    pub fn units(&self, oop: Oop) -> Option<usize> {
+        match self.format(oop) {
+            Format::Bytes => Some(self.len(oop).div_ceil(8)),
+            Format::Words => Some(self.len(oop)),
+            _ => None,
+        }
+    }
+
+    /// Unit `unit` of a byte or word object, one sequentially consistent load (ADR-019 D.1–D.2):
+    /// a word object's word `unit`, or the word that holds bytes `8·unit` to `8·unit + 7` of a
+    /// byte object — little-endian, the bytes past the object's end zero.
+    ///
+    /// # Panics
+    ///
+    /// Panics on another format or a unit out of bounds.
+    pub fn unit_seqcst(&self, oop: Oop, unit: usize) -> u64 {
+        let (space, word, _) = self.unit_word(oop, unit);
+        space.words[word].load(Ordering::SeqCst)
+    }
+
+    /// Stores the bits of `bits` that `mask` selects into unit `unit` of a byte or word object,
+    /// one sequentially consistent read-modify-write of its word (ADR-019 D.2, D.5): the bits
+    /// `mask` leaves out — another writer's bytes of the unit — are kept, and a byte object's
+    /// bytes past its end stay zero whatever `mask` selects.
+    ///
+    /// # Panics
+    ///
+    /// Panics on another format or a unit out of bounds.
+    pub fn update_unit_seqcst(&self, oop: Oop, unit: usize, mask: u64, bits: u64) {
+        let (space, word, valid) = self.unit_word(oop, unit);
+        let mask = mask & valid;
+        space.words[word].update(Ordering::SeqCst, Ordering::SeqCst, |w| {
+            (w & !mask) | (bits & mask)
+        });
+    }
+
+    /// The space, the word index and the mask of the bits within the object of unit `unit` of a
+    /// byte or word object.
+    fn unit_word(&self, oop: Oop, unit: usize) -> (&Space, usize, u64) {
+        let (space, i, shape) = self.object(oop);
+        let (units, valid) = match shape.format {
+            Format::Bytes => {
+                let left = shape.len.saturating_sub(unit * 8);
+                let valid = if left >= 8 {
+                    u64::MAX
+                } else {
+                    (1u64 << (8 * left)) - 1
+                };
+                (shape.len.div_ceil(8), valid)
+            }
+            Format::Words => (shape.len, u64::MAX),
+            other => panic!("{oop:?} has format {other:?}, not a byte or word object"),
+        };
+        assert!(
+            unit < units,
+            "unit {unit} out of bounds for {oop:?} of {units} units"
+        );
+        (space, i + shape.body_offset + unit, valid)
     }
 
     /// The bytes of a byte object.

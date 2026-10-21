@@ -126,7 +126,8 @@ pub struct RuntimeOptions {
     pub secondary_pool: Option<u32>,
     /// `--orec-stripes N`: the size of the session's striped orec table (ADR-019 D.1), a power
     /// of two between 16 and 2²⁸, default 2¹⁸ (`mt_authority::StripeTable::DEFAULT_STRIPES`).
-    /// Allocated when the session is wired; no access uses it before WS-T2.2.
+    /// Allocated when the session is wired, before anything runs: the orecs of region 0's slots,
+    /// class-side `var` slots and byte and word units (WS-T2.2).
     pub orec_stripes: usize,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase

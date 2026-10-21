@@ -500,8 +500,9 @@ number of writers. `Kernel-Tests/TransactionTest` covers the protocol; the class
 ## 10. Not yet available
 
 - Closed child transactions, `atomicNested:` and transactional parallel collections arrive with
-  milestone M6; until slice WS-T2.2 a transaction refuses to write a `var` class variable or a
-  class-side `var` slot (`TransactionEffectError`); see [roadmap.md](roadmap.md). The web server's
+  milestone M6, shared regions of ordinary objects with slice WS-A9.4; see
+  [roadmap.md](roadmap.md). Since slice WS-T2.2 a transaction reads and writes `var` class
+  variables and class-side `var` slots as it reads and writes a `SharedStorage`'s cells. The web server's
   listener and the system services (`Transcript`, `SystemChangeNotifier`) are actors since M3,
   the connections stay tasks; the browser is view-only (editing, the inspector and the debugger
   arrive with M7).

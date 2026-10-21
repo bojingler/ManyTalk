@@ -4,12 +4,14 @@
 //! accesses name ([`Location`]), what an attempt keeps of its shared reads and writes
 //! ([`ReadSet`], [`RedoBuffer`]) and why an attempt must retry ([`Conflict`]).
 //!
-//! Slice M5.0 declared the types; **WS-T2.1 builds the bodies over `SharedStorage` cells**
+//! Slice M5.0 declared the types; **WS-T2.1 built the bodies over `SharedStorage` cells**
 //! (D.2–D.6): [`Tx::read`] with the attempt's own redo first, the lazy clock and D.3's
 //! sample-first extension, [`Tx::write`] into the redo buffer, and [`Tx::commit`] with older wins
-//! (B.9) and releases at `max(wv, v + 1)`. WS-T2.2 brings the striped orecs of region 0 and the
-//! inline orecs of `var` bindings under the same calls (D.1, D.7); WS-T1.2 drives them from the
-//! attempt.
+//! (B.9) and releases at `max(wv, v + 1)`. **WS-T2.2 brings region 0 under the same calls** (D.1,
+//! D.7): a `var` binding's `VALUE` under the binding's inline `OREC` ([`Location::Binding`]), a
+//! region-0 object's or class-side `var` slot under its stripe, and a byte or word object's 64-bit
+//! unit under its stripe ([`Tx::read_unit`], [`Tx::write_unit`]); a commit locks every distinct
+//! orec once. WS-T1.2 drives them from the attempt.
 //!
 //! # The caller
 //!
@@ -63,9 +65,9 @@
 //!   cancellation or a callback (§16.5, §4.16.6; F-34.3-090), and **never the authority refill
 //!   that `Denied::Retry` means**: re-executing the instruction would re-read the same
 //!   inconsistent view. Since WS-T1.2 the barrier answers a conflict as
-//!   `AccessFault::Conflict`, which the interpreter's `raise_fault` turns into the retry (no slot
-//!   access conflicts before WS-T2.2), and the shared primitives of `mt-facilities` retry on it
-//!   (their `mode_failed`'s conflict arm); the boundary frame retries on a failed commit.
+//!   `AccessFault::Conflict`, which the interpreter's `raise_fault` turns into the retry (region-0
+//!   slots, bindings and units since WS-T2.2), and the shared primitives of `mt-facilities` retry
+//!   on it (their `mode_failed`'s conflict arm); the boundary frame retries on a failed commit.
 //!   [`Conflict`] says which kind it was.
 //! - `ModeFault::Cell(e)` — the cell protocol refused, as in ordinary execution: `Bounds` (no such
 //!   cell, or a location this slice's TM does not cover yet), `Corrupt` (an orec that is not a
@@ -116,17 +118,20 @@
 //! - **No `wv == rv + 1` shortcut** (ADR-006's adjustment (ii)): ordinary writes do not tick the
 //!   clock, so the shortcut would miss them; every writing commit validates its read set.
 //!
-//! # Round 1's coverage
+//! # Coverage
 //!
-//! Only `SharedStorage` cells are under the TM: a [`Location::Slot`] read inside an attempt is a
-//! single sequentially consistent load, untracked — region 0's documented gap until WS-T2.2 (ADR-019
-//! R, "Region 0 until T2.2") —, and a slot write is refused before effect by `InAttempt` (T1.1), so
-//! [`Tx::write`] answers `Bounds` for one and buffers nothing. A `Granted` cell is reached only by
-//! the holder of the exclusive grant, because the authority verdict comes first, and is owner-only
-//! for it under an ordinary grant (C.2): its reads are plain, with no read-set entry, and its
-//! writes go in place under the undo log (`mt-facilities`' `sharedAtPut`), never through
-//! [`Tx::write`]. The read set's entries of `var` bindings and stripes revalidate against their
-//! orecs already; WS-T2.2 records them and locks their orecs at commit.
+//! Every shared location is under the TM (WS-T2.2): a `SharedStorage` cell under its inline orec,
+//! a `var` binding's `VALUE` under the binding's own `OREC`, and every other shared location — a
+//! slot of a region-0 object, a class-side `var` slot, the 64-bit unit of a byte or word object —
+//! under its stripe of the session's table (`crate::orecs`). A read-set entry names the orec it
+//! was validated against: the storage and cell, the binding, or the stripe's index. A unit is
+//! written back whole, so [`Tx::write_unit`] reads it in the attempt's view first and another
+//! process's bytes of it are never lost. A `Granted` cell is reached only by the holder of the
+//! exclusive grant, because the authority verdict comes first, and is owner-only for it under an
+//! ordinary grant (C.2): its reads are plain, with no read-set entry, and its writes go in place
+//! under the undo log (`mt-facilities`' `sharedAtPut`), never through [`Tx::write`]. A stripe and a
+//! binding's orec have no `Granted` state: shared regions' grants are decided per access
+//! (WS-A9.4, J.6), and region 0 is never lent.
 //!
 //! Every type here is plain data the collector reaches through its holder: an entry that names a
 //! heap object holds its oop, traced with the attempt (ADR-019 M), and an entry of a stripe holds
@@ -141,8 +146,8 @@ use mt_core::{AttemptId, Oop};
 use mt_heap::SharedHeap;
 
 use crate::mode::ModeFault;
-use crate::orecs::mix;
-use crate::shared::{self, CellError, CellRead, GVC, Orec};
+use crate::orecs::{StripeTable, mix};
+use crate::shared::{self, CellError, GVC, Orec};
 use crate::shared_tables::SharedTables;
 
 /// How many entries a log keeps the capacity of across [`ReadSet::clear`] and
@@ -164,6 +169,13 @@ const EMPTY: u32 = u32::MAX;
 /// The ways of the read set's direct-mapped dedup filter.
 const READ_FILTER_WAYS: usize = 64;
 
+/// The value field of a unit's redo entry (D.1): the SmallInteger 0, never a reference, so the
+/// collector passes it by; the unit's contents are the entry's own.
+const UNIT_VALUE: Oop = match Oop::small_integer(0) {
+    Some(zero) => zero,
+    None => Oop::NULL,
+};
+
 /// A shared location (ADR-019 A.5, D.1): what `mode::AccessMode::read_shared` and
 /// `write_shared` access, and what `write_owned` is told is about to change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -178,25 +190,39 @@ pub enum Location {
     },
     /// Unit `slot` of `object`: a pointer slot, or the 64-bit unit of a byte or word object that
     /// a byte or word access touches (D.1: byte and word objects stripe by their units; the unit
-    /// of byte `i` is `i / 8`). A slot of a region-0 object, of a shared region's object or of a
-    /// class object's `var` slot takes its orec from the stripe table; the `VALUE` of a `var`
-    /// binding from the binding's own `OREC` (`mt_core::layout::global_binding`, D.1's
-    /// fallback), which the slices that bring region 0 under its orecs tell apart (WS-T2.2).
+    /// of byte `i` is `i / 8`). A shared one — a slot of a region-0 object, of a shared region's
+    /// object, a class object's `var` slot — takes its orec from the session's stripe table, at
+    /// `mix(identity hash, slot)` (`crate::orecs`; WS-T2.2).
     Slot {
         /// The object.
         object: Oop,
         /// The pointer slot or 64-bit unit.
         slot: usize,
     },
+    /// The `VALUE` of a `var` binding (`mt_core::layout::global_binding`: a `var` class variable,
+    /// any binding of the boot phase), whose orec is the binding's own inline `OREC` slot — D.1's
+    /// fallback, which the stripe measurement WS-T2.0 took (layout version 7). The binding is
+    /// told apart from a striped slot by the caller that knows it holds one — `pushGlobal`,
+    /// `storeGlobal`, `Smalltalk at:` (`crate::read_binding`, `crate::write_binding`,
+    /// `crate::read_binding_trusted`) —, never by inspecting the object: a binding is an `Array`
+    /// of three slots like others in region 0. That is sound because no other path reaches a
+    /// binding: bindings live in method literals, class-variable tables and the globals table,
+    /// all runtime-protected, and no primitive answers one, so its `VALUE` has this one location
+    /// and this one orec (WS-T2.2).
+    Binding {
+        /// The binding object.
+        binding: Oop,
+    },
 }
 
 impl Location {
     /// The heap object the location belongs to: the storage object of a cell, the object of a
-    /// slot.
+    /// slot, the binding.
     pub const fn object(self) -> Oop {
         match self {
             Location::Cell { storage, .. } => storage,
             Location::Slot { object, .. } => object,
+            Location::Binding { binding } => binding,
         }
     }
 
@@ -208,12 +234,14 @@ impl Location {
         }
     }
 
-    /// The unit within [`object`](Self::object): the cell's index or the slot. With the object's
-    /// identity hash it keys the redo buffer and the read set's filter (ADR-019 M).
+    /// The unit within [`object`](Self::object): the cell's index, the slot, a binding's
+    /// `VALUE`. With the object's identity hash it keys the redo buffer and the read set's filter
+    /// (ADR-019 M).
     pub const fn unit(self) -> usize {
         match self {
             Location::Cell { index, .. } => index,
             Location::Slot { slot, .. } => slot,
+            Location::Binding { .. } => global_binding::VALUE,
         }
     }
 
@@ -222,6 +250,7 @@ impl Location {
         match self {
             Location::Cell { storage, .. } => visitor(storage),
             Location::Slot { object, .. } => visitor(object),
+            Location::Binding { binding } => visitor(binding),
         }
     }
 }
@@ -421,13 +450,18 @@ impl ReadSet {
 }
 
 /// One buffered shared write of an attempt (ADR-019 D.4): the location and the value its commit
-/// writes back. Both are roots while buffered.
+/// writes back — for the 64-bit unit of a byte or word object (D.1), the unit's contents in the
+/// attempt's view. The location and a pointer value are roots while buffered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RedoEntry {
     /// The location written.
     pub location: Location,
-    /// The value, validated for repeated sharing when it was buffered.
+    /// The value, validated for repeated sharing when it was buffered; the SmallInteger 0 for a
+    /// unit's entry, whose contents are [`unit`](Self::unit).
     pub value: Oop,
+    /// The 64-bit unit of a byte or word object the commit writes back whole (D.1), or `None` for
+    /// a pointer-valued location.
+    unit: Option<u64>,
     /// The identity hash of the location's object, which keys the index (ADR-019 M); fixed at
     /// allocation (ADR-001), so a collection leaves it valid.
     hash: u32,
@@ -442,6 +476,12 @@ impl RedoEntry {
         self.location.trace(visitor);
         visitor(&mut self.value);
     }
+
+    /// The buffered contents of a byte or word object's unit, or `None` for a pointer-valued
+    /// location.
+    pub const fn unit(&self) -> Option<u64> {
+        self.unit
+    }
 }
 
 /// How many entries of each kind a [`RedoBuffer`] holds (`Attempt::census`, ADR-019 C.10).
@@ -449,7 +489,8 @@ impl RedoEntry {
 pub struct RedoCounts {
     /// Entries of `SharedStorage` cells.
     pub cells: usize,
-    /// Entries of slots (region-0 objects, `var` bindings, shared regions' objects).
+    /// Entries of slots (region-0 objects, `var` bindings, class-side `var` slots, shared
+    /// regions' objects, the units of byte and word objects).
     pub slots: usize,
 }
 
@@ -459,12 +500,20 @@ pub struct RedoCounts {
 /// open-addressing index of entry numbers answers, each probe comparing the entry's relocated
 /// location. A commit writes the entries back under their locked orecs (D.5) and a rollback drops
 /// them.
+///
+/// Beside them the commit keeps, as scratch, the stripes it holds with the version each carried
+/// when it was locked (reserved before the commit's allocation-free step, sorted inside it):
+/// several entries may share a stripe (D.1), which the commit locks and releases once, and a
+/// read-set entry of a stripe the commit holds is validated against the version found there (D.5
+/// step 3).
 #[derive(Clone, Debug, Default)]
 pub struct RedoBuffer {
     entries: Vec<RedoEntry>,
     /// Entry numbers by `mix(hash, unit)`, [`EMPTY`] where none: valid while more than
     /// [`LINEAR_REDO`] entries are buffered, a power of two at least twice their number.
     index: Vec<u32>,
+    /// The commit's scratch: `(stripe, version)` of every stripe it holds, each once.
+    locks: Vec<(u32, u64)>,
 }
 
 impl PartialEq for RedoBuffer {
@@ -476,7 +525,7 @@ impl PartialEq for RedoBuffer {
                 .entries
                 .iter()
                 .zip(&other.entries)
-                .all(|(a, b)| a.location == b.location && a.value == b.value)
+                .all(|(a, b)| a.location == b.location && a.value == b.value && a.unit == b.unit)
     }
 }
 
@@ -488,6 +537,7 @@ impl RedoBuffer {
         RedoBuffer {
             entries: Vec::new(),
             index: Vec::new(),
+            locks: Vec::new(),
         }
     }
 
@@ -513,14 +563,14 @@ impl RedoBuffer {
         for entry in &self.entries {
             match entry.location {
                 Location::Cell { .. } => counts.cells += 1,
-                Location::Slot { .. } => counts.slots += 1,
+                Location::Slot { .. } | Location::Binding { .. } => counts.slots += 1,
             }
         }
         counts
     }
 
     /// Empties the buffer (a commit, a rollback) without allocating: the capacity is kept up to
-    /// [`KEPT_ENTRIES`] entries, and a larger buffer or index is freed.
+    /// [`KEPT_ENTRIES`] entries, and a larger buffer, index or scratch is freed.
     pub fn clear(&mut self) {
         if self.entries.capacity() > KEPT_ENTRIES {
             self.entries = Vec::new();
@@ -529,6 +579,11 @@ impl RedoBuffer {
         }
         if self.index.len() > 2 * KEPT_ENTRIES {
             self.index = Vec::new();
+        }
+        if self.locks.capacity() > KEPT_ENTRIES {
+            self.locks = Vec::new();
+        } else {
+            self.locks.clear();
         }
     }
 
@@ -558,15 +613,18 @@ impl RedoBuffer {
         }
     }
 
-    /// Buffers `value` for `location`, replacing what was buffered for it.
-    fn put(&mut self, heap: &SharedHeap, location: Location, value: Oop) {
+    /// Buffers `value` — or, for the unit of a byte or word object, its contents `unit` — for
+    /// `location`, replacing what was buffered for it.
+    fn put(&mut self, heap: &SharedHeap, location: Location, value: Oop, unit: Option<u64>) {
         if let Some(k) = self.find(heap, location) {
             self.entries[k].value = value;
+            self.entries[k].unit = unit;
             return;
         }
         self.entries.push(RedoEntry {
             location,
             value,
+            unit,
             hash: heap.ident_hash(location.object()),
             locked: 0,
         });
@@ -599,8 +657,9 @@ impl RedoBuffer {
         self.index[slot] = k as u32;
     }
 
-    /// The version the commit's lock remembered for the location of read-set `entry`, if the
-    /// commit locked it (D.5 step 3). Cells only before WS-T2.2.
+    /// The version the commit's lock remembered for the orec of read-set `entry`, if the commit
+    /// holds it (D.5 step 3): a cell's or a binding's from its redo entry, a stripe's from the
+    /// commit's sorted scratch of the stripes it holds.
     fn locked_version(&self, heap: &SharedHeap, entry: ReadEntry) -> Option<u64> {
         match entry {
             ReadEntry::Cell { storage, index, .. } => self
@@ -612,21 +671,30 @@ impl RedoBuffer {
                     },
                 )
                 .map(|k| self.entries[k].locked),
-            ReadEntry::Binding { .. } | ReadEntry::Stripe { .. } => None,
+            ReadEntry::Binding { binding, .. } => self
+                .find(heap, Location::Binding { binding })
+                .map(|k| self.entries[k].locked),
+            ReadEntry::Stripe { stripe, .. } => self
+                .locks
+                .binary_search_by_key(&stripe, |&(index, _)| index)
+                .ok()
+                .map(|i| self.locks[i].1),
         }
     }
 
-    /// Releases the orecs of the first `locked` entries at the versions they carried (D.5: a
-    /// failure in steps 1–3 wrote nothing).
-    fn release_unchanged(&self, heap: &SharedHeap, locked: usize) {
+    /// Releases what the commit locked — the inline orecs of the first `locked` entries and every
+    /// stripe of its scratch — at the versions they carried (D.5: a failure in steps 1–3 wrote
+    /// nothing).
+    fn release_unchanged(&self, heap: &SharedHeap, stripes: &StripeTable, locked: usize) {
         for entry in &self.entries[..locked] {
-            if let Location::Cell { storage, index } = entry.location {
-                heap.set_slot_seqcst(
-                    storage,
-                    so::orec_slot(index),
-                    Orec::Unlocked(entry.locked).to_oop(),
-                );
+            if let Some(orec) = shared::inline_orec(heap, entry.location) {
+                orec.store(Orec::Unlocked(entry.locked));
             }
+        }
+        for &(index, version) in &self.locks {
+            stripes
+                .orec(index as usize)
+                .store(Orec::Unlocked(version).to_word(), Ordering::SeqCst);
         }
     }
 }
@@ -744,21 +812,22 @@ impl<'a> Tx<'a> {
         self.redo.clear();
     }
 
-    /// The value of the shared `location` in the attempt's view (D.3):
+    /// The value of the pointer-valued shared `location` in the attempt's view (D.3): a cell, a
+    /// `var` binding's `VALUE`, a slot of a region-0 object or a class-side `var` slot (WS-T2.2).
     ///
     /// 1. the attempt's own redo entry for the location answers, if there is one;
-    /// 2. otherwise the cell's orec is loaded: `TxLocked` waits (D.6: spin, then yield; a
-    ///    single-worker heap never meets a hold, which debug builds assert); `Granted` is the
-    ///    exclusive holder's owner-only cell, read plainly and not recorded; `Unlocked(v)` loads
-    ///    the value and reloads the orec, repeating on a change;
-    /// 3. `v ≤ rv` records `(location, v)` and answers the value;
+    /// 2. otherwise the location's orec is loaded — a cell's inline, a binding's `OREC`, a slot's
+    ///    stripe (D.1): `TxLocked` waits (D.6: spin, then yield; a single-worker heap never meets a
+    ///    hold, which debug builds assert); `Granted` is the exclusive holder's owner-only cell,
+    ///    read plainly and not recorded; `Unlocked(v)` loads the value and reloads the orec,
+    ///    repeating on a change;
+    /// 3. `v ≤ rv` records `(orec, v)` — for a stripe its index, no oop — and answers the value;
     /// 4. `v > rv` extends, in this order: samples `s := max(GVC.fetch_max(v), v)` (the lazy
     ///    clock), revalidates the whole read set, rechecks that the location still carries `v`,
     ///    and only then sets `rv := s` and records the location.
     ///
     /// A failed revalidation or recheck answers `ModeFault::Conflict(Conflict::ReadInvalidated)`:
-    /// the attempt retries (B.6). A slot answers its sequentially consistent load, untracked
-    /// (round 1).
+    /// the attempt retries (B.6). A location outside its object answers `Cell(Bounds)`.
     pub fn read(
         &mut self,
         tables: &SharedTables,
@@ -768,6 +837,28 @@ impl<'a> Tx<'a> {
         self.read_with(tables, heap, location, |_| {})
     }
 
+    /// The 64-bit unit at `location` — `Slot { object, slot: unit }` of a shared byte or word
+    /// object — in the attempt's view (D.1, D.3): the attempt's own redo entry for the unit first,
+    /// otherwise the unit read whole under its stripe and recorded as [`Tx::read`] records a slot.
+    pub fn read_unit(
+        &mut self,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+        location: Location,
+    ) -> Result<u64, ModeFault> {
+        if let Some(k) = self.redo.find(heap, location) {
+            return self.redo.entries[k]
+                .unit
+                .ok_or(ModeFault::Cell(CellError::Bounds));
+        }
+        let (bits, version, stripe) =
+            shared::load_unit(tables, heap, location).map_err(ModeFault::Cell)?;
+        let entry = ReadEntry::Stripe { stripe, version };
+        let key = mix(heap.ident_hash(location.object()), location.unit());
+        self.accept(tables, heap, entry, key, |_| {})?;
+        Ok(bits)
+    }
+
     /// [`Tx::read`] with `window` called in each window of the extension — the test-only hook of
     /// D.3 (`extension_samples_before_revalidating`); `read` passes a closure that does nothing.
     fn read_with(
@@ -775,32 +866,51 @@ impl<'a> Tx<'a> {
         tables: &SharedTables,
         heap: &SharedHeap,
         location: Location,
-        mut window: impl FnMut(Window),
+        window: impl FnMut(Window),
     ) -> Result<Oop, ModeFault> {
         if let Some(k) = self.redo.find(heap, location) {
-            return Ok(self.redo.entries[k].value);
+            let entry = self.redo.entries[k];
+            // A unit's entry is read through `read_unit`, never as a pointer value.
+            return match entry.unit {
+                None => Ok(entry.value),
+                Some(_) => Err(ModeFault::Cell(CellError::Bounds)),
+            };
         }
-        let (storage, index) = match location {
-            Location::Cell { storage, index } => (storage, index),
-            // Round 1 (ADR-019 R): a region-0 slot read inside an attempt stays one sequentially
-            // consistent load, untracked, until WS-T2.2 brings it under its orec.
-            Location::Slot { object, slot } => return Ok(heap.slot_seqcst(object, slot)),
-        };
-        let (value, version) = match shared::load_cell(heap, storage, index) {
-            Ok(CellRead::Versioned { value, version }) => (value, version),
+        let read = shared::load_location(tables, heap, location).map_err(ModeFault::Cell)?;
+        let Some(version) = read.version else {
             // The holder of an exclusive ordinary grant: owner-only for it (C.2), no entry.
-            Ok(CellRead::Granted { value }) => return Ok(value),
-            Err(e) => return Err(ModeFault::Cell(e)),
+            return Ok(read.value);
         };
-        let entry = ReadEntry::Cell {
-            storage,
-            index: u32::try_from(index).map_err(|_| ModeFault::Cell(CellError::Bounds))?,
-            version,
+        let entry = match (location, read.stripe) {
+            (Location::Cell { storage, index }, _) => ReadEntry::Cell {
+                storage,
+                index: u32::try_from(index).map_err(|_| ModeFault::Cell(CellError::Bounds))?,
+                version,
+            },
+            (Location::Binding { binding }, _) => ReadEntry::Binding { binding, version },
+            (Location::Slot { .. }, Some(stripe)) => ReadEntry::Stripe { stripe, version },
+            (Location::Slot { .. }, None) => return Err(ModeFault::Cell(CellError::Corrupt)),
         };
-        let key = mix(heap.ident_hash(storage), index);
+        let key = mix(heap.ident_hash(location.object()), location.unit());
+        self.accept(tables, heap, entry, key, window)?;
+        Ok(read.value)
+    }
+
+    /// Steps 3–4 of [`Tx::read`] for a read that found `entry` (D.3): within `rv` it is recorded;
+    /// past it the read extends — sample, revalidate, recheck, and only then `rv := s` — and is
+    /// recorded, or the attempt must retry. `window` is the test-only hook of the extension.
+    fn accept(
+        &mut self,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+        entry: ReadEntry,
+        key: usize,
+        mut window: impl FnMut(Window),
+    ) -> Result<(), ModeFault> {
+        let version = entry.version();
         if version <= *self.rv {
             self.reads.record(entry, key);
-            return Ok(value);
+            return Ok(());
         }
         // The extension (D.3 step 4): sample, revalidate, recheck, and only then `rv := s`.
         let sample = GVC.fetch_max(version, Ordering::SeqCst).max(version);
@@ -815,29 +925,49 @@ impl<'a> Tx<'a> {
         window(Window::BeforeRvUpdate);
         *self.rv = sample;
         self.reads.record(entry, key);
-        Ok(value)
+        Ok(())
     }
 
-    /// Buffers `value` for the shared `location` (D.4), replacing an earlier write of it in the
-    /// attempt; no orec is touched. The caller validated `value` for repeated sharing and checked
-    /// the authority first (see the module documentation). A cell outside its storage answers
-    /// `ModeFault::Cell(CellError::Bounds)`; so does a slot, which round 1 never buffers (ADR-019
-    /// R: `InAttempt` refuses a region-0 write before effect; WS-T2.2).
+    /// Buffers `value` for the pointer-valued shared `location` (D.4) — a cell, a `var` binding's
+    /// `VALUE`, a slot of a region-0 object or a class-side `var` slot —, replacing an earlier
+    /// write of it in the attempt; no orec is touched. The caller validated `value` for repeated
+    /// sharing and checked the authority first (see the module documentation). A location outside
+    /// its object answers `ModeFault::Cell(CellError::Bounds)`.
     pub fn write(
         &mut self,
         heap: &SharedHeap,
         location: Location,
         value: Oop,
     ) -> Result<(), ModeFault> {
-        match location {
-            Location::Cell { storage, index } if shared::cell_ok(heap, storage, index) => {
-                self.redo.put(heap, location, value);
-                Ok(())
-            }
-            Location::Cell { .. } | Location::Slot { .. } => {
-                Err(ModeFault::Cell(CellError::Bounds))
-            }
+        let in_bounds = match location {
+            Location::Cell { storage, index } => shared::cell_ok(heap, storage, index),
+            Location::Binding { binding } => shared::binding_ok(heap, binding),
+            Location::Slot { object, slot } => shared::pointer_slot_ok(heap, object, slot),
+        };
+        if !in_bounds {
+            return Err(ModeFault::Cell(CellError::Bounds));
         }
+        self.redo.put(heap, location, value, None);
+        Ok(())
+    }
+
+    /// Buffers the bits of `bits` that `mask` selects for the 64-bit unit at `location` of a
+    /// shared byte or word object (D.1, D.4). The unit is written back whole at the commit, so
+    /// the write reads it first in the attempt's view ([`Tx::read_unit`]: its own redo, or a
+    /// transactional read whose read-set entry the commit validates) — another process's bytes of
+    /// the unit are never lost to the write-back. A location that is no unit answers `Bounds`.
+    pub fn write_unit(
+        &mut self,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+        location: Location,
+        mask: u64,
+        bits: u64,
+    ) -> Result<(), ModeFault> {
+        let current = self.read_unit(tables, heap, location)?;
+        let next = (current & !mask) | (bits & mask);
+        self.redo.put(heap, location, UNIT_VALUE, Some(next));
+        Ok(())
     }
 
     /// Commits the attempt's shared writes (D.5), leaving both logs empty whatever it answers.
@@ -846,16 +976,18 @@ impl<'a> Tx<'a> {
     /// ([`Committed::ReadOnly`]). Otherwise, in one step that neither allocates nor reaches a
     /// safepoint (D.6):
     ///
-    /// 1. **lock**: each cell's orec from `Unlocked(v)` to `TxLocked(age)`, remembering `v`. A
-    ///    storage whose `STATE` records a grant fails the commit, and so does a `Granted` orec —
-    ///    authority changed under the attempt (§4.15.6). An orec another holder has is settled by
-    ///    age (B.9): an ordinary writer (`TxLocked(0)`) and a younger commit are waited for, an
-    ///    older commit wins and this one gives way;
+    /// 1. **lock**: each distinct orec of the redo buffer — a cell's, a binding's `OREC`, a
+    ///    stripe (D.1) — from `Unlocked(v)` to `TxLocked(age)`, remembering `v`; a stripe two
+    ///    entries share is locked once, the second entry finding it held by this commit. A
+    ///    storage whose `STATE` records a grant fails the commit, and so does a cell's `Granted`
+    ///    orec — authority changed under the attempt (§4.15.6). An orec another holder has is
+    ///    settled by age (B.9): an ordinary writer (`TxLocked(0)`) and a younger commit are waited
+    ///    for, an older commit wins and this one gives way;
     /// 2. **clock**: `wv := GVC.fetch_add(1) + 1`;
     /// 3. **validate**: every read-set entry's orec still `Unlocked` at its version, or
     ///    `TxLocked(age)` by this commit with the version its lock remembered;
-    /// 4. **write back** every value (SeqCst stores);
-    /// 5. **release** every orec as `Unlocked(max(wv, v + 1))` ([`Committed::Written`]).
+    /// 4. **write back** every value, and every unit of a byte or word object whole (SeqCst);
+    /// 5. **release** every orec once as `Unlocked(max(wv, v + 1))` ([`Committed::Written`]).
     ///
     /// A failure in steps 1–3 releases what it locked as `Unlocked(v)` — nothing was written —
     /// and answers `ModeFault::Conflict` (`OlderHolder`, `AuthorityChanged` or
@@ -877,6 +1009,19 @@ impl<'a> Tx<'a> {
         outcome
     }
 
+    /// Prepares [`Tx::commit`]'s allocation-free step (D.6): reaches the session's stripe table —
+    /// installed when the session was wired, or allocated now at its first use — and reserves the
+    /// commit's scratch of the stripes it will lock, one per redo entry at most. Answers the
+    /// table. A caller that enters an allocation-free zone of its own around the commit (the
+    /// interpreter's boundary frame) calls it before; `commit` calls it again, which then
+    /// allocates nothing.
+    pub fn prepare_commit<'t>(&mut self, tables: &'t SharedTables) -> &'t StripeTable {
+        let stripes = tables.stripes();
+        self.redo.locks.clear();
+        self.redo.locks.reserve(self.redo.entries.len());
+        stripes
+    }
+
     /// Steps 1–5 of [`Tx::commit`] over a non-empty redo buffer.
     fn commit_writes(
         &mut self,
@@ -888,57 +1033,76 @@ impl<'a> Tx<'a> {
             "a commit locks orecs with a valid age (ADR-019 A.1), not {:?}",
             self.age
         );
-        // D.6: no orec is held across a step; the commit allocates nothing while it holds one.
+        // D.6: the step allocates nothing while it holds an orec. The stripe table and the
+        // scratch of the stripes it locks are therefore reached and reserved first
+        // ([`Tx::prepare_commit`], which a caller inside a zone of its own has called before).
+        let stripes = self.prepare_commit(tables);
+        let n = self.redo.entries.len();
         #[cfg(debug_assertions)]
         let _zone = mt_core::no_alloc::NoAllocZone::enter();
-        let n = self.redo.entries.len();
         for k in 0..n {
-            if let Err(fault) = self.lock(heap, k) {
-                self.redo.release_unchanged(heap, k);
+            if let Err(fault) = self.lock(stripes, heap, k) {
+                self.redo.release_unchanged(heap, stripes, k);
                 return Err(fault);
             }
         }
         let wv = GVC.fetch_add(1, Ordering::SeqCst) + 1;
+        // In place, allocation-free: the validation looks a held stripe's version up by index.
+        self.redo.locks.sort_unstable_by_key(|&(index, _)| index);
         if !self.validate(tables, heap) {
-            self.redo.release_unchanged(heap, n);
+            self.redo.release_unchanged(heap, stripes, n);
             return Err(ModeFault::Conflict(Conflict::ValidationFailed));
         }
         for entry in &self.redo.entries {
-            if let Location::Cell { storage, index } = entry.location {
-                heap.set_slot_seqcst(storage, so::value_slot(index), entry.value);
-            }
+            write_back(heap, entry);
         }
         for entry in &self.redo.entries {
-            if let Location::Cell { storage, index } = entry.location {
-                let released = Orec::Unlocked(wv.max(entry.locked + 1));
-                heap.set_slot_seqcst(storage, so::orec_slot(index), released.to_oop());
+            if let Some(orec) = shared::inline_orec(heap, entry.location) {
+                orec.store(Orec::Unlocked(wv.max(entry.locked + 1)));
             }
+        }
+        for &(index, version) in &self.redo.locks {
+            let released = Orec::Unlocked(wv.max(version + 1));
+            stripes
+                .orec(index as usize)
+                .store(released.to_word(), Ordering::SeqCst);
         }
         Ok(Committed::Written { wv })
     }
 
-    /// Step 1 for redo entry `k`: locks its cell's orec as `TxLocked(age)` and remembers the
-    /// version it replaced, or answers why the commit cannot.
-    fn lock(&mut self, heap: &SharedHeap, k: usize) -> Result<(), ModeFault> {
-        let Location::Cell { storage, index } = self.redo.entries[k].location else {
-            return Err(ModeFault::Cell(CellError::Bounds));
+    /// Step 1 for redo entry `k`: locks its location's orec as `TxLocked(age)` and remembers the
+    /// version it replaced — a stripe in the commit's scratch as well, once —, or answers why the
+    /// commit cannot.
+    fn lock(
+        &mut self,
+        stripes: &StripeTable,
+        heap: &SharedHeap,
+        k: usize,
+    ) -> Result<(), ModeFault> {
+        let location = self.redo.entries[k].location;
+        let orec = match location {
+            Location::Cell { storage, .. } => {
+                // §4.15.6: a grant accepted since the write was buffered suspends it.
+                if shared::state_permits_write(heap, storage).is_err() {
+                    return Err(ModeFault::Conflict(Conflict::AuthorityChanged));
+                }
+                shared::inline_orec(heap, location).ok_or(ModeFault::Cell(CellError::Corrupt))?
+            }
+            Location::Binding { .. } => {
+                shared::inline_orec(heap, location).ok_or(ModeFault::Cell(CellError::Corrupt))?
+            }
+            Location::Slot { object, slot } => shared::stripe_of(stripes, heap, object, slot),
         };
-        // §4.15.6: a grant accepted since the write was buffered suspends it.
-        if shared::state_permits_write(heap, storage).is_err() {
-            return Err(ModeFault::Conflict(Conflict::AuthorityChanged));
-        }
-        let me = Orec::TxLocked(self.age.0).to_oop();
-        let slot = so::orec_slot(index);
+        let me = Orec::TxLocked(self.age.0);
         let mut waits = 0;
         loop {
-            let current = heap.slot_seqcst(storage, slot);
-            match Orec::from_oop(current) {
+            match orec.load() {
                 Some(Orec::Unlocked(v)) => {
-                    if heap
-                        .compare_exchange_slot(storage, slot, current, me)
-                        .is_ok()
-                    {
+                    if orec.compare_exchange(Orec::Unlocked(v), me) {
                         self.redo.entries[k].locked = v;
+                        if let Some(index) = orec.stripe() {
+                            self.redo.locks.push((index, v));
+                        }
                         return Ok(());
                     }
                     // Another writer claimed it between the load and the CAS: contention.
@@ -947,17 +1111,29 @@ impl<'a> Tx<'a> {
                 Some(Orec::TxLocked(holder)) if holder != 0 && holder < self.age.0 => {
                     return Err(ModeFault::Conflict(Conflict::OlderHolder));
                 }
-                // One orec per cell and one entry per location: this commit never meets its own
-                // lock, and an orec that claims so is corrupt.
+                // This commit's own lock: a stripe an earlier entry shares (D.1's collision),
+                // whose version that entry's lock remembered. An inline orec has one location and
+                // one entry, so an inline orec that claims so is corrupt.
                 Some(Orec::TxLocked(holder)) if holder == self.age.0 => {
-                    return Err(ModeFault::Cell(CellError::Corrupt));
+                    let index = orec.stripe().ok_or(ModeFault::Cell(CellError::Corrupt))?;
+                    let (_, v) = self
+                        .redo
+                        .locks
+                        .iter()
+                        .copied()
+                        .find(|&(i, _)| i == index)
+                        .ok_or(ModeFault::Cell(CellError::Corrupt))?;
+                    self.redo.entries[k].locked = v;
+                    return Ok(());
                 }
                 // An ordinary writer's hold or a younger commit's: both end within their step.
                 Some(Orec::TxLocked(_)) => {}
-                Some(Orec::Granted(_)) => {
+                // A cell's exclusive grant accepted since the write was buffered. A binding's orec
+                // and a stripe have no `Granted` state (D.3): a corrupt word.
+                Some(Orec::Granted(_)) if matches!(location, Location::Cell { .. }) => {
                     return Err(ModeFault::Conflict(Conflict::AuthorityChanged));
                 }
-                None => return Err(ModeFault::Cell(CellError::Corrupt)),
+                Some(Orec::Granted(_)) | None => return Err(ModeFault::Cell(CellError::Corrupt)),
             }
             shared::wait_for_hold(heap, &mut waits).map_err(ModeFault::Cell)?;
         }
@@ -977,6 +1153,24 @@ impl<'a> Tx<'a> {
                 }
                 _ => false,
             })
+    }
+}
+
+/// D.5 step 4 for one redo entry, under its held orec: the value into a cell, a binding's
+/// `VALUE` or a pointer slot, a unit whole into its byte or word object (the bytes past a byte
+/// object's end left zero), each one sequentially consistent store.
+fn write_back(heap: &SharedHeap, entry: &RedoEntry) {
+    match (entry.location, entry.unit) {
+        (Location::Cell { storage, index }, _) => {
+            heap.set_slot_seqcst(storage, so::value_slot(index), entry.value)
+        }
+        (Location::Binding { binding }, _) => {
+            heap.set_slot_seqcst(binding, global_binding::VALUE, entry.value)
+        }
+        (Location::Slot { object, slot }, None) => heap.set_slot_seqcst(object, slot, entry.value),
+        (Location::Slot { object, slot }, Some(unit)) => {
+            heap.update_unit_seqcst(object, slot, u64::MAX, unit)
+        }
     }
 }
 
@@ -1124,12 +1318,22 @@ mod tests {
                 index: 1,
             },
             value: int(9),
+            unit: None,
             hash: 0,
             locked: 0,
         };
         let mut seen = Vec::new();
         entry.trace(&mut |o| seen.push(*o));
         assert_eq!(seen, [int(3), int(9)], "the storage and the value");
+        assert_eq!(entry.unit(), None, "a pointer-valued location");
+        let mut binding = Location::Binding { binding: int(4) };
+        assert_eq!(
+            (binding.object(), binding.unit()),
+            (int(4), global_binding::VALUE)
+        );
+        let mut traced = Vec::new();
+        binding.trace(&mut |o| traced.push(*o));
+        assert_eq!(traced, [int(4)], "a binding location holds the binding");
         reads.clear();
         redo.clear();
         assert_eq!((reads.len(), redo.len()), (0, 0));
@@ -1153,7 +1357,8 @@ mod tests {
     #[test]
     fn reads_record_their_versions_and_answer_the_attempts_own_writes_first() {
         // D.3 steps 1–3, D.4: a read at a version within rv is recorded once per version; a
-        // write touches no orec and later reads answer it; a slot is a plain load (round 1).
+        // write touches no orec and later reads answer it; a slot is read under its stripe and
+        // recorded, and its write buffered (WS-T2.2).
         let _clock = shared::clock_lock();
         let mut heap = heap_with(1);
         let mut roots = RootSet::new();
@@ -1190,18 +1395,44 @@ mod tests {
             object: s,
             slot: so::SIZE,
         };
-        assert_eq!(tx.read(&tables, &heap, slot), Ok(int(3)), "a plain load");
         assert_eq!(
-            tx.write(&heap, slot, int(1)),
-            Err(ModeFault::Cell(CellError::Bounds)),
-            "round 1 buffers no slot"
+            tx.read(&tables, &heap, slot),
+            Ok(int(3)),
+            "under its stripe"
+        );
+        assert_eq!(tx.reads.len(), 2, "a stripe's entry");
+        assert_eq!(tx.write(&heap, slot, int(1)), Ok(()), "buffered");
+        assert_eq!(tx.read(&tables, &heap, slot), Ok(int(1)), "own redo");
+        assert_eq!(
+            heap.slot(s, so::SIZE),
+            int(3),
+            "nothing published before the commit"
+        );
+        let outside = Location::Slot {
+            object: s,
+            slot: heap.len(s),
+        };
+        assert_eq!(
+            tx.write(&heap, outside, int(1)),
+            Err(ModeFault::Cell(CellError::Bounds))
+        );
+        assert_eq!(
+            tx.read(&tables, &heap, outside),
+            Err(ModeFault::Cell(CellError::Bounds))
         );
         assert_eq!(
             tx.read(&tables, &heap, cell(s, 3)),
             Err(ModeFault::Cell(CellError::Bounds))
         );
-        assert_eq!(a.reads.counts().cells, 1);
-        assert_eq!(a.redo.counts().cells, 1);
+        assert_eq!(
+            a.reads.counts(),
+            ReadCounts {
+                cells: 1,
+                bindings: 0,
+                stripes: 1
+            }
+        );
+        assert_eq!(a.redo.counts(), RedoCounts { cells: 1, slots: 1 });
     }
 
     #[test]
@@ -1860,8 +2091,8 @@ mod tests {
     #[test]
     fn revalidation_covers_every_kind_of_entry() {
         // The read set's entries of bindings and stripes revalidate against their orecs (D.1:
-        // a binding's inline OREC, a stripe of the session's table), ahead of WS-T2.2, which
-        // records them.
+        // a binding's inline OREC, a stripe of the session's table), as WS-T2.1 built them ahead
+        // of WS-T2.2, which records them.
         let mut heap = heap_with(1);
         let mut roots = RootSet::new();
         let tables = SharedTables::new();
@@ -1914,5 +2145,408 @@ mod tests {
             .orec(7)
             .store(Orec::TxLocked(2).to_word(), Ordering::SeqCst);
         assert!(!reads.revalidate(&tables, &heap), "a held stripe fails it");
+    }
+    /// A `var` binding of layout version 7 — KEY, VALUE, OREC `Unlocked(0)` — holding `value`,
+    /// in region 0 and rooted in `roots`.
+    fn binding(heap: &mut Heap, roots: &mut RootSet, value: Oop) -> Oop {
+        let req = AllocRequest::pointers(ClassIndex::new(1).unwrap(), global_binding::SLOT_COUNT)
+            .with_tag(Tag(mt_core::layout::IMAGE_SHARED_TAG));
+        let b = heap.alloc(WorkerId(0), roots, req).unwrap();
+        heap.set_slot(b, global_binding::KEY, int(0));
+        heap.set_slot(b, global_binding::VALUE, value);
+        heap.set_slot(b, global_binding::OREC, Orec::Unlocked(0).to_oop());
+        roots.push(b);
+        b
+    }
+
+    /// A region-0 object of `len` pointer slots holding 0, or of `len` bytes or words, rooted.
+    fn shared_object(heap: &mut Heap, roots: &mut RootSet, format: Format, len: usize) -> Oop {
+        let req = AllocRequest::new(ClassIndex::new(1).unwrap(), format, len)
+            .with_tag(Tag(mt_core::layout::IMAGE_SHARED_TAG));
+        let o = heap.alloc(WorkerId(0), roots, req).unwrap();
+        if format == Format::Pointers {
+            for i in 0..len {
+                heap.set_slot(o, i, int(0));
+            }
+        }
+        roots.push(o);
+        o
+    }
+
+    fn stripe_orec(tables: &SharedTables, heap: &SharedHeap, object: Oop, unit: usize) -> Orec {
+        let stripes = tables.stripes();
+        let index = stripes.index_of(heap.ident_hash(object), unit);
+        Orec::from_word(stripes.orec(index).load(Ordering::SeqCst)).unwrap()
+    }
+
+    fn binding_orec(heap: &SharedHeap, binding: Oop) -> Orec {
+        Orec::from_oop(heap.slot_seqcst(binding, global_binding::OREC)).unwrap()
+    }
+
+    #[test]
+    fn bindings_and_slots_are_read_in_the_view_buffered_and_committed_under_their_orecs() {
+        // ADR-019 D.1, D.3–D.5, D.7 (WS-T2.2): a `var` binding's VALUE under its own OREC and a
+        // region-0 slot under its stripe are read with read-set entries — a binding's holding the
+        // binding, a stripe's its index and no oop —, written into the redo buffer without touching
+        // an orec, and published by the commit, which releases both at `max(wv, v + 1)`; the
+        // ordinary protocol then reads them whole and writes without ticking the clock.
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let b = binding(&mut heap, &mut roots, int(10));
+        let o = shared_object(&mut heap, &mut roots, Format::Pointers, 4);
+        let at = Location::Binding { binding: b };
+        let slot = Location::Slot { object: o, slot: 2 };
+        let stripe = tables.stripes().index_of(heap.ident_hash(o), 2) as u32;
+        let mut a = Record::new(1);
+        let mut tx = a.tx();
+        assert_eq!(tx.read(&tables, &heap, at), Ok(int(10)));
+        assert_eq!(tx.read(&tables, &heap, slot), Ok(int(0)));
+        assert_eq!(
+            tx.reads.entries(),
+            [
+                ReadEntry::Binding {
+                    binding: b,
+                    version: 0
+                },
+                ReadEntry::Stripe { stripe, version: 0 }
+            ]
+        );
+        tx.write(&heap, at, int(11)).unwrap();
+        tx.write(&heap, slot, int(12)).unwrap();
+        assert_eq!(tx.read(&tables, &heap, at), Ok(int(11)), "own redo");
+        assert_eq!(tx.read(&tables, &heap, slot), Ok(int(12)), "own redo");
+        assert_eq!(tx.redo.counts(), RedoCounts { cells: 0, slots: 2 });
+        assert_eq!(heap.slot(b, global_binding::VALUE), int(10), "unpublished");
+        assert_eq!(heap.slot(o, 2), int(0), "unpublished");
+        assert_eq!(binding_orec(&heap, b), Orec::Unlocked(0), "no orec touched");
+        assert_eq!(stripe_orec(&tables, &heap, o, 2), Orec::Unlocked(0));
+        let clock = read_version();
+        let wv = match tx.commit(&tables, &heap) {
+            Ok(Committed::Written { wv }) => wv,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(wv, clock + 1, "one tick");
+        assert_eq!(heap.slot(b, global_binding::VALUE), int(11));
+        assert_eq!(heap.slot(o, 2), int(12));
+        assert_eq!(binding_orec(&heap, b), Orec::Unlocked(wv));
+        assert_eq!(stripe_orec(&tables, &heap, o, 2), Orec::Unlocked(wv));
+        assert!(a.reads.is_empty() && a.redo.is_empty());
+        // The ordinary protocol (D.2): one linearizable event each, no tick.
+        assert_eq!(shared::plain_read(&tables, &heap, at), Ok(int(11)));
+        assert_eq!(shared::plain_write(&tables, &heap, slot, int(13)), Ok(()));
+        assert_eq!(shared::plain_read(&tables, &heap, slot), Ok(int(13)));
+        assert_eq!(stripe_orec(&tables, &heap, o, 2), Orec::Unlocked(wv + 1));
+        assert_eq!(shared::plain_write(&tables, &heap, at, int(14)), Ok(()));
+        assert_eq!(binding_orec(&heap, b), Orec::Unlocked(wv + 1));
+        assert_eq!(read_version(), wv, "ordinary writes never tick the clock");
+        // Bounds: a binding without its OREC slot, a slot past the object's end.
+        let short = shared_object(&mut heap, &mut roots, Format::Pointers, 2);
+        let mut a = Record::new(2);
+        let mut tx = a.tx();
+        for location in [
+            Location::Binding { binding: short },
+            Location::Slot { object: o, slot: 4 },
+        ] {
+            assert_eq!(
+                tx.read(&tables, &heap, location),
+                Err(ModeFault::Cell(CellError::Bounds))
+            );
+            assert_eq!(
+                tx.write(&heap, location, int(1)),
+                Err(ModeFault::Cell(CellError::Bounds))
+            );
+            assert_eq!(
+                shared::plain_read(&tables, &heap, location),
+                Err(ModeFault::Cell(CellError::Bounds))
+            );
+        }
+    }
+
+    #[test]
+    fn locations_that_share_a_stripe_are_locked_once_and_a_colliding_write_is_a_false_conflict() {
+        // D.1, D.5 (WS-T2.2): two locations of one stripe — slots 0 and 16 of one object in a
+        // table of 16 stripes — are one orec: the commit locks it once, validates the read of one
+        // against the version the lock remembered and releases it once above both. A write of
+        // the other location between an attempt's read and its commit fails the validation: a
+        // false conflict, which §16.7.1 permits, never a lost update.
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        assert!(
+            tables
+                .set_stripes(crate::orecs::StripeTable::new(16).unwrap())
+                .is_ok()
+        );
+        let o = shared_object(&mut heap, &mut roots, Format::Pointers, 32);
+        let hash = heap.ident_hash(o);
+        assert_eq!(
+            tables.stripes().index_of(hash, 0),
+            tables.stripes().index_of(hash, 16),
+            "one stripe"
+        );
+        let (x, y) = (
+            Location::Slot { object: o, slot: 0 },
+            Location::Slot {
+                object: o,
+                slot: 16,
+            },
+        );
+        let mut a = Record::new(1);
+        let mut tx = a.tx();
+        assert_eq!(tx.read(&tables, &heap, x), Ok(int(0)));
+        tx.write(&heap, y, int(5)).unwrap();
+        tx.write(&heap, x, int(6)).unwrap();
+        let wv = match tx.commit(&tables, &heap) {
+            Ok(Committed::Written { wv }) => wv,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!((heap.slot(o, 0), heap.slot(o, 16)), (int(6), int(5)));
+        assert_eq!(stripe_orec(&tables, &heap, o, 0), Orec::Unlocked(wv));
+        // The collision: the attempt reads x and writes slot 1, another stripe; an ordinary
+        // write of y meanwhile changes x's stripe, so the commit's validation fails.
+        let mut b = Record::new(2);
+        let mut tx = b.tx();
+        assert_eq!(tx.read(&tables, &heap, x), Ok(int(6)));
+        let z = Location::Slot { object: o, slot: 1 };
+        tx.write(&heap, z, int(7)).unwrap();
+        shared::plain_write(&tables, &heap, y, int(8)).unwrap();
+        assert_eq!(
+            tx.commit(&tables, &heap),
+            Err(ModeFault::Conflict(Conflict::ValidationFailed))
+        );
+        assert_eq!(heap.slot(o, 1), int(0), "the attempt published nothing");
+        assert_eq!(heap.slot(o, 16), int(8), "the other write stands");
+        assert!(matches!(
+            stripe_orec(&tables, &heap, o, 1),
+            Orec::Unlocked(_)
+        ));
+    }
+
+    #[test]
+    fn a_unit_write_reads_the_unit_and_the_commit_publishes_it_whole() {
+        // D.1, D.4–D.5 (WS-T2.2): byte and word objects stripe by their 64-bit units. A byte
+        // write inside an attempt reads its unit in the attempt's view and buffers the unit
+        // whole; an ordinary write of another byte of the unit before the commit fails the
+        // commit's validation, so the write-back loses no byte; the retry publishes both bytes,
+        // a word object's word too, and a byte object's bytes past its end stay zero.
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let bytes = shared_object(&mut heap, &mut roots, Format::Bytes, 11);
+        let words = shared_object(&mut heap, &mut roots, Format::Words, 2);
+        let nine = Location::byte_unit(bytes, 9);
+        let mut a = Record::new(1);
+        let mut tx = a.tx();
+        tx.write_unit(&tables, &heap, nine, 0xFF << 8, 0xAB << 8)
+            .unwrap();
+        assert_eq!(tx.reads.counts().stripes, 1, "the unit read first");
+        assert_eq!(tx.redo.counts().slots, 1);
+        assert_eq!(
+            tx.read_unit(&tables, &heap, Location::byte_unit(bytes, 8)),
+            Ok(0xAB << 8),
+            "own redo, the unit of bytes 8 to 10"
+        );
+        assert_eq!(heap.byte(bytes, 9), 0, "unpublished");
+        assert_eq!(
+            shared::plain_write_unit(
+                &tables,
+                &heap,
+                Location::byte_unit(bytes, 10),
+                0xFF << 16,
+                0xCD << 16
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            tx.commit(&tables, &heap),
+            Err(ModeFault::Conflict(Conflict::ValidationFailed))
+        );
+        assert_eq!((heap.byte(bytes, 9), heap.byte(bytes, 10)), (0, 0xCD));
+        let mut b = Record::new(2);
+        let mut tx = b.tx();
+        tx.write_unit(&tables, &heap, nine, 0xFF << 8, 0xAB << 8)
+            .unwrap();
+        tx.write_unit(
+            &tables,
+            &heap,
+            Location::Slot {
+                object: words,
+                slot: 1,
+            },
+            u64::MAX,
+            0xFEED,
+        )
+        .unwrap();
+        assert!(matches!(
+            tx.commit(&tables, &heap),
+            Ok(Committed::Written { .. })
+        ));
+        assert_eq!((heap.byte(bytes, 9), heap.byte(bytes, 10)), (0xAB, 0xCD));
+        assert_eq!(heap.word(words, 1), 0xFEED);
+        assert_eq!(
+            heap.unit_seqcst(bytes, 1) >> 24,
+            0,
+            "the bytes past the end stay zero"
+        );
+        assert_eq!(
+            shared::plain_read_unit(&tables, &heap, Location::byte_unit(bytes, 10)),
+            Ok(0xCD_AB00)
+        );
+        // Bounds: unit 2 of eleven bytes, a unit of a pointer object.
+        let pointers = shared_object(&mut heap, &mut roots, Format::Pointers, 1);
+        let mut c = Record::new(3);
+        let mut tx = c.tx();
+        for location in [
+            Location::Slot {
+                object: bytes,
+                slot: 2,
+            },
+            Location::Slot {
+                object: pointers,
+                slot: 0,
+            },
+        ] {
+            assert_eq!(
+                tx.read_unit(&tables, &heap, location),
+                Err(ModeFault::Cell(CellError::Bounds))
+            );
+            assert_eq!(
+                shared::plain_write_unit(&tables, &heap, location, 1, 1),
+                Err(ModeFault::Cell(CellError::Bounds))
+            );
+        }
+    }
+
+    #[test]
+    fn a_binding_read_past_rv_extends_unless_a_stripe_it_read_changed() {
+        // D.3 step 4 over the new kinds of entry: an ordinary write carries a binding past the
+        // attempt's rv; the read extends when every entry still holds and retries when a stripe
+        // it recorded changed.
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let b = binding(&mut heap, &mut roots, int(1));
+        let o = shared_object(&mut heap, &mut roots, Format::Pointers, 2);
+        let (at, slot) = (
+            Location::Binding { binding: b },
+            Location::Slot { object: o, slot: 0 },
+        );
+        for stale in [false, true] {
+            let mut a = Record::new(1);
+            let mut tx = a.tx();
+            assert!(tx.read(&tables, &heap, slot).is_ok());
+            shared::plain_write(&tables, &heap, at, int(2)).unwrap();
+            if stale {
+                shared::plain_write(&tables, &heap, slot, int(3)).unwrap();
+                assert_eq!(tx.read(&tables, &heap, at), RETRY_READ);
+            } else {
+                assert_eq!(tx.read(&tables, &heap, at), Ok(int(2)));
+                assert_eq!(
+                    *tx.rv,
+                    binding_orec(&heap, b).version().unwrap(),
+                    "rv := the binding's version"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_prepared_commit_over_bindings_stripes_and_units_allocates_nothing() {
+        // D.6: the interpreter's boundary frame commits inside an allocation-free zone of its own;
+        // once `prepare_commit` has reached the stripe table and reserved the scratch, a commit
+        // that locks a binding, stripes and a unit allocates nothing (the debug allocator panics
+        // on any allocation inside the zone).
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let b = binding(&mut heap, &mut roots, int(1));
+        let o = shared_object(&mut heap, &mut roots, Format::Pointers, 20);
+        let bytes = shared_object(&mut heap, &mut roots, Format::Bytes, 3);
+        let mut a = Record::new(1);
+        let mut tx = a.tx();
+        tx.read(&tables, &heap, Location::Binding { binding: b })
+            .unwrap();
+        tx.write(&heap, Location::Binding { binding: b }, int(2))
+            .unwrap();
+        for i in 0..20 {
+            tx.write(&heap, Location::Slot { object: o, slot: i }, int(i as i64))
+                .unwrap();
+        }
+        tx.write_unit(
+            &tables,
+            &heap,
+            Location::byte_unit(bytes, 1),
+            0xFF00,
+            0x4200,
+        )
+        .unwrap();
+        tx.prepare_commit(&tables);
+        let committed = {
+            let _zone = mt_core::no_alloc::NoAllocZone::enter();
+            tx.commit(&tables, &heap)
+        };
+        assert!(matches!(committed, Ok(Committed::Written { .. })));
+        assert_eq!(heap.slot(b, global_binding::VALUE), int(2));
+        assert_eq!(heap.slot(o, 19), int(19));
+        assert_eq!(heap.byte(bytes, 1), 0x42);
+    }
+    #[test]
+    fn a_commit_meeting_an_older_holders_stripe_or_binding_gives_way_and_releases_what_it_locked() {
+        // B.9 and D.5 over the new orecs (WS-T2.2): a younger commit that meets an older
+        // commit's hold of a stripe gives way and releases the binding it had locked unchanged;
+        // a stripe or a binding's orec with a `Granted` state is a corrupt word (neither has
+        // one), released likewise; and once nothing spoils it the same commit succeeds.
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(2);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let b = binding(&mut heap, &mut roots, int(1));
+        let o = shared_object(&mut heap, &mut roots, Format::Pointers, 1);
+        let stripes = tables.stripes();
+        let stripe = stripes.orec(stripes.index_of(heap.ident_hash(o), 0));
+        let attempt = |age: u64| {
+            let mut a = Record::new(age);
+            let mut tx = a.tx();
+            tx.write(&heap, Location::Binding { binding: b }, int(2))
+                .unwrap();
+            tx.write(&heap, Location::Slot { object: o, slot: 0 }, int(3))
+                .unwrap();
+            tx.commit(&tables, &heap)
+        };
+        stripe.store(Orec::TxLocked(3).to_word(), Ordering::SeqCst);
+        assert_eq!(attempt(10), Err(ModeFault::Conflict(Conflict::OlderHolder)));
+        assert_eq!(
+            binding_orec(&heap, b),
+            Orec::Unlocked(0),
+            "released unchanged"
+        );
+        assert_eq!(
+            Orec::from_word(stripe.load(Ordering::SeqCst)),
+            Some(Orec::TxLocked(3)),
+            "the holder's lock stays"
+        );
+        stripe.store(Orec::Granted(1).to_word(), Ordering::SeqCst);
+        assert_eq!(attempt(11), Err(ModeFault::Cell(CellError::Corrupt)));
+        assert_eq!(binding_orec(&heap, b), Orec::Unlocked(0));
+        stripe.store(Orec::Unlocked(0).to_word(), Ordering::SeqCst);
+        heap.set_slot(b, global_binding::OREC, Orec::Granted(1).to_oop());
+        assert_eq!(attempt(12), Err(ModeFault::Cell(CellError::Corrupt)));
+        heap.set_slot(b, global_binding::OREC, Orec::Unlocked(0).to_oop());
+        assert_eq!(
+            (heap.slot(b, global_binding::VALUE), heap.slot(o, 0)),
+            (int(1), int(0)),
+            "nothing written"
+        );
+        assert!(matches!(attempt(13), Ok(Committed::Written { .. })));
+        assert_eq!(
+            (heap.slot(b, global_binding::VALUE), heap.slot(o, 0)),
+            (int(2), int(3))
+        );
     }
 }
