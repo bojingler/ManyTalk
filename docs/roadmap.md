@@ -915,6 +915,12 @@ WS-D5's round 2 (2026-10-21; ADR-019 Q.6) ran every stage-5 row under both execu
 passing, the stage-4 gate's 188 unchanged —, reviewed the plan's ambiguities against what the
 slices built (five stay open for M6 and M7), and wrote the gate as one command for round 3's
 1000-seed run (`scripts/stage5-gate.sh --seeds 1000`; docs/conformance.md "The stage-5 gate").
+Fix slice WS-K4 (2026-10-21; ADR-011 "Fix notes (WS-K4, M5)") ends the server exit that WS-E6.2
+saw once: a blocking-service completion dropped its operation from the pending ones before its
+process was queued (§27.1), so a reference executor asking in that window reported an
+evaluation's actor cycle as a deadlock while the listener served. The operation now stays pending
+through its handover, and the report reads the services first. The same slice makes WS-A7's
+executor test wait for its last driver to retire, the load-only failure of WS-D5's round 2.
 
 ### M6 Closed parallel transactions
 

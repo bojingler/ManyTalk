@@ -1639,6 +1639,15 @@ once 0.1.0 is cut at milestone M7.
 
 ### Fixed
 
+- `manytalk serve` could exit with a `deadlock:` report while its listener served, when an
+  evaluation had left work parked for good, such as `tools/browser_check.py --actor-cycle`'s actor
+  cycle (WS-K4, M5; ADR-011 "Fix notes (WS-K4, M5)", found by WS-E6.2). A completion of the
+  blocking-service pool dropped its operation from the pending ones before its process was queued,
+  and the reference executor's report, asked in that window, saw nothing that could run. The
+  operation now stays pending until its process is queued, and the report reads the services
+  first. The executor test of WS-A7's A7.3 waits for its last driver to retire, instead of failing
+  under load ("every driver retired: left 1", found by WS-D5's round 2).
+
 - The return of a borrow over a `SharedStorage` restored the storage's marks only after it had
   released the authority tables' lock, so an access admitted in between still saw the grant's
   `STATE`: its write went into the cell in place, as the holder's does — no orec lock, no new

@@ -302,13 +302,16 @@ impl<'vm> Executor<'vm> {
         }
     }
 
-    /// The deadlock report of ADR-011 A.1, exact in both modes: with one worker the scheduler's
-    /// state cannot change under the check; with several, a suspected deadlock is confirmed with
-    /// the world stopped (every other worker parked or idle, so no wake or park is half done:
-    /// a process between publishing `Waiting` and taking a wake that arrived meanwhile would
-    /// otherwise look parked for good). When a wait chain involves an actor, the report goes on
-    /// in the terms of ADR-017 F.2 ("actor 'A' (turn 12) waits for #ping to 'B' (active, turn
-    /// 15); …").
+    /// The deadlock report of ADR-011 A.1, exact in both modes: with one worker only the
+    /// blocking-service pool's threads change the scheduler's state under the check (§27.1), by
+    /// waking the process a completion belongs to, and the operation stays pending until that
+    /// process is queued (`Scheduler::service_completed`, ADR-011 notes "WS-K4"); with several
+    /// workers (A.2), a suspected deadlock is confirmed with the world stopped (every other worker
+    /// parked or idle, so no wake or park is half done: a process between publishing `Waiting`
+    /// and taking a wake that arrived meanwhile would otherwise look parked for good; the pool's
+    /// threads are not stopped, and their wakes are covered as in reference mode). When a wait
+    /// chain involves an actor, the report goes on in the terms of ADR-017 F.2 ("actor 'A' (turn
+    /// 12) waits for #ping to 'B' (active, turn 15); …").
     fn deadlock(&mut self) -> Option<String> {
         self.sched.deadlock_report()?;
         let sched = Arc::clone(&self.sched);
