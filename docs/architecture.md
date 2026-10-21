@@ -921,6 +921,15 @@ anything older than the current attempt logs the old value (§17.2). Allocation 
 chunks. Transaction-local grants set `Granted(lease)`; external conflicting access waits on the
 lease's return (a cancellation point) and revalidates (§4.16.6).
 
+*M6's design round (2026-10-21):* ADR-020 (Proposed) proposes how to complete the next paragraph's
+design and M6's runtime interfaces: `Transaction atomicNested:` as a layer of the invoking process's
+attempt record, transaction-compatible collections and reductions whose invocations are members with
+records of their own, a family view (the parent's frozen tentative state, the established members'
+delta, one base view, an `rv` per member under an invariant the model check states), the acceptor in
+the owner's join, whole-outer-attempt retry for an established outcome that loses its justification,
+and transaction-local grants that know their family. Where the paragraph below differs from it,
+ADR-020 is the newer proposal.
+
 Closed children (§20) are nested attempts sharing the family's entry cut. A parent-local acceptor
 loop establishes outcomes in logical order by validating each child's reads against accepted
 predecessors; invalid candidates are discarded and re-executed with the same `Process`; failures
