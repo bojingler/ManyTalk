@@ -174,7 +174,9 @@ its implementation notes):
   deadline.
 - A deadlock is reported only while no service operation is pending, and an operation stays
   pending until its completion, handed over on a thread of the blocking-service pool (§27.1), has
-  queued its process (`Scheduler::service_completed`; ADR-011 notes "WS-K4").
+  queued its process (`Scheduler::service_completed`; ADR-011 notes "WS-K4"). Only the operations
+  a process parks on are handed over: a synchronous one, which its worker waits for itself,
+  bypasses the pool's waker (ADR-011 notes "WS-K6").
 
 At M2's exit (ADR-011, "Implementation notes (M2 exit)") the parallel scheduler gained the
 levers that short futures need:

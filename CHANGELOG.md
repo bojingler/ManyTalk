@@ -1667,6 +1667,11 @@ once 0.1.0 is cut at milestone M7.
 
 ### Fixed
 
+- A session's synchronous blocking-service operations (`netListen`, `netLocalPort`, `netShutdown`,
+  `netClose`, the clocks, `entropyBytes`) no longer leave their ids among the scheduler's early
+  completions for the session's lifetime, three per connection `manytalk serve` served: they bypass
+  the pool's completion waker (WS-K6, M5; ADR-011 "Fix notes (WS-K6, M5)", found by WS-K5).
+
 - Under the reference executor, a blocking-service completion that arrived while its process was
   about to park could in theory be lost, its wake clearing the remembered-wake flag after the park
   had published `Waiting`, and the process would then wait for ever on a completed operation

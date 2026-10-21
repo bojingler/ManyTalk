@@ -2,7 +2,10 @@
 //!
 //! Every method submits one [`Operation`] and blocks the calling thread until the pool
 //! delivers the matching completion. The scheduler of M2 replaces this waiting with parking
-//! the logical process; the pool side is unchanged.
+//! the logical process for the operations a host submits ([`ServicePool::submit`]); the host's
+//! synchronous externals stay here (ADR-011 B.3), and their completions bypass the queue's
+//! waker, since no process waits for them ([`ServicePool::submit_without_waker`]; ADR-011 notes
+//! "WS-K6").
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
@@ -40,8 +43,12 @@ impl SyncNet {
         &self.pool
     }
 
+    /// Submits `operation` and blocks this thread until its completion arrives. This thread
+    /// collects the completion itself and no logical process registers for it, so it bypasses
+    /// the queue's waker ([`ServicePool::submit_without_waker`]): told of it, a scheduler would
+    /// keep the id among its early completions for good (ADR-011 notes "WS-K6"; §27.1).
     fn run(&self, operation: Operation) -> Result<Outcome, NetError> {
-        let id = self.pool.submit(operation)?;
+        let id = self.pool.submit_without_waker(operation)?;
         self.pool.completions().wait_for(id, None).map_or_else(
             || {
                 Err(NetError::new(

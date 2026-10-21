@@ -2,9 +2,13 @@
 //!
 //! Interpreter workers never block in the operating system: they [`submit`](ServicePool::submit)
 //! an [`Operation`] and continue with other logical work; one of the pool's `max_threads` OS
-//! threads executes it and pushes a [`Completion`] onto the pool's [`CompletionQueue`], which
-//! the scheduler polls (M2) to resume the parked logical process. In M1 the single interpreter
-//! thread waits on the queue through [`SyncNet`](crate::SyncNet) instead.
+//! threads executes it and pushes a [`Completion`] onto the pool's [`CompletionQueue`], whose
+//! [`Waker`] tells the scheduler to resume the parked logical process (ADR-011 B.3). An
+//! operation its submitting thread waits for itself — every [`SyncNet`](crate::SyncNet)
+//! operation, among them a host's synchronous externals — goes through
+//! [`submit_without_waker`](ServicePool::submit_without_waker): its completion joins the same
+//! queue in the same order and wakes the queue's waiters, but never the waker, since no process
+//! waits for it (ADR-011 notes "WS-K6").
 //!
 //! Handles ([`Handle`]) are small integers in one namespace for listeners and connections so the
 //! image can hold them as `SmallInteger`s. A handle is valid from the completion that
@@ -231,11 +235,25 @@ fn pool_shut_down() -> NetError {
     )
 }
 
-/// What the scheduler installs to be told of every completion (ADR-011 B.3): called on the
-/// pool thread that produced the completion, after it is in the queue.
+/// What the scheduler installs to be told of the completion of every operation a logical
+/// process parks on (ADR-011 B.3): called on the pool thread that produced the completion, after
+/// it is in the queue.
 pub type Waker = Box<dyn Fn(OperationId) + Send + Sync>;
 
-/// Completions waiting to be collected by the scheduler, in completion order.
+/// Who is told that a completion is in the [`CompletionQueue`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Notify {
+    /// The queue's waiters and its [`Waker`]: an operation a logical process parks on
+    /// ([`ServicePool::submit`]).
+    Waker,
+    /// The queue's waiters alone: an operation its submitting thread waits for itself
+    /// ([`ServicePool::submit_without_waker`]; ADR-011 notes "WS-K6").
+    Waiters,
+}
+
+/// Completions waiting to be collected — by the re-executed primitive of a parked process, or
+/// by the thread that waits for its own operation ([`SyncNet`](crate::SyncNet)) — both kinds in
+/// one queue, in completion order.
 #[derive(Default)]
 pub struct CompletionQueue {
     queue: Mutex<VecDeque<Completion>>,
@@ -252,7 +270,9 @@ impl CompletionQueue {
     /// Installs (or replaces) the waker [`push`](Self::push) calls with the id of every
     /// completion once it is queued: the scheduler's `service_completed`, which wakes the parked
     /// process (ADR-011 B.3). The completion itself stays in the queue for the re-executed
-    /// primitive to [`take`](Self::take).
+    /// primitive to [`take`](Self::take). The pool calls it for the operations
+    /// [`ServicePool::submit`] queues, never for those of
+    /// [`ServicePool::submit_without_waker`].
     pub fn set_waker(&self, waker: Waker) {
         *lock(&self.waker) = Some(waker);
     }
@@ -264,10 +284,18 @@ impl CompletionQueue {
 
     /// Appends a completion, wakes every waiter and calls the waker.
     pub fn push(&self, completion: Completion) {
+        self.deliver(completion, Notify::Waker);
+    }
+
+    /// Appends a completion and wakes every waiter, and calls the waker only when `notify` is
+    /// [`Notify::Waker`]: both kinds take their place in the one order of the queue.
+    fn deliver(&self, completion: Completion, notify: Notify) {
         let id = completion.id;
         lock(&self.queue).push_back(completion);
         self.ready.notify_all();
-        if let Some(waker) = lock(&self.waker).as_ref() {
+        if notify == Notify::Waker
+            && let Some(waker) = lock(&self.waker).as_ref()
+        {
             waker(id);
         }
     }
@@ -433,7 +461,8 @@ impl HandleTable {
 }
 
 struct Shared {
-    pending: Mutex<VecDeque<(OperationId, Operation)>>,
+    /// Operations waiting for a thread, each with who is told of its completion.
+    pending: Mutex<VecDeque<(OperationId, Operation, Notify)>>,
     available: Condvar,
     handles: Mutex<HandleTable>,
     completions: Arc<CompletionQueue>,
@@ -487,9 +516,27 @@ impl ServicePool {
         }
     }
 
-    /// Queues an operation; the completion carrying the answered id arrives on
-    /// [`completions`](Self::completions).
+    /// Queues an operation a logical process parks on (ADR-011 B.3); the completion carrying
+    /// the answered id arrives on [`completions`](Self::completions), and the queue's
+    /// [`Waker`] is called with the id, which wakes the process registered for it.
     pub fn submit(&self, operation: Operation) -> Result<OperationId, NetError> {
+        self.enqueue(operation, Notify::Waker)
+    }
+
+    /// Queues an operation the calling thread then waits for itself
+    /// ([`CompletionQueue::wait_for`]), as every [`SyncNet`](crate::SyncNet) operation does: a
+    /// host's synchronous externals (ADR-011 B.3), and the fallback of a process outside the
+    /// scheduler. The completion arrives on [`completions`](Self::completions) in the same
+    /// order as any other and wakes the same waiters, but it bypasses the [`Waker`]: no process
+    /// registers for it, and the scheduler, told of it, would keep its id among its early
+    /// completions for the session's lifetime (ADR-011 notes "WS-K5", owner question 1, and
+    /// "WS-K6"; §27.1).
+    pub fn submit_without_waker(&self, operation: Operation) -> Result<OperationId, NetError> {
+        self.enqueue(operation, Notify::Waiters)
+    }
+
+    /// Queues `operation` for a thread, with who is told of its completion.
+    fn enqueue(&self, operation: Operation, notify: Notify) -> Result<OperationId, NetError> {
         let mut pending = lock(&self.shared.pending);
         if self.shared.stopping.load(Ordering::Acquire) {
             return Err(pool_shut_down());
@@ -504,7 +551,7 @@ impl ServicePool {
             ));
         }
         let id = OperationId(self.shared.next_id.fetch_add(1, Ordering::Relaxed) + 1);
-        pending.push_back((id, operation));
+        pending.push_back((id, operation, notify));
         drop(pending);
         self.shared.available.notify_one();
         Ok(id)
@@ -536,16 +583,22 @@ impl ServicePool {
     }
 
     /// Stops the pool: refuses further submissions, fails the pending operations with
-    /// [`NetErrorKind::PoolShutDown`], closes every open handle (which wakes blocked reads
-    /// and writes), and joins the threads. Idempotent.
+    /// [`NetErrorKind::PoolShutDown`] (each completion told as its submission asked: one of
+    /// [`submit_without_waker`](Self::submit_without_waker) to the queue's waiters alone),
+    /// closes every open handle (which wakes blocked reads and writes), and joins the threads,
+    /// each once it has delivered the completion of the operation it was executing. Idempotent.
     pub fn shutdown(&self) {
         self.shared.stopping.store(true, Ordering::Release);
-        let drained: Vec<(OperationId, Operation)> = lock(&self.shared.pending).drain(..).collect();
-        for (id, _) in drained {
-            self.shared.completions.push(Completion {
-                id,
-                result: Err(pool_shut_down()),
-            });
+        let drained: Vec<(OperationId, Operation, Notify)> =
+            lock(&self.shared.pending).drain(..).collect();
+        for (id, _, notify) in drained {
+            self.shared.completions.deliver(
+                Completion {
+                    id,
+                    result: Err(pool_shut_down()),
+                },
+                notify,
+            );
         }
         self.shared.available.notify_all();
         lock(&self.shared.handles).close_all();
@@ -579,13 +632,15 @@ fn worker_loop(shared: &Shared) {
                     .unwrap_or_else(PoisonError::into_inner);
             }
         };
-        let Some((id, operation)) = job else {
+        let Some((id, operation, notify)) = job else {
             return;
         };
         shared.in_flight.fetch_add(1, Ordering::AcqRel);
         let result = shared.execute(operation);
         shared.in_flight.fetch_sub(1, Ordering::AcqRel);
-        shared.completions.push(Completion { id, result });
+        shared
+            .completions
+            .deliver(Completion { id, result }, notify);
     }
 }
 
@@ -935,6 +990,48 @@ mod tests {
             result: Ok(Outcome::Slept),
         });
         assert_eq!(lock(&woken).len(), 1);
+    }
+
+    #[test]
+    fn completions_of_both_kinds_share_the_order_and_only_a_submitted_one_calls_the_waker() {
+        // ADR-011 notes "WS-K6": the completion of an operation its submitter waits for itself
+        // takes its place in the queue's one order and wakes the waiters, as any other, and
+        // never reaches the waker.
+        let queue = Arc::new(CompletionQueue::new());
+        let woken = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&woken);
+        queue.set_waker(Box::new(move |id| lock(&seen).push(id)));
+        let completion = |id| Completion {
+            id: OperationId(id),
+            result: Ok(Outcome::Slept),
+        };
+        for id in 1..=4 {
+            let notify = if id % 2 == 0 {
+                Notify::Waiters
+            } else {
+                Notify::Waker
+            };
+            queue.deliver(completion(id), notify);
+        }
+        assert_eq!(*lock(&woken), vec![OperationId(1), OperationId(3)]);
+        let waiter = {
+            let queue = Arc::clone(&queue);
+            thread::spawn(move || queue.wait_for(OperationId(6), Some(Duration::from_secs(5))))
+        };
+        queue.push(completion(5));
+        queue.deliver(completion(6), Notify::Waiters);
+        assert_eq!(
+            waiter.join().unwrap().map(|completion| completion.id),
+            Some(OperationId(6))
+        );
+        let order: Vec<u64> = std::iter::from_fn(|| queue.try_pop())
+            .map(|completion| completion.id.0)
+            .collect();
+        assert_eq!(order, vec![1, 2, 3, 4, 5]);
+        assert_eq!(
+            *lock(&woken),
+            vec![OperationId(1), OperationId(3), OperationId(5)]
+        );
     }
 
     #[test]
