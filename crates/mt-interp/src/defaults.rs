@@ -126,7 +126,20 @@ impl Interpreter {
         if private {
             return Ok(ChildDefault::Private);
         }
-        Ok(match process.authority.alloc_stack.last().copied() {
+        // A selected shared region of ordinary objects is no allocation domain a child's default
+        // lease can be established in (§4.3: "a region of the invoking execution's ownership
+        // domain, or an allocation lease the invoking execution holds"; ADR-019 J.2): its
+        // objects are open to every execution, never fresh storage one child alone accesses. The
+        // children get what they would get with nothing selected — the invoker's own default
+        // lease or home region —; a child allocates into the shared region by selecting it
+        // itself, with the `SharedRegion` its block captures.
+        let selection = process
+            .authority
+            .alloc_stack
+            .last()
+            .copied()
+            .filter(|&selection| !self.selects_shared_region(selection));
+        Ok(match selection {
             Some(Selection {
                 region,
                 subdivision,

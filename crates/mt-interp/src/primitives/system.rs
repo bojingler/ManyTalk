@@ -417,8 +417,9 @@ pub fn global_keys(
 }
 
 /// The bytes of a String argument, read with the process's authority in its own mode (ADR-019
-/// C.11: the attempt's inside one — `compilerWarnings` is a diagnostic that runs there —, though
-/// a whole byte object is read plainly in every mode until WS-A9.4's audit of bulk reads).
+/// C.11: the attempt's inside one — `compilerWarnings` is a diagnostic that runs there —; since
+/// WS-A9.4's audit of bulk reads a region-0 or shared region's byte object is read unit by unit
+/// through the mode, `mt_authority::read_bytes`).
 fn string_arg(
     interp: &mut Interpreter,
     heap: &Heap,
@@ -663,9 +664,66 @@ fn authorize_host_arguments(
     Ok(())
 }
 
+/// The receiver and the arguments of a host operation as the host reads them (ADR-019 J.3, C.11):
+/// a byte-object argument whose 64-bit units are shared locations — a region-0 object's or a shared
+/// region's — is handed over as a private copy read unit by unit through `Plain`'s versioned
+/// protocol (the host has no access mode, and these primitives are refused inside transactions,
+/// H.2), each unit one shared access; every other argument as itself. The copies are allocated in
+/// the process's home region (the runtime's objects, ADR-018 C.2), each a GC point: the caller
+/// has authorized the arguments ([`authorize_host_arguments`]) and holds nothing across.
+fn host_arguments(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<Vec<Oop>, VmError> {
+    let mark = interp.scratch.len();
+    for i in 0..call.arity {
+        let arg = call.arg(process, i);
+        if !(arg.is_reference()
+            && heap.format(arg) == Format::Bytes
+            && mt_authority::shares(&interp.authority, heap, arg))
+        {
+            continue;
+        }
+        let bytes = mt_authority::bytes_in_trusted(
+            &mut mt_authority::Plain,
+            &interp.authority,
+            heap,
+            arg,
+            mt_authority::Trusted::primitive(),
+        )
+        .map_err(|_| VmError::Layout("host argument bytes"))?
+        .into_owned();
+        let class = heap.class_index(arg);
+        let tag = interp.runtime_tag(process)?;
+        let copy = interp.alloc(
+            heap,
+            process,
+            AllocRequest::bytes(class, bytes.len())
+                .with_tag(tag)
+                .for_runtime(),
+        )?;
+        heap.set_bytes(copy, &bytes);
+        interp.scratch.push(small(i as i64));
+        interp.scratch.push(copy);
+    }
+    let mut args: Vec<Oop> = (0..=call.arity)
+        .map(|i| process.stack[call.base - 1 + i])
+        .collect();
+    for pair in interp.scratch[mark..].chunks(2) {
+        if let (Some(i), Some(&copy)) = (pair[0].small_integer_value(), pair.get(1)) {
+            args[i as usize + 1] = copy;
+        }
+    }
+    interp.scratch.truncate(mark);
+    Ok(args)
+}
+
 /// The synchronous `Web-*` host primitives: forwarded to `Host::net_operation` by name; a
 /// declined operation fails into the method body. A byte-object argument the process may not
-/// read fails with `OwnershipError` first ([`authorize_host_arguments`]).
+/// read fails with `OwnershipError` first ([`authorize_host_arguments`]); a shared one is handed
+/// over as a copy read through the mode ([`host_arguments`]).
 pub fn host_operation(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -675,9 +733,7 @@ pub fn host_operation(
     if let Err(f) = authorize_host_arguments(interp, heap, process, call) {
         return Ok(fault(interp, heap, process, call, f));
     }
-    let args: Vec<Oop> = (0..=call.arity)
-        .map(|i| process.stack[call.base - 1 + i])
-        .collect();
+    let args = host_arguments(interp, heap, process, call)?;
     let name = call.name;
     let result = with_host(interp, heap, process, |host, heap, roots| {
         host.net_operation(heap, roots, name, &args)
@@ -722,9 +778,7 @@ pub fn host_service(
     if let Err(f) = authorize_host_arguments(interp, heap, process, call) {
         return Ok(fault(interp, heap, process, call, f));
     }
-    let args: Vec<Oop> = (0..=call.arity)
-        .map(|i| process.stack[call.base - 1 + i])
-        .collect();
+    let args = host_arguments(interp, heap, process, call)?;
     let name = call.name;
     if interp.sched.slot(pid).is_some() {
         let submitted = with_host(interp, heap, process, |host, heap, roots| {

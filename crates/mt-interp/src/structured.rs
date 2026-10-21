@@ -89,7 +89,8 @@
 //! class test (L.1's crossing and the export's `origin`) and the handles' readers, trusted loads
 //! of runtime-protected objects and code metadata; `childAuthorityAt` and the diagnostic
 //! `scopesSnapshot`, which fill fresh Arrays the attempt allocated; and `arrayAsReadOnlyCopy`,
-//! whose reads of a region-0 or shared region's receiver are WS-A9.4's (J.3).
+//! which reads a region-0 or shared region's receiver slot by slot through the process's mode
+//! (J.3; WS-A9.4's audit of `resolve_object`'s callers).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -3265,13 +3266,23 @@ impl Interpreter {
             // acceptance does (B.5; `plans::install_requests`): no `shared*` primitive is in
             // flight while the marks change. The stop is a GC point — the creator and the new
             // process are rooted, the plan read again after it — and no lock is held across it.
-            let shared = self
+            // A lending of a shared region of ordinary objects is granted inside the same kind of
+            // round, every process's authority caches flushed in it before its release (ADR-019
+            // J.6): a process that cached the region's verdict while the lending was between two
+            // invocations meets the grant at its next access.
+            let (shared, region) = self
                 .world
                 .with_sequential(scope, |lending| {
-                    matches!(lending.request.coverage, Coverage::SharedCells { .. })
+                    (
+                        matches!(lending.request.coverage, Coverage::SharedCells { .. }),
+                        lending
+                            .request
+                            .region
+                            .is_some_and(|region| self.authority.is_shared_region(region)),
+                    )
                 })
-                .unwrap_or(false);
-            let stop = if shared {
+                .unwrap_or((false, false));
+            let stop = if shared || region {
                 let mut roots: [&mut dyn Roots; 3] = [&mut *creator, &mut *child, &mut *self];
                 Some(heap.stop_world(&mut roots))
             } else {
@@ -3293,6 +3304,10 @@ impl Interpreter {
                 }
                 granted.map(|lease| (lease, kind))
             });
+            if region && matches!(granted, Some(Ok(_))) {
+                self.flush_every_cache_in_round();
+                creator.authority.flush();
+            }
             drop(stop);
             match granted {
                 Some(Ok((lease, kind))) => {
@@ -3838,10 +3853,29 @@ pub fn prim_array_as_read_only_copy(
     // ADR-019 C.11: inside an attempt the copy is the attempt's own allocation, and the elements
     // of an owner-only receiver are read with the plain loads the attempt's mode itself makes
     // (C.1). A region-0 receiver, which `resolve_object` admits as `Resolution::Plain`, and a
-    // shared region's (`Resolution::Shared`) hold shared locations, to be read slot by slot
-    // through the mode: `resolve_object`'s audit, WS-A9.4 (J.3).
+    // shared region's (`Resolution::Shared`) hold shared locations, read slot by slot through the
+    // process's mode — `Plain`'s versioned reads, an attempt's view, a conflict retrying it
+    // (J.3; `resolve_object`'s audit, WS-A9.4).
+    let shared = mt_authority::shares(&interp.authority, heap, receiver);
     for i in 0..len {
-        let element = rt_slot(heap, receiver, i)?;
+        let element = if shared {
+            let read = mt_authority::read_shared_location_trusted(
+                &mut <crate::transactions::InAttempt as crate::transactions::Mode>::access(
+                    &mut process.attempt,
+                ),
+                &interp.authority,
+                heap,
+                receiver,
+                i,
+                mt_authority::Trusted::primitive(),
+            );
+            match read {
+                Ok(element) => element,
+                Err(f) => return Ok(crate::primitives::fault(interp, heap, process, call, f)),
+            }
+        } else {
+            rt_slot(heap, receiver, i)?
+        };
         rt_set_slot(heap, copy, i, element)?;
     }
     heap.set_tag(copy, Tag::VALUE);

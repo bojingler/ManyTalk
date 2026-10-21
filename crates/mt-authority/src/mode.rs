@@ -14,8 +14,9 @@
 //!   change. `Plain` does nothing; `InAttempt` appends the unit's old contents to the attempt's
 //!   undo log before the store, unless the attempt allocated the object (C.2).
 //! - [`AccessMode::read_shared`]: a read of a shared location — a `SharedStorage` cell, a `var`
-//!   binding's `VALUE`, a region-0 object's slot, a class-side `var` slot. `Plain` runs the
-//!   ordinary protocol (D.2); `InAttempt` TL2's transactional read (D.3).
+//!   binding's `VALUE`, a region-0 object's slot, a class-side `var` slot, a slot of a shared
+//!   region's object (WS-A9.4; J.3). `Plain` runs the ordinary protocol (D.2); `InAttempt` TL2's
+//!   transactional read (D.3).
 //! - [`AccessMode::write_shared`]: a write of a shared location, the value validated and the
 //!   authority checked by the caller. `Plain` writes it (D.2); `InAttempt` buffers it (D.4).
 //! - [`AccessMode::read_shared_unit`] and [`AccessMode::write_shared_unit`]: the same for the
@@ -78,7 +79,15 @@ pub enum ModeFault {
 pub trait AccessMode {
     /// Owner-only storage at `location` is about to be written: the barrier admitted the write
     /// under the authority it was checked under, and stores after this hook answers `Ok` (C.2).
-    fn write_owned(&mut self, heap: &Heap, location: Location) -> Result<(), ModeFault>;
+    /// `tables` lets an attempt's mode tell a runtime store into a shared location — a region-0
+    /// object's or a shared region's (ADR-019 D.7, J.3), which the barrier itself never sends here
+    /// — from owner-only storage, and refuse it before effect.
+    fn write_owned(
+        &mut self,
+        tables: &SharedTables,
+        heap: &Heap,
+        location: Location,
+    ) -> Result<(), ModeFault>;
 
     /// The value at the shared `location` (D.2, D.3), one linearizable event (§3.3).
     fn read_shared(
@@ -131,7 +140,12 @@ pub struct Plain;
 
 impl AccessMode for Plain {
     #[inline(always)]
-    fn write_owned(&mut self, _heap: &Heap, _location: Location) -> Result<(), ModeFault> {
+    fn write_owned(
+        &mut self,
+        _tables: &SharedTables,
+        _heap: &Heap,
+        _location: Location,
+    ) -> Result<(), ModeFault> {
         Ok(())
     }
 

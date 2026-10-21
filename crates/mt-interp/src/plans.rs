@@ -486,6 +486,12 @@ pub(crate) fn resolve_requests(
 /// WS-A6's `install_borrows` does for borrows alone: any holder of a `SharedReference` may be
 /// writing a cell, so no `shared*` primitive may be in flight while the marks change. The world
 /// stop is a GC point: the requests' oops are rooted across it.
+///
+/// A grant over a shared region of ordinary objects is accepted inside that round too, and every
+/// process's authority caches are flushed in the same round, the parked and queued ones' by the
+/// scheduler before the world is released (ADR-019 J.6; `Interpreter::install_in_round`'s
+/// order): any process may hold a `Verdict::Shared` for the region's tags, which no stripe can
+/// stop the way a cell's `Granted` orec stops a write.
 pub(crate) fn install_requests(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -497,7 +503,14 @@ pub(crate) fn install_requests(
         .borrows
         .iter()
         .any(|r| matches!(r.coverage, Coverage::SharedCells { .. }));
-    if !shared {
+    let region = interp.authority.has_shared_regions() && {
+        let tables = interp.authority.read();
+        requests.borrows.iter().any(|r| {
+            r.region
+                .is_some_and(|region| tables.is_shared_region(region))
+        })
+    };
+    if !shared && !region {
         return interp.install_plan(
             &mut process.authority,
             &mut requests.borrows,
@@ -530,7 +543,13 @@ pub(crate) fn install_requests(
             }
         }
     }
+    if region && installed.is_ok() {
+        // J.6: the shared epoch advanced and every process the scheduler holds flushed inside the
+        // round, before its release.
+        interp.flush_every_cache_in_round();
+    }
     drop(stop);
+    process.authority.flush();
     installed
 }
 

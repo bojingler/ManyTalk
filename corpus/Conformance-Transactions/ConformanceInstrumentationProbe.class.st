@@ -12,7 +12,7 @@ the borrowed storage, and reads and writes another storage's cell, a shared regi
 the var class variable Shared; C.10 expects undo entries for the owned slot (once) and the
 Granted cell only, read-set entries for the three shared reads only and redo entries for the
 three shared writes only. Shared's only writer is bumpShared (ADR-014). The whole scenario runs
-once the slices the harness names have merged (ADR-019 R); runCellScenario, the same without the
+since WS-A9.4, the last slice the harness named (ADR-019 R); runCellScenario, the same without the
 shared region and the var class variable, runs C.10's cell legs since WS-T1.2
 (mt-conformance::tx_rows::cell_legs_record_rollback_state_only), and runBindingScenario, the
 same without the shared region, adds the var class variable since WS-T2.2, under its binding's
@@ -102,7 +102,7 @@ ConformanceInstrumentationProbe class >> runCellScenario [
 ConformanceInstrumentationProbe class >> runBindingScenario [
 	"C.10's legs without the shared region (WS-T2.2): runCellScenario's child, whose attempt also
 	reads and writes the var class variable Shared — a region-0 location under its binding's own
-	orec (ADR-019 D.1, D.7) — while the shared region's leg waits for WS-A9.4."
+	orec (ADR-019 D.1, D.7); the shared region's leg is runScenario's (WS-A9.4)."
 	| script granted reference other |
 	script := self holdingScript.
 	granted := SharedStorage managedSize: 1 initial: 0.

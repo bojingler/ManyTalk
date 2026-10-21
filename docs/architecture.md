@@ -769,8 +769,9 @@ on a trusted store, inside an attempt attached to the worker, into an object out
 (`Heap::current_attempt`, `Heap::attempt_of`); both suites, the fault-injection build's and the
 Rust tests run with it silent. Completing construction storage older than the attempt — a header rewrite no undo entry
 restores — is refused inside an attempt. The bulk reads behind `resolve_object` (`shallowCopy`,
-the builder, `arrayAsReadOnlyCopy`, the encoder's projections) stay plain loads, owner-only
-storage's read, until WS-A9.4's audit (J.3) and WS-X1.2.
+the builder, `arrayAsReadOnlyCopy`, the encoder's projections) stayed plain loads, owner-only
+storage's read, until WS-A9.4's audit (J.3, below); the projections in the attempt's view are
+WS-X1.2's.
 
 **WS-T2.2 (ADR-019 D.1, D.2, D.7, built 2026-10-21).** Region 0 is under its orecs, for ordinary and
 transactional accesses alike, so globals and class-side state are fully transactional (§3.4.1,
@@ -800,8 +801,8 @@ owner-only wherever they live (J.7), and a region-0 exception's `signalContext` 
 the shared write. Round 1's refusal of region-0 writes inside an attempt is gone, and with it the
 census's count of untracked reads; sealed bindings stay plain loads, while a sealed class-side slot
 read inside an attempt takes a stripe's entry like a `var` one, since telling them apart costs a
-metaclass walk. The bulk byte reads of a region-0 object stay plain loads until WS-A9.4's audit; the
-kernel image keeps no region-0 byte object after the boot phase.
+metaclass walk. The bulk byte reads of a region-0 object stayed plain loads until WS-A9.4's audit
+(below); the kernel image keeps no region-0 byte object after the boot phase.
 
 **WS-A9.3 (ADR-019 F.3, A.5, built 2026-10-21).** What an execution does when it meets another
 attempt's transaction-local grant (§4.16.6). Such a grant — class `TransactionLocal(attempt)`, held
@@ -830,6 +831,42 @@ establishing attempt, which retries and waits until the flag clears (`RetryWait:
 storage). The diagnostics follow such a wait as an `#access` edge to the granting attempt's
 process; the ordinary inspection omits the grants (§4.16.7). `mt-conformance/tests/tx_grants.rs`
 and `mt-interp/tests/local_grants.rs` drive it.
+
+**WS-A9.4 (ADR-019 J, built 2026-10-21).** Shared regions of ordinary objects (§4.5, §4.14.5).
+`SharedRegion create` makes an empty region of `Domain::Shared` whose record names its manager —
+the creating process, or the actor its turn runs for —, after the fault hook `(BeforeCompoundAcceptance,
+Admission, SharedRegionCreate)` and outside any transaction; nobody owns its objects, and
+`AuthorityTables::manages` stands for ownership wherever the owned region's control rows ask
+(registrations, the whole-region footprint, grants and their inspection). Any holder allocates into
+it through `allocateDuring:` (`AllocationDomain select:during:`): the selecting execution's
+allocations take the region's tag from allocation on, while an exception, a value's construction
+storage and a structured child's allocations stay in the process's own domain; existing objects are
+never converted. Access: the grant table answers a shared region's tag `Verdict::Shared` — cached in
+the third set `cache_sh` while no grant covers the region, decided per access and never cached
+while one does —, the barrier's dispatch probes the third set on a miss (region 0 keeps its
+constant-tag test first) and answers `Admit::Shared`, and the slot, byte and word accessors route
+such an access to the mode's `read_shared`/`write_shared` (and the unit forms) as they route region
+0's: `Plain`'s versioned protocol under the object's stripes, an attempt's TL2, every store validated
+with `Recipient::Shared` before the slot changes (J.4). `resolve_object` answers
+`Resolution::Shared`, and its callers outside the barrier — which tell a shared region's tag by a
+lock-free filter of those tags, taking the tables' lock only for a tag the filter may hold — read
+and write the region's objects as shared locations — `shallowCopy` slot by slot through the mode,
+the string builder's slots and in-place appends, `arrayAsReadOnlyCopy`, a String argument's
+bytes, the encoder's fields and projections — or refuse them: the host primitives' graph reads,
+`basicResize:`, `transferUnitDefine`. Inside an attempt the region's allocations are tentative,
+owner-only to the attempt until it commits, and a write to another of its objects goes through TL2
+(J.7). Lending (J.6): a registration's retagging and every grant over a shared region —
+`install_borrows`, a plan's `install_requests`, a sequential regrant — are installed inside one
+world stop that flushes every parked process's caches and advances a shared epoch
+(`Interpreter::install_in_round`), the caller flushing its own after it; a context empties
+`cache_sh` when its epoch is older, which reaches a process whose worker parked through the round
+inside an allocation's collection request and so flushed nothing. No execution keeps a cached
+shared verdict across the install; a borrower's writes stay versioned, and a commit checks that
+every shared-region location it writes is still open to it before it locks
+(`shared_writes_admitted`). A save refuses while a shared region is live (J.8: an image keeps
+region 0 as its only shared region). `SharedRegionTest`, the shared-region legs of the litmus tests
+(`TransactionLitmusTest`, `SharedCellLitmusTest`, `shared_cells.rs`) and of `tx_stress.rs`, and the
+rows F-34.3-224 to F-34.3-228 and R-3.4.1-01 exercise it.
 
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at

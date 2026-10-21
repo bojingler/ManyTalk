@@ -891,7 +891,14 @@ under a `ReExecute` frame (`Denied::Wait`), a `SharedStorage` access in the stor
 executes again from its start, another attempt retries and waits at its retry point, every end of
 the holding attempt returns the grant, and `pending_external` stops a conflicting re-grant while an
 external waiter waits (`mt-conformance/tests/tx_grants.rs` under both executors; the rows stay stage
-6's).
+6's). Slice WS-A9.4 (2026-10-21; ADR-019 J) builds shared regions of ordinary objects: `SharedRegion
+create` makes an empty region its creator manages, any holder allocates into it under
+`allocateDuring:`, every execution reads and writes its objects through the barrier's third cache set
+and its mode — versioned outside transactions, TL2 inside them, every store validated for repeated
+sharing —, the manager registers and lends through its `RegionControl` with every registration and
+grant over the region installed inside one quiescence round that flushes every cache, and a save
+refuses while one is live (F-34.3-224 to F-34.3-228, R-3.4.1-01 and F-34.3-017's shared-region leg
+run).
 
 ### M6 Closed parallel transactions
 

@@ -242,6 +242,16 @@ The well-known classes after `ScopeStateError` (72): `TransactionFailure` (73), 
 a protocol object, boundary-shareable (§4.14.5: "a boundary-shareable capability to allocate into
 it"); the `RegionControl` it holds is owner-bound and answered to the manager only (J.1).
 
+*Amended by WS-A9.4 (authority structures; no heap or image layout change).* The region record
+(`mt_authority::tables`' `RegionEntry`) gains `manager: Option<Principal>` — the creating process,
+or its actor during a turn, for a shared region of ordinary objects; `None` for every other region,
+region 0 included — which `AuthorityTables::manages` asks wherever an owned region's operations ask
+for the owner (J.1, J.6). The tables gain a lock-free filter of the shared regions' tags
+(`SharedTagFilter`, 16384 bits, shared with `SharedTables`; J.3 as built). `AuthorityContext`
+gains `sh_epoch: u64` and `SharedTables` the session's shared epoch, an `AtomicU64` beside the
+count of live shared regions (J.6 as built). No image records any of them: a save refuses while a
+shared region lives (J.8).
+
 **A.3 Fault operations** (`FaultOperation`): `AttemptEntry` (`#attemptEntry`, the reservation at
 entry, L.7), `FailureReconstruct` (`#failureReconstruct`, the reconstruction after rollback; the
 encoder keeps `FailureEncode`), `SharedRegionCreate` (`#sharedRegionCreate`).
@@ -1342,7 +1352,12 @@ suspends everyone else, a read-only grant admits every read and suspends every w
 ordinary versioned writes outside an attempt, redo entries inside its own (C.2) — so every write
 during the grant advances a stripe, and a return needs neither a stop nor a version change. The
 region and its objects never become a transfer unit or owned storage (§4.14.5):
-`transferUnitDefine` refuses them.
+`transferUnitDefine` refuses them. *As built (WS-A9.4):* the round is a world stop the installing
+process leads (`Interpreter::install_in_round`), with the install and the flush inside it; the
+round also advances a shared epoch that every context compares before it probes `cache_sh`,
+because a worker that parks through the round inside an allocation's collection request flushes
+no cache; and a commit checks its shared-region writes against the grants (implementation notes,
+WS-A9.4).
 
 **J.7 Transactions.** Creating a shared region is refused inside an attempt (H.2); allocating into
 one is tentative (C.6): the attempt's chunks carry the region's tag and a discard takes the objects
@@ -3491,3 +3506,81 @@ with `TransactionTest` and `TransactionLitmusTest` over 100 reference seeds (132
 failing); the release runs of `transactions`, `executor`, `transaction_export`, `local_grants`,
 `tx_stress`, `shared_cells`, `tx_rows` and `tx_grants` green. No row changes status; 33 of the 39
 stage-5 rows pass, the six left waiting for WS-A9.4.
+
+## Implementation notes (WS-A9.4, 2026-10-21)
+
+Slice WS-A9.4 builds J, shared regions of ordinary objects. `SharedRegion create`
+(`sharedRegionCreate`) passes the fault hook and `#sharedRegionCreateBeforeAcceptance`, creates a
+region of `Domain::Shared` whose record names its manager (A.2 as amended) and answers A.2's
+`SharedRegion`, made in the process's default domain; the gate refuses it inside a transaction.
+`control` answers the manager its `RegionControl`, whose operations — and the whole-region
+footprint, the grants and their inspection, `SharedRegion >> grants` reusing `regionGrants` — ask
+`AuthorityTables::manages` where an owned region's ask for the owner. `allocateDuring:` selects the
+region through `AllocationDomain select:during:` for any holder (J.2). The grant table answers
+`Verdict::Shared { cached }`: cached while no grant covers the subdivision, decided per access
+while one does — an exclusive grant admits its holder and delegates, a read-only one every read,
+and every other access is `AccessSuspended`, a shared region's authority being present for everyone
+(I.1). The barrier's dispatch answers `Admit::{Owned, Shared}`, probing `cache_sh` in its cold miss
+path; the slot, byte and word accessors route a shared admission to the mode as region 0's
+(`read_bytes` answers a `Cow`, a copy read unit by unit for shared storage), and a store is
+validated with `Recipient::Shared` before the mode writes (J.4). Inside an attempt an allocation in
+a selected shared region is the attempt's own (J.7), and a runtime store on the program's behalf
+into another shared region's object is refused like a region-0 one (`REGION_ZERO_OWNED_STORE`,
+reworded for all shared storage). A save refuses while a shared region lives (J.8).
+
+Where the record left room:
+
+- **J.6's round** is `Interpreter::install_in_round`: the installing process flushes, leads a world
+  stop, installs under the tables' write lock — a retag rewrites headers through the stopped heap —,
+  advances the shared epoch and flushes every process the scheduler holds
+  (`flush_every_cache_in_round`), releases, flushes again. `install_borrows`, a plan's
+  `install_requests` and the sequential regrant keep that order inline for shared regions; owned
+  regions keep ADR-018 B.3's. A unit test fails for the install before the round, after it, the
+  flush after the release and a round without the epoch's advance.
+- **The shared epoch** (added): a worker that parks through a round inside an allocation's
+  collection request (`Heap::lead`) or inside its own `stop_world` flushes no authority cache — only
+  the executor's safepoint does — and its running process is not one the scheduler holds, so no
+  flush of the round reaches it. The round advances `SharedTables::shared_epoch`, and the barrier's
+  miss path and `resolve_object` empty a context's `cache_sh` when its `sh_epoch` is older
+  (`AuthorityContext::sync_shared`): one atomic load and a compare, on the shared path only. The
+  same gap is open for WS-A9.3's transaction-local grants (`establish_local_grant` flushes the
+  parked processes inside its stop, with no epoch) and harmless for owned regions (ADR-018 B.3).
+- **The commit's check** (D.5 step 1 for J.6): a stripe has no `Granted` state for `Tx::lock` to
+  meet, so `commit_attempt` asks `shared_writes_admitted` for every buffered write of a shared
+  region's object before the commit's allocation-free step, answering `Conflict::AuthorityChanged`;
+  the retry meets the grant at the access (I.3). Kept outside `tm.rs`; no round falls between the
+  check and the write-back, since no step contains one.
+- **Allocation under a shared selection**: an exception and a value's construction storage go to
+  the process's own domain (`Interpreter::instance_tag`), and so do the children of a structured
+  operation started while the region is selected (`children_default` ignores the selection).
+- **`resolve_object`'s callers** (J.3's audit): `shallowCopy` copies a shared object slot by slot
+  through the process's mode; the string builder reads a shared builder's slots through the mode,
+  copies a shared buffer unit by unit and appends through `write_shared_byte_trusted`, a grown
+  buffer allocated in the current selection (`BoundaryViolation` when the shared builder could not
+  hold it); the text primitives' byte reads copy shared bytes unit by unit; value completion of
+  construction storage in a shared region runs inside a world stop outside attempts (defensive:
+  the kernel's protocols allocate construction storage in the home region under a shared
+  selection, and `ValueObject >> shallowCopy` answers the receiver); the host's
+  graph reads refuse a shared region's object (the primitive fails) and its byte arguments are
+  copied through `Plain`; `arrayAsReadOnlyCopy` reads per slot; the failure encoder and the
+  projections read every projected slot and byte through `Encoder::field`, `bytes_of` and
+  `occupied`; `basicResize:` refuses a shared region's object and `transferUnitDefine` the region.
+- `AccessMode::write_owned`, `write_owned_slot_trusted` and `write_owned_byte_trusted` take the
+  tables, to tell a shared region's tag. That test (`SharedTables::is_shared_tag`), which the
+  trusted accessors, the bulk primitives and an attempt's owned writes make without a context,
+  consults a lock-free filter of the shared regions' tags (`tag mod 16384`, set under the write lock
+  before any object carries the tag, never cleared) and takes the tables' read lock only for a tag
+  the filter may hold, so a session's paths stay one load per check once shared regions live.
+- **J.8** refuses when a shared region's record lives (`SharedTables::has_shared_regions`), in
+  `manytalk build`, whether or not an object of it survives: regions never retire in M5.
+- The park serves bytecode accesses to shared regions' objects unchanged; `mark_pending_external`
+  stays where WS-A9.3 put it; no transaction-local grant over a shared region enters `tx_grants`
+  (J.7 stages grants in attempts until M6).
+
+For WS-X1.2: every projected slot and byte goes through `Encoder::field` and `bytes_of`, which
+read shared locations in the process's mode already; owner-only storage stays a plain load there,
+the one place to make it a read in the attempt's view. For WS-E6.2: `AuthorityTables::is_shared_region`
+and `manager_of` tell the shared regions and their managers in the region table (no iterator was
+added), `SharedRegion >> descriptor` names one, and `regionGrants` lists its ordinary grants. For
+M6: a transaction-local grant over a shared region must be installed in a round with the epoch's
+advance, and the commit's check answers a write it coordinates with as `AuthorityChanged`.

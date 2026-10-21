@@ -560,6 +560,21 @@ accessors, `resolve` and `resolve_object` hand it to primitives as the fault. Th
 unchanged: the classification runs for refusals only, one load while no transaction-local grant
 lives.
 
+*Built in slice WS-A9.4 (2026-10-21; ADR-019 J, A.2 as amended):* the dispatch answers how it
+admitted an access (`Admit::Owned` or `Admit::Shared`) — the reserved tags, region 0's constant
+test, the read or write set, then, in a cold miss path, the third set `cache_sh`, then the slow
+path —, so an owned access that hits pays nothing more. The slow path answers a shared region's
+tag `Verdict::Shared { cached }`, cached in `cache_sh` while no grant covers the subdivision and
+decided per access while one does; the accessors send a shared admission to the mode, a store
+validated with `Recipient::Shared` first. The install step of the quiescence round is
+`Interpreter::install_in_round` (a world stop the installing process leads, the install and the
+flush of every process the scheduler holds inside it), and the round advances a **shared epoch**
+in `SharedTables` that a context compares before it probes `cache_sh`
+(`AuthorityContext::sh_epoch`, `sync_shared`): a worker that parks through a round inside an
+allocation's collection request flushes no cache — only the executor's safepoint flushes the
+caches of the process it runs —, so the third quiescence step reaches every process only through
+the epoch. Owned regions keep the three steps as they were.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

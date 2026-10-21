@@ -26,9 +26,12 @@ each under its binding's own orec), the slots of an Array the boot process alloc
 class-side var slots (TransactionRegionZeroMixed slots, TransactionRegionZeroClassSide, under
 their stripes), and a mix of a binding, a stripe and a SharedStorage cell
 (TransactionRegionZeroMixed); each answers at: and at:put: as a SharedReference does, and the test
-resets it first. The legs over shared-region slots are WS-A9.4's. Each future spins on a start
-location the test sets last; the shapes take the storage as a method argument, an immutable
-binding, so the spawned blocks capture it by value."
+resets it first. Over a shared region of ordinary objects (slice WS-A9.4; §4.14.5, ADR-019 J.3,
+J.5): every shape runs once more over fresh storages of a SharedRegion — the slots of one of its
+Arrays and slot 1 of three of its objects (TransactionSharedRegionCells) —, which every execution
+reads and writes through the barrier's third cache set, the versioned protocol and, inside
+attempts, TL2. Each future spins on a start location the test sets last; the shapes take the
+storage as a method argument, an immutable binding, so the spawned blocks capture it by value."
 Class {
 	#name : #TransactionLitmusTest,
 	#superclass : #TestCase,
@@ -392,6 +395,133 @@ TransactionLitmusTest >> testIndependentReadsOverRegionZeroAgreeOnOneOrderOfTheC
 		1 to: self regionZeroRounds do: [ :round |
 			| seen |
 			self resetRegionZero.
+			seen := self independentReadsOn: cells.
+			self deny: (seen first = 2 and: [ seen last = 2 ]) ] ]
+]
+
+{ #category : #fixture }
+TransactionLitmusTest >> sharedRegionStoragesIn: aSharedRegion [
+	"Fresh storages of aSharedRegion the shapes run over (§4.14.5; ADR-019 J.3, J.5; WS-A9.4),
+	each answering at: and at:put: over three locations at 0: the slots of one Array of the
+	region, under their stripes, and slot 1 of three objects of the region
+	(TransactionSharedRegionCells), each under its own."
+	^ Array
+		with: (aSharedRegion allocateDuring: [ Array with: 0 with: 0 with: 0 ])
+		with: (TransactionSharedRegionCells in: aSharedRegion)
+]
+
+{ #category : #fixture }
+TransactionLitmusTest >> sharedRegionRounds [
+	"Rounds per litmus test, storage and seed over a shared region."
+	^ 5
+]
+
+{ #category : #tests }
+TransactionLitmusTest >> testOrdinaryReadersNeverSeeAPartialCommitOverASharedRegion [
+	"§3.4, §4.14.5, ADR-019 D.2, D.5, J.3, J.5, Q.4 (WS-A9.4; F-34.3-227's shape): the isolation
+	shape over a shared region of ordinary objects — two slots of one of its objects, slot 1 of
+	two of them —: two writers commit 25 values each into two locations; two ordinary readers,
+	reading through the barrier's third cache set and the versioned protocol, never find the
+	second below the first, and no commit is lost."
+	(self sharedRegionStoragesIn: SharedRegion create) do: [ :cells |
+		| seen |
+		seen := self isolationOn: cells writers: 2 readers: 2 commits: 25 reads: 100.
+		self assert: 0 equals: (seen at: 1).
+		self assert: 50 equals: (seen at: 2).
+		self assert: 50 equals: (seen at: 3) ]
+]
+
+{ #category : #tests }
+TransactionLitmusTest >> testLiveAttemptsNeverSeeAnInconsistentSnapshotOverASharedRegion [
+	"§16.3, §4.14.5, ADR-019 B.9, D.3, J.3, Q.4 (WS-A9.4): the opacity shape over a shared region's
+	slots: two writers keep x + y = 0 by transactions while two readers check it inside attempts
+	that yield between their reads; no live attempt sees another sum, the sum stays 0 and every
+	writer's commit lands."
+	(self sharedRegionStoragesIn: SharedRegion create) do: [ :cells |
+		| seen |
+		seen := self opacityOn: cells writers: 2 readers: 2 attempts: 25.
+		self assert: 0 equals: (seen at: 1).
+		self assert: 0 equals: (seen at: 2).
+		self assert: 50 equals: (seen at: 3) ]
+]
+
+{ #category : #tests }
+TransactionLitmusTest >> testZombieNeverRunsOverASharedRegion [
+	"§16.3, §4.14.5, ADR-019 B.9, D.3, J.3, Q.4, scripted (WS-A9.4): testZombieNeverRuns with x and
+	y slot 1 of two objects of a shared region (TransactionSharedRegionCells). The attempt reads x
+	and is held; another transaction commits x + 1 and y - 1; resumed, the attempt's read of y finds
+	a version past its read view whose extension fails the revalidation of x's stripe, so it retries
+	at once, and its second attempt sees the sum 0."
+	| cells script var reader var seen |
+	cells := TransactionSharedRegionCells in: SharedRegion create.
+	script := ScheduleScript named: #zombieNeverRunsOverASharedRegion.
+	script checkpoint: #xRead for: 'zombie' occurrence: 1.
+	script checkpoint: #committed.
+	script order: #committed before: #xRead.
+	self runSchedule: script during: [
+		reader := [
+			Processor activeProcess name: 'zombie'.
+			[ Transaction atomic: [ | x y |
+				x := cells at: 1.
+				Checkpoint reach: #xRead.
+				y := cells at: 2.
+				Checkpoint reach: #ySeen.
+				x + y = 0 ifFalse: [ Error signal: 'zombie: x + y = ' , (x + y) printString ].
+				x + y ] ]
+				on: Error do: [ :e | e return: e messageText ] ] future.
+		Checkpoint await: #xRead.
+		Transaction atomic: [
+			cells at: 1 put: (cells at: 1) + 1.
+			cells at: 2 put: (cells at: 2) - 1 ].
+		Checkpoint reach: #committed.
+		seen := reader value ].
+	self assert: 0 equals: seen.
+	self assert: 2 equals: (self arrivalsAt: #xRead).
+	self assert: 1 equals: (self arrivalsAt: #ySeen).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying).
+	self assert: 1 equals: (cells at: 1).
+	self assert: -1 equals: (cells at: 2)
+]
+
+{ #category : #tests }
+TransactionLitmusTest >> testStoreBufferingOverASharedRegionNeverReadsBothInitialValues [
+	"§3.3, §4.14.5, ADR-019 D.2, D.5, J.3 (WS-A9.4): store buffering over a shared region's slots,
+	every write a commit, read ordinarily and — each side's write and read one transaction — inside
+	transactions, which serializability forbids to read both initial values."
+	| region |
+	region := SharedRegion create.
+	1 to: self sharedRegionRounds do: [ :round |
+		(self sharedRegionStoragesIn: region) do: [ :cells |
+			self deny: (self storeBufferingOn: cells inside: false) = 0 ].
+		(self sharedRegionStoragesIn: region) do: [ :cells |
+			self deny: (self storeBufferingOn: cells inside: true) = 0 ] ]
+]
+
+{ #category : #tests }
+TransactionLitmusTest >> testMessagePassingOverASharedRegionNeverShowsTheFlagWithoutTheData [
+	"§3.3, §3.4, §4.14.5, ADR-019 D.2, D.5, J.3 (WS-A9.4): data and flag published by one commit
+	into a shared region's slots, read ordinarily and inside a read-only attempt: never the flag
+	without the data."
+	| region |
+	region := SharedRegion create.
+	1 to: self sharedRegionRounds do: [ :round |
+		(self sharedRegionStoragesIn: region) do: [ :cells |
+			| seen |
+			seen := self messagePassingOn: cells.
+			self assert: ((seen at: 1) = -1 or: [ (seen at: 1) = 42 ]).
+			self assert: ((seen at: 2) = -1 or: [ (seen at: 2) = 42 ]) ] ]
+]
+
+{ #category : #tests }
+TransactionLitmusTest >> testIndependentReadsOverASharedRegionAgreeOnOneOrderOfTheCommits [
+	"§3.3, §4.14.5, ADR-019 D.2, J.3 (WS-A9.4): two commits into two locations of a shared region,
+	read in opposite orders ordinarily and inside a read-only attempt: the readers never disagree
+	on their order."
+	| region |
+	region := SharedRegion create.
+	1 to: self sharedRegionRounds do: [ :round |
+		(self sharedRegionStoragesIn: region) do: [ :cells |
+			| seen |
 			seen := self independentReadsOn: cells.
 			self deny: (seen first = 2 and: [ seen last = 2 ]) ] ]
 ]

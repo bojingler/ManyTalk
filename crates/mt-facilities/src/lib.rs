@@ -8,7 +8,8 @@
 //! A.5, A.7, O; §4.14.2, §4.14.5, §16) routes `sharedAt` and `sharedAtPut` through the access mode
 //! (`mt_authority::AccessMode`, `Plain` in ordinary execution: unchanged behaviour) and registers
 //! the waiting forms `sharedAwaitAt` and `sharedAwaitAtPut` and the shared-region rows
-//! `sharedRegionCreate` and `sharedRegionControl` failing into their bodies (WS-A9.2, WS-A9.4);
+//! `sharedRegionCreate` and `sharedRegionControl`, failing into their bodies until WS-A9.2 and
+//! WS-A9.4 filled them;
 //! every row carries its transaction class (`PrimitiveEntry::tx`, H.2). Since slice WS-T1.2 the
 //! rows of `sharedAt` and `sharedAtPut` carry their attempt instantiations (TL2 inside a
 //! transaction, D.3–D.4) as `fun_in_attempt`, and since WS-A9.2b so do the waiting forms (I.3:
@@ -373,8 +374,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         structured::CALLBACK_LEASE_GRANTED,
     ),
     // Shared regions of ordinary objects (§4.14.5; ADR-019 J, O): implemented beside the
-    // ownership primitives, failing into their method bodies until WS-A9.4 (slice M5.0).
-    // Creation is forbidden in a transaction (the category's class), the control is not.
+    // ownership primitives (declared by slice M5.0, filled by WS-A9.4). Creation is forbidden in
+    // a transaction (the category's class), the control is not.
     entry(
         "sharedRegionCreate",
         E::Authority,

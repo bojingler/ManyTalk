@@ -555,6 +555,7 @@ impl Interpreter {
             } else {
                 rt_set_owned_slot(
                     &mut M::access(&mut process.attempt),
+                    &self.authority,
                     heap,
                     exception,
                     slot,

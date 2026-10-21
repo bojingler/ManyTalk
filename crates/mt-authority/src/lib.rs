@@ -140,6 +140,23 @@
 //! ([`Grant::pending_external`], a storage's `PENDING_EXTERNAL`, [`mark_pending_external`]) stop
 //! a conflicting transaction-local re-grant while an external waiter waits (the [`grants`] module
 //! documentation).
+//!
+//! WS-A9.4 (ADR-019 J; §4.5, §4.9.2, §4.14.5) builds shared regions of ordinary objects: a region
+//! of [`Domain::Shared`] whose record names its manager ([`AuthorityTables::try_create_shared_region`],
+//! [`AuthorityTables::manages`] — the manager holds the structural operations, nobody owns its
+//! objects), and whose objects the grant table answers [`Verdict::Shared`] for: cached in the
+//! third set [`AuthorityContext::cache_sh`] when no grant covers the region, decided per access
+//! and never cached when one does (J.6). The barrier's dispatch admits such an object as shared
+//! (`Admit::Shared`) — region 0 by its constant tag first, the third set on a miss — and its
+//! slot, byte and word accessors route the access to the mode's shared path
+//! (`read_shared`/`write_shared`, the versioned protocol or TL2), a store validated with
+//! [`Recipient::Shared`] (J.4); [`resolve_object`] answers [`Resolution::Shared`] for them, and
+//! its callers outside the barrier read them through the trusted shared accessors
+//! ([`read_shared_location_trusted`], [`read_unit_trusted`], [`bytes_in_trusted`]) and write them
+//! through [`write_shared_slot_trusted`] and [`write_shared_byte_trusted`]. An owned-only write
+//! (`AccessMode::write_owned`) now takes the tables, so an attempt refuses one into a shared
+//! region it did not allocate, and [`shared_writes_admitted`] is the check a commit makes that
+//! every shared-region location it writes is still open to it (D.5 step 1 for J.6's grants).
 
 mod barrier;
 pub mod boundary;
@@ -155,12 +172,14 @@ pub mod tables;
 pub mod tm;
 
 pub use barrier::{
-    AccessFault, Denied, Resolution, Trusted, bytes_trusted, publish_slot_once_trusted,
-    read_binding, read_binding_trusted, read_byte, read_byte_trusted, read_bytes,
-    read_shared_slot_trusted, read_slot, read_slot_resolving, read_slot_trusted, read_word,
-    read_word_trusted, resolve, resolve_object, shared_store_check, validate_store, write_binding,
-    write_bookkeeping_slot_trusted, write_byte, write_byte_trusted, write_owned_byte_trusted,
-    write_owned_slot_trusted, write_slot, write_slot_resolving, write_slot_trusted, write_word,
+    AccessFault, Denied, Resolution, Trusted, bytes_in_trusted, bytes_trusted,
+    publish_slot_once_trusted, read_binding, read_binding_trusted, read_byte, read_byte_trusted,
+    read_bytes, read_shared_location_trusted, read_shared_slot_trusted, read_slot,
+    read_slot_resolving, read_slot_trusted, read_unit_trusted, read_word, read_word_trusted,
+    resolve, resolve_object, shared_store_check, shared_writes_admitted, shares, validate_store,
+    write_binding, write_bookkeeping_slot_trusted, write_byte, write_byte_trusted,
+    write_owned_byte_trusted, write_owned_slot_trusted, write_shared_byte_trusted,
+    write_shared_slot_trusted, write_slot, write_slot_resolving, write_slot_trusted, write_word,
     write_word_trusted,
 };
 pub use boundary::{

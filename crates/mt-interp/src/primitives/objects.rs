@@ -13,7 +13,7 @@ use mt_process::{FaultCompletion, Marker, NativeKind, Process};
 use super::{PrimCall, PrimResult, fault, int_arg, read_arguments};
 use crate::placeholders::global_names;
 use crate::runtime::{rt_int, rt_set_slot, rt_slot, small, symbol_is};
-use crate::transactions::Mode;
+use crate::transactions::{InAttempt, Mode};
 use crate::{Interpreter, VmError};
 
 type Out = Result<PrimResult, VmError>;
@@ -405,28 +405,104 @@ pub fn shallow_copy(
     let receiver = call.receiver(process);
     // ADR-019 C.11: the copy is the current frame's allocation — inside an attempt its own —, so
     // the fill is the trusted store; the receiver's slots, bytes and words are plain loads, which
-    // is what the attempt's mode makes of owner-only storage (C.1). A region-0 receiver, which
-    // `resolve_object` admits as `Resolution::Plain`, holds shared locations to be read slot by
-    // slot through the mode: `resolve_object`'s audit, WS-A9.4 (J.3, region 0 included).
+    // is what the attempt's mode makes of owner-only storage (C.1). A receiver whose slots are
+    // shared locations — a region-0 object's or a shared region's (J.3, region 0 included;
+    // `resolve_object`'s audit, WS-A9.4) — is read slot by slot, or 64-bit unit by unit, through
+    // the process's mode: `Plain`'s versioned reads, an attempt's view (its own redo first), a
+    // conflict retrying the attempt.
+    let shared = mt_authority::shares(&interp.authority, heap, receiver);
+    let copied = if shared {
+        copy_shared(interp, heap, process, receiver, copy, len, rule)?
+    } else {
+        match heap.format(receiver) {
+            Format::Bytes => {
+                let bytes = heap.bytes(receiver)[..len].to_vec();
+                heap.set_bytes(copy, &bytes);
+            }
+            Format::Words => {
+                for i in 0..len {
+                    let w = heap.word(receiver, i);
+                    heap.set_word(copy, i, w);
+                }
+            }
+            _ => {
+                for i in 0..len {
+                    let v = rt_slot(heap, receiver, i)?;
+                    interp.fill_slot(heap, rule, copy, i, v)?;
+                }
+            }
+        }
+        Ok(())
+    };
+    match copied {
+        Ok(()) => ret(copy),
+        Err(f) => Ok(fault(interp, heap, process, call, f)),
+    }
+}
+
+/// [`shallow_copy`]'s copy of `len` slots (bytes, words) of `receiver`, a region-0 or shared
+/// region's object, into its fresh `copy` (ADR-019 J.3, C.11): each slot or 64-bit unit read
+/// through the process's mode — one shared access each —, each reference filled under `rule`.
+/// The fault of a read (`Conflict` inside an attempt) for the caller to raise.
+fn copy_shared(
+    interp: &Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    receiver: Oop,
+    copy: Oop,
+    len: usize,
+    rule: mt_authority::Resolution,
+) -> Result<Result<(), AccessFault>, VmError> {
+    let tables = &interp.authority;
+    let t = mt_authority::Trusted::primitive();
     match heap.format(receiver) {
         Format::Bytes => {
-            let bytes = heap.bytes(receiver)[..len].to_vec();
+            let bytes = match mt_authority::bytes_in_trusted(
+                &mut InAttempt::access(&mut process.attempt),
+                tables,
+                heap,
+                receiver,
+                t,
+            ) {
+                Ok(bytes) => bytes[..len.min(bytes.len())].to_vec(),
+                Err(f) => return Ok(Err(f)),
+            };
             heap.set_bytes(copy, &bytes);
         }
         Format::Words => {
             for i in 0..len {
-                let w = heap.word(receiver, i);
-                heap.set_word(copy, i, w);
+                let read = mt_authority::read_unit_trusted(
+                    &mut InAttempt::access(&mut process.attempt),
+                    tables,
+                    heap,
+                    receiver,
+                    i,
+                    t,
+                );
+                match read {
+                    Ok(w) => heap.set_word(copy, i, w),
+                    Err(f) => return Ok(Err(f)),
+                }
             }
         }
         _ => {
             for i in 0..len {
-                let v = rt_slot(heap, receiver, i)?;
-                interp.fill_slot(heap, rule, copy, i, v)?;
+                let read = mt_authority::read_shared_location_trusted(
+                    &mut InAttempt::access(&mut process.attempt),
+                    tables,
+                    heap,
+                    receiver,
+                    i,
+                    t,
+                );
+                match read {
+                    Ok(v) => interp.fill_slot(heap, rule, copy, i, v)?,
+                    Err(f) => return Ok(Err(f)),
+                }
             }
         }
     }
-    ret(copy)
+    Ok(Ok(()))
 }
 
 fn class_kind(heap: &Heap, class: Oop) -> Result<i64, VmError> {
@@ -1059,6 +1135,38 @@ pub fn value_complete(
         mt_authority::Access::Write,
     ) {
         return Ok(fault(interp, heap, process, call, f));
+    }
+    // Construction storage in a shared region of ordinary objects — which the kernel's protocols
+    // never make: a value class's instances are allocated in the home region under a shared
+    // selection (`Interpreter::instance_tag`) and `ValueObject >> shallowCopy` answers the
+    // receiver, so only the `shallowCopy` primitive sent past that override could — may be
+    // written by any holder of a reference while the completion reads its fields and rewrites its
+    // header (ADR-019 J.3). Defensively, outside an attempt it completes with the world stopped,
+    // where no other process is between an access's check and its store. Inside an attempt only
+    // the attempt's own construction storage gets here (`value_complete_in_attempt`), which no
+    // other process can reach (J.7). Region 0's — the boot process's values under construction —
+    // completes as before.
+    if process.txn.is_none()
+        && interp.authority.has_shared_regions()
+        && interp
+            .authority
+            .read()
+            .shared_region_of_tag(heap.tag(receiver))
+            .is_some()
+    {
+        let mut stop = interp.stop_world(heap, process);
+        // The stop was a GC point: the receiver read again.
+        let receiver = call.receiver(process);
+        let result = if stop.format(receiver).holds_oops() {
+            interp.values.complete(&mut stop, receiver)
+        } else {
+            interp.values.complete_bytes(&mut stop, receiver)
+        };
+        drop(stop);
+        return match result {
+            Ok(()) => ret(call.receiver(process)),
+            Err(_) => Ok(PrimResult::Fail),
+        };
     }
     let result = if heap.format(receiver).holds_oops() {
         interp.values.complete(heap, receiver)
