@@ -359,8 +359,8 @@ the discard, and derived cancellation follows establishment, as proposed above. 
 below is answered yes, Proposed (ADR-020 E.3, its open question 1). "Transaction-local grants set
 `Granted(lease)`" no longer holds for shared storage, whose cells keep their class (ADR-020 I.3),
 and "an external transaction uses its own retry (older attempt wins)" becomes, by default, a retry
-and wait in which the holder is never doomed and an older waiting transaction keeps younger ones
-from re-granting the footprint (I.5; its open question 5).
+and wait in which a transaction that meets a grant never dooms its holder and an older waiting
+transaction keeps younger ones from re-granting the footprint (I.5; its open question 5).
 
 ## Open questions (decision queue items 6–8, plus the commit clock)
 
