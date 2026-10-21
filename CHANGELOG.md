@@ -8,6 +8,15 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-X1.2, projections and surviving references in the attempt's view (2026-10-21;
+  ADR-019 L.3; ADR-016 §3; §19.2, §19.4–19.5): at a transaction's abort boundary and in a
+  `FailureDescription of:` inside a transaction, the trusted encoder reads every shared location —
+  the fields of a region-0 or shared-region exception or cause, every slot and byte a projection
+  describes — in the attempt's view, its own tentative writes first and every other read joining
+  its read set; a read that cannot be made consistent retries the transaction instead of exporting,
+  and the next attempt delivers; a reference read out of shared storage is validated against the
+  discarded attempt like any other, so a fresh one makes the delivery descriptive and one from
+  before survives with its identity; outside transactions the export reads committed values.
 - M5 slice WS-A9.4, shared regions of ordinary objects (2026-10-21; ADR-019 J; §4.5, §4.14.5,
   §4.9.2): `SharedRegion create` (outside transactions) makes an empty region its creator manages;
   any holder allocates into it under `allocateDuring:`; every execution reads and writes its

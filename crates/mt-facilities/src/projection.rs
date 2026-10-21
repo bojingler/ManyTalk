@@ -45,30 +45,62 @@
 //! [`Pins`] frame of the interpreter and is re-read after it; the current path is a list of
 //! pin handles of the enclosing frames.
 //!
-//! # Transactions
+//! # Transactions: the reads are the attempt's (ADR-019 L.3; WS-X1.1, WS-X1.2)
 //!
-//! Projection reads are payload extraction: from M5 they belong to the failing attempt's
-//! witness (§19.11.5, §16.7, §20; ADR-006 amendment). The description is a fresh value, so no
-//! discarded identity survives (§19.5). At an abort boundary (ADR-019 L.3; WS-X1.1) every
-//! allocation of a projection goes where the encoder's go — outside the aborted attempt's chunks,
-//! with the runtime tag (`Placement::OutsideAttempt`) —, a value crossing as itself that the
-//! attempt allocated is copied out (`Encoder::out`), and an identity object the attempt
-//! allocated is not admissible as itself, so it is described. The reads of owner-only storage stay
-//! plain loads under the producer's authority: reading in the attempt's view, joining its read
-//! set, is WS-X1.2's.
+//! Projection reads are payload extraction: they belong to the failing attempt's view and
+//! witness (§19.11.5, §16.7, §20; ADR-016 §3 as amended by ADR-019 L). Every read of a projected
+//! object's storage goes through `Encoder::field` and `Encoder::bytes_of` (`occupied` reads a
+//! table's slots through `field`), which read a shared location — a slot or 64-bit unit of a
+//! region-0 object or of a shared region's object — through the process's access mode: inside an
+//! attempt, at its abort boundary before the rollback or in a `FailureDescription of:` it runs, the
+//! attempt's view (D.3) — its own tentative writes first, from its redo buffer, every other read
+//! joining its read set, an extension past its read version revalidating the rest —, so a
+//! description reports what the attempt saw and wrote (§19.2: "Descriptive values may report valid
+//! tentative computations") and its reads are validated with the attempt's; outside an attempt
+//! `Plain`'s versioned read, the committed value, never a commit in part (§3.4, D.2). A read that
+//! cannot be made consistent marks the export a retry and ends its reads: the attempt retries
+//! instead of exporting and the next attempt's export describes its own view (§19.2: "internal
+//! conflict retries do not export application failure descriptions"). Owner-only storage is read
+//! plainly, the tentative values the attempt's mode reads plainly too (C.1).
 //!
-//! **ADR-019 C.11** (WS-T1.4's audit): the stores of this module fill objects the projection
-//! allocated itself under the export's placement (`Placement::fill`): in the current allocation
-//! frame — inside an attempt its chunks — for an ordinary export, outside the aborted attempt's
-//! chunks at an abort boundary, which makes them bookkeeping (C.6). The reads of projection
-//! metadata (a class's `EXPORT_PROJECTION`, its fields, limits and kernel kind) and of completed
-//! values are untracked (C.9). The reads of the projected objects' slots — application storage
-//! the producer's authority admitted through `resolve_object` (`readable`) — go through
-//! `Encoder::field` and `Encoder::bytes_of` (WS-A9.4, J.3, `resolve_object`'s audit, region 0's
-//! objects included): a plain load of owner-only storage, what the attempt's mode reads plainly
-//! too (C.1), and one shared access through the process's mode for a slot or 64-bit unit of a
-//! region-0 or shared region's object — `Plain`'s versioned read, an attempt's view whose conflict
-//! marks the export a retry —; a slot that cannot be read marks the description unreadable.
+//! The description is a fresh value, so no discarded identity survives (§19.5): every allocation
+//! of a projection at an abort boundary goes where the encoder's go — outside the aborted
+//! attempt's chunks, with the runtime tag (`Placement::OutsideAttempt`) —, a value crossing as
+//! itself that the attempt allocated is copied out (`Encoder::out`), and an identity object the
+//! attempt allocated — also one read out of a shared slot, possibly out of the attempt's redo
+//! buffer — is not admissible as itself, so it is described; a projection never makes a delivery
+//! descriptive (ADR-016 §3, "Delivery"). A reference from before the attempt that a
+//! `#survivingReference` field of a projection holds is admissible and keeps its identity
+//! (§19.4).
+//!
+//! **ADR-019 C.11** (WS-T1.4's audit; the eleven projection reads it left to WS-A9.4 and WS-X1.2,
+//! resolved): the stores of this module fill objects the projection allocated itself under the
+//! export's placement (`Placement::fill`): in the current allocation frame — inside an attempt its
+//! chunks — for an ordinary export, outside the aborted attempt's chunks at an abort boundary,
+//! which makes them bookkeeping (C.6). The reads fall in three kinds:
+//!
+//! - **shared locations, through the mode** (L.3, D.3, J.3): a declared field's slot
+//!   (`declared_fields`), a sequence's or a collection's element (`encoded_elements`), a hashed
+//!   table's slots (`occupied`), a kernel layout's named slots (`kernel_fields`' `slot_of`: an
+//!   `OrderedCollection`'s `array`, `firstIndex` and `lastIndex`, a `Set`'s and a `Dictionary`'s
+//!   `array`, a `StringBuilder`'s `buffer`, `byteCount` and `characterCount`, a stream's
+//!   `collection`, `position` and `readLimit`), a dictionary's associations and their `key` and
+//!   `value` (`encoded_association`), a builder's buffer and a `ByteBuffer`'s bytes (`bytes_of`)
+//!   — each a plain load when the object is owner-only, one shared access when it is a region-0
+//!   or shared region's object;
+//! - **owner-only storage, plainly**: the same sites over an object no other execution can reach
+//!   (C.1), and an object the attempt allocated itself, which the attempt's mode reads plainly
+//!   wherever it lives (J.7);
+//! - **untracked** (C.9): projection metadata — a class's `EXPORT_PROJECTION` and `SUPERCLASS`, a
+//!   projection's `fields`, limits and `kernel`, instance-variable names (`find_projection`,
+//!   `declared_limit`, `KernelKind::of`, `named_slot`) —, headers (class, format, length) and
+//!   completed values (`carried_bytes`' text, the boundary engine's walk in `admissible`), whose
+//!   change is a code modification B.10 compares or that cannot change at all.
+//!
+//! The authority check of `readable` (`resolve_object`, §19.11.5: "Extraction must respect the
+//! source execution's valid access") is no read of a location: authority is not snapshot data
+//! (§16.7.2), and an object the producer may not read, or whose access a grant coordinates, is
+//! described `#unreadable`. A slot that cannot be read marks the description unreadable.
 
 use mt_authority::{Access, resolve_object};
 use mt_core::layout::{
@@ -164,7 +196,10 @@ macro_rules! attempt {
     };
 }
 
-/// Whether the failing execution may read `object` (§19.11.5): the producer's authority.
+/// Whether the failing execution may read `object` (§19.11.5): the producer's authority. No read
+/// of a location, so nothing joins an attempt's read set here: authority is not snapshot data
+/// (§16.7.2), and an object a grant coordinates or suspends for the producer reads as unreadable
+/// rather than waiting (ADR-019 F.3, I.1).
 fn readable(interp: &Interpreter, heap: &Heap, process: &mut Process, object: Oop) -> bool {
     resolve_object(
         &interp.authority,
@@ -188,7 +223,8 @@ fn safe_class_name(interp: &Interpreter, heap: &Heap, object: Oop) -> Oop {
 
 /// The projection that describes instances of `class`: its own, or the nearest superclass's
 /// (`true`: inherited); `None` when no class of the chain has one or the class objects predate
-/// the slot (runtime layout version 3).
+/// the slot (runtime layout version 3). ADR-019 C.9: class metadata, read untracked — a change of
+/// it is code modification, which an attempt compares (B.10) and which is refused inside one.
 fn find_projection(
     interp: &Interpreter,
     heap: &Heap,
@@ -213,7 +249,8 @@ fn find_projection(
     Ok(None)
 }
 
-/// A declared limit of `projection` (a positive SmallInteger), or `None`.
+/// A declared limit of `projection` (a positive SmallInteger), or `None`. ADR-019 C.9: the
+/// projection is an immutable descriptor, read untracked.
 fn declared_limit(heap: &Heap, projection: Oop, slot: usize) -> Result<Option<usize>, VmError> {
     Ok(rt_slot(heap, projection, slot)?
         .small_integer_value()
@@ -401,6 +438,7 @@ impl Encoder<'_> {
             self.projection_nodes,
             self.projection_bytes,
         )?;
+        // C.9: the projection's kernel kind, an immutable descriptor's slot.
         let kernel = KernelKind::of(heap, rt_slot(heap, projection, ep::KERNEL)?);
         draft.projection = Some(pins.hold(interp, projection));
         let object_h = pins.hold(interp, object);
@@ -436,6 +474,7 @@ impl Encoder<'_> {
         let projection_h = draft
             .projection
             .expect("a described object has a projection");
+        // C.9: the projection's `fields` and their pairs are an immutable descriptor's.
         let count = heap.len(rt_slot(heap, pins.get(interp, projection_h), ep::FIELDS)?);
         for i in 0..count {
             let fields = rt_slot(heap, pins.get(interp, projection_h), ep::FIELDS)?;
@@ -456,9 +495,12 @@ impl Encoder<'_> {
             else {
                 continue;
             };
-            // C.11, J.3: a projected object's slot — a plain load of owner-only storage (the
-            // mode's own read), one shared access through the mode for a region-0 or shared
-            // region's object (`Encoder::field`); unreadable, the object is marked so.
+            // C.11, J.3, L.3 (WS-X1.2): a projected object's slot — a plain load of owner-only
+            // storage (the mode's own read), one shared access through the mode for a region-0
+            // or shared region's object (`Encoder::field`): inside an attempt in its view, its
+            // own redo first, else a read-set entry. Unreadable — or a read that cannot be made
+            // consistent, which marks the export a retry and ends its reads —, the object is
+            // marked so.
             let Some(value) = self.field(interp, heap, process, object, slot)? else {
                 draft.marks |= pd::MARK_UNREADABLE;
                 break;
@@ -543,6 +585,7 @@ impl Encoder<'_> {
         caps: Caps,
         position: usize,
     ) -> Attempt<Oop> {
+        // C.9: a completed text or byte value, immutable, read untracked.
         let bytes = heap.bytes(value);
         let remaining = caps.bytes.saturating_sub(self.projection_bytes);
         if bytes.len() <= remaining {
@@ -608,9 +651,10 @@ impl Encoder<'_> {
                 break;
             }
             self.projection_nodes += 1;
-            // C.11, J.3: a read-only sequence's element (untracked), or an element of a projected
-            // collection's storage — through the mode when it is a region-0 or shared region's
-            // object (`Encoder::field`); unreadable, the description is marked so.
+            // C.11, J.3, L.3 (WS-X1.2): a read-only sequence's element (untracked, C.9), or an
+            // element of a projected collection's storage — through the mode, in the attempt's
+            // view inside one, when it is a region-0 or shared region's object (`Encoder::field`);
+            // unreadable, or marking the export a retry, the description is marked so.
             let Some(element) =
                 self.field(interp, heap, process, pins.get(interp, holder), index)?
             else {
@@ -625,8 +669,9 @@ impl Encoder<'_> {
     }
 
     /// The indices of the slots of `array` — a hashed collection's table — that hold anything
-    /// but nil, each slot read as [`Encoder::field`] reads it (ADR-019 J.3: through the mode for a
-    /// region-0 or shared region's table); `None` when one cannot be read.
+    /// but nil, each slot read as [`Encoder::field`] reads it (ADR-019 C.11, J.3, L.3: through the
+    /// mode for a region-0 or shared region's table, in the attempt's view inside one, so the
+    /// occupancy the description lists is the attempt's); `None` when one cannot be read.
     fn occupied(
         &mut self,
         interp: &Interpreter,
@@ -685,12 +730,15 @@ impl Encoder<'_> {
         path: &mut Vec<usize>,
     ) -> Attempt<()> {
         let object = pins.get(interp, object_h);
-        // C.11, J.3: the kernel layouts are read slot by slot from the projected object and the
-        // storage it holds (its `array`, a builder's `buffer`, a byte object's bytes), which
-        // `readable` admitted — plain loads of owner-only storage, the mode's own plain read, and
-        // through the mode for a region-0 or shared region's object (`Encoder::field`,
-        // `Encoder::bytes_of`), each slot or unit one shared access. A slot that cannot be read (a
-        // conflict, which marks the export a retry; a coordinated field) reads as absent.
+        // C.11, J.3, L.3 (WS-X1.2): the kernel layouts are read slot by slot from the projected
+        // object and the storage it holds (its `array`, a builder's `buffer`, a byte object's
+        // bytes), which `readable` admitted — plain loads of owner-only storage, the mode's own
+        // plain read, and through the mode for a region-0 or shared region's object
+        // (`Encoder::field`, `Encoder::bytes_of`), each slot or unit one shared access, in the
+        // attempt's view inside one: the size, the bounds and the elements described are then of
+        // one state, the attempt's. A slot that cannot be read (a conflict or a hold beyond the
+        // wait budget inside an attempt, which marks the export a retry; a refused access) reads
+        // as absent.
         let slot_of = |encoder: &mut Self,
                        interp: &Interpreter,
                        heap: &Heap,
@@ -798,6 +846,7 @@ impl Encoder<'_> {
                         break;
                     }
                     self.projection_nodes += 1;
+                    // C.11, J.3, L.3: an entry of the table, read as `occupied` read it.
                     let Some(association) =
                         self.field(interp, heap, process, pins.get(interp, array_h), index)?
                     else {
@@ -953,9 +1002,10 @@ impl Encoder<'_> {
         let pins = Pins::open(interp);
         let result = (|| -> Attempt<Oop> {
             let association_h = pins.hold(interp, association);
-            // C.11, J.3: an identity Association of the projected dictionary, read as the kernel
-            // layouts are — through the mode when it is a region-0 or shared region's object
-            // (`Encoder::field`); an unreadable slot reads as nil.
+            // C.11, J.3, L.3 (WS-X1.2): an identity Association of the projected dictionary, read
+            // as the kernel layouts are — through the mode, in the attempt's view inside one, when
+            // it is a region-0 or shared region's object (`Encoder::field`); an unreadable slot
+            // reads as nil, and one that marked the export a retry ends its reads.
             let key = self
                 .field(interp, heap, process, association, association_object::KEY)?
                 .unwrap_or_else(|| interp.nil());

@@ -11,10 +11,16 @@ build, the reserved TransactionFailure delivered under encoding and reconstructi
 (L.7) over owned state — X-27.6.10-03's row tests write a shared cell as well — with the tag, the
 origin and the packed minimal record, the next transaction reserving anew, and a descriptive
 delivery's TransactionFailure that cannot be allocated delivering the reservation too.
+Slice WS-X1.2 adds a region-0 exception's own fields read in the attempt's view (L.3): what the
+attempt stored there read from its redo buffer, a fresh object of a shared region making the
+delivery descriptive and one from before the attempt surviving with its identity, the shared
+fields showing their old values after the rollback; and a read of such a field that a commit
+invalidated, scripted at #atomicAbortIntercepted, retrying the transaction instead of exporting.
 The fixtures are TransactionSchemalessErrorFixture, TransactionSchemalessFailureFixture (a
 schemaless non-Error whose default action ends the process: it crosses through its unwind before
-WS-T1.3, as every exception but an unforwarded Warning or Notification afterwards) and
-TransactionValueFailureFixture. Assertions run outside the transactions."
+WS-T1.3, as every exception but an unforwarded Warning or Notification afterwards),
+TransactionValueFailureFixture and TransactionRegionZeroFailure (the boot process's instance, a
+region-0 exception). Assertions run outside the transactions."
 Class {
 	#name : #TransactionFailureTest,
 	#superclass : #TestCase,
@@ -28,6 +34,14 @@ TransactionFailureTest >> report [
 		source: 'x := 1 +'
 		errors: (OrderedCollection new add: 'missing argument'; add: #expectedExpression; yourself)
 		tree: (ProjectionNodeFixture chainOf: 3)
+]
+
+{ #category : #fixture }
+TransactionFailureTest >> arrivalsAt: aSymbol [
+	"How many times the checkpoint aSymbol was passed since the test began, by any process: an
+	arrival is recorded and never rolled back (ADR-019 P), so it counts what discarded attempts
+	did too."
+	^ RuntimeDiagnostics checkpointTrace count: [ :each | each == aSymbol ]
 ]
 
 { #category : #fixture }
@@ -191,6 +205,97 @@ TransactionFailureTest >> testAProjectionOfTheAttemptsGraphSurvivesACollection [
 	tree := report fieldAt: #tree.
 	self assert: 'n1' equals: (tree fieldAt: #label).
 	self assert: 'n2' equals: (((tree fieldAt: #children) fieldAt: #elements) first fieldAt: #label)
+]
+
+{ #category : #tests }
+TransactionFailureTest >> testReferencesReadOutOfASharedFieldAreValidatedInTheAttemptsView [
+	"L.3 (§19.4-19.5, §19.2; WS-X1.2): the fields of a region-0 exception are shared locations,
+	which the attempt that signals it writes into its redo buffer and which the export reads from
+	there. A fresh object of a shared region, allocated by the attempt and stored into the
+	#survivingReference field, would point into the discarded chunks: the delivery is a
+	descriptive TransactionFailure carrying the tag, marked as omitting, without the field
+	(F-34.3-180's shape), and the attempt's own note reported. An object of the region from before
+	the attempt, stored there instead, crosses as a surviving reference that keeps its identity —
+	its contents those the rollback restored, not a snapshot (§19.4) — and the shared fields show
+	the values they had before the attempt."
+	| shared region before |
+	TransactionRegionZeroFailure reset.
+	shared := TransactionRegionZeroFailure shared.
+	region := SharedRegion create.
+	before := region allocateDuring: [ Array with: #entry ].
+	[ | failure caught |
+		failure := [ Transaction atomic: [
+				shared setNote: 'fresh' reference: (region allocateDuring: [ Array with: #inside ]).
+				shared signal: 'fresh' ] ]
+			on: TransactionFailure
+			do: [ :e | e return: e ].
+		self assert: TransactionFailure equals: failure class.
+		self assert: #TransactionRegionZeroFailure equals: failure tag.
+		self assert: #descriptive equals: failure reason.
+		self assert: failure description isOmitted.
+		self assert: #absent equals: (failure description fieldAt: #reference ifAbsent: [ #absent ]).
+		self assert: 'fresh' equals: (failure description fieldAt: #note ifAbsent: [ #absent ]).
+		RuntimeDiagnostics collectGarbage.
+		self assert: failure description isOmitted.
+		self assert: #absent equals: (failure description fieldAt: #reference ifAbsent: [ #absent ]).
+		self assert: shared reference isNil.
+		self assert: shared note isNil.
+		caught := [ Transaction atomic: [
+				before at: 1 put: #tentative.
+				shared setNote: 'before' reference: before.
+				shared signal: 'kept' ] ]
+			on: TransactionRegionZeroFailure
+			do: [ :e | e return: e ].
+		self assert: TransactionRegionZeroFailure equals: caught class.
+		self deny: caught == shared.
+		self assert: caught reference == before.
+		self assert: 'before' equals: caught note.
+		self assert: 'kept' equals: caught messageText.
+		self assert: #entry equals: (before at: 1).
+		self assert: shared reference isNil.
+		self assert: shared note isNil.
+		self assert: shared storedMessageText isNil ]
+		ensure: [ TransactionRegionZeroFailure reset ]
+]
+
+{ #category : #tests }
+TransactionFailureTest >> testAConflictOnTheExceptionsOwnSharedFieldRetriesInsteadOfExporting [
+	"L.3, D.3, B.6 (§19.2: 'internal conflict retries do not export application failure
+	descriptions'; WS-X1.2): a transaction reads the note of the region-0 exception and signals it
+	with a text built from it; the script holds it at #atomicAbortIntercepted, before the export,
+	while this process commits a new note. Released, the export reads the note past the attempt's
+	read version, the extension finds the attempt's own read of it changed, and the attempt
+	retries: the first attempt exports nothing — the handler outside runs once — and the second
+	delivers its own view, the new note and the text it built from it, read from its redo buffer."
+	| script var delivered |
+	TransactionRegionZeroFailure reset.
+	TransactionRegionZeroFailure shared setNote: 'first' reference: nil.
+	script := ScheduleScript named: #sharedFieldRetries.
+	script checkpoint: #atomicAbortIntercepted for: 'signaller' occurrence: 1.
+	script checkpoint: #noteCommitted.
+	script order: #noteCommitted before: #atomicAbortIntercepted.
+	[ self runSchedule: script during: [ | holder |
+			holder := [
+				Processor activeProcess name: 'signaller'.
+				[ Transaction atomic: [ | shared |
+						shared := TransactionRegionZeroFailure shared.
+						Checkpoint reach: #signalling.
+						shared signal: 'about ' , shared note ] ]
+					on: TransactionRegionZeroFailure
+					do: [ :e |
+						Checkpoint reach: #delivered.
+						e return: e messageText -> e note ] ] future.
+			Checkpoint await: #atomicAbortIntercepted.
+			Transaction atomic: [ TransactionRegionZeroFailure shared setNote: 'second' reference: nil ].
+			Checkpoint reach: #noteCommitted.
+			delivered := holder value ].
+		self assert: 'about second' -> 'second' equals: delivered.
+		self assert: 2 equals: (self arrivalsAt: #signalling).
+		self assert: 1 equals: (self arrivalsAt: #atomicRetrying).
+		self assert: 1 equals: (self arrivalsAt: #delivered).
+		self assert: 'second' equals: TransactionRegionZeroFailure shared note.
+		self assert: TransactionRegionZeroFailure shared storedMessageText isNil ]
+		ensure: [ TransactionRegionZeroFailure reset ]
 ]
 
 { #category : #tests }

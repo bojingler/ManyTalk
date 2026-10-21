@@ -899,6 +899,12 @@ sharing —, the manager registers and lends through its `RegionControl` with ev
 grant over the region installed inside one quiescence round that flushes every cache, and a save
 refuses while one is live (F-34.3-224 to F-34.3-228, R-3.4.1-01 and F-34.3-017's shared-region leg
 run).
+Slice WS-X1.2 (2026-10-21; ADR-019 L.3) puts the failure export's reads in the attempt's view: a
+projection of region-0 or shared-region storage, and the fields of such an exception or cause,
+report the attempt's own tentative writes and join its read set, a read that cannot be made
+consistent retrying the transaction instead of exporting, and a reference read out of shared
+storage is validated against the discarded attempt like any other (E-33.6-16 to E-33.6-19, which
+read no projection, unchanged).
 
 ### M6 Closed parallel transactions
 
