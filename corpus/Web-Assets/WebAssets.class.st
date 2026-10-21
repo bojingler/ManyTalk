@@ -2112,18 +2112,24 @@ customElements.define(''mt-processes'', MtProcesses);
 
 { #category : #assets }
 WebAssets class >> mtRegionsJs [
-	"web/mt-regions.js, 26624 bytes."
-	^ '// <mt-regions>: the region and lease inspector (ADR-018 K, ADR-008; docs/web-tools.md). Two kinds
-// of facts, labelled apart in the page:
+	"web/mt-regions.js, 33368 bytes."
+	^ '// <mt-regions>: the region and lease inspector (ADR-018 K, ADR-019 J.9, ADR-008;
+// docs/web-tools.md). Two kinds of facts, labelled apart in the page:
 //   lifecycle.self     {}  → { name, priority }          this connection''s task (marks its rows)
-//   lifecycle.regions  {}  → { kept, limit, regions: [{ id, sealed, owner,
-//                              registrations: [{ kind, valid, first, length, target, parts }],
-//                              grants: [{ mode, footprintKind, holderPid, state }] }] }
+//   lifecycle.regions  {}  → { kept, limit, regions: [
+//                                { id, kind: ''owned'', sealed, owner, registrations, grants },
+//                                { id, kind: ''shared'', sealed, managed, registrations, grants }
+//                              ] }, registrations [{ kind, valid, first, length, target, parts }],
+//                              grants [{ mode, footprintKind, holderPid, state }]
 //                                                         ordinary authority state (§4.16.7''s
-//                                                         second treatment) of the OwnedRegions
-//                                                         this connection''s task created and kept:
-//                                                         a region an evaluation answers is kept
-//                                                         (at most `limit`, newest first)
+//                                                         second treatment) of the regions this
+//                                                         connection''s evaluations answered: an
+//                                                         OwnedRegion its task created and owns,
+//                                                         a SharedRegion (§4.14.5) it manages —
+//                                                         or holds only: then managed is false and
+//                                                         id, registrations and grants are null —;
+//                                                         at most `limit` of both kinds together,
+//                                                         newest first; rendered in two groups
 //   diag.grants        {}  → { leases: { total, byKind, byClass, byState, byCoverage, byDepth,
 //                                        maxDepth, records: [{ kind, class, state, holderPid,
 //                                        holderName, depth, coverage }] },
@@ -2140,14 +2146,16 @@ WebAssets class >> mtRegionsJs [
 // Records are rendered generically: the known keys in fixed columns, every other key a record
 // carries in a column of its own named after it, every value as it comes — so the lease kinds
 // and the fields a later runtime adds (WS-A8''s allocation leases, their temporary footprints)
-// appear without a change here. The generic helpers (formatValue, processLabel, columnsFor,
-// describeTally, tableOf) are exported: <mt-processes> renders its Provisional attempts with them
-// (ADR-019 N).
+// appear without a change here; a region of a kind the page does not know gets a group of its
+// own. The generic helpers (formatValue, processLabel, columnsFor, describeTally, tableOf) are
+// exported: <mt-processes> renders its Provisional attempts with them (ADR-019 N).
 //
 // A grant lives while the structured operation that lends it runs, and that operation runs in the
-// lending task: a tab whose evaluation lends is busy until the lease has returned, so the lease is
-// watched from another tab, under diagnostics. The view refreshes on demand ("Refresh") and, when
-// the checkbox is on, every second while it is shown and the connection is up.
+// lending task — for a shared region its manager, the task that created it: a tab whose
+// evaluation lends is busy until the lease has returned, so the lease is watched from another
+// tab, under diagnostics, where a lease over a shared region is listed among the rest (its record
+// does not name the region it covers). The view refreshes on demand ("Refresh") and, when the
+// checkbox is on, every second while it is shown and the connection is up.
 //
 // Light DOM only (the strict Content-Security-Policy forbids inline styles): classes live in
 // style.css under .mt-regions-*, .mt-region* and the shared .mt-processes-* and .mt-table* rules.
@@ -2196,6 +2204,41 @@ const LEDGER_LABELS = {
   aggregatesCapacity: ''aggregate capacity'',
   regions: ''live regions'',
 };
+// The kinds of region lifecycle.regions answers (ADR-018 K, ADR-019 J.9), in the order the page
+// shows their groups, each with its heading and the sentences that say what such a region is and
+// who may allocate into it, read and write it, and register and lend it.
+const REGION_KINDS = [
+  {
+    kind: ''owned'',
+    title: ''Owned regions'',
+    note: ''An OwnedRegion (§4.12) is owned storage of this connection\''s task, which created it: the''
+      + '' owner allocates into it (allocateDuring:), reads and writes its objects, registers subregions''
+      + '' and ranges of them (§4.13) and lends them to structured children through an operation\''s''
+      + '' plan (§4.15); no other execution accesses it but under such a borrow. Shown as its owner''
+      + '' inspects it.'',
+    empty: ''None kept: evaluate OwnedRegion create, or a doit whose last statement is an OwnedRegion.'',
+  },
+  {
+    kind: ''shared'',
+    title: ''Shared regions'',
+    note: ''A SharedRegion (§4.14.5) is a region of ordinary objects shared by every execution: whoever''
+      + '' holds the SharedRegion may allocate into it (allocateDuring:), and every execution holding a''
+      + '' reference to one of its objects may read and write its slots through the objects\'' methods —''
+      + '' each read and each write one shared access, linearizable on its own and atomic with others''
+      + '' only inside Transaction atomic:, a slot taking only values that may be shared again — unless''
+      + '' a borrow suspends the access. Only its manager, the process that created it, holds its''
+      + '' control: it registers subregions and ranges of the region\''s objects and lends them, and it''
+      + '' alone inspects the region\''s id, registrations and grants. A region this connection holds''
+      + '' without managing it shows only what any holder may know.'',
+    empty: ''None kept: evaluate SharedRegion create, or a doit whose last statement is a SharedRegion''
+      + '' (one another process created is kept too, as a holder sees it).'',
+  },
+];
+
+/** The kind of a lifecycle.regions record: its kind, owned for a record without one. */
+function regionKind(region) {
+  return typeof region?.kind === ''string'' && region.kind !== '''' ? region.kind : ''owned'';
+}
 
 /** A record''s value as text: nothing for null, yes/no for a Boolean, an Array''s elements joined. */
 export function formatValue(value) {
@@ -2361,10 +2404,25 @@ class MtRegions extends HTMLElement {
     return this.#selfName;
   }
 
-  /** The regions of the last lifecycle.regions answer (newest first), as plain objects. */
+  /**
+   * The regions of the last lifecycle.regions answer (newest first), as plain objects, each with
+   * its kind (owned or shared).
+   */
   get regions() {
     const regions = this.#lifecycle && Array.isArray(this.#lifecycle.regions) ? this.#lifecycle.regions : [];
-    return regions.map((region) => JSON.parse(JSON.stringify(region)));
+    return regions.map((region) => ({ ...JSON.parse(JSON.stringify(region)), kind: regionKind(region) }));
+  }
+
+  /** The groups the lifecycle part shows, in their order: [{ kind, count, cards }]. */
+  get regionGroups() {
+    if (this.#regionsList === null) {
+      return [];
+    }
+    return [...this.#regionsList.querySelectorAll(''.mt-regions-group'')].map((group) => ({
+      kind: group.dataset.kind,
+      count: Number(group.dataset.count),
+      cards: [...group.querySelectorAll(''.mt-region'')].map((card) => ({ ...card.dataset })),
+    }));
   }
 
   /** The lease records shown, as plain objects (self: held by this connection''s task). */
@@ -2501,38 +2559,99 @@ class MtRegions extends HTMLElement {
     this.#regionsProblem.hidden = true;
     const regions = this.#lifecycle && Array.isArray(this.#lifecycle.regions) ? this.#lifecycle.regions : [];
     const limit = this.#lifecycle && Number.isInteger(this.#lifecycle.limit) ? this.#lifecycle.limit : null;
-    this.#regionsCount.textContent = regions.length === 0
-      ? ''No region kept yet. Evaluate an expression whose value is an OwnedRegion in the Workspace (for example OwnedRegion create) to keep it here.''
-      : `${counted(regions.length, ''region'')} kept${limit === null ? '''' : ` (at most ${limit}; a reload starts a new session with none)`}, the newest first.`;
+    // One group per kind: the owned and the shared regions always (their sentences say what each
+    // kind is), then any kind a later image answers, each in the answer''s order (newest first).
+    const kinds = REGION_KINDS.map((known) => known.kind);
     for (const region of regions) {
-      this.#regionsList.append(this.#regionCard(region));
+      if (!kinds.includes(regionKind(region))) {
+        kinds.push(regionKind(region));
+      }
+    }
+    const tally = kinds
+      .map((kind) => [kind, regions.filter((region) => regionKind(region) === kind).length])
+      .filter(([, count]) => count > 0)
+      .map(([kind, count]) => `${count} ${kind}`);
+    this.#regionsCount.textContent = regions.length === 0
+      ? ''No region kept yet. Evaluate an expression whose value is an OwnedRegion or a SharedRegion in the Workspace (for example OwnedRegion create or SharedRegion create) to keep it here.''
+      : `${counted(regions.length, ''region'')} kept${limit === null ? '''' : ` (at most ${limit} of both kinds together; a reload starts a new session with none)`}, the newest first: ${tally.join('', '')}.`;
+    for (const kind of kinds) {
+      this.#regionsList.append(this.#regionGroup(kind, regions.filter((region) => regionKind(region) === kind)));
     }
     this.#regionsList.dataset.count = String(regions.length);
   }
 
+  #regionGroup(kind, regions) {
+    const known = REGION_KINDS.find((each) => each.kind === kind);
+    const group = document.createElement(''div'');
+    group.className = ''mt-regions-group'';
+    group.dataset.kind = kind;
+    group.dataset.count = String(regions.length);
+    const heading = document.createElement(''h4'');
+    heading.className = ''mt-processes-subheading mt-regions-group-heading'';
+    heading.textContent = known ? known.title : `Regions of kind ${kind}`;
+    group.append(heading);
+    if (known) {
+      group.append(this.#note(''mt-regions-group-note'', known.note));
+    }
+    if (regions.length === 0) {
+      group.append(this.#note(''mt-regions-group-count'', known ? known.empty : ''None kept.''));
+      return group;
+    }
+    const cards = document.createElement(''div'');
+    cards.className = ''mt-regions-cards'';
+    cards.dataset.kind = kind;
+    for (const region of regions) {
+      cards.append(this.#regionCard(region));
+    }
+    group.append(cards);
+    return group;
+  }
+
   #regionCard(region) {
+    const kind = regionKind(region);
     const card = document.createElement(''article'');
     card.className = ''mt-region'';
+    card.dataset.kind = kind;
     card.dataset.regionId = String(region.id ?? '''');
-    card.dataset.owner = String(region.owner !== false);
     card.dataset.sealed = String(region.sealed === true);
-    const heading = document.createElement(''h4'');
+    const heading = document.createElement(''h5'');
     heading.className = ''mt-region-heading'';
-    heading.textContent = `Region ${region.id ?? ''?''}`;
     const summary = document.createElement(''p'');
     summary.className = ''mt-processes-note mt-region-summary'';
     const registrations = Array.isArray(region.registrations) ? region.registrations : [];
     const grants = Array.isArray(region.grants) ? region.grants : [];
-    if (region.owner === false) {
-      summary.textContent = `${region.sealed ? ''sealed'' : ''unsealed''} · belongs to another domain now (a transfer): its registrations and grants are its owner''s to inspect.`;
-      card.append(heading, summary);
-      return card;
+    const lent = grants.length === 0 ? ''nothing lent now'' : `${counted(grants.length, ''grant'')} lent now`;
+    if (kind === ''shared'') {
+      card.dataset.managed = String(region.managed === true);
+      if (region.managed !== true) {
+        heading.textContent = ''Shared region, managed elsewhere'';
+        summary.textContent = ''held, not managed by this connection\''s task — another process created it, and its id,''
+          + '' registrations and grants are its manager\''s to inspect; like any holder, this connection may allocate into''
+          + '' it and read and write its objects.'';
+        card.append(heading, summary);
+        return card;
+      }
+      heading.textContent = `Shared region ${region.id ?? ''?''}`;
+      summary.textContent = [
+        ''managed by this connection\''s task'',
+        region.sealed ? ''sealed'' : ''never sealed'',
+        counted(registrations.length, ''registration''),
+        lent,
+      ].join('' · '');
+    } else {
+      card.dataset.owner = String(region.owner !== false);
+      heading.textContent = `${kind === ''owned'' ? ''Owned region'' : `Region (${kind})`} ${region.id ?? ''?''}`;
+      if (region.owner === false) {
+        summary.textContent = `${region.sealed ? ''sealed'' : ''unsealed''} · belongs to another domain now (a transfer): its registrations and grants are its owner''s to inspect.`;
+        card.append(heading, summary);
+        return card;
+      }
+      summary.textContent = [
+        region.sealed ? ''sealed by a transfer unit'' : ''unsealed'',
+        counted(registrations.length, ''registration''),
+        lent,
+      ].join('' · '');
     }
-    summary.textContent = [
-      region.sealed ? ''sealed by a transfer unit'' : ''unsealed'',
-      counted(registrations.length, ''registration''),
-      grants.length === 0 ? ''nothing lent now'' : `${counted(grants.length, ''grant'')} lent now`,
-    ].join('' · '');
     card.append(heading, summary);
     if (registrations.length > 0) {
       card.append(tableOf(registrations, REGISTRATION_COLUMNS, ''mt-regions-table mt-registrations'', (tr, row) => {
@@ -2683,6 +2802,12 @@ class MtRegions extends HTMLElement {
     return p;
   }
 
+  #note(className, text) {
+    const p = this.#line(className);
+    p.textContent = text;
+    return p;
+  }
+
   #build() {
     this.classList.add(''mt-tool'', ''mt-regions'');
     const bar = document.createElement(''div'');
@@ -2706,7 +2831,7 @@ class MtRegions extends HTMLElement {
     body.className = ''mt-processes-body mt-regions-body'';
 
     const regionsSection = this.#section(''lifecycle'', ''This connection\''s regions'', ''lifecycle.regions'',
-      ''Ordinary authority state (§4.16.7): the OwnedRegions this connection\''s task created and kept, as their owner inspects them — registrations (subregions and ranges, §4.13) and the ordinary grants lent from them now, reported without claiming that an access is available. A grant lives while the operation lending it runs, which is this tab\''s own evaluation: watch it from another tab, under Leases.'');
+      ''Ordinary authority state (§4.16.7): the regions this connection\''s evaluations answered, kept by its session — the owned regions as their owner inspects them, the shared regions as their manager, or any holder, may — with their registrations (subregions and ranges, §4.13) and the ordinary grants lent from them now, reported without claiming that an access is available; a transaction in progress is never shown here. A grant lives while the operation lending it runs, which is the lending tab\''s own evaluation: watch it from another tab, under Leases.'');
     this.#regionsCount = this.#line(''mt-regions-count'');
     this.#regionsList = document.createElement(''div'');
     this.#regionsList.className = ''mt-regions-list'';
@@ -2716,7 +2841,7 @@ class MtRegions extends HTMLElement {
     regionsSection.append(this.#regionsCount, this.#regionsList, this.#regionsProblem);
 
     const leasesSection = this.#section(''diagnostics'', ''Leases'', ''diag.grants'',
-      ''Diagnostics (§31, §4.16.7): what RuntimeDiagnostics leases answers for the whole image — every live lease, borrowed or allocating, with its grant class, state, holder, depth in its lease tree and coverage; counts and pids, never contents.'');
+      ''Diagnostics (§31, §4.16.7): what RuntimeDiagnostics leases answers for the whole image — every live lease, borrowed or allocating, with its grant class, state, holder, depth in its lease tree and coverage; counts and pids, never contents. A lease over a shared region\''s subregion or range is listed among the rest: its record does not name the region it covers.'');
     leasesSection.classList.add(''mt-leases'');
     this.#leasesCount = this.#line(''mt-leases-count'');
     this.#leasesHost = document.createElement(''div'');
@@ -2756,7 +2881,7 @@ customElements.define(''mt-regions'', MtRegions);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 13038 bytes."
+	"web/style.css, 13462 bytes."
 	^ '/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
 :root {
@@ -3447,7 +3572,20 @@ body {
 /* Regions: the region and lease inspector (shares the .mt-processes-* section, note, ledger and
    status rules) */
 
+/* The lifecycle part groups the kept regions by kind (ADR-019 J.9): owned regions, then shared
+   regions of ordinary objects, each group with its explanatory note and its cards. */
+
 .mt-regions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mt-regions-group-heading {
+  margin-top: 0;
+}
+
+.mt-regions-cards {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -3459,7 +3597,12 @@ body {
   border-radius: 6px;
 }
 
-.mt-region[data-owner="false"] {
+.mt-region[data-kind="shared"] {
+  border-left: 3px solid var(--mt-accent);
+}
+
+.mt-region[data-owner="false"],
+.mt-region[data-managed="false"] {
   color: var(--mt-muted);
 }
 

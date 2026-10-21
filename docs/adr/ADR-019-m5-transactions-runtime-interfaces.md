@@ -3601,3 +3601,35 @@ F-34.3-224 to F-34.3-228 and R-3.4.1-01 —, so **all 39 stage-5 rows pass** und
 (the stage-5 dry gate: 227 rows of stages 1 to 5); the 1000-seed gate (Q.6) waits for round 2's
 last slices. Recorded for WS-D5's round 2: shared regions never retire in M5, so a long soak's
 region table grows with every seed and the filter of shared tags fills.
+
+## Implementation notes (WS-E6.2, 2026-10-21)
+
+Slice WS-E6.2 builds J.9 and the rest of N's web-tool part in `corpus/Web-Tools`, `web/` and
+`tools/browser_check.py`; it adds no primitive and changes no runtime file. The protocol's details
+are ADR-008's notes "M5, shared regions in the region inspector": `lifecycle.regions` keeps a
+`SharedRegion` an evaluation answers in the bound it shares with the owned regions, every region
+gains `kind`, and a shared region answers `managed` — whether `control` answers the session's task
+— with, for a managed region, its id, registrations and ordinary grants read through the
+management capability (`control descriptor`, `control registeredFootprints`, `SharedRegion >>
+grants`), and for a region the task only holds nothing beyond what any holder may know; no record
+carries an attempt, a tentative allocation or a transaction-local grant, and region 0, having no
+`SharedRegion`, is never kept (J.8). `diag.grants` reads a lease over a shared region as any other;
+the Regions view groups owned and shared regions and says who may allocate, read and write.
+
+What WS-A9.4 left sufficed: the session asks `control` itself, so neither `is_shared_region` nor
+`manager_of` was needed. Left open for WS-A9, the view working without either: a lease record
+(`leasesSnapshot`) names neither the region it covers nor whether it is shared, so `diag.grants`
+cannot mark a shared region's lease; and a holder that does not manage a shared region cannot read
+its id (`SharedRegion >> descriptor` goes through `control`), although a descriptor grants nothing
+(§4.11.2). A shared region's live grant shows under `lifecycle.regions` only in principle, as an
+owned region's does (ADR-008's M4 notes): only the manager lends, in its own tab's evaluation, during
+which that session answers nothing, so `ToolSessionTest` reads the description from the lending
+process and the browser check from inside the lending doit.
+
+**Verification.** `scripts/check.sh` green; 1111 SUnit tests, 1075 passing and 36 skipped, under
+each executor with identical per-test outcomes (base 7231293: 1106, 1070, 36): five new
+`ToolSessionTest` tests and an owned region's `kind` asserted in one more; `ToolSessionTest` over
+300 reference and 300 parallel seeds; the five under `MANYTALK_GC_STRESS=7` in debug builds of both
+executors (20 seeds); `cargo test --release -p manytalk --test serve` with the shared regions on
+two sockets; `tools/browser_check.py` single, `--two-tabs`, `--actor-cycle`, `--regions` (with its
+shared leg) and `--attempts` against a throw-away server, every `ok` true. No row changes status.

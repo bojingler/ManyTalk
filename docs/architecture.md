@@ -530,6 +530,10 @@ bounded like `diag.actors`. Both read the runtime's records by position and pass
 they do not know on generically (`field<n>`, a value shown by its class name only), and the page
 renders unknown fields as columns, so a record the runtime extends — WS-A8's allocation leases —
 needs no change of the tools.
+Since M5 (WS-E6.2, ADR-019 J.9) the session keeps the `SharedRegion`s its evaluations answer in the
+same bound and describes each with its kind, as its manager through the management capability
+(`control`, `SharedRegion >> grants`) or, for one another process created, as any holder may know
+it; a lease over a shared region is one more lease record in `diag.grants`.
 
 **Default allocation leases, slice A9 (ADR-018 amendment A9 after the Foundation revision of
 2026-10-19; built 2026-10-19).** A structured child allocates, without a plan element, as fresh

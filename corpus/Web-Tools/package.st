@@ -4,9 +4,10 @@ listener actor of ADR-017 J — whose authenticated WebSocket connections each r
 their own Task (ADR-011 H.5): the request dispatcher for evaluation, transcript subscription (with
 the Transcript service), the read-only browsing operations, the diagnostics of the processes tool
 and its actor inspector (diag.processes, diag.actors, diag.waitChains), the region and lease
-inspector of ADR-018 K (lifecycle.regions over the OwnedRegions the session keeps, diag.grants
-over the lease and scope diagnostics), and server.stop; RecordingConnection is its test double,
-ToolSessionActorFixture an actor its tests use."
+inspector of ADR-018 K (lifecycle.regions over the OwnedRegions and, since M5, the SharedRegions
+the session keeps — ADR-019 J.9 —, diag.grants over the lease and scope diagnostics), and
+server.stop; RecordingConnection is its test double, ToolSessionActorFixture an actor its tests
+use."
 Package {
 	#name : #'Web-Tools',
 	#requires : [ #'Kernel-Objects', #'Kernel-Collections', #'Kernel-Text', #'Kernel-Exceptions', #'Kernel-Processes', #'Kernel-Shared', #'Kernel-Ownership', #'Kernel-Structured', #'System', #'SUnit', #'Web-Server' ]

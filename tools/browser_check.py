@@ -47,18 +47,20 @@ highlighted, that both actors' rows are marked as on a cycle, and saves a screen
 Actors section. The two actors stay deadlocked for the server's lifetime: run it against a
 throw-away server, never against one you keep. `actor_cycle.ok` summarises the checks.
 
-Regions (--regions; ADR-018 K, the region and lease inspector): opens two tabs, the owner and the
-observer. (1) Lifecycle: the owner evaluates in the workspace a doit answering a fresh OwnedRegion
-with a registered subregion and a registered range, opens the Regions view with real clicks on the
-menu item and on "Refresh", and checks that the region is listed under *lifecycle* with its id,
-both registrations (kinds, the range's bounds and target class, valid) and nothing lent; a second
-screenshot (<name>-lifecycle.png) shows it. (2) Rendering: the view renders synthetic answers —
-diag.grants with an allocation lease carrying two fields the page does not know by name and a
-temporary-footprint count, lifecycle.regions with a region lending two grants, one of them with an
-unknown field — through its own refresh with the page's client stubbed for those two operations,
-and the check finds every lease and grant row, the unknown fields as columns of their own and the
-counts (WS-A8's allocation leases appear without a change of the page); the view then refreshes
-for real. (3)
+Regions (--regions; ADR-018 K, ADR-019 J.9, the region and lease inspector): opens two tabs, the
+owner and the observer, on a throw-away server. (1) Lifecycle: the owner evaluates in the workspace
+a doit answering a fresh OwnedRegion with a registered subregion and a registered range, opens the
+Regions view with real clicks on the menu item and on "Refresh", and checks that the region is
+listed under *lifecycle*, in the group of owned regions, with its id, both registrations (kinds,
+the range's bounds and target class, valid) and nothing lent; a second screenshot
+(<name>-lifecycle.png) shows it. (2) Rendering: the view renders synthetic answers — diag.grants
+with an allocation lease carrying two fields the page does not know by name and a
+temporary-footprint count, lifecycle.regions with an owned region lending two grants, one of them
+with an unknown field, a shared region its connection manages lending one, a shared region it only
+holds and a region of a kind the page does not know — through its own refresh with the page's
+client stubbed for those two operations, and the check finds every lease and grant row, the
+unknown fields as columns of their own, the counts and each region in its kind's group (WS-A8's
+allocation leases appear without a change of the page); the view then refreshes for real. (3)
 Diagnostics: the owner starts (not awaited) a doit that lends a subregion exclusively to a child
 of a task scope (`fork:under: (BorrowRequest exclusive: footprint)`) which names itself, holds the
 lease for three seconds on the monotonic clock, returns it explicitly and lives three seconds more;
@@ -72,7 +74,25 @@ the observer sees it with the owner's connection as owner and that it is gone af
 A hold waits on the monotonic clock with yields: written while `SystemClock sleepMillis:` in a
 served image ended only on the reference executor's virtual clock — advanced only while no service
 operation is pending, which a served image always has —, it works on either clock (since WS-K3
-`serve` sleeps on the monotonic clock, ADR-011 notes "WS-K3").
+`serve` sleeps on the monotonic clock, ADR-011 notes "WS-K3"). (4) Shared regions (ADR-019 J.9):
+the owner evaluates a doit answering a fresh SharedRegion — two objects allocated into it by
+selection, one registered as a subregion and four slots of the other as a range by the region's
+manager, the owner's connection task — which it also binds to the global `SharedRegionCheck<n>`,
+and finds it under *lifecycle* in the group of shared regions, apart from the owned region of (1):
+managed, its id, never sealed, both registrations, nothing lent (<name>-shared.png). The observer
+evaluates the global and keeps the same region as any holder sees it: managed elsewhere, without
+id, registrations or grants (<name>-shared-held.png). Then the owner starts a doit that lends the
+subregion exclusively to a scope's child named `shared borrower <n>`, which holds it for four
+seconds, and the observer finds the lease under *diagnostics* with its holder
+(<name>-shared-lease.png). A tab's session answers no request while its own evaluation runs, and
+only the manager inspects a shared region's grants, so the lending doit itself takes the session's
+lifecycle description of the region while the child holds — ToolSession's regionsDescription in
+the manager's task, what lifecycle.regions answers — and answers it as JSON; the check finds the
+grant there with the holder pid diagnostics showed, renders that answer through the owner's view
+(the grant row in the shared region's card, <name>-shared-lent.png), finds the lease gone from the
+observer's diagnostics once the doit has answered, and refreshes the owner's view for real:
+nothing lent. The global stays bound and the region lives for the server's lifetime (shared
+regions do not retire in M5): a throw-away server. `regions.shared.ok` summarises that leg;
 `regions.ok` summarises the checks that ran.
 
 Attempts (--attempts; ADR-019 N, I.4, the provisional-attempts view of the processes tool): opens
@@ -691,8 +711,15 @@ SYNTHETIC_GRANTS = {
 }
 
 SYNTHETIC_REGIONS = {
-    "kept": 1, "limit": 16,
-    "regions": [{"id": 77, "sealed": False, "owner": True,
+    "kept": 4, "limit": 16,
+    "regions": [{"id": 79, "kind": "actor", "sealed": False, "owner": True, "registrations": [], "grants": []},
+                {"id": None, "kind": "shared", "sealed": False, "managed": False, "registrations": None,
+                 "grants": None},
+                {"id": 78, "kind": "shared", "sealed": False, "managed": True,
+                 "registrations": [{"kind": "range", "valid": True, "first": 1, "length": 4, "target": "Array",
+                                    "parts": None}],
+                 "grants": [{"mode": "readOnly", "footprintKind": "range", "holderPid": 9003, "state": "active"}]},
+                {"id": 77, "kind": "owned", "sealed": False, "owner": True,
                  "registrations": [{"kind": "subregion", "valid": True, "first": None, "length": None,
                                     "target": None, "parts": None}],
                  "grants": [{"mode": "exclusive", "footprintKind": "subregion", "holderPid": 9002, "state": "active"},
@@ -733,6 +760,7 @@ def regions_view(cdp, refresh=False):
                      if (%s) { await r.refresh(); }
                      const text = (selector) => (r.querySelector(selector) || {}).textContent ?? null;
                      return JSON.stringify({ selfName: r.selfName, regions: r.regions, leases: r.leases, scopes: r.scopes,
+                                             groups: r.regionGroups,
                                              leaseTotals: r.leaseTotals, scopeTotals: r.scopeTotals, ledger: r.ledger,
                                              status: text('.mt-processes-status'),
                                              kinds: [...r.querySelectorAll('.mt-kind')].map(k => k.dataset.kind),
@@ -771,7 +799,14 @@ def synthetic_rendering(cdp):
             grantRows: grants ? grants.querySelectorAll('tbody tr').length : 0,
             grantExtraHeads: texts(grants, 'th.mt-table-extra'),
             grantModes: grants ? [...grants.querySelectorAll('tbody tr')].map((tr) => tr.dataset.mode) : [],
-            regionSummary: (view.querySelector('.mt-region[data-region-id="77"] .mt-region-summary') || {}).textContent ?? null });
+            regionSummary: (view.querySelector('.mt-region[data-region-id="77"] .mt-region-summary') || {}).textContent ?? null,
+            groups: view.regionGroups,
+            groupHeadings: texts(view, '.mt-regions-group-heading'),
+            sharedNote: (view.querySelector('.mt-regions-group[data-kind="shared"] .mt-regions-group-note') || {}).textContent ?? null,
+            sharedGrantPids: [...view.querySelectorAll('.mt-region[data-region-id="78"] .mt-grants tbody tr')].map((tr) => tr.dataset.holderPid),
+            sharedSummary: (view.querySelector('.mt-region[data-region-id="78"] .mt-region-summary') || {}).textContent ?? null,
+            elsewhere: [...view.querySelectorAll('.mt-region[data-kind="shared"][data-managed="false"]')].map((card) => card.textContent),
+            regionsNote: view.querySelector('.mt-regions-count').textContent });
         } finally {
           delete client.request;
           await view.refresh();
@@ -780,6 +815,9 @@ def synthetic_rendering(cdp):
     """ % (json.dumps(SYNTHETIC_GRANTS), json.dumps(SYNTHETIC_REGIONS))
     shown = json.loads(cdp.evaluate(script, await_promise=True))
     first = shown["cells"][0] if shown["cells"] else []
+    groups = {group["kind"]: group for group in shown["groups"]}
+    ids = lambda kind: [card.get("regionId") for card in groups.get(kind, {}).get("cards", [])]
+    shared_note = shown["sharedNote"] or ""
     shown["ok"] = (shown["rows"] == 3 and shown["kinds"] == ["allocation", "exclusive", "readOnly"]
                    and shown["extraHeads"] == ["field7", "field8"] and "4096" in first and "region 77" in first
                    and "9001 'synthetic grower'" in first and (shown["ledger"] or {}).get("temporaryFootprints") == 2
@@ -787,7 +825,16 @@ def synthetic_rendering(cdp):
                    and "3 live leases" in shown["note"]
                    and shown["grantRows"] == 2 and shown["grantExtraHeads"] == ["field5"]
                    and shown["grantModes"] == ["exclusive", "allocation"]
-                   and "2 grants lent now" in (shown["regionSummary"] or ""))
+                   and "2 grants lent now" in (shown["regionSummary"] or "")
+                   # each region in its kind's group, the known kinds first, an unknown kind after them
+                   and [group["kind"] for group in shown["groups"]] == ["owned", "shared", "actor"]
+                   and ids("owned") == ["77"] and ids("shared") == ["", "78"] and ids("actor") == ["79"]
+                   and shown["groupHeadings"][:2] == ["Owned regions", "Shared regions"]
+                   and "allocate" in shared_note and "read and write" in shared_note and "manager" in shared_note
+                   and shown["sharedGrantPids"] == ["9003"] and "managed by this connection" in (shown["sharedSummary"] or "")
+                   and "1 grant lent now" in (shown["sharedSummary"] or "")
+                   and len(shown["elsewhere"]) == 1 and "managed elsewhere" in shown["elsewhere"][0]
+                   and "1 owned, 2 shared, 1 actor" in shown["regionsNote"])
     return shown
 
 def owned_scope(view, owner_name):
@@ -806,6 +853,192 @@ def poll_view(cdp, predicate, seconds):
         time.sleep(0.2)
         view = regions_view(cdp, refresh=True)
     return view, predicate(view)
+
+# The shared-region leg (ADR-019 J.9) ----------------------------------------------------------
+
+def shared_region_doit(suffix):
+    """A fresh shared region of ordinary objects (ADR-019 J.1; §4.14.5) with two objects allocated
+    into it by selection (J.2), one registered as a subregion and four slots of the other as a
+    range by its manager — this tab's connection task, which creates it (J.6) —, bound to the
+    global `SharedRegionCheck<suffix>` so that the lending doit and the observer reach it, and
+    answered: the session keeps it."""
+    return ("| shared box counters | "
+            "shared := SharedRegion create. "
+            "box := shared allocateDuring: [ Array new: 4 ]. "
+            "counters := shared allocateDuring: [ Array new: 8 ]. "
+            "shared registerSubregionContaining: { box }. "
+            "shared control registerRangeOf: counters from: 1 length: 4. "
+            f"Smalltalk at: #SharedRegionCheck{suffix} put: shared. "
+            "shared")
+
+def shared_lend_doit(suffix, holder):
+    """The manager lends the registered subregion of the shared region bound to
+    `SharedRegionCheck<suffix>` exclusively to a child of a task scope (`fork:under:
+    (BorrowRequest exclusive: footprint)`; ADR-019 J.6), which names itself `holder` and holds the
+    lease for 4 s on the monotonic clock. While the child holds it, the doit takes the session's
+    own lifecycle description of the region — `ToolSession >> regionsDescription` run in this
+    task, the manager's, which is what lifecycle.regions answers: the tab's session serves no
+    request while its evaluation runs — and answers it as JSON once the scope has joined."""
+    return ("| shared footprint answer | "
+            f"shared := Smalltalk at: #SharedRegionCheck{suffix}. "
+            "footprint := shared registeredFootprints detect: [ :each | each kind == #subregion ]. "
+            "answer := TaskScope run: [ :scope | | flag seen | "
+            "flag := SharedStorage size: 1 initial: 0. "
+            "scope fork: [ | until | "
+            f"Processor activeProcess name: '{holder}'. "
+            "flag at: 1 put: 1. "
+            f"{hold('until', 4000)} ] "
+            "under: (BorrowRequest exclusive: footprint). "
+            "[ (flag at: 1) = 0 ] whileTrue: [ Processor yield ]. "
+            "seen := (ToolSession on: nil) keepIfRegion: shared; regionsDescription. "
+            "scope join. "
+            "seen ]. "
+            "Json render: answer")
+
+def shared_regions_of(view):
+    """The shared regions of a view's lifecycle part, newest first."""
+    return [r for r in view["regions"] if r.get("kind") == "shared"]
+
+def group_ids(view, kind):
+    """The region ids of the cards in a view's group of `kind` ('' for a card without an id)."""
+    group = next((g for g in view["groups"] if g["kind"] == kind), None)
+    return None if group is None else [card.get("regionId") for card in group["cards"]]
+
+def smalltalk_string(text):
+    """The contents of a Smalltalk String's printString: the quotes stripped, doubled quotes undone."""
+    if len(text) >= 2 and text[0] == "'" and text[-1] == "'":
+        return text[1:-1].replace("''", "'")
+    return text
+
+def render_lifecycle_answer(cdp, answer):
+    """Renders a lifecycle.regions answer through the view's own refresh (the page's client stubbed
+    for that operation alone) and answers what the lifecycle part shows; the caller refreshes for
+    real afterwards."""
+    script = """
+      (async () => {
+        const { client } = await import('/web/app.js');
+        const view = document.querySelector('mt-regions');
+        const answer = %s;
+        const real = Object.getPrototypeOf(client).request;
+        client.request = (op, args) => (op === 'lifecycle.regions' ? Promise.resolve(answer) : real.call(client, op, args));
+        try {
+          await view.refresh();
+          const cards = [...view.querySelectorAll('.mt-regions-group[data-kind="shared"] .mt-region')];
+          return JSON.stringify({
+            groups: view.regionGroups,
+            cards: cards.map((card) => ({ id: card.dataset.regionId, managed: card.dataset.managed,
+              heading: (card.querySelector('.mt-region-heading') || {}).textContent ?? null,
+              summary: (card.querySelector('.mt-region-summary') || {}).textContent ?? null,
+              grants: [...card.querySelectorAll('.mt-grants tbody tr')].map((tr) => ({ mode: tr.dataset.mode,
+                holderPid: tr.dataset.holderPid, state: tr.dataset.state })) })) });
+        } finally {
+          delete client.request;
+        }
+      })()
+    """ % json.dumps(answer)
+    return json.loads(cdp.evaluate(script, await_promise=True))
+
+def shared_leg(owner, observer, suffix, owned_id, shot_path):
+    """(4) of --regions: a shared region kept and described under lifecycle in the manager's tab
+    and in a holder's, and its lending seen under lifecycle (the description the lending doit
+    takes in the manager's task) and under diagnostics (the observer's tab)."""
+    stem, ext = os.path.splitext(shot_path)
+    shots = {"lifecycle": f"{stem}-shared{ext or '.png'}", "held": f"{stem}-shared-held{ext or '.png'}",
+             "lease": f"{stem}-shared-lease{ext or '.png'}", "lent": f"{stem}-shared-lent{ext or '.png'}"}
+    holder = f"shared borrower {suffix}"
+    leg = {"holder": holder, "screenshots": shots}
+
+    # (a) the manager's tab keeps the region it created and describes it as its manager
+    show_workspace(owner)
+    leg["doIt"] = run_doit(owner, shared_region_doit(suffix))
+    open_regions(owner)
+    view = regions_view(owner)
+    managed = next((r for r in shared_regions_of(view) if r.get("managed") is True), None)
+    registrations = (managed or {}).get("registrations") or []
+    kinds = sorted(r.get("kind") for r in registrations)
+    range_ = next((r for r in registrations if r.get("kind") == "range"), None)
+    leg["managed"] = managed
+    leg["groups"] = view["groups"]
+    leg["note"] = view["notes"]["regions"]
+    shared_ids = group_ids(view, "shared") or []
+    leg["managed_ok"] = bool(leg["doIt"]["kind"] == "result" and leg["doIt"]["result"] == "a SharedRegion"
+                             and managed is not None and isinstance(managed.get("id"), int)
+                             and managed.get("sealed") is False and managed.get("grants") == []
+                             and kinds == ["range", "subregion"] and all(r.get("valid") is True for r in registrations)
+                             and range_ is not None and range_.get("first") == 1 and range_.get("length") == 4
+                             and range_.get("target") == "Array"
+                             and shared_ids == [str(managed.get("id"))]
+                             and str(owned_id) in (group_ids(view, "owned") or [])
+                             and "1 shared" in (leg["note"] or ""))
+    # both groups: the owned region of (1) above, the shared region apart from it
+    owner.evaluate("document.querySelector('mt-regions .mt-regions-group[data-kind=\"owned\"]').scrollIntoView({block: 'start'})")
+    screenshot(owner, shots["lifecycle"])
+
+    # (b) a holder that does not manage it: the observer's tab keeps it as any holder sees it
+    show_workspace(observer)
+    leg["holderDoIt"] = run_doit(observer, f"Smalltalk at: #SharedRegionCheck{suffix}")
+    open_regions(observer)
+    view = regions_view(observer)
+    held = shared_regions_of(view)
+    leg["held"] = held
+    leg["held_ok"] = bool(leg["holderDoIt"]["kind"] == "result" and leg["holderDoIt"]["result"] == "a SharedRegion"
+                          and len(held) == 1 and held[0].get("managed") is False and held[0].get("id") is None
+                          and held[0].get("registrations") is None and held[0].get("grants") is None
+                          and held[0].get("sealed") is False and group_ids(view, "shared") == [""])
+    observer.evaluate("document.querySelector('mt-regions .mt-regions-group[data-kind=\"shared\"]').scrollIntoView({block: 'start'})")
+    screenshot(observer, shots["held"])
+
+    # (c) the manager lends the subregion: the lease under diagnostics in the observer's tab...
+    show_workspace(owner)
+    start_doit(owner, shared_lend_doit(suffix, holder))
+    view, seen = poll_view(observer, lambda v: held_lease(v, holder) is not None
+                           or workspace_status(owner)["kind"] != "busy", 20.0)
+    lease = held_lease(view, holder)
+    leg["lease"] = lease
+    if lease is not None:
+        observer.evaluate("document.querySelector('mt-regions .mt-leases').scrollIntoView({block: 'start'})")
+        screenshot(observer, shots["lease"])
+    # ... and the grant in the lifecycle description the doit took while the child held it
+    wait_until(owner, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", 30.0)
+    leg["lendDoIt"] = workspace_status(owner)
+    try:
+        answer = json.loads(smalltalk_string(leg["lendDoIt"]["result"]))
+    except ValueError:
+        answer = None
+    lent = next((r for r in (answer or {}).get("regions", []) if r.get("kind") == "shared"), None)
+    grants = (lent or {}).get("grants") or []
+    leg["lifecycle_while_lent"] = lent
+    view, gone = poll_view(observer, lambda v: held_lease(v, holder) is None, 10.0)
+    leg["lease_gone_after_answer"] = gone
+    lease = lease or {}
+    leg["lent_ok"] = bool(seen and lease.get("kind") == "exclusive" and lease.get("class") == "ordinary"
+                          and lease.get("state") == "active" and lease.get("coverage") == "subtree"
+                          and isinstance(lease.get("holderPid"), int)
+                          and leg["lendDoIt"]["kind"] == "result" and lent is not None
+                          and lent.get("managed") is True and lent.get("id") == (managed or {}).get("id")
+                          and len(grants) == 1 and grants[0].get("mode") == "exclusive"
+                          and grants[0].get("footprintKind") == "subregion"
+                          and grants[0].get("holderPid") == lease.get("holderPid")
+                          and grants[0].get("state") == "active" and gone)
+
+    # (d) that description rendered by the manager's view: the grant row in the shared region's card;
+    #     then the view refreshed for real, nothing lent
+    open_regions(owner)
+    shown = render_lifecycle_answer(owner, answer) if answer is not None else {"groups": [], "cards": []}
+    leg["rendered"] = shown
+    owner.evaluate("document.querySelector('mt-regions .mt-regions-group[data-kind=\"shared\"]').scrollIntoView({block: 'start'})")
+    screenshot(owner, shots["lent"])
+    card = next((c for c in shown["cards"] if c["id"] == str((managed or {}).get("id"))), None)
+    view = regions_view(owner, refresh=True)
+    after = next((r for r in shared_regions_of(view) if r.get("id") == (managed or {}).get("id")), None)
+    leg["after"] = after
+    leg["rendered_ok"] = bool(card is not None and card["managed"] == "true"
+                              and [g["mode"] for g in card["grants"]] == ["exclusive"]
+                              and card["grants"][0]["holderPid"] == str(lease.get("holderPid"))
+                              and "1 grant lent now" in (card["summary"] or "")
+                              and after is not None and after.get("grants") == [])
+    leg["ok"] = bool(leg["managed_ok"] and leg["held_ok"] and leg["lent_ok"] and leg["rendered_ok"])
+    return leg
 
 def regions(page_url, shot_path):
     """--regions (ADR-018 K): the region and lease inspector in two tabs."""
@@ -833,8 +1066,10 @@ def regions(page_url, shot_path):
         subregion = next((r for r in registrations if r.get("kind") == "subregion"), None)
         range_ = next((r for r in registrations if r.get("kind") == "range"), None)
         lifecycle.update(region_id=region_id, owner_name=owner_name, region=region, cards=view["cards"],
-                         kinds=view["kinds"], note=view["notes"]["regions"])
+                         kinds=view["kinds"], note=view["notes"]["regions"], groups=view["groups"])
         lifecycle["ok"] = (lifecycle["doIt"]["kind"] == "result" and region is not None and region.get("owner") is True
+                           and region.get("kind") == "owned" and group_ids(view, "owned") == [str(region_id)]
+                           and group_ids(view, "shared") == []
                            and region.get("sealed") is False and region.get("grants") == []
                            and subregion is not None and subregion.get("valid") is True
                            and range_ is not None and range_.get("valid") is True
@@ -906,7 +1141,12 @@ def regions(page_url, shot_path):
                              and (standin["ledger"] or {}).get("scopes", 0) >= 1 and gone
                              and standin["doIt"]["kind"] == "result" and standin["doIt"]["result"] == "'scope held'")
         diagnostics_ok = result["lease"]["ok"] and (result["complete"] or result["scope"]["ok"])
-        result["ok"] = bool(result["lifecycle"]["ok"] and result["rendering"]["ok"] and diagnostics_ok)
+
+        # 4. shared regions (ADR-019 J.9): kept and described in the manager's tab and in a
+        #    holder's, the lending seen under lifecycle and under diagnostics
+        result["shared"] = shared_leg(owner, observer, suffix, region_id, shot_path)
+        result["ok"] = bool(result["lifecycle"]["ok"] and result["rendering"]["ok"] and diagnostics_ok
+                            and result["shared"]["ok"])
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis
         result["error"] = str(e)
         result["ok"] = False

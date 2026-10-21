@@ -899,6 +899,11 @@ sharing —, the manager registers and lends through its `RegionControl` with ev
 grant over the region installed inside one quiescence round that flushes every cache, and a save
 refuses while one is live (F-34.3-224 to F-34.3-228, R-3.4.1-01 and F-34.3-017's shared-region leg
 run).
+Slice WS-E6.2 (2026-10-21; ADR-019 J.9) shows them in the Regions view: `lifecycle.regions` keeps a
+`SharedRegion` an evaluation answers beside the owned regions and describes it as the session's task
+sees it — as its manager, with its registrations and the ordinary grants lent from it, or as any
+holder —, `diag.grants` lists leases over shared regions among the rest, and `tools/browser_check.py
+--regions` gains a shared-region leg.
 
 ### M6 Closed parallel transactions
 
