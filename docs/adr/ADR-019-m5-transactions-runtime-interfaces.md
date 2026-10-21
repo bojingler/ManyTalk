@@ -2140,6 +2140,60 @@ further findings:
   `Barrier::wait`, which cut short 16-thread phases. The fixed harness reproduces M0's tables
   within noise, but for table (4)'s relaxed baseline.
 
+**D.8's commit clock** (WS-T2.3, 2026-10-21; `crates/mt-conformance/benches/RESULTS.md`; a release
+build of M5's merged tree, total CPU usage under 5 % around each section). Over the real `tm`,
+8-read/4-write commits on `SharedStorage` cells, disjoint at 15 workers, run at 13.2 M commits per
+second with the tick and 27.7 M without (×2.09; ×2.08 and ×2.06 in two more runs; ×0.97, ×1.06
+and ×1.34 at 1, 4 and 8 workers). On the 1 024-location mix aborts per commit stay at 0.22, but
+read-version extensions rise from 0.13 to 0.32, since without the tick a new attempt's `rv` lags
+the orecs of recent commits: aborts plus extensions per commit rise from 0.355 to 0.536, by 51 %
+(89 % at 8 workers, 173 % at 4), where the rule allows 20 %. So **one `GVC` ticked by writing
+commits stays** (ADR-006 open question 4). Both variants exceed 10 M commits per second, so
+per-cluster and per-region clocks are not considered. Stripes agree (×2.77 on disjoint commits,
++47 % on the mix), and with a fresh attempt id per attempt, as `atomicRun` draws them, no-tick
+would gain only ×1.27. `tm::NoTick` stays behind `mt-authority`'s feature `commit-no-tick`: the
+clock is a type parameter of `Tx::commit_with`, so the default pays nothing for it.
+
+**D.9's §34.4 measurements** (WS-T2.3, 2026-10-21; the same file and conditions; M7's baseline
+takes them over):
+
+- **Rollback coverage of owner-only storage.** An empty transaction, the entry checkpoint and the
+  mode switch measured together, costs 1.0 µs over the same code outside one. Each loop iteration
+  inside an attempt adds 8.7 ns: the backward jump's code-epoch compare and the per-quantum chunk
+  attach. An undo-logged first write adds 1–2 ns more, a filter hit nothing measurable, and a
+  replayed entry costs 3.1 ns.
+- **Conflict detection on shared storage.**
+  - Ordinary reads cost 19.2 ns for a cell, 9.8 ns for a `var` binding and 8.9 ns for a stripe,
+    against 3.8 ns for a plain SeqCst heap load. A read-set entry adds 2.8–3.9 ns.
+  - A redo write costs 15, 9.9 and 8.8 ns (cell, binding, stripe). A one-location commit costs
+    20, 17 and 14 ns, plus 17, 13 and 10 ns per further written location and 4.7, 4.6 and 1.8 ns
+    per validated read.
+  - A read-version extension costs 34–38 ns at a read set of 8 (16 ns for stripes).
+- **Conflict recovery.** An internal retry costs 0.12 µs plus 3.1 ns per undo entry, and nothing
+  per discarded byte. The re-entry costs 0.8–1.0 µs, including 64 backoff yields. At 15 workers
+  each committed attempt wastes 1.7 reads and 0.8 writes on the 1 024-location mix, and about 25
+  reads and 10 writes on the 64-location one.
+- **Failure publication.** An export across the boundary costs 13.6–15.8 µs, against 1.9–3.4 µs
+  for the same failure outside an attempt, plus 16 ns per element of a bounded sequence. The
+  reserved failure costs 2.0 µs less than an ordinary export.
+- **Stripes, clock and false sharing.**
+  - With 16 readers of one location the protocol adds 2.4 ns per thread for a binding and 4.2 ns
+    for a stripe; D.1's budget is 2 ns.
+  - Neighbouring writers show false sharing on the real layout: 55–159 ns per write for
+    neighbouring `var` bindings and 98–1 537 ns for one class's neighbouring `var` slots. The
+    image's fixtures cost 69 and 130 ns with 3 writers, against 7.5 ns alone.
+  - No kernel class declares `var` class-side state, so nothing is padded (D.1).
+- **The `Plain` path.** +0.8 % and +1.1 % against e4b4bfb, within the runs' ±1 % spread: a cost
+  of at most 1 % (C.1).
+- **Inlining**, measured and not adopted. A thin-LTO release build cuts:
+  - a heap accessor read from 3.8 to 2.4 ns;
+  - a `var` binding read from 9.75 to 5.03 ns, and a stripe read from 8.91 to 5.48 ns;
+  - a one-location commit by 4.5–4.6 ns.
+
+  It raises single-threaded commits by 10–22 % (cells 2.60 → 3.17 M/s, stripes 4.61 → 5.08 M/s)
+  and leaves the tick-bound 15-worker rate where it was (13.2 → 13.4 M/s). Even so the protocol
+  adds 2.6–3.1 ns per read, above D.1's 1 ns budget. Adopting it is a decision for M5's close.
+
 ## Amendments to earlier ADRs (for the integrator, with slice M5.0)
 
 - **ADR-001.** No header change: H0 bits 6–7 stay reserved, and the stripes key on `IDENT_HASH`
@@ -3895,3 +3949,56 @@ gates. No row changes status. The load-only failure of the executor test that th
 goes to fix slice WS-K4 with the server's deadlock exit; the shared regions' growth over a
 1000-seed soak needs no batching, and retiring unreachable shared regions (or a filter that can
 be rebuilt) is left for WS-A9 after M5.
+
+## Implementation notes (WS-T2.3, 2026-10-21)
+
+The slice ran in two phases: the code beside round 2's other streams (phase 1, acef0e3 on
+3fa0e4f), then the measurements on a quiet machine after every other stream had merged (phase 2,
+9594616, after merging `main` at 78b3f1b first, 3cdf944).
+
+- **The switch** (D.8). A writing commit's clock is a type parameter of `tm::Tx::commit_with`:
+  `tm::Tick`, D.8's default (`wv := GVC.fetch_add(1) + 1`), or `tm::NoTick` (no tick: the orecs are
+  released above the clock read after the write-back, as an ordinary write releases its cell).
+  `Tx::commit` commits under `tm::DefaultClock`, which is `NoTick` only with `mt-authority`'s
+  feature `commit-no-tick` (`mt-conformance` forwards it). Monomorphised, the default path is the
+  code before the slice. The rule kept `Tick`, so nothing changes in behaviour.
+- **The benches**, std only, `harness = false`, never run by `cargo test` or `scripts/check.sh`
+  (which compile them): `commit_clock` (D.8), `tm_costs` (D.9's per-access costs, the readers and
+  the false-sharing probe), `tx_costs` (the image's loops through `manytalk run --eval`, against
+  a release build of e4b4bfb). `crates/mt-conformance/benches/RESULTS.md` has the tables, the
+  machine, the CPU usage around each run and the commands; docs/development.md the commands.
+
+**Departures from D.8 and D.9**, all in the measurement, none in the protocol:
+
+1. The bench follows the spike's workload: retries use fresh locations with no backoff, and the
+   logs are reused across transactions. The rule is evaluated on cells with ages drawn in blocks,
+   so that the clock is measured alone. Stripes, a per-attempt id draw and a 1 M-location mix were
+   added.
+2. Quiet means total CPU usage under 5 %, the owner's definition, given during phase 2. The first
+   three `commit_clock` runs were bracketed by the load average and `ps` instead. macOS's
+   `mediaanalysisd` held about 3.3 cores from 12:50 to 13:18, and the sections it overlapped were
+   repeated. Two measurements stayed marked through four runs each and are reported as marked:
+   the image-level detection loops and thin LTO's transactional costs. Their runs agree with each
+   other.
+3. The entry checkpoint and the mode switch are measured together, as one empty transaction; the
+   replay cost per entry comes from a retry's rollback.
+4. Recovery is measured in-process through `Interpreter::retry_attempt` rather than by a scripted
+   conflict (`ExecSession::spawn` added to `tm_support`).
+5. A failure's size is its bounded sequence's element count; the discard is folded into the
+   abort; the reserved path is measured with a governor armed that never fires.
+6. The false-sharing probe uses Rust threads doing `plain_write`, not Smalltalk processes.
+7. The `Plain` loop is reconstructed from M5.0's description and committed in `tx_costs.rs`.
+
+**Verification** (the slice, on the merged tree): `scripts/check.sh` green; 1117 SUnit tests,
+1081 passing and 36 skipped, under each executor in the release and the debug build, with
+identical per-test outcomes; all 1117 in the fault-injection build under each; under `Tick` 20
+runs in a row of `tx_stress` (26 tests), `shared_cells` (18), `tx_rows` (3), `tx_grants` (14) and
+`mt-authority` (127); under `NoTick` one run of the same and of `mt-interp`'s transaction tests.
+
+At the merge (integrator, 2026-10-21): merged onto `main` 78b3f1b, which the slice had merged
+before measuring, without conflicts. The integrator recorded D.8's and D.9's Evidence above and
+open question 4 in ADR-006. The merged tree: `scripts/check.sh` green; 1117 SUnit tests, 1081
+passing and 36 skipped, under each executor in the release and the debug build, and all 1117 in
+the fault-injection build under each; in release, `tx_stress` (26 tests), `shared_cells` (18),
+`tx_rows` (3), `tx_grants` (14) and `mt-authority` (127) green; the stage-5 plan and the matrix
+agree with the corpus. No row changes status. Thin LTO stays an owner's decision for M5's close.

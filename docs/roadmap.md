@@ -921,6 +921,12 @@ process was queued (§27.1), so a reference executor asking in that window repor
 evaluation's actor cycle as a deadlock while the listener served. The operation now stays pending
 through its handover, and the report reads the services first. The same slice makes WS-A7's
 executor test wait for its last driver to retire, the load-only failure of WS-D5's round 2.
+Slice WS-T2.3 (2026-10-21; ADR-019 D.8, D.9) makes the commit clock a switch — `tm::Tick`, the
+default, and `tm::NoTick`, which does not tick at commit — and takes D.8's and D.9's §34.4
+measurements on M5's merged tree (`mt-conformance`'s benches,
+`crates/mt-conformance/benches/RESULTS.md`): by D.8's rule the tick stays, since without it
+disjoint commits at 15 workers run 2.1 times as fast but aborts plus read-version extensions per
+commit rise by half on the 1 024-location mix; the `Plain` path stays within noise of e4b4bfb.
 
 ### M6 Closed parallel transactions
 

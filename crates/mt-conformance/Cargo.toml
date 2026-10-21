@@ -14,6 +14,10 @@ workspace = true
 # Enables `mt_ledger::set_governor`, so the governors of this crate can be installed runtime-wide
 # in fault-injection tests (ADR-011 G).
 fault-injection = ["mt-ledger/fault-injection"]
+# ADR-019 D.8 (WS-T2.3): every writing commit under the commit clock without a tick
+# (`mt_authority::tm::NoTick`), so that `tx_stress`, `shared_cells`, `tx_rows` and `tx_grants`
+# run under the alternative (`cargo test --release -p mt-conformance --features commit-no-tick`).
+commit-no-tick = ["mt-authority/commit-no-tick"]
 
 [dependencies]
 mt-core = { path = "../mt-core" }
@@ -30,3 +34,18 @@ mt-tx = { path = "../mt-tx" }
 mt-syntax = { path = "../mt-syntax" }
 mt-compiler = { path = "../mt-compiler" }
 mt-boot = { path = "../mt-boot" }
+
+# The measurements of ADR-019 D.8 and D.9 (slice WS-T2.3; §34.4): std only, run with `cargo bench
+# -p mt-conformance --bench <name>`, never by `cargo test` or `scripts/check.sh` (which only checks
+# that they compile); `benches/RESULTS.md` has the numbers and docs/development.md the commands.
+[[bench]]
+name = "commit_clock"
+harness = false
+
+[[bench]]
+name = "tm_costs"
+harness = false
+
+[[bench]]
+name = "tx_costs"
+harness = false

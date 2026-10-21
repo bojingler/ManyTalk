@@ -333,6 +333,14 @@ primitives' transaction classes (hook 9's effect gate, H), `TxHooks` and the cor
 The day-one store hook of hook 4 (`Interpreter::epoch_store_hook`) stays a no-op until WS-T1.1's
 mode replaces it; `GVC` is never advanced before WS-T2.1's commit.
 
+*Open question 4 decided by measurement (WS-T2.3, 2026-10-21; ADR-019 D.8 and Evidence):* the
+commit clock stays one `GVC` ticked by writing commits (`wv := GVC.fetch_add(1) + 1`); read-only
+commits and ordinary writes never tick it. Without the tick, disjoint 8-read/4-write commits at
+15 workers run 2.09 times as fast (27.7 against 13.2 M per second), but aborts plus read-version
+extensions per commit rise by 51 % on the 1 024-location mix, where D.8's rule allows 20 %. Both
+variants exceed 10 M commits per second, so per-cluster or per-region clocks are not needed. The
+alternative, `tm::NoTick`, stays measurable behind `mt-authority`'s feature `commit-no-tick`.
+
 ## Open questions (decision queue items 6–8, plus the commit clock)
 
 *Assigned to M5's design round (acceptance review, 2026-10-18); the defaults below apply until
@@ -343,4 +351,5 @@ then.*
 - Globals and class-side state fully transactional with no carve-outs (default yes).
 - Commit clock before M5b: the single `GVC` increment bounds aggregate commits at ≈ 14–28 M/s.
   Candidates: GV4 pass-on-failure (a failed CAS adopts the other thread's value), per-cluster or
-  thread-local clocks, or one clock per `SharedStorage` region. Decide with M5b measurements.
+  thread-local clocks, or one clock per `SharedStorage` region. Decide with M5b measurements. *Decided
+  2026-10-21: one clock ticked by writing commits (see the amendment above; ADR-019 D.8).*

@@ -130,6 +130,11 @@
 //! the attempt's view with read-set entries (a stripe's holds no oop), buffers their writes and
 //! commits them under their orecs, locking a stripe several locations share once.
 //!
+//! Slice WS-T2.3 (ADR-019 D.8; ADR-006 open question 4) makes a writing commit's clock a type
+//! parameter of [`tm::Tx::commit_with`]: [`tm::Tick`], the default, ticks the global clock;
+//! [`tm::NoTick`] releases above the clock read after the write-back, as an ordinary write does,
+//! and the feature `commit-no-tick` makes it the clock of [`tm::Tx::commit`] ([`tm::DefaultClock`]).
+//!
 //! WS-A9.3 (ADR-019 F.3, A.5; §4.16.5–4.16.7) tells transaction-local grants apart: an access, a
 //! shared access, an establishment or a structural operation that only another attempt's
 //! transaction-local grant refuses is otherwise authorized and answers `Coordinate(lease)`

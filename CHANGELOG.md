@@ -8,6 +8,16 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 slice WS-T2.3, the commit clock and the §34.4 measurements (2026-10-21; ADR-019 D.8, D.9;
+  ADR-006 open question 4; §16.3, §34.4): a writing commit's clock is a type parameter of
+  `tm::Tx::commit_with` — `tm::Tick`, D.8's default (`wv := GVC.fetch_add(1) + 1`), or `tm::NoTick`
+  (no tick: the orecs released above the clock read after the write-back, as an ordinary write
+  releases them) — and `Tx::commit` commits under `tm::DefaultClock`, `NoTick` with
+  `mt-authority`'s feature `commit-no-tick`; `mt-conformance`'s benches `commit_clock`, `tm_costs`
+  and `tx_costs` measure D.8's rule and D.9's costs (`crates/mt-conformance/benches/RESULTS.md`).
+  By D.8's rule the tick stays: without it disjoint commits at 15 workers run 2.1 times as fast
+  (13 against 27 M per second), but aborts plus read-version extensions per commit rise by half on
+  the 1 024-location mix, where the rule allows a fifth.
 - WS-D5 round 2, every stage-5 row green under both executors and the gate as one command
   (2026-10-21; ADR-019 Q.6, R; docs/conformance.md "The stage-5 gate"): `scripts/stage5-gate.sh
   [--seeds N] [--out DIR] [--dry-run] [--no-build]` runs Q.6 — the release binaries and a fresh
