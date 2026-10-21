@@ -2,7 +2,7 @@
 //! descendant-first return and consolidation without new bookkeeping allocation"; ADR-018 D.4,
 //! M.1; WS-A8), reported through the `cargo test` adapter (`mt_conformance::results`) as
 //! `mt-conformance::lease_rows::<test>` when `MT_RESULTS` names a results file. The row's corpus
-//! test is a `fault-injection` one in `Conformance-Exhaustion`, which needs WS-F3.6's plans; this
+//! test is a `fault-injection` one in `Conformance-Exhaustion`, over WS-F3.6's plans; this
 //! companion drives the interpreter's own mandatory return (`Interpreter::return_all`, which
 //! settlement calls) over a lease tree built through the acceptance API.
 //!

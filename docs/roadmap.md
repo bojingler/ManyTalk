@@ -899,6 +899,11 @@ sharing —, the manager registers and lends through its `RegionControl` with ev
 grant over the region installed inside one quiescence round that flushes every cache, and a save
 refuses while one is live (F-34.3-224 to F-34.3-228, R-3.4.1-01 and F-34.3-017's shared-region leg
 run).
+WS-D5's round 2 (2026-10-21; ADR-019 Q.6) ran every stage-5 row under both executors, under
+`MANYTALK_GC_STRESS` 1 and 7 and over 100 parallel seeds — the gate's 227 rows of stages 1 to 5
+passing, the stage-4 gate's 188 unchanged —, reviewed the plan's ambiguities against what the
+slices built (five stay open for M6 and M7), and wrote the gate as one command for round 3's
+1000-seed run (`scripts/stage5-gate.sh --seeds 1000`; docs/conformance.md "The stage-5 gate").
 
 ### M6 Closed parallel transactions
 
