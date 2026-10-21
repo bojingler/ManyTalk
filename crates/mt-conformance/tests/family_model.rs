@@ -151,16 +151,16 @@
 //!
 //! - **Bounded** (`cargo test`, so `scripts/check.sh`): [`BOUNDED`], eight scenarios of two
 //!   members over two locations, with two ordinary writes and the other transaction — 77 478
-//!   states, about a second in a debug build — and every seeded defect searched in it. The run
-//!   also asserts that it reaches each step of [`REQUIRED_KINDS`], so that no property holds
-//!   vacuously.
+//!   states; the file's tests take 1.0 s in the debug build of `scripts/check.sh` — and every
+//!   seeded defect searched in it. The run also asserts that it reaches each step of
+//!   [`REQUIRED_KINDS`], so that no property holds vacuously.
 //! - **Full** (`the_recorded_protocol_holds_at_the_full_bound`, ignored; the stage-6 gate's exit
 //!   tests run it, R.6 step 5: `cargo test --release -p mt-conformance --test family_model --
 //!   --include-ignored`): the bounded configuration; ten scenarios of three members over three
 //!   locations; the sweep of every pair of eight small callbacks under every plan, window and
 //!   parent program (1 536 scenarios, with two ordinary writes and the other transaction); and the
-//!   sweep of every triple of five (3 000 scenarios) — 16 354 478 states, about 20 s and 2.6 GB in
-//!   a release build.
+//!   sweep of every triple of five (3 000 scenarios) — 16 354 478 states and 33 067 890
+//!   transitions, 17.8 s and a 2.6 GB peak in a release build on a quiet machine (2026-10-22).
 //!
 //! A trace prints the scenario and, step by step, the action and what it did, in ADR-020's
 //! terms; `-- --nocapture` prints every seeded defect's.

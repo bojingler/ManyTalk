@@ -1841,9 +1841,9 @@ the fold and the outer commit, beside an ordinary writer and another transaction
 reachable state, and (L) under weak fairness by a search for fair cycles over the same model. Its
 bounded configuration (two members over two locations, 77 478 states) runs in `cargo test` and so
 in `scripts/check.sh`, beside a test that finds a counterexample for each of 16 seeded defects and
-prints it in ADR-020's terms (`-- --nocapture`); the full bound (16 354 478 states, about 20 s in
-a release build) is an ignored test the stage-6 gate runs with `cargo test --release -p
-mt-conformance --test family_model -- --include-ignored`.
+prints it in ADR-020's terms (`-- --nocapture`); the full bound (16 354 478 states, 17.8 s and a
+2.6 GB peak in a release build on a quiet machine) is an ignored test the stage-6 gate runs with
+`cargo test --release -p mt-conformance --test family_model -- --include-ignored`.
 
 **One command** (WS-D5's round 2). `scripts/stage5-gate.sh` runs the whole gate:
 
