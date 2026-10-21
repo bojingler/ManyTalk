@@ -8,6 +8,20 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- ADR-020, M6's design round (Proposed, 2026-10-21): the runtime interfaces of closed child
+  transactions (spec stage 6) — `Transaction atomicNested:` as a layer of the invoking attempt;
+  transaction-compatible `parallelCollect:`, `parallelDo:` and reductions whose invocations are
+  members of a family with one base view, the parent's frozen state and the established members'
+  delta; ordered establishment in the owner with validation by version and by datum, re-execution of
+  invalid members with the same `Process`, and whole-outer-attempt retry for established outcomes
+  (ADR-006's open question 2); failure across child boundaries with a reservation per nested
+  boundary, armed only at delivery; transaction-local grants that know their family; a `stateright`
+  model check and the opacity of a family as exit tests; the 50 live stage-6 rows mapped to tests
+  and streams (41 for M6a's serial members, 9 for M6b's members run ahead), the stage-6 gate and the
+  streams of slice M6.0 and three rounds (ADR-006's "Closed children" completed, Proposed). Revised
+  the same day after an independent review — rollback coverage inside layers, the family's writes to
+  objects the parent owns, heap labels across workers, the slice plan, a cancellation delivered once
+  —, with ten open questions, each with a default and a recommendation.
 - **Milestone M5 complete (2026-10-21)**: spec stage 5 under both executors — `Transaction
   atomic:` with its abort boundary, rollback of owner-only storage and of execution state, internal
   retry, `afterCommit:` and code changes dooming attempts; TL2 over every shared location inside

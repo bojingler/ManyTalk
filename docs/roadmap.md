@@ -52,8 +52,8 @@ and the production VM must agree on every row.
 | [M2 Scheduler and independent concurrency](#m2-scheduler-and-independent-concurrency) | 2 | L | done (2026-10-18) |
 | [M3 Actors](#m3-actors) | 3 | M | done (2026-10-18) |
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
-| [M5 Transactions](#m5-transactions) | 5 | L | design round (ADR-019, Proposed) |
-| [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | planned |
+| [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
+| [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | design round (ADR-020, Proposed) |
 | [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | M | planned |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
@@ -966,6 +966,38 @@ C1-before-C0 schedule; the §34.3 witness-model group; transactional delegated-a
 recursive-delegation bullets; Companion §6 callback-identity bullets; §33.6 examples 4, 15, 24–26;
 and, re-staged from 5 by the owner's decision on ADR-019 (2026-10-20), the §34.3
 transaction-local-grant rows but F-34.3-090 and the "Required illustrative outcome" (R-34.3-01).
+Plus two exit tests that are not rows, which ADR-020 R.4 proposes: a model check of the TL2-hybrid
+with closed children and ordinary writers, and the opacity of a family — no "zombie" read by a
+parallel child.
+
+Progress (2026-10-21): started with a design round. ADR-020 (Proposed; defaults apply until the
+owner decides its ten questions, each with a default and a recommendation; revised the same day
+after an independent review) proposes the runtime interfaces of closed children and completes
+ADR-006's "Closed children (§20)". A closed child is a layer of its process's attempt record for
+`Transaction atomicNested:` (the receiver a corpus choice) or, for each invocation of a
+transaction-compatible `parallelCollect:`, `parallelDo:` or reduction, a member with an attempt
+record of its own; the members of one operation form a family that shares one base view, the
+parent's frozen tentative state and, for the member that runs after its predecessors are
+established, their delta. The owner's join establishes outcomes in logical order, validating base
+reads by version and — for members run ahead — reads by datum against the predecessors' writes; an
+invalid member is re-executed with the same `Process`, and an established outcome that loses its
+justification retries the whole outer attempt (ADR-006's open question 2, proposed yes). Children's
+failures are encoded in their own view and delivered in the parent's aggregate, `atomicNested:`
+reconstructs its child's failure in the enclosing attempt with a reservation per nested boundary,
+and transaction-local grants know their family: a sibling's access is `OwnershipError`, an external
+one waits, and an older waiting transaction keeps younger ones from re-granting. The record adds two
+exit tests that are not rows — a `stateright` model check of the TL2-hybrid with children and
+ordinary writers, and the opacity of a family — and proposes no re-staging: all 50 live stage-6 rows
+stay, 41 of them M6a's (serial members, every one running after its predecessors) and 9 M6b's
+(members run ahead under a window, forced by scripts). Streams: slice M6.0 (the vocabulary; no
+layout change), then round 1 (M6a) — WS-T4 (the family TM and the model check), WS-T3
+(`atomicNested:`), WS-F4 (transaction-compatible operations and the acceptor), WS-A10
+(transaction-local grants for families), WS-X2 (failure across child boundaries), WS-C7 (examples 4,
+15 and 26) and WS-D6 (the plan and the row skeletons) —, round 2 (M6b) — WS-T4.2, WS-F4.2 and F4.3
+(the §34.4 measurements), WS-C7.2 (examples 24 and 25), WS-E7 (families in the provisional-attempts
+view), WS-D6.2 (every row green and `scripts/stage6-gate.sh`) —, and round 3, the 1000-seed gate
+(`--stage 6 --require-mode reference,parallel --require-soak 1000`). Round 1 is mostly serial: its
+critical path is M6.0 → T4.1 → T3.1 → F4.1 → A10.2 → C7.1 and WS-D6's rows.
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 
@@ -1032,7 +1064,8 @@ parcel — `docs/compatibility-plan.md` is the running list.
    blocking re-grants (ADR-019 F.3).
 7. Whole-outer-attempt retry as the sole v1 invalidation recovery (default yes) — M5's design
    round (ADR-006); ADR-019 B.6 notes that M5, without closed children, has no other recovery, so
-   the question is M6's.
+   the question is M6's. ADR-020 E.3 proposes yes for established outcomes, members not yet
+   established being re-executed alone (Proposed, its open question 1).
 8. Globals and class-side state fully transactional (default yes); since ADR-014 this concerns `var` class variables — sealed bindings are immutable and need no tracking, and rebinding one is code modification, refused inside transactions. The specification's revision answers it: §3.4.1 and §4.9.1 make mutable global and class-side bindings shared storage with conflict detection and validation (ADR-019 D.7). How their orecs are laid out was ADR-019's open question 7, decided 2026-10-20 (D32): a striped table, subject to the measurement WS-T2.0 runs before M5.0, with an inline orec for `var` bindings as the fallback. WS-T2.0 took the fallback the same day: `var` bindings carry an inline orec; region-0 objects, class-side `var` slots and shared regions use the table.
 9. Vocabulary flavour where the spec leaves a choice: the spec's illustrative selectors,
    VisualWorks flavour for packaging and parcels — decided 2026-10-18 (ADR-004 accepted).
