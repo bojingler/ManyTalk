@@ -145,6 +145,13 @@
 //! bench `commit_clock` measures both side by side in one binary (`Tx::commit_with::<Tick>`,
 //! `::<NoTick>`), with D.8's rule for adopting `NoTick`.
 //!
+//! **D.8's measurement kept `Tick`** (slice WS-T2.3; `crates/mt-conformance/benches/RESULTS.md`):
+//! without the tick, disjoint commits at 15 workers run about twice as fast (13 against 27 M
+//! commits per second), but on the 1 024-location mix the read-version extensions more than double
+//! — the commits whose orecs the lagging clock leaves above a new attempt's `rv` —, so aborts plus
+//! extensions per commit rise by about half, where D.8's rule allows a fifth. `NoTick` stays for
+//! the measurement; keeping it costs the default nothing.
+//!
 //! # Coverage
 //!
 //! Every shared location is under the TM (WS-T2.2): a `SharedStorage` cell under its inline orec,

@@ -13,7 +13,8 @@ workspace = true
 [features]
 # ADR-019 D.8 (WS-T2.3): writing commits take the commit clock without a tick (`tm::NoTick`) as
 # `tm::DefaultClock`, so that the TM's tests, the interpreter's transactions and the image run
-# under the alternative. Off by default: `tm::Tick` is D.8's default.
+# under the alternative. Off by default: `tm::Tick` is D.8's default, which WS-T2.3's measurement
+# kept (`crates/mt-conformance/benches/RESULTS.md`).
 commit-no-tick = []
 
 [dependencies]

@@ -8,9 +8,12 @@
 //! end — never the main thread's view, which can come late. A measurement is one warm-up and the
 //! median of the timed runs (7 by default, `--runs N`).
 //!
-//! **Load.** Every section prints the one-minute load average before and after it (`sysctl -n
-//! vm.loadavg` on macOS, `/proc/loadavg` elsewhere) and marks a section whose load exceeded
-//! [`LOAD_LIMIT`]: such a run is repeated or reported as marked (the brief's rule).
+//! **A quiet machine** is one whose total CPU usage is below [`QUIET_CPU`] (5 %, the owner's
+//! definition): `top -l 2 -n 0 -s 2`'s second sample, user + sys. Every section prints that value
+//! taken just before it and just after it — the bench's own threads have ended by then — beside
+//! the one-minute load average (`sysctl -n vm.loadavg`, which on macOS stays near 3 on an idle
+//! machine and counts the bench's own threads), and is marked when the CPU usage before or after it
+//! was 5 % or more: such a run is repeated or reported as marked.
 #![allow(dead_code)]
 
 use std::process::Command;
@@ -18,8 +21,8 @@ use std::sync::Barrier;
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// The one-minute load above which a measurement is marked (and should be repeated).
-pub const LOAD_LIMIT: f64 = 1.5;
+/// The total CPU usage, in per cent, at or above which a measurement is marked (and repeated).
+pub const QUIET_CPU: f64 = 5.0;
 
 /// A bench's command line. `cargo bench` passes `--bench` to a `harness = false` target, which is
 /// ignored, as is anything unknown.
@@ -164,40 +167,77 @@ pub fn header(title: &str, args: &Args) {
     println!();
 }
 
-/// A section's load bracket: [`Section::start`] prints its title and the load before it,
-/// [`Section::end`] the load after it, marked when either exceeded [`LOAD_LIMIT`].
+/// The machine's total CPU usage in per cent, user + sys of the second sample of
+/// `top -l 2 -n 0 -s 2` (two seconds; the first sample has no interval behind it). Where user and
+/// sys disagree with the idle share by more than a point (a formatting quirk), 100 − idle. NaN
+/// where `top` is unavailable.
+pub fn cpu_usage() -> f64 {
+    let Some(out) = Command::new("top")
+        .args(["-l", "2", "-n", "0", "-s", "2"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+    else {
+        return f64::NAN;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let Some(line) = text.lines().rev().find(|l| l.contains("CPU usage")) else {
+        return f64::NAN;
+    };
+    let share = |what: &str| -> Option<f64> {
+        let at = line.find(what)?;
+        line[..at]
+            .rsplit([' ', ':', ','])
+            .find(|w| !w.is_empty())?
+            .trim_end_matches('%')
+            .parse()
+            .ok()
+    };
+    match (share("% user"), share("% sys"), share("% idle")) {
+        (Some(user), Some(sys), Some(idle)) if (user + sys + idle - 100.0).abs() <= 1.0 => {
+            user + sys
+        }
+        (_, _, Some(idle)) => 100.0 - idle,
+        _ => f64::NAN,
+    }
+}
+
+/// A section's quiet bracket: [`Section::start`] reads the CPU usage and the load before the
+/// section and prints its title, [`Section::end`] reads them after it and prints both pairs,
+/// marked when the CPU usage before or after was [`QUIET_CPU`] or more.
 pub struct Section {
     name: String,
-    before: f64,
+    cpu_before: f64,
+    load_before: f64,
     started: Instant,
 }
 
 impl Section {
-    /// Starts section `name`.
+    /// Starts section `name` (its CPU reading takes two seconds).
     pub fn start(name: &str) -> Section {
-        let before = load1();
+        let (cpu_before, load_before) = (cpu_usage(), load1());
         println!("\n## {name}\n");
         Section {
             name: name.to_string(),
-            before,
+            cpu_before,
+            load_before,
             started: Instant::now(),
         }
     }
 
-    /// Ends the section: prints the load before and after it and its duration.
+    /// Ends the section: prints the CPU usage and the load before and after it and its duration.
     pub fn end(self) {
-        let after = load1();
-        let mark = if self.before > LOAD_LIMIT || after > LOAD_LIMIT {
-            " — **marked: load above 1.5, repeat**"
-        } else {
+        let elapsed = self.started.elapsed().as_secs_f64();
+        let (cpu_after, load_after) = (cpu_usage(), load1());
+        let quiet = self.cpu_before < QUIET_CPU && cpu_after < QUIET_CPU;
+        let mark = if quiet {
             ""
+        } else {
+            " — **marked: CPU usage 5 % or more, repeat**"
         };
         println!(
-            "\n_{}: load {:.2} before, {:.2} after, {:.1} s{mark}_",
-            self.name,
-            self.before,
-            after,
-            self.started.elapsed().as_secs_f64()
+            "\n_{}: CPU usage (user + sys) {:.1} % before, {:.1} % after; load {:.2} before, {:.2} after; {elapsed:.1} s{mark}_",
+            self.name, self.cpu_before, cpu_after, self.load_before, load_after,
         );
     }
 }
