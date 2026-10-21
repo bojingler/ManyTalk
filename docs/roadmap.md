@@ -999,7 +999,11 @@ layout change), then round 1 (M6a) — WS-T4 (the family TM and the model check)
 (the §34.4 measurements), WS-C7.2 (examples 24 and 25), WS-E7 (families in the provisional-attempts
 view), WS-D6.2 (every row green and `scripts/stage6-gate.sh`) —, and round 3, the 1000-seed gate
 (`--stage 6 --require-mode reference,parallel --require-soak 1000`). Round 1 is mostly serial: its
-critical path is M6.0 → T4.1 → T3.1 → F4.1 → A10.2 → C7.1 and WS-D6's rows.
+critical path is M6.0 → T4.1 → T3.1 → F4.1 → A10.2 → C7.1 and WS-D6's rows. Slice WS-T4.0
+(2026-10-22) model-checked the family protocol as recorded with `stateright`
+(`mt-conformance/tests/family_model.rs`): C.8's properties hold in 77 478 states within `cargo
+test` and in 16 354 478 at the full bound, (V) and (L) included, each of 16 seeded defects is
+found, and the record needed no change.
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 

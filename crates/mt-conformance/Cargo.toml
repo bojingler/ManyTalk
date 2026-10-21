@@ -35,6 +35,12 @@ mt-syntax = { path = "../mt-syntax" }
 mt-compiler = { path = "../mt-compiler" }
 mt-boot = { path = "../mt-boot" }
 
+[dev-dependencies]
+# The model check of ADR-020's family protocol (C.8; D35, question 4: `stateright`, on ADR-007's list
+# of dev-dependencies, "model checking of protocols"), `tests/family_model.rs` (slice WS-T4.0). A
+# dev-dependency of this crate only: no runtime or tooling crate links it.
+stateright = "0.31"
+
 # The measurements of ADR-019 D.8 and D.9 (slice WS-T2.3; §34.4): std only, run with `cargo bench
 # -p mt-conformance --bench <name>`, never by `cargo test` or `scripts/check.sh` (which only checks
 # that they compile); `benches/RESULTS.md` has the numbers and docs/development.md the commands.

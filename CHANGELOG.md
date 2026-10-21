@@ -8,6 +8,11 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- The model check of ADR-020's family protocol (slice WS-T4.0; an exit test of M6 that is not a
+  row): `mt-conformance/tests/family_model.rs` checks closed children as recorded with `stateright`
+  — (I), (O), (E), (S) and (V) in every reachable state, (L) under weak fairness — in 77 478
+  states within `cargo test` and 16 354 478 at the full bound, finds each of 16 seeded defects, and
+  found no defect in the record.
 - ADR-020, M6's design round (Proposed, 2026-10-21): the runtime interfaces of closed child
   transactions (spec stage 6) — `Transaction atomicNested:` as a layer of the invoking attempt;
   transaction-compatible `parallelCollect:`, `parallelDo:` and reductions whose invocations are

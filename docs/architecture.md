@@ -926,13 +926,15 @@ proposes how to complete the closed-children paragraph below and M6's runtime in
 `Transaction atomicNested:` as a layer of the invoking process's attempt record,
 transaction-compatible collections and reductions whose invocations are members with records of
 their own, a family view (the parent's frozen tentative state, the established members' delta, one
-base view, an `rv` per member under an invariant the model check states), the acceptor in the
-owner's join, whole-outer-attempt retry for an established outcome that loses its justification,
-transaction-local grants that know their family, and a witness that records each authority verdict a
-child's evaluation depends on, validated against its actual entry state at its establishment (D35)
-instead of the authority-plan epoch below. Where this section differs from it — the closed-children
-paragraph below, and the paragraph above's `Granted(lease)` for transaction-local grants, which
-ADR-020 I.3 drops for shared storage — ADR-020 is the newer proposal.
+base view, an `rv` per member under an invariant the model check states — and, since slice
+WS-T4.0, checks with the protocol's other properties in `mt-conformance/tests/family_model.rs`),
+the acceptor in the owner's join, whole-outer-attempt retry for an established outcome that loses
+its justification, transaction-local grants that know their family, and a witness that records each
+authority verdict a child's evaluation depends on, validated against its actual entry state at its
+establishment (D35) instead of the authority-plan epoch below. Where this section differs from it —
+the closed-children paragraph below, and the paragraph above's `Granted(lease)` for
+transaction-local grants, which ADR-020 I.3 drops for shared storage — ADR-020 is the newer
+proposal.
 
 Closed children (§20) are nested attempts sharing the family's entry cut. A parent-local acceptor
 loop establishes outcomes in logical order by validating each child's reads against accepted

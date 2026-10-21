@@ -1833,6 +1833,18 @@ tx_grants`). The interleaving rows also run over reference seeds 1..300 (`--filt
 Conformance-Transactions --filter Conformance-SharedAccess --filter Conformance-SafeCallables`), and
 the new tests under `MANYTALK_GC_STRESS` in both executors before their streams merge.
 
+**The model check of closed children** (M6's first exit test that is not a row; ADR-020 C.8, R.4;
+slice WS-T4.0). `mt-conformance/tests/family_model.rs` checks ADR-020's family protocol as recorded
+— members reading through their family's view, the owner's acceptor, the family extension, doom,
+the fold and the outer commit, beside an ordinary writer and another transaction — with `stateright`
+(a dev-dependency of `mt-conformance` only, ADR-007): (I), (O), (E), (S) and (V) in every
+reachable state, and (L) under weak fairness by a search for fair cycles over the same model. Its
+bounded configuration (two members over two locations, 77 478 states) runs in `cargo test` and so
+in `scripts/check.sh`, beside a test that finds a counterexample for each of 16 seeded defects and
+prints it in ADR-020's terms (`-- --nocapture`); the full bound (16 354 478 states, about 20 s in
+a release build) is an ignored test the stage-6 gate runs with `cargo test --release -p
+mt-conformance --test family_model -- --include-ignored`.
+
 **One command** (WS-D5's round 2). `scripts/stage5-gate.sh` runs the whole gate:
 
 ```sh
