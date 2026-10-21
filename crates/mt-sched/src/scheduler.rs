@@ -2349,7 +2349,9 @@ impl Scheduler {
 
     /// A completion arrived (the `CompletionQueue` waker, on a thread of the blocking-service
     /// pool, §27.1): wakes the registered process, or remembers the completion for a
-    /// registration still to come.
+    /// registration still to come ([`early_completions`](Self::early_completions)). Only an
+    /// operation a process registers for may be told here; a host's synchronous operations,
+    /// which its own thread waits for, bypass the waker (ADR-011 notes "WS-K6").
     ///
     /// The registration is removed only after the wake, once the process is in a run queue (or,
     /// still running, has the wake remembered for its park), so the operation stays pending
@@ -2390,6 +2392,17 @@ impl Scheduler {
     /// ([`service_completed`](Self::service_completed); §27.1).
     pub fn pending_services(&self) -> usize {
         lock(&self.services).waiting.len()
+    }
+
+    /// Completions told to [`service_completed`](Self::service_completed) before their
+    /// operation's registration, each kept until [`register_service`](Self::register_service)
+    /// claims it (B.3): in a session, a completion that has outrun the registration following
+    /// its submission, for that instant. An entry no registration claims stays for the
+    /// session's lifetime, so only an operation a process registers for may be told here; a
+    /// host's synchronous operations, which its own thread waits for, bypass the waker
+    /// (`mt_net::SyncNet`; ADR-011 notes "WS-K6").
+    pub fn early_completions(&self) -> usize {
+        lock(&self.services).early.len()
     }
 
     /// The clock sleeps are measured on ([`Clock`]), in milliseconds: the virtual clock (advanced
@@ -3804,10 +3817,16 @@ mod tests {
         sched.register_service(ServiceId(1), b);
         assert!(sched.deadlock_report().is_none());
         assert_eq!(sched.service_completed(ServiceId(1)), Some(b));
+        assert_eq!(sched.early_completions(), 0);
         assert_eq!(
             sched.service_completed(ServiceId(1)),
             None,
             "unknown: kept as early"
+        );
+        assert_eq!(
+            sched.early_completions(),
+            1,
+            "no registration claims it: kept for good (WS-K6)"
         );
         assert_eq!(sched.slot(b).unwrap().state(), SlotState::Runnable);
         // A completion that arrives before its registration is not lost (B.3): the later
@@ -3816,8 +3835,14 @@ mod tests {
         sched.pick(WorkerId(0));
         let pb = sched.take(b).unwrap();
         assert_eq!(sched.service_completed(ServiceId(2)), None);
+        assert_eq!(sched.early_completions(), 2);
         sched.register_service(ServiceId(2), b);
         assert_eq!(sched.pending_services(), 0, "already complete, not waiting");
+        assert_eq!(
+            sched.early_completions(),
+            1,
+            "the registration claims its early completion"
+        );
         assert_eq!(
             sched.park(b, pb, WaitReason::Service(ServiceId(2))),
             Parked::WokenMeanwhile

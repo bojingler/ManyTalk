@@ -25,7 +25,12 @@
 //! | `fileRead` (submitted) | path (String) | `Operation::ReadFile` | `ByteArray` |
 //!
 //! The pool's completion waker is the scheduler's `service_completed`, so a parked process
-//! wakes as soon as its completion is queued; the re-executed primitive then takes it.
+//! wakes as soon as its completion is queued; the re-executed primitive then takes it. Only the
+//! operations `submit` submits reach it. Those of `net_operation` — the synchronous externals,
+//! and the suspending primitives of a process outside the scheduler — run through `SyncNet`,
+//! whose calling worker collects each completion itself: they bypass the waker, since no
+//! registration would ever claim their ids among the scheduler's early completions (ADR-011
+//! notes "WS-K6"; §27.1).
 //!
 //! A `NetError` becomes `HostError::Io` (the primitive fails and the corpus signals
 //! `NetError`); a wrong argument type `HostError::Unsupported`; an unknown name
@@ -152,7 +157,9 @@ pub struct HostSettings {
 }
 
 /// The one blocking-service pool of a session, shared by the hosts of every worker and created
-/// on first use with the scheduler as its completion waker.
+/// on first use with the scheduler as its completion waker: the waker of the operations
+/// processes park on, which `submit` submits; `net_operation`'s synchronous ones bypass it
+/// (`mt_net::SyncNet`; ADR-011 notes "WS-K6").
 #[derive(Default)]
 pub struct NetPool(OnceLock<SyncNet>);
 
@@ -669,6 +676,59 @@ mod tests {
         assert_eq!(millis(Oop::small_integer(250).unwrap()), Ok(250));
         assert_eq!(small(42).unwrap().small_integer_value(), Some(42));
         assert_eq!(small(u64::MAX), Err(HostError::Unsupported));
+    }
+
+    #[test]
+    fn synchronous_operations_leave_no_early_completion_in_the_scheduler() {
+        // ADR-011 notes "WS-K5" (owner question 1) and "WS-K6"; §27.1. The session's pool tells
+        // the scheduler of the completions processes park on, and of no other. A synchronous
+        // external's completion used to reach `service_completed` too, where no registration
+        // ever claimed it: its id stayed among the early completions for the session's lifetime,
+        // three per connection that `manytalk serve` served.
+        const ROUNDS: usize = 50;
+        const SUBMITTED: usize = 8;
+        let patient = Some(Duration::from_secs(5));
+        let sched = Arc::new(Scheduler::new(mt_sched::Mode::Reference { seed: 1 }));
+        let pool = NetPool::default();
+        let net = pool.get(&sched);
+        for _ in 0..ROUNDS {
+            // `net_operation` over one connection: `netListen`, `netLocalPort`, the accept of a
+            // process outside the scheduler (`host_service`'s fallback), `netShutdown`,
+            // `netClose`, the clocks and `entropyBytes`.
+            let (listener, port) = net.listen_loopback(0).unwrap();
+            assert_eq!(net.local_port(listener).unwrap(), port);
+            let client =
+                std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).unwrap();
+            let (connection, _) = net.accept(listener, patient).unwrap().unwrap();
+            net.shutdown(connection).unwrap();
+            net.close(connection).unwrap();
+            net.close(listener).unwrap();
+            net.monotonic_millis().unwrap();
+            net.wall_millis().unwrap();
+            net.entropy(16).unwrap();
+            drop(client);
+        }
+        // Operations submitted as `submit` submits them, not yet registered: the pool's waker
+        // still hands each completion to the scheduler.
+        let ids: Vec<OperationId> = (0..SUBMITTED)
+            .map(|_| net.pool().submit(Operation::MonotonicMillis).unwrap())
+            .collect();
+        for id in &ids {
+            assert!(net.pool().completions().wait_for(*id, patient).is_some());
+        }
+        // Joining the pool's threads: every waker call they were to make is made.
+        net.pool().shutdown();
+        assert_eq!(
+            sched.early_completions(),
+            SUBMITTED,
+            "only the submitted operations' completions reach the scheduler"
+        );
+        // The registrations that follow their submissions claim them all.
+        for id in ids {
+            sched.register_service(ServiceId(id.0), mt_core::Pid(1));
+        }
+        assert_eq!(sched.early_completions(), 0);
+        assert_eq!(sched.pending_services(), 0);
     }
 
     #[test]

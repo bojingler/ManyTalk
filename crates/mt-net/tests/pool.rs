@@ -2,6 +2,7 @@
 //! completion delivery, the pending bound and shutdown behaviour.
 
 use std::net::{Ipv4Addr, TcpStream};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -142,6 +143,51 @@ fn shutdown_wakes_blocked_operations_and_fails_pending_ones() {
     );
     pool.shutdown();
     drop(client);
+}
+
+#[test]
+fn shutdown_tells_the_waker_of_the_submitted_operations_alone() {
+    // ADR-011 notes "WS-K6": a pending operation the shutdown fails is told as its submission
+    // asked, so one its submitter waits for itself reaches the waiters but not the waker.
+    let pool = ServicePool::new(1);
+    let woken = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&woken);
+    pool.completions()
+        .set_waker(Box::new(move |id| seen.lock().unwrap().push(id)));
+    // Long enough that only the shutdown ends it.
+    let busy = pool
+        .submit(Operation::Sleep {
+            duration: Duration::from_secs(30),
+        })
+        .unwrap();
+    until_in_flight(&pool);
+    let waited = pool
+        .submit_without_waker(Operation::MonotonicMillis)
+        .unwrap();
+    let parked = pool.submit(Operation::MonotonicMillis).unwrap();
+    pool.shutdown();
+    assert_eq!(
+        pool.completions()
+            .take(busy)
+            .unwrap()
+            .result
+            .unwrap_err()
+            .kind,
+        NetErrorKind::PoolShutDown
+    );
+    for id in [waited, parked] {
+        // Failed by the shutdown, or performed by the thread should it have taken the operation
+        // between the stop and the drain: either way told as it was submitted.
+        let result = pool.completions().take(id).unwrap().result;
+        assert!(
+            matches!(&result, Err(error) if error.kind == NetErrorKind::PoolShutDown)
+                || matches!(result, Ok(Outcome::MonotonicMillis(_))),
+            "unexpected {result:?}"
+        );
+    }
+    let mut woken = woken.lock().unwrap().clone();
+    woken.sort();
+    assert_eq!(woken, vec![busy, parked]);
 }
 
 #[test]

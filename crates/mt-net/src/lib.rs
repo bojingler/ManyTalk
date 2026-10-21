@@ -11,7 +11,9 @@
 //!   [`Waker`] (installed by the scheduler, ADR-011 B.3) wakes the parked logical process; the
 //!   re-executed primitive then takes its completion from the queue.
 //! - [`SyncNet`] is the blocking façade: submit, then block on the completion (the synchronous
-//!   externals of ADR-011 B.3, and hosts without a scheduler).
+//!   externals of ADR-011 B.3, and hosts without a scheduler). Its operations go through
+//!   [`ServicePool::submit_without_waker`], so their completions never reach the waker: no
+//!   process waits for them (ADR-011 notes "WS-K6").
 //! - [`PRIMITIVES`] is the table of `<primitive: #...>` selectors and their §30.1 effect
 //!   categories that the interpreter imports; [`SUSPENDING`] names those whose completion is
 //!   asynchronous. The image-side contract of each primitive is in

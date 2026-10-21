@@ -366,7 +366,9 @@ handshake and steps the same process on).
   to call `wake(pid)`; in slice 1 the executor additionally drains the queue when nothing is
   runnable (`pop_timeout`). Interpreter workers never block in the operating system (§27.1).
 - `clockWallMillis`, `clockMonotonicMillis`, `entropyBytes`, `netListen`, `netLocalPort`,
-  `netClose`, `netShutdown` stay synchronous external effects.
+  `netClose`, `netShutdown` stay synchronous external effects. (Since WS-K6 their completions
+  bypass the waker: the worker that runs one collects its completion itself, and no process
+  registers for it; notes "WS-K6".)
 - Timers: `Sleep(deadline)`; the executor wakes expired timers before `pick`. In reference mode
   the clock is virtual: when nothing is runnable and no service is pending, it jumps to the
   earliest deadline, so sleeps are deterministic and instantaneous in tests.
@@ -3262,8 +3264,8 @@ to the base build's.
    `service_completed` for them too. No registration ever follows, so each leaves its id in the
    service table's early completions for the session's lifetime, under `manytalk serve` one or two
    per connection served. Should such operations bypass the waker, or the scheduler drop an early
-   completion that no registration claims? *Decided 2026-10-21: they bypass the waker (fix slice
-   WS-K6).*
+   completion that no registration claims? *Decided 2026-10-21: synchronous operations bypass the
+   waker (fix slice WS-K6). Built: "Fix notes (WS-K6, M5)".*
 
 ### At the merge (integrator, 2026-10-21)
 
@@ -3273,6 +3275,96 @@ the release and the debug build, and 1117 passing in the fault-injection build u
 release, `-p mt-sched` 43 tests, `-p mt-interp --test executor` 35 and `-p manytalk --test serve`
 11 in each of three runs; the interleaving packages' 53 tests over reference seeds 1..300 and the
 web suites' 119 over 20 parallel seeds, without a failure.
+
+## Fix notes (WS-K6, M5): synchronous service operations bypass the completion waker (2026-10-21)
+
+WS-K5's audit found a slow leak, and the owner decided that synchronous operations bypass the
+waker (its owner question 1, 2026-10-21). A session's one blocking-service pool
+(`manytalk::host::NetPool`, §27.1) called its completion waker, `Scheduler::service_completed`,
+for every operation it completed. The synchronous externals of B.3 run through `mt_net::SyncNet`,
+whose `run` submits and then blocks the calling worker on the completion queue. No process
+registers for them, so the id of each completion stayed among the scheduler's early completions
+for the session's lifetime. A probe build (never committed) printed their count when `manytalk
+serve` stopped. A server started and stopped kept 4: `netListen`, `netLocalPort`, the token's
+`entropyBytes` and the listener's `netClose`. After 50 requests it kept 154, 3 per connection:
+the connection task's `monotonicMillis` for its head deadline, `netShutdown` after the response
+and `netClose`. The same build with the fix kept none in either case.
+
+### Fix
+
+- **`mt_net::ServicePool::submit_without_waker`** queues an operation that its submitting thread
+  then waits for itself. Its completion joins the one `CompletionQueue` in completion order and
+  wakes the queue's waiters (`wait_for`, `pop_timeout`) as any other does, but never the waker.
+  Each pending operation carries the mark (a private `Notify`), so `ServicePool::shutdown` fails
+  a pending operation of either kind the way it was submitted.
+- **`SyncNet::run`** submits through it, so every `SyncNet` operation bypasses the waker, and with
+  them every operation of the host's `net_operation`.
+- **`ServicePool::submit`** is unchanged. The operations the host's `submit` sends, which a process
+  registers for and parks on, reach `service_completed` on the pool's thread as before, with
+  WS-K4's handover order and WS-K5's `WokenBy::ServicePool`.
+- **`Scheduler::early_completions`** counts the early completions, for the tests below.
+
+### The audit
+
+Which host primitives run an operation synchronously and which submit one for a process to park
+on, by `mt-interp`'s primitive table and `manytalk::host::CliHost`:
+
+| Primitives | Path | Pool operation |
+|---|---|---|
+| `netListen`, `netLocalPort`, `netShutdown`, `netClose`, `clockMonotonicMillis`, `clockWallMillis`, `entropyBytes` | `host_operation`, `net_operation`, `SyncNet` | synchronous: bypasses the waker |
+| `netAccept`, `netRead`, `netWrite`, `fileRead` | `host_service`: `submit`, `register_service`, park on `WaitReason::Service` | submitted: wakes through the waker |
+| the same four, for a process outside the scheduler | `host_service`'s fallback to `net_operation` | synchronous: bypasses the waker |
+| `clockSleepMillis` | `clock_sleep`: `WaitReason::Sleep` on the scheduler's clock (WS-K3); outside the scheduler, `net_operation` | none; outside the scheduler synchronous |
+
+Nothing else submits to the pool. `NetPool` owns it, and the scheduler registers only the ids that
+`submit` answered.
+
+### Tests
+
+The first two were written against the unfixed `mt-net`, with only the accessor added, and failed
+there as quoted. The pool's threads are joined before the count, so each failure is deterministic.
+
+- **`synchronous_operations_bypass_the_waker_and_submitted_ones_still_wake_it`**
+  (`mt-net/tests/sync_net.rs`) runs every `SyncNet` operation over 40 connections, with one
+  submitted operation per round, and a recording waker. Before the fix it heard of 520 synchronous
+  operations (560 calls). With the fix it hears of the 40 submitted ones, each once.
+- **`synchronous_operations_leave_no_early_completion_in_the_scheduler`** (`manytalk`'s
+  `host.rs`) wires a scheduler to a `NetPool` as a session does. It runs `net_operation`'s
+  externals over 50 connections, then submits 8 operations that are not yet registered. Before the
+  fix the scheduler kept 458 early completions. With the fix it keeps the 8, which their
+  registrations then claim.
+- **`completions_of_both_kinds_share_the_order_and_only_a_submitted_one_calls_the_waker`** (the
+  queue) and **`shutdown_tells_the_waker_of_the_submitted_operations_alone`** (`mt-net`), and the
+  services test of `mt-sched`, which now counts an unclaimed early completion and a claimed one.
+
+### Not changed
+
+- **The services' semantics.** Cancellation of pool operations and the determinism of service
+  completions (M10) are not changed either.
+- **Seeded runs.** A synchronous operation's id was never registered, so its call to
+  `service_completed` only recorded it and woke nothing: no scheduling decision depended on it.
+
+### Verification
+
+On the final code (2026-10-21, base 512226c, the merge of WS-K5): `scripts/check.sh` green. In
+release, `-p mt-net` passed its 25 tests, `-p mt-sched` its 43 and `-p manytalk --test serve` its
+11, in each of three runs. The whole suite has 1117 SUnit tests, 1081 passing and 36 skipped,
+under each executor, and 1117, all passing, in the fault-injection build under each. The fixed
+build boots an image byte for byte equal to the base build's, and on it the seeded reference runs
+are unchanged: at seeds 1 and 7 every test's results entry, and the whole output but for the
+timings and the results file's name, equal the base build's. Under the parallel executor every
+test's outcome equals the base build's. The web suites (`Web-` and `ToolSessionTest`, 119 tests)
+passed 20 seeds under each executor without a failed seed. The probe's servers ran on port 8799
+and stopped cleanly.
+
+### At the merge (integrator, 2026-10-21)
+
+Merged onto `main` 512226c, unmoved since the slice merged it, without conflicts. The merged tree:
+`scripts/check.sh` green; 1117 SUnit tests, 1081 passing and 36 skipped, under each executor in
+the release and the debug build, and 1117 passing in the fault-injection build under each; in
+release, `-p mt-net` 25 tests, `-p mt-sched` 43, `-p mt-interp --test executor` 35 and `-p
+manytalk --test serve` 11 in each of three runs; the interleaving packages' 53 tests over
+reference seeds 1..300 and the web suites' 119 over 20 parallel seeds, without a failure.
 
 ## Open questions
 

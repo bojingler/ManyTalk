@@ -949,6 +949,11 @@ completion's wake from the blocking-service pool (§27.1) leaves the remembered-
 process's next park under either executor, as the parallel executor's wakes do, while the
 reference worker's own wakes keep their clear, so seeded runs replay as before.
 
+Follow-up fix slice WS-K6 (2026-10-21; ADR-011 "Fix notes (WS-K6, M5)") makes the synchronous
+blocking-service operations bypass the pool's completion waker, so they no longer leave their ids
+among the scheduler's early completions for the session's lifetime, three per connection that
+`manytalk serve` served.
+
 ### M6 Closed parallel transactions
 
 Scope: §12.5, §16.3–16.4, §16.7, §20 incl. §20.11 and §20.13, Companion §2.3–2.6 and §4.6.
