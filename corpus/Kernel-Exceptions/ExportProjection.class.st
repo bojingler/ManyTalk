@@ -24,8 +24,13 @@ ExportProjection for: aClass answers the class's own projection or nil; describi
 one that describes its instances — its own or the nearest superclass's; the encoder marks a
 description through a superclass's projection #inherited and does not read the subclass's own
 fields. I describe; I never preserve identity, aliasing or the original class (§19.5), and the
-encoder sends no message to the described object (§19.11.5). I am a read-only identity object
-created by the runtime only."
+encoder sends no message to the described object (§19.11.5). It reads the described object as the
+execution that fails sees it: inside a transaction — at its abort boundary, or in a
+FailureDescription of: it runs — the storage of a region-0 or shared region's object in the
+attempt's view, the attempt's own tentative writes first and every other read joining its read set,
+a read that cannot be made consistent retrying the transaction instead of exporting (ADR-019 L.3);
+outside a transaction the committed values. I am a read-only identity object created by the
+runtime only."
 Class {
 	#name : #ExportProjection,
 	#superclass : #IdentityObject,

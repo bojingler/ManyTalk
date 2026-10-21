@@ -869,6 +869,28 @@ region 0 as its only shared region). `SharedRegionTest`, the shared-region legs 
 (`TransactionLitmusTest`, `SharedCellLitmusTest`, `shared_cells.rs`) and of `tx_stress.rs`, and the
 rows F-34.3-224 to F-34.3-228 and R-3.4.1-01 exercise it.
 
+**WS-X1.2 (ADR-019 L.3, built 2026-10-21).** The failure export reads what the execution that fails
+sees (§19.2). `Encoder::field` and `Encoder::bytes_of` — through which the exception's fields, a
+cause's and every slot, 64-bit unit and table entry a projection describes are read — ask
+`mt_authority::shares` and read a shared location, region 0's or a shared region's, through the
+process's mode built over `Process.attempt` (`rt_shared_slot`, `rt_shared_bytes`, which answer the
+mode's refusal as the mode gave it), owner-only storage plainly. The abort boundary exports before
+the rollback with the attempt's record in place, and a `FailureDescription of:` inside an attempt
+runs in it, so both read in the attempt's view — its own redo first, every other read a read-set
+entry, an extension past `rv` revalidating the rest —; a settlement exports after B.7 rolled the
+attempt back and ordinary execution has no record, so both read `Plain`'s committed values. A read
+that cannot be made consistent — a failed extension, or inside an attempt a hold that outlasted the
+wait budget (D.6) — marks the export a retry (`failure::refused`): the encoder reads and builds
+nothing more, `encode` answers `Encoded::Retry` and `mt_tx::export` `Export::Retry`, the boundary
+retries the attempt through WS-T1.2's transition, and the next attempt's export delivers. A
+reference read out of a shared location, possibly out of the redo buffer, meets the boundary
+engine's verdicts like any other: one into the aborted attempt's chunks makes a `#survivingReference`
+field a violation, so the delivery is descriptive, and is described by a projection; one from
+before the attempt keeps its identity. `ExportProjectionTest`, `TransactionFailureTest`,
+`abort_export.rs` (an attempt record installed by hand: read-set entries, redo first, extension,
+retry, units) and `transaction_export.rs` (the retry under both executors and collector stress, an
+exception object of a shared region) exercise it.
+
 Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
 D29): only storage that two executions can hold authority over at
 once — shared regions, `var` class variables, live-shared lexical cells — needs conflict
