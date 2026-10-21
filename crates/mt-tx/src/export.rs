@@ -63,9 +63,23 @@
 //! exception but a `Warning` or `Notification` that no handler inside forwarded crosses (L.1), so
 //! a non-`Error` reaches the export directly with the origin `#nonError`.
 //!
-//! What is left: projections read in the attempt's view, and surviving references validated
-//! against it, are WS-X1.2's; M6's closed children add witness validation before the export and
-//! the reservation per nested boundary.
+//! # The attempt's view (L.3; WS-X1.2)
+//!
+//! The export runs before the rollback with the attempt's record in place, so every read the
+//! encoder makes of a shared location — a field of a region-0 exception or of a cause, a slot or
+//! unit of a region-0 or shared region's object a projection describes — is the attempt's: its
+//! own redo first, a read-set entry otherwise, validated with the attempt's other reads
+//! (`mt_facilities::failure`, "Reading in the attempt's view"). A read that cannot be made
+//! consistent — a failed extension, a hold beyond the wait budget — answers `Export::Retry`, and
+//! the boundary retries the attempt (`Interpreter::retry_attempt`, `RetryWait::None`): nothing of
+//! it is delivered, neither a description nor the minimal record (§19.2), and the next attempt's
+//! export delivers. The reservation armed before the encoder ran keeps the retried attempt's tag
+//! and origin, which every later export arms again before a delivery reads them. A reference read
+//! out of a shared location, possibly out of the redo buffer, is validated against the discarded
+//! chunks like every other (§19.4–19.5).
+//!
+//! What is left: M6's closed children add witness validation before the export and the
+//! reservation per nested boundary.
 //!
 //! # The trusted accessors (ADR-019 C.11; WS-T1.4)
 //!

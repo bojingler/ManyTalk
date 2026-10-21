@@ -80,15 +80,34 @@
 //!   lease (`AllocRequest::for_runtime`), so the rollback leaves it whole. The fault hook
 //!   `(DuringFailureEncoding, Reporting, FailureEncode)` precedes every Reporting allocation.
 //!
-//! The exception's fields and owned payloads are the attempt's tentative values, read plainly
-//! (§19.2 lets a description report them); a field of an exception that lives in a shared
-//! location — a region-0 object's slot — is read through the attempt's access mode
-//! (`AccessMode::read_shared`), so the transactional reads of WS-T1.2 and WS-T2.2 — the latter
-//! under the slot's stripe — reach the export unchanged, and a read that cannot be made consistent
-//! answers [`Encoded::Retry`]: the
-//! attempt retries instead of exporting (§19.2: "internal conflict retries do not export
-//! application failure descriptions"). Projections keep today's plain reads; their attempt view
-//! is WS-X1.2's.
+//! # Reading in the attempt's view (ADR-019 L.3; WS-X1.1, WS-X1.2)
+//!
+//! Every read the export makes is the failing execution's (§19.2: "Descriptive values may report
+//! valid tentative computations"; §19.11.5). The exception's fields and owned payloads are the
+//! attempt's tentative values, read plainly (C.1). A shared location — a field of a region-0
+//! exception or of a cause, a slot or 64-bit unit of a region-0 or shared region's object a
+//! projection describes — is read through the process's access mode (`Encoder::field`,
+//! `Encoder::bytes_of`): inside an attempt its view (D.3) — its own redo first, otherwise a
+//! read-set entry, an extension past `rv` revalidating the rest —, so the reads of WS-T1.2,
+//! WS-T2.2 and WS-A9.4 reach the export unchanged and a projection's reads join the read set that
+//! later reads and a commit validate (ADR-016 §3: "Projection reads are payload extraction"). The
+//! mode is the attempt's at every export point inside one — the abort boundary, which exports
+//! before the rollback with the record in place, and a `FailureDescription of:` the attempt runs —
+//! and `Plain` everywhere else: a settlement exports after its attempt was rolled back (B.7), and
+//! ordinary execution has no record. A read that cannot be made consistent — a failed extension,
+//! or a hold beyond the wait budget (D.6) — answers [`Encoded::Retry`], and the export reads
+//! nothing more: the attempt retries instead of exporting (§19.2: "internal conflict retries do not
+//! export application failure descriptions"), through WS-T1.2's transition, and the next attempt's
+//! export delivers. The code-epoch comparison comes first (B.10; `mt_tx::export`).
+//!
+//! A reference read out of a shared location — possibly out of the attempt's own redo buffer —
+//! is validated like every other (§19.4–19.5): one into the attempt's chunks fails, so a field of
+//! the exception declared `#survivingReference` that holds one makes the delivery descriptive with
+//! the field omitted (F-34.3-180's shape) and a projection describes it instead; one from before
+//! the attempt — the receiving domain's own storage, a shared or protocol object — crosses as a
+//! surviving reference that keeps its identity, its contents those the rollback restores ("not a
+//! snapshot of prior contents"), and the shared slot it was read from shows the value it had
+//! before the attempt, since the attempt's redo entry is dropped with it.
 //!
 //! # The trusted accessors (ADR-019 C.11; WS-T1.4)
 //!
@@ -111,7 +130,8 @@
 //! allocation.
 
 use mt_authority::boundary::{self, Mode, Recipient};
-use mt_authority::{Access, AccessFault, resolve_object};
+use mt_authority::shared::CellError;
+use mt_authority::{Access, ModeFault, resolve_object};
 use mt_core::layout::{
     class_object, exception_escape_schema as es, exception_object, failure_description as fd,
     well_known_classes as w,
@@ -126,8 +146,8 @@ use mt_process::{Process, RetryWait};
 
 use crate::support::{
     Out, Pins, array_class, fail, is_kind_of, is_nil, is_well_known, ret, rt_int,
-    rt_set_bookkeeping_slot, rt_set_slot, rt_shared_slot, rt_slot, slot_index_of, small, sym,
-    symbol_is,
+    rt_set_bookkeeping_slot, rt_set_slot, rt_shared_bytes, rt_shared_slot, rt_slot, slot_index_of,
+    small, sym, symbol_is,
 };
 
 /// The bounds of one export (ADR-011 F.2; ADR-016 §3 for the projection caps).
@@ -187,9 +207,12 @@ pub enum Encoded {
     Description(Oop),
     /// The description could not be allocated: the no-allocation record.
     Minimal(MinimalFailure),
-    /// At an abort boundary only: a read of a shared location through the attempt's mode could
-    /// not be made consistent, so the attempt retries instead of exporting (ADR-019 L.3, B.6;
-    /// §19.2). Nothing was delivered.
+    /// Inside an attempt only — at its abort boundary, or in a `FailureDescription of:` it runs: a
+    /// read of a shared location through the attempt's mode — a field of the exception or of a
+    /// cause, a slot or unit a projection reads — could not be made consistent (its extension
+    /// failed, or it met a hold beyond the wait budget), so the attempt retries instead of
+    /// exporting (ADR-019 L.3, B.6, D.3, D.6; §19.2). Nothing was delivered, the minimal record
+    /// neither.
     Retry,
 }
 
@@ -355,6 +378,45 @@ pub(crate) fn reporting_check() -> Result<(), Exhausted> {
     .map_err(|_| Exhausted)
 }
 
+/// What a refused read of a shared location means for an export ([`refused`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Refused {
+    /// The attempt retries instead of exporting ([`Encoded::Retry`]; ADR-019 L.3, B.6).
+    Retry,
+    /// The field cannot be read: a kind violation of the exception's field, which makes the
+    /// delivery descriptive (§19.11.6), or a projection's `#unreadable` (ADR-016 §3).
+    Unreadable,
+    /// A slot outside its object or an orec that is no state word: a broken layout, as before.
+    Layout,
+}
+
+/// What the mode's refusal `fault` of a shared read means for the export (ADR-019 L.3, D.3, D.6;
+/// §19.2), `in_attempt` telling whether the process reads in an attempt's view:
+///
+/// - a failed extension (`ModeFault::Conflict`: the read set could not be revalidated, or the
+///   location changed between the sample and the recheck) retries the attempt — "internal
+///   conflict retries do not export application failure descriptions" (§19.2). Only an
+///   attempt's mode answers it;
+/// - a hold that outlasted the wait budget (`CellError::Locked`; D.6: a commit's hold lasts one
+///   step, so only a holder its operating system starved for the whole budget, or a corrupt
+///   image, makes a read give up) retries the attempt as well, which backs off at its retry point
+///   before it reads again — the export cannot wait in place, and a description built without the
+///   location would describe no state of the attempt's view; outside an attempt there is nothing
+///   to retry, so the field is unreadable, explicitly (a descriptive delivery, a projection's
+///   `#unreadable`), never a silent omission (§19.11.6);
+/// - a refusal before effect (`ModeFault::Access`) and the grant states of a cell, which no slot
+///   has, leave the field unreadable;
+/// - a slot outside its object (`Bounds`) and an orec that is no state word (`Corrupt`) are a
+///   broken layout, as they were before.
+pub(crate) fn refused(fault: ModeFault, in_attempt: bool) -> Refused {
+    match fault {
+        ModeFault::Conflict(_) => Refused::Retry,
+        ModeFault::Cell(CellError::Locked) if in_attempt => Refused::Retry,
+        ModeFault::Cell(CellError::Bounds | CellError::Corrupt) => Refused::Layout,
+        ModeFault::Cell(_) | ModeFault::Access(_) => Refused::Unreadable,
+    }
+}
+
 /// The bounds and the recipient of one export.
 pub(crate) struct Encoder<'a> {
     pub(crate) recipient: Recipient,
@@ -436,15 +498,28 @@ impl Encoder<'_> {
 
     /// Slot `slot` of `object`, the exception being encoded, one of its causes, or an object a
     /// projection describes (ADR-019 L.3, C.11; §19.11.5: extraction reads stored fields
-    /// directly). A shared location — a slot of a region-0 object or of a shared region's object
-    /// (WS-A9.4; J.3: "the fields of shared-region objects belong in `Encoder::field`") — is read
-    /// through the process's access mode in every export (`rt_shared_slot`, the mode built
-    /// dynamically over `Process.attempt` on this cold path): inside an attempt — at its abort
-    /// boundary, or a `FailureDescription of:` the attempt runs — the attempt's view, its own redo
-    /// first, and a read that cannot be made consistent marks the export a retry
-    /// ([`Encoded::Retry`]); outside one `Plain`'s versioned read, which never observes a commit
-    /// in part (§3.4; D.2), both under the slot's stripe (D.1, D.7). Every other field is read
-    /// plainly, the attempt's tentative values being what a description may report (§19.2).
+    /// directly), read in the view of the execution that fails (§19.2: "Descriptive values may
+    /// report valid tentative computations"):
+    ///
+    /// - **a shared location** — a slot of a region-0 object or of a shared region's object
+    ///   (`mt_authority::shares`; D.7, J.3) — through the process's access mode, built over
+    ///   `Process.attempt` on this cold path (`rt_shared_slot`). Inside an attempt — at its abort
+    ///   boundary, before the rollback, or in a `FailureDescription of:` the attempt runs — that is
+    ///   the attempt's view (D.3): its own redo entry answers first, otherwise the read joins the
+    ///   read set at a version within `rv`, or extends past it, so that it is validated with the
+    ///   attempt's other reads (L.3: "a projection's reads join the read set"); an object the
+    ///   attempt allocated itself is read plainly there (J.7). Outside one — a settlement's export,
+    ///   a `FailureDescription of:` in ordinary execution — `Plain`'s versioned read, which never
+    ///   observes a commit in part (§3.4; D.2), both under the slot's stripe (D.1);
+    /// - **any other slot** — owner-only storage, whose tentative values inside an attempt are what
+    ///   a description may report (§19.2, C.1) — with [`rt_slot`]'s plain load.
+    ///
+    /// A read that cannot be made consistent — its extension failed, or inside an attempt it met
+    /// a hold that outlasted the wait budget (D.6) — marks the export a retry ([`Encoded::Retry`];
+    /// §19.2: "internal conflict retries do not export application failure descriptions"), and
+    /// from then on the export reads nothing: a further read would act on a view the attempt
+    /// cannot keep (B.9's opacity), and nothing it built is delivered ([`refused`]).
+    ///
     /// `Ok(None)`: the field could not be read, which the caller treats as a kind violation —
     /// never as a silent omission (§19.11.6) —, or a projection as an unreadable object.
     pub(crate) fn field(
@@ -455,6 +530,10 @@ impl Encoder<'_> {
         object: Oop,
         slot: usize,
     ) -> Result<Option<Oop>, VmError> {
+        if self.retry {
+            return Ok(None);
+        }
+        let in_attempt = process.attempt.is_some();
         let read = rt_shared_slot(
             &mut InAttempt::access(&mut process.attempt),
             &interp.authority,
@@ -462,21 +541,14 @@ impl Encoder<'_> {
             object,
             slot,
         );
-        match read {
-            Ok(value) => Ok(Some(value)),
-            Err(AccessFault::Conflict(_)) => {
-                self.retry = true;
-                Ok(None)
-            }
-            Err(AccessFault::NoSuchSlot) => Err(VmError::Layout("slot read")),
-            Err(_) => Ok(None),
-        }
+        self.read_or_refused(read, in_attempt, "slot read")
     }
 
-    /// The bytes of the byte object `object` a projection describes (ADR-019 J.3, C.11): a copy of
-    /// its bytes, read unit by unit through the process's access mode when it is a region-0 or
-    /// shared region's object — each unit one shared access, a conflict marking the export a retry
-    /// as [`field`](Self::field)'s does —, plainly otherwise. `Ok(None)` when they cannot be read.
+    /// The bytes of the byte object `object` a projection describes (ADR-019 L.3, J.3, C.11): a
+    /// copy of its bytes, read unit by unit through the process's access mode when it is a
+    /// region-0 or shared region's object (`rt_shared_bytes`) — each 64-bit unit one shared
+    /// access in the attempt's view or `Plain`'s, as [`field`](Self::field) reads a slot, a refusal
+    /// meaning what it means there —, plainly otherwise. `Ok(None)` when they cannot be read.
     pub(crate) fn bytes_of(
         &mut self,
         interp: &Interpreter,
@@ -484,21 +556,39 @@ impl Encoder<'_> {
         process: &mut Process,
         object: Oop,
     ) -> Result<Option<Vec<u8>>, VmError> {
-        let read = mt_authority::bytes_in_trusted(
+        if self.retry {
+            return Ok(None);
+        }
+        let in_attempt = process.attempt.is_some();
+        let read = rt_shared_bytes(
             &mut InAttempt::access(&mut process.attempt),
             &interp.authority,
             heap,
             object,
-            mt_authority::Trusted::primitive(),
-        );
+        )
+        .map(std::borrow::Cow::into_owned);
+        self.read_or_refused(read, in_attempt, "byte read")
+    }
+
+    /// `read` as [`field`](Self::field) and [`bytes_of`](Self::bytes_of) answer it: the value, or
+    /// what the mode's refusal means for this export ([`refused`]) — a retry, which marks the
+    /// export, an unreadable field, or the broken layout `what` names.
+    fn read_or_refused<T>(
+        &mut self,
+        read: Result<T, ModeFault>,
+        in_attempt: bool,
+        what: &'static str,
+    ) -> Result<Option<T>, VmError> {
         match read {
-            Ok(bytes) => Ok(Some(bytes.into_owned())),
-            Err(AccessFault::Conflict(_)) => {
-                self.retry = true;
-                Ok(None)
-            }
-            Err(AccessFault::NoSuchSlot) => Err(VmError::Layout("byte read")),
-            Err(_) => Ok(None),
+            Ok(value) => Ok(Some(value)),
+            Err(fault) => match refused(fault, in_attempt) {
+                Refused::Retry => {
+                    self.retry = true;
+                    Ok(None)
+                }
+                Refused::Unreadable => Ok(None),
+                Refused::Layout => Err(VmError::Layout(what)),
+            },
         }
     }
 
@@ -1007,7 +1097,8 @@ pub fn encode_for_publication(
         &Limits::default(),
     )? {
         Encoded::Description(description) => Ok(Some(description)),
-        // A retry is an abort boundary's only (ADR-019 L.3).
+        // A retry is an attempt's only (ADR-019 L.3), and a settlement exports after the attempt
+        // of a fatal end was rolled back (B.7): `Plain` reads, which never ask for one.
         Encoded::Minimal(_) | Encoded::Retry => Ok(None),
     }
 }
@@ -1068,7 +1159,9 @@ struct Draft {
 }
 
 /// Encodes one exception of the chain into an unfrozen description whose `CAUSES` slot is `nil`
-/// (the caller fills the root's). Answers the description and the schema's causal limit.
+/// (the caller fills the root's). Answers the description and the schema's causal limit — `nil`
+/// in place of the description once a read marked the export a retry (`Encoder::retry`), which
+/// the caller checks first and delivers nothing of (ADR-019 L.3).
 fn encode_one(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1145,6 +1238,11 @@ fn encode_one(
             }
         };
         for i in 0..count {
+            // A read that could not be made consistent ends the export (ADR-019 L.3): the
+            // attempt retries, and nothing more is read or built.
+            if encoder.retry {
+                break;
+            }
             let schema = pins.get(interp, schema_h);
             let fields = rt_slot(heap, schema, es::FIELDS)?;
             let pair = rt_slot(heap, fields, i)?;
@@ -1190,6 +1288,9 @@ fn encode_one(
         Ok(Ok(()))
     })();
     let result = match filled {
+        // The export retries (ADR-019 L.3; `encode` delivers nothing of it): no description is
+        // built for a view the attempt cannot keep.
+        Ok(Ok(())) if encoder.retry => Ok(Ok(interp.nil())),
         Ok(Ok(())) => build_description(interp, heap, process, &pins, &draft, encoder.placement()),
         Ok(Err(e)) => Ok(Err(e)),
         Err(e) => Err(e),
@@ -1473,10 +1574,11 @@ pub fn prim_encode(
     )? {
         Encoded::Description(d) => ret(d),
         Encoded::Minimal(m) => ret(small(m.pack())),
-        // A read of a shared field through the attempt's mode could not be made consistent
-        // (ADR-019 C.11, D.3): inside an attempt it retries (B.6), internal conflict recovery
-        // rather than the primitive's failure, since WS-T2.2 reads region 0 under its orecs.
-        // Outside an attempt `Plain` never conflicts.
+        // A read of a shared location through the attempt's mode — a field of a region-0 or
+        // shared region's exception or cause, a slot a projection reads (WS-X1.2) — could not be
+        // made consistent (ADR-019 L.3, C.11, D.3, D.6): inside an attempt it retries (B.6),
+        // internal conflict recovery rather than the primitive's failure. Outside an attempt
+        // `Plain` never asks for a retry.
         Encoded::Retry if process.attempt.is_some() => Ok(PrimResult::Control(
             interp.retry_attempt(heap, process, RetryWait::None),
         )),
@@ -1539,5 +1641,50 @@ mod tests {
             assert!(!reason.symbol().is_empty());
         }
         assert_eq!(Limits::default().causal_depth, 16);
+    }
+
+    #[test]
+    fn a_shared_read_the_attempt_cannot_keep_retries_and_only_inside_an_attempt() {
+        // ADR-019 L.3, D.3, D.6 (§19.2; WS-X1.2): a failed extension retries the attempt; a hold
+        // that outlasted the wait budget retries it too inside an attempt and leaves the field
+        // unreadable outside one, where nothing can retry; a refusal before effect and the grant
+        // states, which no slot has, leave it unreadable; a slot outside its object and a corrupt
+        // orec stay a broken layout.
+        use mt_authority::tm::Conflict;
+        for conflict in [
+            Conflict::ReadInvalidated,
+            Conflict::ValidationFailed,
+            Conflict::CodeChanged,
+        ] {
+            assert_eq!(refused(ModeFault::Conflict(conflict), true), Refused::Retry);
+        }
+        assert_eq!(
+            refused(ModeFault::Cell(CellError::Locked), true),
+            Refused::Retry
+        );
+        assert_eq!(
+            refused(ModeFault::Cell(CellError::Locked), false),
+            Refused::Unreadable
+        );
+        for error in [CellError::ReadOnlyGranted, CellError::ExclusiveActive] {
+            for in_attempt in [true, false] {
+                assert_eq!(
+                    refused(ModeFault::Cell(error), in_attempt),
+                    Refused::Unreadable
+                );
+            }
+        }
+        assert_eq!(
+            refused(
+                ModeFault::Access(mt_authority::AccessFault::Suspended),
+                true
+            ),
+            Refused::Unreadable
+        );
+        for error in [CellError::Bounds, CellError::Corrupt] {
+            for in_attempt in [true, false] {
+                assert_eq!(refused(ModeFault::Cell(error), in_attempt), Refused::Layout);
+            }
+        }
     }
 }

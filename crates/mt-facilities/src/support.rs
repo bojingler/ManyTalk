@@ -82,8 +82,9 @@ pub(crate) fn or_nil(interp: &Interpreter, oop: Oop) -> Oop {
 /// ([`mt_authority::Trusted`], ADR-002).
 ///
 /// A plain load in every mode (ADR-019 C.11, as `mt_interp`'s own `rt_slot`): a slot that may be
-/// a shared location — a region-0 object's — is read with [`rt_shared_slot`] (a `var` binding's
-/// `VALUE`, which no facility reads, with `mt_authority::read_binding_trusted`).
+/// a shared location — a region-0 object's or a shared region's object's — is read with
+/// [`rt_shared_slot`] (a `var` binding's `VALUE`, which no facility reads, with
+/// `mt_authority::read_binding_trusted`).
 pub(crate) fn rt_slot(heap: &Heap, oop: Oop, index: usize) -> Result<Oop, VmError> {
     read_slot_trusted(heap, oop, index, T).map_err(|_| VmError::Layout("slot read"))
 }
@@ -121,18 +122,73 @@ pub(crate) fn rt_set_bookkeeping_slot(
         .map_err(|_| VmError::Layout("slot write"))
 }
 
-/// A trusted read of slot `index` of `oop` that may be a **shared location** (ADR-019 C.11):
-/// a region-0 object's slot through `mode`'s `read_shared` (`Plain`'s ordinary protocol, D.2;
-/// the attempt's view, D.3), any other slot [`rt_slot`]'s load
-/// (`mt_authority::read_shared_slot_trusted`). A conflict answers `AccessFault::Conflict`.
+/// A trusted read of slot `index` of `oop` that may be a **shared location** (ADR-019 C.11, J.3):
+/// a slot of a region-0 object or of a shared region's object (`mt_authority::shares`) through
+/// `mode`'s `read_shared` — `Plain`'s ordinary protocol (D.2), the attempt's view (D.3) —, any
+/// other slot [`rt_slot`]'s load; `mt_authority::read_shared_slot_trusted` with the mode's
+/// refusal answered as the mode gave it, so that the failure encoder, its one caller, can tell a
+/// read that cannot be made consistent (`ModeFault::Conflict`) and a hold that outlasted the wait
+/// budget (`CellError::Locked`, D.6) from a broken layout. A slot outside a pointer object is
+/// `ModeFault::Cell(CellError::Bounds)`, checked before the mode reads.
 pub(crate) fn rt_shared_slot<A: mt_authority::AccessMode>(
     mode: &mut A,
     tables: &mt_authority::SharedTables,
     heap: &Heap,
     oop: Oop,
     index: usize,
-) -> Result<Oop, mt_authority::AccessFault> {
-    mt_authority::read_shared_slot_trusted(mode, tables, heap, oop, index, T)
+) -> Result<Oop, mt_authority::ModeFault> {
+    let bounds = mt_authority::ModeFault::Cell(mt_authority::shared::CellError::Bounds);
+    if !(oop.is_reference() && heap.format(oop).holds_oops() && index < heap.len(oop)) {
+        return Err(bounds);
+    }
+    if mt_authority::shares(tables, heap, oop) {
+        return mode.read_shared(
+            tables,
+            heap,
+            mt_authority::tm::Location::Slot {
+                object: oop,
+                slot: index,
+            },
+        );
+    }
+    read_slot_trusted(heap, oop, index, T).map_err(|_| bounds)
+}
+
+/// The bytes of the byte object `oop` for a trusted bulk read that may be **shared storage**
+/// (ADR-019 C.11, J.3): borrowed from the heap, or — when the object `mt_authority::shares`, a
+/// region-0 object or a shared region's — read unit by unit through `mode`'s `read_shared_unit`
+/// into a copy, each 64-bit unit one shared access (D.1); `mt_authority::bytes_in_trusted` with
+/// the mode's refusal answered as the mode gave it, as [`rt_shared_slot`] answers it. Anything
+/// but a byte object is `ModeFault::Cell(CellError::Bounds)`.
+pub(crate) fn rt_shared_bytes<'h, A: mt_authority::AccessMode>(
+    mode: &mut A,
+    tables: &mt_authority::SharedTables,
+    heap: &'h Heap,
+    oop: Oop,
+) -> Result<std::borrow::Cow<'h, [u8]>, mt_authority::ModeFault> {
+    if !(oop.is_reference() && heap.format(oop) == Format::Bytes) {
+        return Err(mt_authority::ModeFault::Cell(
+            mt_authority::shared::CellError::Bounds,
+        ));
+    }
+    if !mt_authority::shares(tables, heap, oop) {
+        return Ok(std::borrow::Cow::Borrowed(heap.bytes(oop)));
+    }
+    let len = heap.len(oop);
+    let mut bytes = Vec::with_capacity(len);
+    for unit in 0..len.div_ceil(8) {
+        let word = mode.read_shared_unit(
+            tables,
+            heap,
+            mt_authority::tm::Location::Slot {
+                object: oop,
+                slot: unit,
+            },
+        )?;
+        let take = (len - unit * 8).min(8);
+        bytes.extend_from_slice(&word.to_le_bytes()[..take]);
+    }
+    Ok(std::borrow::Cow::Owned(bytes))
 }
 
 /// Trusted publish-once of a runtime handle's slot: `value` replaces `expected` unless another

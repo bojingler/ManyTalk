@@ -3601,3 +3601,89 @@ F-34.3-224 to F-34.3-228 and R-3.4.1-01 —, so **all 39 stage-5 rows pass** und
 (the stage-5 dry gate: 227 rows of stages 1 to 5); the 1000-seed gate (Q.6) waits for round 2's
 last slices. Recorded for WS-D5's round 2: shared regions never retire in M5, so a long soak's
 region table grows with every seed and the filter of shared tags fills.
+
+## Implementation notes (WS-X1.2, 2026-10-21)
+
+Slice WS-X1.2 proves and finishes L.3's reads in the attempt's view, which WS-A9.4's audit of
+`resolve_object`'s callers had routed: every read of a shared location the failure export makes —
+a field of a region-0 or shared region's exception or cause, a slot, 64-bit unit or table entry of
+an object a projection describes — goes through `Encoder::field` or `Encoder::bytes_of`, which ask
+`mt_authority::shares` and read through the process's mode built over `Process.attempt`
+(`rt_shared_slot`, and `rt_shared_bytes`, both now answering the mode's `ModeFault` as the mode gave
+it); owner-only storage is read plainly. **The mode at the export points**: the abort boundary
+exports before the rollback with the record in place (`abort_crossing`), and a `FailureDescription
+of:` inside an attempt runs in it — the attempt's view, its own redo first, every other read a
+read-set entry, an extension revalidating the rest —; a settlement exports after
+`end_attempt_at_settlement` (B.7) and ordinary execution has no record — `Plain`, the committed
+values. **The retry**: a read that cannot be made consistent marks the export a retry
+(`failure::refused`), after which the encoder reads and builds nothing (`Encoder::field` answers
+`None`, `encode_one` stops before its next field and builds no description); `encode` answers
+`Encoded::Retry`, `mt_tx::export` `Export::Retry`, the boundary retries through WS-T1.2's
+transition, and the first attempt delivers nothing — no description, no minimal record — while the
+next attempt's export delivers. The code-epoch comparison stays first (B.10). **References** read
+out of a shared location, possibly out of the redo buffer, meet `Recipient::AbortBoundary`'s
+verdicts like every other: one into the chunks violates a `#survivingReference` field — the delivery
+descriptive, the field omitted (F-34.3-180's shape) — and is described by a projection; one from
+before the attempt keeps its identity, and the shared slot it was read from shows its pre-attempt
+value after the rollback, which drops the redo entry.
+
+The projection sites (T1.4's eleven, resolved; `projection.rs`'s module documentation lists them):
+through the mode for a region-0 or shared region's object and plainly for owner-only storage —
+`declared_fields`, `encoded_elements`, `occupied`, the kernel layouts' `slot_of` (an
+`OrderedCollection`'s `array`, `firstIndex` and `lastIndex`, a `Set`'s and a `Dictionary`'s `array`,
+a `StringBuilder`'s `buffer`, `byteCount` and `characterCount`, a stream's `collection`, `position`
+and `readLimit`), a dictionary's entries and its associations' `key` and `value`, a builder's and a
+`ByteBuffer`'s bytes (`bytes_of`) —; untracked (C.9) — a class's `EXPORT_PROJECTION` and
+`SUPERCLASS`, a projection's fields, limits and kernel kind, instance-variable names, headers and
+completed values. The producer's authority check (`readable`) reads no location.
+
+Where the record left room:
+
+- **A hold that outlasted the wait budget** (D.6's `CellError::Locked`: only a holder whose thread
+  the operating system starved for the whole budget, or a corrupt image) retries the attempt inside
+  one, like a failed extension, the retry point backing off before the next attempt reads again;
+  outside an attempt, where nothing can retry, the field reads as unreadable — a violation that
+  makes the delivery descriptive, or a projection's `#unreadable` —, where both were the fatal
+  `VmError::Layout("slot read")` before. `Bounds` and `Corrupt` stay layout errors. The barrier's
+  bytecode and primitive reads still answer `NoSuchSlot` for such a hold (WS-T2's and WS-A9's
+  files).
+- **The export stops at its first unkeepable read** — no further shared read, which would act on a
+  view the attempt cannot keep (B.9), and no description built —, a refinement L.3 does not state.
+- **`FailureDescription of:` inside an attempt** reads in the attempt's view too and its reads join
+  the read set; L.3 speaks of the abort boundary, but the primitive is part of the attempt's
+  execution, and WS-X1.1's `prim_encode` already retries the attempt on `Encoded::Retry`.
+- **The producer's authority check** joins no read set (§16.7.2: authority is not snapshot data),
+  and an object a grant coordinates or suspends is described `#unreadable` rather than waited for,
+  as WS-A9.3 left it.
+- **Region-0 and shared-region exceptions.** A region-0 exception exists only when the boot process
+  allocates one (a class-side `initialize`: the fixture `TransactionRegionZeroFailure`). A shared
+  region's exception object cannot be made by the corpus (J.2 as built: an exception allocated under
+  a shared selection goes to the process's own domain) nor signalled (`begin_signal` refuses to
+  store a `Context` into a shared region's object), so it reaches the encoder only through
+  `FailureDescription of:` or as a cause; `transaction_export.rs` retags one into a region to cover
+  `Encoder::field` over it.
+- **Examples 16–19** read no projection and no shared location; they run unchanged, and their
+  narratives need no sentence about projections.
+
+For M6: a closed child's export reads in the child's view the same way, its `Process.attempt` being
+the child's, and the witness validation L.3's validity bullet adds before the export finds the
+export's reads in the read set already. The reservation armed by an export that then retries keeps
+the retried attempt's tag and origin until the next export arms it again.
+
+**Verification.** `scripts/check.sh` green; 1112 SUnit tests, 1076 passing and 36 skipped, under
+each executor with identical per-test outcomes (base 7231293: 1106, 1070, 36), the six new tests the
+only change, and 1112, all passing, in the fault-injection build under each executor (base 1106);
+the new tests under `MANYTALK_GC_STRESS` 7 (seeds 1..3) and 1 in debug builds of both executors;
+the new tests with `ExportProjectionTest`, `TransactionFailureTest`,
+`ConformanceTransactionExportTest` (F-34.3-055 to F-34.3-057, F-34.3-180, F-34.3-181, F-34.3-187),
+`ConformanceTransactionalCallableTest` (F-34.3-156) and the examples 16 to 19 over 100 parallel and
+100 reference seeds, the scripted ones over reference seeds 1..300, and `Conformance-Exhaustion`,
+`Example29` and `Conformance-Schemas` over 100 parallel seeds of the fault-injection build, no seed
+failing; the release runs of `tx_stress`, `shared_cells`, `tx_rows`, `tx_grants`, `transactions`,
+`executor`, `transaction_export` and `mt-facilities`' tests green. Each new test was checked against
+a source edit removing its mechanism: the shared reads made plainly, or in `Plain`'s view inside an
+attempt (every new test fails); a failed extension read as unreadable (the retry tests, SUnit and
+Rust, and `refused`'s unit test); the boundary delivering instead of retrying (the scripted SUnit
+retries and the executor-level ones); the early stop removed
+(`the_export_reads_nothing_after_a_read_it_cannot_keep`); a hold beyond the wait budget unreadable
+inside an attempt (`refused`'s unit test). No row changes status.

@@ -349,7 +349,8 @@ crosses every boundary (`ReferenceFreeValueTest`).
   reconstruction installs the very description the outcome carries, descriptive delivery lists
   it (`testParseReportGraphCrossesTyped`, `testDescribedFieldIsListedByDescriptiveDelivery`).
 - *Transactions.* Nothing to do before M5: projection reads will join the failing attempt's
-  witness there (ADR-006 amendment).
+  witness there (ADR-006 amendment). Built by ADR-019's slices WS-X1.1 and WS-X1.2: see the
+  amendment below.
 
 *Tests.* Rust: `mt-core` (the bit and the layouts), `mt-heap` (completion, collection, image
 round trip, a forged mark refused), `mt-authority` (admission without the walk, the walk still
@@ -397,6 +398,24 @@ boundary will call — `mt_interp::TxHooks { reserve_failure, export, reconstruc
 `mt_interp::Export`, set by `mt_tx::install`, and `Recipient::AbortBoundary` with interim verdicts
 — and `AllocRequest::outside_attempt`. The export through the attempt's view is WS-X1's (X1.1,
 X1.2).
+
+*Built in slices WS-X1.1 (2026-10-20) and WS-X1.2 (2026-10-21; ADR-019's implementation notes of
+both):* a projection's allocations go outside the aborted attempt's chunks and the values it keeps
+are copied out of them (X1.1); every read of a projected object's storage — its slots, its
+collection's elements and table entries, a builder's or `ByteBuffer`'s bytes — goes through the
+failure encoder's `Encoder::field` and `Encoder::bytes_of`, which read a shared location (a
+region-0 object's or a shared region's) through the process's access mode and owner-only storage
+plainly (WS-A9.4 routed them; X1.2 proved and finished them). Inside a transaction — at its abort
+boundary, before the rollback, and in a `FailureDescription of:` it runs — the reads are the
+attempt's: its own redo first, the rest joining its read set and validated with its other reads,
+an extension past its read version revalidating them; a read that cannot be made consistent ends
+the export, which retries the attempt instead of delivering anything, and the next attempt's export
+describes its own view (§19.2). Outside a transaction the reads are the ordinary versioned ones, the
+committed values. A projection never makes a delivery descriptive: an identity object the aborted
+attempt allocated, read out of a shared slot — out of the attempt's redo buffer — or not, is
+described rather than kept, so no reference into the discarded chunks survives (§19.5). The
+authority check of the producer (§19.11.5) reads no location and joins no read set: authority is
+not snapshot data (§16.7.2).
 
 ## Open questions
 

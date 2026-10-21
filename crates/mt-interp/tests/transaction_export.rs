@@ -7,7 +7,14 @@
 //! assert it at every rollback and the end of every run). Under the reference executor with and
 //! without collector stress at every allocation — the export, the copies and the reconstruction
 //! keep their oops rooted across each —, and under the parallel executor, where the attempts yield
-//! and migrate between workers while they build. The image is built once per test binary.
+//! and migrate between workers while they build.
+//!
+//! Slice WS-X1.2 (L.3, B.6): over a booted image, whose region-0 fixtures the boot process
+//! allocated, an export whose read of a region-0 slot — a projection's, the exception's own field's
+//! — cannot keep the attempt's view retries the attempt, and the next attempt delivers, under both
+//! executors and collector stress; and an exception object of a shared region is read in the
+//! exporter's view, outside a transaction, inside one and as a cause at an abort boundary. The
+//! image is built once per test binary.
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -111,30 +118,46 @@ impl Session {
         }
     }
 
+    /// [`open`](Self::open), then the boot phase (`Smalltalk bootstrap`): the class-side
+    /// `initialize` methods run in the boot process, so what they allocate is region 0's.
+    fn booted(seed: u64) -> Session {
+        let mut s = Session::open(seed);
+        bootstrap(&mut s.heap, &mut s.interp);
+        s
+    }
+
     /// Compiles `source` and admits a process running it on `nil`, without running it.
     fn admit(&mut self, source: &str) -> Pid {
+        self.admit_on(source, None)
+    }
+
+    /// [`admit`](Self::admit) with the oop pinned at `receiver` as the doit's receiver (`self` in
+    /// `source`), or `nil`.
+    fn admit_on(&mut self, source: &str, receiver: Option<usize>) -> Pid {
         let effects = registry()
             .table()
             .into_iter()
             .map(|(name, effect)| (name.to_string(), effect))
             .collect();
-        let receiver = self.interp.nil();
+        let receiver_of =
+            |s: &Session| receiver.map_or_else(|| s.interp.nil(), |h| s.interp.pinned_roots()[h]);
+        let compiled_on = receiver_of(self);
         let method = compile_doit_into_image(
             &mut self.heap,
             &mut self.interp,
             &self.values,
             source,
-            receiver,
+            compiled_on,
             None,
             &effects,
             true,
         )
         .unwrap_or_else(|e| panic!("{source}: {e}"));
-        // `nil` read after the compilation, which may collect.
-        let nil = self.interp.nil();
+        // The receiver read after the compilation, which may collect.
+        let receiver = receiver_of(self);
         let process = self
             .interp
-            .spawn(&mut self.heap, nil, method, &[])
+            .spawn(&mut self.heap, receiver, method, &[])
             .expect("spawn");
         Executor::new(&mut self.interp, &mut self.heap)
             .admit(process)
@@ -241,18 +264,51 @@ impl Drop for WorkerPool {
     }
 }
 
-/// A session under the parallel executor with `workers` workers, the test thread among them.
-fn open_parallel(workers: u32) -> (Session, WorkerPool) {
+/// Runs `Smalltalk bootstrap` in the shared boot process, as `manytalk build` does (ADR-009), and
+/// settles what the boot left: the class-side `initialize` methods allocate in region 0 — the
+/// fixtures `ProjectionRegionZeroFixture` and `TransactionRegionZeroFailure` among them (WS-X1.2).
+fn bootstrap(heap: &mut Heap, interp: &mut Interpreter) {
+    let smalltalk = heap.slot(
+        heap.image_root(),
+        mt_core::layout::special_objects::SMALLTALK,
+    );
+    let selector = mt_interp::runtime::find_symbol(heap, interp, "bootstrap")
+        .expect("SystemDictionary>>bootstrap is in the image");
+    let mut boot = interp.new_shared_process(heap).expect("a boot process");
+    interp
+        .start_send(heap, &mut boot, smalltalk, selector, &[])
+        .expect("the bootstrap starts");
+    loop {
+        match interp.step(heap, &mut boot) {
+            mt_interp::Step::Continue | mt_interp::Step::Yield | mt_interp::Step::ModeSwitch => {}
+            mt_interp::Step::Done(_) => break,
+            other => panic!("Smalltalk bootstrap: {other:?}"),
+        }
+    }
+    let nil = interp.nil();
+    assert_eq!(
+        Executor::new(interp, heap).run_all(Some(50_000_000)),
+        Run::Done(nil),
+        "the processes the boot left settle"
+    );
+}
+
+/// A session under the parallel executor with `workers` workers, the test thread among them;
+/// `boot` runs the boot phase first, on the test thread alone.
+fn open_parallel(workers: u32, boot: bool) -> (Session, WorkerPool) {
     let opened =
         open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
     let persisted = opened.roots.clone();
-    let heap = opened.heap;
+    let mut heap = opened.heap;
     let values = Arc::new(opened.values);
     let sched = Arc::new(Scheduler::new(Mode::Parallel { workers }));
     let mut interp = interpreter(&heap, &values, &sched);
     interp
         .restore_actors(&heap, &persisted)
         .expect("the image's actors restore");
+    if boot {
+        bootstrap(&mut heap, &mut interp);
+    }
     let shared = Arc::clone(heap.shared());
     shared.ensure_workers(workers);
     let mut threads = Vec::new();
@@ -296,7 +352,7 @@ fn exports_on_several_workers_under_collector_stress() {
 /// attempts yielding while they build, so any worker may run an attempt and its export; each
 /// delivery is whole, and the final collection clears no reference into a discarded chunk.
 fn exports_across_workers(stress: Option<u32>) {
-    let (mut s, pool) = open_parallel(4);
+    let (mut s, pool) = open_parallel(4, false);
     if let Some(every) = stress {
         s.heap.set_gc_stress_every(every);
     }
@@ -313,4 +369,181 @@ fn exports_across_workers(stress: Option<u32>) {
     drop(pool);
     assert_eq!(s.heap.open_attempt(), None);
     assert_eq!(s.collect(), 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// WS-X1.2: the export's reads in the attempt's view, and the retry instead of the export
+// ---------------------------------------------------------------------------------------------
+
+/// The doit of a retried export (ADR-019 L.3, D.3, B.6; WS-X1.2), the scripted interleaving of
+/// `ExportProjectionTest` and `TransactionFailureTest` with what they assert summed as bits: a
+/// transaction reads a region-0 slot — `{read}` — and signals `{signal}`; the script holds it at
+/// `#atomicAbortIntercepted`, after the crossing and before the export, while the doit's process
+/// commits a new value of the slot; released, the export's read of the slot cannot extend the
+/// attempt's view (its own read changed), the attempt retries instead of exporting, and the
+/// second attempt delivers. 31 when the handler outside received the second attempt's view
+/// (`{expected}`), once, the body ran twice and the attempt retried once.
+fn retried_export(read: &str, signal: &str, handled: &str, commit: &str, expected: &str) -> String {
+    format!(
+        "| script holder delivered trace | \
+         ProjectionRegionZeroFixture reset. \
+         TransactionRegionZeroFailure reset. TransactionRegionZeroFailure shared setNote: 'first' reference: nil. \
+         script := ScheduleScript named: #x12retry. \
+         script checkpoint: #atomicAbortIntercepted for: 'exporter' occurrence: 1. \
+         script checkpoint: #committed. \
+         script order: #committed before: #atomicAbortIntercepted. \
+         script install. \
+         holder := [ \
+             Processor activeProcess name: 'exporter'. \
+             [ Transaction atomic: [ | value | \
+                     Checkpoint reach: #reading. \
+                     value := {read}. \
+                     {signal} ] ] \
+                 on: Error do: [ :e | Checkpoint reach: #delivered. e return: {handled} ] ] future. \
+         Checkpoint await: #atomicAbortIntercepted. \
+         Transaction atomic: [ {commit} ]. \
+         Checkpoint reach: #committed. \
+         delivered := holder value. \
+         script uninstall. \
+         trace := RuntimeDiagnostics checkpointTrace. \
+         ProjectionRegionZeroFixture reset. TransactionRegionZeroFailure reset. \
+         (delivered = ({expected}) ifTrue: [ 1 ] ifFalse: [ 0 ]) \
+             + ((trace count: [ :c | c == #reading ]) = 2 ifTrue: [ 2 ] ifFalse: [ 0 ]) \
+             + ((trace count: [ :c | c == #atomicRetrying ]) = 1 ifTrue: [ 4 ] ifFalse: [ 0 ]) \
+             + ((trace count: [ :c | c == #delivered ]) = 1 ifTrue: [ 8 ] ifFalse: [ 0 ]) \
+             + ((trace count: [ :c | c == #atomicAbortIntercepted ]) = 2 ifTrue: [ 16 ] ifFalse: [ 0 ])"
+    )
+}
+
+/// A projection's read of the region-0 report's `source`, which the body read first.
+fn projection_retry() -> String {
+    retried_export(
+        "ProjectionRegionZeroFixture report source",
+        "(ProjectionFailureFixture report: ProjectionRegionZeroFixture report) signal: value",
+        "e messageText -> (e report fieldAt: #source)",
+        "ProjectionRegionZeroFixture report setSource: 'concur' , 'rent' errors: nil tree: nil",
+        "'concurrent' -> 'concurrent'",
+    )
+}
+
+/// The read of the region-0 exception's own `note`, which the body read first.
+fn field_retry() -> String {
+    retried_export(
+        "TransactionRegionZeroFailure shared note",
+        "TransactionRegionZeroFailure shared signal: 'about ' , value",
+        "e messageText -> e note",
+        "TransactionRegionZeroFailure shared setNote: 'sec' , 'ond' reference: nil",
+        "'about second' -> 'second'",
+    )
+}
+
+#[test]
+fn an_export_that_cannot_keep_its_view_retries_and_the_next_attempt_delivers() {
+    // ADR-019 L.3, B.6 (§19.2; WS-X1.2) under the reference executor, then with a collection at
+    // every allocation and at every 13th — inside the export that retries, the rollback, the
+    // retry point and the next attempt's export: the handler outside runs once, with the second
+    // attempt's view, and no collection clears a reference into a discarded chunk.
+    for every in [0, 1, 13] {
+        for (name, source) in [("projection", projection_retry()), ("field", field_retry())] {
+            let mut s = Session::booted(5);
+            s.heap.set_gc_stress_every(every);
+            let pid = s.admit(&source);
+            let run = s.run(pid);
+            s.heap.set_gc_stress_every(0);
+            assert_eq!(
+                run,
+                Run::Done(Oop::small_integer(31).unwrap()),
+                "{name}, a collection every {every} allocations"
+            );
+            assert_eq!(s.heap.open_attempt(), None);
+            assert_eq!(s.collect(), 0, "{name}, a collection every {every}");
+        }
+    }
+}
+
+#[test]
+fn exports_that_retry_on_several_workers() {
+    // The same under the parallel executor, the exporter a future another worker may run, with
+    // and without collector stress.
+    for stress in [None, Some(7)] {
+        for (name, source) in [("projection", projection_retry()), ("field", field_retry())] {
+            let (mut s, pool) = open_parallel(4, true);
+            if let Some(every) = stress {
+                s.heap.set_gc_stress_every(every);
+            }
+            let pid = s.admit(&source);
+            let run = s.run(pid);
+            s.heap.set_gc_stress_every(0);
+            assert_eq!(
+                run,
+                Run::Done(Oop::small_integer(31).unwrap()),
+                "{name}, stress {stress:?}"
+            );
+            drop(pool);
+            assert_eq!(s.heap.open_attempt(), None);
+            assert_eq!(s.collect(), 0, "{name}, stress {stress:?}");
+        }
+    }
+}
+
+/// The doit over a shared region's exception (`self`, a `TransactionRegionZeroFailure` whose
+/// `note` is `'committed'`): what `FailureDescription of:` reports outside a transaction (1) and
+/// inside one that wrote the note and commits (2), what the cause's description reports at the
+/// abort boundary of a transaction that wrote it (4), and the note after that abort (8). 15 when
+/// every read was the exporter's view.
+const SHARED_FAILURE: &str = "| outside inside aborted after | \
+     outside := (FailureDescription of: self) fieldAt: #note ifAbsent: [ #absent ]. \
+     inside := Transaction atomic: [ \
+         self setNote: 'inside' reference: nil. \
+         (FailureDescription of: self) fieldAt: #note ifAbsent: [ #absent ] ]. \
+     aborted := [ Transaction atomic: [ \
+             self setNote: 'aborted' reference: nil. \
+             TransactionSchemalessErrorFixture signal: 'outer' cause: self ] ] \
+         on: TransactionFailure \
+         do: [ :e | e return: (e description causes first fieldAt: #note ifAbsent: [ #absent ]) ]. \
+     after := self note. \
+     (outside = 'committed' ifTrue: [ 1 ] ifFalse: [ 0 ]) \
+         + (inside = 'inside' ifTrue: [ 2 ] ifFalse: [ 0 ]) \
+         + (aborted = 'aborted' ifTrue: [ 4 ] ifFalse: [ 0 ]) \
+         + (after = 'inside' ifTrue: [ 8 ] ifFalse: [ 0 ])";
+
+#[test]
+fn a_shared_regions_exception_is_read_in_the_exporters_view() {
+    // ADR-019 L.3, J.3, C.11 (WS-A9.4, WS-X1.2; X1.1's notes: "the fields of shared-region objects
+    // belong in `Encoder::field`"): an exception object of a shared region of ordinary objects —
+    // which no corpus code makes (an exception allocated under a shared selection goes to the
+    // process's own domain, J.2 as built), so the test retags one into the region — has its fields
+    // read through the process's mode: `Plain`'s versioned read outside a transaction, the
+    // attempt's own write inside one that runs `FailureDescription of:`, and, as the cause of an
+    // exception crossing an abort boundary, the aborted attempt's own write, which the rollback
+    // then discards. With and without collector stress.
+    for every in [0, 1, 13] {
+        let mut s = Session::open(7);
+        let pid = s.admit("SharedRegion create allocateDuring: [ Array new: 1 ]");
+        let tag = match s.run(pid) {
+            Run::Done(probe) => s.heap.tag(probe),
+            other => panic!("{other:?}"),
+        };
+        let pid = s.admit(
+            "TransactionRegionZeroFailure new setNote: 'committed' reference: nil; messageText: 'shared'; yourself",
+        );
+        let failure = match s.run(pid) {
+            Run::Done(failure) => failure,
+            other => panic!("{other:?}"),
+        };
+        s.heap.set_tag(failure, tag);
+        s.interp.pinned().push(failure);
+        let handle = s.interp.pinned_roots().len() - 1;
+        s.heap.set_gc_stress_every(every);
+        let pid = s.admit_on(SHARED_FAILURE, Some(handle));
+        let run = s.run(pid);
+        s.heap.set_gc_stress_every(0);
+        assert_eq!(
+            run,
+            Run::Done(Oop::small_integer(15).unwrap()),
+            "a collection every {every} allocations"
+        );
+        assert_eq!(s.heap.open_attempt(), None);
+        assert_eq!(s.collect(), 0);
+    }
 }

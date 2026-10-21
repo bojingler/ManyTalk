@@ -34,8 +34,11 @@ mt_core::layout::transaction_failure.
 Slice M5.0 declared me (ADR-019 A.2, well-known class 73); WS-X1.1 built the export, the
 reconstruction and the reservation that instantiate me, my schema and my default action. WS-T1.3
 lets every exception but an unforwarded Warning or Notification cross (L.1), so that non-Error
-exceptions reach me; WS-X1.2 reads projected payloads and surviving references in the aborted
-attempt's view."
+exceptions reach me; WS-X1.2 makes every read of shared storage the export makes the aborted
+attempt's (L.3) — projected payloads, a region-0 exception's fields, the references they hold —:
+its own tentative writes first, a reference into its discarded allocations making the delivery
+descriptive, and a read that cannot be made consistent retrying the transaction instead of
+delivering me."
 Class {
 	#name : #TransactionFailure,
 	#superclass : #Error,
