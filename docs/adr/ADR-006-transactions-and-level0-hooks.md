@@ -343,21 +343,24 @@ alternative, `tm::NoTick`, stays measurable behind `mt-authority`'s feature `com
 
 ## Note (2026-10-21): ADR-020 proposes how to complete "Closed children"
 
-M6's design round, ADR-020 (Proposed; defaults apply until the owner decides), completes the
-section "Closed children (§20)" above, which stays Proposed until then. It keeps the nested attempt
-per child — its own undo segment, redo layer, read set and chunks — and adds a second form for
-`atomicNested:`, a layer of the invoking process's record (D24). It refines the read order: a member
-that starts after its predecessors are established reads their delta, one started ahead reads none, and
+M6's design round, ADR-020 (Proposed; defaults apply until the owner decides), completes the section
+"Closed children (§20)" above, which stays Proposed until then. It keeps the nested attempt per
+child — its own undo segment, redo layer, read set and chunks — and adds a second form for
+`atomicNested:`, a layer of the invoking process's record (D24). Instead of "sharing the family
+`rv`", each member has its own, which starts from the family's; only an extension that revalidated
+the retained reads raises the family's (ADR-020 C.4–C.5). It refines the read order: a member that
+starts after its predecessors are established reads their delta, one started ahead reads none, and
 each execution sees one frontier instead of tagging each base read with the frontier at read time
-(ADR-020 C.3). The acceptor runs in the owner's join (D.1); a candidate's reads are validated against
-its predecessors' writes by datum identity and every member's base reads against the current versions
-(D.2); the minimum witness keeps the code-modification epoch and drops the authority-plan epoch (D.3).
-Invalid candidates are re-executed with the same `Process`, failures are encoded before the discard,
-and derived cancellation follows establishment, as proposed above. Open question 2 below is answered
-yes, Proposed (ADR-020 E.3, its open question 1). "Transaction-local grants set `Granted(lease)`" no
-longer holds for shared storage, whose cells keep their class (ADR-020 I.3), and "an external
-transaction uses its own retry (older attempt wins)" becomes a retry and wait with no precedence by
-default (I.5; its open question 5).
+(ADR-020 C.3). The acceptor runs in the owner's join (D.1); a candidate's reads are validated
+against its predecessors' writes by datum identity and every member's base reads against the current
+versions (D.2); the minimum witness keeps the code-modification epoch and drops the authority-plan
+epoch (D.3). Invalid candidates are re-executed with the same `Process`, failures are encoded before
+the discard, and derived cancellation follows establishment, as proposed above. Open question 2
+below is answered yes, Proposed (ADR-020 E.3, its open question 1). "Transaction-local grants set
+`Granted(lease)`" no longer holds for shared storage, whose cells keep their class (ADR-020 I.3),
+and "an external transaction uses its own retry (older attempt wins)" becomes, by default, a retry
+and wait in which the holder is never doomed and an older waiting transaction keeps younger ones
+from re-granting the footprint (I.5; its open question 5).
 
 ## Open questions (decision queue items 6–8, plus the commit clock)
 

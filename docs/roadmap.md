@@ -966,32 +966,38 @@ C1-before-C0 schedule; the §34.3 witness-model group; transactional delegated-a
 recursive-delegation bullets; Companion §6 callback-identity bullets; §33.6 examples 4, 15, 24–26;
 and, re-staged from 5 by the owner's decision on ADR-019 (2026-10-20), the §34.3
 transaction-local-grant rows but F-34.3-090 and the "Required illustrative outcome" (R-34.3-01).
+Plus two exit tests that are not rows, which ADR-020 R.4 proposes: a model check of the TL2-hybrid
+with closed children and ordinary writers, and the opacity of a family — no "zombie" read by a
+parallel child.
 
 Progress (2026-10-21): started with a design round. ADR-020 (Proposed; defaults apply until the
-owner decides its seven questions) proposes the runtime interfaces of closed children and completes
+owner decides its ten questions, each with a default and a recommendation; revised the same day
+after an independent review) proposes the runtime interfaces of closed children and completes
 ADR-006's "Closed children (§20)". A closed child is a layer of its process's attempt record for
 `Transaction atomicNested:` (the receiver a corpus choice) or, for each invocation of a
-transaction-compatible `parallelCollect:`, `parallelDo:` or reduction, a member with an attempt record
-of its own; the members of one operation form a family that shares one base view, the parent's frozen
-tentative state and, for the member that runs after its predecessors are established, their delta. The
-owner's join establishes outcomes in logical order, validating base reads by version and — for members
-run ahead — reads by datum against the predecessors' writes; an invalid member is re-executed with the
-same `Process`, and an established outcome that loses its justification retries the whole outer
-attempt (ADR-006's open question 2, proposed yes). Children's failures are encoded in their own view
-and delivered in the parent's aggregate, `atomicNested:` reconstructs its child's failure in the
-enclosing attempt with a reservation per nested boundary, and transaction-local grants know their
-family: a sibling's access is `OwnershipError`, an external one waits. The record adds two exit tests
-that are not rows — a `stateright` model check of the TL2-hybrid with children and ordinary writers,
-and the opacity of a family — and proposes no re-staging: all 50 live stage-6 rows stay, 41 of
-them M6a's (serial members, every one running after its predecessors) and 9 M6b's (members run
-ahead under a window, forced by scripts). Streams: slice M6.0 (the vocabulary; no layout change), then round 1
-(M6a) — WS-T4 (the family TM and the model check), WS-T3 (`atomicNested:`), WS-F4
-(transaction-compatible operations and the acceptor), WS-A10 (transaction-local grants for families),
-WS-X2 (failure across child boundaries), WS-C7 (examples 4, 15 and 26) and WS-D6 (the plan and the
-row skeletons) —, round 2 (M6b) — WS-T4.2, WS-F4.2 and F4.3 (the §34.4 measurements), WS-C7.2
-(examples 24 and 25), WS-E7 (families in the provisional-attempts view), WS-D6.2 (every row green and
-`scripts/stage6-gate.sh`) —, and round 3, the 1000-seed gate (`--stage 6 --require-mode
-reference,parallel --require-soak 1000`).
+transaction-compatible `parallelCollect:`, `parallelDo:` or reduction, a member with an attempt
+record of its own; the members of one operation form a family that shares one base view, the
+parent's frozen tentative state and, for the member that runs after its predecessors are
+established, their delta. The owner's join establishes outcomes in logical order, validating base
+reads by version and — for members run ahead — reads by datum against the predecessors' writes; an
+invalid member is re-executed with the same `Process`, and an established outcome that loses its
+justification retries the whole outer attempt (ADR-006's open question 2, proposed yes). Children's
+failures are encoded in their own view and delivered in the parent's aggregate, `atomicNested:`
+reconstructs its child's failure in the enclosing attempt with a reservation per nested boundary,
+and transaction-local grants know their family: a sibling's access is `OwnershipError`, an external
+one waits, and an older waiting transaction keeps younger ones from re-granting. The record adds two
+exit tests that are not rows — a `stateright` model check of the TL2-hybrid with children and
+ordinary writers, and the opacity of a family — and proposes no re-staging: all 50 live stage-6 rows
+stay, 41 of them M6a's (serial members, every one running after its predecessors) and 9 M6b's
+(members run ahead under a window, forced by scripts). Streams: slice M6.0 (the vocabulary; no
+layout change), then round 1 (M6a) — WS-T4 (the family TM and the model check), WS-T3
+(`atomicNested:`), WS-F4 (transaction-compatible operations and the acceptor), WS-A10
+(transaction-local grants for families), WS-X2 (failure across child boundaries), WS-C7 (examples 4,
+15 and 26) and WS-D6 (the plan and the row skeletons) —, round 2 (M6b) — WS-T4.2, WS-F4.2 and F4.3
+(the §34.4 measurements), WS-C7.2 (examples 24 and 25), WS-E7 (families in the provisional-attempts
+view), WS-D6.2 (every row green and `scripts/stage6-gate.sh`) —, and round 3, the 1000-seed gate
+(`--stage 6 --require-mode reference,parallel --require-soak 1000`). Round 1 is mostly serial: its
+critical path is M6.0 → T4.1 → T3.1 → F4.1 → A10.2 → C7.1 and WS-D6's rows.
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 
