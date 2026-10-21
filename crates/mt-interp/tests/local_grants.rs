@@ -1,0 +1,426 @@
+//! The bytecode park on a transaction-local grant (ADR-019 F.3, A.4, A.5; §4.16.6; slice
+//! WS-A9.3) under the reference executor, over the kernel image built from `corpus/`: the owner of
+//! a region whose footprint another attempt holds exclusively, transaction-locally, is otherwise
+//! authorized, so the barrier answers its bytecode access with `Denied::Wait(lease)`; the
+//! instruction is not executed, its `pc` is left at it, and the process parks under a
+//! `NativeKind::ReExecute` frame on the grant's lease queue (`WaitReason::Access`). The grant's
+//! return — the holder's commit — wakes it; the frame runs the safepoint, leaves, and the
+//! instruction executes again from its start. A cancellation requested while it waits is
+//! delivered at the frame's safepoint and leaves the access unperformed and nothing registered.
+//! Inside an attempt the same access retries the attempt, which waits at its retry point for the
+//! grant's return (`RetryWait::Lease`) and commits in its next attempt.
+//!
+//! The grants are given through the grant API (`Interpreter::establish_local_grant`) to the
+//! holder's attempt while the holder waits inside it at `Checkpoint await:`, taken out of its slot
+//! and parked again, as `mt-conformance/tests/tx_grants.rs` does. Debug builds arm the settlement
+//! guard of `mt_heap::guard`: the rollback and the commit return the grant inside a
+//! `NoAllocZone`.
+
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
+
+use mt_authority::shared as cells;
+use mt_boot::{
+    BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
+    plan_corpus,
+};
+use mt_bytecode::Instruction;
+use mt_core::layout::shared_reference as sr;
+use mt_core::{LeaseIdx, Oop, Pid};
+use mt_heap::{Heap, HeapConfig};
+use mt_interp::{CompletionFailure, Executor, Interpreter, PrimitiveRegistry, Run, ValueSemantics};
+use mt_ledger::LeaseKind;
+use mt_process::{AtomicPhase, FrameKind, NativeKind, RetryWait, Termination, WaitReason};
+use mt_sched::{Mode, Scheduler};
+use mt_values::Values;
+
+static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
+
+/// The registry `manytalk` assembles: the kernel table, the facilities, the transactions'.
+fn registry() -> PrimitiveRegistry {
+    PrimitiveRegistry::with(&[
+        mt_interp::primitives::PRIMITIVES,
+        mt_facilities::PRIMITIVES,
+        mt_tx::PRIMITIVES,
+    ])
+}
+
+fn image_bytes() -> &'static [u8] {
+    IMAGE.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+        let options = BootOptions {
+            primitive_effects: registry()
+                .table()
+                .into_iter()
+                .map(|(name, effect)| (name.to_string(), effect))
+                .collect(),
+            ..BootOptions::default()
+        };
+        let plan = plan_corpus(&root, &options).expect("the corpus plans");
+        let (bytes, _) = build_image_bytes(&plan, &options, Box::new(ValuesCompleter::new()))
+            .expect("the corpus lowers into an image");
+        bytes
+    })
+}
+
+struct Semantics(Arc<Values>);
+
+impl ValueSemantics for Semantics {
+    fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
+        self.0.semantic_equal(heap, a, b)
+    }
+
+    fn semantic_hash(&self, heap: &Heap, value: Oop) -> u32 {
+        self.0.semantic_hash(heap, value)
+    }
+
+    fn complete(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure> {
+        self.0
+            .complete(heap, value)
+            .map_err(|_| CompletionFailure::Invalid)
+    }
+
+    fn complete_bytes(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure> {
+        self.0
+            .complete_bytes(heap, value)
+            .map_err(|_| CompletionFailure::Invalid)
+    }
+}
+
+/// A kernel session under the reference executor, wired as `manytalk` wires one.
+struct Session {
+    heap: Heap,
+    interp: Interpreter,
+    values: Arc<Values>,
+    sched: Arc<Scheduler>,
+}
+
+impl Session {
+    fn open() -> Session {
+        let opened =
+            open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
+        let persisted = opened.roots.clone();
+        let heap = opened.heap;
+        let values = Arc::new(opened.values);
+        let sched = Arc::new(Scheduler::new(Mode::Reference { seed: 1 }).with_quantum(64));
+        let mut interp = Interpreter::new(&heap);
+        interp.set_registry(registry());
+        mt_facilities::install(&mut interp);
+        mt_tx::install(&mut interp);
+        interp.set_scheduler(Arc::clone(&sched));
+        interp.set_value_semantics(Box::new(Semantics(Arc::clone(&values))));
+        interp
+            .restore_actors(&heap, &persisted)
+            .expect("the image's actors restore");
+        Session {
+            heap,
+            interp,
+            values,
+            sched,
+        }
+    }
+
+    /// Compiles `source` as a doit whose `self` is the pinned root `pin` (`nil` without one) and
+    /// admits a process running it, without running it.
+    fn admit_on(&mut self, pin: Option<usize>, source: &str) -> Pid {
+        let receiver = pin.map_or(self.interp.nil(), |k| self.interp.pinned_roots()[k]);
+        let effects = registry()
+            .table()
+            .into_iter()
+            .map(|(name, effect)| (name.to_string(), effect))
+            .collect();
+        let method = compile_doit_into_image(
+            &mut self.heap,
+            &mut self.interp,
+            &self.values,
+            source,
+            receiver,
+            None,
+            &effects,
+            true,
+        )
+        .unwrap_or_else(|e| panic!("{source}: {e}"));
+        let receiver = pin.map_or(self.interp.nil(), |k| self.interp.pinned_roots()[k]);
+        let process = self
+            .interp
+            .spawn(&mut self.heap, receiver, method, &[])
+            .expect("spawn");
+        Executor::new(&mut self.interp, &mut self.heap)
+            .admit(process)
+            .expect("admitted")
+    }
+
+    /// Runs the executor until `pid` settles, the budget is spent or nothing can run.
+    fn run(&mut self, pid: Pid) -> Run {
+        Executor::new(&mut self.interp, &mut self.heap).run_until(pid, Some(50_000_000), None)
+    }
+
+    /// Runs `source` on `nil` to its end and answers its value.
+    fn value(&mut self, source: &str) -> Oop {
+        let pid = self.admit_on(None, source);
+        match self.run(pid) {
+            Run::Done(value) => value,
+            other => panic!("{source}: {other:?}"),
+        }
+    }
+
+    /// Cell `k` (0-based) of the cells behind the `SharedReference` pinned at `pin`.
+    fn cell(&self, pin: usize, k: usize) -> Oop {
+        let reference = self.interp.pinned_roots()[pin];
+        let storage = self.heap.slot(reference, sr::STORAGE);
+        cells::read_cell(&self.heap, storage, k).expect("a cell")
+    }
+
+    /// Gives the attempt of `holder`, parked inside it, a transaction-local grant of `kind` over
+    /// the footprint in cell 1 of the cells `pin`, issued by `issuer`, through the grant API.
+    fn grant(&mut self, holder: Pid, issuer: Pid, pin: usize, kind: LeaseKind) -> LeaseIdx {
+        let issuer = self
+            .sched
+            .with_process(issuer, |p| p.authority.clone())
+            .expect("the issuer waits in its slot");
+        let footprint = self.cell(pin, 0);
+        let mut process = self
+            .sched
+            .take(holder)
+            .expect("the holder waits in its slot");
+        let reason = process.wait_edge.expect("parked");
+        let lease = self
+            .interp
+            .establish_local_grant(&mut self.heap, &mut process, Some(&issuer), kind, footprint)
+            .expect("the grant is accepted");
+        self.sched.park(holder, process, reason);
+        lease
+    }
+
+    /// The processes waiting for transaction-local grants' returns, over every lease queue.
+    fn lease_waiting(&self) -> usize {
+        self.interp.authority.read().access_queues().lease_waiting()
+    }
+}
+
+/// The owner's doit, `self` the cells: it creates a region holding an `OrderedCollection`,
+/// publishes the region's whole footprint in cell 1, waits at `#ownerGo` and then runs `then`
+/// over the collection `oc`.
+fn owner_doit(then: &str) -> String {
+    format!(
+        "| region oc | region := OwnedRegion create. \
+         oc := region allocateDuring: [ OrderedCollection new ]. \
+         self at: 1 put: region control wholeRegionFootprint. \
+         Checkpoint await: #ownerGo. \
+         {then}"
+    )
+}
+
+/// The holder's doit: its attempt waits at `#holderGo`, then commits.
+const HOLDER: &str = "Transaction atomic: [ Checkpoint await: #holderGo. 42 ]";
+
+/// A session with the cells pinned, the owner and the holder admitted and parked at their
+/// checkpoints, and the holder's attempt holding a transaction-local grant of `kind` over the
+/// owner's region: answers the session, the cells' pin, the owner, the holder and the lease.
+fn granted_as(kind: LeaseKind, then: &str) -> (Session, usize, Pid, Pid, LeaseIdx) {
+    let mut s = Session::open();
+    let cells = s.value("SharedStorage size: 2 initial: 0");
+    s.interp.pinned().push(cells);
+    let pin = s.interp.pinned_roots().len() - 1;
+    let owner = s.admit_on(Some(pin), &owner_doit(then));
+    let holder = s.admit_on(None, HOLDER);
+    assert!(
+        matches!(s.run(owner), Run::Deadlock(_)),
+        "both wait at their checkpoints"
+    );
+    let lease = s.grant(holder, owner, pin, kind);
+    (s, pin, owner, holder, lease)
+}
+
+/// [`granted_as`] with an exclusive grant.
+fn granted(then: &str) -> (Session, usize, Pid, Pid, LeaseIdx) {
+    granted_as(LeaseKind::Exclusive, then)
+}
+
+#[test]
+fn a_bytecode_store_under_a_read_only_grant_parks_and_executes_again() {
+    // ADR-019 F.3, A.5 (§4.15.5, §4.16.6): under another attempt's read-only transaction-local
+    // grant the owner's reads proceed — `addLast:` reads `lastIndex` and `array` — and its first
+    // store, `lastIndex := lastIndex + 1`, is answered `Denied::Wait`: the process parks under a
+    // `ReExecute` frame with the method's `pc` at the store and the value it stores on the
+    // operand stack, unconsumed. After the return the store executes again and the method
+    // completes.
+    let (mut s, _pin, owner, holder, lease) =
+        granted_as(LeaseKind::ReadOnly, "oc addLast: 7. oc size");
+    let go = s.admit_on(None, "Checkpoint reach: #ownerGo. 0");
+    assert_eq!(s.run(go), Run::Done(Oop::small_integer(0).unwrap()));
+    assert!(matches!(s.run(owner), Run::Deadlock(_)), "the owner waits");
+    let (top, instruction, operand) = s
+        .sched
+        .with_process(owner, |p| {
+            let n = p.frames.len();
+            let below = p.frames[n - 2];
+            let code = s.heap.bytes(below.bytecodes);
+            let instruction = Instruction::decode(code, below.pc as usize).map(|(i, _)| i);
+            // The top operand of the method's frame, below the ReExecute frame's receiver slot.
+            let operand = p.stack[p.frames[n - 1].receiver_slot() - 1];
+            (p.frames[n - 1].kind, instruction, operand)
+        })
+        .expect("the owner waits in its slot");
+    assert_eq!(top, FrameKind::Native(NativeKind::ReExecute { lease }));
+    assert!(
+        matches!(
+            instruction,
+            Ok(Instruction::StoreReceiverVariable(_) | Instruction::PopStoreReceiverVariable(_))
+        ),
+        "parked at the store: {instruction:?}"
+    );
+    assert_eq!(
+        operand,
+        Oop::small_integer(3).unwrap(),
+        "the value to store, `lastIndex + 1`, waits on the operand stack"
+    );
+    let go = s.admit_on(None, "Checkpoint reach: #holderGo. 0");
+    assert_eq!(s.run(go), Run::Done(Oop::small_integer(0).unwrap()));
+    assert_eq!(s.run(holder), Run::Done(Oop::small_integer(42).unwrap()));
+    assert_eq!(s.run(owner), Run::Done(Oop::small_integer(1).unwrap()));
+    assert_eq!(s.lease_waiting(), 0);
+}
+
+#[test]
+fn a_bytecode_access_parks_under_a_reexecute_frame_and_executes_again_on_wake() {
+    // ADR-019 F.3, A.5: `oc addLast: 7` reads `lastIndex` with `PushReceiverVariable`, which the
+    // barrier answers with `Denied::Wait(lease)`: the process parks on the grant's lease queue
+    // (`#access`) with a `ReExecute { lease }` frame on top, above the method's frame, whose `pc`
+    // is left at that very instruction — nothing of the method ran past it, no error was
+    // signalled. The grant's entry carries the fairness flag of the external waiter. The holder's
+    // commit returns the grant and wakes the owner; the frame leaves and the instruction executes
+    // again, now admitted: the method completes and the owner answers the collection's size.
+    let (mut s, _pin, owner, holder, lease) = granted("oc addLast: 7. oc size");
+    let go = s.admit_on(None, "Checkpoint reach: #ownerGo. 0");
+    assert_eq!(s.run(go), Run::Done(Oop::small_integer(0).unwrap()));
+    assert!(matches!(s.run(owner), Run::Deadlock(_)), "the owner waits");
+    let (wait, top, instruction) = s
+        .sched
+        .with_process(owner, |p| {
+            let n = p.frames.len();
+            let below = p.frames[n - 2];
+            let instruction = (below.kind == FrameKind::Method).then(|| {
+                let code = s.heap.bytes(below.bytecodes);
+                Instruction::decode(code, below.pc as usize).map(|(i, _)| i)
+            });
+            (p.wait_edge, p.frames[n - 1].kind, instruction)
+        })
+        .expect("the owner waits in its slot");
+    assert!(matches!(wait, Some(WaitReason::Access(_))), "{wait:?}");
+    assert_eq!(top, FrameKind::Native(NativeKind::ReExecute { lease }));
+    // `lastIndex`, the third instance variable (`array firstIndex lastIndex`): the instruction
+    // after it pushes `array`, so the index tells the parked instruction from its successor.
+    assert!(
+        matches!(instruction, Some(Ok(Instruction::PushReceiverVariable(2)))),
+        "the pc is left at the parked instruction: {instruction:?}"
+    );
+    assert_eq!(s.lease_waiting(), 1);
+    assert!(
+        s.interp
+            .authority
+            .read()
+            .grant(lease)
+            .is_some_and(|g| g.pending_external),
+        "an external waiter flags the grant"
+    );
+    let go = s.admit_on(None, "Checkpoint reach: #holderGo. 0");
+    assert_eq!(s.run(go), Run::Done(Oop::small_integer(0).unwrap()));
+    assert_eq!(s.run(holder), Run::Done(Oop::small_integer(42).unwrap()));
+    assert_eq!(
+        s.interp.ledger.lease(lease),
+        None,
+        "the commit returned the grant"
+    );
+    assert_eq!(s.lease_waiting(), 0, "the return took the waiter");
+    assert_eq!(
+        s.run(owner),
+        Run::Done(Oop::small_integer(1).unwrap()),
+        "executed again from its start"
+    );
+}
+
+#[test]
+fn a_cancellation_is_delivered_at_the_reexecute_frames_safepoint() {
+    // ADR-019 F.3 (§4.16.6 "Waiting and cancellation"): a cancellation requested while the access
+    // waits wakes the owner; the `ReExecute` frame's safepoint delivers it, the unwind takes the
+    // frame — whose hook leaves the lease queue's registration — and the owner ends cancelled
+    // with the access unperformed; the grant lives on until its holder commits.
+    let (mut s, _pin, owner, holder, lease) = granted("oc addLast: 7. oc size");
+    let go = s.admit_on(None, "Checkpoint reach: #ownerGo. 0");
+    assert_eq!(s.run(go), Run::Done(Oop::small_integer(0).unwrap()));
+    assert!(matches!(s.run(owner), Run::Deadlock(_)));
+    assert_eq!(s.lease_waiting(), 1);
+    s.sched.with_process(owner, |p| p.cancel.request());
+    s.sched.wake(owner);
+    assert_eq!(s.run(owner), Run::Terminated(Termination::Cancelled));
+    assert_eq!(
+        s.lease_waiting(),
+        0,
+        "the frame's hook left the registration"
+    );
+    assert!(
+        s.interp.ledger.lease(lease).is_some(),
+        "the grant is unaffected"
+    );
+    let go = s.admit_on(None, "Checkpoint reach: #holderGo. 0");
+    assert_eq!(s.run(go), Run::Done(Oop::small_integer(0).unwrap()));
+    assert_eq!(s.run(holder), Run::Done(Oop::small_integer(42).unwrap()));
+    assert_eq!(s.interp.ledger.lease(lease), None);
+}
+
+#[test]
+fn inside_an_attempt_the_access_retries_and_waits_at_the_retry_point() {
+    // ADR-019 F.3, B.6 (§4.16.6 option 3): the owner's access inside its own transaction meets the
+    // other attempt's grant: the attempt neither parks inside nor signals — it retries, and its
+    // boundary frame waits at the retry point (`RetryWait::Lease`) in the grant's lease queue,
+    // outside any attempt, setting no fairness flag. The holder's commit returns the grant; the
+    // next attempt executes the block from its start and commits.
+    let (mut s, _pin, owner, holder, lease) =
+        granted("Transaction atomic: [ oc addLast: 7. oc size ]");
+    let go = s.admit_on(None, "Checkpoint reach: #ownerGo. 0");
+    assert_eq!(s.run(go), Run::Done(Oop::small_integer(0).unwrap()));
+    assert!(matches!(s.run(owner), Run::Deadlock(_)), "the owner waits");
+    let (wait, top, in_attempt) = s
+        .sched
+        .with_process(owner, |p| {
+            (
+                p.wait_edge,
+                p.frames.last().map(|f| f.kind),
+                p.attempt.is_some(),
+            )
+        })
+        .expect("the owner waits in its slot");
+    assert!(matches!(wait, Some(WaitReason::Access(_))), "{wait:?}");
+    assert!(
+        matches!(
+            top,
+            Some(FrameKind::Native(NativeKind::AtomicBoundary {
+                phase: AtomicPhase::Retry {
+                    wait: RetryWait::Lease { lease: waited },
+                    ..
+                }
+            })) if waited == lease
+        ),
+        "at the retry point: {top:?}"
+    );
+    assert!(!in_attempt, "rolled back, outside any attempt");
+    assert_eq!(s.lease_waiting(), 1);
+    assert!(
+        !s.interp
+            .authority
+            .read()
+            .grant(lease)
+            .is_some_and(|g| g.pending_external),
+        "an attempt sets no fairness flag"
+    );
+    let go = s.admit_on(None, "Checkpoint reach: #holderGo. 0");
+    assert_eq!(s.run(go), Run::Done(Oop::small_integer(0).unwrap()));
+    assert_eq!(s.run(holder), Run::Done(Oop::small_integer(42).unwrap()));
+    assert_eq!(
+        s.run(owner),
+        Run::Done(Oop::small_integer(1).unwrap()),
+        "the next attempt committed"
+    );
+    assert_eq!(s.lease_waiting(), 0);
+}

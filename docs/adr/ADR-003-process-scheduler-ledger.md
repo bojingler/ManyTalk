@@ -365,6 +365,17 @@ worker that runs them and detached in `end_run`, per quantum (B.8).
 The rest is the streams': entry, commit, retry and abort (WS-T1), the access queue and its hook
 (WS-A9.2), the `ReExecute` frame (WS-A9.3).
 
+*Built in slice WS-A9.3 (2026-10-21; ADR-019 A.4 as amended, F.3):* `NativeKind::ReExecute {
+lease }`, marked `RuntimeCleanup` over a fresh receiver slot, above the frame of a bytecode parked
+on a transaction-local grant (the frame's `pc` left at the instruction): stepped, it runs the
+safepoint — a cancellation delivered there leaves the instruction unperformed — and leaves, and
+the instruction executes again; its drop hook leaves the lease queue's registration
+(`AccessExit::leave_lease`, the trait's third method, which `leave_access_waits` calls too at a
+fatal end). The retry point gains `RetryWait::Lease { lease }` and `RetryWait::Pending { storage
+}`. The ledger's `Holder` gains `Attempt(AttemptId)`, the holder of a transaction-local grant the
+grant API gives a live attempt, which its record lists and returns at every end of the attempt.
+The frame record's size is unchanged.
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

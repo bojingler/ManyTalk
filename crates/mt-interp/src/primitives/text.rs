@@ -56,6 +56,7 @@ fn app_bytes_in<'h>(
             Ok(b) => return Ok(b),
             Err(Denied::Retry) => continue,
             Err(Denied::Fault(f)) => return Err(f),
+            Err(Denied::Wait(lease)) => return Err(AccessFault::Coordinate(lease)),
         }
     }
     Err(AccessFault::Ownership)

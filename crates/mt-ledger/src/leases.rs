@@ -49,8 +49,20 @@ pub enum LeaseKind {
 pub enum GrantClass {
     /// An ordinary grant: never waited for (§4.11.3); a conflicting request is `BorrowConflict`.
     Ordinary,
-    /// A transaction-local grant of one attempt (M5).
+    /// A transaction-local grant of one attempt (§4.11.6, §4.16.5; ADR-019 F.3): an external
+    /// execution that meets only such grants coordinates instead of failing (§4.16.6; slice
+    /// WS-A9.3).
     TransactionLocal(AttemptId),
+}
+
+impl GrantClass {
+    /// The attempt a transaction-local grant belongs to; `None` for an ordinary grant.
+    pub const fn attempt(self) -> Option<AttemptId> {
+        match self {
+            GrantClass::Ordinary => None,
+            GrantClass::TransactionLocal(attempt) => Some(attempt),
+        }
+    }
 }
 
 /// Lifecycle of a [`LeaseRecord`] (ADR-018 B.6).
@@ -80,13 +92,20 @@ impl LeaseState {
 }
 
 /// The designated execution that holds a lease (§7.5): a fork's child record, or one invocation
-/// of a collection or reduction, which has no child record (ADR-018 F.3).
+/// of a collection or reduction, which has no child record (ADR-018 F.3), or — for a
+/// transaction-local grant (§4.16.5; ADR-019 F.3) — the attempt itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Holder {
     /// A forked child (or an independent child of M2's machinery).
     Child(ChildIdx),
     /// Position `n` of the structured operation `scope`.
     Invocation(ScopeIdx, u32),
+    /// A transaction's attempt that holds a transaction-local grant itself (ADR-019 F.3; slice
+    /// WS-A9.3): the grant API's grants for a live attempt, which M5's Rust harness installs and
+    /// M6's closed children replace by their invocations. Its process is the record's
+    /// `holder_pid`; the attempt's record lists the lease (`Attempt::local_grants`) and returns
+    /// it at every end of the attempt, so no settlement looks the holder up.
+    Attempt(AttemptId),
 }
 
 /// Who issued a lease (§4.15.3 step 1): the owner of the footprint's region — a process, or the

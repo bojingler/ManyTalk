@@ -878,7 +878,15 @@ Q.1; E-33.6-16 to E-33.6-19 run, none waiting for WS-X1.2). Slice WS-T1.4 (2026-
 attempt's own objects or declared bookkeeping, its stores on the program's behalf — an exception's
 `signalContext`, older contexts, the string builder's buffer — and every read of a shared location
 go through the mode in both modes, and debug builds panic on any other trusted store, so round 2's
-slices are held to the rule.
+slices are held to the rule. Slice WS-A9.3 (2026-10-21; ADR-019 F.3, A.5) builds §4.16.6's
+mechanism for transaction-local grants, given to a live attempt through the grant API for the Rust
+harness until M6's closed children establish them: an external access, primitive, borrow
+establishment, registration or unregistration that only another attempt's such grant excludes
+waits for its return without an error — a bytecode under a `ReExecute` frame (`Denied::Wait`), a
+`SharedStorage` access in the storage's FIFO — and executes again from its start, another attempt
+retries and waits at its retry point, every end of the holding attempt returns the grant, and
+`pending_external` stops a conflicting re-grant while an external waiter waits
+(`mt-conformance/tests/tx_grants.rs` under both executors; the rows stay stage 6's).
 
 ### M6 Closed parallel transactions
 

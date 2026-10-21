@@ -960,6 +960,12 @@ pub fn lookup(name: &[u8]) -> Option<u16> {
 
 /// A barrier fault inside a primitive: drop receiver and arguments and signal the exception;
 /// the resumption value, if any, becomes the value of the send.
+///
+/// `AccessFault::Coordinate` is no fault (ADR-019 F.3, A.5; §4.16.6; slice WS-A9.3): only another
+/// attempt's transaction-local grant excludes the access, so the primitive parks — receiver and
+/// arguments in place under the send's `Resend` frame — until the grant returns and the send is
+/// re-issued from its start (`Interpreter::park_on_local_grant`; inside an attempt, the attempt
+/// retries). Every primitive that reports its barrier faults here therefore waits transparently.
 pub(crate) fn fault(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -967,6 +973,9 @@ pub(crate) fn fault(
     call: &PrimCall,
     fault: AccessFault,
 ) -> PrimResult {
+    if let AccessFault::Coordinate(lease) = fault {
+        return interp.park_on_local_grant(heap, process, lease);
+    }
     process.stack.truncate(call.base - 1);
     PrimResult::Control(interp.raise_fault(heap, process, fault, FaultCompletion::PushValue))
 }

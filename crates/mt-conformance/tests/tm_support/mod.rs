@@ -415,23 +415,34 @@ impl ExecSession {
     /// answers its value; anything but a value within the budget and the time limit fails the
     /// test.
     pub fn eval(&mut self, source: &str) -> Oop {
-        let nil = self.interp.nil();
+        self.eval_with_receiver(None, source)
+    }
+
+    /// [`eval`](Self::eval) of a doit whose `self` is the pinned root `pin` — a shareable object
+    /// an earlier doit answered, such as a `SharedReference` (slice WS-A9.3's harness).
+    pub fn eval_on(&mut self, pin: usize, source: &str) -> Oop {
+        self.eval_with_receiver(Some(pin), source)
+    }
+
+    fn eval_with_receiver(&mut self, pin: Option<usize>, source: &str) -> Oop {
+        let receiver = pin.map_or(self.interp.nil(), |k| self.interp.pinned_roots()[k]);
         let method = compile_doit_into_image(
             &mut self.heap,
             &mut self.interp,
             &self.values,
             source,
-            nil,
+            receiver,
             None,
             &effects(),
             true,
         )
         .unwrap_or_else(|e| panic!("{source}: {e}"));
-        // The compilation allocated (a collection point under collector stress): `nil` read again.
-        let nil = self.interp.nil();
+        // The compilation allocated (a collection point under collector stress): the receiver
+        // read again.
+        let receiver = pin.map_or(self.interp.nil(), |k| self.interp.pinned_roots()[k]);
         let process = self
             .interp
-            .spawn(&mut self.heap, nil, method, &[])
+            .spawn(&mut self.heap, receiver, method, &[])
             .expect("spawn");
         let mut executor = Executor::new(&mut self.interp, &mut self.heap);
         let pid = executor.admit(process).expect("admitted");

@@ -118,6 +118,17 @@
 //! ordinary writer's (a single-worker heap, the reference executor's, never meets one), and an
 //! exclusive grant returns its cells above the clock (amending ADR-018 B.5). Region 0 and `var`
 //! bindings stay outside the TM until WS-T2.2, the stripe table unused.
+//!
+//! WS-A9.3 (ADR-019 F.3, A.5; §4.16.5–4.16.7) tells transaction-local grants apart: an access, a
+//! shared access, an establishment or a structural operation that only another attempt's
+//! transaction-local grant refuses is otherwise authorized and answers `Coordinate(lease)`
+//! ([`AccessFault::Coordinate`], [`Denied::Wait`] to a bytecode, [`SharedVerdict::Coordinate`],
+//! [`GrantRefusal::local`], [`Lent::Local`]) instead of `OwnershipError`, `AccessSuspended` or
+//! `BorrowConflict`; the waits for such a grant's return queue here — a storage's in its FIFO as
+//! local tickets, every other one in the grant's lease queue — and F.3's fairness flags
+//! ([`Grant::pending_external`], a storage's `PENDING_EXTERNAL`, [`mark_pending_external`]) stop
+//! a conflicting transaction-local re-grant while an external waiter waits (the [`grants`] module
+//! documentation).
 
 mod barrier;
 pub mod boundary;
@@ -151,7 +162,8 @@ pub use fresh::{
 };
 pub use grants::{
     AccessDependency, AccessQueues, AccessTicket, Coverage, Delegation, Grant, GrantRefusal,
-    GrantRequest, RetryWaiters, SlotProbe, Verdict,
+    GrantRequest, Left, Lent, LocalConflict, RetryWaiters, SharedVerdict, SlotProbe, Verdict,
+    mark_pending_external,
 };
 pub use mode::{AccessMode, ModeFault, Plain};
 pub use mt_ledger::GrantClass;

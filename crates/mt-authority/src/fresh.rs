@@ -916,6 +916,7 @@ impl AuthorityTables {
                 region: Some(region),
                 footprint: NO_FOOTPRINT,
                 saved_version: 0,
+                pending_external: false,
             });
             request.fresh = Some(fresh);
             request.quota_root = quota;
@@ -1088,11 +1089,11 @@ impl AuthorityTables {
         if self.was_temporary(id)
             && (self.temporary_issuer_of(id).is_none() || !self.footprint_is_valid(id))
         {
-            return Err(crate::GrantRefusal {
-                category: ErrorCategory::InvalidFootprint,
-                request: i,
-                reason: "the temporary footprint is invalid: its allocation lease returned or it was released (§4.23.6)",
-            });
+            return Err(crate::GrantRefusal::new(
+                ErrorCategory::InvalidFootprint,
+                i,
+                "the temporary footprint is invalid: its allocation lease returned or it was released (§4.23.6)",
+            ));
         }
         Ok(())
     }
@@ -1914,6 +1915,7 @@ mod tests {
                 category: ErrorCategory::OwnershipError,
                 request: 0,
                 reason: "only the owner of the footprint's region, the manager of the shared storage or the holder of a lease that may delegate it can lend it",
+                local: None,
             }),
             "a temporary footprint is lent by its lease's holder"
         );

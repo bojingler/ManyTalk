@@ -16,6 +16,14 @@
 //! region, as before, and their writes go through `write_owned` (D.1's units; WS-T2.2 and
 //! WS-A9.4 bring shared byte and word units under their orecs).
 //!
+//! **Transaction-local exclusions wait** (ADR-019 F.3, A.5; §4.16.6; slice WS-A9.3): when the slow
+//! path finds that only another attempt's transaction-local grant refuses an otherwise authorized
+//! access, it answers [`AccessFault::Coordinate`], which the dispatch hands a bytecode as
+//! [`Denied::Wait`] — the instruction parks under a `ReExecute` frame and executes again when the
+//! grant has returned — and the primitives' accessors ([`read_slot_resolving`],
+//! [`write_slot_resolving`], [`resolve`], [`resolve_object`]) hand on as the fault, on which a
+//! primitive parks through its `Resend` frame. Neither is cached, as no refusal is.
+//!
 //! **The trusted accessors bypass the mode, under ADR-019 C.11's rule** (slice WS-T1.4; §16.3,
 //! §16.7.2, §17.2, §3.4). Inside a transaction's attempt they may touch only objects the attempt
 //! allocated — which a discard takes away, so they need no undo entry — and runtime bookkeeping
@@ -115,6 +123,20 @@ pub enum AccessFault {
     /// answers it, and in round 1 no slot access does (region-0 reads inside an attempt are plain
     /// loads until WS-T2.2, ADR-019 R), so ordinary execution never meets it.
     Conflict(crate::tm::Conflict),
+    /// The verdict `Coordinate(lease)` of ADR-019 F.3 (A.5; §4.16.6; slice WS-A9.3): the access
+    /// is *otherwise authorized* — it would be admitted were the transaction-local grants of other
+    /// attempts removed — and only such a grant, `lease`, excludes it. No refusal: the external
+    /// execution waits for the grant's return and executes the access again from its start,
+    /// revalidating everything (§4.16.6, "Revalidation after suspension"); another attempt
+    /// retries and waits at its retry point (§4.16.6 option 3). The barrier answers it to a
+    /// bytecode as [`Denied::Wait`], which parks the instruction under a `ReExecute` frame; a
+    /// primitive meets it through the `*_resolving` accessors, `resolve` and `resolve_object`
+    /// and parks through its `Resend` frame (`mt_interp::primitives::fault`). An independent
+    /// reason refuses first: missing authority, a live ordinary grant's suspension, an immutable
+    /// object — so the classification never turns a `Coordinate` into `OwnershipError`,
+    /// `AccessSuspended` or `BorrowConflict` (§4.16.6: "must not misclassify a temporary
+    /// transaction-local exclusion").
+    Coordinate(mt_core::LeaseIdx),
 }
 
 /// The outcome of a barrier miss.
@@ -124,6 +146,13 @@ pub enum Denied {
     Retry,
     /// The access is refused.
     Fault(AccessFault),
+    /// Only another attempt's transaction-local grant `lease` excludes the access (ADR-019 F.3,
+    /// A.5; §4.16.6; slice WS-A9.3): the verdict [`AccessFault::Coordinate`] of the slow path. The
+    /// bytecode loop parks the instruction — its `pc` left at it — under a `NativeKind::ReExecute`
+    /// frame on the lease's wait (`WaitReason::Access`, a managed wait and a cancellation point),
+    /// and the frame executes the instruction again when the process is woken; inside an attempt
+    /// the attempt retries and waits at its retry point instead. Never cached, as no refusal is.
+    Wait(mt_core::LeaseIdx),
 }
 
 #[inline]
@@ -221,6 +250,8 @@ fn dispatch(
     match barrier_miss(tables, ctx, tag, op, at) {
         Miss::Retry => Err(Denied::Retry),
         Miss::Proceed => Ok(()),
+        // ADR-019 F.3 (WS-A9.3): only another attempt's transaction-local grant excludes it.
+        Miss::Fault(AccessFault::Coordinate(lease)) => Err(Denied::Wait(lease)),
         Miss::Fault(fault) => Err(Denied::Fault(fault)),
     }
 }
@@ -334,6 +365,7 @@ pub fn resolve(
         }
         Ok(()) | Err(Denied::Retry) => Ok(()),
         Err(Denied::Fault(f)) => Err(f),
+        Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
     }
 }
 
@@ -362,6 +394,7 @@ pub fn resolve_object(
         return match dispatch(tables, ctx, tag, op, None) {
             Ok(()) | Err(Denied::Retry) => Ok(Resolution::Plain),
             Err(Denied::Fault(f)) => Err(f),
+            Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
         };
     }
     let at = At {
@@ -512,6 +545,7 @@ pub fn read_slot_resolving<M: AccessMode>(
             read_slot(mode, tables, ctx, heap, oop, index).map_err(fault_after_refill)
         }
         Err(Denied::Fault(f)) => Err(f),
+        Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
     }
 }
 
@@ -531,6 +565,7 @@ pub fn write_slot_resolving<M: AccessMode>(
             write_slot(mode, tables, ctx, heap, oop, index, value).map_err(fault_after_refill)
         }
         Err(Denied::Fault(f)) => Err(f),
+        Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
     }
 }
 
@@ -540,6 +575,8 @@ fn fault_after_refill(d: Denied) -> AccessFault {
         // rather than looping.
         Denied::Retry => AccessFault::Ownership,
         Denied::Fault(f) => f,
+        // ADR-019 F.3: a transaction-local grant installed in between; the primitive parks.
+        Denied::Wait(lease) => AccessFault::Coordinate(lease),
     }
 }
 
@@ -725,6 +762,7 @@ pub fn read_shared_slot_trusted<M: AccessMode>(
             .map_err(|fault| match denied(fault) {
                 Denied::Fault(f) => f,
                 Denied::Retry => AccessFault::Ownership,
+                Denied::Wait(lease) => AccessFault::Coordinate(lease),
             });
     }
     Ok(heap.slot(oop, index))
@@ -818,6 +856,7 @@ pub fn write_owned_slot_trusted<M: AccessMode>(
         .map_err(|fault| match denied(fault) {
             Denied::Fault(f) => f,
             Denied::Retry => AccessFault::Ownership,
+            Denied::Wait(lease) => AccessFault::Coordinate(lease),
         })?;
     heap.set_slot(oop, index, value);
     Ok(())
@@ -846,6 +885,7 @@ pub fn write_owned_byte_trusted<M: AccessMode>(
         .map_err(|fault| match denied(fault) {
             Denied::Fault(f) => f,
             Denied::Retry => AccessFault::Ownership,
+            Denied::Wait(lease) => AccessFault::Coordinate(lease),
         })?;
     heap.set_byte(oop, index, value);
     Ok(())

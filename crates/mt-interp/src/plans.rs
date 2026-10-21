@@ -43,7 +43,7 @@ use mt_authority::boundary::CoveredFootprint;
 use mt_authority::shared as cells;
 use mt_authority::{
     AllocationGrantRequest, AllocationRefusal, AllocationRefusalKind, AuthorityContext, Coverage,
-    GrantRefusal, GrantRequest,
+    GrantRefusal, GrantRequest, LocalConflict,
 };
 use mt_core::layout::{
     allocation_lease as al, allocation_request as ar, borrow_lease as bl, borrow_request as br,
@@ -68,6 +68,11 @@ pub(crate) enum Refusal {
     /// A category of §4.11.4: `OwnershipError`, `InvalidFootprint`, `BorrowConflict`,
     /// `RegionSealed`, `ResourceExhausted` (`ResourceFailure`).
     Category(ErrorCategory, &'static str),
+    /// No refusal (ADR-019 F.3; §4.16.6, "establishment of another borrow"; slice WS-A9.3): only
+    /// another attempt's transaction-local grant, this lease, stands in the plan's way, so the
+    /// establishment parks before acceptance and validates again from B.3's step 1 when the
+    /// grant has returned ([`signal_refusal`] parks it).
+    Coordinate(LeaseIdx),
 }
 
 impl From<BorrowRefusal> for Refusal {
@@ -85,7 +90,16 @@ impl From<BorrowRefusal> for Refusal {
 
 impl From<GrantRefusal> for Refusal {
     fn from(refusal: GrantRefusal) -> Refusal {
-        Refusal::Category(refusal.category, refusal.reason)
+        match refusal.local {
+            // F.3: an ordinary request meets only the transaction-local grants of attempts (the
+            // fairness flags stop transaction-local requests alone).
+            Some(LocalConflict::Grant(lease) | LocalConflict::Pending(lease)) => {
+                Refusal::Coordinate(lease)
+            }
+            Some(LocalConflict::PendingStorage(_)) | None => {
+                Refusal::Category(refusal.category, refusal.reason)
+            }
+        }
     }
 }
 
@@ -112,7 +126,9 @@ impl From<PlanRefusal> for Refusal {
 }
 
 /// Signals `refusal` from a primitive: receiver and arguments dropped, the resumption value the
-/// send's value.
+/// send's value. A [`Refusal::Coordinate`] is no refusal: the primitive parks before any effect,
+/// receiver and arguments in place, and the send is re-issued from its start when the
+/// transaction-local grant has returned (ADR-019 F.3; `Interpreter::park_on_local_grant`).
 pub(crate) fn signal_refusal(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -121,6 +137,7 @@ pub(crate) fn signal_refusal(
     refusal: Refusal,
 ) -> Result<PrimResult, VmError> {
     match refusal {
+        Refusal::Coordinate(lease) => Ok(interp.park_on_local_grant(heap, process, lease)),
         Refusal::Named(class, message) => {
             interp.signal_from_primitive(heap, process, call, class, message)
         }
