@@ -32,6 +32,7 @@ and the production VM must agree on every row.
 | D22 | Observing a cancelled producer: `value`, `join`, a request future's observation and a transfer claim on a cancelled independent producer signal the cancelled-producer condition (`ProducerCancelled`), an ordinary failure of the observer, instead of cancelling it; the observer's own pending cancellation is delivered first; outcome-mediated cancellation stays for structured observation only (Foundation §8.8, §9.3, §4.19.3 as revised, approved 2026-10-19; ADR-011 amendment, built as slice A11 and accepted as built on 2026-10-19) |
 | D23 | Suspended and waiting shared-storage access: an access whose authority a live ordinary grant suspends signals `AccessSuspended`, a refinement of `OwnershipError`; `awaitAt:` and `awaitAt:put:` wait instead — a cancellation point, in waiting order, revalidated, at once `AccessSuspended` when the grant is held by the waiter or a structured ancestor, with no progress promise against ordinary grants — while transaction-local conflicts keep §4.16.6 (Foundation §4.11.3, §4.11.4, §4.14.2, §4.15.6, §31 as revised, approved 2026-10-19; built in M5 beside §4.16.6's transparent suspension) |
 | D24 | Synchronous closed child transactions: `atomicNested:` is a closed child of the enclosing attempt in the invoking process — merged on success, discarded and exported on an escaping exception (resumption `TransactionBoundaryError`), cancellation continuing outward, invalidation retrying at least the outer attempt, `atomic:` outside a transaction; `atomic:` stays flattened (Foundation §18.1, §20.1, §20.14 as revised, approved 2026-10-19; built in M6a beside the serial closed children) |
+| D35 | The M6 design (ADR-020, Proposed) decided on its ten questions: whole-outer-attempt retry as the only recovery of an established outcome, members not yet established re-executed alone (ADR-006's open question 2); `Transaction atomicNested:`; two rounds, M6a's serial members (41 rows) before M6b's members run ahead (9 rows); `stateright` for the model check; between transactions over transaction-local grants, an older waiting transaction keeps younger ones from re-granting; no re-staging, F-34.3-194 tested unconditionally and its broken reference noted for a correction of the specification; no scaling target yet ("Measure first": the owner sets one after WS-F4.3 has measured); `leaseTemporaryFootprints` over the transaction's own leases only; an explicit return of a transaction-local lease completing at the member's establishment; and authority in the witness, in the owner's words: "A child's witness records each authority verdict on which its evaluation depends. At establishment, validate those verdicts against the authority that would apply at their corresponding evaluation points, starting from the child's actual entry state. A differing verdict invalidates the candidate." — and "recording a verdict need not make it an establishment-time revalidation obligation", so a verdict of external authority holds as recorded (owner's decisions, 2026-10-21) |
 | D34 | The record of M5 binds: ADR-019 is accepted as built, with the departures in its implementation notes and the amendments made at the merges; the commit clock stays one `GVC` ticked by writing commits (D.8's measurement); thin LTO is not adopted, and M7's §34.4 baseline first tries `#[inline]` on the heap accessors that shared reads cross crates for, measured against thin LTO; the reference executor leaves a blocking-service wake's flag for the next park, as parallel mode does (fix slice WS-K5); WS-D5's five open ambiguities go to M6 and M7 (acceptance review, accepted 2026-10-21) |
 | D33 | Exceptions at the abort boundary: a `Warning` or `Notification` that no handler within a transaction accepts does not cross — its default action runs at the signal point within the transaction, which goes on —; a handler within the transaction forwards the exception it handles with `pass`, `outer` or `signal`, and a forwarded exception crosses, aborting the transaction and arriving outside as a non-resumable reconstruction; every other exception crosses as before; `pass` and `outer` of an exception handled outside the transaction stay refused inside it (Foundation §18.1 and §34.3 as revised after the owner proposed combining ADR-019's two options for its question 9, approved 2026-10-20; ADR-019 L.1; built in M5 by WS-T1.3; F-34.3-229 and F-34.3-230 at stage 5) |
 | D32 | The M5 design (ADR-019, Proposed) decided as recommended on its questions 1 to 8: the twelve transaction-local-grant rows that need closed children re-staged to stage 6; `Transaction atomic:` as the receiver; one TM in both executors, the plan's M5a and M5b split by facility; a conflicting access to a transaction-local grant waits for it, with `pending_external` fairness, and one commit clock ticks at writing commits until a measurement decides; D19's rules for `once` bindings and `SharedCache`; one reserved `TransactionFailure` per abort boundary; striped orecs for every shared location but `SharedStorage` cells, subject to a measurement before the first slice, with an inline orec for `var` bindings as the fallback — the measurement (WS-T2.0, the same day) took the fallback; `afterCommit:` the only deferred effect, the `Transcript` through it. Question 9 was decided the same day through a revision of the Foundation (D33) (owner's decisions, 2026-10-20) |
@@ -53,7 +54,7 @@ and the production VM must agree on every row.
 | [M3 Actors](#m3-actors) | 3 | M | done (2026-10-18) |
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
-| [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | design round (ADR-020, Proposed) |
+| [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | in progress: design decided (ADR-020, D35); slice M6.0 next |
 | [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | M | planned |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
@@ -970,18 +971,19 @@ Plus two exit tests that are not rows, which ADR-020 R.4 proposes: a model check
 with closed children and ordinary writers, and the opacity of a family — no "zombie" read by a
 parallel child.
 
-Progress (2026-10-21): started with a design round. ADR-020 (Proposed; defaults apply until the
-owner decides its ten questions, each with a default and a recommendation; revised the same day
-after an independent review) proposes the runtime interfaces of closed children and completes
-ADR-006's "Closed children (§20)". A closed child is a layer of its process's attempt record for
-`Transaction atomicNested:` (the receiver a corpus choice) or, for each invocation of a
-transaction-compatible `parallelCollect:`, `parallelDo:` or reduction, a member with an attempt
-record of its own; the members of one operation form a family that shares one base view, the
-parent's frozen tentative state and, for the member that runs after its predecessors are
+Progress (2026-10-21): started with a design round. ADR-020 (Proposed; revised the same day after an
+independent review; its ten questions decided by the owner, D35) proposes the runtime interfaces of
+closed children and completes ADR-006's "Closed children (§20)". A closed child is a layer of its
+process's attempt record for `Transaction atomicNested:` (the receiver a corpus choice) or, for each
+invocation of a transaction-compatible `parallelCollect:`, `parallelDo:` or reduction, a member with
+an attempt record of its own; the members of one operation form a family that shares one base view,
+the parent's frozen tentative state and, for the member that runs after its predecessors are
 established, their delta. The owner's join establishes outcomes in logical order, validating base
-reads by version and — for members run ahead — reads by datum against the predecessors' writes; an
-invalid member is re-executed with the same `Process`, and an established outcome that loses its
-justification retries the whole outer attempt (ADR-006's open question 2, proposed yes). Children's
+reads by version and — for members run ahead — reads by datum against the predecessors' writes, and
+checking the authority verdicts recorded in each member's witness against its actual entry state
+(D35, question 10; a verdict of external authority holds as recorded); an invalid member is
+re-executed with the same `Process`, and an established outcome that loses its justification
+retries the whole outer attempt (ADR-006's open question 2, decided yes, D35). Children's
 failures are encoded in their own view and delivered in the parent's aggregate, `atomicNested:`
 reconstructs its child's failure in the enclosing attempt with a reservation per nested boundary,
 and transaction-local grants know their family: a sibling's access is `OwnershipError`, an external
@@ -1064,8 +1066,8 @@ parcel — `docs/compatibility-plan.md` is the running list.
    blocking re-grants (ADR-019 F.3).
 7. Whole-outer-attempt retry as the sole v1 invalidation recovery (default yes) — M5's design
    round (ADR-006); ADR-019 B.6 notes that M5, without closed children, has no other recovery, so
-   the question is M6's. ADR-020 E.3 proposes yes for established outcomes, members not yet
-   established being re-executed alone (Proposed, its open question 1).
+   the question is M6's — decided 2026-10-21 (D35): yes for established outcomes (ADR-020 E.3),
+   members not yet established being re-executed alone.
 8. Globals and class-side state fully transactional (default yes); since ADR-014 this concerns `var` class variables — sealed bindings are immutable and need no tracking, and rebinding one is code modification, refused inside transactions. The specification's revision answers it: §3.4.1 and §4.9.1 make mutable global and class-side bindings shared storage with conflict detection and validation (ADR-019 D.7). How their orecs are laid out was ADR-019's open question 7, decided 2026-10-20 (D32): a striped table, subject to the measurement WS-T2.0 runs before M5.0, with an inline orec for `var` bindings as the fallback. WS-T2.0 took the fallback the same day: `var` bindings carry an inline orec; region-0 objects, class-side `var` slots and shared regions use the table.
 9. Vocabulary flavour where the spec leaves a choice: the spec's illustrative selectors,
    VisualWorks flavour for packaging and parcels — decided 2026-10-18 (ADR-004 accepted).

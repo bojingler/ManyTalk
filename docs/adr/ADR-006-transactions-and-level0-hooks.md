@@ -343,24 +343,27 @@ alternative, `tm::NoTick`, stays measurable behind `mt-authority`'s feature `com
 
 ## Note (2026-10-21): ADR-020 proposes how to complete "Closed children"
 
-M6's design round, ADR-020 (Proposed; defaults apply until the owner decides), completes the section
-"Closed children (§20)" above, which stays Proposed until then. It keeps the nested attempt per
-child — its own undo segment, redo layer, read set and chunks — and adds a second form for
-`atomicNested:`, a layer of the invoking process's record (D24). Instead of "sharing the family
-`rv`", each member has its own, which starts from the family's; only an extension that revalidated
-the retained reads raises the family's (ADR-020 C.4–C.5). It refines the read order: a member that
-starts after its predecessors are established reads their delta, one started ahead reads none, and
-each execution sees one frontier instead of tagging each base read with the frontier at read time
-(ADR-020 C.3). The acceptor runs in the owner's join (D.1); a candidate's reads are validated
-against its predecessors' writes by datum identity and every member's base reads against the current
-versions (D.2); the minimum witness keeps the code-modification epoch and drops the authority-plan
-epoch (D.3). Invalid candidates are re-executed with the same `Process`, failures are encoded before
-the discard, and derived cancellation follows establishment, as proposed above. Open question 2
-below is answered yes, Proposed (ADR-020 E.3, its open question 1). "Transaction-local grants set
-`Granted(lease)`" no longer holds for shared storage, whose cells keep their class (ADR-020 I.3),
-and "an external transaction uses its own retry (older attempt wins)" becomes, by default, a retry
-and wait in which a transaction that meets a grant never dooms its holder and an older waiting
-transaction keeps younger ones from re-granting the footprint (I.5; its open question 5).
+M6's design round, ADR-020 (Proposed; its questions decided by the owner, D35, 2026-10-21),
+completes the section "Closed children (§20)" above, which stays Proposed until then. It keeps the
+nested attempt per child — its own undo segment, redo layer, read set and chunks — and adds a second
+form for `atomicNested:`, a layer of the invoking process's record (D24). Instead of "sharing the
+family `rv`", each member has its own, which starts from the family's; only an extension that
+revalidated the retained reads raises the family's (ADR-020 C.4–C.5). It refines the read order: a
+member that starts after its predecessors are established reads their delta, one started ahead reads
+none, and each execution sees one frontier instead of tagging each base read with the frontier at
+read time (ADR-020 C.3). The acceptor runs in the owner's join (D.1); a candidate's reads are
+validated against its predecessors' writes by datum identity and every member's base reads against
+the current versions (D.2); the minimum witness keeps the code-modification epoch and replaces the
+authority-plan epoch with an entry per authority verdict, validated against the child's actual entry
+state at its establishment — the owner's answer to ADR-020's question 10 (D35), which also replaces
+ADR-020's earlier "no epoch" (D.3). Invalid candidates are re-executed with the same `Process`,
+failures are encoded before the discard, and derived cancellation follows establishment, as proposed
+above. Open question 2 below is answered yes (ADR-020 E.3; decided by D35, its question 1).
+"Transaction-local grants set `Granted(lease)`" no longer holds for shared storage, whose cells keep
+their class (ADR-020 I.3), and "an external transaction uses its own retry (older attempt wins)"
+becomes a retry and wait in which a transaction that meets a grant never dooms its holder and an
+older waiting transaction keeps younger ones from re-granting the footprint (I.5; decided by D35,
+its question 5).
 
 ## Open questions (decision queue items 6–8, plus the commit clock)
 
@@ -368,9 +371,9 @@ transaction keeps younger ones from re-granting the footprint (I.5; its open que
 then.*
 
 - §4.16.6 default: wait on the grant (default) vs invalidate the granting attempt.
-- Whole-outer-attempt retry as the sole v1 recovery (default yes). *M6's: ADR-020 E.3 proposes yes
-  — the only recovery of an established outcome, with the re-execution of members not yet established
-  as the only partial recovery — Proposed, its open question 1.*
+- Whole-outer-attempt retry as the sole v1 recovery (default yes). *M6's: decided yes (D35,
+  2026-10-21; ADR-020 E.3, its question 1) — the only recovery of an established outcome, with the
+  re-execution of members not yet established as the only partial recovery.*
 - Globals and class-side state fully transactional with no carve-outs (default yes).
 - Commit clock before M5b: the single `GVC` increment bounds aggregate commits at ≈ 14–28 M/s.
   Candidates: GV4 pass-on-failure (a failed CAS adopts the other thread's value), per-cluster or
