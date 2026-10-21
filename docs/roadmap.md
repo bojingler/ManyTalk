@@ -928,6 +928,19 @@ measurements on M5's merged tree (`mt-conformance`'s benches,
 disjoint commits at 15 workers run 2.1 times as fast but aborts plus read-version extensions per
 commit rise by half on the 1 024-location mix; the `Plain` path stays within noise of e4b4bfb.
 
+Status: **done 2026-10-21.** Every stage-1 to stage-5 row (227) passes under both executors, and
+the stage-5 gate (`scripts/stage5-gate.sh --seeds 1000`; ADR-019 Q.6) passed on main cd3eea2 in
+38 minutes. The whole suite is 1117 tests, 1081 passing and 36 skipped, under each executor
+(`manytalk test --parallel --timeout 120` with the counts of `manytalk test`), all 1117 passing in
+the fault-injection build. The soak selection, 729 tests with the 5 Rust rows' soak beside them,
+passed 1000 parallel seeds in 1459 s (302 MB peak); the fault-injection build's 163 tests passed
+1000 seeds in 101 s; the interleaving packages' 53 tests passed 300 reference seeds. No row changed
+status, every row having passed since WS-A9.4's merge. The browser checks pass against a server of
+their own: one tab, two tabs (the second answering in 5 ms while the first evaluated for 3.6 s), the
+actor cycle (the server serving on after it), the region and lease inspector, and the provisional
+attempts. D.1's, D.8's and D.9's measurements are in ADR-019's Evidence: one commit clock ticked by
+writing commits stays. ADR-019 awaits the owner's acceptance review ("Verification at M5's close").
+
 ### M6 Closed parallel transactions
 
 Scope: §12.5, §16.3–16.4, §16.7, §20 incl. §20.11 and §20.13, Companion §2.3–2.6 and §4.6.

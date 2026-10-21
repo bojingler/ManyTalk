@@ -1958,6 +1958,25 @@ shared-region tests' 1000 seeds (two pairs, in both orders, their 26 s taken off
 — the tables' read lock that `is_shared_tag` takes for a tag the filter may hold. The soak pays a
 few per cent and a few megabytes; the gate needs nothing for it — no batches of seeds.
 
+**At M5's close** (integrator, 2026-10-21; main cd3eea2, on a quiet machine). `scripts/stage5-gate.sh
+--seeds 1000` passed every step in 38 minutes and ingested without changing a row:
+- the reference runs, 1117 tests in the plain build (1081 passing, the 36 fault-injection tests
+  skipped) and the fault-injection rows' 23;
+- the Rust rows and companions;
+- the soak, 729 tests over 1000 parallel seeds in 1459 s with a 302 MB peak, beside the 5 Rust
+  rows with `MT_SOAK_SEEDS=1000` (645 s);
+- the fault-injection build's 163 tests over 1000 seeds in 101 s;
+- the exit tests in a release build (9 s; 58 GB peak resident size, which the machine must have
+  free);
+- the interleaving packages' 53 tests over reference seeds 1..300 (15 s);
+- the stage plans of stages 2 to 5 and the matrix against the corpus.
+
+The gate passed with all 188 rows of stages 1 to 4 and all 227 of stages 1 to 5, every test of
+stages 1 to 5 over 1000 seeds. `manytalk test --parallel --timeout 120` gives the counts of
+`manytalk test`. `tools/browser_check.py` passes against a server of its own on a throw-away port:
+single, `--two-tabs` (the second tab answered in 5 ms while the first evaluated for 3.6 s),
+`--actor-cycle`, `--regions` and `--attempts`.
+
 ## Adding a requirement test
 
 1. Find the identifier in `conformance/matrix.toml` (or run the generator if the bullet is new).

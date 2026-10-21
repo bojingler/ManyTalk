@@ -1,8 +1,10 @@
 # ADR-019: M5 runtime interfaces — transactions: attempts and rollback coverage, the shared-memory protocol, failure export, suspended and waiting access, shared regions of ordinary objects
 
-Status: Proposed. The owner decided all nine open questions on 2026-10-20 ("Owner decisions"), the
-ninth through a revision of the Foundation's §18.1 (roadmap D33); slice M5.0 built A's vocabulary
-the same day ("Implementation notes (M5.0, integrator, 2026-10-20)"). Written as the design round of
+Status: Proposed, built. The owner decided all nine open questions on 2026-10-20 ("Owner
+decisions"), the ninth through a revision of the Foundation's §18.1 (roadmap D33); slice M5.0
+built A's vocabulary the same day ("Implementation notes (M5.0, integrator, 2026-10-20)"). M5's
+streams built the rest, with the departures in their implementation notes, and M5 closed on
+2026-10-21 ("Verification at M5's close"); the acceptance review is the owner's. Written as the design round of
 milestone M5 (2026-10-20), as ADR-011 was M2's, ADR-017 M3's and ADR-018 M4's, and revised the
 same day after an independent review (see "Review and revision (2026-10-20)"). It completes the
 transaction design that ADR-006 left Proposed ("TL2-hybrid transactional memory", "Failure
@@ -4002,3 +4004,61 @@ passing and 36 skipped, under each executor in the release and the debug build, 
 the fault-injection build under each; in release, `tx_stress` (26 tests), `shared_cells` (18),
 `tx_rows` (3), `tx_grants` (14) and `mt-authority` (127) green; the stage-5 plan and the matrix
 agree with the corpus. No row changes status. Thin LTO stays an owner's decision for M5's close.
+
+## Verification at M5's close (integrator, 2026-10-21)
+
+Main cd3eea2, on a quiet 16-core Apple Silicon machine (total CPU usage under 5 % before each
+run). It holds the merges of:
+- slice M5.0;
+- round 1: WS-T1.1, WS-T2.1, WS-A9.1 and WS-A9.2, WS-D5's round 1, WS-T1.2, WS-X1.1, WS-A9.2b,
+  WS-T1.3, WS-E6.1, WS-C6.1 and WS-T1.4;
+- round 2: WS-T2.2, WS-A9.3, WS-A9.4, WS-X1.2, WS-E6.2 and WS-D5's round 2;
+- fix slice WS-K4 (ADR-011 "Fix notes (WS-K4, M5)") and WS-T2.3.
+
+M5's exit (Q.6) is met:
+- **The gate.** `scripts/stage5-gate.sh --seeds 1000` passed every step in 38 minutes:
+  - the reference runs, 1117 tests (1081 passing, the 36 fault-injection tests skipped) and the
+    fault-injection rows' 23;
+  - the Rust rows;
+  - the soak, 729 tests over 1000 parallel seeds in 1459 s (302 MB peak), with the 5 Rust rows'
+    soak in 645 s;
+  - the fault-injection soak, 163 tests over 1000 seeds in 101 s;
+  - the exit tests in release (58 GB peak);
+  - the interleaving packages, 53 tests over reference seeds 1..300.
+
+  All 227 rows of stages 1 to 5 passed, every test over 1000 seeds, with stage 4's 188 checked
+  first and the stage plans and the matrix agreeing with the corpus. The ingest changed no row:
+  every row has passed since WS-A9.4's merge.
+- **The suite under the parallel executor.** `manytalk test --parallel --timeout 120` gives the
+  counts of `manytalk test`: 1117 tests, 1081 passing, 36 skipped. All 1117 pass in the
+  fault-injection build under each executor, and `scripts/check.sh` is green.
+- **The browser checks**, against a server of their own on a throw-away port: single,
+  `--two-tabs` (the second tab answered in 5 ms while the first evaluated for 3.6 s),
+  `--actor-cycle` (the server answering requests after it, nothing on standard error),
+  `--regions` and `--attempts`. Every `ok` was true and no browser problems occurred.
+- **D.1's, D.8's and D.9's measurements** are in Evidence: the inline orec of `var` bindings and
+  stripes for the rest (D.1), one `GVC` ticked by writing commits (D.8), and §34.4's costs of
+  transactions (D.9), which M7's baseline takes over.
+
+The owner's questions at the close; defaults apply until they are decided:
+
+1. **This record's acceptance**: as built, with the departures in its implementation notes and
+   the amendments made at the merges (default), as for ADR-017 and ADR-018.
+2. **Thin LTO** (Evidence, D.9 "Inlining"). Adopt a thin-LTO release profile now, or keep the
+   profile and let M7's §34.4 baseline first try `#[inline]` on the few heap accessors the reads
+   cross crates for (default). Thin LTO lengthens every release build, and most of its read gain
+   is those accessors.
+3. **The reference executor's clear of a moot wake** (ADR-011 "Fix notes (WS-K4, M5)", owner
+   question 1). Leave `wake_pending` set for a wake from the blocking-service pool, as parallel mode
+   does (recommended; a small slice), or keep the clear (the default until decided).
+4. **The five ambiguities WS-D5's round 2 left open** for M6 and M7 (docs/conformance.md, stage 5's
+   "Rows ambiguous or only partly testable as written").
+
+Follow-ups recorded in the notes, none needed for stage 5:
+- Shared regions never retire (WS-A9.4); WS-A9 takes it up after M5, retiring unreachable shared
+  regions or rebuilding the filter (WS-D5's round 2).
+- Lease records name neither their region nor whether it is shared, and a holder that does not
+  manage a shared region cannot read its id (WS-E6.2).
+- A retried export leaves the reservation armed with a stale tag and origin until the next export
+  re-arms it (WS-X1.2; M6).
+- The shared epoch's flush is still missing at `establish_local_grant` (WS-A9.4; M6).

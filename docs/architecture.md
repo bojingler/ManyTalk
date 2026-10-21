@@ -612,7 +612,9 @@ in `var` bindings and a striped orec table for every other shared location but `
 cells, as the stripe measurement before the first slice decided; and, through a revision of the
 Foundation's §18.1 (D33), which exceptions cross the abort boundary: every exception that no handler
 inside accepts but a `Warning` or `Notification`, which stays inside unless a handler there forwards
-it. Where the paragraphs below differ from it, ADR-019 is the newer proposal.
+it. Where the paragraphs below differ from it, ADR-019 is the newer proposal. M5's streams built it,
+and M5 closed on 2026-10-21 with every stage-5 row passing under both executors (ADR-019
+"Verification at M5's close"); the record awaits the owner's acceptance review.
 
 **Slice M5.0 (ADR-019 A, built 2026-10-20; "Implementation notes (M5.0)").** The vocabulary every
 M5 stream compiles against, behaviour unchanged: the attempt ids, runtime layout version 7 with

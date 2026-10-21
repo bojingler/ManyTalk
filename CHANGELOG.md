@@ -8,6 +8,18 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- **Milestone M5 complete (2026-10-21)**: spec stage 5 under both executors — `Transaction
+  atomic:` with its abort boundary, rollback of owner-only storage and of execution state, internal
+  retry, `afterCommit:` and code changes dooming attempts; TL2 over every shared location inside
+  transactions and out, with strong isolation (`SharedStorage` cells, `var` bindings under an
+  inline orec, region-0 objects and class-side `var` slots under striped orecs); failure export
+  across the boundary with typed reconstruction, `TransactionFailure` and a reserved failure under
+  exhaustion, and §18.1's rule for warnings and notifications; the effect gate; `AccessSuspended`,
+  `awaitAt:` and waits on transaction-local grants; shared regions of ordinary objects; the
+  provisional-attempts view and shared regions in the web tools; the §33.6 examples 16–19; one
+  ticking commit clock kept by measurement (D.8) and §34.4's transaction costs recorded (D.9);
+  every stage-1 to stage-5 conformance row passing in reference mode and over a 1000-seed parallel
+  soak (ADR-019, "Verification at M5's close").
 - M5 slice WS-T2.3, the commit clock and the §34.4 measurements (2026-10-21; ADR-019 D.8, D.9;
   ADR-006 open question 4; §16.3, §34.4): a writing commit's clock is a type parameter of
   `tm::Tx::commit_with` — `tm::Tick`, D.8's default (`wv := GVC.fetch_add(1) + 1`), or `tm::NoTick`
