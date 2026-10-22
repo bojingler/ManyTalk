@@ -469,11 +469,14 @@ impl Interpreter {
         }
     }
 
-    /// A `Resend` frame's re-issue of its send (ADR-011 B.2, B.4; ADR-020 I.5): the send in mode
-    /// `M`, its primitive validating everything again; when the process waited for a
-    /// transaction-local grant as an ordinary waiter registered in a pending count, the
-    /// registration goes once the re-issued operation has its verdict
-    /// ([`after_reissue`](Self::after_reissue)) and stays when it waits again.
+    /// A `Resend` frame's re-issue of its send (ADR-011 B.2, B.4; ADR-020 I.5) for a process
+    /// registered in a pending count (the frame's step re-issues any other send directly): the
+    /// send in mode `M`, its primitive validating everything again; when the process waited for a
+    /// transaction-local grant as an ordinary waiter, the registration goes once the re-issued
+    /// operation has its verdict ([`after_reissue`](Self::after_reissue)) and stays when it waits
+    /// again.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn reissue<M: Mode>(
         &mut self,
         heap: &mut Heap,

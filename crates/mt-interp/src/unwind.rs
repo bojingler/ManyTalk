@@ -274,9 +274,14 @@ impl Interpreter {
                     return Step::Error(VmError::NotRunnable);
                 }
                 let lookup = (!lookup_class.is_null()).then_some(lookup_class);
-                // ADR-020 I.5: the re-issued operation releases its pending registration once it
-                // has its verdict (`local_grants`).
-                self.reissue::<M>(heap, process, selector, arity as usize, lookup)
+                // ADR-020 I.5: a re-issued operation that waited registered in a pending count
+                // releases its registration once it has its verdict (`local_grants`); any other
+                // re-issues its send as before.
+                if process.pending.is_some() {
+                    self.reissue::<M>(heap, process, selector, arity as usize, lookup)
+                } else {
+                    self.send_in::<M>(heap, process, selector, arity as usize, lookup)
+                }
             }
             NativeKind::FaultScope => {
                 // The block of `faultInject` completed: the drop hook removes the governor; the

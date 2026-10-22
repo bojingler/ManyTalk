@@ -2619,6 +2619,28 @@ region's footprint, and flushes the parked caches otherwise.
 - Unit tests cover the family's verdicts, every decider, the counts' age order, the sequential
   regrant rule and the barrier's hand-over to the mode.
 
-**Verification.** ⟨A10.1-VERIFICATION⟩
+**Verification**, on the merge with main 5981a02:
 
-**Costs.** ⟨A10.1-COSTS⟩
+- `scripts/check.sh` is green.
+- Both executors run 1179 SUnit tests, 1081 passing and 98 skipped, every outcome the base's
+  (5981a02, release builds, compared test by test); the fault-injection build passes 1117 (62
+  skipped) under both. The kernel image is byte-identical to the base's.
+- The transaction, shared-access and borrowing packages pass over reference seeds 1..300 as the
+  base does (44 passing, 1 skipping), and with `Conformance-TransactionLocal` over 100 parallel
+  seeds, none failing.
+- `tx_grants` (18 tests) passes under `MANYTALK_GC_STRESS=7`, its 16 grant legs under
+  `MANYTALK_GC_STRESS=1`, and 100 runs in a row. `tm_support` now honours the variable, and the
+  legs read the oops they check afresh after every evaluation, since the collector moves them.
+
+**Costs**, release builds of the base (5981a02) and the slice, alternating, medians of five runs.
+The machine was below 5 % before each set, though `tx_costs` marked its sections for other agents'
+work between its runs (5–21 %).
+
+- The `Plain` benchmark (`bench.st`, the barrier's cache-hit path): 3 303 ms on the base, 3 266 ms
+  on the slice (an earlier set: 3 317 and 3 293).
+- `tx_costs`' `SharedStorage` read: 2 000 000 reads inside transactions take 510 ms on the base and
+  508 ms on the slice. The ordinary read takes 241.5 ns and 234.0 ns, so the derived added cost
+  (12.5 ns, 19.0 ns) grows only because the ordinary read got faster.
+- The empty transaction: 990–1 005 ns on the base, 1 020–1 037 ns on the slice. The slice's first
+  commit measures 1 000–1 017 ns against its own base b2c5b9e's 1 010–1 017 ns, so the difference
+  comes with the merge's code placement, not from the slice's paths.
