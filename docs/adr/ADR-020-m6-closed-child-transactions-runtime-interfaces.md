@@ -4167,8 +4167,9 @@ Departures from Q:
    hits the cache; G.5's bodies make no check at all.
 2. **How often candidates park at a preceding grant is given by construction, not counted**:
    `parks` makes every member read its predecessor's lent slot, so under the window every member
-   that starts before its predecessor's establishment parks once. How long the parks cost is the
-   measured difference against members denied at once by a later position's grant.
+   that starts before its predecessor's establishment parks once. What the parks cost is measured
+   as what the window adds to those members beyond what it adds to members denied at once by a
+   later position's grant: 15 µs a member on one worker, 18 µs on 15.
 3. **A doom is timed in milliseconds.** Changing a retained read from outside a transaction takes
    an ordinary task, whose delay needs `SystemClock`, which the in-process session does not wire;
    so the doom runs through `manytalk run`, and its own cost is within the runs' spread.
@@ -4184,13 +4185,16 @@ evidence in part 1's profiles and in `RESULTS.md`:
   1.5 µs of the owner's time a member on 4 workers, 4.0 µs on 15) on locks every worker's members
   take — the chunk table's mutex (the members' `end_attempt` at their hand-in, chunk refills,
   `Heap::commit_attempt`'s `publish_tlab`, a second acquisition before the relabel's, which reads
-  no chunk's top),
-  the open-label map (`worker_with_open`, `open_label`), the ledger's lock (`invocation_pid`, the
-  establishment's ledger step, the members' settlement), the world's family map
-  (`World::family`), the family's slot lock and the scheduler's queues (waking a sleeping
-  worker). Lock waits are 9 to 10 % of the workers' samples on 15 workers (10 µs and 1 µs bodies).
-  Q.2's first lever, a head establishing itself, takes the owner out of the path; short of it,
-  the owner's and the hand-in's locks are where the time goes.
+  no chunk's top), the open-label map (`worker_with_open`, `open_label`), the ledger's lock
+  (`invocation_pid`, the establishment's ledger step, the members' settlement), the world's
+  family map (`World::family`), the family's slot lock and the scheduler's queues (waking a
+  sleeping worker). Lock waits are 9 to 10 % of the workers' samples on 15 workers (10 µs and
+  1 µs bodies). Q.2's first lever, a head establishing itself, takes the owner out of the path;
+  short of it, the owner's and the hand-in's locks are where the time goes.
+- *A head reads D under the delta lock at every read* its own redo does not answer
+  (`Tx::view_value`): uncontended on one worker, part of a base read's 15 ns over an outer
+  attempt's (the read path's table), but a lock the owner's establishments take too; Q.2's
+  second lever, a delta published as an immutable snapshot, removes it.
 - *The `#childEstablished` arrival's pass trace* reads the clock (`Instant::elapsed` in
   `Scheduler::pass_unscripted`) at every pass of an unscripted checkpoint in parallel mode: 16 of
   the owner's 655 samples, and members pass `#callbackStarted` and `#childCompleted` too.
@@ -4210,3 +4214,16 @@ For the slices after it:
 - **M7's §34.4 baseline:** `family_costs` is M6's part of it, beside ADR-019's `tx_costs`,
   `tm_costs` and `commit_clock`. Q.2's levers wait for the owner's target (D35, question 7); the
   bottlenecks above are the candidates should the target ask for more than the owner gives.
+
+**Verification.** Part 1, before its commit: `mt-heap`'s tests in release and under
+`MANYTALK_GC_STRESS` 1 and 7, `tx_families` in release and under `MANYTALK_GC_STRESS=7`, the
+transaction classes (`--filter Transaction --filter Conformance-ClosedChildren --filter
+Conformance-TransactionLocal`, 268 tests: 254 passing, 14 skipped) under `MANYTALK_GC_STRESS=17` in
+a debug build under both executors, and `scripts/check.sh`. Merged with main 480145b (WS-C7.2,
+corpus and documentation only), everything ran again on the merged tree: `scripts/check.sh` is
+green; both executors run 1 263 tests, 1 219 passing and 44 skipped, main's counts; the
+fault-injection build passes all 1 263 under each; `tx_families`, `tx_rows`, `tx_stress`,
+`tx_grants` and `family_model` pass in release, and `tx_families` under `MANYTALK_GC_STRESS=7`;
+the transaction classes (269 tests, 255 passing, 14 skipped) pass over parallel seeds 1..100 and
+under `MANYTALK_GC_STRESS=17` in a debug build under both executors, the parallel run with
+`--timeout 120`.
