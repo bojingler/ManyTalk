@@ -23,7 +23,14 @@ the abort boundary of `Transaction atomic:` (§18–19): typed reconstruction wi
 payload (16), an explicit omission (17), a value payload refused for the discarded identity it
 embeds (18) and a descriptive delivery under a domain tag (19). They run on round 1's
 transactions — the failure export of WS-X1.1 and the boundary's rule of WS-T1.3 — and none waits
-for WS-X1.2.
+for WS-X1.2. M6's corpus stream (WS-C7.1, ADR-020 R.1–R.2, S) adds the closed-child examples over
+transaction-compatible collections inside `Transaction atomic:`: example 3's insertion rolled back
+with its failed child, whether the failure aborts the transaction or the parent recovers (4);
+`TreeBuilder`'s construction discarded with a descendant's unhandled failure, under default leases
+and into another region through explicit leases (15, R-4.22.11-02's transactional rollback); and
+§20.13's counterexample, transaction order being no authority, with its scheduling qualification
+and the remedy of sequential lending (26). Examples 24 and 25 (WS-C7.2) need members that run
+ahead of their predecessors' establishment (M6b).
 
 The examples use the same capture, ownership, cancellation and reflection rules as application code.
 The narratives show the corpus as it runs today. ADR-012 is applied: once-assigned temporaries
@@ -46,7 +53,7 @@ is refused, what the compiler and the runtime say about it, and the three forms 
 | 1 | [Why storing a child-private allocation into a borrowed parent structure may fail](01-private-node-in-borrowed-slot.md) | 4 | M4 | executable (`Example01PrivateNodeInBorrowedSlot`, under private allocation) |
 | 2 | [How an explicit allocation lease permits ordinary graph growth](02-allocation-lease-growth.md) | 4 | M4 | executable (`Example02AllocationLeaseGrowth`) |
 | 3 | [Why ordinary child failure does not undo an inserted node](03-failure-keeps-inserted-node.md) | 4 | M4 | executable (`Example03FailureKeepsInsertedNode`) |
-| 4 | How the corresponding transactional operation rolls back | 6 | M6 | planned |
+| 4 | [How the corresponding transactional operation rolls back](04-transaction-discards-inserted-node.md) | 6 | M6 | executable (`Example04TransactionDiscardsInsertedNode`) |
 | 5 | [How `awaitOutcome` handles producer cancellation as data while preserving observer cancellation](05-await-outcome.md) | 2 | M2 | executable (`Example05AwaitOutcome`) |
 | 6 | [An actor wait cycle and at least one non-reentrant asynchronous composition avoiding it](06-actor-wait-cycle.md) | 3 | M3 | executable (`Example06ActorWaitCycle`) |
 | 7 | [A value-version workflow that constructs replacements without changing existing values](07-value-versions.md) | 1 | M1 | executable (`Example07ValueVersions`) |
@@ -57,7 +64,7 @@ is refused, what the compiler and the runtime say about it, and the three forms 
 | 12 | [Recursive graph construction through descendant allocation leases](12-recursive-construction.md) | 4 | M4 | executable (`Example12RecursiveConstruction`, the pattern `TreeBuilder`, R-4.22.11-02) |
 | 13 | *Withdrawn (revision of 2026-10-19): allocation redelegation has no depth bound* | — | — | withdrawn |
 | 14 | [Ordinary recursive-construction failure preserving partial progress](14-partial-progress.md) | 4 | M4 | executable (`Example14PartialProgress`) |
-| 15 | Transactional recursive-construction failure discarding the corresponding allocation graph | 6 | M6 | planned |
+| 15 | [Transactional recursive-construction failure discarding the corresponding allocation graph](15-transactional-rollback.md) | 6 | M6 | executable (`Example15TransactionalRollback`, R-4.22.11-02's transactional rollback) |
 | 16 | [A domain-specific exception retaining its class and supported payload through typed reconstruction](16-domain-exception-typed-reconstruction.md) | 5 | M5 | executable (`Example16DomainExceptionKeepsItsClass`) |
 | 17 | [Explicit omission of a working object without retaining a hidden reference](17-omitted-working-object.md) | 5 | M5 | executable (`Example17OmittedWorkingObject`) |
 | 18 | [Rejection of a discarded identity embedded inside an otherwise valid value payload](18-discarded-identity-in-value.md) | 5 | M5 | executable (`Example18DiscardedIdentityInValue`) |
@@ -68,7 +75,7 @@ is refused, what the compiler and the runtime say about it, and the three forms 
 | 23 | [Partitioned initialization of an ancestor-created indexed object through temporary fresh-storage footprints](23-partitioned-initialization.md) | 4 | M4 | executable (`Example23PartitionedInitialization`, with §4.23.9's required example, R-4.23.9-01) |
 | 24 | A later transactional candidate failure delayed by predecessor validation | 6 | M6 | planned |
 | 25 | Ordered aggregation with schedule-dependent failure membership | 6 | M6 | planned |
-| 26 | The transaction-order/access-authority counterexample in §20.13 | 6 | M6 | planned |
+| 26 | [The transaction-order/access-authority counterexample in §20.13](26-transaction-order-is-not-authority.md) | 6 | M6 | executable (`Example26TransactionOrderIsNotAuthority`, fixture `ExampleTwoSlotStorage`) |
 | 27 | *Withdrawn (revision of 2026-10-19): allocation redelegation has no depth bound* | — | — | withdrawn |
 | 28 | *Withdrawn (revision of 2026-10-19): allocation redelegation has no depth bound* | — | — | withdrawn |
 | 29 | [Minimal safe failure delivery and authority return under allocator exhaustion](29-minimal-failure-under-exhaustion.md) | 4 | M4 | executable (`Example29MinimalFailureUnderExhaustion`; needs `--features fault-injection`) |

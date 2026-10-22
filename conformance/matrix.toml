@@ -2330,8 +2330,8 @@ group = "programming-model"
 text = "How the corresponding transactional operation rolls back"
 source = "spec/foundation_specification.md:8209"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example04TransactionDiscardsInsertedNode>>testAHandledFailureDiscardsOnlyTheFailedChild", "Examples-ProgrammingModel.Example04TransactionDiscardsInsertedNode>>testTheAbortTakesTheInsertedNodeWithIt"]
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-05"
@@ -2430,8 +2430,8 @@ group = "programming-model"
 text = "Transactional recursive-construction failure discarding the corresponding allocation graph"
 source = "spec/foundation_specification.md:8225"
 stage = 6
-tests = ["Examples-ProgrammingModel.Example15TransactionalRollback>>testAFailedDescendantAbortsTheTransactionAndItsGraph"]
-status = "planned"
+tests = ["Examples-ProgrammingModel.Example15TransactionalRollback>>testAFailedDescendantAbortsTheConstructionIntoAnotherRegion", "Examples-ProgrammingModel.Example15TransactionalRollback>>testAFailedDescendantAbortsTheTransactionAndItsGraph"]
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-16"
@@ -2529,8 +2529,8 @@ group = "programming-model"
 text = "The transaction-order/access-authority counterexample in §20.13"
 source = "spec/foundation_specification.md:8236"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example26TransactionOrderIsNotAuthority>>testAReturnedGrantNoLongerExcludes", "Examples-ProgrammingModel.Example26TransactionOrderIsNotAuthority>>testSequentialLendingGivesEachChildTheSlotInTurn", "Examples-ProgrammingModel.Example26TransactionOrderIsNotAuthority>>testTheLaterChildsGrantDeniesTheEarlierChild"]
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-27"
@@ -2622,9 +2622,9 @@ group = "normative-examples"
 text = "Required recursive corpus pattern: TreeBuilder under default allocation leases without an allocation plan; the same construction into another region through an explicit root lease and explicit descendant requests; ordinary partial progress; transactional rollback"
 source = "spec/foundation_specification.md:2566"
 stage = 6
-tests = ["Examples-ProgrammingModel.Example12RecursiveConstruction>>testATreeIsBuiltIntoAnotherRegionThroughExplicitLeases", "Examples-ProgrammingModel.Example12RecursiveConstruction>>testATreeIsBuiltThroughDescendantLeases", "Examples-ProgrammingModel.Example14PartialProgress>>testAFailedBuilderLeavesWhatItInstalled", "Examples-ProgrammingModel.Example15TransactionalRollback>>testAFailedDescendantAbortsTheTransactionAndItsGraph"]
-status = "planned"
-notes = "Planned from slice M6.0 (ADR-020 A.7, R.2; D35, stream default 15). The two Example12RecursiveConstruction tests pass the first two legs (default leases; another region through explicit leases), but neither fails nor runs in a transaction; M6.0 links E-33.6-14's test for ordinary partial progress after failure and a skipping skeleton of E-33.6-15's (Example15TransactionalRollback) for the transactional rollback. The skeleton keeps the row planned at every ingest (a skipped test never counts as passing) until WS-C7.1 fills it; no re-staging."
+tests = ["Examples-ProgrammingModel.Example12RecursiveConstruction>>testATreeIsBuiltIntoAnotherRegionThroughExplicitLeases", "Examples-ProgrammingModel.Example12RecursiveConstruction>>testATreeIsBuiltThroughDescendantLeases", "Examples-ProgrammingModel.Example14PartialProgress>>testAFailedBuilderLeavesWhatItInstalled", "Examples-ProgrammingModel.Example15TransactionalRollback>>testAFailedDescendantAbortsTheConstructionIntoAnotherRegion", "Examples-ProgrammingModel.Example15TransactionalRollback>>testAFailedDescendantAbortsTheTransactionAndItsGraph"]
+status = "passing"
+notes = "Planned from slice M6.0 (ADR-020 A.7, R.2; D35, stream default 15) until WS-C7.1 filled E-33.6-15's skeleton; no re-staging. The two Example12RecursiveConstruction tests pass the first two legs (default leases; another region through explicit leases), neither failing nor running in a transaction. The row's text 'ordinary partial progress; transactional rollback' is met by what the other three assert: Example14PartialProgress that a failed builder's installed nodes stay in the owner's graph after every lease returned (E-33.6-14), and Example15TransactionalRollback's two tests that a descendant's unhandled failure inside Transaction atomic: aborts the transaction with nothing of the tree surviving, for the construction under default leases and for the one into another region through explicit leases (E-33.6-15; the second test is WS-C7.1's addition)."
 
 [[requirement]]
 id = "R-4.23.9-01"

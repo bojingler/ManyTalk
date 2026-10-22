@@ -57,7 +57,9 @@ holder payloads.           "#(#holder #root #a #b #b1 #c)"
 ```
 
 The successful builders' nodes, and the failed builder's own: `#b` with `#b1`, without `#b2` and
-`#b3`. Failure rolls nothing back; unreachable allocations are reclaimed as usual.
+`#b3`. Failure rolls nothing back; unreachable allocations are reclaimed as usual. Inside a
+transaction a failed builder's subtree is discarded with it instead
+([example 15](15-transactional-rollback.md)).
 
 ## About the wait
 

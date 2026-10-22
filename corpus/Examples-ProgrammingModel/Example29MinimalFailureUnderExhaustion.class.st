@@ -21,9 +21,15 @@ reporting a failure must not lose the failure, block settlement or keep authorit
 - the nodes the child installed stay in the owner's graph, and the owner reaches them after the
   return (§4.21.8: failure rolls nothing back).
 
-The transactional half of row 3 — a closed child transaction's failure export under exhaustion
-— is stage 5's. Without the cargo feature the test skips before its scope opens, so nothing is
-admitted in an image that cannot inject. See
+This example is row 3's ordinary half. Its transactional halves are conformance tests, not
+examples (Conformance-Exhaustion's ConformanceTransactionExhaustionTest, X-27.6.10-03 and
+F-34.3-184): the export of a failure crossing Transaction atomic:'s abort boundary under
+exhaustion is stage 5's (ADR-019 L.7), and a closed child transaction's — an atomicNested:
+layer's, whose reservation is delivered in the enclosing attempt, and a transaction-compatible
+collection's member's, whose aggregate entry is a minimal record while its contribution is
+discarded and its grants return — is stage 6's, the legs M6 added (ADR-020 F.5, F.6, R.3).
+Without the cargo feature the test skips before its scope opens, so nothing is admitted in an
+image that cannot inject. See
 docs/programming-model/29-minimal-failure-under-exhaustion.md."
 Class {
 	#name : #Example29MinimalFailureUnderExhaustion,

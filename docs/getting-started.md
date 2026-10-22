@@ -415,7 +415,8 @@ initialization with temporary footprints; `Kernel-Tests/TaskScopeTest` and
 ## 9. Transactions
 
 `Transaction atomic: [ ... ]` runs its block as one atomic, isolated transaction (milestone M5,
-ADR-019; §16–19): its writes become visible all at once when the block returns, or not at all.
+ADR-019; §16–19; its closed child transactions milestone M6, ADR-020, §20): its writes become
+visible all at once when the block returns, or not at all.
 Run the snippets as in section 8.
 
 **A first transaction.** Writes to shared storage inside the block wait in the transaction and
@@ -520,14 +521,80 @@ workers do: [ :each | each value ].
 The class comment of `SharedRegion` lists who may do what; `Kernel-Tests/SharedRegionTest` covers
 it.
 
+**Closed children: `atomicNested:`.** Inside a transaction a nested `Transaction atomic:` is
+flattened: its block runs in place, its writes are the enclosing attempt's, and an exception
+crossing it keeps its identity (§20.1). `Transaction atomicNested:` is a closed child transaction
+instead (milestone M6, ADR-020; §20.14): when its block completes its writes merge into the
+enclosing transaction, still unpublished until the outer commit; when an exception escapes the
+block, its writes are discarded and the enclosing transaction's handlers receive a
+reconstruction, recover and commit:
+
+```smalltalk
+| ledger audit flat |
+ledger := SharedStorage size: 1 initial: 0.
+audit := SharedStorage size: 2 initial: #none.
+Transaction atomic: [
+    ledger at: 1 put: 100.
+    [ Transaction atomicNested: [
+        audit at: 1 put: #recorded.
+        Error signal: 'the audit fails' ] ]
+        on: Error
+        do: [ :e | audit at: 2 put: e messageText ] ].
+flat := SharedStorage size: 1 initial: #none.
+Transaction atomic: [
+    [ Transaction atomic: [
+        flat at: 1 put: #recorded.
+        Error signal: 'the audit fails' ] ]
+        on: Error
+        do: [ :e | e return: nil ] ].
+{ ledger at: 1. audit at: 1. audit at: 2. flat at: 1 }
+"#(100 #none 'the audit fails' #recorded)"
+```
+
+The layer's `#recorded` is gone and the handler's recovery committed; the flattened block's write
+stayed. Outside a transaction `atomicNested:` behaves as `atomic:`.
+
+**Parallel collections inside a transaction.** `parallelCollect:`, `parallelDo:` and the
+reductions run inside `Transaction atomic:` too: every callback is a closed child transaction,
+and the transaction establishes their outcomes in input order — a success merges, a failure
+takes everything its callback did with it (§20.1–20.4):
+
+```smalltalk
+| cells |
+cells := SharedStorage size: 3 initial: 0.
+{ Transaction atomic: [
+    [ #(1 2 3) parallelCollect: [ :i |
+        cells at: i put: i * 10.
+        i = 3 ifTrue: [ Error signal: 'the third fails' ].
+        i ] ]
+        on: CollectionFailure
+        do: [ :failure | failure return: failure positions ] ].
+  cells at: 1. cells at: 2. cells at: 3 }
+"#(#(3) 10 20 0)"
+```
+
+The handler inside the transaction recovers, and the commit publishes what callbacks 1 and 2
+wrote; callback 3's write never becomes visible. Without the handler the transaction aborts, and
+none of it does. A plan's borrows and allocation leases become transaction-local grants, held for
+the transaction and returned at each callback's establishment. `parallelCollectTransfer:` and task
+scopes stay refused inside a transaction (§11.9.6, §10.6). Two things to know: the callbacks run
+one after another in input order today (M6a), and a later callback's failure is established only
+after every earlier callback's outcome, so a transaction-compatible collection gives no early
+failure response for long-running or irregular work (§20.12.3; the class comment of `Collection`).
+The programming-model examples 4, 15 and 26 ([programming-model/](programming-model/README.md))
+roll back an inserted node and a recursive construction, and show why transaction order is no
+access authority (§20.13); `Kernel-Tests/NestedTransactionTest` and `TransactionalCollectionTest`
+cover the protocol.
+
 ## 10. Not yet available
 
-- Closed child transactions, `atomicNested:` and transactional parallel collections arrive with
-  milestone M6; see [roadmap.md](roadmap.md). Since slice WS-T2.2 a transaction reads and writes `var` class
-  variables and class-side `var` slots as it reads and writes a `SharedStorage`'s cells. The web server's
-  listener and the system services (`Transcript`, `SystemChangeNotifier`) are actors since M3,
-  the connections stay tasks; the browser is view-only (editing, the inspector and the debugger
-  arrive with M7).
+- Inside a transaction a parallel collection's callbacks run one after another in input order
+  (M6a); running later callbacks ahead of their predecessors' establishment, and the examples 24
+  and 25 that need it, are M6's round 2 (M6b); see [roadmap.md](roadmap.md).
+- Since slice WS-T2.2 a transaction reads and writes `var` class variables and class-side `var`
+  slots as it reads and writes a `SharedStorage`'s cells. The web server's listener and the system
+  services (`Transcript`, `SystemChangeNotifier`) are actors since M3, the connections stay tasks;
+  the browser is view-only (editing, the inspector and the debugger arrive with M7).
 
 ## 11. Where to look next
 

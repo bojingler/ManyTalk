@@ -95,4 +95,5 @@ test checks the same tree, and that every explicit lease has returned.
 Recursive construction needs no ownership transfer at any level and, under the default leases, no
 allocation plan: destination ownership exists from allocation on, and authority flows down the
 lease tree and back up by consolidation. Example 14 shows an ordinary failure keeping what the
-builders installed; example 15 (M6) the transactional rollback of the same construction.
+builders installed; [example 15](15-transactional-rollback.md) the transactional rollback of the
+same construction, under default leases and into another region through explicit leases.

@@ -3217,3 +3217,110 @@ Departure 7 stays open for WS-F4.2: a nested plan beneath a grant the transactio
 over a footprint an ordinary waiter waits for, dooms the transaction. The whole-outer retry
 returns the grant, so the waiter performs first and progress holds (I.5), at the cost of a retry
 that an exemption for establishments beneath the transaction's own grant would avoid.
+
+## Implementation notes (WS-C7.1: examples 4, 15 and 26, 2026-10-22)
+
+S's C7.1 over WS-F4.1's members, WS-X2.1's failures and WS-A10.2's plan grants, on main 31c3341.
+Corpus and documentation only: every example ran on the runtime as merged, and no runtime gap
+was met.
+
+**The examples** (`Examples-ProgrammingModel`, R.1; each with its narrative in
+`docs/programming-model/` and its line in that directory's README):
+- **4, `Example04TransactionDiscardsInsertedNode`** (E-33.6-04). Example 3's insertion inside
+  `Transaction atomic:`: a `parallelCollect:` of three callbacks under `(BorrowRequest
+  exclusiveEach: slots) , (AllocationRequest into: region named: #growth)`, each inserting a node
+  into its lent slot; the third logs, fails and logs its cleanup in an `ensure:` block. Unhandled,
+  the transaction aborts: no node is left, the siblings' neither, no log entry, and a
+  `TransactionFailure` tagged `#CollectionFailure` reaches the handler outside (the aggregate has
+  no escape schema, §19.8). Handled inside, the handler already finds slot 3 empty (D.4: the
+  discard precedes the delivery), and the commit publishes the siblings' nodes only. The cleanup
+  runs in both (a checkpoint note) and its writes go (§20.4). The contrast with example 3 is a
+  table in the narrative and a paragraph in the class comment.
+- **15, `Example15TransactionalRollback`** (E-33.6-15, R-4.22.11-02) fills M6.0's skeleton.
+  `build:` and `build:allocating:` are `TreeBuilder`'s two constructions with two statements
+  added: each builder notes its node (a checkpoint arrival), and `#b2`'s builder then fails. The
+  plan is `#root` (`#a` (`#a1`, `#a2`), `#b` (`#b1`, `#b2` (`#b21`, `#b22`))). No level handles
+  the failure, so both kinds of §4.22.9's discard occur on the way out — `#b2`'s own allocations,
+  and the successes merged into `#b2` and then into `#b` — and the abort takes `#a`'s subtree.
+  The first test builds under default leases in the owner's region, the result meant for a holder
+  node the region held before: the holder is unchanged, also after a collection of the heap, the
+  notes show the seven nodes built, and no transaction-local grant is left. The second test is the
+  construction into another region through explicit leases (S: "if it runs inside a transaction
+  now"; it does): a one-position `parallelCollect:` grants the root lease, the builders the
+  descendant ones, and every explicit lease has returned afterwards.
+- **26, `Example26TransactionOrderIsNotAuthority`** (E-33.6-26), over its own fixture
+  `ExampleTwoSlotStorage` (`new`, `storage`, `slotFootprints`, `disjointPlan`, `sequentialPlan`).
+  Three tests: §20.13.2's counterexample, the conformance test's body verbatim (`answers =
+  #(#denied #updated)`, `(storage at: 2) = 99`, both grants accepted at the admission, none
+  withheld); §20.13.3's qualification inside a transaction — C0 writes slot 1, its grant returns
+  at its establishment, and C1 then reads 7 from it —; and the remedy, slot 2 lent sequentially:
+  C0 reads it, C1 writes it.
+
+**Comments and documentation.** `Transaction`'s class comment is rewritten (S): the protocol,
+`atomic:` with flattened nesting, `atomicNested:` as a closed child (outer and pass below a layer
+included), the transaction-compatible collections and what stays refused, effects, shared state
+and what is built. `Collection`'s class comment gains the parallel protocol, its staging (M6a's
+serial members, M6b's ahead execution) and §20.12.3's latency consequence (F.7), with a pointer
+from `Kernel-Structured`'s package comment. `Example29MinimalFailureUnderExhaustion`'s comment and
+narrative now say that the transactional halves of §27.6.10's row 3 are conformance tests: the
+outer boundary's stage 5's, a closed child's stage 6's (R.3). getting-started's section 9 gains
+closed children, `atomicNested:` against a flattened `atomic:`, and a collection inside a
+transaction, each snippet run under both executors; section 10 names M6b. The package comments of
+`Examples-ProgrammingModel` and `Kernel-Transactions`, corpus/README, docs/conformance.md's stage-6
+rows, the roadmap, architecture, README and CHANGELOG follow.
+
+**Matrix and plan.** `conformance_sync.py --sync` linked the new tests: E-33.6-04 (2), E-33.6-15
+(2), E-33.6-26 (3), R-4.22.11-02 (5). The examples' runs — the package over reference seeds 1..300
+and parallel seeds 1..30, `--coverage` — were ingested with `--require-mode reference,parallel`:
+the four rows went to `passing`, no other row changed, and `docs/coverage.md` was rewritten. The
+stage-6 plan's four entries settle their `blocked_by` on the facilities the tests rest on, and
+their assertions and ambiguities describe the tests as written. R-4.22.11-02's note says how its
+tests meet "ordinary partial progress; transactional rollback" (R.2).
+
+Departures:
+1. **R-4.22.11-02 lists five tests**, not four: example 15's second test is the transactional
+   rollback of the row's second construction, so it claims the row too. `tools/tests/
+   test_stage_plan.py` pins the row `passing` with five tests and the two unlinked example rows
+   that are left (WS-C7.2's).
+2. **Example 26's own fixture** (the plan's ambiguity entry records the choice). The example
+   depends on no conformance package, and its fixture is part of what it documents.
+   `ExampleTwoSlotStorage` is built as `ConformanceAuthorityPlanFixture` is, two slots of a shared
+   region's Array, and adds `sequentialPlan`.
+3. **Example 15's builders are `TreeBuilder`'s constructions with a note and a failure added**:
+   `TreeBuilder` itself never fails. "The region holds nothing new" is observed as nothing
+   reachable from the owner's holder, the notes, no transaction-local grant and the explicit lease
+   count: the corpus has no census of a region's objects, and the chunks' discard (H.5) is checked
+   by the debug builds' heap assertions under `MANYTALK_GC_STRESS`.
+4. **Example 4 has three callbacks**, R.1 one failing child: the parent's recovery has siblings
+   whose work commits. The failing one is the last, as the failing builders of example 15 are,
+   so that no decision derived from a failure (§20.7) makes the outcome schedule-dependent.
+5. **`Collection`'s parallel protocol has no class comment of its own** (its methods are
+   `Kernel-Structured` extensions): the text went into `Collection`'s class comment, where F.7
+   puts it.
+6. **Stale text fixed beyond S's list**: `SharedRegion`'s class comment still called lending inside
+   a transaction staged; example 3's comment and the narratives of examples 3, 12 and 14 now link
+   examples 4 and 15.
+7. **The ingest covers the examples' runs only**: rows whose tests passed in other slices, such as
+   R-20.13.2-01, stay `planned` until the stage-6 gate ingests every package (R.6).
+
+For the slices after it:
+- **WS-F4.2:** `Collection`'s and `Transaction`'s class comments and getting-started say that members
+  run one after another (M6a); ahead execution changes those sentences, not the latency paragraph.
+  Examples 4, 15 and 26 put their failing members last so that their outcomes hold under ahead
+  execution too; example 26's third test relies on J.3 (a candidate that meets a preceding
+  position's grant waits for its turn) or on D.2's item 3 re-executing it.
+- **WS-C7.2:** examples 24 and 25 add their narratives beside these three; the README of
+  `docs/programming-model/` names them as M6b's.
+
+**Verification.**
+- `scripts/check.sh` is green, `manytalk lint corpus` included (no finding).
+- Both executors: 1243 SUnit tests, 1190 passing and 53 skipped; main had 1237, 1183 and 54. A
+  per-test diff against main's corpus shows only the six new tests and example 15's unskipped
+  one. The fault-injection build: 1234 passing and 9 skipped under both executors (main 1227 and
+  10).
+- `Examples-ProgrammingModel` (43 tests) passes over reference seeds 1..300 and parallel seeds
+  1..30, 42 passing and example 29 skipping without the feature.
+- In a debug build, the three examples' 7 tests pass under `MANYTALK_GC_STRESS=7` under both
+  executors and under `MANYTALK_GC_STRESS=1` under the reference executor, and the whole package
+  under `MANYTALK_GC_STRESS=7` under both.
+- No runtime code changed, so no cost was measured.

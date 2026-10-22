@@ -9,7 +9,31 @@ a subclass has something faster. collect: and select: answer collections of my s
 the contract leaves out lives here: size, isEmpty, notEmpty, anyOne, add:/remove:, the
 conversions, readStream and sorted:. Element equality in includes:, remove:ifAbsent: and
 friends is = (the hashed collections use hash and =; the identity variants identityHash and
-==)."
+==).
+
+The parallel protocol — parallelCollect:, parallelDo:, parallelCollectTransfer:,
+parallelReduceFixed:initial: and parallelReduce:initial:, each with an under: form taking one
+plan (ADR-013) — is Kernel-Structured's, extensions of mine and of ValueSequence (spec §11–12;
+ADR-018 F): every callback invocation is a structured child of the invoking process, and the
+operation settles every child before it answers or delivers one aggregate failure. Outside a
+transaction a failure may cancel the unfinished siblings as soon as it is established, without
+waiting for earlier positions (§20.12.2). Inside Transaction atomic: the collections and the
+reductions are transaction-compatible, parallelCollectTransfer: excepted (§11.9.6): each
+invocation is a closed child transaction, established in logical order — a success merged into
+the transaction, a failure or a cancellation discarded with its allocations, the aggregate
+recoverable inside the transaction (§20.1–20.10; ADR-020 H; Transaction's class comment).
+Members run one after another in logical order since slice WS-F4.1 (M6a, ADR-020 J.1); running
+later members ahead of their predecessors' establishment is M6b's (WS-F4.2).
+
+The consequence for long-running or irregular work (§20.12.3): neither form promises a bounded
+failure-response latency, and a transaction-compatible collection adds a dependency. A later
+invocation's failure is established only once every earlier invocation's outcome has been, so a
+failure that invocation 2 reaches at once is delivered — and cancels its unfinished siblings —
+only after invocation 1 finishes, however long that takes (§20.12.2); with M6a's serial members
+invocation 2 does not even start before invocation 1 is established. A program that wants an
+early failure response from independent work runs it outside the transaction, or splits a long
+invocation into shorter ones; one whose invocations share state that must commit together, or not
+at all, pays for that guarantee with this delay."
 Class {
 	#name : #Collection,
 	#superclass : #Iterable,

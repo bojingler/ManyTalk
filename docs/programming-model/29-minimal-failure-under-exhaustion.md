@@ -53,6 +53,11 @@ entry reason.               "#encodingExhaustion"
 parent payloads.            "#(#parent 1 2 3)"
 ```
 
-The transactional half of §27.6.10's row 3 — a closed child transaction's failure export under
-exhaustion — is stage 5's. Without the hook the test skips before its scope opens, so nothing
-is admitted in an image that cannot inject.
+This example is the ordinary half of §27.6.10's row 3. Its transactional halves are conformance
+tests (`Conformance-Exhaustion.ConformanceTransactionExhaustionTest`, X-27.6.10-03 and
+F-34.3-184): a failure crossing the abort boundary of `Transaction atomic:` under exhaustion is
+stage 5's (ADR-019 L.7), and a closed child transaction's is stage 6's — an `atomicNested:`
+layer's, whose reservation is delivered in the enclosing attempt, and a transaction-compatible
+collection's member's, whose aggregate entry is a minimal record while its contribution is
+discarded and its grants return (ADR-020 F.5, F.6, R.3). Without the hook the test skips before
+its scope opens, so nothing is admitted in an image that cannot inject.
