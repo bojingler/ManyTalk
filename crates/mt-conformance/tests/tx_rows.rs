@@ -40,13 +40,14 @@
 //! test is `ConformanceWitnessTest >> testMixedVersionsAreRejected`:
 //! `members_never_see_mixed_versions` boots the same image and runs
 //! `ConformanceMixedVersionProbe runUnscripted:` (`corpus/Conformance-ClosedChildren`) — a writer
-//! task moving a pair of cells together while transactions of four closed-child members each read
-//! the pair — under the reference executor (seeded) and a four-worker parallel executor over 64
-//! seeds, and expects no member to observe the pair from two committed states. WS-D6's round 1
-//! wrote it against slice M6.0's vocabulary; it records itself skipped ([`MIXED_VERSIONS_NEEDS`])
-//! until WS-T4.1 (the family's view and the members' extensions) and WS-F4.1 (members) have
-//! merged, and the matrix links it beside the corpus test (`docs/conformance.md` "Stage 6
-//! plan").
+//! task moving a pair of cells together, a bounded number of times, while transactions of four
+//! closed-child members each read the pair — under the reference executor (seeded) and a
+//! four-worker parallel executor over 64 seeds, and expects no member to observe the pair from two
+//! committed states. WS-D6's round 1
+//! wrote it against slice M6.0's vocabulary; it recorded itself skipped
+//! ([`MIXED_VERSIONS_NEEDS`]) until WS-T4.1 (the family's view and the members' extensions) and
+//! WS-F4.1 (members) had merged — since WS-F4.1 it runs —, and the matrix links it beside the
+//! corpus test (`docs/conformance.md` "Stage 6 plan").
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -77,9 +78,10 @@ const MODULE: &str = "tx_rows";
 const NEEDS: Option<&str> = None;
 
 /// The slices of ADR-020 S that F-34.3-059's companion waits for, as `self skip:` names them in
-/// the corpus; `None` once they have all merged: WS-T4.1 (the family's view, the members' read
-/// versions and extensions) and WS-F4.1 (members of transaction-compatible collections).
-const MIXED_VERSIONS_NEEDS: Option<&str> = Some("needs WS-T4.1, WS-F4.1 (ADR-020 S)");
+/// the corpus; `None` once they have all merged — as they have: WS-T4.1 (the family's view, the
+/// members' read versions and extensions) and WS-F4.1 (members of transaction-compatible
+/// collections).
+const MIXED_VERSIONS_NEEDS: Option<&str> = None;
 
 /// The transactions one run of `ConformanceMixedVersionProbe runUnscripted:` makes, each of four
 /// members against the writer task.
@@ -511,7 +513,7 @@ fn mixed_versions(executors: Executors, seed: u64) {
 /// `parallelCollect:` read a pair of cells that another task moves together, one transaction per
 /// step, and none observes the pair torn — a read whose version exceeds a member's read version
 /// extends its view, and the extension revalidates every read the view depends on. Skipped, with
-/// the slices it needs, until they have merged ([`MIXED_VERSIONS_NEEDS`]).
+/// the slices it needs, while one has not merged ([`MIXED_VERSIONS_NEEDS`]: none since WS-F4.1).
 #[test]
 fn members_never_see_mixed_versions() {
     let row = RowTest::new(MODULE, "members_never_see_mixed_versions");

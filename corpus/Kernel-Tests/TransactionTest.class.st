@@ -899,10 +899,13 @@ TransactionTest >> testEffectsWithoutATransactionalVariantAreRefused [
 	effect and whatever the state, a primitive of every category without a transactional
 	variant — a finished future's value and its state, a finished task's cancel, a clock read,
 	a sleep, a future's creation, region creation, shared-storage creation, a structural resize,
-	code modification and evaluation — with TransactionEffectError, and a parallel collection
-	naming its staging; handled inside, the refusals let the transaction commit. Diagnostics and
-	the process's own state run. Afterwards nothing was done: the global is unbound, the Array
-	keeps its size, the task is completed, the code-modification epoch unchanged."
+	code modification and evaluation — with TransactionEffectError; handled inside, the refusals
+	let the transaction commit. Diagnostics and the process's own state run. Since stage 6
+	(ADR-020 H.1, H.7, R.3; slice WS-F4.1) a parallel collection is transaction-compatible and
+	answers its results, while a transfer collection — its empty input included — and a task
+	scope stay refused, naming §11.9.6 and §10.6. Afterwards nothing was done: the global is
+	unbound, the Array keeps its size, the task is completed, the code-modification epoch
+	unchanged."
 	| done task array epoch refusals staged |
 	done := [ 3 ] future.
 	done value.
@@ -929,8 +932,14 @@ TransactionTest >> testEffectsWithoutATransactionalVariantAreRefused [
 		assert: #(#TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #ok #ok #ok)
 		equals: refusals.
 	staged := Transaction atomic: [
-		[ #(1 2) parallelCollect: [ :x | x ] ] on: TransactionEffectError do: [ :e | e return: e messageText ] ].
-	self assert: (staged includesSubstring: 'stage 6').
+		{ [ #(1 2) parallelCollectTransfer: [ :x | x ] ] on: TransactionEffectError do: [ :e | e return: e messageText ].
+		  [ #() parallelCollectTransfer: [ :x | x ] ] on: TransactionEffectError do: [ :e | e return: e messageText ].
+		  [ TaskScope run: [ :scope | 3 ] ] on: TransactionEffectError do: [ :e | e return: e messageText ].
+		  #(1 2) parallelCollect: [ :x | x * 2 ] } ].
+	self assert: ((staged at: 1) includesSubstring: '11.9.6').
+	self assert: ((staged at: 2) includesSubstring: '11.9.6').
+	self assert: ((staged at: 3) includesSubstring: '10.6').
+	self assert: #(2 4) equals: (staged at: 4) asArray.
 	self assert: #absent equals: (Smalltalk at: #TransactionTestRefused ifAbsent: [ #absent ]).
 	self assert: 2 equals: array size.
 	self assert: task observation isCompleted.

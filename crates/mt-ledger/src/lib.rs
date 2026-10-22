@@ -69,9 +69,10 @@
 //!   [`ScopeRecord::derived`] — the [`DerivedCancel`] that `ChildRecord` declared and never used
 //!   moved to the operation, whose decision it is — and the oop of the members' `Process` objects
 //!   ([`ScopeRecord::processes`], a ledger root), and positions gain the states
-//!   [`PositionState::Complete`] and [`PositionState::Reexecuting`]; every record stays ordinary
-//!   until WS-F4.1 admits transaction-compatible operations. The ledger still keeps no attempt
-//!   record (ADR-019 B.3).
+//!   [`PositionState::Complete`] and [`PositionState::Reexecuting`], which slice WS-F4.1's
+//!   transaction-compatible operations use: serial readiness, the owner's establishments in
+//!   logical order and the members' settlement after them (ADR-020 D, H.2–H.3, J.1). The ledger
+//!   still keeps no attempt record (ADR-019 B.3).
 //!
 //! # Invariants maintained
 //!
@@ -116,9 +117,9 @@ pub use leases::{
 };
 pub use scopes::{
     AGGREGATE_ENTRIES, Aggregate, CancelInfo, CancelSource, DefaultAllocation, DerivedCancel,
-    FailureEntry, LEAF, MemberSettled, MemberStates, NO_POSITION, OPERATION_ENTRIES, OperationView,
-    PlanLease, PositionState, RecordedOutcome, ScopeInfo, ScopeInit, ScopeKind, ScopeRecord,
-    ScopeState, Topology,
+    Established, Establishment, FailureEntry, LEAF, MemberSettled, MemberStates, NO_POSITION,
+    OPERATION_ENTRIES, OperationView, PlanLease, PositionState, RecordedOutcome, ScopeInfo,
+    ScopeInit, ScopeKind, ScopeRecord, ScopeState, Topology,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

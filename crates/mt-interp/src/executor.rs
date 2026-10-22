@@ -880,6 +880,33 @@ impl<'vm> Executor<'vm> {
             (_, SettlePhase::Structured) => SettlePhase::Assemble,
             (_, phase) => phase,
         };
+        // ADR-020 H.3 (slice WS-F4.1): a member of a transactional operation settles after its
+        // establishment — its outcome recorded and its leases returned by its owner —, or
+        // abandoned: no result assembly, no publication, only its credit, its default allocation
+        // lease and the operation's unsettled count; its native process stays with the worker.
+        // One that ended fatally hands a failure in on its own behalf and its settlement parks on
+        // `#turn` until its owner established or abandoned it, as D.6 parks an owner's.
+        if let Some((scope, position)) = process.invocation
+            && self.interp.is_transactional_operation(self.heap, scope)
+        {
+            self.interp.settling = true;
+            self.return_unspent_credit(&mut process);
+            let parked = self
+                .interp
+                .settle_family_member(&mut process, scope, position);
+            self.interp.settling = false;
+            if let Some(reason) = parked {
+                self.interp
+                    .world
+                    .stash_settlement(pid.0, PendingSettlement { raw, phase });
+                let _ = self.sched.park(pid, process, reason);
+                return;
+            }
+            process.child = None;
+            self.interp.recycle_process(process);
+            self.sched.forget_settled(pid);
+            return;
+        }
         // The raw outcome's oop is rooted across the allocations of result assembly.
         let mark = self.interp.scratch.len();
         let rooted = match raw {

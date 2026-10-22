@@ -601,6 +601,39 @@ baseline's reductions are the fixed tree and the associative contract, whose nod
 independent operands; a sequential fold is `inject:into:` in the invoking process, the shape
 Level 0 is to speculate on (Part VI).
 
+**Inside a transaction: families of closed children, slice WS-F4.1 (ADR-020 B.3–B.5, C.6, D, E,
+F.1, F.3, H, K.3–K.5; M6a, built 2026-10-22).** `parallelCollect:`, `parallelDo:` and the two
+reductions are transaction-compatible: inside an attempt `collectionRun`'s and `reductionRun`'s
+second functions admit the operation as a **family** (`mt_interp::families`). The admission is the
+same compound acceptance, but the owner also allocates one `Process` object per position, in its
+attempt's chunks beside the input snapshot, the result Array and the minimal failure. It freezes its
+redo buffer and read set into the family (P, R_P) and starts the family's read version at its own. The
+transaction's `TxRoot` is created at its first family. The scope record becomes transactional with
+**serial readiness**: position *i* is ready once *i* − 1 is established (window 0, J.1).
+
+A driver materialises a ready position with its preallocated `Process`, under a `ChildBoundary`
+frame below `SafeCallable >> privateCallback:`, and begins the member's own attempt record: a
+fresh label, the transaction's age, the family's read version and its own entry checkpoint. The
+member reads through the family's view and completes: its value validated for its recipient, an
+escaping exception exported in its view, or a cancellation. It then arrives at `#childCompleted`,
+hands its record in and waits on `#turn`.
+
+The owner's `StructuredJoin` step is the **acceptor**, in logical order. It extends and validates
+the frontier's contribution: base reads current, verdicts holding, code epoch unchanged. A valid
+success merges into the family's delta and the parent's logs, its chunks relabelled into the
+parent's label and its result stored in the result Array. A failure or a cancellation is
+discarded, its reads kept as its witness, and derives the operation's cancellation (E.4). Either
+way the owner arrives at `#childEstablished`. An invalid member re-executes with the same
+`Process` (`#childInvalidated`). At the end the family folds into the parent's record and the
+outcome is delivered as M4 delivers it.
+
+A doom (`#familyDoomed`, first writer wins) stops every member: in M6a the member that runs
+detects it itself, and the others meet it when they hand in, wake or re-execute. The owner then
+abandons the operation, discarding the contributions allocation-free, and retries the whole outer
+attempt. A member that admits an operation is the parent of a nested family.
+`parallelCollectTransfer:` and the task scopes stay refused, naming §11.9.6 and §10.6, and a plan
+that would install grants waits for WS-A10.2.
+
 ## 5. Transactions (ADR-006)
 
 *M5's design round (2026-10-20):* ADR-019 (Proposed, revised after an independent review; the owner
@@ -999,6 +1032,13 @@ entry and exit, the layer's shared writes shadow the enclosing ones in the redo 
 chunks into the enclosing label and folds its redo layer; a discard replays and truncates its
 segments allocation-free, keeps its reads as its failure witness, and reconstructs its failure in
 the enclosing attempt; a retry or a fatal end drops open layers with the attempt.
+
+*Slice WS-F4.1 (2026-10-22)* built the members and their acceptor (ADR-020 B.3–B.5, C.6, D, E,
+F.1, F.3, H, K.3–K.5): `parallelCollect:`, `parallelDo:` and the reductions inside a transaction,
+serial (M6a), described with the structured operations in section 4. With it the closed-children
+paragraph below is built, except for three later parts: the speculation window (WS-F4.2), the
+plans' transaction-local grants (WS-A10.2) and the member export's report label and arming
+(WS-X2.1).
 
 Closed children (§20) are nested attempts sharing the family's entry cut. A parent-local acceptor
 loop establishes outcomes in logical order by validating each child's reads against accepted

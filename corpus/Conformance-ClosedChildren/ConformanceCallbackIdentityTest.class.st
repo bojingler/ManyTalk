@@ -66,7 +66,6 @@ ConformanceCallbackIdentityTest >> testIdentitySurvivesAChildReexecution [
 	and is held at #c0Read005a while the test writes the cell; released, its establishment finds the
 	read stale and the owner re-executes it (#childInvalidated) with the same Process: the
 	re-executed callback notes the same hash and pid."
-	self skip: 'needs WS-F4.1 (ADR-020 S)'.
 	cell := self newCell: 0.
 	conflict := self newCell: 0.
 	out := self newCell: nil.
@@ -103,7 +102,6 @@ ConformanceCallbackIdentityTest >> testIdentityIsNewAfterAParentRetry [
 	the test writes a cell it read, so the transaction retries. The retried operation's members note
 	other identities than the discarded ones: no (hash, pid) pair of the first attempt recurs, and
 	no pid — never reused — either."
-	self skip: 'needs WS-F4.1 (ADR-020 S)'.
 	cell := self newCell: 0.
 	conflict := self newCell: 0.
 	out := self newCell: nil.

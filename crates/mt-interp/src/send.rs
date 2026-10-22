@@ -136,6 +136,18 @@ pub(crate) fn activate_method(
     Ok(())
 }
 
+/// The rows of `TaskScope run:`, `fork:`, `forkAll:`, `join` and the scoped results (ADR-020 H.7):
+/// refused inside a transaction by the effect gate with §10.6's reason.
+const TASK_SCOPE_PRIMITIVES: [&str; 7] = [
+    "scopeRun",
+    "scopeFork",
+    "scopeJoin",
+    "scopeState",
+    "scopedResultValue",
+    "scopedResultOutcome",
+    "scopedResultState",
+];
+
 impl Interpreter {
     /// Looks `selector` up in `class` and its superclasses (`class_object::SUPERCLASS`,
     /// `METHOD_DICTIONARY`), uncached.
@@ -394,6 +406,12 @@ impl Interpreter {
         let message = match entry.tx {
             TxClass::Staged => format!(
                 "#{selector} (primitive {}) inside a transaction: a structured transaction-compatible operation, available inside a transaction only through closed child transactions, which arrive with stage 6 (ADR-019 G, H.1; §4.11.5)",
+                entry.name
+            ),
+            // ADR-020 H.7 (§10.6; slice WS-F4.1): the task scopes' rows name why no general task
+            // scope is transaction-compatible, beside the forms that are.
+            _ if TASK_SCOPE_PRIMITIVES.contains(&entry.name) => format!(
+                "#{selector} (primitive {}) inside a transaction: no general task scope inside a transaction (§10.6) — an extension would have to define its ordering, joins, cycles, rollback scopes and visibility —; parallelCollect:, parallelDo: and the reductions are transaction-compatible (ADR-020 H.7)",
                 entry.name
             ),
             _ => format!(

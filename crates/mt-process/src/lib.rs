@@ -83,7 +83,8 @@
 //!   Slice WS-T3.1 pushes the first of them: `atomicNested:`'s layers ([`Attempt::push_layer`],
 //!   the two ownership predicates [`Attempt::owns`] and [`Attempt::owns_innermost`], the quota
 //!   charges coalescing above the innermost layer's mark, B.2); [`Process::epoch`] is the
-//!   innermost layer's label inside one. The members' frame, wait and fields are WS-F4.1's.
+//!   innermost layer's label inside one. Slice WS-F4.1 pushes the members' frame, parks them on
+//!   `#turn` and fills the members' fields (`mt_interp::families`).
 
 pub mod attempt;
 pub mod family;
@@ -99,7 +100,7 @@ use mt_core::{
 };
 use mt_heap::Roots;
 
-pub use attempt::{Attempt, Layer, MemberLink, MemberMode, RetryWait};
+pub use attempt::{Attempt, Labels, Layer, MemberLink, MemberMode, RetryWait};
 pub use frame::{
     AtomicPhase, ChildPhase, ExitTransfer, FaultCompletion, Frame, FrameKind, FrameRef, Marker,
     NativeKind, NestedPhase, Pending, ReExecuteWait, ScopePhase, TempLocation, Termination,
@@ -164,8 +165,8 @@ pub enum WaitReason {
     /// before it admits a nested operation or performs an access a preceding position's grant
     /// decides — parked at a `ReExecute` frame then (ADR-020 A.2, D.1, J.3): kind `#turn`.
     /// `waitChains` follows it to the processes of the unestablished positions before the member
-    /// (K.5) and `Scheduler::helper_hint` does not (K.3). Declared by slice M6.0; WS-F4.1 parks on
-    /// it.
+    /// (K.5) and `Scheduler::helper_hint` does not (K.3). Declared by slice M6.0; members park on
+    /// it since WS-F4.1, which runs no candidate (M6a).
     Turn(ScopeIdx),
 }
 
@@ -338,6 +339,28 @@ impl Cancellation {
             return false;
         }
         self.accept_in_join()
+    }
+
+    /// Re-arms a request this process accepted (ADR-020 E.5; slice WS-F4.1): a join of a
+    /// transaction's attempt consumed its owner's request and the attempt rolled back otherwise
+    /// than by that cancellation's own exit, or a member re-executes after it accepted its
+    /// operation's word. A plain word is recorded again, so that the next cancellation point
+    /// delivers it; on a sticky word this process's acceptance is cleared, so that it meets the
+    /// word again. Allocation-free.
+    pub fn rearm_request(&mut self) {
+        if self.sticky {
+            self.accepted = false;
+        } else {
+            self.requested.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Clears this process's acceptance of a sticky word (ADR-020 E.5: a member's re-execution
+    /// meets its operation's word again); a plain word is left as it is. Allocation-free.
+    pub fn forget_acceptance(&mut self) {
+        if self.sticky {
+            self.accepted = false;
+        }
     }
 
     /// The acceptance of a structured join or a scope's exit (ADR-018 E.5, §10.7): the join

@@ -296,21 +296,21 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         TxClass::Forbidden,
         structured::SCOPED_RESULT_STATE,
     ),
-    // ADR-019: closed child transactions arrive with stage 6 (H.2, G). ADR-020 A.6 (slice
-    // M6.0): the attempt function is declared, still refusing; WS-F4.1 makes the row
-    // `Transactional` with the family's admission.
+    // ADR-020 H.1, O (slice WS-F4.1): transaction-compatible inside an attempt, where its
+    // attempt function admits a family of closed children (`#collectTransfer` stays refused with
+    // §11.9.6's message, H.7).
     entry_tx(
         "collectionRun",
         E::Suspension,
-        TxClass::Staged,
+        TxClass::Transactional,
         structured::COLLECTION_RUN,
     )
     .in_attempt(mt_interp::families::prim_collection_run_in_attempt),
-    // ADR-019: closed child transactions arrive with stage 6 (H.2, G); ADR-020 A.6 as above.
+    // ADR-020 H.1, O as above: a reduction's nodes are members established in postorder.
     entry_tx(
         "reductionRun",
         E::Suspension,
-        TxClass::Staged,
+        TxClass::Transactional,
         structured::REDUCTION_RUN,
     )
     .in_attempt(mt_interp::families::prim_reduction_run_in_attempt),
@@ -372,11 +372,15 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         structured::ARRAY_AS_READ_ONLY_COPY,
     ),
     // WS-F3.6: a sequential lending's invocations arrive at `#leaseGranted` (ADR-018 B.7, I).
-    entry(
+    // ADR-020 H.1, O (slice WS-F4.1): transactional for a family member, whose corpus entry sends
+    // it inside its attempt; refused elsewhere inside an attempt, as the category's class was.
+    entry_tx(
         "callbackLeaseGranted",
         E::Suspension,
+        TxClass::Transactional,
         structured::CALLBACK_LEASE_GRANTED,
-    ),
+    )
+    .in_attempt(mt_interp::families::prim_callback_lease_granted_in_attempt),
     // Shared regions of ordinary objects (§4.14.5; ADR-019 J, O): implemented beside the
     // ownership primitives (declared by slice M5.0, filled by WS-A9.4). Creation is forbidden in
     // a transaction (the category's class), the control is not.
@@ -518,7 +522,9 @@ mod tests {
         assert_eq!(class("sharedAwaitAt"), TxClass::Transactional);
         assert_eq!(class("sharedRegionCreate"), TxClass::Forbidden);
         assert_eq!(class("sharedRegionControl"), TxClass::Transactional);
-        assert_eq!(class("collectionRun"), TxClass::Staged);
+        // ADR-020 H.1, O (slice WS-F4.1): the collections and reductions are transaction-compatible.
+        assert_eq!(class("collectionRun"), TxClass::Transactional);
+        assert_eq!(class("callbackLeaseGranted"), TxClass::Transactional);
         assert_eq!(class("leaseTemporaryFootprints"), TxClass::Staged);
         assert_eq!(class("actorCurrentControl"), TxClass::Transactional);
         assert_eq!(class("actorMessageRun"), TxClass::Forbidden);
@@ -529,8 +535,8 @@ mod tests {
             .filter(|e| e.fun_in_attempt.is_some())
             .map(|e| e.name)
             .collect();
-        // ADR-020 A.6 (slice M6.0): `collectionRun` and `reductionRun` declare their attempt
-        // functions, still refusing — the rows stay staged, so the gate refuses first.
+        // ADR-020 A.6, H.1 (slices M6.0, WS-F4.1): `collectionRun` and `reductionRun` admit a
+        // family inside an attempt, `callbackLeaseGranted` passes a member's start there.
         assert_eq!(
             with_second,
             [
@@ -539,10 +545,11 @@ mod tests {
                 "sharedAwaitAt",
                 "sharedAwaitAtPut",
                 "collectionRun",
-                "reductionRun"
+                "reductionRun",
+                "callbackLeaseGranted"
             ]
         );
-        assert_eq!(class("reductionRun"), TxClass::Staged);
+        assert_eq!(class("reductionRun"), TxClass::Transactional);
         // The attempt instantiations fail into their bodies on a malformed receiver too; without
         // an attempt record the collections' attempt functions are their ordinary ones.
         for name in [

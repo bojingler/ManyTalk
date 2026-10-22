@@ -76,16 +76,21 @@
 //! and their members woken; the settlement parks on `WaitReason::Scope` until every member has
 //! settled; then the records are freed.
 //!
-//! # Transactions (ADR-019 C.11)
+//! # Transactions (ADR-019 C.11; ADR-020 H)
 //!
-//! Almost nothing here runs inside a transaction's attempt, so the trusted stores keep
-//! `rt_set_slot`, whose debug check holds them to that (§16.6, §16.7.2): `scopeRun`, `scopeFork`,
-//! `scopeJoin` and the observations of scopes and scoped results are `Forbidden`,
-//! `collectionRun` and `reductionRun` `Staged` (H.2), and the gate of
-//! `Interpreter::send_in::<InAttempt>` refuses them before their functions run; no scope's exit
-//! frame or join is pushed inside an attempt, so none is stepped there; and the drivers, the
-//! materialisation of children and positions and the settlement of members run with no attempt
-//! attached to the worker (B.8). Inside an attempt only these run: [`Interpreter::is_error`]'s
+//! Little here runs inside a transaction's attempt, so the trusted stores keep `rt_set_slot`,
+//! whose debug check holds them to that (§16.6, §16.7.2): `scopeRun`, `scopeFork`, `scopeJoin`
+//! and the observations of scopes and scoped results are `Forbidden`, and the gate of
+//! `Interpreter::send_in::<InAttempt>` refuses them before their functions run (with §10.6's
+//! reason, ADR-020 H.7), so no scope's exit frame is pushed inside an attempt. Since slice
+//! WS-F4.1 `collectionRun` and `reductionRun` are `Transactional` (ADR-020 H.1): inside an
+//! attempt their admission founds a family (`mt_interp::families`) — the snapshot, the result
+//! Array, the minimal failure and the members' `Process` objects allocated in the parent
+//! attempt's chunks, which the trusted stores fill —, and their join, pushed inside the attempt,
+//! is the owner's acceptor, which stores each established result into the result Array its
+//! attempt owns. The drivers, the materialisation of positions and the settlement of members
+//! still run with no attempt attached to the worker (B.8): a member's record is attached when the
+//! executor takes the member. Inside an attempt otherwise only these run: [`Interpreter::is_error`]'s
 //! class test (L.1's crossing and the export's `origin`) and the handles' readers, trusted loads
 //! of runtime-protected objects and code metadata; `childAuthorityAt` and the diagnostic
 //! `scopesSnapshot`, which fill fresh Arrays the attempt allocated; and `arrayAsReadOnlyCopy`,
@@ -1348,7 +1353,9 @@ pub(crate) fn innermost_boundary(process: &Process, floor: usize) -> Option<usiz
                 ..
             }) => true,
             FrameKind::Native(
-                NativeKind::AtomicBoundary { .. } | NativeKind::NestedBoundary { .. },
+                NativeKind::AtomicBoundary { .. }
+                | NativeKind::NestedBoundary { .. }
+                | NativeKind::ChildBoundary { .. },
             ) => frame.marker == Marker::AbortBoundary,
             _ => false,
         }
@@ -1659,6 +1666,10 @@ impl Interpreter {
             }
             ledger.with_scope_mut(scope, |r| r.arrived = true);
         }
+        // ADR-020 D.1 (slice WS-F4.1): a transactional operation's join is its owner's acceptor.
+        if ledger.with_scope(scope, |r| r.transactional) == Some(true) {
+            return self.run_acceptor(heap, process, index, scope, accepts);
+        }
         match self.await_settled(heap, process, scope, accepts) {
             Ok(c_now) => self.deliver_structured(heap, process, index, scope, kind, c_now),
             Err(step) => step,
@@ -1671,7 +1682,7 @@ impl Interpreter {
     /// cancellation `c_now` this join accepted — as outcome-mediated cancellation (§8.8), a success
     /// as the operation's answer. A task scope's outcome is marked delivered and stays for
     /// repeated joins; a collection's record is freed.
-    fn deliver_structured(
+    pub(crate) fn deliver_structured(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -2302,6 +2313,19 @@ pub fn prim_collection_run(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    collection_run(interp, heap, process, call, false)
+}
+
+/// `collectionRun` outside an attempt, and inside one (`transactional`; ADR-020 H.1–H.2, H.7,
+/// slice WS-F4.1: `mt_interp::families`' attempt function), where a transfer collection is refused
+/// with §11.9.6's message before its empty-input path and every other kind admits a family.
+pub(crate) fn collection_run(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    transactional: bool,
+) -> Out {
     let receiver = call.receiver(process);
     if !interp.is_instance_of_well_known(heap, receiver, w::ARRAY)
         && !is_interval(interp, heap, receiver)
@@ -2324,7 +2348,18 @@ pub fn prim_collection_run(
             "a parallel collection operation is #collect, #do or #collectTransfer",
         );
     };
-    admit_operation(interp, heap, process, call, kind, None, 2)
+    if transactional && kind == ScopeKind::CollectTransfer {
+        // ADR-020 H.7 (§11.9.6): region construction, escrow publication and handoff are no
+        // closed-child merge — refused before effect, empty input included.
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::TRANSACTION_EFFECT_ERROR,
+            "parallelCollectTransfer: inside a transaction: region construction, escrow publication and the handoff of a transfer collection are no closed-child merge, so it is not transaction-compatible (§11.9.6; ADR-020 H.7)",
+        );
+    }
+    admit_operation(interp, heap, process, call, kind, None, 2, transactional)
 }
 
 /// `Collection >> privateReduce: aBlock initial: anObject structure: aSymbol plan: aPlanOrNil`
@@ -2336,6 +2371,19 @@ pub fn prim_reduction_run(
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
+) -> Out {
+    reduction_run(interp, heap, process, call, false)
+}
+
+/// `reductionRun` outside an attempt, and inside one (`transactional`; ADR-020 H.1, slice
+/// WS-F4.1), where the reduction's nodes are members of a family established in left-to-right
+/// postorder (§12.5).
+pub(crate) fn reduction_run(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    transactional: bool,
 ) -> Out {
     let receiver = call.receiver(process);
     if !interp.is_instance_of_well_known(heap, receiver, w::ARRAY)
@@ -2357,7 +2405,7 @@ pub fn prim_reduction_run(
             "a parallel reduction's structure is #fixedTree or #associative",
         );
     };
-    admit_operation(interp, heap, process, call, kind, Some(1), 3)
+    admit_operation(interp, heap, process, call, kind, Some(1), 3, transactional)
 }
 
 /// The most positions an Interval receiver is enumerated into by the admission itself; a longer
@@ -2417,7 +2465,9 @@ fn interval_elements(
 
 /// The one admission of a collection or reduction (F.2; Companion §4.4), the drivers of its
 /// ready positions requested (G.1), then the join frame. `initial_arg` is a reduction's
-/// `initial` argument index, `plan_arg` the plan's.
+/// `initial` argument index, `plan_arg` the plan's. `transactional`: admitted inside an attempt
+/// as a family (ADR-020 H.2; slice WS-F4.1) — refused otherwise when the process runs one.
+#[allow(clippy::too_many_arguments)]
 fn admit_operation(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2426,8 +2476,9 @@ fn admit_operation(
     kind: ScopeKind,
     initial_arg: Option<usize>,
     plan_arg: usize,
+    transactional: bool,
 ) -> Out {
-    if process.txn.is_some() {
+    if process.txn.is_some() && !transactional {
         return interp.signal_from_primitive(
             heap,
             process,
@@ -2522,6 +2573,7 @@ fn admit_operation(
         leaves,
         takes_authority,
         plan_arg,
+        transactional,
     );
     interp.scratch.truncate(mark);
     out
@@ -2584,6 +2636,15 @@ fn refuse_plan_without_positions(
 }
 
 /// The admission proper over the leaves rooted at `interp.scratch[mark..mark + leaves]`.
+///
+/// **Inside an attempt** (`transactional`; ADR-020 H.2, B.5, C.1–C.2; slice WS-F4.1) the same
+/// compound acceptance with these differences: a plan that would install grants is refused before
+/// any effect — its transaction-local grants are WS-A10.2's —; the members' `Process` objects are
+/// allocated by the owner beside the input snapshot, the result Array and the minimal failure, in
+/// the parent attempt's chunks; the parent's redo buffer and read set are frozen into the family
+/// before the acceptance (a failed freeze establishes nothing); after it the record is made
+/// transactional with serial readiness (`Ledger::make_transactional`, M6a's window of zero) and the
+/// family is founded (`Interpreter::found_family`); one driver is requested.
 #[allow(clippy::too_many_arguments)]
 fn admit_positions(
     interp: &mut Interpreter,
@@ -2596,6 +2657,7 @@ fn admit_positions(
     leaves: usize,
     takes_authority: bool,
     plan_arg: usize,
+    transactional: bool,
 ) -> Out {
     let ledger = Arc::clone(&interp.ledger);
     let count = topology.len() as u32;
@@ -2626,6 +2688,18 @@ fn admit_positions(
         Ok(requests) => requests,
         Err(refusal) => return plans::signal_refusal(interp, heap, process, call, refusal),
     };
+    // ADR-020 H.2, I (slice WS-F4.1): inside an attempt a plan's requests become
+    // transaction-local grants, which arrive with WS-A10.2; until then such a plan is refused
+    // before any effect. A plan of snapshots only, or `AllocationRequest private`, installs none.
+    if transactional && !requests.is_empty() {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::TRANSACTION_EFFECT_ERROR,
+            "a plan that lends footprints or issues allocation leases to the invocations of a parallel collection or reduction inside a transaction: its transaction-local grants arrive with slice WS-A10.2 (ADR-020 H.2, I)",
+        );
+    }
     // The positions' default allocation lease (§4.3, §4.21.2; ADR-018 A9.1): the invoker's
     // selected allocation domain, validated with the plan's requests before any effect; one
     // group for the whole operation, ended with its plan.
@@ -2845,7 +2919,9 @@ fn admit_positions(
             "the operation's result storage could not be allocated",
         );
     }
-    // The input snapshot, the result Array and the minimal failure.
+    // The input snapshot, the result Array and the minimal failure — and, inside an attempt, the
+    // members' `Process` objects (ADR-020 B.5).
+    let band = interp.base_priority(process);
     let allocated = (|| -> Result<(), VmError> {
         let array = interp.require_class(w::ARRAY)?;
         let inputs = interp.alloc(
@@ -2879,6 +2955,12 @@ fn admit_positions(
             interp.preallocate_minimal_failure(heap, process, kind)?;
         interp.scratch.push(minimal);
         interp.scratch.push(minimal_cancellation);
+        let processes = if transactional {
+            interp.member_processes(heap, process, base, count, band)?
+        } else {
+            interp.nil
+        };
+        interp.scratch.push(processes);
         Ok(())
     })();
     if let Err(e) = allocated {
@@ -2887,6 +2969,27 @@ fn admit_positions(
         interp.release_allocations(&requests.allocations);
         return Err(e);
     }
+    // ADR-020 H.2, C.1 (slice WS-F4.1): P and R_P frozen into the family before the acceptance —
+    // nothing allocates on the heap from here to it —, so a freeze that cannot allocate establishes
+    // nothing (F.6).
+    let frozen = if transactional {
+        match interp.freeze_parent(process) {
+            Some(frozen) => Some(frozen),
+            None => {
+                drop(reservation);
+                interp.authority.return_tag_credits(count);
+                interp.release_allocations(&requests.allocations);
+                return exhausted(
+                    interp,
+                    heap,
+                    process,
+                    "the parent's view could not be frozen into the operation's family (ADR-020 F.6)",
+                );
+            }
+        }
+    } else {
+        None
+    };
     // The acceptance point of the plan (B.3 step 4): its grants and allocation leases installed
     // under one write lock, the invoker's caches flushed; a refusal — another acceptance took a
     // footprint since step 1 — establishes nothing. The operation's own grants are then held by
@@ -2908,7 +3011,8 @@ fn admit_positions(
     }
     let lease_indices = reservation.lease_indices().to_vec();
     let top = interp.scratch.len();
-    let (inputs, results, minimal, minimal_cancellation) = (
+    let (inputs, results, minimal, minimal_cancellation, processes) = (
+        interp.scratch[top - 5],
         interp.scratch[top - 4],
         interp.scratch[top - 3],
         interp.scratch[top - 2],
@@ -2960,6 +3064,10 @@ fn admit_positions(
             receiver: call.receiver(process),
         },
     );
+    if let Some(frozen) = frozen {
+        ledger.make_transactional(scope, processes);
+        interp.found_family(process, scope, count, frozen);
+    }
     if let Some(lease) = child_default.lease() {
         interp.begin_default_group(lease, 1);
         ledger.with_scope_mut(scope, |r| {
@@ -3082,11 +3190,15 @@ impl Interpreter {
         takes_authority: bool,
     ) -> Result<(), VmError> {
         let _ = (heap, takes_authority);
-        let Some((band, pool)) = self.ledger.with_scope(scope, |r| (r.band, r.pool)) else {
+        let Some((band, pool, transactional)) = self
+            .ledger
+            .with_scope(scope, |r| (r.band, r.pool, r.transactional))
+        else {
             return Ok(());
         };
         let readiness = creator.invocation.is_some_and(|(s, _)| s == scope);
-        let want = if readiness {
+        // ADR-020 J.1, K.4 (slice WS-F4.1): a family's positions are ready one at a time.
+        let want = if readiness || transactional {
             1
         } else {
             self.sched.pool_workers(pool)
@@ -3204,6 +3316,10 @@ impl Interpreter {
         let cancelled = view.cancel.load(Ordering::Acquire);
         let (base, band, owner) = (view.base_pid, view.band, view.owner);
         let transfer = view.endpoints.get(position as usize).copied();
+        // ADR-020 B.5, H.3 (slice WS-F4.1): a family member takes the `Process` object its owner
+        // allocated at admission in the parent attempt's chunks, so its identity survives its
+        // re-executions and a parent's retry discards it; nothing is allocated for it here.
+        let (transactional, processes) = (view.transactional, view.processes);
         // The position's leases (B.2, B.7, C.1): its own by the plan's stride, the operation's,
         // and a sequential lending's grant, made below — as the invocation is about to start, its
         // predecessor settled and returned (§4.16.4) —, which it arrives at `#leaseGranted` for.
@@ -3232,6 +3348,12 @@ impl Interpreter {
         let pid = Pid(base.0 + u64::from(position));
         let child = if failed_to_start {
             None
+        } else if transactional {
+            let object = rt_slot(heap, processes, position as usize)?;
+            let mut child =
+                self.invocation_process(pid.0, mt_authority::AuthorityContext::unbound(pid.0));
+            child.object = object;
+            Some(child)
         } else {
             match self.new_invocation_process(heap, creator, pid, band) {
                 Ok(child) => Some(child),
@@ -3403,6 +3525,13 @@ impl Interpreter {
             nargs += 1;
         }
         self.scratch.truncate(mark);
+        // ADR-020 H.3, B.3 (slice WS-F4.1): a family member's boundary frame over the entry's
+        // receiver and arguments, its record begun, and copies of them for the entry above it.
+        if transactional && !self.begin_member(heap, &mut child, scope, position, nargs)? {
+            self.recycle_process(child);
+            self.settle_unstarted(scope, position);
+            return Ok(None);
+        }
         // The corpus entry method (I: `#callbackStarted` first), through the method cache; a
         // hand-built image without it enters the callable directly.
         let entry = match self.callback_entry_selector(heap, nargs) {
@@ -3643,6 +3772,8 @@ impl Interpreter {
             // (§11.9.4) before its record goes; its plan's leases return (B.6).
             self.dispose_endpoints(heap, process, scope);
             self.end_operation_plan(scope);
+            // ADR-020 M (slice WS-F4.1): a family orphaned at its owner's fatal end goes with it.
+            self.world.remove_family(scope);
             if let Some(credits) = self.ledger.free_scope(scope) {
                 self.authority.return_tag_credits(credits);
             }

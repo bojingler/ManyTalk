@@ -191,7 +191,6 @@ ConformanceWitnessTest >> testMixedVersionsAreRejected [
 	attempt reads (1, 1) and commits. The test waits for C0's establishment before it commits, so
 	that the order holds whether C1 started as the head (M6a) or ahead of it (M6b, promoted at its
 	turn); a candidate's own reads, which are not the head's, are not the pair the row is about."
-	self skip: 'needs WS-T4.1, WS-F4.1 (ADR-020 S)'.
 	x := self newCell: 0.
 	y := self newCell: 0.
 	seen := self newCell: nil.
@@ -230,7 +229,6 @@ ConformanceWitnessTest >> testAFailedChildsOwnWritesExplainItsReads [
 	before the member (0), the write discarded with the failure; the read of scratch, explained by
 	the member's own write, invalidated nothing: the member ran once, no #childInvalidated, and the
 	transaction committed in its first attempt."
-	self skip: 'needs WS-T4.1, WS-F4.1 (ADR-020 S)'.
 	limit := self newCell: 7.
 	scratch := self newCell: 0.
 	payload := Transaction atomic: [
@@ -256,7 +254,6 @@ ConformanceWitnessTest >> testAFailurePayloadKeepsItsDependency [
 	write sets limit := 9. The failed member's read was retained with its failure, so the commit's
 	validation fails on it and the transaction retries; the committed outcome follows 9 — the
 	payload 10 —, not the discarded 8."
-	self skip: 'needs WS-T4.1, WS-F4.1 (ADR-020 S)'.
 	limit := self newCell: 7.
 	out := self newCell: nil.
 	log := self newLog.
@@ -287,7 +284,6 @@ ConformanceWitnessTest >> testJointValidationCoversASuccessfulChild [
 	fails, the parent's recovery reads c; at #atomicBeforeCommit an ordinary write changes a, the
 	successful child's read: the commit's validation fails and the transaction retries once, then
 	commits."
-	self skip: 'needs WS-T4.1, WS-F4.1 (ADR-020 S)'.
 	results := self runJointOrder: #jointValidationSuccess writing: [ :cells | (cells at: 1) at: 1 put: 10 ].
 	self assert: { { #recovered }. 2. 1 } equals: results
 ]
@@ -300,7 +296,6 @@ ConformanceWitnessTest >> testJointValidationCoversAFailedChild [
 	ADR-020 C.6, F.1): the same scenario with b — the failed child's read — written at
 	#atomicBeforeCommit: the failed child's retained read fails the commit's validation and the
 	transaction retries once, then commits."
-	self skip: 'needs WS-T4.1, WS-F4.1 (ADR-020 S)'.
 	results := self runJointOrder: #jointValidationFailure writing: [ :cells | (cells at: 2) at: 1 put: 20 ].
 	self assert: { { #recovered }. 2. 1 } equals: results
 ]
@@ -313,7 +308,6 @@ ConformanceWitnessTest >> testJointValidationCoversTheParentsRecovery [
 	C.6): the same scenario with c — the recovery's read — written at #atomicBeforeCommit: the
 	parent's own retained read fails the commit's validation and the transaction retries once,
 	then commits."
-	self skip: 'needs WS-T4.1, WS-F4.1 (ADR-020 S)'.
 	results := self runJointOrder: #jointValidationRecovery writing: [ :cells | (cells at: 3) at: 1 put: 30 ].
 	self assert: { { #recovered }. 2. 1 } equals: results
 ]

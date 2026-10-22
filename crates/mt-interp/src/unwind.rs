@@ -137,6 +137,13 @@ impl Interpreter {
                 FrameKind::Native(NativeKind::NestedBoundary { .. }) => {
                     self.begin_nested_exit(process, boundary, transfer);
                 }
+                // ADR-020 B.3, D.1, F.1, F.3 (WS-F4.1): a family member's boundary, at the base of
+                // its invocation, receives what ends the callback — its value is not a transfer,
+                // so only a crossing exception or a cancellation reaches it here — and makes it
+                // the member's candidate outcome.
+                FrameKind::Native(NativeKind::ChildBoundary { .. }) => {
+                    self.begin_child_exit(process, boundary, transfer);
+                }
                 _ => self.begin_scope_exit(process, boundary, transfer),
             }
             return Step::Continue;
@@ -337,11 +344,12 @@ impl Interpreter {
             NativeKind::NestedBoundary { phase } => {
                 self.step_nested_boundary(heap, process, index, phase)
             }
-            // ADR-020 A.2 (slice M6.0): a member's boundary frame is declared and never pushed —
-            // no member exists before WS-F4.1 —, so one stepped is a broken stack.
-            NativeKind::ChildBoundary { .. } => Step::Error(VmError::Layout(
-                "a ChildBoundary frame before WS-F4.1 (ADR-020 A.2, B.3: no family member exists)",
-            )),
+            // ADR-020 B.3, D.1, E.1–E.3 (WS-F4.1): a family member's boundary frame — its callback
+            // returned, its outcome completes and is handed in, it waits for its turn, it
+            // re-executes, settles or abandons (`mt_interp::families`).
+            NativeKind::ChildBoundary { phase } => {
+                self.step_child_boundary(heap, process, index, phase)
+            }
         }
     }
 
@@ -768,8 +776,16 @@ impl Interpreter {
             // retries the attempt — internal conflict recovery, never a signal, so no handler,
             // `ensure:` block or default action of the discarded attempt runs (§16.5) — instead
             // of re-executing the access as a refill would.
-            AccessFault::Conflict(_) => {
-                return self.retry_attempt(heap, process, mt_process::RetryWait::None);
+            // ADR-020 E.1–E.3, F.6 (slice WS-F4.1): which conflict it was decides a family
+            // member's recovery — a re-execution, a doom, an exhaustion — and an outer attempt's
+            // exhaustion, which never retries.
+            AccessFault::Conflict(conflict) => {
+                return self.retry_attempt_for(
+                    heap,
+                    process,
+                    mt_process::RetryWait::None,
+                    Some(conflict),
+                );
             }
             // ADR-019 F.3 (WS-A9.3): a transaction-local exclusion is no fault and is never
             // signalled (§4.16.6) — the barrier answers it to a bytecode as `Denied::Wait`, whose

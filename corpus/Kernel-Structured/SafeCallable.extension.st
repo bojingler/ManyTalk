@@ -36,7 +36,8 @@ SafeCallable >> privateLeaseGranted [
 	"An invocation of an operation that lends a footprint sequentially (BorrowRequest sequential:,
 	ADR-018 B.7) arrives at the runtime-internal checkpoint #leaseGranted as it starts — its grant
 	was made as it was materialised, once its predecessor had settled and returned; any other
-	process passes at once (callbackLeaseGranted)."
+	process passes at once (callbackLeaseGranted). Inside a transaction a member of a family sends
+	it inside its own attempt (ADR-020 H.1); any other process there is refused."
 	<primitive: #callbackLeaseGranted>
 	^ self
 ]

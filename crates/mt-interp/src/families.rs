@@ -1,123 +1,2049 @@
-//! Closed-child families (ADR-020 B.3–B.5, D, E, H; §20.1–20.13, §16.7; Companion §2.3–2.6, §4.6):
-//! transaction-compatible `parallelCollect:`, `parallelDo:` and reductions inside a transaction,
-//! whose invocations are **members** of a family with their parent, the attempt that admitted the
-//! operation. Implemented beside `structured`, whose admission, join and delivery they extend, as
-//! `transactions` is beside the interpreter loop.
+//! Closed-child families (ADR-020 B.3–B.5, C.6, D, E, F.1, F.3, H; §20.1–20.13, §16.7; Companion
+//! §2.3–2.6, §4.6): transaction-compatible `parallelCollect:`, `parallelDo:` and reductions inside
+//! a transaction, whose invocations are **members** of a family with their parent, the attempt
+//! that admitted the operation. Implemented beside `structured`, whose admission, join and
+//! delivery they extend, as `transactions` is beside the interpreter loop.
 //!
-//! **What WS-F4.1 builds here** (round 1, M6a): the transactional admission's family
-//! (`mt_process::family::TxFamily`, the parent's view frozen into it, H.2), the members' lifecycle
-//! — a `ChildBoundary` frame below the corpus entry, the member's attempt record with its
-//! `MemberLink`, the hand-in of its record and candidate outcome to its slot after its labels are
-//! detached, the turn wait, the re-execution with the same `Process` and the settlement after its
-//! establishment (B.3–B.5, D.1, E.1–E.2, H.3) —, the **acceptor** in the owner's join step, which
-//! establishes the frontier's contribution in logical order after validating it (D.1–D.4), the
-//! derived decision (E.4), the doom and the whole-outer-attempt retry (E.3), and the fold at the
-//! operation's end (C.6). WS-F4.2 adds the window and the candidates (M6b, J).
+//! # What slice WS-F4.1 builds (round 1, M6a: serial members, J.1)
 //!
-//! **Slice M6.0 declares the module** (ADR-020 A.6): the stubs below — the acceptor's step and a
-//! member's hand-in, each a fatal error of the process should anything call it, since no family
-//! exists — and the attempt functions of the rows `collectionRun` and `reductionRun`
-//! (`PrimitiveEntry::fun_in_attempt`, declared, still refusing). The rows stay `Staged`, so the
-//! effect gate refuses them inside an attempt before either function runs, with the message that
-//! names stage 6; without an attempt record — the rest of the step that ended an attempt, a
-//! `Process.txn` a test set by hand — the send is ordinary execution's, and the attempt functions
-//! call the rows' ordinary functions, as the rows did before they had a second one.
+//! - **Admission inside an attempt** (H.2; `structured`'s transactional branch of
+//!   `admit_positions`): the input snapshot, the result Array, the minimal failure and the
+//!   members' `Process` objects — one per position, in an Array the scope record keeps (B.5,
+//!   C-6-005) — allocated by the owner in the parent attempt's chunks; the parent's redo buffer and
+//!   read set frozen into the family (P and R_P, `tm::FrozenRedo::freeze`), the family's `rv` the
+//!   parent's, the transaction's `TxRoot` created at its first family, the family held by the
+//!   parent's `Attempt::operation` and by the world for the drivers (`Interpreter::found_family`);
+//!   the scope record `transactional`, its readiness serial (`Ledger::make_transactional`). A
+//!   plan that would install grants inside an attempt stays refused until WS-A10.2;
+//!   `#collectTransfer` is refused with §11.9.6's message before its empty-input path (H.7).
+//! - **Members** (H.3, B.3–B.5): a driver materialises a ready position with its preallocated
+//!   `Process` object (no allocation), pushes a `NativeKind::ChildBoundary` frame below the corpus
+//!   entry and begins the member's record (`Interpreter::begin_member`): a fresh label, the
+//!   transaction's age, the parent's label, the family's `rv` and the parent's code epoch, the
+//!   member's own `EntryCheckpoint`, its `MemberLink` (every member a head: window 0). Its reads go
+//!   through the family's view (`transactions::tx`), its label opens with a nested first chunk.
+//! - **Completion and hand-in** (D.1, F.1–F.3, B.4): the callback's value — validated for its
+//!   recipient (ADR-018 F.4), the verdict a witness entry —, an exception crossing the boundary —
+//!   encoded in the member's view by `TxHooks::export` (as built until WS-X2.1) —, or an accepted
+//!   cancellation becomes the candidate outcome; the member arrives at `#childCompleted`, swaps its
+//!   entry state back in (so its process refers into its chunks no more), detaches its labels,
+//!   hands its record and outcome to its slot under the family's lock, wakes the owner and parks on
+//!   `WaitReason::Turn` ([`Interpreter::hand_in`]).
+//! - **The acceptor** (D.1–D.4; [`Interpreter::run_acceptor`]) in the owner's join step: while the
+//!   frontier's slot is complete, the family extension and the validation
+//!   (`tm::validate_contribution`: D.2's items 1 and 3, which no head fails; item 4, the code
+//!   epoch, here), then the establishment — a success merged (its redo into D, its reads into
+//!   R_est, its undo entries, `afterCommit:` blocks and quota charges appended to the parent's,
+//!   its chunks relabelled into the parent's label, its result into the result Array), a failure
+//!   or cancellation discarded with its reads kept as its witness and its entry in the aggregate,
+//!   the derived decision taken (E.4), the next position made ready and a driver requested (K.4),
+//!   `#childEstablished` — or the invalidation (`#childInvalidated`, E.1). Once every position is
+//!   established and every member settled, the fold (C.6, `tm::Tx::fold`) and M4's delivery
+//!   (H.4).
+//! - **Recovery** (E): a member whose own read went stale re-executes itself with the same
+//!   `Process` (E.1–E.2; `Interpreter::member_conflict`), an invalid contribution is re-executed
+//!   after the owner's discard; a doom (`TxRoot::doom`, first writer wins) stops every member —
+//!   in M6a the one that runs detects it itself, and the others meet it at their hand-in, their
+//!   wake or their re-execution (no poll at the code epoch's sites: `code_changed`) — and the
+//!   owner, once every member settled, releases the operation and retries its whole outer attempt with
+//!   the root's wait (E.3), or abandons as a member when it is one (H.6); E.5's consumed request
+//!   is noted in the attempt and re-armed by every rollback but the cancellation's own.
+//! - **Nested operations** (H.6): a member admitting an operation is the parent of a nested family
+//!   (`TxFamily::nested_in`), whose view chain reaches the outer family's D and P.
+//!
+//! WS-F4.2 adds the window and the candidates (M6b, J), WS-A10.2 the plans' grants, WS-X2.1 the
+//! member's export placement (its report label) and arming.
 
-use mt_core::ScopeIdx;
-use mt_heap::Heap;
-use mt_process::Process;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
+
+use mt_authority::ModeFault;
+use mt_authority::boundary::{Recipient, Violation, validate_result, validate_structured};
+use mt_authority::tm::{
+    self, Conflict, Decided, Decider, Tx, Validation, VerdictEntry, VerdictOp, VerdictOutcome,
+    VerdictSubject, ViewRef,
+};
+use mt_core::layout::{process_object, well_known_classes as w};
+use mt_core::no_alloc::NoAllocZone;
+use mt_core::{AllocationClass, Oop, Pid, ScopeIdx, Tag};
+use mt_heap::{AllocRequest, Heap};
+use mt_ledger::{
+    CancelSource, Establishment, FailureEntry, MinimalFailure, Reason, ScopeKind, ScopeState, flags,
+};
+use mt_process::attempt::{EntryCheckpoint, Labels};
+use mt_process::family::{Contribution, FrozenView, MemberOutcome, Slot, TxFamily, TxRoot};
+use mt_process::{
+    Attempt, ChildPhase, ExitTransfer, FrameKind, Marker, MemberLink, MemberMode, NativeKind,
+    Pending, Process, RetryWait, Termination, WaitReason,
+};
 
 use crate::placeholders::global_names;
 use crate::primitives::{PrimCall, PrimResult};
+use crate::runtime::{rt_set_slot, rt_slot, small};
+use crate::structured::ResultRule;
+use crate::transactions::Export;
 use crate::{Interpreter, Step, VmError};
 
-/// The refusal of a transaction-compatible operation inside an attempt before WS-F4.1 (ADR-019
-/// H.1's staging; ADR-020 H.1): `TransactionEffectError` before effect, naming the primitive and
-/// the stage, as the effect gate's for a `Staged` row.
-fn refuse_until_families(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
-    process: &mut Process,
-    call: &PrimCall,
-) -> Result<PrimResult, VmError> {
-    let message = format!(
-        "primitive {} inside a transaction: a structured transaction-compatible operation, available inside a transaction only through closed child transactions, which arrive with stage 6 (ADR-019 G, H.1; ADR-020 H.1, slice WS-F4.1)",
-        call.name
-    );
-    interp.signal_from_primitive(
-        heap,
-        process,
-        call,
-        global_names::TRANSACTION_EFFECT_ERROR,
-        &message,
-    )
-}
+/// What a primitive answers.
+type Out = Result<PrimResult, VmError>;
 
-/// `collectionRun` inside an attempt (ADR-020 H.1, H.2; the row's `fun_in_attempt`): the
-/// transactional admission of a parallel collection's family, WS-F4.1's — `#collectTransfer`
-/// refused before its empty-input path with §11.9.6's message. **Slice M6.0**: declared and still
-/// refusing; the row stays `Staged`, so the gate refuses first. Without an attempt record the send
-/// is ordinary execution's: the row's ordinary function.
+/// The owner's arrivals that a hold can interrupt (ADR-020 P; `TxFamily::arrival`): the join frame
+/// keeps no phase (D.1), so the family records which arrival a released hold re-arrives at — the
+/// scheduler records a held arrival's pass at its re-arrival.
+const ARRIVALS: [&str; 4] = ["", "childEstablished", "childInvalidated", "familyDoomed"];
+const ARRIVAL_ESTABLISHED: u8 = 1;
+const ARRIVAL_INVALIDATED: u8 = 2;
+const ARRIVAL_DOOMED: u8 = 3;
+
+/// `collectionRun` inside an attempt (ADR-020 H.1, H.2; the row's `fun_in_attempt`, slice
+/// WS-F4.1): the transactional admission of a parallel collection's family — `#collectTransfer`
+/// refused with §11.9.6's message before its empty-input path (H.7). Without an attempt record —
+/// the rest of the step that ended an attempt, a `Process.txn` a test set by hand — the send is
+/// ordinary execution's: the row's ordinary function.
 pub fn prim_collection_run_in_attempt(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
-) -> Result<PrimResult, VmError> {
+) -> Out {
     if process.attempt.is_none() {
         return crate::structured::prim_collection_run(interp, heap, process, call);
     }
-    refuse_until_families(interp, heap, process, call)
+    crate::structured::collection_run(interp, heap, process, call, true)
 }
 
-/// `reductionRun` inside an attempt (ADR-020 H.1, K.4; the row's `fun_in_attempt`): the
-/// transactional admission of a reduction's family, whose combining nodes are members established
-/// in left-to-right postorder (§12.5), WS-F4.1's. **Slice M6.0**: declared and still refusing, as
-/// [`prim_collection_run_in_attempt`].
+/// `reductionRun` inside an attempt (ADR-020 H.1, K.4; the row's `fun_in_attempt`, slice
+/// WS-F4.1): the transactional admission of a reduction's family, whose combining nodes are members
+/// established in left-to-right postorder (§12.5), as [`prim_collection_run_in_attempt`].
 pub fn prim_reduction_run_in_attempt(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
-) -> Result<PrimResult, VmError> {
+) -> Out {
     if process.attempt.is_none() {
         return crate::structured::prim_reduction_run(interp, heap, process, call);
     }
-    refuse_until_families(interp, heap, process, call)
+    crate::structured::reduction_run(interp, heap, process, call, true)
+}
+
+/// `callbackLeaseGranted` inside an attempt (ADR-020 H.1, O; slice WS-F4.1): a family member's
+/// acceptance of its sequential grant at its start — its corpus entry sends it after
+/// `#callbackStarted`, inside the member's attempt — passes as outside (no sequential plan is
+/// admitted inside an attempt before WS-A10.2, so it never arrives at `#leaseGranted` yet);
+/// anywhere else inside an attempt it stays refused before effect with `TransactionEffectError`,
+/// as the effect gate refused it while the row was `Forbidden`.
+pub fn prim_callback_lease_granted_in_attempt(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let member = process
+        .attempt
+        .as_deref()
+        .is_none_or(|attempt| attempt.member.is_some());
+    if member {
+        return crate::structured::prim_callback_lease_granted(interp, heap, process, call);
+    }
+    interp.signal_from_primitive(
+        heap,
+        process,
+        call,
+        global_names::TRANSACTION_EFFECT_ERROR,
+        "#privateLeaseGranted (primitive callbackLeaseGranted) inside a transaction: the acceptance of a sequential grant belongs to a family member's start (ADR-020 H.1; §16.6)",
+    )
+}
+
+/// How a member's outcome completed before its hand-in.
+enum Completed {
+    /// Normalised: the frame's transfer — the value on its operand stack, the exported failure
+    /// (a description or a packed minimal record), the cancellation.
+    Done(ExitTransfer),
+    /// The completion ended otherwise: a conflict's recovery, an error.
+    Step(Step),
 }
 
 impl Interpreter {
-    /// The acceptor (ADR-020 D.1; §20.2, §16.7.8): the owner's step of the transactional
-    /// operation `scope`'s join, establishing the frontier's complete contributions in logical
-    /// order — family extension, validation, merge or discard, the grants' return, the aggregate
-    /// entry, the derived decision, the next members woken and drivers requested —, then the fold
-    /// and the delivery once every position is established and every member settled.
+    // -----------------------------------------------------------------------------------------
+    // Admission (H.2)
+    // -----------------------------------------------------------------------------------------
+
+    /// The members' `Process` objects of a transactional admission (ADR-020 B.5, H.2; C-6-005),
+    /// allocated by the owner in the parent attempt's chunks before the compound acceptance — so
+    /// the parent's rollback discards them with its structured-invocation state and a member's
+    /// discard never takes one —, one per position with its pid (`base + i`) and band, in a
+    /// runtime-protected Array the scope record keeps. Answers the Array.
+    pub(crate) fn member_processes(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        base: Pid,
+        count: u32,
+        band: u8,
+    ) -> Result<Oop, VmError> {
+        let array = self.require_class(w::ARRAY)?;
+        let mark = self.scratch.len();
+        let built = (|| -> Result<Oop, VmError> {
+            let processes = self.alloc(
+                heap,
+                process,
+                AllocRequest::pointers(array, count as usize)
+                    .with_tag(Tag::RUNTIME)
+                    .in_class(AllocationClass::Admission),
+            )?;
+            self.scratch.push(processes);
+            let Some(class) = self.well_known_class(w::PROCESS) else {
+                return Ok(self.scratch[mark]);
+            };
+            for position in 0..count {
+                let object = self.alloc(
+                    heap,
+                    process,
+                    AllocRequest::pointers(class, process_object::SLOT_COUNT)
+                        .with_tag(Tag::RUNTIME)
+                        .in_class(AllocationClass::Admission),
+                )?;
+                let pid = Pid(base.0 + u64::from(position));
+                rt_set_slot(heap, object, process_object::PID, small(pid.as_small()))?;
+                rt_set_slot(heap, object, process_object::BAND, small(i64::from(band)))?;
+                rt_set_slot(heap, self.scratch[mark], position as usize, object)?;
+            }
+            Ok(self.scratch[mark])
+        })();
+        self.scratch.truncate(mark);
+        built
+    }
+
+    /// The parent's view frozen for its family (ADR-020 H.2, C.1): its redo buffer and its read
+    /// set moved out, P and R_P — `None`, the parent's logs as they were, when the frozen forms
+    /// could not be allocated (F.6), and the admission establishes nothing.
+    pub(crate) fn freeze_parent(&self, process: &mut Process) -> Option<FrozenView> {
+        let attempt = process.attempt.as_deref_mut()?;
+        let redo = tm::FrozenRedo::freeze(&mut attempt.redo).ok()?;
+        let reads = match tm::FrozenReads::freeze(&mut attempt.reads) {
+            Ok(reads) => reads,
+            Err(_) => {
+                redo.thaw(&mut attempt.redo);
+                return None;
+            }
+        };
+        Some(FrozenView { redo, reads })
+    }
+
+    /// Founds the family of the transactional operation `scope` the parent `process` just
+    /// admitted with `positions` positions over its frozen view (ADR-020 H.2, C.2, H.6): the
+    /// transaction's root — created at its first family, kept by its later ones and shared with
+    /// its members —, the parent's innermost label and code epoch, the family's `rv` the parent's,
+    /// and, when the parent is itself a member, the nested link to its family. The parent's record
+    /// holds the family in `Attempt::operation` (which traces it, M), the world for the drivers.
+    pub(crate) fn found_family(
+        &self,
+        process: &mut Process,
+        scope: ScopeIdx,
+        positions: u32,
+        frozen: FrozenView,
+    ) {
+        let pid = Pid(process.pid);
+        let Some(attempt) = process.attempt.as_deref_mut() else {
+            return;
+        };
+        let age = attempt.age;
+        let root = Arc::clone(
+            attempt
+                .root
+                .get_or_insert_with(|| Arc::new(TxRoot::new(age))),
+        );
+        let mut family = TxFamily::new(
+            root,
+            attempt.innermost_label(),
+            pid,
+            scope,
+            positions,
+            0,
+            attempt.rv,
+            frozen,
+        )
+        .with_code_epoch(attempt.code_epoch);
+        if let Some(link) = &attempt.member {
+            family = family.nested_in(Arc::clone(&link.family), link.position);
+        }
+        let family = Arc::new(family);
+        attempt.operation = Some(Arc::clone(&family));
+        self.world.insert_family(scope, family);
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Members (H.3, B.3–B.5)
+    // -----------------------------------------------------------------------------------------
+
+    /// A member's record (ADR-020 B.3) for position `position` of `family`, its boundary frame
+    /// `boundary`: a fresh id and label, the transaction's age, the parent's label, the family's
+    /// `rv`, the parent's code epoch at admission, its entry checkpoint, its link — every member
+    /// a head in M6a (J.1) — and the transaction's root.
+    fn member_record(
+        id: mt_core::AttemptId,
+        boundary: mt_process::FrameRef,
+        family: &Arc<TxFamily>,
+        position: u32,
+        checkpoint: EntryCheckpoint,
+    ) -> Attempt {
+        let mut record = Attempt::new(
+            id,
+            boundary,
+            id.0,
+            family.rv.load(Ordering::SeqCst),
+            family.code_epoch,
+            checkpoint,
+        )
+        .retrying(family.root.age, 0);
+        record.parent = Some(family.parent_label);
+        record.member = Some(MemberLink {
+            family: Arc::clone(family),
+            position,
+            mode: MemberMode::Head,
+        });
+        record.root = Some(Arc::clone(&family.root));
+        record
+    }
+
+    /// Begins the member at `position` of the transactional operation `scope` in `child`, whose
+    /// stack ends with the receiver and `nargs` arguments of its corpus entry (ADR-020 H.3, B.3;
+    /// called by the materialisation): pushes the `ChildBoundary` frame over them, marked
+    /// `Marker::AbortBoundary`, begins the member's record in `child` (`Process.txn`, the
+    /// attempt's epoch, the context's family) and pushes copies of the receiver and arguments,
+    /// for the caller to activate the entry above the frame — which keeps the originals, so that
+    /// a re-execution enters again from it (E.2). The record's label opens when the executor
+    /// attaches it on the worker that runs the member. `false` when the family is gone (the
+    /// operation abandoned meanwhile): the caller settles the position unstarted.
+    pub(crate) fn begin_member(
+        &mut self,
+        heap: &Heap,
+        child: &mut Process,
+        scope: ScopeIdx,
+        position: u32,
+        nargs: usize,
+    ) -> Result<bool, VmError> {
+        let Some(family) = self.world.family(scope) else {
+            return Ok(false);
+        };
+        if family.root.is_doomed() {
+            return Ok(false);
+        }
+        let Some(id) = self.world.next_attempt_id() else {
+            return Err(VmError::Layout(
+                "the session's attempt ids are spent (ADR-019 A.1)",
+            ));
+        };
+        let receiver_slot = child.stack.len() - nargs - 1;
+        let name = if child.object.is_reference() {
+            rt_slot(heap, child.object, process_object::NAME)?
+        } else {
+            Oop::NULL
+        };
+        child.epoch = id.0;
+        let boundary = child.push_native(
+            NativeKind::ChildBoundary {
+                phase: ChildPhase::Body,
+            },
+            Marker::AbortBoundary,
+            nargs,
+        );
+        let checkpoint = EntryCheckpoint::capture(child, receiver_slot, name);
+        let record = Self::member_record(id, boundary, &family, position, checkpoint);
+        child.attempt = Some(Box::new(record));
+        child.txn = Some(id);
+        child.authority.enter_transaction(family.root.age);
+        if let Some(slot) = family
+            .slots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(position as usize)
+        {
+            *slot = Slot::Running {
+                mode: MemberMode::Head,
+            };
+        }
+        for k in 0..=nargs {
+            let value = child.stack[receiver_slot + k];
+            child.stack.push(value);
+        }
+        Ok(true)
+    }
+
+    /// Activates a member's corpus entry over the receiver and `nargs` arguments on top of its
+    /// stack (`SafeCallable >> privateCallback:` and its siblings, `#callbackStarted` first; a
+    /// hand-built image without it enters the callable directly), above its `ChildBoundary`.
+    fn activate_member_entry(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        nargs: usize,
+    ) -> Result<(), VmError> {
+        let callable = process.stack[process.stack.len() - nargs - 1];
+        let entry = match self.callback_entry_selector(heap, nargs) {
+            Some(selector) => {
+                let class = self.class_of(heap, callable)?;
+                self.lookup_cached(heap, class, selector)?
+                    .map(|(method, _)| method)
+            }
+            None => None,
+        };
+        match entry {
+            Some(method) => {
+                crate::send::activate_method(self, heap, process, method, nargs, Marker::None)
+            }
+            None => crate::primitives::activate_safe_callable_for(self, heap, process, nargs, None),
+        }
+    }
+
+    /// The `ChildBoundary` frame at `index` of a member, if any: where its record's boundary is.
+    fn child_boundary(process: &Process) -> Option<usize> {
+        let index = process
+            .attempt
+            .as_ref()
+            .and_then(|attempt| process.live_index(attempt.boundary))
+            .or_else(|| {
+                process.frames.iter().position(|frame| {
+                    matches!(
+                        frame.kind,
+                        FrameKind::Native(NativeKind::ChildBoundary { .. })
+                    )
+                })
+            })?;
+        matches!(
+            process.frames[index].kind,
+            FrameKind::Native(NativeKind::ChildBoundary { .. })
+        )
+        .then_some(index)
+    }
+
+    /// Records the transfer that reached a member's `ChildBoundary` frame at `index` (ADR-020 B.3,
+    /// D.1, F.1, F.3): its phase becomes `Exit { transfer }`, replacing an earlier one — an
+    /// exception escaping a cleanup replaces a cancellation, a candidate failure under F.1 (F.3's
+    /// last paragraph) —; the frame stays the member's abort boundary until its outcome is
+    /// complete.
+    pub(crate) fn begin_child_exit(
+        &mut self,
+        process: &mut Process,
+        index: usize,
+        transfer: ExitTransfer,
+    ) {
+        process.frames[index].kind = FrameKind::Native(NativeKind::ChildBoundary {
+            phase: ChildPhase::Exit { transfer },
+        });
+    }
+
+    /// Steps a member's `ChildBoundary` frame, which is on top (ADR-020 B.3–B.4, D.1, E.1–E.3):
+    /// the callback returned its value — the exit begins —, the outcome completes and is handed
+    /// in, the member waits for its turn, re-executes, settles, or abandons a doomed transaction.
+    pub(crate) fn step_child_boundary(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        phase: ChildPhase,
+    ) -> Step {
+        match phase {
+            ChildPhase::Body => {
+                let frame = process.frames[index];
+                if process.stack.len() > frame.operand_base() {
+                    // The entry returned the callback's value onto the frame's operand stack.
+                    self.begin_child_exit(process, index, ExitTransfer::Normal);
+                    return self.step_child_exit(heap, process, index, ExitTransfer::Normal);
+                }
+                let nargs = frame.num_temps as usize;
+                for k in 0..=nargs {
+                    let value = process.stack[frame.receiver_slot() + k];
+                    process.stack.push(value);
+                }
+                match self.activate_member_entry(heap, process, nargs) {
+                    Ok(()) => Step::Continue,
+                    Err(e) => Step::Error(e),
+                }
+            }
+            ChildPhase::Exit { transfer } => self.step_child_exit(heap, process, index, transfer),
+            ChildPhase::Awaiting => self.step_child_awaiting(process, index),
+            ChildPhase::Reexecute => self.step_child_reexecute(heap, process, index),
+            ChildPhase::Settling => self.step_child_settling(process, index),
+            ChildPhase::Abandoning { detector } => {
+                self.step_child_abandoning(heap, process, index, detector)
+            }
+        }
+    }
+
+    /// The exit of a member's callback (ADR-020 D.1, F.1–F.3, D.3): while the frame is still the
+    /// member's abort boundary its candidate outcome completes in its view — a value validated for
+    /// its recipient (ADR-018 F.4), an exception encoded by the export (F.2; as built until
+    /// WS-X2.1), a cancellation as it is —, recorded in the frame's transfer; then
+    /// `#childCompleted` (a hold keeps the owner from establishing it, and a released hold
+    /// re-arrives here) and the hand-in.
+    fn step_child_exit(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        transfer: ExitTransfer,
+    ) -> Step {
+        if process.frames[index].marker == Marker::AbortBoundary {
+            let completed = match transfer {
+                ExitTransfer::Normal => self.complete_member_result(heap, process, index),
+                ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(exception))) => {
+                    self.complete_member_failure(heap, process, exception)
+                }
+                ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled)) => {
+                    Ok(Completed::Done(transfer))
+                }
+                ExitTransfer::Pending(_) => {
+                    return Step::Error(VmError::Layout(
+                        "a transfer to a target below a member's boundary (ADR-020 B.3)",
+                    ));
+                }
+            };
+            let transfer = match completed {
+                Ok(Completed::Done(transfer)) => transfer,
+                Ok(Completed::Step(step)) => return step,
+                Err(e) => return Step::Error(e),
+            };
+            process.frames[index].kind = FrameKind::Native(NativeKind::ChildBoundary {
+                phase: ChildPhase::Exit { transfer },
+            });
+            process.frames[index].marker = Marker::None;
+        }
+        if let Some(step) = self.frame_checkpoint(heap, process, "childCompleted") {
+            return step;
+        }
+        self.hand_in(heap, process)
+    }
+
+    /// A member's success (ADR-018 F.4, E.7; ADR-020 D.3): its value judged for its recipient —
+    /// the invoker, a reduction's consuming invocation, a lease's destination —, the verdict
+    /// recorded as a witness entry (`record_verdict_of`); an inadmissible value is the member's
+    /// safe boundary failure, exported as a crossing exception.
+    fn complete_member_result(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+    ) -> Result<Completed, VmError> {
+        let operand_base = process.frames[index].operand_base();
+        let value = process.stack.get(operand_base).copied().unwrap_or(self.nil);
+        let rule = self.result_rule(heap, process);
+        let (verdict, recipient) = self.judge_member_result(heap, value, rule);
+        if let Some(recipient) = recipient
+            && value.is_reference()
+        {
+            crate::local_grants::record_verdict_of(
+                process,
+                VerdictEntry {
+                    subject: VerdictSubject::Tag(heap.tag(value)),
+                    op: VerdictOp::Boundary(recipient),
+                    verdict: match verdict.verdict {
+                        Ok(()) => VerdictOutcome::Admitted,
+                        Err(violation) => VerdictOutcome::Boundary(violation),
+                    },
+                    decider: verdict.decider,
+                },
+            );
+        }
+        match verdict.verdict {
+            Ok(()) => Ok(Completed::Done(ExitTransfer::Normal)),
+            Err(violation) => {
+                process.stack.truncate(operand_base);
+                let class = self.require_class(w::BOUNDARY_VIOLATION)?;
+                let exception = self.new_exception(heap, process, class, violation.describe())?;
+                self.complete_member_failure(heap, process, exception)
+            }
+        }
+    }
+
+    /// `judge_result` with the decider and the recipient of the verdict (ADR-020 D.3): what a
+    /// member's success is checked against.
+    fn judge_member_result(
+        &mut self,
+        heap: &Heap,
+        result: Oop,
+        rule: ResultRule,
+    ) -> (Decided<Result<(), Violation>>, Option<Recipient>) {
+        let admitted = Decided::new(Ok(()), Decider::None);
+        match rule {
+            ResultRule::Discard => (admitted, None),
+            ResultRule::Repeated => (
+                mt_authority::boundary::validate(
+                    heap,
+                    &self.authority,
+                    result,
+                    Recipient::Repeated,
+                    mt_authority::boundary::Mode::RepeatedSharing,
+                ),
+                Some(Recipient::Repeated),
+            ),
+            ResultRule::Invoker(invoker) => (
+                validate_result(heap, &self.authority, result, invoker),
+                Some(Recipient::Owner(invoker.domain())),
+            ),
+            ResultRule::Consumer(pid) => (
+                validate_structured(heap, &self.authority, result, pid, &[]),
+                Some(Recipient::Child(pid)),
+            ),
+            ResultRule::Collection(invoker, scope) => {
+                let first = validate_result(heap, &self.authority, result, invoker);
+                if first.verdict.is_err() {
+                    return (first, Some(Recipient::Owner(invoker.domain())));
+                }
+                let results = match self.operation(heap, scope) {
+                    Some(op) if op.results_fresh => op.view.results,
+                    _ => return (first, Some(Recipient::Owner(invoker.domain()))),
+                };
+                let fresh = self.authority.read().fresh_storage_of(heap.tag(results));
+                match fresh {
+                    Some((_, destination)) => (
+                        mt_authority::validate_store_into(
+                            heap,
+                            &self.authority,
+                            result,
+                            destination,
+                            heap.tag(results),
+                        ),
+                        Some(Recipient::Owner(destination)),
+                    ),
+                    None => (first, Some(Recipient::Owner(invoker.domain()))),
+                }
+            }
+        }
+    }
+
+    /// A member's candidate failure (ADR-020 F.1–F.2): the exception encoded in the member's view
+    /// by `TxHooks::export` before anything is discarded — its reads of shared locations join the
+    /// member's read set, validated with them at its establishment —, with the recipient the
+    /// member's label (the innermost open label, as built: WS-X2.1 adds the report label); a read
+    /// the export could not make consistent recovers the member as any conflict of its own does.
+    fn complete_member_failure(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        exception: Oop,
+    ) -> Result<Completed, VmError> {
+        let Some(hooks) = self.tx_hooks else {
+            return Err(VmError::Layout(
+                "a member's boundary without transaction hooks (ADR-019 A.6: mt_tx::install)",
+            ));
+        };
+        Ok(match (hooks.export)(self, heap, process, exception)? {
+            Export::Description(description) => Completed::Done(ExitTransfer::Pending(
+                Pending::Terminate(Termination::Unhandled(description)),
+            )),
+            Export::Minimal(minimal) => Completed::Done(ExitTransfer::Pending(Pending::Terminate(
+                Termination::Unhandled(small(minimal.pack())),
+            ))),
+            Export::Retry => {
+                Completed::Step(self.member_conflict(heap, process, RetryWait::None, None))
+            }
+        })
+    }
+
+    /// A member's hand-in (ADR-020 D.1, B.4; hand-over H9): its outcome complete — its unwinding
+    /// and export done, `#childCompleted` passed —, it takes its candidate outcome off its
+    /// boundary frame, hands its record and outcome to its slot under the family's lock, wakes the
+    /// owner and parks on `WaitReason::Turn`. Before the hand-in it swaps its entry state back in,
+    /// so that its process refers into its own chunks no more — a discard of the contribution
+    /// would leave nothing dangling —, and detaches its labels from its worker, so that the next
+    /// process there allocates in committed state and the owner may relabel or discard them. A
+    /// member whose transaction is doomed by then — asked under the slot lock, after which an
+    /// abandonment that dooms first and then empties the slots finds every hand-in — discards its
+    /// contribution itself and settles abandoned (E.3), so that no contribution waits in a slot
+    /// nobody empties any more.
+    pub fn hand_in(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
+        let Some(index) = Self::child_boundary(process) else {
+            return Step::Error(VmError::Layout(
+                "a member's hand-in without its boundary frame (ADR-020 D.1)",
+            ));
+        };
+        let FrameKind::Native(NativeKind::ChildBoundary {
+            phase: ChildPhase::Exit { transfer },
+        }) = process.frames[index].kind
+        else {
+            return Step::Error(VmError::Layout(
+                "a member's hand-in before its exit (ADR-020 D.1)",
+            ));
+        };
+        let operand_base = process.frames[index].operand_base();
+        let pid = process.pid;
+        let (outcome, payload, minimal) = match transfer {
+            ExitTransfer::Normal => (
+                MemberOutcome::Succeeded,
+                process.stack.get(operand_base).copied().unwrap_or(self.nil),
+                None,
+            ),
+            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(held))) => {
+                match held.small_integer_value() {
+                    Some(packed) => (
+                        MemberOutcome::Failed,
+                        Oop::NULL,
+                        Some(
+                            MinimalFailure::unpack(packed)
+                                .unwrap_or_else(|| {
+                                    MinimalFailure::new(Reason::EncodingExhaustion, pid)
+                                })
+                                .with_origin(pid),
+                        ),
+                    ),
+                    None => (MemberOutcome::Failed, held, None),
+                }
+            }
+            ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled)) => {
+                (MemberOutcome::Cancelled, Oop::NULL, None)
+            }
+            ExitTransfer::Pending(_) => {
+                return Step::Error(VmError::Layout(
+                    "a transfer to a target below a member's boundary (ADR-020 B.3)",
+                ));
+            }
+        };
+        process.stack.truncate(operand_base);
+        self.hand_in_outcome(heap, process, index, outcome, payload, minimal)
+    }
+
+    /// The hand-in proper (see [`hand_in`](Self::hand_in)): `payload` is a root while it lies in
+    /// the slot (the family is traced through its parent's record).
+    fn hand_in_outcome(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        outcome: MemberOutcome,
+        payload: Oop,
+        minimal: Option<MinimalFailure>,
+    ) -> Step {
+        let Some((scope, position)) = process.invocation else {
+            return Step::Error(VmError::Layout(
+                "a member without its position (ADR-020 B.3)",
+            ));
+        };
+        let Some(mut record) = process.attempt.take() else {
+            return Step::Error(VmError::Layout("a member's hand-in without its record"));
+        };
+        // The entry state back into the process (C.4's checkpoint), the tentative vectors into
+        // the record, which goes with them; the `Process` object's name is restored by whoever
+        // discards the contribution.
+        record.checkpoint.restore_into(process);
+        let worker = heap.worker();
+        for label in record
+            .layers
+            .iter()
+            .rev()
+            .map(|layer| layer.label)
+            .chain(std::iter::once(record.id))
+        {
+            if heap.current_attempt(worker) == Some(label) {
+                let _ = heap.end_attempt(worker, label);
+            }
+        }
+        process.txn = None;
+        process.epoch = 0;
+        process.authority.leave_transaction();
+        process.frames[index].marker = Marker::None;
+        let Some(family) = record.member.as_ref().map(|link| Arc::clone(&link.family)) else {
+            return Step::Error(VmError::Layout("a member's record without its link"));
+        };
+        let contribution = Box::new(Contribution {
+            record,
+            outcome,
+            payload,
+            minimal,
+            report: None,
+        });
+        let refused = {
+            let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
+            match slots.get_mut(position as usize) {
+                Some(slot) if !family.root.is_doomed() => {
+                    *slot = Slot::Complete(contribution);
+                    None
+                }
+                _ => Some(contribution),
+            }
+        };
+        if let Some(contribution) = refused {
+            self.discard_contribution(heap, &contribution.record, process.object);
+            drop(contribution);
+            return self.step_child_settling(process, index);
+        }
+        let sched = Arc::clone(&self.sched);
+        self.ledger
+            .complete_position(scope, position, |waiters| sched.wake_all(waiters));
+        process.frames[index].kind = FrameKind::Native(NativeKind::ChildBoundary {
+            phase: ChildPhase::Awaiting,
+        });
+        Step::Parked(WaitReason::Turn(scope))
+    }
+
+    /// A member waiting for its turn, stepped after a wake (ADR-020 D.1, E.1, E.3): established —
+    /// it settles —, invalid — its record handed back, it re-executes —, its transaction doomed —
+    /// it abandons —, or still waiting, a spurious wake: it parks again.
+    fn step_child_awaiting(&mut self, process: &mut Process, index: usize) -> Step {
+        let Some((scope, position)) = process.invocation else {
+            return Step::Error(VmError::Layout(
+                "a member without its position (ADR-020 B.3)",
+            ));
+        };
+        let set = |process: &mut Process, phase: ChildPhase| {
+            process.frames[index].kind = FrameKind::Native(NativeKind::ChildBoundary { phase });
+            Step::Continue
+        };
+        let Some(family) = self.world.family(scope) else {
+            return set(process, ChildPhase::Abandoning { detector: false });
+        };
+        if family.root.is_doomed() {
+            return set(process, ChildPhase::Abandoning { detector: false });
+        }
+        let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(slot) = slots.get_mut(position as usize) else {
+            return Step::Error(VmError::Layout("a member outside its family"));
+        };
+        match slot {
+            Slot::Established(_) => {
+                drop(slots);
+                set(process, ChildPhase::Settling)
+            }
+            Slot::Reexecute(_) => {
+                let old = std::mem::replace(
+                    slot,
+                    Slot::Running {
+                        mode: MemberMode::Head,
+                    },
+                );
+                drop(slots);
+                drop(old);
+                set(process, ChildPhase::Reexecute)
+            }
+            Slot::Complete(_) | Slot::Running { .. } => {
+                drop(slots);
+                Step::Parked(WaitReason::Turn(scope))
+            }
+            Slot::Unstarted => {
+                drop(slots);
+                set(process, ChildPhase::Abandoning { detector: false })
+            }
+        }
+    }
+
+    /// A member's re-execution (ADR-020 E.1–E.2; Companion §2.4): with the same `Process` — its
+    /// identity and pid —, a fresh record and label, the family's `rv`, its entry state captured
+    /// afresh (the discard restored it: the member's own rollback, or the owner's discard after the
+    /// member swapped it back at its hand-in), its acceptance of the operation's word forgotten
+    /// (E.5), its context's caches empty, its label attached, and its callback re-entered from its
+    /// boundary — `#callbackStarted` again, every private cell fresh from the template. No
+    /// exception, no aggregate entry, no derived decision; no `ensure:` block of the discarded
+    /// execution ran.
+    fn step_child_reexecute(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+    ) -> Step {
+        let Some((scope, position)) = process.invocation else {
+            return Step::Error(VmError::Layout(
+                "a member without its position (ADR-020 B.3)",
+            ));
+        };
+        if process.attempt.is_some() {
+            process.drop_frames_above(index);
+            self.rollback_attempt(heap, process);
+        }
+        let Some(family) = self.world.family(scope).filter(|f| !f.root.is_doomed()) else {
+            process.frames[index].kind = FrameKind::Native(NativeKind::ChildBoundary {
+                phase: ChildPhase::Abandoning { detector: false },
+            });
+            return Step::Continue;
+        };
+        let Some(id) = self.world.next_attempt_id() else {
+            return Step::Error(VmError::Layout(
+                "the session's attempt ids are spent (ADR-019 A.1)",
+            ));
+        };
+        let frame = process.frames[index];
+        process.drop_frames_above(index);
+        process.stack.truncate(frame.operand_base());
+        process.cancel.forget_acceptance();
+        let name = if process.object.is_reference() {
+            match rt_slot(heap, process.object, process_object::NAME) {
+                Ok(name) => name,
+                Err(e) => return Step::Error(e),
+            }
+        } else {
+            Oop::NULL
+        };
+        process.epoch = id.0;
+        let checkpoint = EntryCheckpoint::capture(process, frame.receiver_slot(), name);
+        let boundary = process.frame_ref(index);
+        let record = Self::member_record(id, boundary, &family, position, checkpoint);
+        process.attempt = Some(Box::new(record));
+        process.txn = Some(id);
+        process.authority.flush();
+        process.authority.enter_transaction(family.root.age);
+        self.attach_attempt(heap, process);
+        if let Some(slot) = family
+            .slots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(position as usize)
+        {
+            *slot = Slot::Running {
+                mode: MemberMode::Head,
+            };
+        }
+        self.ledger.restart_position(scope, position);
+        process.frames[index].kind = FrameKind::Native(NativeKind::ChildBoundary {
+            phase: ChildPhase::Body,
+        });
+        process.frames[index].marker = Marker::AbortBoundary;
+        let nargs = frame.num_temps as usize;
+        for k in 0..=nargs {
+            let value = process.stack[frame.receiver_slot() + k];
+            process.stack.push(value);
+        }
+        match self.activate_member_entry(heap, process, nargs) {
+            Ok(()) => Step::ModeSwitch,
+            Err(e) => Step::Error(e),
+        }
+    }
+
+    /// A member's settlement after its establishment or its abandonment (ADR-020 H.3): its
+    /// boundary frame goes and the process finishes; the executor settles it
+    /// (`Executor`'s family-member settlement: the unsettled count, its credit, its retirement).
+    fn step_child_settling(&mut self, process: &mut Process, index: usize) -> Step {
+        process.drop_frames_above(index);
+        if let Some(frame) = process.pop_frame() {
+            process.stack.truncate(frame.receiver_slot());
+        }
+        process.stack.clear();
+        let nil = self.nil;
+        self.finish(process, nil)
+    }
+
+    /// A member of a doomed transaction (ADR-020 E.3): the detector arrives at `#familyDoomed`
+    /// first (P; a released hold re-arrives here); then whatever the member still holds is
+    /// discarded — its record, rolled back allocation-free, or its contribution, taken back from
+    /// its slot when the owner has not discarded it there — and it settles abandoned.
+    fn step_child_abandoning(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        detector: bool,
+    ) -> Step {
+        if detector {
+            if let Some(step) = self.frame_checkpoint(heap, process, "familyDoomed") {
+                return step;
+            }
+            process.frames[index].kind = FrameKind::Native(NativeKind::ChildBoundary {
+                phase: ChildPhase::Abandoning { detector: false },
+            });
+        }
+        process.drop_frames_above(index);
+        if process.attempt.is_some() {
+            self.rollback_attempt(heap, process);
+        }
+        if let Some((scope, position)) = process.invocation
+            && let Some(family) = self.world.family(scope)
+            && let Some(contribution) = take_complete(&family, position)
+        {
+            self.discard_contribution(heap, &contribution.record, process.object);
+        }
+        self.step_child_settling(process, index)
+    }
+
+    /// Every contribution handed in and not yet established in `family` (ADR-020 E.3, D.6: its
+    /// transaction doomed, or its owner ended), taken from its slot one at a time and discarded
+    /// — its `Process` object's name restored — before its member is woken to settle, its position
+    /// then `Cancelled` (`Ledger::settle_established`). Allocation-free but for the wakes.
+    fn abandon_contributions(&mut self, heap: &mut Heap, scope: ScopeIdx, family: &TxFamily) {
+        for position in 0..family.positions {
+            if let Some(contribution) = take_complete(family, position) {
+                let member_object = self.member_object(heap, scope, position);
+                self.discard_contribution(heap, &contribution.record, member_object);
+                drop(contribution);
+                if let Some(pid) = self.member_pid(scope, position) {
+                    self.sched.wake(pid);
+                }
+            }
+        }
+    }
+
+    /// A conflict of a family member's attempt (ADR-020 C.4, D.2 item 4, E.1–E.3, F.6, I.4; from
+    /// `retry_attempt_for`): a member never retries as an outer attempt does.
     ///
-    /// Slice M6.0 fixes the signature; WS-F4.1 builds the loop. Until then no family exists, and
-    /// a call is a fatal error of the process.
+    /// - **A doom** — its transaction's root already doomed, a stale retained read
+    ///   (`Conflict::Doomed`), a code change, or a wait it would make on another transaction's or an
+    ///   ordinary grant (`wait`, I.4; the root keeps the first such wait for the outermost
+    ///   attempt's retry point) — drops its frames above its boundary without their cleanups and
+    ///   abandons ([`ChildPhase::Abandoning`], the detector arriving at `#familyDoomed`);
+    /// - **a witness exhaustion** (`Conflict::Exhausted`, F.6) drops them too and hands an
+    ///   exhaustion in place of an outcome, whose contribution the owner discards at its turn;
+    /// - **every other conflict** — a read of its own gone stale (E.1–E.2) — re-executes it: its
+    ///   frames above its boundary dropped without their cleanups, its record rolled back
+    ///   allocation-free (undo replayed, entry state and name restored, chunks discarded), then
+    ///   [`ChildPhase::Reexecute`].
+    pub(crate) fn member_conflict(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        wait: RetryWait,
+        conflict: Option<Conflict>,
+    ) -> Step {
+        let Some(index) = Self::child_boundary(process) else {
+            return Step::Error(VmError::Layout(
+                "a member's conflict without its boundary frame (ADR-020 E.1)",
+            ));
+        };
+        let Some((root, code_changed)) = process.attempt.as_deref().map(|attempt| {
+            (
+                attempt.root.clone(),
+                attempt.code_epoch != self.code_epoch(),
+            )
+        }) else {
+            return Step::Error(VmError::Layout("a member's conflict without its record"));
+        };
+        let doomed = root.as_deref().is_some_and(TxRoot::is_doomed)
+            || conflict == Some(Conflict::Doomed)
+            || code_changed
+            || wait != RetryWait::None;
+        process.drop_frames_above(index);
+        let operand_base = process.frames[index].operand_base();
+        process.stack.truncate(operand_base);
+        if doomed {
+            let detector = root.as_deref().is_some_and(|root| root.doom(Some(wait)));
+            process.frames[index].kind = FrameKind::Native(NativeKind::ChildBoundary {
+                phase: ChildPhase::Abandoning { detector },
+            });
+            return Step::Continue;
+        }
+        if conflict == Some(Conflict::Exhausted) {
+            return self.hand_in_outcome(
+                heap,
+                process,
+                index,
+                MemberOutcome::Exhausted,
+                Oop::NULL,
+                None,
+            );
+        }
+        self.rollback_attempt(heap, process);
+        process.frames[index].kind = FrameKind::Native(NativeKind::ChildBoundary {
+            phase: ChildPhase::Reexecute,
+        });
+        Step::ModeSwitch
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // The acceptor (D)
+    // -----------------------------------------------------------------------------------------
+
+    /// The acceptor (ADR-020 D.1; §20.2, §16.7.8): the owner's step of the transactional
+    /// operation `scope`'s join frame at `index`, establishing the frontier's complete
+    /// contributions in logical order — family extension, validation, merge or discard, the
+    /// aggregate entry, the derived decision, the member woken and a driver requested for the
+    /// next position —, then the fold and the delivery once every position is established and
+    /// every member settled; else it parks on `WaitReason::Scope` after `#scopeJoinParked`,
+    /// registered as the scope's waiter before it looks at the slots once more, so that no
+    /// hand-in's wake is lost. A doomed transaction abandons the operation (E.3). The join accepts
+    /// its owner's cancellation as C when the owner was unmasked as it began (`accepts`), as M4's
+    /// does, and notes the acceptance in the attempt (E.5).
     pub fn run_acceptor(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
+        index: usize,
         scope: ScopeIdx,
+        accepts: bool,
     ) -> Step {
-        let _ = (heap, process, scope);
-        Step::Error(VmError::Layout(
-            "an acceptor's step (ADR-020 D.1: no family exists before WS-F4.1)",
-        ))
+        let Some(family) = process
+            .attempt
+            .as_ref()
+            .and_then(|attempt| attempt.operation.clone())
+            .filter(|family| family.scope == scope)
+        else {
+            return Step::Error(VmError::Layout(
+                "an acceptor's step without its family (ADR-020 D.1)",
+            ));
+        };
+        let mut c_now = false;
+        if accepts && process.cancel.is_requested() && process.cancel.accept_in_join() {
+            if let Some(attempt) = process.attempt.as_deref_mut() {
+                attempt.accepted_request = true;
+            }
+            c_now = !self.cancel_structured(scope, CancelSource::OwnerAccepted);
+        }
+        // A hold at one of the owner's arrivals: the released step re-arrives there first.
+        let pending = family.arrival.load(Ordering::Relaxed);
+        if pending != 0 {
+            if let Some(step) = self.frame_checkpoint(heap, process, ARRIVALS[pending as usize]) {
+                return step;
+            }
+            family.arrival.store(0, Ordering::Relaxed);
+        }
+        loop {
+            if family.root.is_doomed() {
+                return self.abandon_family(heap, process, scope, &family);
+            }
+            let frontier = family.frontier.load(Ordering::Acquire);
+            if frontier < family.positions {
+                let taken = {
+                    let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
+                    match slots.get_mut(frontier as usize) {
+                        Some(slot) if matches!(slot, Slot::Complete(_)) => {
+                            match std::mem::replace(
+                                slot,
+                                Slot::Running {
+                                    mode: MemberMode::Head,
+                                },
+                            ) {
+                                Slot::Complete(contribution) => Some(contribution),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    }
+                };
+                if let Some(contribution) = taken {
+                    if let Some(step) = self.accept_contribution(
+                        heap,
+                        process,
+                        scope,
+                        &family,
+                        frontier,
+                        contribution,
+                    ) {
+                        return step;
+                    }
+                    continue;
+                }
+            }
+            match self.ledger.scope_state(scope) {
+                Some(ScopeState::Settled) => {
+                    return self.finish_family(heap, process, index, scope, &family, c_now);
+                }
+                None => return Step::Error(VmError::Layout("a join without its scope")),
+                Some(_) => {}
+            }
+            if let Some(step) = self.frame_checkpoint(heap, process, "scopeJoinParked") {
+                return step;
+            }
+            if !self.ledger.push_scope_waiter(scope, Pid(process.pid)) {
+                continue;
+            }
+            let frontier = family.frontier.load(Ordering::Acquire);
+            let ready = family.root.is_doomed()
+                || family
+                    .slots
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get(frontier as usize)
+                    .is_some_and(|slot| matches!(slot, Slot::Complete(_)));
+            if !ready {
+                return Step::Parked(WaitReason::Scope(scope));
+            }
+        }
     }
 
-    /// A member's completion (ADR-020 D.1, B.4): its candidate outcome complete — its in-scope
-    /// unwinding and export done —, it arrives at `#childCompleted`, detaches its labels from its
-    /// worker, hands its record and outcome to its slot under the family's lock, wakes the owner
-    /// when its position is the frontier, and parks on `WaitReason::Turn`.
-    ///
-    /// Slice M6.0 fixes the signature; WS-F4.1 builds the hand-in. Until then no member exists,
-    /// and a call is a fatal error of the process.
-    pub fn hand_in(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
-        let _ = (heap, process);
-        Step::Error(VmError::Layout(
-            "a member's hand-in (ADR-020 D.1: no family member exists before WS-F4.1)",
-        ))
+    /// The owner's arrival at one of its checkpoints after an event (ADR-020 P): `code` records it
+    /// in the family while a hold may interrupt it, so the released step re-arrives.
+    fn owner_arrival(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        family: &TxFamily,
+        code: u8,
+    ) -> Option<Step> {
+        family.arrival.store(code, Ordering::Relaxed);
+        let step = self.frame_checkpoint(heap, process, ARRIVALS[code as usize]);
+        if step.is_none() {
+            family.arrival.store(0, Ordering::Relaxed);
+        }
+        step
+    }
+
+    /// D.1 steps 1–3 for the contribution `contribution` at the frontier `position` (ADR-020
+    /// D.2–D.4, E.1, E.3, F.6): an exhaustion ends the operation; otherwise the family extension
+    /// and the validation — the code epoch (item 4), then `tm::validate_contribution` (items 1 and
+    /// 3; a head's verdicts hold by construction) — decide its establishment, its invalidation, or
+    /// the transaction's doom. `Some` when a checkpoint holds the owner.
+    fn accept_contribution(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        scope: ScopeIdx,
+        family: &Arc<TxFamily>,
+        position: u32,
+        contribution: Box<Contribution>,
+    ) -> Option<Step> {
+        if contribution.outcome == MemberOutcome::Exhausted {
+            return self.establish_exhaustion(heap, process, scope, family, position, contribution);
+        }
+        let record = &contribution.record;
+        let validation = if record.code_epoch != self.code_epoch() {
+            Validation::Doomed
+        } else {
+            tm::validate_contribution(
+                &self.authority,
+                heap,
+                &**family,
+                record.rv,
+                &record.reads,
+                &record.witness,
+                |s, j| family.precedes(s, j, position),
+            )
+        };
+        match validation {
+            Validation::Valid => {
+                self.establish_member(heap, process, scope, family, position, *contribution)
+            }
+            Validation::Invalid => {
+                self.invalidate(heap, process, scope, family, position, *contribution)
+            }
+            Validation::Doomed => {
+                // The contribution goes back into its slot, where the abandonment discards it.
+                if let Some(slot) = family
+                    .slots
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get_mut(position as usize)
+                {
+                    *slot = Slot::Complete(contribution);
+                }
+                if family.root.doom(None) {
+                    return self.owner_arrival(heap, process, family, ARRIVAL_DOOMED);
+                }
+                None
+            }
+        }
+    }
+
+    /// The establishment of a valid contribution (ADR-020 D.4, E.4, I.6, K.4; §16.7.8): a success
+    /// merged into the family and the parent — its reads into R_est and its redo into D (an
+    /// exhaustion there ends the operation, F.6), its undo entries, `afterCommit:` blocks and quota
+    /// charges appended to the parent's, its chunks relabelled into the parent's label (which may
+    /// allocate the label's list: no rollback), its result into the result Array —; a failure or a
+    /// cancellation discarded — its reads kept in R_est as its witness, its entry in the
+    /// aggregate —; the member's default allocation lease ended (its fresh storage the parent's
+    /// from now on), the position's state, the derived decision, the next position ready; the
+    /// member woken to settle, a driver requested, and `#childEstablished`, the step's last effect.
+    fn establish_member(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        scope: ScopeIdx,
+        family: &Arc<TxFamily>,
+        position: u32,
+        contribution: Contribution,
+    ) -> Option<Step> {
+        let Contribution {
+            mut record,
+            outcome,
+            payload,
+            minimal,
+            ..
+        } = contribution;
+        let success = outcome == MemberOutcome::Succeeded;
+        let joined = family
+            .delta
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .establish(heap, success.then_some(&record.redo), &record.reads);
+        if joined.is_err() {
+            return self.establish_exhaustion(
+                heap,
+                process,
+                scope,
+                family,
+                position,
+                Box::new(Contribution {
+                    record,
+                    outcome: MemberOutcome::Exhausted,
+                    payload: Oop::NULL,
+                    minimal: None,
+                    report: None,
+                }),
+            );
+        }
+        let member_pid = self.member_pid(scope, position);
+        let member_object = self.member_object(heap, scope, position);
+        let established = if success {
+            if let Some(parent) = process.attempt.as_deref_mut() {
+                parent.undo.append(record.undo.entries());
+                parent.after_commit.append(&mut record.after_commit);
+                for (lease, words) in record.quota.charges() {
+                    parent.quota.charge(lease, words);
+                }
+            }
+            let relabelled = heap.commit_attempt(record.id, Some(family.parent_label));
+            debug_assert!(
+                relabelled.is_ok(),
+                "the member's label is open on no worker"
+            );
+            let results = self
+                .ledger
+                .with_scope(scope, |r| match r.kind {
+                    ScopeKind::Collect | ScopeKind::FixedTree | ScopeKind::Associative => r.results,
+                    _ => Oop::NULL,
+                })
+                .unwrap_or(Oop::NULL);
+            if results.is_reference()
+                && let Err(e) = rt_set_slot(heap, results, position as usize, payload)
+            {
+                return Some(Step::Error(e));
+            }
+            Establishment::Succeeded
+        } else {
+            self.discard_contribution(heap, &record, member_object);
+            match outcome {
+                MemberOutcome::Failed => {
+                    let origin = member_pid.map_or(0, |pid| pid.0);
+                    Establishment::Failed(FailureEntry {
+                        minimal: minimal.unwrap_or_else(|| {
+                            MinimalFailure::new(Reason::EncodingExhaustion, origin)
+                                .with_flag(flags::DETAIL_OMITTED)
+                        }),
+                        description: payload,
+                    })
+                }
+                _ => Establishment::Cancelled,
+            }
+        };
+        drop(record);
+        if let Some(pid) = member_pid {
+            self.end_default_of(pid);
+        }
+        let epoch = process.attempt.as_ref().map_or(0, |attempt| attempt.id.0);
+        let sched = Arc::clone(&self.sched);
+        let done = self
+            .ledger
+            .establish_position(scope, position, established, epoch, |pid| {
+                sched.wake(pid);
+            });
+        if let Some(slot) = family
+            .slots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(position as usize)
+        {
+            *slot = Slot::Established(match established {
+                Establishment::Succeeded => MemberOutcome::Succeeded,
+                Establishment::Failed(_) => MemberOutcome::Failed,
+                Establishment::Cancelled => MemberOutcome::Cancelled,
+            });
+        }
+        family.frontier.store(position + 1, Ordering::Release);
+        if let Some(pid) = member_pid {
+            self.sched.wake(pid);
+        }
+        if done.is_some_and(|done| done.ready.is_some())
+            && let Some((band, pool)) = self.ledger.with_scope(scope, |r| (r.band, r.pool))
+        {
+            self.sched.request_drivers(scope, 1, band, pool);
+        }
+        self.owner_arrival(heap, process, family, ARRIVAL_ESTABLISHED)
+    }
+
+    /// An invalid contribution (ADR-020 D.2 items 1, 3, 4's code change aside; E.1): discarded —
+    /// its undo replayed, its chunks discarded, its quota refunded, the member's name restored, its
+    /// redo, reads, witness and outcome dropped — while its grants stay; its slot hands the drained
+    /// record back, the member is woken to re-execute as the head, and `#childInvalidated`.
+    fn invalidate(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        scope: ScopeIdx,
+        family: &Arc<TxFamily>,
+        position: u32,
+        contribution: Contribution,
+    ) -> Option<Step> {
+        let member_object = self.member_object(heap, scope, position);
+        let Contribution { mut record, .. } = contribution;
+        self.discard_contribution(heap, &record, member_object);
+        drain(&mut record);
+        if let Some(slot) = family
+            .slots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(position as usize)
+        {
+            *slot = Slot::Reexecute(record);
+        }
+        self.ledger.invalidate_position(scope, position);
+        if let Some(pid) = self.member_pid(scope, position) {
+            self.sched.wake(pid);
+        }
+        self.owner_arrival(heap, process, family, ARRIVAL_INVALIDATED)
+    }
+
+    /// A member's or R_est's witness exhaustion at its turn (ADR-020 F.6): its contribution
+    /// discarded — nothing depends on it (D.6) —, the operation's unfinished positions cancelled
+    /// and the operation ended with an operation-level `ResourceExhausted` failure (ADR-018 D.4 row
+    /// 2's), delivered in the parent's valid transactional execution; the member's position
+    /// established cancelled, so that it settles.
+    fn establish_exhaustion(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        scope: ScopeIdx,
+        family: &Arc<TxFamily>,
+        position: u32,
+        contribution: Box<Contribution>,
+    ) -> Option<Step> {
+        let member_object = self.member_object(heap, scope, position);
+        self.discard_contribution(heap, &contribution.record, member_object);
+        drop(contribution);
+        let entry = FailureEntry {
+            minimal: MinimalFailure::new(Reason::ApplicationExhaustion, process.pid)
+                .with_flag(flags::DETAIL_OMITTED),
+            description: Oop::NULL,
+        };
+        self.cancel_structured(scope, CancelSource::Operation(entry));
+        let epoch = process.attempt.as_ref().map_or(0, |attempt| attempt.id.0);
+        let sched = Arc::clone(&self.sched);
+        self.ledger
+            .establish_position(scope, position, Establishment::Cancelled, epoch, |pid| {
+                sched.wake(pid);
+            });
+        if let Some(slot) = family
+            .slots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(position as usize)
+        {
+            *slot = Slot::Established(MemberOutcome::Cancelled);
+        }
+        family.frontier.store(position + 1, Ordering::Release);
+        if let Some(pid) = self.member_pid(scope, position) {
+            self.sched.wake(pid);
+        }
+        self.owner_arrival(heap, process, family, ARRIVAL_ESTABLISHED)
+    }
+
+    /// The discard of a member's contribution (ADR-020 D.4, E.1, E.3, F.1–F.3): its undo entries
+    /// replayed backwards, its labels' chunks discarded, its quota charges refunded, the name of
+    /// the member's `Process` object `member_object` restored to its value at the member's entry
+    /// — the name is per-process state the checkpoint restores (ADR-019 C.4), and a name the
+    /// member allocated would dangle once its chunks go. Allocation-free, inside a `NoAllocZone`;
+    /// the member's labels are open on no worker (it detached them at its hand-in).
+    pub(crate) fn discard_contribution(
+        &self,
+        heap: &mut Heap,
+        record: &Attempt,
+        member_object: Oop,
+    ) {
+        let _zone = NoAllocZone::enter();
+        crate::transactions::replay_undo(heap, record.undo.entries());
+        // A fatal member's stand-in record (`settle_family_member`) has no label: its own was
+        // discarded with its rollback.
+        if record.id.is_valid() {
+            for label in record
+                .layers
+                .iter()
+                .rev()
+                .map(|layer| layer.label)
+                .chain(std::iter::once(record.id))
+            {
+                let discarded = heap.discard_attempt(label);
+                debug_assert!(discarded.is_ok(), "the member's label is open on no worker");
+            }
+        }
+        for (lease, words) in record.quota.charges() {
+            self.ledger.refund_quota(lease, words);
+        }
+        let name = record.checkpoint.name;
+        if member_object.is_reference() && !name.is_null() {
+            heap.set_slot(member_object, process_object::NAME, name);
+        }
+    }
+
+    /// The pid of position `position` of `scope` (its operation's pid block).
+    fn member_pid(&self, scope: ScopeIdx, position: u32) -> Option<Pid> {
+        self.ledger.invocation_pid(scope, position)
+    }
+
+    /// The `Process` object of position `position` of the transactional operation `scope`, from
+    /// the Array its admission allocated (B.5), or `Oop::NULL`.
+    fn member_object(&self, heap: &Heap, scope: ScopeIdx, position: u32) -> Oop {
+        self.ledger
+            .with_scope(scope, |r| r.processes)
+            .filter(|processes| processes.is_reference())
+            .and_then(|processes| rt_slot(heap, processes, position as usize).ok())
+            .unwrap_or(Oop::NULL)
+    }
+
+    /// Ends the default allocation lease of the settled or established member `pid` (ADR-018 A9.1,
+    /// ADR-020 I.6): its fresh storage stops excluding everyone else and consolidates into its
+    /// parent. Idempotent and allocation-free.
+    pub(crate) fn end_default_of(&self, pid: Pid) {
+        if self.authority.read().end_default_shared(pid).is_none() {
+            self.authority.write().end_default(pid);
+        }
+    }
+
+    /// The abandonment of a doomed transaction's operation by its owner (ADR-020 E.3, I.6): every
+    /// contribution handed in discarded in its slot and its member woken, the operation's word set
+    /// so that its unstarted positions settle without running and its running members are woken —
+    /// they abandon at their next cancellation point —; once every member has settled, the operation's
+    /// grants returned and its record released, and the owner's own attempt retried from its
+    /// outermost boundary, performing the root's wait at its retry point — or, when the owner is
+    /// itself a member, abandoned as its members were, so that the outermost attempt retries.
+    fn abandon_family(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        scope: ScopeIdx,
+        family: &Arc<TxFamily>,
+    ) -> Step {
+        self.abandon_contributions(heap, scope, family);
+        self.cancel_structured(scope, CancelSource::Fatal);
+        if self.ledger.scope_state(scope) != Some(ScopeState::Settled) {
+            if let Some(step) = self.frame_checkpoint(heap, process, "scopeJoinParked") {
+                return step;
+            }
+            if self.ledger.push_scope_waiter(scope, Pid(process.pid)) {
+                return Step::Parked(WaitReason::Scope(scope));
+            }
+        }
+        self.end_operation_plan(scope);
+        if let Some(credits) = self.ledger.free_scope(scope) {
+            self.authority.return_tag_credits(credits);
+        }
+        self.world.remove_family(scope);
+        if let Some(attempt) = process.attempt.as_deref_mut() {
+            attempt.operation = None;
+        }
+        if process
+            .attempt
+            .as_deref()
+            .is_some_and(|attempt| attempt.member.is_some())
+        {
+            return self.member_conflict(heap, process, RetryWait::None, Some(Conflict::Doomed));
+        }
+        let wait = family.root.take_wait();
+        self.retry_attempt(heap, process, wait)
+    }
+
+    /// The end of a transactional operation (ADR-020 C.6, H.4): every position established, every
+    /// member settled — the fold of the family into the parent's record (`tm::Tx::fold`: R_P and
+    /// R_est into its read set, P back into its redo, D applied in logical order, in place for an
+    /// object a label of the record owns — undo-logged unless the innermost label does — and into
+    /// the innermost layer otherwise, its `rv` the family's) —, the family released, the outcome
+    /// arbitrated afresh from the aggregate the owner's establishments filled, and M4's delivery
+    /// in the parent's valid transactional execution. A witness exhaustion at the fold aborts an
+    /// outer attempt without retrying and makes a parent member hand in an exhaustion (F.6).
+    fn finish_family(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        scope: ScopeIdx,
+        family: &Arc<TxFamily>,
+        c_now: bool,
+    ) -> Step {
+        if let Err(conflict) = self.fold_family(heap, process, family) {
+            self.world.remove_family(scope);
+            if let Some(attempt) = process.attempt.as_deref_mut() {
+                attempt.operation = None;
+            }
+            self.end_operation_plan(scope);
+            if let Some(credits) = self.ledger.free_scope(scope) {
+                self.authority.return_tag_credits(credits);
+            }
+            return self.retry_attempt_for(heap, process, RetryWait::None, Some(conflict));
+        }
+        self.world.remove_family(scope);
+        if let Some(attempt) = process.attempt.as_deref_mut() {
+            attempt.operation = None;
+        }
+        let Some(kind) = self.ledger.with_scope_mut(scope, |r| {
+            r.recorded = Some(r.aggregate.arbitrate());
+            r.kind
+        }) else {
+            return Step::Error(VmError::Layout("a delivery without its scope"));
+        };
+        self.deliver_structured(heap, process, index, scope, kind, c_now)
+    }
+
+    /// C.6's fold of `family` into the record of its parent `process`, under the family's delta
+    /// lock (a leaf lock: the fold allocates no heap object).
+    fn fold_family(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        family: &Arc<TxFamily>,
+    ) -> Result<(), Conflict> {
+        let Some(record) = process.attempt.as_deref_mut() else {
+            return Ok(());
+        };
+        let Attempt {
+            id,
+            age,
+            rv,
+            reads,
+            redo,
+            chunks,
+            layers,
+            undo,
+            marks,
+            member,
+            ..
+        } = record;
+        let mut labels = Labels::new(*id, chunks, layers);
+        let tx = Tx::new(*age, rv, reads, redo).in_layer(marks.redo);
+        let mut tx = match member {
+            None => tx,
+            Some(link) => tx.with_view(ViewRef {
+                family: &*link.family,
+                head: link.mode == MemberMode::Head,
+            }),
+        };
+        let heap: &Heap = heap;
+        let mut delta = family.delta.lock().unwrap_or_else(PoisonError::into_inner);
+        let family_rv = family.rv.load(Ordering::SeqCst);
+        tx.fold(
+            heap,
+            (&family.frozen.redo, &family.frozen.reads),
+            &mut delta,
+            family_rv,
+            |entry| {
+                let object = entry.location.object();
+                if !labels.owns(heap, object) {
+                    return false;
+                }
+                if !labels.owns_innermost(heap, object) {
+                    let old = crate::transactions::old_contents(heap, entry.location);
+                    undo.log(entry.location, old, heap.ident_hash(object));
+                }
+                true
+            },
+        )
+        .map_err(|fault| match fault {
+            ModeFault::Conflict(conflict) => conflict,
+            _ => Conflict::Exhausted,
+        })
+    }
+
+    /// An owner that ends fatally while its family lives (ADR-020 E.3, M; D.6): the transaction
+    /// doomed, so that its members abandon wherever they meet the doom, every contribution handed in
+    /// discarded and its member woken, and the family orphaned — traced by the world from now on,
+    /// its parent's record going with the rollback — until the operation's record is freed
+    /// (`settle_owned_operations`).
+    pub(crate) fn orphan_family_at_fatal_end(&mut self, heap: &mut Heap, process: &mut Process) {
+        let Some(family) = process
+            .attempt
+            .as_ref()
+            .and_then(|attempt| attempt.operation.clone())
+        else {
+            return;
+        };
+        family.root.doom(None);
+        let scope = family.scope;
+        self.abandon_contributions(heap, scope, &family);
+        self.world.orphan_family(scope);
+        if let Some(attempt) = process.attempt.as_deref_mut() {
+            attempt.operation = None;
+        }
+    }
+
+    /// Whether `scope` is a live transactional operation (the worker's operation cache).
+    pub(crate) fn is_transactional_operation(&mut self, heap: &Heap, scope: ScopeIdx) -> bool {
+        self.operation(heap, scope)
+            .is_some_and(|op| op.view.transactional)
+    }
+
+    /// The settlement of a family member's process (ADR-020 H.3; `Executor`'s settlement of a
+    /// transactional operation's invocation): ADR-018 D.3's minus what its establishment did. A
+    /// member settles after its establishment or abandoned. One that ended fatally — a VM error
+    /// ending it before it handed its outcome in — hands in a failure (`VmFault`) on its own
+    /// behalf, for its owner to establish in order, and its settlement waits on `#turn` until its
+    /// position is established or abandoned (`Some`: the executor parks it, as D.6 parks an
+    /// owner's), as one that ended with its outcome handed in does. Then its default allocation
+    /// lease ends and its unsettled count drops (`Ledger::settle_established`, waking the owner at
+    /// zero and for an abandonment). Allocation-free but for the fatal hand-in's box.
+    pub(crate) fn settle_family_member(
+        &mut self,
+        process: &mut Process,
+        scope: ScopeIdx,
+        position: u32,
+    ) -> Option<WaitReason> {
+        if let Some(family) = self.world.family(scope) {
+            let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
+            // Asked under the slot lock, as at a hand-in (`hand_in_outcome`): an abandonment dooms
+            // first and empties the slots after, so it finds the stand-in handed in below.
+            let doomed = family.root.is_doomed();
+            if doomed {
+                // E.3: a record handed back for a re-execution that never ran holds the family's
+                // `Arc` through its link; the slot gives it up, or the family would leak.
+                let dropped = slots.get_mut(position as usize).and_then(|slot| {
+                    matches!(slot, Slot::Reexecute(_))
+                        .then(|| std::mem::replace(slot, Slot::Unstarted))
+                });
+                drop(slots);
+                drop(dropped);
+            } else if slots
+                .get(position as usize)
+                .is_some_and(|slot| matches!(slot, Slot::Complete(_)))
+            {
+                return Some(WaitReason::Turn(scope));
+            } else if let Some(slot) = slots.get_mut(position as usize)
+                && matches!(slot, Slot::Running { .. } | Slot::Reexecute(_))
+            {
+                let checkpoint = EntryCheckpoint {
+                    name: Oop::NULL,
+                    ..EntryCheckpoint::default()
+                };
+                let mut record = Box::new(Attempt::new(
+                    mt_core::AttemptId(0),
+                    mt_process::FrameRef {
+                        index: 0,
+                        generation: 0,
+                    },
+                    0,
+                    family.rv.load(Ordering::SeqCst),
+                    family.code_epoch,
+                    checkpoint,
+                ));
+                record.member = Some(MemberLink {
+                    family: Arc::clone(&family),
+                    position,
+                    mode: MemberMode::Head,
+                });
+                *slot = Slot::Complete(Box::new(Contribution {
+                    record,
+                    outcome: MemberOutcome::Failed,
+                    payload: Oop::NULL,
+                    minimal: Some(
+                        MinimalFailure::new(Reason::VmFault, process.pid)
+                            .with_flag(flags::DETAIL_OMITTED),
+                    ),
+                    report: None,
+                }));
+                drop(slots);
+                let sched = Arc::clone(&self.sched);
+                self.ledger
+                    .complete_position(scope, position, |waiters| sched.wake_all(waiters));
+                return Some(WaitReason::Turn(scope));
+            }
+        }
+        self.end_default_lease(process);
+        let sched = Arc::clone(&self.sched);
+        self.ledger
+            .settle_established(scope, position, |waiters| sched.wake_all(waiters));
+        None
+    }
+}
+
+/// Empties the slot at `position` of `family` for an abandonment (ADR-020 E.3), leaving it
+/// `Unstarted`: answers the contribution handed in there and not yet established, for its
+/// discard, and drops the drained record an invalidation handed back for a re-execution that never
+/// ran — each holds the family's `Arc` through its member link, so a slot keeping one would leak
+/// the family. Nothing for any other slot.
+fn take_complete(family: &TxFamily, position: u32) -> Option<Box<Contribution>> {
+    let taken = {
+        let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        let slot = slots.get_mut(position as usize)?;
+        if !matches!(slot, Slot::Complete(_) | Slot::Reexecute(_)) {
+            return None;
+        }
+        std::mem::replace(slot, Slot::Unstarted)
+    };
+    match taken {
+        Slot::Complete(contribution) => Some(contribution),
+        _ => None,
+    }
+}
+
+/// Drops what an invalid member's record holds (ADR-020 E.1): its logs, its witness, its
+/// registrations and its checkpoint's copies — the record handed back carries nothing of the
+/// discarded execution, so nothing of it refers into its discarded chunks.
+fn drain(record: &mut Attempt) {
+    record.undo.clear();
+    record.reads.clear();
+    record.redo.clear();
+    record.witness.clear();
+    record.after_commit.clear();
+    record.layers.clear();
+    record.quota.clear();
+    record.checkpoint = EntryCheckpoint::default();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mt_authority::shared;
+    use mt_authority::tm::Location;
+    use mt_core::layout::shared_storage_object as so;
+    use mt_core::{AttemptId, ClassIndex, Format, WorkerId};
+    use mt_heap::{HeapConfig, RootSet};
+    use mt_ledger::{Plan, ScopeInit, Topology};
+    use mt_process::FrameRef;
+
+    fn int(v: i64) -> Oop {
+        Oop::small_integer(v).unwrap()
+    }
+
+    /// A `SharedStorage`-shaped object of one cell holding 0, rooted in `roots`.
+    fn storage(heap: &mut Heap, roots: &mut RootSet) -> Oop {
+        let request = AllocRequest::new(
+            ClassIndex::new(1).unwrap(),
+            Format::Pointers,
+            so::slot_count(1),
+        )
+        .with_tag(Tag::RUNTIME);
+        let oop = heap.alloc(WorkerId(0), roots, request).unwrap();
+        shared::initialise(heap, oop, 1, int(0), Oop::NULL);
+        roots.push(oop);
+        oop
+    }
+
+    /// An outer attempt's process, the owner of a transactional collection of `positions`
+    /// positions whose family it founds over an empty frozen view.
+    fn owner(interp: &mut Interpreter, positions: u32) -> (Process, ScopeIdx, Arc<TxFamily>) {
+        let ledger = Arc::clone(&interp.ledger);
+        let mut reservation = ledger
+            .reserve(Plan {
+                scopes: 1,
+                ..Plan::default()
+            })
+            .unwrap();
+        let scope = ledger.accept_scope(
+            &mut reservation,
+            ScopeInit {
+                kind: ScopeKind::Collect,
+                owner: Pid(1),
+                owner_actor: None,
+                band: 1,
+                pool: mt_core::PoolId::DEFAULT,
+                cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                base_pid: Pid(100),
+                topology: Topology::collection(positions),
+                credits: 0,
+                endpoints: Vec::new(),
+                handle: Oop::NULL,
+                results: Oop::NULL,
+                inputs: Oop::NULL,
+                minimal_failure: Oop::NULL,
+                minimal_cancellation: Oop::NULL,
+                callable: Oop::NULL,
+                bindings: Oop::NULL,
+                receiver: Oop::NULL,
+            },
+        );
+        drop(reservation);
+        assert!(ledger.make_transactional(scope, Oop::NULL));
+        let mut parent = Process::new(
+            1,
+            Oop::NULL,
+            mt_authority::AuthorityContext::new(
+                1,
+                mt_authority::RegionId(1),
+                mt_authority::SubdivisionId(3),
+            ),
+        );
+        let id = AttemptId(10);
+        parent.attempt = Some(Box::new(Attempt::new(
+            id,
+            FrameRef {
+                index: 0,
+                generation: 0,
+            },
+            id.0,
+            tm::read_version(),
+            interp.code_epoch(),
+            EntryCheckpoint::default(),
+        )));
+        parent.txn = Some(id);
+        interp.found_family(&mut parent, scope, positions, FrozenView::new());
+        let family = parent.attempt.as_ref().unwrap().operation.clone().unwrap();
+        (parent, scope, family)
+    }
+
+    /// The candidate success of the member at `position`: it wrote `cell := position` into its
+    /// redo buffer, and its witness holds a verdict decided by the grant of the position after it
+    /// — which a head never meets as a preceding one — and an external one, both holding (D.2
+    /// item 3, D.3).
+    fn contribution(
+        heap: &Heap,
+        family: &Arc<TxFamily>,
+        scope: ScopeIdx,
+        position: u32,
+        cell: Location,
+    ) -> Box<Contribution> {
+        let id = AttemptId(20 + u64::from(position));
+        let mut record = Interpreter::member_record(
+            id,
+            FrameRef {
+                index: 0,
+                generation: 0,
+            },
+            family,
+            position,
+            EntryCheckpoint::default(),
+        );
+        crate::transactions::tx(&mut record)
+            .write(heap, cell, int(i64::from(position)))
+            .unwrap();
+        for decider in [
+            Decider::Position {
+                scope,
+                position: position + 1,
+            },
+            Decider::External,
+        ] {
+            record.witness.record_verdict(VerdictEntry {
+                subject: VerdictSubject::Tag(Tag::RUNTIME),
+                op: VerdictOp::Read,
+                verdict: VerdictOutcome::Admitted,
+                decider,
+            });
+        }
+        Box::new(Contribution {
+            record: Box::new(record),
+            outcome: MemberOutcome::Succeeded,
+            payload: int(i64::from(position)),
+            minimal: None,
+            report: None,
+        })
+    }
+
+    #[test]
+    fn the_acceptor_establishes_in_logical_order_whatever_the_completion_order() {
+        // ADR-020 D.1, D.4, R.4 (slice WS-F4.1): three members hand their contributions in, in
+        // each of the six orders; the owner's acceptor, stepped after every hand-in, establishes
+        // a position only once every earlier one is established — the frontier is always the
+        // longest prefix of positions handed in —, its heads' verdict entries hold (D.2 item 3),
+        // and the family's delta holds the last position's write, logical order deciding, never
+        // the completion order.
+        let orders = [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        for order in orders {
+            let mut heap = Heap::new(HeapConfig {
+                initial_words: 1 << 12,
+                max_words: 1 << 16,
+                ..HeapConfig::default()
+            });
+            let mut roots = RootSet::new();
+            let cell = Location::Cell {
+                storage: storage(&mut heap, &mut roots),
+                index: 0,
+            };
+            let mut interp = Interpreter::new(&heap);
+            let (mut parent, scope, family) = owner(&mut interp, 3);
+            let mut handed = [false; 3];
+            for position in order {
+                let handed_in = contribution(&heap, &family, scope, position, cell);
+                family.slots.lock().unwrap()[position as usize] = Slot::Complete(handed_in);
+                interp.ledger.complete_position(scope, position, |_| {});
+                handed[position as usize] = true;
+                let step = interp.run_acceptor(&mut heap, &mut parent, 0, scope, false);
+                assert_eq!(step, Step::Parked(WaitReason::Scope(scope)), "{order:?}");
+                let prefix = handed.iter().take_while(|&&h| h).count() as u32;
+                assert_eq!(
+                    family.frontier.load(Ordering::Acquire),
+                    prefix,
+                    "{order:?} after {position}"
+                );
+                let slots = family.slots.lock().unwrap();
+                for (p, slot) in slots.iter().enumerate() {
+                    assert_eq!(
+                        matches!(slot, Slot::Established(MemberOutcome::Succeeded)),
+                        (p as u32) < prefix,
+                        "{order:?}: position {p}"
+                    );
+                }
+            }
+            let delta = family.delta.lock().unwrap();
+            assert_eq!(delta.redo.len(), 1);
+            assert_eq!(delta.redo.entries()[0].value, int(2), "{order:?}");
+            drop(delta);
+            assert_eq!(
+                interp.ledger.with_scope(scope, |r| r.derived),
+                Some(None),
+                "no derived decision"
+            );
+        }
+    }
+
+    #[test]
+    fn a_doom_discards_the_contributions_handed_in_without_allocating() {
+        // ADR-020 E.3, B.7 (slice WS-F4.1; R.4's abandonment allocation-free under the guard):
+        // the transaction doomed while position 0's member, invalidated, has not re-executed yet
+        // — the record handed back to it waits in its slot — and two later contributions wait in
+        // theirs, the owner's step abandons the operation inside a `NoAllocZone` — each
+        // contribution discarded, the slots emptied, so that no record keeps the family alive
+        // through its link, the operation's word set, the positions that never started settled
+        // cancelled — and waits for the member to settle.
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        });
+        let mut roots = RootSet::new();
+        let cell = Location::Cell {
+            storage: storage(&mut heap, &mut roots),
+            index: 0,
+        };
+        let mut interp = Interpreter::new(&heap);
+        let (mut parent, scope, family) = owner(&mut interp, 3);
+        let holders = Arc::strong_count(&family);
+        let mut claimed = [0u32; 1];
+        assert_eq!(interp.ledger.claim_positions(scope, &mut claimed), 1);
+        let Contribution {
+            record: mut handed_back,
+            ..
+        } = *contribution(&heap, &family, scope, 0, cell);
+        drain(&mut handed_back);
+        family.slots.lock().unwrap()[0] = Slot::Reexecute(handed_back);
+        for position in [1, 2] {
+            let handed_in = contribution(&heap, &family, scope, position, cell);
+            family.slots.lock().unwrap()[position as usize] = Slot::Complete(handed_in);
+        }
+        assert_eq!(Arc::strong_count(&family), holders + 3);
+        // The owner waits for position 0's member, parked as its join is when a doom comes (its
+        // registration as the scope's waiter grows the waiter list, which keeps its capacity).
+        assert_eq!(
+            interp.run_acceptor(&mut heap, &mut parent, 0, scope, false),
+            Step::Parked(WaitReason::Scope(scope))
+        );
+        assert!(family.root.doom(Some(RetryWait::None)));
+        assert!(!family.root.doom(None), "first writer wins");
+        // The owner's whole abandonment step under the guard: the debug global allocator panics
+        // at any allocation inside the zone.
+        let step = {
+            let _zone = NoAllocZone::enter();
+            interp.run_acceptor(&mut heap, &mut parent, 0, scope, false)
+        };
+        assert_eq!(step, Step::Parked(WaitReason::Scope(scope)));
+        assert!(
+            family
+                .slots
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|slot| matches!(slot, Slot::Unstarted))
+        );
+        assert_eq!(
+            Arc::strong_count(&family),
+            holders,
+            "no slot keeps a record, and with it the family"
+        );
+        assert_eq!(
+            interp.ledger.with_scope(scope, |r| r.is_cancelled()),
+            Some(true)
+        );
+        assert_eq!(interp.ledger.with_scope(scope, |r| r.unsettled()), Some(1));
+        assert_eq!(family.root.take_wait(), RetryWait::None);
+        // The running member abandons and settles: the operation has settled, for the owner's
+        // next step to release it.
+        assert!(interp.ledger.settle_established(scope, 0, |_| {}));
+        assert_eq!(interp.ledger.scope_state(scope), Some(ScopeState::Settled));
     }
 }

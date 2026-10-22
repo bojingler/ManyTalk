@@ -158,7 +158,6 @@ ConformanceChildRecoveryTest >> testARetryRestartsImportedCellsFromTheirTemplate
 	while the test writes a cell the parent read, so the commit fails and the transaction retries
 	(#atomicRetrying, the second #atomicEntered). The retried callbacks start again from the
 	template: all four executions noted 11, none 12, and the task's own count is still 10."
-	self skip: 'needs WS-F4.1 (ADR-020 S)'.
 	conflict := self newCell: 0.
 	out := self newCell: nil.
 	log := self newLog.
@@ -194,7 +193,6 @@ ConformanceChildRecoveryTest >> testAReexecutionRestartsImportedCellsFromTheirTe
 	finds its read stale and the owner re-executes it (#childInvalidated). The re-executed callback
 	starts from the template again and notes 11, not 12; C1, run after C0's establishment, notes 11
 	once; the parent's own count is still 10."
-	self skip: 'needs WS-F4.1 (ADR-020 S)'.
 	cell := self newCell: 0.
 	log := self newLog.
 	script := ScheduleScript named: #reexecutionRestoresPrivateCells.
@@ -228,7 +226,6 @@ ConformanceChildRecoveryTest >> testRecoveryWritesFollowTheRevalidatedFailure [
 	is invisible to the test, which writes limit := 9; the commit's validation fails on the failed
 	member's retained read and the transaction retries: only the second attempt's record — built
 	from 10 — is committed, and the first one was never observed."
-	self skip: 'needs WS-F4.1 (ADR-020 S)'.
 	limit := self newCell: 7.
 	records := self newCell: #none.
 	log := self newLog.
@@ -262,7 +259,6 @@ ConformanceChildRecoveryTest >> testLaterOutcomesFollowARevalidatedEarlierOutcom
 	z := 20. While the commit is held at #atomicBeforeCommit an ordinary reader sees neither write
 	and the test writes y := 5: the validation fails on C0's retained read, the transaction retries,
 	and the committed x and z both follow the new y — 6 and 60."
-	self skip: 'needs WS-F4.1 (ADR-020 S)'.
 	x := self newCell: 0.
 	y := self newCell: 1.
 	z := self newCell: 0.
@@ -298,7 +294,6 @@ ConformanceChildRecoveryTest >> testDerivedCancellationIsDiscardedOnRetry [
 	#atomicBeforeCommit while the test opens the gate, so C0's retained read is stale and the
 	transaction retries: in the retried attempt C0 succeeds and C1 and C2 run uncancelled — their
 	notes follow the second attempt's start — and the transaction answers #allRan."
-	self skip: 'needs WS-F4.1 (ADR-020 S)'.
 	gate := self newCell: 0.
 	out := self newCell: #none.
 	log := self newLog.
@@ -331,7 +326,6 @@ ConformanceChildRecoveryTest >> testAnExternalRequestSurvivesTheRetry [
 	the commit is held at #atomicBeforeCommit the test cancels the task and then opens the gate. The
 	request is not snapshot data: the failed commit's rollback does not erase it, and the retry
 	point delivers it — the task ends cancelled, no second attempt starts, nothing is committed."
-	self skip: 'needs WS-F4.1 (ADR-020 S)'.
 	gate := self newCell: 0.
 	out := self newCell: #none.
 	log := self newLog.

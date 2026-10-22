@@ -41,8 +41,13 @@
 //! the members' `Process` objects allocated in the parent attempt at admission
 //! ([`ScopeRecord::processes`]) and two more position states, [`PositionState::Complete`] (an
 //! outcome handed in, not yet established) and [`PositionState::Reexecuting`]; its members never
-//! settle through [`crate::Ledger::settle_succeeded`]'s lock-free path. Slice M6.0 leaves every
-//! record ordinary: the fields are unset, the states never entered.
+//! settle through [`crate::Ledger::settle_succeeded`]'s lock-free path. Slice M6.0 left every
+//! record ordinary; since WS-F4.1 a transactional admission sets the fields
+//! ([`crate::Ledger::make_transactional`]: serial readiness, M6a), the owner's acceptor moves the
+//! positions through the states ([`crate::Ledger::complete_position`],
+//! [`crate::Ledger::establish_position`], [`crate::Ledger::invalidate_position`],
+//! [`crate::Ledger::restart_position`]) and the members settle after their establishment
+//! ([`crate::Ledger::settle_established`]).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
@@ -741,18 +746,18 @@ pub struct ScopeRecord {
     /// outcomes in logical order; its positions pass through [`PositionState::Complete`] and
     /// [`PositionState::Reexecuting`], and its members never settle through
     /// [`crate::Ledger::settle_succeeded`]'s lock-free path, which assumes that no other step
-    /// changes a running position (H.3). Declared by slice M6.0 and always `false`; WS-F4.1 sets
-    /// it.
+    /// changes a running position (H.3). Declared by slice M6.0; set since WS-F4.1 by
+    /// [`crate::Ledger::make_transactional`].
     pub transactional: bool,
     /// The derived decision of a transactional operation (ADR-020 E.4): `Some` once an
-    /// established failure or cancellation of a position took it. Declared by slice M6.0 and
-    /// always `None`; WS-F4.1 takes it.
+    /// established failure or cancellation of a position took it. Declared by slice M6.0; taken
+    /// since WS-F4.1 by [`crate::Ledger::establish_position`].
     pub derived: Option<DerivedCancel>,
     /// A transactional operation's members' `Process` objects, one per position in an Array the
     /// owner allocates in the parent attempt's chunks at admission (a ledger root; ADR-020 B.5,
     /// H.2), taken by each materialisation instead of allocated there, so that a member's identity
     /// survives its re-executions and a parent's retry discards it; `Oop::NULL` otherwise.
-    /// Declared by slice M6.0 and always `Oop::NULL`; WS-F4.1 fills it.
+    /// Declared by slice M6.0; filled since WS-F4.1 at a transactional admission.
     pub processes: Oop,
 }
 
@@ -816,6 +821,17 @@ impl ScopeRecord {
     /// ADR-018 J), if any.
     pub fn first_unsettled(&self) -> Option<Pid> {
         (0..self.positions().len() as u32)
+            .find(|&p| self.position_state(p).is_some_and(|s| !s.is_settled()))
+            .map(|p| self.member_pid(p))
+    }
+
+    /// The pid of the first position before `position` whose outcome a transactional operation
+    /// has not established yet (ADR-020 K.5: the known edge of a member's `#turn` wait, followed
+    /// to the unestablished positions before it), or `None` when every earlier position is
+    /// established — M6a's members always run as the head, so a member waiting for its turn waits
+    /// for its owner's establishment then, whose edge the caller names.
+    pub fn first_unestablished_before(&self, position: u32) -> Option<Pid> {
+        (0..position.min(self.positions().len() as u32))
             .find(|&p| self.position_state(p).is_some_and(|s| !s.is_settled()))
             .map(|p| self.member_pid(p))
     }
@@ -903,6 +919,8 @@ impl ScopeRecord {
             callable: self.callable,
             bindings: self.bindings,
             default_allocation: self.default_allocation,
+            transactional: self.transactional,
+            processes: self.processes,
         }
     }
 
@@ -979,6 +997,38 @@ pub struct OperationView {
     pub bindings: Oop,
     /// The positions' default allocation lease (ADR-018 A9.1), `None` for private allocation.
     pub default_allocation: Option<DefaultAllocation>,
+    /// Whether the operation is transaction-compatible (ADR-020 A.4, H.2; slice WS-F4.1): its
+    /// invocations are members of a family, materialised with their preallocated `Process`
+    /// objects and settled after their establishment.
+    pub transactional: bool,
+    /// A transactional operation's members' `Process` objects ([`ScopeRecord::processes`]), or
+    /// `Oop::NULL`.
+    pub processes: Oop,
+}
+
+/// What the owner of a transactional operation established for one position (ADR-020 D.4, E.4;
+/// slice WS-F4.1; [`crate::Ledger::establish_position`]): its member's outcome as the aggregate
+/// and the derived decision see it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Establishment {
+    /// A success: the position's result is the parent's now.
+    Succeeded,
+    /// A failure, with its entry for the aggregate (its minimal record's position is replaced by
+    /// the position's).
+    Failed(FailureEntry),
+    /// An accepted cancellation.
+    Cancelled,
+}
+
+/// What [`crate::Ledger::establish_position`] did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Established {
+    /// The position the establishment made ready — the next one, M6a's serial readiness (J.1)
+    /// —, on the ready stack for a driver to claim.
+    pub ready: Option<u32>,
+    /// The derived decision was taken: the word set, the positions that never started settled
+    /// cancelled (E.4).
+    pub derived: bool,
 }
 
 /// Why a scope's cancellation is requested by the runtime ([`crate::Ledger::cancel_scope`], E.4).
@@ -1460,6 +1510,187 @@ impl Ledger {
             n
         })
         .unwrap_or(0)
+    }
+
+    /// Makes the collection or reduction `idx`, just accepted and not yet seen by any driver,
+    /// transaction-compatible (ADR-020 A.4, H.2, J.1; slice WS-F4.1): its record
+    /// [`ScopeRecord::transactional`], `processes` the Array of its members' preallocated `Process`
+    /// objects, and its readiness serial — M6a's window of zero —: position 0 stays ready if it
+    /// was, every later one goes back to `Unstarted` and becomes ready only once its predecessor
+    /// is established ([`establish_position`](Self::establish_position)), a reduction's operands
+    /// with it, since the fixed tree's postorder puts every operand before its consumer.
+    /// Allocation-free; `false` for a stale index.
+    pub fn make_transactional(&self, idx: ScopeIdx, processes: Oop) -> bool {
+        self.with_scope_mut(idx, |r| {
+            r.transactional = true;
+            r.processes = processes;
+            r.ready_next.fill(NO_POSITION);
+            let first = r.position_state(0) == Some(PositionState::Ready);
+            for position in 0..r.count {
+                if r.position_state(position) == Some(PositionState::Ready) {
+                    r.set_position(position, PositionState::Unstarted);
+                }
+            }
+            r.ready_head = NO_POSITION;
+            if first {
+                r.push_ready(0);
+            }
+        })
+        .is_some()
+    }
+
+    /// A member of the transactional operation `idx` has handed its candidate outcome in
+    /// (ADR-020 D.1, B.4): its position goes from `Running` — or `Reexecuting`, for the failure a
+    /// fatal end hands in on a member's behalf (H.3) — to `Complete` — not settled, so the
+    /// operation's `#scope` wait still has an edge to it —, and the owner's waiters are handed to
+    /// `wake_owner`, whatever position this is (the owner re-reads its slots). Allocation-free.
+    pub fn complete_position(
+        &self,
+        idx: ScopeIdx,
+        position: u32,
+        wake_owner: impl FnOnce(&mut WaitList),
+    ) {
+        let _zone = NoAllocZone::enter();
+        let waiters = self.with_scope_mut(idx, |r| {
+            if matches!(
+                r.position_state(position),
+                Some(PositionState::Running | PositionState::Reexecuting)
+            ) {
+                r.set_position(position, PositionState::Complete);
+            }
+            std::mem::take(&mut r.waiters)
+        });
+        if let Some(mut waiters) = waiters {
+            wake_owner(&mut waiters);
+        }
+    }
+
+    /// The owner of the transactional operation `idx` establishes position `position` (ADR-020
+    /// D.4, E.4, J.1; slice WS-F4.1), after the merge or the discard of its contribution: the
+    /// position's state — `Succeeded`, `Failed` with its entry recorded in the aggregate at the
+    /// position, or `Cancelled`, the C of §8.9 —; for a failure or a cancellation the derived
+    /// decision ([`ScopeRecord::derived`], taken in the parent's attempt `epoch`), which sets the
+    /// word every member polls and settles the positions that never started cancelled without
+    /// running them, waking the running ones through `wake`; for a success the next position made
+    /// ready (serial readiness) unless the word is set. Members of an operation never settle
+    /// here: the member settles after its establishment ([`settle_established`](
+    /// Self::settle_established)) — one that ended fatally waits for the establishment of the
+    /// failure handed in on its behalf. Allocation-free; `None` for a stale index.
+    pub fn establish_position(
+        &self,
+        idx: ScopeIdx,
+        position: u32,
+        established: Establishment,
+        epoch: u64,
+        mut wake: impl FnMut(Pid),
+    ) -> Option<Established> {
+        let _zone = NoAllocZone::enter();
+        self.with_scope_mut(idx, |r| {
+            let mut done = Established::default();
+            match established {
+                Establishment::Succeeded => {
+                    r.set_position(position, PositionState::Succeeded);
+                    let next = position + 1;
+                    if next < r.count
+                        && !r.is_cancelled()
+                        && r.position_state(next) == Some(PositionState::Unstarted)
+                    {
+                        r.push_ready(next);
+                        done.ready = Some(next);
+                    }
+                }
+                Establishment::Failed(entry) => {
+                    r.set_position(position, PositionState::Failed);
+                    let minimal = MinimalFailure {
+                        position: u64::from(position),
+                        ..entry.minimal
+                    };
+                    r.aggregate.record_failure(FailureEntry {
+                        minimal,
+                        description: entry.description,
+                    });
+                }
+                Establishment::Cancelled => {
+                    r.set_position(position, PositionState::Cancelled);
+                    r.aggregate.cancellation.child_cancelled = true;
+                }
+            }
+            if !matches!(established, Establishment::Succeeded) {
+                // E.4: an established failure or cancellation — never a candidate's — derives the
+                // operation's cancellation, after the establishment's last step.
+                if r.derived.is_none() {
+                    r.derived = Some(DerivedCancel {
+                        epoch,
+                        cause: position,
+                    });
+                }
+                done.derived = r.cancel_members(&mut wake);
+            }
+            done
+        })
+    }
+
+    /// The owner of the transactional operation `idx` found position `position`'s contribution
+    /// invalid (ADR-020 D.2, E.1): `Complete` becomes `Reexecuting` until its member re-executes
+    /// ([`restart_position`](Self::restart_position)). Allocation-free.
+    pub fn invalidate_position(&self, idx: ScopeIdx, position: u32) {
+        self.with_scope(idx, |r| {
+            if r.position_state(position) == Some(PositionState::Complete) {
+                r.set_position(position, PositionState::Reexecuting);
+            }
+        });
+    }
+
+    /// The member at `position` of the transactional operation `idx` re-executes (ADR-020 E.1–E.2):
+    /// its position runs again. Allocation-free.
+    pub fn restart_position(&self, idx: ScopeIdx, position: u32) {
+        self.with_scope(idx, |r| {
+            if matches!(
+                r.position_state(position),
+                Some(PositionState::Reexecuting | PositionState::Complete | PositionState::Running)
+            ) {
+                r.set_position(position, PositionState::Running);
+            }
+        });
+    }
+
+    /// The settlement of member `position` of the transactional operation `idx` (ADR-020 H.3, E.3;
+    /// slice WS-F4.1): ADR-018 D.3's minus what its establishment did — its outcome recorded and
+    /// its leases returned by the owner —, so only the unsettled count drops, recording the
+    /// outcome at zero. A member settles after its establishment — one that ended fatally waits
+    /// for the establishment of the failure handed in on its behalf —, or abandoned: a member
+    /// that settles without its establishment — at a doom (E.3), or at its owner's fatal end
+    /// (D.6) — leaves its position `Cancelled`, the C an abandoned operation never delivers. The
+    /// owner's waiters are handed to `wake_owner` when the count reached zero, and always for an
+    /// abandonment, which the owner of a doomed family waits for. Allocation-free; answers whether
+    /// the operation settled.
+    pub fn settle_established(
+        &self,
+        idx: ScopeIdx,
+        position: u32,
+        wake_owner: impl FnOnce(&mut WaitList),
+    ) -> bool {
+        let _zone = NoAllocZone::enter();
+        let mut owner_waiters = None;
+        let settled = self
+            .with_scope_mut(idx, |r| {
+                let established = r.position_state(position).is_some_and(|s| s.is_settled());
+                if !established {
+                    r.set_position(position, PositionState::Cancelled);
+                    r.aggregate.cancellation.child_cancelled = true;
+                }
+                r.states.unsettled.fetch_sub(1, Ordering::AcqRel);
+                let settled = r.try_record();
+                if settled || !established {
+                    owner_waiters = Some(std::mem::take(&mut r.waiters));
+                }
+                settled
+            })
+            .unwrap_or(false);
+        if let Some(mut waiters) = owner_waiters {
+            wake_owner(&mut waiters);
+        }
+        settled
     }
 
     /// Spends one of scope `idx`'s tag credits for a materialised position (D.2): answers whether

@@ -216,7 +216,9 @@ mod tests {
         // `outer`, which refuse inside an attempt (H.1, L.1), and `afterCommit`, which registers
         // there (H.4), since WS-T1.4 the reads and stores C.11's audit routes through the mode.
         // ADR-020 A.6-A.7, O (slice M6.0): `atomicNestedRun` joins M5's rows, transactional, and
-        // `collectionRun` and `reductionRun` declare their attempt functions, still staged.
+        // `collectionRun` and `reductionRun` declare their attempt functions; since WS-F4.1 (H.1,
+        // O) they are transactional, and `callbackLeaseGranted` too, with an attempt function that
+        // passes a member's start and refuses anywhere else in an attempt.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
@@ -230,9 +232,9 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 20),
-                ("forbidden", 68),
-                ("staged", 3),
-                ("transactional", 135),
+                ("forbidden", 67),
+                ("staged", 1),
+                ("transactional", 138),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -250,18 +252,19 @@ mod tests {
                 ("actorState", F),
                 ("allocationDomainSelect", T),
                 ("basicResize", F),
+                ("callbackLeaseGranted", T),
                 ("cancellationCancel", F),
                 ("cancellationIsActive", F),
                 ("cancellationIsRequested", F),
                 ("checkpointAwait", D),
                 ("checkpointReach", D),
-                ("collectionRun", S),
+                ("collectionRun", T),
                 ("footprintUnion", F),
                 ("futureState", F),
                 ("leaseState", F),
                 ("leaseTemporaryFootprints", S),
                 ("processYield", T),
-                ("reductionRun", S),
+                ("reductionRun", T),
                 ("regionGrants", F),
                 ("scopeState", F),
                 ("scopedResultState", F),
@@ -325,6 +328,7 @@ mod tests {
                 "sharedAwaitAtPut",
                 "collectionRun",
                 "reductionRun",
+                "callbackLeaseGranted",
                 "afterCommit"
             ]
         );

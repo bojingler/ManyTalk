@@ -7,7 +7,12 @@ Collection >> parallelCollect: aBlock [
 	F.1). The positions follow do:, snapshot at admission (§11.2); the callbacks' captures are
 	validated once, each invocation gets private cells (§6.8.6); a callback's ^ is CannotReturn,
 	a child failure (§11.5). Any failure delivers a CollectionFailure, a cancellation delivers
-	cancellation without a partial result (§11.6)."
+	cancellation without a partial result (§11.6). Inside a transaction each invocation is a
+	closed child transaction, a member of a family whose outcomes the transaction establishes in
+	input order: its writes and allocations join the transaction when it is established and are
+	published by the outer commit, a failed or cancelled invocation's are discarded (§20.1–20.10;
+	ADR-020 H; the members run one after another in M6a, J.1). A plan that lends or issues
+	authority is not available there before ADR-020's slice WS-A10.2."
 	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #collect plan: nil
 ]
@@ -23,7 +28,8 @@ Collection >> parallelCollect: aBlock under: aPlan [
 { #category : #'*Kernel-Structured' }
 Collection >> parallelDo: aBlock [
 	"Evaluate aBlock once per element in parallel structured children and answer the receiver
-	once every invocation has succeeded (§11.6; ADR-018 F.1)."
+	once every invocation has succeeded (§11.6; ADR-018 F.1). Inside a transaction its invocations
+	are closed child transactions, as parallelCollect:'s (§20.1; ADR-020 H)."
 	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #do plan: nil
 ]
@@ -39,8 +45,9 @@ Collection >> parallelDo: aBlock under: aPlan [
 Collection >> parallelCollectTransfer: aBlock [
 	"Evaluate aBlock once per element, each answering a TransferResult, and answer an Array of
 	the claimed roots in input order: after every callback succeeded, every unit leaves escrow
-	for the invoker's domain at once, all or none (§11.9; ADR-018 F.5). Forbidden in a
-	transaction (§11.9.6)."
+	for the invoker's domain at once, all or none (§11.9; ADR-018 F.5). Refused inside a
+	transaction, its empty input included, with TransactionEffectError: region construction,
+	escrow publication and the handoff are no closed-child merge (§11.9.6; ADR-020 H.7)."
 	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #collectTransfer plan: nil
 ]
@@ -56,7 +63,8 @@ Collection >> parallelCollectTransfer: aBlock under: aPlan [
 Collection >> parallelReduceFixed: aBlock initial: anObject [
 	"Reduce the leaves anObject, then the elements in order, pairwise left to right — an
 	unpaired last element promoted — over a tree independent of the worker count, and answer
-	its root (§12.3; ADR-018 F.6)."
+	its root (§12.3; ADR-018 F.6). Inside a transaction each combining invocation is a closed child
+	transaction, established in the tree's left-to-right postorder (§12.5, §20.1; ADR-020 H.1)."
 	<boundaryBlock: 1 kind: #structured>
 	^ self privateReduce: aBlock initial: anObject structure: #fixedTree plan: nil
 ]
@@ -71,7 +79,8 @@ Collection >> parallelReduceFixed: aBlock initial: anObject under: aPlan [
 { #category : #'*Kernel-Structured' }
 Collection >> parallelReduce: aBlock initial: anObject [
 	"Reduce under the associative contract (§12.4): aBlock must be associative, and the runtime
-	chooses a tree that preserves leaf order — the fixed tree in M4 (ADR-018 F.6)."
+	chooses a tree that preserves leaf order — the fixed tree in M4 (ADR-018 F.6). Inside a
+	transaction as parallelReduceFixed:initial: (§12.5; ADR-020 H.1)."
 	<boundaryBlock: 1 kind: #structured>
 	^ self privateReduce: aBlock initial: anObject structure: #associative plan: nil
 ]
@@ -88,7 +97,9 @@ Collection >> privateParallel: aBlock kind: aSymbol plan: aPlanOrNil [
 	"The collectionRun primitive (ADR-018 F.2–F.5): one admission of every position — the
 	common snapshots, the arguments validated per position, the plan's grants, the result
 	Array, the pid block — then the invocations and the structured join. aSymbol is #collect,
-	#do or #collectTransfer. Forbidden in a transaction. The primitive takes an Array, or an
+	#do or #collectTransfer. Inside a transaction the admission founds a family of closed
+	children whose outcomes the join establishes in order (ADR-020 H.2–H.4); #collectTransfer is
+	refused there (§11.9.6). The primitive takes an Array, or an
 	Interval of small integers, which it enumerates itself (ADR-018 G.5): any other receiver is
 	snapshot into one first, in its do: order (§11.2) — and #do answers the receiver itself, not
 	the snapshot."
@@ -105,8 +116,9 @@ Collection >> privateParallel: aBlock kind: aSymbol plan: aPlanOrNil [
 { #category : #'*Kernel-Structured' }
 Collection >> privateReduce: aBlock initial: anObject structure: aSymbol plan: aPlanOrNil [
 	"The reductionRun primitive (ADR-018 F.6): the admission of collectionRun with readiness;
-	aSymbol is #fixedTree or #associative. Forbidden in a transaction. The primitive
-	takes an Array: any other receiver is snapshot into one first, in its do: order."
+	aSymbol is #fixedTree or #associative. Inside a transaction its nodes are members of a
+	family, established in postorder (ADR-020 H.1). The primitive takes an Array: any other
+	receiver is snapshot into one first, in its do: order."
 	<primitive: #reductionRun>
 	| array |
 	array := self asArray.

@@ -823,6 +823,12 @@ per read and a checkpoint per position; whole-transaction retry is always permit
 §20.6) and leaves M8's finer recovery open. §20.14's permission to retry only an `atomicNested:`
 child when "the retry is indistinguishable from it" is not used either (G.6).
 
+*As built in M6a (WS-F4.1, departure 1 of its notes):* there is no poll at the places that compare
+the code epoch, which cost M5's attempts 1.5 to 2 %. Only the deepest running member executes, and
+it detects a doom itself; the others meet it under the family's slot lock at their hand-in, wake,
+re-execution or materialisation. M6b's candidates run beside each other and need the poll
+(WS-F4.2).
+
 **E.4 Derived cancellation is ledger state** (§16.7.12, §20.7). An established failure or
 cancellation of position *i* — never a candidate's (§20.5, §16.7.12's last line) — records
 `ScopeRecord.derived = Some(DerivedCancel { epoch: the parent's attempt id, cause: i })` and sets
@@ -2779,3 +2785,126 @@ the enclosing layer's chunks, and arming at delivery.
 - the empty transaction, owned writes, and the retry's rollback and re-entry are unchanged;
 - one layer costs 245 ns for entry and merge over a flattened `atomic:`, and 16.4 µs for entry and
   discard, the export and the reconstruction included.
+
+## Implementation notes (WS-F4.1: transaction-compatible collections and reductions, M6a, 2026-10-22)
+
+B.3 to B.5, C.6, D, E, F.1, F.3, H and K.3 to K.5 over WS-T4.1's family TM, WS-A10.1's grants and
+WS-T3.1's layers, on main cb19739.
+
+- **Admission.** Inside a transaction, `parallelCollect:`, `parallelDo:` and the two reductions
+  admit their invocations as members of a family. The members' `Process` objects are allocated in
+  the parent's chunks, P and R_P are frozen, and the root and the nested link are set
+  (`families.rs`). `parallelCollectTransfer:`, its empty input included, and task scopes stay
+  refused with §11.9.6's and §10.6's messages.
+- **Members.** Each member runs under a `ChildBoundary` with its own record and the family's view.
+  It validates its result, records its verdicts and exports its failure through ADR-019's hooks.
+  Then it arrives at `#childCompleted`, hands its contribution in and parks on `#turn` until it is
+  established.
+- **The acceptor** (`run_acceptor`). It checks D.2's items 1, 3 and 4, then merges or discards,
+  raises E.4's derived cancellation, runs the drivers and arrives at `#childEstablished` or
+  `#childInvalidated`.
+- **Recovery.** An invalid member is re-executed with the same `Process` and a fresh record. A
+  doom (`TxRoot::doom`, first writer wins) leads to an allocation-free abandonment and a
+  whole-transaction retry. F.6's exhaustion ends in `MemberOutcome::Exhausted`. The fold, M4's
+  delivery and the fatal ends are built.
+- **Elsewhere.**
+  - mt-process: the new `TxFamily` fields, `ChildPhase::Abandoning`, `Labels`, `UndoLog::append`
+    and E.5's re-arming.
+  - mt-ledger: serial readiness (`make_transactional`) and the members' position lifecycle.
+  - mt-facilities and mt-tx: `collectionRun`, `reductionRun` and `callbackLeaseGranted` are
+    transactional.
+  - `send.rs` (§10.6's message), `actor_diagnostics.rs` (the `#turn` edge) and a family map in
+    `World`.
+- **Rows.** F-34.3-004, 043, 059 to 063, 065, 066, 168, 169, 194 and C-6-005 pass under both
+  executors. So do F-34.3-059's Rust companion (`tx_rows`, 64 seeds under each executor) and
+  R-20.13.2-01's legs that need no plan grant. `TransactionalCollectionTest` has 17 tests. Still
+  skipping:
+  - F-34.3-102, whose plan lends slots and an allocation lease, needs WS-A10.2.
+  - R-20.13.2-01's remaining legs, F-34.3-105, 135 and the local-grant rows wait for WS-A10.2.
+  - C-6-006 and F-34.3-103 wait for WS-X2.1.
+  - F-34.3-058 and the ordered-establishment rows wait for WS-T4.2 and WS-F4.2.
+  - Example 15 waits for WS-A10.2 and WS-C7.1.
+
+Departures:
+1. **No doom poll at the code epoch's sites (E.3).** A quiet A/B measured it at 1.5 to 2 % on M5's
+   in-attempt loops. In M6a only the deepest running member executes, and it detects a doom
+   itself. The others meet it, checked under the family's slot lock, at their hand-in, wake,
+   re-execution or materialisation. M6b's candidates need the poll (WS-F4.2). E.3 carries a note.
+2. `TxFamily.arrival`: a held owner arrival is recorded only when the owner arrives again, so the
+   released join arrives again first.
+3. **Layout.** `TxFamily.{outer, code_epoch, frontier, arrival}`, `ChildPhase::Abandoning{detector}`
+   and `MemberOutcome::Exhausted` are new. `NativeKind` stays at 48 bytes.
+4. The hand-in restores the entry checkpoint into the member's process. Whoever discards the
+   contribution restores the `Process` object's name.
+5. A re-execution builds a fresh record. The abandonment also empties a drained `Slot::Reexecute`,
+   whose member link would otherwise leak the family.
+6. The detector drops its frames before it arrives at `#familyDoomed`.
+7. An owner's fatal end dooms the root and orphans the family. The world traces the family until
+   D.6 frees the record.
+8. A member that ends fatally hands in a `VmFault` failure. Its settlement parks on `#turn` until
+   it is established or abandoned.
+9. The owner is woken at every hand-in, not just the frontier's.
+10. An outer attempt's F.6 exhaustion goes through `abort_exhausted`, without a retry. This settles
+    WS-T4.1's note that the interpreter still retried on `Conflict::Exhausted`.
+11. The acceptor-order and allocation-guard tests drive `run_acceptor` directly. R.4's "a migrated
+    member keeps its chunks" and "a label off its worker" have no dedicated tests; the parallel
+    legs and debug assertions cover them.
+12. **A test change.** `ConformanceMixedVersionProbe`'s writer moves the pair at most 16 times the
+    number of rounds. Unbounded, it starved every family round, and the test never ended: under
+    the reference executor's round-robin, a writer that commits at each of its turns invalidates a
+    family of four before it can establish. That is within §36 and ADR-019 B.9, which promise no
+    commit under indefinite contention. It is a property of M6a's serial members and whole-outer
+    retry, for WS-F4.2's and WS-F4.3's measurements.
+
+For the slices after it:
+- **WS-A10.2:**
+  - `admit_positions` refuses any plan with requests inside an attempt; the refusal goes.
+  - Members get no leases: `AuthorityContext::unbound` plus `enter_transaction(age)`.
+  - A member's grants return in `establish_member`, before `establish_position`.
+  - Default leases are ADR-018 A9's ordinary leases.
+  - `pending_regrant` is never called, and there are no deferred returns yet.
+- **WS-X2.1:**
+  - Members export through `hooks.export` with the innermost label, and `Contribution.report`
+    is always `None`.
+  - Placing and arming `abort_exhausted`'s minimal failure and the `VmFault` stand-in are X2.1's.
+- **WS-C7.1:** the class comment of `Collection`'s parallel protocol is untouched.
+- **WS-F4.2 and WS-T4.2:**
+  - Readiness is serial through `make_transactional`, and every member is a `Head`.
+  - D.2's item 2 is unchecked.
+  - Candidates need the doom poll.
+
+**Verification.**
+- 1223 SUnit tests under each executor, 1147 passing and 76 skipped; main had 1206, with 1111 and
+  95. A per-test diff shows only the 19 unskipped and 17 new tests.
+- The fault-injection build passes 1186 and skips 37 under each executor.
+- Under `MANYTALK_GC_STRESS=7`, the slice's rows, `TransactionalCollectionTest` and `TransactionTest`
+  (110 tests) pass 95 and skip 15 under both executors, and `tx_families`' executor leg passes.
+- 100 parallel seeds pass the new rows; reference seeds 1..300 pass the four interleaving packages.
+- The owner's whole abandonment step is allocation-free under the guard.
+- `scripts/check.sh` is green.
+
+**Costs**, release, medians of 5 runs, base cb19739 → the slice:
+- the `Plain` loop: 3 268 ms → 3 277 ms;
+- G.5 outside a transaction, 10 µs bodies: 1 138 ms → 1 141 ms on one worker, 103 ms → 104 ms
+  on 15;
+- `tx_costs`: the empty transaction 1 040 ns → 1 035 ns, and the failure and retry sections equal
+  within noise. Other agents' runs pushed the CPU to 5 % or more during the final run's rollback
+  and detection sections; a quiet A/B of the same code showed parity with the base.
+- Inside a transaction, for the record: a member costs about 1.95 µs against 0.64 µs for an M4
+  invocation, with empty bodies. With 10 µs bodies, 1 545 ms on one worker (the inline loop:
+  1 114 ms) and 2 166 ms on 15, since readiness is serial.
+
+**The integrator's costs** across WS-T4.1's part 2, WS-A10.1 and WS-T3.1, measured on a quiet
+machine (CPU below 5 %), release builds, alternating, base 5981a02 → main cb19739:
+- the `Plain` loop, 5 runs each: medians 3 258 ms → 3 254 ms;
+- `tx_costs`, medians of 5 runs, two rounds each, in milliseconds inside each loop:
+  - the empty transaction 451/451 → 453/452;
+  - the first owned write 1 119/1 127 → 1 109/1 109, a repeated one 1 093/1 093 → 1 089/1 080;
+  - an owned read 969/966 → 954/952;
+  - a `SharedStorage` read 506/511 → 502/504, a write 773/778 → 762/762;
+  - a `var` read 702/701 → 703/706, a write 746/752 → 740/748;
+  - a class-side slot read 714/710 → 707/713, a write 846/856 → 837/839;
+  - the retry's rollback and re-entry unchanged (1 001 entries: 3.25–3.29 and 0.92 µs →
+    3.21–3.25 and 0.92 µs).
+
+The three slices left M5's transaction paths as fast as they were.

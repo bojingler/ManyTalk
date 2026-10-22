@@ -2258,7 +2258,9 @@ case — and add ADR-020 R.5's patterns (`ConformanceClosedChildCase`,
 - **The Rust companion** (`tx_rows.rs`) boots the kernel image as R-3.4.1-01 does and runs
   `ConformanceMixedVersionProbe runUnscripted: 8` — a writer task moving a pair together while
   transactions of four members read it — under the reference executor (seeded) and a four-worker
-  parallel executor over 64 seeds, expecting no torn pair.
+  parallel executor over 64 seeds, expecting no torn pair. Since WS-F4.1 the writer moves the pair
+  at most 16 times a round: unbounded, it starved the rounds it raced (ADR-019 B.9: no progress
+  under indefinite contention, §36) and stopped only after the last.
 
 **Round 1** (WS-D6, 2026-10-22; base main 588b3f4). The whole suite is 1179 tests, 1081 passing and
 98 skipped — the base's 1118 (1081, 37) and the 61 new tests, each skipped with the slices it
