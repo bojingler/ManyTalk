@@ -186,7 +186,13 @@
 //! ([`tm::RedoBuffer::put_layered`], through [`tm::Tx::in_layer`]), reads answer the newest
 //! entry, a discard drops the layer's entries ([`tm::RedoBuffer::truncate_to`], allocation-free)
 //! and a merge folds them into the enclosing layer ([`tm::RedoBuffer::fold_above`], given the
-//! enclosing layer's mark too), so the commit's write-back order is unchanged.
+//! enclosing layer's mark too), so the commit's write-back order is unchanged. Its second part
+//! (ADR-020 C, D.1–D.4, F.6; §16.7, §20.2) builds the family's views: the frozen parent view
+//! ([`tm::FrozenRedo`], [`tm::FrozenReads`]), a member's reads through its family
+//! ([`tm::Tx::with_view`] over [`tm::FamilyTm`]) with extensions that revalidate the retained
+//! reads, the acceptor's validation ([`tm::validate_contribution`]) and establishment
+//! ([`tm::Delta::establish`] into [`tm::RetainedReads`]), the fold ([`tm::Tx::fold`]), and the
+//! bounds of F.6 with their exhaustion ([`tm::Conflict::Exhausted`]).
 
 mod barrier;
 pub mod boundary;

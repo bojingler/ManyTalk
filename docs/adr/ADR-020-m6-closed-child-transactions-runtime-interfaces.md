@@ -2502,3 +2502,68 @@ Departures from R and S:
 With the skips removed, F-34.3-220 and 223 pass already. Every other test stops at M6.0's staged
 `TransactionEffectError`, or waits for a checkpoint its facility will reach. None fails on a
 missing selector.
+
+## Implementation notes (WS-T4.1, part 2: the family's views and validation, 2026-10-22)
+
+C, D.1's steps 1 and 2, D.2's items 1 and 3, D.4's merge into D, C.6's fold and F.6's bounds, in
+`tm.rs`, with `tx_families.rs`'s harness (R.4), on main 5981a02.
+
+**The frozen view and the read path.**
+- `FrozenRedo` and `FrozenReads` keep their oops as atomic words. `freeze` moves the parent's logs
+  out at admission, and `thaw` gives them back exactly, layer shadows included.
+- `Tx::with_view(ViewRef)` reads in C.3's order: own redo, D for the head, P, the outer families'
+  D and P (H.6), then the base.
+- A member's extension (C.4) samples first. A stale R_P, chain or R_est answers `Conflict::Doomed`,
+  and a stale read of the member's own answers `ReadInvalidated`. The head raises the family's `rv`
+  with `fetch_max`; a candidate keeps its `rv` private.
+
+**Establishment.** `tm::validate_contribution(tables, heap, family, rv, reads, witness, precedes)`
+answers Valid, Invalid or Doomed. In order, it runs:
+- `extend_family` (D.1, step 1);
+- `base_reads_current` (D.2's item 1, the recheck after the sample, C.5);
+- `verdicts_hold` (D.2's item 3: an entry differs when its decider precedes the member, and an
+  external entry holds as recorded).
+
+The code epoch (item 4) stays the caller's. `Delta::establish` puts a success's redo into D, the
+newest write winning, and every outcome's reads into the retained reads. `Tx::fold` writes D in place
+where the caller's predicate says the parent owns the object, and into the innermost layer named by
+`in_layer` otherwise. The parent's `rv` becomes the family's.
+
+**Bounds (F.6).** 2^20 retained reads per family and per member's read set, and 2^16 entries per
+witness log. All of them grow with `try_reserve`.
+
+Departures:
+- **`ViewRef { family: &dyn FamilyTm, head }`**, not M6.0's `{ delta, frozen }`. The extensions
+  need each chain level's R_P, R_est and `rv`. `mt_process::family::TxFamily` implements
+  `FamilyTm`, and its `outer()` answers `None` until WS-F4.1 links a nested family (H.6).
+- **`Delta.reads`** is a `RetainedReads` set, deduplicated by (orec, version), not a `ReadSet`.
+- **`Conflict::Exhausted`** is new: a read set or the retained reads at their bound or out of memory.
+  Until WS-F4.1 and WS-X2.1 route it, the interpreter retries on it like any conflict. Outside a
+  family, only an allocation failure reaches it. F.6 wants a member's exhaustion handed in as its
+  outcome's exhaustion, and an outer attempt's to abort without a retry.
+- **A doom wins over a re-execution.** As in C.8's model, a stale R_P or R_est is checked before
+  the member's own reads.
+- **`WitnessLog::record_datum`** answers whether it recorded. `record_verdict` keeps its signature
+  and is bounded.
+
+`witness_holds` (item 2) stays `unimplemented!` for WS-T4.2. The harness invalidates every
+candidate at its turn until T4.2's datum validation and promotion replace that.
+
+**Verification.**
+- `scripts/check.sh` is green.
+- Both executors run 1179 tests, 1081 passing and 98 skipped, identical test by test to the base.
+  The fault-injection build passes 1117.
+- The interleavings pass unchanged over reference seeds 1..300.
+- `tx_families` in release:
+  - 100 seeds for each of two layouts;
+  - threaded runs of 4 families × 250 transactions per layout, and 2 × 250 runs with 4 ordinary
+    readers.
+
+  These found no violation and no torn pair, over 2 044 candidates, 1 388 invalidations,
+  1 566 dooms and 1 714 outer retries. The negative control finds 37 violations.
+- The harness passes under `MANYTALK_GC_STRESS` 3 (debug) and 7 (release), and the unit tests at 1
+  and 7.
+- The image is byte-identical.
+
+The slice's `tx_costs` runs were disturbed (5–37 % CPU, other agents' runs). Their indicative
+medians are within 1 % of part 1, and the integrator measures on a quiet machine.

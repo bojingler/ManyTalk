@@ -259,6 +259,35 @@ impl TxFamily {
     }
 }
 
+/// The family's part of the TM (ADR-020 C.1–C.4, D.1; WS-T4.1): what a member's view
+/// (`tm::Tx::with_view` through `tm::ViewRef`) and the owner's acceptor
+/// (`tm::validate_contribution`, `tm::Delta::establish`) read of it. A nested family's link to the
+/// family its parent member belongs to (H.6) is WS-F4.1's to add; until then [`outer`] answers
+/// `None`, every family hanging under an outer attempt.
+///
+/// [`outer`]: mt_authority::tm::FamilyTm::outer
+impl mt_authority::tm::FamilyTm for TxFamily {
+    fn rv(&self) -> &AtomicU64 {
+        &self.rv
+    }
+
+    fn frozen_redo(&self) -> &FrozenRedo {
+        &self.frozen.redo
+    }
+
+    fn frozen_reads(&self) -> &FrozenReads {
+        &self.frozen.reads
+    }
+
+    fn delta(&self) -> &Mutex<Delta> {
+        &self.delta
+    }
+
+    fn outer(&self) -> Option<&dyn mt_authority::tm::FamilyTm> {
+        None
+    }
+}
+
 impl PartialEq for TxFamily {
     /// A family is equal to itself only: two families are two operations.
     fn eq(&self, other: &TxFamily) -> bool {
