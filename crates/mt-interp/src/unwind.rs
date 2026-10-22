@@ -796,6 +796,13 @@ impl Interpreter {
                     "a transaction-local coordination reached raise_fault (ADR-019 F.3: it waits, it is never signalled)",
                 ));
             }
+            // ADR-020 J.3 (slice WS-F4.2): a candidate's wait for its turn is no fault either — a
+            // bytecode parks it under a `ReExecute` frame, a primitive through its `Resend` frame.
+            AccessFault::Turn => {
+                return Step::Error(VmError::Layout(
+                    "a candidate's wait for its turn reached raise_fault (ADR-020 J.3: it waits, it is never signalled)",
+                ));
+            }
         };
         self.signal_well_known(heap, process, position, message, completion)
     }

@@ -283,6 +283,7 @@ pub fn basic_at<M: Mode>(
             call,
             AccessFault::Coordinate(lease),
         )),
+        Err(mt_authority::Denied::Turn) => Ok(fault(interp, heap, process, call, AccessFault::Turn)),
     }
 }
 
@@ -353,6 +354,7 @@ pub fn basic_at_put<M: Mode>(
             call,
             AccessFault::Coordinate(lease),
         )),
+        Err(mt_authority::Denied::Turn) => Ok(fault(interp, heap, process, call, AccessFault::Turn)),
     }
 }
 

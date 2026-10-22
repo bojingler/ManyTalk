@@ -125,6 +125,18 @@ RuntimeDiagnostics class >> waitChains [
 	self primitiveFailed
 ]
 
+{ #category : #transactions }
+RuntimeDiagnostics class >> speculationWindow [
+	"How many positions past a closed-child family's frontier may run ahead of their turn as
+	candidates inside a transaction — the session's manytalk --speculation-window, 16 by default;
+	0 runs every member after its predecessors (ADR-020 J.2; spec 27.5: the runtime may limit
+	speculative depth). A family's entry in attempts repeats it (0 for an operation whose
+	positions a sequential lending chains). An implementation observation, for a test that
+	asserts what a window decides; nothing of an application should depend on it."
+	<primitive: #speculationWindow>
+	self primitiveFailed
+]
+
 { #category : #ledger }
 RuntimeDiagnostics class >> ledgerCounts [
 	"The footprint snapshot of the admission ledger: { children. childrenCapacity. endpoints.

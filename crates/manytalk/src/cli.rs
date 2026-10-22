@@ -83,8 +83,8 @@ Runtime options (before or after the command; ADR-011 A):
                             and 268435456 (default 262144 = 2^18, 2 MiB; ADR-019 D.1; `run`,
                             `test`, `serve`)
   --speculation-window <n>  how many positions past a closed-child family's frontier may run
-                            ahead inside a transaction (ADR-020 J.2; `run`, `test`, `serve`);
-                            0 runs every member after its predecessors, the default until M6b
+                            ahead inside a transaction as candidates (ADR-020 J.2; `run`, `test`,
+                            `serve`; default 16); 0 runs every member after its predecessors
 ";
 
 /// Help of `manytalk build`.
@@ -1229,8 +1229,8 @@ mod tests {
 
     #[test]
     fn the_speculation_window_is_parsed_for_run_test_and_serve() {
-        // ADR-020 J.2, A.6 (slice M6.0): parsed, default 0 (serial members) until WS-F4.2.
-        assert_eq!(RuntimeOptions::default().speculation_window, 0);
+        // ADR-020 J.2, A.6 (slices M6.0, WS-F4.2): parsed, default 16 (D35, stream default 11).
+        assert_eq!(RuntimeOptions::default().speculation_window, 16);
         for command in ["run", "test", "serve"] {
             let parsed = parse(&args(&[command, "--speculation-window", "16"])).unwrap();
             let runtime = match parsed {

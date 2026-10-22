@@ -3067,8 +3067,11 @@ fn admit_positions(
         },
     );
     if let Some(frozen) = frozen {
-        ledger.make_transactional(scope, processes);
-        interp.found_family(process, scope, count, frozen);
+        // ADR-020 J.2 (slice WS-F4.2): the session's window, 0 for a chained operation (H.5).
+        let window = ledger
+            .make_transactional(scope, processes, interp.world.speculation_window())
+            .unwrap_or(0);
+        interp.found_family(process, scope, count, window, frozen);
         // ADR-020 D.3 (slice WS-A10.2): each per-position grant knows its position.
         plans::hold_for_positions(interp, scope, &requests, &lease_indices);
     }
@@ -3201,7 +3204,14 @@ impl Interpreter {
             return Ok(());
         };
         let readiness = creator.invocation.is_some_and(|(s, _)| s == scope);
-        // ADR-020 J.1, K.4 (slice WS-F4.1): a family's positions are ready one at a time.
+        // ADR-020 J.2, K.4 (slices WS-F4.1, WS-F4.2): a family's ready positions are its
+        // window's — the frontier's and up to `window` after it —, as many drivers as its pool has
+        // workers for them.
+        if transactional && !readiness {
+            let window = self.ledger.with_scope(scope, |r| r.window).unwrap_or(0);
+            self.request_family_drivers(scope, window.saturating_add(1));
+            return Ok(());
+        }
         let want = if readiness || transactional {
             1
         } else {

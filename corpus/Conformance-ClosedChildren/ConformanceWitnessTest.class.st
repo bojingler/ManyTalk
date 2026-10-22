@@ -324,7 +324,7 @@ ConformanceWitnessTest >> testAContradictedSummaryReexecutesTheCandidate [
 	C1's turn its witness (x, 0) meets C0's 5 in the delta: C1 is discarded and re-executed as the
 	head (#childInvalidated), reads 5 and is established. The result follows C0's x, and the first
 	execution left nothing but its notes: its write of 0 never reached the committed cell."
-	self skip: 'needs WS-T4.2, WS-F4.2 (ADR-020 S)'.
+	self skipUnlessAhead: 1.
 	x := self newCell: 0.
 	out := self newCell: nil.
 	log := self newLog.

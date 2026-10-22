@@ -125,6 +125,10 @@ pub fn prim_collection_run_in_attempt(
     if process.attempt.is_none() {
         return crate::structured::prim_collection_run(interp, heap, process, call);
     }
+    // H.6, J.3 (slice WS-F4.2): a candidate admits a nested operation only at its turn.
+    if Interpreter::candidate_scope(process).is_some() {
+        return Ok(interp.park_for_turn(process));
+    }
     crate::structured::collection_run(interp, heap, process, call, true)
 }
 
@@ -139,6 +143,9 @@ pub fn prim_reduction_run_in_attempt(
 ) -> Out {
     if process.attempt.is_none() {
         return crate::structured::prim_reduction_run(interp, heap, process, call);
+    }
+    if Interpreter::candidate_scope(process).is_some() {
+        return Ok(interp.park_for_turn(process));
     }
     crate::structured::reduction_run(interp, heap, process, call, true)
 }
@@ -256,7 +263,8 @@ impl Interpreter {
     }
 
     /// Founds the family of the transactional operation `scope` the parent `process` just
-    /// admitted with `positions` positions over its frozen view (ADR-020 H.2, C.2, H.6): the
+    /// admitted with `positions` positions under `window` (J.2: the record's, 0 for a chained
+    /// operation) over its frozen view (ADR-020 H.2, C.2, H.6): the
     /// transaction's root — created at its first family, kept by its later ones and shared with
     /// its members —, the parent's innermost label and code epoch, the family's `rv` the parent's,
     /// and, when the parent is itself a member, the nested link to its family. The parent's record
@@ -266,6 +274,7 @@ impl Interpreter {
         process: &mut Process,
         scope: ScopeIdx,
         positions: u32,
+        window: u32,
         frozen: FrozenView,
     ) {
         let pid = Pid(process.pid);
@@ -284,7 +293,7 @@ impl Interpreter {
             pid,
             scope,
             positions,
-            0,
+            window,
             attempt.rv,
             frozen,
         )
@@ -303,14 +312,16 @@ impl Interpreter {
 
     /// A member's record (ADR-020 B.3) for position `position` of `family`, its boundary frame
     /// `boundary`: a fresh id and label, the transaction's age, the parent's label, the family's
-    /// `rv`, the parent's code epoch at admission, its entry checkpoint, its link — every member
-    /// a head in M6a (J.1) — and the transaction's root.
+    /// `rv`, the parent's code epoch at admission, its entry checkpoint, its link — in `mode`, the
+    /// head or (M6b) a candidate, fixed at its start ([`mode_at`]; C.3, D.5's prior recording) —
+    /// and the transaction's root.
     fn member_record(
         id: mt_core::AttemptId,
         boundary: mt_process::FrameRef,
         family: &Arc<TxFamily>,
         position: u32,
         checkpoint: EntryCheckpoint,
+        mode: MemberMode,
     ) -> Attempt {
         let mut record = Attempt::new(
             id,
@@ -325,7 +336,7 @@ impl Interpreter {
         record.member = Some(MemberLink {
             family: Arc::clone(family),
             position,
-            mode: MemberMode::Head,
+            mode,
         });
         record.root = Some(Arc::clone(&family.root));
         record
@@ -374,20 +385,15 @@ impl Interpreter {
             nargs,
         );
         let checkpoint = EntryCheckpoint::capture(child, receiver_slot, name);
-        let record = Self::member_record(id, boundary, &family, position, checkpoint);
+        // ADR-020 C.3, J.2 (slice WS-F4.2): the head when every predecessor is established, a
+        // candidate otherwise — decided and published in its slot under the slot lock, so that
+        // the owner, which sets the turn flag of the frontier's running candidate under the same
+        // lock after each establishment (J.3), never misses it.
+        let mode = start_running(&family, position);
+        let record = Self::member_record(id, boundary, &family, position, checkpoint, mode);
         child.attempt = Some(Box::new(record));
         child.txn = Some(id);
         child.authority.enter_transaction(family.root.age);
-        if let Some(slot) = family
-            .slots
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_mut(position as usize)
-        {
-            *slot = Slot::Running {
-                mode: MemberMode::Head,
-            };
-        }
         for k in 0..=nargs {
             let value = child.stack[receiver_slot + k];
             child.stack.push(value);
@@ -489,6 +495,7 @@ impl Interpreter {
             ChildPhase::Exit { transfer } => self.step_child_exit(heap, process, index, transfer),
             ChildPhase::Awaiting => self.step_child_awaiting(process, index),
             ChildPhase::Reexecute => self.step_child_reexecute(heap, process, index),
+            ChildPhase::Restart => self.step_child_restart(process, index),
             ChildPhase::Settling => self.step_child_settling(process, index),
             ChildPhase::Abandoning { detector } => {
                 self.step_child_abandoning(heap, process, index, detector)
@@ -966,7 +973,11 @@ impl Interpreter {
         process.epoch = id.0;
         let checkpoint = EntryCheckpoint::capture(process, frame.receiver_slot(), name);
         let boundary = process.frame_ref(index);
-        let record = Self::member_record(id, boundary, &family, position, checkpoint);
+        // ADR-020 E.1, J.2 (slice WS-F4.2): the head once every predecessor is established — an
+        // invalidated member, which re-executes at its turn —, a candidate again for one whose own
+        // read went stale ahead of its turn.
+        let mode = start_running(&family, position);
+        let record = Self::member_record(id, boundary, &family, position, checkpoint, mode);
         process.attempt = Some(Box::new(record));
         process.txn = Some(id);
         process.authority.flush();
@@ -976,16 +987,6 @@ impl Interpreter {
         process.authority.leases = self.member_leases(scope, position);
         process.authority.enter_transaction(family.root.age);
         self.attach_attempt(heap, process);
-        if let Some(slot) = family
-            .slots
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_mut(position as usize)
-        {
-            *slot = Slot::Running {
-                mode: MemberMode::Head,
-            };
-        }
         self.ledger.restart_position(scope, position);
         process.frames[index].kind = FrameKind::Native(NativeKind::ChildBoundary {
             phase: ChildPhase::Body,
@@ -1074,7 +1075,9 @@ impl Interpreter {
     ///   ordinary grant (`wait`, I.4; the root keeps the first such wait for the outermost
     ///   attempt's retry point) — drops its frames above its boundary without their cleanups and
     ///   abandons ([`ChildPhase::Abandoning`], the detector arriving at `#familyDoomed`);
-    /// - **a witness exhaustion** (`Conflict::Exhausted`, F.6) drops them too and hands an
+    /// - **a witness exhaustion** (`Conflict::Exhausted`, F.6) drops them too: a candidate's
+    ///   exhausted witness log ([`ChildPhase::Restart`], since WS-F4.2) discards its record and
+    ///   waits for its turn to re-execute as the head; any other — a read set's — hands an
     ///   exhaustion in place of an outcome, whose contribution the owner discards at its turn;
     /// - **every other conflict** — a read of its own gone stale (E.1–E.2) — re-executes it: its
     ///   frames above its boundary dropped without their cleanups, its record rolled back
@@ -1115,6 +1118,24 @@ impl Interpreter {
             return Step::Continue;
         }
         if conflict == Some(Conflict::Exhausted) {
+            // F.6's first bullet (slice WS-F4.2): a candidate whose witness log passed its bound
+            // stops recording, is discarded and waits for its turn, then re-executes as the head,
+            // which records no datum; an exhaustion of a read set is the second bullet's, handed
+            // in in place of an outcome for the owner to end the operation with.
+            let witness = process.attempt.as_deref().is_some_and(|attempt| {
+                attempt.witness.exhausted()
+                    && attempt
+                        .member
+                        .as_ref()
+                        .is_some_and(|link| link.mode == MemberMode::Candidate)
+            });
+            if witness {
+                self.rollback_attempt(heap, process);
+                process.frames[index].kind = FrameKind::Native(NativeKind::ChildBoundary {
+                    phase: ChildPhase::Restart,
+                });
+                return Step::ModeSwitch;
+            }
             return self.hand_in_outcome(
                 heap,
                 process,
@@ -1129,6 +1150,305 @@ impl Interpreter {
             phase: ChildPhase::Reexecute,
         });
         Step::ModeSwitch
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Candidates, their turn and their promotion (J.2–J.3, E.3; slice WS-F4.2)
+    // -----------------------------------------------------------------------------------------
+
+    /// A family member's poll at the start of each quantum (ADR-020 E.3 and its note, J.3; slice
+    /// WS-F4.2): the safepoint a running member reaches anyway — at most a quantum's steps
+    /// apart, and first thing after every wake —, so the sends and backward jumps of a head's
+    /// and an outer attempt's loops pay nothing for it. While its callback runs (its boundary in
+    /// `ChildPhase::Body`) and it is no family's parent itself — a parent meets a doom in its
+    /// operation's join, which abandons its nested family first —:
+    ///
+    /// - its transaction **doomed** (`TxRoot::is_doomed`): it drops its frames above its
+    ///   boundary without their cleanups and abandons (E.3), as at any conflict that dooms;
+    /// - a **candidate whose turn has come** (`TxFamily::turns`, set by the owner when the
+    ///   frontier reached it): it is promoted, or re-executes as the head ([`promote`]).
+    ///
+    /// `None` when there is nothing to do — one load of the record's link for an outer attempt —,
+    /// else the step that ends the poll's change; a valid promotion answers `None` and the member
+    /// runs on as the head.
+    ///
+    /// [`promote`]: Interpreter::promote
+    pub(crate) fn poll_member(&mut self, heap: &mut Heap, process: &mut Process) -> Option<Step> {
+        let attempt = process.attempt.as_deref()?;
+        let link = attempt.member.as_ref()?;
+        if attempt.operation.is_some() {
+            return None;
+        }
+        let doomed = link.family.root.is_doomed();
+        let turn = link.mode == MemberMode::Candidate
+            && link
+                .family
+                .turns
+                .get(link.position as usize)
+                .is_some_and(|flag| flag.load(Ordering::Acquire));
+        if !doomed && !turn {
+            return None;
+        }
+        let index = Self::child_boundary(process)?;
+        let open = process.frames[index].marker == Marker::AbortBoundary
+            && matches!(
+                process.frames[index].kind,
+                FrameKind::Native(NativeKind::ChildBoundary {
+                    phase: ChildPhase::Body
+                })
+            );
+        if !open {
+            return None;
+        }
+        if doomed {
+            return Some(self.member_conflict(
+                heap,
+                process,
+                RetryWait::None,
+                Some(Conflict::Doomed),
+            ));
+        }
+        self.promote(heap, process)
+    }
+
+    /// A candidate's promotion at its turn (ADR-020 J.3, D.1 step 1, D.2 items 1–2, E.2; slice
+    /// WS-F4.2): its turn flag cleared, it validates through `tm::validate_promotion` — the family
+    /// extension when its private `rv` exceeds the family's, its datums against D, stable now
+    /// that every predecessor is established, its base reads current —:
+    ///
+    /// - **valid**: its link's mode and its slot's become `Head`, so its reads consult D from its
+    ///   next access on (`transactions::tx` reads the mode at every access), and it passes
+    ///   `#childPromoted` (P: recorded without a hold, `Scheduler::pass`); it keeps its datums and
+    ///   verdicts, which its establishment checks again (D.2 items 2–3);
+    /// - **invalid**: it discards itself and re-executes as the head (E.2), its frames above its
+    ///   boundary dropped without their cleanups;
+    /// - **a stale retained read**: it dooms the transaction (E.3).
+    ///
+    /// `None` after a valid promotion.
+    fn promote(&mut self, heap: &mut Heap, process: &mut Process) -> Option<Step> {
+        let attempt = process.attempt.as_deref()?;
+        let link = attempt.member.as_ref()?;
+        let family = Arc::clone(&link.family);
+        let position = link.position;
+        if let Some(flag) = family.turns.get(position as usize) {
+            flag.store(false, Ordering::Release);
+        }
+        let validation = tm::validate_promotion(
+            &self.authority,
+            heap,
+            &*family,
+            attempt.rv,
+            &attempt.reads,
+            &attempt.witness,
+        );
+        match validation {
+            Validation::Valid => {
+                if let Some(link) = process
+                    .attempt
+                    .as_deref_mut()
+                    .and_then(|attempt| attempt.member.as_mut())
+                {
+                    link.mode = MemberMode::Head;
+                }
+                if let Some(slot) = family
+                    .slots
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get_mut(position as usize)
+                {
+                    *slot = Slot::Running {
+                        mode: MemberMode::Head,
+                    };
+                }
+                let name = self.process_name(heap, process);
+                let context = self.frame_context(heap, process);
+                let _ = self.sched.pass(
+                    Pid(process.pid),
+                    "childPromoted",
+                    name.as_deref(),
+                    &context,
+                );
+                None
+            }
+            Validation::Invalid => Some(self.member_conflict(heap, process, RetryWait::None, None)),
+            Validation::Doomed => Some(self.member_conflict(
+                heap,
+                process,
+                RetryWait::None,
+                Some(Conflict::Doomed),
+            )),
+        }
+    }
+
+    /// The scope of the family `process` runs a candidate of (ADR-020 J.3, H.6): `Some` while its
+    /// record links it as a `MemberMode::Candidate`.
+    pub(crate) fn candidate_scope(process: &Process) -> Option<ScopeIdx> {
+        let link = process.attempt.as_deref()?.member.as_ref()?;
+        (link.mode == MemberMode::Candidate).then_some(link.family.scope)
+    }
+
+    /// Whether the candidate `process` runs as has its turn flag set already (J.3): it is woken
+    /// at once instead of waiting, and its next quantum's poll promotes it.
+    fn turn_has_come(process: &Process) -> bool {
+        process
+            .attempt
+            .as_deref()
+            .and_then(|attempt| attempt.member.as_ref())
+            .is_some_and(|link| {
+                link.family
+                    .turns
+                    .get(link.position as usize)
+                    .is_some_and(|flag| flag.load(Ordering::Acquire))
+            })
+    }
+
+    /// **A candidate waits for its turn before a primitive's operation** (ADR-020 J.3, H.6; slice
+    /// WS-F4.2): its nested admission — a transaction-compatible operation of its own, which only
+    /// a head admits (D35, stream default 12) — or an access whose verdict a preceding position's
+    /// grant decides (`mt_authority::AccessFault::Turn`; the `fault` of the primitives, the
+    /// `SharedStorage` accesses), before any effect, its receiver and arguments in place: the
+    /// primitive parks on `WaitReason::Turn` under the send's `Resend` frame, holding no
+    /// registration and no worker, and the send is issued again from its start when the member is
+    /// woken — by the owner setting its turn flag, or a doom's abandonment —, its quantum's poll
+    /// having promoted it first ([`poll_member`](Self::poll_member)), so the operation runs under
+    /// the authority then applicable. A flag set already wakes the member before it parks.
+    /// Outside a candidate the primitive fails, which no caller lets happen.
+    pub fn park_for_turn(&mut self, process: &mut Process) -> PrimResult {
+        let Some(scope) = Self::candidate_scope(process) else {
+            return PrimResult::Fail;
+        };
+        if Self::turn_has_come(process) {
+            self.sched.wake(Pid(process.pid));
+        }
+        PrimResult::Park(WaitReason::Turn(scope))
+    }
+
+    /// **A candidate's bytecode access meets a preceding position's grant** (ADR-020 J.3, D.3;
+    /// ADR-019 F.3's `ReExecute` frame; slice WS-F4.2): the instruction, its `pc` left at it, parks
+    /// under a `NativeKind::ReExecute { wait: ReExecuteWait::Turn }` frame on
+    /// `WaitReason::Turn` — no registration, so the frame's drop hook leaves nothing — before
+    /// the verdict reaches the candidate's evaluation; woken, the member's poll promotes it and
+    /// the frame executes the instruction again from its start (`step_re_execute`), under the
+    /// authority of its actual entry state, in which that grant has returned. Outside a
+    /// candidate — which the barrier never answers `Denied::Turn` — the instruction executes
+    /// again at once.
+    pub(crate) fn wait_for_turn(&mut self, process: &mut Process) -> Step {
+        let Some(scope) = Self::candidate_scope(process) else {
+            return Step::Continue;
+        };
+        let nil = self.nil;
+        process.push_native_fresh(
+            NativeKind::ReExecute {
+                wait: mt_process::ReExecuteWait::Turn(scope),
+            },
+            Marker::RuntimeCleanup,
+            nil,
+        );
+        if Self::turn_has_come(process) {
+            self.sched.wake(Pid(process.pid));
+        }
+        Step::Parked(WaitReason::Turn(scope))
+    }
+
+    /// A candidate's witness log passed its bound (ADR-020 F.6's first bullet, J.3;
+    /// `ChildPhase::Restart`, slice WS-F4.2): its record rolled back, it waits for its turn —
+    /// its slot still `Running` as a candidate, where the owner sets its turn flag and wakes it
+    /// —, then re-executes as the head; a doom abandons it.
+    fn step_child_restart(&mut self, process: &mut Process, index: usize) -> Step {
+        let Some((scope, position)) = process.invocation else {
+            return Step::Error(VmError::Layout(
+                "a member without its position (ADR-020 B.3)",
+            ));
+        };
+        let set = |process: &mut Process, phase: ChildPhase| {
+            process.frames[index].kind = FrameKind::Native(NativeKind::ChildBoundary { phase });
+            Step::Continue
+        };
+        let Some(family) = self.world.family(scope).filter(|f| !f.root.is_doomed()) else {
+            return set(process, ChildPhase::Abandoning { detector: false });
+        };
+        let head = is_head(
+            &family.slots.lock().unwrap_or_else(PoisonError::into_inner),
+            position,
+        );
+        if head {
+            return set(process, ChildPhase::Reexecute);
+        }
+        Step::Parked(WaitReason::Turn(scope))
+    }
+
+    /// J.3 (slice WS-F4.2): the frontier has reached `position` of `family`, the operation
+    /// `scope`: when its member runs there as a candidate — its slot `Running { Candidate }`,
+    /// read under the slot lock that its start publishes its mode under —, its turn flag is set
+    /// and it is woken, should it wait for its turn (at a nested admission, an access, or to
+    /// restart); a running one finds the flag at its next quantum's poll. A wake of a running
+    /// member is at worst a spurious wake of its next park, which every wait tolerates.
+    fn signal_turn(&self, family: &TxFamily, scope: ScopeIdx, position: u32) {
+        let candidate = {
+            let slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
+            let candidate = matches!(
+                slots.get(position as usize),
+                Some(Slot::Running {
+                    mode: MemberMode::Candidate
+                })
+            );
+            if candidate && let Some(flag) = family.turns.get(position as usize) {
+                flag.store(true, Ordering::Release);
+            }
+            candidate
+        };
+        if candidate && let Some(pid) = self.member_pid(scope, position) {
+            self.sched.wake(pid);
+        }
+    }
+
+    /// Drivers for `ready` positions of the transactional operation `scope` made ready (ADR-020
+    /// K.4, J.2; slice WS-F4.2): as many as its pool has workers, at most `ready` — one in
+    /// reference mode —, requested outside the family's and the ledger's locks.
+    pub(crate) fn request_family_drivers(&self, scope: ScopeIdx, ready: u32) {
+        if let Some((band, pool)) = self.ledger.with_scope(scope, |r| (r.band, r.pool)) {
+            let want = ready.min(self.sched.pool_workers(pool)).max(1);
+            self.sched.request_drivers(scope, want, band, pool);
+        }
+    }
+
+    /// The frontier's position settled without running (ADR-020 D.1, E.4, J.2; Companion §4.5;
+    /// slice WS-F4.2): the derived decision — or the owner's cancellation — settled it cancelled
+    /// before it was materialised, so no contribution will ever come for it, while a later
+    /// member started ahead of it and its contribution may wait. The owner passes it — its slot
+    /// `Established(Cancelled)`, the frontier moved on and the next position's candidate told of
+    /// its turn — without an arrival, since no contribution was established; its grants return
+    /// with the operation's when the operation ends, as a never-started position's always do
+    /// (I.6; `return_operation_grants`). Answers whether it passed one. While no later member has
+    /// started — always under a window of 0 — nothing is passed, and the operation simply
+    /// settles, as in M6a.
+    fn pass_unstarted(&mut self, scope: ScopeIdx, family: &Arc<TxFamily>, position: u32) -> bool {
+        let settled = self
+            .ledger
+            .with_scope(scope, |r| {
+                r.position_state(position)
+                    .is_some_and(|state| state.is_settled())
+            })
+            .unwrap_or(false);
+        if !settled {
+            return false;
+        }
+        {
+            let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
+            let later = slots
+                .iter()
+                .skip(position as usize + 1)
+                .any(|slot| !matches!(slot, Slot::Unstarted));
+            match slots.get_mut(position as usize) {
+                Some(slot) if later && matches!(slot, Slot::Unstarted) => {
+                    *slot = Slot::Established(MemberOutcome::Cancelled);
+                }
+                _ => return false,
+            }
+        }
+        family.frontier.store(position + 1, Ordering::Release);
+        self.signal_turn(family, scope, position + 1);
+        true
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1184,6 +1504,9 @@ impl Interpreter {
             }
             let frontier = family.frontier.load(Ordering::Acquire);
             if frontier < family.positions {
+                if self.pass_unstarted(scope, &family, frontier) {
+                    continue;
+                }
                 let taken = {
                     let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
                     match slots.get_mut(frontier as usize) {
@@ -1461,13 +1784,15 @@ impl Interpreter {
             });
         }
         family.frontier.store(position + 1, Ordering::Release);
+        // J.3 (slice WS-F4.2): the frontier's running candidate is told that its turn has come.
+        self.signal_turn(family, scope, position + 1);
         if let Some(pid) = member_pid {
             self.sched.wake(pid);
         }
-        if done.is_some_and(|done| done.ready.is_some())
-            && let Some((band, pool)) = self.ledger.with_scope(scope, |r| (r.band, r.pool))
-        {
-            self.sched.request_drivers(scope, 1, band, pool);
+        // K.4: the positions the window now holds get drivers, outside the family's and the
+        // ledger's locks.
+        if let Some(ready) = done.map(|done| done.ready).filter(|&ready| ready > 0) {
+            self.request_family_drivers(scope, ready);
         }
         self.owner_arrival(heap, process, family, ARRIVAL_ESTABLISHED)
     }
@@ -1551,6 +1876,7 @@ impl Interpreter {
             *slot = Slot::Established(MemberOutcome::Cancelled);
         }
         family.frontier.store(position + 1, Ordering::Release);
+        self.signal_turn(family, scope, position + 1);
         if let Some(pid) = self.member_pid(scope, position) {
             self.sched.wake(pid);
         }
@@ -1883,6 +2209,40 @@ impl Interpreter {
     }
 }
 
+/// Whether a member at `position` of a family whose slots are `slots` runs as the head (ADR-020
+/// C.3, J.2): every position before it is established — the frontier has reached it, the
+/// establishment being in logical order, so its predecessor's slot alone tells.
+fn is_head(slots: &[Slot], position: u32) -> bool {
+    position == 0
+        || matches!(
+            slots.get(position as usize - 1),
+            Some(Slot::Established(_))
+        )
+}
+
+/// A member starting — at its materialisation or a re-execution — at `position` of `family`
+/// (ADR-020 B.3, C.3, J.2–J.3; slice WS-F4.2): its mode, the head when every predecessor is
+/// established and a candidate otherwise, decided under the slot lock and published there as
+/// `Slot::Running { mode }`, where the owner looks for a running candidate after each
+/// establishment (`signal_turn`), so a candidate's turn is never missed; a stale turn flag of
+/// an earlier execution is cleared. The mode is fixed from here to the member's promotion (D.5:
+/// "prior recording", one interpretation for the whole execution).
+fn start_running(family: &TxFamily, position: u32) -> MemberMode {
+    let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
+    let mode = if is_head(&slots, position) {
+        MemberMode::Head
+    } else {
+        MemberMode::Candidate
+    };
+    if let Some(slot) = slots.get_mut(position as usize) {
+        *slot = Slot::Running { mode };
+    }
+    if let Some(flag) = family.turns.get(position as usize) {
+        flag.store(false, Ordering::Release);
+    }
+    mode
+}
+
 /// Discards a member's report label (ADR-020 F.2; slice WS-X2.1), if it has one: the chunks its
 /// failure's description was encoded into, when the contribution is invalid or abandoned, or its
 /// outcome is not established as a failure — the next collection drops their objects, which
@@ -1992,7 +2352,7 @@ mod tests {
             },
         );
         drop(reservation);
-        assert!(ledger.make_transactional(scope, Oop::NULL));
+        assert_eq!(ledger.make_transactional(scope, Oop::NULL, 0), Some(0));
         let mut parent = Process::new(
             1,
             Oop::NULL,
@@ -2015,7 +2375,7 @@ mod tests {
             EntryCheckpoint::default(),
         )));
         parent.txn = Some(id);
-        interp.found_family(&mut parent, scope, positions, FrozenView::new());
+        interp.found_family(&mut parent, scope, positions, 0, FrozenView::new());
         let family = parent.attempt.as_ref().unwrap().operation.clone().unwrap();
         (parent, scope, family)
     }

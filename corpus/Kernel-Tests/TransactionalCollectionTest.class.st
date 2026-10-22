@@ -125,8 +125,10 @@ TransactionalCollectionTest class >> mergedLayerReading: aCell log: aLog [
 { #category : #callbacks }
 TransactionalCollectionTest class >> failAt: anInteger [
 	"E.5's callback: C0 names itself and fails — the script holds its candidate failure at
-	#childCompleted —; C1 never starts in M6a, the failure's derived decision settling it
-	cancelled."
+	#childCompleted —; C1 succeeds. Under a window of 0 (M6a) C1 never starts, the failure's
+	derived decision settling it cancelled; under a wider one (M6b) it runs ahead as a candidate,
+	and when it completes before C0's failure is established it keeps its own outcome (ADR-020
+	E.4), which changes nothing the tests assert."
 	TransactionalCollectionTest nameAndNoteAt: anInteger.
 	anInteger = 0 ifTrue: [ Error signal: 'C0 fails' ].
 	^ anInteger
@@ -176,6 +178,18 @@ TransactionalCollectionTest >> notesBeginningWith: aString [
 	^ (self trace select: [ :each | each beginsWith: aString ]) asArray
 ]
 
+{ #category : #waiting }
+TransactionalCollectionTest >> waitUntil: aString waitsOn: aKind [
+	"Yield until the process named aString is parked on a wait of aKind — a member held at its own
+	checkpoint, whichever members arrived elsewhere first (M6b's candidates run ahead)."
+	1 to: 2000000 do: [ :i |
+		(RuntimeDiagnostics processes anySatisfy: [ :row |
+			(row at: 2) = aString and: [ (row at: 4) == #waiting and: [ (row at: 5) == aKind ] ] ])
+				ifTrue: [ ^ self ].
+		Processor yield ].
+	self fail: aString , ' never waited on ' , aKind
+]
+
 { #category : #notes }
 TransactionalCollectionTest >> indexOf: aSymbol occurrence: anInteger [
 	"The position in the trace of the anInteger-th pass of aSymbol, or 0."
@@ -214,9 +228,12 @@ TransactionalCollectionTest >> testTheOperationsAnswerAsOutsideATransaction [
 
 { #category : #'tests - admission' }
 TransactionalCollectionTest >> testMembersRunOneAfterAnotherInLogicalOrder [
-	"ADR-020 J.1, D.1, K.4 (M6a's window of zero): a member starts only once its predecessor is
-	established — the owner establishes, makes the next position ready and requests its driver —,
-	so every member runs as the head, in enumeration order, under either executor."
+	"ADR-020 J.1, D.1, K.4 (M6a's window of zero, manytalk --speculation-window 0): a member starts
+	only once its predecessor is established — the owner establishes, makes the next position
+	ready and requests its driver —, so every member runs as the head, in enumeration order, under
+	either executor. Under a wider window testMembersRunAheadOfTheirTurn holds instead."
+	RuntimeDiagnostics speculationWindow = 0 ifFalse: [
+		^ self skip: 'serial readiness needs a speculation window of 0 (ADR-020 J.1)' ].
 	Transaction atomic: [
 		#(0 1 2) parallelDo: [ :i |
 			TransactionalCollectionTest note: 'start ' , i printString.
@@ -227,6 +244,72 @@ TransactionalCollectionTest >> testMembersRunOneAfterAnotherInLogicalOrder [
 		established := self indexOf: #childEstablished occurrence: i + 1.
 		started := self indexOf: ('start ' , (i + 1) printString) asSymbol occurrence: 1.
 		self assert: (ended > 0 and: [ ended < established and: [ established < started ] ]) ]
+]
+
+{ #category : #'tests - window' }
+TransactionalCollectionTest >> testMembersRunAheadOfTheirTurn [
+	"ADR-020 J.2, C.3, D.1, D.2, K.2 (M6b; slice WS-F4.2): under a window of at least 1 a member runs
+	ahead of its predecessor's establishment as a candidate. C0 is held after its start until C1
+	has ended: C1 ran ahead — its end comes before the first #childEstablished —, and still every
+	position is established in logical order, after its end, its result in the result Array at its
+	position, as under serial readiness."
+	| script var answers |
+	RuntimeDiagnostics speculationWindow = 0 ifTrue: [
+		^ self skip: 'needs a speculation window of at least 1 (ADR-020 J.2)' ].
+	script := ScheduleScript named: #membersRunAheadTCW.
+	script checkpoint: #c0HeldTCW.
+	script checkpoint: #'end 1'.
+	script order: #'end 1' before: #c0HeldTCW.
+	self runSchedule: script during: [
+		answers := Transaction atomic: [
+			#(0 1 2) parallelCollect: [ :i |
+				TransactionalCollectionTest note: 'start ' , i printString.
+				i = 0 ifTrue: [ Checkpoint reach: #c0HeldTCW ].
+				TransactionalCollectionTest note: 'end ' , i printString.
+				i * 10 ] ] ].
+	self assert: #(0 10 20) equals: answers asArray.
+	self assert: (self indexOf: #'end 1' occurrence: 1) < (self indexOf: #childEstablished occurrence: 1).
+	#(0 1 2) do: [ :i |
+		self assert: (self indexOf: ('end ' , i printString) asSymbol occurrence: 1)
+			< (self indexOf: #childEstablished occurrence: i + 1) ].
+	self assert: 3 equals: (self arrivalsAt: #childEstablished)
+]
+
+{ #category : #'tests - window' }
+TransactionalCollectionTest >> testEveryCompletionOrderOfThreeMembersIsEstablishedInLogicalOrder [
+	"ADR-020 D.1, R.4, K.2 (M6b; slice WS-F4.2): three members that each add their own power of ten
+	to a shared cell complete in each of the six orders — each holds after its start until the
+	member the order puts before it has ended — and are established in logical order every time:
+	each answers the sum of its predecessors' writes, the commit publishes all three, and the
+	members' first executions end in the order the script forced. A member that ran ahead read the cell without its
+	predecessors' writes, so its witness fails at its turn and it re-executes as the head (D.2,
+	E.1). Needs a window of at least 2, so that the three run at once."
+	| cell |
+	RuntimeDiagnostics speculationWindow < 2 ifTrue: [
+		^ self skip: 'needs a speculation window of at least 2 (ADR-020 J.2)' ].
+	cell := SharedStorage size: 1 initial: 0.
+	#(#(0 1 2) #(0 2 1) #(1 0 2) #(1 2 0) #(2 0 1) #(2 1 0)) do: [ :order |
+		| script var answers firsts |
+		cell at: 1 put: 0.
+		script := ScheduleScript named: ('completionOrder' , (order inject: '' into: [ :a :e | a , e printString ])) asSymbol.
+		2 to: 3 do: [ :k |
+			script checkpoint: ('ordered ' , (order at: k) printString) asSymbol for: nil occurrence: 1.
+			script checkpoint: ('ended ' , (order at: k - 1) printString) asSymbol for: nil occurrence: 1.
+			script
+				order: ('ended ' , (order at: k - 1) printString) asSymbol
+				before: ('ordered ' , (order at: k) printString) asSymbol ].
+		self runSchedule: script during: [
+			answers := Transaction atomic: [
+				#(0 1 2) parallelCollect: [ :i | | seen |
+					(order indexOf: i) > 1 ifTrue: [ Checkpoint reach: ('ordered ' , i printString) asSymbol ].
+					seen := cell at: 1.
+					cell at: 1 put: seen + (10 raisedTo: i).
+					TransactionalCollectionTest note: 'ended ' , i printString.
+					seen ] ] ].
+		self assert: #(0 1 11) equals: answers asArray.
+		self assert: 111 equals: (cell at: 1).
+		firsts := order collect: [ :i | self indexOf: ('ended ' , i printString) asSymbol occurrence: 1 ].
+		self assert: ((firsts at: 1) < (firsts at: 2) and: [ (firsts at: 2) < (firsts at: 3) ]) ]
 ]
 
 { #category : #'tests - views' }
@@ -295,19 +378,26 @@ TransactionalCollectionTest >> testTheCounterexamplesBodyRunsItsCallbacksInEnume
 	"R-20.13.2-01's legs that need no plan grant (§20.13.2; ADR-020 I.2, J.1, R.2; the row completes
 	with WS-A10.2, whose transaction-local grants its disjoint plan needs): §20.13.2's body over two
 	slots of a shared region, without its plan — C0 reads slot 2, C1 writes 99 into it —, run inside
-	a transaction: C0 runs before C1 in enumeration order, each in a child transaction of its own,
-	so C0 reads the value from before the transaction, and the outer commit publishes C1's write."
-	| shared storage answers |
+	a transaction: C0 runs before C1 in enumeration order — serial members under a window of 0, a
+	script under a wider one (I.2, K.2) —, each in a child transaction of its own, so C0 reads the
+	value from before the transaction, and the outer commit publishes C1's write, which, buffered
+	in C1's own redo, never reaches C0 whatever the physical order."
+	| shared storage script var answers |
 	shared := SharedRegion create.
 	storage := shared allocateDuring: [ Array with: #first with: #second ].
-	answers := Transaction atomic: [
-		#(1 2) parallelCollect: [ :position |
-			TransactionalCollectionTest note: 'counterexample C' , (position - 1) printString.
-			position = 1
-				ifTrue: [ storage at: 2 ]
-				ifFalse: [
-					storage at: 2 put: 99.
-					#updated ] ] ].
+	script := ScheduleScript named: #counterexampleOrderTC.
+	script checkpoint: #'counterexample C0'.
+	script checkpoint: #'counterexample C1'.
+	script order: #'counterexample C0' before: #'counterexample C1'.
+	self runSchedule: script during: [
+		answers := Transaction atomic: [
+			#(1 2) parallelCollect: [ :position |
+				TransactionalCollectionTest note: 'counterexample C' , (position - 1) printString.
+				position = 1
+					ifTrue: [ storage at: 2 ]
+					ifFalse: [
+						storage at: 2 put: 99.
+						#updated ] ] ] ].
 	self assert: #(#second #updated) equals: answers asArray.
 	self assert: 99 equals: (storage at: 2).
 	self
@@ -317,19 +407,22 @@ TransactionalCollectionTest >> testTheCounterexamplesBodyRunsItsCallbacksInEnume
 
 { #category : #'tests - views' }
 TransactionalCollectionTest >> testAReductionEstablishesItsNodesInPostorder [
-	"ADR-020 D.1, H.1 (§12.3, §12.5): a fixed tree's combining nodes are members established in
-	left-to-right postorder — over 0 and 1 2 3 4: (0+1), (2+3), (1+5), (6+4) —, each starting
-	once its predecessor in postorder is established, its operands with it."
-	| sum |
+	"ADR-020 D.1, H.1, K.4 (§12.3, §12.5): a fixed tree's combining nodes are members established in
+	left-to-right postorder — over 0 and 1 2 3 4: (0+1), (2+3), (1+5), (6+4) —, each starting once
+	its operands are established results: under a window of 0 once its predecessor in postorder is
+	established, under a wider one (M6b) the two nodes over the leaves at once, in either order,
+	the third after both, the root after the third."
+	| sum nodes |
 	sum := Transaction atomic: [
 		#(1 2 3 4) parallelReduceFixed: [ :a :b |
 				TransactionalCollectionTest note: 'node ' , a printString , ' ' , b printString.
 				a + b ]
 			initial: 0 ].
 	self assert: 10 equals: sum.
-	self
-		assert: #(#'node 0 1' #'node 2 3' #'node 1 5' #'node 6 4')
-		equals: (self notesBeginningWith: 'node ').
+	nodes := self notesBeginningWith: 'node '.
+	self assert: ((nodes copyFrom: 1 to: 2) includes: #'node 0 1').
+	self assert: ((nodes copyFrom: 1 to: 2) includes: #'node 2 3').
+	self assert: #(#'node 1 5' #'node 6 4') equals: (nodes copyFrom: 3 to: 4).
 	self assert: 4 equals: (self arrivalsAt: #childEstablished)
 ]
 
@@ -505,7 +598,7 @@ TransactionalCollectionTest >> testAFailureWithAnAcceptedCancellationIsHandledOn
 		task := Task execute: [
 			TransactionalCollectionTest
 				handledFailureWithCancellationIn: 'ownerTC5' conflict: conflict out: out then: [ nil ] log: log ].
-		Checkpoint await: #childCompleted.
+		self waitUntil: 'C0' waitsOn: #checkpoint.
 		task cancel.
 		[ (RuntimeDiagnostics processes anySatisfy: [ :row |
 			(row at: 2) = 'ownerTC5' and: [ (row at: 4) == #waiting and: [ (row at: 5) == #scope ] ] ]) ]
@@ -540,7 +633,7 @@ TransactionalCollectionTest >> testAnAcceptanceIsReArmedByAForcedRetry [
 		task := Task execute: [
 			TransactionalCollectionTest
 				handledFailureWithCancellationIn: 'ownerTC6' conflict: conflict out: out then: [ nil ] log: log ].
-		Checkpoint await: #childCompleted.
+		self waitUntil: 'C0' waitsOn: #checkpoint.
 		task cancel.
 		[ (RuntimeDiagnostics processes anySatisfy: [ :row |
 			(row at: 2) = 'ownerTC6' and: [ (row at: 4) == #waiting and: [ (row at: 5) == #scope ] ] ]) ]
@@ -577,7 +670,7 @@ TransactionalCollectionTest >> testARequestHandledThenAbortedIsDeliveredAfterThe
 			TransactionalCollectionTest
 				handledFailureWithCancellationIn: 'ownerTC7' conflict: conflict out: out
 				then: [ Error signal: 'the recovery fails' ] log: log ].
-		Checkpoint await: #childCompleted.
+		self waitUntil: 'C0' waitsOn: #checkpoint.
 		task cancel.
 		[ (RuntimeDiagnostics processes anySatisfy: [ :row |
 			(row at: 2) = 'ownerTC7' and: [ (row at: 4) == #waiting and: [ (row at: 5) == #scope ] ] ]) ]

@@ -972,6 +972,11 @@ pub fn lookup(name: &[u8]) -> Option<u16> {
 /// arguments in place under the send's `Resend` frame — until the grant returns and the send is
 /// re-issued from its start (`Interpreter::park_on_local_grant`; inside an attempt, the attempt
 /// retries). Every primitive that reports its barrier faults here therefore waits transparently.
+///
+/// `AccessFault::Turn` is no fault either (ADR-020 J.3; slice WS-F4.2): a candidate's access met
+/// a grant of a position preceding it, so the primitive parks for the candidate's turn, its
+/// receiver and arguments in place, and is issued again after its promotion
+/// (`Interpreter::park_for_turn`).
 pub(crate) fn fault(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -981,6 +986,9 @@ pub(crate) fn fault(
 ) -> PrimResult {
     if let AccessFault::Coordinate(lease) = fault {
         return interp.park_on_local_grant(heap, process, lease);
+    }
+    if fault == AccessFault::Turn {
+        return interp.park_for_turn(process);
     }
     process.stack.truncate(call.base - 1);
     PrimResult::Control(interp.raise_fault(heap, process, fault, FaultCompletion::PushValue))

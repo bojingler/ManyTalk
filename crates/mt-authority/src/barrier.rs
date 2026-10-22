@@ -144,6 +144,17 @@ pub enum AccessFault {
     /// `AccessSuspended` or `BorrowConflict` (§4.16.6: "must not misclassify a temporary
     /// transaction-local exclusion").
     Coordinate(mt_core::LeaseIdx),
+    /// A candidate's access meets a grant of a position that precedes it in its transaction's
+    /// logical order (ADR-020 J.3, D.3; D35, question 10; slice WS-F4.2): the verdict — whatever
+    /// it is — must not reach the candidate's evaluation, which E_i's authority, the grant
+    /// returned, would decide otherwise. No refusal and no witness entry: the candidate waits for
+    /// its turn (`WaitReason::Turn`) and executes the access again after its promotion, under the
+    /// authority then applicable. Only an attempt's mode answers it
+    /// ([`crate::AccessMode::awaits_turn`]), for a family member running as a candidate; the
+    /// barrier answers it to a bytecode as [`Denied::Turn`], which parks the instruction under a
+    /// `ReExecute` frame, and a primitive meets it through `resolve` and `resolve_object` and
+    /// parks through its `Resend` frame. Never signalled, never cached.
+    Turn,
 }
 
 /// The outcome of a barrier miss.
@@ -160,6 +171,12 @@ pub enum Denied {
     /// and the frame executes the instruction again when the process is woken; inside an attempt
     /// the attempt retries and waits at its retry point instead. Never cached, as no refusal is.
     Wait(mt_core::LeaseIdx),
+    /// A candidate's access meets a grant of a position preceding it (ADR-020 J.3; slice
+    /// WS-F4.2): the verdict [`AccessFault::Turn`] of the slow path. The bytecode loop parks the
+    /// instruction — its `pc` left at it — under a `NativeKind::ReExecute` frame waiting for the
+    /// candidate's turn, and the frame executes the instruction again once the member is woken,
+    /// promoted or still a candidate. Never cached.
+    Turn,
 }
 
 #[inline]
@@ -303,6 +320,8 @@ fn dispatch_miss<M: AccessMode>(
         Miss::ProceedShared => Ok(Admit::Shared),
         // ADR-019 F.3 (WS-A9.3): only another attempt's transaction-local grant excludes it.
         Miss::Fault(AccessFault::Coordinate(lease)) => Err(Denied::Wait(lease)),
+        // ADR-020 J.3 (slice WS-F4.2): a candidate meeting a preceding position's grant.
+        Miss::Fault(AccessFault::Turn) => Err(Denied::Turn),
         Miss::Fault(fault) => Err(Denied::Fault(fault)),
     }
 }
@@ -426,6 +445,11 @@ fn barrier_miss<M: AccessMode>(
     at: Option<At<'_>>,
 ) -> Miss {
     let decided = tables.verdict_at(ctx, tag, op, || at.map(At::probe));
+    // ADR-020 J.3 (slice WS-F4.2): a verdict a preceding position's grant decides never reaches a
+    // candidate's evaluation, nor its witness: the candidate waits for its turn.
+    if mode.awaits_turn(decided.decider) {
+        return Miss::Fault(AccessFault::Turn);
+    }
     mode.record_verdict(access_entry(tag, op, at, decided));
     match decided.verdict {
         Ok(Verdict::Owner) => {
@@ -456,6 +480,9 @@ fn barrier_miss<M: AccessMode>(
                 ) = at
             {
                 let checked = boundary::validate_store_into(heap, tables, value, domain, tag);
+                if mode.awaits_turn(checked.decider) {
+                    return Miss::Fault(AccessFault::Turn);
+                }
                 mode.record_verdict(VerdictEntry {
                     subject: slots_of(at),
                     op: VerdictOp::Boundary(Recipient::Owner(domain)),
@@ -510,6 +537,7 @@ pub fn resolve_in<M: AccessMode>(
         Ok(_) | Err(Denied::Retry) => Ok(()),
         Err(Denied::Fault(f)) => Err(f),
         Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
+        Err(Denied::Turn) => Err(AccessFault::Turn),
     }
 }
 
@@ -564,6 +592,7 @@ pub fn resolve_object_in<M: AccessMode>(
             Ok(_) | Err(Denied::Retry) => Ok(Resolution::Plain),
             Err(Denied::Fault(f)) => Err(f),
             Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
+            Err(Denied::Turn) => Err(AccessFault::Turn),
         };
     }
     // ADR-019 J.3: a shared region's tag the context cached since the last install round over a
@@ -579,6 +608,9 @@ pub fn resolve_object_in<M: AccessMode>(
         value: None,
     };
     let decided = tables.verdict_at(ctx, tag, op, || Some(at.probe()));
+    if mode.awaits_turn(decided.decider) {
+        return Err(AccessFault::Turn);
+    }
     mode.record_verdict(access_entry(tag, op, Some(at), decided));
     let verdict = decided.verdict?;
     match verdict {
@@ -892,6 +924,7 @@ fn fault_of(fault: ModeFault) -> AccessFault {
         Denied::Fault(f) => f,
         Denied::Retry => AccessFault::Ownership,
         Denied::Wait(lease) => AccessFault::Coordinate(lease),
+        Denied::Turn => AccessFault::Turn,
     }
 }
 
@@ -911,6 +944,7 @@ pub fn read_slot_resolving<M: AccessMode>(
         }
         Err(Denied::Fault(f)) => Err(f),
         Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
+        Err(Denied::Turn) => Err(AccessFault::Turn),
     }
 }
 
@@ -931,6 +965,7 @@ pub fn write_slot_resolving<M: AccessMode>(
         }
         Err(Denied::Fault(f)) => Err(f),
         Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
+        Err(Denied::Turn) => Err(AccessFault::Turn),
     }
 }
 
@@ -942,6 +977,8 @@ fn fault_after_refill(d: Denied) -> AccessFault {
         Denied::Fault(f) => f,
         // ADR-019 F.3: a transaction-local grant installed in between; the primitive parks.
         Denied::Wait(lease) => AccessFault::Coordinate(lease),
+        // ADR-020 J.3: a candidate meeting a preceding position's grant; the primitive parks.
+        Denied::Turn => AccessFault::Turn,
     }
 }
 
@@ -1283,6 +1320,7 @@ pub fn write_shared_slot_trusted<M: AccessMode>(
         Denied::Fault(f) => f,
         Denied::Retry => AccessFault::Ownership,
         Denied::Wait(lease) => AccessFault::Coordinate(lease),
+        Denied::Turn => AccessFault::Turn,
     })
 }
 
