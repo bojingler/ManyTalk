@@ -84,7 +84,9 @@ members run one after another in logical order. Either way a later member's fail
 established only after every earlier member's outcome: transaction-compatible collections give no
 bounded failure-response latency (§20.12.3; Collection's class comment). The programming-model
 examples 4, 15 and 26 show the rollback of an inserted node, of a recursive construction and the
-counterexample of §20.13 (Examples-ProgrammingModel).
+counterexample of §20.13, and examples 24 and 25 a later member's failure detected at once but
+established and answered after an earlier member's outcome, and the set of established failures
+varying with the schedule while their order does not (§20.12; Examples-ProgrammingModel).
 
 Effects (§16.6; ADR-019 H). Inside a transaction every primitive whose effect has no transactional
 variant is refused before effect with TransactionEffectError — its receiver and arguments
@@ -120,7 +122,7 @@ transactional region 0 (WS-T2.2) and shared regions (WS-A9.4). M6a (ADR-020 S, r
 atomicNested:'s layers (WS-T3.1), the transaction-compatible collections and reductions (WS-F4.1),
 failure across child boundaries (WS-X2.1), plans' grants inside transactions (WS-A10.2); WS-C7.1
 rewrote this comment. M6b (round 2): members run ahead as candidates, promoted or re-executed at
-their turn (WS-T4.2, WS-F4.2)."
+their turn (WS-T4.2, WS-F4.2), and the examples 24 and 25 run them (WS-C7.2)."
 Class {
 	#name : #Transaction,
 	#superclass : #IdentityObject,

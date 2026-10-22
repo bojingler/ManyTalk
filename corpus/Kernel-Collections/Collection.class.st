@@ -38,7 +38,10 @@ work overlap invocation 1's, not its failure be delivered earlier, and with a wi
 2 does not even start before invocation 1 is established. A program that wants an early failure
 response from independent work runs it outside the transaction, or splits a long invocation into
 shorter ones; one whose invocations share state that must commit together, or not at all, pays for
-that guarantee with this delay."
+that guarantee with this delay. The programming-model example 24 (Example24FailureAwaitsPredecessor)
+shows the delay beside the same invocations outside a transaction, and example 25
+(Example25ScheduleDependentFailures) that which failures an aggregate reports depends on the
+schedule, in either form, while their order — by position — does not (§20.12.4)."
 Class {
 	#name : #Collection,
 	#superclass : #Iterable,

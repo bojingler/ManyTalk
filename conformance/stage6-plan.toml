@@ -569,24 +569,26 @@ id = "E-33.6-24"
 facility = "ordered-establishment"
 form = "interleaving"
 package = "Examples-ProgrammingModel"
-blocked_by = ["members run ahead as candidates, a later candidate failure established only after its predecessors (ADR-020 J.2, F.7; WS-F4.2, WS-T4.2)", "the example and its narrative (WS-C7.2)"]
-streams = ["WS-C7", "WS-F4", "WS-T4"]
-orders = ["laterFailureAwaitsPredecessor"]
+blocked_by = ["members run ahead as candidates, a later candidate failure established only after its predecessors' outcomes and answered only then — the unfinished siblings cancelled, the aggregate delivered (ADR-020 J.2, D.1, E.4, F.7; WS-F4.2, WS-T4.2)", "RuntimeDiagnostics attempts listing a family's members with their mode, state and candidate outcome, and the family's frontier and established counts (N.1; WS-E7.1)", "an ordinary structured operation establishing a child's failure when it settles and cancelling the unfinished siblings at once (§20.12.2; ADR-018 E.4)"]
+streams = ["WS-C7", "WS-F4", "WS-T4", "WS-E7"]
+orders = ["laterFailureAwaitsPredecessor", "ordinaryFailureRespondsAtOnce"]
+checkpoints = ["childEstablished"]
 m6b = true
-assertion = "Example 24 (WS-C7.2): §20.12.2's long C0 and immediately failing C1, scripted: the failure is delivered only after C0's establishment, and the latency consequence of §20.12.3 is stated."
-ambiguity = "R.1 names no order for the example; the plan calls it laterFailureAwaitsPredecessor, a name WS-C7.2 may change with this entry."
+assertion = "Example24FailureAwaitsPredecessor (WS-C7.2; docs/programming-model/24-failure-awaits-predecessor.md): §20.12.2's long C0 and immediately failing C1, with C2 at work, a parallelCollect: of three invocations whose CollectionFailure the handler answers. Order laterFailureAwaitsPredecessor (testTheLaterFailureWaitsForTheEarlierInvocation), inside Transaction atomic:: C0 is held halfway until a watcher task outside the transaction has read RuntimeDiagnostics attempts — C1 a #candidate, #complete with the candidate outcome #failed, C0 #running, the family's frontier 0 and no established failure: provisional detection —, and C2 is held at work until C1's failure is established (the owner's second #childEstablished). C0 is not cancelled and finishes after C1's failure note; C2's cancellation comes after C0's establishment (the first #childEstablished) and the delivery after it; the handler receives input position 2 with the cancellation retained and recovers, and the commit publishes C0's sum and nothing of C1 or C2. Skips under a speculation window below 2. Order ordinaryFailureRespondsAtOnce (testOutsideATransactionTheFailureRespondsAtOnce): the same invocations outside a transaction, C1 failing once C0 is halfway and C2 at work, which only the failure's cancellation releases: both are cancelled before the delivery of the same aggregate, and nothing is recorded. The class comment and the narrative state the latency consequence of §20.12.3 with the remedies Collection's class comment names."
+ambiguity = "R.1 names no order for the example: the plan's laterFailureAwaitsPredecessor is kept, and WS-C7.2 adds ordinaryFailureRespondsAtOnce, the contrast of §20.12.2's first paragraph and the first remedy of Collection's class comment (work outside the transaction), which needs no window and runs under every one. Provisional detection is observed through RuntimeDiagnostics attempts (§20.12.1: 'the corpus and diagnostic interfaces must distinguish'; ADR-020 F.7, N.1) by a watcher task, the transaction's owner being parked in the operation's join; it looks once C0 and C2 are held, C1 waits on #turn and the owner on #scope, so that its snapshot lists them under either executor. The orders compare a woken member's note with the owner's first #childEstablished, not its second: the derived decision is taken in the second establishment's step, which wakes C2 before that step's last effect, the arrival (WS-F4.2's departure 10)."
 
 [[row]]
 id = "E-33.6-25"
 facility = "structured-outcomes"
 form = "interleaving"
 package = "Examples-ProgrammingModel"
-blocked_by = ["members run ahead, a completed member established with its own outcome under a later derived decision (ADR-020 E.4, J.2; WS-F4.2, WS-T4.2)", "the aggregate ordered by position (H.4)", "the example and its narrative (WS-C7.2)"]
+blocked_by = ["members run ahead as candidates, a completed member established with its own outcome under a later derived decision and an unfinished one cancelled by it (ADR-020 E.4, J.2; WS-F4.2, WS-T4.2)", "the aggregate ordered by position (H.4; ADR-018 D.5)"]
 streams = ["WS-C7", "WS-F4", "WS-T4"]
-orders = ["failureMembershipFirstSchedule", "failureMembershipSecondSchedule"]
+orders = ["laterFailureFinishesFirst", "laterFailureCancelledFirst"]
+checkpoints = ["childCompleted", "childEstablished"]
 m6b = true
-assertion = "Example 25 (WS-C7.2): two schedules of one collection with different failure sets in one position order (§20.12.4)."
-ambiguity = "R.1 names no orders for the example; the plan calls its two schedules failureMembershipFirstSchedule and failureMembershipSecondSchedule, names WS-C7.2 may change with this entry."
+assertion = "Example25ScheduleDependentFailures (WS-C7.2; docs/programming-model/25-schedule-dependent-failures.md): a batch of four records, 2 and 4 invalid, checked by a parallelCollect: inside Transaction atomic: whose handler answers the CollectionFailure's positions, messages and whether a cancellation was retained. Order laterFailureFinishesFirst (testRecord4FinishesFirstAndBothFailuresAreReported): record 2's check is held until three #childCompleted, so record 4's failure is detected first — its note before record 2's — and both are established: #(2 4), both messages in position order, no cancellation. Order laterFailureCancelledFirst (testTheResponseReachesRecord4First): record 2's check is held until record 4's has started, which is held at work until record 2's failure is established (the owner's second #childEstablished) and accepts the derived cancellation before reaching its failure — its cancellation note after the first #childEstablished —: #(2), one message, the cancellation retained. Both skip under a speculation window below 2. The class comment and the narrative say why sorted aggregation does not imply a deterministic set of failures (§20.12.4)."
+ambiguity = "WS-C7.2 names the orders laterFailureFinishesFirst and laterFailureCancelledFirst in place of the plan's provisional failureMembershipFirstSchedule and failureMembershipSecondSchedule. F-34.3-139's orders hold C0, so that C1's establishment waits for the later members; the example holds record 2's check (C1) instead, which lets record 4's failure be detected before record 2's — the report's order is then visibly the aggregate's, not the detection's — and needs a window of 2 rather than 3. CollectionFailure >> positions are 1-based input positions. No third schedule: §20.12.4's other cases — an established success, a candidate failure later discarded — are named in the class comment and the narrative, the second shown by R-20.11-01."
 
 [[row]]
 id = "E-33.6-26"

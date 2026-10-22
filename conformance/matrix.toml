@@ -2511,8 +2511,8 @@ group = "programming-model"
 text = "A later transactional candidate failure delayed by predecessor validation"
 source = "spec/foundation_specification.md:8234"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example24FailureAwaitsPredecessor>>testOutsideATransactionTheFailureRespondsAtOnce", "Examples-ProgrammingModel.Example24FailureAwaitsPredecessor>>testTheLaterFailureWaitsForTheEarlierInvocation"]
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-25"
@@ -2520,8 +2520,8 @@ group = "programming-model"
 text = "Ordered aggregation with schedule-dependent failure membership"
 source = "spec/foundation_specification.md:8235"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example25ScheduleDependentFailures>>testRecord4FinishesFirstAndBothFailuresAreReported", "Examples-ProgrammingModel.Example25ScheduleDependentFailures>>testTheResponseReachesRecord4First"]
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-26"
