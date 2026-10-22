@@ -35,8 +35,8 @@
 //!   wakes the owner and parks on `WaitReason::Turn` ([`Interpreter::hand_in`]).
 //! - **The acceptor** (D.1–D.4; [`Interpreter::run_acceptor`]) in the owner's join step: while the
 //!   frontier's slot is complete, the family extension and the validation
-//!   (`tm::validate_contribution`: D.2's items 1 and 3, which no head fails; item 4, the code
-//!   epoch, here), then the establishment — a success merged (its redo into D, its reads into
+//!   (`tm::validate_contribution`: D.2's items 1 to 3 — item 2, a candidate's datums, since
+//!   WS-T4.2 —, which no head fails; item 4, the code epoch, here), then the establishment — a success merged (its redo into D, its reads into
 //!   R_est, its undo entries, `afterCommit:` blocks and quota charges appended to the parent's,
 //!   its chunks relabelled into the parent's label, its result into the result Array), a failure
 //!   or cancellation discarded with its reads kept as its witness and its entry in the aggregate,
@@ -1266,9 +1266,10 @@ impl Interpreter {
 
     /// D.1 steps 1–3 for the contribution `contribution` at the frontier `position` (ADR-020
     /// D.2–D.4, E.1, E.3, F.6): an exhaustion ends the operation; otherwise the family extension
-    /// and the validation — the code epoch (item 4), then `tm::validate_contribution` (items 1 and
-    /// 3; a head's verdicts hold by construction) — decide its establishment, its invalidation, or
-    /// the transaction's doom. `Some` when a checkpoint holds the owner.
+    /// and the validation — the code epoch (item 4), then `tm::validate_contribution` (items 1 to
+    /// 3; a head's verdicts hold by construction, and it holds no datum) — decide its
+    /// establishment, its invalidation, or the transaction's doom. `Some` when a checkpoint holds
+    /// the owner.
     fn accept_contribution(
         &mut self,
         heap: &mut Heap,
@@ -1292,6 +1293,10 @@ impl Interpreter {
                 record.rv,
                 &record.reads,
                 &record.witness,
+                record
+                    .member
+                    .as_ref()
+                    .is_some_and(|link| link.mode == MemberMode::Candidate),
                 |s, j| family.precedes(s, j, position),
             )
         };
@@ -1723,16 +1728,20 @@ impl Interpreter {
             undo,
             marks,
             member,
+            witness,
             ..
         } = record;
         let mut labels = Labels::new(*id, chunks, layers);
         let tx = Tx::new(*age, rv, reads, redo).in_layer(marks.redo);
         let mut tx = match member {
             None => tx,
-            Some(link) => tx.with_view(ViewRef {
-                family: &*link.family,
-                head: link.mode == MemberMode::Head,
-            }),
+            Some(link) => tx.with_view(
+                ViewRef {
+                    family: &*link.family,
+                    head: link.mode == MemberMode::Head,
+                },
+                witness,
+            ),
         };
         let heap: &Heap = heap;
         let mut delta = family.delta.lock().unwrap_or_else(PoisonError::into_inner);

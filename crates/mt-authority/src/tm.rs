@@ -164,9 +164,9 @@
 //! decider every verdict path answers ([`Decider`], [`Decided`]; D.3, D35 question 10), the datum
 //! validation ([`witness_holds`]; D.2) and [`Conflict::Doomed`] (E.3). Slice M6.0 declared them,
 //! with the containers' bodies written; the bodies that need a design — the shadowing redo, the
-//! view's read path, the datum validation — are WS-T4.1's and WS-T4.2's (the datum validation
-//! `unimplemented!` until WS-T4.2). Since WS-T3.1, `Transaction atomicNested:` opens layers over
-//! the layered redo; no family exists before WS-F4.1.
+//! view's read path, the datum validation — are WS-T4.1's and WS-T4.2's. Since WS-T3.1,
+//! `Transaction atomicNested:` opens layers over the layered redo; no family exists before
+//! WS-F4.1.
 //!
 //! **Slice WS-T4.1 builds the layered redo** (B.2, its first part, merged before WS-T3.1 opens
 //! the first layer): a layer's write of a location an enclosing layer — or the attempt below
@@ -194,7 +194,18 @@
 //! innermost layer elsewhere; and F.6's bounds — [`RETAINED_READS`], [`WITNESS_ENTRIES`], every
 //! read set and witness growing with `try_reserve` — whose exhaustion is
 //! [`Conflict::Exhausted`]. `mt-conformance`'s `tx_families.rs` holds them to WS-T4.0's model.
-//! The candidate's datums and their validation ([`witness_holds`]) are WS-T4.2's.
+//!
+//! **Slice WS-T4.2 builds the candidate's half** (C.3, D.2–D.3, J.3, F.6; M6b's TM paths, J.5): a
+//! candidate's view skips D and records every read its frozen parent view, the parent's chain or
+//! the base answers as a datum `(location, word)` in its witness log ([`Tx::with_view`], which
+//! takes the member's [`WitnessLog`]; a read its own redo answers records nothing, §16.7.9); the
+//! datum validation by the exact word ([`witness_holds`], D.2 item 2; §16.7.6's observational
+//! agreement), checked for a candidate's contribution at its establishment
+//! ([`validate_contribution`]) and at its promotion when its turn comes ([`validate_promotion`],
+//! J.3: the family extension first when its `rv` exceeds the family's, then its witness against D
+//! and its base reads); and the witness's bound — datums count against [`WITNESS_ENTRIES`] with
+//! the verdicts, and a candidate's read whose datum the log cannot take answers
+//! [`Conflict::Exhausted`], its contribution never established (F.6).
 //!
 //! # Coverage
 //!
@@ -1219,6 +1230,9 @@ pub struct Tx<'a> {
     layer: u32,
     /// A family member's view (ADR-020 C.3; [`Tx::with_view`]), `None` for an outer attempt.
     view: Option<ViewRef<'a>>,
+    /// A family member's witness log (ADR-020 D.3; the record's `witness`), into which a
+    /// candidate's reads that its view answers record their datums; `None` for an outer attempt.
+    witness: Option<&'a mut WitnessLog>,
 }
 
 /// The windows of D.3's extension in which `Tx::read_with`'s hook runs: after the sample, after
@@ -1245,6 +1259,7 @@ impl<'a> Tx<'a> {
             redo,
             layer: 0,
             view: None,
+            witness: None,
         }
     }
 
@@ -1261,9 +1276,9 @@ impl<'a> Tx<'a> {
         }
     }
 
-    /// The TM state of a family member (ADR-020 C.3–C.4, H.6): this `Tx` — the member's own
-    /// record's fields — reading through its family's `view`. A shared read answers, in C.3's
-    /// order:
+    /// The TM state of a family member (ADR-020 C.3–C.4, D.3, H.6): this `Tx` — the member's own
+    /// record's fields — reading through its family's `view`, with the record's `witness` log. A
+    /// shared read answers, in C.3's order:
     ///
     /// 1. the member's own redo buffer, layers included, unrecorded (§16.7.9; F-34.3-060);
     /// 2. for the head only, the established predecessors' delta D, under the family's delta lock
@@ -1283,12 +1298,29 @@ impl<'a> Tx<'a> {
     ///    invariant (I): it revalidated every retained read after the sample. A candidate (M6b)
     ///    keeps its `rv` private.
     ///
-    /// Writes go to the member's own redo buffer as an attempt's do. A candidate's witness datums
-    /// (D.3) are WS-T4.2's to record. `mt_interp`'s `tx()` builds the view from the member's
-    /// record (`MemberLink`'s family and mode; WS-F4.1 through WS-T3's `transactions.rs`).
-    pub fn with_view(self, view: ViewRef<'a>) -> Tx<'a> {
+    /// **A candidate** (`view.head` false; M6b, slice WS-T4.2) skips step 2 — it runs under the
+    /// implicit summary of every unestablished predecessor, "success, empty delta" (§16.7.5) — and
+    /// records every read answered at steps 3–5 in `witness` as a datum `(location, word)`
+    /// ([`WitnessEntry`]; D.3): the value's oop bits for a pointer-valued location, the unit's
+    /// contents for a byte or word object's unit ([`Tx::read_unit`], which [`Tx::write_unit`]
+    /// reads through), after the read is valid — a base read once it is recorded in the read set,
+    /// its extension included. A read its own redo answers records nothing (§16.7.9: no comparison
+    /// with the entry state), and neither does the exclusive holder's plain read of its `Granted`
+    /// cell, owner-only storage that one member at a time reaches (C.1). The head records no datum:
+    /// it reads its actual entry state. A datum the log cannot take — past [`WITNESS_ENTRIES`] or
+    /// on a failed growth — answers [`Conflict::Exhausted`]: the candidate must stop, wait for its
+    /// turn and re-execute as the head (F.6's first bullet; [`validate_promotion`] and
+    /// [`validate_contribution`] refuse its exhausted log), which the interpreter tells from a
+    /// read-set exhaustion by the log's [`WitnessLog::exhausted`].
+    ///
+    /// Writes go to the member's own redo buffer as an attempt's do. `mt_interp`'s `tx()` builds
+    /// the view from the member's record (`MemberLink`'s family and mode, the record's witness;
+    /// WS-F4.1 through WS-T3's `transactions.rs`), once per access, so a candidate promoted at its
+    /// turn reads D from its next access on (J.3).
+    pub fn with_view(self, view: ViewRef<'a>, witness: &'a mut WitnessLog) -> Tx<'a> {
         Tx {
             view: Some(view),
+            witness: Some(witness),
             ..self
         }
     }
@@ -1349,13 +1381,16 @@ impl<'a> Tx<'a> {
                 .ok_or(ModeFault::Cell(CellError::Bounds));
         }
         if let Some((_, unit)) = self.view_value(heap, location) {
-            return unit.ok_or(ModeFault::Cell(CellError::Bounds));
+            let bits = unit.ok_or(ModeFault::Cell(CellError::Bounds))?;
+            self.witnessed(location, UNIT_VALUE, Some(bits))?;
+            return Ok(bits);
         }
         let (bits, version, stripe) =
             shared::load_unit(tables, heap, location).map_err(ModeFault::Cell)?;
         let entry = ReadEntry::Stripe { stripe, version };
         let key = mix(heap.ident_hash(location.object()), location.unit());
         self.accept(tables, heap, entry, key, |_| {})?;
+        self.witnessed(location, UNIT_VALUE, Some(bits))?;
         Ok(bits)
     }
 
@@ -1378,11 +1413,14 @@ impl<'a> Tx<'a> {
             return pointer((entry.value, entry.unit));
         }
         if let Some(found) = self.view_value(heap, location) {
-            return pointer(found);
+            let value = pointer(found)?;
+            self.witnessed(location, value, None)?;
+            return Ok(value);
         }
         let read = shared::load_location(tables, heap, location).map_err(ModeFault::Cell)?;
         let Some(version) = read.version else {
-            // The holder of an exclusive ordinary grant: owner-only for it (C.2), no entry.
+            // The holder of an exclusive ordinary grant: owner-only for it (C.2), no entry — and
+            // no datum: one member at a time reaches a footprint lent to it (ADR-020 C.1).
             return Ok(read.value);
         };
         let entry = match (location, read.stripe) {
@@ -1397,7 +1435,49 @@ impl<'a> Tx<'a> {
         };
         let key = mix(heap.ident_hash(location.object()), location.unit());
         self.accept(tables, heap, entry, key, window)?;
+        self.witnessed(location, read.value, None)?;
         Ok(read.value)
+    }
+
+    /// A candidate's datum for a read its view answered (ADR-020 C.3, D.3; slice WS-T4.2): the
+    /// pointer `value`'s bits, or a unit's contents `unit`, recorded in its witness log; nothing
+    /// for an outer attempt or the head, so their reads pay one test of the view. A log that can
+    /// take no more answers [`Conflict::Exhausted`] (F.6).
+    #[inline(always)]
+    fn witnessed(
+        &mut self,
+        location: Location,
+        value: Oop,
+        unit: Option<u64>,
+    ) -> Result<(), ModeFault> {
+        match self.view {
+            Some(view) if !view.head => self.record_datum(location, value, unit),
+            _ => Ok(()),
+        }
+    }
+
+    /// [`Tx::witnessed`]'s record, out of the read path's line.
+    #[cold]
+    #[inline(never)]
+    fn record_datum(
+        &mut self,
+        location: Location,
+        value: Oop,
+        unit: Option<u64>,
+    ) -> Result<(), ModeFault> {
+        let Some(witness) = self.witness.as_deref_mut() else {
+            return Ok(());
+        };
+        let entry = WitnessEntry {
+            location,
+            datum: unit.unwrap_or(value.raw()),
+            reference: unit.is_none(),
+        };
+        if witness.record_datum(entry) || !witness.exhausted() {
+            Ok(())
+        } else {
+            Err(ModeFault::Conflict(Conflict::Exhausted))
+        }
     }
 
     /// Steps 3–4 of [`Tx::read`] for a read that found `entry` (D.3): within `rv` it is recorded;
@@ -1909,9 +1989,10 @@ impl VerdictEntry {
 /// view, the parent's chain or the base (ADR-020 C.3, D.3) —: the location and the datum it held,
 /// the slot's 64-bit word (an oop's bits, or a byte or word object's unit; the datum ADR-019 B.11
 /// deferred to M6). At the candidate's turn the witness holds when the established predecessors'
-/// delta holds no value for the location or holds exactly the datum (D.2 item 2). `reference`
-/// says whether the datum is an oop's bits, which a collection relocates with the entry (M);
-/// a unit's datum is no oop. Recorded from WS-T4.2.
+/// delta holds no value for the location or holds exactly the datum (D.2 item 2,
+/// [`witness_holds`]). `reference` says whether the datum is an oop's bits — a pointer-valued
+/// location's —, which a collection relocates with the entry (M); a unit's datum is no oop.
+/// Recorded since WS-T4.2 by a candidate's [`Tx::read`] and [`Tx::read_unit`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WitnessEntry {
     /// The location read.
@@ -1922,27 +2003,47 @@ pub struct WitnessEntry {
     pub reference: bool,
 }
 
-/// The ways of the witness log's direct-mapped filter of verdict entries (ADR-020 D.3).
+impl WitnessEntry {
+    /// The direct-mapped filter's way of the entry: its location's object and unit and its
+    /// datum, mixed. Keyed on the object's address, so a collection that moves it makes the
+    /// filter miss once — a duplicate, never a lost datum (the hit compares the entry).
+    fn way(&self) -> usize {
+        let key = self.location.object().raw()
+            ^ (self.location.unit() as u64).rotate_left(29)
+            ^ self.datum.wrapping_mul(0xD6E8_FEB8_6659_FD93);
+        (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 58) as usize % WITNESS_FILTER_WAYS
+    }
+}
+
+/// The ways of the witness log's direct-mapped filters, one of datums and one of verdict entries
+/// (ADR-020 D.3).
 const WITNESS_FILTER_WAYS: usize = 64;
 
 /// A member's witness beside its read set (ADR-020 D.3; `mt_process::attempt::Attempt.witness`):
 /// a candidate's datums ([`WitnessEntry`], M6b) and every member's authority verdicts
-/// ([`VerdictEntry`]), the latter deduplicated by a direct-mapped filter as the read set's
+/// ([`VerdictEntry`]), each kind deduplicated by a direct-mapped filter as the read set's
 /// entries are — a way names an entry by its index and a hit compares the entry itself, so a
-/// stale way costs a duplicate, never a lost verdict, and the filter needs nothing at a
-/// collection. Entries are checked once, at the member's establishment, and never join the
-/// family's retained reads. The entries and the filter live in one box allocated at the first
-/// record, so an attempt that records nothing — every outer attempt, whose record is built at
-/// each entry and each retry — holds one null word. **Slice M6.0 declares the log and its
-/// containers**: WS-A10.1 records the verdicts, WS-T4.2 the datums, and WS-T4.1 bounds both and
-/// validates the verdicts ([`verdicts_hold`]; the datums are [`witness_holds`], WS-T4.2's).
+/// stale way costs a duplicate, never a lost entry, and the filters need nothing at a
+/// collection. A candidate's re-read of a location therefore takes no second datum while its way
+/// remembers the first, so a polling loop (J.3's `[ flag ] whileFalse: [ … ]`) does not grow the
+/// log; a re-read answers the same word, since a newer version would have extended and failed the
+/// revalidation of the first read (ADR-019 D.3). Entries are checked once, at the member's
+/// establishment (a candidate's datums also at its promotion), and never join the family's
+/// retained reads. The entries and the filters live in one box allocated at the first record, so
+/// an attempt that records nothing — every outer attempt, whose record is built at each entry and
+/// each retry — holds one null word. **Slice M6.0 declares the log and its containers**: WS-A10.1
+/// records the verdicts, WS-T4.2 the datums, and WS-T4.1 bounds both and validates the verdicts
+/// ([`verdicts_hold`]; the datums are [`witness_holds`], WS-T4.2's).
 ///
 /// **Bounded** (ADR-020 F.6): at most [`WITNESS_ENTRIES`] entries, each growth with
 /// `try_reserve`. A record past the bound or whose growth fails records nothing, answers `false`
 /// and marks the log [`exhausted`](WitnessLog::exhausted): a head past the bound records no more
-/// verdicts, which hold for it by construction (D.3), while a candidate's exhausted log makes it
-/// stop recording and wait for its turn, where it is discarded and re-executed as the head
-/// (WS-T4.2, WS-F4.2).
+/// verdicts, which hold for it by construction (D.3), while a candidate's exhausted log lacks
+/// entries its evaluation depended on — its next read that would record a datum answers
+/// [`Conflict::Exhausted`] ([`Tx::with_view`]), and its promotion ([`validate_promotion`]) and
+/// its establishment ([`validate_contribution`]) find it invalid, so it stops, waits for its turn
+/// and is discarded and re-executed as the head, which keeps no datums (F.6's first bullet; the
+/// interpreter's part is WS-F4.2's).
 #[derive(Clone, Debug, Default)]
 pub struct WitnessLog {
     /// The entries, from the first record on.
@@ -1954,6 +2055,8 @@ pub struct WitnessLog {
 struct WitnessEntries {
     datums: Vec<WitnessEntry>,
     verdicts: Vec<VerdictEntry>,
+    /// Per way, one more than the index of the datum it remembers; 0 for none.
+    datum_filter: [u32; WITNESS_FILTER_WAYS],
     /// Per way, one more than the index of the verdict entry it remembers; 0 for none.
     filter: [u32; WITNESS_FILTER_WAYS],
     /// Whether a record was refused, past [`WITNESS_ENTRIES`] or for a failed growth (F.6).
@@ -1996,6 +2099,7 @@ impl WitnessLog {
             Box::new(WitnessEntries {
                 datums: Vec::new(),
                 verdicts: Vec::new(),
+                datum_filter: [0; WITNESS_FILTER_WAYS],
                 filter: [0; WITNESS_FILTER_WAYS],
                 exhausted: false,
             })
@@ -2030,15 +2134,23 @@ impl WitnessLog {
         self.entries.as_ref().map_or(&[], |e| e.verdicts.as_slice())
     }
 
-    /// Records a candidate's datum (D.3); answers whether it was recorded — `false` once the log
-    /// is [`exhausted`](WitnessLog::exhausted) (F.6). May allocate, with `try_reserve`.
+    /// Records a candidate's datum (D.3) unless the filter shows it recorded already; answers
+    /// whether it was recorded — `false` for a duplicate (a re-read of the same word) and once
+    /// the log is [`exhausted`](WitnessLog::exhausted) (F.6), which a caller tells apart by asking
+    /// [`exhausted`](WitnessLog::exhausted). May allocate, with `try_reserve`.
     pub fn record_datum(&mut self, entry: WitnessEntry) -> bool {
+        let way = entry.way();
         let entries = self.entries_mut();
+        let remembered = entries.datum_filter[way] as usize;
+        if remembered > 0 && entries.datums.get(remembered - 1) == Some(&entry) {
+            return false;
+        }
         let total = entries.datums.len() + entries.verdicts.len();
         if !WitnessEntries::room(&mut entries.datums, total, &mut entries.exhausted) {
             return false;
         }
         entries.datums.push(entry);
+        entries.datum_filter[way] = u32::try_from(entries.datums.len()).unwrap_or(0);
         true
     }
 
@@ -2075,6 +2187,7 @@ impl WitnessLog {
         if let Some(entries) = &mut self.entries {
             entries.datums.clear();
             entries.verdicts.clear();
+            entries.datum_filter = [0; WITNESS_FILTER_WAYS];
             entries.filter = [0; WITNESS_FILTER_WAYS];
             entries.exhausted = false;
         }
@@ -2665,7 +2778,8 @@ pub struct ViewRef<'a> {
     pub family: &'a dyn FamilyTm,
     /// Whether the member runs as the head (`MemberMode::Head`): its reads consult D and its
     /// extensions revalidate R_est and raise the family's `rv` (C.3–C.4); a candidate (M6b) does
-    /// neither and keeps its `rv` private.
+    /// neither, keeps its `rv` private and records the datums of the reads its view answers in
+    /// its witness log (D.3; [`Tx::with_view`]).
     pub head: bool,
 }
 
@@ -2759,8 +2873,9 @@ pub fn base_reads_current(tables: &SharedTables, heap: &SharedHeap, reads: &Read
 /// family, or one whose family hangs under a position that is — since E_i has that grant
 /// returned; every other decider holds by construction, an external one as recorded (D.3). No
 /// recomputation against the tables is needed. A head's entries never fail it (M6a); a promoted
-/// candidate's are checked at its establishment (M6b), whose exhausted log
-/// ([`WitnessLog::exhausted`]) WS-T4.2 refuses on its own.
+/// candidate's are checked at its establishment (M6b), and a candidate's exhausted log
+/// ([`WitnessLog::exhausted`]) is refused beside this check ([`validate_contribution`],
+/// [`validate_promotion`]; slice WS-T4.2).
 pub fn verdicts_hold(
     witness: &WitnessLog,
     mut precedes: impl FnMut(ScopeIdx, u32) -> bool,
@@ -2772,26 +2887,35 @@ pub fn verdicts_hold(
 }
 
 /// What the owner's acceptor found for the contribution at a family's frontier (ADR-020 D.1
-/// steps 1–2, [`validate_contribution`]).
+/// steps 1–2, [`validate_contribution`]), or a candidate found at its turn ([`validate_promotion`],
+/// J.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Validation {
     /// Valid: the owner establishes it (D.4, [`Delta::establish`]) once D.2's item 4, the code
-    /// epoch, is the transaction's.
+    /// epoch, is the transaction's; a promoted candidate continues as the head.
     Valid,
-    /// Invalid: its base reads are stale or a verdict entry differs (D.2 items 1 and 3); the
-    /// owner discards the contribution and the member re-executes as the head (E.1).
+    /// Invalid: its base reads are stale, a datum of a candidate's witness differs from D or its
+    /// log is exhausted, or a verdict entry differs (D.2 items 1–3, F.6); the contribution or the
+    /// execution is discarded and the member re-executes as the head (E.1–E.2).
     Invalid,
     /// The family extension found a retained read stale: the transaction is doomed (E.3).
     Doomed,
 }
 
-/// D.1's steps 1–2 for the contribution at a family's frontier (ADR-020), in their order: the
-/// family extension when the member's read version `rv` exceeds the family's ([`extend_family`],
-/// step 1: sample, revalidate R_P ∪ R_est, raise); then D.2's validation — item 1, the base
-/// reads in `reads` current ([`base_reads_current`]), which is C.5's recheck and so runs after
-/// the sample, and item 3, the verdict entries of `witness` ([`verdicts_hold`], `precedes` as
-/// there). Item 2, a candidate's datums ([`witness_holds`]), is WS-T4.2's, and item 4, the code
-/// epoch, the caller's. The owner calls it at every establishment, under no lock (WS-F4.1).
+/// D.1's steps 1–2 for the contribution at a family's frontier (ADR-020), in the order of
+/// WS-T4.0's model (C.8, `family_model.rs`' `establish`): the family extension when the member's
+/// read version `rv` exceeds the family's ([`extend_family`], step 1: sample, revalidate R_P ∪
+/// R_est, raise); then D.2's validation — item 1, the base reads in `reads` current
+/// ([`base_reads_current`]), which is C.5's recheck and so runs after the sample; item 2, the
+/// datums of `witness` against D ([`witness_holds`], under the family's delta lock, taken only
+/// when there are datums: a head's validation takes none) and, for a contribution the member
+/// completed as a candidate (`candidate`, its `MemberLink::mode`), a witness log that is not
+/// [`exhausted`](WitnessLog::exhausted) (F.6); and item 3, the verdict entries of `witness`
+/// ([`verdicts_hold`], `precedes` as there), which a promoted candidate's entries from before its
+/// turn answer to (D.2's last paragraph). A head's exhausted log is no failure: its unrecorded
+/// verdicts hold by construction, and it records no datum (D.3). Item 4, the code epoch, is the
+/// caller's. The owner calls it at every establishment, under no lock (WS-F4.1).
+#[allow(clippy::too_many_arguments)]
 pub fn validate_contribution(
     tables: &SharedTables,
     heap: &SharedHeap,
@@ -2799,12 +2923,17 @@ pub fn validate_contribution(
     rv: u64,
     reads: &ReadSet,
     witness: &WitnessLog,
+    candidate: bool,
     precedes: impl FnMut(ScopeIdx, u32) -> bool,
 ) -> Validation {
     if extend_family(tables, heap, family, rv).is_err() {
         return Validation::Doomed;
     }
-    if base_reads_current(tables, heap, reads) && verdicts_hold(witness, precedes) {
+    if base_reads_current(tables, heap, reads)
+        && !(candidate && witness.exhausted())
+        && datums_hold(heap, family, witness)
+        && verdicts_hold(witness, precedes)
+    {
         Validation::Valid
     } else {
         Validation::Invalid
@@ -2890,14 +3019,97 @@ impl Tx<'_> {
     }
 }
 
-/// D.2's item 2 (ADR-020; §16.7.6): whether a candidate's witness holds against its actual entry
-/// state — for every datum entry `(L, datum)`, the family's delta holds no value for `L` or holds
-/// exactly `datum`, compared by the exact word (§16.7.6's observational agreement: equal values
-/// held as different oops compare unequal, a conservative invalidation). A head holds no datum.
-/// Declared by slice M6.0; **the body is WS-T4.2's** (M6b's candidates).
+/// D.2's item 2 (ADR-020 D.2–D.3, D.5; §16.7.6–16.7.7): whether a candidate's witness holds
+/// against its actual entry state — for every datum entry `(L, datum)`, the family's delta `delta`
+/// holds no value for `L` or holds exactly `datum`: compared by the exact word, an oop's bits for
+/// a pointer-valued location, the contents of a byte or word object's unit (§16.7.6's
+/// observational agreement, "not merely application-defined `=`": identical words are
+/// observationally identical, and equal values held as different oops compare unequal, a
+/// conservative invalidation, §16.7.1). A location D does not hold was not changed by any
+/// established predecessor, so the implicit summary "success, empty delta, all locations
+/// unchanged" (§16.7.5) predicted it correctly; an incorrect prediction about a location the
+/// member never read does not invalidate it (§16.7.7's relevant-execution validation). The
+/// datums' and D's oops are relocated by the same collection (ADR-020 M), so the words compare
+/// across collections. A head holds no datum; a promoted candidate keeps those it recorded before
+/// its turn, which still hold at its establishment, D unchanged since its promotion.
+///
+/// The caller holds the family's delta lock. This is the datum comparison alone: an
+/// [`exhausted`](WitnessLog::exhausted) log lacks entries, and the callers refuse a candidate's
+/// ([`validate_contribution`], [`validate_promotion`]; F.6). Declared by slice M6.0; built by
+/// slice WS-T4.2, which `mt-conformance`'s `family_model.rs` holds to WS-T4.0's model's
+/// `witness_holds` on the model's reachable states.
 pub fn witness_holds(heap: &SharedHeap, witness: &WitnessLog, delta: &Delta) -> bool {
-    let _ = (heap, witness, delta);
-    unimplemented!("tm::witness_holds: the datum validation is WS-T4.2's (ADR-020 D.2, D.3)")
+    witness.datums().iter().all(|entry| {
+        let Some(k) = delta.redo.find(heap, entry.location) else {
+            return true;
+        };
+        let written = &delta.redo.entries[k];
+        match written.unit {
+            Some(contents) => !entry.reference && contents == entry.datum,
+            None => entry.reference && written.value.raw() == entry.datum,
+        }
+    })
+}
+
+/// D.2's item 2 over `family`'s delta, under its lock — taken only when `witness` holds datums,
+/// so a head's validation takes no lock for it.
+fn datums_hold(heap: &SharedHeap, family: &dyn FamilyTm, witness: &WitnessLog) -> bool {
+    if witness.datums().is_empty() {
+        return true;
+    }
+    let delta = family
+        .delta()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    witness_holds(heap, witness, &delta)
+}
+
+/// J.3's promotion, at the TM level (ADR-020 J.3, D.1 step 1, D.2 items 1–2, C.3; slice WS-T4.2):
+/// the validation of a candidate whose turn has come — the frontier has reached its position, so
+/// every predecessor is established and D, which the owner writes only at an establishment of the
+/// frontier, is stable — before it continues as the head. In the model's order (C.8,
+/// `family_model.rs`' `promote`):
+///
+/// 1. when the candidate's private read version `rv` exceeds the family's, the family extension
+///    ([`extend_family`]; D.1 step 1: sample, revalidate R_P ∪ R_est and the chain's, raise), whose
+///    failure dooms the transaction ([`Validation::Doomed`], E.3) — a promoted head's later
+///    extensions revalidate R_est, and C.5's (I) must hold at the `rv` it raises;
+/// 2. D.2's item 2: its witness log is not [`exhausted`](WitnessLog::exhausted) (F.6) and every
+///    datum holds against D ([`witness_holds`], under the delta lock);
+/// 3. D.2's item 1: its base reads are current ([`base_reads_current`]), the recheck after the
+///    sample (C.5).
+///
+/// [`Validation::Valid`]: the caller sets the member's mode to the head (`MemberLink::mode`, the
+/// slot's `Running { mode }`) and lets it continue: its later reads consult D ([`Tx::with_view`]
+/// reads the mode per access), its extensions revalidate R_est and raise the family's `rv`, and it
+/// records no more datums. Its witness is kept: the verdict entries it recorded as a candidate are
+/// D.2's item 3 at its establishment ([`validate_contribution`]), which is not checked here — a
+/// verdict decided by a preceding position's grant could only be one J.3's parking rule should
+/// have kept the candidate from taking, and a candidate that ran on past one is invalidated at its
+/// establishment (D.2's last paragraph). [`Validation::Invalid`]: the member discards its
+/// execution and re-executes as the head (E.1–E.2), its grants kept. Neither answer touches the
+/// turn flag or the record; promotion at a safepoint, the `#childPromoted` arrival and the
+/// re-execution are the interpreter's (WS-F4.2). Called under no lock; it takes the delta lock for
+/// item 2, a leaf lock.
+pub fn validate_promotion(
+    tables: &SharedTables,
+    heap: &SharedHeap,
+    family: &dyn FamilyTm,
+    rv: u64,
+    reads: &ReadSet,
+    witness: &WitnessLog,
+) -> Validation {
+    if extend_family(tables, heap, family, rv).is_err() {
+        return Validation::Doomed;
+    }
+    if !witness.exhausted()
+        && datums_hold(heap, family, witness)
+        && base_reads_current(tables, heap, reads)
+    {
+        Validation::Valid
+    } else {
+        Validation::Invalid
+    }
 }
 
 #[cfg(test)]
@@ -2956,6 +3168,7 @@ mod tests {
         rv: u64,
         reads: ReadSet,
         redo: RedoBuffer,
+        witness: WitnessLog,
     }
 
     impl Record {
@@ -2965,6 +3178,7 @@ mod tests {
                 rv: read_version(),
                 reads: ReadSet::new(),
                 redo: RedoBuffer::new(),
+                witness: WitnessLog::new(),
             }
         }
 
@@ -5297,13 +5511,15 @@ mod tests {
                 rv: family.rv_now(),
                 reads: ReadSet::new(),
                 redo: RedoBuffer::new(),
+                witness: WitnessLog::new(),
             }
         }
 
-        /// The member's TM state reading through `family`'s view, as the head or a candidate.
+        /// The member's TM state reading through `family`'s view, as the head or a candidate,
+        /// with its witness log.
         fn view<'a>(&'a mut self, family: &'a TestFamily, head: bool) -> Tx<'a> {
             Tx::new(self.age, &mut self.rv, &mut self.reads, &mut self.redo)
-                .with_view(ViewRef { family, head })
+                .with_view(ViewRef { family, head }, &mut self.witness)
         }
     }
 
@@ -5646,6 +5862,7 @@ mod tests {
                 member.rv,
                 &member.reads,
                 witness,
+                false,
                 precedes,
             )
         };
@@ -5964,5 +6181,371 @@ mod tests {
         assert!(log.exhausted() && log.len() == WITNESS_ENTRIES);
         log.clear();
         assert!(!log.exhausted() && log.record_datum(datum));
+    }
+
+    /// A datum entry, as a candidate's read records it.
+    fn datum(location: Location, word: u64, reference: bool) -> WitnessEntry {
+        WitnessEntry {
+            location,
+            datum: word,
+            reference,
+        }
+    }
+
+    /// An authority verdict for the logical slot `i` of a value, decided by `decider`.
+    fn verdict_by(i: usize, decider: Decider) -> VerdictEntry {
+        VerdictEntry {
+            subject: VerdictSubject::Slots {
+                object: int(1),
+                first: i as u32,
+                len: 1,
+            },
+            op: VerdictOp::Read,
+            verdict: VerdictOutcome::Admitted,
+            decider,
+        }
+    }
+
+    #[test]
+    fn a_candidate_records_a_datum_for_every_read_its_view_answers_and_none_for_its_own_redo() {
+        // ADR-020 C.3, D.3, H.6; §16.7.9 (WS-T4.2): a candidate's read answered by P, by the
+        // parent's chain or by the base records `(location, word)` in its witness log — an oop's
+        // bits for a pointer-valued location, the contents for a unit, a unit write's read of the
+        // unit included —, after the read is valid; a read its own redo answers records nothing,
+        // a re-read takes no second entry, and the head records no datum. A collection relocates
+        // the datums with their locations.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        storage(&mut heap, &mut roots, 8);
+        shared_object(&mut heap, &mut roots, Format::Bytes, 16);
+        shared_object(&mut heap, &mut roots, Format::Pointers, 1);
+        let (s, bytes, object) = (roots.oops[0], roots.oops[1], roots.oops[2]);
+        let (unit, other_unit) = (Location::byte_unit(bytes, 0), Location::byte_unit(bytes, 8));
+        // The base: cell 3 holds `object`, the second unit's byte 0 holds 0x55.
+        shared::write_cell(&heap, s, 3, object).unwrap();
+        shared::plain_write_unit(&tables, &heap, other_unit, 0xFF, 0x55).unwrap();
+        // The outer family O, whose established member wrote cell 4 := 32 (O's D); its head
+        // admits F with P holding cell 0 := 10 and the first unit's byte 0 := 0x2A.
+        let mut grandparent = Record::new(1);
+        let outer = TestFamily::admitted(&mut grandparent);
+        let mut established = Record::member(1, &outer);
+        established.tx().write(&heap, cell(s, 4), int(32)).unwrap();
+        outer.establish(&heap, &established);
+        let mut parent = Record::member(1, &outer);
+        let mut tx = parent.view(&outer, true);
+        tx.write(&heap, cell(s, 0), int(10)).unwrap();
+        tx.write_unit(&tables, &heap, unit, 0xFF, 0x2A).unwrap();
+        assert!(parent.witness.is_empty(), "O's head records no datum");
+        let mut family = TestFamily::admitted(&mut parent);
+        family.outer = Some(Box::new(outer));
+        // An established member of F wrote cell 1 := 20 (F's D), which the candidate skips.
+        let mut first = Record::member(1, &family);
+        first.tx().write(&heap, cell(s, 1), int(20)).unwrap();
+        family.establish(&heap, &first);
+        let mut candidate = Record::member(1, &family);
+        let mut tx = candidate.view(&family, false);
+        tx.write(&heap, cell(s, 2), int(7)).unwrap();
+        assert_eq!(tx.read(&tables, &heap, cell(s, 2)), Ok(int(7)), "own redo");
+        assert_eq!(tx.read(&tables, &heap, cell(s, 0)), Ok(int(10)), "P");
+        assert_eq!(
+            tx.read(&tables, &heap, cell(s, 1)),
+            Ok(int(0)),
+            "the base, not D"
+        );
+        assert_eq!(tx.read(&tables, &heap, cell(s, 4)), Ok(int(32)), "O's D");
+        assert_eq!(tx.read(&tables, &heap, cell(s, 3)), Ok(object), "an oop");
+        // A re-read finds its datum in the filter's way (a colliding way would cost a
+        // duplicate, never a lost datum).
+        assert_eq!(tx.read(&tables, &heap, cell(s, 3)), Ok(object));
+        assert_eq!(tx.read_unit(&tables, &heap, unit), Ok(0x2A), "P's unit");
+        assert_eq!(tx.read_unit(&tables, &heap, unit), Ok(0x2A));
+        tx.write_unit(&tables, &heap, other_unit, 0xFF00, 0x0700)
+            .unwrap();
+        assert_eq!(
+            tx.read_unit(&tables, &heap, other_unit),
+            Ok(0x0755),
+            "own redo"
+        );
+        let datums = [
+            datum(cell(s, 0), int(10).raw(), true),
+            datum(cell(s, 1), int(0).raw(), true),
+            datum(cell(s, 4), int(32).raw(), true),
+            datum(cell(s, 3), object.raw(), true),
+            datum(unit, 0x2A, false),
+            datum(other_unit, 0x55, false),
+        ];
+        assert_eq!(
+            candidate.witness.datums(),
+            datums,
+            "each once, in reading order"
+        );
+        assert!(candidate.witness.verdicts().is_empty());
+        assert_eq!(
+            candidate.reads.len(),
+            3,
+            "cells 1 and 3 and the second unit"
+        );
+        // The head reads the same locations, D included, and records no datum.
+        let mut head = Record::member(1, &family);
+        let mut tx = head.view(&family, true);
+        assert_eq!(tx.read(&tables, &heap, cell(s, 1)), Ok(int(20)), "D");
+        for location in [cell(s, 0), cell(s, 3), cell(s, 4)] {
+            tx.read(&tables, &heap, location).unwrap();
+        }
+        assert_eq!(tx.read_unit(&tables, &heap, other_unit), Ok(0x55));
+        assert!(head.witness.is_empty(), "the head reads its entry state");
+        // A collection moves the objects and relocates the datums, the oop's word among them.
+        heap.collect(&mut [
+            &mut roots,
+            &mut FnRoots(|v: &mut dyn FnMut(&mut Oop)| candidate.witness.trace(v)),
+        ]);
+        let (s, bytes, object) = (roots.oops[0], roots.oops[1], roots.oops[2]);
+        let datums = candidate.witness.datums();
+        assert_eq!(datums[0].location, cell(s, 0));
+        assert_eq!(datums[3], datum(cell(s, 3), object.raw(), true));
+        assert_eq!(datums[5].location, Location::byte_unit(bytes, 8));
+    }
+
+    #[test]
+    fn the_witness_holds_by_the_exact_word_and_only_where_d_holds_the_location() {
+        // ADR-020 D.2 item 2, D.3; §16.7.6–16.7.7 (WS-T4.2): a datum holds when D holds no value
+        // for its location or exactly its word — an equal SmallInteger, the same oop, the same
+        // unit contents —; a different word is refused, an equal value held as another oop
+        // included (observational agreement, not `=`: a conservative invalidation). The words
+        // compare across a collection that relocates both D and the datums.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        storage(&mut heap, &mut roots, 4);
+        shared_object(&mut heap, &mut roots, Format::Bytes, 8);
+        shared_object(&mut heap, &mut roots, Format::Bytes, 8);
+        shared_object(&mut heap, &mut roots, Format::Bytes, 8);
+        let (s, a, b, bytes) = (roots.oops[0], roots.oops[1], roots.oops[2], roots.oops[3]);
+        let unit = Location::byte_unit(bytes, 0);
+        // D: cell 0 := 5, cell 1 := a, the unit := 0x2A.
+        let mut delta = Delta::new();
+        let mut member = Record::new(1);
+        let mut tx = member.tx();
+        tx.write(&heap, cell(s, 0), int(5)).unwrap();
+        tx.write(&heap, cell(s, 1), a).unwrap();
+        tx.write_unit(&tables, &heap, unit, u64::MAX, 0x2A).unwrap();
+        delta
+            .establish(&heap, Some(&member.redo), &member.reads)
+            .unwrap();
+        let holds = |heap: &SharedHeap, delta: &Delta, entries: &[WitnessEntry]| {
+            let mut log = WitnessLog::new();
+            for &entry in entries {
+                assert!(log.record_datum(entry));
+            }
+            witness_holds(heap, &log, delta)
+        };
+        assert!(holds(&heap, &delta, &[]), "no datum, as a head's");
+        let equal = datum(cell(s, 0), int(5).raw(), true);
+        let same_oop = datum(cell(s, 1), a.raw(), true);
+        let untouched = datum(cell(s, 2), int(9).raw(), true);
+        let same_unit = datum(unit, 0x2A, false);
+        assert!(holds(
+            &heap,
+            &delta,
+            &[equal, same_oop, untouched, same_unit]
+        ));
+        for refused in [
+            datum(cell(s, 0), int(6).raw(), true),
+            datum(cell(s, 1), b.raw(), true),
+            datum(unit, 0x2B, false),
+            datum(cell(s, 0), int(5).raw(), false),
+        ] {
+            assert!(!holds(&heap, &delta, &[refused]), "{refused:?}");
+            assert!(
+                !holds(&heap, &delta, &[equal, untouched, refused]),
+                "every datum must hold"
+            );
+        }
+        assert_eq!(
+            shared::load_unit(&tables, &heap, Location::byte_unit(a, 0)).map(|u| u.0),
+            shared::load_unit(&tables, &heap, Location::byte_unit(b, 0)).map(|u| u.0),
+            "a and b are equal byte objects, held as two oops"
+        );
+        // After a collection that moves the objects, D's word and the datums' still agree.
+        let mut log = WitnessLog::new();
+        log.record_datum(same_oop);
+        let mut other = WitnessLog::new();
+        other.record_datum(datum(cell(s, 1), b.raw(), true));
+        heap.collect(&mut [
+            &mut roots,
+            &mut FnRoots(|v: &mut dyn FnMut(&mut Oop)| {
+                delta.trace(v);
+                log.trace(v);
+                other.trace(v);
+            }),
+        ]);
+        assert_ne!(roots.oops[1], a, "the collection moved a");
+        assert!(witness_holds(&heap, &log, &delta));
+        assert!(!witness_holds(&heap, &other, &delta));
+    }
+
+    #[test]
+    fn a_candidates_datums_are_validated_at_its_establishment_and_at_its_promotion() {
+        // ADR-020 D.1–D.2, J.3, E.1, E.3, F.6 (WS-T4.2): a candidate's contribution and a
+        // candidate at its turn are valid while every datum agrees with D and its base reads are
+        // current; a datum D contradicts invalidates it, and so does a candidate's exhausted log,
+        // where a head's is no failure; a verdict entry decided by a preceding position's grant is
+        // D.2's item 3 at the establishment, not checked at the promotion; a promotion past the
+        // family's rv extends the family first, a stale R_P dooming the transaction. Once
+        // promoted, the member reads D.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storages(&mut heap, &mut roots, 1, 6)[0];
+        let scope = ScopeIdx::new(1, 2);
+        // R_P: cell 0; R_est: cell 1. An established member wrote cell 2 := 5 and cell 3 := 0,
+        // the base's value.
+        let family = family_reading(&tables, &heap, s);
+        let mut first = Record::member(1, &family);
+        let mut tx = first.view(&family, true);
+        tx.write(&heap, cell(s, 2), int(5)).unwrap();
+        tx.write(&heap, cell(s, 3), int(0)).unwrap();
+        family.establish(&heap, &first);
+        let establish = |m: &Record, candidate: bool| {
+            validate_contribution(
+                &tables,
+                &heap,
+                &family,
+                m.rv,
+                &m.reads,
+                &m.witness,
+                candidate,
+                |at, j| at == scope && j < 2,
+            )
+        };
+        let promote =
+            |m: &Record| validate_promotion(&tables, &heap, &family, m.rv, &m.reads, &m.witness);
+        // The candidate at position 2 read cell 3 (D holds the same word) and cell 4 (D holds
+        // none): valid at its establishment and at its promotion.
+        let mut candidate = Record::member(1, &family);
+        let mut tx = candidate.view(&family, false);
+        assert_eq!(tx.read(&tables, &heap, cell(s, 3)), Ok(int(0)));
+        assert_eq!(tx.read(&tables, &heap, cell(s, 4)), Ok(int(0)));
+        assert_eq!(candidate.witness.datums().len(), 2);
+        assert_eq!(establish(&candidate, true), Validation::Valid);
+        assert_eq!(promote(&candidate), Validation::Valid);
+        // Promoted, it reads D, records no more datums, and its establishment still holds.
+        let mut tx = candidate.view(&family, true);
+        assert_eq!(tx.read(&tables, &heap, cell(s, 2)), Ok(int(5)), "D");
+        assert_eq!(candidate.witness.datums().len(), 2);
+        assert_eq!(establish(&candidate, false), Validation::Valid);
+        // One that read cell 2 — 0 in the base, where D holds 5 — is invalid at both.
+        let mut stale = Record::member(1, &family);
+        let mut tx = stale.view(&family, false);
+        assert_eq!(tx.read(&tables, &heap, cell(s, 2)), Ok(int(0)));
+        assert_eq!(establish(&stale, true), Validation::Invalid);
+        assert_eq!(promote(&stale), Validation::Invalid);
+        // An exhausted log: a candidate's is refused at both, a head's is no failure.
+        let mut full = Record::member(1, &family);
+        for i in 0..=WITNESS_ENTRIES {
+            full.witness.record_verdict(verdict_by(i, Decider::Own));
+        }
+        assert!(full.witness.exhausted());
+        assert_eq!(establish(&full, true), Validation::Invalid);
+        assert_eq!(promote(&full), Validation::Invalid);
+        assert_eq!(establish(&full, false), Validation::Valid);
+        // A candidate that ran on past position 0's grant: promoted, then invalid at its
+        // establishment (D.2's item 3); a later position's verdict holds.
+        let mut ran_on = Record::member(1, &family);
+        ran_on
+            .witness
+            .record_verdict(verdict_by(0, Decider::Position { scope, position: 0 }));
+        assert_eq!(
+            promote(&ran_on),
+            Validation::Valid,
+            "item 3 is no promotion check"
+        );
+        assert_eq!(establish(&ran_on, false), Validation::Invalid);
+        let mut later = Record::member(1, &family);
+        later
+            .witness
+            .record_verdict(verdict_by(0, Decider::Position { scope, position: 3 }));
+        assert_eq!(establish(&later, true), Validation::Valid);
+        // A base read gone stale before its turn: invalid.
+        let mut reader = Record::member(1, &family);
+        reader
+            .view(&family, false)
+            .read(&tables, &heap, cell(s, 5))
+            .unwrap();
+        assert_eq!(promote(&reader), Validation::Valid);
+        shared::write_cell(&heap, s, 5, int(8)).unwrap();
+        assert_eq!(promote(&reader), Validation::Invalid);
+        // Past the family's rv: the family extension first (D.1 step 1), raising it; a stale
+        // R_P then dooms the transaction.
+        let mut ahead = Record::member(1, &family);
+        ahead.rv = read_version() + 2;
+        assert_eq!(promote(&ahead), Validation::Valid);
+        assert_eq!(family.rv_now(), ahead.rv, "raised");
+        shared::write_cell(&heap, s, 0, int(6)).unwrap();
+        ahead.rv = read_version() + 2;
+        assert_eq!(promote(&ahead), Validation::Doomed);
+    }
+
+    #[test]
+    fn a_candidates_datums_count_against_the_witness_bound() {
+        // ADR-020 F.6 (WS-T4.2): datums and verdicts share WITNESS_ENTRIES; a candidate's read
+        // whose datum the log cannot take answers a witness exhaustion, and so does every read
+        // that would record one once the log is exhausted, while its own redo still answers and
+        // the head records nothing. A cleared log — a re-execution's — records again.
+        const EXHAUSTED: Result<Oop, ModeFault> = Err(ModeFault::Conflict(Conflict::Exhausted));
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storages(&mut heap, &mut roots, 1, 4)[0];
+        let family = TestFamily::default();
+        family.rv.store(read_version(), Ordering::SeqCst);
+        let mut candidate = Record::member(1, &family);
+        for i in 0..WITNESS_ENTRIES - 1 {
+            assert!(
+                candidate
+                    .witness
+                    .record_verdict(verdict_by(i, Decider::Own))
+            );
+        }
+        let mut tx = candidate.view(&family, false);
+        assert_eq!(
+            tx.read(&tables, &heap, cell(s, 0)),
+            Ok(int(0)),
+            "the last entry"
+        );
+        assert_eq!(
+            tx.read(&tables, &heap, cell(s, 0)),
+            Ok(int(0)),
+            "a re-read takes none"
+        );
+        assert_eq!(tx.read(&tables, &heap, cell(s, 1)), EXHAUSTED);
+        assert_eq!(
+            tx.read(&tables, &heap, cell(s, 0)),
+            EXHAUSTED,
+            "the candidate stops"
+        );
+        tx.write(&heap, cell(s, 2), int(3)).unwrap();
+        assert_eq!(
+            tx.read(&tables, &heap, cell(s, 2)),
+            Ok(int(3)),
+            "own redo, no datum"
+        );
+        assert!(candidate.witness.exhausted());
+        assert_eq!(candidate.witness.len(), WITNESS_ENTRIES);
+        let mut tx = candidate.view(&family, true);
+        assert_eq!(
+            tx.read(&tables, &heap, cell(s, 3)),
+            Ok(int(0)),
+            "the head records none"
+        );
+        candidate.witness.clear();
+        let mut tx = candidate.view(&family, false);
+        assert_eq!(tx.read(&tables, &heap, cell(s, 1)), Ok(int(0)));
+        assert_eq!(candidate.witness.datums().len(), 1);
     }
 }

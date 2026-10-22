@@ -265,9 +265,12 @@ layer's mark (B.2).
   `FrozenReads`, whose oops are atomic words (M); `WitnessLog` with `WitnessEntry { location, datum:
   u64 }` and `VerdictEntry { subject, op, verdict, decider }`, the decider a `Decider` (`None`,
   `Own`, `Parent`, `Position { scope, position }`, `External`), duplicates dropped by a small filter
-  (D.3); `Tx::with_view(self, view: ViewRef<'a>) -> Tx<'a>`, the family view a member's reads
-  consult (C.3); `tm::revalidate(entries) -> bool`, the extension's revalidation over several read
-  sets (C.4); `tm::witness_holds(&WitnessLog, &Delta) -> bool` (D.3); `Conflict::Doomed`.
+  (D.3); `Tx::with_view(self, view: ViewRef<'a>, witness: &'a mut WitnessLog) -> Tx<'a>`, the
+  family view a member's reads consult (C.3), and the member's witness log a candidate's reads
+  record their datums in (amended by WS-T4.2, D.3); `tm::revalidate(entries) -> bool`, the
+  extension's revalidation over several read sets (C.4); `tm::witness_holds(heap, &WitnessLog,
+  &Delta) -> bool` (D.3), checked by `tm::validate_contribution` for a candidate's contribution and
+  by `tm::validate_promotion` at a candidate's turn (J.3; both WS-T4.2's); `Conflict::Doomed`.
 - `AuthorityContext.family: Option<AttemptId>`, the age of the transaction the context's process is
   in, set where the mode switches; every verdict path passes it (I.1) and answers its decider with
   its verdict — `verdict_at`, `shared_verdict`, `validate_grants` and the boundary checks (D.3).
@@ -3359,3 +3362,187 @@ during some `tx_costs` sections, which the bench marked at 5 to 27 %.
 - **Baseline.** The slices of round 2 measure against main 89e6034. M7's §34.4 baseline, which
   tries `#[inline]` on the hot accessors first (D34), takes the case over unless a slice before it
   finds the cause.
+
+## Implementation notes (WS-T4.2: the candidate's view and its witness, M6b, 2026-10-22)
+
+C.3's candidate, D.2's items 2 and 3 for candidates, D.3's datums, J.3's promotion and F.6's
+witness bound, at the TM level, on main 7bb91c2 (code-identical to 89e6034). Members still run one
+at a time: the interpreter's half — the window, materialising candidates, promotion at a
+safepoint, the turn waits, the doom poll — is WS-F4.2's, so M6a behaves as before.
+
+**The candidate's view (C.3, D.3).**
+- `Tx::with_view(view, witness)` takes the member's witness log beside its family view.
+  `mt_interp`'s `tx()` and the fold pass the record's `witness`, so a member linked as a
+  `Candidate` records its datums with no further interpreter change.
+- A candidate's read answered by P, the parent's chain or the base records `(location, word)`
+  once the read is valid: for a base read after it is recorded in the read set, an extension
+  included. The word is an oop's bits for a pointer-valued location (`reference`, relocated by the
+  collector) or a unit's contents. `Tx::write_unit` reads its unit through the view, so it
+  records the unit too.
+- A read its own redo answers records nothing (§16.7.9). The head and an outer attempt record
+  nothing and pay one test of the view.
+- The log's datums are deduplicated by a direct-mapped filter, as its verdicts are.
+
+**The datum validation (D.2 item 2).** `witness_holds(heap, witness, delta)`: for every datum, D
+holds no entry for its location, or one whose word equals it — an oop's bits, or a unit's
+contents; a pointer datum never equals a unit's entry. `validate_contribution` checks it between
+items 1 and 3, the order of C.8's model, for every contribution that holds datums, under the delta
+lock (none taken for a head), and refuses a candidate's exhausted log.
+
+**Promotion's validation (J.3).** `validate_promotion(tables, heap, family, rv, reads, witness) ->
+Validation`, in the model's order:
+1. the family extension when `rv` exceeds the family's (a stale retained read: `Doomed`);
+2. the log not exhausted, and its datums against D, which is stable at the candidate's turn;
+3. its base reads.
+
+`Valid`: the caller sets `MemberLink::mode` (and the slot's) to `Head`; since `tx()` reads the mode
+per access, the member reads D from its next access on. `Invalid`: it discards itself and
+re-executes as the head (E.2). Item 3 is not a promotion check: the verdicts recorded as a
+candidate meet it at the establishment.
+
+**The bound (F.6).** Datums and verdicts share `WITNESS_ENTRIES`. A datum the log cannot take
+answers `Conflict::Exhausted`, and so does every later read that would record one.
+
+**The harness (`tx_families.rs`).**
+- The plan lends the cell `g` to position 0 and `h` to position 1, exclusive transaction-local
+  grants held from the admission to their holder's establishment. Position 0 is denied `h` by a
+  later grant, a verdict that holds. Position 2 reads both through D as the head; as a candidate
+  it meets two preceding grants.
+- Each family transaction draws its transfer `d`, `D` or 0. A move by 0 writes the word the base
+  holds, so a candidate's datum then agrees with D and it is established without a promotion.
+- The owner sets the turn flag of the frontier's running or parked candidate after an
+  establishment, which then validates at its next step.
+- With J.3's parking rule on, a candidate meeting a preceding grant parks; off, it is denied,
+  records the verdict and runs on, and item 3 refuses it at its establishment.
+- Every establishment is checked against E_i, the model's (E) and (V): the observed sum, the lent
+  cells' values or denials, and the verdicts.
+- Two new negative controls must find violations: candidates validated by version alone (the
+  model's `ByVersion`), and the parking rule off with item 3 skipped (the model's `NoParking` with
+  `NoVerdictCheck`).
+
+Departures from C, D and J:
+1. **`Tx::with_view` takes the witness** (A.3 amended). `ViewRef` stays `Copy`, shared by the
+   chain, so the record's log is a borrow of its own. `tx()` (WS-T3's file) and `fold_family`
+   (WS-F4's) pass it.
+2. **`validate_contribution` takes `candidate`**, the mode the member completed in: only a
+   candidate's exhausted log invalidates, since a head's unrecorded verdicts hold by construction
+   (D.3), and `mt-authority` cannot name `MemberLink`. `accept_contribution` (WS-F4's file)
+   passes it.
+3. **Datums are deduplicated.** D.3 names a filter for verdicts only. A re-read answers the same
+   word — a newer version would have extended and failed the first read's revalidation (ADR-019
+   D.3) — so a second datum adds nothing, and a polling loop (J.3's `[ flag ] whileFalse: […]`)
+   does not fill the log. The filter keys on the location's address, so a collection or a colliding
+   way costs a duplicate, never a lost datum.
+4. **A promoted candidate keeps its datums and verdicts.** J.3 says what it validates, not what it
+   keeps. Its datums hold again at its establishment, D unchanged since its promotion, and its
+   verdicts meet item 3 (D.2's last paragraph).
+5. **An exhausted candidate's read answers `Conflict::Exhausted`.** F.6 says the candidate "stops
+   recording and waits for its turn"; the interpreter tells this from a read-set exhaustion by
+   `WitnessLog::exhausted()` and the member's mode (below).
+6. **No datum for the exclusive holder's plain read of its `Granted` cell.** C.3 says steps 3–5.
+   That cell is owner-only storage that one member at a time reaches (C.1).
+7. **`witness_holds` is the datum comparison alone.** Its callers refuse a candidate's exhausted
+   log.
+8. **The harness simulates the plan's grants.** It records their verdicts with
+   `Decider::Position`, as A10.1's paths do, but installs nothing in the authority tables, which
+   `tx_grants.rs` holds.
+
+For the slices after it:
+- **WS-F4.2:**
+  - A member linked as `Candidate` (`MemberLink::mode`, `Slot::Running { mode }`) records datums
+    through `tx()` as built.
+  - The acceptor's `tm::validate_contribution` already passes the mode and checks item 2. After an
+    establishment, the owner sets the turn flag of the frontier's running candidate (D.1); that is
+    not built.
+  - At a safepoint where the member finds `TxFamily::turns[position]` set, or as it wakes from
+    `ReExecuteWait::Turn` or a nested admission's park, it clears the flag and calls
+    `tm::validate_promotion(tables, heap, family, record.rv, &record.reads, &record.witness)`.
+    - `Valid`: set the link's and the slot's mode to `Head` and arrive at `#childPromoted`.
+    - `Invalid`: E.2's self-discard and re-execution as the head.
+    - `Doomed`: `TxRoot::doom(None)`.
+  - A candidate's `Conflict::Exhausted` with `record.witness.exhausted()` is F.6's first bullet:
+    park for the turn, then re-execute as the head. `member_conflict` must not hand it in as
+    `MemberOutcome::Exhausted`, the operation-level exhaustion of F.6's second bullet, which a
+    read-set exhaustion still is.
+  - The turn flag's poll can share the doom poll's safepoints (E.3's note).
+  - J.3's park at a preceding position's grant needs the verdict path's `Decider::Position`
+    before the verdict reaches the evaluation; that is the authority side and not the TM's.
+  - A sequentially lent member stays a head (A10.2's note).
+- **WS-D6, round 2:** the `m6b` rows' Rust side is `tx_families.rs`.
+
+**Tests.**
+- Unit tests in `tm.rs`:
+  - a candidate's datums from P, the chain and the base, a unit's included; none for its own redo;
+    a re-read takes none; the head records none; a collection relocates them;
+  - `witness_holds`: an equal datum held; a different word refused, an equal value under another
+    oop included; a location D does not hold; across a collection;
+  - the validation at the establishment and at the promotion: datums, a candidate's exhausted log
+    against a head's, item 3 at the establishment only, a stale base read, the family extension
+    and its doom;
+  - the bound.
+  Each passes under `MANYTALK_GC_STRESS` 1 and 7.
+- `family_model.rs`: `the_built_datum_validation_agrees_with_the_models_on_its_states` compares
+  `tm::witness_holds` with the model's on the 35 witness and D pairs of the bounded
+  configuration's reachable states, and on all 6 400 pairs over two locations. The model check
+  passes unchanged.
+- `tx_families.rs`, in release:
+  - `members_never_see_an_inconsistent_view` runs four configurations side by side: serial heads,
+    windows of 2 and 3 under the parking rule, and a window of 3 without it. On threads it runs
+    4 families × 250 transactions per layout; it also runs 100 seeds per layout. The 100 seeds of
+    each layout ran 4 650 candidates, 581 candidates established by their datums, 975
+    candidates invalidated, 566 promotions, 501 restarts at the turn, 614 parks, 1 114 denials
+    with 387 refused by item 3, and 1 866 dooms. There were no violations in 22 888 checked views
+    and establishments.
+  - `with_the_parking_rule_off_item_3_invalidates_the_candidates_that_ran_on` (windows 2 and 3,
+    threads and 100 seeds per layout): 3 086 denials, 1 651 contributions refused by item 3, no
+    park and no violation.
+  - `readers_never_see_a_family_in_part`: no torn pair in about 390 000 pairs read on threads.
+  - The negative controls find violations: 54 reading the base without the view, 136 validating by
+    version alone, and 78 skipping item 3.
+  - A mutation that compares a pointer datum by nothing but its kind fails the unit tests, the
+    model comparison and the harness.
+
+**Verification.**
+- `scripts/check.sh` is green.
+- Both executors run 1243 SUnit tests, 1190 passing and 53 skipped, test by test the base's (no
+  corpus change). The kernel image is byte-identical to the base's. The fault-injection build
+  passes 1234 and skips 9 under both executors.
+- The interleaving packages (transactions, shared access, borrowing, transaction-local,
+  allocation, closed children) pass over reference seeds 1..300: 139 tests, 130 passing and 9
+  skipping (WS-F4.2's), as on the base.
+- In release, `tx_families`, `tx_rows`, `tx_stress` and `family_model` pass. `tx_families` passes
+  under `MANYTALK_GC_STRESS=7` in release, its executor leg included, and its tm-level legs under
+  `MANYTALK_GC_STRESS=3` in debug. The `tm` unit tests pass at 1 and 7.
+
+**Costs**, release builds of the base 7bb91c2 and the slice, alternating, each set started on a
+quiet reading (below 5 %):
+- `tx_costs`' `detection` section, two rounds, medians of seven, ms per loop inside attempts, base
+  → slice. The base's first round started at 15 %, and its empty transaction (569 ms) is
+  disturbed.
+
+  | access | base | slice |
+  |---|---|---|
+  | `SharedStorage` read | 514, 517 | 517, 513 |
+  | `SharedStorage` write | 778, 788 | 790, 774 |
+  | `var` read | 722, 723 | 719, 715 |
+  | `var` write | 749, 766 | 757, 752 |
+  | class-side slot read | 721, 731 | 719, 725 |
+  | class-side slot write | 854, 862 | 870, 859 |
+  | owned read | 990, 994 | 988, 991 |
+
+  The empty transaction is 985 ns per attempt against 990 ns in the second round.
+- **A head's read path**, new for the record: 8 000 000 reads of a `SharedStorage` cell by
+  serial members inside 20 transactions, through the family view (own redo, D, P, the base).
+  Medians of six: 2 364 → 2 370 ms.
+- The `Plain` loop, medians of five: 3 282 → 3 252 ms.
+- G.5's `parallelCollect:` with 10 µs bodies, medians:
+  - one worker: 1 136 → 1 165 ms in a first set (base first), 1 132 → 1 139 ms in a second (order
+    alternating);
+  - 15 workers: 103 → 105 ms and 103.5 → 104.5 ms.
+
+  The inline loop that the same doit times, which runs no transaction and no structured
+  operation, moved by as much: 1 066 → 1 092 ms and 1 055 → 1 092 ms. With every function of both
+  builds aligned to 64 bytes (`-C llvm-args=-align-all-functions=6`, M6.0's control), on one
+  worker, medians of six: the inline loop 1 079 → 1 077.5 ms and `parallelCollect:` 1 157.5 →
+  1 138 ms. The difference is code placement, not the slice's paths, which a transaction-free
+  operation does not reach.

@@ -8,6 +8,31 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-T4.2 (2026-10-22): the candidate's view and its witness at the TM level (ADR-020 C.3,
+  D.2–D.3, J.3, F.6; §16.7.5–16.7.9), the first slice of M6's round 2 (M6b). Members still run one
+  at a time until WS-F4.2 opens the window, so nothing behaves differently yet.
+  - A candidate's reads skip the established members' delta and record the datum of every read
+    its parent's frozen view, the parent's chain or the base answers, the slot's 64-bit word, in
+    its witness log. `Tx::with_view` takes the member's witness log; a read its own redo answers
+    records nothing, and a re-read takes no second entry.
+  - `tm::witness_holds`, D.2's item 2: every datum agrees with the delta by the exact word, so an
+    equal value held as another object is refused (§16.7.6's observational agreement).
+    `tm::validate_contribution` checks it for a candidate's contribution between items 1 and 3,
+    the order of WS-T4.0's model, and refuses a candidate's exhausted log; it takes the member's
+    mode.
+  - `tm::validate_promotion`, J.3's validation of a candidate whose turn has come: the family
+    extension when its read version exceeds the family's, then its witness against the delta and
+    its base reads. Valid, it continues as the head; invalid, it re-executes as the head. This is
+    the entry point WS-F4.2 calls at a safepoint.
+  - The witness bound (F.6): datums count against the 2^16 entries a member's log holds, and a
+    candidate's read whose datum the log cannot take answers `Conflict::Exhausted`.
+  - `tx_families.rs` drives candidates through the view, their datum validation and their
+    promotion, with a plan lending two cells to two positions. With J.3's parking rule off, D.2's
+    item 3 invalidates the candidates that ran on past a preceding position's grant. Every
+    establishment is checked against the entry state's observations and verdicts, and two new
+    negative controls (candidates validated by version alone, item 3 skipped) find violations.
+    `family_model.rs` checks `tm::witness_holds` against the model's `witness_holds` on the
+    model's reachable states.
 - Slice WS-C7.1 (2026-10-22): the programming-model examples 4, 15 and 26 (spec §33.6; ADR-020
   R.1, R.2, S), the last slice of M6's round 1. Corpus and documentation only.
   - `Example04TransactionDiscardsInsertedNode` (E-33.6-04): example 3's insertion inside

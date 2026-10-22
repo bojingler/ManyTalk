@@ -1107,13 +1107,39 @@ lending inside a transaction. No runtime change was needed. `Transaction`'s clas
 corpus's account of nesting, `atomicNested:` and the transaction-compatible collections, and
 `Collection`'s states §20.12.3's latency consequence.
 
+*Slice WS-T4.2 (2026-10-22)* built the family-coherent view of a member run ahead, M6b's TM half
+(ADR-020 C.3, D.2–D.3, J.3, F.6; §16.7.5–16.7.9). Every execution sees one frontier: a head the
+frontier at its start, D included; a **candidate** none. A candidate runs under the implicit summary
+of its unestablished predecessors, "success, empty delta", so its reads skip D and answer from its
+own redo, the parent's frozen view, the parent's chain or the base. Each read that one of the last
+three answers is recorded in its witness log as a datum `(location, word)`: an oop's bits for a
+pointer-valued location, a unit's contents for a byte or word object. `Tx::with_view` takes the
+member's witness log for that. A read its own redo answers records nothing (§16.7.9), and a re-read
+takes no second datum. Its extensions revalidate its own view only and keep its `rv` private, so a
+candidate's observations are explained by one state S_rv ⊕ P. At its establishment the acceptor
+compares every datum with D by the exact word (`tm::witness_holds`, D.2 item 2; §16.7.6's
+observational agreement: an equal value held as another object compares unequal, a conservative
+invalidation); a location D does not hold was predicted correctly. When the frontier reaches a
+candidate that still runs, it validates at its turn (`tm::validate_promotion`, J.3): the family
+extension when its `rv` exceeds the family's, then its datums against D, now stable, and its base
+reads. Valid, it continues as the head and reads D from its next access on; invalid, it re-executes
+as the head. The verdicts it recorded as a candidate meet D.2's item 3 at its establishment, which
+is what invalidates a candidate that ran on past a preceding position's grant with J.3's parking
+rule off. Datums count against the witness's bound with the verdicts, and a candidate whose log is
+full answers `Conflict::Exhausted`; at its turn it re-executes as the head, which keeps no datums.
+`tx_families.rs` drives candidates through the view, the datum validation and the promotion beside
+other transactions and ordinary writers, and checks every establishment against its entry state;
+`family_model.rs` holds `tm::witness_holds` to the model's. The interpreter's window, which makes
+members candidates, is WS-F4.2's.
+
 Closed children (§20) are nested attempts sharing the family's entry cut. A parent-local acceptor
 loop establishes outcomes in logical order by validating each child's reads against accepted
 predecessors; invalid candidates are discarded and re-executed with the same `Process`; failures
 are encoded before discard; derived sibling cancellation is raised only after establishment.
-The minimum witness is the read-set over shared and predecessor layers plus the code-modification
-and authority-plan epochs. Invalidation of an established outcome retries the whole outer
-attempt.
+The witness is a member's base reads with their versions, a candidate's datums for the reads its
+view answered, the authority verdicts its evaluation depended on and the code epoch (ADR-020 D.3,
+built since WS-A10.1 and WS-T4.2; it replaced the authority-plan epoch). Invalidation of an
+established outcome retries the whole outer attempt.
 
 Failure export (§18–19) intercepts handler search at the abort-boundary frame, unwinds
 tentatively, settles children, encodes payloads through the immutable schema descriptor with raw

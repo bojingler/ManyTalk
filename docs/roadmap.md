@@ -1095,6 +1095,16 @@ R-4.22.11-02 pass under both executors, ingested from the examples' runs. It rew
 `Transaction`'s class comment and getting-started's transactions section, added the parallel
 protocol's staging and §20.12.3's latency consequence to `Collection`'s, and corrected
 `Example29MinimalFailureUnderExhaustion`'s.
+Slice WS-T4.2 (2026-10-22) opened round 2 (M6b) with the candidate's half of the family TM
+(ADR-020 C.3, D.2–D.3, J.3, F.6): a member run ahead of its predecessors reads without their delta
+and records the word every read of its frozen parent view, its parent's chain or the base answered;
+the datum validation compares those words with the delta at the candidate's establishment, and at
+its turn, where `tm::validate_promotion` lets it continue as the head or makes it re-execute; and
+the witness bound answers a witness exhaustion. `tx_families.rs` drives candidates through all of
+it, D.2's item 3 failing with J.3's parking rule off, on threads and over 100 seeded interleavings
+per layout in release, with every establishment checked against its entry state, and
+`family_model.rs` holds the datum validation to the model's. The members still run one at a time:
+WS-F4.2 opens the window in the interpreter and calls the promotion at a safepoint.
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 

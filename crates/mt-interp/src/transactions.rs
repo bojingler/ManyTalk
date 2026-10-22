@@ -438,8 +438,10 @@ pub const fn backoff_yields(retries: u32) -> u8 {
 ///
 /// A family member's record reads through its family's view (ADR-020 C.3; slice WS-F4.1, through
 /// WS-T3's file): `Tx::with_view` over the link's family and mode — the head's reads consult the
-/// established predecessors' delta, a candidate's (M6b) do not —, so its own redo answers first,
-/// then the family's parts, then the base, and its extensions revalidate the retained reads.
+/// established predecessors' delta, a candidate's (M6b) do not and record their datums in the
+/// record's witness log (D.3; slice WS-T4.2) —, so its own redo answers first, then the family's
+/// parts, then the base, and its extensions revalidate the retained reads. The mode is read at
+/// every access, so a candidate promoted at its turn (J.3) reads D from its next access on.
 pub(crate) fn tx(attempt: &mut Attempt) -> Tx<'_> {
     let Attempt {
         age,
@@ -448,15 +450,19 @@ pub(crate) fn tx(attempt: &mut Attempt) -> Tx<'_> {
         redo,
         marks,
         member,
+        witness,
         ..
     } = attempt;
     let tx = Tx::new(*age, rv, reads, redo).in_layer(marks.redo);
     match member {
         None => tx,
-        Some(link) => tx.with_view(mt_authority::tm::ViewRef {
-            family: &*link.family,
-            head: link.mode == mt_process::MemberMode::Head,
-        }),
+        Some(link) => tx.with_view(
+            mt_authority::tm::ViewRef {
+                family: &*link.family,
+                head: link.mode == mt_process::MemberMode::Head,
+            },
+            witness,
+        ),
     }
 }
 
