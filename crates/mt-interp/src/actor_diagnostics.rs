@@ -152,11 +152,11 @@ fn wait_edge(
             }
             AccessDependency::Unknown => {}
         },
-        // ADR-020 K.5 (slice WS-F4.1): a member waiting for its turn is followed to the first
-        // unestablished position before it — runnable or waiting itself, so a cycle through
-        // `#turn` is an application cycle. In M6a every member runs as the head, whose
-        // predecessors are established: it waits for its owner's establishment, an edge the owner's
-        // own `#scope` edge already accounts for, and has none here.
+        // ADR-020 K.5 (slices WS-F4.1, WS-F4.2): a member waiting for its turn is followed to the
+        // first unestablished position before it — a candidate's predecessor, runnable or waiting
+        // itself, so a cycle through `#turn` is an application cycle. A head's predecessors are
+        // established: it waits for its owner's establishment, an edge the owner's own `#scope`
+        // edge already accounts for, and has none here.
         WaitReason::Turn(scope) => {
             let before = ledger
                 .with_scope(scope, |r| {

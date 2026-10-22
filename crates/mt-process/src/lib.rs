@@ -1891,6 +1891,7 @@ mod tests {
             ChildPhase::Body,
             ChildPhase::Awaiting,
             ChildPhase::Reexecute,
+            ChildPhase::Restart,
             ChildPhase::Settling,
         ] {
             NativeKind::ChildBoundary { phase }.trace(&mut |_| panic!("no oop of its own"));

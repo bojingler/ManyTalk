@@ -52,9 +52,10 @@ use crate::attempt::{Attempt, MemberMode, RetryWait};
 pub struct TxRoot {
     /// The transaction's age: its first attempt's id (ADR-020 A.1), kept across retries.
     pub age: AttemptId,
-    /// Whether the transaction is doomed: every member stops when it meets it — in M6a at its
-    /// hand-in, its wake or its re-execution, the running one detecting the doom itself (slice
-    /// WS-F4.1) —; the outermost attempt retries (E.3).
+    /// Whether the transaction is doomed: every member stops when it meets it — at its hand-in,
+    /// its wake or its re-execution, the one that detects it itself (slice WS-F4.1), and every
+    /// running member at its next quantum's poll (`Interpreter::poll_member`; slice WS-F4.2) —;
+    /// the outermost attempt retries (E.3).
     pub doomed: AtomicBool,
     /// The wait a doom's detector met, if any (`RetryWait::Lease` for another transaction's
     /// grant, `RetryWait::Grants` for an ordinary one, `RetryWait::Pending` for a count): the
@@ -237,7 +238,9 @@ pub struct TxFamily {
     pub scope: ScopeIdx,
     /// The number of positions.
     pub positions: u32,
-    /// How many positions past the frontier may run (J.2; `--speculation-window`, 0 serial).
+    /// How many positions past the frontier may run as candidates (J.2; `--speculation-window`,
+    /// default 16; 0 serial, and 0 for an operation a sequential lending chains, H.5): the scope
+    /// record's window, which the ledger's readiness keeps (slice WS-F4.2).
     pub window: u32,
     /// The family's read version: a member starts from it, and only an extension that
     /// revalidated the retained reads raises it (C.4–C.5).
@@ -249,7 +252,9 @@ pub struct TxFamily {
     /// One slot per position, under the slot lock (a leaf lock).
     pub slots: Mutex<Vec<Slot>>,
     /// One turn flag per position: set by the owner when the frontier reaches a running
-    /// candidate (J.3).
+    /// candidate — its slot `Running { Candidate }`, read under the slot lock its start publishes
+    /// its mode under —, cleared by the candidate's promotion and by every start of its member
+    /// (J.3; slice WS-F4.2).
     pub turns: Box<[AtomicBool]>,
     /// The family the parent belongs to when the parent is itself a member (H.6), with the
     /// parent's position in it — the nested link [`FamilyTm::outer`] answers, behind which the

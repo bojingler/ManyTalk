@@ -43,11 +43,14 @@
 //! outcome handed in, not yet established) and [`PositionState::Reexecuting`]; its members never
 //! settle through [`crate::Ledger::settle_succeeded`]'s lock-free path. Slice M6.0 left every
 //! record ordinary; since WS-F4.1 a transactional admission sets the fields
-//! ([`crate::Ledger::make_transactional`]: serial readiness, M6a), the owner's acceptor moves the
-//! positions through the states ([`crate::Ledger::complete_position`],
-//! [`crate::Ledger::establish_position`], [`crate::Ledger::invalidate_position`],
-//! [`crate::Ledger::restart_position`]) and the members settle after their establishment
-//! ([`crate::Ledger::settle_established`]).
+//! ([`crate::Ledger::make_transactional`]), the owner's acceptor moves the positions through the
+//! states ([`crate::Ledger::complete_position`], [`crate::Ledger::establish_position`],
+//! [`crate::Ledger::invalidate_position`], [`crate::Ledger::restart_position`]) and the members
+//! settle after their establishment ([`crate::Ledger::settle_established`]). Its readiness is the
+//! **window's** since WS-F4.2 (ADR-020 J.2, K.4; [`ScopeRecord::window`]): a position is ready
+//! once it lies at most `window` positions past the frontier and its operands are established
+//! results, so up to `window` members run ahead of the frontier as candidates; a window of 0 —
+//! and every operation a sequential lending chains — keeps M6a's serial readiness (J.1).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
@@ -759,6 +762,12 @@ pub struct ScopeRecord {
     /// survives its re-executions and a parent's retry discards it; `Oop::NULL` otherwise.
     /// Declared by slice M6.0; filled since WS-F4.1 at a transactional admission.
     pub processes: Oop,
+    /// A transactional operation's window (ADR-020 J.2; slice WS-F4.2): how many positions past
+    /// its frontier are ready — position `q` is ready once `q ≤ frontier + window` and its
+    /// operands are established results —, the session's `--speculation-window`, or 0 for an
+    /// operation whose positions are chained by a sequential lending, whose members always run
+    /// as the head (H.5). 0 for an ordinary operation, which never reads it.
+    pub window: u32,
 }
 
 /// The default allocation lease a structured operation's children receive (§4.3, §4.21.2;
@@ -827,9 +836,9 @@ impl ScopeRecord {
 
     /// The pid of the first position before `position` whose outcome a transactional operation
     /// has not established yet (ADR-020 K.5: the known edge of a member's `#turn` wait, followed
-    /// to the unestablished positions before it), or `None` when every earlier position is
-    /// established — M6a's members always run as the head, so a member waiting for its turn waits
-    /// for its owner's establishment then, whose edge the caller names.
+    /// to the unestablished positions before it — a candidate's predecessors, running or waiting
+    /// themselves, since WS-F4.2), or `None` when every earlier position is established: the
+    /// member then waits for its owner's establishment, whose edge the caller names.
     pub fn first_unestablished_before(&self, position: u32) -> Option<Pid> {
         (0..position.min(self.positions().len() as u32))
             .find(|&p| self.position_state(p).is_some_and(|s| !s.is_settled()))
@@ -851,6 +860,54 @@ impl ScopeRecord {
         self.set_position(position, PositionState::Ready);
         self.ready_next[position as usize] = self.ready_head;
         self.ready_head = position;
+    }
+
+    /// Puts `position` on the ready stack in ascending order (ADR-020 K.1, K.4; slice WS-F4.2): a
+    /// transactional operation's ready positions are claimed lowest first, so the frontier's is
+    /// claimed before any later one and the drivers start the window's positions in logical
+    /// order. A walk of the stack, which holds at most the window's positions. Allocation-free.
+    fn insert_ready(&mut self, position: u32) {
+        self.set_position(position, PositionState::Ready);
+        if self.ready_head == NO_POSITION || position < self.ready_head {
+            self.ready_next[position as usize] = self.ready_head;
+            self.ready_head = position;
+            return;
+        }
+        let mut at = self.ready_head;
+        while self.ready_next[at as usize] != NO_POSITION && self.ready_next[at as usize] < position
+        {
+            at = self.ready_next[at as usize];
+        }
+        self.ready_next[position as usize] = self.ready_next[at as usize];
+        self.ready_next[at as usize] = position;
+    }
+
+    /// The positions of a transactional operation that the window makes ready once `frontier`
+    /// positions are established (ADR-020 J.2, K.4; slice WS-F4.2): every position `q` with
+    /// `frontier ≤ q ≤ frontier + window` that has not started and whose operands are all
+    /// established results — a reduction keeps its readiness by operands, so no member predicts a
+    /// result —, put on the ready stack in ascending order. Answers how many it put there. With a
+    /// window of 0, M6a's serial readiness: the frontier's position alone. Allocation-free.
+    fn open_window(&mut self, frontier: u32) -> u32 {
+        if self.is_cancelled() {
+            return 0;
+        }
+        let last = frontier
+            .saturating_add(self.window)
+            .min(self.count.saturating_sub(1));
+        let mut made = 0;
+        for position in frontier..=last {
+            if position >= self.count {
+                break;
+            }
+            if self.pending.get(position as usize) == Some(&0)
+                && self.position_state(position) == Some(PositionState::Unstarted)
+            {
+                self.insert_ready(position);
+                made += 1;
+            }
+        }
+        made
     }
 
     /// Records the outcome if the scope is closed and nothing is unsettled; answers whether it
@@ -1023,9 +1080,11 @@ pub enum Establishment {
 /// What [`crate::Ledger::establish_position`] did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Established {
-    /// The position the establishment made ready — the next one, M6a's serial readiness (J.1)
-    /// —, on the ready stack for a driver to claim.
-    pub ready: Option<u32>,
+    /// How many positions the establishment made ready (ADR-020 J.2, K.4; slice WS-F4.2): those
+    /// the window now holds whose operands are established — the next one alone under a window
+    /// of 0, M6a's serial readiness (J.1), usually one past the window's old end under a wider
+    /// one —, on the ready stack for the drivers to claim.
+    pub ready: u32,
     /// The derived decision was taken: the word set, the positions that never started settled
     /// cancelled (E.4).
     pub derived: bool,
@@ -1156,6 +1215,7 @@ impl Ledger {
             transactional: false,
             derived: None,
             processes: Oop::NULL,
+            window: 0,
         };
         // A collection's or reduction's members are all established at admission: it is closed
         // from the start, and its last settlement records the outcome. A task scope is open until
@@ -1513,30 +1573,31 @@ impl Ledger {
     }
 
     /// Makes the collection or reduction `idx`, just accepted and not yet seen by any driver,
-    /// transaction-compatible (ADR-020 A.4, H.2, J.1; slice WS-F4.1): its record
-    /// [`ScopeRecord::transactional`], `processes` the Array of its members' preallocated `Process`
-    /// objects, and its readiness serial — M6a's window of zero —: position 0 stays ready if it
-    /// was, every later one goes back to `Unstarted` and becomes ready only once its predecessor
-    /// is established ([`establish_position`](Self::establish_position)), a reduction's operands
-    /// with it, since the fixed tree's postorder puts every operand before its consumer.
-    /// Allocation-free; `false` for a stale index.
-    pub fn make_transactional(&self, idx: ScopeIdx, processes: Oop) -> bool {
+    /// transaction-compatible (ADR-020 A.4, H.2, J.1–J.2, K.4; slices WS-F4.1, WS-F4.2): its
+    /// record [`ScopeRecord::transactional`], `processes` the Array of its members' preallocated
+    /// `Process` objects, and its readiness the window's ([`ScopeRecord::window`]): `window`, or
+    /// 0 for positions a sequential lending chains (H.5: a sequentially lent member always runs
+    /// as the head). Every position goes back to `Unstarted`, and those of `0 ..= window` whose
+    /// operands are leaves are made ready, lowest first; a later one becomes ready once an
+    /// establishment brings it into the window with its operands established
+    /// ([`establish_position`](Self::establish_position)) — with a window of 0, M6a's serial
+    /// readiness, the fixed tree's postorder putting every operand before its consumer. Answers
+    /// the record's window, `None` for a stale index. Allocation-free.
+    pub fn make_transactional(&self, idx: ScopeIdx, processes: Oop, window: u32) -> Option<u32> {
         self.with_scope_mut(idx, |r| {
             r.transactional = true;
             r.processes = processes;
+            r.window = if r.chained { 0 } else { window };
             r.ready_next.fill(NO_POSITION);
-            let first = r.position_state(0) == Some(PositionState::Ready);
             for position in 0..r.count {
                 if r.position_state(position) == Some(PositionState::Ready) {
                     r.set_position(position, PositionState::Unstarted);
                 }
             }
             r.ready_head = NO_POSITION;
-            if first {
-                r.push_ready(0);
-            }
+            r.open_window(0);
+            r.window
         })
-        .is_some()
     }
 
     /// A member of the transactional operation `idx` has handed its candidate outcome in
@@ -1566,13 +1627,15 @@ impl Ledger {
     }
 
     /// The owner of the transactional operation `idx` establishes position `position` (ADR-020
-    /// D.4, E.4, J.1; slice WS-F4.1), after the merge or the discard of its contribution: the
-    /// position's state — `Succeeded`, `Failed` with its entry recorded in the aggregate at the
-    /// position, or `Cancelled`, the C of §8.9 —; for a failure or a cancellation the derived
-    /// decision ([`ScopeRecord::derived`], taken in the parent's attempt `epoch`), which sets the
-    /// word every member polls and settles the positions that never started cancelled without
-    /// running them, waking the running ones through `wake`; for a success the next position made
-    /// ready (serial readiness) unless the word is set. Members of an operation never settle
+    /// D.4, E.4, J.1–J.2, K.4; slices WS-F4.1, WS-F4.2), after the merge or the discard of its
+    /// contribution: the position's state — `Succeeded`, `Failed` with its entry recorded in the
+    /// aggregate at the position, or `Cancelled`, the C of §8.9 —; for a failure or a
+    /// cancellation the derived decision ([`ScopeRecord::derived`], taken in the parent's attempt
+    /// `epoch`), which sets the word every member polls and settles the positions that never
+    /// started cancelled without running them, waking the running ones through `wake`; for a
+    /// success its result counted as established for its consumer (and, chained, for its
+    /// successor) and the positions the window now holds made ready
+    /// ([`Established::ready`]) unless the word is set. Members of an operation never settle
     /// here: the member settles after its establishment ([`settle_established`](
     /// Self::settle_established)) — one that ended fatally waits for the establishment of the
     /// failure handed in on its behalf. Allocation-free; `None` for a stale index.
@@ -1590,14 +1653,24 @@ impl Ledger {
             match established {
                 Establishment::Succeeded => {
                     r.set_position(position, PositionState::Succeeded);
-                    let next = position + 1;
-                    if next < r.count
-                        && !r.is_cancelled()
-                        && r.position_state(next) == Some(PositionState::Unstarted)
-                    {
-                        r.push_ready(next);
-                        done.ready = Some(next);
+                    // K.4: a reduction's consumer waits for its operands' established results, a
+                    // chained successor for its predecessor's (as `settle_member` counts them).
+                    let consumer = r
+                        .consumer
+                        .get(position as usize)
+                        .copied()
+                        .unwrap_or(NO_POSITION);
+                    let next = if r.chained && position + 1 < r.count && consumer != position + 1 {
+                        position + 1
+                    } else {
+                        NO_POSITION
+                    };
+                    for waiting in [consumer, next] {
+                        if let Some(pending) = r.pending.get_mut(waiting as usize) {
+                            *pending = pending.saturating_sub(1);
+                        }
                     }
+                    done.ready = r.open_window(position + 1);
                 }
                 Establishment::Failed(entry) => {
                     r.set_position(position, PositionState::Failed);
@@ -2448,5 +2521,106 @@ mod tests {
             DerivedCancel::default(),
             DerivedCancel { epoch: 0, cause: 0 }
         );
+    }
+
+    /// Accepts a transactional operation of `kind` over `topology` under `window`, answering its
+    /// index and the record's window.
+    fn transactional(
+        ledger: &Ledger,
+        kind: ScopeKind,
+        topology: Topology,
+        window: u32,
+    ) -> (ScopeIdx, u32) {
+        let mut reservation = ledger.reserve(ONE_SCOPE).unwrap();
+        let idx = ledger.accept_scope(&mut reservation, init(kind, topology));
+        drop(reservation);
+        let window = ledger.make_transactional(idx, Oop::NULL, window).unwrap();
+        (idx, window)
+    }
+
+    #[test]
+    fn a_transactional_collection_is_ready_through_its_window() {
+        // ADR-020 J.2, K.4 (slice WS-F4.2): position q is ready once q <= frontier + window, and
+        // the ready positions are claimed lowest first — at admission 0 ..= window, and after each
+        // establishment the position the window then reaches. A window of 0 is M6a's serial
+        // readiness (J.1), and a chained operation keeps it whatever the window (H.5).
+        let ledger = Ledger::new(Capacities::default());
+        let (idx, window) = transactional(&ledger, ScopeKind::Collect, Topology::collection(6), 2);
+        assert_eq!(window, 2);
+        let mut out = [0u32; 8];
+        assert_eq!(ledger.claim_positions(idx, &mut out[..1]), 1);
+        assert_eq!(out[0], 0, "the frontier's first");
+        assert_eq!(ledger.claim_positions(idx, &mut out), 2);
+        assert_eq!(&out[..2], &[1, 2]);
+        assert_eq!(
+            ledger.claim_positions(idx, &mut out),
+            0,
+            "3 lies past the window"
+        );
+        // Position 1 completes ahead; the frontier stays at 0 until 0 is established.
+        ledger.complete_position(idx, 1, |_| {});
+        assert_eq!(ledger.claim_positions(idx, &mut out), 0);
+        for (position, ready) in [(0u32, 1u32), (1, 1), (2, 1), (3, 0)] {
+            let done = ledger
+                .establish_position(idx, position, Establishment::Succeeded, 1, |_| {})
+                .unwrap();
+            assert_eq!(done.ready, ready, "after position {position}");
+            if ready == 1 {
+                assert_eq!(ledger.claim_positions(idx, &mut out), 1);
+                assert_eq!(out[0], position + 3);
+            }
+        }
+        // Serial: a window of 0, and a chained operation under any window.
+        for (topology, window) in [
+            (Topology::collection(3), 0),
+            (Topology::collection(3).chained(), 16),
+        ] {
+            let (idx, effective) = transactional(&ledger, ScopeKind::Do, topology, window);
+            assert_eq!(effective, 0);
+            for position in 0..3u32 {
+                assert_eq!(ledger.claim_positions(idx, &mut out), 1, "{position} alone");
+                assert_eq!(out[0], position);
+                assert_eq!(ledger.claim_positions(idx, &mut out), 0);
+                let done = ledger
+                    .establish_position(idx, position, Establishment::Succeeded, 1, |_| {})
+                    .unwrap();
+                assert_eq!(done.ready, u32::from(position < 2));
+            }
+        }
+    }
+
+    #[test]
+    fn a_transactional_reduction_keeps_its_readiness_by_operands_within_the_window() {
+        // ADR-020 K.4 (slice WS-F4.2): over 0 and 1 2 3 4 the fixed tree's nodes in postorder are
+        // (0+1), (2+3), (1+5), (6+4): under a window of 3 the two leaf nodes are ready at once,
+        // the third once both its operands are established, the root once the third is — never
+        // a node that would predict a result. An established failure readies nothing.
+        let ledger = Ledger::new(Capacities::default());
+        let (idx, _) = transactional(&ledger, ScopeKind::FixedTree, Topology::fixed_tree(4), 3);
+        let mut out = [0u32; 8];
+        assert_eq!(ledger.claim_positions(idx, &mut out), 2);
+        assert_eq!(&out[..2], &[0, 1]);
+        let done = ledger
+            .establish_position(idx, 0, Establishment::Succeeded, 1, |_| {})
+            .unwrap();
+        assert_eq!(done.ready, 0, "node 2 waits for node 1's result");
+        let done = ledger
+            .establish_position(idx, 1, Establishment::Succeeded, 1, |_| {})
+            .unwrap();
+        assert_eq!(done.ready, 1);
+        assert_eq!(ledger.claim_positions(idx, &mut out), 1);
+        assert_eq!(out[0], 2);
+        let failed = Establishment::Failed(FailureEntry {
+            minimal: MinimalFailure::new(Reason::ApplicationExhaustion, 102),
+            description: Oop::NULL,
+        });
+        let done = ledger
+            .establish_position(idx, 2, failed, 1, |_| {})
+            .unwrap();
+        assert_eq!(done.ready, 0);
+        assert!(done.derived);
+        ledger.with_scope(idx, |r| {
+            assert_eq!(r.position_state(3), Some(PositionState::Cancelled));
+        });
     }
 }

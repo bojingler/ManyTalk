@@ -14,6 +14,11 @@ test case — and adds R.5's patterns for families:
   binding would fail the run at the second process of the role. #callbackStarted comes before
   the callback's first statement, before a member could name itself: a script binds it by
   occurrence alone, if at all.
+- Running members ahead (M6b, ADR-020 J.2, K.2): a script holds C0 at a checkpoint it reaches
+  after its naming until the later members have arrived where the order needs them — at
+  #childCompleted, or at a note they pass before a hold of their own —, so that they have started
+  as candidates; a row whose order needs n members ahead skips under a smaller window
+  (skipUnlessAhead:; a window of 0 is M6a's serial readiness).
 - Holding a member at a checkpoint it reaches after its naming or after a read. The transaction
   runs in a task named after its role, so that the test process stays free: it waits for the
   held arrival (Checkpoint await:, which answers at the arrival), writes, and releases the member
@@ -167,6 +172,17 @@ ConformanceClosedChildCase >> assertPassOf: firstSymbol occurrence: first before
 	self
 		assert: (a > 0 and: [ b > 0 and: [ a < b ] ])
 		description: firstSymbol printString , ' (' , first printString , ') before ' , thenSymbol printString , ' (' , then printString , ')'
+]
+
+{ #category : #windows }
+ConformanceClosedChildCase >> skipUnlessAhead: anInteger [
+	"Skip the test unless anInteger positions may run ahead of a family's frontier as candidates
+	(RuntimeDiagnostics speculationWindow, the session's --speculation-window; ADR-020 J.2): an
+	M6b row's order that needs anInteger members executed before their predecessors'
+	establishment cannot happen under a smaller window, and a window of 0 runs every member after
+	its predecessors (M6a). The default window, 16, runs every row."
+	RuntimeDiagnostics speculationWindow < anInteger ifTrue: [
+		self skip: 'needs a speculation window of at least ' , anInteger printString , ' (ADR-020 J.2)' ]
 ]
 
 { #category : #waiting }

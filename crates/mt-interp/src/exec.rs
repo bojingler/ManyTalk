@@ -30,7 +30,10 @@
 //! its `pc` goes back to it, and the step answers `Interpreter::wait_for_local_grant`, which parks
 //! the process under a `ReExecute` frame until the grant returns (inside an attempt: the attempt
 //! retries and waits at its retry point). The frame executes the instruction again from its
-//! start, so nothing validated before the wait is reused.
+//! start, so nothing validated before the wait is reused. A candidate whose access meets a grant
+//! of a position preceding it (`Denied::Turn`; ADR-020 J.3, slice WS-F4.2) parks the same way,
+//! under a `ReExecute` frame waiting for its turn (`Interpreter::wait_for_turn`), and executes the
+//! instruction again after its promotion.
 
 use mt_authority::tm::Location;
 use mt_authority::{
@@ -71,6 +74,11 @@ enum Exec {
     /// process waits for the grant — parked under a `ReExecute` frame, or, inside an attempt, at
     /// its retry point (`Interpreter::wait_for_local_grant`).
     Wait(mt_core::LeaseIdx),
+    /// A candidate's access meets a grant of a position preceding it (ADR-020 J.3: `Denied::Turn`;
+    /// slice WS-F4.2): the instruction is not executed, its `pc` goes back to it, and the member
+    /// waits for its turn under a `ReExecute` frame (`Interpreter::wait_for_turn`), the verdict
+    /// never reaching its evaluation.
+    Turn,
     /// The worker's attention word is set (ADR-011 A.2): the instruction is not executed, the
     /// step answers `Step::Yield` with `pc` back at the instruction, and the executor parks at
     /// the handshake before stepping the same process on (it tells this yield from a quantum's
@@ -112,6 +120,10 @@ pub(crate) fn step<M: Mode>(
         Exec::Wait(lease) => {
             process.frames[fi].pc = pc as u32;
             return interp.wait_for_local_grant::<M>(heap, process, lease);
+        }
+        Exec::Turn => {
+            process.frames[fi].pc = pc as u32;
+            return interp.wait_for_turn(process);
         }
         Exec::Attention => {
             process.frames[fi].pc = pc as u32;
@@ -183,6 +195,7 @@ fn exec<M: Mode>(
                 }
                 Err(Denied::Retry) => Ok(Exec::Retry),
                 Err(Denied::Wait(lease)) => Ok(Exec::Wait(lease)),
+                Err(Denied::Turn) => Ok(Exec::Turn),
                 Err(Denied::Fault(f)) => {
                     if f == AccessFault::Ownership
                         && interp.is_class_side_slot(heap, frame.receiver, n as usize)
@@ -283,6 +296,7 @@ fn exec<M: Mode>(
                 }
                 Err(Denied::Retry) => Ok(Exec::Retry),
                 Err(Denied::Wait(lease)) => Ok(Exec::Wait(lease)),
+                Err(Denied::Turn) => Ok(Exec::Turn),
                 Err(Denied::Fault(f)) => Ok(Exec::Control(interp.raise_fault(
                     heap,
                     process,
@@ -333,6 +347,7 @@ fn exec<M: Mode>(
                 }
                 Err(Denied::Retry) => Ok(Exec::Retry),
                 Err(Denied::Wait(lease)) => Ok(Exec::Wait(lease)),
+                Err(Denied::Turn) => Ok(Exec::Turn),
                 Err(Denied::Fault(f)) => {
                     if f == AccessFault::Ownership
                         && interp.is_class_side_slot(heap, frame.receiver, n as usize)
@@ -476,6 +491,7 @@ fn exec<M: Mode>(
                 }
                 Err(Denied::Retry) => Ok(Exec::Retry),
                 Err(Denied::Wait(lease)) => Ok(Exec::Wait(lease)),
+                Err(Denied::Turn) => Ok(Exec::Turn),
                 Err(Denied::Fault(f)) => {
                     if pops {
                         process.stack.pop();

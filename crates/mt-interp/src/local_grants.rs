@@ -110,6 +110,33 @@ pub fn record_verdict(attempt: &mut Attempt, entry: VerdictEntry) {
     }
 }
 
+/// Whether a verdict decided by `decider` must wait for the turn of the candidate `attempt` runs
+/// as (ADR-020 J.3, D.3; D35, question 10; slice WS-F4.2): the record is a family member's linked
+/// as a `MemberMode::Candidate`, and `decider` is the transaction-local grant of a position that
+/// precedes it in the transaction's logical order (`TxFamily::precedes`: earlier in its own
+/// family, or in an enclosing one its family hangs under). Its actual entry state E_i has that
+/// grant returned, so the verdict there would differ: the candidate parks for its turn before the
+/// verdict reaches its evaluation and records none (`mt_authority::AccessMode::awaits_turn`, the
+/// barrier's slow path; the `SharedStorage` accesses). A head never waits: its predecessors' grants
+/// returned before it started. D.2's item 3 holds the rule honest at the establishment.
+pub fn awaits_turn(attempt: &Attempt, decider: mt_authority::tm::Decider) -> bool {
+    let mt_authority::tm::Decider::Position { scope, position } = decider else {
+        return false;
+    };
+    attempt.member.as_ref().is_some_and(|link| {
+        link.mode == mt_process::MemberMode::Candidate
+            && link.family.precedes(scope, position, link.position)
+    })
+}
+
+/// [`awaits_turn`] for the attempt `process` runs, if any.
+pub fn process_awaits_turn(process: &Process, decider: mt_authority::tm::Decider) -> bool {
+    process
+        .attempt
+        .as_deref()
+        .is_some_and(|attempt| awaits_turn(attempt, decider))
+}
+
 /// [`record_verdict`] into the attempt `process` runs, if any.
 pub fn record_verdict_of(process: &mut Process, entry: VerdictEntry) {
     if let Some(attempt) = process.attempt.as_deref_mut() {

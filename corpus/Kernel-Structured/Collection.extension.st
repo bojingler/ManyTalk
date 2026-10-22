@@ -11,9 +11,12 @@ Collection >> parallelCollect: aBlock [
 	closed child transaction, a member of a family whose outcomes the transaction establishes in
 	input order: its writes and allocations join the transaction when it is established and are
 	published by the outer commit, a failed or cancelled invocation's are discarded (§20.1–20.10;
-	ADR-020 H; the members run one after another in M6a, J.1). A plan that lends or issues
-	authority grants it there transaction-locally, for the transaction, each invocation's grants
-	returned at its establishment (ADR-020 H.2, I.6)."
+	ADR-020 H). Later invocations run ahead of their predecessors' establishment as candidates, up
+	to manytalk --speculation-window positions (16 by default; 0 runs them one after another): each
+	is validated at its turn against what its predecessors did and runs again when they contradict
+	what it read, so the outcome is the one of input order (ADR-020 J.2–J.3). A plan that lends or
+	issues authority grants it there transaction-locally, for the transaction, each invocation's
+	grants returned at its establishment (ADR-020 H.2, I.6)."
 	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #collect plan: nil
 ]
@@ -65,7 +68,9 @@ Collection >> parallelReduceFixed: aBlock initial: anObject [
 	"Reduce the leaves anObject, then the elements in order, pairwise left to right — an
 	unpaired last element promoted — over a tree independent of the worker count, and answer
 	its root (§12.3; ADR-018 F.6). Inside a transaction each combining invocation is a closed child
-	transaction, established in the tree's left-to-right postorder (§12.5, §20.1; ADR-020 H.1)."
+	transaction, established in the tree's left-to-right postorder (§12.5, §20.1; ADR-020 H.1); a
+	node starts once its two operands are established results, ahead of unrelated earlier nodes
+	within the speculation window (ADR-020 K.4, J.2)."
 	<boundaryBlock: 1 kind: #structured>
 	^ self privateReduce: aBlock initial: anObject structure: #fixedTree plan: nil
 ]
@@ -99,7 +104,9 @@ Collection >> privateParallel: aBlock kind: aSymbol plan: aPlanOrNil [
 	common snapshots, the arguments validated per position, the plan's grants, the result
 	Array, the pid block — then the invocations and the structured join. aSymbol is #collect,
 	#do or #collectTransfer. Inside a transaction the admission founds a family of closed
-	children whose outcomes the join establishes in order (ADR-020 H.2–H.4); #collectTransfer is
+	children whose outcomes the join establishes in order (ADR-020 H.2–H.4), the positions within
+	the speculation window past the earliest unestablished one running ahead as candidates (J.2;
+	a candidate admits an operation of its own only at its turn, H.6); #collectTransfer is
 	refused there (§11.9.6). The primitive takes an Array, or an
 	Interval of small integers, which it enumerates itself (ADR-018 G.5): any other receiver is
 	snapshot into one first, in its do: order (§11.2) — and #do answers the receiver itself, not
@@ -118,7 +125,8 @@ Collection >> privateParallel: aBlock kind: aSymbol plan: aPlanOrNil [
 Collection >> privateReduce: aBlock initial: anObject structure: aSymbol plan: aPlanOrNil [
 	"The reductionRun primitive (ADR-018 F.6): the admission of collectionRun with readiness;
 	aSymbol is #fixedTree or #associative. Inside a transaction its nodes are members of a
-	family, established in postorder (ADR-020 H.1). The primitive takes an Array: any other
+	family, established in postorder, a node ready once its operands are established and it lies
+	within the speculation window (ADR-020 H.1, J.2, K.4). The primitive takes an Array: any other
 	receiver is snapshot into one first, in its do: order."
 	<primitive: #reductionRun>
 	| array |

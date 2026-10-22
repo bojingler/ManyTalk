@@ -325,6 +325,11 @@ pub enum ChildPhase {
     /// The member's contribution was invalid: it restores its entry state and runs the callback
     /// again from the frame (E.1–E.2).
     Reexecute,
+    /// A candidate's witness log passed its bound (ADR-020 F.6's first bullet, J.3; slice
+    /// WS-F4.2): its execution is discarded — the frames above the boundary gone without their
+    /// cleanups, its record rolled back —, and the member waits for its turn (`WaitReason::Turn`)
+    /// and then re-executes as the head, which records no datum.
+    Restart,
     /// The member's outcome is established (or abandoned): it settles.
     Settling,
     /// The transaction is doomed (E.3; slice WS-F4.1): the member's frames above the boundary are

@@ -132,8 +132,9 @@ pub struct RuntimeOptions {
     /// class-side `var` slots and byte and word units (WS-T2.2).
     pub orec_stripes: usize,
     /// `--speculation-window N`: how many positions past a closed-child family's frontier may
-    /// run ahead inside a transaction (ADR-020 J.2), handed to the session's `World`; 0 — every
-    /// member after its predecessors — until WS-F4.2 reads it and makes 16 the default.
+    /// run ahead inside a transaction as candidates (ADR-020 J.2), handed to the session's
+    /// `World`; default `mt_interp::DEFAULT_SPECULATION_WINDOW` (16, the drivers' claim chunk;
+    /// slice WS-F4.2), 0 runs every member after its predecessors (M6a's serial readiness).
     pub speculation_window: u32,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
@@ -155,7 +156,7 @@ impl Default for RuntimeOptions {
             quantum: DEFAULT_QUANTUM,
             secondary_pool: None,
             orec_stripes: mt_authority::StripeTable::DEFAULT_STRIPES,
-            speculation_window: 0,
+            speculation_window: mt_interp::DEFAULT_SPECULATION_WINDOW,
             clock: Clock::Virtual,
         }
     }
@@ -409,7 +410,7 @@ impl Session {
         let stripes = mt_authority::StripeTable::new(options.orec_stripes)
             .unwrap_or_else(|_| mt_authority::StripeTable::default());
         let _ = interp.authority.set_stripes(stripes);
-        // ADR-020 J.2: the speculation window, read by the families from WS-F4.2.
+        // ADR-020 J.2: the speculation window, read at every transactional admission (WS-F4.2).
         interp
             .world
             .set_speculation_window(options.speculation_window);

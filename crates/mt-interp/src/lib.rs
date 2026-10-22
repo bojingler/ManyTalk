@@ -181,6 +181,12 @@ pub use traits::{
 };
 pub use transactions::{Arming, Export, ReservationSite, TxHooks};
 
+/// The default speculation window (ADR-020 J.2; D35, stream default 11; slice WS-F4.2): 16
+/// positions past a family's frontier may run ahead as candidates — the drivers' claim chunk,
+/// [`executor::DRIVER_CHUNK`] —, unless `--speculation-window N` says otherwise; 0 is M6a's
+/// serial readiness, a policy and a debugging aid (§27.5: "limit speculative depth").
+pub const DEFAULT_SPECULATION_WINDOW: u32 = 16;
+
 /// The outcome of one interpreter step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -456,8 +462,9 @@ pub struct World {
     /// ordinary writer's pseudo-attempt). Drawn by WS-T1.1's entry and WS-T1.2's retry.
     next_attempt: AtomicU64,
     /// The speculation window (ADR-020 J.2; `--speculation-window N`): how many positions past a
-    /// family's frontier may run ahead as candidates. Set by the session before anything runs;
-    /// 0 — M6a's serial readiness — until WS-F4.2 makes 16 the default and reads it.
+    /// family's frontier may run ahead as candidates — position `q` is ready once `q ≤ frontier +
+    /// window` —, [`DEFAULT_SPECULATION_WINDOW`] unless the session sets it before anything runs;
+    /// 0 restores M6a's serial readiness. Read at every transactional admission since WS-F4.2.
     speculation_window: AtomicU32,
     /// The families of the live transaction-compatible operations (ADR-020 C.2; slice WS-F4.1),
     /// by operation: what a driver materialising a member reaches its family by, the family being
@@ -644,7 +651,7 @@ impl World {
             sequential: Mutex::new(HashMap::new()),
             sequential_count: AtomicUsize::new(0),
             next_attempt: AtomicU64::new(mt_core::AttemptId::FIRST.0),
-            speculation_window: AtomicU32::new(0),
+            speculation_window: AtomicU32::new(DEFAULT_SPECULATION_WINDOW),
             families: Mutex::new(HashMap::new()),
             family_count: AtomicUsize::new(0),
         };
@@ -669,8 +676,9 @@ impl World {
     }
 
     /// The session's speculation window (ADR-020 J.2): how many positions past a family's
-    /// frontier may run ahead. 0 by default — every member runs as the head, M6a's serial
-    /// readiness — and read by nothing before WS-F4.2.
+    /// frontier may run ahead as candidates, [`DEFAULT_SPECULATION_WINDOW`] by default; 0 runs
+    /// every member as the head, M6a's serial readiness. Read at every transactional admission
+    /// (slice WS-F4.2).
     pub fn speculation_window(&self) -> u32 {
         self.speculation_window.load(Ordering::Relaxed)
     }
@@ -1409,6 +1417,17 @@ impl Interpreter {
     pub fn run_for(&mut self, heap: &mut Heap, process: &mut Process, budget: u32) -> Step {
         self.yield_requested = false;
         let mut left = budget.max(1);
+        // ADR-020 E.3, J.3 (slice WS-F4.2): a family member's poll of its transaction's doom and,
+        // as a candidate, of its turn, once per quantum — the safepoint it reaches anyway —, so
+        // the sends and backward jumps of every loop pay nothing for it.
+        if process.txn.is_some()
+            && let Some(step) = self.poll_member(heap, process)
+        {
+            match step {
+                Step::Continue | Step::ModeSwitch => {}
+                other => return other,
+            }
+        }
         loop {
             let step = if process.txn.is_some() {
                 self.run_mode::<transactions::InAttempt>(heap, process, &mut left)

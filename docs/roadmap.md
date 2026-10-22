@@ -54,7 +54,7 @@ and the production VM must agree on every row.
 | [M3 Actors](#m3-actors) | 3 | M | done (2026-10-18) |
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
-| [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | in progress: design decided (ADR-020, D35); slice M6.0 and the model check WS-T4.0 built (2026-10-22); every slice of round 1 built (WS-C7.1 the last, 2026-10-22) |
+| [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | in progress: design decided (ADR-020, D35); slice M6.0 and the model check WS-T4.0 built (2026-10-22); every slice of round 1 built (WS-C7.1 the last, 2026-10-22); round 2: WS-E7.1, WS-T4.2 and WS-F4.2 (the window, candidates and promotion) built (2026-10-22) |
 | [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | M | planned |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
@@ -1117,6 +1117,18 @@ it, D.2's item 3 failing with J.3's parking rule off, on threads and over 100 se
 per layout in release, with every establishment checked against its entry state, and
 `family_model.rs` holds the datum validation to the model's. The members still run one at a time:
 WS-F4.2 opens the window in the interpreter and calls the promotion at a safepoint.
+Slice WS-F4.2 (2026-10-22) opened the window (ADR-020 J.2–J.5, C.3, D.2, E.3, H.6, K): inside a
+transaction a family's positions up to `--speculation-window` past the frontier (16 by default,
+0 M6a's serial readiness, chained operations serial) are ready, and a member started before its
+predecessors are established runs as a candidate through WS-T4.2's view. At its turn the owner
+sets its flag; the candidate validates at its next quantum's poll — which is also every member's
+doom poll, so heads and outer attempts pay nothing for it — and continues as the head or
+re-executes. A candidate's nested admission and an access a preceding position's grant decides
+park on `#turn` and run again after its promotion. The nine M6b rows' tests run (F-34.3-003, 058,
+064, 078, 138, 139 and R-20.11-01), skipping under a window too small for their order; the tests
+that asserted serial readiness read the window (`RuntimeDiagnostics speculationWindow`), and
+`tx_families`' executor legs run under windows 0 and 16. WS-F4.3's measurements, WS-C7.2's
+examples 24 and 25 and WS-D6.2's gate remain for round 2.
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 

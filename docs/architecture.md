@@ -624,7 +624,8 @@ same compound acceptance, but the owner also allocates one `Process` object per 
 attempt's chunks beside the input snapshot, the result Array and the minimal failure. It freezes its
 redo buffer and read set into the family (P, R_P) and starts the family's read version at its own. The
 transaction's `TxRoot` is created at its first family. The scope record becomes transactional with
-**serial readiness**: position *i* is ready once *i* − 1 is established (window 0, J.1).
+**serial readiness**: position *i* is ready once *i* − 1 is established (window 0, J.1) — since
+WS-F4.2 the window's, below.
 
 A driver materialises a ready position with its preallocated `Process`, under a `ChildBoundary`
 frame below `SafeCallable >> privateCallback:`, and begins the member's own attempt record: a
@@ -646,6 +647,34 @@ A doom (`#familyDoomed`, first writer wins) stops every member: in M6a the membe
 detects it itself, and the others meet it when they hand in, wake or re-execute. The owner then
 abandons the operation, discarding the contributions allocation-free, and retries the whole outer
 attempt. A member that admits an operation is the parent of a nested family.
+
+**Ahead of their turn: candidates, slice WS-F4.2 (ADR-020 J.2–J.5, C.3, D.2, E.3, H.6, K; M6b,
+built 2026-10-22).** The ledger's readiness is the **window's**: position *q* is ready once *q* ≤
+frontier + W and its operands are established results (a reduction keeps its readiness by
+operands), W the session's `--speculation-window` (`World::speculation_window`, default 16, the
+drivers' claim chunk; 0 is M6a's serial readiness, and an operation a sequential lending chains
+keeps it, its members always heads). The ready positions are claimed lowest first, and an
+establishment that brings positions into the window requests drivers for them. A member started
+while a predecessor is unestablished runs as a **candidate**: its mode is decided and published
+in its slot under the slot lock; its reads skip the delta and record their datums (WS-T4.2's view);
+its contribution is validated with D.2's item 2 beside the others at its establishment, a
+contradicted one discarded and re-executed as the head. After each establishment the owner sets
+the turn flag of the frontier's running candidate and wakes it; the candidate validates at its
+next quantum's poll — `tm::validate_promotion` — and continues as the head (`#childPromoted`),
+re-executes as the head, or dooms the transaction, so a candidate spinning on its predecessor's
+write is restarted at its turn; one whose witness log passes its bound (F.6) is discarded at once
+and waits for its turn to re-execute as the head (`ChildPhase::Restart`), which records no datum.
+A candidate's nested admission parks on `#turn`, and so does an
+access whose verdict a preceding position's grant decides: the access mode's `awaits_turn` turns
+that verdict into `AccessFault::Turn` before it reaches the evaluation or the witness, a bytecode
+parks under a `ReExecute { Turn }` frame and a primitive under its `Resend` frame, and the access
+runs again after the promotion under the authority then applicable (J.3). The same quantum poll is
+every member's **doom poll** (E.3's note): a member checks its transaction's doom once per
+quantum, at the start of `Interpreter::run_for`, so the sends and backward jumps of every loop pay
+nothing for it; a doomed member that accepts a cancellation — the owner's abandonment sets the
+operation's word — abandons at that cancellation point instead of unwinding, so none of its cleanups
+runs (`Interpreter::unwind`). A frontier position the derived decision settled before it was claimed
+is passed, so that a later candidate's contribution never waits behind it.
 `parallelCollectTransfer:` and the task scopes stay refused, naming §11.9.6 and §10.6. A plan's
 borrows and allocation leases are transaction-local grants of the transaction, held by the
 invocations and returned by the owner at each member's establishment (WS-A10.2; section 3 and

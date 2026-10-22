@@ -2645,8 +2645,10 @@ fn refuse_plan_without_positions(
 /// allocated by the owner beside the input snapshot, the result Array and the minimal failure, in
 /// the parent attempt's chunks; the parent's redo buffer and read set are frozen into the family
 /// before the acceptance (a failed freeze establishes nothing); after it the record is made
-/// transactional with serial readiness (`Ledger::make_transactional`, M6a's window of zero) and the
-/// family is founded (`Interpreter::found_family`); one driver is requested.
+/// transactional under the session's speculation window (`Ledger::make_transactional`; ADR-020
+/// J.2, slice WS-F4.2: positions 0 to the window ready, a chained operation's serial — M6a's
+/// window of zero) and the family is founded (`Interpreter::found_family`) with the record's
+/// window; as many drivers as the pool has workers for the window's positions are requested.
 #[allow(clippy::too_many_arguments)]
 fn admit_positions(
     interp: &mut Interpreter,
@@ -3067,8 +3069,11 @@ fn admit_positions(
         },
     );
     if let Some(frozen) = frozen {
-        ledger.make_transactional(scope, processes);
-        interp.found_family(process, scope, count, frozen);
+        // ADR-020 J.2 (slice WS-F4.2): the session's window, 0 for a chained operation (H.5).
+        let window = ledger
+            .make_transactional(scope, processes, interp.world.speculation_window())
+            .unwrap_or(0);
+        interp.found_family(process, scope, count, window, frozen);
         // ADR-020 D.3 (slice WS-A10.2): each per-position grant knows its position.
         plans::hold_for_positions(interp, scope, &requests, &lease_indices);
     }
@@ -3201,7 +3206,14 @@ impl Interpreter {
             return Ok(());
         };
         let readiness = creator.invocation.is_some_and(|(s, _)| s == scope);
-        // ADR-020 J.1, K.4 (slice WS-F4.1): a family's positions are ready one at a time.
+        // ADR-020 J.2, K.4 (slices WS-F4.1, WS-F4.2): a family's ready positions are its
+        // window's — the frontier's and up to `window` after it —, as many drivers as its pool has
+        // workers for them.
+        if transactional && !readiness {
+            let window = self.ledger.with_scope(scope, |r| r.window).unwrap_or(0);
+            self.request_family_drivers(scope, window.saturating_add(1));
+            return Ok(());
+        }
         let want = if readiness || transactional {
             1
         } else {

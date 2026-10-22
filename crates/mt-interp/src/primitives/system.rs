@@ -438,6 +438,7 @@ fn string_arg(
             Err(Denied::Retry) => continue,
             Err(Denied::Fault(f)) => return Err(f),
             Err(Denied::Wait(lease)) => return Err(AccessFault::Coordinate(lease)),
+            Err(Denied::Turn) => return Err(AccessFault::Turn),
         }
     }
     Err(AccessFault::Ownership)

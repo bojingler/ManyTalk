@@ -24,6 +24,10 @@
 //! - [`AccessMode::record_verdict`] (ADR-020 D.3; slice WS-A10.1): an authority verdict the
 //!   barrier's slow path took, with its decider, for a closed child's witness. `Plain` records
 //!   nothing.
+//! - [`AccessMode::awaits_turn`] (ADR-020 J.3; slice WS-F4.2): whether the verdict's decider is a
+//!   grant of a position preceding the candidate the attempt runs as, which makes the slow path
+//!   answer [`AccessFault::Turn`] — the candidate waits for its turn — instead of the verdict.
+//!   `Plain` answers `false`.
 //!
 //! Owned reads are the same plain loads in both modes, and the barrier makes them itself.
 //!
@@ -144,6 +148,20 @@ pub trait AccessMode {
     #[inline(always)]
     fn record_verdict(&mut self, entry: VerdictEntry) {
         let _ = entry;
+    }
+
+    /// Whether a verdict decided by `decider` must not reach the evaluation (ADR-020 J.3, D.3;
+    /// D35, question 10; slice WS-F4.2): an attempt's mode answers `true` for a family member
+    /// running as a candidate when `decider` is the grant of a position that precedes it — E_i,
+    /// the authority of its actual entry state, has that grant returned, so the verdict there
+    /// would differ —, and the slow path then answers [`AccessFault::Turn`] instead of the
+    /// verdict, recording nothing: the candidate waits for its turn and executes the access
+    /// again after its promotion. Asked on the slow path only, before the verdict is recorded;
+    /// [`Plain`] answers `false` — this default —, which it inlines away.
+    #[inline(always)]
+    fn awaits_turn(&self, decider: crate::tm::Decider) -> bool {
+        let _ = decider;
+        false
     }
 }
 

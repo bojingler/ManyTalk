@@ -112,14 +112,16 @@ ConformanceOrderedEstablishmentTest class >> earlyFailureMemberAt: anInteger cel
 { #category : #callbacks }
 ConformanceOrderedEstablishmentTest class >> membershipMemberAt: anInteger [
 	"F-34.3-139's callback. C0 is held at #c0Named139. C1 fails at once; C2 succeeds; C3 arrives at
-	#c3Named139 — held there in the second order until C1's failure is established —, yields, and
-	fails."
+	#c3Started139 — which the second order waits for before it releases C0, so that C3 runs ahead
+	of C0's establishment —, then at #c3Named139 — held there in the second order until C1's
+	failure is established —, yields, and fails."
 	ConformanceClosedChildCase memberAt: anInteger.
 	anInteger = 0 ifTrue: [
 		Checkpoint reach: #c0Named139.
 		^ #c0 ].
 	anInteger = 1 ifTrue: [ (ConformanceChildFailure payload: 1) signal: 'C1 fails' ].
 	anInteger = 3 ifTrue: [
+		Checkpoint reach: #c3Started139.
 		Checkpoint reach: #c3Named139.
 		Processor yield.
 		(ConformanceChildFailure payload: 3) signal: 'C3 fails' ].
@@ -141,6 +143,7 @@ ConformanceOrderedEstablishmentTest class >> staleExampleAt: anInteger condition
 		aBoolean ifTrue: [ aCondition at: 1 put: true ].
 		^ #c0 ].
 	anInteger = 2 ifTrue: [
+		Checkpoint reach: #c2Started2011.
 		[ Checkpoint reach: #c2Named2011.
 		  Processor yield.
 		  ConformanceClosedChildCase note: #c2Done2011 ]
@@ -179,7 +182,7 @@ ConformanceOrderedEstablishmentTest >> testAStaleCandidateFailureIsDiscarded [
 	established; C1's witness (flag, false) meets C0's true in the delta, so its candidate failure
 	is discarded and C1 re-executed as the head (#childInvalidated): it reads true and succeeds. No
 	failure is delivered — the parent's handler never runs — and the flag is committed."
-	self skip: 'needs WS-T4.2, WS-F4.2 (ADR-020 S)'.
+	self skipUnlessAhead: 1.
 	ConformanceClosedChildCase named: 'parent003'.
 	flag := self newCell: false.
 	script := ScheduleScript named: #staleCandidateFailure.
@@ -204,7 +207,7 @@ ConformanceOrderedEstablishmentTest >> testAStaleCandidateFailureDisappears [
 	failure and C2's work are complete. C1's failure is discarded at its turn and C1 re-executed;
 	C2 is never cancelled — it ran once and completed —, the aggregate stays empty and no
 	CollectionFailure is signalled."
-	self skip: 'needs WS-T4.2, WS-F4.2 (ADR-020 S)'.
+	self skipUnlessAhead: 2.
 	ConformanceClosedChildCase named: 'parent064'.
 	flag := self newCell: false.
 	script := ScheduleScript named: #staleCandidateDisappears.
@@ -236,9 +239,12 @@ ConformanceOrderedEstablishmentTest >> testACandidateCancellationDeterminesNothi
 	cleanup — the provisional cancellation — finds the writer still waiting, the grant held. Nothing
 	follows from it before C2's establishment: C3's completed success is established, not cancelled
 	— its write is committed —; and only after C2's cancellation is established (the third
-	#childEstablished) does its grant return and the writer write. The aggregate names C1 alone,
+	#childEstablished) does its grant return and the writer write: the third #leaseReturned, which
+	the owner passes as C2's grant returns, comes before the write (the arrival at
+	#childEstablished, the establishment's last effect, may follow the woken writer's write under
+	the parallel executor). The aggregate names C1 alone,
 	the cancellation retained."
-	self skip: 'needs WS-A10.2, WS-T4.2, WS-F4.2 (ADR-020 S)'.
+	self skipUnlessAhead: 3.
 	ConformanceClosedChildCase named: 'parent078'.
 	controls := (1 to: 4) collect: [ :i | SharedStorage managedSize: 1 initial: #entry ].
 	cells := (controls collect: [ :each | each readWrite ]) asArray asReadOnlyCopy.
@@ -275,7 +281,7 @@ ConformanceOrderedEstablishmentTest >> testACandidateCancellationDeterminesNothi
 	self assert: #writer equals: ((cells at: 3) at: 1).
 	self assert: #(#'c2Cleanup078 writerParked true') equals: (self notesBeginningWith: 'c2Cleanup078 ').
 	self assertPassOf: #'c2Cleanup078 writerParked true' occurrence: 1 before: #childEstablished occurrence: 3.
-	self assertPassOf: #childEstablished occurrence: 3 before: #writerWrote078 occurrence: 1
+	self assertPassOf: #leaseReturned occurrence: 3 before: #writerWrote078 occurrence: 1
 ]
 
 { #category : #tests }
@@ -289,7 +295,7 @@ ConformanceOrderedEstablishmentTest >> testACandidateFailureCancelsNoSiblingEarl
 	cell and completes. No cancellation reaches C0 or C2 before C0's establishment — neither
 	ifCurtailed: block ran, and C2's write is committed —, and C1's failure is established after
 	C0's completion: the aggregate names C1 alone."
-	self skip: 'needs WS-T4.2, WS-F4.2 (ADR-020 S)'.
+	self skipUnlessAhead: 2.
 	ConformanceClosedChildCase named: 'parent138'.
 	cell := self newCell: #entry.
 	script := ScheduleScript named: #noEarlySiblingCancellation.
@@ -321,7 +327,7 @@ ConformanceOrderedEstablishmentTest >> testALateFailureJoinsTheAggregateInPositi
 	E.4, H.4): C1 and C3 both fail validly. C0 is held until C1, C2 and C3 have all completed, so C3
 	is finished before C1's failure is established and its own failure is established too: the
 	aggregate holds input positions 2 and 4 — entries 1 and 3, 0-based — in position order."
-	self skip: 'needs WS-T4.2, WS-F4.2 (ADR-020 S)'.
+	self skipUnlessAhead: 3.
 	ConformanceClosedChildCase named: 'parent139a'.
 	script := ScheduleScript named: #membershipWithLateFailure.
 	script checkpoint: #c0Named139 for: 'C0' occurrence: 1.
@@ -342,16 +348,19 @@ ConformanceOrderedEstablishmentTest >> testACancelledLaterFailureLeavesOneEntry 
 	| script var outcome |
 	"§34.3 F-34.3-139, order membershipWithCancelledFailure (§20.12.4: another child may 'accept
 	cancellation before reaching its failure'; ADR-020 E.4, H.4): the same operation, with C3 held
-	before its failure until C1's failure is established (the owner's second #childEstablished):
+	before its failure until C1's failure is established (the owner's second #childEstablished),
+	and C0 held until C3 has started (#c3Started139), so that C3 runs ahead of C0's establishment:
 	the derived decision reaches C3 first and C3 is cancelled, so the aggregate holds input
 	position 2 alone — entry 1 —, the cancellation retained: one schedule, another membership, the
 	same order."
-	self skip: 'needs WS-T4.2, WS-F4.2 (ADR-020 S)'.
+	self skipUnlessAhead: 3.
 	ConformanceClosedChildCase named: 'parent139b'.
 	script := ScheduleScript named: #membershipWithCancelledFailure.
 	script checkpoint: #c0Named139 for: 'C0' occurrence: 1.
 	script checkpoint: #childCompleted for: 'C1' occurrence: 1.
 	script order: #childCompleted before: #c0Named139.
+	script checkpoint: #c3Started139 for: 'C3' occurrence: 1.
+	script order: #c3Started139 before: #c0Named139.
 	script checkpoint: #c3Named139 for: 'C3' occurrence: 1.
 	script checkpoint: #childEstablished for: 'parent139b' occurrence: 2.
 	script order: #childEstablished before: #c3Named139.
@@ -376,7 +385,7 @@ ConformanceOrderedEstablishmentTest >> testTheStaleFailureExample [
 	re-executed reads true and succeeds; C2 completes. No ConditionFailure in any aggregate, no
 	parent handler ran, no cancellation of C2 attributed to the discarded signal (its ifCurtailed:
 	block never ran)."
-	self skip: 'needs WS-T4.2, WS-F4.2 (ADR-020 S)'.
+	self skipUnlessAhead: 1.
 	ConformanceClosedChildCase named: 'parent2011a'.
 	condition := self newCell: false.
 	script := ScheduleScript named: #staleFailureExample.
@@ -399,17 +408,24 @@ ConformanceOrderedEstablishmentTest >> testTheContrastingValidFailure [
 	| condition script var outcome |
 	"§20.11.4's contrasting valid failure, order contrastingValidFailure (ADR-020 F.4, E.4): the same
 	schedule, but C0 establishes success without changing the condition, so C1's candidate failure
-	validates at its turn and is established after C0 — C1 ran once —; only then is C2, held before
-	its work until that establishment, cancelled: its ifCurtailed: block runs after the second
-	#childEstablished. The parent's handler receives the aggregate with ConditionFailure at input
-	position 2 and the cancellation retained."
-	self skip: 'needs WS-T4.2, WS-F4.2 (ADR-020 S)'.
+	validates at its turn and is established after C0 — C1 ran once —; only then is C2, started
+	ahead of C0's establishment (C0 is held until C2 has passed #c2Started2011) and held before its
+	work until that establishment, cancelled: its ifCurtailed: block runs after C0's establishment
+	(the first #childEstablished), at which C1's turn came — its candidate failure, complete before
+	C0 was released, cancelled nothing. The derived decision is taken in the establishment's step,
+	whose last effect is the owner's arrival at #childEstablished (ADR-020 P), so under the parallel
+	executor C2's cleanup may pass before that arrival on another worker. The parent's handler
+	receives the aggregate with ConditionFailure at input position 2 and the cancellation
+	retained."
+	self skipUnlessAhead: 2.
 	ConformanceClosedChildCase named: 'parent2011b'.
 	condition := self newCell: false.
 	script := ScheduleScript named: #contrastingValidFailure.
 	script checkpoint: #c0Named2011 for: 'C0' occurrence: 1.
 	script checkpoint: #childCompleted for: 'C1' occurrence: 1.
 	script order: #childCompleted before: #c0Named2011.
+	script checkpoint: #c2Started2011 for: 'C2' occurrence: 1.
+	script order: #c2Started2011 before: #c0Named2011.
 	script checkpoint: #c2Named2011 for: 'C2' occurrence: 1.
 	script checkpoint: #childEstablished for: 'parent2011b' occurrence: 2.
 	script order: #childEstablished before: #c2Named2011.
@@ -418,6 +434,6 @@ ConformanceOrderedEstablishmentTest >> testTheContrastingValidFailure [
 	self assert: 1 equals: (self arrivalsAt: #handler2011).
 	self assert: #(#'c1Read2011 false') equals: (self notesBeginningWith: 'c1Read2011 ').
 	self assert: 0 equals: (self arrivalsAt: #c2Done2011).
-	self assertPassOf: #childEstablished occurrence: 2 before: #c2Curtailed2011 occurrence: 1.
+	self assertPassOf: #childEstablished occurrence: 1 before: #c2Curtailed2011 occurrence: 1.
 	self deny: (condition at: 1)
 ]

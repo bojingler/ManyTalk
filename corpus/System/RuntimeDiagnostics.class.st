@@ -51,26 +51,30 @@ transaction-local grants the process holds (I.8; a member's per-position grants,
 parent the operation's own), layers the depth of its open atomicNested: layers. The members of a
 closed-child family — the invocations of a parallelCollect:, parallelDo: or reduction inside a
 transaction — are listed too, under their transaction's age, a member whose candidate outcome is
-handed in and waits on #turn for its establishment included: parent the pid of the family's
-parent (the attempt that admitted the operation), position its logical position (0 for the
-first, ADR-020's C0), mode #head or #candidate, member its state — #running, #complete (its
-candidate outcome complete: held at #childCompleted or waiting for its turn), #awaitingTurn (M6b:
-a candidate waiting for its turn before a nested admission or an access), #reexecuting or
-#abandoning (its transaction doomed) —, outcome a complete member's candidate outcome kind
-(#succeeded, #failed, #cancelled, #exhausted), provisional until established (spec 20.12.1),
-when the member settles and is listed no more, and reexecutions its re-executions so far; all six
-nil for an outer attempt. family is nil but in the record of a family's parent, where it is the
-family's read-only entry { owner. positions. frontier. succeeded. failed. cancelled.
+handed in and waits on #turn for its establishment included: parent the pid of the family's parent
+(the attempt that admitted the operation), position its logical position (0 for the first, ADR-020's
+C0), mode #head or #candidate (since WS-F4.2 a member started ahead of its predecessors'
+establishment is a #candidate until its turn, when it is promoted to #head or runs again as the
+head), member its state — #running, #complete (its candidate outcome complete: held at
+#childCompleted or waiting for its turn), #awaitingTurn (M6b: a candidate waiting for its turn
+before a nested admission or an access, or to run again as the head after its witness log passed its
+bound), #reexecuting or #abandoning (its transaction doomed) —, outcome a complete member's
+candidate outcome kind (#succeeded, #failed, #cancelled, #exhausted), provisional until established
+(spec 20.12.1), when the member settles and is listed no more, and reexecutions its re-executions so
+far; all six nil for an outer attempt. family is nil but in the record of a family's parent, where
+it is the family's read-only entry { owner. positions. frontier. succeeded. failed. cancelled.
 invalidations. reexecutions. window. unstarted. doomed }: the owner's pid, the positions, the
-frontier (the positions established so far, in logical order), the established successes,
-failures and cancellations, the invalid contributions discarded and the members' re-executions,
-the window (positions that may run past the frontier, 0 until M6b), the positions not started and
-whether the transaction is doomed — one entry per family, a nested family's in the record of the
-member that admitted it, so the parent pids make the families a tree under their parents'
-attempts. Counts and pids only, never contents, locations or versions; a family is read under its
-own lock or from its atomics. Here and in processes a process's String name is answered as a copy:
-a name set inside an attempt or a member lives in its provisional storage. No lifecycle operation shows a member or a transaction-local grant
-(section 4.16.7; the web tools' diag.attempts and diag.grants show them as diagnostics)."
+frontier (the positions established so far, in logical order), the established successes, failures
+and cancellations, the invalid contributions discarded and the members' re-executions, the window
+(positions that may run past the frontier as candidates: speculationWindow, the session's
+--speculation-window, 16 by default, or 0 for an operation a sequential lending chains; M6b,
+WS-F4.2), the positions not started and whether the transaction is doomed — one entry per family, a
+nested family's in the record of the member that admitted it, so the parent pids make the families a
+tree under their parents' attempts. Counts and pids only, never contents, locations or versions; a
+family is read under its own lock or from its atomics. Here and in processes a process's String name
+is answered as a copy: a name set inside an attempt or a member lives in its provisional storage. No
+lifecycle operation shows a member or a transaction-local grant (section 4.16.7; the web tools'
+diag.attempts and diag.grants show them as diagnostics)."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -122,6 +126,18 @@ RuntimeDiagnostics class >> waitChains [
 	runtime cannot follow (services, sleeps, checkpoints, leases) are marked known: false and end
 	their chain. Diagnostics only: it grants no access to actor contents and resolves nothing."
 	<primitive: #waitChainsSnapshot>
+	self primitiveFailed
+]
+
+{ #category : #transactions }
+RuntimeDiagnostics class >> speculationWindow [
+	"How many positions past a closed-child family's frontier may run ahead of their turn as
+	candidates inside a transaction — the session's manytalk --speculation-window, 16 by default;
+	0 runs every member after its predecessors (ADR-020 J.2; spec 27.5: the runtime may limit
+	speculative depth). A family's entry in attempts repeats it (0 for an operation whose
+	positions a sequential lending chains). An implementation observation, for a test that
+	asserts what a window decides; nothing of an application should depend on it."
+	<primitive: #speculationWindow>
 	self primitiveFailed
 ]
 

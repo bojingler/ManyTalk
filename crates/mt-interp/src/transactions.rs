@@ -771,6 +771,14 @@ impl AccessMode for AttemptAccess<'_> {
             crate::local_grants::record_verdict(attempt, entry);
         }
     }
+
+    /// ADR-020 J.3 (slice WS-F4.2): a candidate's verdict decided by a preceding position's
+    /// grant never reaches its evaluation (`local_grants::awaits_turn`).
+    fn awaits_turn(&self, decider: mt_authority::tm::Decider) -> bool {
+        self.attempt
+            .as_deref()
+            .is_some_and(|attempt| crate::local_grants::awaits_turn(attempt, decider))
+    }
 }
 
 /// The step that began or ended an attempt answers [`Step::ModeSwitch`] where it would have
@@ -1121,7 +1129,8 @@ pub enum MemberState {
     /// `#turn` for its establishment — provisional until established (§20.12.1, F.7).
     Complete,
     /// A running candidate waiting for its turn before a nested admission or an access that a
-    /// preceding position's grant decides (M6b, J.3; `WaitReason::Turn` before its outcome).
+    /// preceding position's grant decides (M6b, J.3; `WaitReason::Turn` before its outcome), or
+    /// to re-execute as the head after its witness log passed its bound (F.6; slice WS-F4.2).
     AwaitingTurn,
     /// Its contribution was discarded at its establishment, or its own read went stale: it
     /// re-executes from its entry state (E.1–E.2).
@@ -1340,8 +1349,9 @@ fn member_phase(process: &Process) -> Option<(ChildPhase, bool)> {
     }
 }
 
-/// The phase of a family member that keeps its place among the attempts without a record
-/// (ADR-020 N.1): handed in and waiting for its establishment, re-executing, or abandoning its
+/// The phase of a family member that keeps its place among the attempts without a record (ADR-020
+/// N.1): handed in and waiting for its establishment, re-executing, waiting for its turn to restart
+/// as the head after its witness log passed its bound (F.6; slice WS-F4.2), or abandoning its
 /// doomed transaction — not settling. `None` for a process with a record and every other one.
 fn member_without_record(process: &Process) -> Option<ChildPhase> {
     if process.attempt.is_some() {
@@ -1349,7 +1359,10 @@ fn member_without_record(process: &Process) -> Option<ChildPhase> {
     }
     match member_phase(process)? {
         (
-            phase @ (ChildPhase::Awaiting | ChildPhase::Reexecute | ChildPhase::Abandoning { .. }),
+            phase @ (ChildPhase::Awaiting
+            | ChildPhase::Reexecute
+            | ChildPhase::Restart
+            | ChildPhase::Abandoning { .. }),
             _,
         ) => Some(phase),
         _ => None,
@@ -1567,6 +1580,11 @@ impl Interpreter {
                         ChildPhase::Awaiting | ChildPhase::Reexecute,
                         Some(SlotView::Reexecute { mode } | SlotView::Running { mode }),
                     ) => (MemberState::Reexecuting, None, mode),
+                    // F.6, J.3 (slice WS-F4.2): a candidate discarded for its exhausted witness
+                    // log, waiting for its turn to re-execute as the head.
+                    (ChildPhase::Restart, Some(SlotView::Running { mode })) => {
+                        (MemberState::AwaitingTurn, None, mode)
+                    }
                     _ => return None,
                 }
             };
@@ -1604,6 +1622,23 @@ impl Interpreter {
         holders.sort_unstable();
         holders
     }
+}
+
+/// `RuntimeDiagnostics class >> speculationWindow` (ADR-020 J.2, N.1; slice WS-F4.2): the
+/// session's speculation window as an Integer — how many positions past a closed-child family's
+/// frontier may run ahead as candidates (`--speculation-window`, default
+/// [`crate::DEFAULT_SPECULATION_WINDOW`]; 0 is M6a's serial readiness) —, which a family's entry
+/// in `attempts` repeats (0 for an operation whose positions a sequential lending chains). An
+/// implementation observation (§31), for a test that asserts what a window decides. Diagnostic.
+pub fn prim_speculation_window(
+    interp: &mut Interpreter,
+    _heap: &mut Heap,
+    _process: &mut Process,
+    _call: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    Ok(PrimResult::Return(small(i64::from(
+        interp.world.speculation_window(),
+    ))))
 }
 
 /// `RuntimeDiagnostics class >> attempts` and `attempts: aLimit` (`attemptsSnapshot`; ADR-019 N,
@@ -2226,12 +2261,11 @@ impl Interpreter {
     ///
     /// **A doomed transaction** (ADR-020 E.3) is not polled here (slice WS-F4.1, a departure from
     /// E.3's "at the places that compare the code epoch"): the load of the root at every send and
-    /// backward jump cost M5's attempts 1.5–2 % in `tx_costs`' loops, and in M6a no member runs
-    /// while another process dooms its transaction — one process of a transaction runs at a time,
-    /// the deepest running member, which detects a doom itself (`Conflict::Doomed` at a read, a
-    /// wait, a code change), while the owners wait in their joins and every member that waits
-    /// meets the doom at its hand-in, its wake or its re-execution (`mt_interp::families`).
-    /// M6b's candidates run beside their heads, and WS-F4.2 gives them a poll.
+    /// backward jump cost M5's attempts 1.5–2 % in `tx_costs`' loops. A member polls the doom — and
+    /// a candidate its turn flag — once per quantum instead, at the start of
+    /// `Interpreter::run_for`, a safepoint every running process reaches anyway
+    /// (`Interpreter::poll_member`; slice WS-F4.2), so that M6b's candidates, which run beside
+    /// their heads, stop within a quantum of a doom another process detected.
     #[inline]
     pub(crate) fn code_changed(&self, process: &Process) -> bool {
         process

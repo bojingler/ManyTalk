@@ -107,6 +107,12 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         transactions::prim_atomic_nested_run,
     ),
+    // ADR-020 J.2, N.1 (slice WS-F4.2): the session's speculation window, a diagnostic.
+    PrimitiveEntry::new(
+        "speculationWindow",
+        E::Diagnostics,
+        transactions::prim_speculation_window,
+    ),
 ];
 
 #[cfg(test)]
@@ -234,7 +240,7 @@ mod tests {
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 226);
+        assert_eq!(entries.len(), 227);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -242,7 +248,7 @@ mod tests {
         assert_eq!(
             classes,
             BTreeMap::from([
-                ("diagnostic", 20),
+                ("diagnostic", 21),
                 ("forbidden", 66),
                 ("transactional", 140),
             ])
@@ -308,6 +314,7 @@ mod tests {
         }
         assert_eq!(class("sharedRegionCreate"), F);
         assert_eq!(class("attemptsSnapshot"), D);
+        assert_eq!(class("speculationWindow"), D);
         let with_second: Vec<&str> = entries
             .iter()
             .filter(|e| e.fun_in_attempt.is_some())

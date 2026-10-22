@@ -577,10 +577,14 @@ The handler inside the transaction recovers, and the commit publishes what callb
 wrote; callback 3's write never becomes visible. Without the handler the transaction aborts, and
 none of it does. A plan's borrows and allocation leases become transaction-local grants, held for
 the transaction and returned at each callback's establishment. `parallelCollectTransfer:` and task
-scopes stay refused inside a transaction (§11.9.6, §10.6). Two things to know: the callbacks run
-one after another in input order today (M6a), and a later callback's failure is established only
-after every earlier callback's outcome, so a transaction-compatible collection gives no early
-failure response for long-running or irregular work (§20.12.3; the class comment of `Collection`).
+scopes stay refused inside a transaction (§11.9.6, §10.6). Two things to know: later callbacks
+run ahead of the earlier ones' establishment as candidates — up to `--speculation-window`
+positions, 16 by default; `--speculation-window 0` runs them one after another in input order —,
+each checked at its turn against what the earlier ones did and run again, invisibly, when that
+contradicts what it read, so the outcome is the one of input order; and a later callback's failure
+is established only after every earlier callback's outcome, so a transaction-compatible collection
+gives no early failure response for long-running or irregular work (§20.12.3; the class comment of
+`Collection`).
 The programming-model examples 4, 15 and 26 ([programming-model/](programming-model/README.md))
 roll back an inserted node and a recursive construction, and show why transaction order is no
 access authority (§20.13); `Kernel-Tests/NestedTransactionTest` and `TransactionalCollectionTest`
@@ -588,9 +592,9 @@ cover the protocol.
 
 ## 10. Not yet available
 
-- Inside a transaction a parallel collection's callbacks run one after another in input order
-  (M6a); running later callbacks ahead of their predecessors' establishment, and the examples 24
-  and 25 that need it, are M6's round 2 (M6b); see [roadmap.md](roadmap.md).
+- The programming-model examples 24 and 25, which show the failure latency and the
+  schedule-dependent failure sets of callbacks run ahead inside a transaction, are still to come
+  with M6's round 2; see [roadmap.md](roadmap.md).
 - Since slice WS-T2.2 a transaction reads and writes `var` class variables and class-side `var`
   slots as it reads and writes a `SharedStorage`'s cells. The web server's listener and the system
   services (`Transcript`, `SystemChangeNotifier`) are actors since M3, the connections stay tasks;

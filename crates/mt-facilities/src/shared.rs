@@ -360,8 +360,10 @@ const SUSPENDED: &str = "a borrow of the shared storage suspends this access";
 /// of the attempt's own transaction alone signals `OwnershipError` (ADR-020 I.1, §20.13: within
 /// the transaction the accepted plan rules). Otherwise the attempt's read or write — a holder's
 /// of a transaction-local exclusive grant through TL2 (I.3). The verdict goes into the attempt's
-/// witness when it is a closed child's (ADR-020 D.3: "every `SharedStorage` verdict"). One load
-/// of `STATE` while nothing is lent.
+/// witness when it is a closed child's (ADR-020 D.3: "every `SharedStorage` verdict"). A
+/// candidate whose verdict a preceding position's grant decides waits for its turn instead,
+/// recording nothing, and the access is issued again after its promotion (ADR-020 J.3; slice
+/// WS-F4.2: `Interpreter::park_for_turn`). One load of `STATE` while nothing is lent.
 fn ordinary_in_attempt<M: transactions::Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -375,6 +377,9 @@ fn ordinary_in_attempt<M: transactions::Mode>(
             .authority
             .read()
             .shared_verdict(&process.authority, storage, op);
+        if mt_interp::local_grants::process_awaits_turn(process, decided.decider) {
+            return Ok(interp.park_for_turn(process));
+        }
         record_shared_verdict(process, storage, op, decided);
         match decided.verdict {
             SharedVerdict::Admitted => {}
@@ -833,6 +838,10 @@ fn await_in_attempt<M: transactions::Mode>(
                     || tables.suspended_by_ancestry(&process.authority, storage, op, &ancestry));
             (decided, at_once)
         };
+        // ADR-020 J.3 (slice WS-F4.2): a candidate's verdict decided by a preceding position.
+        if mt_interp::local_grants::process_awaits_turn(process, decided.decider) {
+            return Ok(interp.park_for_turn(process));
+        }
         record_shared_verdict(process, storage, op, decided);
         let suspended = match decided.verdict {
             SharedVerdict::Admitted => None,
