@@ -17,7 +17,7 @@
 //                                                         newest first; rendered in two groups
 //   diag.grants        {}  → { leases: { total, byKind, byClass, byState, byCoverage, byDepth,
 //                                        maxDepth, records: [{ kind, class, state, holderPid,
-//                                        holderName, depth, coverage }] },
+//                                        holderName, depth, coverage, transaction }] },
 //                              scopes: { total, byKind, byState, unsettled, records: [{ kind,
 //                                        state, ownerPid, ownerName, positions, unsettled,
 //                                        cancelled }] },
@@ -72,6 +72,7 @@ const LEASE_COLUMNS = [
   { key: 'holderPid', title: 'Holder', also: ['holderName'], show: (row) => processLabel(row.holderPid, row.holderName) },
   { key: 'depth', title: 'Depth' },
   { key: 'coverage', title: 'Coverage' },
+  { key: 'transaction', title: 'Transaction' },
 ];
 const SCOPE_COLUMNS = [
   { key: 'kind', title: 'Kind' },
@@ -726,7 +727,7 @@ class MtRegions extends HTMLElement {
     regionsSection.append(this.#regionsCount, this.#regionsList, this.#regionsProblem);
 
     const leasesSection = this.#section('diagnostics', 'Leases', 'diag.grants',
-      'Diagnostics (§31, §4.16.7): what RuntimeDiagnostics leases answers for the whole image — every live lease, borrowed or allocating, with its grant class, state, holder, depth in its lease tree and coverage; counts and pids, never contents. A lease over a shared region\'s subregion or range is listed among the rest: its record does not name the region it covers.');
+      'Diagnostics (§31, §4.16.7): what RuntimeDiagnostics leases answers for the whole image — every live lease, borrowed or allocating, with its grant class, state, holder, depth in its lease tree and coverage; counts and pids, never contents. A lease over a shared region\'s subregion or range is listed among the rest: its record does not name the region it covers. A grant a plan makes inside a transaction is of the class transactionLocal, with the age of its transaction (ADR-020 I.8): it is shown only here and in Provisional attempts, never under lifecycle (§4.16.7).');
     leasesSection.classList.add('mt-leases');
     this.#leasesCount = this.#line('mt-leases-count');
     this.#leasesHost = document.createElement('div');

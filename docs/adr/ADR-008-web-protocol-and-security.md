@@ -594,3 +594,54 @@ transaction-local grant (N.2).
 *Built in slice M6.0 (2026-10-22; ADR-020 "Implementation notes (M6.0)"):* nothing of the protocol. A process's wait kind can be `#turn` (`WaitReason::Turn`), which no
 process enters before WS-F4.1; N.1's fields and the families in the provisional attempts view arrive
 with WS-F4 and WS-E7.1 (`browser_check.py --attempts`' family leg).
+*Built in slice WS-E7.1 (2026-10-22; ADR-020 "Implementation notes (WS-E7.1)"):* N.1's fields in
+`RuntimeDiagnostics attempts`, the families as a tree in `diag.attempts` and `<mt-processes>`,
+`diag.grants`' `transaction`, and `browser_check.py --attempts`' family leg; the notes "M6,
+families in the provisional attempts view" below.
+
+## Implementation notes (M6, families in the provisional attempts view, WS-E7.1, 2026-10-22)
+
+ADR-020 N.2 and S assigned the view to work stream E7. Slice E7.1 builds it over WS-F4.1's
+families and its own N.1 fields of `attemptsSnapshot`, in `corpus/Web-Tools`, `web/` and
+`tools/browser_check.py`; the runtime side is in ADR-020's notes. The protocol keeps its
+operations, and its answers gain fields:
+
+- **`diag.attempts`** answers `{ total, byState, retries, families, members, byMember, attempts }`.
+  Each record is `{ pid, name, retries, state, waitKind, reads, redo, undo, grants, layers, parent,
+  position, mode, member, outcome, reexecutions, family, depth }`. ADR-019 N's eight come first;
+  then the transaction-local grants the process holds and its open `atomicNested:` layers; then a
+  family member's parent pid, position, mode (`head`, `candidate`), state (`running`, `complete`,
+  `awaitingTurn`, `reexecuting`, `abandoning`), candidate outcome and re-executions, `null` for an
+  outer attempt; then the family of a parent's record, `{ owner, positions, frontier, succeeded,
+  failed, cancelled, invalidations, reexecutions, window, unstarted, doomed, members }`, `null`
+  otherwise; and the record's depth in the tree. **Decided here:** the session answers the tree,
+  not only the data for one. The records come in tree order (`ToolSession >> treeOf:`): each
+  record whose parent is not listed, followed by its family's members in position order, depth
+  first. Each family names the pids of its listed members. `limit` cuts that order, so a client
+  needs no second pass and two clients draw the same tree. The family entry is read under
+  `familyFieldNames` and the rest generically, as before: an element a later runtime appends
+  arrives as `field18`.
+- **`diag.grants`** names a lease record's seventh element `transaction`: the age of a
+  transaction-local lease's transaction, `null` for an ordinary lease (ADR-020 I.8; WS-A10.2
+  appended it, `field7` until now). The Regions view gives it a column.
+- **Lifecycle unchanged** (§4.16.7's second treatment): `lifecycle.self` and `lifecycle.regions`
+  show no member and no transaction-local grant. A test holds a family whose operation holds a
+  transaction-local grant of a kept shared region's footprint, and `lifecycle.regions`, asked by
+  the region's manager, lists the ordinary grant alone.
+- **The page.** *Provisional attempts* (badge *diagnostics*) gains **Member**, **Layers** and
+  **Local grants** columns, and draws each family as a row under its parent's row, followed by its
+  members indented one level per family. A member carries a badge for its mode, and a complete
+  member's outcome carries the badge *provisional* (§20.12.1): it is established in logical
+  order, after which the member leaves the list and the family's row counts it. The totals line
+  adds the families and the members by state. There is no new asset path; `web/embed.py` re-embeds
+  the changed files.
+- **Names are copies.** `RuntimeDiagnostics attempts` and `processes` answer a `String` name as a
+  copy. A member names itself inside its own attempt, so the name it set lives in provisional
+  storage (ADR-020's notes, departure 7). The page is unaffected.
+- **The browser check** (`--attempts`, a throw-away server) gains `attempts.families_rendering`, a
+  synthetic tree with a candidate member, and `attempts.families`: a transaction held after its
+  first member's establishment, its second member complete and waiting for its turn with a
+  transaction-local grant, listed from the second tab as a tree and released from that tab's
+  workspace. Before WS-F4.2 every member is the head, so a live candidate's marking is left to M6's
+  final browser checks.
+

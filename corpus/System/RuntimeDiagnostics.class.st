@@ -37,13 +37,40 @@ the web tools' region and lease inspector shows them (diag.grants).
 
 Stage 5 (ADR-019 N): attempts answers the live transactions of the processes the scheduler holds,
 oldest first, at most 1024 of them (attempts: aLimit asks for fewer), one read-only record { pid.
-name. retries. state. waitKind. reads. redo. undo } each: retries the attempts the transaction
+name. retries. state. waitKind. reads. redo. undo ... } each: retries the attempts the transaction
 discarded so far, state #running, #parked, #committing (held before its commit) or #retrying (at
 its retry point between two attempts, no log), waitKind the kind of a parked process's wait or
 nil, and the sizes of the read set, the redo buffer and the undo log — counts and pids, never
 contents, locations or versions. A process another worker runs at that moment (the parallel
 executor) is not listed. Built by WS-T1.3; the web tools' provisional-attempts view (WS-E6)
-reads it."
+reads it.
+
+Stage 6 (ADR-020 N.1; WS-E7.1): each record goes on { ... grants. layers. parent. position. mode.
+member. outcome. reexecutions. family }, the first eight keeping their indices: grants the
+transaction-local grants the process holds (I.8; a member's per-position grants, for a family's
+parent the operation's own), layers the depth of its open atomicNested: layers. The members of a
+closed-child family — the invocations of a parallelCollect:, parallelDo: or reduction inside a
+transaction — are listed too, under their transaction's age, a member whose candidate outcome is
+handed in and waits on #turn for its establishment included: parent the pid of the family's
+parent (the attempt that admitted the operation), position its logical position (0 for the
+first, ADR-020's C0), mode #head or #candidate, member its state — #running, #complete (its
+candidate outcome complete: held at #childCompleted or waiting for its turn), #awaitingTurn (M6b:
+a candidate waiting for its turn before a nested admission or an access), #reexecuting or
+#abandoning (its transaction doomed) —, outcome a complete member's candidate outcome kind
+(#succeeded, #failed, #cancelled, #exhausted), provisional until established (spec 20.12.1),
+when the member settles and is listed no more, and reexecutions its re-executions so far; all six
+nil for an outer attempt. family is nil but in the record of a family's parent, where it is the
+family's read-only entry { owner. positions. frontier. succeeded. failed. cancelled.
+invalidations. reexecutions. window. unstarted. doomed }: the owner's pid, the positions, the
+frontier (the positions established so far, in logical order), the established successes,
+failures and cancellations, the invalid contributions discarded and the members' re-executions,
+the window (positions that may run past the frontier, 0 until M6b), the positions not started and
+whether the transaction is doomed — one entry per family, a nested family's in the record of the
+member that admitted it, so the parent pids make the families a tree under their parents'
+attempts. Counts and pids only, never contents, locations or versions; a family is read under its
+own lock or from its atomics. Here and in processes a process's String name is answered as a copy:
+a name set inside an attempt or a member lives in its provisional storage. No lifecycle operation shows a member or a transaction-local grant
+(section 4.16.7; the web tools' diag.attempts and diag.grants show them as diagnostics)."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -197,13 +224,21 @@ RuntimeDiagnostics class >> scopes [
 
 { #category : #transactions }
 RuntimeDiagnostics class >> attempts [
-	"Diagnostics of the live transactions (spec §31; ADR-019 N): a read-only Array of read-only
-	records { pid. name. retries. state. waitKind. reads. redo. undo }, one per process that runs
-	a transaction, oldest first, at most 1024 — the process's pid and name, the attempts the
-	transaction discarded so far, the state (#running, #parked, #committing, #retrying), the
-	wait kind of a parked process or nil, and the sizes of the read set, the redo buffer and the
-	undo log. Counts and pids only, never contents, locations or versions. The selector and its
-	fields are corpus choices (§31 asks for diagnostics, not this protocol)."
+	"Diagnostics of the live transactions (spec §31; ADR-019 N, ADR-020 N.1): a read-only Array of
+	read-only records { pid. name. retries. state. waitKind. reads. redo. undo. grants. layers.
+	parent. position. mode. member. outcome. reexecutions. family }, one per process that runs a
+	transaction and one per closed-child family member, oldest first by the transaction's age,
+	then by pid, at most 1024 — the process's pid and name, the attempts the transaction discarded
+	so far, the state (#running, #parked, #committing, #retrying), the wait kind of a parked
+	process or nil, the sizes of the read set, the redo buffer and the undo log, the
+	transaction-local grants held, the open atomicNested: layers; a member's parent pid,
+	position, mode (#head, #candidate), state (#running, #complete, #awaitingTurn, #reexecuting,
+	#abandoning), candidate outcome kind (provisional until established) and re-executions, nil
+	for an outer attempt; and in a family's parent's record the family's entry { owner.
+	positions. frontier. succeeded. failed. cancelled. invalidations. reexecutions. window.
+	unstarted. doomed }, nil otherwise (the class comment). Counts and pids only, never contents,
+	locations or versions. The selector and its fields are corpus choices (§31 asks for
+	diagnostics, not this protocol)."
 	<primitive: #attemptsSnapshot>
 	^ self error: 'RuntimeDiagnostics attempts is not available in this runtime (primitive #attemptsSnapshot, ADR-019 N)'
 ]

@@ -104,6 +104,10 @@ the exclusion standing until then; an ordinary lease's return and temporary foot
 refused inside a transaction; the returns at an abandonment before the retry; a sequential
 lending inside a transaction, its regrant waiting out an ordinary waiter and dooming a younger
 holder), and SharedRegionTest's staged lending inside a transaction becomes a lending through a
-collection's plan, granted transaction-locally. Kernel packages never require SUnit; this
+collection's plan, granted transaction-locally. WS-E7.1 adds FamilyDiagnosticsTest (ADR-020 N.1:
+RuntimeDiagnostics attempts over a closed-child family — a member held inside a layer under its
+parent's family entry while the later positions wait, the counts after an establishment, a
+failure and a re-execution, a failed member waiting on #turn provisionally with its per-position
+transaction-local grant). Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

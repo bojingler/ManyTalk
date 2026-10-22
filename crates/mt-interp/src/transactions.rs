@@ -116,7 +116,11 @@
 //! - **Diagnostics** (N; §31): [`prim_attempts_snapshot`] answers `RuntimeDiagnostics attempts`
 //!   from the records and retry points of the processes the scheduler holds ([`attempt_row`]),
 //!   and `RuntimeDiagnostics processes` marks a process that runs a transaction
-//!   ([`in_transaction`]).
+//!   ([`in_transaction`]). Since slice WS-E7.1 (ADR-020 N.1) each record also counts the
+//!   transaction-local grants its process holds and its open layers, names a family member's
+//!   parent, position, mode, state, candidate outcome and re-executions — a member that has
+//!   handed its record in is listed from its family's slot —, and carries in a family's
+//!   parent's record the family's entry, read under the family's slot lock or from its atomics.
 //! - **The fatal end** (B.7): checked against the executors' path — a step answering
 //!   `Step::Error` inside an attempt reaches `Executor::settle` through `end_run`, which rolls the
 //!   attempt back before anything of the outcome is assembled; `settle_from` is entered without
@@ -235,6 +239,9 @@
 //!   over grants ([`RetryWaitHook`]) is WS-A9's in-attempt form's (I.3), which
 //!   `mt_facilities::install` installs since slice WS-A9.2b.
 
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
 use mt_authority::tm::{self, Location, Tx};
 use mt_authority::{AccessFault, AccessMode, ModeFault, Plain, SharedTables};
 use mt_core::layout::{global_binding, process_object, shared_storage_object, well_known_classes};
@@ -243,9 +250,10 @@ use mt_core::{AttemptId, Format, Oop};
 use mt_heap::Heap;
 use mt_ledger::MinimalFailure;
 use mt_process::attempt::{ChunkRanges, EntryCheckpoint, UndoEntry, Undone};
+use mt_process::family::{MemberOutcome, SlotView, TxFamily};
 use mt_process::{
-    AtomicPhase, Attempt, ExitTransfer, FaultCompletion, FrameKind, Layer, Marker, NativeKind,
-    NestedPhase, Pending, Process, RetryWait, Termination, WaitReason,
+    AtomicPhase, Attempt, ChildPhase, ExitTransfer, FaultCompletion, FrameKind, Layer, Marker,
+    MemberMode, NativeKind, NestedPhase, Pending, Process, RetryWait, Termination, WaitReason,
 };
 
 use crate::primitives::{PrimCall, PrimResult};
@@ -1095,16 +1103,122 @@ pub fn prim_after_commit_in_attempt(
 /// `RuntimeDiagnostics attempts: aLimit` asks for another bound, at most this one.
 pub const ATTEMPTS_LIMIT: usize = 1024;
 
-/// One live transaction of a process as `attemptsSnapshot` reports it (ADR-019 N; §31): counts
-/// and pids, never contents, locations or versions — the age orders the rows and is not
-/// answered.
+/// The elements of one `RuntimeDiagnostics attempts` record (ADR-019 N, ADR-020 N.1): ADR-019's
+/// eight, then the transaction-local grants, the layers and the six of a family member, then the
+/// family the attempt is the parent of.
+pub const ATTEMPT_FIELDS: usize = 17;
+
+/// The elements of a family entry (ADR-020 N.1): N.1's nine, then the positions not started and
+/// whether the transaction is doomed.
+pub const FAMILY_FIELDS: usize = 11;
+
+/// The state of a family member as `attemptsSnapshot` reports it (ADR-020 N.1; slice WS-E7.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemberState {
+    /// Its callback runs — or waits on anything but its turn —, its outcome not complete yet.
+    Running,
+    /// Its candidate outcome is complete: held at `#childCompleted`, or handed in and waiting on
+    /// `#turn` for its establishment — provisional until established (§20.12.1, F.7).
+    Complete,
+    /// A running candidate waiting for its turn before a nested admission or an access that a
+    /// preceding position's grant decides (M6b, J.3; `WaitReason::Turn` before its outcome).
+    AwaitingTurn,
+    /// Its contribution was discarded at its establishment, or its own read went stale: it
+    /// re-executes from its entry state (E.1–E.2).
+    Reexecuting,
+    /// Its transaction is doomed: it discards what it still holds and settles abandoned (E.3).
+    /// Beyond N.1's four states (slice WS-E7.1).
+    Abandoning,
+}
+
+impl MemberState {
+    /// The Symbol's name: `running`, `complete`, `awaitingTurn`, `reexecuting`, `abandoning`.
+    pub fn name(self) -> &'static str {
+        match self {
+            MemberState::Running => "running",
+            MemberState::Complete => "complete",
+            MemberState::AwaitingTurn => "awaitingTurn",
+            MemberState::Reexecuting => "reexecuting",
+            MemberState::Abandoning => "abandoning",
+        }
+    }
+}
+
+/// The name of a candidate outcome's kind (ADR-020 N.1, D.4).
+fn outcome_name(outcome: MemberOutcome) -> &'static str {
+    match outcome {
+        MemberOutcome::Succeeded => "succeeded",
+        MemberOutcome::Failed => "failed",
+        MemberOutcome::Cancelled => "cancelled",
+        MemberOutcome::Exhausted => "exhausted",
+    }
+}
+
+/// The name of a member's mode (ADR-020 N.1, C.3).
+fn mode_name(mode: MemberMode) -> &'static str {
+    match mode {
+        MemberMode::Head => "head",
+        MemberMode::Candidate => "candidate",
+    }
+}
+
+/// A family member's part of its `attemptsSnapshot` record (ADR-020 N.1): counts and pids only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemberRow {
+    /// The parent's pid: the process whose attempt admitted the operation, its owner.
+    pub parent: u64,
+    /// The member's position in the operation's logical order, 0 for the first (ADR-020's C0).
+    pub position: u32,
+    /// Head or candidate.
+    pub mode: MemberMode,
+    /// Its state.
+    pub state: MemberState,
+    /// A complete member's candidate outcome kind; `None` otherwise, and while the owner
+    /// establishes it.
+    pub outcome: Option<MemberOutcome>,
+    /// Its re-executions so far.
+    pub reexecutions: u32,
+}
+
+/// One family as the record of its parent's attempt carries it (ADR-020 N.1): counts and pids
+/// only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FamilyRow {
+    /// The owner's pid: the parent's.
+    pub owner: u64,
+    /// The operation's positions.
+    pub positions: u32,
+    /// The frontier: the positions established so far.
+    pub frontier: u32,
+    /// Established successes.
+    pub succeeded: u32,
+    /// Established failures.
+    pub failed: u32,
+    /// Established cancellations.
+    pub cancelled: u32,
+    /// Invalid contributions the owner discarded.
+    pub invalidations: u32,
+    /// Re-executions of its members.
+    pub reexecutions: u32,
+    /// The window (J.2): how many positions past the frontier may run; 0 in M6a.
+    pub window: u32,
+    /// Positions not started.
+    pub unstarted: u32,
+    /// Whether the transaction is doomed (E.3).
+    pub doomed: bool,
+}
+
+/// One live transaction of a process as `attemptsSnapshot` reports it (ADR-019 N, ADR-020 N.1;
+/// §31): counts and pids, never contents, locations or versions — the age orders the rows and is
+/// not answered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AttemptRow {
     /// The process's pid.
     pub pid: u64,
     /// The `Process` object's `NAME` slot, or `nil`.
     pub name: Oop,
-    /// The transaction's age (A.1): the first attempt's id; smaller is older.
+    /// The transaction's age (A.1): the first attempt's id; smaller is older. A member's is its
+    /// transaction's.
     pub age: u64,
     /// The attempts before the running one, or, at a retry point, before the next one.
     pub retries: u32,
@@ -1118,6 +1232,38 @@ pub struct AttemptRow {
     pub redo: usize,
     /// Undo entries (C.2, C.3).
     pub undo: usize,
+    /// The transaction-local grants the process holds (ADR-019 N's "from M6", ADR-020 N.1, I.8):
+    /// the live leases of class `TransactionLocal`, active or returning, whose holder it is — a
+    /// member's per-position grants; for a family's parent, the operation's own.
+    pub grants: usize,
+    /// The depth of the open `atomicNested:` layers (ADR-020 N.1, B.2).
+    pub layers: usize,
+    /// A family member's part (N.1); `None` for an outer attempt.
+    pub member: Option<MemberRow>,
+    /// The family the attempt is the parent of (N.1), whose members' records name this pid as
+    /// their parent: the tree of the provisional-attempts view (N.2); `None` outside one.
+    pub family: Option<FamilyRow>,
+}
+
+impl AttemptRow {
+    /// A row of `pid` with nothing counted yet.
+    fn of(pid: u64, age: u64, retries: u32, state: &'static str) -> AttemptRow {
+        AttemptRow {
+            pid,
+            name: Oop::NULL,
+            age,
+            retries,
+            state,
+            wait: None,
+            reads: 0,
+            redo: 0,
+            undo: 0,
+            grants: 0,
+            layers: 0,
+            member: None,
+            family: None,
+        }
+    }
 }
 
 /// The transaction `process` runs, if any (ADR-019 N), for a process in its slot whose scheduling
@@ -1126,7 +1272,9 @@ pub struct AttemptRow {
 /// `running` — or at its retry point between two attempts (`retrying`: the boundary frame on top
 /// in its `Retry` phase, which carries the transaction's age and its retries; no record, so no
 /// log). `None` outside a transaction, the `afterCommit:` blocks and the holds after a commit or
-/// a rollback included.
+/// a rollback included — and for a family member whose record is handed in, which only the
+/// snapshot lists (from its family's slot, ADR-020 N.1). The row's member and family parts are the
+/// snapshot's to fill.
 pub fn attempt_row(process: &Process, waiting: bool) -> Option<AttemptRow> {
     let wait = if waiting {
         process.wait_edge.map(WaitReason::kind)
@@ -1150,52 +1298,340 @@ pub fn attempt_row(process: &Process, waiting: bool) -> Option<AttemptRow> {
             "running"
         };
         return Some(AttemptRow {
-            pid: process.pid,
-            name: Oop::NULL,
-            age: attempt.age.0,
-            retries: attempt.retries,
-            state,
             wait,
             reads: attempt.reads.len(),
             redo: attempt.redo.len(),
             undo: attempt.undo.len(),
+            layers: attempt.layers.len(),
+            ..AttemptRow::of(process.pid, attempt.age.0, attempt.retries, state)
         });
     }
     match process.frames.last().map(|frame| frame.kind) {
         Some(FrameKind::Native(NativeKind::AtomicBoundary {
             phase: AtomicPhase::Retry { age, retries, .. },
         })) => Some(AttemptRow {
-            pid: process.pid,
-            name: Oop::NULL,
-            age: age.0,
-            retries,
-            state: "retrying",
             wait,
-            reads: 0,
-            redo: 0,
-            undo: 0,
+            ..AttemptRow::of(process.pid, age.0, retries, "retrying")
         }),
         _ => None,
     }
 }
 
-/// Whether `process` runs a transaction — inside an attempt or at its retry point — as
-/// `RuntimeDiagnostics processes` marks it (ADR-019 N) and `attempts` lists it.
+/// A family member's `ChildBoundary` frame (ADR-020 B.3, N.1): its phase, and whether the frame
+/// is still the member's abort boundary — its outcome not complete yet. The record's boundary
+/// while the member has its record; once it is handed in, the frame itself, on top. `None` for
+/// every other process.
+fn member_phase(process: &Process) -> Option<(ChildPhase, bool)> {
+    let index = match process.attempt.as_deref() {
+        Some(attempt) => {
+            attempt.member.as_ref()?;
+            process.live_index(attempt.boundary)?
+        }
+        None => {
+            process.invocation?;
+            process.frames.len().checked_sub(1)?
+        }
+    };
+    match process.frames[index].kind {
+        FrameKind::Native(NativeKind::ChildBoundary { phase }) => {
+            Some((phase, process.frames[index].marker == Marker::AbortBoundary))
+        }
+        _ => None,
+    }
+}
+
+/// The phase of a family member that keeps its place among the attempts without a record
+/// (ADR-020 N.1): handed in and waiting for its establishment, re-executing, or abandoning its
+/// doomed transaction — not settling. `None` for a process with a record and every other one.
+fn member_without_record(process: &Process) -> Option<ChildPhase> {
+    if process.attempt.is_some() {
+        return None;
+    }
+    match member_phase(process)? {
+        (
+            phase @ (ChildPhase::Awaiting | ChildPhase::Reexecute | ChildPhase::Abandoning { .. }),
+            _,
+        ) => Some(phase),
+        _ => None,
+    }
+}
+
+/// Whether `process` runs a transaction — inside an attempt or at its retry point, or as a family
+/// member whose candidate outcome waits for its establishment, which re-executes or which
+/// abandons — as `RuntimeDiagnostics processes` marks it (ADR-019 N) and `attempts` lists it
+/// (ADR-020 N.1). A member whose outcome has just been established is marked until it settles,
+/// a step later, and no longer listed.
 pub fn in_transaction(process: &Process) -> bool {
-    attempt_row(process, false).is_some()
+    attempt_row(process, false).is_some() || member_without_record(process).is_some()
+}
+
+/// What the snapshot reads of a family member in its slot (ADR-020 N.1).
+struct MemberProbe {
+    /// Its family through its record's link; `None` once the record is handed in, when the
+    /// world's family map answers it by `scope`.
+    family: Option<Arc<TxFamily>>,
+    /// The operation it is an invocation of.
+    scope: Option<mt_core::ScopeIdx>,
+    /// Its position.
+    position: u32,
+    /// Its record's mode, if it has its record.
+    mode: Option<MemberMode>,
+    /// Its boundary's phase.
+    phase: ChildPhase,
+    /// Whether its boundary is still its abort boundary (its outcome not complete).
+    open: bool,
+    /// Whether it has its record.
+    record: bool,
+    /// Whether it waits for its turn (`#turn`).
+    turn: bool,
+}
+
+/// What the snapshot reads of one process in its slot (ADR-019 N, ADR-020 N.1): its row, and the
+/// families it reaches — its own as a member, the one whose parent it is — as `Arc`s, read under
+/// their own locks afterwards, never under the scheduler's slot lock. Allocation-free.
+struct Probe {
+    row: AttemptRow,
+    member: Option<MemberProbe>,
+    operation: Option<Arc<TxFamily>>,
+}
+
+/// The probe of `process` (see [`Probe`]); `None` when it runs no transaction.
+fn probe(process: &Process, waiting: bool) -> Option<Probe> {
+    let turn = waiting && matches!(process.wait_edge, Some(WaitReason::Turn(_)));
+    if let Some(row) = attempt_row(process, waiting) {
+        let attempt = process.attempt.as_deref();
+        let member = attempt
+            .and_then(|attempt| attempt.member.as_ref())
+            .map(|link| {
+                let (phase, open) = member_phase(process).unwrap_or((ChildPhase::Body, true));
+                MemberProbe {
+                    family: Some(Arc::clone(&link.family)),
+                    scope: None,
+                    position: link.position,
+                    mode: Some(link.mode),
+                    phase,
+                    open,
+                    record: true,
+                    turn,
+                }
+            });
+        return Some(Probe {
+            row,
+            member,
+            operation: attempt.and_then(|attempt| attempt.operation.clone()),
+        });
+    }
+    let phase = member_without_record(process)?;
+    let (scope, position) = process.invocation?;
+    let wait = if waiting {
+        process.wait_edge.map(WaitReason::kind)
+    } else {
+        None
+    };
+    Some(Probe {
+        row: AttemptRow {
+            wait,
+            ..AttemptRow::of(
+                process.pid,
+                0,
+                0,
+                if waiting { "parked" } else { "running" },
+            )
+        },
+        member: Some(MemberProbe {
+            family: None,
+            scope: Some(scope),
+            position,
+            mode: None,
+            phase,
+            open: false,
+            record: false,
+            turn,
+        }),
+        operation: None,
+    })
+}
+
+/// The bytes of a process's name that a diagnostic record answers as a copy of its own
+/// (ADR-019 N, ADR-020 N.1; slice WS-E7.1): a `String` — a name set inside an attempt lives in
+/// that attempt's chunks, a family member's in its member's, so an answer holding the name itself
+/// would keep a reference into provisional state, which a discard of the attempt or of the
+/// member's contribution leaves dangling (the collector clears it, and B.7's debug check fails).
+/// `None` for anything else — a `Symbol`, interned outside every attempt, `nil` —, answered as it
+/// is. `RuntimeDiagnostics processes` reads its names through it too.
+pub(crate) fn diagnostic_name_copy(
+    interp: &Interpreter,
+    heap: &Heap,
+    name: Oop,
+) -> Option<Vec<u8>> {
+    (name.is_reference()
+        && interp.is_instance_of_well_known(heap, name, well_known_classes::STRING))
+    .then(|| heap.bytes(name).to_vec())
+}
+
+/// The candidate outcome a member's exit transfer completes with (ADR-020 D.1, F.1, F.3).
+fn outcome_of(transfer: ExitTransfer) -> Option<MemberOutcome> {
+    match transfer {
+        ExitTransfer::Normal => Some(MemberOutcome::Succeeded),
+        ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(_))) => {
+            Some(MemberOutcome::Failed)
+        }
+        ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled)) => {
+            Some(MemberOutcome::Cancelled)
+        }
+        ExitTransfer::Pending(_) => None,
+    }
+}
+
+/// The entry of `family` in its parent's record (ADR-020 N.1): its slots counted under the slot
+/// lock, the rest read from atomics.
+fn family_row(family: &TxFamily) -> FamilyRow {
+    let census = family.census();
+    FamilyRow {
+        owner: family.parent.0,
+        positions: family.positions,
+        frontier: family.frontier.load(Ordering::Acquire),
+        succeeded: census.succeeded,
+        failed: census.failed,
+        cancelled: census.cancelled,
+        invalidations: family.invalidations.load(Ordering::Relaxed),
+        reexecutions: family.total_reexecutions(),
+        window: family.window,
+        unstarted: census.unstarted,
+        doomed: family.root.is_doomed(),
+    }
+}
+
+impl Interpreter {
+    /// The row of a probe (ADR-020 N.1): a member's part from its record and its family's slot —
+    /// read under the slot lock —, its parent's family entry; `None` for a member whose outcome
+    /// is established (it settles) or whose family is gone.
+    fn resolve_probe(&self, probe: Probe) -> Option<AttemptRow> {
+        let Probe {
+            mut row,
+            member,
+            operation,
+        } = probe;
+        if let Some(member) = member {
+            let family = member
+                .family
+                .or_else(|| member.scope.and_then(|scope| self.world.family(scope)))?;
+            let (state, outcome, mode) = if member.record {
+                let mode = member.mode.unwrap_or(MemberMode::Head);
+                match member.phase {
+                    ChildPhase::Exit { transfer } if !member.open => {
+                        (MemberState::Complete, outcome_of(transfer), mode)
+                    }
+                    ChildPhase::Reexecute => (MemberState::Reexecuting, None, mode),
+                    ChildPhase::Abandoning { .. } => (MemberState::Abandoning, None, mode),
+                    _ if member.turn => (MemberState::AwaitingTurn, None, mode),
+                    _ => (MemberState::Running, None, mode),
+                }
+            } else {
+                row.age = family.root.age.0;
+                match (member.phase, family.slot_view(member.position)) {
+                    (
+                        ChildPhase::Abandoning { .. },
+                        Some(
+                            SlotView::Running { mode }
+                            | SlotView::Complete { mode, .. }
+                            | SlotView::Reexecute { mode },
+                        ),
+                    ) => (MemberState::Abandoning, None, mode),
+                    (ChildPhase::Abandoning { .. }, _) => {
+                        (MemberState::Abandoning, None, MemberMode::Head)
+                    }
+                    (
+                        ChildPhase::Awaiting,
+                        Some(SlotView::Complete {
+                            mode,
+                            outcome,
+                            reads,
+                            redo,
+                            undo,
+                            layers,
+                        }),
+                    ) => {
+                        row.reads = reads;
+                        row.redo = redo;
+                        row.undo = undo;
+                        row.layers = layers;
+                        (MemberState::Complete, Some(outcome), mode)
+                    }
+                    // The owner has taken the contribution and establishes it right now (the
+                    // parallel executor): complete, its kind no longer in the slot.
+                    (ChildPhase::Awaiting, Some(SlotView::Running { mode })) => {
+                        (MemberState::Complete, None, mode)
+                    }
+                    (
+                        ChildPhase::Awaiting | ChildPhase::Reexecute,
+                        Some(SlotView::Reexecute { mode } | SlotView::Running { mode }),
+                    ) => (MemberState::Reexecuting, None, mode),
+                    _ => return None,
+                }
+            };
+            row.member = Some(MemberRow {
+                parent: family.parent.0,
+                position: member.position,
+                mode,
+                state,
+                outcome,
+                reexecutions: family.reexecutions_of(member.position),
+            });
+        }
+        if let Some(family) = operation {
+            row.family = Some(family_row(&family));
+        }
+        Some(row)
+    }
+
+    /// The holders' pids of the live transaction-local leases, active or returning, sorted
+    /// (ADR-020 N.1, I.8): what each row's `grants` counts.
+    fn local_grant_holders(&self) -> Vec<u64> {
+        let mut holders: Vec<u64> = self
+            .ledger
+            .live_leases()
+            .into_iter()
+            .filter(|(_, info)| {
+                matches!(info.class, mt_ledger::GrantClass::TransactionLocal(_))
+                    && matches!(
+                        info.state,
+                        mt_ledger::LeaseState::Active | mt_ledger::LeaseState::Returning
+                    )
+            })
+            .map(|(_, info)| info.holder_pid.0)
+            .collect();
+        holders.sort_unstable();
+        holders
+    }
 }
 
 /// `RuntimeDiagnostics class >> attempts` and `attempts: aLimit` (`attemptsSnapshot`; ADR-019 N,
-/// §31; WS-T1.3): a read-only Array of read-only records `{ pid. name. retries. state.
-/// waitKind. reads. redo. undo }`, one per live transaction of a process the scheduler holds
-/// ([`attempt_row`]), the calling process's own included, oldest first by the transaction's age
-/// — at most [`ATTEMPTS_LIMIT`] records, or `aLimit` (a positive SmallInteger up to that bound;
-/// anything else fails into the body). `state` is `#running`, `#parked`, `#committing` or
-/// `#retrying`, `waitKind` the kind of a parked process's wait or `nil`, the last three the
-/// sizes of the read set, the redo buffer and the undo log. A process another worker runs at
-/// the moment of the snapshot (the parallel executor) is out of its slot and not listed: its
-/// record is that worker's until the run ends. Counts and pids, never contents, locations or
-/// versions. Diagnostic: it runs inside an attempt and is not rolled back (H.2).
+/// ADR-020 N.1, §31; WS-T1.3, WS-E7.1): a read-only Array of read-only records `{ pid. name.
+/// retries. state. waitKind. reads. redo. undo. grants. layers. parent. position. mode. member.
+/// outcome. reexecutions. family }`, one per live transaction of a process the scheduler holds
+/// ([`attempt_row`]) — the calling process's own included — and one per family member that has
+/// handed its record in and waits for its establishment, re-executes or abandons, oldest first
+/// by the transaction's age, then by pid — at most [`ATTEMPTS_LIMIT`] records, or `aLimit` (a
+/// positive SmallInteger up to that bound; anything else fails into the body). `state` is
+/// `#running`, `#parked`, `#committing` or `#retrying`, `waitKind` the kind of a parked process's
+/// wait or `nil`, then the sizes of the read set, the redo buffer and the undo log, the
+/// transaction-local grants the process holds and the depth of its open `atomicNested:` layers.
+/// A family member's record names its `parent`'s pid, its `position` (0 for the first), its
+/// `mode` (`#head`, `#candidate`), its state as a `member` (`#running`, `#complete`,
+/// `#awaitingTurn`, `#reexecuting`, `#abandoning`), a complete member's candidate `outcome`
+/// (`#succeeded`, `#failed`, `#cancelled`, `#exhausted`) — provisional until established, when
+/// the member settles and leaves the list — and its `reexecutions`; all six `nil` for an outer
+/// attempt. The parent of a family carries its entry, a read-only `{ owner. positions. frontier.
+/// succeeded. failed. cancelled. invalidations. reexecutions. window. unstarted. doomed }`, `nil`
+/// otherwise: the established successes, failures and cancellations so far, the invalid
+/// contributions discarded, the members' re-executions, the window, the positions not started
+/// and whether the transaction is doomed. A process another worker runs at the moment of the
+/// snapshot (the parallel executor) is out of its slot and not listed: its record is that
+/// worker's until the run ends. Counts and pids, never contents, locations or versions; each
+/// family is read under its own slot lock or from its atomics, after the scheduler's lock, and
+/// nothing is added to a family's hot path. Diagnostic: it runs inside an attempt and is not
+/// rolled back (H.2).
 pub fn prim_attempts_snapshot(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1210,25 +1646,37 @@ pub fn prim_attempts_snapshot(
         },
         _ => return Ok(PrimResult::Fail),
     };
-    let mut rows: Vec<AttemptRow> = attempt_row(process, false).into_iter().collect();
+    let mut probes: Vec<Probe> = probe(process, false).into_iter().collect();
     for info in interp.sched.snapshot() {
         if info.pid.0 == process.pid {
             continue;
         }
         let waiting = info.state == mt_sched::SlotState::Waiting;
-        if let Some(Some(row)) = interp
-            .sched
-            .with_process(info.pid, |p| attempt_row(p, waiting))
-        {
-            rows.push(row);
+        if let Some(Some(found)) = interp.sched.with_process(info.pid, |p| probe(p, waiting)) {
+            probes.push(found);
         }
     }
+    // The families under their own locks, the scheduler's released; no `Arc` outlives this.
+    let mut rows: Vec<AttemptRow> = probes
+        .into_iter()
+        .filter_map(|probe| interp.resolve_probe(probe))
+        .collect();
     rows.sort_by_key(|row| (row.age, row.pid));
     rows.truncate(limit);
-    // The names, read before anything is allocated and rooted in the scratch holder.
+    if !rows.is_empty() {
+        let holders = interp.local_grant_holders();
+        for row in &mut rows {
+            let first = holders.partition_point(|pid| *pid < row.pid);
+            let after = holders.partition_point(|pid| *pid <= row.pid);
+            row.grants = after - first;
+        }
+    }
+    // The names, read before anything is allocated: a String's bytes are kept for a copy
+    // ([`diagnostic_name_copy`]), anything else is rooted in the scratch holder as it is.
     let nil = interp.nil;
     let mark = interp.scratch.len();
-    for row in &rows {
+    let mut copies: Vec<(usize, Vec<u8>)> = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
         let object = if row.pid == process.pid {
             process.object
         } else {
@@ -1242,38 +1690,93 @@ pub fn prim_attempts_snapshot(
         } else {
             nil
         };
-        interp.scratch.push(name);
+        match diagnostic_name_copy(interp, heap, name) {
+            Some(bytes) => {
+                copies.push((i, bytes));
+                interp.scratch.push(nil);
+            }
+            None => interp.scratch.push(name),
+        }
     }
     let built = (|| -> Result<Oop, VmError> {
+        for (i, bytes) in &copies {
+            let copy = interp.new_byte_value(heap, process, well_known_classes::STRING, bytes)?;
+            interp.scratch[mark + i] = copy;
+        }
         let outer = interp.new_array(heap, process, rows.len())?;
         interp.scratch.push(outer);
         let outer_slot = mark + rows.len();
         for (i, row) in rows.iter().enumerate() {
-            let state = interp.intern(heap, process, row.state.as_bytes())?;
-            interp.scratch.push(state);
-            let wait = match row.wait {
-                Some(kind) => interp.intern(heap, process, kind.as_bytes())?,
-                None => interp.nil,
-            };
-            interp.scratch.push(wait);
-            let record = interp.new_array(heap, process, 8)?;
-            let wait = interp.scratch.pop().expect("pushed above");
-            let state = interp.scratch.pop().expect("pushed above");
+            let base = interp.scratch.len();
+            // The family entry first, numbers and a Boolean stored right after its allocation.
+            match &row.family {
+                Some(family) => {
+                    let entry = interp.new_array(heap, process, FAMILY_FIELDS)?;
+                    let values = [
+                        small(family.owner as i64),
+                        small(i64::from(family.positions)),
+                        small(i64::from(family.frontier)),
+                        small(i64::from(family.succeeded)),
+                        small(i64::from(family.failed)),
+                        small(i64::from(family.cancelled)),
+                        small(i64::from(family.invalidations)),
+                        small(i64::from(family.reexecutions)),
+                        small(i64::from(family.window)),
+                        small(i64::from(family.unstarted)),
+                        interp.boolean(family.doomed),
+                    ];
+                    for (slot, value) in values.into_iter().enumerate() {
+                        crate::runtime::rt_set_slot(heap, entry, slot, value)?;
+                    }
+                    heap.set_tag(entry, mt_core::Tag::VALUE);
+                    interp.scratch.push(entry);
+                }
+                None => interp.scratch.push(interp.nil),
+            }
+            // The Symbols, each interned at a GC point and rooted in the scratch holder.
+            let member = row.member;
+            for text in [
+                Some(row.state),
+                row.wait,
+                member.map(|m| mode_name(m.mode)),
+                member.map(|m| m.state.name()),
+                member.and_then(|m| m.outcome).map(outcome_name),
+            ] {
+                let symbol = match text {
+                    Some(text) => interp.intern(heap, process, text.as_bytes())?,
+                    None => interp.nil,
+                };
+                interp.scratch.push(symbol);
+            }
+            let record = interp.new_array(heap, process, ATTEMPT_FIELDS)?;
+            // Read afresh: the allocations above are GC points and `nil` moves with the heap.
+            let nil = interp.nil;
+            let held = |k: usize| interp.scratch[base + k];
             let values = [
                 small(row.pid as i64),
                 interp.scratch[mark + i],
                 small(i64::from(row.retries)),
-                state,
-                wait,
+                held(1),
+                held(2),
                 small(row.reads as i64),
                 small(row.redo as i64),
                 small(row.undo as i64),
+                small(row.grants as i64),
+                small(row.layers as i64),
+                member.map_or(nil, |m| small(m.parent as i64)),
+                member.map_or(nil, |m| small(i64::from(m.position))),
+                held(3),
+                held(4),
+                held(5),
+                member.map_or(nil, |m| small(i64::from(m.reexecutions))),
+                held(0),
             ];
             for (slot, value) in values.into_iter().enumerate() {
                 crate::runtime::rt_set_slot(heap, record, slot, value)?;
             }
             heap.set_tag(record, mt_core::Tag::VALUE);
             crate::runtime::rt_set_slot(heap, interp.scratch[outer_slot], i, record)?;
+            interp.scratch.truncate(base);
         }
         let outer = interp.scratch[outer_slot];
         heap.set_tag(outer, mt_core::Tag::VALUE);

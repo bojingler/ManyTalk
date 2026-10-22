@@ -949,6 +949,8 @@ impl Interpreter {
                 "the session's attempt ids are spent (ADR-019 A.1)",
             ));
         };
+        // ADR-020 N.1 (slice WS-E7.1): the diagnostics' count of the member's re-executions.
+        family.note_reexecution(position);
         let frame = process.frames[index];
         process.drop_frames_above(index);
         process.stack.truncate(frame.operand_base());
@@ -1499,6 +1501,8 @@ impl Interpreter {
         {
             *slot = Slot::Reexecute(record);
         }
+        // ADR-020 N.1 (slice WS-E7.1): the diagnostics' count of invalidations.
+        family.note_invalidation();
         self.ledger.invalidate_position(scope, position);
         if let Some(pid) = self.member_pid(scope, position) {
             self.sched.wake(pid);

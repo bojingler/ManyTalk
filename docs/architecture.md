@@ -798,6 +798,18 @@ them under *Provisional attempts*, marks the processes of `diag.processes` that 
 words a waiting shared-storage access in the wait chains with the processes' names, highlighting
 a cycle through it. No `lifecycle.*` operation shows an attempt.
 
+**Families in the provisional-attempts view (WS-E7.1; ADR-020 N, ADR-008).** `RuntimeDiagnostics
+attempts` lists the members of a closed-child family beside the transactions: a member that runs,
+one whose candidate outcome is handed in and waits on `#turn` (read from its family's slot), and
+one that re-executes or abandons. A member names its parent's pid, its position, mode, state,
+candidate outcome and re-executions. The record of a family's parent carries the family's entry,
+counted under the family's slot lock and from its atomics; `TxFamily` keeps the invalidations and
+each position's re-executions for it, off every hot path. Every record also counts its process's
+transaction-local grants, by holder, from the ledger's live leases, and its open layers.
+`diag.attempts` answers the records as a tree, which the Processes view draws, a candidate
+outcome marked provisional until established (§20.12.1). Both selectors answer a process's
+`String` name as a copy, so that no snapshot reaches into a discarded attempt's chunks.
+
 **WS-C6.1 (ADR-019 H.3, Q.1, built 2026-10-21).** The corpus adopts transactions where a kernel
 structure updates several cells, with no runtime change. `SharedDictionary` runs each update — the
 bucket's new chain and the count — as one `Transaction atomic:`, and takes its enumerations from

@@ -9,8 +9,8 @@ once 0.1.0 is cut at milestone M7.
 ### Added
 
 - Slice WS-T4.2 (2026-10-22): the candidate's view and its witness at the TM level (ADR-020 C.3,
-  D.2–D.3, J.3, F.6; §16.7.5–16.7.9), the first slice of M6's round 2 (M6b). Members still run one
-  at a time until WS-F4.2 opens the window, so nothing behaves differently yet.
+  D.2–D.3, J.3, F.6; §16.7.5–16.7.9), M6's second round-2 slice (M6b). Members still run one at a
+  time until WS-F4.2 opens the window, so nothing behaves differently yet.
   - A candidate's reads skip the established members' delta and record the datum of every read
     its parent's frozen view, the parent's chain or the base answers, the slot's 64-bit word, in
     its witness log. `Tx::with_view` takes the member's witness log; a read its own redo answers
@@ -33,6 +33,30 @@ once 0.1.0 is cut at milestone M7.
     negative controls (candidates validated by version alone, item 3 skipped) find violations.
     `family_model.rs` checks `tm::witness_holds` against the model's `witness_holds` on the
     model's reachable states.
+- Slice WS-E7.1 (2026-10-22): families in the provisional-attempts view (ADR-020 N.1, N.2, I.8;
+  §31, §4.16.7, §20.12.1), M6's first round-2 slice.
+  - `RuntimeDiagnostics attempts` keeps its eight fields and appends nine: the transaction-local
+    grants the process holds, its open `atomicNested:` layers, and for a closed-child family's
+    member its parent's pid, position, mode, state, candidate outcome and re-executions. The
+    record of a family's parent carries the family's entry: positions, frontier, the established
+    successes, failures and cancellations, invalidations, re-executions, window, positions not
+    started and the doom. Members are listed while they run, while they wait on `#turn` for
+    their establishment, and while they re-execute or abandon. `TxFamily` counts its
+    invalidations and each position's re-executions; the view reads the family under its slot
+    lock.
+  - `diag.attempts` answers the records as a tree under their parents' attempts, with depths,
+    each family's listed members and the totals of families and members. `<mt-processes>` draws
+    each family's row under its parent and the members indented below it. A member carries a
+    badge for its mode, *head* or *candidate*, and a complete member's outcome carries the badge
+    *provisional* until it is established. **Layers** and **Local grants** are new columns.
+  - `ToolSession leaseFieldNames` names WS-A10.2's seventh lease field `transaction`, which the
+    Regions view shows as a column.
+  - `tools/browser_check.py --attempts` gains its family leg (`attempts.families`, a transaction
+    held with a member waiting for its turn, listed from a second tab) and a synthetic family
+    tree (`attempts.families_rendering`). A live candidate's marking waits for M6b (WS-F4.2) and
+    round 3's checks. `web/embed.py` re-embeds the assets.
+  - New tests: `FamilyDiagnosticsTest` (3), two `ToolSessionTest` tests, a `family.rs` unit test
+    and `tools/tests/test_browser_check.py` (5).
 - Slice WS-C7.1 (2026-10-22): the programming-model examples 4, 15 and 26 (spec §33.6; ADR-020
   R.1, R.2, S), the last slice of M6's round 1. Corpus and documentation only.
   - `Example04TransactionDiscardsInsertedNode` (E-33.6-04): example 3's insertion inside
@@ -1859,6 +1883,10 @@ once 0.1.0 is cut at milestone M7.
 
 ### Fixed
 
+- `RuntimeDiagnostics attempts` and `processes` answer a process's `String` name as a copy
+  (slice WS-E7.1). A family member names itself inside its own attempt. A snapshot kept past the
+  discard of that member's contribution therefore held a reference into discarded chunks, which
+  the collector cleared, and `MANYTALK_GC_STRESS` failed B.7's debug check.
 - A family's owner could deliver an operation whose member had doomed the transaction and settled
   abandoned between the owner's doom check and its read of the operation's state (parallel
   executor): the owner now re-checks the doom when it finds the operation settled and abandons it

@@ -120,6 +120,24 @@ to the holder, the chain a cycle, highlighted with both processes (a second scre
 retry point and answers '#cancelled, cell 0', and the observer finds the chain and the attempt gone.
 Each doit gives up after a minute and releases its hold itself. `attempts.ok` summarises the
 checks; `attempts.complete` is false when the access leg could not be set up (its reason recorded).
+(4) Families (ADR-020 N.2, `attempts.families`; slice WS-E7.1): the owner starts a doit whose
+future, named `family <suffix>`, lends three fresh SharedStorages, one to each member, inside a
+transaction whose `parallelCollect:` has three members (`member <suffix> <i>`), and a
+ScheduleScript holds the transaction's owner after the first member's establishment
+(`#childEstablished`, its first), so the second completes and waits on `#turn` for its turn while
+the third has not started. The observer refreshes until the family is listed under *Provisional
+attempts* as a tree: the owner's row, the family's row (three positions, one established, a
+success, one not started, the window 0), the waiting member's row indented under it — the head,
+complete with a candidate success marked *provisional*, its transaction-local grant counted —, the
+member's process marked in the processes table, diag.grants listing that grant as
+`transactionLocal` with its transaction's age under `transaction`, and lifecycle.self and
+lifecycle.regions answering nothing of it; then a screenshot (<name>-family.png), the release from
+the observer's workspace, the owner's doit answering 'committed 60' and the family gone. Every
+member is the head until WS-F4.2 (M6b): a live candidate's marking is left to round 3's browser
+checks (`attempts.families.candidate` says so), and the synthetic family rendering
+(`attempts.families_rendering`: a family with a head and a candidate member, both complete and
+provisional, a nested family under a member, a re-executing member and one whose parent is not
+listed) checks the page's marks with stubbed answers.
 
 Chrome is expected at CHROME; the DevTools port is PORT (MT_DEVTOOLS_PORT, default 9333): the
 check refuses to start while something listens there already — another check's browser —, so that
@@ -1246,7 +1264,11 @@ def processes_view(cdp, refresh=False):
                                              attemptsBadge: section ? (section.querySelector('.mt-kind') || {}).dataset?.kind ?? null : null,
                                              attemptsHeading: section ? (section.querySelector('.mt-processes-heading') || {}).textContent ?? null : null,
                                              attemptsProblem: p.querySelector('.mt-attempts-problem').hidden ? null : text('.mt-attempts-problem'),
-                                             attemptRows: [...p.querySelectorAll('.mt-attempts-table tbody tr')].map((tr) => ({ name: tr.dataset.name, state: tr.dataset.state, cycle: tr.dataset.cycle })),
+                                             attemptRows: [...p.querySelectorAll('.mt-attempts-table tbody tr:not(.mt-family-row)')].map((tr) => ({ name: tr.dataset.name, state: tr.dataset.state, cycle: tr.dataset.cycle })),
+                                             families: p.families,
+                                             familyRows: [...p.querySelectorAll('.mt-attempts-table .mt-family-row')].map((tr) => ({ owner: tr.dataset.owner, depth: tr.dataset.depth, text: tr.textContent })),
+                                             memberRows: [...p.querySelectorAll('.mt-attempts-table .mt-member-row')].map((tr) => ({ name: tr.dataset.name, pid: tr.dataset.pid, depth: tr.dataset.depth, member: tr.dataset.member, mode: tr.dataset.mode, outcome: tr.dataset.outcome, provisional: tr.dataset.provisional, parent: tr.dataset.parent, badges: [...tr.querySelectorAll('.mt-kind')].map((b) => b.textContent), grants: (tr.querySelector('.mt-table-grants') || {}).textContent ?? null, memberText: (tr.querySelector('.mt-table-member') || {}).textContent ?? null })),
+                                             rowOrder: [...p.querySelectorAll('.mt-attempts-table tbody tr')].map((tr) => tr.classList.contains('mt-family-row') ? 'family ' + tr.dataset.owner : 'pid ' + tr.dataset.pid),
                                              attemptHeads: [...p.querySelectorAll('.mt-attempts-table th')].map((th) => th.textContent),
                                              attemptExtraHeads: [...p.querySelectorAll('.mt-attempts-table th.mt-table-extra')].map((th) => th.textContent),
                                              lifecycle: text('.mt-processes-self'),
@@ -1297,6 +1319,10 @@ def release_from_workspace(cdp, checkpoint):
     status = run_doit(cdp, f"Checkpoint reach: #{checkpoint}. 'released'")
     refresh_processes(cdp)
     return status
+
+# ADR-019 N's eight fields as the Provisional attempts table titles them, in their order (ADR-020
+# N.2's Member column stands after Name since WS-E7.1).
+ATTEMPT_HEADS = ["Pid", "Name", "State", "Wait", "Retries", "Read set", "Redo buffer", "Undo log"]
 
 SYNTHETIC_PROCESSES = {
     "processes": [
@@ -1372,7 +1398,7 @@ def synthetic_attempts_rendering(cdp):
     unnamed = shown["cells"][2] if len(shown["cells"]) > 2 else []
     shown["ok"] = (len(shown["rows"]) == 3 and [row["state"] for row in shown["rows"]] == ["parked", "retrying", "committing"]
                    and shown["extraHeads"] == ["field9"]
-                   and shown["heads"][:8] == ["Pid", "Name", "State", "Wait", "Retries", "Read set", "Redo buffer", "Undo log"]
+                   and [h for h in shown["heads"] if h in ATTEMPT_HEADS] == ATTEMPT_HEADS
                    and "(unnamed)" in unnamed
                    and "4 live transactions" in shown["note"] and "1 retrying" in shown["note"]
                    and "4 attempts discarded so far" in shown["note"] and "showing 3, the oldest first" in shown["note"]
@@ -1387,8 +1413,238 @@ def synthetic_attempts_rendering(cdp):
                        in shown["edges"])
     return shown
 
+# The family leg (ADR-020 N.2; WS-E7.1) --------------------------------------------------------
+
+def family_doit(suffix):
+    """A transaction held with members waiting for their turn (ADR-020 N.2's browser leg): a
+    future named `family <suffix>` creates three SharedStorages — it manages them — and, inside
+    Transaction atomic:, lends one to each of the three members of a parallelCollect: (`BorrowRequest
+    exclusiveEach:`, a per-position transaction-local grant), each naming itself
+    `member <suffix> <i>` and answering i * 10. A ScheduleScript holds the owner after the first
+    member's establishment (`#childEstablished`, its first arrival) until `#familyReleased<suffix>`
+    has been arrived at (the observer's workspace): the second member completes meanwhile and waits
+    on #turn, the third does not start (M6a's serial readiness). The doit waits for the future on
+    the monotonic clock and, after a minute, uninstalls the script, which releases the hold; it
+    answers 'committed ' and the members' sum, 60."""
+    return ("| script task until waited | "
+            f"script := ScheduleScript named: #familyHeld{suffix}. "
+            f"script checkpoint: #childEstablished for: 'family {suffix}' occurrence: 1. "
+            f"script checkpoint: #familyReleased{suffix}. "
+            f"script order: #familyReleased{suffix} before: #childEstablished. "
+            "script install. "
+            "task := [ | storages plan | "
+            f"Processor activeProcess name: 'family {suffix}'. "
+            "storages := (1 to: 3) collect: [ :k | SharedStorage managedSize: 1 initial: 0 ]. "
+            "plan := BorrowRequest exclusiveEach: (storages collect: [ :each | each footprint ]). "
+            "Transaction atomic: [ "
+            "(#(1 2 3) parallelCollect: [ :i | "
+            f"Processor activeProcess name: 'member {suffix} ' , i printString. "
+            "i * 10 ] under: plan) inject: 0 into: [ :sum :each | sum + each ] ] ] future. "
+            "until := SystemClock monotonicMillis + 60000. "
+            "waited := [ [ task isPending and: [ SystemClock monotonicMillis < until ] ] "
+            "whileTrue: [ SystemClock sleepMillis: 20 ]. task isPending ] "
+            "ensure: [ script uninstall ]. "
+            "(waited ifTrue: [ 'timed out, ' ] ifFalse: [ '' ]), 'committed ', task value printString")
+
+def family_seen(view, owner_name, member_name):
+    """Whether the processes view lists the family leg's state: the owner's attempt with its family
+    at a frontier of 1 and the member named member_name complete, waiting on turn."""
+    owner = named(view["attempts"], owner_name)
+    member = named(view["attempts"], member_name)
+    return bool(owner and isinstance(owner.get("family"), dict) and owner["family"].get("frontier") == 1
+                and member and member.get("member") == "complete" and member.get("waitKind") == "turn")
+
+def assess_family(view, owner_name, member_name, local_leases):
+    """The family leg's checks over one processes view (ADR-020 N.1, N.2): the owner's record and
+    its family entry, the waiting member's record, the rows the page drew — the owner's, the
+    family's and the member's, in that order, the member indented, marked head and provisional,
+    its grant counted —, the member's process marked, and its transaction-local lease in
+    diag.grants (`local_leases`: the records of class transactionLocal). Answers (ok, details)."""
+    owner = named(view["attempts"], owner_name) or {}
+    member = named(view["attempts"], member_name) or {}
+    family = owner.get("family") if isinstance(owner.get("family"), dict) else {}
+    owner_pid, member_pid = owner.get("pid"), member.get("pid")
+    row = next((r for r in view.get("memberRows", []) if r.get("name") == member_name), {})
+    family_row = next((r for r in view.get("familyRows", []) if r.get("owner") == str(owner_pid)), {})
+    process = next((r for r in view.get("processes", []) if r.get("name") == member_name), {})
+    order = view.get("rowOrder", [])
+    at = lambda entry: order.index(entry) if entry in order else -1
+    leases = [lease for lease in local_leases if lease.get("holderPid") == member_pid]
+    checks = {
+        "family": {key: family.get(key) for key in ("positions", "frontier", "succeeded", "failed", "cancelled",
+                                                     "invalidations", "reexecutions", "window", "unstarted", "doomed")}
+                  == {"positions": 3, "frontier": 1, "succeeded": 1, "failed": 0, "cancelled": 0,
+                      "invalidations": 0, "reexecutions": 0, "window": 0, "unstarted": 1, "doomed": False},
+        "family_members": family.get("members") == [member_pid] and family.get("owner") == owner_pid,
+        "owner": owner.get("depth") == 0 and owner.get("member") is None and owner.get("state") == "parked",
+        "member": (member.get("parent") == owner_pid and member.get("position") == 1 and member.get("mode") == "head"
+                   and member.get("member") == "complete" and member.get("outcome") == "succeeded"
+                   and member.get("state") == "parked" and member.get("waitKind") == "turn"
+                   and member.get("grants") == 1 and member.get("depth") == 1 and member.get("reexecutions") == 0),
+        "tree_rows": (owner_pid is not None and at(f"pid {owner_pid}") >= 0
+                      and at(f"family {owner_pid}") == at(f"pid {owner_pid}") + 1
+                      and at(f"pid {member_pid}") == at(f"family {owner_pid}") + 1),
+        "family_row": family_row.get("depth") == "1" and "Family of 3 positions, 1 established" in (family_row.get("text") or "")
+                      and "1 not started" in (family_row.get("text") or ""),
+        "member_row": (row.get("depth") == "1" and row.get("mode") == "head" and row.get("provisional") == "true"
+                       and "provisional" in row.get("badges", []) and "head" in row.get("badges", [])
+                       and row.get("grants") == "1" and "complete: succeeded" in (row.get("memberText") or "")),
+        "marked": process.get("inTransaction") is True,
+        "local_grant": len(leases) == 1 and isinstance(leases[0].get("transaction"), int),
+    }
+    return all(checks.values()), checks
+
+def local_grants(cdp):
+    """The transaction-local lease records diag.grants answers, asked through the page's client."""
+    return json.loads(cdp.evaluate("""
+      (async () => { const { client } = await import('/web/app.js');
+                     const grants = await client.request('diag.grants', { limit: 1000 });
+                     return JSON.stringify(((grants.leases || {}).records || []).filter((r) => r.class === 'transactionLocal')); })()
+    """, await_promise=True))
+
+def family_leg(owner, observer, suffix, shot_path):
+    """(4) The family leg (ADR-020 N.2): see the module documentation. Answers its result."""
+    stem, ext = os.path.splitext(shot_path)
+    family_shot = f"{stem}-family{ext or '.png'}"
+    owner_name, member_name = f"family {suffix}", f"member {suffix} 2"
+    leg = {"owner": owner_name, "member": member_name,
+           "candidate": "left to round 3's browser checks: every member is the head until WS-F4.2 (M6b)"}
+    show_workspace(owner)
+    start_doit(owner, family_doit(suffix))
+    released = False
+    try:
+        refresh_processes(observer)
+        view, seen = poll_processes(observer, lambda v: family_seen(v, owner_name, member_name)
+                                    or workspace_status(owner)["kind"] != "busy", 20.0)
+        seen = family_seen(view, owner_name, member_name)
+        leg["seen"] = seen
+        leg["owner_record"] = named(view["attempts"], owner_name)
+        leg["member_record"] = named(view["attempts"], member_name)
+        leg["family_rows"] = view["familyRows"]
+        leg["member_rows"] = [r for r in view["memberRows"] if r.get("name", "").startswith(f"member {suffix}")]
+        leg["row_order"] = view["rowOrder"]
+        leg["note"] = view["attemptsNote"]
+        local = local_grants(observer)
+        leg["local_grants"] = local
+        leg["lifecycle_keys"] = lifecycle_keys(observer)
+        leg["lifecycle_text"] = view["lifecycle"]
+        ok, checks = assess_family(view, owner_name, member_name, local) if seen else (False, {})
+        leg["checks"] = checks
+        observer.evaluate("document.querySelector('mt-processes .mt-attempts').scrollIntoView({block: 'start'})")
+        screenshot(observer, family_shot)
+        leg["screenshot"] = family_shot
+        leg["release"] = release_from_workspace(observer, f"familyReleased{suffix}")
+        released = True
+        wait_until(owner, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", 30.0)
+        leg["doIt"] = workspace_status(owner)
+        view, gone = poll_processes(observer, lambda v: named(v["attempts"], owner_name) is None
+                                    and not any(r.get("name", "").startswith(f"member {suffix}") for r in v["attempts"]), 10.0)
+        leg["gone_after_commit"] = gone
+        keys = leg["lifecycle_keys"]
+        leg["ok"] = bool(ok and keys["self"] == ["name", "priority"] and keys["regions"] == ["kept", "limit", "regions"]
+                         and keys["regionCount"] == 0 and "member" not in (leg["lifecycle_text"] or "")
+                         and "1 family, 1 member: 1 complete" in (leg["note"] or "")
+                         and leg["release"]["kind"] == "result" and leg["release"]["result"] == "'released'"
+                         and leg["doIt"]["kind"] == "result" and leg["doIt"]["result"] == "'committed 60'"
+                         and gone)
+    finally:
+        if not released:
+            release(observer, f"familyReleased{suffix}")
+            wait_until(owner, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", 70.0)
+    return leg
+
+SYNTHETIC_FAMILY_ATTEMPTS = {
+    "total": 6, "byState": {"parked": 5, "running": 1}, "retries": 0, "families": 2, "members": 5,
+    "byMember": {"complete": 2, "reexecuting": 1, "running": 2},
+    "attempts": [
+        {"pid": 9201, "name": "synthetic owner", "retries": 0, "state": "parked", "waitKind": "scope",
+         "reads": 1, "redo": 0, "undo": 0, "grants": 1, "layers": 0, "parent": None, "position": None, "mode": None,
+         "member": None, "outcome": None, "reexecutions": None, "depth": 0,
+         "family": {"owner": 9201, "positions": 4, "frontier": 1, "succeeded": 1, "failed": 0, "cancelled": 0,
+                    "invalidations": 1, "reexecutions": 1, "window": 2, "unstarted": 0, "doomed": False,
+                    "members": [9211, 9212, 9213]}},
+        {"pid": 9211, "name": "synthetic head", "retries": 0, "state": "parked", "waitKind": "turn",
+         "reads": 2, "redo": 1, "undo": 0, "grants": 1, "layers": 0, "parent": 9201, "position": 1, "mode": "head",
+         "member": "complete", "outcome": "failed", "reexecutions": 0, "family": None, "depth": 1},
+        {"pid": 9212, "name": "synthetic candidate", "retries": 0, "state": "parked", "waitKind": "turn",
+         "reads": 1, "redo": 1, "undo": 0, "grants": 0, "layers": 0, "parent": 9201, "position": 2,
+         "mode": "candidate", "member": "complete", "outcome": "succeeded", "reexecutions": 0, "family": None,
+         "depth": 1, "field18": 7},
+        {"pid": 9213, "name": "synthetic nester", "retries": 0, "state": "parked", "waitKind": "scope",
+         "reads": 0, "redo": 0, "undo": 0, "grants": 0, "layers": 1, "parent": 9201, "position": 3,
+         "mode": "candidate", "member": "running", "outcome": None, "reexecutions": 1, "depth": 1,
+         "family": {"owner": 9213, "positions": 2, "frontier": 0, "succeeded": 0, "failed": 0, "cancelled": 0,
+                    "invalidations": 0, "reexecutions": 0, "window": 0, "unstarted": 1, "doomed": False,
+                    "members": [9221]}},
+        {"pid": 9221, "name": "synthetic nested", "retries": 0, "state": "running", "waitKind": None,
+         "reads": 0, "redo": 0, "undo": 0, "grants": 0, "layers": 0, "parent": 9213, "position": 0, "mode": "head",
+         "member": "reexecuting", "outcome": None, "reexecutions": 2, "family": None, "depth": 2},
+        {"pid": 9231, "name": "synthetic stray", "retries": 0, "state": "parked", "waitKind": "checkpoint",
+         "reads": 0, "redo": 0, "undo": 0, "grants": 0, "layers": 0, "parent": 9299, "position": 0, "mode": "head",
+         "member": "running", "outcome": None, "reexecutions": 0, "family": None, "depth": 0}],
+}
+
+def synthetic_family_rendering(cdp):
+    """Renders SYNTHETIC_FAMILY_ATTEMPTS (ADR-020 N.2: a family of a head and a candidate member,
+    both complete and provisional, and of a member that is the parent of a nested family whose
+    member re-executes; a member whose parent is not listed; a field the page does not know)
+    through the processes tool's own refresh, the page's client stubbed for diag.attempts alone,
+    and refreshes for real afterwards."""
+    script = """
+      (async () => {
+        const { client } = await import('/web/app.js');
+        const view = document.querySelector('mt-processes');
+        const synthetic = { 'diag.attempts': %s };
+        const real = Object.getPrototypeOf(client).request;
+        client.request = (op, args) => (op in synthetic ? Promise.resolve(synthetic[op]) : real.call(client, op, args));
+        try {
+          await view.refresh();
+          const table = view.querySelector('.mt-attempts-table');
+          const rows = table ? [...table.querySelectorAll('tbody tr')] : [];
+          return JSON.stringify({
+            order: rows.map((tr) => tr.classList.contains('mt-family-row') ? 'family ' + tr.dataset.owner : 'pid ' + tr.dataset.pid),
+            depths: rows.map((tr) => tr.dataset.depth),
+            families: view.families.map((f) => ({ owner: f.owner, depth: f.depth, members: f.members, text: f.text })),
+            provisional: rows.filter((tr) => tr.dataset.provisional === 'true').map((tr) => tr.dataset.pid),
+            badges: rows.map((tr) => [...tr.querySelectorAll('.mt-kind')].map((b) => b.textContent)),
+            modes: [...table.querySelectorAll('.mt-mode[data-mode="candidate"]')].length,
+            memberTexts: rows.map((tr) => (tr.querySelector('.mt-table-member') || {}).textContent ?? null),
+            extraHeads: table ? [...table.querySelectorAll('th.mt-table-extra')].map((th) => th.textContent) : [],
+            heads: table ? [...table.querySelectorAll('th')].map((th) => th.textContent) : [],
+            note: view.querySelector('.mt-attempts-count').textContent,
+            totals: view.attemptTotals });
+        } finally {
+          delete client.request;
+          await view.refresh();
+        }
+      })()
+    """ % json.dumps(SYNTHETIC_FAMILY_ATTEMPTS)
+    shown = json.loads(cdp.evaluate(script, await_promise=True))
+    texts = dict(zip(shown["order"], shown["memberTexts"]))
+    by_owner = {f["owner"]: f for f in shown["families"]}
+    shown["ok"] = (shown["order"] == ["pid 9201", "family 9201", "pid 9211", "pid 9212", "pid 9213", "family 9213",
+                                      "pid 9221", "pid 9231"]
+                   and shown["depths"] == ["0", "1", "1", "1", "1", "2", "2", "0"]
+                   and shown["provisional"] == ["9211", "9212"] and shown["modes"] == 2
+                   and "provisional" in shown["badges"][2] and "candidate" in shown["badges"][3]
+                   and "provisional" not in shown["badges"][4]
+                   and "C1 · complete: failed" in (texts.get("pid 9211") or "")
+                   and "C2 · complete: succeeded" in (texts.get("pid 9212") or "")
+                   and shown["badges"][2] == ["head", "provisional"] and shown["badges"][3] == ["candidate", "provisional"]
+                   and "re-executing · re-executed 2 times" in (texts.get("pid 9221") or "")
+                   and "member of process 9299" in (texts.get("pid 9231") or "")
+                   and shown["extraHeads"] == ["field18"]
+                   and {"Layers", "Local grants", "Member"} <= set(shown["heads"])
+                   and "window 2: candidates may run ahead of the frontier" in by_owner.get(9201, {}).get("text", "")
+                   and "1 invalidation, 1 re-execution" in by_owner.get(9201, {}).get("text", "")
+                   and by_owner.get(9213, {}).get("depth") == 2 and by_owner.get(9213, {}).get("members") == [9221]
+                   and "2 families, 5 members: 2 complete, 1 reexecuting, 2 running" in shown["note"]
+                   and (shown["totals"] or {}).get("families") == 2)
+    return shown
+
 def attempts(page_url, shot_path):
-    """--attempts (ADR-019 N, I.4): the provisional-attempts view and the access edges in two tabs."""
+    """--attempts (ADR-019 N, I.4; ADR-020 N.2): the provisional-attempts view, the access edges and
+    the families in two tabs."""
     summary = {"attempts": {}}
     result = summary["attempts"]
     owner = open_tab(page_url)
@@ -1525,7 +1781,12 @@ def attempts(page_url, shot_path):
             pending.remove(f"accessReleased{suffix}")
             wait_until(owner, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", 70.0)
             access["doIt"] = workspace_status(owner)
-        result["ok"] = bool(result["held"]["ok"] and result["rendering"]["ok"] and result["access"]["ok"])
+        # 4. families (ADR-020 N.2): the synthetic tree, then a transaction held with a member
+        #    waiting for its turn
+        result["families_rendering"] = synthetic_family_rendering(observer)
+        result["families"] = family_leg(owner, observer, suffix, shot_path)
+        result["ok"] = bool(result["held"]["ok"] and result["rendering"]["ok"] and result["access"]["ok"]
+                            and result["families_rendering"]["ok"] and result["families"]["ok"])
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis
         result["error"] = str(e)
         result["ok"] = False
