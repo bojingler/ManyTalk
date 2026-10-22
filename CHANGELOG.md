@@ -8,6 +8,25 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-F4.3, part 1 (2026-10-22): the relabel's cost (ADR-020 A.5, D.4; §34.4), an
+  integrator-approved change to `mt-heap`.
+  - **The relabel merges.** An establishment relabels the member's chunks into the parent's label
+    (`Heap::commit_attempt`); the chunk table now merges the member's sorted list of chunk
+    positions into the parent's (`space::merge_sorted_run`, from the back), so it costs the
+    member's chunks and the parent's positions above the lowest of them, instead of appending and
+    sorting the parent's whole list under the chunk table's mutex. Under the window a candidate's
+    chunks land among its predecessors', so the sort ran in full at every establishment, and the
+    parent's list grows with every establishment until the next collection. The lists stay sorted,
+    so a label's ranges keep their address order; nothing else changes.
+  - **Costs** (G.5's 10 µs bodies inside a transaction, K = 100 000, medians of 5, quiet machine):
+    on one worker window 0 goes from 1 496 to 1 290 ms and window 16 from 2 649 to 1 254 ms; on
+    15 workers window 0 from 2 180 to 1 950 ms and window 16 from 5 873 (2 928 to 7 481) to
+    590 ms, 1.8× the inline loop. The default window is no longer slower than serial readiness.
+  - Tests: every split of ten positions between a list and a run merges into their sorted union; a
+    child's chunks below, between and above its parent's, a grandchild's carried along; a relabel
+    on the heap whose chunks interleave with the parent's; a property test of random turns,
+    relabels, commits, discards and collections over five labels, collector stress included.
+
 - Slice WS-F4.2 (2026-10-22): the window, candidates and promotion (ADR-020 J.2–J.5, C.3, D.2,
   E.3, H.6, K; §16.7.5–16.7.9, §20.2, §20.5, §20.11, §27.4–27.5), M6b's interpreter half.
   - **The window.** Inside a transaction a family's position *q* is ready once *q* ≤ frontier +

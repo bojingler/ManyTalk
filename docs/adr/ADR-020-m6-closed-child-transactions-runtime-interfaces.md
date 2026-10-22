@@ -3900,3 +3900,94 @@ are reflowed (this section, `docs/architecture.md`, example 26's narrative, the 
 `families.rs` and `transactions.rs`, `Collection`'s class comment and `parallelCollect:`'s), and
 `RuntimeDiagnostics`' class comment says beside `mode` what a candidate becomes at its turn, and
 names `#awaitingTurn`'s restart after an exhausted witness log (departure 5).
+
+## Implementation notes (WS-F4.3: the relabel's cost and M6's measurements, 2026-10-22)
+
+A.5's relabel and Q (all of it), on main fe1c53c (WS-F4.2's merge). Part 1 changes `mt-heap`, with
+the integrator's approval (S); part 2 measures what Q.1 and Q.2 list, and its tables are in
+Evidence ("Q's measurements (WS-F4.3)").
+
+**Part 1: the relabel (A.5, D.4).** Each establishment relabels the member's chunks into the
+parent's label (`Heap::commit_attempt(member, Some(parent))`), and M6.0's chunk table did it by
+appending the member's chunk positions to the parent's list and sorting the whole list, under the
+chunk table's mutex.
+
+- *What relies on the lists' order:* nothing at run time. A record's ownership test scans its
+  ranges (`ChunkRanges::contains`, C.6's test included), a discard and a relabel visit each
+  position once, and a collection rebuilds every list from the table (`ChunkTable::replace`).
+  Only `attempt_chunk_ranges`' documented address order and M6.0's unit test read it.
+- *The change:* `ChunkTable::relabel` merges the member's sorted list into the parent's
+  (`space::merge_sorted_run`). A run above the parent's last position is appended; any other is
+  merged from the back of the grown list. The relabel thus costs the member's positions and the
+  parent's positions above the member's lowest — chunks that predecessors running beside the
+  member opened after it started, which the window bounds —, never the parent's whole list, and
+  nothing is sorted under the mutex. The representation, a sorted list of positions per label, is
+  unchanged, so A.5 needs no amendment, and a label's ranges keep their address order.
+- *Why the sort cost so much:* the parent's list grows by at least one chunk per established member
+  until the next collection compacts the label's objects into a few copy chunks. Under window 0 the
+  members' chunks arrive in order and `sort_unstable` only scanned the list, one pass per
+  establishment. Under the window, a candidate whose process resumes after a later member has run
+  opens a fresh chunk above that member's (an attach opens a new chunk, ADR-019 B.8), so the
+  appended positions land out of order and the sort ran in full. On 15 workers the members'
+  hand-ins (`end_attempt`) then waited for the mutex the owner held while sorting.
+
+G.5's 10 µs bodies (K = 100 000, L = 50) inside `Transaction atomic:`, release builds of fe1c53c and
+of part 1 alternating run by run, medians of 5, ms (the inline loop: 1 019 to 1 049 ms); each worker
+count a section of its own under the measuring lock, started on a quiet reading (3.6 % and 4.0 %;
+2.8 % and 3.0 % after):
+
+| workers | window | fe1c53c | part 1 | speed-up over the inline loop, part 1 |
+|---|---|---:|---:|---:|
+| 1 | 0 | 1 496 (1 490–1 517) | 1 290 (1 278–1 320) | 0.80× |
+| 1 | 16 | 2 649 (2 629–2 660) | 1 254 (1 238–1 267) | 0.82× |
+| 15 | 0 | 2 180 (2 174–2 198) | 1 950 (1 942–1 954) | 0.54× |
+| 15 | 16 | 5 873 (2 928–7 481) | 590 (561–604) | 1.77× |
+
+Window 0 gains 11 to 14 %, the scans of the list it no longer makes. The default window is no
+longer slower than serial readiness: on one worker it is 3 % faster, on 15 workers 3.3 times as
+fast. Its time grows linearly with K (exploratory runs on 15 workers: 288, 606, 1 137 and
+2 284 ms for 50 000 to 400 000 bodies).
+
+**Where the window's time goes** (macOS `sample` of part 1's binary, the operation alone):
+
+- *One worker* (K = 140 000, 1.5 s sampled). Before part 1 the relabel took 1 049 of the run's
+  1 506 samples (70 %), all in `sort_unstable`'s quicksort under `ChunkTable::relabel` ←
+  `commit_attempt` ← `run_acceptor`: the one-worker slowdown was the sort, not a lock. After it,
+  the owner's acceptor takes 20 of 758 samples under window 16 and 27 of 755 under window 0, and
+  the rest is the interpreter running the bodies and the members' lifecycles. What a member still
+  costs over the inline loop, (elapsed − inline) / K, is 2.3 µs under window 16 and 2.5 µs under
+  window 0 — its lifecycle (Evidence, Q.1's member overhead), not the window.
+- *15 workers, window 16* (K = 600 000, 3 s sampled, 862 samples per thread). The owner is the
+  bound Q.2 expects: its acceptor holds 655 of the 862 sample periods (76 %), while the workers
+  wait for work 60 % of theirs (`idle_wait`, 7 695 of 12 930 samples). Of the acceptor's 655
+  samples, the relabel's `commit_attempt` takes 116 — its own work 17, the rest the chunk table's
+  mutex (`publish_tlab` 39) and the open-label map's (`worker_with_open` 35) —, the establishment's
+  ledger step 99 (56 waiting for the ledger's lock), `invocation_pid` 76 (74 waiting for it),
+  waking a sleeping worker for the next member 69 (28 in the semaphore's signal), the
+  `#childEstablished` arrival 49 (33 in `Scheduler::reach`, half of it the pass trace's
+  `Instant::elapsed`), the drivers' request 22 and the turn flag 20 (16 waiting for the slot
+  lock). Lock waits are 1 132 samples over all threads (9 % of the workers' time): the chunk
+  table's mutex (the members' `end_attempt` at their hand-in 160, chunk refills 99, TLAB
+  publications 37), the ledger's (the members' settlement 96 and the owner's lookups above), the
+  world's family map (`World::family`, 88), the family's slot lock (the members' boundary steps
+  and hand-ins, about 130) and the scheduler's queues (77).
+- *15 workers, window 0* (K = 200 000): the workers wait 92 % of their samples and the acceptor
+  holds 14 % of the periods: the time goes to the chain of hand-offs — an establishment requests a
+  driver, an idle worker wakes, materialises the next member, runs it and hands it in, and the
+  owner wakes — whose cross-worker wake-ups cost about 6.6 µs per member over one worker's
+  12.9 µs.
+
+Nothing of these was changed: Q.2's levers (a head establishing itself, a delta snapshot, a larger
+window, a family chunk for members' small allocations) wait for the owner's target, and the rest
+are bottlenecks for the record, below.
+
+**Tests (part 1).** `space.rs`: every way of dealing ten positions to a list, a run or neither
+(3^10 cases) merges into the sorted union; a child's chunks below, between and above its
+parent's, a grandchild relabelled into the child first. `alloc.rs`: a parent and two children
+taking turns on a worker, so that their chunks interleave, relabelled into the parent, its ranges
+the scan's in address order and holding every object of the children, across a collection and
+the commit. `tests/properties.rs`: 32 seeds of 300 random steps over five labels — turns that
+open interleaved chunks, relabels into another label or committed state, discards, collections,
+every fourth seed under collector stress (every third allocation) — after each of which every
+label's ranges are in address order, number its chunks, and hold exactly the objects its shadow
+says it owns. The mutation that appends without merging fails the unit tests.

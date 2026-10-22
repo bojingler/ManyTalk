@@ -704,7 +704,9 @@ impl Heap {
     /// the number of chunks relabelled. Walks the label's own chunk list (ADR-020 A.5); when it
     /// relabelled any chunk it advances this worker's [`AttemptStamp`] (the relabel stamp), so a
     /// record of `into` reads its ranges again before its next test (ADR-020 C.6). Into
-    /// committed state it allocates nothing; into a parent label it may grow the parent's list.
+    /// committed state it allocates nothing; into a parent label it merges the label's list into
+    /// the parent's, at a cost of the moved chunks and the parent's chunks above the lowest of
+    /// them, never the parent's whole list (slice WS-F4.3), and may grow the parent's list.
     pub fn commit_attempt(
         &mut self,
         attempt: AttemptId,
@@ -989,6 +991,58 @@ mod tests {
         // A label without chunks relabels and discards nothing.
         assert_eq!(h0.commit_attempt(AttemptId(99), Some(a)), Ok(0));
         assert_eq!(h0.discard_attempt(AttemptId(98)), Ok(0));
+    }
+
+    #[test]
+    fn a_relabel_whose_chunks_interleave_with_the_parents_merges_them_in_order() {
+        // Slice WS-F4.3 (ADR-020 A.5, D.4): a family's candidates open chunks while their
+        // predecessors still run, so a member's chunks can lie below, between and above the
+        // chunks its parent's label received from earlier establishments. Here a parent and two
+        // children take turns on one worker, each turn opening a fresh chunk (a label attached
+        // anew opens one), so their positions interleave; each child is relabelled into the
+        // parent, the second one first. The parent's list stays sorted and agrees with the table,
+        // its ranges are the scan's in address order, and every object of either child lies in
+        // them.
+        let (parent, c1, c2) = (AttemptId(31), AttemptId(32), AttemptId(33));
+        let labels = [parent, c1, c2];
+        let mut h = heap(1);
+        let mut roots = RootSet::new();
+        let mut children = Vec::new();
+        for turn in 0..30 {
+            let label = labels[(turn * 7 + turn / 3) % 3];
+            h.begin_nested_attempt(W0, label);
+            for _ in 0..(1 + turn % 4) {
+                let k = alloc(&mut h, &mut roots, 20 + turn);
+                if label != parent {
+                    children.push(k);
+                }
+            }
+            h.end_attempt(W0, label).unwrap();
+            alloc(&mut h, &mut roots, 1);
+        }
+        check(&h, &labels, "after the turns");
+        let before = (scanned(&h, parent).len(), scanned(&h, c2).len());
+        assert_eq!(h.commit_attempt(c2, Some(parent)), Ok(before.1));
+        check(&h, &labels, "after the second child's relabel");
+        assert_eq!(ranges(&h, parent).len(), before.0 + before.1);
+        let moved = scanned(&h, c1).len();
+        assert_eq!(h.commit_attempt(c1, Some(parent)), Ok(moved));
+        check(&h, &labels, "after the first child's relabel");
+        let parents = ranges(&h, parent);
+        assert!(
+            parents.windows(2).all(|w| w[0].1 <= w[1].0),
+            "address order"
+        );
+        let inside = |oop: Oop| parents.iter().any(|&(s, e)| (s..e).contains(&oop.raw()));
+        assert!(
+            children.iter().all(|&k| inside(roots[k])),
+            "the children's objects are the parent's"
+        );
+        h.collect(&mut [&mut roots]);
+        check(&h, &labels, "after a collection");
+        assert_eq!(h.commit_attempt(parent, None).map(|n| n > 0), Ok(true));
+        check(&h, &labels, "after the commit");
+        assert_eq!(h.open_attempt(), None);
     }
 
     #[test]

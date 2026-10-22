@@ -79,6 +79,13 @@ type LabelIndex = HashMap<AttemptId, Vec<usize>, BuildHasherDefault<MixHasher>>;
 /// while the world is stopped. The lists change nothing any lookup answers: a label's ranges are
 /// the ranges the whole-table scan found, in the same (address) order.
 ///
+/// **Order.** No reader needs a list's order — the ownership test scans a record's ranges
+/// (`mt_process::attempt::ChunkRanges`), a discard and a relabel visit each position once, and a
+/// collection rebuilds the lists from the table — but sorted lists keep a label's ranges in
+/// address order, as the scan answered them, at no cost beyond the relabel's merge
+/// ([`ChunkTable::relabel`], slice WS-F4.3): a push appends the highest position, and a relabel
+/// merges the child's run into the parent's list.
+///
 /// **Allocation**: [`ChunkTable::push`] may allocate (the slow path of an allocation, never inside a
 /// `NoAllocZone`); [`ChunkTable::discard`] and a relabel into committed state allocate nothing,
 /// so the rollback and the commit of an attempt stay allocation-free (ADR-019 B.7, D.6); a relabel
@@ -112,7 +119,17 @@ impl ChunkTable {
 
     /// Relabels every chunk of `attempt` as `into`'s (a parent label, or committed state for
     /// `None`) and answers how many there were. Into committed state allocates nothing; into a
-    /// parent label the parent's list takes the positions, kept sorted (it may grow).
+    /// parent label the parent's list takes the positions by a merge of the two sorted lists
+    /// ([`merge_sorted_run`]), so it stays sorted (it may grow).
+    ///
+    /// **Cost** (slice WS-F4.3): the moved chunks plus the parent's positions above the lowest of
+    /// them, not the parent's whole list. A family's owner relabels each established member into
+    /// the parent's label (ADR-020 D.4), and the parent's list grows with every establishment until
+    /// the next collection compacts it, so the sort M6.0 did here made each establishment cost the
+    /// parent's list, under the table's lock, which every worker's chunk refill, hand-in and
+    /// publication takes. A member's chunks were opened while it ran, mostly after every chunk of
+    /// its established predecessors, so the merge appends; a candidate's (M6b) may precede some of
+    /// its predecessors' latest chunks, and the merge moves only those.
     pub(crate) fn relabel(&mut self, attempt: AttemptId, into: Option<AttemptId>) -> usize {
         let Some(moved) = self.labels.remove(&attempt) else {
             return 0;
@@ -126,8 +143,7 @@ impl ChunkTable {
             if list.is_empty() {
                 *list = moved;
             } else {
-                list.extend_from_slice(&moved);
-                list.sort_unstable();
+                merge_sorted_run(list, &moved);
             }
         }
         n
@@ -181,6 +197,44 @@ impl ChunkTable {
             && listed == scanned.values().map(Vec::len).sum::<usize>()
             && scanned.iter().all(|(a, l)| self.label(*a) == l.as_slice())
     }
+}
+
+/// Merges `run` — ascending, disjoint from `list` — into the ascending `list`, which stays
+/// ascending (slice WS-F4.3; [`ChunkTable::relabel`]). A run whose first position lies above the
+/// list's last is appended; otherwise the merge fills the grown list from its end, so it moves the
+/// run and the list's positions above the run's first one, and leaves the rest of the list where
+/// it is. May grow the list. Its debug checks cost what the merge costs: the run, and the merged
+/// tail with the position below it.
+pub(crate) fn merge_sorted_run(list: &mut Vec<usize>, run: &[usize]) {
+    debug_assert!(run.windows(2).all(|w| w[0] < w[1]), "the run is ascending");
+    let Some(&first) = run.first() else {
+        return;
+    };
+    if list.last().is_none_or(|&last| last < first) {
+        list.extend_from_slice(run);
+        return;
+    }
+    // From the back: `i` list positions and `j` run positions are left to place, the slots from
+    // `out` on are placed. Once the run is placed, `out == i` and the list's first `i` positions
+    // — every one below `first` among them — are already where they belong.
+    let (mut i, mut j) = (list.len(), run.len());
+    list.resize(i + j, 0);
+    let mut out = list.len();
+    while j > 0 {
+        out -= 1;
+        if i > 0 && list[i - 1] > run[j - 1] {
+            i -= 1;
+            list[out] = list[i];
+        } else {
+            j -= 1;
+            list[out] = run[j];
+        }
+    }
+    debug_assert_eq!(out, i, "the list's lower positions stay in place");
+    debug_assert!(
+        list[i.saturating_sub(1)..].windows(2).all(|w| w[0] < w[1]),
+        "the merged positions are ascending and disjoint"
+    );
 }
 
 /// Mutator chunk size for a space whose GC threshold is `capacity` words under a `max_words`
@@ -433,6 +487,71 @@ pub(crate) fn shape_at(words: &[u64], index: usize) -> Option<Shape> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sorted_run_merges_into_a_sorted_list_wherever_its_positions_fall() {
+        // Slice WS-F4.3 (ADR-020 A.5): every way of dealing the positions 0..10 to a list, a run
+        // or neither (3^10 cases) merges into the sorted union — runs above, below and inside
+        // the list, interleaved, empty and alone.
+        for code in 0..3u32.pow(10) {
+            let (mut list, mut run) = (Vec::new(), Vec::new());
+            let mut c = code;
+            for position in 0..10usize {
+                match c % 3 {
+                    0 => list.push(position),
+                    1 => run.push(position),
+                    _ => {}
+                }
+                c /= 3;
+            }
+            let mut union = [list.as_slice(), run.as_slice()].concat();
+            union.sort_unstable();
+            merge_sorted_run(&mut list, &run);
+            assert_eq!(list, union, "case {code}");
+        }
+    }
+
+    #[test]
+    fn a_relabel_merges_a_childs_interleaved_chunks_into_its_parents_list() {
+        // Slice WS-F4.3 (ADR-020 A.5, D.4): a child's chunks lie below, between and above its
+        // parent's; the relabel moves them into the parent's list, which stays sorted and agrees
+        // with the table, and a grandchild's relabel into the child before it is carried along.
+        let (parent, child, grandchild) = (AttemptId(1), AttemptId(2), AttemptId(3));
+        let labels = [
+            Some(child),
+            Some(parent),
+            None,
+            Some(grandchild),
+            Some(child),
+            Some(parent),
+            Some(child),
+            Some(grandchild),
+            Some(parent),
+            Some(child),
+        ];
+        let mut table = ChunkTable::default();
+        for (k, &attempt) in labels.iter().enumerate() {
+            table.push(Chunk {
+                start: 10 * k,
+                end: 10 * k + 10,
+                top: 10 * k + 5,
+                attempt,
+                discarded: false,
+            });
+        }
+        assert!(table.lists_agree());
+        assert_eq!(table.label(child), &[0, 4, 6, 9]);
+        assert_eq!(table.relabel(grandchild, Some(child)), 2);
+        assert_eq!(table.label(child), &[0, 3, 4, 6, 7, 9]);
+        assert!(table.lists_agree(), "after the grandchild's relabel");
+        assert_eq!(table.relabel(child, Some(parent)), 6);
+        assert_eq!(table.label(parent), &[0, 1, 3, 4, 5, 6, 7, 8, 9]);
+        assert!(table.label(child).is_empty() && table.label(grandchild).is_empty());
+        assert!(table.lists_agree(), "after the child's relabel");
+        assert_eq!(table.relabel(parent, None), 9);
+        assert!(table.lists_agree(), "after the commit");
+        assert!(table.chunks.iter().all(|c| c.attempt.is_none()));
+    }
 
     #[test]
     fn chunk_lookup_is_by_binary_search() {
