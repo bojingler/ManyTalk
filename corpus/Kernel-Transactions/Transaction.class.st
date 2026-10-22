@@ -1,107 +1,40 @@
-"I run transactions (spec §16–18; ADR-019 B, H.4). My class side is the whole protocol; I am never
-instantiated, and the block of atomic: takes no argument, because an attempt handle would let the
-application observe retries, which §16.5 keeps internal.
+"I run transactions (spec §16–20; ADR-019, ADR-020). My class side is the whole protocol; I am
+never instantiated, and the blocks of atomic: and atomicNested: take no argument, because an
+attempt handle would let the application observe retries, which §16.5 keeps internal.
 
 	Transaction atomic: [
 		sharedCounter increment.
 		sharedCollection add: item ].
+	Transaction atomicNested: [ audit record: amount ].
 	Transaction isActive.
 	Transaction afterCommit: [ Transcript show: 'done' ].
+
+The receiver and the selectors are corpus choices (ADR-019 B.1, H.4, the owner's decision on its
+question 2; ADR-020 G.1).
 
 atomic: evaluates its block as one atomic, isolated execution and answers the block's value
 (§16.1). Each attempt reads a consistent view (§16.3); a conflict retries the block from its
 start, internally — no exception, no cancellation, no callback reaches the application (§16.5) —,
-and the writes of a discarded attempt never become visible. The transaction commits when the
-block returns and on every valid transfer out of it — a non-local return to a home below, the
-return:, retry, retryUsing: or resume: of an exception whose handler lies below (§18.4). An
-exception that no handler inside the transaction accepts crosses its abort boundary, aborting
-the transaction: the rollback restores every owner-only and shared location it wrote, and the
-handlers outside receive a fresh reconstruction — a typed instance of the original class, or a
-TransactionFailure — that cannot be resumed (§18.1–18.3); a Warning or a Notification stays
+and the writes of a discarded attempt never become visible: a block may run more than once, so an
+effect that must happen once belongs after the transaction, or in afterCommit:. The transaction
+commits when the block returns and on every valid transfer out of it — a non-local return to a
+home below, the return:, retry, retryUsing: or resume: of an exception whose handler lies below
+(§18.4) —, publishing every write at once. An exception that no handler inside accepts crosses the
+abort boundary and aborts the transaction: the rollback restores every owner-only and shared
+location it wrote, discards its allocations, and restores its dynamic bindings, process-local
+state, allocation domain and process name; the handlers outside then receive a fresh
+reconstruction — a typed instance of the original class, as its escape schema declares, or a
+TransactionFailure — that cannot be resumed (§18.1–18.3, §19). A Warning or a Notification stays
 inside unless a handler there forwards it with pass, outer or signal (§18.1 as revised on
-2026-10-20). Inside an attempt, atomic: evaluates its block in place (flattened nesting, §18.1).
-Every effect without a transactional variant is refused before effect with
-TransactionEffectError (§16.6): independent creation, waits on other executions, actors, I/O,
-code modification; afterCommit: is the one deferred effect, which the Transcript uses.
+2026-10-20). A cancellation delivered inside rolls the transaction back and goes on outward; a
+code change by another process dooms it, so it never runs old code and new together (ADR-019
+B.10).
 
-isActive answers whether the active process runs inside a transaction; afterCommit: aBlock
-registers aBlock to run after the outer commit, in registration order, and evaluates it at once
-outside a transaction (§30.3; a retry or an abort drops the registration). The receiver, isActive
-and afterCommit: are corpus choices (ADR-019 B.1, H.4; the owner's decision on its question 2).
-
-What is built (ADR-019 R, round 1). Slice WS-T1.1: atomic: over owner-only state — the attempt
-and its boundary, an eager undo log of every owned slot, indexed, byte and word the attempt
-writes that it did not allocate itself, of lexical variables declared outside it and of
-reflective stores (instVarAt:put:, basicAt:put:, Context >> tempAt:put:), the dynamic bindings,
-process-local state, allocation domain and process name restored by an abort, the attempt's
-allocations committed or discarded with it; the commit on a normal return and on every valid
-transfer out of the block; flattened nesting; a cancellation delivered inside it, which rolls it
-back and goes on below; a process ending fatally inside it, rolled back by its settlement. An
-Error that no handler inside accepts crosses the boundary and reaches the handlers outside as a
-fresh instance of its class with its messageText, which cannot be resumed (interim: WS-X1.1 builds
-the typed reconstruction and the TransactionFailure of §19).
-
-Slice WS-T1.2: SharedStorage cells inside a transaction follow the shared-memory protocol
-(ADR-019 D.3-D.5). A read sees the transaction's own writes first and one consistent view of
-everything else — a value written after that view cannot be accepted beside older ones without
-revalidating them —; a write waits in the attempt until the commit, which publishes every write
-at once, so no other process sees a part of it and an abort publishes nothing; the holder of an
-exclusive borrow of a storage writes its cells in place, undone by an abort. The retry is
-internal and invisible (§16.5): when a read cannot be made consistent, or a commit finds that
-something it read has changed, the attempt is discarded — none of its ensure: or ifCurtailed:
-blocks runs, its owned and lexical writes are undone, its allocations dropped — and the block
-runs again from its start, after a short backoff, until it commits; no exception, no
-cancellation and no callback tells the application. A cancellation requested meanwhile is not
-erased: the retry point delivers it, at the state of entry, and no further attempt starts. No
-code observes an inconsistent view on the way, so a block need not guard against one, but a
-block may run more than once: effects outside the transaction belong after it, or through
-afterCommit:.
-
-Slice WS-T1.3: the effect gate (ADR-019 H.1-H.3). Inside a transaction every primitive whose
-effect has no transactional variant is refused before effect with TransactionEffectError — its
-receiver and arguments untouched, whatever it would have done, an already finished future's
-value included (§16.6, §4.11.5): independent creation (futures, tasks, actor spawns and sends),
-waits on other executions and claims, cancellation and priority of other activities, lifecycle
-observations of other executions and grants (a future's or an actor's state, another process's
-name, priority or termination), I/O, clocks and entropy, region creation and registrations,
-shared-storage creation, transfer publication, and code modification (Smalltalk at:put:, method
-installation, class and value-class declaration, Compiler evaluate:); the parallel collections and
-reductions name their staging (closed child transactions, stage 6). The gate is per primitive,
-so a safe callable or perform: reaches no forbidden effect either; ordinary code outside
-transactions pays nothing for it. Diagnostics (RuntimeDiagnostics, Checkpoint, ScheduleScript,
-RuntimeFaultInjection) run and are not rolled back. The boundary's rule for exceptions (§18.1 as
-revised, ADR-019 L.1): a Warning or Notification that no handler inside the transaction accepts
-does not cross — its default action runs at the signal point inside, signal answers its value
-(nil) and the transaction goes on —; a handler inside forwards the exception it handles with
-pass, outer or signal, and the forwarded exception crosses, aborting the transaction; every
-other exception crosses, a failed SUnit assertion as itself. outer and pass of an exception
-whose handler lies below the transaction (a transaction entered in a handler block) are refused
-inside it with TransactionEffectError. afterCommit: is the one deferred effect (H.4), and the
-Transcript writes through it inside a transaction, so its output — a Warning's text included —
-appears at the commit and never after an abort or for a discarded attempt. A code change by
-another process while a transaction runs dooms it (B.10): its next send, backward jump of an
-inlined loop, read of a sealed global or class-side slot, its commit or its failure export
-retries it at once, under the new code, so it never runs old code and new together.
-
-The kernel's own compound updates (ADR-019 H.3; slice WS-C6.1, round 2): every SharedDictionary
-update is one transaction, so several writers share one dictionary and its count stays exact,
-and its enumerations read one snapshot; an AtomicSharedQueue (SharedQueue new:producers:consumers:)
-runs the operations of a side of many producers or consumers as transactions. The programming-model
-examples 16 to 19 show what crosses an abort boundary: a domain exception reconstructed typed with
-its payload, an omitted working object, a value payload refused for the discarded identity it
-embeds, a descriptive delivery under a domain tag (Examples-ProgrammingModel).
-
-Region 0 is transactional (slice WS-T2.2; ADR-019 D.1, D.7; §3.4.1, §4.9.1): a var class
-variable, a class-side var slot and a slot of an object the boot process allocated — a #globals
-instance's, an Array a class-side initialize bound — are shared storage like a SharedStorage's
-cells. Inside a transaction they are read in its one consistent view and written at its commit,
-together with its other writes, and an abort publishes none of them; outside, every read and
-write of one is a single event that never sees a commit in part. Constants (sealed class
-variables and globals, ADR-014) are read as they are. Round 1 refused writes of these locations
-inside a transaction; that refusal is gone.
-
-Closed child transactions (spec §20; ADR-020; milestone M6). atomicNested: aBlock is a synchronous
-closed child of the enclosing transaction (§20.14, D24; the receiver is decided, ADR-020 G.1):
+Nesting. Inside a transaction, atomic: evaluates its block in place: nested atomic: blocks are
+flattened, the default (§20.1). Their writes are the enclosing attempt's, and an exception
+crossing a flattened block keeps its identity and its resumability. atomicNested: is the other
+form, a synchronous closed child transaction of the enclosing attempt (§20.14, D24) — a layer of
+the attempt, in the same process, with its dynamic bindings, process-local state and handlers:
 
 	Transaction atomic: [
 		ledger debit: amount.
@@ -111,15 +44,77 @@ closed child of the enclosing transaction (§20.14, D24; the receiver is decided
 			on: AuditFailure
 			do: [ :failure | ledger noteUnaudited: amount ] ].
 
-Its writes merge into the enclosing attempt when its block completes, and nothing of them is
-published before the outer commit; an exception that no handler inside the block accepts discards
-them and reaches the enclosing attempt's handlers as a fresh reconstruction, which they may
-recover from — resuming it signals TransactionBoundaryError (§18.3); a cancellation goes on
-outward. Outside a transaction it behaves as atomic: in every respect. Slice M6.0 (ADR-020 A.7)
-declared it: outside a transaction it answers atomic:'s value, inside one it refuses with
-TransactionEffectError until slice WS-T3.1 builds the layer; WS-C7 rewrites this comment once it
-has. The parallel collections and reductions inside a transaction (§20.1) arrive with WS-F4.1,
-until then refused as staged."
+When its block completes, or leaves by a valid transfer out, its writes, execution-state changes
+and allocations merge into the enclosing attempt — still tentative, published only by the outer
+commit. An exception that no handler inside the block accepts discards the block's whole
+contribution (§20.4) and is reconstructed in the enclosing attempt, whose handlers may recover and
+commit (§20.8): they meet the state from before the block, never its partial writes, and resuming
+the reconstruction signals TransactionBoundaryError (§18.3). Handlers outside the block are
+across its boundary: outer and pass of an exception whose handler lies below the layer are refused
+inside it with TransactionEffectError (ADR-020's notes of WS-X2.1). A cancellation discards the
+block's writes and goes on outward; an invalidated read retries the whole outer transaction.
+Outside a transaction atomicNested: behaves as atomic: in every respect.
+
+Structured operations inside a transaction (§20.1–20.10; ADR-020 H). parallelCollect:,
+parallelDo:, parallelReduceFixed:initial: and parallelReduce:initial:, with or without one under:
+plan, are transaction-compatible: every callback invocation — every combining invocation of a
+reduction — is a closed child transaction of its own, a member of a family whose outcomes the
+transaction establishes in logical order, enumeration order or the tree's left-to-right postorder
+(§20.2, §12.5). An established success merges into the transaction, an established failure or
+cancellation discards the member's whole contribution, its allocations included (§20.3–20.4,
+§4.22.9); the operation's failure is delivered as its non-resumable aggregate inside the
+transaction, where a handler may recover and commit what the successful members did (§20.8), and
+a failure that escapes aborts it all. A member may run a collection of its own, the parent of a
+nested family (§4.22.11's recursive pattern runs unchanged), and may run atomicNested:. A plan's
+borrows and allocation leases — the members' default allocation leases too — become
+transaction-local grants, accepted at the admission and returned at each member's establishment,
+which exclude other executions of the transaction with OwnershipError and coordinate external ones
+(§4.16.5–4.16.7, ADR-020 I); transaction order is no authority (§20.13). Temporary footprints
+inside a transaction are made only over the transaction's own allocation leases, and a member's
+explicit return of its own lease is deferred to its establishment (ADR-020 H.5, H.7). What stays
+refused, with TransactionEffectError: parallelCollectTransfer: (§11.9.6: region construction,
+escrow and handoff are no closed-child merge) and task scopes (§10.6). Members run one after
+another in logical order today (M6a, ADR-020 J.1); later members running ahead of their
+predecessors' establishment are M6b's (WS-F4.2). Either way a later member's failure is
+established only after every earlier member's outcome: transaction-compatible collections give no
+bounded failure-response latency (§20.12.3; Collection's class comment). The programming-model
+examples 4, 15 and 26 show the rollback of an inserted node, of a recursive construction and the
+counterexample of §20.13 (Examples-ProgrammingModel).
+
+Effects (§16.6; ADR-019 H). Inside a transaction every primitive whose effect has no transactional
+variant is refused before effect with TransactionEffectError — its receiver and arguments
+untouched, an already finished future's value included: independent creation (futures, tasks,
+actor spawns and sends), waits on other executions and claims, cancellation and priority of other
+activities, lifecycle observations of other executions and grants, I/O, clocks and entropy, region
+creation and registrations, shared-storage creation, transfer publication, an explicit return of
+an ordinary lease, and code modification (Smalltalk at:put:, method installation, class and
+value-class declaration, Compiler evaluate:). The gate is per primitive, so a safe callable or
+perform: reaches no forbidden effect either, and code outside transactions pays nothing for it.
+Diagnostics (RuntimeDiagnostics, Checkpoint, ScheduleScript, RuntimeFaultInjection) run and are
+not rolled back. afterCommit: aBlock is the one deferred effect: it registers aBlock to run after
+the outer commit, in registration order, and evaluates it at once outside a transaction (§30.3; a
+retry or an abort drops the registration); the Transcript writes through it inside a transaction,
+so its output appears at the commit and never after an abort. isActive answers whether the active
+process runs inside a transaction.
+
+Shared state (ADR-019 D, J). SharedStorage cells, a shared region's objects and region 0's var
+slots — a var class variable, a class-side var slot, a slot of an object the boot process
+allocated — follow the shared-memory protocol inside a transaction: a read sees the transaction's
+own writes first and one consistent view of everything else, a write waits in the attempt until
+the commit, and an abort publishes nothing. The holder of an ordinary exclusive borrow of a
+storage writes its cells in place, undone by an abort; constants (sealed class variables and
+globals, ADR-014) are read as they are. The kernel's own compound updates run as transactions
+(slice WS-C6.1): every SharedDictionary update, so several writers share one dictionary, and an
+AtomicSharedQueue's sides of many producers or consumers; the programming-model examples 16 to 19
+show what crosses an abort boundary.
+
+What is built. M5 (ADR-019 R): atomic: over owner-only state (WS-T1.1), TL2 and the internal
+retry (WS-T1.2), the effect gate, the boundary's rule for exceptions, afterCommit: and code
+changes dooming attempts (WS-T1.3), the failure export and reconstruction (WS-X1.1, WS-X1.2),
+transactional region 0 (WS-T2.2) and shared regions (WS-A9.4). M6a (ADR-020 S, round 1):
+atomicNested:'s layers (WS-T3.1), the transaction-compatible collections and reductions (WS-F4.1),
+failure across child boundaries (WS-X2.1), plans' grants inside transactions (WS-A10.2); WS-C7.1
+rewrote this comment."
 Class {
 	#name : #Transaction,
 	#superclass : #IdentityObject,

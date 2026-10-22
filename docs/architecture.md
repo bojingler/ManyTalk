@@ -536,7 +536,8 @@ kernel uses the structured facilities itself: `parallelSort:` sorts read-only sl
 `parallelCollect:` callbacks under the sort block as a safe callable and merges them in the
 invoker, and `TestRunner isolated` runs each test as the single fork of a `TaskScope` that a `Task`
 owns, so a test's cancellation reaches the runner as data. The §33.6 examples of stage 4 and the
-patterns of §4.22.11 (`TreeBuilder`) and §4.23.9 live in `Examples-ProgrammingModel`.
+patterns of §4.22.11 (`TreeBuilder`) and §4.23.9 live in `Examples-ProgrammingModel`, and since
+WS-C7.1 the stage-6 examples 4, 15 and 26 that run them inside transactions.
 
 **The region and lease inspector (WS-E5; ADR-018 K, ADR-008).** The web tools' Regions view
 (`<mt-regions>`) has a logical part and a diagnostic one, as the namespaces of ADR-008 separate
@@ -1094,6 +1095,17 @@ temporary footprints over a lease of the transaction are recorded in the attempt
 (`Attempt::temporaries`) and die with the execution or layer that made them; over an ordinary
 lease both refuse with `TransactionEffectError`. `RuntimeDiagnostics leases` answers the class
 `#transactionLocal` and the transaction's age as a seventh field.
+
+*Slice WS-C7.1 (2026-10-22)* is corpus and documentation only: the programming-model examples 4,
+15 and 26 run these paths as application code would (ADR-020 R.1, S). Example 4's plan lends a
+slot of the owner's node to each callback with an allocation lease into its region, and a failed
+callback's insertion and node go with its discard while its siblings' commit; example 15 runs
+`TreeBuilder`'s nested families under default leases and under a one-position collection's
+explicit root lease, a descendant's unhandled failure discarding each level's contribution on the
+way out; example 26 runs §20.13.2's all-at-once disjoint plan, a returned grant and a sequential
+lending inside a transaction. No runtime change was needed. `Transaction`'s class comment is the
+corpus's account of nesting, `atomicNested:` and the transaction-compatible collections, and
+`Collection`'s states §20.12.3's latency consequence.
 
 Closed children (§20) are nested attempts sharing the family's entry cut. A parent-local acceptor
 loop establishes outcomes in logical order by validating each child's reads against accepted

@@ -20,5 +20,10 @@ children or the admission, all or none, and each child holds its leases in its C
 (TaskScope class >> plan:for: converts an under: argument, in the home region under a selected
 lease). SequenceableCollection >> parallelSort: is the kernel's first use of the collections
 (ADR-018 F.7; WS-C5): read-only slices (Array >> asReadOnlyCopy) sorted by callbacks under the
-sort block converted to a safe callable, merged in the invoking process, creating no region."
+sort block converted to a safe callable, merged in the invoking process, creating no region.
+
+M6 (ADR-020 H): inside a transaction parallelCollect:, parallelDo: and the reductions run as
+families of closed child transactions (WS-F4.1), their plans' grants and leases transaction-local
+(WS-A10.2), while parallelCollectTransfer: and task scopes stay refused (§11.9.6, §10.6).
+Collection's class comment states what that costs in failure-response latency (§20.12.3)."
 Package { #name : #'Kernel-Structured', #requires : [ #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Collections' ] }

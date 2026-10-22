@@ -2011,7 +2011,8 @@ every ambiguous row and, for J.5's nine rows, the flag `m6b` — and `python3 to
 tests are WS-D6's: the new packages `Conformance-ClosedChildren` (24 rows) and
 `Conformance-TransactionLocal` (14), additions to `Conformance-Allocation` (6), and the Rust
 companion of F-34.3-059 in `mt-conformance/tests/tx_rows.rs`; the six example rows are WS-C7's
-(slice M6.0 committed E-33.6-15's skipping skeleton, which keeps R-4.22.11-02 `planned`, R.2).
+(slice M6.0 committed E-33.6-15's skipping skeleton, which kept R-4.22.11-02 `planned` until
+WS-C7.1 filled it, R.2).
 Four rows of stage 5 gain legs (R.3), and `ConformanceRetryTest`, `ConformanceTransactionExportTest`
 and `ConformanceTransactionExhaustionTest` hold them.
 
@@ -2040,6 +2041,17 @@ round 2's WS-T4.2 and WS-F4.2. The Rust companion records its skip through the a
 | `WS-F4.1, WS-A10.2, WS-X2.1` | 1 | the member's exhaustion leg of F-34.3-184 and X-27.6.10-03 — removed by WS-A10.2, which merged after WS-X2.1; it passes in the fault-injection build under both executors |
 | `WS-T4.2, WS-F4.2` | 8 | F-34.3-003, 058, 064, 138, 139 (2), R-20.11-01 (2) |
 | `WS-A10.2, WS-T4.2, WS-F4.2` | 1 | F-34.3-078 |
+
+**The examples** (WS-C7.1, 2026-10-22). `Examples-ProgrammingModel` gains examples 4
+(`Example04TransactionDiscardsInsertedNode`, 2 tests), 15 (`Example15TransactionalRollback`, the
+skeleton filled and a second test, the construction through explicit leases) and 26
+(`Example26TransactionOrderIsNotAuthority`, 3 tests, over its own fixture `ExampleTwoSlotStorage`
+— the plan's ambiguity entry records the choice). Their runs — the package over reference seeds
+1..300 and parallel seeds 1..30, `--coverage` — were ingested with `--require-mode
+reference,parallel`: E-33.6-04, E-33.6-15, E-33.6-26 and R-4.22.11-02 went from `planned` to
+`passing`, and no other row changed, since every other row lists a test outside those runs or was
+`passing` already. The other stage-6 rows keep the statuses they have until the stage-6 gate
+ingests every package (ADR-020 R.6).
 
 ### Vocabulary
 
@@ -2117,12 +2129,12 @@ The tests are those `conformance_sync.py` links (the count per class).
 | F-34.3-135 | transactional-allocation | interleaving (`temporaryFootprintsAcrossRetry`; `#familyDoomed`) | `ConformanceTransactionalAllocationTest` (1) | WS-F4.1, WS-A10.2 |
 | F-34.3-168 | transactional-allocation | sunit | `ConformanceTransactionalAllocationTest` (1), with `ConformanceTreeBuilder` | WS-F4.1 |
 | F-34.3-169 | transactional-allocation | interleaving (`retryDiscardsRecursiveGraph`; `#atomicBeforeCommit`, `#atomicRetrying`) | `ConformanceTransactionalAllocationTest` (1), with `ConformanceTreeBuilder` | WS-F4.1 |
-| E-33.6-04 | transactional-allocation | sunit | WS-C7.1's | WS-C7.1 over WS-F4.1, WS-A10.2 |
-| E-33.6-15 | transactional-allocation | sunit | `Example15TransactionalRollback` (1; slice M6.0's skeleton) | WS-F4.1, WS-A10.2 and WS-C7.1 |
+| E-33.6-04 | transactional-allocation | sunit | `Example04TransactionDiscardsInsertedNode` (2) | — (`passing` since WS-C7.1) |
+| E-33.6-15 | transactional-allocation | sunit | `Example15TransactionalRollback` (2; WS-C7.1 filled slice M6.0's skeleton) | — (`passing` since WS-C7.1) |
 | E-33.6-24 | ordered-establishment | interleaving, M6b (`laterFailureAwaitsPredecessor`, the plan's provisional name) | WS-C7.2's | WS-C7.2 over WS-T4.2, WS-F4.2 |
 | E-33.6-25 | structured-outcomes | interleaving, M6b (`failureMembershipFirstSchedule`, `failureMembershipSecondSchedule`, provisional) | WS-C7.2's | WS-C7.2 over WS-T4.2, WS-F4.2 |
-| E-33.6-26 | transaction-local-grants | sunit | WS-C7.1's | WS-C7.1 over WS-F4.1, WS-A10.2 |
-| R-4.22.11-02 | transactional-allocation | sunit | `Example12RecursiveConstruction` (2), `Example14PartialProgress` (1), `Example15TransactionalRollback` (1) | E-33.6-15's skeleton (WS-C7.1); `planned` until it passes (R.2) |
+| E-33.6-26 | transaction-local-grants | sunit | `Example26TransactionOrderIsNotAuthority` (3), over its own fixture `ExampleTwoSlotStorage` | — (`passing` since WS-C7.1) |
+| R-4.22.11-02 | transactional-allocation | sunit | `Example12RecursiveConstruction` (2), `Example14PartialProgress` (1), `Example15TransactionalRollback` (2) | — (`passing` again since WS-C7.1, R.2) |
 | R-4.22.11-01 | transactional-allocation | sunit | withdrawn | — |
 
 Rows of earlier stages with an M6 leg (R.3), each a test beside the existing ones, skipping until

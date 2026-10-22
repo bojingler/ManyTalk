@@ -39,7 +39,8 @@ exception.
 
 The node is the owner's to keep or to remove — `parent childAt: 1 put: nil` after the join. A
 program that wants all-or-nothing growth asks for it: the transactional form of the same
-operation rolls the insertion back (example 4, stage 6, M6's closed parallel transactions).
+operation rolls the insertion back ([example 4](04-transaction-discards-inserted-node.md), a
+closed child transaction of `Transaction atomic:`).
 
 ## Why this matters
 

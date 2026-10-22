@@ -8,6 +8,34 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-C7.1 (2026-10-22): the programming-model examples 4, 15 and 26 (spec §33.6; ADR-020
+  R.1, R.2, S), the last slice of M6's round 1. Corpus and documentation only.
+  - `Example04TransactionDiscardsInsertedNode` (E-33.6-04): example 3's insertion inside
+    `Transaction atomic:` and a transaction-compatible `parallelCollect:` whose last callback fails
+    after inserting its node. Unhandled, the transaction aborts and no node is left; handled in the
+    parent transaction, the failed child's node is gone while its siblings' commit. The contrast
+    with example 3's ordinary partial progress is stated.
+  - `Example15TransactionalRollback` (E-33.6-15) fills slice M6.0's skeleton: `TreeBuilder`'s
+    construction inside a transaction, a descendant's failure that no level handles. A failed
+    child's allocations go with it, so do the successes merged into it, and the abort takes the
+    rest: the region holds nothing new. A second test does the same into another region through
+    explicit root and descendant leases.
+  - `Example26TransactionOrderIsNotAuthority` (E-33.6-26), with its own fixture
+    `ExampleTwoSlotStorage` (`storage`, `slotFootprints`, `disjointPlan`, `sequentialPlan`):
+    §20.13.2's counterexample, `answers = #(#denied #updated)` and `(storage at: 2) = 99`, beside
+    R-20.13.2-01's conformance test; §20.13.3's qualification, a returned grant no longer
+    excluding; and the remedy, explicit sequential lending.
+  - Narratives `docs/programming-model/04-…`, `15-…` and `26-…`. E-33.6-04, 15, 26 and
+    R-4.22.11-02 pass under both executors (ingested from the examples' runs); R-4.22.11-02's
+    row lists five tests and its note says how they meet "ordinary partial progress;
+    transactional rollback".
+  - Rewritten: `Transaction`'s class comment (flattened `atomic:`, `atomicNested:` as a closed
+    child, the transaction-compatible collections and what stays refused) and getting-started's
+    transactions section (closed children, `atomicNested:`, collections inside a transaction).
+    `Collection`'s class comment gains the parallel protocol, its staging and §20.12.3's latency
+    consequence. `Example29MinimalFailureUnderExhaustion`'s comment no longer calls a closed
+    child's export under exhaustion stage 5's; `SharedRegion`'s no longer calls lending inside a
+    transaction staged.
 - Slice WS-A10.2 (2026-10-22): plans' grants inside transactions (ADR-020 H.2, H.3, H.5, H.7, I.5,
   I.6, I.8). A `parallelCollect:`, `parallelDo:` or reduction admitted inside a transaction may
   lend footprints and issue allocation leases to its invocations: they are transaction-local

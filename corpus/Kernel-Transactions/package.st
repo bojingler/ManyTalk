@@ -21,5 +21,8 @@ owner's decision, ADR-020 G.1) — and registered its primitive atomicNestedRun 
 method body; slice WS-T3.1 built it (ADR-020 B.2, G): outside a transaction atomic:'s entry,
 inside one a layer of the attempt, merged into the enclosing transaction on every valid exit and
 discarded on an escaping exception — reconstructed in the enclosing transaction, where
-TransactionBoundaryError answers its resumption (F-34.3-222) — or on a cancellation."
+TransactionBoundaryError answers its resumption (F-34.3-222) — or on a cancellation. The
+transaction-compatible collections and reductions (WS-F4.1), failure across child boundaries
+(WS-X2.1) and plans' grants inside transactions (WS-A10.2) followed; WS-C7.1 rewrote
+Transaction's class comment over all of them, with the programming-model examples 4, 15 and 26."
 Package { #name : #'Kernel-Transactions', #requires : [ #'Kernel-Exceptions', #'Kernel-Concurrency', #'Kernel-Shared' ] }

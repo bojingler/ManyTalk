@@ -10,8 +10,8 @@ assignments that preceded it (§5.1), and the graph shows the ordinary partial p
 failed computation; there is no implicit adoption decision, no success-only publication and no
 automatic removal of inserted nodes. Cleanup still runs: the child's ensure: block logs before
 the failure is delivered. Rolling the insertion back is what a transaction does (example 4,
-stage 6); a program that wants it here removes the node itself, which the owner may do after the
-join. See docs/programming-model/03-failure-keeps-inserted-node.md."
+Example04TransactionDiscardsInsertedNode: the same insertion inside Transaction atomic:); a
+program that wants it here removes the node itself, which the owner may do after the join. See docs/programming-model/03-failure-keeps-inserted-node.md."
 Class {
 	#name : #Example03FailureKeepsInsertedNode,
 	#superclass : #TestCase,

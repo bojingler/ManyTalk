@@ -85,9 +85,10 @@ class CommittedStage6PlanTests(unittest.TestCase):
                          {"Conformance-ClosedChildren": 24, "Conformance-TransactionLocal": 14,
                           "Examples-ProgrammingModel": 7, "Conformance-Allocation": 6})
         # Every row has its tests linked since WS-D6's round 1 but the examples WS-C7 has still to
-        # write and the withdrawn row; E-33.6-15 lists slice M6.0's skipping skeleton.
+        # write and the withdrawn row: WS-C7.1 wrote examples 4 and 26 and filled E-33.6-15's
+        # skeleton, so only WS-C7.2's two (M6b) are left.
         unlinked = sorted(r["id"] for r in rows if not tests[r["id"]])
-        self.assertEqual(unlinked, ["E-33.6-04", "E-33.6-24", "E-33.6-25", "E-33.6-26", "R-4.22.11-01"])
+        self.assertEqual(unlinked, ["E-33.6-24", "E-33.6-25", "R-4.22.11-01"])
         report = stage_plan.render_report(rows, stage6)
         self.assertIn("51 stage-6 rows planned", report)
         self.assertIn("By runtime checkpoint", report)
@@ -130,17 +131,19 @@ class CommittedStage6PlanTests(unittest.TestCase):
                        facility="shared-memory", streams=["WS-T2", "WS-D5"], m6b=True)
         self.assertIn("F-34.3-090: unknown field 'm6b'", stage_plan.check_row(stage5, stage_plan.vocabulary(5)))
 
-    def test_r_4_22_11_02_stays_planned_with_its_four_legs(self):
+    def test_r_4_22_11_02_passes_with_its_legs(self):
         # ADR-020 R.2 (D35, stream default 15): the required recursive pattern lists its two
-        # constructions, E-33.6-14's ordinary partial progress and the skipping skeleton of
-        # E-33.6-15's transactional rollback, and stays planned until that skeleton passes.
+        # constructions, E-33.6-14's ordinary partial progress and E-33.6-15's transactional
+        # rollback; it stayed planned while slice M6.0's skeleton of the last skipped, and passes
+        # since WS-C7.1 filled it, with a second test of the rollback through explicit leases.
         reqs = {r.id: r for r in stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")}
         row = reqs["R-4.22.11-02"]
-        self.assertEqual(row.status, "planned")
-        self.assertEqual(len(row.tests), 4)
+        self.assertEqual(row.status, "passing")
+        self.assertEqual(len(row.tests), 5)
         self.assertIn("Examples-ProgrammingModel.Example14PartialProgress>>testAFailedBuilderLeavesWhatItInstalled", row.tests)
-        self.assertTrue(any("Example15TransactionalRollback" in t for t in row.tests))
+        self.assertEqual(sum(1 for t in row.tests if "Example15TransactionalRollback" in t), 2)
         self.assertIn("ADR-020", row.notes)
+        self.assertIn("WS-C7.1", row.notes)
 
     def test_the_stage6_vocabulary(self):
         stage6 = stage_plan.vocabulary(6)

@@ -39,8 +39,9 @@ My objects never become a transfer unit or owned storage (TransferUnit define: r
 an image keeps no shared region but the boot one, region 0: saving an image while one of me lives
 is refused. Transactions: creating me is refused inside Transaction atomic:
 (TransactionEffectError); allocating into me inside one is tentative — the attempt's objects are
-its own until it commits, and an abort takes them away —; lending me inside one is a structured
-transaction-compatible borrow, staged until stage 6. I am runtime-protected
+its own until it commits, and an abort takes them away —; lending me inside one goes through a
+transaction-compatible collection's plan, whose grants are transaction-local and have all returned
+when the operation answers (ADR-020 H.2, I.6; since WS-A10.2). I am runtime-protected
 (mt_core::layout::shared_region: the region, its descriptor, the manager's pid and the control),
 a protocol object every boundary admits; control and grants are corpus choices."
 Class {
