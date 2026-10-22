@@ -38,7 +38,14 @@ whether the failure aborts the transaction or the parent recovers), 15
 unhandled failure, under default leases and into another region through explicit leases;
 R-4.22.11-02's transactional rollback) and 26 (Example26TransactionOrderIsNotAuthority, with the
 fixture ExampleTwoSlotStorage: §20.13.2's counterexample, the scheduling qualification and the
-remedy of sequential lending) —; WS-C7.2 adds 24 and 25 (M6b). Children never capture the test
+remedy of sequential lending) —; WS-C7.2 adds the M6b examples, whose invocations run ahead of their
+predecessors' establishment as candidates, each order forced by a schedule script and skipping under
+a speculation window too small for it, over their common protocol ExampleCandidateCase — 24
+(Example24FailureAwaitsPredecessor: a later invocation's failure detected at once, provisional in
+RuntimeDiagnostics attempts, established and answered only after an earlier long-running
+invocation's outcome, and the same invocations outside a transaction answered at once;
+§20.12.1–20.12.3) and 25 (Example25ScheduleDependentFailures: one batch reporting different sets of
+failures under two schedules, each in position order; §20.12.4). Children never capture the test
 case: they report through SharedStorage cells and class-side helpers (ADR-018 B.4), and lendable
 data lives in an explicit OwnedRegion. The remaining examples arrive with the milestones that
 bring their facilities (docs/roadmap.md). Beside the numbered examples, ExampleWorkOverAReceiver

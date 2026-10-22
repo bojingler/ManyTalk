@@ -3900,3 +3900,108 @@ are reflowed (this section, `docs/architecture.md`, example 26's narrative, the 
 `families.rs` and `transactions.rs`, `Collection`'s class comment and `parallelCollect:`'s), and
 `RuntimeDiagnostics`' class comment says beside `mode` what a candidate becomes at its turn, and
 names `#awaitingTurn`'s restart after an exhausted witness log (departure 5).
+
+## Implementation notes (WS-C7.2: examples 24 and 25, M6b, 2026-10-22)
+
+S's C7.2 over WS-F4.2's candidates and WS-E7.1's family diagnostics, on main fe1c53c. Corpus and
+documentation only: both examples ran on the runtime as merged, and no runtime gap was met.
+
+**The examples** (`Examples-ProgrammingModel`, R.1; each with its narrative in
+`docs/programming-model/` and its line in that directory's README):
+- **24, `Example24FailureAwaitsPredecessor`** (E-33.6-24). §20.12.2's two members inside
+  `Transaction atomic:` — C0 sums 1 to 2000 in two halves, C1 rejects its input at once — and a
+  third, C2, at work: a `parallelCollect:` of three invocations whose `CollectionFailure` the
+  transaction handles. Order `laterFailureAwaitsPredecessor`: C0 is held halfway until a watcher
+  task outside the transaction has read `RuntimeDiagnostics attempts` (N.1) — C1 a `#candidate`,
+  `#complete` with the candidate outcome `#failed`, C0 `#running`, the family's frontier 0 and no
+  established failure: F.7's provisional detection —, and C2 is held at work until the owner's
+  second `#childEstablished`. C0 is not cancelled and finishes; C2's cancellation follows C0's
+  establishment, and the delivery follows it with the cancellation retained; the handler recovers
+  and the commit publishes C0's sum alone. Order `ordinaryFailureRespondsAtOnce`: the same
+  invocations outside a transaction, C1 failing once C0 is halfway and C2 at work, which only the
+  failure's cancellation releases (§20.12.2's first paragraph): both are cancelled before the same
+  aggregate is delivered. The class comment and the narrative state §20.12.3's consequence with the
+  remedies of `Collection`'s class comment (F.7's last sentence).
+- **25, `Example25ScheduleDependentFailures`** (E-33.6-25). Four records checked inside
+  `Transaction atomic:`, 2 and 4 invalid; the handler answers the aggregate's positions, messages
+  and cancellation. Order `laterFailureFinishesFirst`: record 2's check (C1) is held until three
+  `#childCompleted`, so record 4's failure is detected first, and both are established — `#(2 4)`
+  in position order, no cancellation (E.4: a completed member keeps its own outcome). Order
+  `laterFailureCancelledFirst`: record 2's check waits until record 4's has started, which is held
+  at work until record 2's failure is established and accepts the derived cancellation before its
+  failure — `#(2)`, the cancellation retained. The class comment and the narrative say why sorted
+  aggregation is no deterministic set of failures (H.4, §20.12.4), and how a program that needs
+  every invalid record checks them: verdicts as data, the same under every schedule.
+- **`ExampleCandidateCase`**, their common protocol: `skipUnlessAhead:` — the scripted tests skip
+  under a window below 2, naming the window they need and the session's, as
+  `ConformanceClosedChildCase`'s guard does —, the trace and its ordering assertions.
+
+**Comments and documentation.** `Collection`'s class comment points from its latency paragraph to
+both examples and `Transaction`'s names them; getting-started's section 9 gains them and section 10
+loses its "not yet" bullet; the package comment, corpus/README, the programming-model README,
+docs/conformance.md's stage-6 rows and examples, the roadmap, architecture, README and CHANGELOG
+follow.
+
+**Matrix and plan.** `conformance_sync.py --sync` linked the four tests. The package's runs —
+reference seeds 1..300 and parallel seeds 1..100, `--coverage` — were ingested with
+`--require-mode reference,parallel`: E-33.6-24 and E-33.6-25 went to `passing`, no other row
+changed, and `docs/coverage.md` was rewritten. Every stage-6 row now lists tests:
+`tools/tests/test_stage_plan.py` pins the withdrawn row as the only unlinked one, and the two
+examples' orders. The plan's two entries name their orders, checkpoints and assertions as written.
+
+Departures:
+1. **Example 24 has a second order**, the same invocations outside a transaction; R.1 and S name
+   one. It shows the contrast §20.12.2 draws and the first remedy of `Collection`'s class comment,
+   and needs no window: under windows 0 and 1 it runs while the scripted test skips.
+2. **Provisional detection is read from the diagnostics**, by a watcher task: §20.12.1 asks "the
+   corpus and diagnostic interfaces" to tell the three events apart, and F.7 names N.1's fields.
+   The transaction runs in the test process, as the class comment's code does; the watcher looks
+   once C0 and C2 are held, C1 waits on `#turn` and the owner on `#scope`, so that its snapshot
+   lists them under either executor.
+3. **Example 24 has a third member**, C2: "only then are later siblings cancelled" needs a sibling
+   still unfinished when the failure is established.
+4. **"Only after C0's establishment" is asserted against the first `#childEstablished`**, not the
+   second: C1's establishment step wakes C2 before its last effect, the owner's arrival, so under
+   the parallel executor C2's cancellation note may precede that arrival (WS-F4.2's departure 10).
+   C2's hold is bound to the second arrival all the same: the derived decision's wake reaches it
+   first, a held checkpoint being a cancellation point.
+5. **Example 25 holds record 2's check**, where F-34.3-139's orders hold C0: record 4's failure is
+   then detected before record 2's, so the report's order is visibly the aggregate's, not the
+   detection's, and the orders need a window of 2, not 3. Its orders are renamed
+   (`laterFailureFinishesFirst`, `laterFailureCancelledFirst`), as S allowed.
+6. **No third schedule** for example 25: §20.12.4's other cases are named in its comment and
+   narrative — an established success is record 3's whenever its check completes before the
+   response, a discarded candidate failure is R-20.11-01's.
+7. **A cancellation note's `ifCurtailed:` block guards only work that does not fail**: an
+   exception's unwinding curtails the block too, which a first draft of example 25 met.
+8. **The ingest covers the examples' runs only**, as WS-C7.1's did.
+
+For the slices after it:
+- **WS-D6.2:** E-33.6-24 and E-33.6-25 are `interleaving`, `m6b` rows. Their scripted tests skip
+  under windows below 2, example 24's outside order runs under every window, and the gate runs
+  them under the default window.
+- **Round 3:** example 24's held state — C1 `#complete` with a provisional `#failed` while C0 runs —
+  is a live scenario for the browser check of a candidate's marking (WS-F4.2's notes).
+
+**Verification.**
+- `scripts/check.sh` is green, `manytalk lint corpus` included (no finding).
+- Both executors: 1263 SUnit tests, 1219 passing and 44 skipped; main fe1c53c's corpus under the
+  same binary 1259, 1215 and 44. A per-test diff shows only the four new tests, passing, and the
+  two executors agree test by test. The fault-injection build passes all 1263 under each executor.
+- `Examples-ProgrammingModel` (47 tests) over reference seeds 1..300 and parallel seeds 1..100
+  under the default window: 46 passing, example 29 skipping without the feature.
+- Examples 24 and 25 over 20 seeds of each executor: under windows 0 and 1 the three scripted tests
+  skip, naming the window, and example 24's outside order passes; under window 2 all four pass.
+- In a debug build the four tests pass under `MANYTALK_GC_STRESS=17` under both executors, the
+  parallel run with `--timeout 120`.
+- No runtime code changed, so no cost was measured. WS-F4.3 measured beside the slice: every run
+  that loaded the machine waited for its lock file first, and none found it held.
+
+**The integrator, at the merge** (main fe1c53c and the slice): the merged tree passes
+`scripts/check.sh`, both executors' suites (1263 tests, 1219 passing, 44 skipped) and the
+fault-injection build under both (1263 of 1263). `Examples-ProgrammingModel` passes over reference
+seeds 1..100 and parallel seeds 1..30 (47 tests, 46 passing, example 29 skipping without the
+feature); examples 24 and 25 over seeds 1..10 of each executor skip their three scripted tests
+under windows 0 and 1 and pass all four under window 2; under `MANYTALK_GC_STRESS=17` in a debug
+build they pass under both executors. Every run that loaded the machine waited until WS-F4.3's
+measuring lock was released.

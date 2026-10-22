@@ -30,7 +30,12 @@ with its failed child, whether the failure aborts the transaction or the parent 
 and into another region through explicit leases (15, R-4.22.11-02's transactional rollback); and
 §20.13's counterexample, transaction order being no authority, with its scheduling qualification
 and the remedy of sequential lending (26). Examples 24 and 25 (WS-C7.2) need members that run
-ahead of their predecessors' establishment (M6b).
+ahead of their predecessors' establishment (M6b): a later invocation's failure detected at once but
+established and answered only after an earlier, long-running invocation's outcome, with the same
+invocations outside a transaction answered at once (24, §20.12.1–20.12.3); and one batch reporting
+two different sets of failures under two schedules, each in position order (25, §20.12.4). They are
+the first examples whose order a schedule script forces — a test's device for what a program meets
+by chance — and they skip under a speculation window too small for it (`ExampleCandidateCase`).
 
 The examples use the same capture, ownership, cancellation and reflection rules as application code.
 The narratives show the corpus as it runs today. ADR-012 is applied: once-assigned temporaries
@@ -73,8 +78,8 @@ is refused, what the compiler and the runtime say about it, and the three forms 
 | 21 | [Observation-handle sharing without delegation of cancellation authority](21-observation-handle.md) | 2 | M2 | executable (`Example21ObservationHandle`) |
 | 22 | [Explicit cancellation-capability delegation](22-cancellation-delegation.md) | 2 | M2 | executable (`Example22CancellationDelegation`) |
 | 23 | [Partitioned initialization of an ancestor-created indexed object through temporary fresh-storage footprints](23-partitioned-initialization.md) | 4 | M4 | executable (`Example23PartitionedInitialization`, with §4.23.9's required example, R-4.23.9-01) |
-| 24 | A later transactional candidate failure delayed by predecessor validation | 6 | M6 | planned |
-| 25 | Ordered aggregation with schedule-dependent failure membership | 6 | M6 | planned |
+| 24 | [A later transactional candidate failure delayed by predecessor validation](24-failure-awaits-predecessor.md) | 6 | M6 | executable (`Example24FailureAwaitsPredecessor`; M6b: its transactional test skips under a `--speculation-window` below 2) |
+| 25 | [Ordered aggregation with schedule-dependent failure membership](25-schedule-dependent-failures.md) | 6 | M6 | executable (`Example25ScheduleDependentFailures`; M6b: skips under a `--speculation-window` below 2) |
 | 26 | [The transaction-order/access-authority counterexample in §20.13](26-transaction-order-is-not-authority.md) | 6 | M6 | executable (`Example26TransactionOrderIsNotAuthority`, fixture `ExampleTwoSlotStorage`) |
 | 27 | *Withdrawn (revision of 2026-10-19): allocation redelegation has no depth bound* | — | — | withdrawn |
 | 28 | *Withdrawn (revision of 2026-10-19): allocation redelegation has no depth bound* | — | — | withdrawn |

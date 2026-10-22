@@ -537,7 +537,7 @@ kernel uses the structured facilities itself: `parallelSort:` sorts read-only sl
 invoker, and `TestRunner isolated` runs each test as the single fork of a `TaskScope` that a `Task`
 owns, so a test's cancellation reaches the runner as data. The §33.6 examples of stage 4 and the
 patterns of §4.22.11 (`TreeBuilder`) and §4.23.9 live in `Examples-ProgrammingModel`, and since
-WS-C7.1 the stage-6 examples 4, 15 and 26 that run them inside transactions.
+WS-C7.1 and WS-C7.2 the stage-6 examples 4, 15, 24, 25 and 26 that run them inside transactions.
 
 **The region and lease inspector (WS-E5; ADR-018 K, ADR-008).** The web tools' Regions view
 (`<mt-regions>`) has a logical part and a diagnostic one, as the namespaces of ADR-008 separate
@@ -1172,6 +1172,16 @@ full answers `Conflict::Exhausted`; at its turn it re-executes as the head, whic
 other transactions and ordinary writers, and checks every establishment against its entry state;
 `family_model.rs` holds `tm::witness_holds` to the model's. The interpreter's window, which makes
 members candidates, is WS-F4.2's.
+
+*Slice WS-C7.2 (2026-10-22)* is corpus and documentation only: the programming-model examples 24
+and 25 run members ahead of their turn as application code would (ADR-020 R.1, S; §20.12), each
+order forced by a schedule script and skipping under a window too small for it. Example 24 holds
+a long-running first invocation halfway while the second fails at once: a watcher task reads the
+candidate failure in `RuntimeDiagnostics attempts` — complete, `#failed`, nothing established —,
+and the failure is established, the third invocation cancelled and the aggregate delivered only
+after the first invocation's establishment, where the same invocations outside a transaction are
+cancelled at once. Example 25 runs one batch under two schedules that establish two different
+sets of failures, reported in one position order. No runtime change was needed.
 
 Closed children (§20) are nested attempts sharing the family's entry cut. A parent-local acceptor
 loop establishes outcomes in logical order by validating each child's reads against accepted

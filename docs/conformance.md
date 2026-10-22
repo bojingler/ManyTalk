@@ -2069,6 +2069,19 @@ reference,parallel`: E-33.6-04, E-33.6-15, E-33.6-26 and R-4.22.11-02 went from 
 `passing` already. The other stage-6 rows keep the statuses they have until the stage-6 gate
 ingests every package (ADR-020 R.6).
 
+**Examples 24 and 25** (WS-C7.2, 2026-10-22), M6b's examples, each scripted and each test beside
+the conformance tests of the same behaviour: `Example24FailureAwaitsPredecessor` (2 tests:
+§20.12.2's long C0 and immediately failing C1 inside a transaction, provisional detection read
+from `RuntimeDiagnostics attempts` by a watcher task, the failure established and answered only
+after C0's establishment — beside F-34.3-138 and R-20.11-01's contrasting order —; and the same
+invocations outside a transaction, answered at once) and `Example25ScheduleDependentFailures` (2
+tests: one batch, two schedules, two sets of established failures in one position order — beside
+F-34.3-139), over their common protocol `ExampleCandidateCase`. The scripted tests skip under a
+speculation window below 2, naming it (`skipUnlessAhead:`, as `ConformanceClosedChildCase`'s);
+example 24's outside order runs under every window. The package's runs — reference seeds 1..300
+and parallel seeds 1..100, `--coverage` — were ingested with `--require-mode reference,parallel`:
+E-33.6-24 and E-33.6-25 went from `planned` to `passing`, and no other row changed.
+
 ### Vocabulary
 
 Facilities (`STAGES[6]` of `tools/stage_plan.py`, ADR-020 R.5): `nested-transactions` (§20.14; B.2,
@@ -2147,8 +2160,8 @@ The tests are those `conformance_sync.py` links (the count per class).
 | F-34.3-169 | transactional-allocation | interleaving (`retryDiscardsRecursiveGraph`; `#atomicBeforeCommit`, `#atomicRetrying`) | `ConformanceTransactionalAllocationTest` (1), with `ConformanceTreeBuilder` | WS-F4.1 |
 | E-33.6-04 | transactional-allocation | sunit | `Example04TransactionDiscardsInsertedNode` (2) | — (`passing` since WS-C7.1) |
 | E-33.6-15 | transactional-allocation | sunit | `Example15TransactionalRollback` (2; WS-C7.1 filled slice M6.0's skeleton) | — (`passing` since WS-C7.1) |
-| E-33.6-24 | ordered-establishment | interleaving, M6b (`laterFailureAwaitsPredecessor`, the plan's provisional name) | WS-C7.2's | WS-C7.2 over WS-T4.2, WS-F4.2 |
-| E-33.6-25 | structured-outcomes | interleaving, M6b (`failureMembershipFirstSchedule`, `failureMembershipSecondSchedule`, provisional) | WS-C7.2's | WS-C7.2 over WS-T4.2, WS-F4.2 |
+| E-33.6-24 | ordered-establishment | interleaving, M6b (`laterFailureAwaitsPredecessor`, `ordinaryFailureRespondsAtOnce`; `#childEstablished`) | `Example24FailureAwaitsPredecessor` (2) | — (`passing` since WS-C7.2) |
+| E-33.6-25 | structured-outcomes | interleaving, M6b (`laterFailureFinishesFirst`, `laterFailureCancelledFirst`; `#childCompleted`, `#childEstablished`) | `Example25ScheduleDependentFailures` (2) | — (`passing` since WS-C7.2) |
 | E-33.6-26 | transaction-local-grants | sunit | `Example26TransactionOrderIsNotAuthority` (3), over its own fixture `ExampleTwoSlotStorage` | — (`passing` since WS-C7.1) |
 | R-4.22.11-02 | transactional-allocation | sunit | `Example12RecursiveConstruction` (2), `Example14PartialProgress` (1), `Example15TransactionalRollback` (2) | — (`passing` again since WS-C7.1, R.2) |
 | R-4.22.11-01 | transactional-allocation | sunit | withdrawn | — |
@@ -2227,9 +2240,13 @@ from ADR-020 R.1 and S marked:
   numbers from 0 (F-34.3-004, F-34.3-139); `ConformanceLayerFailure` is a resumable Error, so that
   resumability is observable (F-34.3-220, F-34.3-222); `ConformanceTreeBuilder` builds each child in
   a collection of its own, so that a handled failure keeps its siblings' results, and counts its
-  nodes in a shared cell (F-34.3-168); E-33.6-24's and E-33.6-25's order names are the plan's,
-  WS-C7.2's to keep or change. M6a's tests are written to hold with members run ahead as well
-  (F-34.3-004, 043, 059), since the default window opens with WS-F4.2.
+  nodes in a shared cell (F-34.3-168); WS-C7.2 kept E-33.6-24's order name and added a second
+  order, the same invocations outside a transaction (`ordinaryFailureRespondsAtOnce`, §20.12.2's
+  contrast, which needs no window), and renamed E-33.6-25's two (`laterFailureFinishesFirst`,
+  `laterFailureCancelledFirst`); example 24 reads provisional detection from `RuntimeDiagnostics
+  attempts` in a watcher task, the transaction's owner being parked in the operation's join. M6a's
+  tests are written to hold with members run ahead as well (F-34.3-004, 043, 059), since the
+  default window opens with WS-F4.2.
 
 ### The closed-child harness
 
