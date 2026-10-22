@@ -587,14 +587,13 @@ gives no early failure response for long-running or irregular work (§20.12.3; t
 `Collection`).
 The programming-model examples 4, 15 and 26 ([programming-model/](programming-model/README.md))
 roll back an inserted node and a recursive construction, and show why transaction order is no
-access authority (§20.13); `Kernel-Tests/NestedTransactionTest` and `TransactionalCollectionTest`
-cover the protocol.
+access authority (§20.13); examples 24 and 25 show that latency — a later callback's failure
+detected at once, established and answered after an earlier callback's outcome — and that the set
+of failures an aggregate reports depends on the schedule while their order does not (§20.12);
+`Kernel-Tests/NestedTransactionTest` and `TransactionalCollectionTest` cover the protocol.
 
 ## 10. Not yet available
 
-- The programming-model examples 24 and 25, which show the failure latency and the
-  schedule-dependent failure sets of callbacks run ahead inside a transaction, are still to come
-  with M6's round 2; see [roadmap.md](roadmap.md).
 - Since slice WS-T2.2 a transaction reads and writes `var` class variables and class-side `var`
   slots as it reads and writes a `SharedStorage`'s cells. The web server's listener and the system
   services (`Transcript`, `SystemChangeNotifier`) are actors since M3, the connections stay tasks;

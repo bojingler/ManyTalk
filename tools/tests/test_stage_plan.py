@@ -84,11 +84,21 @@ class CommittedStage6PlanTests(unittest.TestCase):
         self.assertEqual(Counter(r["package"] for r in rows),
                          {"Conformance-ClosedChildren": 24, "Conformance-TransactionLocal": 14,
                           "Examples-ProgrammingModel": 7, "Conformance-Allocation": 6})
-        # Every row has its tests linked since WS-D6's round 1 but the examples WS-C7 has still to
+        # Every row has its tests linked since WS-D6's round 1 but the examples WS-C7 had still to
         # write and the withdrawn row: WS-C7.1 wrote examples 4 and 26 and filled E-33.6-15's
-        # skeleton, so only WS-C7.2's two (M6b) are left.
+        # skeleton, WS-C7.2 wrote examples 24 and 25 (M6b), so only the withdrawn row is left.
         unlinked = sorted(r["id"] for r in rows if not tests[r["id"]])
-        self.assertEqual(unlinked, ["E-33.6-24", "E-33.6-25", "R-4.22.11-01"])
+        self.assertEqual(unlinked, ["R-4.22.11-01"])
+        # WS-C7.2: each M6b example lists a test per scripted order (example 24's second order
+        # runs its invocations outside a transaction, the contrast §20.12.2 draws).
+        plan = {r["id"]: r for r in rows}
+        examples = {
+            "E-33.6-24": ["laterFailureAwaitsPredecessor", "ordinaryFailureRespondsAtOnce"],
+            "E-33.6-25": ["laterFailureFinishesFirst", "laterFailureCancelledFirst"],
+        }
+        for rid, orders in examples.items():
+            self.assertEqual(plan[rid]["orders"], orders)
+            self.assertEqual(len(tests[rid]), 2)
         report = stage_plan.render_report(rows, stage6)
         self.assertIn("51 stage-6 rows planned", report)
         self.assertIn("By runtime checkpoint", report)

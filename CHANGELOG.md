@@ -47,6 +47,30 @@ once 0.1.0 is cut at milestone M7.
     on the heap whose chunks interleave with the parent's; a property test of random turns,
     relabels, commits, discards and collections over five labels, collector stress included.
 
+- Slice WS-C7.2 (2026-10-22): the programming-model examples 24 and 25 (spec §33.6, §20.12; ADR-020
+  R.1, S), M6b's examples. Corpus and documentation only.
+  - `Example24FailureAwaitsPredecessor` (E-33.6-24): §20.12.2's long-running C0 and immediately
+    failing C1, with C2 at work, in a `parallelCollect:` inside `Transaction atomic:`. C1's failure
+    is detected at once — a watcher task outside the transaction reads it in `RuntimeDiagnostics
+    attempts` as C1's `#complete` candidate outcome `#failed` while C0 is `#running` and the family
+    has established nothing —, C0 is not cancelled, and the failure is established, C2 cancelled
+    and the aggregate delivered only after C0's establishment: §20.12.1's three events in order. A
+    second test runs the same invocations outside a transaction, where the failure cancels C0
+    halfway at once. The class comment and the narrative state §20.12.3's latency consequence and
+    the remedies `Collection`'s class comment names.
+  - `Example25ScheduleDependentFailures` (E-33.6-25): a batch of four records, two invalid, under
+    two schedules. In one, record 4's failure is detected first and both failures are reported, in
+    position order; in the other, the response to record 2's failure cancels record 4's check
+    before it reaches its failure, and one failure is reported, with the cancellation. The class
+    comment and the narrative say why sorted aggregation is no deterministic set of failures
+    (§20.12.4), and how to check every record: answer verdicts as data.
+  - `ExampleCandidateCase`, the examples' common protocol: the window guard (the scripted tests skip
+    under a `--speculation-window` below 2, naming it) and the trace.
+  - Narratives `docs/programming-model/24-…` and `25-…`, with their README lines. E-33.6-24 and
+    E-33.6-25 pass under both executors (ingested from the examples' runs), every stage-6 row now
+    has its tests, and the stage-6 plan's two entries name their orders.
+  - `Collection`'s and `Transaction`'s class comments and getting-started's transactions section
+    point to the new examples.
 - Slice WS-F4.2 (2026-10-22): the window, candidates and promotion (ADR-020 J.2–J.5, C.3, D.2,
   E.3, H.6, K; §16.7.5–16.7.9, §20.2, §20.5, §20.11, §27.4–27.5), M6b's interpreter half.
   - **The window.** Inside a transaction a family's position *q* is ready once *q* ≤ frontier +
