@@ -8,6 +8,16 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-A10.1 (2026-10-22): transaction-local grants that know their family (ADR-020 I.1, I.3,
+  I.5, I.7, D.3) — a grant belongs to its transaction's age and a context to its transaction's
+  family, so the holder and its delegates are admitted, a sibling meets `OwnershipError` and an
+  external execution coordinates; every verdict answers its decider in D.3's order and a closed
+  child's record records its verdicts in its witness (the barrier's slow path and the primitives'
+  resolution through the attempt's mode, `SharedStorage` verdicts, the plan checks, a store's
+  boundary check), the cache-hit path unchanged; a transaction-local exclusive grant over a storage
+  leaves its orecs `Unlocked`, its holder writing through TL2; a pending count per footprint,
+  registered with the waiter and in age order for doomed transactions, replaces WS-A9.3's fairness
+  flags; and a grant over a shared region's footprint advances the shared epoch.
 - Slice WS-T4.1, part 2 (2026-10-22): the family TM of ADR-020 C, D.1–D.4 and F.6 in
   `mt_authority::tm` — the parent's view frozen into its family with atomic oop words
   (`FrozenRedo`, `FrozenReads`), a member's reads through it (`Tx::with_view` over `FamilyTm`,

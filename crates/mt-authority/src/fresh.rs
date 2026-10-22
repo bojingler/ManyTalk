@@ -916,7 +916,7 @@ impl AuthorityTables {
                 region: Some(region),
                 footprint: NO_FOOTPRINT,
                 saved_version: 0,
-                pending_external: false,
+                held_for: None,
             });
             request.fresh = Some(fresh);
             request.quota_root = quota;

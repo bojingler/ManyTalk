@@ -1043,6 +1043,13 @@ validation, the establishment into the delta and the deduplicated, bounded retai
 fold —, which `mt-conformance/tests/tx_families.rs` holds to WS-T4.0's model on threads and over 100
 seeded interleavings per layout in release, with no member seeing an inconsistent view and no
 ordinary reader a family in part.
+Slice WS-A10.1 (2026-10-22) made transaction-local grants
+know their family — a sibling meets `OwnershipError`, an external execution coordinates, every
+verdict answers its decider in D.3's order and a closed child's record records it in its witness, a
+storage's exclusive grant leaves its orecs `Unlocked`, and a pending count per footprint, released
+by the re-executed access and ordered by age for doomed transactions, keeps re-grants from starving
+a waiter (ADR-020 I.1, I.3, I.5, I.7, D.3) —, with both executors' suite counts and the cache-hit
+path's cost unchanged; its rows wait for WS-F4.1 and WS-A10.2, which build on it.
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 

@@ -2,8 +2,7 @@
 //! characters").
 
 use mt_authority::{
-    Access, AccessFault, Denied, Trusted, read_bytes, resolve_object, write_byte_trusted,
-    write_slot_resolving,
+    Access, AccessFault, Denied, Trusted, read_bytes, write_byte_trusted, write_slot_resolving,
 };
 use std::borrow::Cow;
 
@@ -305,13 +304,9 @@ fn append_to_builder<M: Mode>(
             AccessFault::Immutable,
         )));
     }
-    if let Err(f) = resolve_object(
-        &interp.authority,
-        &mut process.authority,
-        heap,
-        builder,
-        Access::Write,
-    ) {
+    if let Err(f) =
+        crate::local_grants::resolve_object_of(interp, heap, process, builder, Access::Write)
+    {
         return Ok(Some(fault(interp, heap, process, call, f)));
     }
     // The builder is authorized (Write includes Read): its slots are read as plain loads, the
@@ -356,10 +351,10 @@ fn append_to_builder<M: Mode>(
         return Ok(Some(PrimResult::Fail));
     }
     let grow = count + bytes.len() > capacity;
-    if let Err(f) = resolve_object(
-        &interp.authority,
-        &mut process.authority,
+    if let Err(f) = crate::local_grants::resolve_object_of(
+        interp,
         heap,
+        process,
         buffer,
         if grow { Access::Read } else { Access::Write },
     ) {

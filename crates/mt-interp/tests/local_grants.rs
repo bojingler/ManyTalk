@@ -20,6 +20,7 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use mt_authority::shared as cells;
+use mt_authority::{PendingKey, PendingRegistration, PendingWaiter};
 use mt_boot::{
     BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
     plan_corpus,
@@ -198,6 +199,31 @@ impl Session {
     fn lease_waiting(&self) -> usize {
         self.interp.authority.read().access_queues().lease_waiting()
     }
+
+    /// The pending count a wait for the live grant of `lease` registers in (ADR-020 I.5).
+    fn key_of(&self, lease: LeaseIdx) -> PendingKey {
+        self.interp
+            .authority
+            .read()
+            .grant(lease)
+            .map(|g| g.pending_key())
+            .expect("the grant lives")
+    }
+
+    /// The registrations of the pending count of `key` (ADR-020 I.5).
+    fn registrations(&self, key: PendingKey) -> Vec<PendingRegistration> {
+        self.interp
+            .authority
+            .read()
+            .access_queues()
+            .pending_registrations(key)
+            .to_vec()
+    }
+
+    /// The pending registration `Process.pending` names for `pid`, which waits in its slot.
+    fn pending_of(&self, pid: Pid) -> Option<PendingKey> {
+        self.sched.with_process(pid, |p| p.pending).flatten()
+    }
 }
 
 /// The owner's doit, `self` the cells: it creates a region holding an `OrderedCollection`,
@@ -328,14 +354,18 @@ fn a_bytecode_access_parks_under_a_reexecute_frame_and_executes_again_on_wake() 
         "the pc is left at the parked instruction: {instruction:?}"
     );
     assert_eq!(s.lease_waiting(), 1);
-    assert!(
-        s.interp
-            .authority
-            .read()
-            .grant(lease)
-            .is_some_and(|g| g.pending_external),
-        "an external waiter flags the grant"
+    // ADR-020 I.5: the external waiter registers as an ordinary waiter in the grant's pending
+    // count, which outlives the grant until the re-executed access has its verdict.
+    let key = s.key_of(lease);
+    assert_eq!(
+        s.registrations(key),
+        [PendingRegistration {
+            pid: owner,
+            waiter: PendingWaiter::Ordinary
+        }],
+        "an external waiter registers in the grant's pending count"
     );
+    assert_eq!(s.pending_of(owner), Some(key), "Process.pending names it");
     let go = s.admit_on(None, "Checkpoint reach: #holderGo. 0");
     assert_eq!(s.run(go), Run::Done(Oop::small_integer(0).unwrap()));
     assert_eq!(s.run(holder), Run::Done(Oop::small_integer(42).unwrap()));
@@ -346,9 +376,18 @@ fn a_bytecode_access_parks_under_a_reexecute_frame_and_executes_again_on_wake() 
     );
     assert_eq!(s.lease_waiting(), 0, "the return took the waiter");
     assert_eq!(
+        s.registrations(key).len(),
+        1,
+        "the count outlives the grant until the access has its verdict"
+    );
+    assert_eq!(
         s.run(owner),
         Run::Done(Oop::small_integer(1).unwrap()),
         "executed again from its start"
+    );
+    assert!(
+        s.registrations(key).is_empty(),
+        "the re-executed access released it"
     );
 }
 
@@ -418,13 +457,19 @@ fn inside_an_attempt_the_access_retries_and_waits_at_the_retry_point() {
     );
     assert!(!in_attempt, "rolled back, outside any attempt");
     assert_eq!(s.lease_waiting(), 1);
+    // ADR-020 I.5: the doomed transaction registers with its age in the grant's pending count,
+    // until the transaction ends.
+    let key = s.key_of(lease);
+    let registered = s.registrations(key);
     assert!(
-        !s.interp
-            .authority
-            .read()
-            .grant(lease)
-            .is_some_and(|g| g.pending_external),
-        "an attempt sets no fairness flag"
+        matches!(
+            registered.as_slice(),
+            [PendingRegistration {
+                pid,
+                waiter: PendingWaiter::Transaction { .. }
+            }] if *pid == owner
+        ),
+        "a doomed transaction registers with its age: {registered:?}"
     );
     let go = s.admit_on(None, "Checkpoint reach: #holderGo. 0");
     assert_eq!(s.run(go), Run::Done(Oop::small_integer(0).unwrap()));
@@ -435,4 +480,8 @@ fn inside_an_attempt_the_access_retries_and_waits_at_the_retry_point() {
         "the next attempt committed"
     );
     assert_eq!(s.lease_waiting(), 0);
+    assert!(
+        s.registrations(key).is_empty(),
+        "the transaction's end released it"
+    );
 }

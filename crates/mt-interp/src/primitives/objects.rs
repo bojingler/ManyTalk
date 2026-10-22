@@ -387,10 +387,10 @@ pub fn shallow_copy(
     }
     // Authority check on the contents before copying (protected receivers fail; every slot
     // of an object with lent ranges, ADR-018 B.4 step 4).
-    if let Err(f) = mt_authority::resolve_object(
-        &interp.authority,
-        &mut process.authority,
+    if let Err(f) = crate::local_grants::resolve_object_of(
+        interp,
         heap,
+        process,
         receiver,
         mt_authority::Access::Read,
     ) {
@@ -1127,10 +1127,10 @@ pub fn value_complete(
     {
         return Ok(out);
     }
-    if let Err(f) = mt_authority::resolve_object(
-        &interp.authority,
-        &mut process.authority,
+    if let Err(f) = crate::local_grants::resolve_object_of(
+        interp,
         heap,
+        process,
         receiver,
         mt_authority::Access::Write,
     ) {

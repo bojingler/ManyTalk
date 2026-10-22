@@ -836,11 +836,11 @@ grant retries and waits at its retry point (`RetryWait::Lease`). Every wait regi
 tables' write lock only while the grant lives, and the return takes the registrations under the
 lock that removes it (`take_local_waiters`), so no wake is lost; the commit returns an attempt's
 grants before it locks anything and every rollback returns them (`return_local_grants`). Fairness:
-an external waiter flags the grant's entry (`Grant::pending_external`) and a storage's local
-tickets make it pending external (`PENDING_EXTERNAL` in `STATE`, kept until the last has
-performed); either refuses another transaction-local grant over the footprint inside the
-establishing attempt, which retries and waits until the flag clears (`RetryWait::Pending` for a
-storage). The diagnostics follow such a wait as an `#access` edge to the granting attempt's
+an external waiter flagged the grant's entry and a storage's local tickets made it pending external
+(`PENDING_EXTERNAL` in `STATE`, kept until the last had performed); either refused another
+transaction-local grant over the footprint inside the establishing attempt, which retried and
+waited until the flag cleared — since WS-A10.1 the pending counts of ADR-020 I.5 (below). The
+diagnostics follow such a wait as an `#access` edge to the granting attempt's
 process; the ordinary inspection omits the grants (§4.16.7). `mt-conformance/tests/tx_grants.rs`
 and `mt-interp/tests/local_grants.rs` drive it.
 
@@ -918,8 +918,10 @@ clock tick serialises all shared writes machine-wide (ADR-006 Evidence) — so t
 raise the clock lazily when they meet a newer version. Private writes
 are in place with an eager undo log; frames and cells carry an attempt epoch, and a store into
 anything older than the current attempt logs the old value (§17.2). Allocation uses per-attempt
-chunks. Transaction-local grants set `Granted(lease)`; external conflicting access waits on the
-lease's return (a cancellation point) and revalidates (§4.16.6).
+chunks. An ordinary exclusive grant over shared storage sets `Granted(lease)`; a transaction-local
+one leaves the orecs `Unlocked` and marks the storage exclusively lent (ADR-020 I.3, since
+WS-A10.1), its holder's writes staying in the redo buffer; external conflicting access waits on
+the lease's return (a cancellation point) and revalidates (§4.16.6).
 
 *M6's design round (2026-10-21):* ADR-020 (Proposed; its questions decided by the owner, D35)
 proposes how to complete the closed-children paragraph below and M6's runtime interfaces:
@@ -932,9 +934,9 @@ the acceptor in the owner's join, whole-outer-attempt retry for an established o
 its justification, transaction-local grants that know their family, and a witness that records each
 authority verdict a child's evaluation depends on, validated against its actual entry state at its
 establishment (D35) instead of the authority-plan epoch below. Where this section differs from it —
-the closed-children paragraph below, and the paragraph above's `Granted(lease)` for
-transaction-local grants, which ADR-020 I.3 drops for shared storage — ADR-020 is the newer
-proposal.
+the closed-children paragraph below; the paragraph above's `Granted(lease)` for transaction-local
+grants, which ADR-020 I.3 drops for shared storage, follows it since WS-A10.1 — ADR-020 is the
+newer proposal.
 
 *Slice M6.0 (2026-10-22)* put ADR-020 A's vocabulary in the tree, and nothing behaves differently:
 the attempt record's layers, member link, operation, root and witness log (`mt_process::attempt`);
@@ -961,6 +963,29 @@ establishment into the delta and the retained reads, deduplicated and bounded (A
 fold, which writes the delta in place where the parent owns the object and into its innermost
 layer elsewhere. `mt-conformance/tests/tx_families.rs` holds it to WS-T4.0's model on threads and
 over seeded interleavings.
+
+*Slice WS-A10.1 (2026-10-22)* makes transaction-local grants know their family (ADR-020 I.1, I.3,
+I.5, I.7, D.3). A grant is of class `TransactionLocal(age)`, its transaction's; an attempt's start
+puts its context in that family (`AuthorityContext::enter_transaction`), its commit and rollback
+take it out. Every verdict path — the barrier's slow path, `shared_verdict`, a plan's validation,
+a structural operation's `Lent` — tells the grant's locality for the executing context: the holder
+and its delegates are admitted, another execution of the same transaction meets `OwnershipError`,
+an external one coordinates and waits; and each answers its decider in D.3's order — an independent
+reason, then external authority, then the family's own grants (the position the grant is held for,
+or the parent). A closed child's record records every verdict its evaluation takes in its witness:
+the barrier's slow path and a primitive's resolution through the attempt's mode
+(`AccessMode::record_verdict`, which `Plain` inlines away, the cache-hit path untouched),
+`SharedStorage` verdicts, the plan checks of an establishment, a store's boundary check under a
+lease. A transaction-local exclusive grant over a storage takes the local form (`EXCLUSIVE_ACTIVE`,
+orecs left `Unlocked`, returned without a version change), so its holder reads and writes through
+TL2. Fairness is a pending count per footprint in the access queues (`QueueKey::Count(PendingKey)`):
+an ordinary waiter's registration holds back every transaction-local establishment over the
+footprint until its re-executed access has its verdict — the `ReExecute` step runs the instruction
+itself, a re-issued `Resend` primitive releases it after —, a doomed transaction's, registered with
+its age, every younger one's until the transaction ends, and an establishment held back retries
+and waits for the count (`RetryWait::Pending`); `pending_regrant` is the sequential regrant rule
+WS-F4.1 calls. Over a shared region's footprint `establish_local_grant` advances the shared epoch
+(I.7). `tx_grants.rs` drives it under both executors, the harness standing in for the members.
 
 Closed children (§20) are nested attempts sharing the family's entry cut. A parent-local acceptor
 loop establishes outcomes in logical order by validating each child's reads against accepted

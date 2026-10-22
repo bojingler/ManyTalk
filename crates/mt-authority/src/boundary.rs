@@ -79,14 +79,18 @@
 //! `SharedRegion` (well-known class 75) is a protocol object of the class table: it passes and
 //! stops the walk (§4.14.5).
 //!
-//! **The decider** (ADR-020 D.3, A.3; slice M6.0): the boundary checks — [`validate`] (a shared
-//! store, a child's or an actor's arguments, an export's recipient checks), [`validate_store_into`]
-//! (a store into lent storage, ADR-018 B.4 step 5), [`validate_result`] (a structured child's
-//! result, F.4) and [`validate_structured`] (a structured child's captures) — answer their verdict
-//! with the authority that decided it ([`Decided`]), which a member's witness records from
-//! WS-A10.1. Until then the decider is `Own` for an admission and for a refusal by what the
-//! evaluation itself passes — a class rule, its own discarded allocations, the bounds — and
-//! `External` for a refusal by another domain's or unit's state; nothing reads it.
+//! **The decider** (ADR-020 D.3, A.3; slices M6.0 and WS-A10.1): the boundary checks —
+//! [`validate`] (a shared store, a child's or an actor's arguments, an export's recipient checks),
+//! [`validate_store_into`] (a store into lent storage, ADR-018 B.4 step 5), [`validate_result`] (a
+//! structured child's result, F.4) and [`validate_structured`] (a structured child's captures) —
+//! answer their verdict with the authority that decided it ([`Decided`]), which a closed child's
+//! witness records (the barrier's store under a lease through its mode; WS-F4.1's result and
+//! WS-X2.1's export through `mt_interp::local_grants::record_verdict`): `None` for a
+//! reference-free value's admission and for a refusal by a class rule or the walk's bounds, which
+//! nothing changes; `Own` for any other admission — what the evaluation passes — and for the
+//! refusal of its own discarded allocations; `External` for a refusal by another domain's or
+//! unit's state. No boundary verdict has a position's decider: a boundary check compares domains
+//! no preceding establishment changes (ADR-020 D.3).
 
 use std::collections::HashSet;
 
@@ -99,12 +103,18 @@ use crate::tables::{
 };
 use crate::tm::{Decided, Decider};
 
-/// The decider of a boundary verdict until WS-A10.1 (ADR-020 D.3, A.3; slice M6.0): admitted, or
-/// refused by what the evaluation itself passes ([`Own`](Decider::Own)); refused by another
-/// domain's or unit's state — another process's or an actor's region, an escrowed or discarded
-/// unit, an assessment that would need another's authority ([`External`](Decider::External)).
+/// The decider of a boundary verdict (ADR-020 D.3, A.3; slices M6.0 and WS-A10.1): what the
+/// evaluation passes decides an admission ([`Own`](Decider::Own)) and the refusal of its own
+/// discarded allocations; a class rule or the walk's bounds, which nothing changes, decide their
+/// refusal ([`None`](Decider::None)); another domain's or unit's state — another process's or an
+/// actor's region, an escrowed or discarded unit, an assessment that would need another's
+/// authority — decides its refusal ([`External`](Decider::External)). A boundary check compares the
+/// domains of objects the evaluation reaches, which no establishment of a preceding position
+/// changes for it (D.3), so no boundary verdict has a position's decider. A reference-free value is
+/// admitted by nothing that can change ([`boundary_free`]).
 fn boundary_decider(verdict: Result<(), Violation>) -> Decided<Result<(), Violation>> {
     let decider = match verdict {
+        Ok(()) | Err(Violation::DiscardedAllocation) => Decider::Own,
         Err(
             Violation::ProcessOwned { .. }
             | Violation::ActorOwned
@@ -112,9 +122,23 @@ fn boundary_decider(verdict: Result<(), Violation>) -> Decided<Result<(), Violat
             | Violation::Discarded
             | Violation::Indeterminate,
         ) => Decider::External,
-        _ => Decider::Own,
+        Err(
+            Violation::OwnerBound(_)
+            | Violation::Runtime(_)
+            | Violation::OrdinaryClosure
+            | Violation::Context
+            | Violation::TransferDescriptorOutsidePublication
+            | Violation::TooDeep
+            | Violation::PlanUnderLease,
+        ) => Decider::None,
     };
     Decided::new(verdict, decider)
+}
+
+/// The admission of a reference-free value, which holds no identity reference at any depth
+/// (ADR-016 §2): decided by nothing that can change (ADR-020 D.3: "a value").
+const fn boundary_free() -> Decided<Result<(), Violation>> {
+    Decided::new(Ok(()), Decider::None)
 }
 
 /// The deepest nesting of value representations the walk follows before answering
@@ -648,8 +672,8 @@ pub fn validate(
     mode: Mode,
 ) -> Decided<Result<(), Violation>> {
     // A reference-free value (ADR-016 §2) needs no table: admitted before the read lock.
-    if heap.is_reference_free(root) {
-        return boundary_decider(Ok(()));
+    if !root.is_reference() || heap.is_reference_free(root) {
+        return boundary_free();
     }
     let tables = tables.read();
     boundary_decider(validate_in(
@@ -673,8 +697,8 @@ pub fn validate_store_into(
     domain: Domain,
     target: Tag,
 ) -> Decided<Result<(), Violation>> {
-    if heap.is_reference_free(value) {
-        return boundary_decider(Ok(()));
+    if !value.is_reference() || heap.is_reference_free(value) {
+        return boundary_free();
     }
     let tables = tables.read();
     let kinds = tables.boundary_kinds();
@@ -804,8 +828,8 @@ pub fn validate_result(
     root: Oop,
     invoker: Principal,
 ) -> Decided<Result<(), Violation>> {
-    if heap.is_reference_free(root) {
-        return boundary_decider(Ok(()));
+    if !root.is_reference() || heap.is_reference_free(root) {
+        return boundary_free();
     }
     let tables = tables.read();
     boundary_decider(walk(
@@ -834,8 +858,8 @@ pub fn validate_structured(
     child: Pid,
     coverage: &[CoveredFootprint],
 ) -> Decided<Result<(), Violation>> {
-    if heap.is_reference_free(root) {
-        return boundary_decider(Ok(()));
+    if !root.is_reference() || heap.is_reference_free(root) {
+        return boundary_free();
     }
     let tables = tables.read();
     boundary_decider(walk(
@@ -1567,11 +1591,13 @@ mod tests {
             validate_result(&heap, &tables, in_a, turn).verdict,
             Err(Violation::ProcessOwned { tag: tag_a })
         );
-        // ADR-020 D.3 (slice M6.0): admitted, or refused by what the evaluation passes — `Own`;
-        // refused by another domain's state — `External`.
+        // ADR-020 D.3 (slices M6.0, WS-A10.1): admitted by what the evaluation passes — `Own`; a
+        // reference-free value's admission and a class rule's refusal — `None`, nothing changes
+        // them; refused by another domain's state — `External`.
         for (root, decider) in [
             (in_a, Decider::Own),
-            (closure, Decider::Own),
+            (Oop::small_integer(1).unwrap(), Decider::None),
+            (closure, Decider::None),
             (in_b, Decider::External),
         ] {
             assert_eq!(
