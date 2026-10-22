@@ -617,6 +617,66 @@ body {
   text-align: right;
 }
 
+.mt-table-layers,
+.mt-table-grants {
+  text-align: right;
+}
+
+/* Families (ADR-020 N.2): a family's row under its parent's attempt, its members indented one
+   level per family, a complete member's candidate outcome marked provisional (§20.12.1). */
+
+.mt-attempts-table tr[data-depth="1"] .mt-table-pid,
+.mt-family-row[data-depth="1"] .mt-family-cell {
+  padding-left: 28px;
+}
+
+.mt-attempts-table tr[data-depth="2"] .mt-table-pid,
+.mt-family-row[data-depth="2"] .mt-family-cell {
+  padding-left: 46px;
+}
+
+.mt-attempts-table tr[data-depth="3"] .mt-table-pid,
+.mt-family-row[data-depth="3"] .mt-family-cell {
+  padding-left: 64px;
+}
+
+.mt-attempts-table tr[data-depth="4"] .mt-table-pid,
+.mt-family-row[data-depth="4"] .mt-family-cell {
+  padding-left: 82px;
+}
+
+.mt-member-row .mt-table-pid {
+  box-shadow: inset 2px 0 0 var(--mt-border);
+}
+
+.mt-family-cell {
+  color: var(--mt-muted);
+  white-space: normal;
+  font-family: var(--mt-font);
+}
+
+.mt-family-row[data-doomed="true"] .mt-family-cell {
+  color: var(--mt-error);
+}
+
+.mt-kind.mt-family-kind,
+.mt-kind.mt-mode {
+  margin-left: 0;
+  color: var(--mt-muted);
+}
+
+.mt-kind.mt-mode[data-mode="candidate"] {
+  color: var(--mt-accent);
+  border-color: var(--mt-accent);
+}
+
+.mt-kind.mt-provisional {
+  margin-left: 0;
+  color: var(--mt-warn);
+  border-color: var(--mt-warn);
+  font-style: italic;
+}
+
 .mt-attempts-empty {
   margin: 0;
 }

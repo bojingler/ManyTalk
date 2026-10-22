@@ -3359,3 +3359,130 @@ during some `tx_costs` sections, which the bench marked at 5 to 27 %.
 - **Baseline.** The slices of round 2 measure against main 89e6034. M7's §34.4 baseline, which
   tries `#[inline]` on the hot accessors first (D34), takes the case over unless a slice before it
   finds the cause.
+
+## Implementation notes (WS-E7.1: families in the provisional-attempts view, 2026-10-22)
+
+N.1 and N.2 over WS-F4.1's families and WS-A10.2's grants, on main 7bb91c2; I.8's `diag.grants`
+naming, and `browser_check.py --attempts`' family leg (S: E7.1's *Verifies* row).
+
+- **N.1, the records.** `attemptsSnapshot` (`transactions.rs`) answers seventeen elements per
+  record, ADR-019 N's eight first, unchanged in index: then `grants` — the live `TransactionLocal`
+  leases, active or returning, whose holder is the process (`Ledger::live_leases`, once per
+  snapshot) —, `layers` (the open `atomicNested:` layers), and a member's `parent` (the owner's
+  pid), `position`, `mode` (`#head`, `#candidate`), `member` (its state), `outcome` (a complete
+  member's candidate outcome kind: `#succeeded`, `#failed`, `#cancelled`, `#exhausted`) and
+  `reexecutions`, all `nil` for an outer attempt; last `family`, the entry of the family whose
+  parent the attempt is: `{ owner. positions. frontier. succeeded. failed. cancelled.
+  invalidations. reexecutions. window. unstarted. doomed }`, `nil` otherwise. A member is listed
+  under its transaction's age, so a family sorts after its parent; one whose record is handed in
+  — complete and waiting on `#turn`, re-executing, abandoning — is listed from its family's slot
+  (`TxFamily::slot_view`). `RuntimeDiagnostics processes` marks it too (`in_transaction`).
+- **Reading the family.** The scheduler's slot lock is held only to clone the `Arc`s a process
+  reaches: its record's member link, its parent's `operation`. Each family is then read under its
+  slot lock (`census`, `slot_view`, allocation-free) and from its atomics (`frontier`, the
+  doom). No `Arc` outlives the snapshot's first allocation.
+- **The counts the family keeps** (the brief's "smallest read accessor"; nothing changes
+  behaviour). `TxFamily` gains `invalidations: AtomicU32` and `reexecutions: OnceLock<Box<[AtomicU32]>>`,
+  one count per position. `families.rs` adds one relaxed add in `invalidate` and one in
+  `step_child_reexecute`. The per-position counts are allocated at a family's first re-execution,
+  never at admission, and a re-execution allocates its fresh record anyway. Nothing is added to
+  admission, a member's accesses or an establishment.
+- **N.2, the view.** `diag.attempts` reads the records generically (`describeAttempt:`), the
+  family entry under `familyFieldNames`. It answers them as a tree (`treeOf:`): each record whose
+  parent is not listed, followed by its family's members in position order, depth first, each
+  with its `depth`. Each family entry lists its listed members' pids (`members`), and the totals
+  add `families`, `members` and `byMember`. `<mt-processes>` draws the parent's row, a row with
+  the family's counts, and the members indented by depth. Each member carries a badge for its mode
+  (head or candidate), and a complete member's outcome carries the badge *provisional*
+  (§20.12.1: established in logical order, after which the member settles and leaves the list).
+  The section's *diagnostics* badge covers the Layers and Local grants columns. `lifecycle.*` is
+  unchanged, so it shows no member and no transaction-local grant: a test holds a family whose
+  operation holds a transaction-local grant of a kept shared region's footprint, and
+  `lifecycle.regions`, asked by the manager, lists the ordinary grant alone.
+- **I.8.** `ToolSession leaseFieldNames` names WS-A10.2's seventh field `transaction`, and the
+  Regions view shows it as a column of its own.
+
+Departures from N:
+1. **A fifth member state, `#abandoning`** (a member of a doomed transaction that has not
+   settled; a detector held at `#familyDoomed` among them), so that such a member is not reported
+   running. A member whose boundary has received its transfer but whose outcome is not complete
+   yet (its result being validated, its failure exported) is `#running`; one held at
+   `#childCompleted` is `#complete`. While the owner establishes a member — the slot taken, under
+   the parallel executor — the member is `#complete` with no outcome.
+2. **Two fields beyond N.1's family entry:** `unstarted` (the positions not started: in M6a the
+   later positions waiting for their turn) and `doomed` (E.3). `owner` repeats the parent
+   record's pid, so that the entry stands on its own.
+3. **One entry per family, in its parent's record** rather than a list beside the records. The
+   tree is what N.2 shows, and the bound covers both. A family whose parent is not listed has no
+   entry, and its members are listed with their parent's pid: this happens when the owner's
+   record went at a fatal end (D.6), or when another worker runs the parent at the moment of the
+   snapshot (parallel executor). `diag.attempts` then puts those members at depth 0, and the page
+   says whose members they are.
+4. **Grants by holder.** A member's `grants` counts its per-position grants. The operation's own
+   grants (a footprint lent read-only to every invocation: one grant for the whole operation,
+   `structured.rs`' `accept_operation_leases`) are held by the owner's pid and counted on the
+   parent's record.
+5. **An established member is no longer listed:** the family's counts take it over. In the step
+   between its establishment and its settlement, `RuntimeDiagnostics processes` still marks it.
+6. `position` counts from 0, as ADR-020's C0. `diag.attempts`' `limit` now cuts the tree's
+   order, which keeps the snapshot's oldest-first order between transactions.
+7. **Names are copied** (a fix beyond N, found by the slice's test under `MANYTALK_GC_STRESS`).
+   `attemptsSnapshot` and `processesSnapshot` answered a process's `NAME` oop itself. A member
+   names itself inside its callback, so its name lives in its member's chunks, and a snapshot
+   kept past the discard of the contribution held a reference into discarded chunks: the
+   collector cleared it, and B.7's debug check failed. Both selectors now answer a `String` name
+   as a completed copy of their own (`transactions::diagnostic_name_copy`). A `Symbol` is answered
+   as it is, being interned outside every attempt. `processesSnapshot` is in WS-F4's
+   `primitives/concurrency.rs`; the change there is that one read.
+
+**For round 3's browser checks.** Every member is the head until WS-F4.2 (M6b), so the live family
+leg checks `#head` only, and the candidate's marking is left to round 3. The synthetic family
+rendering checks the page's candidate badge, its provisional mark and its nested families with
+stubbed answers.
+
+**Tests.**
+- `FamilyDiagnosticsTest` (new, 3):
+  - a member held inside a layer under its parent's family entry while the later positions wait,
+    with `attempts: 1` answering the parent;
+  - the counts after an establishment, a failure and a re-execution, in two snapshots;
+  - a failed member waiting on `#turn` provisionally, with its per-position transaction-local
+    grant.
+- `ToolSessionTest`: 2 new tests (a family as a tree, its local grant only as diagnostics and never
+  under lifecycle; the tree order of synthetic records), and 2 changed (a held attempt's record has
+  18 keys; a lease record's seventh element is `transaction`).
+- `family.rs`: a unit test of the census, the slot view and the counts.
+- `tools/tests/test_browser_check.py` (new, 5): the family leg's doit, its predicate and its
+  assessment, and the synthetic tree.
+
+**Verification**, on main 7bb91c2 (unmoved):
+- `scripts/check.sh` is green.
+- Both executors: 1248 SUnit tests, 1195 passing and 53 skipped; the base had 1243, 1190 and 53.
+  A per-test diff shows the five new tests and nothing else. The fault-injection build passes 1239
+  and skips 9 under both executors.
+- Under `MANYTALK_GC_STRESS=7`, debug builds of both executors pass the slice's classes with
+  `TransactionalCollectionTest` and the transaction suites: 148 tests, 145 passing, 3 skipped
+  without the feature. This run found the name defect above.
+- Over 100 parallel seeds, those classes and `Conformance-ClosedChildren` (94 tests) pass, 9
+  skipping for WS-F4.2 or the feature. Over reference seeds 1..300, `FamilyDiagnosticsTest` and
+  `ToolSessionTest` (43 tests) pass.
+- `browser_check.py` ran against a throw-away server on port 8799 and every `ok` was true:
+  - `--attempts`: held, rendering, access, `families_rendering` and `families`. The family leg's
+    owner showed positions 3, frontier 1, 1 succeeded, 1 not started, window 0. Its member showed
+    position 1, head, complete, a provisional success, waiting on `turn`, 1 local grant, depth 1.
+    The doit answered `'committed 60'`, and the family was gone afterwards.
+  - `--two-tabs`, the default check and `--regions` (its shared leg included).
+- No hot path changed (two relaxed adds on the invalidation and re-execution paths), so no cost was
+  measured; the machine was not quiet during the slice.
+
+**The integrator, at the merge** (main 7bb91c2): the merged tree passes `scripts/check.sh`, both
+executors' suites (1248 tests, 1195 passing, 53 skipped) and the fault-injection build (1239
+passing, 9 skipped). The interleaving packages with `FamilyDiagnosticsTest` and `ToolSessionTest`
+pass over reference seeds 1..100 (243 tests, 233 passing, 10 skipping), and the family classes over
+parallel seeds 1..30 (238 tests, 224 passing, 14 skipping). All four browser checks pass, every `ok`
+true: `--attempts` with its family legs, `--two-tabs`, the default check and `--regions`. Under
+`MANYTALK_GC_STRESS=17` in a debug build, the transaction classes with the slice's pass under the
+reference executor (376 tests, 352 passing, 24 skipping). Under the parallel executor, seven
+`ToolSessionTest` tests exceeded the executor's default limit of 10 s per test. Five of them are
+the older `code.*` reflection tests, and the slice changed nothing they run. With
+`--timeout 120`, `ToolSessionTest` and `FamilyDiagnosticsTest` pass, 43 of 43. WS-D6.2's gate
+gives its GC-stress runs under the parallel executor a longer per-test limit.

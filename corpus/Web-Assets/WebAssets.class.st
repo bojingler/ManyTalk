@@ -1248,7 +1248,7 @@ customElements.define(''mt-browser'', MtBrowser);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 37113 bytes."
+	"web/mt-processes.js, 46366 bytes."
 	^ '// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J, ADR-019 N;
 // docs/web-tools.md). Two kinds of facts, labelled as such in the page:
 //   lifecycle.self   {}  → { name, priority }            the session''s own task: logical lifecycle
@@ -1256,8 +1256,13 @@ WebAssets class >> mtProcessesJs [
 //   diag.processes   {}  → { processes: [{ pid, name, band, pool, state, waitKind, steps,
 //                                          inTransaction }],
 //                            ledger: { children, childrenCapacity, ... } }
-//   diag.attempts    {}  → { total, byState, retries, attempts: [{ pid, name, retries, state,
-//                             waitKind, reads, redo, undo }] }
+//   diag.attempts    {}  → { total, byState, retries, families, members, byMember,
+//                             attempts: [{ pid, name, retries, state, waitKind, reads, redo,
+//                             undo, grants, layers, parent, position, mode, member, outcome,
+//                             reexecutions, family, depth }] } — family { owner, positions,
+//                             frontier, succeeded, failed, cancelled, invalidations,
+//                             reexecutions, window, unstarted, doomed, members } on a parent''s
+//                             record, the records in the order of their tree
 //   diag.actors      {}  → { total, terminated, reclaimed, capacity, actors: [{ name, state,
 //                             activeTurn, queued, capacity, pendingSenders, turns, failures,
 //                             referenceHash }] }
@@ -1276,9 +1281,18 @@ WebAssets class >> mtProcessesJs [
 // so far, their state (running, parked, committing, or retrying at the retry point between two
 // attempts), the wait kind of a parked one and the sizes of their read set, redo buffer and undo
 // log; counts and pids, never contents. The records are rendered generically, like diag.grants in
-// <mt-regions> (whose helpers this module imports): a field a later runtime appends (M6''s
-// transaction-local grants) gets a column of its own. The processes table marks a process that
-// runs a transaction (inTransaction); no lifecycle operation shows an attempt.
+// <mt-regions> (whose helpers this module imports): a field a later runtime appends gets a column
+// of its own. The processes table marks a process that runs a transaction (inTransaction); no
+// lifecycle operation shows an attempt.
+// Families (ADR-020 N.2, §20.12.1; slice WS-E7.1): the members of a parallel collection or
+// reduction inside a transaction are listed as a tree under their parent''s attempt — the
+// parent''s row, then a row with its family''s counts (positions, frontier, the established
+// successes, failures and cancellations, invalidations and re-executions, the window, the
+// positions not started), then its members indented one level per family, each marked head or
+// candidate with its state, a complete member''s candidate outcome marked provisional (it is
+// established in logical order, and then the member leaves the list). The transaction-local
+// grants a process holds are a column of their own, under this section''s diagnostics badge:
+// lifecycle shows neither a member nor such a grant (§4.16.7).
 // The Actors section lists the actors that exist (counts and pids, never contents) — a terminated
 // actor''s record is reclaimed once nothing refers to it, and the totals line counts the
 // reclaimed ones (ADR-017, M4 slice 0) — and the known wait chains, a waiting shared-storage
@@ -1341,19 +1355,87 @@ const ACTOR_COLUMNS = [
 const ATTEMPT_COLUMNS = [
   { key: ''pid'', title: ''Pid'' },
   { key: ''name'', title: ''Name'', show: (row) => (typeof row.name === ''string'' ? row.name : ''(unnamed)'') },
+  {
+    key: ''member'',
+    title: ''Member'',
+    also: [''parent'', ''position'', ''mode'', ''outcome'', ''reexecutions'', ''family'', ''depth''],
+    show: (row) => describeMember(row),
+  },
   { key: ''state'', title: ''State'' },
   { key: ''waitKind'', title: ''Wait'' },
   { key: ''retries'', title: ''Retries'' },
   { key: ''reads'', title: ''Read set'' },
   { key: ''redo'', title: ''Redo buffer'' },
   { key: ''undo'', title: ''Undo log'' },
+  { key: ''layers'', title: ''Layers'' },
+  { key: ''grants'', title: ''Local grants'' },
 ];
+// The states of a family member (ADR-020 N.1) as the Member column words them.
+const MEMBER_STATES = {
+  running: ''running'',
+  complete: ''complete'',
+  awaitingTurn: ''awaiting its turn'',
+  reexecuting: ''re-executing'',
+  abandoning: ''abandoning (transaction doomed)'',
+};
 const IN_TRANSACTION_TEXT = ''attempt'';
 const AUTO_REFRESH_MS = 1000;
 
 /** "1 transaction" or "2 transactions". */
 function counted(count, noun, plural = `${noun}s`) {
   return `${count} ${count === 1 ? noun : plural}`;
+}
+
+/**
+ * A diag.attempts record''s member part as the Member column shows it (ADR-020 N.1, N.2): its
+ * position as C<i>, its state and, for a complete member, its candidate outcome, its
+ * re-executions, and its parent when that is not listed above it — its mode (head or candidate)
+ * and the "provisional" mark of a candidate outcome (§20.12.1) are badges of their own. Empty for
+ * an outer attempt.
+ */
+export function describeMember(row) {
+  if (!row || typeof row.member !== ''string'') {
+    return '''';
+  }
+  const parts = [];
+  if (Number.isInteger(row.position)) {
+    parts.push(`C${row.position}`);
+  }
+  let state = MEMBER_STATES[row.member] ?? row.member;
+  if (row.member === ''complete'') {
+    state = typeof row.outcome === ''string'' ? `complete: ${row.outcome}` : ''complete, being established'';
+  }
+  parts.push(state);
+  if (Number.isInteger(row.reexecutions) && row.reexecutions > 0) {
+    parts.push(`re-executed ${counted(row.reexecutions, ''time'')}`);
+  }
+  if (row.depth === 0 && Number.isInteger(row.parent)) {
+    parts.push(`member of process ${row.parent}`);
+  }
+  return parts.join('' · '');
+}
+
+/**
+ * A family entry of diag.attempts as a sentence (ADR-020 N.1): its positions and frontier, the
+ * outcomes established so far, the invalidations and re-executions, the window and the positions
+ * not started.
+ */
+export function describeFamily(family) {
+  const number = (key) => (Number.isInteger(family?.[key]) ? family[key] : 0);
+  const established = `${number(''succeeded'')} succeeded, ${number(''failed'')} failed, ${number(''cancelled'')} cancelled`;
+  const window = number(''window'') === 0
+    ? ''window 0: one member after another''
+    : `window ${number(''window'')}: candidates may run ahead of the frontier`;
+  const parts = [
+    `Family of ${counted(number(''positions''), ''position'')}, ${number(''frontier'')} established in logical order (${established})`,
+    `${counted(number(''invalidations''), ''invalidation'')}, ${counted(number(''reexecutions''), ''re-execution'')}`,
+    window,
+    `${number(''unstarted'')} not started`,
+  ];
+  if (family?.doomed === true) {
+    parts.push(''the transaction is doomed: it retries'');
+  }
+  return `${parts.join('' · '')}.`;
 }
 
 /**
@@ -1419,6 +1501,7 @@ class MtProcesses extends HTMLElement {
   #attemptsStatus = null;
   #attemptData = [];
   #attemptTotals = null;
+  #familyData = [];
   #self = null;
   #status = null;
   #autoBox = null;
@@ -1513,9 +1596,21 @@ class MtProcesses extends HTMLElement {
     return this.#attemptData.map((row) => ({ ...row, cycle: onCycle.has(row.pid) }));
   }
 
-  /** The totals of the last diag.attempts answer: { total, byState, retries }. */
+  /**
+   * The totals of the last diag.attempts answer: { total, byState, retries, families, members,
+   * byMember }.
+   */
   get attemptTotals() {
     return this.#attemptTotals === null ? null : JSON.parse(JSON.stringify(this.#attemptTotals));
+  }
+
+  /**
+   * The families shown (ADR-020 N.2), as plain objects: each family entry with its parent''s pid
+   * (owner), the pids of its listed members (members), the sentence of its row (text) and the
+   * depth of its members (depth).
+   */
+  get families() {
+    return this.#familyData.map((family) => ({ ...family, members: [...(family.members ?? [])] }));
   }
 
   /** The rows shown, as plain objects. */
@@ -1629,7 +1724,7 @@ class MtProcesses extends HTMLElement {
         if (key === ''inTransaction'') {
           td.textContent = value === true ? IN_TRANSACTION_TEXT : '''';
           if (value === true) {
-            td.title = ''Runs a transaction — inside an attempt or at its retry point —, provisional until it commits: see Provisional attempts (diagnostics, §4.16.7)'';
+            td.title = ''Runs a transaction — inside an attempt, at its retry point or as a member of a closed-child family —, provisional until it commits: see Provisional attempts (diagnostics, §4.16.7)'';
           }
         } else {
           td.textContent = value === null || value === undefined ? (key === ''name'' ? ''(unnamed)'' : '''') : String(value);
@@ -1660,11 +1755,16 @@ class MtProcesses extends HTMLElement {
     }
   }
 
-  /** The Provisional attempts section over diag.attempts (ADR-019 N), rendered generically. */
+  /**
+   * The Provisional attempts section over diag.attempts (ADR-019 N, ADR-020 N.2), rendered
+   * generically, the families as a tree: each parent''s row, its family''s row, its members''
+   * rows indented by their depth, a complete member''s candidate outcome marked provisional.
+   */
   #renderAttempts(attempts) {
     const failedAnswer = attempts && attempts.error;
     const records = !failedAnswer && attempts && Array.isArray(attempts.attempts) ? attempts.attempts : [];
     this.#attemptData = records.map((row) => ({ ...row }));
+    this.#familyData = [];
     if (failedAnswer || !attempts) {
       this.#attemptTotals = null;
       this.#attemptsCount.textContent = '''';
@@ -1676,7 +1776,16 @@ class MtProcesses extends HTMLElement {
     this.#attemptsStatus.hidden = true;
     const total = Number.isInteger(attempts.total) ? attempts.total : records.length;
     const retries = Number.isInteger(attempts.retries) ? attempts.retries : null;
-    this.#attemptTotals = { total, byState: { ...(attempts.byState ?? {}) }, retries };
+    const families = Number.isInteger(attempts.families) ? attempts.families : 0;
+    const members = Number.isInteger(attempts.members) ? attempts.members : 0;
+    this.#attemptTotals = {
+      total,
+      byState: { ...(attempts.byState ?? {}) },
+      retries,
+      families,
+      members,
+      byMember: { ...(attempts.byMember ?? {}) },
+    };
     const notes = [counted(total, ''live transaction'')];
     if (total > 0) {
       const states = describeTally(attempts.byState);
@@ -1687,21 +1796,99 @@ class MtProcesses extends HTMLElement {
         notes.push(`${counted(retries, ''attempt'')} discarded so far`);
       }
     }
+    if (families > 0 || members > 0) {
+      const byMember = describeTally(attempts.byMember);
+      notes.push(`${counted(families, ''family'', ''families'')}, ${counted(members, ''member'')}${byMember ? `: ${byMember}` : ''''}`);
+    }
     if (total > records.length) {
       notes.push(`showing ${records.length}, the oldest first`);
     }
     this.#attemptsCount.textContent = `${notes.join(''; '')}.`;
-    this.#attemptsHost.replaceChildren(records.length === 0
-      ? this.#empty(''No transaction is in progress: no process is inside an attempt or at its retry point.'')
-      : tableOf(records, ATTEMPT_COLUMNS, ''mt-attempts-table'', (tr, row) => {
-        tr.dataset.pid = String(row.pid ?? '''');
-        tr.dataset.name = typeof row.name === ''string'' ? row.name : '''';
-        tr.dataset.state = String(row.state ?? '''');
-        tr.dataset.waitKind = String(row.waitKind ?? '''');
-        tr.title = row.state === ''retrying''
-          ? ''At its retry point between two attempts: rolled back, no log; it runs its block again from the start''
-          : ''An attempt in progress: what it read and wrote is provisional until it commits'';
-      }));
+    if (records.length === 0) {
+      this.#attemptsHost.replaceChildren(
+        this.#empty(''No transaction is in progress: no process is inside an attempt or at its retry point.''));
+      return;
+    }
+    const parents = [];
+    const table = tableOf(records, ATTEMPT_COLUMNS, ''mt-attempts-table'', (tr, row) => {
+      tr.dataset.pid = String(row.pid ?? '''');
+      tr.dataset.name = typeof row.name === ''string'' ? row.name : '''';
+      tr.dataset.state = String(row.state ?? '''');
+      tr.dataset.waitKind = String(row.waitKind ?? '''');
+      tr.dataset.depth = String(Number.isInteger(row.depth) ? Math.min(row.depth, 4) : 0);
+      tr.title = row.state === ''retrying''
+        ? ''At its retry point between two attempts: rolled back, no log; it runs its block again from the start''
+        : ''An attempt in progress: what it read and wrote is provisional until it commits'';
+      if (typeof row.member === ''string'') {
+        this.#markMember(tr, row);
+      }
+      if (row.family && typeof row.family === ''object'') {
+        parents.push([tr, row]);
+      }
+    });
+    const width = table.querySelectorAll(''thead th'').length;
+    for (const [tr, row] of parents) {
+      tr.after(this.#familyRow(row, width));
+    }
+    this.#attemptsHost.replaceChildren(table);
+  }
+
+  /**
+   * Marks a family member''s row (ADR-020 N.2): its mode and state, and a complete member''s
+   * candidate outcome as provisional until its establishment (§20.12.1), with a badge.
+   */
+  #markMember(tr, row) {
+    tr.classList.add(''mt-member-row'');
+    tr.dataset.member = row.member;
+    tr.dataset.mode = String(row.mode ?? '''');
+    tr.dataset.parent = String(row.parent ?? '''');
+    tr.dataset.position = String(row.position ?? '''');
+    tr.dataset.outcome = String(row.outcome ?? '''');
+    const provisional = row.member === ''complete'';
+    tr.dataset.provisional = String(provisional);
+    const parent = Number.isInteger(row.parent) ? ` of the family of process ${row.parent}` : '''';
+    tr.title = `Member C${row.position ?? ''?''}${parent}, run as the ${row.mode === ''candidate'' ? ''candidate (ahead of its turn, M6b)'' : ''head (its predecessors established)''}: a closed child transaction whose work stays inside its transaction`;
+    const cell = tr.querySelector(''.mt-table-member'');
+    if (cell !== null) {
+      const mode = document.createElement(''span'');
+      mode.className = ''mt-kind mt-mode'';
+      mode.dataset.mode = String(row.mode ?? '''');
+      mode.textContent = String(row.mode ?? ''member'');
+      mode.title = row.mode === ''candidate''
+        ? ''A candidate: started ahead of its predecessors\'' establishment (ADR-020 C.3); validated at its turn''
+        : ''The head: every predecessor was established when it started (ADR-020 C.3)'';
+      cell.append('' '', mode);
+      if (provisional) {
+        const badge = document.createElement(''span'');
+        badge.className = ''mt-kind mt-provisional'';
+        badge.textContent = ''provisional'';
+        badge.title = ''A candidate outcome, detected when the member completed: provisional until its family\''s owner establishes it in logical order (§20.12.1), when the member leaves this list and its family counts it'';
+        cell.append('' '', badge);
+      }
+    }
+  }
+
+  /** The row of a family under its parent''s row (ADR-020 N.1, N.2), spanning the table. */
+  #familyRow(parent, width) {
+    const family = parent.family;
+    const depth = Math.min((Number.isInteger(parent.depth) ? parent.depth : 0) + 1, 4);
+    const text = describeFamily(family);
+    this.#familyData.push({ ...family, owner: family.owner ?? parent.pid, text, depth });
+    const tr = document.createElement(''tr'');
+    tr.className = ''mt-family-row'';
+    tr.dataset.owner = String(family.owner ?? parent.pid ?? '''');
+    tr.dataset.depth = String(depth);
+    tr.dataset.doomed = String(family.doomed === true);
+    const td = document.createElement(''td'');
+    td.className = ''mt-table-cell mt-family-cell'';
+    td.colSpan = width;
+    const badge = document.createElement(''span'');
+    badge.className = ''mt-kind mt-family-kind'';
+    badge.textContent = ''family'';
+    badge.title = ''A closed-child family (ADR-020): the members of a parallel collection or reduction inside this transaction, established by its owner in logical order'';
+    td.append(badge, '' '', text);
+    tr.append(td);
+    return tr;
   }
 
   /** The names of the actors on a chain that is a cycle. */
@@ -1755,7 +1942,7 @@ class MtProcesses extends HTMLElement {
     for (const tr of this.#rows.children) {
       mark(tr);
     }
-    for (const tr of this.#attemptsHost.querySelectorAll(''tbody tr'')) {
+    for (const tr of this.#attemptsHost.querySelectorAll(''tbody tr:not(.mt-family-row)'')) {
       mark(tr);
     }
   }
@@ -2024,7 +2211,7 @@ class MtProcesses extends HTMLElement {
     attemptsHeading.append('' '', this.#kindBadge(''diag.attempts''));
     const attemptsNote = document.createElement(''p'');
     attemptsNote.className = ''mt-processes-note'';
-    attemptsNote.textContent = ''Diagnostics (§31, §4.16.7): what RuntimeDiagnostics attempts answers — the transactions in progress, whose reads and writes stay provisional until they commit: each with its process, the attempts it discarded so far, its state (running, parked, committing, or retrying at its retry point between two attempts), the wait kind of a parked one and the sizes of its read set, redo buffer and undo log; counts and pids, never contents, locations or versions. No logical lifecycle operation shows an attempt.'';
+    attemptsNote.textContent = ''Diagnostics (§31, §4.16.7): what RuntimeDiagnostics attempts answers — the transactions in progress, whose reads and writes stay provisional until they commit: each with its process, the attempts it discarded so far, its state (running, parked, committing, or retrying at its retry point between two attempts), the wait kind of a parked one, the sizes of its read set, redo buffer and undo log, its open atomicNested: layers and the transaction-local grants it holds; counts and pids, never contents, locations or versions. Inside a transaction a parallel collection or reduction runs its invocations as a family of closed children (§20.1): each family is shown under its parent\''s attempt with its counts, its members below it — head or candidate, running, complete, awaiting their turn or re-executing —, a complete member\''s candidate outcome provisional until the family\''s owner establishes it in logical order (§20.12.1). No logical lifecycle operation shows an attempt, a member or a transaction-local grant.'';
     this.#attemptsCount = document.createElement(''p'');
     this.#attemptsCount.className = ''mt-processes-note mt-attempts-count'';
     this.#attemptsHost = document.createElement(''div'');
@@ -2112,7 +2299,7 @@ customElements.define(''mt-processes'', MtProcesses);
 
 { #category : #assets }
 WebAssets class >> mtRegionsJs [
-	"web/mt-regions.js, 33368 bytes."
+	"web/mt-regions.js, 33637 bytes."
 	^ '// <mt-regions>: the region and lease inspector (ADR-018 K, ADR-019 J.9, ADR-008;
 // docs/web-tools.md). Two kinds of facts, labelled apart in the page:
 //   lifecycle.self     {}  → { name, priority }          this connection''s task (marks its rows)
@@ -2132,7 +2319,7 @@ WebAssets class >> mtRegionsJs [
 //                                                         newest first; rendered in two groups
 //   diag.grants        {}  → { leases: { total, byKind, byClass, byState, byCoverage, byDepth,
 //                                        maxDepth, records: [{ kind, class, state, holderPid,
-//                                        holderName, depth, coverage }] },
+//                                        holderName, depth, coverage, transaction }] },
 //                              scopes: { total, byKind, byState, unsettled, records: [{ kind,
 //                                        state, ownerPid, ownerName, positions, unsettled,
 //                                        cancelled }] },
@@ -2187,6 +2374,7 @@ const LEASE_COLUMNS = [
   { key: ''holderPid'', title: ''Holder'', also: [''holderName''], show: (row) => processLabel(row.holderPid, row.holderName) },
   { key: ''depth'', title: ''Depth'' },
   { key: ''coverage'', title: ''Coverage'' },
+  { key: ''transaction'', title: ''Transaction'' },
 ];
 const SCOPE_COLUMNS = [
   { key: ''kind'', title: ''Kind'' },
@@ -2841,7 +3029,7 @@ class MtRegions extends HTMLElement {
     regionsSection.append(this.#regionsCount, this.#regionsList, this.#regionsProblem);
 
     const leasesSection = this.#section(''diagnostics'', ''Leases'', ''diag.grants'',
-      ''Diagnostics (§31, §4.16.7): what RuntimeDiagnostics leases answers for the whole image — every live lease, borrowed or allocating, with its grant class, state, holder, depth in its lease tree and coverage; counts and pids, never contents. A lease over a shared region\''s subregion or range is listed among the rest: its record does not name the region it covers.'');
+      ''Diagnostics (§31, §4.16.7): what RuntimeDiagnostics leases answers for the whole image — every live lease, borrowed or allocating, with its grant class, state, holder, depth in its lease tree and coverage; counts and pids, never contents. A lease over a shared region\''s subregion or range is listed among the rest: its record does not name the region it covers. A grant a plan makes inside a transaction is of the class transactionLocal, with the age of its transaction (ADR-020 I.8): it is shown only here and in Provisional attempts, never under lifecycle (§4.16.7).'');
     leasesSection.classList.add(''mt-leases'');
     this.#leasesCount = this.#line(''mt-leases-count'');
     this.#leasesHost = document.createElement(''div'');
@@ -2881,7 +3069,7 @@ customElements.define(''mt-regions'', MtRegions);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 13462 bytes."
+	"web/style.css, 14807 bytes."
 	^ '/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
 :root {
@@ -3499,6 +3687,66 @@ body {
 .mt-table-redo,
 .mt-table-undo {
   text-align: right;
+}
+
+.mt-table-layers,
+.mt-table-grants {
+  text-align: right;
+}
+
+/* Families (ADR-020 N.2): a family''s row under its parent''s attempt, its members indented one
+   level per family, a complete member''s candidate outcome marked provisional (§20.12.1). */
+
+.mt-attempts-table tr[data-depth="1"] .mt-table-pid,
+.mt-family-row[data-depth="1"] .mt-family-cell {
+  padding-left: 28px;
+}
+
+.mt-attempts-table tr[data-depth="2"] .mt-table-pid,
+.mt-family-row[data-depth="2"] .mt-family-cell {
+  padding-left: 46px;
+}
+
+.mt-attempts-table tr[data-depth="3"] .mt-table-pid,
+.mt-family-row[data-depth="3"] .mt-family-cell {
+  padding-left: 64px;
+}
+
+.mt-attempts-table tr[data-depth="4"] .mt-table-pid,
+.mt-family-row[data-depth="4"] .mt-family-cell {
+  padding-left: 82px;
+}
+
+.mt-member-row .mt-table-pid {
+  box-shadow: inset 2px 0 0 var(--mt-border);
+}
+
+.mt-family-cell {
+  color: var(--mt-muted);
+  white-space: normal;
+  font-family: var(--mt-font);
+}
+
+.mt-family-row[data-doomed="true"] .mt-family-cell {
+  color: var(--mt-error);
+}
+
+.mt-kind.mt-family-kind,
+.mt-kind.mt-mode {
+  margin-left: 0;
+  color: var(--mt-muted);
+}
+
+.mt-kind.mt-mode[data-mode="candidate"] {
+  color: var(--mt-accent);
+  border-color: var(--mt-accent);
+}
+
+.mt-kind.mt-provisional {
+  margin-left: 0;
+  color: var(--mt-warn);
+  border-color: var(--mt-warn);
+  font-style: italic;
 }
 
 .mt-attempts-empty {
