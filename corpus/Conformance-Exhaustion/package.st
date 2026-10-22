@@ -11,7 +11,12 @@ abort whose encoding or reconstruction cannot allocate still rolls back and deli
 TransactionFailure, and an entry whose reservation cannot be allocated is refused before effect
 (ADR-019 L.7, the fault operations #failureEncode, #failureReconstruct and #attemptEntry of A.3);
 written by WS-D5 in M5's round 1, its tests run since WS-X1.1 and WS-T1.2 merged, and skip without
-the cargo feature. Each test installs a counting governor through RuntimeFaultInjection
+the cargo feature. Stage 6 adds the children's legs of the same two rows to it (ADR-020 F.5, F.6,
+R.3): exhaustion at an atomicNested: layer's boundary delivering the layer's own reservation in the
+enclosing attempt, a member's exhausted encoding leaving a minimal aggregate entry with its
+contribution discarded and its grant returned, and a layer's entry refused before effect without
+its reservation (#nestedEntry); WS-D6 wrote them in M6's round 1, skipping until the slices of
+ADR-020 S they name have merged. Each test installs a counting governor through RuntimeFaultInjection
 failAt:class:operation:nth:during: for its scenario's extent and asserts both the required result
 and that the governor fired, so that no injection passes vacuously; footprints are compared
 through RuntimeDiagnostics ledgerCounts. The rows pass only in an image built with the cargo

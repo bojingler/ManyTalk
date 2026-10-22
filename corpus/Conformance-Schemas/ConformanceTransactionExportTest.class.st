@@ -9,7 +9,10 @@ it crosses (F-34.3-181); and establishing a schema inside a transaction is refus
 (F-34.3-187). The fixtures are this package's; ConformanceCountingValue counts its constructor's
 calls through checkpoint arrivals, which no rollback removes. Written by WS-D5's round 1; the
 tests run since WS-X1.1 (export and reconstruction over WS-T1.1's boundary), F-34.3-187's since
-WS-T1.3's effect gate; the child-abort legs of F-34.3-181 are M6's (L.8)."
+WS-T1.3's effect gate. F-34.3-181's child-abort leg is M6's (ADR-019 L.8, ADR-020 R.3): an
+allocation of the parent attempt surviving an atomicNested: layer's abort with its identity, and
+one of the layer refused, which WS-D6 wrote in M6's round 1 and which skips until WS-T3.1 (the
+layers) and WS-X2.1 (the layer's recipient, its own label) have merged."
 Class {
 	#name : #ConformanceTransactionExportTest,
 	#superclass : #TestCase,
@@ -189,6 +192,36 @@ ConformanceTransactionExportTest >> testASurvivingReferenceIsValidatedAgainstThe
 			on: IndependentFailure
 			do: [ :e | e return: e ].
 	self assert: fromFuture isDescriptive
+]
+
+{ #category : #tests }
+ConformanceTransactionExportTest >> testAParentAllocationSurvivesALayersAbort [
+	<conforms: 'F-34.3-181'>
+	| outcome |
+	"§34.3 'surviving references being validated relative to each receiving boundary', the
+	child-abort leg (§19.4: a surviving reference keeps its identity, 'not a snapshot of prior
+	contents'; §19.5, §19.9, §20.14; ADR-020 F.2, G.4, R.3): inside Transaction atomic: an Array
+	the outer attempt allocated before an atomicNested: layer, written by the layer, is a
+	ConformancePayloadFailure's #survivingReference payload. Across the layer's abort it survives
+	with its identity — the reconstruction the enclosing attempt receives refers to the same
+	object, its contents back at the layer's entry —, since the enclosing attempt owns it; an Array
+	the layer allocated, in the same field, is refused, discarded with the layer: the enclosing
+	attempt's handler receives a descriptive TransactionFailure. The transaction commits."
+	self skip: 'needs WS-T3.1, WS-X2.1 (ADR-020 S)'.
+	outcome := Transaction atomic: [
+		| parentArray typed descriptive |
+		parentArray := Array with: #parent.
+		typed := [ Transaction atomicNested: [
+				parentArray at: 1 put: #layer.
+				(ConformancePayloadFailure new setPayload: nil reference: parentArray items: #(); yourself) signal ] ]
+			on: ConformancePayloadFailure
+			do: [ :e | e return: { e reference == parentArray. parentArray at: 1 } ].
+		descriptive := [ Transaction atomicNested: [
+				(ConformancePayloadFailure new setPayload: nil reference: (Array with: #layer) items: #(); yourself) signal ] ]
+			on: TransactionFailure, ConformancePayloadFailure
+			do: [ :e | e return: { (e isKindOf: TransactionFailure) and: [ e isDescriptive ]. e class name } ].
+		{ typed at: 1. typed at: 2. descriptive at: 1. descriptive at: 2 } ].
+	self assert: { true. #parent. true. #TransactionFailure } equals: outcome
 ]
 
 { #category : #tests }
