@@ -165,7 +165,9 @@ pub struct Contribution {
     /// A failure's minimal record, when its description could not be allocated (F.6).
     pub minimal: Option<MinimalFailure>,
     /// The member's report label (F.2), whose chunks hold the description and which an
-    /// established failure relabels into the parent's.
+    /// established failure relabels into the parent's, while an invalid or abandoned contribution
+    /// discards it with its own labels; `None` for a success, a cancellation, a minimal record and
+    /// an exhaustion (set since slice WS-X2.1, from `Attempt::report` at the hand-in).
     pub report: Option<AttemptId>,
 }
 

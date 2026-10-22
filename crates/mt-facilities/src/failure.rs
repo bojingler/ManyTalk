@@ -131,6 +131,7 @@
 
 use mt_authority::boundary::{self, Mode, Recipient};
 use mt_authority::shared::CellError;
+use mt_authority::tm::{Conflict, VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
 use mt_authority::{Access, ModeFault};
 use mt_core::layout::{
     class_object, exception_escape_schema as es, exception_object, failure_description as fd,
@@ -214,9 +215,16 @@ pub enum Encoded {
     /// exporting (ADR-019 L.3, B.6, D.3, D.6; §19.2). Nothing was delivered, the minimal record
     /// neither.
     Retry,
+    /// Inside an attempt only: a read through the attempt's mode could not join its read set —
+    /// past the bound of a family member's, or a failed growth: a witness exhaustion (ADR-020 F.6;
+    /// slice WS-X2.1) —, so nothing is exported and the attempt takes F.6's path, as for any read
+    /// of its own that meets the bound (`Conflict::Exhausted`): an outer attempt aborts without a
+    /// retry, which would meet the same bound, and a member hands in an exhaustion.
+    Exhausted,
 }
 
-/// Where the encoder's and the reconstruction's allocations go (ADR-019 L.3–L.4, C.6).
+/// Where the encoder's and the reconstruction's allocations go (ADR-019 L.3–L.4, C.6; ADR-020
+/// F.2, F.5, G.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Placement {
     /// The producer's current allocation domain (`Interpreter::alloc_tag`): a settlement's export
@@ -224,9 +232,17 @@ pub enum Placement {
     Producer,
     /// Outside the aborted attempt's chunks (`AllocRequest::outside_attempt`), with the tag
     /// `Interpreter::runtime_tag` answers — the receiving domain's — and charged to no lease's
-    /// quota (`AllocRequest::for_runtime`): an abort boundary's export and reconstruction, which
-    /// the rollback must leave whole (ADR-019 L.3–L.4, C.6).
+    /// quota (`AllocRequest::for_runtime`): an outer abort boundary's export and reconstruction,
+    /// which the rollback must leave whole (ADR-019 L.3–L.4, C.6).
     OutsideAttempt,
+    /// The worker's current allocation frame — the label the boundary made current —, with the
+    /// runtime tag and charged to no lease's quota: a closed child's boundary (ADR-020 F.2, F.5,
+    /// G.4; slice WS-X2.1). At a layer's boundary the layer's own label is detached for the
+    /// export and discarded before the reconstruction, so both land in the enclosing label's
+    /// chunks, the domain its failure belongs to after the child's abort (§19.9: "they belong to
+    /// the parent transaction"); at a member's boundary the export lands under the member's
+    /// report label, which travels with its contribution.
+    CurrentLabel,
 }
 
 impl Placement {
@@ -238,8 +254,8 @@ impl Placement {
         }
     }
 
-    /// `request` placed: its tag, and for an abort boundary outside the attempt and for the
-    /// runtime.
+    /// `request` placed: its tag, and for an abort boundary for the runtime — outside the attempt
+    /// at the outer one.
     pub fn request(
         self,
         interp: &Interpreter,
@@ -252,14 +268,22 @@ impl Placement {
                 .with_tag(interp.runtime_tag(process)?)
                 .for_runtime()
                 .outside_attempt(),
+            Placement::CurrentLabel => request.with_tag(interp.runtime_tag(process)?).for_runtime(),
         })
+    }
+
+    /// Whether this placement puts an allocation outside the attempt's chunks
+    /// (`AllocRequest::outside_attempt`).
+    pub(crate) fn outside_attempt(self) -> bool {
+        self == Placement::OutsideAttempt
     }
 
     /// Stores `value` into slot `index` of `oop`, an object this export or reconstruction just
     /// allocated under this placement, before anything else can reach it (ADR-019 C.11, C.6):
-    /// with [`Placement::Producer`] the object lies in the current allocation frame — inside an
-    /// attempt (`FailureDescription of:` there) its chunks —, a store into an object the attempt
-    /// allocated (`rt_set_slot`, whose debug check confirms it); with
+    /// with [`Placement::Producer`] and [`Placement::CurrentLabel`] the object lies in the current
+    /// allocation frame — inside an attempt (`FailureDescription of:` there) its chunks, at a
+    /// closed child's boundary the label the boundary made current —, a store into an object of
+    /// the label the worker allocates for (`rt_set_slot`, whose debug check confirms it); with
     /// [`Placement::OutsideAttempt`] it lies outside the aborted attempt's chunks by design, so
     /// that the rollback leaves the export whole (L.3), which makes the store bookkeeping
     /// (`rt_set_bookkeeping_slot`): an object the runtime allocated outside the attempt to
@@ -272,7 +296,7 @@ impl Placement {
         value: Oop,
     ) -> Result<(), VmError> {
         match self {
-            Placement::Producer => rt_set_slot(heap, oop, index, value),
+            Placement::Producer | Placement::CurrentLabel => rt_set_slot(heap, oop, index, value),
             // C.11 bookkeeping: the export's own allocation outside the attempt's chunks (C.6).
             Placement::OutsideAttempt => rt_set_bookkeeping_slot(heap, oop, index, value),
         }
@@ -383,6 +407,9 @@ pub(crate) fn reporting_check() -> Result<(), Exhausted> {
 pub(crate) enum Refused {
     /// The attempt retries instead of exporting ([`Encoded::Retry`]; ADR-019 L.3, B.6).
     Retry,
+    /// The read could not join the attempt's read set, a witness exhaustion: the attempt takes
+    /// F.6's path instead of exporting ([`Encoded::Exhausted`]; ADR-020 F.6).
+    Exhausted,
     /// The field cannot be read: a kind violation of the exception's field, which makes the
     /// delivery descriptive (§19.11.6), or a projection's `#unreadable` (ADR-016 §3).
     Unreadable,
@@ -397,6 +424,9 @@ pub(crate) enum Refused {
 ///   location changed between the sample and the recheck) retries the attempt — "internal
 ///   conflict retries do not export application failure descriptions" (§19.2). Only an
 ///   attempt's mode answers it;
+/// - a read the read set could not take (`Conflict::Exhausted`: a family member's bound, or a
+///   failed growth; ADR-020 F.6) is a witness exhaustion, which no retry recovers: the attempt
+///   takes F.6's path (slice WS-X2.1);
 /// - a hold that outlasted the wait budget (`CellError::Locked`; D.6: a commit's hold lasts one
 ///   step, so only a holder its operating system starved for the whole budget, or a corrupt
 ///   image, makes a read give up) retries the attempt as well, which backs off at its retry point
@@ -410,6 +440,7 @@ pub(crate) enum Refused {
 ///   broken layout, as they were before.
 pub(crate) fn refused(fault: ModeFault, in_attempt: bool) -> Refused {
     match fault {
+        ModeFault::Conflict(Conflict::Exhausted) => Refused::Exhausted,
         ModeFault::Conflict(_) => Refused::Retry,
         ModeFault::Cell(CellError::Locked) if in_attempt => Refused::Retry,
         ModeFault::Cell(CellError::Bounds | CellError::Corrupt) => Refused::Layout,
@@ -431,13 +462,26 @@ pub(crate) struct Encoder<'a> {
     /// [`Limits::payload_nodes`].
     pub(crate) copied: usize,
     /// A read through the attempt's mode could not be made consistent (ADR-019 L.3): the export
-    /// is a retry ([`Encoded::Retry`]).
+    /// is a retry ([`Encoded::Retry`]) — or, with [`exhausted`](Self::exhausted), a witness
+    /// exhaustion. Either way it reads nothing more.
     pub(crate) retry: bool,
+    /// The read could not join the attempt's read set (ADR-020 F.6): the export is
+    /// [`Encoded::Exhausted`].
+    pub(crate) exhausted: bool,
+    /// Where this export's allocations go ([`Placement::of`] the recipient, unless the boundary
+    /// asked for another: [`encode_placed`]).
+    placement: Placement,
+    /// The boundary verdicts of this export's admissibility checks (ADR-020 D.3, F.2; slice
+    /// WS-X2.1), for the encoder to record in the witness log of the record it runs in — a family
+    /// member's keeps them (`mt_interp::local_grants::record_verdict_of`), every other record and
+    /// execution none. Interior, since the checks borrow the encoder shared.
+    verdicts: std::cell::RefCell<Vec<VerdictEntry>>,
 }
 
 impl Encoder<'_> {
-    /// A fresh encoder of one exception of the chain for `recipient`.
-    fn new(recipient: Recipient, limits: &Limits) -> Encoder<'_> {
+    /// A fresh encoder of one exception of the chain for `recipient`, its allocations placed by
+    /// `placement`.
+    fn new(recipient: Recipient, limits: &Limits, placement: Placement) -> Encoder<'_> {
         Encoder {
             recipient,
             limits,
@@ -446,6 +490,9 @@ impl Encoder<'_> {
             projection_bytes: 0,
             copied: 0,
             retry: false,
+            exhausted: false,
+            placement,
+            verdicts: std::cell::RefCell::new(Vec::new()),
         }
     }
 
@@ -459,7 +506,16 @@ impl Encoder<'_> {
 
     /// Where this export's allocations go.
     pub(crate) fn placement(&self) -> Placement {
-        Placement::of(self.recipient)
+        self.placement
+    }
+
+    /// Records the boundary verdicts this encoder's checks took in the witness log of the record
+    /// `process` runs in (ADR-020 D.3; `record_verdict_of` keeps them for a family member only,
+    /// whose establishment checks the verdicts a preceding position decided).
+    fn record_verdicts(&self, process: &mut Process) {
+        for entry in self.verdicts.take() {
+            mt_interp::local_grants::record_verdict_of(process, entry);
+        }
     }
 
     /// A fresh Array of `len` nils for this export (Reporting, [`Encoder::placement`]).
@@ -492,7 +548,7 @@ impl Encoder<'_> {
             position,
             bytes,
             AllocationClass::Reporting,
-            self.placement() == Placement::OutsideAttempt,
+            self.placement().outside_attempt(),
         ))
     }
 
@@ -584,6 +640,11 @@ impl Encoder<'_> {
             Err(fault) => match refused(fault, in_attempt) {
                 Refused::Retry => {
                     self.retry = true;
+                    Ok(None)
+                }
+                Refused::Exhausted => {
+                    self.retry = true;
+                    self.exhausted = true;
                     Ok(None)
                 }
                 Refused::Unreadable => Ok(None),
@@ -726,20 +787,34 @@ impl Encoder<'_> {
         };
         Ok(Ok(interp.complete_value(heap, copy).ok().map(|()| copy)))
     }
+    /// Whether `value` may reach the recipient (§19.4–19.5): a reference-free value at once, any
+    /// other by the boundary engine, whose verdict an export at an abort boundary keeps as a
+    /// witness entry for the record it runs in (ADR-020 D.3, F.2; slice WS-X2.1), the
+    /// subject the value's tag.
     pub(crate) fn admissible(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
         // A reference-free value (ADR-016 §2) is admissible for every recipient: O(1).
         if heap.is_reference_free(value) {
             return true;
         }
-        boundary::validate(
+        let decided = boundary::validate(
             heap,
             &interp.authority,
             value,
             self.recipient,
             Mode::RepeatedSharing,
-        )
-        .verdict
-        .is_ok()
+        );
+        if matches!(self.recipient, Recipient::AbortBoundary { .. }) && value.is_reference() {
+            self.verdicts.borrow_mut().push(VerdictEntry {
+                subject: VerdictSubject::Tag(heap.tag(value)),
+                op: VerdictOp::Boundary(self.recipient),
+                verdict: match decided.verdict {
+                    Ok(()) => VerdictOutcome::Admitted,
+                    Err(violation) => VerdictOutcome::Boundary(violation),
+                },
+                decider: decided.decider,
+            });
+        }
+        decided.verdict.is_ok()
     }
 
     pub(crate) fn is_scalar(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
@@ -974,8 +1049,10 @@ pub(crate) fn named_slot_count(heap: &Heap, class: Oop) -> Result<usize, VmError
 /// Encodes `exception` for `recipient` (ADR-011 F.2; ADR-019 L.3 for
 /// [`Recipient::AbortBoundary`], see the module documentation). `Ok(Encoded::Minimal)` when a
 /// Reporting allocation fails or the fault hook fires; `Ok(Encoded::Retry)` at an abort boundary
-/// whose read through the attempt's mode could not be made consistent; `Err` for a broken
-/// layout. The exception and its cause chain are rooted across the allocations.
+/// whose read through the attempt's mode could not be made consistent, `Ok(Encoded::Exhausted)`
+/// at one whose read could not join the read set (ADR-020 F.6); `Err` for a broken layout. The
+/// exception and its cause chain are rooted across the allocations. Its allocations go where
+/// [`Placement::of`] the recipient says: outside the attempt at an abort boundary.
 pub fn encode(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -983,6 +1060,31 @@ pub fn encode(
     exception: Oop,
     recipient: Recipient,
     limits: &Limits,
+) -> Result<Encoded, VmError> {
+    encode_placed(
+        interp,
+        heap,
+        process,
+        exception,
+        recipient,
+        limits,
+        Placement::of(recipient),
+    )
+}
+
+/// [`encode`] with its allocations placed by `placement` (ADR-020 F.2, F.5; slice WS-X2.1): a
+/// closed child's boundary — a layer's, a member's — asks for [`Placement::CurrentLabel`], the
+/// enclosing label's chunks or the member's report label, which the boundary made the worker's
+/// current allocation frame. At an abort boundary the boundary verdicts of the export's checks
+/// join the witness log of the record `process` runs in (D.3: a family member's keeps them).
+pub fn encode_placed(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    exception: Oop,
+    recipient: Recipient,
+    limits: &Limits,
+    placement: Placement,
 ) -> Result<Encoded, VmError> {
     let minimal = Encoded::Minimal(minimal_failure(Reason::EncodingExhaustion, process.pid));
     if mt_ledger::check(
@@ -1002,6 +1104,7 @@ pub fn encode(
     let mut chain_truncated = false;
     let mut outcome: Attempt<()> = Ok(Ok(()));
     let mut retry = false;
+    let mut exhausted = false;
     let mut current = pins.hold(interp, exception);
     let mut depth_limit: usize = usize::from(limits.causal_depth);
     let mut position = 0usize;
@@ -1012,10 +1115,12 @@ pub fn encode(
             break;
         }
         seen.push(current);
-        let mut encoder = Encoder::new(recipient, limits);
+        let mut encoder = Encoder::new(recipient, limits, placement);
         let encoded = encode_one(interp, heap, process, &mut encoder, current_oop);
+        encoder.record_verdicts(process);
         if encoder.retry {
             retry = true;
+            exhausted = encoder.exhausted;
             break;
         }
         match encoded {
@@ -1043,6 +1148,7 @@ pub fn encode(
         };
         if encoder.retry {
             retry = true;
+            exhausted = encoder.exhausted;
             break;
         }
         // A cause that cannot be read ends the chain, which says it was cut.
@@ -1061,6 +1167,7 @@ pub fn encode(
         current = pins.hold(interp, cause);
     }
     let result = match outcome {
+        _ if exhausted => Ok(Encoded::Exhausted),
         _ if retry => Ok(Encoded::Retry),
         Ok(Ok(())) => finish_chain(
             interp,
@@ -1069,7 +1176,7 @@ pub fn encode(
             &pins,
             &descriptions,
             chain_truncated,
-            Placement::of(recipient),
+            placement,
         )
         .map(|r| r.map_or(minimal, Encoded::Description)),
         Ok(Err(Exhausted)) => Ok(minimal),
@@ -1098,9 +1205,10 @@ pub fn encode_for_publication(
         &Limits::default(),
     )? {
         Encoded::Description(description) => Ok(Some(description)),
-        // A retry is an attempt's only (ADR-019 L.3), and a settlement exports after the attempt
-        // of a fatal end was rolled back (B.7): `Plain` reads, which never ask for one.
-        Encoded::Minimal(_) | Encoded::Retry => Ok(None),
+        // A retry and a witness exhaustion are an attempt's only (ADR-019 L.3, ADR-020 F.6), and a
+        // settlement exports after the attempt of a fatal end was rolled back (B.7): `Plain`
+        // reads, which never ask for either.
+        Encoded::Minimal(_) | Encoded::Retry | Encoded::Exhausted => Ok(None),
     }
 }
 
@@ -1577,7 +1685,13 @@ pub fn prim_encode(
         Encoded::Retry if process.attempt.is_some() => Ok(PrimResult::Control(
             interp.retry_attempt(heap, process, RetryWait::None),
         )),
-        Encoded::Retry => fail(),
+        // A read that could not join the attempt's read set (ADR-020 F.6; slice WS-X2.1): F.6's
+        // path, which no retry recovers — an outer attempt aborts without one, a member hands in
+        // an exhaustion.
+        Encoded::Exhausted if process.attempt.is_some() => Ok(PrimResult::Control(
+            interp.retry_attempt_for(heap, process, RetryWait::None, Some(Conflict::Exhausted)),
+        )),
+        Encoded::Retry | Encoded::Exhausted => fail(),
     }
 }
 
@@ -1644,15 +1758,20 @@ mod tests {
         // that outlasted the wait budget retries it too inside an attempt and leaves the field
         // unreadable outside one, where nothing can retry; a refusal before effect and the grant
         // states, which no slot has, leave it unreadable; a slot outside its object and a corrupt
-        // orec stay a broken layout.
-        use mt_authority::tm::Conflict;
+        // orec stay a broken layout. ADR-020 F.6 (slice WS-X2.1): a read the read set could not
+        // take is a witness exhaustion, which no retry recovers.
         for conflict in [
             Conflict::ReadInvalidated,
             Conflict::ValidationFailed,
             Conflict::CodeChanged,
+            Conflict::Doomed,
         ] {
             assert_eq!(refused(ModeFault::Conflict(conflict), true), Refused::Retry);
         }
+        assert_eq!(
+            refused(ModeFault::Conflict(Conflict::Exhausted), true),
+            Refused::Exhausted
+        );
         assert_eq!(
             refused(ModeFault::Cell(CellError::Locked), true),
             Refused::Retry

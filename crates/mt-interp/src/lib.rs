@@ -113,6 +113,10 @@
 //!   establishes them in logical order, re-executes an invalid one, abandons a doomed
 //!   transaction's operation and retries the outer attempt, and folds the family into the parent.
 //!   The world keeps the live families for the drivers ([`World`]).
+//! - **Failure across child boundaries** (ADR-020 F.2, F.5, F.6; slice WS-X2.1): a layer's
+//!   reservation, export and reconstruction lie in the chunks of the label enclosing it, a
+//!   member's failure is encoded under a report label of its own that its establishment relabels
+//!   into the parent's, and a reservation is armed only when it is delivered ([`Arming`]).
 //!
 //! # Hosts
 //!
@@ -175,7 +179,7 @@ pub use traits::{
     AllocContext, BigIntegerOps, CompareOp, CompileRequest, CompletionFailure, Host, HostError,
     IntegerOp, NullHost, StubBigIntegers, StubValues, ValueSemantics,
 };
-pub use transactions::{Export, ReservationSite, TxHooks};
+pub use transactions::{Arming, Export, ReservationSite, TxHooks};
 
 /// The outcome of one interpreter step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -185,14 +185,40 @@
 //!   its checkpoint and discards its label, allocation-free inside a `NoAllocZone`.
 //! - **What drops open layers** (B.6's retry, B.7's fatal end): `Interpreter::rollback_attempt`
 //!   detaches and discards their labels with the attempt's, their reservations going with the
-//!   record; `Process.reserved_failure` stays the outer boundary's. The executor attaches the
+//!   record (and, since WS-X2.1, with the chunks that hold them); `Process.reserved_failure` stays
+//!   the outer boundary's. The executor attaches the
 //!   attempt's label and every open layer's in order, and detaches them in reverse (B.8 as
 //!   amended). A frame of an enclosing label reified inside a layer keeps its context in that
 //!   label's chunks (`Interpreter::alloc_in_enclosing_label`).
-//! - **As built until WS-X2.1** (S, F.5): the export's recipient is the record's id, the
-//!   reconstruction is allocated outside the attempt (its labels detached for the hook's call),
-//!   and a layer's reservation, allocated outside the attempt, is lent to
-//!   `Process.reserved_failure` for the export's arming only.
+//!
+//! # What slice WS-X2.1 builds: failure across child boundaries (ADR-020 F.2, F.5, F.6, G.4)
+//!
+//! - **The layer's failure in the enclosing layer's chunks** (F.5, G.4; §19.9: "after a child
+//!   abort, they belong to the parent transaction"). A layer's reservation is allocated at its
+//!   entry in the worker's current allocation frame — the enclosing label's chunks, before the
+//!   layer's own label opens — and kept in its `Layer`; an unspent one becomes the spare of the
+//!   label enclosing it, which keeps it in its own chunks. At the layer's boundary the layer's
+//!   label is detached first, so the export's allocations — the description, copies, projections
+//!   — go to the enclosing label too, with the layer's label as the recipient (F.5's first
+//!   correction, made by the integrator after WS-T3.1); after the discard the reconstruction is
+//!   built in the enclosing label, which is the worker's current frame again. A layer dropped
+//!   without its exit — a retry, a fatal end, a member's discard, re-execution or doom — takes
+//!   its reservation and its spare with the chunks that hold them. WS-T3.1's interim workarounds
+//!   are gone: no reservation is lent to `Process.reserved_failure`, and no label is detached
+//!   around the reconstruction.
+//! - **Arming at delivery** (F.5; [`Arming`]): the export answers the tag and the origin in its
+//!   [`Export`]; the boundary keeps them on its frame's operand stack across a hold at
+//!   `#atomicRolledBack` or `#nestedRolledBack`, and the reconstruction writes them into the
+//!   reservation only when it delivers it — at the outer boundary as at the nested ones, and for
+//!   F.6's outer exhaustion ([`Interpreter::retry_attempt_for`]), whose minimal failure is a
+//!   `ResourceExhausted`'s. An export that retries leaves the reservation unarmed.
+//! - **`outer` and `pass` below a layer** (ADR-019 L.1, D33; §18.1, §20.14: "handlers outside it
+//!   are across the child's abort boundary"): `exceptionOuter`'s attempt function refuses, before
+//!   effect, an exception whose active handler lies below the innermost open abort boundary — a
+//!   layer's `NestedBoundary` while a layer is open, else the attempt's or the member's boundary
+//!   — with `TransactionEffectError` inside it.
+//! - **The witness exhaustion of an export** (F.6): a read of the export past the read set's bound
+//!   answers [`Export::Exhausted`], which takes F.6's path at every boundary.
 //!
 //! # Staged limitations (refusals before effect)
 //!
@@ -226,21 +252,56 @@ use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{rt_slot, small};
 use crate::{Interpreter, Step, VmError};
 
-/// What the export at an abort boundary produced (ADR-019 L.3, L.7): the `TxHooks::export`
-/// result the boundary hands to `TxHooks::reconstruct` after the rollback.
+/// What the export at an abort boundary produced (ADR-019 L.3, L.7; ADR-020 F.2, F.5): the
+/// `TxHooks::export` result the boundary hands to `TxHooks::reconstruct` after the rollback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Export {
-    /// A `FailureDescription` for the receiving domain, allocated outside the attempt's chunks
-    /// (`AllocationClass::Reporting`, `AllocRequest::outside_attempt`; L.3).
-    Description(Oop),
+    /// A `FailureDescription` for the receiving domain (`AllocationClass::Reporting`; L.3),
+    /// allocated where the boundary's reconstruction lands (ADR-020 F.2, F.5): outside the
+    /// attempt's chunks at the outer boundary (`AllocRequest::outside_attempt`), in the enclosing
+    /// label's chunks at a layer's, under the member's report label at a member's.
+    Description {
+        /// The description.
+        description: Oop,
+        /// What the reservation is armed with should the reconstruction exhaust (F.5).
+        arming: Arming,
+    },
     /// The encoding could not allocate, or a fault hook fired (§27.6.10 row 3): the receiving
-    /// domain gets the reserved `TransactionFailure` filled with this record, without allocating
-    /// (L.7; §27.6.4).
-    Minimal(MinimalFailure),
+    /// domain gets the reserved `TransactionFailure` filled with this record and `arming`, without
+    /// allocating (L.7; §27.6.4; ADR-020 F.5) — at a member's boundary its aggregate entry gets the
+    /// record (F.6).
+    Minimal {
+        /// The packed record (§27.6.4).
+        minimal: MinimalFailure,
+        /// The tag and the origin the reservation is armed with at its delivery (F.5).
+        arming: Arming,
+    },
     /// A read of the export could not be made consistent: the attempt retries instead of
     /// exporting (L.3; §19.2: "internal conflict retries do not export application failure
     /// descriptions").
     Retry,
+    /// A read of the export could not join the read set — past its bound or a failed growth, a
+    /// witness exhaustion (ADR-020 F.6; slice WS-X2.1) —: nothing is exported, and the boundary
+    /// takes F.6's path, an outer attempt aborting without a retry, a member handing in an
+    /// exhaustion, as for any read of their own that meets the bound (`Conflict::Exhausted`).
+    Exhausted,
+}
+
+/// What a delivery of the reserved `TransactionFailure` writes besides its reason and its minimal
+/// record (ADR-020 F.5; ADR-019 L.6–L.7; slice WS-X2.1): the tag Symbol — the schema's tag name,
+/// else the class name; also the `messageText` — and the origin Symbol, `#error` or `#nonError`
+/// by `Interpreter::is_error`'s class test. The export computes them while the crossing exception
+/// still exists and answers them in its [`Export`]; the boundary keeps them on its frame's operand
+/// stack across a hold, and `TxHooks::reconstruct` writes them into the reservation only when it
+/// delivers it. **A reservation is armed only when it is delivered**, so an export that retries
+/// leaves nothing behind in it — the fix of WS-X1.2's armed reservation, at the outer boundary as
+/// at the nested ones. Either Symbol may be `nil` (an image without it, interned on the fly).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Arming {
+    /// The tag Symbol, which is also the delivered failure's `messageText`.
+    pub tag: Oop,
+    /// The origin Symbol (ADR-019 L.6).
+    pub origin: Oop,
 }
 
 /// Which abort boundary's reporting reservation `TxHooks::reserve_failure` secures (ADR-020 F.5,
@@ -260,13 +321,16 @@ pub enum ReservationSite {
 /// `TxHooks::reserve_failure` (ADR-019 B.4 step 1, L.7; ADR-020 F.5, A.6): secures the reporting
 /// reservation of the boundary `site` names and **answers it** — `held` itself when it is a
 /// reservation allocated with the tag `Interpreter::runtime_tag` answers now (the steady state
-/// allocates nothing), else a `TransactionFailure` allocated with that tag outside any attempt
+/// allocates nothing), else a `TransactionFailure` allocated with that tag
 /// (`AllocationClass::Reporting`, after the fault hook `(BeforeCompoundAcceptance, Reporting,
-/// AttemptEntry)` for an outer entry, `NestedEntry` for a layer's) — or `None` when it cannot:
-/// the entry then signals `ResourceExhausted` before any effect. The hook writes no slot of the
-/// process: the caller keeps what it answers where its boundary keeps it — `atomicRun`'s entry in
-/// `Process.reserved_failure`, as before, a layer's entry in its `Layer` (WS-T3.1). `held` is
-/// `Oop::NULL` when nothing is held, and is read before any allocation.
+/// AttemptEntry)` for an outer entry, `NestedEntry` for a layer's): outside any attempt for an
+/// outer entry, and for a layer's in the worker's current allocation frame — the chunks of the
+/// enclosing label, the domain the layer's reconstruction lands in (§19.9; slice WS-X2.1) — or
+/// `None` when it cannot: the entry then signals `ResourceExhausted` before any effect. The hook
+/// writes no slot of the process and arms nothing: the caller keeps what it answers where its
+/// boundary keeps it — `atomicRun`'s entry in `Process.reserved_failure`, as before, a layer's
+/// entry in its `Layer` (WS-T3.1). `held` is `Oop::NULL` when nothing is held, and is read before
+/// any allocation.
 pub type ReserveFailure = fn(
     &mut Interpreter,
     &mut Heap,
@@ -275,25 +339,31 @@ pub type ReserveFailure = fn(
     Oop,
 ) -> Result<Option<Oop>, VmError>;
 
-/// `TxHooks::export` (ADR-019 L.3; §18.2 step 4, §19.3–19.6, §19.11.5): encodes the exception
-/// crossing the boundary for the receiving domain before the rollback, through the trusted
-/// encoder with `Recipient::AbortBoundary`, reading the attempt's view. The exception is the
-/// argument; the implementation roots it across its allocations. The boundary frame on top of
-/// the stack holds it meanwhile.
+/// `TxHooks::export` (ADR-019 L.3; §18.2 step 4, §19.3–19.6, §19.11.5; ADR-020 F.2, F.5):
+/// encodes the exception crossing the boundary for the receiving domain before the rollback,
+/// through the trusted encoder with `Recipient::AbortBoundary` for the innermost open label,
+/// reading the attempt's view, and answers the tag and the origin in its [`Export`] instead of
+/// arming any reservation. Its allocations go outside the attempt at the outer boundary and to the
+/// worker's current allocation frame at a closed child's — the enclosing label once a layer's
+/// boundary has detached the layer's own, the report label a member's boundary opened. The
+/// exception is the argument; the implementation roots it across its allocations. The boundary
+/// frame on top of the stack holds it meanwhile.
 pub type ExportFailure =
     fn(&mut Interpreter, &mut Heap, &mut Process, Oop) -> Result<Export, VmError>;
 
-/// `TxHooks::reconstruct` (ADR-019 L.4; §18.2 steps 5–8, §19.9; ADR-020 F.5, A.6): after the
+/// `TxHooks::reconstruct` (ADR-019 L.4; §18.2 steps 5–8, §19.9; ADR-020 F.5, A.6, G.4): after the
 /// rollback, the fresh exception the `atomic:` send signals — a typed reconstruction, or a
 /// `TransactionFailure` (descriptive delivery, or the reserved one under exhaustion, L.6–L.7) —
 /// built with the tag `Interpreter::runtime_tag` answers, after the fault hook
-/// `(DuringFailureEncoding, Reporting, FailureReconstruct)`. **It takes the reservation it
-/// spends** (the last argument, `Oop::NULL` for none): the boundary passes its own — the outer
-/// boundary `Process.reserved_failure`, a layer's boundary its `Layer.reserved` (WS-T3.1) — and
-/// the hook roots it across its allocations; when the hook delivers it (exhaustion) the answer is
-/// that very object, and the boundary forgets its slot: the reservation is spent. The boundary
-/// frame has popped: an oop the export holds is rooted by the implementation across its
-/// allocations.
+/// `(DuringFailureEncoding, Reporting, FailureReconstruct)`, in the worker's current allocation
+/// frame: outside any attempt after the outer rollback, the enclosing label's chunks after a
+/// layer's discard (G.4). **It takes the reservation it spends** (the last argument, `Oop::NULL`
+/// for none): the boundary passes its own — the outer boundary `Process.reserved_failure`, a
+/// layer's boundary the reservation its discard left as the spare of the label enclosing it — and
+/// the hook roots it across its allocations; when the hook delivers it (exhaustion) it arms it
+/// then, with the [`Arming`] the export answered, and the answer is that very object, and the
+/// boundary forgets its slot: the reservation is spent. The boundary frame has popped: an oop the
+/// export holds is rooted by the implementation across its allocations.
 pub type Reconstruct =
     fn(&mut Interpreter, &mut Heap, &mut Process, Export, Oop) -> Result<Oop, VmError>;
 
@@ -836,8 +906,9 @@ pub fn prim_atomic_run(
 ///    [`ReservationSite::NestedEntry`] — after the fault hook `(BeforeCompoundAcceptance,
 ///    Reporting, NestedEntry)` — reusing the spare the enclosing layer keeps (the attempt's for an
 ///    outermost layer) when its tag is current; one that cannot be had signals `ResourceExhausted`
-///    before any effect. Until WS-X2.1 the hook allocates it outside any attempt, as the outer
-///    boundary's;
+///    before any effect. The hook allocates it in the worker's current allocation frame — the
+///    enclosing label's chunks, the layer's own label not open yet — where the layer's
+///    reconstruction will land (since WS-X2.1; T3.1 allocated it outside any attempt);
 /// 2. a fresh label from the session's attempt ids (ADR-020 A.1);
 /// 3. the layer's entry checkpoint (ADR-019 C.4) and its marks (`Attempt::entry_marks`);
 /// 4. the `NestedBoundary { Body }` frame over the receiver and the block, marked
@@ -1486,7 +1557,10 @@ impl Interpreter {
     /// below the boundary (§18.2 steps 4–8) and no outside handler or `ensure:` block ran before
     /// the receiving domain's state was restored (§17.5). Across a hold at `#atomicRolledBack`
     /// the frame's transfer holds the export — the description, or a minimal record as a
-    /// SmallInteger — in place of the crossing exception, which the attempt's discard takes away.
+    /// SmallInteger — in place of the crossing exception, which the attempt's discard takes away,
+    /// and the frame's operand stack the [`Arming`] the export answered (ADR-020 F.5: the
+    /// reservation is armed only when it is delivered). A witness exhaustion of the export
+    /// (`Export::Exhausted`, F.6) aborts without a retry ([`Interpreter::retry_attempt_for`]).
     fn abort_crossing(
         &mut self,
         heap: &mut Heap,
@@ -1505,16 +1579,28 @@ impl Interpreter {
                 Ok(export) => export,
                 Err(e) => return Step::Error(e),
             };
-            let held = match export {
-                Export::Description(description) => description,
-                Export::Minimal(minimal) => small(minimal.pack()),
+            let (held, arming) = match export {
+                Export::Description {
+                    description,
+                    arming,
+                } => (description, arming),
+                Export::Minimal { minimal, arming } => (small(minimal.pack()), arming),
                 Export::Retry => return self.retry_attempt(heap, process, RetryWait::None),
+                Export::Exhausted => {
+                    return self.retry_attempt_for(
+                        heap,
+                        process,
+                        RetryWait::None,
+                        Some(tm::Conflict::Exhausted),
+                    );
+                }
             };
             self.begin_atomic_exit(
                 process,
                 index,
                 ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(held))),
             );
+            keep_arming(process, index, arming);
             // Step 5.
             self.rollback_attempt(heap, process);
         }
@@ -1533,16 +1619,7 @@ impl Interpreter {
             }) => held,
             _ => return Step::Error(VmError::Layout("an aborting AtomicBoundary frame")),
         };
-        let export = match held.small_integer_value() {
-            Some(packed) => Export::Minimal(
-                MinimalFailure::unpack(packed)
-                    .unwrap_or_else(|| {
-                        MinimalFailure::new(mt_ledger::Reason::EncodingExhaustion, 0)
-                    })
-                    .with_origin(process.pid),
-            ),
-            None => Export::Description(held),
-        };
+        let export = self.kept_export(process, index, held);
         // Step 6: the receiving continuation; the mode switched with the rollback.
         pop_frame(process);
         // Steps 7–8, the outer boundary's reservation passed to the hook, which spends it under
@@ -1565,8 +1642,12 @@ impl Interpreter {
     /// boundary goes without its cleanups, as an internal retry drops them (§16.5), the attempt
     /// rolls back — nothing it did is published —, and its boundary delivers the reservation as a
     /// minimal failure (`#applicationExhaustion`, detail omitted) outside the transaction, signalled
-    /// at the `atomic:` send (ADR-019 L.7, §27.6.4). A call outside an attempt is a fatal layout
-    /// error.
+    /// at the `atomic:` send (ADR-019 L.7, §27.6.4). The reservation is `Process.reserved_failure`,
+    /// the outer boundary's, allocated outside any attempt at the transaction's entry — the one
+    /// F.5 places there; a layer open at the exhaustion goes with the record —, and it is armed at
+    /// its delivery as at every boundary (F.5, slice WS-X2.1): no exception crossed, so its tag
+    /// and `messageText` are `#ResourceExhausted` and its origin `#error`, F.6's "minimal
+    /// `ResourceExhausted` failure". A call outside an attempt is a fatal layout error.
     fn abort_exhausted(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
         let Some(hooks) = self.tx_hooks else {
             return Step::Error(VmError::Layout(
@@ -1589,12 +1670,21 @@ impl Interpreter {
         pop_frame(process);
         let minimal = MinimalFailure::new(mt_ledger::Reason::ApplicationExhaustion, process.pid)
             .with_flag(mt_ledger::flags::DETAIL_OMITTED);
+        // Found, never interned: the delivery allocates nothing (the class name and `#error` are
+        // the image's Symbols).
+        let symbol = |interp: &Interpreter, name: &str| {
+            crate::runtime::find_symbol(heap, interp, name).unwrap_or(interp.nil)
+        };
+        let arming = Arming {
+            tag: symbol(self, "ResourceExhausted"),
+            origin: symbol(self, "error"),
+        };
         let reserved = process.reserved_failure;
-        let failure =
-            match (hooks.reconstruct)(self, heap, process, Export::Minimal(minimal), reserved) {
-                Ok(failure) => failure,
-                Err(e) => return Step::Error(e),
-            };
+        let export = Export::Minimal { minimal, arming };
+        let failure = match (hooks.reconstruct)(self, heap, process, export, reserved) {
+            Ok(failure) => failure,
+            Err(e) => return Step::Error(e),
+        };
         if failure == process.reserved_failure {
             process.reserved_failure = Oop::NULL;
         }
@@ -1788,6 +1878,13 @@ impl Interpreter {
         {
             let discarded = heap.discard_attempt(label);
             debug_assert!(discarded.is_ok(), "the attempt is open on no worker");
+        }
+        // ADR-020 F.2 (slice WS-X2.1): a member that exported its failure and is rolled back
+        // before its hand-in — a fatal end — discards its report label too, closed since the
+        // encoding.
+        if let Some(report) = attempt.report.take() {
+            let discarded = heap.discard_attempt(report);
+            debug_assert!(discarded.is_ok(), "the report label is open on no worker");
         }
         if let Some(i) = process.live_index(attempt.boundary) {
             process.frames[i].marker = Marker::None;
@@ -2194,28 +2291,46 @@ fn layer_open_at(process: &Process, index: usize) -> bool {
         .is_some_and(|layer| process.live_index(layer.boundary) == Some(index))
 }
 
-/// Exchanges the innermost layer's reservation with `Process.reserved_failure`, around the
-/// export at the layer's boundary (ADR-020 F.5 as built until WS-X2.1): `TxHooks::export` arms the
-/// reservation that slot holds — the tag Symbol, the message text, the origin — and the
-/// reconstruction that may deliver it reads the origin back from it, so the layer's reservation
-/// is lent there for the export's call alone, and the outer boundary's put back, whatever the
-/// export answers, before anything else runs (the export neither parks nor drops a layer). Called
-/// twice, it restores both slots. WS-X2.1's arming at delivery makes the lending unnecessary.
-fn exchange_layer_reservation(process: &mut Process) {
-    let Process {
-        attempt,
-        reserved_failure,
-        ..
-    } = process;
-    if let Some(layer) = attempt
-        .as_deref_mut()
-        .and_then(|attempt| attempt.layers.last_mut())
-    {
-        std::mem::swap(reserved_failure, &mut layer.reserved);
-    }
+/// Keeps `arming` on the operand stack of the aborting boundary frame at `index` — an attempt's or
+/// a layer's, whose transfer holds the export — from the export to the reconstruction, across a
+/// hold at `#atomicRolledBack` or `#nestedRolledBack` (ADR-020 F.5; slice WS-X2.1): the tag at the
+/// frame's operand base, the origin above it, roots of the process that a collection forwards.
+/// The unwinder left the frame without operands; the frame's pop takes them.
+fn keep_arming(process: &mut Process, index: usize, arming: Arming) {
+    let operand_base = process.frames[index].operand_base();
+    process.stack.truncate(operand_base);
+    process.stack.push(arming.tag);
+    process.stack.push(arming.origin);
 }
 
 impl Interpreter {
+    /// The export the aborting boundary frame at `index` keeps for its reconstruction (ADR-019
+    /// L.4; ADR-020 F.5): `held`, its transfer's — the description, or a minimal record packed in
+    /// a SmallInteger, whose origin is the process — and the [`Arming`] [`keep_arming`] left on
+    /// its operand stack, read afresh after a hold, `nil` where none was kept.
+    fn kept_export(&self, process: &Process, index: usize, held: Oop) -> Export {
+        let operand_base = process.frames[index].operand_base();
+        let kept = |k: usize| process.stack.get(operand_base + k).copied();
+        let arming = Arming {
+            tag: kept(0).unwrap_or(self.nil),
+            origin: kept(1).unwrap_or(self.nil),
+        };
+        match held.small_integer_value() {
+            Some(packed) => Export::Minimal {
+                minimal: MinimalFailure::unpack(packed)
+                    .unwrap_or_else(|| {
+                        MinimalFailure::new(mt_ledger::Reason::EncodingExhaustion, 0)
+                    })
+                    .with_origin(process.pid),
+                arming,
+            },
+            None => Export::Description {
+                description: held,
+                arming,
+            },
+        }
+    }
+
     /// Allocates `request` in the chunks of `label`, a label of `process`'s attempt below its
     /// innermost one — the attempt's own, or an enclosing `atomicNested:` layer's (ADR-020 B.2;
     /// WS-T3.1): the open layers above `label` are detached from the worker for the allocation, so
@@ -2394,16 +2509,21 @@ impl Interpreter {
     /// recover and commit (§20.8; F-34.3-219), and resuming it signals `TransactionBoundaryError`
     /// (§18.3; F-34.3-222). Across a hold at `#nestedRolledBack` the frame's transfer holds the
     /// export — the description, or a minimal record as a SmallInteger — in place of the crossing
-    /// exception. An export whose read could not be made consistent retries the whole outer
-    /// attempt (G.6).
+    /// exception, and the frame's operand stack the export's [`Arming`]. An export whose read
+    /// could not be made consistent retries the whole outer attempt (G.6), and one whose read
+    /// could not join the read set takes F.6's path (`Export::Exhausted`).
     ///
-    /// **As built until WS-X2.1** (ADR-020 S, F.5): the hooks of ADR-019 serve the layer — the
-    /// export's recipient is the attempt record's id (`Recipient::AbortBoundary { attempt: the
-    /// record's id }`, not the layer's label), the reconstruction is allocated outside the attempt
-    /// (not in the enclosing layer's chunks), and the layer's reservation, allocated outside the
-    /// attempt at its entry, is lent to `Process.reserved_failure` for the export's arming
-    /// ([`exchange_layer_reservation`]) and passed to the reconstruction, which spends it under
-    /// exhaustion.
+    /// **Where it lands** (F.2, F.5, G.4; §19.9; slice WS-X2.1): the layer's label is detached
+    /// before the export, so its allocations — the description, the values it copies out, its
+    /// projections — go to the enclosing label, the worker's current allocation frame, with the
+    /// layer's label as the recipient (`Recipient::AbortBoundary { attempt: the layer's label }`:
+    /// a reference into the layer's chunks, or into a deeper layer merged into it, is refused);
+    /// the discard finds the label detached already. After the discard the reconstruction is
+    /// built in the enclosing label too, and under exhaustion the hook delivers the layer's
+    /// reservation, which the layer's entry allocated in the enclosing label's chunks and its
+    /// discard left as that label's spare, armed only then. A reconstruction is therefore the
+    /// enclosing attempt's: an outer abort refuses it as a surviving reference (F-34.3-222's
+    /// placement leg), and a parent's retry discards it.
     ///
     /// [`discard_layer`]: Interpreter::discard_layer
     fn nested_crossing(
@@ -2419,14 +2539,34 @@ impl Interpreter {
             ));
         };
         if layer_open_at(process, index) {
-            // Before the discard, in the layer's view (ADR-019 L.3), the layer's reservation lent.
-            exchange_layer_reservation(process);
-            let export = (hooks.export)(self, heap, process, exception);
-            exchange_layer_reservation(process);
-            let held = match export {
-                Ok(Export::Description(description)) => description,
-                Ok(Export::Minimal(minimal)) => small(minimal.pack()),
+            // F.5, G.4: the export's allocations go to the enclosing label's chunks — the
+            // worker's allocation frame once the layer's own label is detached; the discard below
+            // finds it detached. Before the discard, in the layer's view (ADR-019 L.3).
+            let worker = heap.worker();
+            if let Some(label) = process
+                .attempt
+                .as_deref()
+                .and_then(|attempt| attempt.layers.last())
+                .map(|layer| layer.label)
+                && heap.current_attempt(worker) == Some(label)
+            {
+                let _ = heap.end_attempt(worker, label);
+            }
+            let (held, arming) = match (hooks.export)(self, heap, process, exception) {
+                Ok(Export::Description {
+                    description,
+                    arming,
+                }) => (description, arming),
+                Ok(Export::Minimal { minimal, arming }) => (small(minimal.pack()), arming),
                 Ok(Export::Retry) => return self.retry_attempt(heap, process, RetryWait::None),
+                Ok(Export::Exhausted) => {
+                    return self.retry_attempt_for(
+                        heap,
+                        process,
+                        RetryWait::None,
+                        Some(tm::Conflict::Exhausted),
+                    );
+                }
                 Err(e) => return Step::Error(e),
             };
             self.begin_nested_exit(
@@ -2434,6 +2574,7 @@ impl Interpreter {
                 index,
                 ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(held))),
             );
+            keep_arming(process, index, arming);
             self.discard_layer(heap, process, index);
         }
         // After the discard, which the layer's absence records (P).
@@ -2451,34 +2592,17 @@ impl Interpreter {
             }) => held,
             _ => return Step::Error(VmError::Layout("an aborting NestedBoundary frame")),
         };
-        let export = match held.small_integer_value() {
-            Some(packed) => Export::Minimal(
-                MinimalFailure::unpack(packed)
-                    .unwrap_or_else(|| {
-                        MinimalFailure::new(mt_ledger::Reason::EncodingExhaustion, 0)
-                    })
-                    .with_origin(process.pid),
-            ),
-            None => Export::Description(held),
-        };
+        let export = self.kept_export(process, index, held);
         pop_frame(process);
-        // The layer's reservation, which its discard left as the spare of the layer enclosing it
-        // (F.5): passed to the hook, which spends it under exhaustion — then it is forgotten
-        // there, and the next nested entry reserves anew.
+        // The layer's reservation, which its discard left as the spare of the label enclosing it
+        // (F.5), in that label's chunks: passed to the hook, which spends it under exhaustion —
+        // then it is forgotten there, and the next nested entry reserves anew. The hook builds
+        // the reconstruction in the worker's current allocation frame, the enclosing label (G.4).
         let reserved = process
             .attempt
             .as_deref_mut()
             .map_or(Oop::NULL, |attempt| *attempt.spare_slot());
-        // As built until WS-X2.1 the reconstruction is allocated outside the attempt, as the outer
-        // boundary's: the attempt's labels are detached from the worker for the hook's call —
-        // nothing of the attempt is allocated, read or written meanwhile —, so ADR-019 C.11's
-        // check of the trusted stores that fill the fresh exception holds as it does after an
-        // outer rollback, and attached again after it. WS-X2.1 places it in the enclosing layer's
-        // chunks instead.
-        self.detach_attempt(heap, process);
-        let reconstructed = (hooks.reconstruct)(self, heap, process, export, reserved);
-        self.attach_attempt(heap, process);
-        let failure = match reconstructed {
+        let failure = match (hooks.reconstruct)(self, heap, process, export, reserved) {
             Ok(failure) => failure,
             Err(e) => return Step::Error(e),
         };

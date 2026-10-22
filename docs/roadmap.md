@@ -1064,6 +1064,15 @@ operations work. `parallelCollectTransfer:` and task scopes are refused with §1
 §10.6's messages, and plans that install grants until WS-A10.2. The slice removed the skips of
 F-34.3-004, 043, 059 to 063, 065, 066, 168, 169, 194 and C-6-005, which pass under both executors;
 F-34.3-102's test, whose plan lends slots and an allocation lease, waits for WS-A10.2.
+Slice WS-X2.1 (2026-10-22) placed the failures of closed children (ADR-020 F.2, F.5, F.6, G.4):
+a layer's reservation, description and reconstruction in the enclosing layer's chunks, a member's
+description under a report label of its own that the failure's establishment relabels into the
+parent's, and the reserved `TransactionFailure` armed only when it is delivered, so an export that
+retries leaves it unarmed; `outer` and `pass` below a layer's boundary are refused as below a
+transaction's. It removed WS-T3.1's interim workarounds and the skips of F-34.3-103, C-6-006,
+F-34.3-222's placement leg and the layer legs of F-34.3-181, F-34.3-184 and X-27.6.10-03, which
+pass under both executors (the exhaustion legs in the fault-injection build); the member's
+exhaustion leg waits for WS-A10.2, whose plan grants it needs.
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 

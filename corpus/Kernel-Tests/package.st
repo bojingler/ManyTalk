@@ -92,6 +92,12 @@ transaction — a layer merged on every valid exit, discarded with its failure r
 enclosing transaction or on a cancellation that goes on outward; the undo filter and the shadowed
 redo, the two ownership predicates and the quota marks, the reservation and its fault-injection
 legs, the label stack across preemption and migration, the holds at the layers' checkpoints, and
-the retry and the fatal end that drop open layers). Kernel packages never require SUnit; this
+the retry and the fatal end that drop open layers); WS-F4.1 adds TransactionalCollectionTest
+(ADR-020 D, E, H: transaction-compatible collections and reductions). WS-X2.1 adds
+ChildFailureExportTest with the fixture ChildFailureCarrierFixture (ADR-020 F.2, F.5, G.4: a
+member's description, a layer's description and a layer's delivered reservation belong to the
+enclosing transaction, whose abort refuses them as surviving references) and to
+NestedTransactionTest outer and pass below a layer's boundary, refused inside the layer. Kernel
+packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

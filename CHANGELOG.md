@@ -8,6 +8,23 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-X2.1 (2026-10-22): failure across child boundaries (ADR-020 F.2, F.5, F.6, G.4;
+  §19.9). A closed child's failure now lands in the domain it belongs to after the child's abort:
+  - an `atomicNested:` layer's reservation, description and reconstruction lie in the enclosing
+    layer's chunks, so the enclosing transaction's abort refuses them as surviving references;
+  - a family member encodes its failure for the invoker's domain under a report label of its own,
+    which the failure's establishment relabels into the parent's label and an invalidation or
+    abandonment discards;
+  - the export's boundary verdicts join a member's witness log.
+
+  The reserved `TransactionFailure` is armed only when it is delivered (`mt_interp::Arming`), so an
+  export that retries leaves it unarmed, at the outer boundary as at a layer's; F.6's outer
+  exhaustion delivers it as a `#ResourceExhausted` failure. `outer` and `pass` of an exception
+  whose handler lies below a layer's boundary are refused inside the layer (ADR-019 L.1, D33). An
+  export read past the read set's bound takes F.6's path (`Export::Exhausted`). F-34.3-103,
+  C-6-006 and F-34.3-222's placement leg run, with the layer legs of F-34.3-181, F-34.3-184 and
+  X-27.6.10-03; new `ChildFailureExportTest`, a `NestedTransactionTest` leg, and Rust tests of
+  the chunk labels and of the arming.
 - Slice WS-F4.1 (2026-10-22): `parallelCollect:`, `parallelDo:`, `parallelReduceFixed:initial:`
   and `parallelReduce:initial:` inside a transaction (ADR-020 B.3–B.5, C.6, D, E, F.1, F.3, H,
   K.3–K.5; M6a). Each invocation is a closed child transaction: a member of a family, with an
@@ -27,7 +44,7 @@ once 0.1.0 is cut at milestone M7.
   waits for WS-A10.2: its plan lends slots and an allocation lease inside the transaction.
 - Slice WS-T3.1 (2026-10-22): `Transaction atomicNested:` inside a transaction (ADR-020 B.2, G):
   a layer merged on every valid exit and discarded, its failure reconstructed in the enclosing
-  transaction; F-34.3-219 to 223 run, 222's placement leg waiting for WS-X2.1.
+  transaction; F-34.3-219 to 223 run, 222's placement leg waiting for WS-X2.1 (since run).
 - Slice WS-A10.1 (2026-10-22): transaction-local grants that know their family (ADR-020 I.1, I.3,
   I.5, I.7, D.3) — a grant belongs to its transaction's age and a context to its transaction's
   family, so the holder and its delegates are admitted, a sibling meets `OwnershipError` and an
