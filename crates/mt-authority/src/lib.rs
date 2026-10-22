@@ -180,6 +180,13 @@
 //! storage that leaves its orecs alone ([`shared::grant_exclusive_local`],
 //! [`shared::return_exclusive_local`]; I.3); and the pending count per footprint
 //! ([`PendingKey`], [`PendingWaiter`], [`PendingRegistration`]; I.5), declared and empty.
+//!
+//! Slice WS-T4.1 (ADR-020 B.2; §20.14) builds the layered redo in [`tm`], its first part: an
+//! `atomicNested:` layer's write shadows the enclosing layers' entry for its location
+//! ([`tm::RedoBuffer::put_layered`], through [`tm::Tx::in_layer`]), reads answer the newest
+//! entry, a discard drops the layer's entries ([`tm::RedoBuffer::truncate_to`], allocation-free)
+//! and a merge folds them into the enclosing layer ([`tm::RedoBuffer::fold_above`], given the
+//! enclosing layer's mark too), so the commit's write-back order is unchanged.
 
 mod barrier;
 pub mod boundary;

@@ -1026,7 +1026,12 @@ suites under collector stress and the interleaving packages over reference seeds
 layout version 7; the `Plain` loop at the base's speed (medians 3246 ms against 3244 ms), and
 `tx_costs`' empty transaction and retry rows within the builds' code-placement noise. The rest of
 round 1 (WS-T4.1, WS-T3.1, WS-A10.1, WS-D6, then WS-F4.1, WS-A10.2, WS-X2.1 and WS-C7.1) starts
-from here; WS-T4.0, which needs no code, merged first.
+from here; WS-T4.0, which needs no code, merged first. Slice WS-T4.1's first part (2026-10-22)
+built ADR-020 B.2's layered redo in `tm` — a layer's shared write shadows the enclosing layers'
+entry, a discard drops the layer's entries without allocating and a merge folds them into the
+enclosing layer, whose mark `fold_above` takes beside the layer's own because one mark cannot tell
+the two kinds of shadow apart —, held to a stack of maps over 400 seeded runs, with the commit's
+order and a transaction without layers unchanged, for WS-T3.1 to build on.
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 

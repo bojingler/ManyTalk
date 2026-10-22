@@ -257,8 +257,9 @@ layer's mark (B.2).
 
 **A.3 Authority and the TM** (`mt-authority`):
 
-- `tm`: `RedoBuffer::mark() -> u32`, `truncate_to(mark)`, `fold_above(mark)` and the layered
-  `put_layered(heap, location, value, unit, mark)` (B.2); the frozen forms `FrozenRedo` and
+- `tm`: `RedoBuffer::mark() -> u32`, `truncate_to(mark)`, `fold_above(mark, enclosing)` (amended
+  by WS-T4.1, B.2) and the layered `put_layered(heap, location, value, unit, mark)`, with
+  `Tx::in_layer(mark)` buffering through it (B.2); the frozen forms `FrozenRedo` and
   `FrozenReads`, whose oops are atomic words (M); `WitnessLog` with `WitnessEntry { location, datum:
   u64 }` and `VerdictEntry { subject, op, verdict, decider }`, the decider a `Decider` (`None`,
   `Own`, `Parent`, `Position { scope, position }`, `External`), duplicates dropped by a small filter
@@ -338,11 +339,17 @@ filter**, so a unit the enclosing layer logged is logged again and the layer's r
 value it had at the layer's entry (today's filter would skip it). The redo buffer **shadows**
 instead of overwriting: `put_layered` appends a new entry when the key's newest entry lies below the
 innermost mark, linking the entry it shadows; reads find the newest; `truncate_to(mark)` drops the
-entries above the mark and restores the index to the shadowed ones; `fold_above(mark)` copies each
-shadowing value into the entry it shadows and drops the shadow, so after a merge the enclosing layer
-again holds one entry per key and the commit's write-back and lock order (buffering order,
-`tm::Tx::commit_writes`) are unchanged. Merge (normal exit or a valid transfer out): `end_attempt`
-and `commit_attempt(label, Some(enclosing label))`, `fold_above`, pop the layer (its checkpoint
+entries above the mark and restores the index to the shadowed ones; `fold_above(mark, enclosing)`
+copies each shadowing value into the entry it shadows when that entry is the enclosing layer's (at
+or above `enclosing`, the enclosing layer's mark, 0 for the outermost) and drops the shadow, and
+keeps a shadow of an older entry, which becomes the enclosing layer's — that layer's own discard
+still needs the older value. One mark cannot tell the two apart (an empty enclosing layer has the
+inner layer's mark), and folding a shadow of an older entry would let an inner layer's value survive
+the discard of the layer enclosing it (WS-T4.1, amending this record). After the outermost merge
+each key again holds one entry, at its first write, so the commit's write-back and lock order
+(buffering order, `tm::Tx::commit_writes`) are unchanged. Merge (normal exit or a valid transfer
+out): `end_attempt` and `commit_attempt(label, Some(enclosing label))`,
+`fold_above(layer.marks.redo, enclosing.marks.redo)`, pop the layer (its checkpoint
 dropped: §20.14 merges execution-state changes), restore `Process.epoch`, clear the filter again.
 Discard (an exception crossing or a cancellation): replay the undo entries above the mark backwards,
 `truncate_to`, truncate `after_commit`, return any `local_grants` above the mark (a collection
@@ -2407,3 +2414,40 @@ aligned to 64 bytes (`-C llvm-args=-align-all-functions=6`), the two measure 1 0
 bytes of the record to initialise and, at the commit, a hash probe of the label's list in place
 of a scan of the chunk table. The barrier's cache-hit path is untouched: only its miss path and the slow paths take
 the verdict out of `Decided`.
+
+## Implementation notes (WS-T4.1, part 1: the layered redo, 2026-10-22)
+
+The layered redo of B.2 in `tm.rs`, on main b2c5b9e. `put_layered` appends a shadowing entry when
+the key's newest entry lies below the layer's mark, linking the shadowed entry by its number in the
+entry's padding, so `RedoEntry` stays 64 bytes; reads answer the newest entry. `truncate_to` drops
+the layer's entries and points the index back at the shadowed ones, allocation-free.
+
+- **`fold_above(mark, enclosing)`** takes the enclosing layer's mark as well as the layer's own (B.2
+  and A.3 amended above). A shadow of the enclosing layer's entry folds into it, and a shadow of an
+  older entry stays, becoming the enclosing layer's. B.2's one-mark fold would have written an inner
+  layer's value into an entry below the enclosing layer's mark, where the enclosing layer's discard
+  cannot remove it. An empty enclosing layer shares the inner layer's mark, so no rule over one mark
+  separates the cases. WS-T3.1 calls `fold_above(layer.marks.redo, enclosing.marks.redo)`, with 0
+  for an outermost layer. After the outermost merge, each location holds one entry at its first
+  write, and a debug assertion keeps any leftover shadow out of a commit.
+- **`Tx::in_layer(mark)`** is new. `Tx::write` and `write_unit` buffer through `put_layered` inside
+  a layer, so `transactions.rs`'s `tx()` builds `Tx::new(..).in_layer(attempt.marks.redo)` once a
+  layer is open. This is WS-T3.1's.
+- **Tests.** Seven unit tests cover:
+  - shadowing, truncation and folding, both nested and into an empty enclosing layer;
+  - the write-back order against the same writes without layers, across a collection and a
+    commit;
+  - the index;
+  - 400 seeded runs against a reference model.
+
+  Each passes under `MANYTALK_GC_STRESS` 1 and 7 and with `commit-no-tick`, and a mutated
+  implementation fails them.
+- **Verification.**
+  - `scripts/check.sh` is green.
+  - Both executors run 1118 tests (1081 passing, 37 skipped), with every outcome unchanged; the
+    fault-injection build passes 1117.
+  - The transaction and shared-access interleavings pass 35/35 over reference seeds 1..300.
+  - The kernel image is byte-identical to the base's.
+- **Costs.** `tx_costs`' empty transaction (1 007–1 025 ns against the base's 1 022 ns), shared
+  write, `var` write and class-side `var` write rows are within 1.5 % of the base: medians of five
+  runs, release builds alternating on a quiet machine.

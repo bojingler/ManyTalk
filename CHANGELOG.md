@@ -8,6 +8,13 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-T4.1, part 1 (2026-10-22): the layered redo of ADR-020 B.2 in `mt_authority::tm` — an
+  `atomicNested:` layer's shared write shadows the enclosing layers' entry for its location
+  (`RedoBuffer::put_layered`, through `Tx::in_layer`), every read answers the newest entry, a
+  discard drops the layer's entries without allocating (`truncate_to`) and a merge folds them into
+  the enclosing layer (`fold_above`, which takes the enclosing layer's mark beside the layer's own),
+  so the commit's lock and write-back order and the cost of a transaction without layers are
+  unchanged; WS-T3.1 opens the first layer.
 - Slice M6.0 (2026-10-22), M6's vocabulary (ADR-020 A, spec stage 6), with nothing that behaves
   differently: the attempt record's layers and member link, the family's types, the layers' and
   members' boundary frames and the turn wait (`#turn`), the layered redo's and the family view's
