@@ -58,6 +58,11 @@
 //! exist since WS-F4.1: a member's record carries its [`MemberLink`], a parent's its family in
 //! [`Attempt::operation`], both the transaction's root.
 //!
+//! **Slice WS-X2.1 places the failures** (ADR-020 F.2, F.5): a layer's reservation lies in the
+//! chunks of the label enclosing it — its spare too —, so a rollback that drops open layers takes
+//! them with the chunks it discards; a member's failure is encoded under a report label of its own
+//! ([`Attempt::report`]), which its hand-in moves into the contribution.
+//!
 //! **Allocation-free rollback** (B.7, §27.6.8): everything a rollback calls here —
 //! [`UndoLog::entries`], [`EntryCheckpoint::restore_into`], [`QuotaCharges::charges`] and the
 //! `clear`s — swaps, truncates or reads, and allocates nothing.
@@ -557,8 +562,9 @@ pub struct LayerMarks {
 /// its boundary spends, and the unspent reservation of a layer it enclosed, reused by its next
 /// nested entry (F.5). Layers stack innermost last in [`Attempt::layers`]; a rollback that drops
 /// open layers without running their exits drops them with the record — their reservations and
-/// spares lie in chunks that the same rollback discards (from WS-X2.1; until then they are
-/// allocated outside any attempt, so they are merely unreachable). Declared by slice M6.0;
+/// spares lie in chunks that the same rollback discards: a layer's reservation is allocated in
+/// the chunks of the label enclosing it, and a spare lies in the chunks of the layer that keeps it
+/// (since WS-X2.1; T3.1 allocated them outside any attempt). Declared by slice M6.0;
 /// WS-T3.1 pushes them ([`Attempt::push_layer`], `atomicNestedRun`'s entry) and pops them
 /// ([`Attempt::pop_layer`], the `NestedBoundary` frame's merge and discard).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -780,6 +786,14 @@ pub struct Attempt {
     /// An unspent reservation of an outermost layer, reused by the next nested entry (ADR-020
     /// F.5), or `Oop::NULL`.
     pub nested_spare: Oop,
+    /// A family member's **report label** (ADR-020 F.2; slice WS-X2.1): the fresh label its
+    /// failure's description was encoded under — opened above the member's own label for the
+    /// encoding and closed after it, so open on no worker —, from the export until the hand-in,
+    /// which moves it into the contribution (`Contribution.report`). A rollback of the record
+    /// before the hand-in (a fatal end) discards its chunks with the record's own. `None` for an
+    /// outer attempt, and for a member before its export or after its hand-in. No oop: nothing to
+    /// trace.
+    pub report: Option<AttemptId>,
     /// Whether a join of the attempt consumed its owner's cancellation request (ADR-020 E.5):
     /// tentative state, which every rollback but the cancellation's own re-arms (set since
     /// WS-F4.1).
@@ -834,6 +848,7 @@ impl Attempt {
             root: None,
             witness: WitnessLog::new(),
             nested_spare: Oop::NULL,
+            report: None,
             accepted_request: false,
             deferred_returns: Vec::new(),
             temporaries: Vec::new(),
@@ -1106,6 +1121,8 @@ mod tests {
         assert!(attempt.operation.is_none() && attempt.root.is_none());
         assert!(attempt.witness.is_empty() && attempt.nested_spare.is_null());
         assert!(!attempt.accepted_request && attempt.deferred_returns.is_empty());
+        // ADR-020 F.2 (slice WS-X2.1): no report label before a member's export.
+        assert_eq!(attempt.report, None);
         assert_eq!(
             LayerMarks::default(),
             LayerMarks {

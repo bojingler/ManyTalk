@@ -11,8 +11,9 @@ calls through checkpoint arrivals, which no rollback removes. Written by WS-D5's
 tests run since WS-X1.1 (export and reconstruction over WS-T1.1's boundary), F-34.3-187's since
 WS-T1.3's effect gate. F-34.3-181's child-abort leg is M6's (ADR-019 L.8, ADR-020 R.3): an
 allocation of the parent attempt surviving an atomicNested: layer's abort with its identity, and
-one of the layer refused, which WS-D6 wrote in M6's round 1 and which skips until WS-T3.1 (the
-layers) and WS-X2.1 (the layer's recipient, its own label) have merged."
+one of the layer refused, which WS-D6 wrote in M6's round 1 and which runs since WS-X2.1 (the
+layer's recipient, its own label; the layer's failure in the enclosing layer's chunks) merged after
+WS-T3.1 (the layers)."
 Class {
 	#name : #ConformanceTransactionExportTest,
 	#superclass : #TestCase,
@@ -207,7 +208,6 @@ ConformanceTransactionExportTest >> testAParentAllocationSurvivesALayersAbort [
 	object, its contents back at the layer's entry —, since the enclosing attempt owns it; an Array
 	the layer allocated, in the same field, is refused, discarded with the layer: the enclosing
 	attempt's handler receives a descriptive TransactionFailure. The transaction commits."
-	self skip: 'needs WS-T3.1, WS-X2.1 (ADR-020 S)'.
 	outcome := Transaction atomic: [
 		| parentArray typed descriptive |
 		parentArray := Array with: #parent.

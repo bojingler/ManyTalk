@@ -25,8 +25,8 @@ use mt_core::{AllocationClass, Oop, Tag};
 use mt_facilities::failure::{Reason, minimal_failure};
 use mt_heap::{Heap, HeapConfig, Roots};
 use mt_interp::{
-    CompletionFailure, Executor, Export, Interpreter, PrimitiveRegistry, ReservationSite, Run,
-    TxHooks, ValueSemantics, VmError,
+    Arming, CompletionFailure, Executor, Export, Interpreter, PrimitiveRegistry, ReservationSite,
+    Run, TxHooks, ValueSemantics, VmError,
 };
 use mt_process::Process;
 use mt_sched::{Mode, Scheduler};
@@ -235,6 +235,21 @@ fn an_exhausted_delivery_fills_the_reservation_without_allocating() {
     .expect("a reservation");
     process.reserved_failure = reserved;
     let minimal = minimal_failure(Reason::EncodingExhaustion, process.pid);
+    // ADR-020 F.5 (slice WS-X2.1): nothing is armed before the delivery, which writes the tag,
+    // the message text and the origin the export answered with the reason and the record.
+    for slot in [
+        tf::TAG,
+        tf::MESSAGE_TEXT,
+        tf::ORIGIN,
+        tf::REASON,
+        tf::MINIMAL,
+    ] {
+        assert_eq!(s.heap.slot(reserved, slot), s.interp.nil(), "unarmed");
+    }
+    let arming = Arming {
+        tag: s.symbol("Error"),
+        origin: s.symbol("nonError"),
+    };
     let counts = s.heap.alloc_stats().count;
     // ADR-020 F.5 (slice M6.0): the boundary passes the reservation it holds, and forgets it when
     // the hook delivers that very object — it is spent.
@@ -242,7 +257,7 @@ fn an_exhausted_delivery_fills_the_reservation_without_allocating() {
         &mut s.interp,
         &mut s.heap,
         &mut process,
-        Export::Minimal(minimal),
+        Export::Minimal { minimal, arming },
         reserved,
     )
     .expect("delivered");
@@ -261,13 +276,16 @@ fn an_exhausted_delivery_fills_the_reservation_without_allocating() {
         Oop::small_integer(minimal.pack()).unwrap()
     );
     assert_eq!(s.heap.slot(delivered, tf::DESCRIPTION), s.interp.nil());
+    assert_eq!(s.heap.slot(delivered, tf::TAG), s.symbol("Error"));
+    assert_eq!(s.heap.slot(delivered, tf::MESSAGE_TEXT), s.symbol("Error"));
+    assert_eq!(s.heap.slot(delivered, tf::ORIGIN), s.symbol("nonError"));
     let spent = process.reserved_failure;
     assert!(
         export::reconstruct(
             &mut s.interp,
             &mut s.heap,
             &mut process,
-            Export::Minimal(minimal),
+            Export::Minimal { minimal, arming },
             spent
         )
         .is_err()
@@ -410,6 +428,101 @@ fn an_export_that_answers_a_retry_retries_the_attempt_and_the_next_one_delivers(
     assert_eq!(s.text(s.heap.slot(answer, 1)).as_deref(), Some("entry"));
     assert_eq!(EXPORTS.load(Ordering::SeqCst), 2, "the body ran twice");
     assert_eq!(RETRIES_LEFT.load(Ordering::SeqCst), 0);
+    assert_eq!(s.heap.open_attempt(), None);
+    assert_eq!(s.collect(), 0);
+}
+
+/// The exports [`unarming_export`] still answers with a retry, after running the real export.
+static UNARMED_RETRIES_LEFT: AtomicUsize = AtomicUsize::new(0);
+/// The real exports [`unarming_export`] found to have armed the process's reservation.
+static ARMED_BY_AN_EXPORT: AtomicUsize = AtomicUsize::new(0);
+/// The real exports [`unarming_export`] ran.
+static REAL_EXPORTS: AtomicUsize = AtomicUsize::new(0);
+
+/// `TxHooks::export` that runs the real export — the encoder and all —, notes whether it wrote
+/// anything into `Process.reserved_failure`, and then answers `Export::Retry` while
+/// [`UNARMED_RETRIES_LEFT`] lasts, as a read that could not be made consistent makes the export
+/// answer after the encoder ran (ADR-019 L.3), and the real export's answer afterwards.
+fn unarming_export(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    exception: Oop,
+) -> Result<Export, VmError> {
+    let answer = export::export(interp, heap, process, exception)?;
+    REAL_EXPORTS.fetch_add(1, Ordering::SeqCst);
+    let reserved = process.reserved_failure;
+    let nil = interp.nil();
+    if reserved.is_reference()
+        && [
+            tf::TAG,
+            tf::MESSAGE_TEXT,
+            tf::ORIGIN,
+            tf::REASON,
+            tf::MINIMAL,
+        ]
+        .into_iter()
+        .any(|slot| heap.slot(reserved, slot) != nil)
+    {
+        ARMED_BY_AN_EXPORT.fetch_add(1, Ordering::SeqCst);
+    }
+    let mut left = UNARMED_RETRIES_LEFT.load(Ordering::SeqCst);
+    while left > 0 {
+        match UNARMED_RETRIES_LEFT.compare_exchange(
+            left,
+            left - 1,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            Ok(_) => return Ok(Export::Retry),
+            Err(now) => left = now,
+        }
+    }
+    Ok(answer)
+}
+
+#[test]
+fn an_export_that_retries_leaves_the_reservation_unarmed() {
+    // ADR-020 F.5, the arming at delivery (slice WS-X2.1; WS-X1.2's armed reservation fixed): an
+    // abort whose export ran the encoder and then answered a retry wrote nothing into the
+    // transaction's reservation — no tag, no message text, no origin, no reason, no record —, so
+    // no delivery after the retry can read a retried attempt's tag or origin; the last attempt's
+    // export arms nothing either, and its typed reconstruction arrives.
+    let mut s = Session::open(9);
+    s.interp.set_tx_hooks(TxHooks {
+        reserve_failure: export::reserve_failure,
+        export: unarming_export,
+        reconstruct: export::reconstruct,
+    });
+    UNARMED_RETRIES_LEFT.store(2, Ordering::SeqCst);
+    ARMED_BY_AN_EXPORT.store(0, Ordering::SeqCst);
+    REAL_EXPORTS.store(0, Ordering::SeqCst);
+    let answer = match s.eval(
+        "| owned text | owned := Array with: #entry. \
+         text := [ Transaction atomic: [ owned at: 1 put: #tentative. \
+                (TransactionValueFailureFixture new setPayload: 1 -> ('un' , 'armed'); yourself) signal: 'ret' , 'ried' ] ] \
+            on: TransactionValueFailureFixture do: [ :e | e messageText , ' ' , e payload value ]. \
+         { text. owned at: 1 }",
+    ) {
+        Run::Done(answer) => answer,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        s.text(s.heap.slot(answer, 0)).as_deref(),
+        Some("retried unarmed")
+    );
+    assert_eq!(s.text(s.heap.slot(answer, 1)).as_deref(), Some("entry"));
+    assert_eq!(
+        REAL_EXPORTS.load(Ordering::SeqCst),
+        3,
+        "two retries, then the delivery"
+    );
+    assert_eq!(UNARMED_RETRIES_LEFT.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        ARMED_BY_AN_EXPORT.load(Ordering::SeqCst),
+        0,
+        "an export armed the reservation"
+    );
     assert_eq!(s.heap.open_attempt(), None);
     assert_eq!(s.collect(), 0);
 }

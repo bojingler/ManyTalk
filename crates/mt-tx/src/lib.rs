@@ -42,7 +42,16 @@
 //!   secured for the boundary its `mt_interp::ReservationSite` names instead of writing
 //!   `Process.reserved_failure` — `atomicRun`'s entry keeps it there as before —, and
 //!   [`export::reconstruct`] takes the reservation it spends. The bodies changed with the
-//!   signatures only; WS-X2.1 builds F.5's placement and arming at delivery.
+//!   signatures only.
+//!
+//! # Slice WS-X2.1 (ADR-020 F.2, F.5, F.6, G.4)
+//!
+//! The hooks' bodies place a closed child's failure where it belongs after the child's abort
+//! (§19.9): a layer's reservation in the enclosing label's chunks, an export at a layer's or a
+//! member's boundary in the worker's current allocation frame (the enclosing label, the member's
+//! report label), a member's recipient receiving in the invoker's domain, a reconstruction after a
+//! layer's discard in the enclosing label; and the reservation is armed only when
+//! [`export::reconstruct`] delivers it, with the `mt_interp::Arming` [`export::export`] answered.
 //!
 //! The acceptor loop, witnesses and closed children are built by M6's round-1 streams (§20,
 //! ADR-006 "Closed children", ADR-020): the families in `mt_interp::families`, the layers in
@@ -356,6 +365,7 @@ mod tests {
             ),
         );
         let int = mt_core::Oop::small_integer(3).unwrap();
+        let nil = interp.nil();
         let pinned = interp.pinned().len();
         assert!(export::export(&mut interp, &mut heap, &mut process, int).is_err());
         assert!(
@@ -363,10 +373,16 @@ mod tests {
                 &mut interp,
                 &mut heap,
                 &mut process,
-                mt_interp::Export::Minimal(mt_ledger::MinimalFailure::new(
-                    mt_ledger::Reason::EncodingExhaustion,
-                    1
-                )),
+                mt_interp::Export::Minimal {
+                    minimal: mt_ledger::MinimalFailure::new(
+                        mt_ledger::Reason::EncodingExhaustion,
+                        1
+                    ),
+                    arming: mt_interp::Arming {
+                        tag: nil,
+                        origin: nil
+                    },
+                },
                 mt_core::Oop::NULL
             )
             .is_err(),

@@ -28,11 +28,11 @@
 //!   through the family's view (`transactions::tx`), its label opens with a nested first chunk.
 //! - **Completion and hand-in** (D.1, F.1–F.3, B.4): the callback's value — validated for its
 //!   recipient (ADR-018 F.4), the verdict a witness entry —, an exception crossing the boundary —
-//!   encoded in the member's view by `TxHooks::export` (as built until WS-X2.1) —, or an accepted
-//!   cancellation becomes the candidate outcome; the member arrives at `#childCompleted`, swaps its
-//!   entry state back in (so its process refers into its chunks no more), detaches its labels,
-//!   hands its record and outcome to its slot under the family's lock, wakes the owner and parks on
-//!   `WaitReason::Turn` ([`Interpreter::hand_in`]).
+//!   encoded in the member's view by `TxHooks::export` (under its report label since WS-X2.1) —,
+//!   or an accepted cancellation becomes the candidate outcome; the member arrives at
+//!   `#childCompleted`, swaps its entry state back in (so its process refers into its chunks no
+//!   more), detaches its labels, hands its record and outcome to its slot under the family's lock,
+//!   wakes the owner and parks on `WaitReason::Turn` ([`Interpreter::hand_in`]).
 //! - **The acceptor** (D.1–D.4; [`Interpreter::run_acceptor`]) in the owner's join step: while the
 //!   frontier's slot is complete, the family extension and the validation
 //!   (`tm::validate_contribution`: D.2's items 1 and 3, which no head fails; item 4, the code
@@ -55,8 +55,20 @@
 //! - **Nested operations** (H.6): a member admitting an operation is the parent of a nested family
 //!   (`TxFamily::nested_in`), whose view chain reaches the outer family's D and P.
 //!
-//! WS-F4.2 adds the window and the candidates (M6b, J), WS-X2.1 the member's export placement
-//! (its report label) and arming.
+//! # What slice WS-X2.1 adds: the member's failure (ADR-020 F.2, F.5, F.6)
+//!
+//! A member's exception is encoded in its view for `Recipient::AbortBoundary { attempt: its label,
+//! receiving: the invoker's domain }` — a reference into its own chunks, a delegated allocation
+//! under its lease included, is refused (F-34.3-103), its `Process` object, allocated in the
+//! parent's chunks, survives with its identity (C-6-006) —, its boundary verdicts recorded in its
+//! witness log (D.3), under a **report label** of its own: opened above the member's label for the
+//! encoding and closed after it, kept in the record until the hand-in and in the contribution
+//! after it; the establishment of the failure relabels it into the parent's label (§19.9), an
+//! invalidation, an abandonment and every other outcome discard it. A member has no reservation:
+//! under exhaustion its aggregate entry carries the minimal record (F.6), and a read of its export
+//! past its read set's bound hands in an exhaustion.
+//!
+//! WS-F4.2 adds the window and the candidates (M6b, J).
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
@@ -486,8 +498,8 @@ impl Interpreter {
 
     /// The exit of a member's callback (ADR-020 D.1, F.1–F.3, D.3): while the frame is still the
     /// member's abort boundary its candidate outcome completes in its view — a value validated for
-    /// its recipient (ADR-018 F.4), an exception encoded by the export (F.2; as built until
-    /// WS-X2.1), a cancellation as it is —, recorded in the frame's transfer; then
+    /// its recipient (ADR-018 F.4), an exception encoded by the export under the member's report
+    /// label (F.2), a cancellation as it is —, recorded in the frame's transfer; then
     /// `#childCompleted` (a hold keeps the owner from establishing it, and a released hold
     /// re-arrives here) and the hand-in.
     fn step_child_exit(
@@ -627,9 +639,22 @@ impl Interpreter {
 
     /// A member's candidate failure (ADR-020 F.1–F.2): the exception encoded in the member's view
     /// by `TxHooks::export` before anything is discarded — its reads of shared locations join the
-    /// member's read set, validated with them at its establishment —, with the recipient the
-    /// member's label (the innermost open label, as built: WS-X2.1 adds the report label); a read
-    /// the export could not make consistent recovers the member as any conflict of its own does.
+    /// member's read set and witness, validated with them at its establishment, and its boundary
+    /// verdicts its witness log (D.3) —, with `Recipient::AbortBoundary { attempt: the member's
+    /// label, receiving: the invoker's domain }` ([`member_receiving_domain`]).
+    ///
+    /// **The report label** (F.2; slice WS-X2.1): the description is allocated under a fresh
+    /// label opened above the member's own on its worker for the encoding and closed after it
+    /// (A.5), so the member's discard, which takes its own label, never takes it; the record keeps
+    /// it ([`Attempt::report`]) until the hand-in moves it into the contribution, whose
+    /// establishment relabels it into the parent's label and whose invalidation or abandonment
+    /// discards it. A minimal record and a retry keep nothing in it, which is discarded at once.
+    /// A member has no reservation of its own: under exhaustion its export answers the minimal
+    /// record its aggregate entry carries (F.5's last paragraph, F.6). A read the export could not
+    /// make consistent recovers the member as any conflict of its own does, and one that could
+    /// not join its read set hands in an exhaustion (F.6).
+    ///
+    /// [`member_receiving_domain`]: Interpreter::member_receiving_domain
     fn complete_member_failure(
         &mut self,
         heap: &mut Heap,
@@ -641,17 +666,65 @@ impl Interpreter {
                 "a member's boundary without transaction hooks (ADR-019 A.6: mt_tx::install)",
             ));
         };
-        Ok(match (hooks.export)(self, heap, process, exception)? {
-            Export::Description(description) => Completed::Done(ExitTransfer::Pending(
+        let Some(report) = self.world.next_attempt_id() else {
+            return Err(VmError::Layout(
+                "the session's attempt ids are spent (ADR-019 A.1)",
+            ));
+        };
+        let worker = heap.worker();
+        heap.begin_nested_attempt(worker, report);
+        if let Some(attempt) = process.attempt.as_deref_mut() {
+            attempt.report = Some(report);
+        }
+        let exported = (hooks.export)(self, heap, process, exception);
+        let _ = heap.end_attempt(worker, report);
+        // A layout error ends the member fatally, and its rollback discards the report label.
+        let exported = exported?;
+        if !matches!(exported, Export::Description { .. }) {
+            if let Some(attempt) = process.attempt.as_deref_mut() {
+                attempt.report = None;
+            }
+            let discarded = heap.discard_attempt(report);
+            debug_assert!(discarded.is_ok(), "the report label is open on no worker");
+        }
+        Ok(match exported {
+            Export::Description { description, .. } => Completed::Done(ExitTransfer::Pending(
                 Pending::Terminate(Termination::Unhandled(description)),
             )),
-            Export::Minimal(minimal) => Completed::Done(ExitTransfer::Pending(Pending::Terminate(
-                Termination::Unhandled(small(minimal.pack())),
-            ))),
+            Export::Minimal { minimal, .. } => Completed::Done(ExitTransfer::Pending(
+                Pending::Terminate(Termination::Unhandled(small(minimal.pack()))),
+            )),
             Export::Retry => {
                 Completed::Step(self.member_conflict(heap, process, RetryWait::None, None))
             }
+            Export::Exhausted => Completed::Step(self.member_conflict(
+                heap,
+                process,
+                RetryWait::None,
+                Some(Conflict::Exhausted),
+            )),
         })
+    }
+
+    /// The domain a family member's failure is delivered in (ADR-020 F.2; §19.4, §19.9): the
+    /// invoker's — the operation's owner, its actor's during a turn —, whose aggregate entry it
+    /// becomes and whose storage from before the operation may cross the member's abort as a
+    /// surviving reference. `None` outside a family member or once its operation is gone.
+    pub fn member_receiving_domain(
+        &mut self,
+        heap: &Heap,
+        process: &Process,
+    ) -> Option<mt_authority::Domain> {
+        let (scope, _) = process.invocation?;
+        process.attempt.as_deref()?.member.as_ref()?;
+        let view = &self.operation(heap, scope)?.view;
+        Some(
+            mt_authority::Principal {
+                pid: view.owner.0,
+                actor: view.owner_actor,
+            }
+            .domain(),
+        )
     }
 
     /// A member's hand-in (ADR-020 D.1, B.4; hand-over H9): its outcome complete — its unwinding
@@ -758,12 +831,14 @@ impl Interpreter {
         let Some(family) = record.member.as_ref().map(|link| Arc::clone(&link.family)) else {
             return Step::Error(VmError::Layout("a member's record without its link"));
         };
+        // F.2 (slice WS-X2.1): the report label travels with the contribution from here on.
+        let report = record.report.take();
         let contribution = Box::new(Contribution {
             record,
             outcome,
             payload,
             minimal,
-            report: None,
+            report,
         });
         let refused = {
             let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
@@ -777,6 +852,7 @@ impl Interpreter {
         };
         if let Some(contribution) = refused {
             self.discard_contribution(heap, &contribution.record, process.object);
+            discard_report(heap, contribution.report);
             drop(contribution);
             return self.step_child_settling(process, index);
         }
@@ -965,6 +1041,7 @@ impl Interpreter {
             && let Some(contribution) = take_complete(&family, position)
         {
             self.discard_contribution(heap, &contribution.record, process.object);
+            discard_report(heap, contribution.report);
         }
         self.step_child_settling(process, index)
     }
@@ -978,6 +1055,7 @@ impl Interpreter {
             if let Some(contribution) = take_complete(family, position) {
                 let member_object = self.member_object(heap, scope, position);
                 self.discard_contribution(heap, &contribution.record, member_object);
+                discard_report(heap, contribution.report);
                 drop(contribution);
                 if let Some(pid) = self.member_pid(scope, position) {
                     self.sched.wake(pid);
@@ -1248,9 +1326,11 @@ impl Interpreter {
     /// charges appended to the parent's, its chunks relabelled into the parent's label (which may
     /// allocate the label's list: no rollback), its result into the result Array —; a failure or a
     /// cancellation discarded — its reads kept in R_est as its witness, its entry in the
-    /// aggregate —; the member's default allocation lease ended (its fresh storage the parent's
-    /// from now on), the position's state, the derived decision, the next position ready; the
-    /// member woken to settle, a driver requested, and `#childEstablished`, the step's last effect.
+    /// aggregate, a failure's report label relabelled into the parent's label, so that its
+    /// description belongs to the parent transaction (F.2, §19.9) —; the member's default
+    /// allocation lease ended (its fresh storage the parent's from now on), the position's state,
+    /// the derived decision, the next position ready; the member woken to settle, a driver
+    /// requested, and `#childEstablished`, the step's last effect.
     fn establish_member(
         &mut self,
         heap: &mut Heap,
@@ -1265,7 +1345,7 @@ impl Interpreter {
             outcome,
             payload,
             minimal,
-            ..
+            report,
         } = contribution;
         let success = outcome == MemberOutcome::Succeeded;
         let joined = family
@@ -1285,13 +1365,15 @@ impl Interpreter {
                     outcome: MemberOutcome::Exhausted,
                     payload: Oop::NULL,
                     minimal: None,
-                    report: None,
+                    report,
                 }),
             );
         }
         let member_pid = self.member_pid(scope, position);
         let member_object = self.member_object(heap, scope, position);
         let established = if success {
+            // A success encoded no failure (F.2).
+            discard_report(heap, report);
             if let Some(parent) = process.attempt.as_deref_mut() {
                 parent.undo.append(record.undo.entries());
                 parent.after_commit.append(&mut record.after_commit);
@@ -1319,6 +1401,17 @@ impl Interpreter {
             Establishment::Succeeded
         } else {
             self.discard_contribution(heap, &record, member_object);
+            match (outcome, report) {
+                // F.2 (slice WS-X2.1): an established failure's description belongs to the
+                // parent transaction (§19.9) — its report label relabelled into the parent's, so a
+                // parent retry discards it with the rest of the attempt's structured-invocation
+                // state; nothing is allocated for it.
+                (MemberOutcome::Failed, Some(report)) => {
+                    let relabelled = heap.commit_attempt(report, Some(family.parent_label));
+                    debug_assert!(relabelled.is_ok(), "the report label is open on no worker");
+                }
+                (_, report) => discard_report(heap, report),
+            }
             match outcome {
                 MemberOutcome::Failed => {
                     let origin = member_pid.map_or(0, |pid| pid.0);
@@ -1386,8 +1479,12 @@ impl Interpreter {
         contribution: Contribution,
     ) -> Option<Step> {
         let member_object = self.member_object(heap, scope, position);
-        let Contribution { mut record, .. } = contribution;
+        let Contribution {
+            mut record, report, ..
+        } = contribution;
         self.discard_contribution(heap, &record, member_object);
+        // F.2: an invalid candidate's report label goes with its contribution.
+        discard_report(heap, report);
         drain(&mut record);
         if let Some(slot) = family
             .slots
@@ -1420,6 +1517,7 @@ impl Interpreter {
     ) -> Option<Step> {
         let member_object = self.member_object(heap, scope, position);
         self.discard_contribution(heap, &contribution.record, member_object);
+        discard_report(heap, contribution.report);
         drop(contribution);
         // F.6, I.6 (slice WS-A10.2): its grants return at its turn, after the discard.
         self.return_member_grants(heap, process, scope, position);
@@ -1769,6 +1867,18 @@ impl Interpreter {
         self.ledger
             .settle_established(scope, position, |waiters| sched.wake_all(waiters));
         None
+    }
+}
+
+/// Discards a member's report label (ADR-020 F.2; slice WS-X2.1), if it has one: the chunks its
+/// failure's description was encoded into, when the contribution is invalid or abandoned, or its
+/// outcome is not established as a failure — the next collection drops their objects, which
+/// nothing established refers to. Allocation-free; the label is open on no worker (it was closed
+/// after the encoding).
+fn discard_report(heap: &mut Heap, report: Option<mt_core::AttemptId>) {
+    if let Some(report) = report {
+        let discarded = heap.discard_attempt(report);
+        debug_assert!(discarded.is_ok(), "the report label is open on no worker");
     }
 }
 

@@ -22,10 +22,13 @@ boundary after what it did. The paths that drop open layers without their exits 
 retry, a fatal end — drop them with the attempt, and the outer boundary keeps its own reservation,
 which a later exhausted export still delivers. The fault-injection legs (an entry without its
 reservation, an exhausted export at a layer, the outer reservation after a retry) skip without the
-cargo feature fault-injection. A value the layer allocated crossing its boundary as a copy waits
-for WS-X2.1, whose export takes the layer's label as its recipient (ADR-020 S). Members of
-transaction-compatible collections, whose discard, re-execution and doom drop open layers too,
-are WS-F4.1's (TransactionalCollectionTest)."
+cargo feature fault-injection. A value the layer allocated crosses its boundary as a copy, the
+export's recipient being the layer's own label. Since WS-X2.1 (ADR-020 F.5, G.4) the layer's
+reservation, export and reconstruction lie in the enclosing label's chunks (ChildFailureExportTest
+shows them refused by the enclosing transaction's abort), and outer and pass of an exception whose
+handler lies below the layer's boundary are refused inside the layer, as ADR-019 L.1 refuses them
+below a transaction's. Members of transaction-compatible collections, whose discard, re-execution
+and doom drop open layers too, are WS-F4.1's (TransactionalCollectionTest)."
 Class {
 	#name : #NestedTransactionTest,
 	#superclass : #TestCase,
@@ -375,6 +378,37 @@ NestedTransactionTest >> testHoldsAtTheLayersCheckpointsResumeAfterWhatItDid [
 		Checkpoint reach: #releaseRolledBack.
 		answer := holder value ].
 	self assert: 110 equals: answer
+]
+
+{ #category : #'tests - handlers' }
+NestedTransactionTest >> testOuterAndPassBelowALayerAreRefusedInsideIt [
+	"ADR-019 L.1's rule at a layer's boundary (ADR-020 G.4; T3.1's open item 7, decided by WS-X2.1;
+	§20.14: 'handlers outside it are across the child's abort boundary', §18.2, D33): a layer entered
+	in a handler block of the enclosing transaction may not forward that handler's exception with
+	outer or pass — the search would run the enclosing transaction's handlers, across the layer's
+	boundary, on the layer's tentative state —, so both are refused before effect with
+	TransactionEffectError inside the layer, where a handler may recover and the layer merges; an
+	unhandled refusal crosses the layer's boundary as its failure, reconstructed in the enclosing
+	transaction. The forwarding nowhere reached the outer handler, and the transaction commits."
+	| owned outcome |
+	owned := Array with: #entry with: #entry.
+	outcome := Transaction atomic: [
+		[ [ ZeroDivide new signal: 'handled below the layer' ]
+			on: ZeroDivide
+			do: [ :e |
+				| refused crossed |
+				refused := Transaction atomicNested: [
+					owned at: 1 put: #merged.
+					{ [ e outer. #forwarded ] on: TransactionEffectError do: [ :r | r return: #refused ].
+					  [ e pass. #forwarded ] on: TransactionEffectError do: [ :r | r return: #refused ] } ].
+				crossed := [ Transaction atomicNested: [ owned at: 2 put: #discarded. e pass. #forwarded ] ]
+					on: TransactionEffectError
+					do: [ :r | r return: #crossed ].
+				e return: refused , { crossed } ] ]
+			on: ZeroDivide
+			do: [ :e | e return: #outerHandlerRan ] ].
+	self assert: #(#refused #refused #crossed) equals: outcome.
+	self assert: #(#merged #entry) equals: owned
 ]
 
 { #category : #'tests - reservation' }

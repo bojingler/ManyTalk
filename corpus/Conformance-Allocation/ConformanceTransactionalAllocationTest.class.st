@@ -13,8 +13,8 @@ ConformanceAllocationFailure.
 
 Written by WS-D6's round 1 for the slices of ADR-020 S they name: WS-F4.1 (transaction-compatible
 collections and their members' allocations, H.5, H.6), with WS-A10.2 where a plan's grants or an
-explicit allocation lease are inside the transaction (F-34.3-102, F-34.3-105, F-34.3-135), which
-run since WS-A10.2; F-34.3-103 skips until WS-X2.1 (the member's export) has merged."
+explicit allocation lease are inside the transaction (F-34.3-102, F-34.3-105, F-34.3-135, running
+since WS-A10.2) and WS-X2.1 for the member's export (F-34.3-103, running since WS-X2.1)."
 Class {
 	#name : #ConformanceTransactionalAllocationTest,
 	#superclass : #ConformanceAllocationCase,
@@ -239,7 +239,6 @@ ConformanceTransactionalAllocationTest >> testAFailedChildCannotExportItsDelegat
 	#survivingReference beside the payload 7. Its abort boundary refuses the reference into its own
 	discarded storage: the aggregate's description omits that field and keeps its other fields —
 	the payload and the message text."
-	self skip: 'needs WS-F4.1, WS-X2.1 (ADR-020 S)'.
 	description := Transaction atomic: [
 		[ #(1) parallelCollect: [ :i | ConformanceTransactionalAllocationTest failCarryingFreshNode ].
 		  nil ]

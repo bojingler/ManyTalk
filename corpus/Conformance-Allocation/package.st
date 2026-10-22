@@ -43,6 +43,6 @@ skeletons in its round 1; they run since WS-F3.6 (ADR-018 N); slice A9 removed t
 default allocation rows. M6's ConformanceTreeBuilder is the recursive construction of §4.22.11 for
 the transactional rows, and ConformanceAllocationFailure F-34.3-103's failure; WS-D6 wrote the
 stage-6 tests in M6's round 1, each skipping until the slices of ADR-020 S it names have merged:
-F-34.3-102, 105 and 135 run since WS-A10.2 — 105 asserting the error its construction meets, as
-the owner decided (ADR-020 R.2) —, F-34.3-103 waits for WS-X2.1."
+F-34.3-103 runs since WS-X2.1, F-34.3-102, 105 and 135 since WS-A10.2 — 105 asserting the error
+its construction meets, as the owner decided (ADR-020 R.2)."
 Package { #name : #'Conformance-Allocation', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transfer' ] }

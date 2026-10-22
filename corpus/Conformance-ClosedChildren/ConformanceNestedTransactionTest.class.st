@@ -12,8 +12,8 @@ scripted orders run the transaction in a task named after its role and bind #nes
 #atomicBeforeCommit and #atomicRolledBack (ADR-020 P, ADR-019 P).
 
 Written by WS-D6's round 1, every test skipping until WS-T3.1 (the layers, ADR-020 B.2 and G) had
-merged; WS-T3.1 removed the skips, and every test runs but the placement leg of F-34.3-222, which
-skips until WS-X2.1 (the reconstruction in the enclosing layer's chunks, F.5). F-34.3-220's test
+merged; WS-T3.1 removed the skips, and every test runs, the placement leg of F-34.3-222 since
+WS-X2.1 (the reconstruction in the enclosing layer's chunks, F.5). F-34.3-220's test
 needs nothing of WS-T3.1 — flattening is M5's — and ran beside F-34.3-219, whose contrast it is,
 from the slice that verifies both (ADR-020 S); F-34.3-223's outside behaviour existed since slice
 M6.0 through the fallback of privateAtomicNested:, and since WS-T3.1 the primitive's own entry
@@ -317,7 +317,6 @@ ConformanceNestedTransactionTest >> testALayersReconstructionBelongsToTheEnclosi
 	boundary refuses it, discarded with the attempt: the outside handler receives a descriptive
 	TransactionFailure tagged #ConformanceChildFailure with the field omitted. A reconstruction
 	allocated outside the attempt would survive, and the delivery would be typed."
-	self skip: 'needs WS-T3.1, WS-X2.1 (ADR-020 S)'.
 	failure := [ Transaction atomic: [
 			| reconstruction |
 			reconstruction := [ Transaction atomicNested: [ ConformanceLayerFailure new signal: 'the layer fails' ] ]

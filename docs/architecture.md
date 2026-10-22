@@ -1052,9 +1052,25 @@ the enclosing attempt; a retry or a fatal end drops open layers with the attempt
 *Slice WS-F4.1 (2026-10-22)* built the members and their acceptor (ADR-020 B.3–B.5, C.6, D, E,
 F.1, F.3, H, K.3–K.5): `parallelCollect:`, `parallelDo:` and the reductions inside a transaction,
 serial (M6a), described with the structured operations in section 4. With it the closed-children
-paragraph below is built, except for two later parts: the speculation window (WS-F4.2) and the
-member export's report label and arming (WS-X2.1); the plans' transaction-local grants are
+paragraph below is built, except for one later part, the speculation window (WS-F4.2); the
+member export's report label and arming are WS-X2.1's and the plans' transaction-local grants
 WS-A10.2's (below).
+
+*Slice WS-X2.1 (2026-10-22)* places the failures of closed children (ADR-020 F.2, F.5, F.6, G.4;
+§19.9: "after a child abort, they belong to the parent transaction"). A layer's reservation is
+allocated at its entry in the enclosing label's chunks, and at its boundary the layer's own label
+is detached before the export, so the description, the reconstruction built after the discard and
+the reservation delivered under exhaustion all lie in the enclosing attempt — an outer abort
+refuses them as surviving references, a retry discards them with the rest. A member encodes its
+failure in its view, for the invoker's domain, under a report label of its own (opened above its
+label for the encoding, kept in its record until the hand-in, then in its contribution), which the
+establishment of the failure relabels into the parent's label and an invalidation or abandonment
+discards. The reservation is armed only when it is delivered: the export answers the tag and the
+origin in its `Export`, the boundary frame keeps them across a hold, and `deliver_reserved` writes
+them with the reason and the record, so an export that retries leaves the reservation unarmed.
+`outer` and `pass` of an exception whose handler lies below a layer's boundary are refused inside
+the layer, as below a transaction's (ADR-019 L.1, D33), and an export's read that cannot join the
+read set takes F.6's path at every boundary.
 
 *Slice WS-A10.2 (2026-10-22)* gives the members' plans their grants (ADR-020 H.2, H.3, H.5, H.7,
 I.5, I.6, I.8). Inside an attempt `admit_positions` installs a plan's requests as M4 does —
@@ -1091,7 +1107,11 @@ Failure export (§18–19) intercepts handler search at the abort-boundary frame
 tentatively, settles children, encodes payloads through the immutable schema descriptor with raw
 slot reads, rolls back, establishes the receiving continuation and reconstructs a fresh exception;
 every process reserves a receiving-domain `TransactionFailure` per outstanding boundary so
-reporting never needs allocation.
+reporting never needs allocation. A closed child's failure lands where its receiving domain lives
+after the child's abort: an `atomicNested:` layer's reservation, description and reconstruction in
+the enclosing layer's chunks, a family member's description under a report label that its
+establishment relabels into the parent's; a member has no reservation of its own, its aggregate
+entry falling back to the minimal record. A reservation is armed only when it is delivered.
 
 Beyond the fixed vocabulary of §19.11 (ADR-016), the baseline stays strictly declarative: the
 encoder never runs application code. A reference-free completed value crosses every boundary

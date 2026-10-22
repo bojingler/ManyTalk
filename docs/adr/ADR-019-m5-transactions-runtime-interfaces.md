@@ -4140,3 +4140,20 @@ younger transactions' establishments; it is released when its transaction ends. 
 transaction-local exclusive grant over a storage marks no orec `Granted`. **D.3**: a closed child's
 record records its verdict entries, which only the harness's member records exercise until
 WS-F4.1.
+
+*Built in slice WS-X2.1 (2026-10-22; ADR-020 "Implementation notes (WS-X2.1)"):* **L.7**'s
+reservation is **armed at its delivery**, not at the export. `TxHooks::export` answers the tag and
+the origin in its `Export` (`mt_interp::Arming`) and writes nothing into `Process.reserved_failure`;
+the boundary frame keeps them on its operand stack across a hold at `#atomicRolledBack`, and
+`deliver_reserved` writes `TAG`, `MESSAGE_TEXT`, `ORIGIN`, `REASON` and `MINIMAL` together, with
+`DESCRIPTION`, `SIGNAL_CONTEXT` and `CAUSE` nil, allocation-free. The record the outer boundary
+delivers has the same fields and values as before for every export; what changes is that an export
+that retries leaves the reservation as the entry allocated it — WS-X1.2's notes recorded that it
+kept the retried attempt's tag and origin until the next export armed it again —, and that ADR-020
+F.6's outer exhaustion, which exports nothing, delivers it with the tag and message text
+`#ResourceExhausted`, the origin `#error`, the reason `#applicationExhaustion` and its packed record,
+where it carried whatever an earlier export had armed. `descriptive` takes the origin from the
+`Export`. **L.3**: an export's read that cannot join the read set (`Conflict::Exhausted`) answers
+`Export::Exhausted`, F.6's path, instead of a retry. **L.1**'s refusal of `outer` and `pass` below
+the boundary applies at the innermost open abort boundary, an `atomicNested:` layer's included
+(ADR-020 G.4; §20.14).
