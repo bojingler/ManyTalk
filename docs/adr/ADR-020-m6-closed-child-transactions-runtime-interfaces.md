@@ -2124,6 +2124,55 @@ an internal retry 0.12 µs plus 3.1 ns per undo entry, an export 13.6–15.8 µs
 invocation overhead of at most 1 µs. Q.1 lists what M6 records at its close, and Q.2 what F4.3
 reports for the target the owner sets after it (D35, question 7).
 
+**Q's measurements (WS-F4.3, 2026-10-22).** Release builds of WS-F4.3's part 1 (cf05b81, the
+relabel's merge), the M4 Max of ADR-011's Evidence, every section from a quiet reading (below 5 %)
+under the measuring lock; the bench `mt-conformance/benches/family_costs.rs`. The method, every
+table, the profiles and the threats are in `crates/mt-conformance/benches/RESULTS.md` ("ADR-020
+Q"); WS-F4.3's implementation notes say what part 1 changed.
+
+*Q.2's report: the speed-up over the inline loop of G.5's program from one invoking transaction*
+(medians of 3; K = 200 000, 100 000 and 10 000 bodies; M4's operation outside a transaction for
+comparison):
+
+| body | operation | 1 worker | 2 | 4 | 8 | 15 |
+|---|---|---:|---:|---:|---:|---:|
+| 1 µs | window 16 (the default) | 0.39× | 0.50× | 0.58× | 0.29× | 0.28× |
+| | window 0 (M6a's serial readiness) | 0.36× | 0.27× | 0.20× | 0.15× | 0.14× |
+| | M4, outside a transaction | 0.69× | 1.21× | 2.30× | 3.29× | 4.49× |
+| 10 µs | window 16 | 0.82× | 1.45× | 2.44× | 2.17× | 1.78× |
+| | window 0 | 0.81× | 0.67× | 0.59× | 0.57× | 0.54× |
+| | M4 | 0.92× | 1.84× | 3.62× | 6.73× | 10.23× |
+| 100 µs | window 16 | 0.96× | 1.87× | 3.67× | 6.38× | 7.95× |
+| | window 0 | 0.98× | 0.89× | 0.91× | 0.90× | 0.89× |
+| | M4 | 0.98× | 1.95× | 3.92× | 7.44× | 12.00× |
+| 10 µs, full conflict (50 000 bodies, each incrementing one counter) | window 16 | 0.40× | 0.65× | 0.53× | 0.46× | 0.46× |
+| | window 0 | 0.78× | 0.64× | 0.60× | 0.57× | 0.54× |
+
+A member's overhead on one parallel worker, (elapsed − the inline loop) / K, under the default
+window: 2.10 µs with 1 µs bodies, 2.32 µs with 10 µs bodies, 4.1 µs with 100 µs bodies (±1 µs:
+10 000 invocations timed in milliseconds), and 1.53 µs with an empty body, against 0.54 µs for
+M4's invocation (window 0: 1.92 µs).
+
+The bound is the one Q.2 named, the operation's owner establishing in order — and its rate falls as
+workers are added, because its establishments take the locks every worker's members take too (the
+chunk table's, the open-label map's, the ledger's, the world's family map, the scheduler's):
+profiled with 1 µs bodies, the owner's acceptor holds 64 % of the sample periods on 4 workers and
+81 % on 15, the workers waiting for work 6 % and 72 % of theirs: the operation advances a member
+every 2.3 µs on 4 workers and every 4.9 µs on 15 — about 430 000 and 200 000 members a second —,
+the owner busy for 1.5 µs and 4.0 µs of it. Under full conflict every candidate re-executes, so the
+window is never faster than serial readiness.
+
+*Q.1's measurements*, in brief (the tables in `RESULTS.md`):
+
+| Q.1 item | measured |
+|---|---|
+| closed-child bookkeeping | an empty `atomicNested:` costs 0.9 µs over the bare block inside an attempt, a flattened `atomic:` 0.63 µs; a layer's write is undo-logged for 3 ns more than the filter's hit, and a discarded layer's replay is below 3 ns an entry; a member with an empty body costs 1.5 to 2.0 µs, 0.9 to 1.4 µs more than M4's invocation |
+| the acceptor | an establishment's tm work: 12 ns, plus 7.5 ns per read-set entry, 4.4 ns per redo entry, 2.3 ns per undo entry, 1.0 ns per verdict entry and 9 ns per candidate datum; the fold 6 ns per retained read or redo entry (315 µs for 4 096 members); a family extension 4.1 to 4.5 ns per retained read |
+| conflict recovery | a re-execution costs its wasted execution again plus about 2 µs (13.8 µs a member with 10 µs bodies, 20.2 µs with 16 redo entries, 108.6 µs with 256); a doom costs the work it discards and nothing measurable beyond it (within the milliseconds' spread), whatever the members established and their redo entries |
+| the read path inside a member | against an ordinary read of a `SharedStorage` cell (240 ns a loop iteration): own redo −9.5 ns, D −2.5 ns, P −1.0 ns, the base +19.5 ns, an outer attempt's read +5 ns (medians over eight environment sizes) |
+| the authority witness | a verdict entry's record 16 ns, its filter's drop as much (a SipHash per entry); a datum's record 3.3 ns; D.2's item 3 0.5 ns and item 2 3.5 ns per entry; a candidate parked at a preceding position's grant costs 15 µs (one worker) to 18 µs (15 workers) more than one the window lets run on, how often it parks given by construction, not counted; the share of checks on the slow path not measured (WS-F4.3's notes, departure 1) |
+| the heap's and the witness's share | a relabel 29 to 45 ns per member whatever the parent's list holds, a discard 23 ns; a member's first chunk of 128 words keeps 102 unused (816 bytes) until the next collection; R_est holds one entry per input read, 16 for 2 000 members reading the same 16 |
+
 ## Amendments to earlier ADRs (for the integrator, with slice M6.0)
 
 - **ADR-002.** Every verdict takes the accessing context's family (`AuthorityContext.family`, I.1):
@@ -3991,3 +4040,68 @@ open interleaved chunks, relabels into another label or committed state, discard
 every fourth seed under collector stress (every third allocation) — after each of which every
 label's ranges are in address order, number its chunks, and hold exactly the objects its shadow
 says it owns. The mutation that appends without merging fails the unit tests.
+
+**Part 2: Q's measurements.** On part 1's tree, with part 1's release binary, through a new bench,
+`mt-conformance/benches/family_costs.rs` (`harness = false`: compiled by `scripts/check.sh`, never
+run by it). Through `manytalk run`: layers, a member's overhead, a member's read path, candidates
+parked at a preceding grant, a doom, and G.5's program inside `Transaction atomic:` (`scaling`,
+`conflict`). In-process, on the booted kernel image or at the tm and heap levels: re-executions
+counted by attempt ids, an establishment by contribution size, R_est's deduplication, the fold, a
+family extension, the witness's records and checks, relabels and discards, a member's first
+chunk. Each group of sections ran under the measuring lock from a quiet reading, the bench's own
+CPU readings before and after each section; medians of 5, G.5's scaling rows medians of 3, and
+the read path over eight environment sizes. Q.2's and Q.1's tables are in Evidence, every table
+and the method in `benches/RESULTS.md` ("ADR-020 Q").
+
+Departures from Q:
+1. **The share of a member's checks that take the slow path is not measured.** Neither the
+   barrier's fast path nor its slow path counts its checks, and a counter on the fast path would
+   change what it measures. Measured instead: what a slow-path check adds, the verdict entry's
+   record and its filter. By D.3's construction a member starts with empty caches, so its first
+   check of each subject takes the slow path and records one entry, and every later check of it
+   hits the cache; G.5's bodies make no check at all.
+2. **How often candidates park at a preceding grant is given by construction, not counted**:
+   `parks` makes every member read its predecessor's lent slot, so under the window every member
+   that starts before its predecessor's establishment parks once. How long the parks cost is the
+   measured difference against members denied at once by a later position's grant.
+3. **A doom is timed in milliseconds.** Changing a retained read from outside a transaction takes
+   an ordinary task, whose delay needs `SystemClock`, which the in-process session does not wire;
+   so the doom runs through `manytalk run`, and its own cost is within the runs' spread.
+4. **The acceptor is measured at the tm level** (`tm::validate_contribution`, `Delta::establish`,
+   the parent's undo append); the interpreter's share of an establishment — the relabel, the
+   ledger, the wake, the arrival — is in the empty member's overhead and the profiles.
+5. **The full-conflict rows take 50 000 bodies**, not 100 000: every candidate re-executes, and
+   with the inline loop one worker's run passes `manytalk run`'s step budget (200 million steps).
+
+**Bottlenecks found and not fixed** (outside part 1's approval, or Q.2's levers), with their
+evidence in part 1's profiles and in `RESULTS.md`:
+- *The owner's establishment under contention*: past 4 workers the owner slows down (1 µs bodies:
+  1.5 µs of the owner's time a member on 4 workers, 4.0 µs on 15) on locks every worker's members
+  take — the chunk table's mutex (the members' `end_attempt` at their hand-in, chunk refills,
+  `Heap::commit_attempt`'s `publish_tlab`, a second acquisition before the relabel's, which reads
+  no chunk's top),
+  the open-label map (`worker_with_open`, `open_label`), the ledger's lock (`invocation_pid`, the
+  establishment's ledger step, the members' settlement), the world's family map
+  (`World::family`), the family's slot lock and the scheduler's queues (waking a sleeping
+  worker). Lock waits are 9 to 10 % of the workers' samples on 15 workers (10 µs and 1 µs bodies).
+  Q.2's first lever, a head establishing itself, takes the owner out of the path; short of it,
+  the owner's and the hand-in's locks are where the time goes.
+- *The `#childEstablished` arrival's pass trace* reads the clock (`Instant::elapsed` in
+  `Scheduler::pass_unscripted`) at every pass of an unscripted checkpoint in parallel mode: 16 of
+  the owner's 655 samples, and members pass `#callbackStarted` and `#childCompleted` too.
+- *A verdict entry's filter way is a SipHash* (`WitnessLog::way`, `DefaultHasher`): 16 ns per
+  record, a duplicate's drop included, where a datum's mix costs 3.3 ns.
+- *A member's first chunk*: 128 words of which G.5's bodies use 26, so 816 bytes per member stay
+  unused until the next collection (80 MB for 100 000 members): Q.2's fourth lever.
+- *Window 0 on many workers*: every member crosses workers twice (a driver woken for it, the owner
+  woken by its hand-in), 6.6 µs a member on 15 workers over one worker's 12.9 µs.
+- *Registering many footprints in one region* (M4, `RegionControl >> registerRangeOf:from:length:`)
+  grows quadratically — 3.5 s for 2 000 footprints, more than 80 s for 10 000 —, which set
+  `parks`' size.
+
+For the slices after it:
+- **WS-D6.2:** nothing of the gate depends on these numbers; the default window stays 16.
+- **Round 3:** nothing.
+- **M7's §34.4 baseline:** `family_costs` is M6's part of it, beside ADR-019's `tx_costs`,
+  `tm_costs` and `commit_clock`. Q.2's levers wait for the owner's target (D35, question 7); the
+  bottlenecks above are the candidates should the target ask for more than the owner gives.

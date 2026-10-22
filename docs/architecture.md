@@ -680,6 +680,18 @@ borrows and allocation leases are transaction-local grants of the transaction, h
 invocations and returned by the owner at each member's establishment (WS-A10.2; section 3 and
 section 5).
 
+**What a family costs, slice WS-F4.3 (ADR-020 Q, A.5; 2026-10-22).** An establishment relabels the
+member's chunks into the parent's label by merging the member's sorted chunk list into the
+parent's (`space::merge_sorted_run`), at a cost of the member's chunks and the predecessors' chunks
+opened beside it, never the parent's whole list, which grows with every establishment until a
+collection. A family is bounded by its owner, one process establishing in order: the
+establishment's own TM work is tens to hundreds of nanoseconds (`tm::validate_contribution`,
+`Delta::establish`), the owner's time per member 1.5 µs on 4 workers and 4 µs on 15 (1 µs bodies),
+where its
+locks — the chunk table's, the ledger's, the family's slots, the scheduler's — are the members'
+too. `mt-conformance/benches/family_costs.rs` measures it, its numbers in ADR-020's Evidence and
+`benches/RESULTS.md`.
+
 ## 5. Transactions (ADR-006)
 
 *M5's design round (2026-10-20):* ADR-019 (Proposed, revised after an independent review; the owner
@@ -1038,8 +1050,10 @@ the family's types (`mt_process::family`: `TxFamily`, `TxRoot`, `FrozenView`, `D
 `None` everywhere; the scope record's transactional fields; `#nestedEntry`; the `families` stubs;
 `--speculation-window`; and `Transaction atomicNested:`, which answers `atomic:` outside a
 transaction and still fails inside one. `mt-heap`'s part (A.5) is built: a chunk list per label, so
-a commit, a discard or a label's ranges walk the label's own chunks; a relabel stamp; a 128-word
-first chunk for a nested label; and a debug assertion that a label is open on one worker at a time.
+a commit, a discard or a label's ranges walk the label's own chunks — since WS-F4.3 a relabel into a
+parent label merges the child's sorted list into the parent's instead of sorting the parent's whole
+list —; a relabel stamp; a 128-word first chunk for a nested label; and a debug assertion that a
+label is open on one worker at a time.
 Round 1 builds the rest (ADR-020 S).
 
 *Slice WS-T4.1 (2026-10-22)* built the TM of closed children in `mt_authority::tm`: the layered

@@ -1,0 +1,1470 @@
+//! ADR-020 Q's measurements (slice WS-F4.3; §34.4 "transaction tracking", "speculative
+//! bookkeeping", "conflict recovery", "garbage collection"): what closed child transactions cost a
+//! Smalltalk program and the runtime, on the kernel image and in-process. The numbers are in
+//! `benches/RESULTS.md` and ADR-020's Evidence; no target depends on them (D35, question 7).
+//!
+//! Sections (`--only` picks them by name):
+//!
+//! - `layers` (`manytalk run`, the reference executor): an empty `Transaction atomicNested:`
+//!   against a flattened `Transaction atomic:` and the bare block, inside an attempt — entry,
+//!   checkpoint, label, reservation, merge (Q.1's closed-child bookkeeping) —; a layer's
+//!   undo-logged write per entry, its merge included, against the attempt's own; and a discarded
+//!   layer's write and replay per entry.
+//! - `members` (`manytalk run`, one parallel worker and the reference executor): a member's
+//!   overhead for an empty body — materialisation, record, boundary, hand-in, establishment,
+//!   settlement — against M4's ordinary invocation, both as ADR-018 G.5 reads them: (elapsed −
+//!   the inline loop) / K, under windows 0 and 16.
+//! - `reads` (`manytalk run`, one parallel worker, window 0): 2 000 000 reads of one
+//!   `SharedStorage` cell by one member, answered by its own redo, by D (a head whose predecessor
+//!   wrote the cell), by the parent's frozen view P, and by the base, against an outer attempt's
+//!   reads and ordinary ones (Q.1's read path inside a member).
+//! - `recovery`: re-executions in-process (the kernel image booted, one parallel worker, member
+//!   executions counted by the session's attempt ids) — 10 µs bodies that each increment one
+//!   shared counter, so that every candidate's datum is contradicted and it re-executes as the
+//!   head —, by the redo entries each execution logs, window 16 against window 0; and a doom with
+//!   its whole-transaction retry through `manytalk run` (one parallel worker; the in-process
+//!   session has no `SystemClock`) — an ordinary task writes a cell the parent read while the
+//!   family runs, so the next member's read dooms it —, by when it comes and the members' redo
+//!   entries, the task reading the family's frontier and the parent its retries
+//!   (`RuntimeDiagnostics attempts`).
+//! - `acceptor` (in-process, tm level): an establishment's validation and merge
+//!   (`tm::validate_contribution`, `Delta::establish`, the parent's undo append) by the
+//!   contribution's read-set, redo, undo and verdict entries and a candidate's datums; R_est's
+//!   size after deduplication by how many members read one input; the fold by family size
+//!   (`Tx::fold`); a family extension by retained reads (`tm::extend_family`).
+//! - `witness` (in-process, tm level): a verdict entry's recording and its filter's hit, a
+//!   datum's, and D.2's items 2 and 3 per entry.
+//! - `parks` (`manytalk run`, 1 and 15 workers, windows 0 and 16): members under a plan that lends
+//!   each its own slot, each reading its predecessor's — a candidate parks there for its turn
+//!   (J.3) — against each reading its successor's, denied at once.
+//! - `heap` (in-process): a relabel into a parent label (`Heap::commit_attempt`) by the size of
+//!   the parent's chunk list, in order and interleaved as a window's candidates leave them, and a
+//!   discard (`Heap::discard_attempt`), per member or layer; and the space a member's first chunk
+//!   keeps until the next collection (G.5's bodies on the booted image).
+//! - `scaling` (`manytalk run`): G.5's program inside `Transaction atomic:` — K bodies of about
+//!   1, 10 and 100 µs (L = 5, 50, 500; K = 200 000, 100 000, 10 000) — on 1, 2, 4, 8 and 15
+//!   workers under windows 0 and 16, and outside a transaction; medians of 3, G.5's method.
+//! - `conflict` (`manytalk run`): the same with every body also incrementing one shared counter
+//!   (full conflict, serial by construction), 50 000 bodies of 10 µs.
+//!
+//! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench family_costs
+//! -- --runs 5` (`--quick` is the smoke run; `--only scaling,conflict`; `--workers 1,2,4,8,15`;
+//! `--manytalk PATH`, `--image PATH`).
+
+mod support;
+#[path = "../tests/tm_support/mod.rs"]
+mod tm_support;
+
+use std::hint::black_box;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use mt_authority::SharedTables;
+use mt_authority::tm::{
+    self, Decider, Delta, FrozenReads, FrozenRedo, Location, Tx, Validation, VerdictEntry,
+    VerdictOp, VerdictOutcome, VerdictSubject, ViewRef, WitnessEntry, WitnessLog,
+};
+use mt_core::{AttemptId, ClassIndex, Oop, Pid, ScopeIdx, Tag, WorkerId};
+use mt_heap::{AllocRequest, Heap, HeapConfig, NESTED_CHUNK_WORDS, RootSet};
+use mt_interp::World;
+use mt_process::FrameRef;
+use mt_process::attempt::{Attempt, EntryCheckpoint, MemberLink, MemberMode, UndoEntry, Undone};
+use mt_process::family::{FrozenView, TxFamily, TxRoot};
+use support::{Args, Section, f1, f2, median};
+use tm_support::{ExecSession, Executors, Session, attempt, cell, int, tx};
+
+// ------------------------------------------------------------------------------------------
+// The image's runner
+// ------------------------------------------------------------------------------------------
+
+/// The release `manytalk` and the image it runs the doits on.
+struct Cli {
+    manytalk: PathBuf,
+    image: PathBuf,
+}
+
+impl Cli {
+    /// The binary next to this bench (`target/release/manytalk`) or `--manytalk`, and an image
+    /// built from `corpus/` beside it, or `--image`.
+    fn locate(args: &Args) -> Option<Cli> {
+        let manytalk = match args.option("manytalk") {
+            Some(path) => PathBuf::from(path),
+            None => std::env::current_exe()
+                .ok()?
+                .parent()?
+                .parent()?
+                .join("manytalk"),
+        };
+        if !manytalk.exists() {
+            println!(
+                "_{} not found: `cargo build --release -p manytalk` first, or pass --manytalk PATH_",
+                manytalk.display()
+            );
+            return None;
+        }
+        let image = match args.option("image") {
+            Some(path) => PathBuf::from(path),
+            None => {
+                let image = manytalk.with_file_name("family-costs-kernel.mtimage");
+                let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+                let built = Command::new(&manytalk)
+                    .arg("build")
+                    .arg(&corpus)
+                    .arg("-o")
+                    .arg(&image)
+                    .output()
+                    .ok()?;
+                if !built.status.success() {
+                    println!(
+                        "_the image did not build: {}_",
+                        String::from_utf8_lossy(&built.stderr)
+                    );
+                    return None;
+                }
+                image
+            }
+        };
+        Some(Cli { manytalk, image })
+    }
+
+    /// Runs `doit` with the `run` options `flags` and answers the integers of the Array it
+    /// printed. A doit checks its own result and signals an `Error` when it is wrong, which fails
+    /// the run and the bench.
+    fn run(&self, flags: &[String], doit: &str) -> Vec<f64> {
+        self.run_padded(flags, doit, 0)
+    }
+
+    /// [`run`](Self::run) with the environment grown by `pad` bytes (one variable, `MT_PAD`),
+    /// which moves the process's stack (`RESULTS.md`, "Threats to validity": the environment's
+    /// size): a row is believed only over several paddings.
+    fn run_padded(&self, flags: &[String], doit: &str, pad: usize) -> Vec<f64> {
+        let out = Command::new(&self.manytalk)
+            .arg("run")
+            .arg("--image")
+            .arg(&self.image)
+            .args(flags)
+            .arg("--eval")
+            .arg(doit)
+            .env("MT_PAD", "x".repeat(pad))
+            .output()
+            .expect("manytalk runs");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let values: Vec<f64> = text
+            .lines()
+            .last()
+            .unwrap_or("")
+            .split(|c: char| !(c.is_ascii_digit() || c == '-'))
+            .filter_map(|w| w.parse::<f64>().ok())
+            .collect();
+        assert!(
+            out.status.success() && !values.is_empty(),
+            "{flags:?} {doit}\nanswered: {text}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        values
+    }
+}
+
+/// `manytalk run`'s options: `--workers n` (the parallel executor) when given, and
+/// `--speculation-window w` when given.
+fn flags(workers: Option<u32>, window: Option<u32>) -> Vec<String> {
+    let mut flags = Vec::new();
+    if let Some(n) = workers {
+        flags.extend(["--workers".to_string(), n.to_string()]);
+    }
+    if let Some(w) = window {
+        flags.extend(["--speculation-window".to_string(), w.to_string()]);
+    }
+    flags
+}
+
+/// One warm-up run of every doit, then `runs` rounds that run each once in turn (so that they
+/// share the machine's state); answers per doit, per value it answers, the median over the
+/// rounds.
+fn rounds(cli: &Cli, runs: usize, doits: &[(Vec<String>, String)]) -> Vec<Vec<f64>> {
+    for (flags, doit) in doits {
+        let _ = cli.run(flags, doit);
+    }
+    let mut samples: Vec<Vec<Vec<f64>>> = vec![Vec::new(); doits.len()];
+    for _ in 0..runs {
+        for (k, (flags, doit)) in doits.iter().enumerate() {
+            samples[k].push(cli.run(flags, doit));
+        }
+    }
+    samples
+        .into_iter()
+        .map(|runs| {
+            let width = runs.iter().map(Vec::len).min().unwrap_or(0);
+            (0..width)
+                .map(|i| median(&mut runs.iter().map(|r| r[i]).collect::<Vec<_>>()))
+                .collect()
+        })
+        .collect()
+}
+
+// ------------------------------------------------------------------------------------------
+// layers: atomicNested: inside an attempt
+// ------------------------------------------------------------------------------------------
+
+fn layers(cli: &Cli, args: &Args) {
+    let s = Section::start(
+        "closed-child bookkeeping (Q.1): `atomicNested:` layers inside an attempt, through `manytalk run` (reference executor)",
+    );
+    // `a` attempts of `b` operations each.
+    let (a, b) = (args.scaled(2_000), 100u64);
+    let loop_of = |body: &str| {
+        format!(
+            "| t0 | t0 := SystemClock monotonicMillis. \
+             1 to: {a} do: [ :x | Transaction atomic: [ 1 to: {b} do: [ :k | {body} ] ] ]. \
+             {{ SystemClock monotonicMillis - t0 }}"
+        )
+    };
+    let none = flags(None, None);
+    let empty = [
+        (
+            "an empty `atomicNested:` (entry, checkpoint, label, reservation, merge)",
+            "Transaction atomicNested: [ k ]",
+        ),
+        (
+            "a flattened `atomic:` inside the attempt",
+            "Transaction atomic: [ k ]",
+        ),
+        ("the block alone (`[ k ] value`)", "[ k ] value"),
+    ];
+    let doits: Vec<_> = empty
+        .iter()
+        .map(|(_, body)| (none.clone(), loop_of(body)))
+        .collect();
+    let t = rounds(cli, args.runs, &doits);
+    let ops = (a * b) as f64;
+    println!(
+        "| operation inside an attempt | attempts × operations | ms | ns per operation | added over the block, ns |"
+    );
+    println!("|---|---:|---:|---:|---:|");
+    for (k, (name, _)) in empty.iter().enumerate() {
+        println!(
+            "| {name} | {a} × {b} | {} | {} | {} |",
+            f1(t[k][0]),
+            f1(t[k][0] * 1e6 / ops),
+            f1((t[k][0] - t[2][0]) * 1e6 / ops)
+        );
+    }
+    // A layer's writes: `a2` attempts of `b` layers (or blocks) of 100 writes or reads of the
+    // slots of an Array older than the transaction — owner-only storage, undo-logged in place
+    // (ADR-019 C.2); a layer clears the undo filter at its entry, so each of its writes is
+    // logged (ADR-020 B.2), and its discard replays them.
+    let a2 = args.scaled(200);
+    let slots = |body: &str| {
+        format!(
+            "| arr t0 | arr := Array new: 100. t0 := SystemClock monotonicMillis. \
+             1 to: {a2} do: [ :x | Transaction atomic: [ 1 to: {b} do: [ :k | {body} ] ] ]. \
+             {{ SystemClock monotonicMillis - t0 }}"
+        )
+    };
+    let write = "1 to: 100 do: [ :i | arr at: i put: k ]";
+    let read = "1 to: 100 do: [ :i | arr at: i ]";
+    let bodies = [
+        format!("Transaction atomicNested: [ {write} ]"),
+        format!("Transaction atomicNested: [ {read} ]"),
+        format!("[ {write} ] value"),
+        format!("[ {read} ] value"),
+        format!(
+            "[ Transaction atomicNested: [ {write}. Error signal: 'discard' ] ] on: Error do: [ :e | e return: k ]"
+        ),
+        format!(
+            "[ Transaction atomicNested: [ {read}. Error signal: 'discard' ] ] on: Error do: [ :e | e return: k ]"
+        ),
+    ];
+    let doits: Vec<_> = bodies.iter().map(|b| (none.clone(), slots(b))).collect();
+    let t = rounds(cli, args.runs, &doits);
+    let n = (a2 * b * 100) as f64;
+    let per = |w: usize, r: usize| (t[w][0] - t[r][0]) * 1e6 / n;
+    let (layer, outer, discard) = (per(0, 1), per(2, 3), per(4, 5));
+    println!(
+        "\n| per entry ({a2} attempts × {b} layers or blocks × 100 slots) | writes, ms | reads, ms | ns per entry |"
+    );
+    println!("|---|---:|---:|---:|");
+    println!(
+        "| a layer's write, undo-logged (the filter cleared at its entry), its merge included | {} | {} | {} |",
+        f1(t[0][0]),
+        f1(t[1][0]),
+        f2(layer)
+    );
+    println!(
+        "| the attempt's write without a layer (logged once per attempt, the filter's hit after) | {} | {} | {} |",
+        f1(t[2][0]),
+        f1(t[3][0]),
+        f2(outer)
+    );
+    println!(
+        "| a discarded layer's write and its replay | {} | {} | {} |",
+        f1(t[4][0]),
+        f1(t[5][0]),
+        f2(discard)
+    );
+    println!(
+        "\nA layer's discard replays an entry in {} ns (the discarded layer's write and replay less the merged layer's write); the reads' loops take each layer's or block's fixed costs out, the discard's failure export and reconstruction included.",
+        f2(discard - layer)
+    );
+    s.end();
+}
+
+// ------------------------------------------------------------------------------------------
+// members: a member's overhead for an empty body
+// ------------------------------------------------------------------------------------------
+
+fn members(cli: &Cli, args: &Args) {
+    let s = Section::start(
+        "closed-child bookkeeping (Q.1): a member's overhead for an empty body against M4's invocation, through `manytalk run`",
+    );
+    let k = args.scaled(200_000);
+    let doit = |inside: bool| {
+        let op = "(1 to: k) parallelCollect: [ :j | j ]";
+        let op = if inside {
+            format!("Transaction atomic: [ {op} ]")
+        } else {
+            op.to_string()
+        };
+        format!(
+            "| k t0 inline t1 r e | k := {k}. t0 := SystemClock monotonicMillis. \
+             1 to: k do: [ :j | j ]. inline := SystemClock monotonicMillis - t0. \
+             t1 := SystemClock monotonicMillis. r := {op}. e := SystemClock monotonicMillis - t1. \
+             r size = k ifFalse: [ Error signal: 'lost results' ]. {{ inline. e }}"
+        )
+    };
+    println!(
+        "| executor | operation (K = {k}, empty body) | inline loop, ms | elapsed, ms | µs per invocation, (elapsed − inline) / K | added over M4's, µs |"
+    );
+    println!("|---|---|---:|---:|---:|---:|");
+    for (name, workers) in [
+        ("one parallel worker", Some(1)),
+        ("the reference executor", None),
+    ] {
+        let doits = vec![
+            (flags(workers, None), doit(false)),
+            (flags(workers, Some(0)), doit(true)),
+            (flags(workers, Some(16)), doit(true)),
+        ];
+        let t = rounds(cli, args.runs, &doits);
+        let per = |r: &[f64]| (r[1] - r[0]) * 1e3 / k as f64;
+        let m4 = per(&t[0]);
+        for (op, r) in [
+            ("M4: `parallelCollect:` outside a transaction", &t[0]),
+            ("members inside `Transaction atomic:`, window 0", &t[1]),
+            ("members inside `Transaction atomic:`, window 16", &t[2]),
+        ] {
+            println!(
+                "| {name} | {op} | {} | {} | {} | {} |",
+                f1(r[0]),
+                f1(r[1]),
+                f2(per(r)),
+                f2(per(r) - m4)
+            );
+        }
+    }
+    s.end();
+}
+
+// ------------------------------------------------------------------------------------------
+// reads: the read path inside a member
+// ------------------------------------------------------------------------------------------
+
+fn reads(cli: &Cli, args: &Args) {
+    let s = Section::start(
+        "the read path inside a member (Q.1, ADR-020 C.3): reads of one `SharedStorage` cell by where they are answered, through `manytalk run` (one parallel worker, window 0)",
+    );
+    let n = args.scaled(2_000_000);
+    let reads = format!("1 to: {n} do: [ :i | s at: 1 ]");
+    let doit = |op: String| {
+        format!(
+            "| s t0 r | s := SharedStorage size: 1 initial: 0. t0 := SystemClock monotonicMillis. \
+             r := {op}. {{ SystemClock monotonicMillis - t0 }}"
+        )
+    };
+    let rows = [
+        (
+            "an ordinary read (no transaction)",
+            format!("[ {reads} ] value"),
+        ),
+        (
+            "an outer attempt's read (its read set; ADR-019 D.3)",
+            format!("Transaction atomic: [ {reads} ]"),
+        ),
+        (
+            "a member's read answered by its own redo",
+            format!(
+                "Transaction atomic: [ #(1) parallelCollect: [ :x | s at: 1 put: 7. {reads}. x ] ]"
+            ),
+        ),
+        (
+            "a head's read answered by D (its predecessor's write, under the delta lock)",
+            format!(
+                "Transaction atomic: [ #(1 2) parallelCollect: [ :x | x = 1 ifTrue: [ s at: 1 put: 7 ] ifFalse: [ {reads} ]. x ] ]"
+            ),
+        ),
+        (
+            "a member's read answered by the frozen view P (the parent's write)",
+            format!(
+                "Transaction atomic: [ s at: 1 put: 7. #(1) parallelCollect: [ :x | {reads}. x ] ]"
+            ),
+        ),
+        (
+            "a member's base read (own redo, D, P missed; the read set's filter after the first)",
+            format!("Transaction atomic: [ #(1) parallelCollect: [ :x | {reads}. x ] ]"),
+        ),
+    ];
+    let fl = flags(Some(1), Some(0));
+    let doits: Vec<_> = rows.iter().map(|(_, op)| doit(op.clone())).collect();
+    // Every row over eight environment paddings (0 to 3 584 bytes), the rows alternating within
+    // each padding: the in-attempt `SharedStorage` read is the row WS-F4.2 found to depend on the
+    // stack's starting offset.
+    let pads: Vec<usize> = (0..8).map(|p| p * 512).collect();
+    let mut samples: Vec<Vec<f64>> = vec![Vec::new(); doits.len()];
+    for &pad in &pads {
+        for d in &doits {
+            let _ = cli.run_padded(&fl, d, pad);
+        }
+        for _ in 0..args.runs.div_ceil(2) {
+            for (k, d) in doits.iter().enumerate() {
+                samples[k].push(cli.run_padded(&fl, d, pad)[0]);
+            }
+        }
+    }
+    let ranges: Vec<(f64, f64)> = samples
+        .iter()
+        .map(|v| {
+            (
+                v.iter().copied().fold(f64::INFINITY, f64::min),
+                v.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            )
+        })
+        .collect();
+    let t: Vec<f64> = samples.iter_mut().map(|v| median(v)).collect();
+    println!(
+        "| read ({n} reads; median over {} paddings × {} runs) | ms (range) | ns per read | added over the ordinary read, ns |",
+        pads.len(),
+        args.runs.div_ceil(2)
+    );
+    println!("|---|---:|---:|---:|");
+    for (k, (name, _)) in rows.iter().enumerate() {
+        println!(
+            "| {name} | {} ({}–{}) | {} | {} |",
+            f1(t[k]),
+            f1(ranges[k].0),
+            f1(ranges[k].1),
+            f2(t[k] * 1e6 / n as f64),
+            f2((t[k] - t[0]) * 1e6 / n as f64)
+        );
+    }
+    println!(
+        "\nEach loop runs inside one operation of one or two members (window 0: the second is the head and reads D); the member's own overhead, about 2 µs, is within the noise of {n} reads. The environment padded by 0 to 3 584 bytes in steps of 512 (`MT_PAD`)."
+    );
+    s.end();
+}
+
+// ------------------------------------------------------------------------------------------
+// parks: candidates waiting at a preceding position's grant
+// ------------------------------------------------------------------------------------------
+
+fn parks(cli: &Cli, args: &Args) {
+    let s = Section::start(
+        "the authority witness (Q.1, ADR-020 J.3; D35 question 10): candidates parked at a preceding position's grant, through `manytalk run`",
+    );
+    // 2 000 members: registering k footprints in one region, before the timed operation, takes
+    // time quadratic in k (3.5 s for 2 000; a run with 10 000 was stopped after more than 80 s).
+    let k = args.scaled(2_000);
+    // A plan lends slot j of a shared region's Array to member j (`BorrowRequest exclusiveEach:`,
+    // transaction-local grants held from the admission to each establishment). Member j reads
+    // slot j + offset: its predecessor's (offset −1, a preceding position's grant: a candidate
+    // parks for its turn and then meets the slot returned, `OwnershipError`) or its successor's
+    // (offset +1, a later position's grant: `OwnershipError` at once, no park).
+    let doit = |offset: i64| {
+        format!(
+            "| k shared slots footprints t0 r e | k := {k}. shared := SharedRegion create. \
+             slots := shared allocateDuring: [ Array new: k + 1 ]. \
+             footprints := ((1 to: k) collect: [ :i | shared control registerRangeOf: slots from: i length: 1 ]) asArray. \
+             t0 := SystemClock monotonicMillis. \
+             r := Transaction atomic: [ ((1 to: k) asArray parallelCollect: [ :j | \
+                 [ slots at: ((j + ({offset})) max: 1) ] on: OwnershipError do: [ :f | f return: 0 ] ] \
+                 under: (BorrowRequest exclusiveEach: footprints)) asArray ]. \
+             e := SystemClock monotonicMillis - t0. \
+             r size = k ifFalse: [ Error signal: 'lost results' ]. {{ e }}"
+        )
+    };
+    println!(
+        "| workers | predecessor's slot, window 0, ms | predecessor's slot, window 16, ms | successor's slot, window 0, ms | successor's slot, window 16, ms | the parks, µs per member |"
+    );
+    println!("|---:|---:|---:|---:|---:|---:|");
+    for n in [1u32, 15] {
+        let doits = vec![
+            (flags(Some(n), Some(0)), doit(-1)),
+            (flags(Some(n), Some(16)), doit(-1)),
+            (flags(Some(n), Some(0)), doit(1)),
+            (flags(Some(n), Some(16)), doit(1)),
+        ];
+        let t = rounds(cli, args.runs, &doits);
+        let parks = ((t[1][0] - t[0][0]) - (t[3][0] - t[2][0])) * 1e3 / k as f64;
+        println!(
+            "| {n} | {} | {} | {} | {} | {} |",
+            f1(t[0][0]),
+            f1(t[1][0]),
+            f1(t[2][0]),
+            f1(t[3][0]),
+            f2(parks)
+        );
+    }
+    println!(
+        "\n{k} members, the four operations alternating run by run. Under window 0 every member is the head and nobody parks; under window 16 a candidate reading its predecessor's slot parks there for its turn (J.3: under a `ReExecute` frame, woken at the turn, promoted, the access run again), one reading its successor's is denied at once. Both reads end in `OwnershipError`, by different paths, so the last column compares what the window does to each: (predecessor's, window 16 − window 0) − (successor's, window 16 − window 0), per member."
+    );
+    s.end();
+}
+
+// ------------------------------------------------------------------------------------------
+// scaling and conflict: G.5's program inside a transaction
+// ------------------------------------------------------------------------------------------
+
+/// G.5's doit (ADR-018 G.5): the inline loop and the operation over `(1 to: k)`, each timed;
+/// inside `Transaction atomic:` when `inside`; with every body incrementing the shared counter
+/// `c` when `conflict`. It checks the results' sum (and the counter) and answers `{ inline.
+/// elapsed }`.
+fn g5(l: u64, k: u64, inside: bool, conflict: bool) -> String {
+    let count = if conflict {
+        " c at: 1 put: (c at: 1) + 1."
+    } else {
+        ""
+    };
+    let op = format!(
+        "(1 to: k) parallelCollect: [ :j | | var acc | acc := 0. 1 to: l do: [ :i | acc := acc + (i * 2) ].{count} acc ]"
+    );
+    let op = if inside {
+        format!("Transaction atomic: [ {op} ]")
+    } else {
+        op
+    };
+    let check = if conflict {
+        "(total = (results inject: 0 into: [ :a :b | a + b ])) & ((c at: 1) = k)"
+    } else {
+        "total = (results inject: 0 into: [ :a :b | a + b ])"
+    };
+    format!(
+        "| k l t0 inline t1 results elapsed var total c | k := {k}. l := {l}. \
+         c := SharedStorage size: 1 initial: 0. t0 := SystemClock monotonicMillis. total := 0. \
+         1 to: k do: [ :j | | var acc | acc := 0. 1 to: l do: [ :i | acc := acc + (i * 2) ]. total := total + acc ]. \
+         inline := SystemClock monotonicMillis - t0. t1 := SystemClock monotonicMillis. \
+         results := {op}. elapsed := SystemClock monotonicMillis - t1. \
+         ({check}) ifFalse: [ Error signal: 'G.5 check' ]. {{ inline. elapsed }}"
+    )
+}
+
+/// The worker counts of `scaling` and `conflict`: `--workers a,b,…` or 1, 2, 4, 8 and 15.
+fn worker_counts(args: &Args) -> Vec<u32> {
+    args.option("workers")
+        .map(|list| list.split(',').filter_map(|w| w.parse().ok()).collect())
+        .unwrap_or_else(|| vec![1, 2, 4, 8, 15])
+}
+
+fn scaling(cli: &Cli, args: &Args, conflict: bool) {
+    let s = Section::start(if conflict {
+        "scaling (Q.1, Q.2): G.5's 10 µs bodies inside `Transaction atomic:`, each incrementing one shared counter (full conflict), through `manytalk run`"
+    } else {
+        "scaling (Q.1, Q.2): G.5's program inside `Transaction atomic:`, through `manytalk run`"
+    });
+    let runs = if args.quick { 1 } else { 3 };
+    let bodies: &[(&str, u64, u64)] = if conflict {
+        // K = 50 000: every candidate re-executes, and twice 100 000 executions with the inline
+        // loop pass `manytalk run`'s step budget (200 million) on one worker.
+        &[("10 µs", 50, 50_000)]
+    } else {
+        &[
+            ("1 µs", 5, 200_000),
+            ("10 µs", 50, 100_000),
+            ("100 µs", 500, 10_000),
+        ]
+    };
+    println!(
+        "| body | workers | operation | inline loop, ms | elapsed, ms | speed-up over the inline loop | µs per invocation, (elapsed − inline) / K |"
+    );
+    println!("|---|---:|---|---:|---:|---:|---:|");
+    for &(name, l, k) in bodies {
+        let k = args.scaled(k);
+        for &n in &worker_counts(args) {
+            let mut doits = Vec::new();
+            if !conflict {
+                doits.push((
+                    "outside a transaction (M4)",
+                    (flags(Some(n), None), g5(l, k, false, false)),
+                ));
+            }
+            doits.push((
+                "inside, window 0",
+                (flags(Some(n), Some(0)), g5(l, k, true, conflict)),
+            ));
+            doits.push((
+                "inside, window 16",
+                (flags(Some(n), Some(16)), g5(l, k, true, conflict)),
+            ));
+            let t = rounds(
+                cli,
+                runs,
+                &doits.iter().map(|(_, d)| d.clone()).collect::<Vec<_>>(),
+            );
+            for ((op, _), r) in doits.iter().zip(&t) {
+                println!(
+                    "| {name} | {n} | {op} | {} | {} | {}× | {} |",
+                    f1(r[0]),
+                    f1(r[1]),
+                    f2(r[0] / r[1]),
+                    if n == 1 {
+                        f2((r[1] - r[0]) * 1e3 / k as f64)
+                    } else {
+                        "-".into()
+                    }
+                );
+            }
+        }
+    }
+    println!(
+        "\nMedians of {runs}, the operations alternating run by run; L = 5, 50 and 500 iterations per body, K = 200 000, 100 000 and 10 000 bodies (G.5; the full conflict 50 000 of 10 µs)."
+    );
+    s.end();
+}
+
+// ------------------------------------------------------------------------------------------
+// recovery: re-executions in-process, a doom through `manytalk run`
+// ------------------------------------------------------------------------------------------
+
+/// Evaluates `doit` in `session` under `window`: answers the wall-clock ms of the evaluation (the
+/// doit's compilation included, the same for every window; the in-process session has no
+/// `SystemClock`) and the attempt ids the session drew meanwhile — one per outer attempt and per
+/// member execution (ADR-020 A.1).
+fn counted(session: &mut ExecSession, window: u32, doit: &str) -> (f64, u64) {
+    session.interp.world.set_speculation_window(window);
+    let mark = session.attempt_mark();
+    let started = Instant::now();
+    let _ = session.ints(doit);
+    let ms = started.elapsed().as_secs_f64() * 1e3;
+    (ms, session.attempts_since(mark))
+}
+
+fn recovery(cli: Option<&Cli>, args: &Args) {
+    let s = Section::start(
+        "conflict recovery (Q.1, ADR-020 E): re-executions in-process on the booted kernel image (one parallel worker), a doom through `manytalk run`",
+    );
+    let mut session = ExecSession::booted(Executors::Parallel(1));
+    let k = args.scaled(20_000);
+    let runs = args.runs;
+    // Re-executions: every body increments the counter `c` and writes `n` cells of `s`, so that
+    // each candidate's datum of `c` is contradicted and it re-executes as the head (E.1).
+    let conflict = |n: usize| {
+        format!(
+            "| k l c s r | k := {k}. l := 50. c := SharedStorage size: 1 initial: 0. \
+             s := SharedStorage size: {} initial: 0. \
+             r := Transaction atomic: [ (1 to: k) parallelCollect: [ :j | | var acc | acc := 0. \
+                 1 to: l do: [ :i | acc := acc + (i * 2) ]. c at: 1 put: (c at: 1) + 1. \
+                 1 to: {n} do: [ :i | s at: i put: j ]. acc ] ]. \
+             (c at: 1) = k ifFalse: [ Error signal: 'lost increments' ]. {{ r size }}",
+            n.max(1)
+        )
+    };
+    println!(
+        "| redo entries per execution | window | elapsed, ms ({k} members of about 10 µs) | member executions | re-executions | µs per re-execution beyond window 0 |"
+    );
+    println!("|---:|---:|---:|---:|---:|---:|");
+    for n in [0usize, 16, 256] {
+        let doit = conflict(n);
+        let _ = counted(&mut session, 16, &doit);
+        let (mut e, mut x) = ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]);
+        for _ in 0..runs {
+            for (w, window) in [0u32, 16].into_iter().enumerate() {
+                let (ms, ids) = counted(&mut session, window, &doit);
+                e[w].push(ms);
+                x[w].push(ids.saturating_sub(1) as f64);
+            }
+        }
+        let (e0, e16) = (median(&mut e[0]), median(&mut e[1]));
+        let (x0, x16) = (median(&mut x[0]), median(&mut x[1]));
+        for (window, el, ex) in [(0, e0, x0), (16, e16, x16)] {
+            let extra = if window == 16 && x16 > x0 {
+                f2((e16 - e0) / (x16 - x0) * 1e3)
+            } else {
+                "-".into()
+            };
+            println!(
+                "| {n} | {window} | {} | {ex} | {} | {extra} |",
+                f1(el),
+                ex - k as f64
+            );
+        }
+    }
+    drop(session);
+    let Some(cli) = cli else {
+        println!("\nThe doom needs the release `manytalk` (its task sleeps on `SystemClock`).");
+        s.end();
+        return;
+    };
+    // A doom: the parent reads `t`, every member reads `t` first; a task writes `t` after `d` ms
+    // (or `u`, which nothing reads, for the baseline), so the next member's read extends and finds
+    // the parent's retained read stale (E.3): the family is abandoned, the transaction retried.
+    // The task answers the frontier its write met (the family's entry in `RuntimeDiagnostics
+    // attempts`), the parent the retries its record counted.
+    let doom = |d: u64, n: usize, write: &str| {
+        format!(
+            "| k l t u s task t0 r e retries | k := {k}. l := 50. t := SharedStorage size: 1 initial: 0. \
+             u := SharedStorage size: 1 initial: 0. s := SharedStorage size: {} initial: 0. \
+             Processor activeProcess name: 'f43doom'. t0 := SystemClock monotonicMillis. \
+             task := Task execute: [ | rows written | SystemClock sleepMillis: {d}. {write} at: 1 put: 1. \
+                 written := SystemClock monotonicMillis - t0. \
+                 rows := RuntimeDiagnostics attempts select: [ :row | (row at: 17) notNil ]. \
+                 written * 100000000 + (rows isEmpty ifTrue: [ 0 ] ifFalse: [ (rows first at: 17) at: 3 ]) ]. \
+             r := Transaction atomic: [ t at: 1. ((1 to: k) parallelCollect: [ :j | | var acc | t at: 1. \
+                 acc := 0. 1 to: l do: [ :i | acc := acc + (i * 2) ]. \
+                 1 to: {n} do: [ :i | s at: i put: j ]. acc ]) size + \
+                 ((RuntimeDiagnostics attempts detect: [ :row | (row at: 2) = 'f43doom' ]) at: 3) ]. \
+             e := SystemClock monotonicMillis - t0. retries := r - k. \
+             {{ e. task value. retries }}",
+            n.max(1)
+        )
+    };
+    println!(
+        "\n| members' redo entries | the write, ms after the start | members established at the write | elapsed without a doom, ms | elapsed with the doom, ms | retries | the doom's cost beyond the work it discards, ms |"
+    );
+    println!("|---:|---:|---:|---:|---:|---:|---:|");
+    let one = flags(Some(1), Some(16));
+    for n in [0usize, 64] {
+        let base = doom(1, n, "u");
+        let full = cli.run(&one, &base)[0] as u64;
+        for d in [full / 4, full / 2, 3 * full / 4] {
+            let doomed = doom(d.max(1), n, "t");
+            let (mut eb, mut ed, mut wr, mut fr, mut rt) =
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            let _ = cli.run(&one, &doomed);
+            for _ in 0..runs {
+                eb.push(cli.run(&one, &base)[0]);
+                let v = cli.run(&one, &doomed);
+                ed.push(v[0]);
+                wr.push((v[1] / 1e8).floor());
+                fr.push(v[1] % 1e8);
+                rt.push(v[2]);
+            }
+            let (b, e, w, f, r) = (
+                median(&mut eb),
+                median(&mut ed),
+                median(&mut wr),
+                median(&mut fr),
+                median(&mut rt),
+            );
+            println!(
+                "| {n} | {w} | {f} | {} | {} | {r} | {} |",
+                f1(b),
+                f1(e),
+                f1(e - w - b)
+            );
+        }
+    }
+    println!(
+        "\nA doom discards the established members' work, which the retry does again: the last column is the elapsed time with the doom less the write's time (the work done before it, as the task read the clock) and the elapsed time without a doom (the retry), so it holds the doom's own cost — the next member's read meeting the write, the abandonment, the outer rollback and re-entry —, within the millisecond clock's resolution; one parallel worker, members of about 10 µs, medians of {runs}."
+    );
+    s.end();
+}
+
+// ------------------------------------------------------------------------------------------
+// The tm level: a family of records driven through `mt_authority::tm`
+// ------------------------------------------------------------------------------------------
+
+/// A booted session with a pool of `SharedStorage` cells, its tables and world.
+struct Tm {
+    session: Session,
+    pool: usize,
+    tables: Arc<SharedTables>,
+    world: Arc<World>,
+}
+
+/// Cells in the pool.
+const POOL: usize = 1 << 16;
+
+impl Tm {
+    fn open() -> Tm {
+        let mut session = Session::open();
+        let pool = session.storage(POOL);
+        let (tables, world) = (session.tables(), session.world());
+        Tm {
+            session,
+            pool,
+            tables,
+            world,
+        }
+    }
+
+    fn storage(&self) -> Oop {
+        self.session.pinned(self.pool)
+    }
+
+    fn heap(&self) -> &Heap {
+        &self.session.heap
+    }
+
+    /// A parent attempt that read the cells `rp` (R_P) and wrote the cells `wp` (P), frozen into
+    /// a family of `positions` positions (ADR-020 C.1–C.2).
+    fn family(
+        &self,
+        rp: std::ops::Range<usize>,
+        wp: std::ops::Range<usize>,
+        positions: u32,
+    ) -> (Attempt, Arc<TxFamily>) {
+        let mut parent = attempt(&self.world);
+        let storage = self.storage();
+        for i in rp {
+            tx(&mut parent)
+                .read(&self.tables, self.heap(), cell(storage, i))
+                .expect("a parent read");
+        }
+        for i in wp {
+            tx(&mut parent)
+                .write(self.heap(), cell(storage, i), int(1))
+                .expect("a parent write");
+        }
+        let frozen = FrozenView {
+            redo: FrozenRedo::freeze(&mut parent.redo).expect("the freeze"),
+            reads: FrozenReads::freeze(&mut parent.reads).expect("the freeze"),
+        };
+        let family = Arc::new(TxFamily::new(
+            Arc::new(TxRoot::new(parent.age)),
+            parent.id,
+            Pid(0),
+            ScopeIdx::new(1, 1),
+            positions,
+            0,
+            parent.rv,
+            frozen,
+        ));
+        (parent, family)
+    }
+
+    /// A member's record at `position` (B.3): a fresh id, the transaction's age, the family's rv.
+    fn member(
+        &self,
+        parent: &Attempt,
+        family: &Arc<TxFamily>,
+        position: u32,
+        mode: MemberMode,
+    ) -> Attempt {
+        let id = self.world.next_attempt_id().expect("an attempt id");
+        let mut record = Attempt::new(
+            id,
+            FrameRef {
+                index: 0,
+                generation: 0,
+            },
+            0,
+            family.rv.load(Ordering::SeqCst),
+            parent.code_epoch,
+            EntryCheckpoint::default(),
+        );
+        record.age = parent.age;
+        record.parent = Some(parent.id);
+        record.member = Some(MemberLink {
+            family: Arc::clone(family),
+            position,
+            mode,
+        });
+        record
+    }
+}
+
+/// The TM state of a member's record reading through its family's view, as `mt_interp`'s `tx()`
+/// builds it (WS-F4.1, WS-T4.2).
+fn member_tx(a: &mut Attempt) -> Tx<'_> {
+    let Attempt {
+        age,
+        rv,
+        reads,
+        redo,
+        member,
+        witness,
+        ..
+    } = a;
+    let link = member.as_ref().expect("a member's record");
+    Tx::new(*age, rv, reads, redo).with_view(
+        ViewRef {
+            family: &*link.family,
+            head: link.mode == MemberMode::Head,
+        },
+        witness,
+    )
+}
+
+/// A verdict entry about the tag `t`, decided by the parent (holds by construction, D.3).
+fn verdict(t: u32) -> VerdictEntry {
+    VerdictEntry {
+        subject: VerdictSubject::Tag(Tag(t)),
+        op: VerdictOp::Read,
+        verdict: VerdictOutcome::Admitted,
+        decider: Decider::Parent,
+    }
+}
+
+/// What one member contributes: its reads, writes, undo and verdict entries; its reads start at
+/// cell `from` of the pool, its writes at `POOL / 2`.
+#[derive(Clone, Copy, Debug)]
+struct Contribution {
+    reads: usize,
+    writes: usize,
+    undo: usize,
+    verdicts: usize,
+    mode: MemberMode,
+}
+
+/// Builds `members` contributions in a fresh family (reads of member `i` from cell `from(i)`),
+/// then validates and establishes them in logical order, the whole loop timed —
+/// `tm::validate_contribution`, `Delta::establish` and the parent's undo append —; answers the ns
+/// per establishment and the family's R_est and D sizes after the last.
+fn establishments(
+    tm: &Tm,
+    members: u32,
+    c: Contribution,
+    from: impl Fn(u32) -> usize,
+) -> (f64, usize, usize) {
+    let (mut parent, family) = tm.family(0..0, 0..0, members);
+    let storage = tm.storage();
+    let heap = tm.heap();
+    let records: Vec<Attempt> = (0..members)
+        .map(|position| {
+            let mut record = tm.member(&parent, &family, position, c.mode);
+            let first = from(position);
+            for i in 0..c.reads {
+                member_tx(&mut record)
+                    .read(&tm.tables, heap, cell(storage, (first + i) % (POOL / 2)))
+                    .expect("a member read");
+            }
+            for i in 0..c.writes {
+                member_tx(&mut record)
+                    .write(heap, cell(storage, POOL / 2 + i), int(i as i64))
+                    .expect("a member write");
+            }
+            for i in 0..c.undo {
+                record.undo.append(&[UndoEntry {
+                    location: Location::Cell { storage, index: i },
+                    old: Undone::Oop(int(0)),
+                }]);
+            }
+            for v in 0..c.verdicts {
+                record.witness.record_verdict(verdict(v as u32 + 1));
+            }
+            record
+        })
+        .collect();
+    let candidate = c.mode == MemberMode::Candidate;
+    let started = Instant::now();
+    for (position, record) in records.iter().enumerate() {
+        let position = position as u32;
+        let validation = tm::validate_contribution(
+            &tm.tables,
+            heap,
+            &*family,
+            record.rv,
+            &record.reads,
+            &record.witness,
+            candidate,
+            |s, j| family.precedes(s, j, position),
+        );
+        assert_eq!(validation, Validation::Valid, "{c:?}");
+        family
+            .delta
+            .lock()
+            .expect("the delta lock")
+            .establish(heap, Some(&record.redo), &record.reads)
+            .expect("an establishment");
+        parent.undo.append(record.undo.entries());
+    }
+    let ns = started.elapsed().as_nanos() as f64 / f64::from(members);
+    drop(records);
+    let delta = family.delta.lock().expect("the delta lock");
+    (ns, delta.reads.len(), delta.redo.len())
+}
+
+fn acceptor(args: &Args) {
+    let s = Section::start(
+        "the acceptor (Q.1, ADR-020 D.1–D.4): an establishment's validation and merge by contribution size, R_est's deduplication, the fold, a family extension; in-process, tm level",
+    );
+    let tm = Tm::open();
+    let members = if args.quick { 200 } else { 2_000 };
+    let head = Contribution {
+        reads: 0,
+        writes: 0,
+        undo: 0,
+        verdicts: 0,
+        mode: MemberMode::Head,
+    };
+    println!(
+        "| contribution ({members} members, each its own cells) | ns per establishment (median) | R_est after the last | D after the last |"
+    );
+    println!("|---|---:|---:|---:|");
+    let mut rows: Vec<(String, Contribution)> = vec![("empty (a head)".into(), head)];
+    for n in [1usize, 16, 256] {
+        rows.push((
+            format!("{n} read-set entries"),
+            Contribution { reads: n, ..head },
+        ));
+    }
+    for n in [1usize, 16, 256] {
+        rows.push((
+            format!("{n} redo entries (the same cells in every member)"),
+            Contribution { writes: n, ..head },
+        ));
+    }
+    for n in [16usize, 256] {
+        rows.push((
+            format!("{n} undo entries"),
+            Contribution { undo: n, ..head },
+        ));
+    }
+    for n in [16usize, 256] {
+        rows.push((
+            format!("{n} verdict entries (D.2's item 3)"),
+            Contribution {
+                verdicts: n,
+                ..head
+            },
+        ));
+    }
+    for n in [16usize, 256] {
+        rows.push((
+            format!("a candidate's {n} reads with their datums (item 2 against D)"),
+            Contribution {
+                reads: n,
+                writes: 16,
+                mode: MemberMode::Candidate,
+                ..head
+            },
+        ));
+    }
+    for (name, c) in &rows {
+        let stride = c.reads.max(1);
+        let (ns, rest, d) = establishments(&tm, members, *c, |i| i as usize * stride);
+        println!("| {name} | {} | {rest} | {d} |", f1(ns));
+    }
+    // R_est's deduplication (F.6): each of `members` members reads 16 inputs; `shared` members
+    // read each input.
+    println!(
+        "\n| members reading one input ({members} members, 16 reads each) | ns per establishment | R_est after the last |"
+    );
+    println!("|---:|---:|---:|");
+    for shared in [1u32, 16, members] {
+        let c = Contribution { reads: 16, ..head };
+        let (ns, rest, _) = establishments(&tm, members, c, |i| (i / shared) as usize * 16);
+        println!("| {shared} | {} | {rest} |", f1(ns));
+    }
+    // The fold by family size (C.6): R_P ∪ R_est into the parent's read set, D into its redo
+    // buffer (nothing owned, so nothing in place).
+    println!(
+        "\n| family (16 reads and 4 redo entries per member, its own cells) | fold, µs | R_est | D |"
+    );
+    println!("|---:|---:|---:|---:|");
+    let sizes: &[u32] = if args.quick {
+        &[16, 256]
+    } else {
+        &[16, 256, 4_096]
+    };
+    for &size in sizes {
+        let mut samples = Vec::new();
+        let (mut rest, mut d) = (0, 0);
+        for _ in 0..args.runs {
+            let (mut parent, family) = tm.family(0..0, 0..0, size);
+            let storage = tm.storage();
+            let heap = tm.heap();
+            for position in 0..size {
+                let mut record = tm.member(&parent, &family, position, MemberMode::Head);
+                for i in 0..16 {
+                    member_tx(&mut record)
+                        .read(
+                            &tm.tables,
+                            heap,
+                            cell(storage, (position as usize * 16 + i) % (POOL / 2)),
+                        )
+                        .expect("a read");
+                }
+                for i in 0..4 {
+                    member_tx(&mut record)
+                        .write(
+                            heap,
+                            cell(storage, POOL / 2 + (position as usize * 4 + i) % (POOL / 2)),
+                            int(1),
+                        )
+                        .expect("a write");
+                }
+                family
+                    .delta
+                    .lock()
+                    .expect("the delta lock")
+                    .establish(heap, Some(&record.redo), &record.reads)
+                    .expect("an establishment");
+            }
+            let mut delta = family.delta.lock().expect("the delta lock");
+            (rest, d) = (delta.reads.len(), delta.redo.len());
+            let family_rv = family.rv.load(Ordering::SeqCst);
+            let started = Instant::now();
+            Tx::new(
+                parent.age,
+                &mut parent.rv,
+                &mut parent.reads,
+                &mut parent.redo,
+            )
+            .fold(
+                heap,
+                (&family.frozen.redo, &family.frozen.reads),
+                &mut delta,
+                family_rv,
+                |_| false,
+            )
+            .expect("the fold");
+            samples.push(started.elapsed().as_secs_f64() * 1e6);
+        }
+        println!("| {size} | {} | {rest} | {d} |", f2(median(&mut samples)));
+    }
+    // A family extension (D.1 step 1, C.4–C.5): sample, revalidate R_P ∪ R_est, raise.
+    println!("\n| retained reads, R_P + R_est | ns per family extension |");
+    println!("|---:|---:|");
+    for (rp, rest) in [
+        (0usize, 0usize),
+        (64, 0),
+        (0, 64),
+        (512, 512),
+        (4_096, 4_096),
+    ] {
+        let (parent, family) = tm.family(0..rp, 0..0, 1);
+        if rest > 0 {
+            let mut record = tm.member(&parent, &family, 0, MemberMode::Head);
+            for i in 0..rest {
+                member_tx(&mut record)
+                    .read(&tm.tables, tm.heap(), cell(tm.storage(), POOL / 4 + i))
+                    .expect("a read");
+            }
+            family
+                .delta
+                .lock()
+                .expect("the delta lock")
+                .establish(tm.heap(), None, &record.reads)
+                .expect("an establishment");
+        }
+        let base = family.rv.load(Ordering::SeqCst);
+        let rounds = if args.quick { 200 } else { 2_000 };
+        let mut samples = Vec::new();
+        for _ in 0..args.runs.max(3) {
+            let started = Instant::now();
+            for _ in 0..rounds {
+                family.rv.store(base, Ordering::SeqCst);
+                tm::extend_family(&tm.tables, tm.heap(), &*family, base + 1)
+                    .expect("the retained reads hold");
+            }
+            samples.push(started.elapsed().as_nanos() as f64 / rounds as f64);
+        }
+        println!("| {rp} + {rest} | {} |", f1(median(&mut samples)));
+    }
+    let _ = black_box(&tm);
+    s.end();
+}
+
+// ------------------------------------------------------------------------------------------
+// witness: verdict entries and datums
+// ------------------------------------------------------------------------------------------
+
+fn witness(args: &Args) {
+    let s = Section::start(
+        "the authority witness (Q.1, ADR-020 D.2–D.3; D35 question 10): recording verdict entries and datums, D.2's items 2 and 3; in-process, tm level",
+    );
+    let tm = Tm::open();
+    let storage = tm.storage();
+    let n = if args.quick { 2_000 } else { 50_000 };
+    let mut log = WitnessLog::new();
+    let time = |log: &mut WitnessLog, f: &mut dyn FnMut(&mut WitnessLog)| {
+        let mut samples = Vec::new();
+        for _ in 0..args.runs.max(3) {
+            log.clear();
+            let started = Instant::now();
+            f(log);
+            samples.push(started.elapsed().as_nanos() as f64 / n as f64);
+        }
+        median(&mut samples)
+    };
+    let distinct = time(&mut log, &mut |log| {
+        for v in 0..n {
+            black_box(log.record_verdict(verdict(v as u32 + 1)));
+        }
+    });
+    let duplicate = time(&mut log, &mut |log| {
+        for _ in 0..n {
+            black_box(log.record_verdict(verdict(7)));
+        }
+    });
+    let datum = |i: usize| WitnessEntry {
+        location: cell(storage, i),
+        datum: int(i as i64).raw(),
+        reference: true,
+    };
+    let datums = time(&mut log, &mut |log| {
+        for i in 0..n {
+            black_box(log.record_datum(datum(i)));
+        }
+    });
+    let repeated = time(&mut log, &mut |log| {
+        for _ in 0..n {
+            black_box(log.record_datum(datum(3)));
+        }
+    });
+    println!("| witness operation ({n} per run) | ns per entry |");
+    println!("|---|---:|");
+    println!(
+        "| a verdict entry recorded (the slow path's record, its filter missed) | {} |",
+        f2(distinct)
+    );
+    println!(
+        "| a verdict entry the filter drops (a duplicate) | {} |",
+        f2(duplicate)
+    );
+    println!("| a candidate's datum recorded | {} |", f2(datums));
+    println!(
+        "| a datum the filter drops (a re-read of the same word) | {} |",
+        f2(repeated)
+    );
+    // D.2's item 3 over n verdict entries, item 2 over n datums against a D of n entries.
+    log.clear();
+    for v in 0..n {
+        log.record_verdict(verdict(v as u32 + 1));
+    }
+    let repeat = 20;
+    let mut samples = Vec::new();
+    for _ in 0..args.runs.max(3) {
+        let started = Instant::now();
+        for _ in 0..repeat {
+            // A predicate the compiler cannot fold, so the scan stays (every entry's decider is
+            // the parent's here: the scan's own cost, D.2's item 3 for a head or a candidate
+            // that met no preceding position's grant).
+            assert!(tm::verdicts_hold(black_box(&log), |_, j| black_box(j) == u32::MAX));
+        }
+        samples.push(started.elapsed().as_nanos() as f64 / (n * repeat) as f64);
+    }
+    println!(
+        "| D.2's item 3, per verdict entry (`verdicts_hold`) | {} |",
+        f2(median(&mut samples))
+    );
+    log.clear();
+    let mut delta = Delta::new();
+    for i in 0..n {
+        log.record_datum(datum(i));
+        delta
+            .redo
+            .put_layered(tm.heap(), cell(storage, i), int(i as i64), None, 0);
+    }
+    let mut samples = Vec::new();
+    for _ in 0..args.runs.max(3) {
+        let started = Instant::now();
+        for _ in 0..repeat {
+            assert!(tm::witness_holds(tm.heap(), black_box(&log), &delta));
+        }
+        samples.push(started.elapsed().as_nanos() as f64 / (n * repeat) as f64);
+    }
+    println!(
+        "| D.2's item 2, per datum, D holding {n} entries (`witness_holds`) | {} |",
+        f2(median(&mut samples))
+    );
+    s.end();
+}
+
+// ------------------------------------------------------------------------------------------
+// heap: relabels, discards and the nested first chunk
+// ------------------------------------------------------------------------------------------
+
+const W0: WorkerId = WorkerId(0);
+
+/// A heap large enough that the bench's chunks never trigger a collection (which would compact
+/// the parent's list).
+fn big_heap() -> Heap {
+    Heap::new(HeapConfig {
+        initial_words: 1 << 26,
+        max_words: 1 << 27,
+        workers: 1,
+        ..HeapConfig::default()
+    })
+}
+
+/// Opens `label` nested on the worker, allocates one small object in it (one 128-word chunk),
+/// and ends it.
+fn one_chunk(heap: &mut Heap, roots: &mut RootSet, label: AttemptId) {
+    heap.begin_nested_attempt(W0, label);
+    let object = heap
+        .alloc(
+            W0,
+            roots,
+            AllocRequest::pointers(ClassIndex::new(1).expect("a class"), 2),
+        )
+        .expect("an object");
+    black_box(object);
+    heap.end_attempt(W0, label).expect("the label ends");
+}
+
+fn heap_costs(args: &Args) {
+    let s = Section::start(
+        "the heap's share (Q.1, ADR-020 A.5): a relabel into the parent's label and a discard per member or layer, and the nested first chunk's unused space; in-process",
+    );
+    let members: u64 = if args.quick { 10_000 } else { 100_000 };
+    let report = [1_000u64, 10_000, members];
+    let parent = AttemptId(1);
+    // In order: each member's chunk opened after every chunk in the parent's list (window 0).
+    let window_ns = {
+        let (mut heap, mut roots) = (big_heap(), RootSet::new());
+        one_chunk(&mut heap, &mut roots, parent);
+        let (mut spent, mut at) = (Duration::ZERO, Vec::new());
+        for m in 0..members {
+            let label = AttemptId(100 + m);
+            one_chunk(&mut heap, &mut roots, label);
+            let t = Instant::now();
+            heap.commit_attempt(label, Some(parent))
+                .expect("the relabel");
+            spent += t.elapsed();
+            if report.contains(&(m + 1)) {
+                at.push((m + 1, spent.as_nanos() as f64 / (m + 1) as f64));
+            }
+        }
+        at
+    };
+    // Interleaved as a window of 16 candidates leaves them: 16 labels open a chunk each in turn,
+    // three rounds, then each is relabelled in position order, its chunks among its successors'.
+    let interleaved_at = {
+        let (mut heap, mut roots) = (big_heap(), RootSet::new());
+        one_chunk(&mut heap, &mut roots, parent);
+        let (mut spent, mut done, mut next, mut at) = (Duration::ZERO, 0u64, 100u64, Vec::new());
+        while done < members {
+            let labels: Vec<AttemptId> = (0..16).map(|i| AttemptId(next + i)).collect();
+            next += 16;
+            for _round in 0..3 {
+                for &label in &labels {
+                    one_chunk(&mut heap, &mut roots, label);
+                }
+            }
+            for &label in &labels {
+                let t = Instant::now();
+                heap.commit_attempt(label, Some(parent))
+                    .expect("the relabel");
+                spent += t.elapsed();
+                done += 1;
+                if report.contains(&done) {
+                    at.push((done, spent.as_nanos() as f64 / done as f64));
+                }
+            }
+        }
+        at
+    };
+    // Discards: a member's label of one chunk.
+    let discard = {
+        let (mut heap, mut roots) = (big_heap(), RootSet::new());
+        let mut spent = Duration::ZERO;
+        for m in 0..members {
+            let label = AttemptId(100 + m);
+            one_chunk(&mut heap, &mut roots, label);
+            let t = Instant::now();
+            heap.discard_attempt(label).expect("the discard");
+            spent += t.elapsed();
+        }
+        spent
+    };
+    println!(
+        "| members relabelled into the parent so far | ns per relabel, chunks in order | ns per relabel, a window's candidates' chunks interleaved (3 each) |"
+    );
+    println!("|---:|---:|---:|");
+    for (k, (n, ns)) in window_ns.iter().enumerate() {
+        let other = interleaved_at.get(k).map_or("-".into(), |&(_, v)| f1(v));
+        println!("| {n} | {} | {other} |", f1(*ns));
+    }
+    println!(
+        "\nA discard of a member's or layer's label of one chunk: {} ns ({members} discards). A layer's merge is the same relabel, into the enclosing label.",
+        f1(discard.as_nanos() as f64 / members as f64)
+    );
+    // The nested first chunk's unused space: G.5's members on the booted image, before any
+    // collection, their first chunks (NESTED_CHUNK_WORDS words) found in the chunk table.
+    let mut session = ExecSession::booted(Executors::Parallel(1));
+    for (l, k) in [(5u64, 2_000u64), (50, 2_000)] {
+        let collections = session.heap.stats().collections;
+        let before = session.heap.chunks().len();
+        let _ = session.ints(&format!(
+            "| k l r | k := {k}. l := {l}. r := Transaction atomic: [ (1 to: k) parallelCollect: [ :j | | var acc | acc := 0. 1 to: l do: [ :i | acc := acc + (i * 2) ]. acc ] ]. {{ r size }}"
+        ));
+        if session.heap.stats().collections != collections {
+            println!(
+                "\n_L = {l}: a collection ran during the operation; its chunks were compacted, nothing to count._"
+            );
+            continue;
+        }
+        let chunks = session.heap.chunks();
+        let nested: Vec<_> = chunks[before..]
+            .iter()
+            .filter(|c| c.end - c.start == NESTED_CHUNK_WORDS)
+            .collect();
+        let used: usize = nested.iter().map(|c| c.top - c.start).sum();
+        println!(
+            "\nG.5's bodies (L = {l}), {k} members inside a transaction: {} first chunks of {NESTED_CHUNK_WORDS} words, {} words used each on average, so {} words ({} bytes) per member stay unused until the next collection ({} KiB over the operation).",
+            nested.len(),
+            f1(used as f64 / nested.len().max(1) as f64),
+            f1((NESTED_CHUNK_WORDS * nested.len() - used) as f64 / nested.len().max(1) as f64),
+            f1((NESTED_CHUNK_WORDS * nested.len() - used) as f64 * 8.0
+                / nested.len().max(1) as f64),
+            f1((NESTED_CHUNK_WORDS * nested.len() - used) as f64 * 8.0 / 1024.0)
+        );
+    }
+    s.end();
+}
+
+fn main() {
+    let args = Args::parse();
+    support::header(
+        "ADR-020 Q: what closed child transactions cost (mt-conformance bench `family_costs`)",
+        &args,
+    );
+    let image = [
+        "layers", "members", "reads", "recovery", "parks", "scaling", "conflict",
+    ]
+    .iter()
+    .any(|s| args.wants(s));
+    let cli = if image { Cli::locate(&args) } else { None };
+    if let Some(cli) = &cli {
+        println!(
+            "- binary {}; image {}\n",
+            cli.manytalk.display(),
+            cli.image.display()
+        );
+        if args.wants("layers") {
+            layers(cli, &args);
+        }
+        if args.wants("members") {
+            members(cli, &args);
+        }
+        if args.wants("reads") {
+            reads(cli, &args);
+        }
+        if args.wants("parks") {
+            parks(cli, &args);
+        }
+    }
+    if args.wants("recovery") {
+        recovery(cli.as_ref(), &args);
+    }
+    if args.wants("acceptor") {
+        acceptor(&args);
+    }
+    if args.wants("witness") {
+        witness(&args);
+    }
+    if args.wants("heap") {
+        heap_costs(&args);
+    }
+    if let Some(cli) = &cli {
+        if args.wants("scaling") {
+            scaling(cli, &args, false);
+        }
+        if args.wants("conflict") {
+            scaling(cli, &args, true);
+        }
+    }
+}

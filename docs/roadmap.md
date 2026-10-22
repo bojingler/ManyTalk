@@ -54,7 +54,7 @@ and the production VM must agree on every row.
 | [M3 Actors](#m3-actors) | 3 | M | done (2026-10-18) |
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
-| [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | in progress: design decided (ADR-020, D35); slice M6.0 and the model check WS-T4.0 built (2026-10-22); every slice of round 1 built (WS-C7.1 the last, 2026-10-22); round 2: WS-E7.1, WS-T4.2 and WS-F4.2 (the window, candidates and promotion) built (2026-10-22) |
+| [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | in progress: design decided (ADR-020, D35); slice M6.0 and the model check WS-T4.0 built (2026-10-22); every slice of round 1 built (WS-C7.1 the last, 2026-10-22); round 2: WS-E7.1, WS-T4.2, WS-F4.2 (the window, candidates and promotion) and WS-F4.3 (the relabel's cost, ADR-020 Q's measurements for the owner's scaling target) built (2026-10-22) |
 | [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | M | planned |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
@@ -1129,6 +1129,19 @@ park on `#turn` and run again after its promotion. The nine M6b rows' tests run 
 that asserted serial readiness read the window (`RuntimeDiagnostics speculationWindow`), and
 `tx_families`' executor legs run under windows 0 and 16. WS-F4.3's measurements, WS-C7.2's
 examples 24 and 25 and WS-D6.2's gate remain for round 2.
+Slice WS-F4.3 (2026-10-22) fixed the window's cost and measured M6 (ADR-020 Q, A.5; §34.4). Part 1,
+an integrator-approved change to `mt-heap`: each establishment relabelled the member's chunks into
+the parent's label by sorting the parent's whole list under the chunk table's mutex, which the
+window made a full sort per member; the relabel now merges the member's sorted run into the
+parent's list. G.5's 10 µs bodies inside a transaction went from 2 649 to 1 254 ms on one worker
+and from 5 873 to 590 ms on 15 under the default window, which is no longer slower than serial
+readiness. Part 2 measured ADR-020 Q with a new bench, `family_costs`: with the default window,
+G.5's program inside one transaction reaches 0.58× the inline loop with 1 µs bodies, 2.44× with 10
+µs bodies (both at 4 workers, less on more) and 7.95× with 100 µs bodies on 15 workers; serial
+readiness never beats the loop, and under full conflict the window is no faster than serial. The
+bound is the operation's owner establishing in order, slowed past 4 workers by locks its members
+take too. The owner sets M6's scaling target from these numbers (D35, question 7); Q.2's levers
+wait for it.
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 

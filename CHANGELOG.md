@@ -8,6 +8,26 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-F4.3, part 2 (2026-10-22): M6's measurements (ADR-020 Q; §34.4, §29.1), for the
+  owner, who sets M6's scaling target after them (D35, question 7).
+  - **The bench `family_costs`** (`mt-conformance`, `harness = false`): `atomicNested:` layers,
+    a member's overhead, a member's read path, candidates parked at a preceding grant, a doom and
+    G.5's program inside a transaction through `manytalk run`; re-executions, an establishment by
+    contribution size, R_est's deduplication, the fold, a family extension, the witness, relabels,
+    discards and a member's first chunk in-process. Numbers in `benches/RESULTS.md` ("ADR-020 Q")
+    and ADR-020's Evidence.
+  - **Q.2's report.** With the default window, G.5's bodies inside one transaction reach 0.58× the
+    inline loop (1 µs bodies, 4 workers), 2.44× (10 µs, 4 workers) and 7.95× (100 µs, 15
+    workers); window 0 never beats the loop; full conflict makes the window no faster than serial.
+    The bound is the operation's owner, establishing in order: its rate falls past 4 workers
+    because its establishments take the locks the members take too. A member costs 2.1 to 2.3 µs
+    over the inline loop on one worker, 1.5 µs with an empty body against M4's 0.54.
+  - **Q.1** in brief: a layer 0.9 µs over the bare block, a re-execution its wasted execution
+    plus about 2 µs, a doom the work it discards, a member's base read 20 ns over an ordinary
+    one, a verdict entry 16 ns, a relabel 30 to 45 ns whatever the parent's list holds, a
+    member's first chunk 816 bytes unused until the next collection; the share of a member's
+    checks on the barrier's slow path is not measured (no counter).
+
 - Slice WS-F4.3, part 1 (2026-10-22): the relabel's cost (ADR-020 A.5, D.4; §34.4), an
   integrator-approved change to `mt-heap`.
   - **The relabel merges.** An establishment relabels the member's chunks into the parent's label
