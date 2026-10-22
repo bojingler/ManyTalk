@@ -780,8 +780,9 @@ pub struct Attempt {
     /// its age, its doom and the wait a doom met. `None` before the transaction's first family
     /// (created since WS-F4.1).
     pub root: Option<Arc<TxRoot>>,
-    /// The witness log beside the read set (ADR-020 D.3): a candidate's datums and every
-    /// member's authority verdicts; empty until WS-A10.1 and WS-T4.2 record them.
+    /// The witness log beside the read set (ADR-020 D.3): a candidate's datums — recorded by its
+    /// reads through `tm::Tx::with_view`, which `mt_interp`'s `tx()` gives this log (WS-T4.2) —
+    /// and every member's authority verdicts (recorded since WS-A10.1).
     pub witness: WitnessLog,
     /// An unspent reservation of an outermost layer, reused by the next nested entry (ADR-020
     /// F.5), or `Oop::NULL`.

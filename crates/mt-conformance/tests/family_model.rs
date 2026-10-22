@@ -147,6 +147,15 @@
 //! recovers, and switched on that way no property breaks, even at the full bound. The last four
 //! defects are the model's own additions.
 //!
+//! # The datum validation as built
+//!
+//! `the_built_datum_validation_agrees_with_the_models_on_its_states` (slice WS-T4.2) holds
+//! `mt_authority::tm::witness_holds`, D.2's item 2 as built, to this model's `witness_holds`: on
+//! every pair of a member's witness and the family's D in the bounded configuration's reachable
+//! states, and on every pair over two locations, the two answer alike. `tx_families.rs` holds the
+//! rest of the built candidate — its view, its promotion, D.2's item 3 with the parking rule off —
+//! to the model's (E) and (V) at every establishment.
+//!
 //! # Bounds
 //!
 //! - **Bounded** (`cargo test`, so `scripts/check.sh`): [`BOUNDED`], eight scenarios of two
@@ -3690,6 +3699,144 @@ fn a_candidate_running_on_past_a_preceding_grant_is_invalidated_by_the_verdict_c
         report
             .kinds
             .contains_key("contribution invalid: re-executed (D.2, E.1)")
+    );
+}
+
+/// The datum validation as built (`mt_authority::tm::witness_holds`, D.2 item 2; slice WS-T4.2)
+/// over the model's abstract witnesses and deltas: location `l` is slot `l` of one heap object,
+/// a value `v` the SmallInteger `v`, each datum of a [`Seen`] a `WitnessEntry` with its word, each
+/// value of a [`Redo`] an entry of D.
+struct BuiltDatums {
+    heap: mt_heap::Heap,
+    object: mt_core::Oop,
+}
+
+impl BuiltDatums {
+    fn new() -> BuiltDatums {
+        let mut heap = mt_heap::Heap::new(mt_heap::HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 14,
+            workers: 1,
+            ..mt_heap::HeapConfig::default()
+        });
+        let mut roots = mt_heap::RootSet::new();
+        let request = mt_heap::AllocRequest::new(
+            mt_core::ClassIndex::new(1).expect("a class index"),
+            mt_core::Format::Pointers,
+            LOCS,
+        )
+        .with_tag(mt_core::Tag::RUNTIME);
+        let object = heap
+            .alloc(mt_core::WorkerId(0), &mut roots, request)
+            .expect("an object");
+        BuiltDatums { heap, object }
+    }
+
+    /// `tm::witness_holds` for a member whose witness datums are `witness`, against `delta`.
+    fn holds(&self, witness: Seen, delta: Redo) -> bool {
+        use mt_authority::tm::{self, Delta, Location, WitnessEntry, WitnessLog};
+        let location = |l: u8| Location::Slot {
+            object: self.object,
+            slot: l as usize,
+        };
+        let word = |v: u8| mt_core::Oop::small_integer(i64::from(v)).expect("a SmallInteger");
+        let mut log = WitnessLog::new();
+        for l in 0..LOCS as u8 {
+            for v in 0..VALUES {
+                if witness.0[l as usize] & 1 << v != 0 {
+                    log.record_datum(WitnessEntry {
+                        location: location(l),
+                        datum: word(v).raw(),
+                        reference: true,
+                    });
+                }
+            }
+        }
+        let mut built = Delta::new();
+        for l in 0..LOCS as u8 {
+            if let Some(v) = delta.get(l) {
+                built
+                    .redo
+                    .put_layered(&self.heap, location(l), word(v), None, 0);
+            }
+        }
+        tm::witness_holds(&self.heap, &log, &built)
+    }
+}
+
+#[test]
+fn the_built_datum_validation_agrees_with_the_models_on_its_states() {
+    // ADR-020 D.2 item 2, C.8 (slice WS-T4.2: "a test that checks your `witness_holds` against
+    // the model's on the same states"): every pair of a member's witness and the family's D in
+    // the bounded configuration's reachable states, and every pair over two locations besides,
+    // gets the same answer from `mt_authority::tm::witness_holds` as from the model's
+    // `witness_holds` — which the properties (E) and (O) were checked with.
+    let model = FamilyModel::new(BOUNDED, Defects::NONE);
+    let built = BuiltDatums::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut queue: VecDeque<State> = model.init_states().into();
+    queue.iter().for_each(|s| {
+        seen.insert(*s);
+    });
+    let mut pairs = BTreeMap::new();
+    let mut actions = Vec::new();
+    while let Some(s) = queue.pop_front() {
+        if s.parent.phase == Phase::Family {
+            for i in 0..model.scenario(&s).members {
+                pairs
+                    .entry((s.members[i].witness.0, s.family.delta.0))
+                    .or_insert_with(|| model.witness_holds(&s, i));
+            }
+        }
+        actions.clear();
+        model.actions(&s, &mut actions);
+        for &a in &actions {
+            let t = model.next_state(&s, a).expect("a successor");
+            if seen.insert(t) {
+                queue.push_back(t);
+            }
+        }
+    }
+    let reachable = pairs.len();
+    assert!(
+        pairs.values().any(|&h| h) && pairs.values().any(|&h| !h),
+        "the reachable states hold witnesses D agrees with and witnesses it contradicts"
+    );
+    // Every pair over the first two locations, the third untouched.
+    let mut probe = model.init_states()[0];
+    let none = Redo::default().0[0];
+    for masks in 0..(1u32 << (2 * VALUES)) {
+        for values in 0..(VALUES as u32 + 1).pow(2) {
+            let witness = [(masks & 0xF) as u8, (masks >> VALUES) as u8, 0];
+            let value = |k: u32| match k {
+                k if k == VALUES as u32 => none,
+                k => k as u8,
+            };
+            let delta = [
+                value(values % (VALUES as u32 + 1)),
+                value(values / (VALUES as u32 + 1)),
+                none,
+            ];
+            probe.members[0].witness = Seen(witness);
+            probe.family.delta = Redo(delta);
+            pairs
+                .entry((witness, delta))
+                .or_insert_with(|| model.witness_holds(&probe, 0));
+        }
+    }
+    for (&(witness, delta), &expected) in &pairs {
+        assert_eq!(
+            built.holds(Seen(witness), Redo(delta)),
+            expected,
+            "witness {:?} against D {:?}",
+            Seen(witness),
+            Redo(delta)
+        );
+    }
+    eprintln!(
+        "the built datum validation agrees with the model's on {reachable} reachable pairs and {} \
+         in all",
+        pairs.len()
     );
 }
 

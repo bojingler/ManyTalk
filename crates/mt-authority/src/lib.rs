@@ -194,6 +194,15 @@
 //! ([`tm::Delta::establish`] into [`tm::RetainedReads`]), the fold ([`tm::Tx::fold`]), and the
 //! bounds of F.6 with their exhaustion ([`tm::Conflict::Exhausted`]).
 //!
+//! Slice WS-T4.2 (ADR-020 C.3, D.2–D.3, J.3, F.6; §16.7.5–16.7.9) builds the candidate's half of
+//! the family TM (M6b): a candidate's view skips the delta and records the datum — the slot's
+//! word — of every read its frozen parent view, the parent's chain or the base answers in its
+//! witness log ([`tm::Tx::with_view`], which takes the member's [`tm::WitnessLog`]); the datum
+//! validation by the exact word ([`tm::witness_holds`], D.2 item 2), checked for a candidate's
+//! contribution by [`tm::validate_contribution`] and at a candidate's turn by
+//! [`tm::validate_promotion`] (J.3); and the witness's bound, a datum the log cannot take answering
+//! [`tm::Conflict::Exhausted`].
+//!
 //! Slice WS-A10.1 (ADR-020 I.1, I.3, I.5, I.7, D.3; §4.16.5–4.16.7, §20.13) makes transaction-local
 //! grants know their family: a grant's class carries its transaction's age
 //! ([`GrantClass::TransactionLocal`]), a context its transaction's
