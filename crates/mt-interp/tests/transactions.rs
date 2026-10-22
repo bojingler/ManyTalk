@@ -16,6 +16,13 @@
 //! through `sharedAt` and `sharedAtPut`, preempted inside their attempts by the reference
 //! executor, never meet a held orec (D.6: `wait_for_hold` asserts it in debug builds) and lose no
 //! update.
+//!
+//! Slice WS-T3.1's `atomicNested:` layers (ADR-020 B.2, G, F.5): a layer's label attached above
+//! the attempt's only while the process runs, reattached in order and merged into it; a layer's
+//! discard allocation-free under the guard, with nothing left for the collector to clear; an
+//! internal retry and a fatal end that drop open layers with the attempt, the outer boundary's
+//! reservation kept; a layer's unspent reservation reused by the next layer; and layers migrating
+//! between the parallel executor's workers with their chunks, under collector stress too.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -1339,6 +1346,311 @@ fn a_region_zero_exceptions_signal_context_is_buffered_for_the_commit() {
         0
     );
     assert_eq!(context_of(&s), committed, "an abort publishes nothing");
+    assert_eq!(s.heap.open_attempt(), None);
+    assert_eq!(s.collect(), 0);
+}
+
+// -------------------------------------------------------------------------------------------------
+// `atomicNested:` layers (ADR-020 B.2, G, F.5; slice WS-T3.1)
+// -------------------------------------------------------------------------------------------------
+
+/// The labels of the attempt in which `pid` waits — the attempt's id, then every open layer's,
+/// innermost last — with the layers' reservations.
+fn labels_of(s: &Session, pid: Pid) -> (Vec<AttemptId>, Vec<Oop>) {
+    s.sched
+        .with_process(pid, |p| {
+            p.attempt.as_ref().map(|a| {
+                let mut labels = vec![a.id];
+                labels.extend(a.layers.iter().map(|l| l.label));
+                (labels, a.layers.iter().map(|l| l.reserved).collect())
+            })
+        })
+        .flatten()
+        .expect("parked inside its attempt")
+}
+
+#[test]
+fn a_layers_label_is_attached_above_the_attempts_only_while_its_process_runs() {
+    // ADR-020 B.2, ADR-019 B.8 as amended: inside two layers that allocated, the process parks;
+    // the worker allocates for none of its three labels, each keeping its undecided chunks, and
+    // another process's allocations land in none of them. Released, the labels are attached
+    // again in order — the innermost layer's allocations go on into its own chunks —, the inner
+    // layer merges into the outer one, the outer into the attempt, the commit makes every chunk
+    // committed state, and the next collection clears nothing.
+    let mut s = Session::open(1);
+    let holder = s.admit(
+        "Transaction atomic: [ | a | a := (1 to: 100) collect: [ :i | Array new: 4 ]. \
+           Transaction atomicNested: [ | b | b := (1 to: 100) collect: [ :i | Array new: 4 ]. \
+             Transaction atomicNested: [ | c d | c := (1 to: 100) collect: [ :i | Array new: 4 ]. \
+               Checkpoint await: #inside. \
+               d := c , ((1 to: 100) collect: [ :i | Array new: 4 ]). \
+               a size + b size + d size ] ] ]",
+    );
+    assert!(matches!(s.run(holder), Run::Deadlock(_)));
+    let (labels, reserved) = labels_of(&s, holder);
+    assert_eq!(labels.len(), 3, "the attempt and two layers");
+    assert!(
+        reserved.iter().all(|r| r.is_reference()),
+        "each layer holds its reservation"
+    );
+    assert_eq!(s.heap.current_attempt(WorkerId(0)), None, "all detached");
+    let before: Vec<(usize, usize)> = labels.iter().map(|&l| s.chunks_of(l)).collect();
+    assert!(
+        before
+            .iter()
+            .all(|&(undecided, discarded)| undecided > 0 && discarded == 0),
+        "{before:?}"
+    );
+    assert_eq!(
+        s.int("((1 to: 500) collect: [ :i | Array new: 4 ]) size"),
+        500
+    );
+    let after: Vec<(usize, usize)> = labels.iter().map(|&l| s.chunks_of(l)).collect();
+    assert_eq!(after, before, "nothing allocated into the parked labels");
+    let go = s.admit("Checkpoint reach: #inside. 0");
+    assert_eq!(s.run(go), Run::Done(int(0)));
+    assert_eq!(s.run(holder), Run::Done(int(400)));
+    for &label in &labels {
+        assert_eq!(s.chunks_of(label), (0, 0), "committed state");
+    }
+    assert_eq!(s.heap.open_attempt(), None);
+    assert_eq!(s.heap.current_attempt(WorkerId(0)), None);
+    assert_eq!(s.collect(), 0);
+}
+
+#[test]
+fn a_layers_discard_allocates_nothing_and_leaves_nothing_for_the_collector_to_clear() {
+    // ADR-020 B.2 (§27.6.8, as ADR-019 B.7's rollback): a layer stores fresh objects into two
+    // thousand slots of an Array the enclosing attempt allocated and of an older one, writes
+    // shared cells, sets a process-local value, names the process and allocates, then fails; its
+    // discard replays its undo segment and truncates its logs inside a `NoAllocZone` (the debug
+    // guard panics on an allocation there), the enclosing attempt finds every slot at its value
+    // at the layer's entry and commits, and no collection clears a reference into the layer's
+    // discarded chunks. The same, smaller, under collector stress.
+    for (stress, n) in [(false, 2000usize), (true, 120)] {
+        let mut s = Session::open(3);
+        s.heap.set_gc_stress(stress);
+        assert_eq!(
+            s.int(&format!(
+                "| older cells local name ok | older := Array new: {n}. \
+                 cells := SharedStorage size: 16 initial: 0. local := ProcessLocal default: 0. \
+                 name := Processor activeProcess name. \
+                 ok := Transaction atomic: [ | fresh | fresh := Array new: {n}. \
+                   1 to: 16 do: [ :i | cells at: i put: 1 ]. \
+                   [ Transaction atomicNested: [ \
+                       1 to: {n} do: [ :i | fresh at: i put: (Array with: i). older at: i put: (Array with: i) ]. \
+                       1 to: 16 do: [ :i | cells at: i put: i + 100 ]. \
+                       local value: 1. Processor activeProcess name: 'inside'. 1 / 0 ] ] \
+                     on: ZeroDivide do: [ :e | nil ]. \
+                   (fresh allSatisfy: [ :x | x isNil ]) and: [ (older allSatisfy: [ :x | x isNil ]) \
+                     and: [ ((1 to: 16) allSatisfy: [ :i | (cells at: i) = 1 ]) \
+                     and: [ local value = 0 and: [ Processor activeProcess name = name ] ] ] ] ]. \
+                 (ok and: [ (1 to: 16) allSatisfy: [ :i | (cells at: i) = 1 ] ]) ifTrue: [ 1 ] ifFalse: [ 0 ]"
+            )),
+            1,
+            "stress {stress}"
+        );
+        s.heap.set_gc_stress(false);
+        assert_eq!(s.collect(), 0, "stress {stress}");
+        assert_eq!(s.heap.open_attempt(), None);
+    }
+}
+
+#[test]
+fn a_retry_drops_the_open_layers_and_keeps_the_outer_reservation() {
+    // ADR-020 F.5, B.2 (ADR-019 B.6): an internal retry with two layers open drops every frame
+    // above the attempt's boundary, rolls the attempt back with its layers — their labels
+    // detached and discarded, their reservations and spares gone with the record, nothing of the
+    // process referring to them — and keeps `Process.reserved_failure`, the outer boundary's, which
+    // the retry does not replace. Admitted, the next attempt enters the layers again and commits.
+    let mut s = Session::open(1);
+    let mut process = s.spawn(
+        "Transaction atomic: [ Transaction atomicNested: [ Transaction atomicNested: [ \
+           Checkpoint reach: #deep. (1 to: 50) collect: [ :i | Array new: 2 ]. 7 ] ] ]",
+    );
+    step_until(&mut s, &mut process, |p| {
+        p.attempt.as_ref().is_some_and(|a| a.layers.len() == 2)
+    });
+    let outer = process.reserved_failure;
+    assert!(outer.is_reference(), "the entry reserved");
+    let attempt = process.attempt.as_ref().expect("inside its attempt");
+    let labels: Vec<AttemptId> = std::iter::once(attempt.id)
+        .chain(attempt.layers.iter().map(|l| l.label))
+        .collect();
+    let layer_reservations: Vec<Oop> = attempt.layers.iter().map(|l| l.reserved).collect();
+    assert!(
+        layer_reservations
+            .iter()
+            .all(|r| r.is_reference() && *r != outer)
+    );
+    let boundary = process.live_index(attempt.boundary).expect("the boundary");
+    assert_eq!(
+        s.interp
+            .retry_attempt(&mut s.heap, &mut process, RetryWait::None),
+        Step::ModeSwitch
+    );
+    assert_eq!(
+        process.frames.len(),
+        boundary + 1,
+        "nothing above the boundary"
+    );
+    assert!(process.attempt.is_none() && process.txn.is_none());
+    assert_eq!(process.epoch, 0);
+    assert_eq!(process.reserved_failure, outer, "the outer boundary's own");
+    for &label in &labels {
+        assert_eq!(s.chunks_of(label).0, 0, "no undecided chunk of {label:?}");
+    }
+    let mut roots = Vec::new();
+    Roots::trace(&mut process, &mut |o| roots.push(*o));
+    assert!(
+        layer_reservations.iter().all(|r| !roots.contains(r)),
+        "no root keeps a dropped layer's reservation"
+    );
+    let pid = s.admit_process(process);
+    assert_eq!(s.run(pid), Run::Done(int(7)));
+    assert_eq!(
+        s.int("RuntimeDiagnostics checkpointTrace count: [ :e | e == #nestedEntered ]"),
+        4,
+        "the layers entered again"
+    );
+    assert_eq!(s.heap.open_attempt(), None);
+    assert_eq!(s.collect(), 0);
+}
+
+#[test]
+fn a_layers_unspent_reservation_is_the_next_layers() {
+    // ADR-020 F.5: an outermost layer's unspent reservation becomes the attempt's spare at its
+    // merge and the reservation of the next layer it enters, so the steady state allocates
+    // nothing at a layer's entry; a layer whose failure is reconstructed without exhaustion
+    // leaves its reservation unspent too.
+    let mut s = Session::open(1);
+    let holder = s.admit(
+        "Transaction atomic: [ \
+           Transaction atomicNested: [ Checkpoint await: #first. 1 ]. \
+           [ Transaction atomicNested: [ Checkpoint await: #second. 1 / 0 ] ] \
+             on: ZeroDivide do: [ :e | nil ]. \
+           Transaction atomicNested: [ Checkpoint await: #third. 3 ] ]",
+    );
+    let mut reservations = Vec::new();
+    for name in ["first", "second", "third"] {
+        assert!(matches!(s.run(holder), Run::Deadlock(_)), "{name}");
+        let (labels, reserved) = labels_of(&s, holder);
+        assert_eq!((labels.len(), reserved.len()), (2, 1), "{name}");
+        let spare = s
+            .sched
+            .with_process(holder, |p| p.attempt.as_ref().map(|a| a.nested_spare))
+            .flatten()
+            .expect("inside");
+        assert!(spare.is_null(), "the spare is the layer's now ({name})");
+        // Compared by identity hash, which a collection leaves as it was.
+        reservations.push(s.heap.ident_hash(reserved[0]));
+        let go = s.admit(&format!("Checkpoint reach: #{name}. 0"));
+        assert_eq!(s.run(go), Run::Done(int(0)));
+    }
+    assert_eq!(s.run(holder), Run::Done(int(3)));
+    assert!(
+        reservations.windows(2).all(|w| w[0] == w[1]),
+        "one reservation for the three layers: {reservations:?}"
+    );
+    assert_eq!(s.collect(), 0);
+}
+
+/// The fatal end of `fatal_end_rolls_back` inside layers, one merged and two open (ADR-020 B.2,
+/// F.5; ADR-019 B.7).
+fn fatal_end_inside_a_layer_rolls_back(s: &mut Session) {
+    let pid = s.admit(
+        "| arr | arr := (1 to: 64) collect: [ :i | Array new: 2 ]. \
+         Transaction atomic: [ arr at: 1 put: (Array new: 3). \
+           Transaction atomicNested: [ arr at: 2 put: (Array new: 3) ]. \
+           Transaction atomicNested: [ arr at: 3 put: (Array new: 3). \
+             Transaction atomicNested: [ (1 to: 300) collect: [ :i | Array new: 2 ]. \
+               Array new: (1 bitShift: 41) ] ] ]",
+    );
+    match s.run(pid) {
+        Run::Error(_) => {}
+        other => panic!("{other:?}\n{}", s.transcript.lock().unwrap()),
+    }
+    assert_eq!(
+        s.heap.open_attempt(),
+        None,
+        "no attempt and no layer outlives its process"
+    );
+    let undecided = s
+        .heap
+        .chunks()
+        .iter()
+        .filter(|c| c.attempt.is_some() && !c.discarded)
+        .count();
+    assert_eq!(
+        undecided, 0,
+        "every chunk of the attempt and its layers was discarded"
+    );
+    assert_eq!(s.collect(), 0);
+}
+
+#[test]
+fn a_fatal_end_inside_a_layer_is_rolled_back_under_both_executors() {
+    // ADR-020 B.2, F.5 (ADR-019 B.7): a process that ends fatally inside layers is rolled back
+    // by its settlement with them — under the reference executor and a four-worker parallel one.
+    let mut s = Session::open(1);
+    fatal_end_inside_a_layer_rolls_back(&mut s);
+    let (mut s, pool) = open_parallel(4);
+    fatal_end_inside_a_layer_rolls_back(&mut s);
+    drop(pool);
+}
+
+#[test]
+fn layers_migrate_between_workers_with_their_chunks() {
+    layers_across_workers(None);
+}
+
+#[test]
+fn layers_migrate_between_workers_under_collector_stress() {
+    layers_across_workers(Some(7));
+}
+
+/// ADR-020 B.2 and ADR-019 B.8 under the parallel executor: eight processes run transactions
+/// whose layers allocate and yield round after round — any worker may take a yielding process —,
+/// every third layer is discarded and every other transaction aborts; each process attaches its
+/// attempt's label and its open layers' in order wherever it runs, so the committed objects are
+/// whole, no chunk stays undecided and the final collection clears no reference into a discarded
+/// chunk.
+fn layers_across_workers(stress: Option<u32>) {
+    let (mut s, pool) = open_parallel(4);
+    if let Some(every) = stress {
+        s.heap.set_gc_stress_every(every);
+    }
+    let pids: Vec<(Pid, bool)> = (0..8)
+        .map(|k| {
+            let aborts = k % 2 == 1;
+            let source = format!(
+                "[ | kept | kept := Transaction atomic: [ | k | k := OrderedCollection new. \
+                   1 to: 12 do: [ :i | \
+                     [ Transaction atomicNested: [ \
+                         Transaction atomicNested: [ k add: ((1 to: 16) collect: [ :j | i ]). Processor yield ]. \
+                         Processor yield. i \\\\ 3 = 0 ifTrue: [ 1 / 0 ] ] ] \
+                       on: ZeroDivide do: [ :e | nil ]. \
+                     Processor yield ]. \
+                   {abort} k ]. \
+                   kept inject: 0 into: [ :sum :each | sum + (each inject: 0 into: [ :a :b | a + b ]) ] ] \
+                 on: Error do: [ :e | -1 ]",
+                abort = if aborts { "Error signal: 'abort'." } else { "" }
+            );
+            (s.admit(&source), aborts)
+        })
+        .collect();
+    for (pid, aborts) in pids {
+        let expected = if aborts { -1 } else { 16 * 48 };
+        let run = s.run(pid);
+        assert_eq!(
+            run,
+            Run::Done(Oop::small_integer(expected).unwrap()),
+            "{pid:?}\n{}",
+            s.transcript.lock().unwrap()
+        );
+    }
+    s.heap.set_gc_stress_every(0);
+    drop(pool);
     assert_eq!(s.heap.open_attempt(), None);
     assert_eq!(s.collect(), 0);
 }

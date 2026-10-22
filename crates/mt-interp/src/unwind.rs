@@ -20,6 +20,14 @@
 //! `#atomicAbortIntercepted` (`Interpreter::abort_boundary_crossing`). The boundary frame is
 //! stepped by `mt_interp::transactions`. The native frames' steps are generic over the access
 //! mode (ADR-019 C.1): their sends are the mode's.
+//!
+//! **The nested boundary** (ADR-020 B.2, G; §20.14; slice WS-T3.1): an `atomicNested:` layer's
+//! `NestedBoundary` frame is an abort boundary of the same kind while its layer is open — the
+//! innermost one, so the unwinder stops there first and hands it the transfer
+//! (`Interpreter::begin_nested_exit`), and handler search ends there by the same L.1 rule, an
+//! exception that crosses arriving at `#atomicAbortIntercepted` too (P). The frame merges the layer
+//! for every transfer whose target lies below it and discards it for a crossing or a cancellation,
+//! stepped by `mt_interp::transactions`.
 
 use mt_authority::{AccessFault, AccessMode};
 use mt_core::layout::{class_object, context, method_dictionary, well_known_classes};
@@ -119,13 +127,17 @@ impl Interpreter {
         {
             process.drop_frames_above(boundary);
             let transfer = mt_process::ExitTransfer::Pending(pending);
-            if matches!(
-                process.frames[boundary].kind,
-                FrameKind::Native(NativeKind::AtomicBoundary { .. })
-            ) {
-                self.begin_atomic_exit(process, boundary, transfer);
-            } else {
-                self.begin_scope_exit(process, boundary, transfer);
+            match process.frames[boundary].kind {
+                FrameKind::Native(NativeKind::AtomicBoundary { .. }) => {
+                    self.begin_atomic_exit(process, boundary, transfer);
+                }
+                // ADR-020 G.3–G.5 (WS-T3.1): an `atomicNested:` layer's boundary, the innermost
+                // abort boundary while its layer is open, merges the layer for a transfer whose
+                // target lies below it and discards it for a crossing or a cancellation.
+                FrameKind::Native(NativeKind::NestedBoundary { .. }) => {
+                    self.begin_nested_exit(process, boundary, transfer);
+                }
+                _ => self.begin_scope_exit(process, boundary, transfer),
             }
             return Step::Continue;
         }
@@ -310,12 +322,14 @@ impl Interpreter {
             // the safepoint, then the instruction below executes again. (ADR-020 J.3's turn wait
             // re-executes the same way once WS-F4.2 enters it.)
             NativeKind::ReExecute { .. } => self.step_re_execute(heap, process, index),
-            // ADR-020 A.2 (slice M6.0): a layer's and a member's boundary frames are declared and
-            // never pushed — `atomicNestedRun` fails into its body until WS-T3.1, no member exists
-            // before WS-F4.1 —, so one stepped is a broken stack.
-            NativeKind::NestedBoundary { .. } => Step::Error(VmError::Layout(
-                "a NestedBoundary frame before WS-T3.1 (ADR-020 A.2, B.2: no layer exists)",
-            )),
+            // ADR-020 B.2, G (WS-T3.1): an `atomicNested:` layer's boundary frame — its block
+            // returned, a hold at `#nestedEntered` released, or the layer's exit: the merge or the
+            // discard (`mt_interp::transactions`).
+            NativeKind::NestedBoundary { phase } => {
+                self.step_nested_boundary(heap, process, index, phase)
+            }
+            // ADR-020 A.2 (slice M6.0): a member's boundary frame is declared and never pushed —
+            // no member exists before WS-F4.1 —, so one stepped is a broken stack.
             NativeKind::ChildBoundary { .. } => Step::Error(VmError::Layout(
                 "a ChildBoundary frame before WS-F4.1 (ADR-020 A.2, B.3: no family member exists)",
             )),

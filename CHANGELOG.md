@@ -8,6 +8,9 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-T3.1 (2026-10-22): `Transaction atomicNested:` inside a transaction (ADR-020 B.2, G):
+  a layer merged on every valid exit and discarded, its failure reconstructed in the enclosing
+  transaction; F-34.3-219 to 223 run, 222's placement leg waiting for WS-X2.1.
 - WS-D6, round 1 (2026-10-22): the stage-6 plan (`conformance/stage6-plan.toml`, 51 rows, J.5's
   nine flagged `m6b`) and a test for every stage-6 row and every M6 leg of a stage-5 row, written
   as the specification demands and skipping with `needs <slices> (ADR-020 S)` until those slices

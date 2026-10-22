@@ -949,6 +949,19 @@ a commit, a discard or a label's ranges walk the label's own chunks; a relabel s
 first chunk for a nested label; and a debug assertion that a label is open on one worker at a time.
 Round 1 builds the rest (ADR-020 S).
 
+*Slice WS-T3.1 (2026-10-22)* built `Transaction atomicNested:`'s layers (ADR-020 B.2, G, F.5;
+§20.14): a layer is a segment of the invoking process's own attempt record — marks in its logs, a
+fresh label whose chunks lie above the enclosing label's on the worker, its entry checkpoint and
+its own reservation — under a `NestedBoundary` frame that the unwinder and the handler search stop
+at as at the attempt's boundary. Ownership splits in two inside layers: an object of any label of
+the record bypasses the TM, and only the innermost label's objects skip the undo log, so a layer's
+store into an older object is logged in its segment; the undo filter is cleared at every layer's
+entry and exit, the layer's shared writes shadow the enclosing ones in the redo buffer (WS-T4.1's
+`put_layered`), and quota charges coalesce above its mark only. A merge relabels the layer's
+chunks into the enclosing label and folds its redo layer; a discard replays and truncates its
+segments allocation-free, keeps its reads as its failure witness, and reconstructs its failure in
+the enclosing attempt; a retry or a fatal end drops open layers with the attempt.
+
 Closed children (§20) are nested attempts sharing the family's entry cut. A parent-local acceptor
 loop establishes outcomes in logical order by validating each child's reads against accepted
 predecessors; invalid candidates are discarded and re-executed with the same `Process`; failures

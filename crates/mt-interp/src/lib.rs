@@ -101,6 +101,11 @@
 //!   answered, [`ReservationSite`]; the reservation the reconstruction spends) and the session's
 //!   speculation window ([`World::speculation_window`], `--speculation-window`, 0 until WS-F4.2).
 //!   Nothing behaves differently: every structured operation still refuses inside an attempt.
+//! - **`atomicNested:` layers** (ADR-020 B.2, G, F.5; §20.14; slice WS-T3.1): `atomicNestedRun`
+//!   opens a layer of the running attempt above a `NestedBoundary` frame, which the unwinder and
+//!   the handler search stop at as at the attempt's boundary, and which merges the layer or
+//!   discards it, its failure reconstructed in the enclosing attempt ([`transactions`]); the
+//!   executor attaches the attempt's label and every open layer's in order.
 //!
 //! # Hosts
 //!

@@ -35,8 +35,9 @@
 //! # Slice M6.0 (ADR-020 A.6–A.7, O)
 //!
 //! - [`PRIMITIVES`] registers `atomicNestedRun` (`Transaction class >> privateAtomicNested:`),
-//!   `Transactional`, failing into its method body until WS-T3.1 builds the layer (G): outside a
-//!   transaction the body answers `self atomic: aBlock`, inside one it refuses.
+//!   `Transactional`; slice M6.0's row failed into its method body, and since WS-T3.1 it opens a
+//!   layer inside a transaction and is `atomicRun`'s entry outside one (G), the layer's
+//!   reservation secured by [`export::reserve_failure`] with `ReservationSite::NestedEntry`.
 //! - [`HOOKS`]' two new signatures (F.5): [`export::reserve_failure`] answers the reservation it
 //!   secured for the boundary its `mt_interp::ReservationSite` names instead of writing
 //!   `Process.reserved_failure` — `atomicRun`'s entry keeps it there as before —, and
@@ -90,8 +91,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Diagnostics,
         transactions::prim_attempts_snapshot,
     ),
-    // ADR-020 O, A.7 (slice M6.0): `Transaction atomicNested:`'s primitive, failing into its body
-    // until WS-T3.1.
+    // ADR-020 O, A.7 (slice M6.0): `Transaction atomicNested:`'s primitive — a layer of the
+    // attempt inside a transaction, `atomicRun`'s entry outside one (G; WS-T3.1).
     PrimitiveEntry::new(
         "atomicNestedRun",
         E::ProcessState,

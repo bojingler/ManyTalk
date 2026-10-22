@@ -40,10 +40,21 @@
 //! the witness log ([`Attempt::witness`]; D.3), the spare of an outermost layer
 //! ([`Attempt::nested_spare`]; F.5), the consumed cancellation request
 //! ([`Attempt::accepted_request`]; E.5) and a member's deferred returns
-//! ([`Attempt::deferred_returns`]; H.7), every one traced (M). Nothing sets them: no layer exists
-//! before WS-T3.1, no family before WS-F4.1, and `owns` keeps its M5 meaning until WS-T3.1 splits
-//! it into `owns` and `owns_innermost` (B.2). [`RetryWait::Pending`] is keyed by the pending
-//! count's [`PendingKey`] (I.5), a storage's as before.
+//! ([`Attempt::deferred_returns`]; H.7), every one traced (M). [`RetryWait::Pending`] is keyed by
+//! the pending count's [`PendingKey`] (I.5), a storage's as before.
+//!
+//! **Slice WS-T3.1 opens the layers** (ADR-020 B.2, F.5; §20.14), which `mt_interp::transactions`
+//! drives: [`Attempt::push_layer`] at `atomicNested:`'s entry, with the layer's
+//! [`Attempt::entry_marks`] and the undo filter cleared, and [`Attempt::pop_layer`] at its merge or
+//! discard, the filter cleared again; [`UndoLog::truncate`] drops a discarded layer's segment after
+//! its replay. **Two ownership predicates** replace M5's one: [`Attempt::owns`] — the object
+//! carries a label of the record or of an open layer — decides that an access bypasses the TM, and
+//! [`Attempt::owns_innermost`] — it carries the innermost open label — that a store needs no undo
+//! entry, so a layer's store into an object of an older label is logged in the layer's segment.
+//! [`QuotaCharges::charge`] coalesces only above the innermost layer's mark, so a discard credits
+//! back exactly the layer's charges ([`QuotaCharges::charges_above`]). A layer's unspent
+//! reservation becomes the spare of the layer enclosing it ([`Attempt::spare_slot`]). No family
+//! exists before WS-F4.1.
 //!
 //! **Allocation-free rollback** (B.7, §27.6.8): everything a rollback calls here —
 //! [`UndoLog::entries`], [`EntryCheckpoint::restore_into`], [`QuotaCharges::charges`] and the
@@ -239,6 +250,23 @@ impl UndoLog {
         self.filter = [None; UNDO_FILTER_WAYS];
     }
 
+    /// Forgets every unit the filter remembers, keeping the entries (ADR-020 B.2): at every
+    /// `atomicNested:` layer's entry, so a unit an enclosing layer — or the attempt below every
+    /// layer — logged is logged again in the layer's segment, whose replay then restores the
+    /// value the unit had at the layer's entry; and at every layer's exit. Allocation-free.
+    pub fn clear_filter(&mut self) {
+        self.filter = [None; UNDO_FILTER_WAYS];
+    }
+
+    /// A layer's discard (ADR-020 B.2): drops the entries from `len` on — the layer's segment,
+    /// which its caller replayed backwards first — and the filter, which may remember a unit only
+    /// a dropped entry logged: kept, it would let the enclosing layer's next write of that unit go
+    /// unlogged. Allocation-free; a `len` at or past the end drops no entry.
+    pub fn truncate(&mut self, len: usize) {
+        self.entries.truncate(len);
+        self.filter = [None; UNDO_FILTER_WAYS];
+    }
+
     /// Visits every oop the entries hold, and clears the filter, whose oops a collection does
     /// not relocate (ADR-019 C.2).
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
@@ -397,9 +425,18 @@ impl ChunkRanges {
 /// What an attempt's allocations charged to allocation-lease quotas (ADR-019 C.6): words per
 /// lease, credited back without allocating at a retry and an abort, so internal retries never
 /// wear a lease down (§16.1, §16.5).
+///
+/// **Layers** (ADR-020 B.2; slice WS-T3.1): a charge coalesces with an earlier one of its lease
+/// only above the **floor**, the innermost open `atomicNested:` layer's mark (`LayerMarks.quota`,
+/// which [`Attempt::push_layer`] and [`Attempt::pop_layer`] keep it at; 0 without a layer). A
+/// layer's charges therefore stay entries of their own, which a length mark can split: its discard
+/// credits back exactly them ([`charges_above`](Self::charges_above),
+/// [`truncate`](Self::truncate)), and a merge leaves them to the enclosing layer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QuotaCharges {
     charges: Vec<(LeaseIdx, u64)>,
+    /// The innermost open layer's mark: charges coalesce at or above it only.
+    floor: usize,
 }
 
 impl QuotaCharges {
@@ -407,6 +444,7 @@ impl QuotaCharges {
     pub const fn new() -> QuotaCharges {
         QuotaCharges {
             charges: Vec::new(),
+            floor: 0,
         }
     }
 
@@ -430,9 +468,12 @@ impl QuotaCharges {
     }
 
     /// Records that an allocation of the attempt charged `words` to the quota `lease` carries
-    /// (ADR-019 C.6): added to the lease's entry, a new entry for a lease charged first.
+    /// (ADR-019 C.6): added to the lease's entry, a new entry for a lease charged first — since
+    /// WS-T3.1 the lease's entry at or above the floor, the innermost open layer's mark (ADR-020
+    /// B.2), so a charge never joins an entry an enclosing layer or the attempt made.
     pub fn charge(&mut self, lease: LeaseIdx, words: u64) {
-        match self.charges.iter_mut().find(|(l, _)| *l == lease) {
+        let floor = self.floor.min(self.charges.len());
+        match self.charges[floor..].iter_mut().find(|(l, _)| *l == lease) {
             Some((_, charged)) => *charged += words,
             None => self.charges.push((lease, words)),
         }
@@ -443,18 +484,37 @@ impl QuotaCharges {
         self.charges.iter().copied()
     }
 
+    /// The `(lease, words)` charged from entry `mark` on — an `atomicNested:` layer's charges,
+    /// for the credit-back of its discard (ADR-020 B.2; allocation-free).
+    pub fn charges_above(&self, mark: usize) -> impl Iterator<Item = (LeaseIdx, u64)> + '_ {
+        self.charges[mark.min(self.charges.len())..].iter().copied()
+    }
+
+    /// Forgets the charges from entry `mark` on, once a layer's discard has credited them back
+    /// (ADR-020 B.2; allocation-free).
+    pub fn truncate(&mut self, mark: usize) {
+        self.charges.truncate(mark);
+    }
+
+    /// Sets the floor at or above which a charge coalesces: the innermost open layer's mark, 0
+    /// without a layer (ADR-020 B.2).
+    pub fn set_floor(&mut self, floor: usize) {
+        self.floor = floor;
+    }
+
     /// Forgets every charge (a commit keeps them, a credit-back has returned them).
     pub fn clear(&mut self) {
         self.charges.clear();
+        self.floor = 0;
     }
 }
 
 /// A nested layer's marks in the logs (ADR-019 B.3, B.11; ADR-020 A.2, B.2): where an
 /// `atomicNested:` layer's undo segment, redo layer, read-set portion, `afterCommit:`
 /// registrations, transaction-local grants and quota charges begin — the lengths of the record's
-/// logs at the layer's entry. A discard replays and truncates above them (the reads stay: a
-/// discarded layer's reads are its failure witness), a merge folds above them. Zero for an outer
-/// attempt; slice M6.0 extends the type, WS-T3.1 sets it.
+/// logs at the layer's entry ([`Attempt::entry_marks`]). A discard replays and truncates above
+/// them (the reads stay: a discarded layer's reads are its failure witness), a merge folds above
+/// them. Zero for an outer attempt; slice M6.0 extended the type, WS-T3.1 sets it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LayerMarks {
     /// The undo log's length at the layer's start.
@@ -479,8 +539,10 @@ pub struct LayerMarks {
 /// its boundary spends, and the unspent reservation of a layer it enclosed, reused by its next
 /// nested entry (F.5). Layers stack innermost last in [`Attempt::layers`]; a rollback that drops
 /// open layers without running their exits drops them with the record — their reservations and
-/// spares lie in chunks that the same rollback discards. Declared by slice M6.0; WS-T3.1 pushes
-/// and pops them.
+/// spares lie in chunks that the same rollback discards (from WS-X2.1; until then they are
+/// allocated outside any attempt, so they are merely unreachable). Declared by slice M6.0;
+/// WS-T3.1 pushes them ([`Attempt::push_layer`], `atomicNestedRun`'s entry) and pops them
+/// ([`Attempt::pop_layer`], the `NestedBoundary` frame's merge and discard).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layer {
     /// Where the layer begins in the record's logs.
@@ -623,9 +685,10 @@ pub struct Attempt {
     /// admitted the operation (ADR-020 B.3) —; `None` for an outer attempt.
     pub parent: Option<AttemptId>,
     /// The innermost open layer's marks (ADR-020 A.2: [`layers`](Self::layers)' last), zero
-    /// without a layer.
+    /// without a layer; [`push_layer`](Self::push_layer) and [`pop_layer`](Self::pop_layer) keep
+    /// it.
     pub marks: LayerMarks,
-    /// The open `atomicNested:` layers, innermost last (ADR-020 A.2, B.2); empty until WS-T3.1.
+    /// The open `atomicNested:` layers, innermost last (ADR-020 A.2, B.2; WS-T3.1).
     pub layers: Vec<Layer>,
     /// A family member's link to its family (ADR-020 B.3); `None` for an outer attempt, and
     /// until WS-F4.1.
@@ -721,14 +784,18 @@ impl Attempt {
         }
     }
 
-    /// Whether this attempt allocated `oop` (ADR-019 C.2, J.7): a range check against its chunks
-    /// — such an object is written in place and read plainly, with no undo, read-set or redo
-    /// entry, since a discard takes it away. Ranges read under another stamp are read again
-    /// first ([`ChunkRanges`]): a new chunk would be missing from them, and after a collection
-    /// they may even cover an older object, the semispaces taking turns, so neither a hit nor a
-    /// miss is trusted then. The answer is exact; an object allocated
+    /// Whether this attempt or one of its open `atomicNested:` layers allocated `oop` — whether
+    /// the object carries a label of the record (ADR-019 C.2, J.7; ADR-020 B.2, "Ownership inside
+    /// layers"): a range check against the attempt's chunks, then each open layer's. Such an
+    /// object is owner-only for the record wherever it lives, a shared region included: an access
+    /// to it **bypasses the TM** — read plainly and written in place, with no read-set or redo
+    /// entry. Whether a store into it needs an undo entry is
+    /// [`owns_innermost`](Self::owns_innermost)'s question. Ranges read under another stamp are
+    /// read again first ([`ChunkRanges`]): a new chunk would be missing from them, and after a
+    /// collection they may even cover an older object, the semispaces taking turns, so neither a
+    /// hit nor a miss is trusted then. The answer is exact; an object allocated
     /// `AllocRequest::outside_attempt` — an interned Symbol, an older frame's `Context` — is
-    /// older storage.
+    /// older storage. Without a layer it is M5's predicate, at M5's cost.
     pub fn owns(&mut self, heap: &Heap, oop: Oop) -> bool {
         if !oop.is_reference() {
             return false;
@@ -736,7 +803,100 @@ impl Attempt {
         if !self.chunks.is_current(heap) {
             self.chunks.refresh(heap, self.id);
         }
-        self.chunks.contains(oop)
+        self.chunks.contains(oop) || (!self.layers.is_empty() && self.owned_by_a_layer(heap, oop))
+    }
+
+    /// The layers' half of [`owns`](Self::owns): whether an open layer's label — its own chunks,
+    /// and those of the deeper layers merged into it — holds `oop`.
+    #[cold]
+    fn owned_by_a_layer(&mut self, heap: &Heap, oop: Oop) -> bool {
+        self.layers.iter_mut().any(|layer| {
+            if !layer.chunks.is_current(heap) {
+                layer.chunks.refresh(heap, layer.label);
+            }
+            layer.chunks.contains(oop)
+        })
+    }
+
+    /// Whether the innermost open label holds `oop` — the innermost `atomicNested:` layer's, or
+    /// the attempt's own without a layer (ADR-020 B.2, "Ownership inside layers"): then a store
+    /// into the object **needs no undo entry**, since the innermost discard takes the object away.
+    /// A store into an object of an older label — the attempt's, an enclosing layer's — is
+    /// undo-logged in the innermost layer's segment, replayed by its discard and kept, after its
+    /// merge, for the enclosing layer's. Completing construction storage asks it too, a header
+    /// rewrite having no undo entry (ADR-019 C.11). Ranges are read again under a new stamp as
+    /// [`owns`](Self::owns) reads them; without a layer it is [`owns`](Self::owns).
+    pub fn owns_innermost(&mut self, heap: &Heap, oop: Oop) -> bool {
+        if !oop.is_reference() {
+            return false;
+        }
+        let (chunks, label) = match self.layers.last_mut() {
+            Some(layer) => (&mut layer.chunks, layer.label),
+            None => (&mut self.chunks, self.id),
+        };
+        if !chunks.is_current(heap) {
+            chunks.refresh(heap, label);
+        }
+        chunks.contains(oop)
+    }
+
+    /// The innermost open label (ADR-020 B.2): the innermost layer's, or the attempt's id without
+    /// a layer — what the worker allocates for while the attempt runs, and `Process.epoch`.
+    pub fn innermost_label(&self) -> AttemptId {
+        self.layers.last().map_or(self.id, |layer| layer.label)
+    }
+
+    /// The marks a layer entered now would take (ADR-020 A.2, B.2): the current lengths of the
+    /// undo log, the redo buffer (`RedoBuffer::mark`), the read set, the `afterCommit:`
+    /// registrations, the transaction-local grants and the quota charges.
+    pub fn entry_marks(&self) -> LayerMarks {
+        let mark = |len: usize| u32::try_from(len).unwrap_or(u32::MAX);
+        LayerMarks {
+            undo: mark(self.undo.len()),
+            redo: self.redo.mark(),
+            reads: mark(self.reads.len()),
+            after_commit: mark(self.after_commit.len()),
+            grants: mark(self.local_grants.len()),
+            quota: mark(self.quota.len()),
+        }
+    }
+
+    /// Opens `layer` above the open ones (ADR-020 B.2; `atomicNestedRun`'s entry): its marks
+    /// become the record's [`marks`](Self::marks), the quota charges coalesce above its mark only,
+    /// and the undo log's filter is cleared, so a unit an enclosing layer logged is logged again
+    /// in this layer's segment. The caller opened the layer's label on the worker. Allocates only
+    /// to grow the layer stack (an entry is no rollback).
+    pub fn push_layer(&mut self, layer: Layer) {
+        self.marks = layer.marks;
+        self.quota.set_floor(layer.marks.quota as usize);
+        self.undo.clear_filter();
+        self.layers.push(layer);
+    }
+
+    /// Closes the innermost layer and answers it (ADR-020 B.2; the `NestedBoundary` frame's merge
+    /// and discard): the enclosing layer's marks become the record's again — zero once the
+    /// outermost layer closes —, the quota charges coalesce above them, and the undo log's filter
+    /// is cleared. What the layer's logs hold above its marks is the caller's to fold or to
+    /// replay and truncate first. Allocation-free.
+    pub fn pop_layer(&mut self) -> Option<Layer> {
+        let layer = self.layers.pop()?;
+        self.marks = self
+            .layers
+            .last()
+            .map_or(LayerMarks::default(), |l| l.marks);
+        self.quota.set_floor(self.marks.quota as usize);
+        self.undo.clear_filter();
+        Some(layer)
+    }
+
+    /// The slot that keeps the spare reservation a layer entered now would reuse (ADR-020 F.5):
+    /// the innermost layer's [`Layer::spare`], or [`nested_spare`](Self::nested_spare) when no
+    /// layer is open. A layer's unspent reservation goes there when the layer closes.
+    pub fn spare_slot(&mut self) -> &mut Oop {
+        match self.layers.last_mut() {
+            Some(layer) => &mut layer.spare,
+            None => &mut self.nested_spare,
+        }
     }
 
     /// Visits every oop the record holds (ADR-019 M; ADR-020 M): the undo entries' targets and
@@ -1153,5 +1313,234 @@ mod tests {
         );
         heap.end_attempt(WorkerId(0), id).unwrap();
         heap.discard_attempt(id).unwrap();
+    }
+
+    /// A layer of `label` with `marks`, as `atomicNestedRun`'s entry builds it.
+    fn layer(label: AttemptId, marks: LayerMarks) -> Layer {
+        Layer {
+            marks,
+            label,
+            chunks: ChunkRanges::new(),
+            boundary: boundary(),
+            checkpoint: EntryCheckpoint::default(),
+            reserved: Oop::NULL,
+            spare: Oop::NULL,
+        }
+    }
+
+    #[test]
+    fn the_two_predicates_tell_the_labels_of_the_record_and_its_layers_apart() {
+        // ADR-020 B.2, "Ownership inside layers" (WS-T3.1): `owns` recognises an object of any
+        // label of the record — the attempt's or an open layer's —, `owns_innermost` only the
+        // innermost label's; a merge's relabel moves the inner layer's objects to the enclosing
+        // label, whose ranges are read again (the relabel stamp, A.5); a collection moves
+        // everything and every range is read again; objects allocated before the attempt or
+        // outside it belong to no label.
+        use mt_core::{ClassIndex, WorkerId};
+        use mt_heap::{AllocRequest, HeapConfig, RootSet};
+        let w = WorkerId(0);
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 14,
+            max_words: 1 << 20,
+            ..HeapConfig::default()
+        });
+        let mut roots = RootSet::new();
+        let class = ClassIndex::new(1).unwrap();
+        let alloc = |heap: &mut Heap, roots: &mut RootSet, outside: bool| {
+            let mut request = AllocRequest::pointers(class, 3);
+            if outside {
+                request = request.outside_attempt();
+            }
+            let oop = heap.alloc(w, roots, request).unwrap();
+            roots.push(oop);
+            roots.len() - 1
+        };
+        let older = alloc(&mut heap, &mut roots, false);
+        let (outer, l1, l2) = (AttemptId(20), AttemptId(21), AttemptId(22));
+        heap.begin_attempt(w, outer);
+        let mut attempt =
+            Attempt::new(outer, boundary(), outer.0, 0, 0, EntryCheckpoint::default());
+        let a = alloc(&mut heap, &mut roots, false);
+        heap.begin_nested_attempt(w, l1);
+        attempt.push_layer(layer(l1, attempt.entry_marks()));
+        let b = alloc(&mut heap, &mut roots, false);
+        heap.begin_nested_attempt(w, l2);
+        attempt.push_layer(layer(l2, attempt.entry_marks()));
+        let c = alloc(&mut heap, &mut roots, false);
+        let outside = alloc(&mut heap, &mut roots, true);
+        assert_eq!(attempt.innermost_label(), l2);
+        for _ in 0..2 {
+            for (object, any, innermost) in [
+                (a, true, false),
+                (b, true, false),
+                (c, true, true),
+                (older, false, false),
+                (outside, false, false),
+            ] {
+                assert_eq!(attempt.owns(&heap, roots[object]), any, "owns {object}");
+                assert_eq!(
+                    attempt.owns_innermost(&heap, roots[object]),
+                    innermost,
+                    "owns_innermost {object}"
+                );
+            }
+            heap.collect(&mut [&mut roots]);
+        }
+        assert!(!attempt.owns(&heap, int(3)) && !attempt.owns_innermost(&heap, int(3)));
+        // The merge of l2 into l1: detached, relabelled; l1's objects are the innermost now.
+        heap.end_attempt(w, l2).unwrap();
+        assert!(
+            heap.commit_attempt(l2, Some(l1))
+                .is_ok_and(|moved| moved >= 1)
+        );
+        let merged = attempt.pop_layer().expect("l2");
+        assert_eq!(merged.label, l2);
+        assert_eq!(attempt.innermost_label(), l1);
+        assert!(
+            attempt.owns_innermost(&heap, roots[c]),
+            "relabelled into l1"
+        );
+        assert!(attempt.owns_innermost(&heap, roots[b]));
+        assert!(!attempt.owns_innermost(&heap, roots[a]));
+        // The discard of l1: its objects (b, and c merged into it) belong to no label any more;
+        // without a layer both predicates are the attempt's own.
+        heap.end_attempt(w, l1).unwrap();
+        heap.discard_attempt(l1).unwrap();
+        attempt.pop_layer().expect("l1");
+        assert_eq!(attempt.innermost_label(), outer);
+        assert!(attempt.owns(&heap, roots[a]) && attempt.owns_innermost(&heap, roots[a]));
+        assert!(!attempt.owns(&heap, roots[older]));
+        assert!(attempt.pop_layer().is_none());
+        heap.end_attempt(w, outer).unwrap();
+        heap.discard_attempt(outer).unwrap();
+    }
+
+    #[test]
+    fn layers_keep_their_marks_their_quota_and_their_filter() {
+        // ADR-020 B.2 (WS-T3.1): a layer's marks become the record's while it is the innermost;
+        // quota charges coalesce only above the innermost layer's mark, so its discard credits
+        // back exactly its own and a merge leaves them to the enclosing layer; the undo filter is
+        // cleared at the layer's entry — a unit the attempt logged is logged again — and at its
+        // exit and by a truncation, so the enclosing layer logs a unit again whose only entry the
+        // discard dropped.
+        let (one, two) = (LeaseIdx::new(1, 0), LeaseIdx::new(2, 0));
+        let mut attempt = Attempt::new(
+            AttemptId(30),
+            boundary(),
+            30,
+            0,
+            0,
+            EntryCheckpoint::default(),
+        );
+        let unit = Location::Slot {
+            object: int(10),
+            slot: 1,
+        };
+        assert!(attempt.undo.log(unit, Undone::Oop(int(1)), 7));
+        attempt.quota.charge(one, 10);
+        attempt.after_commit.push(int(2));
+        let marks = attempt.entry_marks();
+        assert_eq!(
+            marks,
+            LayerMarks {
+                undo: 1,
+                redo: 0,
+                reads: 0,
+                after_commit: 1,
+                grants: 0,
+                quota: 1
+            }
+        );
+        attempt.push_layer(layer(AttemptId(31), marks));
+        assert_eq!(attempt.marks, marks);
+        assert!(
+            attempt.undo.log(unit, Undone::Oop(int(4)), 7),
+            "logged again in the layer's segment"
+        );
+        attempt.quota.charge(one, 5);
+        attempt.quota.charge(two, 1);
+        attempt.quota.charge(one, 3);
+        assert_eq!(
+            attempt.quota.charges().collect::<Vec<_>>(),
+            [(one, 10), (one, 8), (two, 1)],
+            "the layer's charges stay entries of their own"
+        );
+        assert_eq!(
+            attempt
+                .quota
+                .charges_above(marks.quota as usize)
+                .collect::<Vec<_>>(),
+            [(one, 8), (two, 1)]
+        );
+        // A nested layer, then its discard: its segment truncated, its charges dropped.
+        let inner = attempt.entry_marks();
+        attempt.push_layer(layer(AttemptId(32), inner));
+        attempt.quota.charge(two, 6);
+        let other = Location::Slot {
+            object: int(11),
+            slot: 0,
+        };
+        assert!(attempt.undo.log(other, Undone::Oop(int(5)), 9));
+        {
+            let _zone = mt_core::no_alloc::NoAllocZone::enter();
+            attempt.undo.truncate(inner.undo as usize);
+            attempt.quota.truncate(inner.quota as usize);
+            assert_eq!(attempt.pop_layer().map(|l| l.label), Some(AttemptId(32)));
+        }
+        assert_eq!(attempt.marks, marks, "the enclosing layer's marks again");
+        assert!(
+            attempt.undo.log(other, Undone::Oop(int(5)), 9),
+            "the dropped entry's unit is logged again"
+        );
+        attempt.quota.charge(two, 2);
+        assert_eq!(
+            attempt.quota.charges().collect::<Vec<_>>(),
+            [(one, 10), (one, 8), (two, 3)],
+            "coalesced above the enclosing layer's mark again"
+        );
+        // The outermost layer's merge: its charges stay, and coalesce with the attempt's from now
+        // on; the marks are zero again.
+        assert!(attempt.pop_layer().is_some());
+        assert_eq!(attempt.marks, LayerMarks::default());
+        attempt.quota.charge(one, 1);
+        assert_eq!(
+            attempt.quota.charges().collect::<Vec<_>>(),
+            [(one, 11), (one, 8), (two, 3)]
+        );
+        assert_eq!(attempt.quota.charged(one), 19);
+        attempt.quota.clear();
+        attempt.quota.charge(one, 1);
+        assert_eq!(attempt.quota.len(), 1);
+    }
+
+    #[test]
+    fn a_layers_unspent_reservation_is_kept_by_the_layer_enclosing_it() {
+        // ADR-020 F.5: the spare a layer entered now would reuse lies in the innermost layer, or
+        // in the attempt for an outermost layer; the layers' reservations and spares and the
+        // attempt's spare are roots (M).
+        let mut attempt = Attempt::new(
+            AttemptId(40),
+            boundary(),
+            40,
+            0,
+            0,
+            EntryCheckpoint::default(),
+        );
+        *attempt.spare_slot() = int(1);
+        assert_eq!(attempt.nested_spare, int(1));
+        let marks = attempt.entry_marks();
+        attempt.push_layer(Layer {
+            reserved: int(2),
+            ..layer(AttemptId(41), marks)
+        });
+        *attempt.spare_slot() = int(3);
+        assert_eq!(attempt.layers[0].spare, int(3));
+        assert_eq!(attempt.nested_spare, int(1));
+        let mut seen = Vec::new();
+        attempt.trace(&mut |o| seen.push(*o));
+        assert_eq!(seen, [int(2), int(3), int(1)]);
+        let closed = attempt.pop_layer().expect("the layer");
+        *attempt.spare_slot() = closed.reserved;
+        assert_eq!(attempt.nested_spare, int(2));
     }
 }

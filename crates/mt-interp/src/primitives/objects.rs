@@ -1189,8 +1189,11 @@ pub const COMPLETION_OF_OLDER_STORAGE: &str = "completing construction storage o
 /// construction storage the attempt allocated itself completes, in place, as value construction
 /// does (J.7; a discard takes the value away). Older construction storage is refused before effect
 /// with `TransactionEffectError`: an abort would leave it completed, a change of application state
-/// by a discarded attempt (§16.1). A completed value and an immediate answer themselves as
-/// outside; everything else is [`value_complete`]'s.
+/// by a discarded attempt (§16.1). Inside an `atomicNested:` layer "the attempt" is the innermost
+/// layer (ADR-020 B.2; WS-T3.1, `Attempt::owns_innermost`): construction storage the attempt or an
+/// enclosing layer allocated is older storage for the layer, whose discard could not undo its
+/// completion (§20.4). A completed value and an immediate answer themselves as outside; everything
+/// else is [`value_complete`]'s.
 pub fn value_complete_in_attempt(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1202,7 +1205,7 @@ pub fn value_complete_in_attempt(
         && heap.branch(receiver) == Branch::Value
         && !heap.is_completed(receiver)
         && let Some(attempt) = process.attempt.as_deref_mut()
-        && !attempt.owns(heap, receiver)
+        && !attempt.owns_innermost(heap, receiver)
     {
         return Ok(fault(
             interp,

@@ -1036,7 +1036,11 @@ order and a transaction without layers unchanged, for WS-T3.1 to build on. WS-D6
 and wrote every row's test — 61 SUnit tests, the new packages `Conformance-ClosedChildren` and
 `Conformance-TransactionLocal` among them, and F-34.3-059's Rust companion — each skipping with the
 slices of ADR-020 S it waits for, so that 46 of the 50 live rows are `planned` and every stream
-removes one line per test when it merges.
+removes one line per test when it merges. Slice WS-T3.1 (2026-10-22) built `atomicNested:`'s
+layers over that redo — a layer of the attempt with its own label, marks, checkpoint and
+reservation, merged on every valid exit, discarded allocation-free with its failure reconstructed
+in the enclosing attempt, the two ownership predicates and the quota marks of B.2 — and removed the
+skips of F-34.3-219 to 223, which pass under both executors but for 222's placement leg (WS-X2.1).
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 
