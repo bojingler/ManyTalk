@@ -3805,13 +3805,15 @@ Departures from C, D, E, H, J and K:
 **Tests.**
 - Unskipped: F-34.3-003, 058, 064, 078, 138, 139 (2) and R-20.11-01 (2), in
   `ConformanceOrderedEstablishmentTest` and `ConformanceWitnessTest`.
-- New: `TransactionalCollectionTest` — members ahead of their turn, every completion order of three
-  members (R.4), a candidate waiting at a preceding position's grant and re-reading after its
-  promotion, a candidate's denial by a later position's grant holding, a valid and an invalid
-  promotion, a spinning candidate restarted, a candidate's doom found by the poll, forty members
-  whose candidates wait for their turn at their nested admissions holding no worker; unit tests of
-  the ledger's window (`scopes.rs`), the barrier's turn verdict (`barrier.rs`) and the turn flags
-  and the pass (`families.rs`). `tx_families`' executor leg runs under windows 0 and 16.
+- New: ten `TransactionalCollectionTest` tests — members ahead of their turn, every completion
+  order of three members (R.4), a candidate waiting at a preceding position's grant and
+  re-executing its access after its promotion (a primitive's access, and an instance-variable
+  bytecode's under its `ReExecute` frame, with the fixture `TransactionalBoxFixture`), a
+  candidate's denial by a later position's grant holding, a valid and an invalid promotion, a
+  spinning candidate restarted, a candidate's doom found by the poll, forty members whose
+  candidates wait for their turn at their nested admissions holding no worker; unit tests of the
+  ledger's window (`scopes.rs`), the barrier's turn verdict (`barrier.rs`) and the turn flags and
+  the pass (`families.rs`). `tx_families`' executor leg runs under windows 0 and 16.
 
 **Verification.** COUNTS
 

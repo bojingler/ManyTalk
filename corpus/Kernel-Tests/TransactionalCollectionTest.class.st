@@ -364,6 +364,36 @@ TransactionalCollectionTest class >> grantedMembersIn: aRole count: anInteger re
 ]
 
 { #category : #tasks }
+TransactionalCollectionTest class >> boxedMembersIn: aRole out: anOut [
+	"In a task named aRole, the manager of a fresh shared region holding two boxes
+	(TransactionalBoxFixture), each registered as a subregion of its own and lent to one position
+	(BorrowRequest exclusiveEach:). C0 is held at #c0HeldTCB, then stores 7 into its box — an
+	instance-variable store under its grant —; C1 notes its start and reads C0's box with an
+	instance-variable load, a bytecode access that C0's grant, a preceding position's, excludes.
+	The answers and C0's box's contents after the commit go into anOut."
+	| shared boxes footprints answers |
+	Processor activeProcess name: aRole.
+	shared := SharedRegion create.
+	boxes := shared allocateDuring: [ Array with: TransactionalBoxFixture new with: TransactionalBoxFixture new ].
+	footprints := (boxes collect: [ :box | shared registerSubregionContaining: { box } ]) asArray.
+	answers := Transaction atomic: [
+		(#(1 2)
+			parallelCollect: [ :position |
+				TransactionalCollectionTest nameAndNoteAt: position - 1.
+				TransactionalCollectionTest note: 'started C' , (position - 1) printString.
+				position = 1
+					ifTrue: [
+						Checkpoint reach: #c0HeldTCB.
+						(boxes at: 1) contents: 7.
+						#written ]
+					ifFalse: [ (boxes at: 1) contents ] ]
+			under: (BorrowRequest exclusiveEach: footprints)) asArray ].
+	answers doWithIndex: [ :each :k | anOut at: k put: each ].
+	anOut at: 3 put: (boxes at: 1) contents.
+	^ #done
+]
+
+{ #category : #tasks }
 TransactionalCollectionTest class >> promotionReading: aCell early: aBoolean out: anOut [
 	"In a task named 'ownerTCP': C0 is held at #c0HeldTCP, then writes 5 into aCell. C1 notes its
 	start; it reads aCell before (aBoolean, its read noted) or after #c1HeldTCP, where it is held
@@ -485,6 +515,39 @@ TransactionalCollectionTest >> testACandidateWaitsForItsTurnAtAPrecedingPosition
 		self waitUntil: 'C1' waitsOn: #turn.
 		seen := RuntimeDiagnostics attempts detect: [ :each | (each at: 2) = 'C1' ] ifNone: [ nil ].
 		Checkpoint reach: #lookedTCJ.
+		self assert: #done equals: task observation value ].
+	self assert: #(#written 7 7) equals: { out at: 1. out at: 2. out at: 3 }.
+	self assert: seen notNil.
+	self assert: { #candidate. #awaitingTurn } equals: { seen at: 13. seen at: 14 }.
+	self assert: 1 equals: (self arrivalsAt: #'started C1').
+	self assert: 1 equals: (self arrivalsAt: #childPromoted).
+	self assert: 0 equals: (self arrivalsAt: #childInvalidated)
+]
+
+{ #category : #'tests - candidates' }
+TransactionalCollectionTest >> testACandidatesInstanceVariableAccessWaitsForItsTurn [
+	"ADR-020 J.3, D.3 (slice WS-F4.2; the bytecode leg): two boxes of a shared region, each a
+	subregion lent to one position. C0 is held until the test has seen C1 waiting: C1, a
+	candidate, loads the instance variable of C0's box — the bytecode loop's own access, no
+	primitive in between — and the barrier's slow path, finding C0's grant, a preceding
+	position's, answers Denied::Turn: the instruction parks under a ReExecute frame for C1's turn,
+	its record #awaitingTurn, instead of OwnershipError. Released, C0 stores 7 and is established;
+	C1 is promoted, and the frame executes the load again under the authority then applicable,
+	reading C0's 7. C1 ran once, nothing was invalidated, and the commit publishes the store."
+	| out script var seen |
+	RuntimeDiagnostics speculationWindow = 0 ifTrue: [
+		^ self skip: 'needs a speculation window of at least 1 (ADR-020 J.2)' ].
+	out := SharedStorage size: 3 initial: nil.
+	script := ScheduleScript named: #candidateAtABoxTCB.
+	script checkpoint: #c0HeldTCB for: 'C0' occurrence: 1.
+	script checkpoint: #lookedTCB.
+	script order: #lookedTCB before: #c0HeldTCB.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [ TransactionalCollectionTest boxedMembersIn: 'ownerTCB' out: out ].
+		self waitUntil: 'C1' waitsOn: #turn.
+		seen := RuntimeDiagnostics attempts detect: [ :each | (each at: 2) = 'C1' ] ifNone: [ nil ].
+		Checkpoint reach: #lookedTCB.
 		self assert: #done equals: task observation value ].
 	self assert: #(#written 7 7) equals: { out at: 1. out at: 2. out at: 3 }.
 	self assert: seen notNil.

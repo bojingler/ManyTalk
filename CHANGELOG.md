@@ -40,12 +40,14 @@ once 0.1.0 is cut at milestone M7.
     window.
   - Rows: the tests of F-34.3-003, 058, 064, 078, 138, 139 (2) and R-20.11-01 (2) run, each
     skipping under a window too small for its order (`skipUnlessAhead:`).
-  - New tests: eight in `TransactionalCollectionTest` (members ahead of their turn, every
-    completion order of three members, a candidate waiting at a preceding position's grant and one
-    whose denial by a later position's grant holds, a valid and an invalid promotion, a spinning
-    candidate restarted, a candidate's doom found by the poll, candidates waiting for their turn
-    holding no worker); unit tests of the ledger's window, the barrier's turn verdict and the
-    family's turn flags. `tx_families`' executor leg runs under windows 0 and 16.
+  - New tests: ten in `TransactionalCollectionTest` (members ahead of their turn, every
+    completion order of three members, a candidate waiting at a preceding position's grant — by a
+    primitive's access and by an instance-variable bytecode, with the fixture
+    `TransactionalBoxFixture` — and one whose denial by a later position's grant holds, a valid
+    and an invalid promotion, a spinning candidate restarted, a candidate's doom found by the poll,
+    candidates waiting for their turn holding no worker); unit tests of the ledger's window, the
+    barrier's turn verdict and the family's turn flags. `tx_families`' executor leg runs under
+    windows 0 and 16.
 
 - Slice WS-T4.2 (2026-10-22): the candidate's view and its witness at the TM level (ADR-020 C.3,
   D.2–D.3, J.3, F.6; §16.7.5–16.7.9), M6's second round-2 slice (M6b). Members still run one at a

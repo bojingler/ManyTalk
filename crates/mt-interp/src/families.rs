@@ -1457,6 +1457,24 @@ impl Interpreter {
     /// started — always under a window of 0 — nothing is passed, and the operation simply
     /// settles, as in M6a.
     fn pass_unstarted(&mut self, scope: ScopeIdx, family: &Arc<TxFamily>, position: u32) -> bool {
+        // Only the window's positions past the frontier can have started — a position is ready
+        // once it lies within the window, and the frontier only grows —, so a window of 0 never
+        // passes, and the slot lock alone answers the common case, a slot that is not unstarted.
+        let started_later = |slots: &[Slot]| {
+            slots
+                .iter()
+                .skip(position as usize + 1)
+                .take(family.window as usize)
+                .any(|slot| !matches!(slot, Slot::Unstarted))
+        };
+        {
+            let slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
+            if !matches!(slots.get(position as usize), Some(Slot::Unstarted))
+                || !started_later(&slots)
+            {
+                return false;
+            }
+        }
         let settled = self
             .ledger
             .with_scope(scope, |r| {
@@ -1469,10 +1487,7 @@ impl Interpreter {
         }
         {
             let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
-            let later = slots
-                .iter()
-                .skip(position as usize + 1)
-                .any(|slot| !matches!(slot, Slot::Unstarted));
+            let later = started_later(&slots);
             match slots.get_mut(position as usize) {
                 Some(slot) if later && matches!(slot, Slot::Unstarted) => {
                     *slot = Slot::Established(MemberOutcome::Cancelled);
@@ -2349,8 +2364,17 @@ mod tests {
     }
 
     /// An outer attempt's process, the owner of a transactional collection of `positions`
-    /// positions whose family it founds over an empty frozen view.
+    /// positions whose family it founds over an empty frozen view, under M6a's window of 0.
     fn owner(interp: &mut Interpreter, positions: u32) -> (Process, ScopeIdx, Arc<TxFamily>) {
+        owner_under(interp, positions, 0)
+    }
+
+    /// [`owner`] under the speculation window `window` (ADR-020 J.2).
+    fn owner_under(
+        interp: &mut Interpreter,
+        positions: u32,
+        window: u32,
+    ) -> (Process, ScopeIdx, Arc<TxFamily>) {
         let ledger = Arc::clone(&interp.ledger);
         let mut reservation = ledger
             .reserve(Plan {
@@ -2382,7 +2406,10 @@ mod tests {
             },
         );
         drop(reservation);
-        assert_eq!(ledger.make_transactional(scope, Oop::NULL, 0), Some(0));
+        assert_eq!(
+            ledger.make_transactional(scope, Oop::NULL, window),
+            Some(window)
+        );
         let mut parent = Process::new(
             1,
             Oop::NULL,
@@ -2405,7 +2432,7 @@ mod tests {
             EntryCheckpoint::default(),
         )));
         parent.txn = Some(id);
-        interp.found_family(&mut parent, scope, positions, 0, FrozenView::new());
+        interp.found_family(&mut parent, scope, positions, window, FrozenView::new());
         let family = parent.attempt.as_ref().unwrap().operation.clone().unwrap();
         (parent, scope, family)
     }
@@ -2530,14 +2557,15 @@ mod tests {
         // under the slot lock; the owner sets the turn flag of the frontier's running candidate
         // only, and a re-execution clears a stale flag. A position the derived decision settled
         // without running is passed at the frontier only once a later member has started — its
-        // contribution must not wait behind it —, never while none has (M6a's settlement).
+        // contribution must not wait behind it —, never while none has (M6a's settlement), and
+        // never under a window of 0, which lets no later member start.
         let heap = Heap::new(HeapConfig {
             initial_words: 1 << 12,
             max_words: 1 << 16,
             ..HeapConfig::default()
         });
         let mut interp = Interpreter::new(&heap);
-        let (_parent, scope, family) = owner(&mut interp, 3);
+        let (_parent, scope, family) = owner_under(&mut interp, 3, 2);
         assert_eq!(start_running(&family, 0), MemberMode::Head);
         assert_eq!(start_running(&family, 1), MemberMode::Candidate);
         assert_eq!(start_running(&family, 2), MemberMode::Candidate);
