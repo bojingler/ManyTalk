@@ -2039,8 +2039,24 @@ round 2's WS-T4.2 and WS-F4.2. The Rust companion records its skip through the a
 | `WS-F4.1, WS-X2.1` | 2 | F-34.3-103, C-6-006 — removed by WS-X2.1, under which both pass in both executors |
 | `WS-F4.1, WS-A10.2` | 19 | F-34.3-025, 080 to 089, 091, 102, 105, 135, R-34.3-01 (2), R-20.13.2-01; the M6 leg of F-34.3-090 — removed by WS-A10.2, under which all 19 pass in both executors, F-34.3-084 and 105 asserting the error their constructions meet (ADR-020 R.2) |
 | `WS-F4.1, WS-A10.2, WS-X2.1` | 1 | the member's exhaustion leg of F-34.3-184 and X-27.6.10-03 — removed by WS-A10.2, which merged after WS-X2.1; it passes in the fault-injection build under both executors |
-| `WS-T4.2, WS-F4.2` | 8 | F-34.3-003, 058, 064, 138, 139 (2), R-20.11-01 (2) |
-| `WS-A10.2, WS-T4.2, WS-F4.2` | 1 | F-34.3-078 |
+| `WS-T4.2, WS-F4.2` | 8 | F-34.3-003, 058, 064, 138, 139 (2), R-20.11-01 (2) — removed by WS-F4.2, under which all eight pass in both executors |
+| `WS-A10.2, WS-T4.2, WS-F4.2` | 1 | F-34.3-078 — removed by WS-F4.2, under which it passes in both executors |
+
+**Running members ahead** (WS-F4.2, 2026-10-22; ADR-020 J.2, K.2). An M6b row's order needs
+members executed before their predecessors' establishment: its script holds C0 at a checkpoint it
+reaches after its naming until each later member it needs has arrived where the order needs it —
+at `#childCompleted`, or at a note it passes before a hold of its own (`#c3Started139`,
+`#c2Started2011`), so that it has started ahead as a candidate whatever the seed or the executor.
+`ConformanceClosedChildCase >> skipUnlessAhead:` skips the test when the session's window
+(`RuntimeDiagnostics speculationWindow`, `manytalk --speculation-window`) is smaller than the
+number of members the order runs ahead — 1 for F-34.3-003, 058 and the stale-failure order of
+R-20.11-01, 2 for 064, 138 and the contrasting order, 3 for 078 and both orders of 139 —, so the
+rows run under the default window, 16, and skip under 0, M6a's serial readiness. Two orders compare
+with an event the establishment's step takes before its last effect, the owner's arrival at
+`#childEstablished`, since a member that step wakes may pass its own note first under the parallel
+executor: F-34.3-078's writer writes after the third `#leaseReturned` (C2's grant returning), and
+the contrasting order's C2 is cancelled after the first `#childEstablished` (C0's, at which C1's
+turn came).
 
 **The examples** (WS-C7.1, 2026-10-22). `Examples-ProgrammingModel` gains examples 4
 (`Example04TransactionDiscardsInsertedNode`, 2 tests), 15 (`Example15TransactionalRollback`, the

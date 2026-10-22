@@ -13,7 +13,8 @@
 //!   read set frozen into the family (P and R_P, `tm::FrozenRedo::freeze`), the family's `rv` the
 //!   parent's, the transaction's `TxRoot` created at its first family, the family held by the
 //!   parent's `Attempt::operation` and by the world for the drivers (`Interpreter::found_family`);
-//!   the scope record `transactional`, its readiness serial (`Ledger::make_transactional`). The
+//!   the scope record `transactional`, its readiness serial (`Ledger::make_transactional`; the
+//!   window's since WS-F4.2). The
 //!   plan's grants are transaction-local grants of the transaction held by the invocations
 //!   (H.2, I; slice WS-A10.2, `plans`' module documentation), returned by the owner at each
 //!   member's establishment, the operation's own at its end, an abandoned operation's once every
@@ -24,8 +25,9 @@
 //!   `Process` object (no allocation), pushes a `NativeKind::ChildBoundary` frame below the corpus
 //!   entry and begins the member's record (`Interpreter::begin_member`): a fresh label, the
 //!   transaction's age, the parent's label, the family's `rv` and the parent's code epoch, the
-//!   member's own `EntryCheckpoint`, its `MemberLink` (every member a head: window 0). Its reads go
-//!   through the family's view (`transactions::tx`), its label opens with a nested first chunk.
+//!   member's own `EntryCheckpoint`, its `MemberLink` (every member a head under M6a's window of
+//!   0; the head or a candidate since WS-F4.2, below). Its reads go through the family's view
+//!   (`transactions::tx`), its label opens with a nested first chunk.
 //! - **Completion and hand-in** (D.1, F.1–F.3, B.4): the callback's value — validated for its
 //!   recipient (ADR-018 F.4), the verdict a witness entry —, an exception crossing the boundary —
 //!   encoded in the member's view by `TxHooks::export` (under its report label since WS-X2.1) —,
@@ -68,7 +70,45 @@
 //! under exhaustion its aggregate entry carries the minimal record (F.6), and a read of its export
 //! past its read set's bound hands in an exhaustion.
 //!
-//! WS-F4.2 adds the window and the candidates (M6b, J).
+//! # What slice WS-F4.2 adds: the window, candidates and promotion (M6b; ADR-020 J.2–J.5, C.3, D.2, E.3, H.6, K)
+//!
+//! - **The window** (J.2, K.4): position *q* is ready once *q* ≤ frontier + W and its operands
+//!   are established results — `--speculation-window N`, default
+//!   [`crate::DEFAULT_SPECULATION_WINDOW`] (16, the drivers' claim chunk), 0 M6a's serial
+//!   readiness, and 0 for an operation a sequential lending chains, whose members stay heads (H.5)
+//!   — kept by the ledger (`Ledger::make_transactional`, `Ledger::establish_position`), which hands
+//!   the ready positions to the drivers lowest first; an establishment that brings positions into
+//!   the window requests drivers for them outside every lock (`Interpreter::request_family_drivers`).
+//! - **Candidates** (C.3, D.5): a member starts as the head when every predecessor is established
+//!   and as a **candidate** otherwise, its mode decided and published in its slot under the slot
+//!   lock (`start_running`), fixed until its promotion. A candidate reads its own redo, P, the
+//!   parent's chain and the base — never D — recording a datum of every read its view answers
+//!   (WS-T4.2's `tm::Tx::with_view`), keeps its `rv` private, completes, hands in and waits on
+//!   `#turn` as a head does; its contribution is validated with D.2's item 2 too, and a failed one
+//!   re-executes as the head (E.1–E.2). Its failure derives no cancellation before its
+//!   establishment, and a completed candidate keeps its own outcome under a later derived decision
+//!   (E.4, D35 stream default 13).
+//! - **Its turn** (J.3): after each establishment the owner sets the turn flag of the frontier's
+//!   running candidate and wakes it (`Interpreter::signal_turn`); the member validates at its next
+//!   quantum's poll (`Interpreter::poll_member`, `Interpreter::promote`: `tm::validate_promotion`)
+//!   and continues as the head — `#childPromoted` —, or discards itself and re-executes as the head,
+//!   or dooms the transaction. A candidate spinning on what its predecessor writes is promoted or
+//!   restarted at its turn, never left spinning. The frontier's position settled without running —
+//!   the derived decision reached it unclaimed — is passed so that a later contribution never waits
+//!   behind it (`pass_unstarted`).
+//! - **The turn waits** (J.3, H.6): a candidate's nested admission parks on `WaitReason::Turn` until
+//!   its promotion ([`Interpreter::park_for_turn`]); an access whose verdict a preceding position's
+//!   grant decides parks before the verdict reaches its evaluation — the barrier's
+//!   `AccessFault::Turn`, a bytecode under a `ReExecute { Turn }` frame
+//!   (`Interpreter::wait_for_turn`), a primitive under its `Resend` frame, a `SharedStorage`
+//!   access in `mt_facilities::shared` — and executes again after its promotion under the authority
+//!   then applicable. `atomicNested:` does not park. A candidate's witness log past its bound
+//!   discards the execution and waits for its turn to re-execute as the head
+//!   (`ChildPhase::Restart`; F.6's first bullet).
+//! - **The doom poll** (E.3's note): a member polls its transaction's doom — and a candidate its
+//!   turn flag — once per quantum, the safepoint every running process reaches anyway, at the start
+//!   of `Interpreter::run_for`: the sends and backward jumps of a head's and an outer attempt's
+//!   loops pay nothing for it.
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
@@ -1262,21 +1302,15 @@ impl Interpreter {
                 }
                 let name = self.process_name(heap, process);
                 let context = self.frame_context(heap, process);
-                let _ = self.sched.pass(
-                    Pid(process.pid),
-                    "childPromoted",
-                    name.as_deref(),
-                    &context,
-                );
+                let _ =
+                    self.sched
+                        .pass(Pid(process.pid), "childPromoted", name.as_deref(), &context);
                 None
             }
             Validation::Invalid => Some(self.member_conflict(heap, process, RetryWait::None, None)),
-            Validation::Doomed => Some(self.member_conflict(
-                heap,
-                process,
-                RetryWait::None,
-                Some(Conflict::Doomed),
-            )),
+            Validation::Doomed => {
+                Some(self.member_conflict(heap, process, RetryWait::None, Some(Conflict::Doomed)))
+            }
         }
     }
 
@@ -1310,7 +1344,7 @@ impl Interpreter {
     /// primitive parks on `WaitReason::Turn` under the send's `Resend` frame, holding no
     /// registration and no worker, and the send is issued again from its start when the member is
     /// woken — by the owner setting its turn flag, or a doom's abandonment —, its quantum's poll
-    /// having promoted it first ([`poll_member`](Self::poll_member)), so the operation runs under
+    /// having promoted it first (`Interpreter::poll_member`), so the operation runs under
     /// the authority then applicable. A flag set already wakes the member before it parks.
     /// Outside a candidate the primitive fails, which no caller lets happen.
     pub fn park_for_turn(&mut self, process: &mut Process) -> PrimResult {
@@ -2213,11 +2247,7 @@ impl Interpreter {
 /// C.3, J.2): every position before it is established — the frontier has reached it, the
 /// establishment being in logical order, so its predecessor's slot alone tells.
 fn is_head(slots: &[Slot], position: u32) -> bool {
-    position == 0
-        || matches!(
-            slots.get(position as usize - 1),
-            Some(Slot::Established(_))
-        )
+    position == 0 || matches!(slots.get(position as usize - 1), Some(Slot::Established(_)))
 }
 
 /// A member starting — at its materialisation or a re-execution — at `position` of `family`
@@ -2401,6 +2431,7 @@ mod tests {
             family,
             position,
             EntryCheckpoint::default(),
+            MemberMode::Head,
         );
         crate::transactions::tx(&mut record)
             .write(heap, cell, int(i64::from(position)))
@@ -2490,6 +2521,58 @@ mod tests {
                 "no derived decision"
             );
         }
+    }
+
+    #[test]
+    fn candidates_learn_their_turn_and_a_position_that_never_started_is_passed() {
+        // ADR-020 C.3, J.2–J.3, D.1 (slice WS-F4.2): a member starts as the head when its
+        // predecessor is established and as a candidate otherwise, its mode published in its slot
+        // under the slot lock; the owner sets the turn flag of the frontier's running candidate
+        // only, and a re-execution clears a stale flag. A position the derived decision settled
+        // without running is passed at the frontier only once a later member has started — its
+        // contribution must not wait behind it —, never while none has (M6a's settlement).
+        let heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        });
+        let mut interp = Interpreter::new(&heap);
+        let (_parent, scope, family) = owner(&mut interp, 3);
+        assert_eq!(start_running(&family, 0), MemberMode::Head);
+        assert_eq!(start_running(&family, 1), MemberMode::Candidate);
+        assert_eq!(start_running(&family, 2), MemberMode::Candidate);
+        let flag = |p: usize| family.turns[p].load(Ordering::Acquire);
+        interp.signal_turn(&family, scope, 0);
+        assert!(!flag(0), "a head has no turn to wait for");
+        interp.signal_turn(&family, scope, 1);
+        assert!(flag(1), "the frontier's running candidate");
+        family.slots.lock().unwrap()[0] = Slot::Established(MemberOutcome::Succeeded);
+        assert_eq!(
+            start_running(&family, 1),
+            MemberMode::Head,
+            "a re-execution at its turn"
+        );
+        assert!(!flag(1), "the stale flag cleared");
+        // Position 1 settles cancelled without running (the word set before it was claimed),
+        // while position 2 runs ahead.
+        family.frontier.store(1, Ordering::Release);
+        family.slots.lock().unwrap()[1] = Slot::Unstarted;
+        family.slots.lock().unwrap()[2] = Slot::Unstarted;
+        interp
+            .ledger
+            .cancel_scope(scope, CancelSource::Fatal, |_| {}, |_| {});
+        assert!(
+            !interp.pass_unstarted(scope, &family, 1),
+            "no later member started: nothing waits behind it"
+        );
+        assert_eq!(start_running(&family, 2), MemberMode::Candidate);
+        assert!(interp.pass_unstarted(scope, &family, 1));
+        assert_eq!(family.frontier.load(Ordering::Acquire), 2);
+        assert!(matches!(
+            family.slots.lock().unwrap()[1],
+            Slot::Established(MemberOutcome::Cancelled)
+        ));
+        assert!(flag(2), "the next running candidate told of its turn");
     }
 
     #[test]

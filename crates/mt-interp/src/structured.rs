@@ -2645,8 +2645,10 @@ fn refuse_plan_without_positions(
 /// allocated by the owner beside the input snapshot, the result Array and the minimal failure, in
 /// the parent attempt's chunks; the parent's redo buffer and read set are frozen into the family
 /// before the acceptance (a failed freeze establishes nothing); after it the record is made
-/// transactional with serial readiness (`Ledger::make_transactional`, M6a's window of zero) and the
-/// family is founded (`Interpreter::found_family`); one driver is requested.
+/// transactional under the session's speculation window (`Ledger::make_transactional`; ADR-020
+/// J.2, slice WS-F4.2: positions 0 to the window ready, a chained operation's serial — M6a's
+/// window of zero) and the family is founded (`Interpreter::found_family`) with the record's
+/// window; as many drivers as the pool has workers for the window's positions are requested.
 #[allow(clippy::too_many_arguments)]
 fn admit_positions(
     interp: &mut Interpreter,

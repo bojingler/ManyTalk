@@ -161,8 +161,9 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
   default 2¹⁸ = 2 MiB; ADR-019 D.1), allocated when a session is wired: the orecs of region 0's
   slots, class-side `var` slots and byte and word units since WS-T2.2;
   `--speculation-window N` how many positions past a closed-child family's frontier may run
-  ahead inside a transaction (ADR-020 J.2; default 0, every member after its predecessors; parsed
-  since slice M6.0 and read from WS-F4.2);
+  ahead inside a transaction as candidates (ADR-020 J.2; default 16, the drivers' claim chunk; 0
+  runs every member after its predecessors, M6a's serial readiness; read since slice WS-F4.2,
+  and `RuntimeDiagnostics speculationWindow` answers it);
   `--timeout S` bounds one test by the wall clock (no limit by default in reference mode: a
   parked test is reported as `deadlock: parked at #x waiting for #y` at once and a runaway one
   exhausts the step budget); what a test that did not settle left running is cancelled before the

@@ -61,10 +61,10 @@ answers = #(#denied #updated).       "true"
 ```
 
 Both grants are accepted at the collection's admission, before either callback begins, and a
-callback's grants return only at its establishment (ADR-020 H.2, I.6). The reference executor runs
-C0 first, in enumeration order, as §20.13.2 asks — the members of a transaction-compatible
-collection run one after another in logical order today (ADR-020 J.1). So C1's grant is active
-while C0 runs, and C0's read of slot 2 is an `OwnershipError`: another execution of the same
+callback's grants return only at its establishment (ADR-020 H.2, I.6). C0 is established first, in
+enumeration order, as §20.13.2 asks; C1 may run ahead of C0's establishment as a candidate (ADR-020
+J.2), its write buffered in its own child transaction, but its grant returns only at its own
+establishment, after C0's. So C1's grant is active while C0 runs, and C0's read of slot 2 is an `OwnershipError`: another execution of the same
 transaction meeting a transaction-local grant (ADR-020 I.1). C0 is denied because C1's exclusive
 grant is active, not because C0 comes before C1. C0 handles the error inside its own child
 transaction and establishes success with `#denied`; C1 writes 99 under its own grant, and the

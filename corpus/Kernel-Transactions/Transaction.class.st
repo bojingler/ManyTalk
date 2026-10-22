@@ -73,9 +73,14 @@ which exclude other executions of the transaction with OwnershipError and coordi
 inside a transaction are made only over the transaction's own allocation leases, and a member's
 explicit return of its own lease is deferred to its establishment (ADR-020 H.5, H.7). What stays
 refused, with TransactionEffectError: parallelCollectTransfer: (§11.9.6: region construction,
-escrow and handoff are no closed-child merge) and task scopes (§10.6). Members run one after
-another in logical order today (M6a, ADR-020 J.1); later members running ahead of their
-predecessors' establishment are M6b's (WS-F4.2). Either way a later member's failure is
+escrow and handoff are no closed-child merge) and task scopes (§10.6). Later members run ahead of
+their predecessors' establishment as candidates (M6b, ADR-020 J.2–J.3; up to manytalk
+--speculation-window positions, 16 by default, 0 running them one after another as M6a did):
+a candidate does not see what its unestablished predecessors wrote, is validated against their
+outcomes at its turn and runs again as the head when they contradict what it read, admits an
+operation of its own and touches what an earlier member's grant excludes only at its turn, and
+never cancels a sibling before its own outcome is established — so the outcomes are those of the
+members run one after another in logical order. Either way a later member's failure is
 established only after every earlier member's outcome: transaction-compatible collections give no
 bounded failure-response latency (§20.12.3; Collection's class comment). The programming-model
 examples 4, 15 and 26 show the rollback of an inserted node, of a recursive construction and the
@@ -114,7 +119,8 @@ changes dooming attempts (WS-T1.3), the failure export and reconstruction (WS-X1
 transactional region 0 (WS-T2.2) and shared regions (WS-A9.4). M6a (ADR-020 S, round 1):
 atomicNested:'s layers (WS-T3.1), the transaction-compatible collections and reductions (WS-F4.1),
 failure across child boundaries (WS-X2.1), plans' grants inside transactions (WS-A10.2); WS-C7.1
-rewrote this comment."
+rewrote this comment. M6b (round 2): members run ahead as candidates, promoted or re-executed at
+their turn (WS-T4.2, WS-F4.2)."
 Class {
 	#name : #Transaction,
 	#superclass : #IdentityObject,

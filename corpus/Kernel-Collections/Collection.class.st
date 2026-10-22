@@ -22,15 +22,20 @@ reductions are transaction-compatible, parallelCollectTransfer: excepted (§11.9
 invocation is a closed child transaction, established in logical order — a success merged into
 the transaction, a failure or a cancellation discarded with its allocations, the aggregate
 recoverable inside the transaction (§20.1–20.10; ADR-020 H; Transaction's class comment).
-Members run one after another in logical order since slice WS-F4.1 (M6a, ADR-020 J.1); running
-later members ahead of their predecessors' establishment is M6b's (WS-F4.2).
+Since slice WS-F4.2 (M6b, ADR-020 J.2) later members run ahead of their predecessors'
+establishment as candidates — up to manytalk --speculation-window positions past the earliest
+unestablished one, 16 by default —, each validated when its turn comes: one whose view its
+predecessors' outcomes contradict is discarded and runs again, invisibly, so the outcomes are
+those of running the members one after another in logical order, which a window of 0 still does
+(M6a, J.1).
 
 The consequence for long-running or irregular work (§20.12.3): neither form promises a bounded
 failure-response latency, and a transaction-compatible collection adds a dependency. A later
 invocation's failure is established only once every earlier invocation's outcome has been, so a
 failure that invocation 2 reaches at once is delivered — and cancels its unfinished siblings —
-only after invocation 1 finishes, however long that takes (§20.12.2); with M6a's serial members
-invocation 2 does not even start before invocation 1 is established. A program that wants an
+only after invocation 1 finishes, however long that takes (§20.12.2); running ahead lets
+invocation 2's work overlap invocation 1's, not its failure be delivered earlier, and with a
+window of 0 invocation 2 does not even start before invocation 1 is established. A program that wants an
 early failure response from independent work runs it outside the transaction, or splits a long
 invocation into shorter ones; one whose invocations share state that must commit together, or not
 at all, pays for that guarantee with this delay."

@@ -8,6 +8,45 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-F4.2 (2026-10-22): the window, candidates and promotion (ADR-020 J.2–J.5, C.3, D.2,
+  E.3, H.6, K; §16.7.5–16.7.9, §20.2, §20.5, §20.11, §27.4–27.5), M6b's interpreter half.
+  - **The window.** Inside a transaction a family's position *q* is ready once *q* ≤ frontier +
+    W and its operands are established results: W is `--speculation-window` (`run`, `test`,
+    `serve`), now read, default 16, the drivers' claim chunk; 0 is M6a's serial readiness, and an
+    operation a sequential lending chains keeps it. The ledger hands the ready positions to the
+    drivers lowest first, and an establishment that brings positions into the window requests
+    drivers for them.
+  - **Candidates.** A member started while a predecessor is unestablished runs as a candidate,
+    its mode decided under the family's slot lock: its reads skip the delta and record datums
+    (WS-T4.2's view), its contribution is validated with the datum check at its establishment,
+    and a contradicted one is discarded and re-executed as the head. Its failure cancels nothing
+    before it is established, and a completed candidate keeps its own outcome under a later
+    derived decision.
+  - **Promotion.** When the frontier reaches a running candidate the owner sets its turn flag and
+    wakes it; at its next quantum's poll it validates (`tm::validate_promotion`) and continues as
+    the head (`#childPromoted`), re-executes as the head, or dooms the transaction. A candidate
+    spinning on its predecessor's write is restarted at its turn.
+  - **The turn waits.** A candidate's nested admission parks on `#turn` until its promotion. An
+    access whose verdict a preceding position's grant decides parks before the verdict reaches
+    the candidate: `AccessMode::awaits_turn` turns it into `AccessFault::Turn` (`Denied::Turn` to
+    a bytecode, which parks under a `ReExecute { Turn }` frame; a primitive and the
+    `SharedStorage` accesses park under their `Resend` frame), and the access runs again after the
+    promotion under the authority then applicable. A candidate whose witness log passes its bound
+    waits for its turn and re-executes as the head (`ChildPhase::Restart`).
+  - **The doom poll.** Every member polls its transaction's doom, and a candidate its turn flag,
+    once per quantum at the start of `Interpreter::run_for`, so heads and outer attempts pay
+    nothing at their sends and backward jumps.
+  - `RuntimeDiagnostics speculationWindow` (primitive `speculationWindow`) answers the session's
+    window.
+  - Rows: the tests of F-34.3-003, 058, 064, 078, 138, 139 (2) and R-20.11-01 (2) run, each
+    skipping under a window too small for its order (`skipUnlessAhead:`).
+  - New tests: eight in `TransactionalCollectionTest` (members ahead of their turn, every
+    completion order of three members, a candidate waiting at a preceding position's grant and one
+    whose denial by a later position's grant holds, a valid and an invalid promotion, a spinning
+    candidate restarted, a candidate's doom found by the poll, candidates waiting for their turn
+    holding no worker); unit tests of the ledger's window, the barrier's turn verdict and the
+    family's turn flags. `tx_families`' executor leg runs under windows 0 and 16.
+
 - Slice WS-T4.2 (2026-10-22): the candidate's view and its witness at the TM level (ADR-020 C.3,
   D.2–D.3, J.3, F.6; §16.7.5–16.7.9), M6's second round-2 slice (M6b). Members still run one at a
   time until WS-F4.2 opens the window, so nothing behaves differently yet.
@@ -1612,6 +1651,12 @@ once 0.1.0 is cut at milestone M7.
 
 ### Changed
 
+- Slice WS-F4.2 (2026-10-22): the default speculation window is 16, so members inside a
+  transaction run ahead of their turn; tests that asserted serial readiness read the window
+  (`FamilyDiagnosticsTest`, the family leg of `ToolSessionTest`, `TransactionalCollectionTest`'s
+  serial order, reduction order and counterexample order, E.5's waits). `Collection`'s,
+  `Transaction`'s and `RuntimeDiagnostics`' class comments, the parallel protocol's method
+  comments and getting-started say that later members run ahead.
 - `leaseReturn` and `leaseTemporaryFootprints` are transactional inside an attempt, each with an
   attempt function that refuses an ordinary lease (slice WS-A10.2; ADR-020 H.5, H.7, O), so no
   row of the effect registry is staged any more; `RuntimeDiagnostics leases` records gain a

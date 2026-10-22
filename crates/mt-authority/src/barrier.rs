@@ -2509,6 +2509,147 @@ mod tests {
         assert_eq!(mode.entries[0].decider, Decider::Own);
     }
 
+    /// [`Recorder`] for a candidate (ADR-020 J.3): it waits for its turn at every verdict a
+    /// position's grant decides when `waits`, as an attempt's mode does for a preceding one.
+    struct Candidate {
+        recorder: Recorder,
+        waits: bool,
+    }
+
+    impl AccessMode for Candidate {
+        fn write_owned(
+            &mut self,
+            tables: &SharedTables,
+            heap: &Heap,
+            location: Location,
+        ) -> Result<(), ModeFault> {
+            self.recorder.write_owned(tables, heap, location)
+        }
+
+        fn read_shared(
+            &mut self,
+            tables: &SharedTables,
+            heap: &Heap,
+            location: Location,
+        ) -> Result<Oop, ModeFault> {
+            self.recorder.read_shared(tables, heap, location)
+        }
+
+        fn write_shared(
+            &mut self,
+            tables: &SharedTables,
+            heap: &Heap,
+            location: Location,
+            value: Oop,
+        ) -> Result<(), ModeFault> {
+            self.recorder.write_shared(tables, heap, location, value)
+        }
+
+        fn read_shared_unit(
+            &mut self,
+            tables: &SharedTables,
+            heap: &Heap,
+            location: Location,
+        ) -> Result<u64, ModeFault> {
+            self.recorder.read_shared_unit(tables, heap, location)
+        }
+
+        fn write_shared_unit(
+            &mut self,
+            tables: &SharedTables,
+            heap: &Heap,
+            location: Location,
+            mask: u64,
+            bits: u64,
+        ) -> Result<(), ModeFault> {
+            self.recorder
+                .write_shared_unit(tables, heap, location, mask, bits)
+        }
+
+        fn record_verdict(&mut self, entry: VerdictEntry) {
+            self.recorder.record_verdict(entry);
+        }
+
+        fn awaits_turn(&self, decider: crate::tm::Decider) -> bool {
+            self.waits && matches!(decider, crate::tm::Decider::Position { .. })
+        }
+    }
+
+    #[test]
+    fn a_verdict_a_preceding_positions_grant_decides_waits_for_the_candidates_turn() {
+        // ADR-020 J.3, D.3 (D35, question 10; slice WS-F4.2): an access of the family that a
+        // transaction-local grant held for a position excludes is `OwnershipError` decided by that
+        // position; a candidate whose mode says the position precedes it waits for its turn
+        // instead — `Denied::Turn` to a bytecode, `AccessFault::Turn` to a primitive's resolution
+        // — and the verdict reaches neither its evaluation nor its witness; any other evaluation
+        // receives and records the verdict.
+        use crate::grants::{Coverage, Delegation, GrantRequest};
+        use crate::tm::Decider;
+        use mt_core::{AttemptId, LeaseIdx, Pid, ScopeIdx};
+        use mt_ledger::{GrantClass, LeaseKind};
+        let (tables, owner, _) = world();
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let nil = object(&mut heap, &mut roots, Tag::VALUE, Format::Pointers, 0);
+        heap.set_nil(nil);
+        let (sub, footprint) = tables
+            .register_subregion(1, owner.home.subdivision)
+            .unwrap();
+        let lent = object(&mut heap, &mut roots, sub.tag(), Format::Pointers, 1);
+        let local = LeaseIdx::new(0, 0);
+        let mut requests = vec![GrantRequest {
+            kind: LeaseKind::Exclusive,
+            class: GrantClass::TransactionLocal(AttemptId(30)),
+            delegation: Delegation::None,
+            footprint,
+            region: Some(owner.home.region),
+            coverage: Coverage::Subtree(sub),
+            holder: Pid(9),
+            parent: None,
+            manager: false,
+        }];
+        let scope = ScopeIdx::new(4, 1);
+        {
+            let mut t = tables.write();
+            t.reserve_grants(&requests);
+            t.install_grants(&owner, &mut requests, &[local]).unwrap();
+            assert!(t.set_grant_position(local, scope, 0));
+        }
+        let mut family = owner.clone();
+        family.enter_transaction(AttemptId(30));
+        for waits in [true, false] {
+            let mut mode = Candidate {
+                recorder: Recorder::default(),
+                waits,
+            };
+            family.flush();
+            let read = read_slot(&mut mode, &tables, &mut family, &heap, lent, 0);
+            let resolved =
+                resolve_object_in(&mut mode, &tables, &mut family, &heap, lent, Access::Write);
+            if waits {
+                assert_eq!(read, Err(Denied::Turn));
+                assert_eq!(resolved, Err(AccessFault::Turn));
+                assert!(mode.recorder.entries.is_empty(), "no verdict reached it");
+            } else {
+                assert_eq!(read, Err(Denied::Fault(AccessFault::Ownership)));
+                assert_eq!(resolved, Err(AccessFault::Ownership));
+                assert_eq!(mode.recorder.entries.len(), 2);
+                assert!(
+                    mode.recorder
+                        .entries
+                        .iter()
+                        .all(|entry| { entry.decider == Decider::Position { scope, position: 0 } })
+                );
+            }
+        }
+        // `Plain` never waits: ordinary execution meets the verdict.
+        family.flush();
+        assert_eq!(
+            read_slot(&mut Plain, &tables, &mut family, &heap, lent, 0),
+            Err(Denied::Fault(AccessFault::Ownership))
+        );
+    }
+
     #[test]
     fn range_grants_are_checked_per_slot_and_never_cached() {
         // ADR-018 B.4 step 4 (ADR-002's `RangeChecked`): an object with a lent range is decided

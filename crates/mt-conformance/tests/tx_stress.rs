@@ -1638,6 +1638,8 @@ fn region_read(
             Err(mt_authority::Denied::Wait(lease)) => {
                 return Err(mt_authority::AccessFault::Coordinate(lease));
             }
+            // ADR-020 J.3: only a family's candidate waits for its turn; no attempt here is one.
+            Err(mt_authority::Denied::Turn) => return Err(mt_authority::AccessFault::Turn),
         }
     }
 }

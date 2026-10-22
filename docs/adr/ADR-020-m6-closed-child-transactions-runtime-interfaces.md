@@ -247,7 +247,8 @@ Mutex<Option<RetryWait>> }` — the wait a doom's detector met, first writer win
 attempt performs at its retry point (E.3) —, `FrozenView`, `Delta`, `Slot` and `Contribution` (C.2,
 D.1). Frames: `NativeKind::NestedBoundary { phase: NestedPhase }` (`Body`, `Exit { transfer:
 ExitTransfer }`) and `NativeKind::ChildBoundary { phase: ChildPhase }` (`Body`, `Exit { transfer:
-ExitTransfer }`, `Awaiting`, `Reexecute`, `Settling`), both marked `Marker::AbortBoundary` while
+ExitTransfer }`, `Awaiting`, `Reexecute`, `Settling`; `Restart`, a candidate's witness exhaustion
+waiting for its turn, added by WS-F4.2), both marked `Marker::AbortBoundary` while
 their body runs; `NativeKind` stays 48 bytes (M6.0 asserts it). `WaitReason::Turn(ScopeIdx)`, kind
 `#turn`: a member that has handed its outcome to its family and waits for its establishment, or
 (M6b) a candidate waiting for its turn before it admits a nested operation or performs an access
@@ -274,11 +275,16 @@ layer's mark (B.2).
 - `AuthorityContext.family: Option<AttemptId>`, the age of the transaction the context's process is
   in, set where the mode switches; every verdict path passes it (I.1) and answers its decider with
   its verdict — `verdict_at`, `shared_verdict`, `validate_grants` and the boundary checks (D.3).
+  *Amended by WS-F4.2 (J.3):* `AccessMode::awaits_turn(decider)` — `Plain` answers `false`, an
+  attempt's mode `true` for a candidate and a decider that is a preceding position's grant —, asked
+  on the slow path before the verdict is recorded, which then answers `AccessFault::Turn`
+  (`Denied::Turn` to a bytecode) instead of the verdict.
 - `cells::grant_exclusive_local` and `return_exclusive_local` (I.3); the per-footprint pending count
   of `AccessQueues`, keyed by a storage or a region footprint (`PendingKey`), its registrations
   carrying the waiter's kind and a transaction's age, and `RetryWait::Pending` keyed by it (I.5).
 
-**A.4 Ledger** (`mt-ledger`): `ScopeRecord` gains `transactional: bool` and `derived:
+**A.4 Ledger** (`mt-ledger`): `ScopeRecord` gains `transactional: bool`, `window: u32` (added by
+WS-F4.2: J.2's window, 0 for a chained operation) and `derived:
 Option<DerivedCancel>` — the type moves from `ChildRecord`, whose field is dropped (E.4); the
 per-position state bytes gain `complete` (an outcome handed in, not yet established) and
 `reexecuting`; its oops gain the Array of the members' `Process` objects, allocated at admission
@@ -1419,7 +1425,9 @@ M6a is correct but not parallel inside a transaction; serialized, it is still no
 cancellation, settlement, aggregation and parent recovery.
 
 **J.2 M6b: ahead execution under the family's view.** M6b adds the window: position *i* is ready
-when *i* < frontier + W (`--speculation-window N`; default 16, the drivers' claim chunk; 0 restores
+when *i* < frontier + W (*as built by WS-F4.2*: *i* ≤ frontier + W, W counting the positions past
+the frontier, so that 0 is serial; and its operands established, K.4) (`--speculation-window N`;
+default 16, the drivers' claim chunk; 0 restores
 M6a's serial readiness, a policy and a debugging aid, as §27.5 lets the runtime "limit speculative
 depth" and "disable unsuccessful speculation"). A member started ahead runs as a candidate (C.3),
 keeps its `rv` private (C.4), records its witness (D.3), and is validated at its turn (D.2). The
@@ -1569,6 +1577,7 @@ a second tab (`attempts.families`).
 | `leaseTemporaryFootprints` | `AllocationLease >> temporarySlotsOf:indices:`, `temporaryDisjointRangesOf:specifications:` | H.5 | as M4; `TransactionEffectError` over an ordinary lease inside an attempt | authority | Transactional over a lease of the current transaction (was Staged) |
 | `leaseReturn` | `BorrowLease >> return`, `AllocationLease >> return` | H.7: a member's transaction-local lease returns deferred, at its establishment | as M4 | authority | Transactional for a member's transaction-local lease; Forbidden for an ordinary one (ADR-019 H.3) |
 | `callbackLeaseGranted` | `SafeCallable >> privateLeaseGranted` | H.1, H.5 | as M4 | suspension | Transactional for a member; Forbidden elsewhere in an attempt |
+| `speculationWindow` (added by WS-F4.2) | `RuntimeDiagnostics class >> speculationWindow` | J.2: the session's window, for tests that assert what it decides | never | diagnostics | Diagnostic |
 
 Changed: `attemptsSnapshot` reports N.1's fields; `exceptionResume` answers
 `TransactionBoundaryError` for a layer's reconstruction (ADR-019 L.5's kind); every verdict passes
@@ -3685,3 +3694,143 @@ build, the transaction classes pass under both executors (376 tests, 352 passing
 parallel run with `--timeout 120` (WS-E7.1's notes). In release, `tx_families` (also under
 `MANYTALK_GC_STRESS=7`), `tx_rows`, `tx_stress`, `tx_grants`, `family_model` and `tm`'s unit tests
 pass. The module documentation of `families.rs` is reflowed.
+
+## Implementation notes (WS-F4.2: the window, candidates and promotion, M6b, 2026-10-22)
+
+J.2–J.5, C.3, D.2, E.3's note, H.6 and K over WS-T4.2's candidate view and witness, on main
+3d02c7a. The interpreter's half of M6b: members inside a transaction run ahead of their turn.
+
+**The window (J.2, K.4).** The scope record keeps the operation's window (`ScopeRecord.window`, A.4
+amended): `--speculation-window`, now read at every transactional admission
+(`World::speculation_window`, default `mt_interp::DEFAULT_SPECULATION_WINDOW`, 16), or 0 for an
+operation a sequential lending chains. Position *q* is ready once *q* ≤ frontier + W and its
+operands are established results (`Ledger::make_transactional`, `Ledger::establish_position`): an
+establishment counts its success for its consumer and, chained, for its successor, as a settlement
+does, and puts every position the window now holds on the ready stack, lowest first
+(`ScopeRecord::insert_ready`), so the frontier's position is claimed before any later one.
+`Established::ready` counts them, and the owner requests drivers for them outside every lock
+(`Interpreter::request_family_drivers`: as many as the pool has workers, at most the ready
+positions); the admission requests drivers for the window's first positions the same way. A
+reduction's node keeps its readiness by operands and starts ahead of unrelated earlier nodes.
+
+**Candidates (C.3, D.5).** A member's mode is decided where it starts — its materialisation and
+every re-execution — under the family's slot lock and published there (`start_running`): the head
+when its predecessor's slot is established, a candidate otherwise; its record's link carries it,
+so `tx()` gives it WS-T4.2's view. The owner, after each establishment, reads the next position's
+slot under the same lock (`signal_turn`), so no start between an establishment and that look is
+missed. A candidate completes, hands in and waits on `#turn` as a head does;
+`tm::validate_contribution` checks its datums (item 2) and its exhausted log; a contradicted
+contribution is discarded and re-executed as the head (E.1). Nothing else of the acceptor
+changed: a candidate failure derives no cancellation before its establishment (E.4), and a
+completed candidate keeps its own outcome under a later derived decision (D35, stream default 13).
+
+**Promotion (J.3).** After each establishment — and an exhaustion's, and a never-started position's
+pass (below) — the owner sets the turn flag of the frontier's position when its slot is `Running {
+Candidate }` and wakes its member. The member finds the flag at its next quantum's poll
+(`Interpreter::poll_member`) and calls `tm::validate_promotion`: valid, its link and slot become
+`Head` and it passes `#childPromoted` (`Scheduler::pass`); invalid, it discards itself and
+re-executes as the head (`member_conflict`, E.2); a stale retained read dooms the transaction. A
+candidate spinning on what its predecessor writes is therefore restarted at its turn
+(`TransactionalCollectionTest >> testASpinningCandidateIsRestartedAtItsTurn`).
+
+**The turn waits (J.3, H.6).** `collectionRun`'s and `reductionRun`'s attempt functions park a
+candidate on `WaitReason::Turn` before any effect (`Interpreter::park_for_turn`, `PrimResult::Park`:
+the send is issued again after the wake). An access whose verdict a preceding position's grant
+decides never reaches the candidate: the access mode's new `awaits_turn(decider)` (A.3 amended;
+`local_grants::awaits_turn`: a candidate's link and `TxFamily::precedes`) makes the barrier's slow
+path answer `AccessFault::Turn` before it records the verdict — `Denied::Turn` to a bytecode, which
+parks under `NativeKind::ReExecute { wait: ReExecuteWait::Turn }` (`Interpreter::wait_for_turn`);
+a primitive's `fault` parks through `park_for_turn`; `sharedAt`, `sharedAtPut` and `awaitAt` ask it
+in `mt_facilities::shared` before they record the storage's verdict. Woken, the member is promoted
+by its poll first, and the access runs again under E_i's authority. A flag set before the park
+wakes the member at once.
+
+**The doom poll (E.3's note).** `Interpreter::run_for` polls at the start of every quantum, for a
+process inside an attempt: a member (but the parent of a live nested family, whose join abandons
+that family first) whose boundary is in `ChildPhase::Body` abandons when its transaction is doomed,
+and a candidate is promoted when its turn flag is set. A quantum is the safepoint every running
+process reaches anyway — at most `DEFAULT_QUANTUM` (1 024) steps apart, and first thing after
+every wake —, so a head's and an outer attempt's sends and backward jumps run the instructions
+they ran on the base, and the poll costs one load of the record's link per quantum.
+
+Departures from C, D, E, H, J and K:
+1. **J.2's readiness is *q* ≤ frontier + W**, W counting the positions past the frontier: J.2's
+   "*i* < frontier + W" would ready nothing under a window of 0, which J.2 says is serial. J.2
+   carries the amendment. An operation a sequential lending chains keeps a window of 0 (H.5).
+2. **The poll is per quantum, at `run_for`'s start** (E.3's note: "at a safepoint the candidate
+   reaches anyway"), not at the code epoch's sites, and every member polls its doom, not only
+   candidates: it costs one check per quantum. A member abandons within a quantum of the doom.
+   Not polled: a member that is a family's parent (its join's abandonment stops its nested family
+   first) and a member whose boundary has left `ChildPhase::Body` (it meets the doom at its
+   hand-in).
+3. **The owner sets the turn flag after each establishment**, not once after D.1's loop, before
+   the step's arrival: equivalent, the loop's next round sees the slot complete.
+4. **A frontier position that settled without running is passed** (`pass_unstarted`), new in D.1:
+   the derived decision or the owner's cancellation settles a ready but unclaimed position
+   cancelled, while a later candidate's contribution may already wait. Passed only once a later
+   member has started (never under a window of 0, so M6a's diagnostics and counts are unchanged),
+   its slot `Established(Cancelled)`, without an arrival — no contribution was established —, its
+   grants returning with the operation's (I.6's never-started positions).
+5. **`ChildPhase::Restart`** (A.2 amended, within `NativeKind`'s 48 bytes): F.6's first bullet,
+   a candidate's exhausted witness log, discards the execution and waits on `#turn` until the
+   frontier reaches it, then re-executes as the head; `RuntimeDiagnostics attempts` reports it
+   `#awaitingTurn`.
+6. **The turn verdict's interface** (A.3 amended): `AccessMode::awaits_turn`, `AccessFault::Turn`,
+   `Denied::Turn`. The verdict is not recorded: D.3's "parks for its turn before the verdict
+   reaches its evaluation, so it records none either". D.2's item 3 stays the check of any path
+   that would record one.
+7. **`RuntimeDiagnostics speculationWindow`** (primitive `speculationWindow`, `mt-tx`'s registry,
+   Diagnostic; O amended): tests read the session's window to assert what it decides.
+8. **Drivers** (K.4): at the admission as many as the pool has workers for the window's first
+   positions (one in reference mode), at an establishment for the positions it made ready; the
+   ready stack sorted lowest first, so claims follow logical order (K.1).
+9. **A10.2's departure 1 stays** (I.5's unmaterialised regrant wait): a sequentially lent operation
+   is chained, its window 0, so serial readiness leaves nothing else to run and a driver still has
+   no frame to park. **A10.2's departure 7 stays open**: a candidate admits a nested operation only
+   as the head, so the nested admission is unchanged and nothing of this slice touched the count's
+   exemption.
+10. **Test changes.** WS-D6.1's M6b tests: each skips under a window too small for its order
+    (`ConformanceClosedChildCase >> skipUnlessAhead:`: 1, 2 or 3); F-34.3-139's second order and
+    R-20.11-01's contrasting order hold C0 until C3 or C2 has passed a new start note, so the
+    member is started ahead whatever the seed; F-34.3-078's writer is ordered after the third
+    `#leaseReturned` and the contrasting order's cancellation after the first `#childEstablished`,
+    because the establishment's step wakes them before its last effect, the arrival, which they
+    may precede under the parallel executor. `stage6-plan.toml` and `docs/conformance.md` say so.
+    WS-E7.1's `FamilyDiagnosticsTest` and `ToolSessionTest`'s family leg, and WS-F4.1's
+    `TransactionalCollectionTest` (serial order, reduction notes, the counterexample's notes, E.5's
+    wait for C0's hold), read the window and hold what it lets run ahead where a snapshot needs it.
+11. **An invalid promotion arrives nowhere**: `#childInvalidated` is the owner's, so a candidate's
+    own discard at its turn counts a re-execution (N.1) and no invalidation.
+
+**Tests.**
+- Unskipped: F-34.3-003, 058, 064, 078, 138, 139 (2) and R-20.11-01 (2), in
+  `ConformanceOrderedEstablishmentTest` and `ConformanceWitnessTest`.
+- New: `TransactionalCollectionTest` — members ahead of their turn, every completion order of three
+  members (R.4), a candidate waiting at a preceding position's grant and re-reading after its
+  promotion, a candidate's denial by a later position's grant holding, a valid and an invalid
+  promotion, a spinning candidate restarted, a candidate's doom found by the poll, forty members
+  whose candidates wait for their turn at their nested admissions holding no worker; unit tests of
+  the ledger's window (`scopes.rs`), the barrier's turn verdict (`barrier.rs`) and the turn flags
+  and the pass (`families.rs`). `tx_families`' executor leg runs under windows 0 and 16.
+
+**Verification.** COUNTS
+
+**Costs.** COSTS
+
+For the slices after it:
+- **WS-F4.3:** the window's measurements are yours: G.5's bodies inside a transaction on 1 to 15
+  workers under windows 0 and 16 (for the record here: RECORD). The drivers claim up to
+  `DRIVER_CHUNK` positions each in parallel mode and run them one after another until one parks,
+  the rest then stolen; the owner still establishes every member (D35, stream default 14). A
+  candidate's sends and jumps cost what a head's do; its poll runs once per quantum.
+- **WS-C7.2:** examples 24 and 25 can rely on candidates: a script holds C0 at a note it passes
+  after naming itself until the later members have completed (K.2), and `skipUnlessAhead:`'s
+  pattern keeps them honest under `--speculation-window 0`. A test that must see a member started
+  ahead holds C0 until the member passes a note of its own; one that orders a woken member after
+  the owner's establishment compares with an event the establishment's step takes before its
+  arrival (`#leaseReturned`, an earlier `#childEstablished`).
+- **WS-D6.2:** the nine M6b rows run under the default window and skip under smaller ones; the
+  gate runs them under the default. The plan's entries of F-34.3-078, F-34.3-139 and R-20.11-01
+  describe the orders as changed (departure 10).
+- **Round 3:** the live browser check of a candidate's marking (`#candidate`, `#awaitingTurn`);
+  `--speculation-window` in the soak's command lines stays the default.

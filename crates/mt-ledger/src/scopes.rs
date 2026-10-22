@@ -892,7 +892,9 @@ impl ScopeRecord {
         if self.is_cancelled() {
             return 0;
         }
-        let last = frontier.saturating_add(self.window).min(self.count.saturating_sub(1));
+        let last = frontier
+            .saturating_add(self.window)
+            .min(self.count.saturating_sub(1));
         let mut made = 0;
         for position in frontier..=last {
             if position >= self.count {
@@ -2550,7 +2552,11 @@ mod tests {
         assert_eq!(out[0], 0, "the frontier's first");
         assert_eq!(ledger.claim_positions(idx, &mut out), 2);
         assert_eq!(&out[..2], &[1, 2]);
-        assert_eq!(ledger.claim_positions(idx, &mut out), 0, "3 lies past the window");
+        assert_eq!(
+            ledger.claim_positions(idx, &mut out),
+            0,
+            "3 lies past the window"
+        );
         // Position 1 completes ahead; the frontier stays at 0 until 0 is established.
         ledger.complete_position(idx, 1, |_| {});
         assert_eq!(ledger.claim_positions(idx, &mut out), 0);

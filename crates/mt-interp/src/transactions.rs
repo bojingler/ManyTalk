@@ -2261,12 +2261,11 @@ impl Interpreter {
     ///
     /// **A doomed transaction** (ADR-020 E.3) is not polled here (slice WS-F4.1, a departure from
     /// E.3's "at the places that compare the code epoch"): the load of the root at every send and
-    /// backward jump cost M5's attempts 1.5–2 % in `tx_costs`' loops, and in M6a no member runs
-    /// while another process dooms its transaction — one process of a transaction runs at a time,
-    /// the deepest running member, which detects a doom itself (`Conflict::Doomed` at a read, a
-    /// wait, a code change), while the owners wait in their joins and every member that waits
-    /// meets the doom at its hand-in, its wake or its re-execution (`mt_interp::families`).
-    /// M6b's candidates run beside their heads, and WS-F4.2 gives them a poll.
+    /// backward jump cost M5's attempts 1.5–2 % in `tx_costs`' loops. A member polls the doom — and
+    /// a candidate its turn flag — once per quantum instead, at the start of
+    /// `Interpreter::run_for`, a safepoint every running process reaches anyway
+    /// (`Interpreter::poll_member`; slice WS-F4.2), so that M6b's candidates, which run beside
+    /// their heads, stop within a quantum of a doom another process detected.
     #[inline]
     pub(crate) fn code_changed(&self, process: &Process) -> bool {
         process

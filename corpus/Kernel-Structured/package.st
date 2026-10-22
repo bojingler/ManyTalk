@@ -24,6 +24,8 @@ sort block converted to a safe callable, merged in the invoking process, creatin
 
 M6 (ADR-020 H): inside a transaction parallelCollect:, parallelDo: and the reductions run as
 families of closed child transactions (WS-F4.1), their plans' grants and leases transaction-local
-(WS-A10.2), while parallelCollectTransfer: and task scopes stay refused (§11.9.6, §10.6).
+(WS-A10.2), the later members running ahead of their predecessors' establishment as candidates
+within the speculation window (WS-F4.2, ADR-020 J.2–J.3), while parallelCollectTransfer: and task
+scopes stay refused (§11.9.6, §10.6).
 Collection's class comment states what that costs in failure-response latency (§20.12.3)."
 Package { #name : #'Kernel-Structured', #requires : [ #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Collections' ] }

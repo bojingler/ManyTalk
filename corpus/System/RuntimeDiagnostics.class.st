@@ -56,7 +56,9 @@ parent (the attempt that admitted the operation), position its logical position 
 first, ADR-020's C0), mode #head or #candidate, member its state — #running, #complete (its
 candidate outcome complete: held at #childCompleted or waiting for its turn), #awaitingTurn (M6b:
 a candidate waiting for its turn before a nested admission or an access), #reexecuting or
-#abandoning (its transaction doomed) —, outcome a complete member's candidate outcome kind
+#abandoning (its transaction doomed) —; since WS-F4.2 a member started ahead of its
+predecessors' establishment is a #candidate until its turn, when it is promoted to #head or runs
+again as the head —, outcome a complete member's candidate outcome kind
 (#succeeded, #failed, #cancelled, #exhausted), provisional until established (spec 20.12.1),
 when the member settles and is listed no more, and reexecutions its re-executions so far; all six
 nil for an outer attempt. family is nil but in the record of a family's parent, where it is the
@@ -64,8 +66,9 @@ family's read-only entry { owner. positions. frontier. succeeded. failed. cancel
 invalidations. reexecutions. window. unstarted. doomed }: the owner's pid, the positions, the
 frontier (the positions established so far, in logical order), the established successes,
 failures and cancellations, the invalid contributions discarded and the members' re-executions,
-the window (positions that may run past the frontier, 0 until M6b), the positions not started and
-whether the transaction is doomed — one entry per family, a nested family's in the record of the
+the window (positions that may run past the frontier as candidates: speculationWindow, the
+session's --speculation-window, 16 by default, or 0 for an operation a sequential lending chains;
+M6b, WS-F4.2), the positions not started and whether the transaction is doomed — one entry per family, a nested family's in the record of the
 member that admitted it, so the parent pids make the families a tree under their parents'
 attempts. Counts and pids only, never contents, locations or versions; a family is read under its
 own lock or from its atomics. Here and in processes a process's String name is answered as a copy:
