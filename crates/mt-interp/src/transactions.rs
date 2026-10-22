@@ -1625,18 +1625,20 @@ impl Interpreter {
     /// the code it began with, so no new code and no rebound constant reaches a doomed attempt
     /// before it retries. `false` without a record.
     ///
-    /// **A doomed transaction** (ADR-020 E.3; slice WS-F4.1) stops at the same places: every member
-    /// polls its transaction's root there — one load, `InAttempt` only, `None` for an attempt
-    /// without a family —, and `retry_attempt`'s member arm abandons it.
+    /// **A doomed transaction** (ADR-020 E.3) is not polled here (slice WS-F4.1, a departure from
+    /// E.3's "at the places that compare the code epoch"): the load of the root at every send and
+    /// backward jump cost M5's attempts 1.5–2 % in `tx_costs`' loops, and in M6a no member runs
+    /// while another process dooms its transaction — one process of a transaction runs at a time,
+    /// the deepest running member, which detects a doom itself (`Conflict::Doomed` at a read, a
+    /// wait, a code change), while the owners wait in their joins and every member that waits
+    /// meets the doom at its hand-in, its wake or its re-execution (`mt_interp::families`).
+    /// M6b's candidates run beside their heads, and WS-F4.2 gives them a poll.
     #[inline]
     pub(crate) fn code_changed(&self, process: &Process) -> bool {
-        process.attempt.as_deref().is_some_and(|attempt| {
-            attempt.code_epoch != self.code_epoch()
-                || attempt
-                    .root
-                    .as_deref()
-                    .is_some_and(mt_process::family::TxRoot::is_doomed)
-        })
+        process
+            .attempt
+            .as_deref()
+            .is_some_and(|attempt| attempt.code_epoch != self.code_epoch())
     }
 
     /// B.5 step 3 (D.5): the attempt commits through TL2 — an empty redo buffer at its last `rv`

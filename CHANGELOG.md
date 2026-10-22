@@ -22,8 +22,9 @@ once 0.1.0 is cut at milestone M7.
 
   A nested operation hangs its family under its member. New checkpoints: `#childCompleted`,
   `#childEstablished`, `#childInvalidated` and `#familyDoomed`; `waitChains` gains the `#turn`
-  edge. The stage-6 rows F-34.3-004, 043, 059 to 063, 065, 066, 102, 168, 169, 194 and C-6-005
-  run, with `TransactionalCollectionTest` and an executor leg in `tx_families.rs`.
+  edge. The stage-6 rows F-34.3-004, 043, 059 to 063, 065, 066, 168, 169, 194 and C-6-005 run,
+  with `TransactionalCollectionTest` and an executor leg in `tx_families.rs`. F-34.3-102's test
+  waits for WS-A10.2: its plan lends slots and an allocation lease inside the transaction.
 - Slice WS-T3.1 (2026-10-22): `Transaction atomicNested:` inside a transaction (ADR-020 B.2, G):
   a layer merged on every valid exit and discarded, its failure reconstructed in the enclosing
   transaction; F-34.3-219 to 223 run, 222's placement leg waiting for WS-X2.1.

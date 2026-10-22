@@ -74,7 +74,7 @@ Conventions:
   untouched — the message names the selector, the primitive and, for a staged row, the stage
   that provides it, for a task scope's row §10.6 (ADR-020 H.7) —; the same send inside an attempt
   first compares the attempt's code epoch and retries the attempt after a code change (ADR-019
-  B.10), and a family member's send its transaction's doom (ADR-020 E.3), which abandons it.
+  B.10) — a family member's attempt is abandoned instead (ADR-020 E.3).
 - Inside a transaction's attempt (slice WS-T1.1; ADR-019 C.1, C.2, C.5) a primitive runs in the
   attempt's mode: a row whose behaviour depends on the mode has a second function, which the
   attempt's send calls instead of the first — `instVarAtPut`, `basicAtPut`, `contextTempAtPut`

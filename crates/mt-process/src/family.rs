@@ -45,8 +45,9 @@ use crate::attempt::{Attempt, MemberMode, RetryWait};
 pub struct TxRoot {
     /// The transaction's age: its first attempt's id (ADR-020 A.1), kept across retries.
     pub age: AttemptId,
-    /// Whether the transaction is doomed: every member polls it at its safepoints (one load,
-    /// `InAttempt` only) and stops; the outermost attempt retries (E.3).
+    /// Whether the transaction is doomed: every member stops when it meets it — in M6a at its
+    /// hand-in, its wake or its re-execution, the running one detecting the doom itself (slice
+    /// WS-F4.1) —; the outermost attempt retries (E.3).
     pub doomed: AtomicBool,
     /// The wait a doom's detector met, if any (`RetryWait::Lease` for another transaction's
     /// grant, `RetryWait::Grants` for an ordinary one, `RetryWait::Pending` for a count): the
@@ -69,8 +70,8 @@ impl TxRoot {
         self.doomed.load(Ordering::Acquire)
     }
 
-    /// Dooms the transaction (ADR-020 E.3; slice WS-F4.1): sets the flag every member polls at
-    /// its safepoints and, when the detector met a wait — another transaction's grant, an
+    /// Dooms the transaction (ADR-020 E.3; slice WS-F4.1): sets the flag every member meets and,
+    /// when the detector met a wait — another transaction's grant, an
     /// ordinary grant through `awaitAt:`, a pending count (I.4, I.5) —, records it for the
     /// outermost attempt's retry point, **first writer wins**: a later doom's wait does not
     /// replace an earlier one's. Answers whether this call doomed it, so that one detector

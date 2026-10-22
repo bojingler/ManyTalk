@@ -607,7 +607,7 @@ reductions are transaction-compatible: inside an attempt `collectionRun`'s and `
 second functions admit the operation as a **family** (`mt_interp::families`). The admission is the
 same compound acceptance, but the owner also allocates one `Process` object per position, in its
 attempt's chunks beside the input snapshot, the result Array and the minimal failure. It freezes its
-redo buffer and read set into the family (P, R_P) and gives the family its own read version. The
+redo buffer and read set into the family (P, R_P) and starts the family's read version at its own. The
 transaction's `TxRoot` is created at its first family. The scope record becomes transactional with
 **serial readiness**: position *i* is ready once *i* − 1 is established (window 0, J.1).
 
@@ -627,9 +627,10 @@ way the owner arrives at `#childEstablished`. An invalid member re-executes with
 `Process` (`#childInvalidated`). At the end the family folds into the parent's record and the
 outcome is delivered as M4 delivers it.
 
-A doom (`#familyDoomed`, first writer wins) stops every member at its next send or backward jump.
-The owner then abandons the operation, discarding the contributions allocation-free, and retries
-the whole outer attempt. A member that admits an operation is the parent of a nested family.
+A doom (`#familyDoomed`, first writer wins) stops every member: in M6a the member that runs
+detects it itself, and the others meet it when they hand in, wake or re-execute. The owner then
+abandons the operation, discarding the contributions allocation-free, and retries the whole outer
+attempt. A member that admits an operation is the parent of a nested family.
 `parallelCollectTransfer:` and the task scopes stay refused, naming §11.9.6 and §10.6, and a plan
 that would install grants waits for WS-A10.2.
 

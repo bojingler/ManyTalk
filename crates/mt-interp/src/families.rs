@@ -42,9 +42,10 @@
 //!   (H.4).
 //! - **Recovery** (E): a member whose own read went stale re-executes itself with the same
 //!   `Process` (E.1–E.2; `Interpreter::member_conflict`), an invalid contribution is re-executed
-//!   after the owner's discard; a doom (`TxRoot::doom`, first writer wins) stops every member at
-//!   its next safepoint — they poll the root where they compare the code epoch — and the owner,
-//!   once every member settled, releases the operation and retries its whole outer attempt with
+//!   after the owner's discard; a doom (`TxRoot::doom`, first writer wins) stops every member —
+//!   in M6a the one that runs detects it itself, and the others meet it at their hand-in, their
+//!   wake or their re-execution (no poll at the code epoch's sites: `code_changed`) — and the
+//!   owner, once every member settled, releases the operation and retries its whole outer attempt with
 //!   the root's wait (E.3), or abandons as a member when it is one (H.6); E.5's consumed request
 //!   is noted in the attempt and re-armed by every rollback but the cancellation's own.
 //! - **Nested operations** (H.6): a member admitting an operation is the parent of a nested family
@@ -647,7 +648,11 @@ impl Interpreter {
     /// owner and parks on `WaitReason::Turn`. Before the hand-in it swaps its entry state back in,
     /// so that its process refers into its own chunks no more — a discard of the contribution
     /// would leave nothing dangling —, and detaches its labels from its worker, so that the next
-    /// process there allocates in committed state and the owner may relabel or discard them.
+    /// process there allocates in committed state and the owner may relabel or discard them. A
+    /// member whose transaction is doomed by then — asked under the slot lock, after which an
+    /// abandonment that dooms first and then empties the slots finds every hand-in — discards its
+    /// contribution itself and settles abandoned (E.3), so that no contribution waits in a slot
+    /// nobody empties any more.
     pub fn hand_in(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
         let Some(index) = Self::child_boundary(process) else {
             return Step::Error(VmError::Layout(
@@ -748,13 +753,20 @@ impl Interpreter {
             minimal,
             report: None,
         });
-        if let Some(slot) = family
-            .slots
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_mut(position as usize)
-        {
-            *slot = Slot::Complete(contribution);
+        let refused = {
+            let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
+            match slots.get_mut(position as usize) {
+                Some(slot) if !family.root.is_doomed() => {
+                    *slot = Slot::Complete(contribution);
+                    None
+                }
+                _ => Some(contribution),
+            }
+        };
+        if let Some(contribution) = refused {
+            self.discard_contribution(heap, &contribution.record, process.object);
+            drop(contribution);
+            return self.step_child_settling(process, index);
         }
         let sched = Arc::clone(&self.sched);
         self.ledger
@@ -1473,7 +1485,7 @@ impl Interpreter {
     /// The abandonment of a doomed transaction's operation by its owner (ADR-020 E.3, I.6): every
     /// contribution handed in discarded in its slot and its member woken, the operation's word set
     /// so that its unstarted positions settle without running and its running members are woken —
-    /// they abandon at their next safepoint —; once every member has settled, the operation's
+    /// they abandon at their next cancellation point —; once every member has settled, the operation's
     /// grants returned and its record released, and the owner's own attempt retried from its
     /// outermost boundary, performing the root's wait at its retry point — or, when the owner is
     /// itself a member, abandoned as its members were, so that the outermost attempt retries.
@@ -1614,7 +1626,7 @@ impl Interpreter {
     }
 
     /// An owner that ends fatally while its family lives (ADR-020 E.3, M; D.6): the transaction
-    /// doomed, so that its members stop at their next safepoints, every contribution handed in
+    /// doomed, so that its members abandon wherever they meet the doom, every contribution handed in
     /// discarded and its member woken, and the family orphaned — traced by the world from now on,
     /// its parent's record going with the rollback — until the operation's record is freed
     /// (`settle_owned_operations`).
@@ -1656,17 +1668,26 @@ impl Interpreter {
         scope: ScopeIdx,
         position: u32,
     ) -> Option<WaitReason> {
-        if let Some(family) = self.world.family(scope)
-            && !family.root.is_doomed()
-        {
+        if let Some(family) = self.world.family(scope) {
             let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
-            if slots
+            // Asked under the slot lock, as at a hand-in (`hand_in_outcome`): an abandonment dooms
+            // first and empties the slots after, so it finds the stand-in handed in below.
+            let doomed = family.root.is_doomed();
+            if doomed {
+                // E.3: a record handed back for a re-execution that never ran holds the family's
+                // `Arc` through its link; the slot gives it up, or the family would leak.
+                let dropped = slots.get_mut(position as usize).and_then(|slot| {
+                    matches!(slot, Slot::Reexecute(_))
+                        .then(|| std::mem::replace(slot, Slot::Unstarted))
+                });
+                drop(slots);
+                drop(dropped);
+            } else if slots
                 .get(position as usize)
                 .is_some_and(|slot| matches!(slot, Slot::Complete(_)))
             {
                 return Some(WaitReason::Turn(scope));
-            }
-            if let Some(slot) = slots.get_mut(position as usize)
+            } else if let Some(slot) = slots.get_mut(position as usize)
                 && matches!(slot, Slot::Running { .. } | Slot::Reexecute(_))
             {
                 let checkpoint = EntryCheckpoint {
@@ -1714,15 +1735,21 @@ impl Interpreter {
     }
 }
 
-/// Takes the contribution handed in at `position` of `family` out of its slot, if it is complete
-/// and unestablished, leaving the slot `Unstarted` (an abandonment's, ADR-020 E.3).
+/// Empties the slot at `position` of `family` for an abandonment (ADR-020 E.3), leaving it
+/// `Unstarted`: answers the contribution handed in there and not yet established, for its
+/// discard, and drops the drained record an invalidation handed back for a re-execution that never
+/// ran — each holds the family's `Arc` through its member link, so a slot keeping one would leak
+/// the family. Nothing for any other slot.
 fn take_complete(family: &TxFamily, position: u32) -> Option<Box<Contribution>> {
-    let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
-    let slot = slots.get_mut(position as usize)?;
-    if !matches!(slot, Slot::Complete(_)) {
-        return None;
-    }
-    match std::mem::replace(slot, Slot::Unstarted) {
+    let taken = {
+        let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        let slot = slots.get_mut(position as usize)?;
+        if !matches!(slot, Slot::Complete(_) | Slot::Reexecute(_)) {
+            return None;
+        }
+        std::mem::replace(slot, Slot::Unstarted)
+    };
+    match taken {
         Slot::Complete(contribution) => Some(contribution),
         _ => None,
     }
@@ -1948,11 +1975,12 @@ mod tests {
     #[test]
     fn a_doom_discards_the_contributions_handed_in_without_allocating() {
         // ADR-020 E.3, B.7 (slice WS-F4.1; R.4's abandonment allocation-free under the guard):
-        // the transaction doomed while position 0's member still runs and two later
-        // contributions wait in their slots, the owner's step abandons the operation inside a
-        // `NoAllocZone` — each contribution discarded, the slots emptied, the operation's word
-        // set, the positions that never started settled cancelled — and waits for the running
-        // member to settle.
+        // the transaction doomed while position 0's member, invalidated, has not re-executed yet
+        // — the record handed back to it waits in its slot — and two later contributions wait in
+        // theirs, the owner's step abandons the operation inside a `NoAllocZone` — each
+        // contribution discarded, the slots emptied, so that no record keeps the family alive
+        // through its link, the operation's word set, the positions that never started settled
+        // cancelled — and waits for the member to settle.
         let mut heap = Heap::new(HeapConfig {
             initial_words: 1 << 12,
             max_words: 1 << 16,
@@ -1965,12 +1993,20 @@ mod tests {
         };
         let mut interp = Interpreter::new(&heap);
         let (mut parent, scope, family) = owner(&mut interp, 3);
+        let holders = Arc::strong_count(&family);
         let mut claimed = [0u32; 1];
         assert_eq!(interp.ledger.claim_positions(scope, &mut claimed), 1);
+        let Contribution {
+            record: mut handed_back,
+            ..
+        } = *contribution(&heap, &family, scope, 0, cell);
+        drain(&mut handed_back);
+        family.slots.lock().unwrap()[0] = Slot::Reexecute(handed_back);
         for position in [1, 2] {
             let handed_in = contribution(&heap, &family, scope, position, cell);
             family.slots.lock().unwrap()[position as usize] = Slot::Complete(handed_in);
         }
+        assert_eq!(Arc::strong_count(&family), holders + 3);
         // The owner waits for position 0's member, parked as its join is when a doom comes (its
         // registration as the scope's waiter grows the waiter list, which keeps its capacity).
         assert_eq!(
@@ -1993,6 +2029,11 @@ mod tests {
                 .unwrap()
                 .iter()
                 .all(|slot| matches!(slot, Slot::Unstarted))
+        );
+        assert_eq!(
+            Arc::strong_count(&family),
+            holders,
+            "no slot keeps a record, and with it the family"
         );
         assert_eq!(
             interp.ledger.with_scope(scope, |r| r.is_cancelled()),

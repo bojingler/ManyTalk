@@ -1062,8 +1062,8 @@ acceptor establishes them in logical order. A success is merged, a failure or a 
 discarded, an invalid member re-executed, and a doom retries the whole transaction. Nested
 operations work. `parallelCollectTransfer:` and task scopes are refused with §11.9.6's and
 §10.6's messages, and plans that install grants until WS-A10.2. The slice removed the skips of
-F-34.3-004, 043, 059 to 063, 065, 066, 102, 168, 169, 194 and C-6-005, which pass under both
-executors.
+F-34.3-004, 043, 059 to 063, 065, 066, 168, 169, 194 and C-6-005, which pass under both executors;
+F-34.3-102's test, whose plan lends slots and an allocation lease, waits for WS-A10.2.
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 
