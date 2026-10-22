@@ -21,9 +21,9 @@ lifetime without being an ordinary, externally published authority operation.
   selectors.
 
 ConformanceTransactionLocalCase is the shared harness. WS-D6 wrote every test in its round 1
-(ADR-020 R, S) as the specification demands; each skips at its start until WS-F4.1 (transaction-
-compatible collections) and WS-A10.2 (their plans' grants inside attempts, returned at
-establishment and abandonment; allocation leases in transactions) have merged — the slices of
-ADR-020 S's table that verify these rows — and the stream that merges the last of them removes
-the one line."
+(ADR-020 R, S) as the specification demands, each skipping at its start until WS-F4.1
+(transaction-compatible collections) and WS-A10.2 (their plans' grants inside attempts, returned
+at establishment and abandonment; allocation leases in transactions) had merged; WS-A10.2
+removed the skips, and every test runs under both executors. F-34.3-084 asserts the error each of
+its constructions meets, as the owner decided on 2026-10-22 (ADR-020 R.2)."
 Package { #name : #'Conformance-TransactionLocal', #requires : [ #SUnit, #'Kernel-Transactions', #'Kernel-Structured', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Processes' ] }

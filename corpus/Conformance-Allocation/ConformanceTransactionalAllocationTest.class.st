@@ -3,17 +3,18 @@
 allocations and the references it installed discarded while a sibling's survive (F-34.3-102); a
 failed child unable to export a reference to its discarded allocation (F-34.3-103); a
 transaction-local allocation exclusion coordinating an external borrow (F-34.3-105, order
-allocationExclusionCoordinates); temporary footprints invalid once their lease returns and across
+allocationExclusionCoordinates; its construction refused for its independent reason, §4.21.2, the
+owner's decision of 2026-10-22, ADR-020 R.2); temporary footprints invalid once their lease returns and across
 a retry (F-34.3-135, order temporaryFootprintsAcrossRetry); a descendant's failure discarding its
 allocations and the contributions its own descendants merged into it (F-34.3-168); and a parent's
 retry discarding the tentative recursive graph (F-34.3-169, order retryDiscardsRecursiveGraph).
 The recursive rows build with ConformanceTreeBuilder; the failures carry
 ConformanceAllocationFailure.
 
-Written by WS-D6's round 1; the tests skip until the slices of ADR-020 S they name have merged:
-WS-F4.1 (transaction-compatible collections and their members' allocations, H.5, H.6), with
-WS-A10.2 where a plan's grants or an explicit allocation lease are inside the transaction
-(F-34.3-102, F-34.3-105, F-34.3-135) and WS-X2.1 for the member's export (F-34.3-103)."
+Written by WS-D6's round 1 for the slices of ADR-020 S they name: WS-F4.1 (transaction-compatible
+collections and their members' allocations, H.5, H.6), with WS-A10.2 where a plan's grants or an
+explicit allocation lease are inside the transaction (F-34.3-102, F-34.3-105, F-34.3-135), which
+run since WS-A10.2; F-34.3-103 skips until WS-X2.1 (the member's export) has merged."
 Class {
 	#name : #ConformanceTransactionalAllocationTest,
 	#superclass : #ConformanceAllocationCase,

@@ -13,9 +13,13 @@
 //!   read set frozen into the family (P and R_P, `tm::FrozenRedo::freeze`), the family's `rv` the
 //!   parent's, the transaction's `TxRoot` created at its first family, the family held by the
 //!   parent's `Attempt::operation` and by the world for the drivers (`Interpreter::found_family`);
-//!   the scope record `transactional`, its readiness serial (`Ledger::make_transactional`). A
-//!   plan that would install grants inside an attempt stays refused until WS-A10.2;
-//!   `#collectTransfer` is refused with §11.9.6's message before its empty-input path (H.7).
+//!   the scope record `transactional`, its readiness serial (`Ledger::make_transactional`). The
+//!   plan's grants are transaction-local grants of the transaction held by the invocations
+//!   (H.2, I; slice WS-A10.2, `plans`' module documentation), returned by the owner at each
+//!   member's establishment, the operation's own at its end, an abandoned operation's once every
+//!   member has stopped (I.6, `Interpreter::return_member_grants`,
+//!   `Interpreter::return_operation_grants`); `#collectTransfer` is refused with §11.9.6's message
+//!   before its empty-input path (H.7).
 //! - **Members** (H.3, B.3–B.5): a driver materialises a ready position with its preallocated
 //!   `Process` object (no allocation), pushes a `NativeKind::ChildBoundary` frame below the corpus
 //!   entry and begins the member's record (`Interpreter::begin_member`): a fresh label, the
@@ -51,8 +55,8 @@
 //! - **Nested operations** (H.6): a member admitting an operation is the parent of a nested family
 //!   (`TxFamily::nested_in`), whose view chain reaches the outer family's D and P.
 //!
-//! WS-F4.2 adds the window and the candidates (M6b, J), WS-A10.2 the plans' grants, WS-X2.1 the
-//! member's export placement (its report label) and arming.
+//! WS-F4.2 adds the window and the candidates (M6b, J), WS-X2.1 the member's export placement
+//! (its report label) and arming.
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
@@ -127,10 +131,11 @@ pub fn prim_reduction_run_in_attempt(
     crate::structured::reduction_run(interp, heap, process, call, true)
 }
 
-/// `callbackLeaseGranted` inside an attempt (ADR-020 H.1, O; slice WS-F4.1): a family member's
-/// acceptance of its sequential grant at its start — its corpus entry sends it after
-/// `#callbackStarted`, inside the member's attempt — passes as outside (no sequential plan is
-/// admitted inside an attempt before WS-A10.2, so it never arrives at `#leaseGranted` yet);
+/// `callbackLeaseGranted` inside an attempt (ADR-020 H.1, H.5, I.5, O; slices WS-F4.1, WS-A10.2):
+/// a family member's acceptance of its sequential grant at its start — its corpus entry sends it
+/// after `#callbackStarted`, inside the member's attempt — first installs the transaction-local
+/// grant a sequential lending gives its position, doomed or held by a pending count
+/// (`Interpreter::begin_sequential_grant`), then passes as outside, arriving at `#leaseGranted`;
 /// anywhere else inside an attempt it stays refused before effect with `TransactionEffectError`,
 /// as the effect gate refused it while the row was `Forbidden`.
 pub fn prim_callback_lease_granted_in_attempt(

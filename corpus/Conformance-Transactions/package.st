@@ -32,5 +32,5 @@ Warning and Notification with the Transcript's deferral, and the forwarding) all
 Stage 6 adds one leg (ADR-020 R.3; docs/conformance.md 'Stage 6 plan'): F-34.3-090's silent
 recovery of a second transaction that meets a closed child's transaction-local grant
 (ConformanceRetryTest, order conflictRecoveryAcrossALocalGrant), which WS-D6 wrote in M6's round
-1 and which skips until WS-F4.1 and WS-A10.2 have merged; the row stays passing meanwhile."
+1 and which runs since WS-A10.2 (the plans' grants inside attempts) joined WS-F4.1."
 Package { #name : #'Conformance-Transactions', #requires : [ #SUnit, #'Kernel-Transactions', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Transfer', #'Kernel-Structured' ] }

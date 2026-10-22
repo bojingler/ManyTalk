@@ -151,8 +151,10 @@ class CommittedStage6PlanTests(unittest.TestCase):
         self.assertIn("Conformance-TransactionLocal", stage6.packages)
         self.assertEqual(stage6.streams[0], "WS-T3")
         self.assertEqual(len(stage6.streams), 8)
-        # ADR-020 P's eight and the twelve earlier ones its interleavings bind (R.5).
-        self.assertEqual(len(stage6.checkpoints), 20)
+        # ADR-020 P's eight and the thirteen earlier ones its interleavings bind (R.5; WS-A10.2
+        # added awaitBeforeAccess).
+        self.assertEqual(len(stage6.checkpoints), 21)
+        self.assertIn("awaitBeforeAccess", stage6.checkpoints)
         self.assertIn("childEstablished", stage6.checkpoints)
         self.assertIn("familyDoomed", stage6.checkpoints)
         self.assertIn("atomicBeforeCommit", stage6.checkpoints)

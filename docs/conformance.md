@@ -2035,7 +2035,7 @@ round 2's WS-T4.2 and WS-F4.2. The Rust companion records its skip through the a
 | `WS-F4.1` | 13 | F-34.3-004, 043 (2), 062, 063, 065 (2), 168, 169, 194 (2), C-6-005 (2) |
 | `WS-T4.1, WS-F4.1` | 6 | F-34.3-059, 060, 061, 066 (3); and the Rust companion of F-34.3-059 |
 | `WS-F4.1, WS-X2.1` | 2 | F-34.3-103, C-6-006 |
-| `WS-F4.1, WS-A10.2` | 19 | F-34.3-025, 080 to 089, 091, 102, 105, 135, R-34.3-01 (2), R-20.13.2-01; the M6 leg of F-34.3-090 |
+| `WS-F4.1, WS-A10.2` | 19 | F-34.3-025, 080 to 089, 091, 102, 105, 135, R-34.3-01 (2), R-20.13.2-01; the M6 leg of F-34.3-090 — removed by WS-A10.2, under which all 19 pass in both executors, F-34.3-084 and 105 asserting the error their constructions meet (ADR-020 R.2) |
 | `WS-F4.1, WS-A10.2, WS-X2.1` | 1 | the member's exhaustion leg of F-34.3-184 and X-27.6.10-03 |
 | `WS-T4.2, WS-F4.2` | 8 | F-34.3-003, 058, 064, 138, 139 (2), R-20.11-01 (2) |
 | `WS-A10.2, WS-T4.2, WS-F4.2` | 1 | F-34.3-078 |
@@ -2056,11 +2056,14 @@ streams: WS-F4 17, WS-A10 16, WS-C7 7, WS-T3 5, WS-T4 4, WS-X2 2; WS-D6 writes t
 packages' tests, WS-E7 contributes F-34.3-091's browser leg. An `interleaving` row names the
 runtime-internal checkpoints its scripts bind or whose passes its orders read from the trace — P's
 `#nestedMerged`, `#childCompleted`, `#childEstablished`, `#childInvalidated` and `#familyDoomed`, and
-`#collectionAdmitted`, `#leaseReturned`, `#sharedWriteBeforeAcceptance`, `#atomicEntered`,
+`#collectionAdmitted`, `#leaseReturned`, `#awaitBeforeAccess`, `#atomicEntered`,
 `#atomicBeforeCommit`, `#atomicRetrying` and `#atomicRolledBack`; `#nestedEntered`,
 `#nestedRolledBack`, `#childPromoted`, `#callbackStarted`, `#leaseGranted`, `#scopeJoinParked`,
-`#atomicCommitted` and `#atomicAbortIntercepted` belong to the vocabulary and no row's script binds
-them. The vocabulary's one flag, `m6b` (true or absent), marks J.5's rows: F-34.3-003, 058, 064,
+`#sharedWriteBeforeAcceptance`, `#atomicCommitted` and `#atomicAbortIntercepted` belong to the
+vocabulary and no row's script binds them. WS-A10.2 added `#awaitBeforeAccess` (R.5): a queued
+`SharedStorage` access passes `#awaitParked` and `#awaitBeforeAccess`, not
+`#sharedWriteBeforeAcceptance` (ADR-019's notes of WS-A9.2), so the rows of delayed writes that
+named the latter — F-34.3-080, 083 and 088 — read the writer's performing arrival at the former. The vocabulary's one flag, `m6b` (true or absent), marks J.5's rows: F-34.3-003, 058, 064,
 078, 138, 139, R-20.11-01, E-33.6-24 and E-33.6-25.
 
 ### Rows
@@ -2093,23 +2096,23 @@ The tests are those `conformance_sync.py` links (the count per class).
 | F-34.3-138 | ordered-establishment | interleaving, M6b (`noEarlySiblingCancellation`; `#childCompleted`, `#childEstablished`) | `ConformanceOrderedEstablishmentTest` (1) | WS-T4.2, WS-F4.2 |
 | F-34.3-139 | structured-outcomes | interleaving, M6b (`membershipWithLateFailure`, `membershipWithCancelledFailure`; `#childCompleted`, `#childEstablished`) | `ConformanceOrderedEstablishmentTest` (2) | WS-T4.2, WS-F4.2 |
 | R-20.11-01 | ordered-establishment | interleaving, M6b (`staleFailureExample`, `contrastingValidFailure`; `#childCompleted`, `#childInvalidated`, `#childEstablished`) | `ConformanceOrderedEstablishmentTest` (2) | WS-T4.2, WS-F4.2 |
-| F-34.3-080 | transaction-local-grants | interleaving (`readOnlyBorrowDelaysWrite`; `#childEstablished`, `#leaseReturned`, `#sharedWriteBeforeAcceptance`) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
-| F-34.3-081 | transaction-local-grants | interleaving (`delayedWriteAcrossRetry`; `#familyDoomed`, `#leaseReturned`, `#collectionAdmitted`) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-080 | transaction-local-grants | interleaving (`readOnlyBorrowDelaysWrite`; `#childEstablished`, `#leaseReturned`, `#awaitBeforeAccess`) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-081 | transaction-local-grants | interleaving (`delayedWriteAcrossRetry`; `#familyDoomed`, `#leaseReturned`, `#collectionAdmitted`, `#awaitBeforeAccess`) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
 | F-34.3-082 | transaction-local-grants | interleaving (`delayedWriteAcrossAbort`; `#childEstablished`, `#leaseReturned`, `#atomicRolledBack`) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
-| F-34.3-083 | transaction-local-grants | interleaving (`writeAfterDescendantsSettle`; `#childEstablished`, `#leaseReturned`, `#sharedWriteBeforeAcceptance`) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
-| F-34.3-084 | transaction-local-grants | interleaving (`externalBorrowCoordinates`; `#leaseReturned`) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-083 | transaction-local-grants | interleaving (`writeAfterDescendantsSettle`; `#collectionAdmitted`, `#childCompleted`, `#childEstablished`, `#leaseReturned`, `#awaitBeforeAccess`) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-084 | transaction-local-grants | interleaving (`externalBorrowCoordinates`; asserting the error, R.2) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
 | F-34.3-085 | transaction-local-grants | sunit | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
 | F-34.3-086 | transaction-local-grants | sunit | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
 | F-34.3-087 | transaction-local-grants | interleaving (`cancelSuspendedWrite`) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
-| F-34.3-088 | transaction-local-grants | interleaving (`revalidationAfterSuspension`; `#sharedWriteBeforeAcceptance`) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-088 | transaction-local-grants | interleaving (`revalidationAfterSuspension`; `#awaitBeforeAccess`) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
 | F-34.3-089 | transaction-local-grants | sunit | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
 | F-34.3-091 | transaction-local-grants | sunit | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2; the browser's leg WS-E7.1 |
 | R-34.3-01 | transaction-local-grants | interleaving (`illustrativeOutcomeRetry`, `illustrativeOutcomeAbort`; `#familyDoomed`, `#leaseReturned`, `#childEstablished`) | `ConformanceIllustrativeOutcomeTest` (2) | WS-F4.1, WS-A10.2 |
 | R-20.13.2-01 | transaction-local-grants | sunit | `ConformanceAuthorityPlanTest` (1), over `ConformanceAuthorityPlanFixture` | WS-F4.1, WS-A10.2 |
-| F-34.3-025 | transaction-local-grants | interleaving (`retrySettlesChildrenFirst`; `#familyDoomed`, `#leaseReturned`, `#collectionAdmitted`) | `ConformanceIllustrativeOutcomeTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-025 | transaction-local-grants | interleaving (`retrySettlesChildrenFirst`; `#familyDoomed`, `#leaseReturned`, `#collectionAdmitted`, `#awaitBeforeAccess`) | `ConformanceIllustrativeOutcomeTest` (1) | WS-F4.1, WS-A10.2 |
 | F-34.3-102 | transactional-allocation | sunit | `ConformanceTransactionalAllocationTest` (1) | WS-F4.1, WS-A10.2 |
 | F-34.3-103 | transactional-allocation | sunit | `ConformanceTransactionalAllocationTest` (1) | WS-F4.1, WS-X2.1 |
-| F-34.3-105 | transactional-allocation | interleaving (`allocationExclusionCoordinates`; `#leaseReturned`) | `ConformanceTransactionalAllocationTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-105 | transactional-allocation | interleaving (`allocationExclusionCoordinates`; asserting the error, R.2) | `ConformanceTransactionalAllocationTest` (1) | WS-F4.1, WS-A10.2 |
 | F-34.3-135 | transactional-allocation | interleaving (`temporaryFootprintsAcrossRetry`; `#familyDoomed`) | `ConformanceTransactionalAllocationTest` (1) | WS-F4.1, WS-A10.2 |
 | F-34.3-168 | transactional-allocation | sunit | `ConformanceTransactionalAllocationTest` (1), with `ConformanceTreeBuilder` | WS-F4.1 |
 | F-34.3-169 | transactional-allocation | interleaving (`retryDiscardsRecursiveGraph`; `#atomicBeforeCommit`, `#atomicRetrying`) | `ConformanceTransactionalAllocationTest` (1), with `ConformanceTreeBuilder` | WS-F4.1 |
@@ -2246,9 +2249,12 @@ case — and add ADR-020 R.5's patterns (`ConformanceClosedChildCase`,
 - **Counting establishments through `#childEstablished`**, the owner's arrival after each
   position's establishment — merged or discarded, its grants returned, its aggregate entry
   recorded, the derived decision taken —, invalidations through `#childInvalidated` and dooms
-  through `#familyDoomed` (P). A grant's return passes `#leaseReturned`, and an external writer's
-  performing access is its last `#sharedWriteBeforeAcceptance` before its own note, the earlier one
-  being the access that waited.
+  through `#familyDoomed` (P). A grant's return passes `#leaseReturned`, in the owner's name as it
+  returns a member's grants at the establishment, the operation's at its end or an abandoned
+  operation's (ADR-020 I.6), and an external writer's performing access is its last
+  `#awaitBeforeAccess` before its own note, the woken access's arrival before it performs (a queued
+  `SharedStorage` access parks at `#awaitParked` and passes `#awaitBeforeAccess` when woken, not
+  `#sharedWriteBeforeAcceptance`: WS-A10.2's correction).
 - **External executions in `Conformance-TransactionLocal`** are tasks: the ordinary writer, which
   arrives at a checkpoint the script holds until the grant is live and writes with the plain
   `at:put:` (a transaction-local grant suspends it transparently, §4.14.2), a driver of the

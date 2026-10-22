@@ -1741,6 +1741,28 @@ Examples-ProgrammingModel 6. By half: M6a 41, M6b 9.
   (I.2), and the reference executor runs C0 first as §20.13.2 asks.
 - **F-34.3-089** bounds starvation by a count of the loop's transactions, not by time.
 - **F-34.3-091**'s browser leg is WS-E7's (`browser_check.py --attempts`), outside the row's test.
+- **F-34.3-084 and F-34.3-105 assert errors** (the owner's decision of 2026-10-22, recorded by
+  WS-A10.2; the WS-D6.1 notes' open item). Neither row's construction is authorized. Only an owner,
+  a lease holder or a shared storage's manager may issue a borrow (§4.15.2), and the owner of a
+  footprint a transaction lends is the transaction's own process, so an ordinary fork outside the
+  transaction cannot borrow the lent footprint (084). The construction both tests rest on — a
+  member's allocation lease into a shared region, set against the manager's whole-region borrow —
+  names a destination §4.21.2 makes ineligible ("Shared regions, transfer escrow, and
+  runtime-protected regions are not eligible under this protocol"). The owner decided, in their
+  words: "resume with F-34.3-084 and 105 unchanged, but conduct on the assertion that they must
+  result in an error." The rows stay as they are — the specification, `conformance/matrix.toml`
+  and R.1's text unchanged —, and each test keeps its construction and asserts the refusal the
+  specification gives at the first step it does not authorize: signalled at once and before
+  effect, never a wait or a coordination, the transaction and its members unaffected, its class
+  and its independent reason asserted, not a transaction-local grant. 105, and 084's first
+  construction (WS-D6.1's): the member's `AllocationRequest into:` the shared region is refused
+  at the operation's admission with `OwnershipError` naming §4.21.2, no member starts, nothing is
+  allocated, and the manager's whole-region borrow is accepted at once while that transaction is
+  still open. 084's second construction (R.1's): an ordinary `TaskScope` fork outside the
+  transaction under `BorrowRequest exclusive:` of the footprint a member holds, built from a
+  read-write `SharedReference` to a storage the transaction's process manages, is refused with
+  `OwnershipError` for the issuer's authority (§4.15.2), the fork never running. The plan's
+  entries name the decision in their ambiguity fields.
 
 #### R.3 Rows of earlier stages that gain legs
 
@@ -1822,7 +1844,10 @@ packages `Conformance-ClosedChildren`, `Conformance-TransactionLocal`, `Conforma
 `WS-C7`, `WS-D6`, `WS-E7`; checkpoints P's eight with `callbackStarted`, `collectionAdmitted`,
 `leaseGranted`, `leaseReturned`, `scopeJoinParked`, `sharedWriteBeforeAcceptance`, `atomicEntered`,
 `atomicBeforeCommit`, `atomicCommitted`, `atomicRetrying`, `atomicAbortIntercepted` and
-`atomicRolledBack`. `tools/tests/test_stage_plan.py` pins `[2, 3, 4, 5, 6]` (A.7).
+`atomicRolledBack` — and, added by WS-A10.2, `awaitBeforeAccess`: a queued `SharedStorage` access
+passes `#awaitParked` and `#awaitBeforeAccess`, not `#sharedWriteBeforeAcceptance` (ADR-019's notes
+of WS-A9.2), so the rows of delayed writes read the writer's performing arrival there.
+`tools/tests/test_stage_plan.py` pins `[2, 3, 4, 5, 6]` (A.7).
 `docs/conformance.md` gains "Stage 6 plan" with the harness patterns: naming members for their
 roles, and holding a member at a checkpoint it reaches after its naming or after a read
 (`#callbackStarted` only by occurrence, K.2); forcing a member's re-execution (a script holds it
@@ -2497,6 +2522,8 @@ Departures from R and S:
 
   WS-A10.2 looks for a construction the specification authorizes, or shows that none exists, and
   the owner decides the rows' stance, as with F-34.3-194's reference (D35, question 6).
+  *Settled* (2026-10-22): none exists; the owner decided that both tests assert the error their
+  constructions meet, the rows unchanged — R.2's stance, which WS-A10.2 built.
 - **R-20.13.2-01's fixture**: a shared region's Array with registered singleton ranges. A
   `SharedStorage` lends only whole (ADR-018 B.5, question 7).
 - **Skip reasons beyond S's table.** F-34.3-102 names WS-A10.2 beside WS-F4.1; T4's rows name

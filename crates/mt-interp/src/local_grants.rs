@@ -1,13 +1,16 @@
 //! Transaction-local grants and the executions that meet them (ADR-019 F.3, A.5, I.4, I.5;
 //! ADR-020 I.1, I.3–I.5, I.7, D.3; Foundation §4.11.5–4.11.6, §4.16.5–4.16.7, §16.1, §16.6, §20.13;
-//! slices WS-A9.3 and WS-A10.1).
+//! slices WS-A9.3, WS-A10.1 and WS-A10.2).
 //!
 //! A transaction-local grant is a borrow of class `GrantClass::TransactionLocal(age)`: it belongs
 //! to one transaction, named by its age (ADR-020 A.1, I.1), establishes real access exclusion for
 //! its lifetime, and is no externally published authority operation (§4.11.6). M5 built the
 //! mechanism around it — what an external operation does when it meets one —; M6's closed children
-//! establish such grants through their plans (WS-A10.2); until then the grant API of this module
-//! gives them to a live attempt for the Rust harness (`mt-conformance/tests/tx_grants.rs`).
+//! establish such grants through their plans (WS-A10.2, `plans`' module documentation), held by
+//! the invocations, and return them at the members' establishments
+//! (`Interpreter::return_member_grants`, `Interpreter::return_operation_grants`; ADR-020 I.6);
+//! the grant API of this module still gives them to a live attempt for the Rust harness
+//! (`mt-conformance/tests/tx_grants.rs`).
 //!
 //! - **Granting** ([`Interpreter::establish_local_grant`]): the compound acceptance of ADR-018
 //!   B.3 for one request of class `TransactionLocal(age)` held by the attempt's process

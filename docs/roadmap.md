@@ -1064,6 +1064,15 @@ operations work. `parallelCollectTransfer:` and task scopes are refused with §1
 §10.6's messages, and plans that install grants until WS-A10.2. The slice removed the skips of
 F-34.3-004, 043, 059 to 063, 065, 066, 168, 169, 194 and C-6-005, which pass under both executors;
 F-34.3-102's test, whose plan lends slots and an allocation lease, waits for WS-A10.2.
+Slice WS-A10.2 (2026-10-22) gave those operations' plans their grants inside a transaction
+(ADR-020 H.2, H.3, H.5, H.7, I.5, I.6, I.8): transaction-local borrows and allocation leases held by
+the invocations, default leases excluding transaction-locally, the grants returned by the owner at
+each member's establishment, the operation's end or after an abandonment, sequential regrants
+meeting the pending counts, a member's explicit return deferred to its establishment, temporary
+footprints over the transaction's leases, and `RuntimeDiagnostics leases` naming the class and the
+transaction; it removed the skips of the transaction-local-grant rows, F-34.3-102, 105 and 135 and
+F-34.3-090's grant leg, which pass under both executors — F-34.3-084 and 105 asserting the error
+their constructions meet, as the owner decided (ADR-020 R.2).
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 

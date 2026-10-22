@@ -160,7 +160,9 @@ STAGES: dict[int, Vocabulary] = {
     # and the runtime-internal checkpoints of ADR-020 P with the earlier ones its interleavings
     # bind (a callback's start, a collection's admission, a lease's grant and return, a join's
     # park, a shared write's acceptance, the transaction's). WS-D6's round 1 added the flag m6b,
-    # J.5's rows that need a member run ahead of its predecessor's establishment (round 2).
+    # J.5's rows that need a member run ahead of its predecessor's establishment (round 2);
+    # WS-A10.2 added awaitBeforeAccess, the arrival a queued shared-storage access passes before
+    # it performs (ADR-019 P), which the rows of delayed writes read from the trace.
     6: Vocabulary(
         stage=6,
         facilities=(
@@ -177,7 +179,7 @@ STAGES: dict[int, Vocabulary] = {
             "nestedEntered", "nestedMerged", "nestedRolledBack", "childCompleted",
             "childEstablished", "childInvalidated", "childPromoted", "familyDoomed",
             "callbackStarted", "collectionAdmitted", "leaseGranted", "leaseReturned",
-            "scopeJoinParked", "sharedWriteBeforeAcceptance", "atomicEntered",
+            "scopeJoinParked", "sharedWriteBeforeAcceptance", "awaitBeforeAccess", "atomicEntered",
             "atomicBeforeCommit", "atomicCommitted", "atomicRetrying", "atomicAbortIntercepted",
             "atomicRolledBack",
         ),

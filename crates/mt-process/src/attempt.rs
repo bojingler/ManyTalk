@@ -27,7 +27,8 @@
 //! made without the TM recording them, round 1's region-0 slots (C.11); since WS-T2.2 the TM
 //! records every one (D.7: `var` bindings and stripes in the read set), and the count is gone.
 //! M6 fills
-//! [`Attempt::local_grants`], [`Attempt::parent`] and [`Attempt::marks`] (closed children, B.11).
+//! [`Attempt::parent`] and [`Attempt::marks`] (closed children, B.11); [`Attempt::local_grants`]
+//! stays the harness's, a family's grants being its invocations' (ADR-020 I.6; slice WS-A10.2).
 //! The logs keep their entries private so that their owner may change the representation without
 //! changing a caller.
 //!
@@ -748,7 +749,10 @@ pub struct Attempt {
     /// The deferred `afterCommit:` blocks, in registration order (H.4): tentative state of the
     /// attempt, dropped by a retry or an abort.
     pub after_commit: Vec<Oop>,
-    /// The transaction-local grants it holds (F.3; M6 fills it).
+    /// The transaction-local grants it holds itself (F.3): the harness's grant API's
+    /// (`Holder::Attempt`). A family's are held by its invocations and return at their
+    /// establishments (ADR-020 I.6; slice WS-A10.2), so the commit and the rollback find none of
+    /// them here (`return_local_grants` stays a check).
     pub local_grants: Vec<LeaseIdx>,
     /// A family member's parent label — the attempt id of the parent's innermost layer when it
     /// admitted the operation (ADR-020 B.3) —; `None` for an outer attempt.

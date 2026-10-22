@@ -92,6 +92,13 @@ transaction — a layer merged on every valid exit, discarded with its failure r
 enclosing transaction or on a cancellation that goes on outward; the undo filter and the shadowed
 redo, the two ownership predicates and the quota marks, the reservation and its fault-injection
 legs, the label stack across preemption and migration, the holds at the layers' checkpoints, and
-the retry and the fatal end that drop open layers). Kernel packages never require SUnit; this
+the retry and the fatal end that drop open layers). WS-A10.2 adds TransactionLocalGrantTest
+(ADR-020 H.5, H.7, I.5, I.6: a member's deferred lease return completed at its establishment,
+undone by a re-execution, dropped with a discarded layer, the exclusion standing until then; an
+ordinary lease's return and temporary footprints over it refused inside a transaction; the
+returns at an abandonment before the retry; a sequential lending inside a transaction, its regrant
+waiting out an ordinary waiter and dooming a younger holder), and SharedRegionTest's staged
+lending inside a transaction becomes a lending through a collection's plan, granted
+transaction-locally. Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

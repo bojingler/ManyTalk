@@ -4,7 +4,8 @@ delayed without OwnershipError by a member's read-only transaction-local grant (
 readOnlyBorrowDelaysWrite), across a retry (F-34.3-081, order delayedWriteAcrossRetry), an abort
 (F-34.3-082, order delayedWriteAcrossAbort) and until the member's delegates settle (F-34.3-083,
 order writeAfterDescendantsSettle); an external borrow establishment coordinating (F-34.3-084,
-order externalBorrowCoordinates); the independent reasons still refusing — an ordinary grant
+order externalBorrowCoordinates; both its constructions refused for their independent reason, the
+owner's decision of 2026-10-22, ADR-020 R.2); the independent reasons still refusing — an ordinary grant
 beside a transaction-local one (F-34.3-085), a read-only reference (F-34.3-086); a waiting write
 cancelled unperformed (F-34.3-087, order cancelSuspendedWrite); revalidation after the wait
 meeting an independent change (F-34.3-088, order revalidationAfterSuspension); no starvation under
@@ -12,8 +13,8 @@ a loop of transactions (F-34.3-089); and grants observable only as diagnostics (
 test process is the transaction's parent and the storage's manager; the writer and the drivers
 are tasks (ConformanceTransactionLocalCase).
 
-Written by WS-D6's round 1; every test skips until WS-F4.1 (transaction-compatible collections)
-and WS-A10.2 (their plans' grants inside attempts, ADR-020 H.2, I.6, I.8) have merged."
+Written by WS-D6's round 1; run since WS-A10.2 (the plans' grants inside attempts, ADR-020 H.2,
+I.6, I.8) joined WS-F4.1's transaction-compatible collections."
 Class {
 	#name : #ConformanceLocalGrantTest,
 	#superclass : #ConformanceTransactionLocalCase,
