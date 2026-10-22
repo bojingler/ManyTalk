@@ -1031,12 +1031,17 @@ built ADR-020 B.2's layered redo in `tm` — a layer's shared write shadows the 
 entry, a discard drops the layer's entries without allocating and a merge folds them into the
 enclosing layer, whose mark `fold_above` takes beside the layer's own because one mark cannot tell
 the two kinds of shadow apart —, held to a stack of maps over 400 seeded runs, with the commit's
-order and a transaction without layers unchanged, for WS-T3.1 to build on. Its second part built the
+order and a transaction without layers unchanged, for WS-T3.1 to build on. WS-D6's round 1
+(2026-10-22) planned the 51 stage-6 rows (`conformance/stage6-plan.toml`, J.5's nine flagged `m6b`)
+and wrote every row's test — 61 SUnit tests, the new packages `Conformance-ClosedChildren` and
+`Conformance-TransactionLocal` among them, and F-34.3-059's Rust companion — each skipping with the
+slices of ADR-020 S it waits for, so that 46 of the 50 live rows are `planned` and every stream
+removes one line per test when it merges. Slice WS-T4.1's second part (2026-10-22) built the
 family's views and validation — the parent's view frozen into the family, a member's reads through
 it with extensions that revalidate the family's retained reads, the acceptor's family extension and
 validation, the establishment into the delta and the deduplicated, bounded retained reads, and the
-fold —, which `mt-conformance/tests/tx_families.rs` holds to WS-T4.0's model on threads and over
-100 seeded interleavings per layout in release, with no member seeing an inconsistent view and no
+fold —, which `mt-conformance/tests/tx_families.rs` holds to WS-T4.0's model on threads and over 100
+seeded interleavings per layout in release, with no member seeing an inconsistent view and no
 ordinary reader a family in part.
 
 ### M7 First outcome: ManyTalk 0.1 for macOS

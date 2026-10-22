@@ -34,6 +34,19 @@
 //! `binding_legs_record_rollback_state_only` (since WS-T2.2) the `var` class variable beside them
 //! — the probe's `runBindingScenario`, every leg but the shared region's —; both record no
 //! result: the matrix links the row's test alone.
+//!
+//! Stage 6 adds the Rust companion of F-34.3-059 ("rejection of mixed-version observations
+//! lacking one coherent base view", spec §16.3, §16.7.2; ADR-020 C.3–C.5, R.1), whose in-image
+//! test is `ConformanceWitnessTest >> testMixedVersionsAreRejected`:
+//! `members_never_see_mixed_versions` boots the same image and runs
+//! `ConformanceMixedVersionProbe runUnscripted:` (`corpus/Conformance-ClosedChildren`) — a writer
+//! task moving a pair of cells together while transactions of four closed-child members each read
+//! the pair — under the reference executor (seeded) and a four-worker parallel executor over 64
+//! seeds, and expects no member to observe the pair from two committed states. WS-D6's round 1
+//! wrote it against slice M6.0's vocabulary; it records itself skipped ([`MIXED_VERSIONS_NEEDS`])
+//! until WS-T4.1 (the family's view and the members' extensions) and WS-F4.1 (members) have
+//! merged, and the matrix links it beside the corpus test (`docs/conformance.md` "Stage 6
+//! plan").
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -62,6 +75,15 @@ const MODULE: &str = "tx_rows";
 /// `binding_legs_record_rollback_state_only`) and WS-A9.4 (the shared region's leg, which
 /// completes the row).
 const NEEDS: Option<&str> = None;
+
+/// The slices of ADR-020 S that F-34.3-059's companion waits for, as `self skip:` names them in
+/// the corpus; `None` once they have all merged: WS-T4.1 (the family's view, the members' read
+/// versions and extensions) and WS-F4.1 (members of transaction-compatible collections).
+const MIXED_VERSIONS_NEEDS: Option<&str> = Some("needs WS-T4.1, WS-F4.1 (ADR-020 S)");
+
+/// The transactions one run of `ConformanceMixedVersionProbe runUnscripted:` makes, each of four
+/// members against the writer task.
+const MIXED_VERSION_ROUNDS: u32 = 8;
 
 /// The name the probe gives the instrumented child (`ConformanceInstrumentationProbe`).
 const INSTRUMENTED: &str = "instrumented341";
@@ -462,4 +484,44 @@ fn binding_legs_record_rollback_state_only() {
         scenario(Executors::Reference, seed, Legs::Bindings);
         scenario(Executors::Parallel, seed, Legs::Bindings);
     }
+}
+
+/// One run of `ConformanceMixedVersionProbe runUnscripted:` under `executors`: the probe answers
+/// how many members observed the pair `x`, `y` from two committed states.
+fn mixed_versions(executors: Executors, seed: u64) {
+    let mut s = Session::open(executors, seed);
+    let main = s.admit(&format!(
+        "ConformanceMixedVersionProbe runUnscripted: {MIXED_VERSION_ROUNDS}"
+    ));
+    match s.run_until(main) {
+        Run::Done(value) => assert_eq!(
+            value,
+            Oop::small_integer(0).unwrap(),
+            "seed {seed}, {executors:?}: a member observed x and y from two committed states \
+             (§16.3: one consistent serialization view; ADR-020 C.4, C.5)"
+        ),
+        other => panic!("seed {seed}, {executors:?}: the probe did not settle: {other:?}"),
+    }
+}
+
+// conforms: F-34.3-059
+/// §34.3 "rejection of mixed-version observations lacking one coherent base view" (ADR-020 C.3–C.5,
+/// R.1), the Rust companion of `ConformanceWitnessTest >> testMixedVersionsAreRejected`: over 64
+/// seeds, under the reference and the parallel executor, the members of a transaction's
+/// `parallelCollect:` read a pair of cells that another task moves together, one transaction per
+/// step, and none observes the pair torn — a read whose version exceeds a member's read version
+/// extends its view, and the extension revalidates every read the view depends on. Skipped, with
+/// the slices it needs, until they have merged ([`MIXED_VERSIONS_NEEDS`]).
+#[test]
+fn members_never_see_mixed_versions() {
+    let row = RowTest::new(MODULE, "members_never_see_mixed_versions");
+    if let Some(reason) = MIXED_VERSIONS_NEEDS {
+        eprintln!("{}: skipped: {reason}", row.name());
+        row.record(ResultsStatus::Skipped, reason.to_string());
+        return;
+    }
+    row.run_seeds(64, |seed| {
+        mixed_versions(Executors::Reference, seed);
+        mixed_versions(Executors::Parallel, seed);
+    });
 }

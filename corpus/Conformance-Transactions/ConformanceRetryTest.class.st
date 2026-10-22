@@ -11,7 +11,10 @@ scripts bind the runtime-internal checkpoints #atomicEntered, #atomicBeforeCommi
 again (ADR-018 I). Written by WS-D5 in round 1; the lexical leg of F-34.3-198 runs since
 WS-T1.1, every scripted order since WS-T1.2 (TL2 over SharedStorage cells inside attempts and
 the retry), which made the attempts that a commit must retry write the cell they read: a
-read-only attempt commits at its read version without validation (ADR-019 D.5)."
+read-only attempt commits at its read version without validation (ADR-019 D.5). M6 adds
+F-34.3-090's leg over a transaction-local grant (ADR-020 R.3), order
+conflictRecoveryAcrossALocalGrant: a second transaction meeting a member's grant retries, waits
+and commits, silently; WS-D6 wrote it in M6's round 1, skipping until WS-F4.1 and WS-A10.2."
 Class {
 	#name : #ConformanceRetryTest,
 	#superclass : #ConformanceTransactionCase,
@@ -209,6 +212,58 @@ ConformanceRetryTest >> testConflictRecoveryIsSilent [
 	self assert: 0 equals: (self arrivalsAt: #exception090).
 	self assert: 3 equals: (self arrivalsAt: #atomicEntered).
 	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
+]
+
+{ #category : #tests }
+ConformanceRetryTest >> testConflictRecoveryAcrossALocalGrantIsSilent [
+	<conforms: 'F-34.3-090'>
+	| control storage plan log script var answers |
+	"§34.3 'internal conflict recovery producing no application exception, cancellation, or
+	conflict callback in another execution', the leg over a transaction-local grant (ADR-020 R.3,
+	I.4, I.5; §4.16.6, §16.5), order conflictRecoveryAcrossALocalGrant: inside the test process's
+	transaction one member holds an exclusive transaction-local grant of a SharedStorage, notes
+	#memberHolds090 and is held at #memberResumes090. A second transaction, a task's, then
+	increments the storage's cell: it meets the grant of another transaction, which dooms its own
+	attempt — not the holder —, retries (#atomicRetrying) and waits at its retry point for the
+	grant's return; only then is the member released. The member is established, its grant
+	returned, and the second transaction's retried attempt (its second #atomicEntered) commits.
+	Neither transaction saw an exception inside or around it, neither was cancelled, both
+	completed, and the increment landed once. Written by WS-D6's round 1 (ADR-020 R.3); skips until
+	WS-F4.1 and WS-A10.2 (a plan's grants inside an attempt) have merged."
+	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
+	control := SharedStorage managedSize: 1 initial: 0.
+	storage := control readWrite.
+	plan := BorrowRequest exclusiveEach: { control footprint }.
+	log := self newLog.
+	script := ScheduleScript named: #conflictRecoveryAcrossALocalGrant.
+	script checkpoint: #memberHolds090 for: 'member090' occurrence: 1.
+	script checkpoint: #secondStarts090 for: 'second090b'.
+	script order: #memberHolds090 before: #secondStarts090.
+	script checkpoint: #atomicRetrying for: 'second090b' occurrence: 1.
+	script checkpoint: #memberResumes090 for: 'member090' occurrence: 1.
+	script order: #atomicRetrying before: #memberResumes090.
+	script checkpoint: #atomicEntered for: 'second090b' occurrence: 2.
+	self runSchedule: script during: [
+		| second |
+		second := Task execute: [ ConformanceRetryTest incrementCell: storage log: log named: 'second090b' ].
+		answers := [ Transaction atomic: [
+				[ #(1) parallelCollect: [ :i |
+						Processor activeProcess name: 'member090'.
+						ConformanceTransactionCase note: #memberHolds090.
+						Checkpoint reach: #memberResumes090.
+						storage at: 1 ]
+					under: plan ]
+					on: Exception
+					do: [ :e |
+						ConformanceTransactionCase note: #exception090.
+						e pass ] ] ]
+			on: Exception
+			do: [ :e | e return: #exception ].
+		self assert: #committed equals: second observation value ].
+	self assert: #(0) equals: answers.
+	self assert: 1 equals: (storage at: 1).
+	self assert: { #committed } equals: (self entriesOf: log).
+	self assert: 0 equals: (self arrivalsAt: #exception090)
 ]
 
 { #category : #tests }

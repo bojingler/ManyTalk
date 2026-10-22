@@ -26,8 +26,8 @@ group = "general"
 text = "stale candidate child failure"
 source = "spec/foundation_specification.md:8303"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceOrderedEstablishmentTest>>testAStaleCandidateFailureIsDiscarded"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-004"
@@ -35,8 +35,8 @@ group = "general"
 text = "parent recovery after mixed child outcomes"
 source = "spec/foundation_specification.md:8304"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceChildOutcomeTest>>testParentRecoveryAfterMixedChildOutcomes"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-005"
@@ -224,8 +224,8 @@ group = "general"
 text = "transaction retry settling children before restoring borrowed authority"
 source = "spec/foundation_specification.md:8325"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceIllustrativeOutcomeTest>>testARetrySettlesChildrenBeforeRestoringAuthority"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-026"
@@ -386,8 +386,8 @@ group = "general"
 text = "transactional retry discarding imported environments"
 source = "spec/foundation_specification.md:8343"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceChildRecoveryTest>>testAReexecutionRestartsImportedCellsFromTheirTemplate", "Conformance-ClosedChildren.ConformanceChildRecoveryTest>>testARetryRestartsImportedCellsFromTheirTemplate"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-044"
@@ -521,8 +521,8 @@ group = "general"
 text = "a summary recorded before a dependent read, then contradicted by the actual predecessor"
 source = "spec/foundation_specification.md:8358"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceWitnessTest>>testAContradictedSummaryReexecutesTheCandidate"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-059"
@@ -530,8 +530,8 @@ group = "general"
 text = "rejection of mixed-version observations lacking one coherent base view"
 source = "spec/foundation_specification.md:8359"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceWitnessTest>>testMixedVersionsAreRejected", "mt-conformance::tx_rows::members_never_see_mixed_versions"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-060"
@@ -539,8 +539,8 @@ group = "general"
 text = "validation of reads satisfied by a failed child’s own discarded writes"
 source = "spec/foundation_specification.md:8360"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceWitnessTest>>testAFailedChildsOwnWritesExplainItsReads"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-061"
@@ -548,8 +548,8 @@ group = "general"
 text = "retention of failure-payload dependencies after child rollback"
 source = "spec/foundation_specification.md:8361"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceWitnessTest>>testAFailurePayloadKeepsItsDependency"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-062"
@@ -557,8 +557,8 @@ group = "general"
 text = "invalidation of parent recovery writes when their supporting child failure becomes invalid"
 source = "spec/foundation_specification.md:8362"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceChildRecoveryTest>>testRecoveryWritesFollowTheRevalidatedFailure"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-063"
@@ -566,8 +566,8 @@ group = "general"
 text = "invalidation of later child outcomes dependent on an invalidated earlier outcome"
 source = "spec/foundation_specification.md:8363"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceChildRecoveryTest>>testLaterOutcomesFollowARevalidatedEarlierOutcome"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-064"
@@ -575,8 +575,8 @@ group = "general"
 text = "disappearance of stale candidate failure without aggregation or sibling cancellation"
 source = "spec/foundation_specification.md:8364"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceOrderedEstablishmentTest>>testAStaleCandidateFailureDisappears"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-065"
@@ -584,8 +584,8 @@ group = "general"
 text = "removal of attempt-local derived cancellation on retry while preserving external cancellation requests"
 source = "spec/foundation_specification.md:8365"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceChildRecoveryTest>>testAnExternalRequestSurvivesTheRetry", "Conformance-ClosedChildren.ConformanceChildRecoveryTest>>testDerivedCancellationIsDiscardedOnRetry"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-066"
@@ -593,8 +593,8 @@ group = "general"
 text = "joint validation of successful contributions, retained failures, and parent recovery at outer publication"
 source = "spec/foundation_specification.md:8366"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceWitnessTest>>testJointValidationCoversAFailedChild", "Conformance-ClosedChildren.ConformanceWitnessTest>>testJointValidationCoversASuccessfulChild", "Conformance-ClosedChildren.ConformanceWitnessTest>>testJointValidationCoversTheParentsRecovery"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-219"
@@ -602,8 +602,8 @@ group = "general"
 text = "an exception escaping `atomicNested:` discarding the child’s writes, execution-state changes, and allocations while a parent handler recovers and the outer transaction commits"
 source = "spec/foundation_specification.md:8367"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceNestedTransactionTest>>testAnEscapingExceptionDiscardsTheLayerAndTheOuterTransactionCommits"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-220"
@@ -611,8 +611,8 @@ group = "general"
 text = "the same scenario with a flattened inner `atomic:` committing the handled inner block’s preceding writes"
 source = "spec/foundation_specification.md:8368"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceNestedTransactionTest>>testAFlattenedInnerAtomicKeepsTheHandledBlocksWrites"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-221"
@@ -620,8 +620,8 @@ group = "general"
 text = "a successful `atomicNested:` child remaining unpublished until the outer commit, and discarded by the outer attempt’s abort"
 source = "spec/foundation_specification.md:8369"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceNestedTransactionTest>>testAMergedLayerIsUnpublishedUntilTheOuterCommit", "Conformance-ClosedChildren.ConformanceNestedTransactionTest>>testAnOuterAbortDiscardsAMergedLayer"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-222"
@@ -629,8 +629,8 @@ group = "general"
 text = "resumption of a reconstructed failure across an `atomicNested:` boundary signaling `TransactionBoundaryError`"
 source = "spec/foundation_specification.md:8370"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceNestedTransactionTest>>testALayersReconstructionBelongsToTheEnclosingAttempt", "Conformance-ClosedChildren.ConformanceNestedTransactionTest>>testALayersReconstructionCannotBeResumed"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-223"
@@ -638,8 +638,8 @@ group = "general"
 text = "`atomicNested:` outside a transaction behaving as `atomic:`"
 source = "spec/foundation_specification.md:8371"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceNestedTransactionTest>>testAtomicNestedOutsideATransactionBehavesAsAtomic"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-189"
@@ -717,8 +717,8 @@ group = "general"
 text = "nested parallel collections inside a transaction (once §3.1 item 3 is resolved)"
 source = "spec/foundation_specification.md:8379"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceChildOutcomeTest>>testAnOuterAbortDiscardsNestedCollections", "Conformance-ClosedChildren.ConformanceChildOutcomeTest>>testNestedCollectionsCommitWithTheOuterTransaction"]
+status = "planned"
 notes = "Added by the specification's editorial revision of 2026-10-19. Conditional in the specification: 'once §3.1 item 3 is resolved'. ADR-020 (Context, R.2; D35, question 6) tests it unconditionally: the condition refers to nothing the specification contains (§3.1 is 'Logical storage locations'), and §4.22.9 and §4.22.11's transactional rollback require nested transaction-compatible collections anyway; the broken reference is noted for a correction of the specification. Built by WS-F4 (ADR-020 H.6)."
 
 [[requirement]]
@@ -896,8 +896,8 @@ group = "general"
 text = "provisional transactional cancellation producing no established sibling-cancellation effect"
 source = "spec/foundation_specification.md:8403"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceOrderedEstablishmentTest>>testACandidateCancellationDeterminesNothing"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-079"
@@ -941,8 +941,8 @@ group = "general"
 text = "a transaction-local read-only borrow delaying an ordinary shared write without producing `OwnershipError`"
 source = "spec/foundation_specification.md:8411"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLocalGrantTest>>testAReadOnlyLocalGrantDelaysAnOrdinaryWrite"]
+status = "planned"
 notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
@@ -951,8 +951,8 @@ group = "general"
 text = "the same scenario followed by transaction retry"
 source = "spec/foundation_specification.md:8412"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLocalGrantTest>>testADelayedWriteLandsAcrossARetry"]
+status = "planned"
 notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
@@ -961,8 +961,8 @@ group = "general"
 text = "the same scenario followed by final transaction abort"
 source = "spec/foundation_specification.md:8413"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLocalGrantTest>>testADelayedWriteLandsAfterAnAbort"]
+status = "planned"
 notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
@@ -971,8 +971,8 @@ group = "general"
 text = "a delayed write proceeding only after borrowers and authorized descendants can no longer access the returned grant"
 source = "spec/foundation_specification.md:8414"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLocalGrantTest>>testAWriteWaitsForTheDelegatesToSettle"]
+status = "planned"
 notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
@@ -981,8 +981,8 @@ group = "general"
 text = "an external borrow-establishment operation coordinating rather than receiving `BorrowConflict` solely because of a transaction-local grant"
 source = "spec/foundation_specification.md:8415"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLocalGrantTest>>testAnExternalBorrowCoordinates"]
+status = "planned"
 notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
@@ -991,8 +991,8 @@ group = "general"
 text = "an independent ordinary grant still producing the specified authority or borrow-conflict error"
 source = "spec/foundation_specification.md:8416"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLocalGrantTest>>testAnIndependentOrdinaryGrantStillRefuses"]
+status = "planned"
 notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
@@ -1001,8 +1001,8 @@ group = "general"
 text = "a write through a read-only shared reference still failing despite concurrent transaction-local borrowing"
 source = "spec/foundation_specification.md:8417"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLocalGrantTest>>testAReadOnlyReferenceStillCannotWrite"]
+status = "planned"
 notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
@@ -1011,8 +1011,8 @@ group = "general"
 text = "cancellation of an operation suspended by a transaction-local grant leaving that operation unperformed"
 source = "spec/foundation_specification.md:8418"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLocalGrantTest>>testACancelledWaitingWriteIsNotPerformed"]
+status = "planned"
 notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
@@ -1021,8 +1021,8 @@ group = "general"
 text = "revalidation detecting an independent authority change after transparent suspension"
 source = "spec/foundation_specification.md:8419"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLocalGrantTest>>testRevalidationFindsAnIndependentChange"]
+status = "planned"
 notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
@@ -1031,8 +1031,8 @@ group = "general"
 text = "repeated transaction-local reacquisition not permanently starving an eligible external access"
 source = "spec/foundation_specification.md:8420"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLocalGrantTest>>testRepeatedLocalGrantsDoNotStarveAWriter"]
+status = "planned"
 notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
@@ -1041,7 +1041,7 @@ group = "general"
 text = "internal conflict recovery producing no application exception, cancellation, or conflict callback in another execution"
 source = "spec/foundation_specification.md:8421"
 stage = 5
-tests = ["Conformance-Transactions.ConformanceRetryTest>>testConflictRecoveryIsSilent"]
+tests = ["Conformance-Transactions.ConformanceRetryTest>>testConflictRecoveryAcrossALocalGrantIsSilent", "Conformance-Transactions.ConformanceRetryTest>>testConflictRecoveryIsSilent"]
 status = "passing"
 
 [[requirement]]
@@ -1050,8 +1050,8 @@ group = "general"
 text = "diagnostic grant observations remaining distinct from ordinary authority inspection"
 source = "spec/foundation_specification.md:8422"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceLocalGrantTest>>testLocalGrantsAppearOnlyAsDiagnostics"]
+status = "planned"
 notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
@@ -1231,8 +1231,8 @@ group = "Delegated allocation"
 text = "child transaction failure discarding delegated allocations and installed references"
 source = "spec/foundation_specification.md:8445"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceTransactionalAllocationTest>>testAFailedChildsDelegatedAllocationsAreDiscarded"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-103"
@@ -1240,8 +1240,8 @@ group = "Delegated allocation"
 text = "failure export rejecting references to discarded delegated allocations"
 source = "spec/foundation_specification.md:8446"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceTransactionalAllocationTest>>testAFailedChildCannotExportItsDelegatedAllocation"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-104"
@@ -1258,8 +1258,8 @@ group = "Delegated allocation"
 text = "transaction-local allocation conflicts receiving transparent external coordination"
 source = "spec/foundation_specification.md:8448"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceTransactionalAllocationTest>>testALocalAllocationExclusionCoordinates"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-203"
@@ -1591,8 +1591,8 @@ group = "Required illustrative outcome"
 text = "temporary footprints invalidated on lease return and transaction retry"
 source = "spec/foundation_specification.md:8521"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceTransactionalAllocationTest>>testTemporaryFootprintsDieWithTheirLeaseAndTheRetry"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-136"
@@ -1618,8 +1618,8 @@ group = "Required illustrative outcome"
 text = "transactional candidate failure not causing early sibling cancellation"
 source = "spec/foundation_specification.md:8524"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceOrderedEstablishmentTest>>testACandidateFailureCancelsNoSiblingEarly"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-139"
@@ -1627,8 +1627,8 @@ group = "Required illustrative outcome"
 text = "aggregation order remaining stable while failure membership varies"
 source = "spec/foundation_specification.md:8525"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceOrderedEstablishmentTest>>testACancelledLaterFailureLeavesOneEntry", "Conformance-ClosedChildren.ConformanceOrderedEstablishmentTest>>testALateFailureJoinsTheAggregateInPositionOrder"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-142"
@@ -1871,8 +1871,8 @@ group = "Recursive allocation delegation"
 text = "transactional descendant failure discarding its allocations and accepted descendant contributions"
 source = "spec/foundation_specification.md:8558"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceTransactionalAllocationTest>>testADescendantFailureDiscardsItsSubtree"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-169"
@@ -1880,8 +1880,8 @@ group = "Recursive allocation delegation"
 text = "parent retry discarding the tentative recursive graph"
 source = "spec/foundation_specification.md:8559"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceTransactionalAllocationTest>>testAParentRetryDiscardsTheRecursiveGraph"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-170"
@@ -1988,7 +1988,7 @@ group = "Declarative exception schemas"
 text = "surviving references being validated relative to each receiving boundary"
 source = "spec/foundation_specification.md:8574"
 stage = 5
-tests = ["Conformance-Schemas.ConformanceTransactionExportTest>>testASurvivingReferenceIsValidatedAgainstTheReceivingBoundary"]
+tests = ["Conformance-Schemas.ConformanceTransactionExportTest>>testAParentAllocationSurvivesALayersAbort", "Conformance-Schemas.ConformanceTransactionExportTest>>testASurvivingReferenceIsValidatedAgainstTheReceivingBoundary"]
 status = "passing"
 
 [[requirement]]
@@ -2015,7 +2015,7 @@ group = "Declarative exception schemas"
 text = "reporting exhaustion preserving rollback and settlement"
 source = "spec/foundation_specification.md:8577"
 stage = 5
-tests = ["Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testAnEntryWithoutItsReservationIsRefusedBeforeEffect", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionDeliversTheReservedFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionDeliversTheReservedFailure"]
+tests = ["Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testALayersEntryWithoutItsReservationIsRefusedBeforeEffect", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testAMembersEncodingExhaustionLeavesAMinimalEntry", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testAnEntryWithoutItsReservationIsRefusedBeforeEffect", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionDeliversTheReservedFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionDeliversTheReservedFailure"]
 status = "passing"
 
 [[requirement]]
@@ -2096,8 +2096,8 @@ group = "companion"
 text = "callback identity preserved across child retry but discarded across parent retry"
 source = "spec/companion.md:538"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceCallbackIdentityTest>>testIdentityIsNewAfterAParentRetry", "Conformance-ClosedChildren.ConformanceCallbackIdentityTest>>testIdentitySurvivesAChildReexecution"]
+status = "planned"
 
 [[requirement]]
 id = "C-6-006"
@@ -2105,8 +2105,8 @@ group = "companion"
 text = "failure export of a callback `Process` across child versus parent abort"
 source = "spec/companion.md:539"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceCallbackIdentityTest>>testACallbackProcessCrossesTheChildAbortButNotTheParents"]
+status = "planned"
 
 [[requirement]]
 id = "C-6-007"
@@ -2249,7 +2249,7 @@ group = "exhaustion"
 text = "During failure encoding or reconstruction → Correct rollback and settlement; minimal safe failure without rejected references"
 source = "spec/foundation_specification.md:7671"
 stage = 5
-tests = ["Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionDeliversTheReservedFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionDeliversTheReservedFailure"]
+tests = ["Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testAMembersEncodingExhaustionLeavesAMinimalEntry", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionDeliversTheReservedFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionDeliversTheReservedFailure"]
 status = "passing"
 
 [[requirement]]
@@ -2585,8 +2585,8 @@ group = "normative-examples"
 text = "Required stale-failure example: a candidate failure of C1 under a recorded C0 summary is discarded after C0 actually succeeds; no aggregation, parent handler or sibling cancellation"
 source = "spec/foundation_specification.md:6508"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-ClosedChildren.ConformanceOrderedEstablishmentTest>>testTheContrastingValidFailure", "Conformance-ClosedChildren.ConformanceOrderedEstablishmentTest>>testTheStaleFailureExample"]
+status = "planned"
 
 [[requirement]]
 id = "R-20.13.2-01"
@@ -2594,8 +2594,8 @@ group = "normative-examples"
 text = "Required executable counterexample: transaction order does not override the accepted disjoint plan; answers = #(#denied #updated) and (storage at: 2) = 99 with all grants accepted before either callback begins"
 source = "spec/foundation_specification.md:6696"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceAuthorityPlanTest>>testTransactionOrderDoesNotOverrideTheAcceptedPlan"]
+status = "planned"
 
 [[requirement]]
 id = "R-23.7.5-01"
@@ -2612,8 +2612,8 @@ group = "normative-examples"
 text = "Required illustrative outcome: transaction-local read-only borrow by A versus an otherwise authorized ordinary write by B — behaviours 1 to 5"
 source = "spec/foundation_specification.md:8487"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Conformance-TransactionLocal.ConformanceIllustrativeOutcomeTest>>testTheIllustrativeOutcomeWhenTheTransactionAborts", "Conformance-TransactionLocal.ConformanceIllustrativeOutcomeTest>>testTheIllustrativeOutcomeWhenTheTransactionRetries"]
+status = "planned"
 notes = "Re-staged from 5 to 6 by the owner's decision on ADR-019 open question 1 (2026-10-20): a transaction-local grant arises only through the callbacks of a parallel collection or reduction inside a transaction, which are closed child transactions (§4.16.5, §20.1); M5 builds the coordination mechanism and tests it in the Rust harness (ADR-019 F.2–F.3), M6a links the in-image tests."
 
 [[requirement]]
