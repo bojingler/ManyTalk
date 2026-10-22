@@ -76,12 +76,39 @@ use std::hash::BuildHasherDefault;
 use mt_core::{AccessWaitIdx, ErrorCategory, LeaseIdx, Oop, Pid};
 use mt_ledger::{GrantClass, LeaseKind};
 
-pub use access_queues::{AccessQueues, AccessTicket, Left, RetryWaiters, mark_pending_external};
+pub use access_queues::{
+    AccessQueues, AccessTicket, Left, PendingKey, PendingRegistration, PendingWaiter, RetryWaiters,
+    mark_pending_external,
+};
 
 use crate::context::{Access, AuthorityContext};
 use crate::tables::{
     AuthorityTables, Domain, FootprintId, IdHasher, Principal, RegionId, SubdivisionId,
 };
+use crate::tm::{Decided, Decider};
+
+/// The decider of an access verdict until WS-A10.1 (ADR-020 D.3, A.3; slice M6.0): the context's
+/// own authority admitted the access, or refused it for authority it lacks
+/// ([`Own`](Decider::Own)); a live grant of another execution suspends it or another attempt's
+/// transaction-local grant excludes it ([`External`](Decider::External)).
+fn access_decider(verdict: &Result<Verdict, crate::AccessFault>) -> Decider {
+    match verdict {
+        Err(crate::AccessFault::Suspended | crate::AccessFault::Coordinate(_)) => Decider::External,
+        _ => Decider::Own,
+    }
+}
+
+/// The decider of a plan's verdict until WS-A10.1 (ADR-020 D.3, A.3; slice M6.0): admitted, or
+/// refused for the issuer's missing authority ([`Own`](Decider::Own)); refused by a live grant, a
+/// registration's validity or a region's state, or coordinating with another attempt's
+/// transaction-local grant ([`External`](Decider::External)).
+fn plan_decider(verdict: &Result<(), GrantRefusal>) -> Decider {
+    match verdict {
+        Ok(()) => Decider::Own,
+        Err(refusal) if refusal.category == ErrorCategory::OwnershipError => Decider::Own,
+        Err(_) => Decider::External,
+    }
+}
 
 /// What a borrow's holder may lend on (§4.15.2; ADR-018 B.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -858,7 +885,21 @@ impl AuthorityTables {
     /// pending external waiter ([`AccessQueues::pending_external`]). A transaction-local grant of
     /// the request's own attempt is the family's: the ordinary rules apply to it (M6 brings the
     /// plan's rules for the family).
+    ///
+    /// **The decider** (ADR-020 D.3, A.3; slice M6.0): the verdict comes with the authority that
+    /// decided it, which a member's witness records for a nested admission's plan (WS-A10.1):
+    /// `Own` or `External` until WS-A10.1 (`plan_decider`); nothing reads it before.
     pub fn validate_grants(
+        &self,
+        issuer: &AuthorityContext,
+        requests: &mut [GrantRequest],
+    ) -> Decided<Result<(), GrantRefusal>> {
+        let verdict = self.validate_plan(issuer, requests);
+        Decided::new(verdict, plan_decider(&verdict))
+    }
+
+    /// The verdict of [`validate_grants`](Self::validate_grants), before its decider.
+    fn validate_plan(
         &self,
         issuer: &AuthorityContext,
         requests: &mut [GrantRequest],
@@ -1131,7 +1172,7 @@ impl AuthorityTables {
             leases.len(),
             "one pre-assigned lease index per request"
         );
-        self.validate_grants(issuer, requests)?;
+        self.validate_grants(issuer, requests).verdict?;
         // Nothing grows when step 2 reserved for these requests; an acceptance over the same
         // region that ran in between may have taken that capacity, which this tops up.
         self.reserve_grants(requests);
@@ -1293,12 +1334,28 @@ impl AuthorityTables {
     /// for the grant it names, in the storage's FIFO —, [`SharedVerdict::Suspended`] when an
     /// ordinary grant (or the family's own) suspends it, an independent reason
     /// (`AccessSuspended`).
+    ///
+    /// **The decider** (ADR-020 D.3, A.3; slice M6.0): every `SharedStorage` verdict comes with
+    /// the authority that decided it, which a member's witness records (WS-A10.1): `Own` for an
+    /// admission, `External` for a suspension or a coordination until WS-A10.1; nothing reads it
+    /// before. The shared primitives ask only when the storage's `STATE` records a grant, so the
+    /// decider is computed on that slow path alone.
     pub fn shared_verdict(
         &self,
         ctx: &AuthorityContext,
         storage: Oop,
         op: Access,
-    ) -> SharedVerdict {
+    ) -> Decided<SharedVerdict> {
+        let verdict = self.shared_verdict_of(ctx, storage, op);
+        let decider = match verdict {
+            SharedVerdict::Admitted => Decider::Own,
+            SharedVerdict::Suspended | SharedVerdict::Coordinate(_) => Decider::External,
+        };
+        Decided::new(verdict, decider)
+    }
+
+    /// The verdict of [`shared_verdict`](Self::shared_verdict), before its decider.
+    fn shared_verdict_of(&self, ctx: &AuthorityContext, storage: Oop, op: Access) -> SharedVerdict {
         if self.shared_admits(ctx, storage, op, Consulted::All) {
             return SharedVerdict::Admitted;
         }
@@ -1613,13 +1670,16 @@ impl AuthorityTables {
     /// the subdivision with the operation's mode and whose own sub-leases do not suspend it there.
     /// A subdivision with live range grants answers per object and slot: without them (a check
     /// by tag alone) it refuses — use [`verdict_at`](Self::verdict_at).
+    ///
+    /// The verdict alone: [`verdict_at`](Self::verdict_at) answers it with its decider (ADR-020
+    /// D.3), which a check by tag — the tables' `check`, the tests — does not record.
     pub fn verdict(
         &self,
         ctx: &AuthorityContext,
         tag: mt_core::Tag,
         op: Access,
     ) -> Result<Verdict, crate::AccessFault> {
-        self.verdict_at(ctx, tag, op, || None)
+        self.verdict_at(ctx, tag, op, || None).verdict
     }
 
     /// [`verdict`](Self::verdict) for one access to known slots (ADR-018 B.4 step 4): when the
@@ -1644,7 +1704,24 @@ impl AuthorityTables {
     /// it, never a refusal; an access some other grant or the missing authority refuses is
     /// classified as before. While no transaction-local grant lives a refusal pays one load for
     /// it.
+    ///
+    /// **The decider** (ADR-020 D.3, A.3; slice M6.0): the verdict comes with the authority that
+    /// decided it, which a member's witness records at a refill and for every verdict the barrier
+    /// never caches (WS-A10.1): `Own` or `External` until WS-A10.1 (`access_decider`); nothing
+    /// reads it before. This is the slow path: a cache hit computes no decider.
     pub fn verdict_at(
+        &self,
+        ctx: &AuthorityContext,
+        tag: mt_core::Tag,
+        op: Access,
+        probe: impl FnOnce() -> Option<SlotProbe>,
+    ) -> Decided<Result<Verdict, crate::AccessFault>> {
+        let verdict = self.verdict_of(ctx, tag, op, probe);
+        Decided::new(verdict, access_decider(&verdict))
+    }
+
+    /// The verdict of [`verdict_at`](Self::verdict_at), before its decider.
+    fn verdict_of(
         &self,
         ctx: &AuthorityContext,
         tag: mt_core::Tag,
@@ -2617,6 +2694,7 @@ mod tests {
         let mut stolen = vec![request(&w, LeaseKind::Exclusive, w.a, 7)];
         assert_eq!(
             w.t.validate_grants(&stranger, &mut stolen)
+                .verdict
                 .unwrap_err()
                 .category,
             ErrorCategory::OwnershipError,
@@ -2627,12 +2705,14 @@ mod tests {
         let mut invalid = vec![request(&w, LeaseKind::Exclusive, w.b, 7)];
         assert_eq!(
             w.t.validate_grants(&stranger, &mut invalid)
+                .verdict
                 .unwrap_err()
                 .category,
             ErrorCategory::OwnershipError
         );
         assert_eq!(
             w.t.validate_grants(&owner, &mut invalid)
+                .verdict
                 .unwrap_err()
                 .category,
             ErrorCategory::InvalidFootprint
@@ -2642,7 +2722,10 @@ mod tests {
             request(&w, LeaseKind::ReadOnly, w.a1, 7),
             request(&w, LeaseKind::Exclusive, w.a, 8),
         ];
-        let refusal = w.t.validate_grants(&owner, &mut overlapping).unwrap_err();
+        let refusal =
+            w.t.validate_grants(&owner, &mut overlapping)
+                .verdict
+                .unwrap_err();
         assert_eq!(
             (refusal.category, refusal.request),
             (ErrorCategory::InvalidFootprint, 1)
@@ -2651,7 +2734,7 @@ mod tests {
             request(&w, LeaseKind::ReadOnly, w.a1, 7),
             request(&w, LeaseKind::ReadOnly, w.a, 8),
         ];
-        assert_eq!(w.t.validate_grants(&owner, &mut readers), Ok(()));
+        assert_eq!(w.t.validate_grants(&owner, &mut readers).verdict, Ok(()));
         // A live exclusive grant conflicts with every overlapping request, an ancestor's or a
         // descendant's (§4.13.4).
         w.install(&owner, vec![request(&w, LeaseKind::Exclusive, w.a1, 7)], 0)
@@ -2660,6 +2743,7 @@ mod tests {
             let mut later = vec![request(&w, LeaseKind::ReadOnly, target, 9)];
             assert_eq!(
                 w.t.validate_grants(&owner, &mut later)
+                    .verdict
                     .unwrap_err()
                     .category,
                 ErrorCategory::BorrowConflict
@@ -2686,11 +2770,14 @@ mod tests {
             region: Some(home),
             ..request(&w, LeaseKind::Exclusive, part, 6)
         }];
-        assert_eq!(t.validate_grants(&turn, &mut lent), Ok(()));
+        assert_eq!(t.validate_grants(&turn, &mut lent).verdict, Ok(()));
         assert_eq!(lent[0].parent, None);
         let plain = AuthorityContext::new(4, home, root);
         assert_eq!(
-            t.validate_grants(&plain, &mut lent).unwrap_err().category,
+            t.validate_grants(&plain, &mut lent)
+                .verdict
+                .unwrap_err()
+                .category,
             ErrorCategory::OwnershipError,
             "the turn's pid outside the turn"
         );
@@ -2709,7 +2796,7 @@ mod tests {
         let lender = holder(7, &w, &[parent]);
         let sub = request(&w, LeaseKind::Exclusive, w.a1, 8);
         let mut checked = vec![sub.clone()];
-        assert_eq!(w.t.validate_grants(&lender, &mut checked), Ok(()));
+        assert_eq!(w.t.validate_grants(&lender, &mut checked).verdict, Ok(()));
         assert_eq!(
             checked[0].parent,
             Some(parent),
@@ -2744,6 +2831,7 @@ mod tests {
         let mut wider = vec![request(&w, LeaseKind::Exclusive, w.b, 9)];
         assert_eq!(
             w.t.validate_grants(&lender, &mut wider)
+                .verdict
                 .unwrap_err()
                 .category,
             ErrorCategory::OwnershipError
@@ -2751,6 +2839,7 @@ mod tests {
         let mut again = vec![request(&w, LeaseKind::ReadOnly, w.a1, 9)];
         assert_eq!(
             w.t.validate_grants(&lender, &mut again)
+                .verdict
                 .unwrap_err()
                 .category,
             ErrorCategory::BorrowConflict,
@@ -2763,6 +2852,7 @@ mod tests {
         let mut reader = request(&w, LeaseKind::ReadOnly, w.b, 11);
         assert_eq!(
             w.t.validate_grants(&holder(10, &w, &[none]), &mut [reader.clone()])
+                .verdict
                 .unwrap_err()
                 .category,
             ErrorCategory::OwnershipError
@@ -2781,9 +2871,13 @@ mod tests {
         reader.coverage = Coverage::Subtree(t2.a.0);
         let mut exclusive = reader.clone();
         exclusive.kind = LeaseKind::Exclusive;
-        assert_eq!(t2.t.validate_grants(&ro_holder, &mut [reader]), Ok(()));
+        assert_eq!(
+            t2.t.validate_grants(&ro_holder, &mut [reader]).verdict,
+            Ok(())
+        );
         assert_eq!(
             t2.t.validate_grants(&ro_holder, &mut [exclusive])
+                .verdict
                 .unwrap_err()
                 .category,
             ErrorCategory::OwnershipError,
@@ -2946,7 +3040,7 @@ mod tests {
         let tag = w.root.tag();
         assert_eq!(w.t.subdivision(tag).unwrap().range_grants, 1);
         let at = |t: &AuthorityTables, ctx: &AuthorityContext, p: SlotProbe, op| {
-            t.verdict_at(ctx, tag, op, || Some(p))
+            t.verdict_at(ctx, tag, op, || Some(p)).verdict
         };
         assert_eq!(
             w.t.verdict(&w.owner, tag, Access::Read),
@@ -3003,6 +3097,7 @@ mod tests {
         // Overlapping requests conflict; the disjoint range and the twin's slots do not.
         let refused = |w: &World, r: GrantRequest| {
             w.t.validate_grants(&w.owner, &mut [r])
+                .verdict
                 .map_err(|e| e.category)
         };
         let again = range_request(
@@ -3049,6 +3144,7 @@ mod tests {
         ];
         assert_eq!(
             w.t.validate_grants(&w.owner, &mut plan)
+                .verdict
                 .map_err(|e| (e.category, e.request)),
             Err((ErrorCategory::InvalidFootprint, 1))
         );
@@ -3088,7 +3184,7 @@ mod tests {
         let borrower = holder(8, &w, &leases);
         let tag = w.a.0.tag();
         let at = |ctx: &AuthorityContext, p: SlotProbe| {
-            w.t.verdict_at(ctx, tag, Access::Write, || Some(p))
+            w.t.verdict_at(ctx, tag, Access::Write, || Some(p)).verdict
         };
         assert_eq!(
             at(&lender, probe(array, hash, 1, 1)),
@@ -3144,6 +3240,7 @@ mod tests {
         let manager = w.owner.clone();
         assert_eq!(
             w.t.validate_grants(&manager, &mut [cells(LeaseKind::Exclusive, 7, false)])
+                .verdict
                 .map_err(|e| e.category),
             Err(ErrorCategory::OwnershipError),
             "not the manager"
@@ -3172,6 +3269,7 @@ mod tests {
         }
         assert_eq!(
             w.t.validate_grants(&manager, &mut [cells(LeaseKind::ReadOnly, 8, true)])
+                .verdict
                 .map_err(|e| e.category),
             Err(ErrorCategory::BorrowConflict)
         );
@@ -3334,6 +3432,7 @@ mod tests {
             .unwrap()[0];
         let refusal =
             w.t.validate_grants(&owner, &mut [request(&w, LeaseKind::Exclusive, w.a1, 8)])
+                .verdict
                 .unwrap_err();
         assert_eq!(refusal.local, Some(LocalConflict::Grant(tl)));
         assert_eq!(refusal.category, ErrorCategory::BorrowConflict);
@@ -3344,6 +3443,7 @@ mod tests {
                 &owner,
                 &mut [request(&w, LeaseKind::Exclusive, w.a1, 8), stale],
             )
+            .verdict
             .unwrap_err();
         assert_eq!(
             (refusal.category, refusal.request, refusal.local),
@@ -3353,11 +3453,13 @@ mod tests {
         // Another attempt's transaction-local request: an internal conflict.
         let refusal =
             w.t.validate_grants(&owner, &mut [local(&w, LeaseKind::ReadOnly, w.a, 9, 31)])
+                .verdict
                 .unwrap_err();
         assert_eq!(refusal.local, Some(LocalConflict::Grant(tl)));
         // The same attempt's: the family's own grant, an ordinary conflict.
         let refusal =
             w.t.validate_grants(&owner, &mut [local(&w, LeaseKind::ReadOnly, w.a, 9, 30)])
+                .verdict
                 .unwrap_err();
         assert_eq!(
             (refusal.category, refusal.local),
@@ -3369,6 +3471,7 @@ mod tests {
             .unwrap()[0];
         let refusal =
             w.t.validate_grants(&owner, &mut [request(&w, LeaseKind::Exclusive, w.b, 10)])
+                .verdict
                 .unwrap_err();
         assert_eq!(refusal.local, None, "an ordinary grant conflicts");
         // Read-only grants coexist: a transaction-local read-only grant beside the ordinary one.
@@ -3377,6 +3480,7 @@ mod tests {
             .unwrap()[0];
         assert!(
             w.t.validate_grants(&owner, &mut [local(&w, LeaseKind::ReadOnly, w.b, 12, 33)])
+                .verdict
                 .is_ok()
         );
         // An external waiter flags it: another attempt's read-only request is refused for
@@ -3385,10 +3489,12 @@ mod tests {
         assert!(w.t.grant(ro).unwrap().pending_external);
         let refusal =
             w.t.validate_grants(&owner, &mut [local(&w, LeaseKind::ReadOnly, w.b, 12, 33)])
+                .verdict
                 .unwrap_err();
         assert_eq!(refusal.local, Some(LocalConflict::Pending(ro)));
         assert!(
             w.t.validate_grants(&owner, &mut [request(&w, LeaseKind::ReadOnly, w.b, 12)])
+                .verdict
                 .is_ok()
         );
         // The return takes the waiter and the flag goes with the entry.
@@ -3403,7 +3509,61 @@ mod tests {
         drop(_zone);
         assert!(
             w.t.validate_grants(&owner, &mut [local(&w, LeaseKind::ReadOnly, w.b, 12, 33)])
+                .verdict
                 .is_ok()
+        );
+    }
+
+    #[test]
+    fn every_verdict_answers_its_decider() {
+        // ADR-020 D.3, A.3 (slice M6.0): the barrier's slow path and a plan's validation answer the
+        // authority that decided them — `Own` for the context's own authority, admitting or
+        // missing, `External` for another execution's live grant — until WS-A10.1 tells the
+        // parent's and the positions' grants apart; nothing reads it yet.
+        let mut w = world();
+        let owner = w.owner.clone();
+        w.install(&owner, vec![request(&w, LeaseKind::Exclusive, w.a, 5)], 0)
+            .unwrap();
+        let child = holder(5, &w, &[lease(0)]);
+        let stranger = holder(9, &w, &[]);
+        assert_eq!(
+            w.t.verdict_at(&owner, w.b.0.tag(), Access::Write, || None),
+            Decided::new(Ok(Verdict::Owner), Decider::Own),
+            "the owner's own subregion"
+        );
+        assert_eq!(
+            w.t.verdict_at(&owner, w.a.0.tag(), Access::Write, || None),
+            Decided::new(Err(crate::AccessFault::Suspended), Decider::External),
+            "the owner's alias into storage lent to 5"
+        );
+        assert_eq!(
+            w.t.verdict_at(&stranger, w.b.0.tag(), Access::Read, || None),
+            Decided::new(Err(crate::AccessFault::Ownership), Decider::Own),
+            "authority the stranger lacks"
+        );
+        assert_eq!(
+            w.t.verdict_at(&child, w.a.0.tag(), Access::Read, || None)
+                .decider,
+            Decider::Own,
+            "the holder, admitted by its lease"
+        );
+        let mut over_b = [request(&w, LeaseKind::Exclusive, w.b, 6)];
+        assert_eq!(
+            w.t.validate_grants(&owner, &mut over_b),
+            Decided::new(Ok(()), Decider::Own)
+        );
+        let mut over_a = [request(&w, LeaseKind::Exclusive, w.a, 6)];
+        let conflict = w.t.validate_grants(&owner, &mut over_a);
+        assert_eq!(
+            (conflict.verdict.map_err(|r| r.category), conflict.decider),
+            (Err(ErrorCategory::BorrowConflict), Decider::External),
+            "a live grant of another holder"
+        );
+        let refused = w.t.validate_grants(&stranger, &mut over_b);
+        assert_eq!(
+            (refused.verdict.map_err(|r| r.category), refused.decider),
+            (Err(ErrorCategory::OwnershipError), Decider::Own),
+            "the issuer's missing authority"
         );
     }
 
@@ -3473,8 +3633,13 @@ mod tests {
         let reader = holder(9, &w, &[]);
         for op in [Access::Read, Access::Write] {
             assert_eq!(
-                w.t.shared_verdict(&reader, storage, op),
+                w.t.shared_verdict(&reader, storage, op).verdict,
                 SharedVerdict::Coordinate(tl)
+            );
+            // ADR-020 D.3 (slice M6.0): another execution's grant decided it.
+            assert_eq!(
+                w.t.shared_verdict(&reader, storage, op).decider,
+                Decider::External
             );
             assert_eq!(
                 w.t.shared_access(&reader, storage, op),
@@ -3483,7 +3648,8 @@ mod tests {
             );
         }
         assert_eq!(
-            w.t.shared_verdict(&holder(7, &w, &[]), storage, Access::Read),
+            w.t.shared_verdict(&holder(7, &w, &[]), storage, Access::Read)
+                .verdict,
             SharedVerdict::Suspended,
             "the family's own grant, not its lease: M6's"
         );
@@ -3502,6 +3668,7 @@ mod tests {
         requests[0].class = GrantClass::TransactionLocal(mt_core::AttemptId(31));
         assert_eq!(
             w.t.validate_grants(&manager, &mut requests.clone())
+                .verdict
                 .unwrap_err()
                 .local,
             Some(LocalConflict::PendingStorage(storage))
@@ -3525,24 +3692,24 @@ mod tests {
         );
         let ro = w.install(&manager, requests, 1).unwrap()[0];
         assert_eq!(
-            w.t.shared_verdict(&reader, storage, Access::Read),
+            w.t.shared_verdict(&reader, storage, Access::Read).verdict,
             SharedVerdict::Admitted
         );
         assert_eq!(
-            w.t.shared_verdict(&reader, storage, Access::Write),
+            w.t.shared_verdict(&reader, storage, Access::Write).verdict,
             SharedVerdict::Coordinate(ro)
         );
         let requests = cells_request(&mut w, storage, LeaseKind::ReadOnly, 8);
         let ordinary = w.install(&manager, requests, 2).unwrap()[0];
         assert_eq!(
-            w.t.shared_verdict(&reader, storage, Access::Write),
+            w.t.shared_verdict(&reader, storage, Access::Write).verdict,
             SharedVerdict::Suspended,
             "an ordinary read-only grant beside it"
         );
         w.t.remove_grant(ordinary);
         w.t.remove_grant(ro);
         assert_eq!(
-            w.t.shared_verdict(&reader, storage, Access::Write),
+            w.t.shared_verdict(&reader, storage, Access::Write).verdict,
             SharedVerdict::Admitted
         );
     }
@@ -3598,6 +3765,7 @@ mod tests {
         let mut by_stranger = vec![request(&w, LeaseKind::ReadOnly, (w.root, w.whole), 7)];
         assert_eq!(
             w.t.validate_grants(&stranger, &mut by_stranger)
+                .verdict
                 .map_err(|r| r.category),
             Err(ErrorCategory::OwnershipError)
         );

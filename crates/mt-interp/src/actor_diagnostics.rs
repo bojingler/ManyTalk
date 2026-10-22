@@ -152,11 +152,14 @@ fn wait_edge(
             }
             AccessDependency::Unknown => {}
         },
-        // A lease return is followed from WS-A6 on (ADR-018 J).
+        // A lease return is followed from WS-A6 on (ADR-018 J). A member waiting for its turn
+        // (ADR-020 K.5) is followed to the unestablished positions before it from WS-F4.1; no
+        // process waits on one before.
         WaitReason::Lease(_)
         | WaitReason::Checkpoint(_)
         | WaitReason::Service(_)
-        | WaitReason::Sleep(_) => {}
+        | WaitReason::Sleep(_)
+        | WaitReason::Turn(_) => {}
     }
     edge
 }

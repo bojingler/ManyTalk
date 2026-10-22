@@ -85,7 +85,7 @@ use mt_core::layout::shared_storage_object as so;
 use mt_core::{LeaseIdx, Oop, Pid};
 use mt_interp::local_grants::LocalGrantRefusal;
 use mt_ledger::{GrantClass, Holder, LeaseKind};
-use mt_process::{FrameKind, NativeKind, RetryWait, WaitReason};
+use mt_process::{FrameKind, NativeKind, PendingKey, ReExecuteWait, RetryWait, WaitReason};
 use tm_support::{ExecSession, Executors, int, scaled, small};
 
 /// What the session's authority tables hold of the waiting forms: the live access queues, their
@@ -1106,7 +1106,11 @@ fn bytecode_and_primitive_accesses_to_a_test_object_wait() {
         }
         let (top, below) = top_frames(&s, leg.owner_one);
         assert!(
-            matches!(top, Some(NativeKind::ReExecute { lease }) if lease == leases[0]),
+            matches!(
+                top,
+                Some(NativeKind::ReExecute { wait: ReExecuteWait::Lease(lease) })
+                    if lease == leases[0]
+            ),
             "{executors:?}: the bytecode parked under a ReExecute frame: {top:?}"
         );
         assert_eq!(
@@ -1584,7 +1588,13 @@ fn pending_external_stops_a_re_grant() {
             .unwrap_err()
             .retry_wait()
             .expect("an internal conflict");
-        assert_eq!(wait, RetryWait::Pending { storage }, "{executors:?}");
+        assert_eq!(
+            wait,
+            RetryWait::Pending {
+                key: PendingKey::Storage(storage)
+            },
+            "{executors:?}"
+        );
         retry_held(&mut s, second, wait);
         s.eval("Checkpoint reach: #tlSecondHold. 0");
         let WaitReason::Access(queue) = await_wait(&mut s, second, "access") else {

@@ -376,11 +376,18 @@ impl SharedHeap {
         let started = Instant::now();
         let from_i = self.active.load(Ordering::Acquire);
         let (from, to) = (&self.spaces[from_i], &self.spaces[1 - from_i]);
-        let from_chunks =
-            std::mem::take(&mut *self.chunks.lock().unwrap_or_else(|e| e.into_inner()));
+        let from_chunks = self
+            .chunks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take_chunks();
         let old_ids = std::mem::take(&mut *self.ids.lock().unwrap_or_else(|e| e.into_inner()));
         let collected = self.copy(from, to, &from_chunks, &old_ids, roots, lent);
-        *self.chunks.lock().unwrap_or_else(|e| e.into_inner()) = collected.chunks;
+        // The chunk lists per label are rebuilt from the new table (ADR-020 A.5).
+        self.chunks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .replace(collected.chunks);
         *self.ids.lock().unwrap_or_else(|e| e.into_inner()) = collected.ids;
         *self.spare_ids.lock().unwrap_or_else(|e| e.into_inner()) = old_ids;
         self.active.store(1 - from_i, Ordering::Release);

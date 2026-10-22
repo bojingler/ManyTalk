@@ -162,6 +162,24 @@
 //! (`AccessMode::write_owned`) now takes the tables, so an attempt refuses one into a shared
 //! region it did not allocate, and [`shared_writes_admitted`] is the check a commit makes that
 //! every shared-region location it writes is still open to it (D.5 step 1 for J.6's grants).
+//!
+//! Slice M6.0 (ADR-020 A.3; §16.7, §20, §4.16.5–4.16.7) lands the shared vocabulary of M6's
+//! closed child transactions, behaviour unchanged: in [`tm`] the layered redo's signatures
+//! ([`tm::RedoBuffer::mark`], `truncate_to`, `fold_above`, `put_layered`), the frozen forms of a
+//! parent's view ([`tm::FrozenRedo`], [`tm::FrozenReads`]), a family's delta ([`tm::Delta`]), the
+//! view a member reads through ([`tm::ViewRef`], [`tm::Tx::with_view`]), the revalidation over
+//! several read sets ([`tm::revalidate`]), the witness log with its datum and authority-verdict
+//! entries ([`tm::WitnessLog`]; D35, question 10), [`tm::witness_holds`] and
+//! [`tm::Conflict::Doomed`] — the bodies that need a design are WS-T4's —; the family of a
+//! context ([`AuthorityContext::family`], `None` everywhere until WS-A10.1); the decider every
+//! verdict path answers with its verdict ([`tm::Decided`], [`tm::Decider`]: `Own` or `External`
+//! until WS-A10.1, read by nothing yet) — [`AuthorityTables::verdict_at`] on the barrier's slow
+//! path, [`AuthorityTables::shared_verdict`], [`AuthorityTables::validate_grants`] and the
+//! boundary checks ([`validate_store_into`], [`validate_result`], [`validate_structured`],
+//! [`boundary::validate`]) —, never on a cache hit; the transaction-local exclusive grant over a
+//! storage that leaves its orecs alone ([`shared::grant_exclusive_local`],
+//! [`shared::return_exclusive_local`]; I.3); and the pending count per footprint
+//! ([`PendingKey`], [`PendingWaiter`], [`PendingRegistration`]; I.5), declared and empty.
 
 mod barrier;
 pub mod boundary;
@@ -198,8 +216,8 @@ pub use fresh::{
 };
 pub use grants::{
     AccessDependency, AccessQueues, AccessTicket, Coverage, Delegation, Grant, GrantRefusal,
-    GrantRequest, Left, Lent, LocalConflict, RetryWaiters, SharedVerdict, SlotProbe, Verdict,
-    mark_pending_external,
+    GrantRequest, Left, Lent, LocalConflict, PendingKey, PendingRegistration, PendingWaiter,
+    RetryWaiters, SharedVerdict, SlotProbe, Verdict, mark_pending_external,
 };
 pub use mode::{AccessMode, ModeFault, Plain};
 pub use mt_ledger::GrantClass;

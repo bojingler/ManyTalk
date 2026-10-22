@@ -30,7 +30,9 @@ use mt_core::{LeaseIdx, Oop, Pid};
 use mt_heap::{Heap, HeapConfig};
 use mt_interp::{CompletionFailure, Executor, Interpreter, PrimitiveRegistry, Run, ValueSemantics};
 use mt_ledger::LeaseKind;
-use mt_process::{AtomicPhase, FrameKind, NativeKind, RetryWait, Termination, WaitReason};
+use mt_process::{
+    AtomicPhase, FrameKind, NativeKind, ReExecuteWait, RetryWait, Termination, WaitReason,
+};
 use mt_sched::{Mode, Scheduler};
 use mt_values::Values;
 
@@ -262,7 +264,12 @@ fn a_bytecode_store_under_a_read_only_grant_parks_and_executes_again() {
             (p.frames[n - 1].kind, instruction, operand)
         })
         .expect("the owner waits in its slot");
-    assert_eq!(top, FrameKind::Native(NativeKind::ReExecute { lease }));
+    assert_eq!(
+        top,
+        FrameKind::Native(NativeKind::ReExecute {
+            wait: ReExecuteWait::Lease(lease)
+        })
+    );
     assert!(
         matches!(
             instruction,
@@ -308,7 +315,12 @@ fn a_bytecode_access_parks_under_a_reexecute_frame_and_executes_again_on_wake() 
         })
         .expect("the owner waits in its slot");
     assert!(matches!(wait, Some(WaitReason::Access(_))), "{wait:?}");
-    assert_eq!(top, FrameKind::Native(NativeKind::ReExecute { lease }));
+    assert_eq!(
+        top,
+        FrameKind::Native(NativeKind::ReExecute {
+            wait: ReExecuteWait::Lease(lease)
+        })
+    );
     // `lastIndex`, the third instance variable (`array firstIndex lastIndex`): the instruction
     // after it pushes `array`, so the index tells the parked instruction from its successor.
     assert!(

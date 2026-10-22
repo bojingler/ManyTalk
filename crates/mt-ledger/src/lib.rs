@@ -64,6 +64,14 @@
 //!   tables installed the grants; each record is linked into its holder's chain (by pid) and the
 //!   lease tree; [`Ledger::begin_lease_return`] and [`Ledger::finish_lease_return`] return one
 //!   without allocating, after its sub-leases.
+//! - The vocabulary of closed child transactions (ADR-020 A.4, E.4; slice M6.0): a
+//!   [`ScopeRecord`] gains [`ScopeRecord::transactional`], the derived decision
+//!   [`ScopeRecord::derived`] — the [`DerivedCancel`] that `ChildRecord` declared and never used
+//!   moved to the operation, whose decision it is — and the oop of the members' `Process` objects
+//!   ([`ScopeRecord::processes`], a ledger root), and positions gain the states
+//!   [`PositionState::Complete`] and [`PositionState::Reexecuting`]; every record stays ordinary
+//!   until WS-F4.1 admits transaction-compatible operations. The ledger still keeps no attempt
+//!   record (ADR-019 B.3).
 //!
 //! # Invariants maintained
 //!
@@ -107,10 +115,10 @@ pub use leases::{
     ReturnStep,
 };
 pub use scopes::{
-    AGGREGATE_ENTRIES, Aggregate, CancelInfo, CancelSource, DefaultAllocation, FailureEntry, LEAF,
-    MemberSettled, MemberStates, NO_POSITION, OPERATION_ENTRIES, OperationView, PlanLease,
-    PositionState, RecordedOutcome, ScopeInfo, ScopeInit, ScopeKind, ScopeRecord, ScopeState,
-    Topology,
+    AGGREGATE_ENTRIES, Aggregate, CancelInfo, CancelSource, DefaultAllocation, DerivedCancel,
+    FailureEntry, LEAF, MemberSettled, MemberStates, NO_POSITION, OPERATION_ENTRIES, OperationView,
+    PlanLease, PositionState, RecordedOutcome, ScopeInfo, ScopeInit, ScopeKind, ScopeRecord,
+    ScopeState, Topology,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -798,15 +806,6 @@ impl OutcomeSlot {
     }
 }
 
-/// Attempt-local derived cancellation (M6 placeholder, ADR-011 C.3).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DerivedCancel {
-    /// The attempt epoch the derivation belongs to.
-    pub epoch: u64,
-    /// The cause code.
-    pub cause: u32,
-}
-
 /// How a child's result is delivered (§9, §4.18).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResultMode {
@@ -829,8 +828,6 @@ pub struct ChildRecord {
     /// which the process consumes when the request is delivered — so an observer on another
     /// worker still sees the request while the target unwinds (ADR-011 A.2).
     pub cancel_recorded: AtomicBool,
-    /// Attempt-local derived cancellation (M6).
-    pub derived_cancel: DerivedCancel,
     /// Observers parked on the outcome.
     pub waiters: WaitList,
     /// The `future_object` (a ledger root); settlement writes `STATE`/`OUTCOME` there.
@@ -2009,7 +2006,6 @@ impl Ledger {
             outcome: OutcomeSlot::new(),
             requested: init.requested,
             cancel_recorded: AtomicBool::new(false),
-            derived_cancel: DerivedCancel::default(),
             waiters: WaitList::new(),
             handle: init.handle,
             pid: init.pid,
@@ -3014,10 +3010,6 @@ mod tests {
         assert_eq!(ledger.request_cancel(idx), CancelOutcome::Requested(Pid(6)));
         assert!(word.load(Ordering::Acquire), "the shared word is set");
         assert!(ledger.child(idx).unwrap().cancel_requested);
-        assert_eq!(
-            ledger.with_child(idx, |r| r.derived_cancel),
-            Some(DerivedCancel::default())
-        );
     }
 
     #[test]

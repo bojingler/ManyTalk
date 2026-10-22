@@ -152,6 +152,21 @@
 //! extensions per commit rise by about half, where D.8's rule allows a fifth. `NoTick` stays for
 //! the measurement; keeping it costs the default nothing.
 //!
+//! # Closed children (ADR-020 A.3, C, D; §16.7, §20; slice M6.0)
+//!
+//! Slice M6.0 declares the vocabulary M6's family TM and witnesses compile against, and changes
+//! no behaviour: the layered redo of an `atomicNested:` layer ([`RedoBuffer::mark`],
+//! [`RedoBuffer::truncate_to`], [`RedoBuffer::fold_above`], [`RedoBuffer::put_layered`]; B.2), the
+//! frozen forms of a parent's view ([`FrozenRedo`], [`FrozenReads`]), a family's delta and
+//! retained reads ([`Delta`]), the view a member's reads consult ([`ViewRef`], [`Tx::with_view`];
+//! C.3), the revalidation over several read sets ([`revalidate`]; C.4), the witness log with its
+//! datum and verdict entries ([`WitnessLog`], [`WitnessEntry`], [`VerdictEntry`]; D.3), the
+//! decider every verdict path answers ([`Decider`], [`Decided`]; D.3, D35 question 10), the datum
+//! validation ([`witness_holds`]; D.2) and [`Conflict::Doomed`] (E.3). No family exists before
+//! WS-F4.1 and no layer before WS-T3.1, so nothing calls them: the bodies that need a design —
+//! the shadowing redo, the view's read path, the datum validation — are WS-T4.1's and WS-T4.2's
+//! (`unimplemented!` until then), and the containers' bodies are written.
+//!
 //! # Coverage
 //!
 //! Every shared location is under the TM (WS-T2.2): a `SharedStorage` cell under its inline orec,
@@ -628,6 +643,50 @@ impl RedoBuffer {
         }
     }
 
+    /// The mark of a layer's start (ADR-020 B.2): the buffer's length when an `atomicNested:`
+    /// layer begins, which the layer's `LayerMarks.redo` keeps and [`truncate_to`](Self::truncate_to)
+    /// and [`fold_above`](Self::fold_above) take. Slice M6.0.
+    pub fn mark(&self) -> u32 {
+        u32::try_from(self.entries.len()).unwrap_or(u32::MAX)
+    }
+
+    /// A layer's discard (ADR-020 B.2): drops the entries above `mark` and restores the index to
+    /// the entries they shadowed, so the enclosing layer reads its own tentative values again.
+    /// Allocation-free (inside the discard's `NoAllocZone`). Declared by slice M6.0, which opens no
+    /// layer; **the body is WS-T4.1's** with the shadowing of [`put_layered`](Self::put_layered).
+    pub fn truncate_to(&mut self, mark: u32) {
+        let _ = mark;
+        unimplemented!("RedoBuffer::truncate_to: the layered redo is WS-T4.1's (ADR-020 B.2)")
+    }
+
+    /// A layer's merge (ADR-020 B.2): copies each value buffered above `mark` that shadows an
+    /// entry below it into that entry and drops the shadow, so the enclosing layer again holds
+    /// one entry per key and the commit's write-back and lock order (buffering order) are
+    /// unchanged; an entry above `mark` that shadows nothing stays. Declared by slice M6.0; **the
+    /// body is WS-T4.1's**.
+    pub fn fold_above(&mut self, mark: u32) {
+        let _ = mark;
+        unimplemented!("RedoBuffer::fold_above: the layered redo is WS-T4.1's (ADR-020 B.2)")
+    }
+
+    /// Buffers `value` — or, for the unit of a byte or word object, its contents `unit` — for
+    /// `location` inside the layer that began at `mark` (ADR-020 B.2): replaces the location's
+    /// newest entry when it lies at or above `mark`, and otherwise **shadows** it — appends a new
+    /// entry linked to the one it shadows —, so that a later [`truncate_to`](Self::truncate_to)
+    /// restores the enclosing layer's value; reads find the newest entry. With `mark` 0 it is
+    /// [`Tx::write`]'s put. Declared by slice M6.0; **the body is WS-T4.1's**.
+    pub fn put_layered(
+        &mut self,
+        heap: &SharedHeap,
+        location: Location,
+        value: Oop,
+        unit: Option<u64>,
+        mark: u32,
+    ) {
+        let _ = (heap, location, value, unit, mark);
+        unimplemented!("RedoBuffer::put_layered: the layered redo is WS-T4.1's (ADR-020 B.2)")
+    }
+
     /// The number of the entry buffered for `location`, if any.
     fn find(&self, heap: &SharedHeap, location: Location) -> Option<usize> {
         if self.entries.len() <= LINEAR_REDO {
@@ -752,6 +811,14 @@ pub enum Conflict {
     AuthorityChanged,
     /// The code-modification epoch changed (B.10): the attempt reruns under the new code.
     CodeChanged,
+    /// The transaction is doomed (ADR-020 E.3): while one of its families lives, an established
+    /// outcome lost its justification — a failed family extension, a stale read of the parent's
+    /// own, a code change — or a member would wait on another transaction's grant or a regrant
+    /// met an older transaction's registration; every execution of the transaction stops at its
+    /// next safepoint and the outermost attempt retries, performing the root's wait at its retry
+    /// point (whole-outer-attempt retry, D35 question 1). Declared by slice M6.0, which builds no
+    /// family; WS-F4.1 answers it.
+    Doomed,
 }
 
 impl Conflict {
@@ -763,6 +830,7 @@ impl Conflict {
             Conflict::ValidationFailed => "the commit's validation failed",
             Conflict::AuthorityChanged => "authority changed under the attempt",
             Conflict::CodeChanged => "code was modified while the attempt ran",
+            Conflict::Doomed => "an established outcome of the transaction lost its justification",
         }
     }
 }
@@ -910,6 +978,16 @@ impl<'a> Tx<'a> {
             reads,
             redo,
         }
+    }
+
+    /// The TM state of a family member (ADR-020 C.3): this `Tx` whose shared reads, after the
+    /// member's own redo buffer, consult `view` — the established predecessors' delta for a head,
+    /// the frozen parent view and the parent's chain — before the base at the member's `rv`.
+    /// Declared by slice M6.0, which builds no family; **the body is WS-T4.1's**, and the view's
+    /// construction in `mt_interp::transactions`' `tx()` merges through WS-T3.
+    pub fn with_view(self, view: ViewRef<'a>) -> Tx<'a> {
+        let _ = view;
+        unimplemented!("Tx::with_view: the family view is WS-T4.1's (ADR-020 C.3)")
     }
 
     /// Begins an attempt (B.4 step 2, B.6 step 3): drops both logs and samples the read version
@@ -1303,6 +1381,453 @@ fn write_back(heap: &SharedHeap, entry: &RedoEntry) {
             heap.update_unit_seqcst(object, slot, u64::MAX, unit)
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Closed children (ADR-020 A.3, C, D.3; slice M6.0: the vocabulary, bodies by WS-T4 and WS-A10)
+// ---------------------------------------------------------------------------------------------
+
+/// The authority whose removal would change a verdict (ADR-020 D.3; D35, question 10): what every
+/// verdict path answers beside its verdict ([`Decided`]) and what a member's witness records with
+/// each verdict its evaluation depends on ([`VerdictEntry`]). Every verdict path decides the
+/// independent reasons first — the evaluation's own authority, a read-only reference, an external
+/// grant (§4.16.6) — and a family grant only when nothing else refuses, so each verdict has one
+/// decider. At an establishment only an entry whose decider is a [`Decider::Position`] preceding
+/// the member can differ under its actual entry state (D.2 item 3); every other decider holds by
+/// construction, an external entry as recorded (the owner's clarification of 2026-10-21: recording
+/// a verdict need not make it an establishment-time revalidation obligation).
+///
+/// **Slice M6.0** answers [`Own`](Decider::Own) or [`External`](Decider::External) on every path —
+/// the context's own authority admitted or refused it, or a grant, registration or region state of
+/// another execution decided it — and nothing reads the decider yet; WS-A10.1 tells the
+/// [`None`](Decider::None), [`Parent`](Decider::Parent) and [`Position`](Decider::Position)
+/// deciders apart and records the entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Decider {
+    /// Nothing that can change: a value, an immutable object, region 0.
+    None,
+    /// The evaluation's own authority: the member's home, its leases and fresh storage, its own
+    /// returns.
+    Own,
+    /// The parent's authority: the parent's and the operation's storage and leases, which do not
+    /// change while the operation runs.
+    Parent,
+    /// A transaction-local grant held for `position` of the operation `scope` — one of the
+    /// transaction's operations —, which precedes the member when `position` does in its family
+    /// or its family hangs under a position that does.
+    Position {
+        /// The operation whose position holds the grant.
+        scope: mt_core::ScopeIdx,
+        /// The position.
+        position: u32,
+    },
+    /// Another execution's ordinary grant, a registration, a region's state: the authority then
+    /// applicable (§20.13.3), not part of the entry state (§16.7.2).
+    External,
+}
+
+/// A verdict with its decider (ADR-020 A.3, D.3): what every verdict path answers —
+/// `AuthorityTables::verdict_at`, `AuthorityTables::shared_verdict`,
+/// `AuthorityTables::validate_grants` and the boundary checks. The decider is computed on the
+/// slow paths only — refills, `SharedStorage` verdicts, plan and boundary checks —, never on
+/// the barrier's cache hits, which record nothing (D.3: the caches hold positive verdicts only,
+/// each recorded at its refill). A caller that records no witness entry takes
+/// [`verdict`](Self::verdict) alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Decided<T> {
+    /// The verdict, as the path answered it before M6.
+    pub verdict: T,
+    /// The authority that decided it.
+    pub decider: Decider,
+}
+
+impl<T> Decided<T> {
+    /// `verdict`, decided by `decider`.
+    pub const fn new(verdict: T, decider: Decider) -> Decided<T> {
+        Decided { verdict, decider }
+    }
+}
+
+/// What an authority verdict was about (ADR-020 D.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VerdictSubject {
+    /// A subdivision's tag: the barrier's checks by tag.
+    Tag(mt_core::Tag),
+    /// A footprint: a plan's, an establishment's or a structural operation's.
+    Footprint(crate::tables::FootprintId),
+    /// A `SharedStorage`'s storage object (a root while recorded).
+    Storage(Oop),
+    /// The logical slots `first..first + len` of one object — the checks ADR-018 B.4 and
+    /// ADR-019 J.6 decide per object (a root while recorded).
+    Slots {
+        /// The object.
+        object: Oop,
+        /// The first logical slot.
+        first: u32,
+        /// How many slots.
+        len: u32,
+    },
+}
+
+/// The operation a verdict was taken for (ADR-020 D.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VerdictOp {
+    /// A read.
+    Read,
+    /// A write.
+    Write,
+    /// An establishment of a grant of this kind (a nested admission's plan).
+    Establish(mt_ledger::LeaseKind),
+    /// A lease operation — a return, temporary footprints.
+    Lease,
+    /// A structural operation: a registration, an unregistration, a resize, a completion.
+    Structural,
+    /// A boundary check for this recipient.
+    Boundary(crate::boundary::Recipient),
+}
+
+/// What a verdict was (ADR-020 D.3): admitted, or the fault the evaluation met, whether its
+/// domain handles it or not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VerdictOutcome {
+    /// Admitted.
+    Admitted,
+    /// The barrier's or a shared access's refusal: `OwnershipError`, `AccessSuspended`, or a
+    /// coordination with another execution's transaction-local grant.
+    Fault(crate::AccessFault),
+    /// A plan's refusal: `OwnershipError`, `InvalidFootprint`, `BorrowConflict`.
+    Refused(mt_core::ErrorCategory),
+    /// A boundary refusal.
+    Boundary(crate::boundary::Violation),
+}
+
+/// One authority verdict a member's evaluation depended on (ADR-020 D.3; D35, question 10),
+/// recorded in its witness where the check was made — the barrier's slow path on a miss, at a
+/// refill and for every verdict it never caches; every `SharedStorage` verdict; a nested
+/// admission's plan checks and establishments; a deferred return; the boundary checks — and
+/// checked once, at the member's establishment (D.2 item 3). Recorded from WS-A10.1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct VerdictEntry {
+    /// What the verdict was about.
+    pub subject: VerdictSubject,
+    /// The operation.
+    pub op: VerdictOp,
+    /// The verdict.
+    pub verdict: VerdictOutcome,
+    /// The authority that decided it.
+    pub decider: Decider,
+}
+
+impl VerdictEntry {
+    /// Visits the oops the entry's subject holds.
+    pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        match &mut self.subject {
+            VerdictSubject::Storage(object) | VerdictSubject::Slots { object, .. } => {
+                visitor(object)
+            }
+            VerdictSubject::Tag(_) | VerdictSubject::Footprint(_) => {}
+        }
+    }
+}
+
+/// One read of a candidate (M6b) answered by a view other than its own redo — the frozen parent
+/// view, the parent's chain or the base (ADR-020 C.3, D.3) —: the location and the datum it held,
+/// the slot's 64-bit word (an oop's bits, or a byte or word object's unit; the datum ADR-019 B.11
+/// deferred to M6). At the candidate's turn the witness holds when the established predecessors'
+/// delta holds no value for the location or holds exactly the datum (D.2 item 2). `reference`
+/// says whether the datum is an oop's bits, which a collection relocates with the entry (M);
+/// a unit's datum is no oop. Recorded from WS-T4.2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WitnessEntry {
+    /// The location read.
+    pub location: Location,
+    /// The word the read answered.
+    pub datum: u64,
+    /// Whether `datum` is an oop's bits (a pointer-valued location's), relocated with the entry.
+    pub reference: bool,
+}
+
+/// The ways of the witness log's direct-mapped filter of verdict entries (ADR-020 D.3).
+const WITNESS_FILTER_WAYS: usize = 64;
+
+/// A member's witness beside its read set (ADR-020 D.3; `mt_process::attempt::Attempt.witness`):
+/// a candidate's datums ([`WitnessEntry`], M6b) and every member's authority verdicts
+/// ([`VerdictEntry`]), the latter deduplicated by a direct-mapped filter as the read set's
+/// entries are — a way names an entry by its index and a hit compares the entry itself, so a
+/// stale way costs a duplicate, never a lost verdict, and the filter needs nothing at a
+/// collection. Entries are checked once, at the member's establishment, and never join the
+/// family's retained reads. The entries and the filter live in one box allocated at the first
+/// record, so an attempt that records nothing — every outer attempt, whose record is built at
+/// each entry and each retry — holds one null word. **Slice M6.0 declares the log and its
+/// containers**, which nothing fills: WS-A10.1 records the verdicts, WS-T4.2 the datums, and
+/// WS-T4 bounds both (`WITNESS_ENTRIES`, every growth with `try_reserve`, F.6) and validates them
+/// ([`witness_holds`]).
+#[derive(Clone, Debug, Default)]
+pub struct WitnessLog {
+    /// The entries, from the first record on.
+    entries: Option<Box<WitnessEntries>>,
+}
+
+/// The contents of a [`WitnessLog`] that has recorded.
+#[derive(Clone, Debug)]
+struct WitnessEntries {
+    datums: Vec<WitnessEntry>,
+    verdicts: Vec<VerdictEntry>,
+    /// Per way, one more than the index of the verdict entry it remembers; 0 for none.
+    filter: [u32; WITNESS_FILTER_WAYS],
+}
+
+impl PartialEq for WitnessLog {
+    /// Two logs are equal when their entries are; the filter is a cache, and a log emptied by
+    /// [`clear`](WitnessLog::clear) equals one that never recorded.
+    fn eq(&self, other: &WitnessLog) -> bool {
+        self.datums() == other.datums() && self.verdicts() == other.verdicts()
+    }
+}
+
+impl Eq for WitnessLog {}
+
+impl WitnessLog {
+    /// An empty log, allocating nothing.
+    pub const fn new() -> WitnessLog {
+        WitnessLog { entries: None }
+    }
+
+    /// The entries, allocated at the first record.
+    fn entries_mut(&mut self) -> &mut WitnessEntries {
+        self.entries.get_or_insert_with(|| {
+            Box::new(WitnessEntries {
+                datums: Vec::new(),
+                verdicts: Vec::new(),
+                filter: [0; WITNESS_FILTER_WAYS],
+            })
+        })
+    }
+
+    /// Number of entries, datums and verdicts.
+    pub fn len(&self) -> usize {
+        self.datums().len() + self.verdicts().len()
+    }
+
+    /// Whether the log is empty.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The datum entries in recording order.
+    pub fn datums(&self) -> &[WitnessEntry] {
+        self.entries.as_ref().map_or(&[], |e| e.datums.as_slice())
+    }
+
+    /// The verdict entries in recording order.
+    pub fn verdicts(&self) -> &[VerdictEntry] {
+        self.entries.as_ref().map_or(&[], |e| e.verdicts.as_slice())
+    }
+
+    /// Records a candidate's datum (D.3). May allocate.
+    pub fn record_datum(&mut self, entry: WitnessEntry) {
+        self.entries_mut().datums.push(entry);
+    }
+
+    /// Records an authority verdict (D.3) unless the filter shows it recorded already; answers
+    /// whether it was recorded. May allocate.
+    pub fn record_verdict(&mut self, entry: VerdictEntry) -> bool {
+        let way = Self::way(&entry);
+        let entries = self.entries_mut();
+        let remembered = entries.filter[way] as usize;
+        if remembered > 0 && entries.verdicts.get(remembered - 1) == Some(&entry) {
+            return false;
+        }
+        entries.verdicts.push(entry);
+        entries.filter[way] = u32::try_from(entries.verdicts.len()).unwrap_or(0);
+        true
+    }
+
+    /// The filter's way of `entry`.
+    fn way(entry: &VerdictEntry) -> usize {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        entry.hash(&mut hasher);
+        (hasher.finish() % WITNESS_FILTER_WAYS as u64) as usize
+    }
+
+    /// Empties the log (an establishment, a discard) without allocating; the box stays for the
+    /// record's next execution.
+    pub fn clear(&mut self) {
+        if let Some(entries) = &mut self.entries {
+            entries.datums.clear();
+            entries.verdicts.clear();
+            entries.filter = [0; WITNESS_FILTER_WAYS];
+        }
+    }
+
+    /// Visits every oop the entries hold (ADR-020 M): the datums' locations, the datums that are
+    /// oops, the verdict entries' subjects.
+    pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        let Some(entries) = &mut self.entries else {
+            return;
+        };
+        for entry in &mut entries.datums {
+            entry.location.trace(visitor);
+            if entry.reference {
+                let mut datum = Oop::from_raw(entry.datum);
+                if datum.is_reference() {
+                    visitor(&mut datum);
+                    entry.datum = datum.raw();
+                }
+            }
+        }
+        for entry in &mut entries.verdicts {
+            entry.trace(visitor);
+        }
+    }
+}
+
+/// Visits the reference words of `words` in place (ADR-020 M): a frozen form's oops are atomic
+/// words that only the collector writes, during the world stop.
+fn trace_words(words: &[std::sync::atomic::AtomicU64], visitor: &mut dyn FnMut(&mut Oop)) {
+    for word in words {
+        let mut oop = Oop::from_raw(word.load(Ordering::Relaxed));
+        if oop.is_reference() {
+            visitor(&mut oop);
+            word.store(oop.raw(), Ordering::Relaxed);
+        }
+    }
+}
+
+/// The parent's redo buffer frozen into its family at admission (ADR-020 C.1–C.2; the P of a
+/// member's entry state): read by the members without a lock while the parent waits in the
+/// operation's join, given back when the operation ends (C.6). Its oops are atomic words that
+/// only the collector writes, during the world stop (M), so the members read it through `&self`.
+/// **Slice M6.0 declares it empty**; WS-T4.1 builds the freeze, the index the members' reads
+/// consult (C.3 step 3) and the thaw, and owns the representation of everything but the oops.
+#[derive(Debug, Default)]
+pub struct FrozenRedo {
+    /// The oops of the frozen entries — each location's object and each pointer value — as
+    /// atomic words (M).
+    oops: Box<[std::sync::atomic::AtomicU64]>,
+}
+
+impl FrozenRedo {
+    /// An empty frozen buffer (a parent that buffered no shared write).
+    pub fn new() -> FrozenRedo {
+        FrozenRedo::default()
+    }
+
+    /// Whether nothing is frozen.
+    pub fn is_empty(&self) -> bool {
+        self.oops.is_empty()
+    }
+
+    /// Relocates the frozen oops in place (ADR-020 M; the world is stopped).
+    pub fn trace(&self, visitor: &mut dyn FnMut(&mut Oop)) {
+        trace_words(&self.oops, visitor);
+    }
+}
+
+/// The parent's read set frozen into its family at admission (ADR-020 C.1–C.2; R_P): every
+/// member's extension revalidates it, and a failure dooms the transaction (C.4, E.3); it joins
+/// the parent's read set again at the fold (C.6). Its oops are atomic words that only the
+/// collector writes (M). **Slice M6.0 declares it empty**; WS-T4.1 builds it.
+#[derive(Debug, Default)]
+pub struct FrozenReads {
+    /// The oops of the frozen entries — the storages and bindings whose orecs they name — as
+    /// atomic words (M); a stripe's entry holds none.
+    oops: Box<[std::sync::atomic::AtomicU64]>,
+}
+
+impl FrozenReads {
+    /// An empty frozen read set.
+    pub fn new() -> FrozenReads {
+        FrozenReads::default()
+    }
+
+    /// Whether nothing is frozen.
+    pub fn is_empty(&self) -> bool {
+        self.oops.is_empty()
+    }
+
+    /// Relocates the frozen oops in place (ADR-020 M; the world is stopped).
+    pub fn trace(&self, visitor: &mut dyn FnMut(&mut Oop)) {
+        trace_words(&self.oops, visitor);
+    }
+}
+
+/// A family's delta D and retained reads R_est (ADR-020 C.1–C.2, C.6, D.4): the folded redo
+/// buffers of the members established so far, newest wins in logical order, and their read sets
+/// deduplicated by orec and version — written only by the operation's owner at an establishment,
+/// read only by the head (C.3 step 2), under the family's delta lock (a leaf lock). Declared by
+/// slice M6.0 (`mt_process::family::TxFamily` holds one); WS-T4.1 builds the fold into it and
+/// the head's reads through it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Delta {
+    /// The established members' shared writes, folded in logical order.
+    pub redo: RedoBuffer,
+    /// The established members' shared reads (R_est), every outcome's: a failed or cancelled
+    /// member's reads are its failure witness (F.1).
+    pub reads: ReadSet,
+}
+
+impl Delta {
+    /// An empty delta (no position established yet).
+    pub const fn new() -> Delta {
+        Delta {
+            redo: RedoBuffer::new(),
+            reads: ReadSet::new(),
+        }
+    }
+
+    /// Whether nothing is established in it.
+    pub fn is_empty(&self) -> bool {
+        self.redo.is_empty() && self.reads.is_empty()
+    }
+
+    /// Visits every oop the delta holds (ADR-020 M; under its lock, which no stopped worker holds).
+    pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        self.redo.trace(visitor);
+        self.reads.trace(visitor);
+    }
+}
+
+/// The family view a member's shared reads consult after its own redo buffer (ADR-020 C.3), in
+/// order: the established predecessors' delta D — a head's alone, read under the family's delta
+/// lock, stable while the head runs —, the frozen parent view's redo P, and, when the parent is
+/// itself a member, the parent's own chain behind it (H.6); the base at the member's `rv` comes
+/// last. A candidate (M6b) skips D and records every read answered by the frozen view or the base
+/// in its witness log. Borrowed for one access, as [`Tx`] is ([`Tx::with_view`]). Declared by
+/// slice M6.0; WS-T4.1 builds the read path through it.
+#[derive(Clone, Copy, Debug)]
+pub struct ViewRef<'a> {
+    /// D under the family's delta lock — a head's view; `None` for a candidate.
+    pub delta: Option<&'a std::sync::Mutex<Delta>>,
+    /// The frozen parent view's redo P, then the parent's chain when the parent is a member,
+    /// innermost first.
+    pub frozen: &'a [&'a FrozenRedo],
+}
+
+/// The revalidation of an extension over several read sets (ADR-020 C.4, C.5): whether every
+/// entry of every set still holds its recorded version — a member's own reads, the frozen parent
+/// read set and its chain, and for a head the family's retained reads. A member's own failure
+/// re-executes it (E.1); a failure in R_P, the chain or R_est dooms the transaction (E.3).
+/// Declared by slice M6.0 over the read sets' entries (D.3 step 4's check, one SeqCst load per
+/// entry); WS-T4.1 calls it from the members' and the family's extensions.
+pub fn revalidate<'r>(
+    tables: &SharedTables,
+    heap: &SharedHeap,
+    sets: impl IntoIterator<Item = &'r [ReadEntry]>,
+) -> bool {
+    sets.into_iter()
+        .all(|set| set.iter().all(|entry| entry.holds(tables, heap)))
+}
+
+/// D.2's item 2 (ADR-020; §16.7.6): whether a candidate's witness holds against its actual entry
+/// state — for every datum entry `(L, datum)`, the family's delta holds no value for `L` or holds
+/// exactly `datum`, compared by the exact word (§16.7.6's observational agreement: equal values
+/// held as different oops compare unequal, a conservative invalidation). A head holds no datum.
+/// Declared by slice M6.0; **the body is WS-T4.2's** (M6b's candidates).
+pub fn witness_holds(heap: &SharedHeap, witness: &WitnessLog, delta: &Delta) -> bool {
+    let _ = (heap, witness, delta);
+    unimplemented!("tm::witness_holds: the datum validation is WS-T4.2's (ADR-020 D.2, D.3)")
 }
 
 #[cfg(test)]
@@ -2806,5 +3331,117 @@ mod tests {
             (heap.slot(b, global_binding::VALUE), heap.slot(o, 0)),
             (int(2), int(3))
         );
+    }
+
+    #[test]
+    fn the_witness_log_keeps_each_verdict_once_and_traces_its_oops() {
+        // ADR-020 D.3 (slice M6.0): a verdict entry recorded again is dropped while the filter
+        // remembers it — a negative verdict is an entry like a positive one —; datums are kept in
+        // order; a trace visits the datums' locations, the datums that are oops (never a unit's
+        // look-alike word) and the verdicts' subjects; a cleared log forgets.
+        let mut log = WitnessLog::new();
+        assert!(log.is_empty() && log.verdicts().is_empty() && log.datums().is_empty());
+        // A log that never recorded is one null word in every attempt record.
+        assert_eq!(std::mem::size_of::<WitnessLog>(), 8);
+        let read = VerdictEntry {
+            subject: VerdictSubject::Tag(Tag(40)),
+            op: VerdictOp::Read,
+            verdict: VerdictOutcome::Admitted,
+            decider: Decider::Own,
+        };
+        let denied = VerdictEntry {
+            subject: VerdictSubject::Slots {
+                object: int(7),
+                first: 2,
+                len: 1,
+            },
+            op: VerdictOp::Write,
+            verdict: VerdictOutcome::Fault(crate::AccessFault::Suspended),
+            decider: Decider::External,
+        };
+        assert!(log.record_verdict(read));
+        assert!(!log.record_verdict(read), "a duplicate is dropped");
+        assert!(
+            log.record_verdict(denied),
+            "a negative verdict is an entry too"
+        );
+        assert!(!log.record_verdict(denied));
+        assert_eq!(log.verdicts(), [read, denied]);
+        let reference = Oop::from_raw(0x1000);
+        log.record_datum(WitnessEntry {
+            location: cell(int(3), 1),
+            datum: reference.raw(),
+            reference: true,
+        });
+        log.record_datum(WitnessEntry {
+            location: Location::byte_unit(int(4), 9),
+            datum: 0x1000,
+            reference: false,
+        });
+        assert_eq!(log.len(), 4);
+        let mut seen = Vec::new();
+        log.trace(&mut |o| seen.push(*o));
+        assert_eq!(seen, [int(3), reference, int(4), int(7)]);
+        let copy = log.clone();
+        assert_eq!(copy, log);
+        log.clear();
+        assert!(log.is_empty());
+        assert_eq!(log, WitnessLog::new(), "an emptied log equals a new one");
+        assert!(log.record_verdict(read), "a cleared filter forgets");
+        assert_ne!(log, copy);
+    }
+
+    #[test]
+    fn the_closed_child_vocabulary_starts_empty_and_revalidates_read_sets() {
+        // ADR-020 A.3, C.4 (slice M6.0): the frozen forms and the delta start empty and trace
+        // nothing; a doom is a conflict of its own; a decided verdict keeps its verdict; a mark is
+        // the redo buffer's length (B.2); and the revalidation over several read sets — a member's
+        // own and its frozen parent's — holds while every entry carries its version and fails on
+        // the first that does not.
+        assert!(FrozenRedo::new().is_empty() && FrozenReads::new().is_empty());
+        FrozenRedo::new().trace(&mut |_| panic!("nothing frozen"));
+        FrozenReads::new().trace(&mut |_| panic!("nothing frozen"));
+        let mut delta = Delta::new();
+        assert!(delta.is_empty());
+        delta.trace(&mut |_| panic!("nothing established"));
+        assert_ne!(Conflict::Doomed, Conflict::ValidationFailed);
+        assert!(
+            Conflict::Doomed
+                .describe()
+                .contains("lost its justification")
+        );
+        let position = Decider::Position {
+            scope: mt_core::ScopeIdx::new(1, 2),
+            position: 3,
+        };
+        assert_eq!(Decided::new(Ok::<(), ()>(()), position).verdict, Ok(()));
+        let mut heap = heap_with(1);
+        let tables = SharedTables::new();
+        let mut roots = RootSet::new();
+        let s = storage(&mut heap, &mut roots, 2);
+        let mut own = Record::new(1);
+        let mut parent = Record::new(2);
+        own.tx().read(&tables, &heap, cell(s, 0)).unwrap();
+        parent.tx().read(&tables, &heap, cell(s, 1)).unwrap();
+        assert!(revalidate(
+            &tables,
+            &heap,
+            [own.reads.entries(), parent.reads.entries()]
+        ));
+        shared::write_cell(&heap, s, 1, int(9)).unwrap();
+        assert!(!revalidate(
+            &tables,
+            &heap,
+            [own.reads.entries(), parent.reads.entries()]
+        ));
+        assert!(revalidate(&tables, &heap, [own.reads.entries()]));
+        assert!(revalidate(
+            &tables,
+            &heap,
+            std::iter::empty::<&[ReadEntry]>()
+        ));
+        assert_eq!(own.redo.mark(), 0);
+        own.tx().write(&heap, cell(s, 0), int(4)).unwrap();
+        assert_eq!(own.redo.mark(), 1);
     }
 }

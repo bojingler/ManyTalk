@@ -376,6 +376,30 @@ fatal end). The retry point gains `RetryWait::Lease { lease }` and `RetryWait::P
 grant API gives a live attempt, which its record lists and returns at every end of the attempt.
 The frame record's size is unchanged.
 
+## Amendment (ADR-020: closed children in the ledger, the frames and the waits, 2026-10-22)
+
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) amends the process and ledger model for closed child transactions. The ledger still keeps
+no attempt record. `ScopeRecord` gains `transactional` and the derived decision (ADR-020 E.4), its
+per-position states `complete` (an outcome handed in, not yet established) and `reexecuting`, its
+oops the Array of the members' `Process` objects, allocated at admission (A.4, B.5);
+`ChildRecord.derived_cancel` is removed — external and derived cancellation stay apart, the derived
+one on the operation (hook 5 of ADR-006 as M6 builds it). A new wait, **`WaitReason::Turn`** (kind
+`#turn`): a member that has handed its outcome to its family and waits for its establishment, or
+(M6b) a candidate waiting for its turn (J.3). New native frames: a layer's **`NestedBoundary`** and
+a member's **`ChildBoundary`**, both marked `Marker::AbortBoundary` while their body runs (A.2); the
+`ReExecute` frame gains the turn's wait. A member settles after its establishment (H.3).
+
+*Built in slice M6.0 (2026-10-22; ADR-020 "Implementation notes (M6.0)"):* `DerivedCancel` lives in `mt_ledger::scopes` and `ChildRecord`'s field is gone;
+`ScopeRecord.transactional`, `derived` and `processes` (traced), unset — `ScopeInit` is unchanged —;
+`PositionState::Complete` (6) and `Reexecuting` (7). `NativeKind::NestedBoundary { phase }` and
+`ChildBoundary { phase }` with their phases, never pushed; `ReExecute { wait: ReExecuteWait }`,
+whose `Lease` is WS-A9.3's frame and whose `Turn(ScopeIdx)` is declared; `WaitReason::Turn(ScopeIdx)`,
+which registers nothing; `Process.pending`, a waiter's registration in a pending count (ADR-020
+I.5); the attempt record's new fields and `mt_process::family`'s types, traced. The frame record's
+size is unchanged: `NativeKind` stays 48 bytes, asserted at compile time. The rest is the streams':
+layers (WS-T3.1), families, members and the turn (WS-F4.1, WS-F4.2), the pending registration
+(WS-A10.1).
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

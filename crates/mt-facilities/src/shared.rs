@@ -108,6 +108,7 @@ fn admissible(interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
         Recipient::Shared,
         Mode::RepeatedSharing,
     )
+    .verdict
     .is_ok()
 }
 
@@ -361,7 +362,8 @@ fn ordinary_in_attempt<M: transactions::Mode>(
         let verdict = interp
             .authority
             .read()
-            .shared_verdict(&process.authority, storage, op);
+            .shared_verdict(&process.authority, storage, op)
+            .verdict;
         match verdict {
             SharedVerdict::Admitted => {}
             SharedVerdict::Suspended => {
@@ -619,7 +621,10 @@ fn access_in<M: transactions::Mode>(
     let pid = Pid(process.pid);
     let decision = {
         let mut tables = interp.authority.write();
-        let decision = match tables.shared_verdict(&process.authority, storage, op) {
+        let decision = match tables
+            .shared_verdict(&process.authority, storage, op)
+            .verdict
+        {
             SharedVerdict::Admitted => match queued {
                 None => Decision::Perform,
                 Some((queue, ticket)) if tables.access_queues().is_head(queue, ticket) => {

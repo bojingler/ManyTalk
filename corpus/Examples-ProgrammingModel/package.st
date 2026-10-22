@@ -28,7 +28,11 @@ reconstruction of ExampleInsufficientFunds, raised by ExampleAccount's transfer:
 rows), 18 (Example18DiscardedIdentityInValue, ExampleStockroom's ExampleReservation value
 refused for the identity it embeds) and 19 (Example19DescriptiveDomainTag, ExampleCardGateway's
 ExamplePaymentDeclined delivered descriptively under the tag #PaymentDeclined, which
-ExampleLegacyDeclined shares by name only). Children never capture the test
+ExampleLegacyDeclined shares by name only). Stage 6 (ADR-020 R.1-R.2): slice M6.0 adds the
+skeleton of 15 (Example15TransactionalRollback, TreeBuilder inside a transaction, skipping until
+WS-F4.1, WS-A10.2 and WS-C7.1) and links 14's test to R-4.22.11-02 beside 12's two, so that the
+required pattern's ordinary partial progress and its transactional rollback are both tested; WS-C7
+adds 4, 15, 24, 25 and 26. Children never capture the test
 case: they report through SharedStorage cells and class-side helpers (ADR-018 B.4), and lendable
 data lives in an explicit OwnedRegion. The remaining examples arrive with the milestones that
 bring their facilities (docs/roadmap.md). Beside the numbered examples, ExampleWorkOverAReceiver

@@ -104,7 +104,9 @@ pub use gc::{GcStats, RootSet, Roots};
 pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, WorkerSlot};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};
 pub use image::{FORMAT_VERSION, ImageError, ImageMeta, LoadedImage, MAGIC};
-pub use space::{ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, SPACE_STRIDE};
+pub use space::{
+    ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, NESTED_CHUNK_WORDS, SPACE_STRIDE,
+};
 
 use mt_core::{
     Branch, ClassIndex, Format, Header0, Header1, ObjectId, Oop, OopKind, Tag, WorkerId,
@@ -113,7 +115,7 @@ use mt_core::{
 use crate::alloc::{Several, WorkerState};
 use crate::gc::Cause;
 use crate::handshake::{Handshake, RoundKind};
-use crate::space::{Shape, Space};
+use crate::space::{ChunkTable, Shape, Space};
 
 #[cfg(target_endian = "big")]
 compile_error!(
@@ -198,7 +200,11 @@ pub struct SharedHeap {
     spaces: [Space; 2],
     active: AtomicUsize,
     threshold: AtomicUsize,
-    chunks: Mutex<Vec<Chunk>>,
+    /// The chunk table with its chunk list per label (ADR-020 A.5).
+    chunks: Mutex<ChunkTable>,
+    /// Every attempt label open on a worker, with that worker: one worker at a time (ADR-020
+    /// A.5's debug assertion in `Heap::begin_attempt`), which the `StillOpen` guards of
+    /// `Heap::commit_attempt` and `Heap::discard_attempt` read.
     open_attempts: Mutex<HashMap<mt_core::AttemptId, WorkerId>>,
     nil: AtomicU64,
     image_root: AtomicU64,
@@ -265,7 +271,7 @@ impl SharedHeap {
             ],
             active: AtomicUsize::new(0),
             threshold: AtomicUsize::new(config.initial_words.min(config.max_words)),
-            chunks: Mutex::new(Vec::new()),
+            chunks: Mutex::new(ChunkTable::default()),
             open_attempts: Mutex::new(HashMap::new()),
             nil: AtomicU64::new(0),
             image_root: AtomicU64::new(0),
@@ -1132,7 +1138,7 @@ impl Heap {
     /// published.
     pub fn chunks(&self) -> Vec<Chunk> {
         self.publish_tlab();
-        lock(&self.shared.chunks).clone()
+        lock(&self.shared.chunks).chunks.clone()
     }
 
     /// The object ID, assigned on first request (§2.1, §2.5): the worker takes a counter block,

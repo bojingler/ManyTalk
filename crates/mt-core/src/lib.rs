@@ -17,7 +17,8 @@
 //! a retry taking a fresh id), [`AccessWaitIdx`] (§4.14.2), runtime layout version 7 with the
 //! `transaction_failure` and `shared_region` layouts, the `OREC` slot of every global binding
 //! (§3.3–3.4, §4.9.1) and the well-known classes 73–75, and the fault operations `AttemptEntry`,
-//! `FailureReconstruct` and `SharedRegionCreate` (§27.6.10).
+//! `FailureReconstruct` and `SharedRegionCreate` (§27.6.10); ADR-020 A.4 (slice M6.0) the fault
+//! operation `NestedEntry` of a nested abort boundary's reservation (§20.14, §27.6.10 row 3).
 //!
 //! # Invariants maintained
 //!

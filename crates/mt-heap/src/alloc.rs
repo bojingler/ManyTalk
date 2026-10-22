@@ -1,6 +1,16 @@
 //! Per-worker allocation (bump allocation in a thread-local chunk, TLAB style) and per-attempt
 //! allocation chunks (ADR-006 hook 11), over the shared heap of ADR-011 A.2 step 3.
 //!
+//! **Labels** (ADR-020 A.5; slice M6.0, none of it observable by M5): every attempt label keeps
+//! the list of its chunks beside the chunk table (`space::ChunkTable`), so that
+//! [`Heap::commit_attempt`], [`Heap::discard_attempt`] and [`Heap::attempt_chunk_ranges`] walk the
+//! label's own chunks rather than the whole table; a relabel advances the calling worker's
+//! [`AttemptStamp`], so a record whose label received chunks reads its ranges again; a closed
+//! child's label opens with [`Heap::begin_nested_attempt`], whose first chunk has
+//! [`crate::NESTED_CHUNK_WORDS`] words; and debug builds assert that a label is open on one
+//! worker at a time, which the map of open labels and its [`AttemptError::StillOpen`] guards
+//! assume.
+//!
 //! The fast path of [`Heap::alloc_with`] is a compare against the TLAB end, two header stores and
 //! the fill: no atomic beyond the plain stores into the reserved words. The slow path takes a
 //! fresh chunk off the active space's bump pointer (one `fetch_add`-style CAS per chunk) and
@@ -18,8 +28,8 @@ use crate::gc::Cause;
 use crate::handshake::RoundKind;
 use crate::ids::{IdExhausted, IdGenerator, mix64};
 use crate::space::{
-    ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, body_words, chunk_words_for,
-    header_words,
+    ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, NESTED_CHUNK_WORDS, body_words,
+    chunk_words_for, header_words,
 };
 use crate::{Heap, Roots};
 
@@ -370,10 +380,10 @@ impl Heap {
         if signature.is_some() && signature == self.published.get() {
             return;
         }
-        let mut chunks = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        let mut table = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
         for f in &self.state.frames {
             if let Some(ci) = f.chunk
-                && let Some(c) = chunks.get_mut(ci)
+                && let Some(c) = table.chunks.get_mut(ci)
             {
                 c.top = f.top;
             }
@@ -406,28 +416,28 @@ impl Heap {
         // The bump and the append are one step under the table's lock, so the table stays
         // sorted by `start` while workers open chunks at once (`Chunk`; the collector finds an
         // object's chunk by halves).
-        let mut chunks = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        let mut table = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
         let start = space.acquire(words, limit)?;
         debug_assert!(
-            chunks.last().is_none_or(|c| c.end <= start),
+            table.chunks.last().is_none_or(|c| c.end <= start),
             "the chunk table stays sorted by start"
         );
         let frame = &mut self.state.frames[fi];
         // The chunk the frame leaves behind keeps its exact top.
         if let Some(ci) = frame.chunk
-            && let Some(c) = chunks.get_mut(ci)
+            && let Some(c) = table.chunks.get_mut(ci)
         {
             c.top = frame.top;
         }
-        let index = chunks.len();
-        chunks.push(Chunk {
+        // Entered into its label's chunk list too (ADR-020 A.5).
+        let index = table.push(Chunk {
             start,
             end: start + words,
             top: if dedicated { start + words } else { start },
             attempt: frame.attempt,
             discarded: false,
         });
-        drop(chunks);
+        drop(table);
         if frame.attempt.is_some() {
             // An attempt's record reads its ranges again (ADR-019 C.2; `Heap::attempt_stamp`).
             self.state.attempt_changes += 1;
@@ -579,18 +589,49 @@ impl Heap {
     /// process, and detaches it whenever the run ends — a yield, a park, a settlement — and
     /// before it commits or discards (ADR-019 B.8). So another process on the worker never
     /// allocates into the attempt's chunks, and a resumed attempt opens a fresh chunk with its
-    /// label on whichever worker runs it.
+    /// label on whichever worker runs it. Its first chunk has [`ATTEMPT_CHUNK_WORDS`] words, a
+    /// closed child's label's [`NESTED_CHUNK_WORDS`] ([`Heap::begin_nested_attempt`]).
+    ///
+    /// A label is open on one worker at a time (ADR-020 A.5): debug builds assert that it is
+    /// open nowhere yet — on another worker, or on this one beneath another label — since the
+    /// map of open labels, which [`Heap::commit_attempt`] and [`Heap::discard_attempt`] consult
+    /// for [`AttemptError::StillOpen`], keeps one worker per label.
     pub fn begin_attempt(&mut self, worker: WorkerId, attempt: AttemptId) {
+        self.open_label(worker, attempt, ATTEMPT_CHUNK_WORDS);
+    }
+
+    /// Opens the label `label` of a closed child on this worker (ADR-020 A.5, B.2, B.4, F.2): an
+    /// `atomicNested:` layer's, pushed above the enclosing attempt's label on the worker's
+    /// attempt stack, a family member's, or a member's report label for its failure's encoding.
+    /// As [`Heap::begin_attempt`], but the label's first chunk has [`NESTED_CHUNK_WORDS`] (128)
+    /// words, doubling at every refill as an attempt's does, so a label that allocates little —
+    /// most layers and members — keeps little. Declared by slice M6.0, which opens no closed
+    /// child; WS-T3.1 and WS-F4.1 open them.
+    pub fn begin_nested_attempt(&mut self, worker: WorkerId, label: AttemptId) {
+        self.open_label(worker, label, NESTED_CHUNK_WORDS);
+    }
+
+    /// Pushes `label`'s allocation frame, whose first chunk takes `first_chunk_words`, and
+    /// records the label open on this worker (debug builds: open nowhere else, ADR-020 A.5).
+    fn open_label(&mut self, worker: WorkerId, label: AttemptId, first_chunk_words: usize) {
         debug_assert_eq!(worker, self.worker);
         self.state
             .frames
-            .push(Frame::fresh(Some(attempt), ATTEMPT_CHUNK_WORDS));
+            .push(Frame::fresh(Some(label), first_chunk_words));
         self.state.attempt_changes += 1;
-        self.shared
+        let previous = self
+            .shared
             .open_attempts
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(attempt, self.worker);
+            .insert(label, self.worker);
+        debug_assert!(
+            previous.is_none(),
+            "attempt label {} opened on worker {} while it is open on worker {} already: a label is open on one worker at a time (ADR-020 A.5)",
+            label.0,
+            self.worker.0,
+            previous.map_or(0, |w| w.0)
+        );
     }
 
     /// Closes the worker's current attempt, which must be `attempt`; its chunks keep their label
@@ -607,8 +648,8 @@ impl Heap {
             let frame = frames.pop().expect("checked");
             self.state.attempt_changes += 1;
             if let Some(ci) = frame.chunk {
-                let mut chunks = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(c) = chunks.get_mut(ci) {
+                let mut table = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(c) = table.chunks.get_mut(ci) {
                     c.top = frame.top;
                 }
             }
@@ -641,25 +682,29 @@ impl Heap {
     }
 
     /// The virtual address ranges `[start, end)` of every chunk of `attempt` not discarded, on any
-    /// worker, appended to `out` (ADR-019 C.2, J.7): an object lies in one of them exactly when
-    /// the attempt allocated it, outside [`AllocRequest::outside_attempt`]. A chunk's range runs
-    /// to its end, not its top, so the TLAB filling it changes nothing; a new chunk or a
-    /// collection does ([`Heap::attempt_stamp`]). This worker's chunk tops are published first;
-    /// one pass over the chunk table under its lock.
+    /// worker, appended to `out` in address order (ADR-019 C.2, J.7): an object lies in one of
+    /// them exactly when the attempt allocated it, outside [`AllocRequest::outside_attempt`] — or
+    /// a closed child whose chunks were relabelled into it did (ADR-020 B.2, D.4). A chunk's
+    /// range runs to its end, not its top, so the TLAB filling it changes nothing; a new chunk, a
+    /// relabel into the label or a collection does ([`Heap::attempt_stamp`]). This worker's chunk
+    /// tops are published first; one walk over the label's own chunk list under the table's lock
+    /// (ADR-020 A.5).
     pub fn attempt_chunk_ranges(&self, attempt: AttemptId, out: &mut Vec<(u64, u64)>) {
         self.publish_tlab();
         let space = self.shared.active_space();
-        let chunks = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
-        out.extend(
-            chunks
-                .iter()
-                .filter(|c| c.attempt == Some(attempt) && !c.discarded)
-                .map(|c| (space.address(c.start).raw(), space.address(c.end).raw())),
-        );
+        let table = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        out.extend(table.label(attempt).iter().map(|&position| {
+            let c = &table.chunks[position];
+            (space.address(c.start).raw(), space.address(c.end).raw())
+        }));
     }
 
-    /// Relabels every chunk of `attempt` as belonging to `into` (the parent attempt, or `None`
-    /// for committed state). Returns the number of chunks relabelled.
+    /// Relabels every chunk of `attempt` as belonging to `into` (the parent attempt — a closed
+    /// child's merge or establishment, ADR-020 B.2, D.4 — or `None` for committed state). Returns
+    /// the number of chunks relabelled. Walks the label's own chunk list (ADR-020 A.5); when it
+    /// relabelled any chunk it advances this worker's [`AttemptStamp`] (the relabel stamp), so a
+    /// record of `into` reads its ranges again before its next test (ADR-020 C.6). Into
+    /// committed state it allocates nothing; into a parent label it may grow the parent's list.
     pub fn commit_attempt(
         &mut self,
         attempt: AttemptId,
@@ -669,14 +714,14 @@ impl Heap {
             return Err(AttemptError::StillOpen(w));
         }
         self.publish_tlab();
-        let mut n = 0;
-        let mut chunks = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
-        for c in chunks
-            .iter_mut()
-            .filter(|c| c.attempt == Some(attempt) && !c.discarded)
-        {
-            c.attempt = into;
-            n += 1;
+        let n = self
+            .shared
+            .chunks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .relabel(attempt, into);
+        if n > 0 {
+            self.state.attempt_changes += 1;
         }
         Ok(n)
     }
@@ -684,21 +729,19 @@ impl Heap {
     /// Marks every chunk of `attempt` discarded: the next collection drops their objects and
     /// clears any reference to them to `nil`. Legal only once the attempt is closed on every
     /// worker (affected execution has parked, §29). Returns the number of chunks discarded.
+    /// Walks the label's own chunk list (ADR-020 A.5) and allocates nothing (a rollback discards
+    /// inside a `NoAllocZone`, ADR-019 B.7).
     pub fn discard_attempt(&mut self, attempt: AttemptId) -> Result<usize, AttemptError> {
         if let Some(w) = self.shared.worker_with_open(attempt) {
             return Err(AttemptError::StillOpen(w));
         }
         self.publish_tlab();
-        let mut n = 0;
-        let mut chunks = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
-        for c in chunks
-            .iter_mut()
-            .filter(|c| c.attempt == Some(attempt) && !c.discarded)
-        {
-            c.discarded = true;
-            n += 1;
-        }
-        Ok(n)
+        Ok(self
+            .shared
+            .chunks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .discard(attempt))
     }
 
     /// The attempt that allocated `oop` (`None`: committed state). A chunk-table lookup; this
@@ -706,7 +749,8 @@ impl Heap {
     pub fn attempt_of(&self, oop: Oop) -> Option<AttemptId> {
         self.publish_tlab();
         let i = self.shared.index(oop);
-        let chunks = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        let table = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        let chunks = &table.chunks;
         let ci = chunks.partition_point(|c| c.start <= i);
         assert!(
             ci > 0 && i < chunks[ci - 1].end,
@@ -730,6 +774,7 @@ impl Heap {
                     .chunks
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
+                    .chunks
                     .iter()
                     .filter(|c| !c.discarded)
                     .find_map(|c| c.attempt)
@@ -795,5 +840,285 @@ impl Allocator<'_> {
             runtime: false,
             outside_attempt: false,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! ADR-020 A.5 (slice M6.0): the chunk list per label, the relabel stamp, the nested first
+    //! chunk and the one-worker assertion. Every test holds its objects in a root set and reads
+    //! them back through it, so it also runs under `MANYTALK_GC_STRESS=N` (a collection at every
+    //! N-th allocation of each worker), which the slice's verification sets.
+
+    use super::*;
+    use crate::{HeapConfig, RootSet};
+    use mt_core::ClassIndex;
+
+    const W0: WorkerId = WorkerId(0);
+    const W1: WorkerId = WorkerId(1);
+
+    /// A heap of `workers` slots; `MANYTALK_GC_STRESS=N` in the environment collects at every
+    /// N-th allocation of each worker, as `manytalk` does (docs/development.md).
+    fn heap(workers: u32) -> Heap {
+        let heap = Heap::new(HeapConfig {
+            initial_words: 1 << 16,
+            max_words: 1 << 24,
+            workers,
+            ..HeapConfig::default()
+        });
+        if let Some(every) = std::env::var("MANYTALK_GC_STRESS")
+            .ok()
+            .and_then(|n| n.parse::<u32>().ok())
+        {
+            heap.set_gc_stress_every(every);
+        }
+        heap
+    }
+
+    /// Allocates a pointer object of `len` slots on `heap`'s worker and roots it; answers its
+    /// index in `roots`.
+    fn alloc(heap: &mut Heap, roots: &mut RootSet, len: usize) -> usize {
+        let worker = heap.worker;
+        let oop = heap
+            .alloc(
+                worker,
+                roots,
+                AllocRequest::pointers(ClassIndex::new(2).unwrap(), len),
+            )
+            .unwrap();
+        roots.push(oop);
+        roots.len() - 1
+    }
+
+    /// `attempt`'s ranges as the whole-table scan of M5 found them, in address order.
+    fn scanned(heap: &Heap, attempt: AttemptId) -> Vec<(u64, u64)> {
+        let space = heap.shared.active_space();
+        heap.chunks()
+            .iter()
+            .filter(|c| c.attempt == Some(attempt) && !c.discarded)
+            .map(|c| (space.address(c.start).raw(), space.address(c.end).raw()))
+            .collect()
+    }
+
+    fn ranges(heap: &Heap, attempt: AttemptId) -> Vec<(u64, u64)> {
+        let mut out = Vec::new();
+        heap.attempt_chunk_ranges(attempt, &mut out);
+        out
+    }
+
+    /// The table's lists agree with it, and every label's ranges are the scan's.
+    fn check(heap: &Heap, labels: &[AttemptId], what: &str) {
+        assert!(
+            heap.shared.chunks.lock().unwrap().lists_agree(),
+            "{what}: the chunk lists agree with the table"
+        );
+        for &label in labels {
+            assert_eq!(
+                ranges(heap, label),
+                scanned(heap, label),
+                "{what}: label {}",
+                label.0
+            );
+        }
+    }
+
+    #[test]
+    fn a_labels_chunk_list_holds_exactly_its_chunks() {
+        // ADR-020 A.5: relabel, discard and ranges walk the label's own chunks; the lists agree
+        // with the table after every opening, relabel, discard and collection, and answer what
+        // the whole-table scan answered — in address order, merged lists included.
+        let (a, b, c) = (AttemptId(11), AttemptId(12), AttemptId(13));
+        let labels = [a, b, c];
+        let mut h0 = heap(2);
+        let mut roots = RootSet::new();
+        alloc(&mut h0, &mut roots, 3);
+        // Two labels on worker 0 one after the other, interleaved with committed allocations,
+        // and a third on worker 1: each opens chunks of its own.
+        for round in 0..3 {
+            for &label in &[a, b] {
+                h0.begin_attempt(W0, label);
+                for _ in 0..(40 + 30 * round) {
+                    alloc(&mut h0, &mut roots, 14);
+                }
+                h0.end_attempt(W0, label).unwrap();
+                alloc(&mut h0, &mut roots, 1);
+            }
+        }
+        // Worker 0 waits idle meanwhile, lending its roots, so that a collection worker 1 leads
+        // (collector stress) can hold it.
+        let mut h1 = h0.shared().clone().attach(W1);
+        let mut roots1 = RootSet::new();
+        h0.idle(&mut [&mut roots], || {
+            h1.begin_nested_attempt(W1, c);
+            for _ in 0..200 {
+                alloc(&mut h1, &mut roots1, 6);
+            }
+            h1.end_attempt(W1, c).unwrap();
+        });
+        drop(h1);
+        check(&h0, &labels, "after the openings");
+        // Several chunks each without collections; a collection compacts a label's objects into
+        // its copy chunks (collector stress).
+        assert!(!ranges(&h0, a).is_empty() && !ranges(&h0, b).is_empty());
+        // A relabel into a parent label merges the lists, sorted.
+        let moved = scanned(&h0, b).len();
+        assert_eq!(h0.commit_attempt(b, Some(a)), Ok(moved));
+        assert!(ranges(&h0, b).is_empty(), "b's chunks are a's now");
+        check(&h0, &labels, "after the relabel into a");
+        let a_ranges = ranges(&h0, a);
+        assert!(
+            a_ranges.windows(2).all(|w| w[0].0 < w[1].0),
+            "address order"
+        );
+        // A discard takes the label's chunks from the ranges and the list.
+        assert!(h0.discard_attempt(c).unwrap() >= 1);
+        assert!(ranges(&h0, c).is_empty());
+        check(&h0, &labels, "after the discard");
+        // A collection rebuilds the table and the lists with it: the labels keep their objects.
+        h0.collect(&mut [&mut roots]);
+        check(&h0, &labels, "after a collection");
+        assert!(
+            !ranges(&h0, a).is_empty(),
+            "a's objects survive with their label"
+        );
+        // Into committed state: the list goes, and nothing is labelled any more.
+        let left = ranges(&h0, a).len();
+        assert_eq!(h0.commit_attempt(a, None), Ok(left));
+        check(&h0, &labels, "after the commit");
+        assert_eq!(h0.open_attempt(), None);
+        // A label without chunks relabels and discards nothing.
+        assert_eq!(h0.commit_attempt(AttemptId(99), Some(a)), Ok(0));
+        assert_eq!(h0.discard_attempt(AttemptId(98)), Ok(0));
+    }
+
+    #[test]
+    fn a_relabel_advances_the_workers_stamp() {
+        // ADR-020 A.5, C.6: `commit_attempt` that relabels chunks advances the calling worker's
+        // stamp, so a record of the receiving label reads its ranges again at its next test and
+        // finds the child's chunks; a relabel of a label without chunks changes nothing.
+        let (parent, child) = (AttemptId(21), AttemptId(22));
+        let mut h = heap(1);
+        let mut roots = RootSet::new();
+        h.begin_attempt(W0, parent);
+        let p = alloc(&mut h, &mut roots, 2);
+        h.begin_nested_attempt(W0, child);
+        let k = alloc(&mut h, &mut roots, 2);
+        h.end_attempt(W0, child).unwrap();
+        let read = h.attempt_stamp();
+        let before = ranges(&h, parent);
+        let inside = |ranges: &[(u64, u64)], oop: Oop| {
+            ranges.iter().any(|&(s, e)| (s..e).contains(&oop.raw()))
+        };
+        assert!(inside(&before, roots[p]) && !inside(&before, roots[k]));
+        assert!(h.commit_attempt(child, Some(parent)).unwrap() >= 1);
+        assert_ne!(h.attempt_stamp(), read, "the relabel stamp");
+        let after = ranges(&h, parent);
+        assert!(inside(&after, roots[p]) && inside(&after, roots[k]));
+        let stamp = h.attempt_stamp();
+        assert_eq!(h.commit_attempt(AttemptId(23), Some(parent)), Ok(0));
+        assert_eq!(
+            h.attempt_stamp(),
+            stamp,
+            "nothing relabelled, nothing changed"
+        );
+        h.end_attempt(W0, parent).unwrap();
+        h.discard_attempt(parent).unwrap();
+        check(&h, &[parent, child], "after the discard");
+    }
+
+    #[test]
+    fn a_nested_label_opens_with_a_small_first_chunk_doubling() {
+        // ADR-020 A.5: a closed child's label's first chunk has NESTED_CHUNK_WORDS (128) words
+        // and each next one twice the last, up to the space's chunk size; an attempt's starts at
+        // ATTEMPT_CHUNK_WORDS (1 024). The newest object lies in the chunk its allocation opened
+        // when it opened one, collector stress or not, so the sizes are read from those chunks.
+        let mut h = heap(1);
+        let mut roots = RootSet::new();
+        let sizes = |h: &mut Heap, roots: &mut RootSet, label, nested: bool| {
+            if nested {
+                h.begin_nested_attempt(W0, label);
+            } else {
+                h.begin_attempt(W0, label);
+            }
+            let mut seen: Vec<(usize, usize)> = Vec::new();
+            for _ in 0..600 {
+                let k = alloc(h, roots, 6);
+                let i = h.shared.index(roots[k]);
+                let chunks = h.chunks();
+                let c = chunks
+                    .iter()
+                    .find(|c| c.contains(i))
+                    .expect("the newest object's chunk");
+                assert_eq!(c.attempt, Some(label));
+                if !seen.contains(&(c.start, c.end)) {
+                    seen.push((c.start, c.end));
+                }
+            }
+            h.end_attempt(W0, label).unwrap();
+            h.discard_attempt(label).unwrap();
+            seen.into_iter().map(|(s, e)| e - s).collect::<Vec<_>>()
+        };
+        let nested = sizes(&mut h, &mut roots, AttemptId(31), true);
+        assert_eq!(nested[0], NESTED_CHUNK_WORDS);
+        assert_eq!(nested[..4], [128, 256, 512, 1024]);
+        let outer = sizes(&mut h, &mut roots, AttemptId(32), false);
+        assert_eq!(outer[0], ATTEMPT_CHUNK_WORDS);
+        let cap = h.chunk_words();
+        for sizes in [&nested, &outer] {
+            assert!(
+                sizes.windows(2).all(|w| w[1] == (w[0] * 2).min(cap)),
+                "doubling up to the chunk size: {sizes:?}"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "a label is open on one worker at a time")]
+    fn a_label_open_on_another_worker_is_refused_in_debug_builds() {
+        // ADR-020 A.5: the map of open labels keeps one worker per label, and `StillOpen` reads
+        // it; opening a label open on another worker would lose the first worker's entry.
+        let mut h0 = heap(2);
+        h0.begin_attempt(W0, AttemptId(41));
+        let mut h1 = h0.shared().clone().attach(W1);
+        h1.begin_nested_attempt(W1, AttemptId(41));
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "a label is open on one worker at a time")]
+    fn a_label_open_twice_on_one_worker_is_refused_in_debug_builds() {
+        // ADR-020 A.5: the first `end_attempt` would forget a label still open beneath.
+        let mut h = heap(1);
+        h.begin_attempt(W0, AttemptId(42));
+        h.begin_nested_attempt(W0, AttemptId(43));
+        h.begin_nested_attempt(W0, AttemptId(42));
+    }
+
+    #[test]
+    fn a_label_reopened_after_its_end_is_fine() {
+        // ADR-019 B.8: a label is opened again on the worker that runs its process next, after
+        // the previous run ended it; only a label open at the time is refused, and the guards
+        // name the worker it is open on.
+        let mut h0 = heap(2);
+        let mut roots = RootSet::new();
+        h0.begin_attempt(W0, AttemptId(44));
+        alloc(&mut h0, &mut roots, 1);
+        h0.end_attempt(W0, AttemptId(44)).unwrap();
+        let mut h1 = h0.shared().clone().attach(W1);
+        let mut roots1 = RootSet::new();
+        // Worker 0 idle while worker 1 allocates (a collection it leads holds worker 0).
+        h0.idle(&mut [&mut roots], || {
+            h1.begin_attempt(W1, AttemptId(44));
+            alloc(&mut h1, &mut roots1, 1);
+        });
+        assert_eq!(
+            h0.discard_attempt(AttemptId(44)),
+            Err(AttemptError::StillOpen(W1))
+        );
+        h1.end_attempt(W1, AttemptId(44)).unwrap();
+        drop(h1);
+        assert!(h0.discard_attempt(AttemptId(44)).unwrap() >= 1);
+        check(&h0, &[AttemptId(44)], "after the discard");
     }
 }

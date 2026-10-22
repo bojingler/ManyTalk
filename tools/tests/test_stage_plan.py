@@ -1,4 +1,4 @@
-"""Tests for tools/stage_plan.py: a stage's plan against the matrix (stages 3 to 5 here; stage
+"""Tests for tools/stage_plan.py: a stage's plan against the matrix (stages 3 to 6 here; stage
 2 through tools/stage2_plan.py in test_stage2_plan.py)."""
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ class CommittedStage3PlanTests(unittest.TestCase):
 
     def test_default_plan_paths_and_known_stages(self):
         self.assertEqual(stage_plan.plan_path(3), REPO / "conformance" / "stage3-plan.toml")
-        self.assertEqual(sorted(stage_plan.STAGES), [2, 3, 4, 5])
+        self.assertEqual(sorted(stage_plan.STAGES), [2, 3, 4, 5, 6])
         self.assertEqual(stage_plan.vocabulary(2).checkpoints, ())
         self.assertIn("actorClosing", STAGE3.checkpoints)
         # ADR-018 I: #actorClosed after the closing transition, C-6-009's release point since M4.
@@ -55,6 +55,57 @@ class CommittedStage3PlanTests(unittest.TestCase):
         self.assertIn("actorClosed", stage_plan.vocabulary(4).checkpoints)
         with self.assertRaises(KeyError):
             stage_plan.vocabulary(9)
+
+
+class CommittedStage6PlanTests(unittest.TestCase):
+    """ADR-020 A.7, R.5: slice M6.0 adds the stage-6 vocabulary and commits an empty plan, which
+    WS-D6 fills in M6's round 1; until then every stage-6 row of the matrix is reported as
+    unplanned. The 51 rows are the 50 live ones of ADR-020 R.1 and the withdrawn R-4.22.11-01."""
+
+    def test_the_committed_plan_is_empty_and_every_stage6_row_unplanned(self):
+        rows = stage_plan.load_plan(REPO / "conformance" / "stage6-plan.toml")
+        self.assertEqual(rows, [])
+        reqs = stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")
+        stage_ids = [r.id for r in reqs if r.stage == 6]
+        self.assertEqual(len(stage_ids), 51)
+        self.assertEqual(sum(1 for r in reqs if r.stage == 6 and r.status != "withdrawn"), 50)
+        problems = stage_plan.check_plan(rows, stage_ids, stage_plan.vocabulary(6))
+        self.assertEqual(problems, [f"{rid}: stage-6 row without a plan entry" for rid in stage_ids])
+        code, _, err = ToolCase.run_main(stage_plan.main, ["--stage", "6", "--check"])
+        self.assertEqual(code, 1)
+        self.assertIn("stage_plan: 51 problem(s)", err)
+
+    def test_r_4_22_11_02_stays_planned_with_its_four_legs(self):
+        # ADR-020 R.2 (D35, stream default 15): the required recursive pattern lists its two
+        # constructions, E-33.6-14's ordinary partial progress and the skipping skeleton of
+        # E-33.6-15's transactional rollback, and stays planned until that skeleton passes.
+        reqs = {r.id: r for r in stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")}
+        row = reqs["R-4.22.11-02"]
+        self.assertEqual(row.status, "planned")
+        self.assertEqual(len(row.tests), 4)
+        self.assertIn("Examples-ProgrammingModel.Example14PartialProgress>>testAFailedBuilderLeavesWhatItInstalled", row.tests)
+        self.assertTrue(any("Example15TransactionalRollback" in t for t in row.tests))
+        self.assertIn("ADR-020", row.notes)
+
+    def test_the_stage6_vocabulary(self):
+        stage6 = stage_plan.vocabulary(6)
+        self.assertIn("ordered-establishment", stage6.facilities)
+        self.assertIn("transaction-local-grants", stage6.facilities)
+        self.assertEqual(len(stage6.facilities), 10)
+        self.assertIn("Conformance-ClosedChildren", stage6.packages)
+        self.assertIn("Conformance-TransactionLocal", stage6.packages)
+        self.assertEqual(stage6.streams[0], "WS-T3")
+        self.assertEqual(len(stage6.streams), 8)
+        # ADR-020 P's eight and the twelve earlier ones its interleavings bind (R.5).
+        self.assertEqual(len(stage6.checkpoints), 20)
+        self.assertIn("childEstablished", stage6.checkpoints)
+        self.assertIn("familyDoomed", stage6.checkpoints)
+        self.assertIn("atomicBeforeCommit", stage6.checkpoints)
+        row = entry("F-34.3-221", form="interleaving", package="Conformance-ClosedChildren",
+                    facility="nested-transactions", streams=["WS-T3", "WS-D6"],
+                    checkpoints=["atomicBeforeCommit", "nestedMerged"])
+        self.assertEqual(stage_plan.check_row(row, stage6), [])
+        self.assertTrue(stage_plan.check_row(row, stage_plan.vocabulary(5)))
 
 
 class CommittedStage5PlanTests(unittest.TestCase):

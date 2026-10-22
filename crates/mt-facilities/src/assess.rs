@@ -49,7 +49,8 @@ pub fn boundary_assess(
             by: Pid(process.pid),
         },
         mode,
-    );
+    )
+    .verdict;
     let answer = match verdict {
         Ok(()) => "admissible",
         Err(Violation::Indeterminate) => "requiresValidation",

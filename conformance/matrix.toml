@@ -719,7 +719,7 @@ source = "spec/foundation_specification.md:8379"
 stage = 6
 tests = []
 status = "missing"
-notes = "Added by the specification's editorial revision of 2026-10-19. Conditional in the specification: 'once §3.1 item 3 is resolved'."
+notes = "Added by the specification's editorial revision of 2026-10-19. Conditional in the specification: 'once §3.1 item 3 is resolved'. ADR-020 (Context, R.2; D35, question 6) tests it unconditionally: the condition refers to nothing the specification contains (§3.1 is 'Logical storage locations'), and §4.22.9 and §4.22.11's transactional rollback require nested transaction-compatible collections anyway; the broken reference is noted for a correction of the specification. Built by WS-F4 (ADR-020 H.6)."
 
 [[requirement]]
 id = "F-34.3-195"
@@ -2430,8 +2430,8 @@ group = "programming-model"
 text = "Transactional recursive-construction failure discarding the corresponding allocation graph"
 source = "spec/foundation_specification.md:8225"
 stage = 6
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example15TransactionalRollback>>testAFailedDescendantAbortsTheTransactionAndItsGraph"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-16"
@@ -2622,8 +2622,9 @@ group = "normative-examples"
 text = "Required recursive corpus pattern: TreeBuilder under default allocation leases without an allocation plan; the same construction into another region through an explicit root lease and explicit descendant requests; ordinary partial progress; transactional rollback"
 source = "spec/foundation_specification.md:2566"
 stage = 6
-tests = ["Examples-ProgrammingModel.Example12RecursiveConstruction>>testATreeIsBuiltIntoAnotherRegionThroughExplicitLeases", "Examples-ProgrammingModel.Example12RecursiveConstruction>>testATreeIsBuiltThroughDescendantLeases"]
-status = "passing"
+tests = ["Examples-ProgrammingModel.Example12RecursiveConstruction>>testATreeIsBuiltIntoAnotherRegionThroughExplicitLeases", "Examples-ProgrammingModel.Example12RecursiveConstruction>>testATreeIsBuiltThroughDescendantLeases", "Examples-ProgrammingModel.Example14PartialProgress>>testAFailedBuilderLeavesWhatItInstalled", "Examples-ProgrammingModel.Example15TransactionalRollback>>testAFailedDescendantAbortsTheTransactionAndItsGraph"]
+status = "planned"
+notes = "Planned from slice M6.0 (ADR-020 A.7, R.2; D35, stream default 15). The two Example12RecursiveConstruction tests pass the first two legs (default leases; another region through explicit leases), but neither fails nor runs in a transaction; M6.0 links E-33.6-14's test for ordinary partial progress after failure and a skipping skeleton of E-33.6-15's (Example15TransactionalRollback) for the transactional rollback. The skeleton keeps the row planned at every ingest (a skipped test never counts as passing) until WS-C7.1 fills it; no re-staging."
 
 [[requirement]]
 id = "R-4.23.9-01"

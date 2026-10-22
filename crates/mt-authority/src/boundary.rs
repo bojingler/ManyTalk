@@ -78,6 +78,15 @@
 //! walk descending and without marking an escape, since the reference stays with its owner.
 //! `SharedRegion` (well-known class 75) is a protocol object of the class table: it passes and
 //! stops the walk (§4.14.5).
+//!
+//! **The decider** (ADR-020 D.3, A.3; slice M6.0): the boundary checks — [`validate`] (a shared
+//! store, a child's or an actor's arguments, an export's recipient checks), [`validate_store_into`]
+//! (a store into lent storage, ADR-018 B.4 step 5), [`validate_result`] (a structured child's
+//! result, F.4) and [`validate_structured`] (a structured child's captures) — answer their verdict
+//! with the authority that decided it ([`Decided`]), which a member's witness records from
+//! WS-A10.1. Until then the decider is `Own` for an admission and for a refusal by what the
+//! evaluation itself passes — a class rule, its own discarded allocations, the bounds — and
+//! `External` for a refusal by another domain's or unit's state; nothing reads it.
 
 use std::collections::HashSet;
 
@@ -88,6 +97,25 @@ use mt_heap::Heap;
 use crate::tables::{
     AuthorityTables, Domain, FootprintId, FootprintKind, Principal, RegionId, RetiredKind,
 };
+use crate::tm::{Decided, Decider};
+
+/// The decider of a boundary verdict until WS-A10.1 (ADR-020 D.3, A.3; slice M6.0): admitted, or
+/// refused by what the evaluation itself passes ([`Own`](Decider::Own)); refused by another
+/// domain's or unit's state — another process's or an actor's region, an escrowed or discarded
+/// unit, an assessment that would need another's authority ([`External`](Decider::External)).
+fn boundary_decider(verdict: Result<(), Violation>) -> Decided<Result<(), Violation>> {
+    let decider = match verdict {
+        Err(
+            Violation::ProcessOwned { .. }
+            | Violation::ActorOwned
+            | Violation::Escrowed
+            | Violation::Discarded
+            | Violation::Indeterminate,
+        ) => Decider::External,
+        _ => Decider::Own,
+    };
+    Decided::new(verdict, decider)
+}
 
 /// The deepest nesting of value representations the walk follows before answering
 /// [`Violation::TooDeep`].
@@ -610,61 +638,65 @@ fn classify(
 
 /// Validates that `root` may cross to `recipient` in `mode` (§7; ADR-011 D.2) against the tables
 /// every worker shares (one read lock for the walk; the installed [`BoundaryKinds`] are the
-/// tables'). Allocates nothing on the heap; bounded by [`MAX_DEPTH`] and [`MAX_NODES`].
+/// tables'). Allocates nothing on the heap; bounded by [`MAX_DEPTH`] and [`MAX_NODES`]. Answers
+/// the verdict with its decider (ADR-020 D.3; the module documentation).
 pub fn validate(
     heap: &Heap,
     tables: &crate::shared_tables::SharedTables,
     root: Oop,
     recipient: Recipient,
     mode: Mode,
-) -> Result<(), Violation> {
+) -> Decided<Result<(), Violation>> {
     // A reference-free value (ADR-016 §2) needs no table: admitted before the read lock.
     if heap.is_reference_free(root) {
-        return Ok(());
+        return boundary_decider(Ok(()));
     }
     let tables = tables.read();
-    validate_in(
+    boundary_decider(validate_in(
         heap,
         &tables,
         tables.boundary_kinds(),
         root,
         recipient,
         mode,
-    )
+    ))
 }
 
 /// [`validate`] for a store under a lease into storage tagged `target` (ADR-018 B.4 step 5, F.4):
 /// `Recipient::Owner(domain)`, and the default allocation leases an admitted identity object
-/// escapes from are marked (A9.1). Allocates nothing on the heap.
+/// escapes from are marked (A9.1). Allocates nothing on the heap. Answers the verdict with its
+/// decider (ADR-020 D.3).
 pub fn validate_store_into(
     heap: &Heap,
     tables: &crate::shared_tables::SharedTables,
     value: Oop,
     domain: Domain,
     target: Tag,
-) -> Result<(), Violation> {
+) -> Decided<Result<(), Violation>> {
     if heap.is_reference_free(value) {
-        return Ok(());
+        return boundary_decider(Ok(()));
     }
     let tables = tables.read();
     let kinds = tables.boundary_kinds();
     let recipient = Recipient::Owner(domain);
-    walk(
-        heap,
-        &tables,
-        kinds,
-        value,
-        recipient,
-        Mode::RepeatedSharing,
-        Extra::Store(crate::tables::SubdivisionId(target.0)),
+    boundary_decider(
+        walk(
+            heap,
+            &tables,
+            kinds,
+            value,
+            recipient,
+            Mode::RepeatedSharing,
+            Extra::Store(crate::tables::SubdivisionId(target.0)),
+        )
+        .map_err(|violation| {
+            if kinds.is_plan_element(heap, value) {
+                Violation::PlanUnderLease
+            } else {
+                violation
+            }
+        }),
     )
-    .map_err(|violation| {
-        if kinds.is_plan_element(heap, value) {
-            Violation::PlanUnderLease
-        } else {
-            violation
-        }
-    })
 }
 
 /// [`validate`] over plain tables and an explicit class table (the engine proper). A store
@@ -765,17 +797,18 @@ pub struct CoveredFootprint {
 /// beneath it, and a descendant lease's fresh subdivision hangs under its issuer's (C.1), so the
 /// ancestry walk over subdivision parents admits the nodes a redelegated descendant built — live
 /// or consolidated — for the builder at any depth (§4.22.7, §11.4). A child-private object fails.
+/// Answers the verdict with its decider (ADR-020 D.3).
 pub fn validate_result(
     heap: &Heap,
     tables: &crate::shared_tables::SharedTables,
     root: Oop,
     invoker: Principal,
-) -> Result<(), Violation> {
+) -> Decided<Result<(), Violation>> {
     if heap.is_reference_free(root) {
-        return Ok(());
+        return boundary_decider(Ok(()));
     }
     let tables = tables.read();
-    walk(
+    boundary_decider(walk(
         heap,
         &tables,
         tables.boundary_kinds(),
@@ -783,7 +816,7 @@ pub fn validate_result(
         Recipient::Owner(invoker.domain()),
         Mode::RepeatedSharing,
         Extra::Borrowed(invoker.pid),
-    )
+    ))
 }
 
 /// Validates a structured child's captures, arguments and dynamic bindings (ADR-018 B.4, F.2,
@@ -793,19 +826,19 @@ pub fn validate_result(
 /// authority plan may authorize captures of storage within its borrowed footprints"; §7.2
 /// "scoped borrow"). A range footprint's object is confirmed by the entry's `target`; a union's
 /// range parts by the same `target`, so a union of ranges over several objects is passed as one
-/// entry per part.
+/// entry per part. Answers the verdict with its decider (ADR-020 D.3).
 pub fn validate_structured(
     heap: &Heap,
     tables: &crate::shared_tables::SharedTables,
     root: Oop,
     child: Pid,
     coverage: &[CoveredFootprint],
-) -> Result<(), Violation> {
+) -> Decided<Result<(), Violation>> {
     if heap.is_reference_free(root) {
-        return Ok(());
+        return boundary_decider(Ok(()));
     }
     let tables = tables.read();
-    walk(
+    boundary_decider(walk(
         heap,
         &tables,
         tables.boundary_kinds(),
@@ -813,7 +846,7 @@ pub fn validate_structured(
         Recipient::Child(child),
         Mode::RepeatedSharing,
         Extra::Plan(coverage),
-    )
+    ))
 }
 
 /// Pushes the fields of `oop` that the walk must judge. A reference-free part is admissible as
@@ -1505,36 +1538,58 @@ mod tests {
         tables.set_boundary_kinds(kinds);
         let tables = crate::shared_tables::SharedTables::from_tables(tables);
         let invoker = Principal::process(1);
-        assert_eq!(validate_result(&heap, &tables, in_a, invoker), Ok(()));
-        assert_eq!(validate_result(&heap, &tables, value_a, invoker), Ok(()));
         assert_eq!(
-            validate_result(&heap, &tables, in_b, invoker),
+            validate_result(&heap, &tables, in_a, invoker).verdict,
+            Ok(())
+        );
+        assert_eq!(
+            validate_result(&heap, &tables, value_a, invoker).verdict,
+            Ok(())
+        );
+        assert_eq!(
+            validate_result(&heap, &tables, in_b, invoker).verdict,
             Err(Violation::ProcessOwned { tag: tag_b }),
             "a child-private result"
         );
         assert_eq!(
-            validate_result(&heap, &tables, closure, invoker),
+            validate_result(&heap, &tables, closure, invoker).verdict,
             Err(Violation::OrdinaryClosure)
         );
         let turn = Principal {
             pid: 4,
             actor: Some(ActorId::new(2, 0)),
         };
-        assert_eq!(validate_result(&heap, &tables, in_actor, turn), Ok(()));
         assert_eq!(
-            validate_result(&heap, &tables, in_a, turn),
+            validate_result(&heap, &tables, in_actor, turn).verdict,
+            Ok(())
+        );
+        assert_eq!(
+            validate_result(&heap, &tables, in_a, turn).verdict,
             Err(Violation::ProcessOwned { tag: tag_a })
         );
+        // ADR-020 D.3 (slice M6.0): admitted, or refused by what the evaluation passes — `Own`;
+        // refused by another domain's state — `External`.
+        for (root, decider) in [
+            (in_a, Decider::Own),
+            (closure, Decider::Own),
+            (in_b, Decider::External),
+        ] {
+            assert_eq!(
+                validate_result(&heap, &tables, root, invoker).decider,
+                decider
+            );
+        }
         let coverage = [CoveredFootprint {
             footprint: FootprintId(0),
             target: in_a,
             read_only: true,
         }];
         let structured = [in_a, in_b, value_a, closure, in_actor]
-            .map(|root| validate_structured(&heap, &tables, root, Pid(9), &coverage));
+            .map(|root| validate_structured(&heap, &tables, root, Pid(9), &coverage).verdict);
         assert_eq!(structured, child_verdicts);
         assert_eq!(
-            validate_structured(&heap, &tables, Oop::small_integer(1).unwrap(), Pid(9), &[]),
+            validate_structured(&heap, &tables, Oop::small_integer(1).unwrap(), Pid(9), &[])
+                .verdict,
             Ok(())
         );
     }
@@ -1631,7 +1686,7 @@ mod tests {
         } = w;
         tables.set_boundary_kinds(kinds);
         let tables = crate::shared_tables::SharedTables::from_tables(tables);
-        let result = |root| validate_result(&heap, &tables, root, invoker);
+        let result = |root| validate_result(&heap, &tables, root, invoker).verdict;
         assert_eq!(
             result(in_a),
             Ok(()),
@@ -1649,7 +1704,7 @@ mod tests {
             "the lender's other storage"
         );
         assert_eq!(
-            validate_result(&heap, &tables, in_lent, Principal::process(3)),
+            validate_result(&heap, &tables, in_lent, Principal::process(3)).verdict,
             Err(Violation::ProcessOwned {
                 tag: lent_sub.tag()
             }),
@@ -1699,7 +1754,7 @@ mod tests {
             read_only: false,
         };
         let check = |root, coverage: &[CoveredFootprint]| {
-            validate_structured(&heap, &tables, root, Pid(9), coverage)
+            validate_structured(&heap, &tables, root, Pid(9), coverage).verdict
         };
         let refused = Err(Violation::ProcessOwned { tag: tag_a });
         assert_eq!(check(in_sub, &[covered(sub_fp, Oop::NULL)]), Ok(()));

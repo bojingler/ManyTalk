@@ -213,7 +213,10 @@ impl Interpreter {
         for i in 0..heap.len(snapshot) / 2 {
             let key = rt_slot(heap, snapshot, 2 * i)?;
             let value = rt_slot(heap, snapshot, 2 * i + 1)?;
-            if validate_structured(heap, &self.authority, value, pid, &[]).is_ok() {
+            if validate_structured(heap, &self.authority, value, pid, &[])
+                .verdict
+                .is_ok()
+            {
                 child.bind(key, value);
             }
         }
@@ -837,7 +840,7 @@ fn fork_blocks(
             };
         let coverage = requests.coverage_of(Some(i as u32));
         let verdict = |interp: &Interpreter, heap: &Heap, value: Oop| {
-            validate_structured(heap, &interp.authority, value, pid, &coverage)
+            validate_structured(heap, &interp.authority, value, pid, &coverage).verdict
         };
         let built = match capture::build_template_structured(
             interp, heap, process, closure, &snapshot, &verdict,
@@ -2681,14 +2684,14 @@ fn admit_positions(
     let common = requests.coverage_of(None);
     let per_position = !requests.borrow_holders.is_empty();
     let verdict = |interp: &Interpreter, heap: &Heap, value: Oop| {
-        let shared = validate_structured(heap, &interp.authority, value, base, &common);
+        let shared = validate_structured(heap, &interp.authority, value, base, &common).verdict;
         if shared.is_ok() || !per_position {
             return shared;
         }
         (0..count).try_for_each(|p| {
             let coverage = requests.coverage_of(Some(p));
             let pid = Pid(base.0 + u64::from(p));
-            validate_structured(heap, &interp.authority, value, pid, &coverage)
+            validate_structured(heap, &interp.authority, value, pid, &coverage).verdict
         })
     };
     let built = match capture::build_template_structured(
@@ -2737,7 +2740,9 @@ fn admit_positions(
             value,
             Pid(base.0 + u64::from(consumer)),
             &coverage,
-        ) {
+        )
+        .verdict
+        {
             return interp.signal_well_known_from_primitive(
                 heap,
                 process,
@@ -3500,16 +3505,21 @@ impl Interpreter {
         rule: ResultRule,
     ) -> Result<(), mt_authority::boundary::Violation> {
         match rule {
-            ResultRule::Repeated => mt_authority::boundary::validate(
-                heap,
-                &self.authority,
-                result,
-                mt_authority::Recipient::Repeated,
-                mt_authority::boundary::Mode::RepeatedSharing,
-            ),
-            ResultRule::Invoker(invoker) => validate_result(heap, &self.authority, result, invoker),
+            ResultRule::Repeated => {
+                mt_authority::boundary::validate(
+                    heap,
+                    &self.authority,
+                    result,
+                    mt_authority::Recipient::Repeated,
+                    mt_authority::boundary::Mode::RepeatedSharing,
+                )
+                .verdict
+            }
+            ResultRule::Invoker(invoker) => {
+                validate_result(heap, &self.authority, result, invoker).verdict
+            }
             ResultRule::Collection(invoker, scope) => {
-                validate_result(heap, &self.authority, result, invoker)?;
+                validate_result(heap, &self.authority, result, invoker).verdict?;
                 // Only a result Array that was fresh storage when the worker read the operation
                 // can be (storage allocated before never becomes fresh storage later); which
                 // lease holds it, if any still does, is asked now.
@@ -3519,18 +3529,21 @@ impl Interpreter {
                 };
                 let fresh = self.authority.read().fresh_storage_of(heap.tag(results));
                 match fresh {
-                    Some((_, destination)) => mt_authority::validate_store_into(
-                        heap,
-                        &self.authority,
-                        result,
-                        destination,
-                        heap.tag(results),
-                    ),
+                    Some((_, destination)) => {
+                        mt_authority::validate_store_into(
+                            heap,
+                            &self.authority,
+                            result,
+                            destination,
+                            heap.tag(results),
+                        )
+                        .verdict
+                    }
                     None => Ok(()),
                 }
             }
             ResultRule::Consumer(pid) => {
-                validate_structured(heap, &self.authority, result, pid, &[])
+                validate_structured(heap, &self.authority, result, pid, &[]).verdict
             }
             ResultRule::Discard => Ok(()),
         }

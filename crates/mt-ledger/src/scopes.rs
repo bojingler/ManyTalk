@@ -33,6 +33,16 @@
 //! child shard → lease → endpoint, D.1), so a fork's acceptance takes a child shard inside the
 //! scope lock and nothing takes the scope lock inside another ledger lock. Wakes are issued under
 //! the scope lock through the caller's closures (the scheduler never calls into the ledger).
+//!
+//! **Closed children** (ADR-020 A.4, E.4, H.2–H.3; slice M6.0 declares, WS-F4.1 builds): a
+//! transaction-compatible operation's record is [`ScopeRecord::transactional`] and carries the
+//! family's ledger state — the derived decision ([`ScopeRecord::derived`], a [`DerivedCancel`]
+//! taken only after an established failure or cancellation, which moved here from `ChildRecord`),
+//! the members' `Process` objects allocated in the parent attempt at admission
+//! ([`ScopeRecord::processes`]) and two more position states, [`PositionState::Complete`] (an
+//! outcome handed in, not yet established) and [`PositionState::Reexecuting`]; its members never
+//! settle through [`crate::Ledger::settle_succeeded`]'s lock-free path. Slice M6.0 leaves every
+//! record ordinary: the fields are unset, the states never entered.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
@@ -131,6 +141,22 @@ impl ScopeKind {
     }
 }
 
+/// Attempt-local derived cancellation (ADR-020 E.4; §16.7.12, §20.7): the decision an established
+/// failure or cancellation of position `cause` takes — never a candidate's — in the attempt `epoch`
+/// of the operation's parent, which also sets the operation's cancellation word. It lives in the
+/// operation's scope record ([`ScopeRecord::derived`]), part of the parent attempt's
+/// structured-invocation state (Companion §2.3): a retry of the parent discards the operation,
+/// its record and the decision with it, and the retried operation starts with a fresh record and
+/// a clean word (F-34.3-065). Moved by slice M6.0 from `ChildRecord.derived_cancel`, which no fork
+/// ever set: forks stay forbidden in transactions, and a derived decision is the operation's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct DerivedCancel {
+    /// The parent's attempt id when the decision was taken.
+    pub epoch: u64,
+    /// The position whose established failure or cancellation derived it.
+    pub cause: u32,
+}
+
 /// The state of one position (E.2, F.3): a byte per position, secured at admission. A fork's
 /// position is `Running` from its acceptance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -148,6 +174,13 @@ pub enum PositionState {
     Failed = 4,
     /// Settled cancelled (perhaps without running, Companion §4.5).
     Cancelled = 5,
+    /// A transactional operation's member has handed its candidate outcome in and waits for its
+    /// establishment (ADR-020 A.4, D.1): not settled — the owner establishes it, or invalidates it
+    /// for a re-execution, under the ledger's lock. Declared by slice M6.0; WS-F4.1 enters it.
+    Complete = 6,
+    /// A transactional operation's member re-executes after its invalid contribution was
+    /// discarded (ADR-020 A.4, E.1): not settled. Declared by slice M6.0; WS-F4.1 enters it.
+    Reexecuting = 7,
 }
 
 impl PositionState {
@@ -159,6 +192,8 @@ impl PositionState {
             2 => PositionState::Running,
             3 => PositionState::Succeeded,
             4 => PositionState::Failed,
+            6 => PositionState::Complete,
+            7 => PositionState::Reexecuting,
             _ => PositionState::Cancelled,
         }
     }
@@ -701,6 +736,24 @@ pub struct ScopeRecord {
     /// for private allocation and for a task scope, whose forks carry their own; taken when the
     /// operation's plan ends (`Interpreter::end_operation_plan`).
     pub default_allocation: Option<DefaultAllocation>,
+    /// Whether the operation is transaction-compatible (ADR-020 A.4, H.2): admitted inside an
+    /// attempt, its members are closed children of a family whose owner establishes their
+    /// outcomes in logical order; its positions pass through [`PositionState::Complete`] and
+    /// [`PositionState::Reexecuting`], and its members never settle through
+    /// [`crate::Ledger::settle_succeeded`]'s lock-free path, which assumes that no other step
+    /// changes a running position (H.3). Declared by slice M6.0 and always `false`; WS-F4.1 sets
+    /// it.
+    pub transactional: bool,
+    /// The derived decision of a transactional operation (ADR-020 E.4): `Some` once an
+    /// established failure or cancellation of a position took it. Declared by slice M6.0 and
+    /// always `None`; WS-F4.1 takes it.
+    pub derived: Option<DerivedCancel>,
+    /// A transactional operation's members' `Process` objects, one per position in an Array the
+    /// owner allocates in the parent attempt's chunks at admission (a ledger root; ADR-020 B.5,
+    /// H.2), taken by each materialisation instead of allocated there, so that a member's identity
+    /// survives its re-executions and a parent's retry discards it; `Oop::NULL` otherwise.
+    /// Declared by slice M6.0 and always `Oop::NULL`; WS-F4.1 fills it.
+    pub processes: Oop,
 }
 
 /// The default allocation lease a structured operation's children receive (§4.3, §4.21.2;
@@ -865,6 +918,7 @@ impl ScopeRecord {
         visitor(&mut self.bindings);
         visitor(&mut self.receiver);
         visitor(&mut self.delivered_failure);
+        visitor(&mut self.processes);
         self.aggregate.trace(visitor);
     }
 }
@@ -1049,6 +1103,9 @@ impl Ledger {
             receiver: init.receiver,
             delivered_failure: Oop::NULL,
             default_allocation: None,
+            transactional: false,
+            derived: None,
+            processes: Oop::NULL,
         };
         // A collection's or reduction's members are all established at admission: it is closed
         // from the start, and its last settlement records the outcome. A task scope is open until
@@ -1343,6 +1400,11 @@ impl Ledger {
     /// arbitrates under the lock as before: whichever step finds the count at zero there records
     /// the outcome, once. Answers `false`, settling nothing, when the position is not running
     /// (it has settled). Allocation-free.
+    ///
+    /// Never for a member of a transactional operation (ADR-020 H.3; [`ScopeRecord::transactional`]):
+    /// its owner moves its positions through `Complete` and `Reexecuting` to their established
+    /// states under the ledger's lock, which the compare-and-swap from `Running` here would race
+    /// with; such a member settles through [`settle_member`](Self::settle_member) (WS-F4.1).
     pub fn settle_succeeded(
         &self,
         idx: ScopeIdx,
@@ -2121,5 +2183,39 @@ mod tests {
             assert_eq!(r.aggregate.omitted, 4);
             assert_eq!(r.state(), ScopeState::Settled);
         });
+    }
+
+    #[test]
+    fn a_record_is_ordinary_until_ws_f4_1_and_the_new_states_are_unsettled() {
+        // ADR-020 A.4, E.4 (slice M6.0): every accepted record is ordinary — not transactional, no
+        // derived decision, no members' `Process` objects, whose slot is traced as a ledger
+        // root —; the two new position states round-trip their bytes and are not settled, and
+        // an unknown byte still reads as cancelled.
+        let ledger = Ledger::new(Capacities::default());
+        let mut reservation = ledger.reserve(ONE_SCOPE).unwrap();
+        let idx = ledger.accept_scope(
+            &mut reservation,
+            init(ScopeKind::Collect, Topology::collection(3)),
+        );
+        drop(reservation);
+        ledger.with_scope(idx, |r| {
+            assert!(!r.transactional);
+            assert_eq!(r.derived, None);
+            assert!(r.processes.is_null());
+        });
+        let marker = Oop::small_integer(41).unwrap();
+        ledger.with_scope_mut(idx, |r| r.processes = marker);
+        let mut seen = Vec::new();
+        ledger.with_scope_mut(idx, |r| r.trace(&mut |o| seen.push(*o)));
+        assert!(seen.contains(&marker), "the members' processes are a root");
+        for state in [PositionState::Complete, PositionState::Reexecuting] {
+            assert_eq!(PositionState::from_u8(state as u8), state);
+            assert!(!state.is_settled());
+        }
+        assert_eq!(PositionState::from_u8(9), PositionState::Cancelled);
+        assert_eq!(
+            DerivedCancel::default(),
+            DerivedCancel { epoch: 0, cause: 0 }
+        );
     }
 }

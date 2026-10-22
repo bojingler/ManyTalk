@@ -68,8 +68,22 @@
 //!   retry point ([`RetryWait::Grants`]) registered among the storage's retry waiters, parked on
 //!   [`WaitReason::Access`] too; the frame's drop hook leaves the registration on every exit
 //!   ([`AccessExit::leave_retry`]).
+//! - **Closed children** (ADR-020 A.2; §20, §16.7; slice M6.0 declares, the round-1 streams
+//!   build): the attempt record gains its `atomicNested:` layers ([`attempt::Layer`]), a member's
+//!   link to its family ([`attempt::MemberLink`]), the family a parent is parked in, the
+//!   transaction's root, the witness log, the layers' spare reservation, the consumed
+//!   cancellation request and a member's deferred returns, all traced; the module [`family`]
+//!   declares the family ([`family::TxFamily`]), its root, frozen view, delta, slots and
+//!   contributions. Two boundary frames, [`NativeKind::NestedBoundary`] (a layer's, WS-T3.1) and
+//!   [`NativeKind::ChildBoundary`] (a member's, WS-F4.1), marked [`Marker::AbortBoundary`] while
+//!   their body runs, and the wait [`WaitReason::Turn`] (kind `#turn`, a member waiting for its
+//!   establishment or a candidate for its turn), which a [`NativeKind::ReExecute`] frame can wait
+//!   on too ([`ReExecuteWait::Turn`]; J.3) — all within `NativeKind`'s 48 bytes, asserted at
+//!   compile time. [`Process::pending`] names a waiter's registration in a pending count (I.5). No
+//!   frame is pushed, no wait entered and no field set before the streams.
 
 pub mod attempt;
+pub mod family;
 mod frame;
 
 use std::sync::Arc;
@@ -82,11 +96,12 @@ use mt_core::{
 };
 use mt_heap::Roots;
 
-pub use attempt::{Attempt, RetryWait};
+pub use attempt::{Attempt, Layer, MemberLink, MemberMode, RetryWait};
 pub use frame::{
-    AtomicPhase, ExitTransfer, FaultCompletion, Frame, FrameKind, FrameRef, Marker, NativeKind,
-    Pending, ScopePhase, TempLocation, Termination,
+    AtomicPhase, ChildPhase, ExitTransfer, FaultCompletion, Frame, FrameKind, FrameRef, Marker,
+    NativeKind, NestedPhase, Pending, ReExecuteWait, ScopePhase, TempLocation, Termination,
 };
+pub use mt_authority::PendingKey;
 pub use mt_ledger::{MessageKind, WaitList};
 
 /// What makes a process a turn of an actor (§13.2; ADR-017 C.1): the actor and the kind of the
@@ -141,12 +156,20 @@ pub enum WaitReason {
     /// cancellation point, kind `#access`. Declared by slice M5.0; WS-A9.2, A9.2b and A9.3 park
     /// on it.
     Access(AccessWaitIdx),
+    /// A member of the transaction-compatible operation `ScopeIdx` that has handed its outcome
+    /// to its family and waits for its establishment, or (M6b) a candidate waiting for its turn
+    /// before it admits a nested operation or performs an access a preceding position's grant
+    /// decides — parked at a `ReExecute` frame then (ADR-020 A.2, D.1, J.3): kind `#turn`.
+    /// `waitChains` follows it to the processes of the unestablished positions before the member
+    /// (K.5) and `Scheduler::helper_hint` does not (K.3). Declared by slice M6.0; WS-F4.1 parks on
+    /// it.
+    Turn(ScopeIdx),
 }
 
 impl WaitReason {
     /// The logical kind of the wait, as `diag.processes` reports it ("waiting on a future"):
-    /// `future`, `claim`, `lease`, `scope`, `mailbox`, `checkpoint`, `service`, `sleep` or
-    /// `access`.
+    /// `future`, `claim`, `lease`, `scope`, `mailbox`, `checkpoint`, `service`, `sleep`, `access`
+    /// or `turn`.
     pub const fn kind(self) -> &'static str {
         match self {
             WaitReason::Future(_) => "future",
@@ -158,6 +181,7 @@ impl WaitReason {
             WaitReason::Service(_) => "service",
             WaitReason::Sleep(_) => "sleep",
             WaitReason::Access(_) => "access",
+            WaitReason::Turn(_) => "turn",
         }
     }
 }
@@ -429,6 +453,11 @@ pub struct Process {
     /// (ADR-019 I.2; [`AccessExit`]): installed by the primitive that first queues an access of
     /// the process, `None` before, and taken by [`leave_access_waits`](Self::leave_access_waits).
     pub access_exit: Option<Arc<dyn AccessExit>>,
+    /// The waiter's registration in a pending count (ADR-020 I.5, A.2): the footprint or storage
+    /// whose count holds the process while its re-executed access has no verdict yet, released
+    /// by that access itself, a cancellation or the process's end; a root while it names a
+    /// storage. Declared by slice M6.0 and always `None`; WS-A10.1 registers.
+    pub pending: Option<PendingKey>,
     generation: u64,
 }
 
@@ -464,6 +493,7 @@ impl Process {
             reserved_exhaustion: Oop::NULL,
             tag_credit: false,
             access_exit: None,
+            pending: None,
             generation: 0,
         }
     }
@@ -507,6 +537,7 @@ impl Process {
             reserved_exhaustion,
             tag_credit,
             access_exit,
+            pending,
             generation: _,
         } = self;
         *own_pid = pid;
@@ -530,6 +561,7 @@ impl Process {
         *reserved_exhaustion = Oop::NULL;
         *tag_credit = false;
         *access_exit = None;
+        *pending = None;
     }
 
     /// Empties the vectors that hold oops — frames, stack, authorities, bindings, locals,
@@ -648,7 +680,11 @@ impl Process {
                 NativeKind::AtomicBoundary {
                     phase:
                         AtomicPhase::Retry {
-                            wait: RetryWait::Grants { storage, .. } | RetryWait::Pending { storage },
+                            wait:
+                                RetryWait::Grants { storage, .. }
+                                | RetryWait::Pending {
+                                    key: PendingKey::Storage(storage),
+                                },
                             ..
                         },
                 } => {
@@ -656,8 +692,12 @@ impl Process {
                         exit.leave_retry(storage, Pid(self.pid));
                     }
                 }
-                // ADR-019 F.3 (WS-A9.3): a wait for a transaction-local grant's return ends.
-                NativeKind::ReExecute { lease }
+                // ADR-019 F.3 (WS-A9.3): a wait for a transaction-local grant's return ends. A
+                // turn's wait (ADR-020 J.3) and a footprint's pending count (I.5) hold no
+                // registration before their streams.
+                NativeKind::ReExecute {
+                    wait: ReExecuteWait::Lease(lease),
+                }
                 | NativeKind::AtomicBoundary {
                     phase:
                         AtomicPhase::Retry {
@@ -693,12 +733,18 @@ impl Process {
                 FrameKind::Native(NativeKind::AtomicBoundary {
                     phase:
                         AtomicPhase::Retry {
-                            wait: RetryWait::Grants { storage, .. } | RetryWait::Pending { storage },
+                            wait:
+                                RetryWait::Grants { storage, .. }
+                                | RetryWait::Pending {
+                                    key: PendingKey::Storage(storage),
+                                },
                             ..
                         },
                 }) => exit.leave_retry(storage, Pid(self.pid)),
                 FrameKind::Native(
-                    NativeKind::ReExecute { lease }
+                    NativeKind::ReExecute {
+                        wait: ReExecuteWait::Lease(lease),
+                    }
                     | NativeKind::AtomicBoundary {
                         phase:
                             AtomicPhase::Retry {
@@ -922,6 +968,10 @@ impl Roots for Process {
         }
         if !self.reserved_failure.is_null() {
             visitor(&mut self.reserved_failure);
+        }
+        // ADR-020 I.5: a storage's pending count registration names its storage.
+        if let Some(pending) = &mut self.pending {
+            pending.trace(visitor);
         }
         if let ProcessState::Finished(v) = &mut self.state {
             visitor(v);
@@ -1153,6 +1203,7 @@ mod tests {
             WaitReason::Service(ServiceId(0)),
             WaitReason::Sleep(Deadline(0)),
             WaitReason::Access(AccessWaitIdx::new(0, 0)),
+            WaitReason::Turn(ScopeIdx::new(0, 0)),
         ]
         .iter()
         .map(|r| r.kind())
@@ -1168,7 +1219,8 @@ mod tests {
                 "checkpoint",
                 "service",
                 "sleep",
-                "access"
+                "access",
+                "turn"
             ]
         );
         let mut waiters = WaitList::new();
@@ -1451,7 +1503,9 @@ mod tests {
         let mut p = process();
         p.access_exit = Some(recorded.clone());
         p.push_native_fresh(
-            NativeKind::ReExecute { lease: lease(1) },
+            NativeKind::ReExecute {
+                wait: ReExecuteWait::Lease(lease(1)),
+            },
             Marker::RuntimeCleanup,
             int(1),
         );
@@ -1465,13 +1519,17 @@ mod tests {
             int(1),
         );
         p.push_native_fresh(
-            NativeKind::ReExecute { lease: lease(3) },
+            NativeKind::ReExecute {
+                wait: ReExecuteWait::Lease(lease(3)),
+            },
             Marker::RuntimeCleanup,
             int(1),
         );
         p.drop_frames_above(0);
         p.push_native_fresh(
-            retrying(RetryWait::Pending { storage: int(9) }),
+            retrying(RetryWait::Pending {
+                key: PendingKey::Storage(int(9)),
+            }),
             Marker::None,
             int(1),
         );
@@ -1657,5 +1715,121 @@ mod tests {
         p.drop_all_frames();
         assert_eq!(p.cancel.mask_depth, 0, "a body's exit frame holds no mask");
         assert!(!p.tag_credit);
+    }
+
+    #[test]
+    fn the_closed_childrens_frames_and_waits_fit_and_drop_without_a_registration() {
+        // ADR-020 A.2 (slice M6.0): the layer's and the member's boundary frames and the turn
+        // wait fit the 48 bytes of the frame record's native state; an exit's pending transfer is
+        // a root; a boundary drops without a hook, and a `ReExecute` frame waiting for a turn
+        // leaves no lease registration (it holds none), allocation-free.
+        assert_eq!(std::mem::size_of::<NativeKind>(), 48);
+        let scope = ScopeIdx::new(3, 1);
+        let transfer = ExitTransfer::Pending(Pending::Return {
+            home: FrameRef {
+                index: 0,
+                generation: 1,
+            },
+            value: int(5),
+        });
+        let mut nested = NativeKind::NestedBoundary {
+            phase: NestedPhase::Exit { transfer },
+        };
+        let mut child = NativeKind::ChildBoundary {
+            phase: ChildPhase::Exit { transfer },
+        };
+        let mut seen = Vec::new();
+        nested.trace(&mut |o| seen.push(*o));
+        child.trace(&mut |o| seen.push(*o));
+        assert_eq!(seen, [int(5), int(5)]);
+        for phase in [
+            ChildPhase::Body,
+            ChildPhase::Awaiting,
+            ChildPhase::Reexecute,
+            ChildPhase::Settling,
+        ] {
+            NativeKind::ChildBoundary { phase }.trace(&mut |_| panic!("no oop of its own"));
+        }
+        let recorded = Arc::new(Recorded::default());
+        let mut p = process();
+        p.access_exit = Some(recorded.clone());
+        p.push_native_fresh(
+            NativeKind::NestedBoundary {
+                phase: NestedPhase::Body,
+            },
+            Marker::AbortBoundary,
+            int(1),
+        );
+        p.push_native_fresh(
+            NativeKind::ChildBoundary {
+                phase: ChildPhase::Body,
+            },
+            Marker::AbortBoundary,
+            int(1),
+        );
+        p.push_native_fresh(
+            NativeKind::ReExecute {
+                wait: ReExecuteWait::Turn(scope),
+            },
+            Marker::RuntimeCleanup,
+            int(1),
+        );
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            p.leave_access_waits();
+        }
+        p.access_exit = Some(recorded.clone());
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            p.drop_all_frames();
+        }
+        assert!(recorded.0.lock().unwrap().is_empty());
+        assert!(recorded.1.lock().unwrap().is_empty());
+        assert!(
+            recorded.2.lock().unwrap().is_empty(),
+            "a turn holds no lease"
+        );
+        assert_eq!(p.cancel.mask_depth, 0);
+        // A footprint's pending count, waited for at a retry point, leaves nothing before WS-A10.1.
+        p.push_native_fresh(
+            NativeKind::AtomicBoundary {
+                phase: AtomicPhase::Retry {
+                    wait: RetryWait::Pending {
+                        key: PendingKey::Footprint(mt_authority::FootprintId(4)),
+                    },
+                    age: AttemptId(3),
+                    retries: 1,
+                    yields: Some(0),
+                },
+            },
+            Marker::None,
+            int(1),
+        );
+        p.drop_all_frames();
+        assert!(recorded.1.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_pending_registration_is_a_root_and_a_rearm_forgets_it() {
+        // ADR-020 I.5 (slice M6.0): a process registered in a storage's pending count holds the
+        // storage as a root; a footprint's key holds none; a re-armed process holds none.
+        let mut p = process();
+        let mut before = 0;
+        p.trace(&mut |_| before += 1);
+        p.pending = Some(PendingKey::Storage(int(44)));
+        let mut seen = Vec::new();
+        p.trace(&mut |o| seen.push(*o));
+        assert_eq!(seen.len(), before + 1);
+        assert!(seen.contains(&int(44)));
+        p.pending = Some(PendingKey::Footprint(mt_authority::FootprintId(2)));
+        let mut count = 0;
+        p.trace(&mut |_| count += 1);
+        assert_eq!(count, before);
+        p.rearm(
+            6,
+            Oop::NULL,
+            AuthorityContext::new(6, RegionId(1), SubdivisionId(3)),
+        );
+        assert_eq!(p.pending, None);
     }
 }

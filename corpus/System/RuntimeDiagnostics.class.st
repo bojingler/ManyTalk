@@ -10,7 +10,8 @@ inspection (§4.16.7). I have no instances.
 Stage 2 (ADR-011 A.1, C.4): processes answers one read-only record { pid. name. band. state.
 waitKind. steps. pool. inTransaction } per process the scheduler knows — pids, never worker
 identities or ledger record indices; state is #runnable, #running, #waiting or #terminal,
-waitKind the logical kind of a wait (#future, #checkpoint, #service, #sleep, #access, ...) or
+waitKind the logical kind of a wait (#future, #checkpoint, #service, #sleep, #access, ...; from
+M6 #turn, a closed child waiting for its establishment, ADR-020 A.2, declared by slice M6.0) or
 nil, pool the pool the process is eligible for, #default or #secondary (the logical association
 of §6.6, not a worker; ADR-011 H.1), and inTransaction whether the process runs a transaction —
 inside one of its attempts or at its retry point — as attempts lists it (ADR-019 N, appended in

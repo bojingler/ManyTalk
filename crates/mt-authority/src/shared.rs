@@ -867,6 +867,26 @@ pub fn return_exclusive(heap: &SharedHeap, storage: Oop, saved_version: u64) {
     let _ = update_state(heap, storage, |w| w & !so::EXCLUSIVE_ACTIVE);
 }
 
+/// A transaction-local exclusive grant over every cell takes effect (ADR-020 I.3; §3.4.1:
+/// lent storage keeps its class): `EXCLUSIVE_ACTIVE` is set — the storage is exclusively lent —
+/// and the cells' orecs stay `Unlocked`, since the holder's writes are tentative and stay in its
+/// redo buffer until the outer commit, and its reads are recorded TL2 reads. Every access path
+/// checks the verdict before it touches an orec (ADR-019 D.6), so an external access still
+/// coordinates and a sibling still meets `OwnershipError`. Unlike [`grant_exclusive`] it saves no
+/// version: nothing will be written in place. Declared by slice M6.0, which grants nothing
+/// transaction-locally over a storage; WS-A10.1 moves the grant forms (and `tx_grants`) to it.
+pub fn grant_exclusive_local(heap: &SharedHeap, storage: Oop) {
+    let _ = update_state(heap, storage, |w| w | so::EXCLUSIVE_ACTIVE);
+}
+
+/// A transaction-local exclusive grant's return (ADR-020 I.3): clears `EXCLUSIVE_ACTIVE` without
+/// a version change — nothing was written in place. Allocation-free, under the tables' write
+/// lock in the step that removes the grant, as [`return_exclusive`]. Declared by slice M6.0;
+/// WS-A10.1 uses it.
+pub fn return_exclusive_local(heap: &SharedHeap, storage: Oop) {
+    let _ = update_state(heap, storage, |w| w & !so::EXCLUSIVE_ACTIVE);
+}
+
 /// A write by the holder of an exclusive grant (ADR-018 B.5): the cell's orec stays
 /// `Granted`, the value is stored sequentially consistent; the return releases the versions.
 /// The caller checked the holder (`AuthorityTables::shared_access`) and validated the value.
@@ -1321,5 +1341,25 @@ mod tests {
         for i in 0..3 {
             assert_eq!(load_orec(&heap, s, i), Ok(Orec::Unlocked(ahead + 1)));
         }
+    }
+
+    #[test]
+    fn a_transaction_local_exclusive_grant_marks_the_state_and_leaves_the_orecs() {
+        // ADR-020 I.3 (slice M6.0, declared for WS-A10.1): the storage is marked exclusively lent
+        // and its orecs stay `Unlocked` at their versions — the holder's writes stay in its redo
+        // buffer —; the return clears the mark without a version change.
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let s = storage(&mut heap, &mut roots, 2, int(0));
+        let orecs = |heap: &Heap| (0..2).map(|i| load_orec(heap, s, i)).collect::<Vec<_>>();
+        let before = orecs(&heap);
+        assert!(before.iter().all(|o| matches!(o, Ok(Orec::Unlocked(_)))));
+        grant_exclusive_local(&heap, s);
+        assert_eq!(state(&heap, s), Some(so::EXCLUSIVE_ACTIVE));
+        assert!(has_grants(&heap, s));
+        assert_eq!(orecs(&heap), before, "no orec becomes Granted");
+        return_exclusive_local(&heap, s);
+        assert!(!has_grants(&heap, s));
+        assert_eq!(orecs(&heap), before, "no version change");
     }
 }

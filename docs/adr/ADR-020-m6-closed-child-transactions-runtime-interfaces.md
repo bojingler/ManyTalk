@@ -2227,3 +2227,183 @@ measurement or test says so:
 Corpus choices, marked where they appear and open to the owner's taste without changing the design:
 `RuntimeDiagnostics attempts`' new fields (N.1), the `#transactionLocal` mark (I.8), the new
 packages' names (R.1); `Transaction atomicNested:` (G.1) is decided (question 2).
+
+## Implementation notes (M6.0, integrator, 2026-10-22)
+
+Slice M6.0 builds S's "Slice M6.0, vocabulary" on main 8e70676 (this record with D35): A.1–A.7 in
+`mt-core`, `mt-heap`, `mt-authority`, `mt-ledger`, `mt-process`, `mt-interp`, `mt-facilities`,
+`mt-tx` and `manytalk`, the corpus skeleton of `atomicNested:`, `corpus/PRIMITIVES.md`, `STAGES[6]`
+with an empty `conformance/stage6-plan.toml`, the matrix's fields, and the amendments of the list
+above in each record. Nothing behaves differently: every structured operation still refuses inside
+an attempt, `Transaction atomicNested:` answers `self atomic: aBlock` outside a transaction and fails
+into its method body inside one, `AuthorityContext.family` is `None` everywhere, the deciders are
+computed and returned but never consulted, nothing creates a layer, a family or a witness entry, and
+the runtime layout version stays 7. Only `mt-heap`'s part (A.5) is built. Where the record left a
+choice or the code showed it imprecise, the smallest choice that keeps behaviour unchanged was taken:
+
+**Processes, frames, waits (A.2).**
+
+- `LayerMarks` gains `after_commit`, `grants` and `quota`; `Layer` has A.2's seven fields;
+  `MemberLink { family, position, mode }` with `MemberMode::{Head, Candidate}` compares by the
+  family's identity (`Arc::ptr_eq`), and its `Debug` prints the family's scope rather than the
+  family, whose slots hold records. `Attempt` gains A.2's eight fields, empty or `None`, and
+  `Attempt::trace` visits the layers' checkpoints, reservations and spares, the witness,
+  `nested_spare`, the family of `operation` — through its parent's record, never through a
+  member's link — and the root's wait only for an outer attempt (`member` is `None`), so each is
+  traced once (M).
+- **Left to WS-T3.1**: `Attempt::owns_innermost` and the coalescing of `QuotaCharges::charge` above
+  the innermost layer's mark. With no layer open both are M5's `owns` and coalescing, so declaring
+  them here would only add dead code; T3.1 opens the first layer.
+- `mt_process::family`: `TxRoot { age, doomed, wait }` (no `doom()` yet: the first-writer rule is
+  F4.1's), `FrozenView { redo: FrozenRedo, reads: FrozenReads }`, `Delta` (re-exported, below),
+  `MemberOutcome`, `Contribution { record, outcome, payload, minimal, report }`, `Slot::{Unstarted,
+  Running { mode }, Complete, Reexecute, Established}` and `TxFamily` — the root, the parent's label
+  and process, the scope, the positions, the window, `rv`, the frozen view, the delta and the slots
+  under two leaf locks, and a turn flag per position (J.3) —; `TxFamily` and `TxRoot` compare by
+  identity. Nothing creates one.
+- `NativeKind::NestedBoundary { phase: NestedPhase }` and `ChildBoundary { phase: ChildPhase }` with
+  A.2's phases, never pushed (their step arms are layout errors in `unwind.rs`). **`ReExecute {
+  wait: ReExecuteWait }`** with `ReExecuteWait::{Lease(LeaseIdx), Turn(ScopeIdx)}`: A.2 says the
+  frame "gains that wait", so WS-A9.3's lease becomes one of two. `NativeKind` stays 48 bytes,
+  asserted at compile time in `frame.rs`. `WaitReason::Turn(ScopeIdx)` (kind `turn`) registers
+  nothing, so the drop hook and `leave_access_waits` pass it, and `waitChains` gives it no edge
+  until F4.1. `Process.pending: Option<PendingKey>` is traced, emptied and re-armed.
+  `RetryWait::Pending { key: PendingKey }` replaces `{ storage }`.
+
+**Authority and the TM (A.3).**
+
+- `tm`: `RedoBuffer::mark()` and `revalidate` are built; `truncate_to`, `fold_above`,
+  `put_layered(heap, location, value, unit, mark)` and `Tx::with_view` are declared with
+  `unimplemented!` bodies naming WS-T4.1, `witness_holds` naming WS-T4.2, and nothing calls them;
+  `Conflict::Doomed`. `Decider::{None, Own, Parent, Position { scope, position }, External}`; a
+  verdict travels with its decider as **`Decided<T> { verdict, decider }`**, which A.3 leaves
+  unnamed. `VerdictEntry { subject, op, verdict, decider }` is spelled out over `VerdictSubject` (a
+  tag, a footprint, a storage, a slot range), `VerdictOp` (read, write, a lease's establishment, a
+  lease, a structural operation, a boundary's recipient) and `VerdictOutcome` (admitted, a fault, a
+  refusal's category, a boundary violation), for WS-A10.1 to fill. **`WitnessEntry` gains
+  `reference: bool`**, whether its datum is an oop the collector relocates (M). `WitnessLog` keeps
+  the datums and the verdicts, deduplicating verdicts through a 64-way direct-mapped filter (a
+  stale way costs a duplicate, never a lost entry); nothing records into it. **The log's entries
+  and filter live in one box allocated at its first record**, so an attempt that records nothing
+  — every outer attempt, whose record is built at each entry and each retry — holds one null word
+  for it and zeroes no filter: the record is 2 376 bytes against M5's 2 264, where an inline log
+  would add 304.
+- **Where the family's view types live.** `Delta`, `FrozenRedo`, `FrozenReads` and the borrowed
+  view `ViewRef<'a> { delta, frozen }` are `mt_authority::tm`'s, since `Tx::with_view` and
+  `witness_holds` take them and `mt-authority` lies below `mt-process`; `mt_process::family`
+  re-exports `Delta` and declares `FrozenView` from the two frozen types, so A.2's names hold
+  there. The frozen types keep their oops as atomic words (M) and are declared empty, their
+  representation T4.1's.
+- **Signatures.** `tm::revalidate(tables, heap, sets)` — over several read sets, each a
+  `&[ReadEntry]` — and `tm::witness_holds(heap, witness, delta)` take the tables and the heap that
+  reading an orec or a slot needs, as `ReadEntry::holds` does.
+- `AuthorityContext.family: Option<AttemptId>`, `None` everywhere until A10.1. **Every verdict path
+  answers `Decided`**: `verdict_at` (the tables' and `SharedTables`'), `shared_verdict`,
+  `validate_grants`, `boundary::validate`, `validate_store_into`, `validate_result` and
+  `validate_structured`, and the interpreter's `validate_borrows` above `validate_grants`. Until
+  A10.1 a refusal decided by another execution's grant or state is `External` — `Suspended` and
+  `Coordinate`, a shared verdict's suspension or coordination, a plan's refusal other than
+  `OwnershipError`, a boundary's process- or actor-owned, escrowed, discarded or indeterminate
+  violation —, everything else `Own`; their callers take `.verdict`, and nothing reads the
+  decider. Two paths stay bare: `AuthorityTables::verdict`, the check by tag alone that the
+  tables' `check` and the tests use, and `install_grants`, which consumes `validate_grants`'s
+  verdict.
+- `shared::grant_exclusive_local` and `return_exclusive_local` (A.3 writes `cells::`; the cell
+  protocol and `grant_exclusive` live in `mt_authority::shared`) set and clear `EXCLUSIVE_ACTIVE`
+  in the storage's `STATE`, leaving the orecs `Unlocked`; nobody calls them before A10.1.
+- `PendingKey::{Storage(Oop), Footprint(FootprintId)}`, `PendingWaiter::{Ordinary, Transaction {
+  age }}`, `PendingRegistration { pid, waiter }` and `AccessQueues::pending_registrations` and
+  `pending_count`, the counts empty (a storage's key is traced as a root of the tables); WS-A9.3's
+  fairness flags stay until A10.1 retires them.
+- `GrantClass::TransactionLocal` still carries the granting attempt's id: A.1's age arrives with
+  A10.1, which puts the family in the verdicts.
+
+**Ledger and core (A.4).** `DerivedCancel` moves to `mt_ledger::scopes` (re-exported at the
+crate's root) and `ChildRecord.derived_cancel` is removed; `ScopeRecord` gains `transactional`,
+`derived` and `processes` (the members' `Process` objects, `Oop::NULL` until F4.1, traced), all
+unset — `ScopeInit` is unchanged, and F4.1 sets them at a transactional admission —;
+`PositionState::Complete` (6) and `Reexecuting` (7). The rule that a transactional operation's
+members never settle through `settle_succeeded`'s lock-free path is documented on it; F4.1, which
+creates the first such member, enforces it. `FaultOperation::NestedEntry` (`#nestedEntry`) precedes
+`Any` (`ALL` has 26).
+
+**The heap (A.5), built.**
+
+- `ChunkTable` keeps the chunks and, per label, the indices of its chunks (rebuilt when the
+  collector or the image loader replaces the chunks). `commit_attempt`, `discard_attempt` and
+  `attempt_chunk_ranges` walk the label's own list under the table's lock instead of the whole
+  table. A commit into committed state and a discard allocate nothing, as ADR-019 B.7's
+  `NoAllocZone` requires; **a commit into a parent label may allocate**, to grow the parent's list,
+  which only T3.1's merges and F4.1's establishments do, outside any rollback.
+- **The relabel stamp**: `commit_attempt` bumps the calling worker's `attempt_changes` when it moved
+  at least one chunk — a relabel of nothing changes no ranges.
+- **The nested first chunk**: `Heap::begin_nested_attempt(worker, label)` opens a label whose first
+  chunk has `NESTED_CHUNK_WORDS` (128) words, doubling as an attempt's do up to the chunk size;
+  `begin_attempt` keeps `ATTEMPT_CHUNK_WORDS`. A separate method rather than a parameter keeps
+  ADR-019's callers as they are.
+- **The one-worker assertion**: opening a label that `open_attempts` already holds is a debug
+  assertion failure, on another worker or on the same one, since `open_attempts` maps a label to
+  one worker; a label ended and opened again is fine.
+- Unit tests in `alloc.rs` (the list holds exactly its chunks across collections, relabels and
+  discards; the stamp; the first chunk doubling; both assertions; a reopened label), each passing
+  under `MANYTALK_GC_STRESS` unset, 1 and 7; `tests/properties.rs` and ADR-019's attempt tests are
+  unchanged and pass.
+
+**The interpreter and the hooks (A.6).**
+
+- `mt_interp::families`: `prim_collection_run_in_attempt` and `prim_reduction_run_in_attempt`, the
+  declared `fun_in_attempt` slots of `collectionRun` and `reductionRun`. The rows stay `Staged`, so
+  the effect gate refuses them before any slot is consulted and a structured operation inside an
+  attempt meets M5's refusal word for word; reached without an attempt record a slot runs the
+  ordinary primitive, and with one it refuses with `TransactionEffectError` naming WS-F4.1.
+  `Interpreter::run_acceptor` and `hand_in` answer a layout error.
+- `transactions::prim_atomic_nested_run` fails into its body, and `mt-tx` registers
+  `atomicNestedRun` (`ProcessState`, so `Transactional`: 226 rows, 135 transactional).
+- **The hooks** (F.5): `ReserveFailure` takes the site (`ReservationSite::{Entry, NestedEntry}`) and
+  the held reservation and answers the one it secured (`Result<Option<Oop>, VmError>`); `atomicRun`'s
+  entry passes `Process.reserved_failure` and stores the answer, so it keeps its own there as in M5.
+  `Reconstruct` takes the reservation it spends; `abort_crossing` passes the field and clears it
+  when the reconstruction spent it, the clearing moved from `mt-tx`'s `deliver_reserved`, which now
+  reads the reservation from its pin. `mt-tx`'s bodies change with the signatures only: the fault
+  operation is `#attemptEntry` at an entry and `#nestedEntry` at a nested one.
+- `World.speculation_window`, an `AtomicU32` the session sets once, holds `--speculation-window
+  N` (`run`, `test`, `serve`; default 0), which nothing reads before WS-F4.2.
+
+**Corpus, tools, matrix (A.7).** `Transaction class >> atomicNested:` sends `privateAtomicNested:`
+(primitive `atomicNestedRun`), whose body refuses an argument that is not a block of no argument
+with `InvalidArgument`, as `atomic:` does, answers `self atomic: aBlock` when `Transaction isActive`
+is false, and signals `TransactionEffectError` naming WS-T3.1 otherwise; `Transaction`'s class
+comment says what M6.0 built and which slices build the rest. E-33.6-15's skeleton is
+`Examples-ProgrammingModel.Example15TransactionalRollback >>
+testAFailedDescendantAbortsTheTransactionAndItsGraph` (a corpus choice), skipping with `needs
+WS-F4.1, WS-A10.2 and WS-C7.1 (ADR-020 S)`; E-33.6-15 is `planned`. R-4.22.11-02 lists its four
+tests and is `planned` with a note naming this record; an ingest of the slice's runs keeps it, and
+E-33.6-15, `planned` (the skip keeps the status). F-34.3-194's note records the Context's stance
+and D35's question 6. `STAGES[6]` is R.5's vocabulary; the empty plan reports the 51 stage-6 rows
+(50 live, R-4.22.11-01 withdrawn) unplanned. The suite gains that one skipping test.
+
+**Verification.** `scripts/check.sh` is green. The suite has 1118 tests under each executor —
+1081 passing and 37 skipped, the base's 1117, 1081 and 36 with the skipping skeleton added —, every
+other per-test outcome identical to the base's; the fault-injection build passes 1117 and skips the
+skeleton under each executor. The 268 tests of the suites the changed paths cross (transactions,
+shared access and regions, safe callables, borrows and grants, structured operations, examples 10
+to 19) keep their outcomes under collector stress (`MANYTALK_GC_STRESS=17`, debug build) under
+each executor, and the 169 of the transaction, exhaustion and example suites pass in the
+fault-injection build at `MANYTALK_GC_STRESS=7`, the reservation paths included. The interleaving
+packages (`Conformance-Transactions`, `-SharedAccess`, `-SafeCallables`) pass 53 of 53 tests over
+the reference seeds 1..300, as on the base. `NativeKind` is 48 bytes (a compile-time assertion);
+`manytalk inspect` differs from the base image's only in the corpus hash, the sizes and the counts
+(406 classes, 3898 methods, 409 globals, 226 primitives used and 224 implemented, against 405,
+3895, 408, 225 and 223), layout version 7. `mt-heap`'s property tests and ADR-019's attempt tests
+are unchanged and pass. Costs, on a quiet machine (user plus system below 5 %), the release builds
+of 8e70676 and of the slice alternating: the `Plain` loop of M5.0 (`plans/m5/bench`, five runs each)
+has medians of 3244 ms and 3246 ms. `tx_costs`' retry rows are unchanged in the rollback (a mean of
+4.39 µs over the eight rows for both); the re-entry measured 0.04–0.06 µs (5 %) slower in one bench
+binary and 1 % faster once the bench's own driver code changed (timing the backoff and the entry
+apart), which moves only the binary's layout. Its empty transaction measured 978–990 ns for the base
+and 1 023–1 038 ns for the slice over three alternating runs each; built with every function
+aligned to 64 bytes (`-C llvm-args=-align-all-functions=6`), the two measure 1 038–1 048 ns and
+1 028–1 035 ns, so the difference is code placement: the work M6.0 adds to that path is 112 more
+bytes of the record to initialise and, at the commit, a hash probe of the label's list in place
+of a scan of the chunk table. The barrier's cache-hit path is untouched: only its miss path and the slow paths take
+the verdict out of `Decided`.

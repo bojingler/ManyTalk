@@ -365,6 +365,34 @@ becomes a retry and wait in which a transaction that meets a grant never dooms i
 older waiting transaction keeps younger ones from re-granting the footprint (I.5; decided by D35,
 its question 5).
 
+## Amendment (ADR-020: the completion of "Closed children", 2026-10-22)
+
+The owner decided ADR-020's questions on 2026-10-21 (D35), so its proposals for this record, which
+the note above summarises, stand as amendments, to be built by M6's streams. "Closed children
+(§20)" is completed by ADR-020: a nested attempt per child with its own undo segment, redo layer,
+read set and chunks, as that section proposed, but with an `rv` per member instead of "sharing the
+family `rv`" — each member's starts from the family's, which only an extension that revalidated the
+retained reads raises (ADR-020 C.4–C.5); the read order refined — a head reads the established
+predecessors' delta, a candidate none, each execution one frontier (C.3); the acceptor in the
+owner's join (D.1); validation of a candidate's reads against the predecessors' writes by datum
+identity and of every member's base reads against the current versions (D.2); the minimum witness
+with an entry per authority verdict instead of the authority-plan epoch (D.3; D35, question 10);
+invalid candidates discarded and re-executed with the same `Process`, failures encoded before the
+discard and delivered as descriptions, derived cancellation only after establishment, as proposed.
+**Open question 2** is answered by ADR-020 E.3 (D35, question 1): whole-outer-attempt retry is the
+only recovery of an established outcome. "Transaction-local grants set `Granted(lease)`" holds no
+longer for shared storage (I.3), and "an external transaction uses its own retry (older attempt
+wins)" becomes, by default, a retry and wait in which a meeting transaction never dooms the holder
+and an older waiting transaction keeps younger ones from re-granting (I.5).
+
+*Built in slice M6.0 (2026-10-22; ADR-020 "Implementation notes (M6.0)"):* the vocabulary the streams build on — the attempt record's layers and member link, the
+family's types (`TxFamily`, `TxRoot`, `FrozenView`, `Delta`, `Slot`, `Contribution`), the witness
+log with its datums and verdict entries, `tm::Conflict::Doomed`, the layers' and members' boundary
+frames, the `atomicNestedRun` stub under `Transaction atomicNested:`, and, built, the heap's chunk
+list per label with the relabel stamp and the nested first chunk (ADR-020 A.5). Hook 5's derived
+cancellation moves to the scope record (`ScopeRecord.derived`). Nothing of it runs before WS-T4.1,
+WS-T3.1 and WS-F4.1.
+
 ## Open questions (decision queue items 6–8, plus the commit clock)
 
 *Assigned to M5's design round (acceptance review, 2026-10-18); the defaults below apply until

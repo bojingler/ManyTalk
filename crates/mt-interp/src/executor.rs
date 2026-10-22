@@ -1342,7 +1342,9 @@ impl<'vm> Executor<'vm> {
                 recipient: recipient_domain,
             },
             Mode::Transfer,
-        ) {
+        )
+        .verdict
+        {
             return Assembled::Settled(self.boundary_failure(process, violation.describe()));
         }
         // The fault hook before the compound acceptance (G; F-34.3-027): no escrow, state

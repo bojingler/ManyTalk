@@ -245,7 +245,7 @@ impl Heap {
             md.u64(id);
         }
 
-        let chunks = lock(&shared.chunks).clone();
+        let chunks = lock(&shared.chunks).chunks.clone();
         let mut hp = Writer::default();
         hp.u64(chunks.len() as u64);
         for c in &chunks {
@@ -510,7 +510,7 @@ impl Heap {
             &mut [&mut persisted],
             &[],
         );
-        *lock(&shared.chunks) = collected.chunks;
+        lock(&shared.chunks).replace(collected.chunks);
         *lock(&shared.ids) = collected.ids;
         let threshold = shared
             .capacity_words()

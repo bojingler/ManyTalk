@@ -575,6 +575,32 @@ allocation's collection request flushes no cache — only the executor's safepoi
 caches of the process it runs —, so the third quiescence step reaches every process only through
 the epoch. Owned regions keep the three steps as they were.
 
+## Amendment (ADR-020: verdicts with the family, and their deciders, 2026-10-22)
+
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) amends this record for closed child transactions. **Every verdict takes the accessing
+context's family** (`AuthorityContext.family`, ADR-020 I.1): a transaction-local grant admits its
+holder and its delegates, answers `OwnershipError` to the rest of its transaction and `Coordinate`
+to external executions. **A transaction-local exclusive grant over a `SharedStorage`** marks its
+`STATE` and leaves its orecs `Unlocked` (I.3). **A member's explicit return** of a
+transaction-local lease completes at its establishment (H.7). **Every verdict answers its
+decider** — no authority, the member's own, its parent's, a preceding position's grant, or an
+external execution's —, and a member's verdicts are entries of its witness, checked at its
+establishment against those its actual entry state gives (D.3; D35, question 10).
+
+*Built in slice M6.0 (2026-10-22; ADR-020 "Implementation notes (M6.0)"):* `AuthorityContext.family`, `None` everywhere; `tm::Decider`, `tm::Decided<T>` and
+`tm::VerdictEntry`. The verdict paths — `verdict_at`, `shared_verdict`, `validate_grants`,
+`boundary::validate`, `validate_store_into`, `validate_result` and `validate_structured` — answer
+`Decided`: `External` for a refusal another execution's grant or state decides (`Suspended`,
+`Coordinate`, a plan's refusal other than `OwnershipError`, a boundary's process- or actor-owned,
+escrowed, discarded or indeterminate violation), `Own` otherwise; their callers take `.verdict`.
+`AuthorityTables::verdict`, the check by tag alone of the tables' `check` and the tests, stays
+bare, as does `install_grants`. `shared::grant_exclusive_local` and `return_exclusive_local` set and clear
+`EXCLUSIVE_ACTIVE` without touching the orecs; the pending count per footprint (`PendingKey`,
+`PendingWaiter`, `PendingRegistration`) is declared in `AccessQueues`, empty. Nothing consults a
+decider, records an entry or calls the local forms: WS-A10.1 builds the family in the verdicts, D.3's
+deciders and an entry at each check D.3 lists, the local forms over shared storage and the pending
+count (I.1, I.3–I.5, I.7); WS-A10.2 the deferred return (H.7). The barrier's fast path is unchanged.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

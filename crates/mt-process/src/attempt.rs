@@ -31,15 +31,32 @@
 //! The logs keep their entries private so that their owner may change the representation without
 //! changing a caller.
 //!
+//! **Slice M6.0 declares the closed children's fields** (ADR-020 A.2; §20, §16.7): the layers of
+//! `atomicNested:` ([`Attempt::layers`], each a [`Layer`] with its [`LayerMarks`] — now also the
+//! lengths of `after_commit`, `local_grants` and the quota charges —, its label and chunk ranges,
+//! boundary frame, entry checkpoint, reservation and spare; B.2, F.5), a member's link to its
+//! family ([`Attempt::member`], [`MemberLink`]; B.3), the family a parent is parked in
+//! ([`Attempt::operation`]) and the transaction's root ([`Attempt::root`]; `mt_process::family`),
+//! the witness log ([`Attempt::witness`]; D.3), the spare of an outermost layer
+//! ([`Attempt::nested_spare`]; F.5), the consumed cancellation request
+//! ([`Attempt::accepted_request`]; E.5) and a member's deferred returns
+//! ([`Attempt::deferred_returns`]; H.7), every one traced (M). Nothing sets them: no layer exists
+//! before WS-T3.1, no family before WS-F4.1, and `owns` keeps its M5 meaning until WS-T3.1 splits
+//! it into `owns` and `owns_innermost` (B.2). [`RetryWait::Pending`] is keyed by the pending
+//! count's [`PendingKey`] (I.5), a storage's as before.
+//!
 //! **Allocation-free rollback** (B.7, §27.6.8): everything a rollback calls here —
 //! [`UndoLog::entries`], [`EntryCheckpoint::restore_into`], [`QuotaCharges::charges`] and the
 //! `clear`s — swaps, truncates or reads, and allocates nothing.
 
-use mt_authority::tm::{Location, ReadCounts, ReadSet, RedoBuffer, RedoCounts};
-use mt_authority::{Access, Selection};
+use std::sync::Arc;
+
+use mt_authority::tm::{Location, ReadCounts, ReadSet, RedoBuffer, RedoCounts, WitnessLog};
+use mt_authority::{Access, PendingKey, Selection};
 use mt_core::{AttemptId, LeaseIdx, Oop};
 use mt_heap::{AttemptStamp, Heap};
 
+use crate::family::{TxFamily, TxRoot};
 use crate::frame::FrameRef;
 
 /// What the boundary frame waits for at the retry point (ADR-019 B.6 step 3), after the rollback
@@ -87,9 +104,15 @@ pub enum RetryWait {
     /// point until the flag clears — the last such waiter has performed —, registered among the
     /// storage's pending waiters. The frame's drop hook leaves the registration
     /// (`crate::AccessExit::leave_retry`).
+    ///
+    /// Keyed by the pending count's [`PendingKey`] since slice M6.0 (ADR-020 I.5, A.3): a
+    /// storage's key, [`PendingKey::Storage`], is WS-A9.3's wait as before; a region footprint's,
+    /// [`PendingKey::Footprint`], arrives with WS-A10.1's per-footprint count and is never waited
+    /// for before it.
     Pending {
-        /// The storage object: a root while the frame waits.
-        storage: Oop,
+        /// The pending count waited for: a storage — its object a root while the frame waits —
+        /// or a region's footprint.
+        key: PendingKey,
     },
 }
 
@@ -97,7 +120,8 @@ impl RetryWait {
     /// Visits the oop the wait holds, if any.
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         match self {
-            RetryWait::Grants { storage, .. } | RetryWait::Pending { storage } => visitor(storage),
+            RetryWait::Grants { storage, .. } => visitor(storage),
+            RetryWait::Pending { key } => key.trace(visitor),
             RetryWait::None | RetryWait::Lease { .. } => {}
         }
     }
@@ -425,17 +449,118 @@ impl QuotaCharges {
     }
 }
 
-/// A nested layer's marks in the logs (ADR-019 B.3, B.11): where a closed child's undo segment,
-/// redo layer and read set begin. Zero for an outer attempt, and so always in M5; M6 fills them.
+/// A nested layer's marks in the logs (ADR-019 B.3, B.11; ADR-020 A.2, B.2): where an
+/// `atomicNested:` layer's undo segment, redo layer, read-set portion, `afterCommit:`
+/// registrations, transaction-local grants and quota charges begin — the lengths of the record's
+/// logs at the layer's entry. A discard replays and truncates above them (the reads stay: a
+/// discarded layer's reads are its failure witness), a merge folds above them. Zero for an outer
+/// attempt; slice M6.0 extends the type, WS-T3.1 sets it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LayerMarks {
     /// The undo log's length at the layer's start.
     pub undo: u32,
-    /// The redo buffer's length at the layer's start.
+    /// The redo buffer's length at the layer's start (`RedoBuffer::mark`).
     pub redo: u32,
     /// The read set's length at the layer's start.
     pub reads: u32,
+    /// The number of `afterCommit:` blocks registered before the layer (ADR-020 L.2).
+    pub after_commit: u32,
+    /// The number of transaction-local grants held before the layer (`local_grants`).
+    pub grants: u32,
+    /// The number of quota-charge entries before the layer: charges coalesce only above the
+    /// innermost layer's mark, so a discard refunds exactly the layer's (ADR-020 B.2).
+    pub quota: u32,
 }
+
+/// One `atomicNested:` layer in progress (ADR-020 A.2, B.2; §20.14): a nested segment of the
+/// invoking process's own attempt record — its marks in the record's logs, the fresh label its
+/// chunks carry (`Process.epoch` inside it), that label's ranges for the innermost-label test, its
+/// `NestedBoundary` frame, the per-process state at its entry, its own reservation, which only
+/// its boundary spends, and the unspent reservation of a layer it enclosed, reused by its next
+/// nested entry (F.5). Layers stack innermost last in [`Attempt::layers`]; a rollback that drops
+/// open layers without running their exits drops them with the record — their reservations and
+/// spares lie in chunks that the same rollback discards. Declared by slice M6.0; WS-T3.1 pushes
+/// and pops them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Layer {
+    /// Where the layer begins in the record's logs.
+    pub marks: LayerMarks,
+    /// The layer's label (a fresh `AttemptId`), its chunks' and `Process.epoch` inside it.
+    pub label: AttemptId,
+    /// Its label's chunk ranges (`Heap::attempt_chunk_ranges`), read again under a new stamp.
+    pub chunks: ChunkRanges,
+    /// Its `NativeKind::NestedBoundary` frame.
+    pub boundary: FrameRef,
+    /// The per-process state at its entry (ADR-019 C.4), which its discard restores and its
+    /// merge drops (§20.14 merges execution-state changes).
+    pub checkpoint: EntryCheckpoint,
+    /// Its own receiving-domain `TransactionFailure`, spent only by its boundary (F.5), or
+    /// `Oop::NULL`.
+    pub reserved: Oop,
+    /// An unspent reservation of a layer it enclosed, reused by its next nested entry, or
+    /// `Oop::NULL` (F.5).
+    pub spare: Oop,
+}
+
+impl Layer {
+    /// Visits the oops the layer holds (ADR-020 M): its checkpoint's copies, its reservation and
+    /// its spare.
+    pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        self.checkpoint.trace(visitor);
+        for oop in [&mut self.reserved, &mut self.spare] {
+            if !oop.is_null() {
+                visitor(oop);
+            }
+        }
+    }
+}
+
+/// How a family member runs (ADR-020 C.3; §16.7.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MemberMode {
+    /// Every logical predecessor was established when it started: it reads the family's delta.
+    Head,
+    /// It started ahead of its predecessors' establishment (M6b, WS-F4.2): it reads no delta, under
+    /// the implicit summary "success, empty delta", and records its witness's datums.
+    Candidate,
+}
+
+/// The link of a family member's record to its family (ADR-020 A.2, B.3): the family, the
+/// member's position in the operation's logical order and the mode it runs in. Declared by slice
+/// M6.0; WS-F4.1 creates members.
+#[derive(Clone)]
+pub struct MemberLink {
+    /// The family (shared by the operation's members and held by the parent's
+    /// `Attempt::operation`, which traces it — the link never does).
+    pub family: Arc<TxFamily>,
+    /// The member's position.
+    pub position: u32,
+    /// Head or candidate.
+    pub mode: MemberMode,
+}
+
+impl std::fmt::Debug for MemberLink {
+    /// The family by its operation, not its contents: the family holds this very record once it
+    /// is handed in.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MemberLink")
+            .field("scope", &self.family.scope)
+            .field("position", &self.position)
+            .field("mode", &self.mode)
+            .finish()
+    }
+}
+
+impl PartialEq for MemberLink {
+    /// Two links are equal when they name the same position of the same family.
+    fn eq(&self, other: &MemberLink) -> bool {
+        Arc::ptr_eq(&self.family, &other.family)
+            && self.position == other.position
+            && self.mode == other.mode
+    }
+}
+
+impl Eq for MemberLink {}
 
 /// Counts per log and per storage class of an attempt (ADR-019 C.10, N): available in every
 /// build, never contents, locations or versions. C.10's harness checks that an owner-only slot
@@ -494,10 +619,36 @@ pub struct Attempt {
     pub after_commit: Vec<Oop>,
     /// The transaction-local grants it holds (F.3; M6 fills it).
     pub local_grants: Vec<LeaseIdx>,
-    /// M6: a closed child's enclosing attempt; `None` in M5.
+    /// A family member's parent label — the attempt id of the parent's innermost layer when it
+    /// admitted the operation (ADR-020 B.3) —; `None` for an outer attempt.
     pub parent: Option<AttemptId>,
-    /// M6: a nested layer's marks; zero in M5.
+    /// The innermost open layer's marks (ADR-020 A.2: [`layers`](Self::layers)' last), zero
+    /// without a layer.
     pub marks: LayerMarks,
+    /// The open `atomicNested:` layers, innermost last (ADR-020 A.2, B.2); empty until WS-T3.1.
+    pub layers: Vec<Layer>,
+    /// A family member's link to its family (ADR-020 B.3); `None` for an outer attempt, and
+    /// until WS-F4.1.
+    pub member: Option<MemberLink>,
+    /// The transaction-compatible operation the attempt is parked in, as the parent of its family
+    /// (ADR-020 C.2): the family is traced through it (M). `None` until WS-F4.1.
+    pub operation: Option<Arc<TxFamily>>,
+    /// The transaction's root, shared by its attempts once a family exists (ADR-020 A.2, E.3):
+    /// its age, its doom and the wait a doom met. `None` until WS-F4.1.
+    pub root: Option<Arc<TxRoot>>,
+    /// The witness log beside the read set (ADR-020 D.3): a candidate's datums and every
+    /// member's authority verdicts; empty until WS-A10.1 and WS-T4.2 record them.
+    pub witness: WitnessLog,
+    /// An unspent reservation of an outermost layer, reused by the next nested entry (ADR-020
+    /// F.5), or `Oop::NULL`.
+    pub nested_spare: Oop,
+    /// Whether a join of the attempt consumed its owner's cancellation request (ADR-020 E.5):
+    /// tentative state, which every rollback but the cancellation's own re-arms. `false` until
+    /// WS-F4.1.
+    pub accepted_request: bool,
+    /// A member's explicit returns of its transaction-local leases, due at its establishment
+    /// (ADR-020 H.7). Empty until WS-A10.2.
+    pub deferred_returns: Vec<LeaseIdx>,
 }
 
 impl Attempt {
@@ -529,6 +680,14 @@ impl Attempt {
             local_grants: Vec::new(),
             parent: None,
             marks: LayerMarks::default(),
+            layers: Vec::new(),
+            member: None,
+            operation: None,
+            root: None,
+            witness: WitnessLog::new(),
+            nested_spare: Oop::NULL,
+            accepted_request: false,
+            deferred_returns: Vec::new(),
         }
     }
 
@@ -580,16 +739,36 @@ impl Attempt {
         self.chunks.contains(oop)
     }
 
-    /// Visits every oop the record holds (ADR-019 M): the undo entries' targets and old values,
-    /// the redo entries' targets and values, the read-set entries of cells and bindings, the
-    /// `afterCommit:` blocks and the checkpoint's copies. Stripe entries and the chunks' ranges
-    /// hold none; the undo filter is cleared.
+    /// Visits every oop the record holds (ADR-019 M; ADR-020 M): the undo entries' targets and
+    /// old values, the redo entries' targets and values, the read-set entries of cells and
+    /// bindings, the `afterCommit:` blocks and the checkpoint's copies; since slice M6.0 the open
+    /// layers' checkpoints, reservations and spares, the witness log, the outermost layer's
+    /// spare, the family the attempt is the parent of — its frozen view, delta and slots, the
+    /// handed-in members' records among them — and, for an outer attempt, its transaction
+    /// root's wait. A member's link to its family is not traced: the family is its parent's
+    /// to trace, once. Stripe entries and the chunks' ranges hold none; the undo filter is
+    /// cleared.
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         self.undo.trace(visitor);
         self.reads.trace(visitor);
         self.redo.trace(visitor);
         self.checkpoint.trace(visitor);
         self.after_commit.iter_mut().for_each(&mut *visitor);
+        for layer in &mut self.layers {
+            layer.trace(visitor);
+        }
+        self.witness.trace(visitor);
+        if !self.nested_spare.is_null() {
+            visitor(&mut self.nested_spare);
+        }
+        if let Some(family) = &self.operation {
+            family.trace(visitor);
+        }
+        if self.member.is_none()
+            && let Some(root) = &self.root
+        {
+            root.trace(visitor);
+        }
     }
 }
 
@@ -659,6 +838,70 @@ mod tests {
             [int(1), int(2), int(3), int(4), int(5), int(6), int(8)]
         );
         assert_eq!(attempt.census().after_commit, 1);
+    }
+
+    #[test]
+    fn the_closed_childrens_fields_start_empty_and_are_traced() {
+        // ADR-020 A.2, M (slice M6.0): a fresh record has no layer, member, family, root, witness
+        // entry, spare, accepted request or deferred return; a layer's checkpoint copies,
+        // reservation and spare are roots, a null one not visited; the extended marks start at
+        // zero; a storage's pending wait traces its storage, a footprint's none.
+        let mut attempt = Attempt::new(
+            AttemptId(9),
+            boundary(),
+            3,
+            11,
+            2,
+            EntryCheckpoint::default(),
+        );
+        assert!(attempt.layers.is_empty() && attempt.member.is_none());
+        assert!(attempt.operation.is_none() && attempt.root.is_none());
+        assert!(attempt.witness.is_empty() && attempt.nested_spare.is_null());
+        assert!(!attempt.accepted_request && attempt.deferred_returns.is_empty());
+        assert_eq!(
+            LayerMarks::default(),
+            LayerMarks {
+                undo: 0,
+                redo: 0,
+                reads: 0,
+                after_commit: 0,
+                grants: 0,
+                quota: 0
+            }
+        );
+        attempt.layers.push(Layer {
+            marks: LayerMarks {
+                undo: 1,
+                redo: 2,
+                reads: 3,
+                after_commit: 4,
+                grants: 5,
+                quota: 6,
+            },
+            label: AttemptId(10),
+            chunks: ChunkRanges::new(),
+            boundary: boundary(),
+            checkpoint: EntryCheckpoint {
+                name: int(20),
+                ..Default::default()
+            },
+            reserved: int(21),
+            spare: Oop::NULL,
+        });
+        attempt.nested_spare = int(22);
+        let mut seen = Vec::new();
+        attempt.trace(&mut |o| seen.push(*o));
+        assert_eq!(seen, [int(20), int(21), int(22)]);
+        let mut wait = RetryWait::Pending {
+            key: PendingKey::Storage(int(23)),
+        };
+        seen.clear();
+        wait.trace(&mut |o| seen.push(*o));
+        assert_eq!(seen, [int(23)]);
+        RetryWait::Pending {
+            key: PendingKey::Footprint(mt_authority::FootprintId(1)),
+        }
+        .trace(&mut |_| panic!("a footprint's key holds no oop"));
     }
 
     #[test]

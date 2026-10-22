@@ -1047,6 +1047,7 @@ impl Interpreter {
                 Recipient::Child(pid),
                 mt_authority::boundary::Mode::RepeatedSharing,
             )
+            .verdict
             .is_ok()
             {
                 child.bind(key, value);

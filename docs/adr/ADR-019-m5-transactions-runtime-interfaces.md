@@ -4066,3 +4066,50 @@ Follow-ups recorded in the notes, none needed for stage 5:
 - A retried export leaves the reservation armed with a stale tag and origin until the next export
   re-arms it (WS-X1.2; M6).
 - The shared epoch's flush is still missing at `establish_local_grant` (WS-A9.4; M6).
+
+## Amendment (ADR-020: closed children over the attempt record, 2026-10-22)
+
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) amends this record:
+
+- **B.3**: the record's new fields (ADR-020 A.2). **B.5** step 1 is built (C.6). **B.6**'s triggers
+  gain the doom (E.3), and its retry performs the root's `wait` (A.2). **B.6 and B.7**: a rollback
+  that drops open layers restores no reservation (F.5), and one that is not the cancellation's own
+  re-arms a request a join of the attempt consumed (E.5). **B.8**: a process attaches its record's
+  labels in order (B.2), and a member detaches them before its hand-in (B.4). **B.11** is resolved
+  by B.2–B.5, with one departure: a layer and a member get boundary frames of their own instead of
+  the `AtomicBoundary` phases.
+- **C.2**: ownership becomes two predicates over the record's labels — any label bypasses the TM,
+  only the innermost skips the undo entry —, quota charges coalesce per layer, and the undo filter
+  is cleared at every layer's entry and exit (B.2). **C.2 and J.7**: an attempt's allocations are
+  owner-only for the record whose label they carry; a family's writes to an object of the parent's
+  labels stay in the delta and are applied in place at the fold, and a relabel bumps the worker's
+  stamp (C.6, A.5).
+- **D.3**: the read path through the family's view, the candidate's datum and every member's
+  verdict entries (C.3, D.3); **F.3**'s `ReExecute` frame gains the turn's wait (J.3); **D.5** is
+  unchanged, its read-only shortcut sound after a fold (C.6). **D.6**: from M6 a transaction-local
+  grant marks no orec `Granted` (I.3).
+- **F.3**: verdicts know the family (I.1); a meeting transaction never dooms the holder, an older
+  waiting transaction constrains a younger one's reacquisition, and a regrant waits out an ordinary
+  waiter's count; a region's pending count outlives the return and is released by the re-executed
+  access (I.5); the shared epoch at `establish_local_grant` (I.7). **G** is superseded for
+  collections and reductions (H.1, H.7). **H.1**: the class `Staged` is retired once
+  `leaseTemporaryFootprints` lifts (O). **H.3**: a member's transaction-local lease returns
+  deferred (H.7). **H.4**: a child's registrations join its parent's in logical order (L.2).
+- **L.2** step 3 is built (D, E.3). **L.3**: the witness validation precedes the use of a member's
+  description (F.2). **A.6 and L.7**: a reservation per layer, kept in its `Layer` and passed to
+  `deliver_reserved` by its boundary — `reserve_failure` answers the reservation, `reconstruct`
+  takes the one it spends, `Process.reserved_failure` stays the outer boundary's —, armed at
+  delivery, `descriptive` taking the origin from the `Export` (F.5). **L.8**: the child legs (R.3).
+  **M**: the roots gain the families, the layers, the witness logs and the root's wait. **N**:
+  N.1's fields. **P**: P's names.
+
+*Built in slice M6.0 (2026-10-22; ADR-020 "Implementation notes (M6.0)"):* the record's fields of A.2 (`layers`, `member`, `operation`, `root`, `witness`,
+`nested_spare`, `accepted_request`, `deferred_returns`; `LayerMarks` with `after_commit`, `grants`
+and `quota`), traced as M asks; `ReExecute { wait: ReExecuteWait }`; `RetryWait::Pending { key }`
+over `PendingKey`; `tm`'s `RedoBuffer::mark` and `revalidate` built, `truncate_to`, `fold_above`,
+`put_layered`, `Tx::with_view` and `witness_holds` declared for WS-T4, `Conflict::Doomed`; the
+hooks' A.6 signatures — `reserve_failure` answers its reservation, which `atomicRun`'s entry keeps
+in `Process.reserved_failure` as before, and `reconstruct` takes the one it spends, its caller
+clearing the field when it was spent —; and, built, the chunk list per label, the relabel stamp and
+the nested first chunk (A.5). C.2's two predicates and the quota coalescing are WS-T3.1's, which
+opens the first layer.

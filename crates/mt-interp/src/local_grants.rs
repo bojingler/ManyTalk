@@ -62,7 +62,9 @@ use mt_authority::{
 use mt_core::{AccessWaitIdx, LeaseIdx, Oop, Pid};
 use mt_heap::{Heap, SharedHeap};
 use mt_ledger::{GrantClass, Holder, Issuer, LeaseInit, LeaseKind, Plan};
-use mt_process::{Attempt, Marker, NativeKind, Process, RetryWait, WaitReason};
+use mt_process::{
+    Attempt, Marker, NativeKind, PendingKey, Process, ReExecuteWait, RetryWait, WaitReason,
+};
 use mt_sched::Scheduler;
 
 use crate::primitives::PrimResult;
@@ -110,7 +112,9 @@ impl LocalGrantRefusal {
 pub fn retry_wait_for(conflict: LocalConflict) -> RetryWait {
     match conflict {
         LocalConflict::Grant(lease) | LocalConflict::Pending(lease) => RetryWait::Lease { lease },
-        LocalConflict::PendingStorage(storage) => RetryWait::Pending { storage },
+        LocalConflict::PendingStorage(storage) => RetryWait::Pending {
+            key: PendingKey::Storage(storage),
+        },
     }
 }
 
@@ -169,6 +173,7 @@ impl Interpreter {
             manager: coverage.manager == Some(issuer.pid),
         }];
         self.validate_borrows(&issuer, &mut requests)
+            .verdict
             .map_err(LocalGrantRefusal::Refused)?;
         let ledger = Arc::clone(&self.ledger);
         let Ok(mut reservation) = ledger.reserve(Plan {
@@ -296,7 +301,13 @@ impl Interpreter {
         };
         SessionQueues::install(self, heap, process);
         let nil = self.nil;
-        process.push_native_fresh(NativeKind::ReExecute { lease }, Marker::RuntimeCleanup, nil);
+        process.push_native_fresh(
+            NativeKind::ReExecute {
+                wait: ReExecuteWait::Lease(lease),
+            },
+            Marker::RuntimeCleanup,
+            nil,
+        );
         Step::Parked(WaitReason::Access(queue))
     }
 
@@ -389,10 +400,16 @@ impl Interpreter {
                 .authority
                 .write()
                 .register_local_wait(lease, pid, false),
-            RetryWait::Pending { storage } => {
-                self.authority.write().register_pending_wait(storage, pid)
+            RetryWait::Pending {
+                key: PendingKey::Storage(storage),
+            } => self.authority.write().register_pending_wait(storage, pid),
+            // ADR-020 I.5: a footprint's pending count arrives with WS-A10.1; nothing waits on
+            // one before it.
+            RetryWait::Pending {
+                key: PendingKey::Footprint(_),
             }
-            RetryWait::None | RetryWait::Grants { .. } => None,
+            | RetryWait::None
+            | RetryWait::Grants { .. } => None,
         }?;
         SessionQueues::install(self, heap, process);
         Some(WaitReason::Access(queue))

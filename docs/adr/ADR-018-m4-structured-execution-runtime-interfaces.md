@@ -4519,3 +4519,30 @@ unregistration wait the same way (`Lent::Local`). B.2's tables gain `Grant::pend
 F.3's fairness flag of a transaction-local grant's entry, and lease queues beside the storages'
 access queues, which `Interpreter::return_lease` takes under the lock that removes the grant;
 `Holder` gains `Attempt(AttemptId)`. Ordinary grants behave as before.
+
+## Amendment (ADR-020: structured operations inside transactions, 2026-10-22)
+
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) amends this record:
+
+- **E.2**: the per-position states gain `complete` and `reexecuting`, and the lock-free success
+  settlement of WS-A7.3's notes (`settle_succeeded`) is not used for a transactional operation's
+  members (ADR-020 H.3). **E.4**: the word gains the derived decision. **E.5**: a join inside a
+  transaction consumes its owner's accepted request as M4's does and notes it in the attempt record,
+  which a retry re-arms.
+- **F.2–F.4** inside attempts (H.2–H.4): F.3's lazy `Process` object becomes, inside an attempt,
+  one allocated at admission in the parent attempt's chunks, the native process still materialising
+  when the invocation starts (B.5); B.2's `Holder::Invocation` holds transaction-local grants (H.2);
+  B.3's acceptance inside an attempt grants transaction-locally (H.2).
+- **G.1**: readiness by window, and drivers requested at an establishment (K.4); G.4's re-armed
+  native process stays with a member that waits for its turn, as with any parked invocation, and
+  the `Process` object created only when observed stays not taken.
+- **A9**'s default leases and **C.7**'s temporary footprints inside transactions, the latter over
+  the transaction's own leases only (H.5); **D.3**'s settlement order for members (H.3); **D.4** row
+  3's transactional half (F.5).
+
+*Built in slice M6.0 (2026-10-22; ADR-020 "Implementation notes (M6.0)"):* `PositionState::Complete` and `Reexecuting`; `ScopeRecord.transactional`, `derived` (E.4's
+derived decision, `DerivedCancel` moved from `ChildRecord`) and `processes`, all unset;
+`settle_succeeded`'s exclusion of transactional members, documented on it; the declared
+`fun_in_attempt` slots of `collectionRun` and `reductionRun` (`mt_interp::families`), which stay
+`Staged`, so the effect gate refuses them first: inside an attempt every structured operation
+refuses as in M5. The rest is WS-F4.1's, WS-A10.2's and WS-X2.1's.

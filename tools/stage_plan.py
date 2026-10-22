@@ -5,7 +5,7 @@
 ``conformance/matrix.toml``: the facility the row exercises, the test form, the corpus package,
 what blocks it, the streams that unblock it (primary first) and a sketch of the assertion
 (docs/conformance.md, "Stage 2 plan" and "Stage 3 plan"; stage 4's from ADR-018 M, stage 5's from
-ADR-019 Q). This tool
+ADR-019 Q, stage 6's from ADR-020 R). This tool
 checks that the two files agree and that every entry is well formed against the stage's
 vocabulary (``STAGES``)::
 
@@ -23,10 +23,11 @@ linked by hand beside its corpus tests: X-27.6.10-05's proof that a nested retur
 nothing, ADR-018 M.1) — every declared companion listed in the matrix, every listed one
 declared. A stage that names runtime-internal checkpoints (stage 3: the actor
 checkpoints of ADR-017 G with ADR-018's ``actorClosed``; stage 4: those of ADR-018 I; stage 5:
-those of ADR-019 P) accepts only those in ``checkpoints``. The stage-4 plan was committed empty by
-slice M4.0 (ADR-018 N); WS-D4 planned every row in round 1, with the test skeletons of the
-conformance packages. The stage-5 plan was committed empty by slice M5.0 (ADR-019 A.7, Q.5), for
-WS-D5 to fill in M5's round 1.
+those of ADR-019 P; stage 6: those of ADR-020 P with the earlier ones its interleavings bind)
+accepts only those in ``checkpoints``. The stage-4 plan was committed empty by slice M4.0
+(ADR-018 N); WS-D4 planned every row in round 1, with the test skeletons of the conformance
+packages. The stage-5 plan was committed empty by slice M5.0 (ADR-019 A.7, Q.5), for WS-D5 to fill
+in M5's round 1; the stage-6 plan by slice M6.0 (ADR-020 A.7, R.5), for WS-D6 in M6's round 1.
 
 ``--matrix`` and ``--plan`` override the repository paths (the plan defaults to
 ``conformance/stage<N>-plan.toml``). ``tools/stage2_plan.py`` is this tool with ``--stage 2``.
@@ -147,6 +148,31 @@ STAGES: dict[int, Vocabulary] = {
             "atomicAbortIntercepted", "atomicRolledBack", "awaitParked", "awaitBeforeAccess",
             "sharedRegionCreateBeforeAcceptance", "sharedWriteBeforeAcceptance", "leaseReturned",
             "scopeForkAccepted",
+        ),
+    ),
+    # ADR-020 R.5 (slice M6.0): the closed-child rows of M6, the work streams of its rounds (S),
+    # and the runtime-internal checkpoints of ADR-020 P with the earlier ones its interleavings
+    # bind (a callback's start, a collection's admission, a lease's grant and return, a join's
+    # park, a shared write's acceptance, the transaction's).
+    6: Vocabulary(
+        stage=6,
+        facilities=(
+            "nested-transactions", "closed-children", "ordered-establishment", "witnesses",
+            "recovery", "derived-cancellation", "structured-outcomes", "transaction-local-grants",
+            "transactional-allocation", "callback-identity",
+        ),
+        packages=(
+            "Conformance-ClosedChildren", "Conformance-TransactionLocal", "Conformance-Allocation",
+            "Examples-ProgrammingModel", RUST_PACKAGE,
+        ),
+        streams=("WS-T3", "WS-T4", "WS-F4", "WS-A10", "WS-X2", "WS-C7", "WS-D6", "WS-E7"),
+        checkpoints=(
+            "nestedEntered", "nestedMerged", "nestedRolledBack", "childCompleted",
+            "childEstablished", "childInvalidated", "childPromoted", "familyDoomed",
+            "callbackStarted", "collectionAdmitted", "leaseGranted", "leaseReturned",
+            "scopeJoinParked", "sharedWriteBeforeAcceptance", "atomicEntered",
+            "atomicBeforeCommit", "atomicCommitted", "atomicRetrying", "atomicAbortIntercepted",
+            "atomicRolledBack",
         ),
     ),
 }

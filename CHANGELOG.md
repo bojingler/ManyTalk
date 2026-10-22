@@ -8,6 +8,14 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice M6.0 (2026-10-22), M6's vocabulary (ADR-020 A, spec stage 6), with nothing that behaves
+  differently: the attempt record's layers and member link, the family's types, the layers' and
+  members' boundary frames and the turn wait (`#turn`), the layered redo's and the family view's
+  signatures, every authority verdict answered with its decider, the witness log's datums and
+  verdict entries, `#nestedEntry`, `--speculation-window`, `Transaction atomicNested:` (`atomic:`
+  outside a transaction, still refused inside one) and the empty stage-6 plan; built in `mt-heap`:
+  a chunk list per label, the relabel stamp, a 128-word first chunk for nested labels and a debug
+  check that a label is open on one worker at a time.
 - The model check of ADR-020's family protocol (slice WS-T4.0; an exit test of M6 that is not a
   row): `mt-conformance/tests/family_model.rs` checks closed children as recorded with `stateright`
   — (I), (O), (E), (S) and (V) in every reachable state, (L) under weak fairness — in 77 478

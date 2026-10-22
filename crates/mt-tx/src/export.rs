@@ -6,14 +6,24 @@
 //! # The reservation (L.7; B.4 step 1)
 //!
 //! Every entry of `Transaction atomic:` outside an attempt secures one receiving-domain
-//! `TransactionFailure` in `Process.reserved_failure`: the one held when it was allocated with
-//! the tag `Interpreter::runtime_tag` answers now — the same receiving domain, a structured
-//! child's default lease or the home region —, else a fresh one, allocated outside any attempt
-//! (`AllocationClass::Reporting`) after the fault hook `(BeforeCompoundAcceptance, Reporting,
-//! AttemptEntry)`. When it cannot be had the entry signals `ResourceExhausted` before any effect
-//! (F-34.3-184). The steady state allocates nothing at entry: an unused reservation stays for the
-//! next one. A `TransactionFailure` needs no non-resumable record: `exceptionResume` takes its
-//! class for the boundary kind (L.5), so delivering the reservation allocates nothing.
+//! `TransactionFailure`, which the entry keeps in `Process.reserved_failure`: the one held when
+//! it was allocated with the tag `Interpreter::runtime_tag` answers now — the same receiving
+//! domain, a structured child's default lease or the home region —, else a fresh one, allocated
+//! outside any attempt (`AllocationClass::Reporting`) after the fault hook
+//! `(BeforeCompoundAcceptance, Reporting, AttemptEntry)`. When it cannot be had the entry signals
+//! `ResourceExhausted` before any effect (F-34.3-184). The steady state allocates nothing at
+//! entry: an unused reservation stays for the next one. A `TransactionFailure` needs no
+//! non-resumable record: `exceptionResume` takes its class for the boundary kind (L.5), so
+//! delivering the reservation allocates nothing.
+//!
+//! **The signatures of slice M6.0** (ADR-020 F.5, A.6): [`reserve_failure`] answers the
+//! reservation it secured for the boundary its [`ReservationSite`] names, instead of writing
+//! `Process.reserved_failure` — `atomicRun`'s entry keeps it there as before; a layer's entry
+//! (`NestedEntry`, WS-T3.1) keeps it in its `Layer` —, and [`reconstruct`] takes the reservation it
+//! spends, which its boundary forgets when the answer is that very object. The bodies changed with
+//! the signatures only: the reservation is still armed in `Process.reserved_failure` at the
+//! export, and allocated outside any attempt; WS-X2.1 arms it at delivery and places a layer's in
+//! the enclosing layer's chunks.
 //!
 //! # The export (L.3)
 //!
@@ -98,7 +108,7 @@ use mt_facilities::failure::{
     self, Encoded, Limits, MinimalFailure, Placement, Reason, Rebuild, Rebuilt,
 };
 use mt_heap::{AllocRequest, Heap};
-use mt_interp::{Export, Interpreter, NonResumable, VmError};
+use mt_interp::{Export, Interpreter, NonResumable, ReservationSite, VmError};
 use mt_process::Process;
 
 /// `Oop::small_integer` for a packed minimal record (24 bits, always a SmallInteger).
@@ -131,39 +141,46 @@ fn is_failure_record(heap: &Heap, failure: Oop) -> bool {
         && heap.len(failure) >= tf::SLOT_COUNT
 }
 
-/// `TxHooks::reserve_failure` (ADR-019 B.4 step 1, L.7): the reporting reservation of an entry —
-/// reused when held with the tag `runtime_tag` answers now, else allocated with that tag outside
-/// any attempt after the fault hook. `Ok(false)` when the hook fires or the tag or the heap
-/// refuses: the entry then signals `ResourceExhausted` before any effect, the held reservation
-/// unchanged.
+/// `TxHooks::reserve_failure` (ADR-019 B.4 step 1, L.7; ADR-020 F.5, A.6): the reporting
+/// reservation of the entry `site` names — `held` when it was allocated with the tag
+/// `runtime_tag` answers now, else a `TransactionFailure` allocated with that tag outside any
+/// attempt after the fault hook (`AttemptEntry` for an outer entry, `NestedEntry` for a layer's).
+/// `Ok(None)` when the hook fires or the tag or the heap refuses: the entry then signals
+/// `ResourceExhausted` before any effect, and the caller keeps what it held. The answer is the
+/// caller's to keep (`Process.reserved_failure` for `atomicRun`'s entry).
 pub fn reserve_failure(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
-) -> Result<bool, VmError> {
+    site: ReservationSite,
+    held: Oop,
+) -> Result<Option<Oop>, VmError> {
     let Ok(tag) = interp.runtime_tag(process) else {
-        return Ok(false);
+        return Ok(None);
     };
-    let held = process.reserved_failure;
     if held.is_reference() && heap.tag(held) == tag {
-        return Ok(true);
+        return Ok(Some(held));
     }
+    let operation = match site {
+        ReservationSite::Entry => FaultOperation::AttemptEntry,
+        ReservationSite::NestedEntry => FaultOperation::NestedEntry,
+    };
     if interp
         .ledger
         .check(
             InjectionPoint::BeforeCompoundAcceptance,
             AllocationClass::Reporting,
-            FaultOperation::AttemptEntry,
+            operation,
         )
         .is_err()
     {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(class) = interp.well_known_class(well_known_classes::TRANSACTION_FAILURE) else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(record) = heap.classes().get(class) else {
-        return Ok(false);
+        return Ok(None);
     };
     let request = AllocRequest {
         class,
@@ -176,11 +193,8 @@ pub fn reserve_failure(
         outside_attempt: true,
     };
     match interp.alloc(heap, process, request) {
-        Ok(failure) => {
-            process.reserved_failure = failure;
-            Ok(true)
-        }
-        Err(VmError::Allocation(_) | VmError::AllocFault(_)) => Ok(false),
+        Ok(failure) => Ok(Some(failure)),
+        Err(VmError::Allocation(_) | VmError::AllocFault(_)) => Ok(None),
         Err(e) => Err(e),
     }
 }
@@ -281,32 +295,39 @@ fn reconstruction_check(interp: &Interpreter) -> bool {
         .is_ok()
 }
 
-/// `TxHooks::reconstruct` (ADR-019 L.4–L.7; §18.2 steps 7–8, §19.9): after the rollback, the
-/// fresh exception the boundary signals at the `atomic:` send — the typed reconstruction, a
-/// `TransactionFailure` for any other description, or the reserved one under exhaustion. An
-/// oop the export holds is rooted here across the allocations.
+/// `TxHooks::reconstruct` (ADR-019 L.4–L.7; §18.2 steps 7–8, §19.9; ADR-020 F.5, A.6): after the
+/// rollback, the fresh exception the boundary signals at the `atomic:` send — the typed
+/// reconstruction, a `TransactionFailure` for any other description, or under exhaustion
+/// `reserved`, the reservation the boundary passes (`Oop::NULL` for none), which is then spent:
+/// the answer is that very object, and the boundary forgets its slot. An oop the export holds and
+/// the reservation are rooted here across the allocations.
 pub fn reconstruct(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     export: Export,
+    reserved: Oop,
 ) -> Result<Oop, VmError> {
-    let description = match export {
-        Export::Minimal(minimal) => return deliver_reserved(interp, heap, process, minimal),
-        Export::Retry => {
-            return Err(VmError::Layout(
-                "a retried attempt delivers no failure (ADR-019 L.3, B.6)",
-            ));
-        }
-        Export::Description(description) => description,
-    };
-    let exhausted = failure::minimal_failure(Reason::ReconstructionExhaustion, process.pid);
-    if !reconstruction_check(interp) {
-        return deliver_reserved(interp, heap, process, exhausted);
-    }
     let mark = interp.pinned().len();
-    interp.pinned().push(description);
+    // The reservation at `mark`, the description (when there is one) at `mark + 1`.
+    interp.pinned().push(reserved);
     let result = (|| -> Result<Oop, VmError> {
+        let description = match export {
+            Export::Minimal(minimal) => {
+                return deliver_reserved(interp, heap, mark, minimal);
+            }
+            Export::Retry => {
+                return Err(VmError::Layout(
+                    "a retried attempt delivers no failure (ADR-019 L.3, B.6)",
+                ));
+            }
+            Export::Description(description) => description,
+        };
+        let exhausted = failure::minimal_failure(Reason::ReconstructionExhaustion, process.pid);
+        if !reconstruction_check(interp) {
+            return deliver_reserved(interp, heap, mark, exhausted);
+        }
+        interp.pinned().push(description);
         let rebuild = Rebuild {
             placement: Placement::OutsideAttempt,
             alloc_class: AllocationClass::Reporting,
@@ -314,7 +335,7 @@ pub fn reconstruct(
         };
         let reason = match failure::reconstruct_in(interp, heap, process, description, rebuild)? {
             Rebuilt::Typed(exception) => return Ok(exception),
-            Rebuilt::Exhausted => return deliver_reserved(interp, heap, process, exhausted),
+            Rebuilt::Exhausted => return deliver_reserved(interp, heap, mark, exhausted),
             Rebuilt::Descriptive => "descriptive",
             Rebuilt::Unsupported => "unsupported",
         };
@@ -326,9 +347,9 @@ pub fn reconstruct(
 
 /// The descriptive delivery (L.6; §19.8, §19.11.7): a fresh `TransactionFailure` outside any
 /// attempt with the runtime tag, after the fault hook, carrying the description pinned at
-/// `mark`, its tag (also the `messageText`), `reason`, and the origin the export armed the
-/// reservation with — of the boundary kind by its class, so no record is needed. The reserved
-/// one under exhaustion.
+/// `mark + 1`, its tag (also the `messageText`), `reason`, and the origin the export armed the
+/// reservation pinned at `mark` with — of the boundary kind by its class, so no record is needed.
+/// The reservation under exhaustion.
 fn descriptive(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -340,7 +361,7 @@ fn descriptive(
     let reason = symbol(interp, heap, process, reason);
     interp.pinned().push(reason);
     if !reconstruction_check(interp) {
-        return deliver_reserved(interp, heap, process, exhausted);
+        return deliver_reserved(interp, heap, mark, exhausted);
     }
     let Some(class) = interp.well_known_class(well_known_classes::TRANSACTION_FAILURE) else {
         return Err(VmError::MissingClass("TransactionFailure"));
@@ -364,7 +385,7 @@ fn descriptive(
     let fresh = match allocated {
         Ok(fresh) => fresh,
         Err(VmError::Allocation(_) | VmError::AllocFault(_)) => {
-            return deliver_reserved(interp, heap, process, exhausted);
+            return deliver_reserved(interp, heap, mark, exhausted);
         }
         Err(e) => return Err(e),
     };
@@ -376,14 +397,14 @@ fn descriptive(
     // Nothing allocates below: the pinned oops are current. C.11: this runs after the rollback,
     // outside any attempt — reads of the frozen description and of the reservation, stores into
     // the fresh `TransactionFailure` just allocated.
-    let description = interp.pinned_roots()[mark];
-    let reason = interp.pinned_roots()[mark + 1];
+    let armed = interp.pinned_roots()[mark];
+    let description = interp.pinned_roots()[mark + 1];
+    let reason = interp.pinned_roots()[mark + 2];
     let tag = if heap.len(description) > fd::TAG {
         heap.slot(description, fd::TAG)
     } else {
         interp.nil()
     };
-    let armed = process.reserved_failure;
     let origin = if is_failure_record(heap, armed) && heap.slot(armed, tf::ORIGIN) != interp.nil() {
         heap.slot(armed, tf::ORIGIN)
     } else {
@@ -401,18 +422,19 @@ fn descriptive(
     Ok(fresh)
 }
 
-/// The delivery under exhaustion (L.7; §27.6.4, §27.6.5, §19.11.11): the reservation, armed at
-/// the export, finished without allocating — inside a `NoAllocZone`, whose guard panics on an
-/// allocation in debug builds — with the reason of `minimal` and the packed record, its
-/// description `nil`; the reservation is spent.
+/// The delivery under exhaustion (L.7; §27.6.4, §27.6.5, §19.11.11): the reservation pinned at
+/// `mark` — the one the boundary passed, armed at the export — finished without allocating —
+/// inside a `NoAllocZone`, whose guard panics on an allocation in debug builds — with the reason
+/// of `minimal` and the packed record, its description `nil`; answered, it is spent (ADR-020 F.5:
+/// its boundary forgets it).
 fn deliver_reserved(
     interp: &mut Interpreter,
     heap: &mut Heap,
-    process: &mut Process,
+    mark: usize,
     minimal: MinimalFailure,
 ) -> Result<Oop, VmError> {
     let _zone = NoAllocZone::enter();
-    let failure = std::mem::replace(&mut process.reserved_failure, Oop::NULL);
+    let failure = interp.pinned_roots()[mark];
     if !is_failure_record(heap, failure) {
         return Err(VmError::Layout(
             "an exhausted export without a reserved TransactionFailure (ADR-019 L.7)",

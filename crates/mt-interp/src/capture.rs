@@ -484,6 +484,7 @@ fn admissible(
         recipient,
         Mode::RepeatedSharing,
     )
+    .verdict
 }
 
 /// A structured recipient's verdict on one captured value (ADR-018 B.4; WS-F3.6): the caller's

@@ -54,7 +54,7 @@ and the production VM must agree on every row.
 | [M3 Actors](#m3-actors) | 3 | M | done (2026-10-18) |
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
-| [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | in progress: design decided (ADR-020, D35); slice M6.0 next |
+| [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | in progress: design decided (ADR-020, D35); slice M6.0 and the model check WS-T4.0 built (2026-10-22); round 1 under way |
 | [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | M | planned |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
@@ -1005,6 +1005,28 @@ critical path is M6.0 → T4.1 → T3.1 → F4.1 → A10.2 → C7.1 and WS-D6's 
 test` and in 16 354 478 at the full bound, (V) and (L) included, each of 16 seeded defects is
 found, and the record needed no change of design, only three clarifications (ADR-020 C.5, C.8,
 D.2).
+
+Slice M6.0 (2026-10-22) put ADR-020 A's vocabulary in the tree, with nothing that behaves
+differently: the attempt record's layers, member link, operation, root and witness log; the family's
+types (`mt_process::family`); the layers' and members' boundary frames, the turn wait (`#turn`) and
+`ReExecute`'s turn wait, `NativeKind` still 48 bytes; the layered redo's and the family view's
+signatures in `tm`, bodies left to WS-T4; every authority verdict answered with its decider (`Own`
+or `External` until WS-A10.1), never consulted, and `AuthorityContext.family` `None` everywhere; the
+pending count per footprint, empty; the scope record's transactional fields, unset; `#nestedEntry`;
+the `families` stubs and the declared second functions of `collectionRun` and `reductionRun`, still
+refused at the effect gate; the hooks' reservation per boundary in their signatures;
+`--speculation-window`; `Transaction atomicNested:`, which answers `atomic:` outside a transaction
+and is refused inside one until WS-T3.1; `STAGES[6]` with an empty stage-6 plan; and R-4.22.11-02
+`planned` with its four legs linked, E-33.6-15's skipping skeleton among them. Built in `mt-heap`
+(A.5): a chunk list per label, the relabel stamp, a 128-word first chunk for a nested label, and the
+debug assertion that a label is open on one worker at a time. 1118 SUnit tests (1081 passing, 37
+skipped) under each executor — the base's 1117 and the one skipping skeleton —, with every other
+outcome unchanged, and all but the skeleton passing in the fault-injection build; the changed paths'
+suites under collector stress and the interleaving packages over reference seeds 1..300 unchanged;
+layout version 7; the `Plain` loop at the base's speed (medians 3246 ms against 3244 ms), and
+`tx_costs`' empty transaction and retry rows within the builds' code-placement noise. The rest of
+round 1 (WS-T4.1, WS-T3.1, WS-A10.1, WS-D6, then WS-F4.1, WS-A10.2, WS-X2.1 and WS-C7.1) starts
+from here; WS-T4.0, which needs no code, merged first.
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 

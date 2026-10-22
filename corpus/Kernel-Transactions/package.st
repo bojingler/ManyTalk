@@ -13,5 +13,11 @@ Notification, afterCommit: with the Transcript's deferral, isActive and code cha
 attempts (WS-T1.3), and the export and reconstruction of failures (WS-X1.1). Round 2's corpus
 slice WS-C6.1 adopts them in the kernel — SharedDictionary's updates and snapshots,
 AtomicSharedQueue's sides of many (Kernel-Shared, which reaches Transaction by name) — and in the
-programming-model examples 16 to 19."
+programming-model examples 16 to 19.
+
+M6 (spec stage 6, closed child transactions; ADR-020): slice M6.0 declared Transaction
+atomicNested: — §20.14's synchronous closed child, sent to the class that receives atomic: (the
+owner's decision, ADR-020 G.1) — and registered its primitive atomicNestedRun failing into its
+method body, which answers atomic:'s value outside a transaction and refuses inside one until
+slice WS-T3.1 builds the layer; TransactionBoundaryError serves its reconstructions (F-34.3-222)."
 Package { #name : #'Kernel-Transactions', #requires : [ #'Kernel-Exceptions', #'Kernel-Concurrency', #'Kernel-Shared' ] }

@@ -1067,6 +1067,7 @@ impl Interpreter {
                 mt_authority::Recipient::Actor(aid),
                 mt_authority::Mode::RepeatedSharing,
             )
+            .verdict
             .is_err()
             {
                 return Ok(Err(Undelivered::Inadmissible));
@@ -1324,7 +1325,9 @@ pub fn prim_spawn(
             value,
             Recipient::Actor(ActorId::new(u32::MAX, u32::MAX)),
             Mode::RepeatedSharing,
-        ) {
+        )
+        .verdict
+        {
             return interp.signal_well_known_from_primitive(
                 heap,
                 process,
@@ -1602,7 +1605,9 @@ pub fn prim_send(
             argument,
             Recipient::Actor(aid),
             Mode::RepeatedSharing,
-        ) {
+        )
+        .verdict
+        {
             return interp.refuse_send(
                 heap,
                 process,
@@ -1954,7 +1959,9 @@ impl Interpreter {
                         recipient: Domain::Actor(aid),
                     },
                     Mode::Transfer,
-                ) {
+                )
+                .verdict
+                {
                     checked = Err(Refusal::WellKnown(
                         well_known_classes::BOUNDARY_VIOLATION,
                         violation.describe(),

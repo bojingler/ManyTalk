@@ -417,6 +417,18 @@ described rather than kept, so no reference into the discarded chunks survives (
 authority check of the producer (§19.11.5) reads no location and joins no read set: authority is
 not snapshot data (§16.7.2).
 
+## Amendment (ADR-020 F: export at a child's boundary, 2026-10-22)
+
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) amends this record: the export at a member's or a layer's boundary reads in that child's
+view, and its reads join the child's read set and witness; a member's description is allocated
+under a report label that its establishment relabels into the parent's (ADR-020 F.2).
+
+*Built in slice M6.0 (2026-10-22; ADR-020 "Implementation notes (M6.0)"):* the hook signatures a reservation per boundary needs (ADR-020 F.5): `TxHooks::reserve_failure`
+takes the site (`ReservationSite::Entry`, or `NestedEntry`, whose fault operation is
+`#nestedEntry`) and the held reservation, and answers the one it secured; `TxHooks::reconstruct`
+takes the reservation it spends. `Contribution.report` names a member's report label. The export
+itself is unchanged; WS-X2.1 builds F.2, F.5's placement and arming, and F.6.
+
 ## Open questions
 
 - ~~The exact set of kernel projections (which streams, which views) is decided with the

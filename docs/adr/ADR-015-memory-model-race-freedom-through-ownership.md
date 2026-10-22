@@ -271,6 +271,21 @@ one mode, `Plain`, every access is what it was (the dispatch-bound benchmark wit
 striped orec table exists, sized and unused. The epoch hook stays a no-op until WS-T1.1's mode
 replaces it.
 
+## Amendment (ADR-020: H9, closed-child families, 2026-10-22)
+
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) amends this record: §2's table gains **H9, closed-child families**: a member's record handed
+to its family's slot and back — its labels detached from its worker first (ADR-020 B.4) —, and the
+frozen parent view published to the members, through the family's lock — a release by the giving
+side and an acquire by the receiving side, once per hand-over —; the frozen view is immutable while
+shared and its oops are atomic words that only the collector writes, during the world stop (M).
+§4's modes are unchanged: a member runs in `InAttempt`.
+
+*Built in slice M6.0 (2026-10-22; ADR-020 "Implementation notes (M6.0)"):* the types H9 hands over — `TxFamily`, its delta and slots under two leaf locks, and
+`FrozenRedo` and `FrozenReads`, which hold their oops as `AtomicU64` words that `trace` relocates in
+place through `&self` — and `mt-heap`'s debug assertion that a label is open on one worker at a time
+(ADR-020 A.5), which the detachment before a hand-over keeps true. No hand-over happens before
+WS-F4.1.
+
 ## Open questions
 
 - Whether the authority probe can be hoisted out of loops over one owned object before static

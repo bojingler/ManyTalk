@@ -1169,6 +1169,7 @@ fn lease_to_a_spawned_process(stress: Option<u32>) {
     }];
     s.interp
         .validate_borrows(&owner.authority, &mut requests)
+        .verdict
         .unwrap();
     let mut reservation = ledger
         .reserve(Plan {
@@ -1366,7 +1367,10 @@ fn lent_range(stress: Option<u32>) {
         parent: None,
         manager: false,
     }];
-    s.interp.validate_borrows(&issuer, &mut requests).unwrap();
+    s.interp
+        .validate_borrows(&issuer, &mut requests)
+        .verdict
+        .unwrap();
     let ledger = Arc::clone(&s.interp.ledger);
     let mut reservation = ledger
         .reserve(Plan {
@@ -1517,7 +1521,10 @@ fn shared_storage_lent(stress: Option<u32>) {
         .sched
         .with_process(owner_pid, |p| p.authority.clone())
         .unwrap();
-    s.interp.validate_borrows(&issuer, &mut requests).unwrap();
+    s.interp
+        .validate_borrows(&issuer, &mut requests)
+        .verdict
+        .unwrap();
     let ledger = Arc::clone(&s.interp.ledger);
     let mut reservation = ledger
         .reserve(Plan {
@@ -2149,7 +2156,10 @@ fn lent_across_workers(stress: Option<u32>) {
             }
         })
         .collect();
-    s.interp.validate_borrows(&issuer, &mut requests).unwrap();
+    s.interp
+        .validate_borrows(&issuer, &mut requests)
+        .verdict
+        .unwrap();
     let ledger = Arc::clone(&s.interp.ledger);
     let mut reservation = ledger
         .reserve(Plan {

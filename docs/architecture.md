@@ -936,6 +936,19 @@ the closed-children paragraph below, and the paragraph above's `Granted(lease)` 
 transaction-local grants, which ADR-020 I.3 drops for shared storage — ADR-020 is the newer
 proposal.
 
+*Slice M6.0 (2026-10-22)* put ADR-020 A's vocabulary in the tree, and nothing behaves differently:
+the attempt record's layers, member link, operation, root and witness log (`mt_process::attempt`);
+the family's types (`mt_process::family`: `TxFamily`, `TxRoot`, `FrozenView`, `Delta`, `Slot`,
+`Contribution`); the layers' and members' boundary frames and the turn wait (`WaitReason::Turn`,
+`#turn`); `tm`'s layered-redo and view signatures, `Conflict::Doomed`, and the verdicts' deciders
+(`Decided`, `Decider`, `VerdictEntry`), computed and never consulted; `AuthorityContext.family`,
+`None` everywhere; the scope record's transactional fields; `#nestedEntry`; the `families` stubs;
+`--speculation-window`; and `Transaction atomicNested:`, which answers `atomic:` outside a
+transaction and still fails inside one. `mt-heap`'s part (A.5) is built: a chunk list per label, so
+a commit, a discard or a label's ranges walk the label's own chunks; a relabel stamp; a 128-word
+first chunk for a nested label; and a debug assertion that a label is open on one worker at a time.
+Round 1 builds the rest (ADR-020 S).
+
 Closed children (§20) are nested attempts sharing the family's entry cut. A parent-local acceptor
 loop establishes outcomes in logical order by validating each child's reads against accepted
 predecessors; invalid candidates are discarded and re-executed with the same `Process`; failures
