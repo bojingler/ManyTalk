@@ -1055,6 +1055,15 @@ of the attempt with its own label, marks, checkpoint and reservation, merged on 
 discarded allocation-free with its failure reconstructed in the enclosing attempt, the two
 ownership predicates and the quota marks of B.2 — and removed the skips of F-34.3-219 to 223, which
 pass under both executors but for 222's placement leg (WS-X2.1).
+Slice WS-F4.1 (2026-10-22) made `parallelCollect:`, `parallelDo:` and the reductions
+transaction-compatible (ADR-020 B.3–B.5, C.6, D, E, F.1, F.3, H, K.3–K.5; M6a). Inside a
+transaction their invocations are members of a family: they run one at a time, and the owner's
+acceptor establishes them in logical order. A success is merged, a failure or a cancellation
+discarded, an invalid member re-executed, and a doom retries the whole transaction. Nested
+operations work. `parallelCollectTransfer:` and task scopes are refused with §11.9.6's and
+§10.6's messages, and plans that install grants until WS-A10.2. The slice removed the skips of
+F-34.3-004, 043, 059 to 063, 065, 066, 102, 168, 169, 194 and C-6-005, which pass under both
+executors.
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 

@@ -66,7 +66,6 @@ ConformanceChildOutcomeTest >> testParentRecoveryAfterMixedChildOutcomes [
 	absent, and the non-resumable aggregate named input position 2 — position 1, 0-based — with
 	the cancellation retained (§8.9: failure with cancellation). Positions 2 and 3 never complete
 	before the decision, so the outcome is the same with members run ahead (M6b)."
-	self skip: 'needs WS-F4.1 (ADR-020 S)'.
 	cells := SharedStorage size: 4 initial: #untouched.
 	recovery := self newCell: #none.
 	outcome := Transaction atomic: [
@@ -102,7 +101,6 @@ ConformanceChildOutcomeTest >> testNestedCollectionsCommitWithTheOuterTransactio
 	write of grandchild 3 of member 2, which fails: its member handles the nested CollectionFailure,
 	so the failure discards that grandchild's write only — its siblings' writes, established before
 	it, stay — and the member and the transaction go on."
-	self skip: 'needs WS-F4.1 (ADR-020 S)'.
 	memberCells := SharedStorage size: 3 initial: #untouched.
 	grandCells := SharedStorage size: 9 initial: #untouched.
 	answers := Transaction atomic: [
@@ -125,7 +123,6 @@ ConformanceChildOutcomeTest >> testAnOuterAbortDiscardsNestedCollections [
 	child are also discarded'; ADR-020 H.6, D.4): the same nested collections, and then the outer
 	block signals an Error: the abort discards every member's and every grandchild's write, the
 	nested families' merged contributions included."
-	self skip: 'needs WS-F4.1 (ADR-020 S)'.
 	memberCells := SharedStorage size: 3 initial: #untouched.
 	grandCells := SharedStorage size: 9 initial: #untouched.
 	outcome := [ Transaction atomic: [

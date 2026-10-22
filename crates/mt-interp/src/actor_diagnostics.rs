@@ -152,14 +152,28 @@ fn wait_edge(
             }
             AccessDependency::Unknown => {}
         },
-        // A lease return is followed from WS-A6 on (ADR-018 J). A member waiting for its turn
-        // (ADR-020 K.5) is followed to the unestablished positions before it from WS-F4.1; no
-        // process waits on one before.
+        // ADR-020 K.5 (slice WS-F4.1): a member waiting for its turn is followed to the first
+        // unestablished position before it — runnable or waiting itself, so a cycle through
+        // `#turn` is an application cycle. In M6a every member runs as the head, whose
+        // predecessors are established: it waits for its owner's establishment, an edge the owner's
+        // own `#scope` edge already accounts for, and has none here.
+        WaitReason::Turn(scope) => {
+            let before = ledger
+                .with_scope(scope, |r| {
+                    let position = u32::try_from(pid.0.checked_sub(r.base_pid.0)?).ok()?;
+                    r.first_unestablished_before(position)
+                })
+                .flatten();
+            if let Some(member) = before {
+                edge.target_pid = Some(member);
+                edge.known = true;
+            }
+        }
+        // A lease return is followed from WS-A6 on (ADR-018 J).
         WaitReason::Lease(_)
         | WaitReason::Checkpoint(_)
         | WaitReason::Service(_)
-        | WaitReason::Sleep(_)
-        | WaitReason::Turn(_) => {}
+        | WaitReason::Sleep(_) => {}
     }
     edge
 }

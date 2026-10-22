@@ -1,0 +1,609 @@
+"parallelCollect:, parallelDo: and the reductions inside a transaction (spec §20.1–20.10, §16.7,
+§12.5, §4.22.9, §8.9; ADR-020 B.3–B.5, C.3, C.6, D, E, F.1, F.3, H, J.1, R.4; slice WS-F4.1): their
+invocations run as members of a family — closed children, each with an attempt record of its
+own in its own process, run one after another in M6a (every member the head: the window is
+zero) — and the transaction's owner establishes their outcomes in logical order, merging a
+success and discarding a failure or a cancellation, and folds the family into the transaction
+when the operation ends, so that nothing a member did is published before the outer commit.
+
+The legs: the answers, empty input and the serial order of the members; a later member reading
+an earlier one's established write (the family's delta), and the parent reading after the
+operation what its members wrote — a cell, an object of a shared region it allocated, written in
+place by the fold — and writing it again, the commit publishing the parent's later write; a
+member writing an object its predecessor allocated; a reduction's nodes established in
+left-to-right postorder; nested operations folded into their member; a member re-executed after
+its read went stale, with its name back at its entry value (ADR-020 K.2), and a doom — a stale
+retained read of the parent — retrying the whole transaction (the trigger of R.5); a member that
+re-executes itself, is doomed or is discarded with an atomicNested: layer open (T3.1's dropping
+paths, with WS-F4.1), which MANYTALK_GC_STRESS holds to leaving nothing behind; the three legs of
+E.5 — a failure with an accepted cancellation handled and committed with no second cancellation,
+an acceptance re-armed by a forced retry, and a failure with the cancellation handled and then an
+abort by another exception, the request delivered after it —; and the refusals that stay: a plan
+whose grants are transaction-local (WS-A10.2's). The callbacks are class-side methods, so that no
+block sent to a boundary operation captures the test case; a scripted transaction runs in a task
+named after its role, so that the test process stays free to write and release."
+Class {
+	#name : #TransactionalCollectionTest,
+	#superclass : #TestCase,
+	#category : 'Kernel-Tests'
+}
+
+{ #category : #notes }
+TransactionalCollectionTest class >> note: aString [
+	"Arrive at the checkpoint named aString: a note that survives every rollback, a member's
+	discard and a doom included."
+	Checkpoint reach: aString asSymbol
+]
+
+{ #category : #callbacks }
+TransactionalCollectionTest class >> nameAndNoteAt: anInteger [
+	"A member at logical position anInteger notes its process's name at its entry, then names
+	itself for its position (ADR-020 K.2)."
+	self note: 'entryName C' , anInteger printString , ' ' , Processor activeProcess name printString.
+	Processor activeProcess name: 'C' , anInteger printString
+]
+
+{ #category : #tasks }
+TransactionalCollectionTest class >> reexecutionReading: aCell log: aLog [
+	"In a task named 'ownerTC1': one member names itself, reads aCell and arrives at #c0ReadTC1,
+	where the script holds it while the test writes aCell; it answers what it read without reading
+	again, so its establishment finds the read stale and re-executes it. The task logs the
+	transaction's answer."
+	| answer |
+	Processor activeProcess name: 'ownerTC1'.
+	answer := Transaction atomic: [
+		(#(0) parallelCollect: [ :i | | seen |
+			TransactionalCollectionTest nameAndNoteAt: i.
+			seen := aCell at: 1.
+			Checkpoint reach: #c0ReadTC1.
+			seen ]) first ].
+	aLog at: 1 put: answer.
+	^ #done
+]
+
+{ #category : #tasks }
+TransactionalCollectionTest class >> doomBy: aTrigger log: aLog [
+	"In a task named 'ownerTC2': the transaction reads aTrigger before its operation; C0 is held
+	at #c0HeldTC2 while the test writes aTrigger; released, it reads aTrigger, whose version
+	exceeds its read version, so its extension finds the parent's retained read stale and dooms
+	the transaction (ADR-020 C.4, E.3; the trigger of R.5), which retries."
+	| answer |
+	Processor activeProcess name: 'ownerTC2'.
+	answer := Transaction atomic: [
+		TransactionalCollectionTest note: #attemptTC2.
+		aTrigger at: 1.
+		#(0 1) parallelCollect: [ :i |
+			TransactionalCollectionTest nameAndNoteAt: i.
+			i = 0 ifTrue: [ Checkpoint reach: #c0HeldTC2 ].
+			aTrigger at: 1 ] ].
+	aLog at: 1 put: (answer at: 1).
+	aLog at: 2 put: (answer at: 2).
+	^ #done
+]
+
+{ #category : #tasks }
+TransactionalCollectionTest class >> layerOpenReading: aCell trigger: aTrigger doomed: aBoolean log: aLog [
+	"In a task named 'ownerTC3': C0 reads aCell inside an atomicNested: layer and is held there at
+	#inLayerTC3 while the test writes aCell — or aTrigger, which the transaction read before its
+	operation, when aBoolean —; released, it reads it again inside the layer: its own read is stale
+	and it re-executes itself (E.1–E.2), or the parent's is and the transaction is doomed and
+	retries (E.3) — either way with the layer open, which goes with the member's record."
+	| answer |
+	Processor activeProcess name: 'ownerTC3'.
+	answer := Transaction atomic: [
+		TransactionalCollectionTest note: #attemptTC3.
+		aTrigger at: 1.
+		(#(0) parallelCollect: [ :i |
+			TransactionalCollectionTest nameAndNoteAt: i.
+			Transaction atomicNested: [ | fresh |
+				fresh := Array new: 64.
+				fresh at: 1 put: (aBoolean ifTrue: [ aTrigger at: 1 ] ifFalse: [ aCell at: 1 ]).
+				Checkpoint reach: #inLayerTC3.
+				aBoolean ifTrue: [ aTrigger at: 1 ] ifFalse: [ aCell at: 1 ] ] ]) first ].
+	aLog at: 1 put: answer.
+	^ #done
+]
+
+{ #category : #tasks }
+TransactionalCollectionTest class >> mergedLayerReading: aCell log: aLog [
+	"In a task named 'ownerTC4': C0 merges an atomicNested: layer that allocated and read aCell,
+	then is held at #mergedTC4 while the test writes aCell; its establishment finds the read stale,
+	and the owner discards its contribution — the merged layer's allocations with it — and
+	re-executes it."
+	| answer |
+	Processor activeProcess name: 'ownerTC4'.
+	answer := Transaction atomic: [
+		(#(0) parallelCollect: [ :i | | kept |
+			TransactionalCollectionTest nameAndNoteAt: i.
+			kept := Transaction atomicNested: [ (Array new: 32) at: 1 put: (aCell at: 1); yourself ].
+			Checkpoint reach: #mergedTC4.
+			kept first ]) first ].
+	aLog at: 1 put: answer.
+	^ #done
+]
+
+{ #category : #callbacks }
+TransactionalCollectionTest class >> failAt: anInteger [
+	"E.5's callback: C0 names itself and fails — the script holds its candidate failure at
+	#childCompleted —; C1 never starts in M6a, the failure's derived decision settling it
+	cancelled."
+	TransactionalCollectionTest nameAndNoteAt: anInteger.
+	anInteger = 0 ifTrue: [ Error signal: 'C0 fails' ].
+	^ anInteger
+]
+
+{ #category : #tasks }
+TransactionalCollectionTest class >> handledFailureWithCancellationIn: aRole conflict: aConflict out: anOut then: aBlock log: aLog [
+	"E.5's task (role aRole): inside Transaction atomic:, which reads aConflict and writes anOut — a
+	writing commit, validated —, a collection whose C0 fails and is held with its candidate failure
+	at #childCompleted while the test cancels the task, so that the join accepts the request as C
+	before the failure is established: the CollectionFailure, with the cancellation retained (§8.9),
+	is handled, aBlock runs — an abort or nothing — and the transaction
+	answers. The handler notes whether the failure retained the cancellation — a note survives an
+	abort —; the task logs the answer and then sends one more message, a cancellation point."
+	| answer |
+	Processor activeProcess name: aRole.
+	answer := Transaction atomic: [
+		TransactionalCollectionTest note: 'attempt ' , aRole.
+		aConflict at: 1.
+		anOut at: 1 put: #written.
+		[ #(0 1) parallelCollect: [ :i | TransactionalCollectionTest failAt: i ] ]
+			on: CollectionFailure
+			do: [ :failure |
+				TransactionalCollectionTest note: 'handled ' , aRole , ' ' , failure cancellation notNil printString.
+				aBlock value.
+				failure return: #handled ] ].
+	aLog at: 1 put: answer.
+	TransactionalCollectionTest note: 'after ' , aRole.
+	^ #done
+]
+
+{ #category : #notes }
+TransactionalCollectionTest >> trace [
+	"The checkpoint names passed since the test began or its script was installed, in pass order."
+	^ RuntimeDiagnostics checkpointTrace
+]
+
+{ #category : #notes }
+TransactionalCollectionTest >> arrivalsAt: aSymbol [
+	"How many times the checkpoint aSymbol was passed, by any process."
+	^ self trace count: [ :each | each == aSymbol ]
+]
+
+{ #category : #notes }
+TransactionalCollectionTest >> notesBeginningWith: aString [
+	"The passed checkpoint names that begin with aString, in pass order, as an Array."
+	^ (self trace select: [ :each | each beginsWith: aString ]) asArray
+]
+
+{ #category : #notes }
+TransactionalCollectionTest >> indexOf: aSymbol occurrence: anInteger [
+	"The position in the trace of the anInteger-th pass of aSymbol, or 0."
+	| var seen |
+	seen := 0.
+	self trace doWithIndex: [ :each :index |
+		each == aSymbol ifTrue: [
+			seen := seen + 1.
+			seen = anInteger ifTrue: [ ^ index ] ] ].
+	^ 0
+]
+
+{ #category : #'tests - admission' }
+TransactionalCollectionTest >> testTheOperationsAnswerAsOutsideATransaction [
+	"ADR-020 H.1, H.4 (§11.4, §11.6, §12.3–12.4): inside a transaction parallelCollect: answers its
+	results in input order, parallelDo: its receiver, a reduction its root's result — over an Array
+	or an Interval —, each invocation a member established by the owner (one #childEstablished per
+	position); empty input admits no family and answers as outside (§11.2)."
+	| answers |
+	answers := Transaction atomic: [
+		{ #(1 2 3) parallelCollect: [ :x | x * 10 ].
+		  #(1 2 3) parallelDo: [ :x | x ].
+		  #(1 2 3 4 5) parallelReduceFixed: [ :a :b | a + b ] initial: 100.
+		  (1 to: 4) parallelReduce: [ :a :b | a * b ] initial: 1.
+		  #() parallelCollect: [ :x | x ].
+		  #() parallelReduceFixed: [ :a :b | a + b ] initial: 7 } ].
+	self assert: #(10 20 30) equals: (answers at: 1) asArray.
+	self assert: #(1 2 3) equals: (answers at: 2).
+	self assert: 115 equals: (answers at: 3).
+	self assert: 24 equals: (answers at: 4).
+	self assert: #() equals: (answers at: 5) asArray.
+	self assert: 7 equals: (answers at: 6).
+	self assert: 3 + 3 + 5 + 4 equals: (self arrivalsAt: #childEstablished).
+	self assert: 0 equals: (self arrivalsAt: #childInvalidated)
+]
+
+{ #category : #'tests - admission' }
+TransactionalCollectionTest >> testMembersRunOneAfterAnotherInLogicalOrder [
+	"ADR-020 J.1, D.1, K.4 (M6a's window of zero): a member starts only once its predecessor is
+	established — the owner establishes, makes the next position ready and requests its driver —,
+	so every member runs as the head, in enumeration order, under either executor."
+	Transaction atomic: [
+		#(0 1 2) parallelDo: [ :i |
+			TransactionalCollectionTest note: 'start ' , i printString.
+			TransactionalCollectionTest note: 'end ' , i printString ] ].
+	#(0 1) do: [ :i |
+		| ended established started |
+		ended := self indexOf: ('end ' , i printString) asSymbol occurrence: 1.
+		established := self indexOf: #childEstablished occurrence: i + 1.
+		started := self indexOf: ('start ' , (i + 1) printString) asSymbol occurrence: 1.
+		self assert: (ended > 0 and: [ ended < established and: [ established < started ] ]) ]
+]
+
+{ #category : #'tests - views' }
+TransactionalCollectionTest >> testALaterMemberReadsItsPredecessorsEstablishedWrites [
+	"ADR-020 C.3 step 2 (§16.7.3: E_i = S ⊕ P ⊕ A_0 ⊕ … ⊕ A_{i-1}): each member reads the shared cell
+	its predecessors wrote, from the family's delta, after the parent's own write (P); nothing is
+	published before the outer commit, which publishes the last member's value."
+	| cell answers |
+	cell := SharedStorage size: 1 initial: 0.
+	answers := Transaction atomic: [
+		cell at: 1 put: 10.
+		#(1 2 3) parallelCollect: [ :i |
+			cell at: 1 put: (cell at: 1) + i.
+			cell at: 1 ] ].
+	self assert: #(11 13 16) equals: answers asArray.
+	self assert: 16 equals: (cell at: 1)
+]
+
+{ #category : #'tests - views' }
+TransactionalCollectionTest >> testTheParentReadsAndWritesWhatItsMembersWrote [
+	"ADR-020 C.6 (the fold; ADR-019 J.7, §16.3): after the operation the parent reads what its
+	members wrote — a shared cell, now in its redo buffer, and an object of a shared region the
+	parent allocated in the transaction, which the fold wrote in place, the object being the
+	parent's own — and writes the object again in place; the commit publishes the parent's later
+	write, so no redo entry of the family overwrote it."
+	| cell shared answer |
+	cell := SharedStorage size: 1 initial: 0.
+	shared := SharedRegion create.
+	answer := Transaction atomic: [ | object |
+		object := shared allocateDuring: [ Array with: #parent ].
+		cell at: 1 put: 5.
+		#(1 2) parallelDo: [ :i |
+			i = 1
+				ifTrue: [ object at: 1 put: #member ]
+				ifFalse: [ cell at: 1 put: (cell at: 1) * 2 ] ].
+		{ cell at: 1. object at: 1. object at: 1 put: #later. object } ].
+	self assert: 10 equals: (answer at: 1).
+	self assert: #member equals: (answer at: 2).
+	self assert: 10 equals: (cell at: 1).
+	RuntimeDiagnostics collectGarbage.
+	self assert: #later equals: ((answer at: 4) at: 1)
+]
+
+{ #category : #'tests - views' }
+TransactionalCollectionTest >> testAMemberWritesAnObjectItsPredecessorAllocated [
+	"ADR-020 D.4, C.6 (R.4): C0 allocates an object of a shared region — in its own chunks — and
+	stores it into a shared slot; its establishment relabels its chunks into the parent's label.
+	C1 reads the slot from the delta and writes the object, the parent's now, through its own redo
+	buffer; the fold writes it in place, and the commit publishes the slot."
+	| shared slot answer |
+	shared := SharedRegion create.
+	slot := shared allocateDuring: [ Array new: 1 ].
+	answer := Transaction atomic: [
+		#(0 1) parallelDo: [ :i |
+			i = 0
+				ifTrue: [ slot at: 1 put: (shared allocateDuring: [ Array with: #first ]) ]
+				ifFalse: [ (slot at: 1) at: 1 put: #second ] ].
+		(slot at: 1) at: 1 ].
+	self assert: #second equals: answer.
+	RuntimeDiagnostics collectGarbage.
+	self assert: #second equals: ((slot at: 1) at: 1)
+]
+
+{ #category : #'tests - views' }
+TransactionalCollectionTest >> testTheCounterexamplesBodyRunsItsCallbacksInEnumerationOrder [
+	"R-20.13.2-01's legs that need no plan grant (§20.13.2; ADR-020 I.2, J.1, R.2; the row completes
+	with WS-A10.2, whose transaction-local grants its disjoint plan needs): §20.13.2's body over two
+	slots of a shared region, without its plan — C0 reads slot 2, C1 writes 99 into it —, run inside
+	a transaction: C0 runs before C1 in enumeration order, each in a child transaction of its own,
+	so C0 reads the value from before the transaction, and the outer commit publishes C1's write."
+	| shared storage answers |
+	shared := SharedRegion create.
+	storage := shared allocateDuring: [ Array with: #first with: #second ].
+	answers := Transaction atomic: [
+		#(1 2) parallelCollect: [ :position |
+			TransactionalCollectionTest note: 'counterexample C' , (position - 1) printString.
+			position = 1
+				ifTrue: [ storage at: 2 ]
+				ifFalse: [
+					storage at: 2 put: 99.
+					#updated ] ] ].
+	self assert: #(#second #updated) equals: answers asArray.
+	self assert: 99 equals: (storage at: 2).
+	self
+		assert: #(#'counterexample C0' #'counterexample C1')
+		equals: (self notesBeginningWith: 'counterexample ')
+]
+
+{ #category : #'tests - views' }
+TransactionalCollectionTest >> testAReductionEstablishesItsNodesInPostorder [
+	"ADR-020 D.1, H.1 (§12.3, §12.5): a fixed tree's combining nodes are members established in
+	left-to-right postorder — over 0 and 1 2 3 4: (0+1), (2+3), (1+5), (6+4) —, each starting
+	once its predecessor in postorder is established, its operands with it."
+	| sum |
+	sum := Transaction atomic: [
+		#(1 2 3 4) parallelReduceFixed: [ :a :b |
+				TransactionalCollectionTest note: 'node ' , a printString , ' ' , b printString.
+				a + b ]
+			initial: 0 ].
+	self assert: 10 equals: sum.
+	self
+		assert: #(#'node 0 1' #'node 2 3' #'node 1 5' #'node 6 4')
+		equals: (self notesBeginningWith: 'node ').
+	self assert: 4 equals: (self arrivalsAt: #childEstablished)
+]
+
+{ #category : #'tests - nesting' }
+TransactionalCollectionTest >> testNestedOperationsFoldIntoTheirMember [
+	"ADR-020 H.6 (§4.22.9): a member admits operations of its own — a collection and a
+	reduction —, whose members' writes fold into the member, which reads them before it completes;
+	its establishment carries them to the outer family, and the outer commit publishes them."
+	| cells answers |
+	cells := SharedStorage size: 4 initial: 0.
+	answers := Transaction atomic: [
+		#(1 2) parallelCollect: [ :i |
+			#(1 2) parallelDo: [ :j | cells at: i - 1 * 2 + j put: i * 10 + j ].
+			(#(1 2) parallelReduceFixed: [ :a :b | a + b ] initial: (cells at: i - 1 * 2 + 1))
+				+ (cells at: i - 1 * 2 + 2) ] ].
+	self assert: #(26 46) equals: answers asArray.
+	self assert: #(11 12 21 22) equals: ((1 to: 4) collect: [ :k | cells at: k ]) asArray.
+	self assert: 10 equals: (self arrivalsAt: #childEstablished)
+]
+
+{ #category : #'tests - recovery' }
+TransactionalCollectionTest >> testAMemberReexecutesFromItsEntryState [
+	"ADR-020 D.2 item 1, E.1–E.2, K.2 (Companion §2.4): C0 names itself and reads a cell, and is
+	held while the test writes the cell; its establishment finds the read stale, the owner discards
+	its contribution (#childInvalidated) and C0 re-executes with the same Process: its name is back
+	at its entry value, it names itself again, reads the new value and is established."
+	| cell log script |
+	cell := SharedStorage size: 1 initial: 0.
+	log := SharedStorage size: 1 initial: nil.
+	script := ScheduleScript named: #memberReexecutesTC1.
+	script checkpoint: #c0ReadTC1 for: 'C0' occurrence: 1.
+	script checkpoint: #cellWrittenTC1.
+	script order: #cellWrittenTC1 before: #c0ReadTC1.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [ TransactionalCollectionTest reexecutionReading: cell log: log ].
+		Checkpoint await: #c0ReadTC1.
+		cell at: 1 put: 1.
+		Checkpoint reach: #cellWrittenTC1.
+		self assert: #done equals: task observation value ].
+	self assert: 1 equals: (log at: 1).
+	self assert: 1 equals: (self arrivalsAt: #childInvalidated).
+	self assert: #(#'entryName C0 nil' #'entryName C0 nil') equals: (self notesBeginningWith: 'entryName ').
+	self assert: 2 equals: (self arrivalsAt: #c0ReadTC1)
+]
+
+{ #category : #'tests - recovery' }
+TransactionalCollectionTest >> testAStaleRetainedReadRetriesTheWholeTransaction [
+	"ADR-020 C.4, E.3 (D35, question 1; R.5's trigger): the parent read a trigger before its
+	operation; C0 is held while the test writes the trigger, then reads it: its extension finds the
+	parent's retained read stale and dooms the transaction (#familyDoomed), every member stops, the
+	operation is abandoned and the whole outer attempt retries (#atomicRetrying), its second attempt
+	reading the new value."
+	| trigger log script |
+	trigger := SharedStorage size: 1 initial: 0.
+	log := SharedStorage size: 2 initial: nil.
+	script := ScheduleScript named: #staleRetainedReadTC2.
+	script checkpoint: #c0HeldTC2 for: 'C0' occurrence: 1.
+	script checkpoint: #triggerWrittenTC2.
+	script order: #triggerWrittenTC2 before: #c0HeldTC2.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [ TransactionalCollectionTest doomBy: trigger log: log ].
+		Checkpoint await: #c0HeldTC2.
+		trigger at: 1 put: 1.
+		Checkpoint reach: #triggerWrittenTC2.
+		self assert: #done equals: task observation value ].
+	self assert: #(1 1) equals: { log at: 1. log at: 2 }.
+	self assert: 2 equals: (self arrivalsAt: #attemptTC2).
+	self assert: 1 equals: (self arrivalsAt: #familyDoomed).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
+]
+
+{ #category : #'tests - recovery' }
+TransactionalCollectionTest >> testAMemberReexecutesItselfWithALayerOpen [
+	"ADR-020 E.1–E.2, F.5 (T3.1's dropping paths, with WS-F4.1): C0 reads a cell inside an
+	atomicNested: layer that allocated, and is held there while the test writes the cell; its next
+	read extends, finds its own read stale and the member re-executes itself — its record rolled
+	back with the layer open, the layer's chunks and reservation going with it — and answers the
+	new value."
+	| cell log script |
+	cell := SharedStorage size: 1 initial: 0.
+	log := SharedStorage size: 1 initial: nil.
+	script := ScheduleScript named: #reexecutionWithALayerTC3.
+	script checkpoint: #inLayerTC3 for: 'C0' occurrence: 1.
+	script checkpoint: #cellWrittenTC3.
+	script order: #cellWrittenTC3 before: #inLayerTC3.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [ TransactionalCollectionTest layerOpenReading: cell trigger: (SharedStorage size: 1 initial: 0) doomed: false log: log ].
+		Checkpoint await: #inLayerTC3.
+		cell at: 1 put: 1.
+		Checkpoint reach: #cellWrittenTC3.
+		self assert: #done equals: task observation value ].
+	RuntimeDiagnostics collectGarbage.
+	self assert: 1 equals: (log at: 1).
+	self assert: 2 equals: (self arrivalsAt: #inLayerTC3).
+	self assert: 2 equals: (self arrivalsAt: #nestedEntered).
+	self assert: 1 equals: (self arrivalsAt: #attemptTC3)
+]
+
+{ #category : #'tests - recovery' }
+TransactionalCollectionTest >> testADoomedMemberDropsItsOpenLayer [
+	"ADR-020 E.3, F.5 (T3.1's dropping paths, with WS-F4.1): C0 reads the trigger inside an
+	atomicNested: layer that allocated and is held there while the test writes the trigger; its
+	next read dooms the transaction with the layer open — the member abandons, its record and the
+	layer going with it — and the whole transaction retries."
+	| trigger log script |
+	trigger := SharedStorage size: 1 initial: 0.
+	log := SharedStorage size: 1 initial: nil.
+	script := ScheduleScript named: #doomWithALayerTC3.
+	script checkpoint: #inLayerTC3 for: 'C0' occurrence: 1.
+	script checkpoint: #triggerWrittenTC3.
+	script order: #triggerWrittenTC3 before: #inLayerTC3.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [ TransactionalCollectionTest layerOpenReading: (SharedStorage size: 1 initial: 0) trigger: trigger doomed: true log: log ].
+		Checkpoint await: #inLayerTC3.
+		trigger at: 1 put: 1.
+		Checkpoint reach: #triggerWrittenTC3.
+		self assert: #done equals: task observation value ].
+	RuntimeDiagnostics collectGarbage.
+	self assert: 1 equals: (log at: 1).
+	self assert: 2 equals: (self arrivalsAt: #attemptTC3).
+	self assert: 1 equals: (self arrivalsAt: #familyDoomed).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
+]
+
+{ #category : #'tests - recovery' }
+TransactionalCollectionTest >> testADiscardedContributionTakesItsMergedLayer [
+	"ADR-020 D.2 item 1, E.1, B.2 (T3.1's dropping paths, with WS-F4.1): C0 merges a layer that
+	allocated and read a cell, then is held while the test writes the cell; its establishment finds
+	the read stale and the owner discards its contribution — the merged layer's allocations, now
+	the member's, with it — and C0 re-executes and answers the new value."
+	| cell log script |
+	cell := SharedStorage size: 1 initial: 0.
+	log := SharedStorage size: 1 initial: nil.
+	script := ScheduleScript named: #discardWithAMergedLayerTC4.
+	script checkpoint: #mergedTC4 for: 'C0' occurrence: 1.
+	script checkpoint: #cellWrittenTC4.
+	script order: #cellWrittenTC4 before: #mergedTC4.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [ TransactionalCollectionTest mergedLayerReading: cell log: log ].
+		Checkpoint await: #mergedTC4.
+		cell at: 1 put: 1.
+		Checkpoint reach: #cellWrittenTC4.
+		self assert: #done equals: task observation value ].
+	RuntimeDiagnostics collectGarbage.
+	self assert: 1 equals: (log at: 1).
+	self assert: 1 equals: (self arrivalsAt: #childInvalidated).
+	self assert: 2 equals: (self arrivalsAt: #nestedMerged)
+]
+
+{ #category : #'tests - cancellation' }
+TransactionalCollectionTest >> testAFailureWithAnAcceptedCancellationIsHandledOnce [
+	"ADR-020 E.5's first leg (§8.9: C incorporated into F and handled is not delivered a second
+	time): C0 fails and is held with its candidate failure while the test cancels the
+	transaction's task; the operation's join accepts the request as C, consumes it and notes it in
+	the attempt. Released, C0's failure is established: the CollectionFailure retains the
+	cancellation, the handler recovers, the transaction commits — which drops the note —, and the
+	task goes on to its end, the request delivered once."
+	| conflict out log script |
+	conflict := SharedStorage size: 1 initial: 0.
+	out := SharedStorage size: 1 initial: nil.
+	log := SharedStorage size: 2 initial: nil.
+	script := ScheduleScript named: #cancellationHandledOnceTC5.
+	script checkpoint: #childCompleted for: 'C0' occurrence: 1.
+	script checkpoint: #cancelledTC5.
+	script order: #cancelledTC5 before: #childCompleted.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [
+			TransactionalCollectionTest
+				handledFailureWithCancellationIn: 'ownerTC5' conflict: conflict out: out then: [ nil ] log: log ].
+		Checkpoint await: #childCompleted.
+		task cancel.
+		[ (RuntimeDiagnostics processes anySatisfy: [ :row |
+			(row at: 2) = 'ownerTC5' and: [ (row at: 4) == #waiting and: [ (row at: 5) == #scope ] ] ]) ]
+			whileFalse: [ Processor yield ].
+		Checkpoint reach: #cancelledTC5.
+		self assert: #done equals: task observation value ].
+	self assert: #handled equals: (log at: 1).
+	self assert: 1 equals: (self arrivalsAt: #'handled ownerTC5 true').
+	self assert: #written equals: (out at: 1).
+	self assert: 1 equals: (self arrivalsAt: #'after ownerTC5')
+]
+
+{ #category : #'tests - cancellation' }
+TransactionalCollectionTest >> testAnAcceptanceIsReArmedByAForcedRetry [
+	"ADR-020 E.5's second leg (ADR-019 B.6): as the first, but the commit is held at
+	#atomicBeforeCommit while the test writes a cell the transaction read: the failed commit's
+	rollback re-arms the request the join consumed, and the retry point delivers it — the task ends
+	cancelled, no second attempt starts, nothing is committed."
+	| conflict out log script |
+	conflict := SharedStorage size: 1 initial: 0.
+	out := SharedStorage size: 1 initial: nil.
+	log := SharedStorage size: 2 initial: nil.
+	script := ScheduleScript named: #acceptanceReArmedTC6.
+	script checkpoint: #childCompleted for: 'C0' occurrence: 1.
+	script checkpoint: #cancelledTC6.
+	script order: #cancelledTC6 before: #childCompleted.
+	script checkpoint: #atomicBeforeCommit for: 'ownerTC6' occurrence: 1.
+	script checkpoint: #conflictWrittenTC6.
+	script order: #conflictWrittenTC6 before: #atomicBeforeCommit.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [
+			TransactionalCollectionTest
+				handledFailureWithCancellationIn: 'ownerTC6' conflict: conflict out: out then: [ nil ] log: log ].
+		Checkpoint await: #childCompleted.
+		task cancel.
+		[ (RuntimeDiagnostics processes anySatisfy: [ :row |
+			(row at: 2) = 'ownerTC6' and: [ (row at: 4) == #waiting and: [ (row at: 5) == #scope ] ] ]) ]
+			whileFalse: [ Processor yield ].
+		Checkpoint reach: #cancelledTC6.
+		Checkpoint await: #atomicBeforeCommit.
+		conflict at: 1 put: 1.
+		Checkpoint reach: #conflictWrittenTC6.
+		self assert: task observation awaitOutcome isCancelled ].
+	self assert: 1 equals: (self arrivalsAt: #'attempt ownerTC6').
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying).
+	self assert: 0 equals: (self arrivalsAt: #'after ownerTC6').
+	self assert: nil equals: (out at: 1)
+]
+
+{ #category : #'tests - cancellation' }
+TransactionalCollectionTest >> testARequestHandledThenAbortedIsDeliveredAfterTheAbort [
+	"ADR-020 E.5's third leg (§16.7.12, §20.10): as the first, but after recovering the handler
+	signals another Error, which escapes the transaction: the abort's rollback re-arms the request
+	the join consumed, so that it reaches the task at its next cancellation point outside the
+	transaction — before the reconstruction's own outcome, an unhandled Error, could end it: the
+	task ends cancelled, nothing committed."
+	| conflict out log script |
+	conflict := SharedStorage size: 1 initial: 0.
+	out := SharedStorage size: 1 initial: nil.
+	log := SharedStorage size: 2 initial: nil.
+	script := ScheduleScript named: #requestAfterAbortTC7.
+	script checkpoint: #childCompleted for: 'C0' occurrence: 1.
+	script checkpoint: #cancelledTC7.
+	script order: #cancelledTC7 before: #childCompleted.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [
+			TransactionalCollectionTest
+				handledFailureWithCancellationIn: 'ownerTC7' conflict: conflict out: out
+				then: [ Error signal: 'the recovery fails' ] log: log ].
+		Checkpoint await: #childCompleted.
+		task cancel.
+		[ (RuntimeDiagnostics processes anySatisfy: [ :row |
+			(row at: 2) = 'ownerTC7' and: [ (row at: 4) == #waiting and: [ (row at: 5) == #scope ] ] ]) ]
+			whileFalse: [ Processor yield ].
+		Checkpoint reach: #cancelledTC7.
+		self assert: task observation awaitOutcome isCancelled ].
+	self assert: 1 equals: (self arrivalsAt: #'attempt ownerTC7').
+	self assert: 0 equals: (self arrivalsAt: #'after ownerTC7').
+	self assert: 1 equals: (self arrivalsAt: #'handled ownerTC7 true').
+	self assert: nil equals: (out at: 1)
+]
+
+{ #category : #'tests - refusals' }
+TransactionalCollectionTest >> testAPlanThatLendsIsRefusedUntilItsGrantsArrive [
+	"ADR-020 H.2, I (slice WS-F4.1): inside a transaction a plan's requests become
+	transaction-local grants, which arrive with WS-A10.2 — until then such a plan is refused
+	before any effect, naming the slice —, while a plan of snapshots only is admitted."
+	| region data footprint answers |
+	region := OwnedRegion create.
+	data := region allocateDuring: [ Array new: 2 ].
+	footprint := region registerRangeOf: data from: 1 length: 2.
+	answers := Transaction atomic: [ | var count |
+		count := 0.
+		{ [ #(1) parallelCollect: [ :i | i ] under: (BorrowRequest readOnly: footprint) ]
+			on: TransactionEffectError do: [ :e | e return: e messageText ].
+		  #(1 2) parallelCollect: [ :i | count := count + i. count ] under: #(count) } ].
+	self assert: ((answers at: 1) includesSubstring: 'WS-A10.2').
+	self assert: #(1 2) equals: (answers at: 2) asArray
+]

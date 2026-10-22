@@ -8,6 +8,22 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-F4.1 (2026-10-22): `parallelCollect:`, `parallelDo:`, `parallelReduceFixed:initial:`
+  and `parallelReduce:initial:` inside a transaction (ADR-020 B.3–B.5, C.6, D, E, F.1, F.3, H,
+  K.3–K.5; M6a). Each invocation is a closed child transaction: a member of a family, with an
+  attempt record of its own that reads through the family's view. The members run one at a time,
+  and the owner's join establishes their outcomes in logical order:
+  - a success is merged into the transaction;
+  - a failure or a cancellation is discarded, its reads kept as its witness, and derives the
+    operation's cancellation;
+  - an invalid member re-executes with the same `Process`;
+  - a stale retained read dooms the transaction: the owner abandons the operation allocation-free
+    and retries the whole outer attempt.
+
+  A nested operation hangs its family under its member. New checkpoints: `#childCompleted`,
+  `#childEstablished`, `#childInvalidated` and `#familyDoomed`; `waitChains` gains the `#turn`
+  edge. The stage-6 rows F-34.3-004, 043, 059 to 063, 065, 066, 102, 168, 169, 194 and C-6-005
+  run, with `TransactionalCollectionTest` and an executor leg in `tx_families.rs`.
 - Slice WS-T3.1 (2026-10-22): `Transaction atomicNested:` inside a transaction (ADR-020 B.2, G):
   a layer merged on every valid exit and discarded, its failure reconstructed in the enclosing
   transaction; F-34.3-219 to 223 run, 222's placement leg waiting for WS-X2.1.
@@ -1481,6 +1497,13 @@ once 0.1.0 is cut at milestone M7.
 
 ### Changed
 
+- Inside a transaction, a parallel collection or reduction is no longer refused (slice WS-F4.1,
+  ADR-020 H.1): `TransactionTest >> testEffectsWithoutATransactionalVariantAreRefused` now expects
+  its results. `parallelCollectTransfer:`, its empty input included, and the task scopes stay
+  refused, with messages naming §11.9.6 and §10.6 (H.7).
+- `ConformanceMixedVersionProbe`'s writer moves its pair at most 16 times a round (slice WS-F4.1).
+  Unbounded, it starved the rounds it raced, so F-34.3-059's Rust companion never ended (ADR-019
+  B.9 promises no progress under indefinite contention).
 - ADR-019 is accepted as built, with the departures in its implementation notes and the
   amendments made at the merges, after the acceptance review of 2026-10-21 (roadmap decision
   D34). The commit clock stays one `GVC` ticked by writing commits. Thin LTO stays out of the

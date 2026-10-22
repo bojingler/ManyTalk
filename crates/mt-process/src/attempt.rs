@@ -53,8 +53,9 @@
 //! entry, so a layer's store into an object of an older label is logged in the layer's segment.
 //! [`QuotaCharges::charge`] coalesces only above the innermost layer's mark, so a discard credits
 //! back exactly the layer's charges ([`QuotaCharges::charges_above`]). A layer's unspent
-//! reservation becomes the spare of the layer enclosing it ([`Attempt::spare_slot`]). No family
-//! exists before WS-F4.1.
+//! reservation becomes the spare of the layer enclosing it ([`Attempt::spare_slot`]). Families
+//! exist since WS-F4.1: a member's record carries its [`MemberLink`], a parent's its family in
+//! [`Attempt::operation`], both the transaction's root.
 //!
 //! **Allocation-free rollback** (B.7, §27.6.8): everything a rollback calls here —
 //! [`UndoLog::entries`], [`EntryCheckpoint::restore_into`], [`QuotaCharges::charges`] and the
@@ -248,6 +249,14 @@ impl UndoLog {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.filter = [None; UNDO_FILTER_WAYS];
+    }
+
+    /// Appends `entries` — an established family member's undo log (ADR-020 D.4; slice WS-F4.1)
+    /// — after this log's, without consulting or changing the filter: replayed backwards, a
+    /// rollback of the parent undoes the member's writes before the parent's earlier ones. May
+    /// allocate to grow the log (an establishment is no rollback).
+    pub fn append(&mut self, entries: &[UndoEntry]) {
+        self.entries.extend_from_slice(entries);
     }
 
     /// Forgets every unit the filter remembers, keeping the entries (ADR-020 B.2): at every
@@ -577,6 +586,58 @@ impl Layer {
     }
 }
 
+/// The labels of an attempt record borrowed apart from its logs (ADR-020 C.6; slice WS-F4.1):
+/// the fold of a family into its parent's record writes D in place where the record owns the
+/// object — undo-logged unless the innermost label owns it — while a `tm::Tx` borrows the
+/// record's read set and redo buffer, so the two ownership predicates of [`Attempt::owns`] and
+/// [`Attempt::owns_innermost`] are asked here over the record's own label and its layers'.
+#[derive(Debug)]
+pub struct Labels<'a> {
+    id: AttemptId,
+    chunks: &'a mut ChunkRanges,
+    layers: &'a mut [Layer],
+}
+
+impl<'a> Labels<'a> {
+    /// The labels of the record whose id is `id`, own chunk ranges `chunks` and open layers
+    /// `layers` (the record's fields, destructured).
+    pub fn new(id: AttemptId, chunks: &'a mut ChunkRanges, layers: &'a mut [Layer]) -> Labels<'a> {
+        Labels { id, chunks, layers }
+    }
+
+    /// [`Attempt::owns`] over these labels.
+    pub fn owns(&mut self, heap: &Heap, oop: Oop) -> bool {
+        if !oop.is_reference() {
+            return false;
+        }
+        if !self.chunks.is_current(heap) {
+            self.chunks.refresh(heap, self.id);
+        }
+        self.chunks.contains(oop)
+            || self.layers.iter_mut().any(|layer| {
+                if !layer.chunks.is_current(heap) {
+                    layer.chunks.refresh(heap, layer.label);
+                }
+                layer.chunks.contains(oop)
+            })
+    }
+
+    /// [`Attempt::owns_innermost`] over these labels.
+    pub fn owns_innermost(&mut self, heap: &Heap, oop: Oop) -> bool {
+        if !oop.is_reference() {
+            return false;
+        }
+        let (chunks, label) = match self.layers.last_mut() {
+            Some(layer) => (&mut layer.chunks, layer.label),
+            None => (&mut *self.chunks, self.id),
+        };
+        if !chunks.is_current(heap) {
+            chunks.refresh(heap, label);
+        }
+        chunks.contains(oop)
+    }
+}
+
 /// How a family member runs (ADR-020 C.3; §16.7.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MemberMode {
@@ -589,7 +650,7 @@ pub enum MemberMode {
 
 /// The link of a family member's record to its family (ADR-020 A.2, B.3): the family, the
 /// member's position in the operation's logical order and the mode it runs in. Declared by slice
-/// M6.0; WS-F4.1 creates members.
+/// M6.0; members exist since WS-F4.1.
 #[derive(Clone)]
 pub struct MemberLink {
     /// The family (shared by the operation's members and held by the parent's
@@ -690,14 +751,16 @@ pub struct Attempt {
     pub marks: LayerMarks,
     /// The open `atomicNested:` layers, innermost last (ADR-020 A.2, B.2; WS-T3.1).
     pub layers: Vec<Layer>,
-    /// A family member's link to its family (ADR-020 B.3); `None` for an outer attempt, and
-    /// until WS-F4.1.
+    /// A family member's link to its family (ADR-020 B.3); `None` for an outer attempt (set since
+    /// WS-F4.1).
     pub member: Option<MemberLink>,
     /// The transaction-compatible operation the attempt is parked in, as the parent of its family
-    /// (ADR-020 C.2): the family is traced through it (M). `None` until WS-F4.1.
+    /// (ADR-020 C.2): the family is traced through it (M). `None` outside one (set since
+    /// WS-F4.1).
     pub operation: Option<Arc<TxFamily>>,
     /// The transaction's root, shared by its attempts once a family exists (ADR-020 A.2, E.3):
-    /// its age, its doom and the wait a doom met. `None` until WS-F4.1.
+    /// its age, its doom and the wait a doom met. `None` before the transaction's first family
+    /// (created since WS-F4.1).
     pub root: Option<Arc<TxRoot>>,
     /// The witness log beside the read set (ADR-020 D.3): a candidate's datums and every
     /// member's authority verdicts; empty until WS-A10.1 and WS-T4.2 record them.
@@ -706,8 +769,8 @@ pub struct Attempt {
     /// F.5), or `Oop::NULL`.
     pub nested_spare: Oop,
     /// Whether a join of the attempt consumed its owner's cancellation request (ADR-020 E.5):
-    /// tentative state, which every rollback but the cancellation's own re-arms. `false` until
-    /// WS-F4.1.
+    /// tentative state, which every rollback but the cancellation's own re-arms (set since
+    /// WS-F4.1).
     pub accepted_request: bool,
     /// A member's explicit returns of its transaction-local leases, due at its establishment
     /// (ADR-020 H.7). Empty until WS-A10.2.

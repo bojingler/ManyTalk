@@ -23,11 +23,12 @@
 //! records among them —, never through a member's link; the root's wait is traced with the
 //! transaction's outer attempt.
 //!
-//! **Slice M6.0 declares the types**, which nothing creates: WS-F4.1 builds the families, the
-//! acceptor and the members' lifecycle (`mt_interp::families`), WS-T4.1 the frozen view, the delta
-//! and the reads through them.
+//! **Slice M6.0 declared the types**; WS-T4.1 built the frozen view, the delta and the reads
+//! through them, and WS-F4.1 the families, the acceptor and the members' lifecycle
+//! (`mt_interp::families`): a family is created at a transactional admission, its root at the
+//! transaction's first, and doomed first writer wins ([`TxRoot::doom`]).
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 pub use mt_authority::tm::Delta;
@@ -68,6 +69,33 @@ impl TxRoot {
         self.doomed.load(Ordering::Acquire)
     }
 
+    /// Dooms the transaction (ADR-020 E.3; slice WS-F4.1): sets the flag every member polls at
+    /// its safepoints and, when the detector met a wait — another transaction's grant, an
+    /// ordinary grant through `awaitAt:`, a pending count (I.4, I.5) —, records it for the
+    /// outermost attempt's retry point, **first writer wins**: a later doom's wait does not
+    /// replace an earlier one's. Answers whether this call doomed it, so that one detector
+    /// arrives at `#familyDoomed` (P). Takes the wait's lock, a leaf lock.
+    pub fn doom(&self, wait: Option<RetryWait>) -> bool {
+        let mut slot = self.wait.lock().unwrap_or_else(PoisonError::into_inner);
+        let first = !self.doomed.swap(true, Ordering::AcqRel);
+        if slot.is_none()
+            && let Some(wait) = wait.filter(|w| *w != RetryWait::None)
+        {
+            *slot = Some(wait);
+        }
+        first
+    }
+
+    /// The wait a doom's detector met, taken for the outermost attempt's retry point (E.3):
+    /// `RetryWait::None` when none was met.
+    pub fn take_wait(&self) -> RetryWait {
+        self.wait
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .unwrap_or(RetryWait::None)
+    }
+
     /// Visits the oop the wait holds, if any (the world is stopped: nobody holds the lock).
     pub fn trace(&self, visitor: &mut dyn FnMut(&mut Oop)) {
         let mut wait = self.wait.lock().unwrap_or_else(PoisonError::into_inner);
@@ -80,7 +108,7 @@ impl TxRoot {
 /// The parent's view frozen into the family at admission (ADR-020 C.1–C.2; P and R_P): its redo
 /// buffer and its read set, read by the members without a lock while the parent waits in the
 /// operation's join, and given back when the operation ends (C.6). A parent that is itself a member
-/// contributes its own chain behind it (H.6), which WS-T4.1 and WS-F4.1 add.
+/// contributes its own chain behind it (H.6): [`TxFamily::outer`], since WS-F4.1.
 #[derive(Debug, Default)]
 pub struct FrozenView {
     /// The parent's shared writes, P.
@@ -113,6 +141,10 @@ pub enum MemberOutcome {
     Failed,
     /// It accepted a cancellation: established, its contribution is discarded.
     Cancelled,
+    /// Its read set or its witness passed its bound or could not grow (F.6; slice WS-F4.1): it
+    /// discarded its contribution and handed in an exhaustion in place of an outcome, which ends
+    /// the operation with an operation-level `ResourceExhausted` failure at its turn.
+    Exhausted,
 }
 
 /// A member's candidate outcome, handed into its slot with its record (ADR-020 B.4, D.1, D.4): the
@@ -181,7 +213,8 @@ impl Slot {
 /// scope record, the number of positions, the window of positions that may run ahead of the
 /// frontier (J.2), the family's read version, the frozen parent view, the delta under the delta
 /// lock, the slots under the slot lock, and one turn flag per position (J.3). Declared by slice
-/// M6.0; WS-F4.1 creates families at a transactional admission.
+/// M6.0; created since WS-F4.1 at a transactional admission, with its nested link, its code epoch,
+/// its frontier and the owner's held arrival.
 #[derive(Debug)]
 pub struct TxFamily {
     /// The transaction's root.
@@ -208,6 +241,24 @@ pub struct TxFamily {
     /// One turn flag per position: set by the owner when the frontier reaches a running
     /// candidate (J.3).
     pub turns: Box<[AtomicBool]>,
+    /// The family the parent belongs to when the parent is itself a member (H.6), with the
+    /// parent's position in it — the nested link [`FamilyTm::outer`] answers, behind which the
+    /// parent's view chain lies; `None` under an outer attempt (slice WS-F4.1).
+    ///
+    /// [`FamilyTm::outer`]: mt_authority::tm::FamilyTm::outer
+    pub outer: Option<(Arc<TxFamily>, u32)>,
+    /// The parent's code epoch at admission (ADR-019 B.10): every member's record starts with
+    /// it, and an establishment whose member's epoch is no longer the session's dooms the
+    /// transaction (D.2 item 4).
+    pub code_epoch: u64,
+    /// The frontier: the positions established so far (D.1), written by the owner only, after an
+    /// establishment's last step.
+    pub frontier: AtomicU32,
+    /// The owner's arrival a checkpoint's hold interrupted — `#childEstablished`,
+    /// `#childInvalidated` or `#familyDoomed`, by a code the acceptor gives them; 0 for none —,
+    /// re-arrived at first by the released join step (ADR-020 D.1, P: the join frame keeps no
+    /// phase, and a held arrival's pass is recorded at its re-arrival). Owner-only.
+    pub arrival: AtomicU8,
 }
 
 impl TxFamily {
@@ -237,6 +288,44 @@ impl TxFamily {
             delta: Mutex::new(Delta::new()),
             slots: Mutex::new((0..positions).map(|_| Slot::Unstarted).collect()),
             turns: (0..positions).map(|_| AtomicBool::new(false)).collect(),
+            outer: None,
+            code_epoch: 0,
+            frontier: AtomicU32::new(0),
+            arrival: AtomicU8::new(0),
+        }
+    }
+
+    /// This family nested in `outer` (ADR-020 H.6): its parent is the member at `position` of
+    /// `outer`, whose view chain lies behind this family's frozen view and whose extensions this
+    /// family's revalidate.
+    pub fn nested_in(self, outer: Arc<TxFamily>, position: u32) -> TxFamily {
+        TxFamily {
+            outer: Some((outer, position)),
+            ..self
+        }
+    }
+
+    /// This family under the parent's code epoch `code_epoch` (ADR-019 B.10; D.2 item 4).
+    pub fn with_code_epoch(self, code_epoch: u64) -> TxFamily {
+        TxFamily { code_epoch, ..self }
+    }
+
+    /// Whether the verdict decided by the grant held for `position` of the operation `scope`
+    /// precedes the member at `member` of this family in the transaction's logical order
+    /// (ADR-020 D.2 item 3, D.3): `position` precedes it in this family, or this family hangs
+    /// under a position of an enclosing family that `position` precedes there (H.6). A grant of a
+    /// nested family — settled inside a member before it completes — or of an unrelated
+    /// operation precedes nothing.
+    pub fn precedes(&self, scope: ScopeIdx, position: u32, member: u32) -> bool {
+        let (mut family, mut at) = (self, member);
+        loop {
+            if family.scope == scope {
+                return position < at;
+            }
+            match &family.outer {
+                Some((outer, parent)) => (family, at) = (&**outer, *parent),
+                None => return false,
+            }
         }
     }
 
@@ -262,8 +351,8 @@ impl TxFamily {
 /// The family's part of the TM (ADR-020 C.1–C.4, D.1; WS-T4.1): what a member's view
 /// (`tm::Tx::with_view` through `tm::ViewRef`) and the owner's acceptor
 /// (`tm::validate_contribution`, `tm::Delta::establish`) read of it. A nested family's link to the
-/// family its parent member belongs to (H.6) is WS-F4.1's to add; until then [`outer`] answers
-/// `None`, every family hanging under an outer attempt.
+/// family its parent member belongs to (H.6) is [`TxFamily::outer`], which [`outer`] answers
+/// (slice WS-F4.1): `None` for a family hanging under an outer attempt.
 ///
 /// [`outer`]: mt_authority::tm::FamilyTm::outer
 impl mt_authority::tm::FamilyTm for TxFamily {
@@ -284,7 +373,9 @@ impl mt_authority::tm::FamilyTm for TxFamily {
     }
 
     fn outer(&self) -> Option<&dyn mt_authority::tm::FamilyTm> {
-        None
+        self.outer
+            .as_ref()
+            .map(|(outer, _)| &**outer as &dyn mt_authority::tm::FamilyTm)
     }
 }
 

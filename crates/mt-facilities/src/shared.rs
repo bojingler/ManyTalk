@@ -333,10 +333,13 @@ fn mode_failed(
     fault: ModeFault,
 ) -> Out {
     match fault {
-        ModeFault::Conflict(_) => Ok(PrimResult::Control(interp.retry_attempt(
+        // ADR-020 E.1–E.3, F.6 (slice WS-F4.1): the conflict's kind decides a family member's
+        // recovery and an outer attempt's exhaustion.
+        ModeFault::Conflict(conflict) => Ok(PrimResult::Control(interp.retry_attempt_for(
             heap,
             process,
             RetryWait::None,
+            Some(conflict),
         ))),
         ModeFault::Cell(_) | ModeFault::Access(_) => fail(),
     }

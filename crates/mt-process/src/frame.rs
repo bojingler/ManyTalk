@@ -275,8 +275,8 @@ pub enum NativeKind {
     /// E.1–E.2; §20.1), below the corpus entry `SafeCallable >> privateCallback:`, marked
     /// [`Marker::AbortBoundary`] while the callback runs: it intercepts the member's crossing
     /// exception, hands its candidate outcome in, waits for its turn (`WaitReason::Turn`), and
-    /// re-executes the callback or settles. Declared by slice M6.0 and never pushed: no member
-    /// exists before WS-F4.1.
+    /// re-executes the callback or settles. Declared by slice M6.0; pushed since WS-F4.1 by a
+    /// member's materialisation (`mt_interp::families`).
     ChildBoundary {
         /// Where the member's invocation is.
         phase: ChildPhase,
@@ -327,6 +327,15 @@ pub enum ChildPhase {
     Reexecute,
     /// The member's outcome is established (or abandoned): it settles.
     Settling,
+    /// The transaction is doomed (E.3; slice WS-F4.1): the member's frames above the boundary are
+    /// gone without their cleanups, and it discards whatever it still holds — its record, or its
+    /// contribution if the owner has not discarded it in its slot — and settles abandoned. The
+    /// detector arrives at `#familyDoomed` first (P), with its process's name still the role
+    /// its execution gave it.
+    Abandoning {
+        /// Whether this member doomed the transaction: it arrives at `#familyDoomed`.
+        detector: bool,
+    },
 }
 
 /// The phase of a transaction's boundary frame (ADR-019 A.4, B.4–B.6).

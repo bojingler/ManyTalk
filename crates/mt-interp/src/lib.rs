@@ -106,6 +106,13 @@
 //!   the handler search stop at as at the attempt's boundary, and which merges the layer or
 //!   discards it, its failure reconstructed in the enclosing attempt ([`transactions`]); the
 //!   executor attaches the attempt's label and every open layer's in order.
+//! - **Families of closed children** (ADR-020 B.3–B.5, C.6, D, E, F.1, F.3, H, K.3–K.5; §20;
+//!   slice WS-F4.1, M6a): inside an attempt `collectionRun` and `reductionRun` admit a family
+//!   ([`families`]): members with records of their own under `ChildBoundary` frames, run one at a
+//!   time, hand their outcomes in and wait on `#turn`; the owner's join is the acceptor, which
+//!   establishes them in logical order, re-executes an invalid one, abandons a doomed
+//!   transaction's operation and retries the outer attempt, and folds the family into the parent.
+//!   The world keeps the live families for the drivers ([`World`]).
 //!
 //! # Hosts
 //!
@@ -448,6 +455,16 @@ pub struct World {
     /// family's frontier may run ahead as candidates. Set by the session before anything runs;
     /// 0 — M6a's serial readiness — until WS-F4.2 makes 16 the default and reads it.
     speculation_window: AtomicU32,
+    /// The families of the live transaction-compatible operations (ADR-020 C.2; slice WS-F4.1),
+    /// by operation: what a driver materialising a member reaches its family by, the family being
+    /// its parent's (`Attempt::operation`). Not traced while the parent's record holds the family
+    /// — a family is traced once, through its parent (M) —; a family whose parent's record went
+    /// before its members settled (the owner's fatal end, D.6) is **orphaned** here and traced
+    /// by the world until the operation's record is freed.
+    families: Mutex<HashMap<mt_core::ScopeIdx, (Arc<mt_process::family::TxFamily>, bool)>>,
+    /// How many families live: the lookups of a non-transactional operation's paths ask without
+    /// the lock.
+    family_count: AtomicUsize,
 }
 
 impl Default for World {
@@ -624,6 +641,8 @@ impl World {
             sequential_count: AtomicUsize::new(0),
             next_attempt: AtomicU64::new(mt_core::AttemptId::FIRST.0),
             speculation_window: AtomicU32::new(0),
+            families: Mutex::new(HashMap::new()),
+            family_count: AtomicUsize::new(0),
         };
         // Lazily initialised std locks are touched once here, never first inside a settlement.
         drop(lock(&world.outcomes));
@@ -633,6 +652,7 @@ impl World {
         drop(world.resized.read().unwrap_or_else(PoisonError::into_inner));
         drop(lock(&world.fault_scope));
         drop(lock(&world.sequential));
+        drop(lock(&world.families));
         world
     }
 
@@ -702,6 +722,61 @@ impl World {
         taken
     }
 
+    /// Records the family of the transaction-compatible operation `scope` at its admission
+    /// (ADR-020 H.2; slice WS-F4.1).
+    pub(crate) fn insert_family(
+        &self,
+        scope: mt_core::ScopeIdx,
+        family: Arc<mt_process::family::TxFamily>,
+    ) {
+        if lock(&self.families)
+            .insert(scope, (family, false))
+            .is_none()
+        {
+            self.family_count.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    /// The family of operation `scope`, if it is a live transaction-compatible one: one atomic
+    /// load while no family lives.
+    pub(crate) fn family(
+        &self,
+        scope: mt_core::ScopeIdx,
+    ) -> Option<Arc<mt_process::family::TxFamily>> {
+        if self.family_count.load(Ordering::Acquire) == 0 {
+            return None;
+        }
+        lock(&self.families)
+            .get(&scope)
+            .map(|(family, _)| Arc::clone(family))
+    }
+
+    /// Forgets the family of operation `scope` at its fold or its abandonment (ADR-020 C.6, E.3).
+    pub(crate) fn remove_family(
+        &self,
+        scope: mt_core::ScopeIdx,
+    ) -> Option<Arc<mt_process::family::TxFamily>> {
+        if self.family_count.load(Ordering::Acquire) == 0 {
+            return None;
+        }
+        let taken = lock(&self.families)
+            .remove(&scope)
+            .map(|(family, _)| family);
+        if taken.is_some() {
+            self.family_count.fetch_sub(1, Ordering::AcqRel);
+        }
+        taken
+    }
+
+    /// Orphans the family of operation `scope` (ADR-020 M; slice WS-F4.1): its parent's record
+    /// goes before its members have settled — the owner's fatal end, D.6 —, so the world traces
+    /// it from now on, until [`remove_family`](Self::remove_family).
+    pub(crate) fn orphan_family(&self, scope: mt_core::ScopeIdx) {
+        if let Some((_, orphaned)) = lock(&self.families).get_mut(&scope) {
+            *orphaned = true;
+        }
+    }
+
     /// Stashes the settlement of `pid` held at a checkpoint (ADR-011 C.3).
     pub(crate) fn stash_settlement(&self, pid: u64, pending: executor::PendingSettlement) {
         if lock(&self.pending_settlements)
@@ -737,6 +812,12 @@ impl World {
         }
         for lending in lock(&self.sequential).values_mut() {
             lending.request.trace(visitor);
+        }
+        // ADR-020 M: an orphaned family only — every other is traced through its parent's record.
+        for (family, orphaned) in lock(&self.families).values() {
+            if *orphaned {
+                family.trace(visitor);
+            }
         }
         // The weak tables themselves, not their entries (`WeakTable`).
         lock(&self.non_resumable).trace(visitor);

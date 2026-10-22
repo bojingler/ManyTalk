@@ -365,15 +365,29 @@ pub const fn backoff_yields(retries: u32) -> u8 {
 /// B.2; WS-T3.1), so a layer's shared write shadows the enclosing layers' entry for its location
 /// instead of overwriting it; outside layers the mark is 0 and a write replaces in place, as
 /// before layers existed.
-fn tx(attempt: &mut Attempt) -> Tx<'_> {
-    let layer = attempt.marks.redo;
-    Tx::new(
-        attempt.age,
-        &mut attempt.rv,
-        &mut attempt.reads,
-        &mut attempt.redo,
-    )
-    .in_layer(layer)
+///
+/// A family member's record reads through its family's view (ADR-020 C.3; slice WS-F4.1, through
+/// WS-T3's file): `Tx::with_view` over the link's family and mode — the head's reads consult the
+/// established predecessors' delta, a candidate's (M6b) do not —, so its own redo answers first,
+/// then the family's parts, then the base, and its extensions revalidate the retained reads.
+pub(crate) fn tx(attempt: &mut Attempt) -> Tx<'_> {
+    let Attempt {
+        age,
+        rv,
+        reads,
+        redo,
+        marks,
+        member,
+        ..
+    } = attempt;
+    let tx = Tx::new(*age, rv, reads, redo).in_layer(marks.redo);
+    match member {
+        None => tx,
+        Some(link) => tx.with_view(mt_authority::tm::ViewRef {
+            family: &*link.family,
+            head: link.mode == mt_process::MemberMode::Head,
+        }),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -480,7 +494,7 @@ fn restore_byte_unit(heap: &Heap, object: Oop, unit: usize, word: u64) {
 /// Replays `entries` backwards with trusted stores (ADR-019 C.2, C.3, B.7): the whole undo log at
 /// an attempt's rollback, a layer's segment at its discard (ADR-020 B.2), so the oldest contents
 /// of a unit logged twice come back last. Allocation-free.
-fn replay_undo(heap: &Heap, entries: &[UndoEntry]) {
+pub(crate) fn replay_undo(heap: &Heap, entries: &[UndoEntry]) {
     for entry in entries.iter().rev() {
         match (entry.location, entry.old) {
             (Location::Slot { object, slot }, Undone::Oop(old)) => heap.set_slot(object, slot, old),
@@ -505,7 +519,7 @@ fn replay_undo(heap: &Heap, entries: &[UndoEntry]) {
 
 /// The contents of `location` a rollback restores (C.2): a pointer slot's reference, the 64-bit
 /// unit of a byte or word object, a cell's value.
-fn old_contents(heap: &Heap, location: Location) -> Undone {
+pub(crate) fn old_contents(heap: &Heap, location: Location) -> Undone {
     match location {
         Location::Slot { object, slot } => match heap.format(object) {
             Format::Bytes => Undone::Word(byte_unit(heap, object, slot)),
@@ -1451,7 +1465,11 @@ impl Interpreter {
     /// cleanups ran tentatively: the attempt rolls back and the cancellation goes on below it,
     /// where the outer cleanups and handlers meet the restored state.
     fn abort_cancelled(&mut self, heap: &mut Heap, process: &mut Process, _index: usize) -> Step {
-        if process.attempt.is_some() {
+        if let Some(attempt) = process.attempt.as_deref_mut() {
+            // ADR-020 E.5 (slice WS-F4.1): the cancellation itself leaves the transaction through
+            // §8.7 — the delivery has happened —, so a request a join of the attempt consumed is
+            // not re-armed by this rollback.
+            attempt.accepted_request = false;
             self.rollback_attempt(heap, process);
         }
         // After the rollback, which the record's absence records (P).
@@ -1541,6 +1559,48 @@ impl Interpreter {
         switched(self.signal_existing(heap, process, failure, FaultCompletion::PushValue))
     }
 
+    /// ADR-020 F.6's outer attempt under a witness exhaustion (slice WS-F4.1, with WS-X2.1): its
+    /// read set — its layers' included — could not grow at one of its own reads or at a fold, so
+    /// it aborts **without retrying**, a retry meeting the same bound: every frame above its
+    /// boundary goes without its cleanups, as an internal retry drops them (§16.5), the attempt
+    /// rolls back — nothing it did is published —, and its boundary delivers the reservation as a
+    /// minimal failure (`#applicationExhaustion`, detail omitted) outside the transaction, signalled
+    /// at the `atomic:` send (ADR-019 L.7, §27.6.4). A call outside an attempt is a fatal layout
+    /// error.
+    fn abort_exhausted(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
+        let Some(hooks) = self.tx_hooks else {
+            return Step::Error(VmError::Layout(
+                "an abort boundary without transaction hooks (ADR-019 A.6: mt_tx::install)",
+            ));
+        };
+        let Some(index) = process
+            .attempt
+            .as_ref()
+            .and_then(|attempt| process.live_index(attempt.boundary))
+        else {
+            return Step::Error(VmError::Layout(
+                "a witness exhaustion outside an attempt (ADR-020 F.6)",
+            ));
+        };
+        process.drop_frames_above(index);
+        let operand_base = process.frames[index].operand_base();
+        process.stack.truncate(operand_base);
+        self.rollback_attempt(heap, process);
+        pop_frame(process);
+        let minimal = MinimalFailure::new(mt_ledger::Reason::ApplicationExhaustion, process.pid)
+            .with_flag(mt_ledger::flags::DETAIL_OMITTED);
+        let reserved = process.reserved_failure;
+        let failure =
+            match (hooks.reconstruct)(self, heap, process, Export::Minimal(minimal), reserved) {
+                Ok(failure) => failure,
+                Err(e) => return Step::Error(e),
+            };
+        if failure == process.reserved_failure {
+            process.reserved_failure = Oop::NULL;
+        }
+        switched(self.signal_existing(heap, process, failure, FaultCompletion::PushValue))
+    }
+
     /// B.10's comparison at the commit (§28.3; WS-T1.3): whether the code-modification epoch is
     /// still the one the attempt began under, so that it publishes nothing it computed with code a
     /// change replaced. The site is the commit's own step, just before `Tx::commit` (WS-T1.2) —
@@ -1564,12 +1624,19 @@ impl Interpreter {
     /// worker only at a safepoint before an instruction, and an activation already running keeps
     /// the code it began with, so no new code and no rebound constant reaches a doomed attempt
     /// before it retries. `false` without a record.
+    ///
+    /// **A doomed transaction** (ADR-020 E.3; slice WS-F4.1) stops at the same places: every member
+    /// polls its transaction's root there — one load, `InAttempt` only, `None` for an attempt
+    /// without a family —, and `retry_attempt`'s member arm abandons it.
     #[inline]
     pub(crate) fn code_changed(&self, process: &Process) -> bool {
-        process
-            .attempt
-            .as_deref()
-            .is_some_and(|attempt| attempt.code_epoch != self.code_epoch())
+        process.attempt.as_deref().is_some_and(|attempt| {
+            attempt.code_epoch != self.code_epoch()
+                || attempt
+                    .root
+                    .as_deref()
+                    .is_some_and(mt_process::family::TxRoot::is_doomed)
+        })
     }
 
     /// B.5 step 3 (D.5): the attempt commits through TL2 — an empty redo buffer at its last `rv`
@@ -1676,6 +1743,13 @@ impl Interpreter {
         if process.object.is_reference() && !name.is_null() {
             heap.set_slot(process.object, process_object::NAME, name);
         }
+        // ADR-020 E.5 (slice WS-F4.1): a cancellation request a join of the attempt consumed as C
+        // is tentative state of the attempt; every rollback but the cancellation's own exit
+        // (`abort_cancelled`, which cleared the note) re-arms it, so that the retry point or the
+        // next cancellation point outside the transaction delivers it once.
+        if attempt.accepted_request {
+            process.cancel.rearm_request();
+        }
         // B.6 step 2 (ADR-019 F.3, slice WS-A9.3): the transaction-local grants return — the
         // executions that used them, the attempt's frames, are gone — waking their waiters,
         // before a reconstruction is signalled or the next attempt begins (§4.11.6, §4.16.5:
@@ -1732,6 +1806,10 @@ impl Interpreter {
         let Some(boundary) = process.attempt.as_ref().map(|a| a.boundary) else {
             return;
         };
+        // ADR-020 E.3, M (slice WS-F4.1): an owner that ends fatally while its family lives dooms
+        // the transaction, so that the members stop, discards the contributions handed in, and
+        // leaves the family to the world's tracing until the operation's record is freed (D.6).
+        self.orphan_family_at_fatal_end(heap, process);
         if let Some(i) = process.live_index(boundary) {
             process.drop_frames_above(i);
             pop_frame(process);
@@ -1760,8 +1838,11 @@ impl Interpreter {
             let attached = current
                 .and_then(|current| labels().position(|label| label == current))
                 .map_or(0, |k| k + 1);
+            // ADR-020 A.5: a family member's label, like a layer's, opens with a nested first
+            // chunk (slice WS-F4.1).
+            let member = attempt.member.is_some();
             for (k, label) in labels().enumerate().skip(attached) {
-                if k == 0 {
+                if k == 0 && !member {
                     heap.begin_attempt(worker, label);
                 } else {
                     heap.begin_nested_attempt(worker, label);
@@ -1841,6 +1922,38 @@ impl Interpreter {
         process: &mut Process,
         wait: RetryWait,
     ) -> Step {
+        self.retry_attempt_for(heap, process, wait, None)
+    }
+
+    /// [`retry_attempt`](Self::retry_attempt) for the conflict `conflict` the caller met, when it
+    /// knows it (ADR-020 E.1–E.3, F.6; slice WS-F4.1):
+    ///
+    /// - a **family member's** attempt never retries: `Interpreter::member_conflict` re-executes
+    ///   it after a read of its own went stale (E.1–E.2), abandons it when its transaction is
+    ///   doomed — a stale retained read (`Conflict::Doomed`), a code change, a wait on another
+    ///   transaction's or an ordinary grant (I.4) —, and hands an exhaustion in for
+    ///   `Conflict::Exhausted` (F.6);
+    /// - an outer attempt that meets a **witness exhaustion** (`Conflict::Exhausted`, F.6) aborts
+    ///   without retrying — a retry would meet the same bound — and its boundary delivers the
+    ///   reservation as a minimal failure outside the transaction (with WS-X2.1, which places it);
+    /// - every other conflict retries the attempt as B.6 says.
+    pub fn retry_attempt_for(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        wait: RetryWait,
+        conflict: Option<tm::Conflict>,
+    ) -> Step {
+        if process
+            .attempt
+            .as_deref()
+            .is_some_and(|attempt| attempt.member.is_some())
+        {
+            return self.member_conflict(heap, process, wait, conflict);
+        }
+        if conflict == Some(tm::Conflict::Exhausted) {
+            return self.abort_exhausted(heap, process);
+        }
         let Some((boundary, age, retries)) = process
             .attempt
             .as_ref()

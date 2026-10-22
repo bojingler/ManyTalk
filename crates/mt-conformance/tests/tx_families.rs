@@ -39,8 +39,13 @@
 //! a view no state explains, and no ordinary reader observes a member's or a fold's write before
 //! the outer commit or part of one after it; the final pair counts every committed transfer. The
 //! negative control reads the base without the view and must find violations. The fold's in-place
-//! application of D uses the real ownership predicate of ADR-019 J.7 over heap labels. The
-//! executor legs need members that the interpreter runs, and are WS-F4.1's.
+//! application of D uses the real ownership predicate of ADR-019 J.7 over heap labels.
+//!
+//! **The executor legs** (slice WS-F4.1): `executor_members_never_see_an_inconsistent_view` runs
+//! the same workload as a Smalltalk doit in a booted session ([`family_workload`]) — the members
+//! the interpreter's, materialised by drivers and established by the owner's acceptor — under
+//! three seeds of the reference executor and the parallel executor, and under collector stress
+//! with `MANYTALK_GC_STRESS`.
 //!
 //! The matrix has no row for these (they are exit tests, not §34.3 bullets), so they carry no
 //! `// conforms:` comment.
@@ -63,7 +68,8 @@ use mt_process::FrameRef;
 use mt_process::attempt::{Attempt, EntryCheckpoint, MemberLink, MemberMode};
 use mt_process::family::{Contribution, FrozenView, MemberOutcome, Slot, TxFamily, TxRoot};
 use tm_support::{
-    Body, Kind, Session, attempt, cell, int, orec_of, retry, run_threads, scaled, small, tx,
+    Body, ExecSession, Executors, Kind, Session, attempt, cell, int, orec_of, retry, run_threads,
+    scaled, small, tx,
 };
 
 /// The counters' cells: the ticker `z` and the parent's count `w`.
@@ -1375,4 +1381,139 @@ fn the_fold_writes_what_the_parent_owns_in_place_and_the_outer_commit_publishes_
         int(42),
         "kept with the committed chunks"
     );
+}
+
+/// The executors of the executor-level legs (slice WS-F4.1), as `tx_stress` has them: three seeds
+/// of the reference executor, which preempts processes between steps, and the parallel executor
+/// with four workers.
+const EXECUTORS: [Executors; 4] = [
+    Executors::Reference(1),
+    Executors::Reference(2),
+    Executors::Reference(3),
+    Executors::Parallel(4),
+];
+
+/// The family workload of the executor-level legs (slice WS-F4.1), [`program`]'s through the
+/// interpreter: `families` processes each run `rounds` transactions that read the ticker `z` and
+/// the count `w`, write `w + 1` and run a `parallelCollect:` of three members — position 0 moves
+/// `x` by `D`, position 1 moves `y` back by `D`, position 2 moves both by `E` —, each reading `x`,
+/// yielding and reading `y` and checking their sum against its entry state (`D` at position 1,
+/// which sees position 0's write in D; 0 otherwise), that it reads the parent's `w + 1` (P) and no
+/// `z` older than the parent's; after the fold the parent checks the pair and the answers. Every
+/// failed check signals an `Error` — from a member it fails the operation, which crosses the
+/// transaction — and counts. Meanwhile `transferers` processes commit `commits` transfers each
+/// between `x` and `y`, `readers` processes run `reads` read-only transactions each that read
+/// the pair across a yield and count a sum other than 0, and an ordinary ticker moves `z` `ticks`
+/// times; every writer is bounded, so the families commit once the contention ends (ADR-019 B.9
+/// promises no progress under indefinite contention). Answers `{ violations. x. y. w. z }`.
+fn family_workload(
+    families: u64,
+    rounds: u64,
+    transferers: u64,
+    commits: u64,
+    readers: u64,
+    reads: u64,
+    ticks: u64,
+) -> String {
+    format!(
+        "| cells families transferers readers ticker var violations | \
+         cells := SharedStorage size: 5 initial: 0. \
+         families := (1 to: {families}) collect: [ :f | \
+             [ | var count | count := 0. \
+               [ (cells at: 5) = 0 ] whileTrue: [ Processor yield ]. \
+               1 to: {rounds} do: [ :k | \
+                   [ Transaction atomic: [ | z w answers | \
+                       z := cells at: 3. w := cells at: 4. cells at: 4 put: w + 1. \
+                       answers := #(0 1 2) parallelCollect: [ :p | | x y | \
+                           x := cells at: 1. Processor yield. y := cells at: 2. \
+                           x + y = (p = 1 ifTrue: [ {D} ] ifFalse: [ 0 ]) \
+                               ifFalse: [ Error signal: 'a member saw a torn view' ]. \
+                           (cells at: 4) = (w + 1) \
+                               ifFalse: [ Error signal: 'a member missed its parent''s write' ]. \
+                           (cells at: 3) < z ifTrue: [ Error signal: 'a member saw z go back' ]. \
+                           p = 0 ifTrue: [ cells at: 1 put: x + {D} ]. \
+                           p = 1 ifTrue: [ cells at: 2 put: y - {D} ]. \
+                           p = 2 ifTrue: [ cells at: 1 put: x + {E}. cells at: 2 put: y - {E} ]. \
+                           p ]. \
+                       (cells at: 1) + (cells at: 2) = 0 \
+                           ifFalse: [ Error signal: 'the parent saw a torn fold' ]. \
+                       answers = #(0 1 2) \
+                           ifFalse: [ Error signal: 'the answers out of logical order' ] ] ] \
+                       on: Error do: [ :e | count := count + 1. e return: nil ] ]. \
+               count ] future ]. \
+         transferers := (1 to: {transferers}) collect: [ :t | \
+             [ [ (cells at: 5) = 0 ] whileTrue: [ Processor yield ]. \
+               1 to: {commits} do: [ :k | \
+                   Transaction atomic: [ \
+                       cells at: 1 put: (cells at: 1) + 1. cells at: 2 put: (cells at: 2) - 1 ]. \
+                   Processor yield ]. \
+               0 ] future ]. \
+         readers := (1 to: {readers}) collect: [ :r | \
+             [ | var count | count := 0. \
+               [ (cells at: 5) = 0 ] whileTrue: [ Processor yield ]. \
+               1 to: {reads} do: [ :k | \
+                   (Transaction atomic: [ | x | x := cells at: 1. Processor yield. x + (cells at: 2) ]) = 0 \
+                       ifFalse: [ count := count + 1 ] ]. \
+               count ] future ]. \
+         ticker := [ [ (cells at: 5) = 0 ] whileTrue: [ Processor yield ]. \
+             1 to: {ticks} do: [ :k | cells at: 3 put: (cells at: 3) + 1. Processor yield ]. \
+             0 ] future. \
+         cells at: 5 put: 1. \
+         violations := 0. \
+         families do: [ :each | violations := violations + each value ]. \
+         transferers do: [ :each | each value ]. \
+         readers do: [ :each | violations := violations + each value ]. \
+         ticker value. \
+         Array with: violations with: (cells at: 1) with: (cells at: 2) with: (cells at: 4) \
+             with: (cells at: 3)"
+    )
+}
+
+#[test]
+fn executor_members_never_see_an_inconsistent_view() {
+    // R.4's family opacity and strong isolation through the executor (ADR-020 C.3–C.7, D, E.1,
+    // E.3, H; slice WS-F4.1; §16.3, §16.7.2–16.7.4, §20.1, §20.3): the members are the
+    // interpreter's — materialised by drivers, their records begun at their boundaries, handed in
+    // and established by the owner's acceptor in logical order, re-executed or doomed with their
+    // transaction as their views go stale —, under three seeds of the reference executor and under
+    // the parallel executor (and under collector stress with `MANYTALK_GC_STRESS`). No member and
+    // no parent after its fold sees a view no state explains, no read-only transaction sees a
+    // family or a transfer in part, every family commits once with its answers in logical order,
+    // and the members ran as attempts of their own, some of them more than once.
+    let (families, rounds) = (2, scaled(3));
+    let (transferers, commits) = (2, scaled(10));
+    let (readers, reads) = (2, scaled(10));
+    let ticks = scaled(20);
+    let mut again = 0;
+    for executors in EXECUTORS {
+        let mut s = ExecSession::open(executors);
+        let mark = s.attempt_mark();
+        let seen = s.ints(&family_workload(
+            families,
+            rounds,
+            transferers,
+            commits,
+            readers,
+            reads,
+            ticks,
+        ));
+        let attempts = s.attempts_since(mark);
+        assert_eq!(seen[0], 0, "{executors:?}: a check failed: {seen:?}");
+        let x = (families * rounds) as i64 * (D + E) + (transferers * commits) as i64;
+        assert_eq!(
+            (seen[1], seen[2]),
+            (x, -x),
+            "{executors:?}: every transfer and every family committed once"
+        );
+        assert_eq!(seen[3], (families * rounds) as i64, "{executors:?}: w");
+        assert_eq!(seen[4], ticks as i64, "{executors:?}: z");
+        let transactions = families * rounds * (1 + POSITIONS as u64) + transferers * commits;
+        assert!(
+            attempts >= transactions + readers * reads,
+            "{executors:?}: the members ran as attempts of their own: {attempts}"
+        );
+        again += attempts - transactions - readers * reads;
+        eprintln!("{executors:?}: {attempts} attempts for {transactions} transactions");
+    }
+    assert!(again > 0, "retries, re-executions or dooms ran");
 }

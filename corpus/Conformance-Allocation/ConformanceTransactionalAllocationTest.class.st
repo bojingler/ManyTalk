@@ -341,7 +341,6 @@ ConformanceTransactionalAllocationTest >> testADescendantFailureDiscardsItsSubtr
 	The failed subtree's nodes, its merged descendants' included, are absent from the committed
 	tree and their counts from the shared counter, while its sibling #b1 and the other subtrees are
 	present, and the transaction commits."
-	self skip: 'needs WS-F4.1 (ADR-020 S)'.
 	region := OwnedRegion create.
 	counter := self newFlag.
 	tree := Transaction atomic: [
@@ -365,7 +364,6 @@ ConformanceTransactionalAllocationTest >> testAParentRetryDiscardsTheRecursiveGr
 	transaction that is held at #atomicBeforeCommit while the test writes a cell it read; the
 	commit fails and the retried transaction builds the tree again. Every node of the committed
 	tree is one the second attempt noted, none the first: the first attempt's graph went with it."
-	self skip: 'needs WS-F4.1 (ADR-020 S)'.
 	conflict := self newFlag.
 	out := self newFlag.
 	counter := self newFlag.
