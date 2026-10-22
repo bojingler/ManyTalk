@@ -834,12 +834,30 @@ fn the_actor_diagnostics_list_the_services_and_the_listener() {
     assert!(reply.contains("\"terminated\":"), "{reply}");
     assert!(reply.contains("\"reclaimed\":"), "{reply}");
     assert!(reply.contains("\"capacity\":4096"), "{reply}");
-    send_text(
-        &mut socket,
-        r#"{"id": 2, "op": "diag.waitChains", "args": {"limit": 10}}"#,
-    );
-    let reply = read_text(&mut socket);
-    assert!(reply.contains("\"id\":2"), "{reply}");
+    // The listener's turn parks on its next accept only after it has handed this connection to a
+    // connection task, which may answer before the turn is back in `accept`: ask until the
+    // listener's chain is listed (a chain that never appears still fails the test).
+    let mut seen = None;
+    for attempt in 0..50 {
+        send_text(
+            &mut socket,
+            &format!(
+                r#"{{"id": {}, "op": "diag.waitChains", "args": {{"limit": 10}}}}"#,
+                10 + attempt
+            ),
+        );
+        let reply = read_text(&mut socket);
+        assert!(
+            reply.contains(&format!("\"id\":{}", 10 + attempt)),
+            "{reply}"
+        );
+        if reply.contains("\"actor\":\"web server\"") {
+            seen = Some(reply);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let reply = seen.unwrap_or_else(|| panic!("the listener's wait chain never appeared"));
     assert!(reply.contains("\"cycles\":0"), "{reply}");
     assert!(reply.contains("\"cycle\":false"), "{reply}");
     assert!(reply.contains("\"actor\":\"web server\""), "{reply}");
