@@ -840,7 +840,11 @@ impl AccessQueues {
     /// registration in the storage's pending count goes with it. A queue that holds no ticket and
     /// no retry waiter any more is freed, its slot's generation advanced. Idempotent; allocates
     /// nothing.
-    pub fn leave(&mut self, queue: AccessWaitIdx, ticket: u64) -> (Option<Pid>, Option<AccessTicket>) {
+    pub fn leave(
+        &mut self,
+        queue: AccessWaitIdx,
+        ticket: u64,
+    ) -> (Option<Pid>, Option<AccessTicket>) {
         let index = queue.slot as usize;
         let Some(q) = self.get_mut(queue) else {
             return (None, None);
@@ -1010,8 +1014,7 @@ impl AccessQueues {
     /// The registrations of the pending count kept for `key` (ADR-020 I.5), in registration
     /// order; none while nobody waits.
     pub fn pending_registrations(&self, key: PendingKey) -> &[PendingRegistration] {
-        self.count(key)
-            .map_or(&[], |q| q.registrations.as_slice())
+        self.count(key).map_or(&[], |q| q.registrations.as_slice())
     }
 
     /// How many waiters the pending count kept for `key` holds (ADR-020 I.5).
@@ -1417,10 +1420,15 @@ mod tests {
         let waiting = t
             .register_pending_wait(key, Pid(20), AttemptId(5))
             .expect("an ordinary waiter holds every transaction back");
-        assert_eq!(t.register_pending_wait(key, Pid(20), AttemptId(5)), Some(waiting), "once");
+        assert_eq!(
+            t.register_pending_wait(key, Pid(20), AttemptId(5)),
+            Some(waiting),
+            "once"
+        );
         assert!(t.access_queues().is_count_waiter(waiting, Pid(20)));
         assert_eq!(
-            t.access_queues().first_blocking(waiting, Some(AttemptId(5))),
+            t.access_queues()
+                .first_blocking(waiting, Some(AttemptId(5))),
             Some(Pid(11))
         );
         let _zone = mt_core::NoAllocZone::enter();
@@ -1435,7 +1443,9 @@ mod tests {
         assert_eq!(released.cleared, None, "another ordinary waiter is left");
         assert!(t.access_queues().pending_external(a));
         let left = t.leave_access_queue(queue, t2);
-        let released = left.released.expect("the last local ticket's registration goes");
+        let released = left
+            .released
+            .expect("the last local ticket's registration goes");
         assert!(released.waiters.is_empty());
         assert_eq!(released.cleared, Some(a), "no ordinary waiter is left");
         assert!(!t.access_queues().pending_external(a));

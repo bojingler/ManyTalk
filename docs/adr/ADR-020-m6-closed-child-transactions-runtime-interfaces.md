@@ -2451,3 +2451,122 @@ the layer's entries and points the index back at the shadowed ones, allocation-f
 - **Costs.** `tx_costs`' empty transaction (1 007–1 025 ns against the base's 1 022 ns), shared
   write, `var` write and class-side `var` write rows are within 1.5 % of the base: medians of five
   runs, release builds alternating on a quiet machine.
+
+## Implementation notes (WS-A10.1: transaction-local grants that know their family, 2026-10-22)
+
+I.1, I.3, I.5, I.7 and D.3's verdict entries, on main b2c5b9e merged with 588b3f4 (WS-T4.1's first
+part). No layout version changes: the grant entry trades WS-A9.3's flag for `held_for`, and
+`GrantClass::TransactionLocal` carries the age where it carried the attempt.
+
+**I.1, the family in every verdict.**
+
+- A grant is `GrantClass::TransactionLocal(age)`, held by `Holder::Attempt(age)`.
+  `AuthorityContext::enter_transaction(age)` runs at `atomicRun`'s entry and at each next attempt,
+  `leave_transaction` at the commit and at every rollback; WS-F4.1 calls `enter_transaction` at a
+  member's start. A change of family flushes no cache: the family decides only which refusal a
+  context meets, never an admission, and no refusal is cached.
+- `Grant::locality(pid, family)` answers `Ordinary`, `Family` (the grant's age is the context's
+  family, or the context's pid holds it) or `External`. Every verdict path asks in D.3's order: all
+  grants; the ordinary ones alone, whose refusal is an independent reason; all but the family's,
+  whose refusal by another transaction's grant is `Coordinate`; else the family's `OwnershipError`
+  (`SharedVerdict::Family`, `Lent::Family`, a family `GrantRefusal` with `local` unset).
+- **Departure.** The harness's holder, its lease absent from its context (I.1), is an execution of
+  its own transaction: it meets its own grant as a sibling does, with `OwnershipError`, where
+  WS-A9.3's holder met an ordinary suspension. The tests put the lease into the holder's context, as
+  materialisation will, to show its admission.
+
+**D.3, deciders and entries.**
+
+- **Deciders.**
+  - `None`: region 0, values and the class rules.
+  - `Own`: the context's own authority (home, leases, fresh storage), and its missing authority.
+  - `Parent`: a lease an operation's pid block holds (span > 1), and a family grant without a
+    position.
+  - `Position { scope, position }`: a family grant held for a position. The position is
+    `Grant.held_for`, recorded by `AuthorityTables::set_grant_position`; WS-A10.2 calls it under
+    the acceptance's write lock.
+  - `External`: ordinary grants, other transactions' grants, a registration's validity, an
+    escrowed or discarded region, a shared region's openness and a pending count.
+  - The boundary checks answer `Own` for an admission, `External` for a violation another
+    execution's state decides (process- or actor-owned, escrowed, discarded, indeterminate), and
+    `None` for a structural one. A reference-free root answers `None` at the four entry points.
+- **Entries**, recorded at the checks D.3 lists:
+  - the barrier's slow path, through the access mode (`AccessMode::record_verdict`, an inlined
+    no-op for `Plain`): a miss, a refill, an uncached verdict, and a write's `validate_store_into`
+    under a lease as a `Boundary(Owner(domain))` entry;
+  - a primitive's resolution, `resolve_object_in`, which the twelve `resolve_object` call sites of
+    `mt-interp` and `mt-facilities` now reach through `local_grants::resolve_object_of`;
+  - `shared_verdict`, recorded by `mt-facilities`;
+  - `validate_borrows` at `establish_local_grant` (`validate_borrows_recorded`): one entry per
+    admitted request, or the refused request's.
+  - The cache-hit path records nothing and is unchanged, since the mode reaches only the cold miss
+    path. Only a record with a member link records (`local_grants::record_verdict`).
+- **Left to others.**
+  - Result validation's boundary entries are WS-F4.1's, the export's WS-X2.1's; both call
+    `record_verdict_of`.
+  - Plans inside attempts (WS-A10.2) call `validate_borrows_recorded`.
+  - The witness bound (`WITNESS_ENTRIES`, growth by `try_reserve`) is WS-T4's:
+    `WitnessLog::record_verdict` still grows without a bound.
+  - No `WitnessLog` body was missing.
+
+**I.3.** `set_storage_marks` marks an exclusive transaction-local grant's storage with
+`grant_exclusive_local`, and `return_lease` clears it with `return_exclusive_local`. The grant API,
+`install_grants_stopped` and `plans::install_requests` share the marking. `write_in` writes in
+place only a `Granted` cell (`cells::cell_granted`), so a transaction-local holder writes through
+TL2. `tx_grants.rs` moved to the local forms.
+
+**I.5, the pending count.**
+
+- A count is a queue of `QueueKey::Count(PendingKey)` in `AccessQueues`' slot table. It holds its
+  registrations (`PendingRegistration { pid, waiter }`), the waited grant's coverage, and the
+  transactions waiting at their retry point (`RetryWait::Pending`). The key is
+  `PendingKey::Storage` for a `SharedStorage` grant and `Footprint` otherwise; `PENDING_EXTERNAL`
+  mirrors a storage's ordinary registrations.
+- **Registration.**
+  - A parked bytecode, primitive, establishment or structural operation registers `Ordinary` with
+    its lease-queue wait (`register_local_wait`), and names the count in `Process.pending`.
+  - A storage's local ticket registers with the ticket.
+  - A doomed transaction registers `Transaction { age }` at its retry point.
+- **Release.**
+  - An ordinary waiter's registration is released by the re-executed access: `step_re_execute`
+    runs the instruction in the frame's own step (again on a refill), and a re-issued `Resend`
+    primitive releases it unless it registered anew (`after_reissue`).
+  - It is also released by a cancellation at the frame's safepoint, and by a fatal end
+    (`leave_access_waits`).
+  - A ticket's registration is released when the ticket leaves.
+- **Departure.** A doomed transaction's registration is released when the transaction ends, as its
+  boundary frame leaves the stack. I.5 releases it when the retried attempt's access or
+  establishment over the footprint has its verdict. A younger transaction may wait longer; the
+  access path pays nothing, and no registration outlives its transaction.
+- **The rule.** `pending_conflict(coverage, age)`: an ordinary registration holds back every
+  transaction, a transaction's registration every younger one, and no registration its own
+  transaction. **Departure:** a count holds back every transaction-local establishment whose
+  coverage overlaps the waited grant's, whatever its kind, because the waiter's operation is not
+  recorded.
+- **The sequential regrant rule**, `pending_regrant`, answers `Proceed`, `Doom(key)` or
+  `Wait(key)`. It is built in the tables for WS-F4.1 to call, and unit-tested.
+- The waiting forms inside an attempt (`awaitAt:`, `awaitAt:put:`) that meet another transaction's
+  grant now retry with `RetryWait::Lease` and register with their age, as `at:` and `at:put:` do
+  (I.4).
+
+**I.7.** `establish_local_grant` calls `flush_every_cache_in_round` inside its stop for a shared
+region's footprint, and flushes the parked caches otherwise.
+
+**Tests.**
+
+- `tx_grants.rs` gains four legs under both executors, the harness standing in for the members:
+  - the holder writes through TL2, a sibling meets `OwnershipError`, an external write
+    coordinates, and the return changes no version;
+  - age-ordered registration: an older transaction that waits on a younger one's grant performs at
+    the next return, a still younger grant held back;
+  - the shared epoch at `establish_local_grant`, with a writer whose cached shared verdict meets the
+    grant;
+  - a member record's witness, with an entry per check: an establishment admitted and one refused
+    (`External`), the family's `OwnershipError` by `Parent` and by `Position`, an external
+    suspension, an admission, and the barrier's refills.
+- Unit tests cover the family's verdicts, every decider, the counts' age order, the sequential
+  regrant rule and the barrier's hand-over to the mode.
+
+**Verification.** ⟨A10.1-VERIFICATION⟩
+
+**Costs.** ⟨A10.1-COSTS⟩

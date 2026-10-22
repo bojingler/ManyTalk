@@ -652,10 +652,10 @@ fn authorize_host_arguments(
     for i in 0..call.arity {
         let arg = call.arg(process, i);
         if arg.is_reference() && heap.format(arg) == Format::Bytes {
-            mt_authority::resolve_object(
-                &interp.authority,
-                &mut process.authority,
+            crate::local_grants::resolve_object_of(
+                interp,
                 heap,
+                process,
                 arg,
                 mt_authority::Access::Read,
             )?;

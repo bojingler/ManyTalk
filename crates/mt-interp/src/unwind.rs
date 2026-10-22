@@ -503,10 +503,10 @@ impl Interpreter {
         if records_context {
             // A store under a lease would put the signalling Context into the destination's
             // graph, which no store under a lease admits (ADR-018 B.4 step 5).
-            let resolution = mt_authority::resolve_object(
-                &self.authority,
-                &mut process.authority,
+            let resolution = crate::local_grants::resolve_object_of(
+                self,
                 heap,
+                process,
                 exception,
                 mt_authority::Access::Write,
             );

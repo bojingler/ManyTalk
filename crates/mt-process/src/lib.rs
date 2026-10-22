@@ -1909,13 +1909,13 @@ mod tests {
             "a turn holds no lease"
         );
         assert_eq!(p.cancel.mask_depth, 0);
-        // A footprint's pending count, waited for at a retry point, leaves nothing before WS-A10.1.
+        // A footprint's pending count, waited for at a retry point, leaves no retry registration:
+        // the boundary frame's drop leaves the count's wait (ADR-020 I.5; slice WS-A10.1).
+        let key = PendingKey::Footprint(mt_authority::FootprintId(4));
         p.push_native_fresh(
             NativeKind::AtomicBoundary {
                 phase: AtomicPhase::Retry {
-                    wait: RetryWait::Pending {
-                        key: PendingKey::Footprint(mt_authority::FootprintId(4)),
-                    },
+                    wait: RetryWait::Pending { key },
                     age: AttemptId(3),
                     retries: 1,
                     yields: Some(0),
@@ -1926,6 +1926,7 @@ mod tests {
         );
         p.drop_all_frames();
         assert!(recorded.1.lock().unwrap().is_empty());
+        assert_eq!(*recorded.4.lock().unwrap(), [(key, Pid(p.pid))]);
     }
 
     #[test]

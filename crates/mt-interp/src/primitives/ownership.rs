@@ -34,7 +34,7 @@
 use mt_authority::shared as cells;
 use mt_authority::{
     AccessFault, AuthorityContext, Coverage, FootprintId, FootprintKind, GrantRefusal,
-    GrantRequest, Principal, RegionId, RetryWaiters, Selection, SubdivisionId, resolve_object,
+    GrantRequest, Principal, RegionId, RetryWaiters, Selection, SubdivisionId,
 };
 use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes};
 use mt_core::{
@@ -1305,10 +1305,10 @@ pub fn basic_resize(
         return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
     }
     if tag.0 != IMAGE_SHARED_TAG
-        && let Err(f) = resolve_object(
-            &interp.authority,
-            &mut process.authority,
+        && let Err(f) = crate::local_grants::resolve_object_of(
+            interp,
             heap,
+            process,
             receiver,
             mt_authority::Access::Write,
         )

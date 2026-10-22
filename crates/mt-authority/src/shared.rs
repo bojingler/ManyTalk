@@ -873,8 +873,9 @@ pub fn return_exclusive(heap: &SharedHeap, storage: Oop, saved_version: u64) {
 /// redo buffer until the outer commit, and its reads are recorded TL2 reads. Every access path
 /// checks the verdict before it touches an orec (ADR-019 D.6), so an external access still
 /// coordinates and a sibling still meets `OwnershipError`. Unlike [`grant_exclusive`] it saves no
-/// version: nothing will be written in place. Declared by slice M6.0, which grants nothing
-/// transaction-locally over a storage; WS-A10.1 moves the grant forms (and `tx_grants`) to it.
+/// version: nothing will be written in place. Declared by slice M6.0; every transaction-local
+/// exclusive grant over a storage takes this form since WS-A10.1 (`mt-interp`'s
+/// `set_storage_marks`).
 pub fn grant_exclusive_local(heap: &SharedHeap, storage: Oop) {
     let _ = update_state(heap, storage, |w| w | so::EXCLUSIVE_ACTIVE);
 }
@@ -882,7 +883,7 @@ pub fn grant_exclusive_local(heap: &SharedHeap, storage: Oop) {
 /// A transaction-local exclusive grant's return (ADR-020 I.3): clears `EXCLUSIVE_ACTIVE` without
 /// a version change — nothing was written in place. Allocation-free, under the tables' write
 /// lock in the step that removes the grant, as [`return_exclusive`]. Declared by slice M6.0;
-/// WS-A10.1 uses it.
+/// every such return takes it since WS-A10.1 (`mt-interp`'s `return_lease`).
 pub fn return_exclusive_local(heap: &SharedHeap, storage: Oop) {
     let _ = update_state(heap, storage, |w| w & !so::EXCLUSIVE_ACTIVE);
 }

@@ -40,8 +40,10 @@
 //! parking it again ([`grant_local`]); the operations of other processes meet them:
 //!
 //! - `a_running_attempt_receives_transaction_local_grants_through_the_grant_api`: exclusive and
-//!   read-only grants, recorded in the attempt and the ledger (class, holder), the storage
-//!   marked; reads proceed under the read-only one; the commit returns both;
+//!   read-only grants, recorded in the attempt and the ledger (class and holder by the
+//!   transaction's age), the storage marked in the local form — the orecs left `Unlocked`
+//!   (ADR-020 I.3) —; reads proceed under the read-only one; the commit returns both without a
+//!   version change;
 //! - `an_ordinary_shared_write_waits_for_a_transaction_local_grant`: `at:put:` and `at:` under
 //!   an exclusive grant wait in the storage's FIFO as local tickets — no error, the storage
 //!   `PENDING_EXTERNAL`, an `#access` edge to the granting attempt's process in the diagnostics —
@@ -62,33 +64,58 @@
 //! - `an_independent_authority_change_is_caught_at_revalidation`: a write waiting for a
 //!   read-only transaction-local grant meets, when that returns, an ordinary read-only borrow
 //!   established meanwhile, and signals `AccessSuspended` then, not before, the cell unchanged;
-//! - `pending_external_stops_a_re_grant`: over a storage the waiting write's `PENDING_EXTERNAL`,
-//!   over a region the grant entry's flag, refuse another attempt's transaction-local grant as an
-//!   internal conflict; the refused attempt retries and waits at its retry point until the flag
-//!   clears, and its new grant follows the waiter's write;
+//! - `the_pending_count_stops_a_re_grant`: the waiting write's registration in the storage's
+//!   pending count, the waiting owner's in its footprint's (ADR-020 I.5, which replaced F.3's
+//!   flags), refuse another attempt's transaction-local grant as an internal conflict; the
+//!   refused attempt retries and waits at its retry point until the registration goes — after
+//!   the waiter's re-executed access —, and its new grant follows the waiter's write;
 //! - `an_attempts_retry_abort_and_cancellation_return_the_grant`: a code change retries the
 //!   holding attempt, an `Error` aborts it, a cancellation ends it; each rollback returns the
 //!   grant and the waiting write performs — while the retried attempt has not committed, while
 //!   the aborted holder still runs;
 //! - `another_attempt_meeting_a_transaction_local_grant_retries`: a write inside another
-//!   transaction retries and waits at its retry point for the grant's return, then commits.
+//!   transaction retries, registered with its age in the pending count, and waits at its retry
+//!   point for the grant's return, then commits.
+//!
+//! **Slice WS-A10.1: transaction-local grants that know their family** (ADR-020 I.1, I.3, I.5,
+//! I.7, D.3). The harness stands in for WS-F4.1's members where M6's machinery is not built yet:
+//! it puts a lease into a holder's context, an execution into a transaction's family
+//! (`AuthorityContext::enter_transaction`) and a member link on a record ([`make_member`]):
+//!
+//! - `the_holder_writes_through_its_redo_a_sibling_meets_ownership_error_and_an_external_write_waits`:
+//!   the holder's write and read go through TL2, nothing touched in place until the commit; a
+//!   sibling meets `OwnershipError`, an external write coordinates as a local ticket; the return
+//!   changes no version;
+//! - `a_transaction_waiting_on_younger_grants_performs_at_the_next_return`: the age-ordered
+//!   registration holds a younger transaction's compatible grant back, so the older
+//!   transaction performs at the next return;
+//! - `a_grant_over_a_shared_region_advances_the_shared_epoch`: I.7's flush, and a writer with a
+//!   cached shared verdict meeting the grant;
+//! - `a_closed_childs_witness_records_its_verdicts_with_their_deciders`: the entries of an
+//!   establishment (admitted, refused), of `SharedStorage` verdicts (the family's by the parent
+//!   and by a position, an external suspension, an admission) and of the barrier's refills.
 
 mod tm_support;
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mt_authority::shared as cells;
+use mt_authority::tm::{Decider, VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
 use mt_authority::{
-    AccessDependency, AuthorityContext, FootprintId, GrantRefusal, LocalConflict,
+    AccessDependency, AccessFault, AuthorityContext, FootprintId, GrantRefusal, LocalConflict,
     PendingRegistration, PendingWaiter,
 };
 use mt_core::layout::footprint_descriptor_object as fd;
 use mt_core::layout::shared_reference as sr;
 use mt_core::layout::shared_storage_object as so;
-use mt_core::{LeaseIdx, Oop, Pid};
+use mt_core::{AttemptId, LeaseIdx, Oop, Pid, ScopeIdx};
 use mt_interp::local_grants::LocalGrantRefusal;
 use mt_ledger::{GrantClass, Holder, LeaseKind};
-use mt_process::{FrameKind, NativeKind, PendingKey, ReExecuteWait, RetryWait, WaitReason};
+use mt_process::family::{FrozenView, TxFamily, TxRoot};
+use mt_process::{
+    FrameKind, MemberLink, MemberMode, NativeKind, PendingKey, ReExecuteWait, RetryWait, WaitReason,
+};
 use tm_support::{ExecSession, Executors, int, scaled, small};
 
 /// What the session's authority tables hold of the waiting forms: the live access queues, their
@@ -701,6 +728,90 @@ fn local_grants_of(s: &ExecSession, pid: Pid) -> Vec<LeaseIdx> {
         .unwrap_or_default()
 }
 
+/// The age of the transaction whose attempt the parked process `pid` runs (ADR-019 B.9: its
+/// first attempt's id), which its transaction-local grants carry (ADR-020 A.1).
+fn age_of(s: &ExecSession, pid: Pid) -> AttemptId {
+    s.interp
+        .sched
+        .with_process(pid, |p| p.attempt.as_ref().map(|a| a.age))
+        .flatten()
+        .expect("the process runs an attempt")
+}
+
+/// The orecs of the cells of `storage`, decoded (ADR-019 D.1).
+fn orecs_of(s: &ExecSession, storage: Oop) -> Vec<Option<cells::Orec>> {
+    let n = cells::cell_count(&s.heap, storage).expect("a storage");
+    (0..n)
+        .map(|i| cells::Orec::from_oop(s.heap.slot(storage, so::orec_slot(i))))
+        .collect()
+}
+
+/// Lets the session run until a process arrived at the checkpoint `name` (`Checkpoint reach:`
+/// records the arrival; every `Checkpoint await:` parks on the same wait, whatever its name),
+/// then until the process `pid`, which arrives there before it awaits its next checkpoint, is
+/// parked there.
+fn await_arrival(s: &mut ExecSession, pid: Pid, name: &str) {
+    s.eval(&format!("Checkpoint await: #{name}. 0"));
+    await_wait(s, pid, "checkpoint");
+}
+
+/// The pid of the process named `name` once it waits on `kind`: for a process that runs between
+/// its waits, which the parallel executor's diagnostics list without its name while a worker
+/// steps it.
+fn pid_waiting(s: &mut ExecSession, name: &str, kind: &str) -> Pid {
+    let answer = s.eval(&format!(
+        "[ RuntimeDiagnostics processes anySatisfy: [ :row | \
+            (row at: 2) = '{name}' and: [ (row at: 5) == #{kind} ] ] ] \
+            whileFalse: [ Processor yield ]. \
+         (RuntimeDiagnostics processes detect: [ :row | (row at: 2) = '{name}' ]) at: 1"
+    ));
+    Pid(small(answer) as u64)
+}
+
+/// Runs `f` on the process `pid`, parked in its slot — the harness standing in for M6's
+/// machinery, which WS-F4.1 builds: a member materialised with its family and its grants.
+fn with_parked<R>(s: &ExecSession, pid: Pid, f: impl FnOnce(&mut mt_process::Process) -> R) -> R {
+    s.interp
+        .sched
+        .with_process(pid, f)
+        .expect("the process waits in its slot")
+}
+
+/// Makes the attempt of the parked process `pid` a closed child's record, as WS-F4.1's members
+/// will be (ADR-020 A.2): the head at position 0 of a one-position family under a root of the
+/// attempt's own age, so that its verdicts go into its witness (D.3).
+fn make_member(s: &ExecSession, pid: Pid) {
+    let age = age_of(s, pid);
+    with_parked(s, pid, |p| {
+        let family = TxFamily::new(
+            Arc::new(TxRoot::new(age)),
+            age,
+            pid,
+            ScopeIdx::new(0, 0),
+            1,
+            1,
+            0,
+            FrozenView::new(),
+        );
+        let attempt = p.attempt.as_deref_mut().expect("an attempt");
+        attempt.member = Some(MemberLink {
+            family: Arc::new(family),
+            position: 0,
+            mode: MemberMode::Head,
+        });
+    });
+}
+
+/// The verdict entries the witness of the parked process `pid`'s attempt holds (ADR-020 D.3).
+fn verdicts_of(s: &ExecSession, pid: Pid) -> Vec<VerdictEntry> {
+    with_parked(s, pid, |p| {
+        p.attempt
+            .as_ref()
+            .map(|a| a.witness.verdicts().to_vec())
+            .unwrap_or_default()
+    })
+}
+
 /// The opening of the storage legs, its cells (8) answered: a manager task creates a storage of
 /// four cells, publishes its footprint (cell 1) and its read-write reference (cell 2) and waits
 /// at `#tlManagerGo`, parked, so that the harness reads its context — the storage's manager, the
@@ -790,17 +901,26 @@ fn start_writer(s: &mut ExecSession, pin: usize, name: &str, value: i64, k: usiz
 
 #[test]
 fn a_running_attempt_receives_transaction_local_grants_through_the_grant_api() {
-    // ADR-019 F.3 (the grant API: B.3 for one request): a running attempt receives an exclusive
-    // and a read-only `TransactionLocal` grant over two storages; each is recorded in the
-    // attempt's record and in the ledger — class `TransactionLocal(attempt)`, holder
-    // `Holder::Attempt`, the attempt's process its holder pid —, and the storages carry the
-    // marks (`EXCLUSIVE_ACTIVE` with `Granted` orecs; a read-only count). Reads proceed under the
-    // read-only grant (§4.15.5). The commit returns both before it locks anything (B.5 step 1):
-    // no lease lives afterwards and the marks are gone while the holder still runs — parked at
-    // `#tlHolderEnd`, so its settlement, which returns what its process holds, has not come.
+    // ADR-019 F.3 (the grant API: B.3 for one request); ADR-020 A.1, I.3 (slice WS-A10.1): a
+    // running attempt receives an exclusive and a read-only `TransactionLocal` grant over two
+    // storages; each is recorded in the attempt's record and in the ledger — class
+    // `TransactionLocal(age)`, holder `Holder::Attempt(age)`, the transaction's age, the attempt's
+    // process its holder pid —, and the storages carry the marks in their transaction-local form:
+    // `EXCLUSIVE_ACTIVE` with every orec left `Unlocked` at its version (lent storage keeps its
+    // class), a read-only count. Reads proceed under the read-only grant (§4.15.5). The commit
+    // returns both before it locks anything (B.5 step 1): no lease lives afterwards and the marks
+    // are gone, the versions unchanged, while the holder still runs — parked at `#tlHolderEnd`,
+    // so its settlement, which returns what its process holds, has not come.
     for executors in BOTH {
         let mut s = ExecSession::open(executors);
         let leg = open_storage_leg_then(&mut s, "#committed", "Checkpoint await: #tlHolderEnd");
+        let versions = orecs_of(&s, storage_in(&s, leg.pin, 1));
+        assert!(
+            versions
+                .iter()
+                .all(|o| matches!(o, Some(cells::Orec::Unlocked(_)))),
+            "{executors:?}: {versions:?}"
+        );
         // A second storage under a second manager: cell 4 its footprint, 5 its reference.
         let answer = s.eval_on(
             leg.pin,
@@ -837,12 +957,7 @@ fn a_running_attempt_receives_transaction_local_grants_through_the_grant_api() {
             [exclusive, read_only],
             "{executors:?}: recorded in the attempt"
         );
-        let attempt = s
-            .interp
-            .sched
-            .with_process(leg.holder, |p| p.attempt.as_ref().map(|a| a.id))
-            .flatten()
-            .expect("the holder runs its attempt");
+        let age = age_of(&s, leg.holder);
         for (lease, kind) in [
             (exclusive, LeaseKind::Exclusive),
             (read_only, LeaseKind::ReadOnly),
@@ -851,18 +966,29 @@ fn a_running_attempt_receives_transaction_local_grants_through_the_grant_api() {
             assert_eq!(
                 (info.class, info.holder, info.holder_pid, info.kind),
                 (
-                    GrantClass::TransactionLocal(attempt),
-                    Holder::Attempt(attempt),
+                    GrantClass::TransactionLocal(age),
+                    Holder::Attempt(age),
                     leg.holder,
                     kind
                 ),
                 "{executors:?}"
             );
         }
-        let (one, two) = (storage_in(&s, leg.pin, 1), storage_in(&s, leg.pin, 4));
-        assert_ne!(state_of(&s, one) & so::EXCLUSIVE_ACTIVE, 0, "{executors:?}");
+        // Read afresh at each use: an evaluation may collect, and the collector moves objects.
+        let one = |s: &ExecSession| storage_in(s, leg.pin, 1);
+        let two = |s: &ExecSession| storage_in(s, leg.pin, 4);
+        assert_ne!(
+            state_of(&s, one(&s)) & so::EXCLUSIVE_ACTIVE,
+            0,
+            "{executors:?}"
+        );
         assert_eq!(
-            state_of(&s, two) & so::READONLY_COUNT_MASK,
+            orecs_of(&s, one(&s)),
+            versions,
+            "{executors:?}: the orecs stay Unlocked at their versions (I.3)"
+        );
+        assert_eq!(
+            state_of(&s, two(&s)) & so::READONLY_COUNT_MASK,
             1,
             "{executors:?}"
         );
@@ -890,8 +1016,21 @@ fn a_running_attempt_receives_transaction_local_grants_through_the_grant_api() {
             None,
             "{executors:?}: returned by the commit"
         );
-        assert_eq!(state_of(&s, one), 0, "{executors:?}: the marks restored");
-        assert_eq!(state_of(&s, two), 0, "{executors:?}: the marks restored");
+        assert_eq!(
+            state_of(&s, one(&s)),
+            0,
+            "{executors:?}: the marks restored"
+        );
+        assert_eq!(
+            state_of(&s, two(&s)),
+            0,
+            "{executors:?}: the marks restored"
+        );
+        assert_eq!(
+            orecs_of(&s, one(&s)),
+            versions,
+            "{executors:?}: returned without a version change (I.3)"
+        );
         assert_eq!(all_registrations(&s), (0, 0, 0, 0), "{executors:?}");
         s.eval("Checkpoint reach: #tlHolderEnd. 0");
         s.interp.pinned().pop();
@@ -936,9 +1075,10 @@ fn an_ordinary_shared_write_waits_for_a_transaction_local_grant() {
             "{executors:?}: the read waits too, unperformed"
         );
         let reader = pid_named(&mut s, "tlReader");
-        let storage = storage_in(&s, leg.pin, 1);
+        // Read afresh at each use: an evaluation may collect, and the collector moves objects.
+        let storage = |s: &ExecSession| storage_in(s, leg.pin, 1);
         assert_ne!(
-            state_of(&s, storage) & so::PENDING_EXTERNAL,
+            state_of(&s, storage(&s)) & so::PENDING_EXTERNAL,
             0,
             "{executors:?}: the storage is pending external"
         );
@@ -980,13 +1120,13 @@ fn an_ordinary_shared_write_waits_for_a_transaction_local_grant() {
         );
         assert_eq!(s.interp.ledger.lease(lease), None, "{executors:?}");
         assert_eq!(
-            small(cells::read_cell(&s.heap, storage, 0).unwrap()),
+            small(cells::read_cell(&s.heap, storage(&s), 0).unwrap()),
             7,
             "{executors:?}"
         );
         await_no_registrations(&mut s);
         assert_eq!(
-            state_of(&s, storage) & so::PENDING_EXTERNAL,
+            state_of(&s, storage(&s)) & so::PENDING_EXTERNAL,
             0,
             "{executors:?}: no longer pending"
         );
@@ -1412,9 +1552,8 @@ fn a_cancelled_wait_leaves_the_operation_unperformed() {
             int(1),
             "{executors:?}: the waiting write ended cancelled"
         );
-        let storage = storage_in(&s, leg.pin, 1);
         assert_eq!(
-            state_of(&s, storage) & so::PENDING_EXTERNAL,
+            state_of(&s, storage_in(&s, leg.pin, 1)) & so::PENDING_EXTERNAL,
             0,
             "{executors:?}: the ticket left, the storage no longer pending"
         );
@@ -1426,7 +1565,7 @@ fn a_cancelled_wait_leaves_the_operation_unperformed() {
         s.eval("Checkpoint reach: #tlRelease. Checkpoint reach: #tlManagerGo. 0");
         await_set(&mut s, leg.pin, 2);
         assert_eq!(
-            small(cells::read_cell(&s.heap, storage, 0).unwrap()),
+            small(cells::read_cell(&s.heap, storage_in(&s, leg.pin, 1), 0).unwrap()),
             0,
             "{executors:?}: the cancelled write never happened"
         );
@@ -1503,7 +1642,8 @@ fn an_independent_authority_change_is_caught_at_revalidation() {
         .expect("the grant is accepted");
         start_writer(&mut s, leg.pin, "tlWriter", 7, 4);
         // The manager lends the storage read-only: cell 6 asks for it, cell 7 says it holds.
-        let storage = storage_in(&s, leg.pin, 1);
+        // Read afresh at each use: an evaluation may collect, and the collector moves objects.
+        let storage = |s: &ExecSession| storage_in(s, leg.pin, 1);
         cells::write_cell(
             &s.heap,
             storage_of(&s, s.interp.pinned_roots()[leg.pin]),
@@ -1514,7 +1654,7 @@ fn an_independent_authority_change_is_caught_at_revalidation() {
         s.eval("Checkpoint reach: #tlManagerGo. 0");
         await_set(&mut s, leg.pin, 6);
         assert_eq!(
-            state_of(&s, storage) & so::READONLY_COUNT_MASK,
+            state_of(&s, storage(&s)) & so::READONLY_COUNT_MASK,
             2,
             "{executors:?}: two read-only grants, one of each class"
         );
@@ -1539,7 +1679,7 @@ fn an_independent_authority_change_is_caught_at_revalidation() {
         .expect("the release is written");
         await_no_registrations(&mut s);
         let deadline = Instant::now() + Duration::from_secs(120);
-        while cells::has_grants(&s.heap, storage) {
+        while cells::has_grants(&s.heap, storage(&s)) {
             assert!(
                 Instant::now() < deadline,
                 "{executors:?}: the borrow never ended"
@@ -1547,7 +1687,7 @@ fn an_independent_authority_change_is_caught_at_revalidation() {
             s.eval("1 to: 50 do: [ :i | Processor yield ]. 0");
         }
         assert_eq!(
-            small(cells::read_cell(&s.heap, storage, 0).unwrap()),
+            small(cells::read_cell(&s.heap, storage(&s), 0).unwrap()),
             0,
             "{executors:?}: unchanged"
         );
@@ -1593,7 +1733,8 @@ fn the_pending_count_stops_a_re_grant() {
         assert_eq!(answer, int(0));
         let second = pid_named(&mut s, "tlSecond");
         await_wait(&mut s, second, "checkpoint");
-        let storage = storage_in(&s, leg.pin, 1);
+        // Read afresh at each use: an evaluation may collect, and the collector moves objects.
+        let storage = |s: &ExecSession| storage_in(s, leg.pin, 1);
         let refused = grant_local(
             &mut s,
             second,
@@ -1609,9 +1750,9 @@ fn the_pending_count_stops_a_re_grant() {
         else {
             panic!("{executors:?}: a pending storage refuses the re-grant: {refused:?}");
         };
-        assert_eq!(at, PendingKey::Storage(storage), "{executors:?}");
+        assert_eq!(at, PendingKey::Storage(storage(&s)), "{executors:?}");
         assert_eq!(
-            state_of(&s, storage) & so::READONLY_COUNT_MASK,
+            state_of(&s, storage(&s)) & so::READONLY_COUNT_MASK,
             1,
             "{executors:?}: nothing installed"
         );
@@ -1623,7 +1764,7 @@ fn the_pending_count_stops_a_re_grant() {
         assert_eq!(
             wait,
             RetryWait::Pending {
-                key: PendingKey::Storage(storage)
+                key: PendingKey::Storage(storage(&s))
             },
             "{executors:?}"
         );
@@ -1655,7 +1796,7 @@ fn the_pending_count_stops_a_re_grant() {
         );
         assert!(regranted.is_ok(), "{executors:?}: {regranted:?}");
         assert_eq!(
-            small(cells::read_cell(&s.heap, storage, 0).unwrap()),
+            small(cells::read_cell(&s.heap, storage(&s), 0).unwrap()),
             7,
             "{executors:?}: the re-grant followed the waiting write"
         );
@@ -1972,6 +2113,562 @@ fn another_attempt_meeting_a_transaction_local_grant_retries() {
             s.attempts_since(mark) >= 2,
             "{executors:?}: the other transaction retried"
         );
+        await_no_registrations(&mut s);
+        s.interp.pinned().pop();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Slice WS-A10.1: transaction-local grants that know their family (ADR-020 I.1, I.3, I.5, I.7,
+// D.3; spec stage 6)
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn the_holder_writes_through_its_redo_a_sibling_meets_ownership_error_and_an_external_write_waits()
+{
+    // ADR-020 I.1, I.3 (§20.13; §4.16.6): under a transaction-local exclusive grant the storage
+    // keeps its class — `EXCLUSIVE_ACTIVE`, every orec `Unlocked` at its version. The holder, its
+    // context carrying the lease as a materialised member's will (WS-F4.1), writes a cell and
+    // reads it back through TL2: the read answers the write, and the cell is unchanged and no
+    // orec touched until the commit. A sibling — another execution of the same transaction, its
+    // context's family the holder's age (set by the harness: F4.1's members' work) — meets
+    // `OwnershipError`, not `AccessSuspended`: within the transaction the accepted plan rules.
+    // An external ordinary write coordinates: it waits as a local ticket. The commit returns the
+    // grant without a version change before it writes the holder's cell back; the external write
+    // performs after the return; the cells nobody wrote keep their versions.
+    for executors in BOTH {
+        let mut s = ExecSession::open(executors);
+        let leg = open_storage_leg(
+            &mut s,
+            "[ :ref | ref at: 2 put: 9. \
+                [ :read | Checkpoint reach: #tlWrote. Checkpoint await: #tlWritten. read ] \
+                    value: (ref at: 2) ] \
+                value: (cells at: 2)",
+        );
+        let storage = |s: &ExecSession| storage_in(s, leg.pin, 1);
+        let versions = orecs_of(&s, storage(&s));
+        let lease = grant_local(
+            &mut s,
+            leg.holder,
+            Some(leg.manager),
+            LeaseKind::Exclusive,
+            leg.pin,
+            0,
+        )
+        .expect("the grant is accepted");
+        assert_ne!(
+            state_of(&s, storage(&s)) & so::EXCLUSIVE_ACTIVE,
+            0,
+            "{executors:?}"
+        );
+        assert_eq!(
+            orecs_of(&s, storage(&s)),
+            versions,
+            "{executors:?}: the orecs stay Unlocked"
+        );
+        let age = age_of(&s, leg.holder);
+        with_parked(&s, leg.holder, |p| p.authority.leases.push(lease));
+        // The sibling, inside an attempt of its own, which the harness puts in the holder's
+        // transaction.
+        let answer = s.eval_on(
+            leg.pin,
+            "| cells | cells := self. \
+             Task execute: [ Processor activeProcess name: 'tlSibling'. \
+                cells at: 5 put: (Transaction atomic: [ Checkpoint await: #tlSiblingGo. \
+                    [ (cells at: 2) at: 2 put: 7 ] \
+                        on: OwnershipError do: [ :e | e class name asSymbol ] ]) ]. 0",
+        );
+        assert_eq!(answer, int(0));
+        let sibling = pid_named(&mut s, "tlSibling");
+        await_wait(&mut s, sibling, "checkpoint");
+        with_parked(&s, sibling, |p| p.authority.enter_transaction(age));
+        s.eval("Checkpoint reach: #tlRelease. Checkpoint reach: #tlSiblingGo. 0");
+        let verdict = await_set(&mut s, leg.pin, 4);
+        assert!(
+            is_symbol(&s, verdict, "OwnershipError"),
+            "{executors:?}: the sibling meets OwnershipError"
+        );
+        await_arrival(&mut s, leg.holder, "tlWrote");
+        assert_eq!(
+            small(cells::read_cell(&s.heap, storage(&s), 1).unwrap()),
+            0,
+            "{executors:?}: the holder's write is tentative"
+        );
+        assert_eq!(
+            orecs_of(&s, storage(&s)),
+            versions,
+            "{executors:?}: no orec touched"
+        );
+        // An external ordinary write coordinates: a local ticket.
+        let writer = start_writer(&mut s, leg.pin, "tlWriter", 7, 4);
+        let Some(WaitReason::Access(queue)) = wait_of(&s, writer) else {
+            panic!("{executors:?}: the writer waits on #access");
+        };
+        {
+            let tables = s.interp.authority.read();
+            let tickets = tables.access_queues().tickets(queue);
+            assert_eq!(
+                tickets.iter().map(|t| (t.pid, t.local)).collect::<Vec<_>>(),
+                [(writer, true)],
+                "{executors:?}"
+            );
+        }
+        // The member's end takes the lease from its context (WS-F4.1); the commit returns it.
+        with_parked(&s, leg.holder, |p| {
+            p.authority.leases.retain(|&l| l != lease)
+        });
+        s.eval("Checkpoint reach: #tlWritten. Checkpoint reach: #tlManagerGo. 0");
+        assert_eq!(
+            small(await_set(&mut s, leg.pin, 2)),
+            9,
+            "{executors:?}: the holder read its own write"
+        );
+        assert_eq!(
+            small(await_set(&mut s, leg.pin, 3)),
+            7,
+            "{executors:?}: the external write performed"
+        );
+        assert_eq!(s.interp.ledger.lease(lease), None, "{executors:?}");
+        assert_eq!(small(cells::read_cell(&s.heap, storage(&s), 0).unwrap()), 7);
+        assert_eq!(
+            small(cells::read_cell(&s.heap, storage(&s), 1).unwrap()),
+            9,
+            "{executors:?}: committed"
+        );
+        assert_eq!(
+            orecs_of(&s, storage(&s))[2..],
+            versions[2..],
+            "{executors:?}: the return changed no version"
+        );
+        await_no_registrations(&mut s);
+        s.interp.pinned().pop();
+    }
+}
+
+#[test]
+fn a_transaction_waiting_on_younger_grants_performs_at_the_next_return() {
+    // ADR-020 I.5 (§4.16.6 "Progress"; ADR-019 B.9, older wins): a transaction whose write meets
+    // a younger transaction's read-only transaction-local grant retries and registers with its
+    // age in the storage's pending count. A still younger transaction's read-only grant over the
+    // storage — compatible by mode, so that without the count the younger grants could take
+    // turns for ever — is refused by the count as an internal conflict (`LocalConflict::Pending`),
+    // installing nothing, and its attempt waits at its retry point among the count's waiters
+    // (`RetryWait::Pending`, behind the older transaction). At the next return the older
+    // transaction writes and commits; its registration goes with its transaction, and the
+    // younger one's re-grant follows its write.
+    for executors in BOTH {
+        let mut s = ExecSession::open(executors);
+        let answer = s.eval(
+            "| cells | cells := SharedStorage size: 8 initial: 0. \
+             Task execute: [ | control | \
+                Processor activeProcess name: 'tlManager'. \
+                control := SharedStorage managedSize: 4 initial: 0. \
+                cells at: 1 put: control footprint. \
+                cells at: 2 put: control readWrite. \
+                Checkpoint await: #tlManagerGo ]. \
+             [ (cells at: 2) = 0 ] whileTrue: [ Processor yield ]. \
+             cells",
+        );
+        s.interp.pinned().push(answer);
+        let pin = s.interp.pinned_roots().len() - 1;
+        let manager = pid_named(&mut s, "tlManager");
+        await_wait(&mut s, manager, "checkpoint");
+        // Three transactions, started in age order, each held inside its first attempt.
+        let start = |s: &mut ExecSession, name: &str, k: usize, body: &str| -> Pid {
+            let answer = s.eval_on(
+                pin,
+                &format!(
+                    "| cells | cells := self. \
+                     Task execute: [ Processor activeProcess name: '{name}'. \
+                        cells at: {k} put: (Transaction atomic: [ \
+                            Checkpoint await: #{name}Go. {body} ]) ]. 0"
+                ),
+            );
+            assert_eq!(answer, int(0));
+            let pid = pid_named(s, name);
+            await_wait(s, pid, "checkpoint");
+            pid
+        };
+        let old = start(&mut s, "tlOld", 3, "(cells at: 2) at: 1 put: 11. #old");
+        let young = start(&mut s, "tlYoung", 4, "#young");
+        let younger = start(
+            &mut s,
+            "tlYounger",
+            5,
+            "Checkpoint await: #tlYoungerRegrant. (cells at: 2) at: 1",
+        );
+        let ages = [age_of(&s, old), age_of(&s, young), age_of(&s, younger)];
+        assert!(
+            ages[0] < ages[1] && ages[1] < ages[2],
+            "{executors:?}: {ages:?}"
+        );
+        // Read afresh at each use: an evaluation may collect, and the collector moves objects.
+        let storage = |s: &ExecSession| storage_in(s, pin, 1);
+        let key = |s: &ExecSession| PendingKey::Storage(storage(s));
+        let lease = grant_local(&mut s, young, Some(manager), LeaseKind::ReadOnly, pin, 0)
+            .expect("the young transaction's grant is accepted");
+        assert_eq!(key_of(&s, lease), key(&s), "{executors:?}");
+        s.eval("Checkpoint reach: #tlOldGo. 0");
+        await_wait(&mut s, old, "access");
+        assert_eq!(
+            registered(&s, key(&s)),
+            [PendingRegistration {
+                pid: old,
+                waiter: PendingWaiter::Transaction { age: ages[0] }
+            }],
+            "{executors:?}: the doomed transaction registered with its age"
+        );
+        let refused = grant_local(&mut s, younger, Some(manager), LeaseKind::ReadOnly, pin, 0);
+        let Err(LocalGrantRefusal::Refused(GrantRefusal {
+            local: Some(LocalConflict::Pending(at)),
+            ..
+        })) = refused
+        else {
+            panic!("{executors:?}: the count refuses the younger grant: {refused:?}");
+        };
+        assert_eq!(at, key(&s), "{executors:?}");
+        assert_eq!(
+            state_of(&s, storage(&s)) & so::READONLY_COUNT_MASK,
+            1,
+            "{executors:?}: nothing installed"
+        );
+        let wait = refused
+            .unwrap_err()
+            .retry_wait()
+            .expect("an internal conflict");
+        assert_eq!(wait, RetryWait::Pending { key: key(&s) }, "{executors:?}");
+        retry_held(&mut s, younger, wait);
+        s.eval("Checkpoint reach: #tlYoungerGo. 0");
+        let WaitReason::Access(queue) = await_wait(&mut s, younger, "access") else {
+            unreachable!()
+        };
+        assert_eq!(
+            s.interp.authority.read().access_dependency(queue, younger),
+            AccessDependency::Behind(old),
+            "{executors:?}: the younger transaction waits behind the older one"
+        );
+        // The next return: the young transaction commits.
+        s.eval("Checkpoint reach: #tlYoungGo. 0");
+        let outcome = await_set(&mut s, pin, 2);
+        assert!(
+            is_symbol(&s, outcome, "old"),
+            "{executors:?}: the older transaction committed at the next return"
+        );
+        assert_eq!(
+            small(cells::read_cell(&s.heap, storage(&s), 0).unwrap()),
+            11
+        );
+        // Its registration went with its transaction: the younger one's next attempt holds at
+        // #tlYoungerRegrant.
+        await_wait(&mut s, younger, "checkpoint");
+        assert!(registered(&s, key(&s)).is_empty(), "{executors:?}");
+        let regranted = grant_local(&mut s, younger, Some(manager), LeaseKind::ReadOnly, pin, 0);
+        assert!(regranted.is_ok(), "{executors:?}: {regranted:?}");
+        s.eval("Checkpoint reach: #tlYoungerRegrant. Checkpoint reach: #tlManagerGo. 0");
+        assert_eq!(
+            small(await_set(&mut s, pin, 4)),
+            11,
+            "{executors:?}: the younger transaction read the older one's write"
+        );
+        let young_outcome = await_set(&mut s, pin, 3);
+        assert!(is_symbol(&s, young_outcome, "young"), "{executors:?}");
+        await_no_registrations(&mut s);
+        s.interp.pinned().pop();
+    }
+}
+
+#[test]
+fn a_grant_over_a_shared_region_advances_the_shared_epoch() {
+    // ADR-020 I.7 (ADR-019 J.6): `establish_local_grant` over a footprint of a shared region of
+    // ordinary objects accepts inside a round that flushes every cache — the shared epoch
+    // advanced, so a `Verdict::Shared` cached by a process the round's flush did not reach is
+    // stale —, over an owned region's footprint with the parked caches' flush alone, the epoch
+    // unchanged. A writer of the shared region that cached its verdict and spins, runnable, meets
+    // the grant at its next write: it waits, as an external ordinary execution, and writes after
+    // the holder's commit.
+    for executors in BOTH {
+        let mut s = ExecSession::open(executors);
+        let answer = s.eval(
+            "| cells | cells := SharedStorage size: 8 initial: 0. \
+             Task execute: [ | region | \
+                Processor activeProcess name: 'tlOwner'. \
+                region := OwnedRegion create. \
+                cells at: 1 put: region control wholeRegionFootprint. \
+                Checkpoint await: #tlOwnerGo ]. \
+             Task execute: [ | shared object | \
+                Processor activeProcess name: 'tlSharedManager'. \
+                shared := SharedRegion create. \
+                object := shared allocateDuring: [ Array with: 0 ]. \
+                Task execute: [ Processor activeProcess name: 'tlSharedWriter'. \
+                    object at: 1 put: 1. cells at: 3 put: 1. \
+                    [ (cells at: 4) = 0 ] whileTrue: [ Processor yield ]. \
+                    object at: 1 put: 2. cells at: 5 put: (object at: 1) ]. \
+                cells at: 2 put: shared control wholeRegionFootprint. \
+                Checkpoint await: #tlSharedGo ]. \
+             [ (cells at: 1) = 0 or: [ (cells at: 2) = 0 or: [ (cells at: 3) = 0 ] ] ] \
+                whileTrue: [ Processor yield ]. \
+             Task execute: [ Processor activeProcess name: 'tlHolder'. \
+                cells at: 6 put: ([ Transaction atomic: [ \
+                    Checkpoint await: #tlRelease. #committed ] ] \
+                    on: Error do: [ :e | #aborted ]) ]. \
+             cells",
+        );
+        s.interp.pinned().push(answer);
+        let pin = s.interp.pinned_roots().len() - 1;
+        let owner = pid_named(&mut s, "tlOwner");
+        let manager = pid_named(&mut s, "tlSharedManager");
+        let holder = pid_named(&mut s, "tlHolder");
+        for pid in [owner, manager, holder] {
+            await_wait(&mut s, pid, "checkpoint");
+        }
+        let epoch = s.interp.authority.shared_epoch();
+        grant_local(&mut s, holder, Some(owner), LeaseKind::ReadOnly, pin, 0)
+            .expect("the owned region's grant is accepted");
+        assert_eq!(
+            s.interp.authority.shared_epoch(),
+            epoch,
+            "{executors:?}: over an owned region the epoch stays"
+        );
+        let lease = grant_local(&mut s, holder, Some(manager), LeaseKind::Exclusive, pin, 1)
+            .expect("the shared region's grant is accepted");
+        assert!(
+            s.interp.authority.shared_epoch() > epoch,
+            "{executors:?}: over a shared region the epoch advanced"
+        );
+        // The writer, its shared verdict cached, writes again: it waits for the grant.
+        s.eval_on(pin, "self at: 4 put: 1. 0");
+        let writer = pid_waiting(&mut s, "tlSharedWriter", "access");
+        assert_eq!(
+            registered(&s, key_of(&s, lease)),
+            [PendingRegistration {
+                pid: writer,
+                waiter: PendingWaiter::Ordinary
+            }],
+            "{executors:?}"
+        );
+        assert_eq!(small(cell_at(&s, pin, 4)), 0, "{executors:?}: unperformed");
+        s.eval(
+            "Checkpoint reach: #tlRelease. Checkpoint reach: #tlOwnerGo. \
+             Checkpoint reach: #tlSharedGo. 0",
+        );
+        assert_eq!(
+            small(await_set(&mut s, pin, 4)),
+            2,
+            "{executors:?}: written after the return"
+        );
+        let outcome = await_set(&mut s, pin, 5);
+        assert!(is_symbol(&s, outcome, "committed"), "{executors:?}");
+        await_no_registrations(&mut s);
+        s.interp.pinned().pop();
+    }
+}
+
+#[test]
+fn a_closed_childs_witness_records_its_verdicts_with_their_deciders() {
+    // ADR-020 D.3, A.3 (D35 question 10): an attempt that is a closed child's record — its member
+    // link set by the harness, as WS-F4.1's members will carry one — records in its witness
+    // every authority verdict its checks take, each with the authority that decided it: the
+    // establishment of a transaction-local grant (the plan check: admitted by its own authority,
+    // or refused by a live ordinary grant, `External`); its accesses to the granted storage while
+    // its context lacks the lease — the family's `OwnershipError`, decided by the parent while
+    // the grant has no position, by the grant's position once one is recorded
+    // (`set_grant_position`) —; a write the manager's ordinary read-only borrow suspends
+    // (`AccessSuspended`, `External`) and a read it admits (`Own`); and the barrier's slow-path
+    // verdicts, an owner's refills for its own region (`Own`, by tag). An outer transaction's
+    // attempt records nothing.
+    for executors in BOTH {
+        let mut s = ExecSession::open(executors);
+        let leg = open_storage_leg(
+            &mut s,
+            "[ (cells at: 5) at: 1 ] on: OwnershipError do: [ :e | e class name asSymbol ]. \
+             Checkpoint reach: #tlRefused. Checkpoint await: #tlPositioned. \
+             [ (cells at: 5) at: 1 put: 4 ] on: OwnershipError do: [ :e | e class name asSymbol ]. \
+             [ (cells at: 2) at: 1 put: 3 ] on: OwnershipError do: [ :e | e class name asSymbol ]. \
+             (cells at: 2) at: 1. \
+             Checkpoint reach: #tlRecorded. Checkpoint await: #tlWitnessed. \
+             #committed",
+        );
+        // A second storage under a second manager: cell 4 its footprint, 5 its reference.
+        let answer = s.eval_on(
+            leg.pin,
+            "| cells | cells := self. \
+             Task execute: [ | control | Processor activeProcess name: 'tlManagerTwo'. \
+                control := SharedStorage managedSize: 2 initial: 5. \
+                cells at: 4 put: control footprint. cells at: 5 put: control readWrite. \
+                Checkpoint await: #tlManagerTwoGo ]. \
+             [ (cells at: 5) = 0 ] whileTrue: [ Processor yield ]. 0",
+        );
+        assert_eq!(answer, int(0));
+        let manager_two = pid_named(&mut s, "tlManagerTwo");
+        await_wait(&mut s, manager_two, "checkpoint");
+        // The first manager lends its storage read-only to a child (cells 6 to 8).
+        s.eval_on(
+            leg.pin,
+            "self at: 6 put: 1. Checkpoint reach: #tlManagerGo. 0",
+        );
+        assert_eq!(
+            small(await_set(&mut s, leg.pin, 6)),
+            1,
+            "{executors:?}: the borrower holds"
+        );
+        // The manager, the issuer below, waits in its slot at its scope's join.
+        await_wait(&mut s, leg.manager, "scope");
+        // The borrow refuses an exclusive establishment: an outer attempt records nothing.
+        let establish_over_one = |s: &mut ExecSession| {
+            let refused = grant_local(
+                s,
+                leg.holder,
+                Some(leg.manager),
+                LeaseKind::Exclusive,
+                leg.pin,
+                0,
+            );
+            assert!(
+                matches!(
+                    refused,
+                    Err(LocalGrantRefusal::Refused(GrantRefusal { local: None, .. }))
+                ),
+                "{executors:?}: the ordinary borrow refuses: {refused:?}"
+            );
+        };
+        establish_over_one(&mut s);
+        assert!(verdicts_of(&s, leg.holder).is_empty(), "{executors:?}");
+        make_member(&s, leg.holder);
+        let lease = grant_local(
+            &mut s,
+            leg.holder,
+            Some(manager_two),
+            LeaseKind::Exclusive,
+            leg.pin,
+            3,
+        )
+        .expect("the exclusive grant is accepted");
+        establish_over_one(&mut s);
+        let footprint = s
+            .interp
+            .authority
+            .read()
+            .grant(lease)
+            .map(|g| g.footprint)
+            .unwrap();
+        s.eval("Checkpoint reach: #tlRelease. 0");
+        await_arrival(&mut s, leg.holder, "tlRefused");
+        let scope = ScopeIdx::new(3, 1);
+        assert!(
+            s.interp
+                .authority
+                .write()
+                .set_grant_position(lease, scope, 2)
+        );
+        s.eval("Checkpoint reach: #tlPositioned. 0");
+        await_arrival(&mut s, leg.holder, "tlRecorded");
+        let (one, two) = (storage_in(&s, leg.pin, 1), storage_in(&s, leg.pin, 4));
+        let entries = verdicts_of(&s, leg.holder);
+        let of_grants: Vec<VerdictEntry> = entries
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e.subject,
+                    VerdictSubject::Footprint(_) | VerdictSubject::Storage(_)
+                )
+            })
+            .copied()
+            .collect();
+        let entry = |subject, op, verdict, decider| VerdictEntry {
+            subject,
+            op,
+            verdict,
+            decider,
+        };
+        let Some(VerdictSubject::Footprint(refused_footprint)) =
+            of_grants.get(1).map(|e| e.subject)
+        else {
+            panic!("{executors:?}: the refused establishment's entry: {of_grants:?}");
+        };
+        assert_ne!(refused_footprint, footprint, "{executors:?}");
+        assert_eq!(
+            of_grants,
+            [
+                entry(
+                    VerdictSubject::Footprint(footprint),
+                    VerdictOp::Establish(LeaseKind::Exclusive),
+                    VerdictOutcome::Admitted,
+                    Decider::Own
+                ),
+                entry(
+                    VerdictSubject::Footprint(refused_footprint),
+                    VerdictOp::Establish(LeaseKind::Exclusive),
+                    VerdictOutcome::Refused(mt_core::ErrorCategory::BorrowConflict),
+                    Decider::External
+                ),
+                entry(
+                    VerdictSubject::Storage(two),
+                    VerdictOp::Read,
+                    VerdictOutcome::Fault(AccessFault::Ownership),
+                    Decider::Parent
+                ),
+                entry(
+                    VerdictSubject::Storage(two),
+                    VerdictOp::Write,
+                    VerdictOutcome::Fault(AccessFault::Ownership),
+                    Decider::Position { scope, position: 2 }
+                ),
+                entry(
+                    VerdictSubject::Storage(one),
+                    VerdictOp::Write,
+                    VerdictOutcome::Fault(AccessFault::Suspended),
+                    Decider::External
+                ),
+                entry(
+                    VerdictSubject::Storage(one),
+                    VerdictOp::Read,
+                    VerdictOutcome::Admitted,
+                    Decider::Own
+                ),
+            ],
+            "{executors:?}"
+        );
+        // The borrower returns, the holder commits.
+        s.eval_on(
+            leg.pin,
+            "self at: 8 put: 1. Checkpoint reach: #tlWitnessed. \
+             Checkpoint reach: #tlManagerTwoGo. 0",
+        );
+        let outcome = await_set(&mut s, leg.pin, 2);
+        assert!(is_symbol(&s, outcome, "committed"), "{executors:?}");
+        await_no_registrations(&mut s);
+        s.interp.pinned().pop();
+
+        // The barrier's slow path: an owner's accesses to its own region inside a closed child's
+        // attempt — refills, its caches flushed by its park — go into the witness by tag.
+        drop(s);
+        let mut s = ExecSession::open(executors);
+        let leg = open_region_leg(
+            &mut s,
+            "Transaction atomic: [ Checkpoint reach: #tlOwnerEntered. \
+                Checkpoint await: #tlOwnerInside. oc addLast: 7. \
+                Checkpoint reach: #tlOwnerAdded. Checkpoint await: #tlOwnerEnd. oc size ]",
+            "#idle",
+        );
+        s.eval("Checkpoint reach: #tlOwnersGo. 0");
+        await_arrival(&mut s, leg.owner_one, "tlOwnerEntered");
+        make_member(&s, leg.owner_one);
+        s.eval("Checkpoint reach: #tlOwnerInside. 0");
+        await_arrival(&mut s, leg.owner_one, "tlOwnerAdded");
+        let entries = verdicts_of(&s, leg.owner_one);
+        for op in [VerdictOp::Read, VerdictOp::Write] {
+            assert!(
+                entries
+                    .iter()
+                    .any(|e| matches!(e.subject, VerdictSubject::Tag(_))
+                        && e.op == op
+                        && e.verdict == VerdictOutcome::Admitted
+                        && e.decider == Decider::Own),
+                "{executors:?}: a refill's {op:?} entry: {entries:?}"
+            );
+        }
+        s.eval("Checkpoint reach: #tlOwnerEnd. Checkpoint reach: #tlRelease. 0");
+        assert_eq!(small(await_set(&mut s, leg.pin, 2)), 1, "{executors:?}");
         await_no_registrations(&mut s);
         s.interp.pinned().pop();
     }

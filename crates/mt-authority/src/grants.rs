@@ -1658,7 +1658,9 @@ impl AuthorityTables {
         // the waiters registered in it — an ordinary waiter, or an older transaction.
         if queues.count_key(queue).is_some() {
             return match queues.first_blocking(queue, None) {
-                Some(first) if queues.is_count_waiter(queue, pid) => AccessDependency::Behind(first),
+                Some(first) if queues.is_count_waiter(queue, pid) => {
+                    AccessDependency::Behind(first)
+                }
                 _ => AccessDependency::Unknown,
             };
         }
@@ -1883,9 +1885,7 @@ impl AuthorityTables {
     ) -> Decided<Result<Verdict, crate::AccessFault>> {
         let mut probe = LazyProbe::new(probe);
         match self.decide(ctx, tag, op, &mut probe, Consulted::All) {
-            Ok(verdict) => {
-                Decided::new(Ok(verdict), self.admission_decider(ctx, tag, op, verdict))
-            }
+            Ok(verdict) => Decided::new(Ok(verdict), self.admission_decider(ctx, tag, op, verdict)),
             Err(_) => self.classify_refusal(ctx, tag, op, &mut probe),
         }
     }
@@ -1901,7 +1901,10 @@ impl AuthorityTables {
         probe: &mut LazyProbe<F>,
     ) -> Decided<Result<Verdict, crate::AccessFault>> {
         use crate::AccessFault::{Coordinate, Ownership, Suspended};
-        if self.grants.has_local() && self.decide(ctx, tag, op, probe, Consulted::Ordinary).is_ok()
+        if self.grants.has_local()
+            && self
+                .decide(ctx, tag, op, probe, Consulted::Ordinary)
+                .is_ok()
         {
             // Otherwise authorized (§4.16.6): only transaction-local grants refuse it — another
             // transaction's first, the family's only when nothing else does (D.3).
@@ -2232,10 +2235,10 @@ impl AuthorityTables {
     /// runtime regions, have no such authority. Called for refusals only, so it may walk.
     ///
     /// The rule removes ordinary grants; a transaction-local grant's exclusion is §4.16.6's
-    /// coordination, which [`verdict_at`](Self::verdict_at) tells apart before it asks this
-    /// (ADR-019 F.3, WS-A9.3): a refusal reaches this walk only when something besides the
-    /// transaction-local grants of other attempts refuses it, so the walk need not tell the two
-    /// classes apart.
+    /// coordination or the family's `OwnershipError`, which [`verdict_at`](Self::verdict_at) tells
+    /// apart before it asks this (ADR-019 F.3, WS-A9.3; ADR-020 I.1, D.3, WS-A10.1): a refusal
+    /// reaches this walk only when something besides transaction-local grants refuses it — an
+    /// independent reason, decided first —, so the walk need not tell the classes apart.
     fn authority_present<F: FnOnce() -> Option<SlotProbe>>(
         &self,
         ctx: &AuthorityContext,
@@ -3796,7 +3799,11 @@ mod tests {
             (ErrorCategory::InvalidFootprint, 1, None),
             "an independent reason in a later request refuses first"
         );
-        assert_eq!(refused.decider, Decider::External, "a registration's validity");
+        assert_eq!(
+            refused.decider,
+            Decider::External,
+            "a registration's validity"
+        );
         // Another transaction's transaction-local request: an internal conflict.
         let refusal =
             w.t.validate_grants(&owner, &mut [local(&w, LeaseKind::ReadOnly, w.a, 9, 31)])
@@ -3811,10 +3818,7 @@ mod tests {
                 refused.verdict.map_err(|r| (r.category, r.local)),
                 refused.decider
             ),
-            (
-                Err((ErrorCategory::OwnershipError, None)),
-                Decider::Parent
-            )
+            (Err((ErrorCategory::OwnershipError, None)), Decider::Parent)
         );
         let scope = mt_core::ScopeIdx::new(5, 1);
         assert!(w.t.set_grant_position(tl, scope, 0));
@@ -3929,10 +3933,9 @@ mod tests {
         assert_eq!(establish(&w, 45, w.b), Ok(()), "a disjoint footprint");
         // The younger transaction waits for the count, behind the registration; an older one has
         // nothing to wait for.
-        let waiting = w
-            .t
-            .register_pending_wait(key, Pid(21), mt_core::AttemptId(45))
-            .expect("held back");
+        let waiting =
+            w.t.register_pending_wait(key, Pid(21), mt_core::AttemptId(45))
+                .expect("held back");
         assert_eq!(
             w.t.access_dependency(waiting, Pid(21)),
             AccessDependency::Behind(Pid(20))
@@ -4003,7 +4006,12 @@ mod tests {
         let child = holder(5, &w, &[lease(0)]);
         let stranger = holder(9, &w, &[]);
         assert_eq!(
-            w.t.verdict_at(&owner, mt_core::Tag(mt_core::layout::IMAGE_SHARED_TAG), Access::Read, || None),
+            w.t.verdict_at(
+                &owner,
+                mt_core::Tag(mt_core::layout::IMAGE_SHARED_TAG),
+                Access::Read,
+                || None
+            ),
             Decided::new(Ok(Verdict::Owner), Decider::None),
             "region 0"
         );
@@ -4034,7 +4042,12 @@ mod tests {
             .unwrap()[0];
         assert!(w.t.set_holder_span(block, 4));
         assert_eq!(
-            w.t.verdict_at(&holder(102, &w, &[block]), w.b.0.tag(), Access::Read, || None),
+            w.t.verdict_at(
+                &holder(102, &w, &[block]),
+                w.b.0.tag(),
+                Access::Read,
+                || None
+            ),
             Decided::new(Ok(Verdict::Lease(Domain::Process(1))), Decider::Parent)
         );
         w.t.remove_grant(block);
@@ -4058,7 +4071,8 @@ mod tests {
         );
         // A shared region's openness is external authority (a region's state).
         let mut s = shared_world();
-        let open = s.t.verdict_at(&holder(9, &s, &[]), s.a.0.tag(), Access::Read, || None);
+        let open =
+            s.t.verdict_at(&holder(9, &s, &[]), s.a.0.tag(), Access::Read, || None);
         assert_eq!(
             open,
             Decided::new(Ok(Verdict::Shared { cached: true }), Decider::External)
@@ -4067,7 +4081,12 @@ mod tests {
         s.install(&manager, vec![request(&s, LeaseKind::Exclusive, s.a, 7)], 0)
             .unwrap();
         assert_eq!(
-            s.t.verdict_at(&holder(7, &s, &[lease(0)]), s.a.0.tag(), Access::Write, || None),
+            s.t.verdict_at(
+                &holder(7, &s, &[lease(0)]),
+                s.a.0.tag(),
+                Access::Write,
+                || None
+            ),
             Decided::new(Ok(Verdict::Shared { cached: false }), Decider::Own),
             "the borrower, by its lease"
         );
@@ -4193,10 +4212,9 @@ mod tests {
                 .local,
             Some(LocalConflict::Pending(key))
         );
-        let waiting = w
-            .t
-            .register_pending_wait(key, Pid(20), mt_core::AttemptId(31))
-            .expect("held back");
+        let waiting =
+            w.t.register_pending_wait(key, Pid(20), mt_core::AttemptId(31))
+                .expect("held back");
         assert_eq!(
             w.t.access_dependency(waiting, Pid(20)),
             AccessDependency::Behind(Pid(9)),

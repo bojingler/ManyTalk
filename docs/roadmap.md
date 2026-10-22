@@ -1031,7 +1031,13 @@ built ADR-020 B.2's layered redo in `tm` — a layer's shared write shadows the 
 entry, a discard drops the layer's entries without allocating and a merge folds them into the
 enclosing layer, whose mark `fold_above` takes beside the layer's own because one mark cannot tell
 the two kinds of shadow apart —, held to a stack of maps over 400 seeded runs, with the commit's
-order and a transaction without layers unchanged, for WS-T3.1 to build on.
+order and a transaction without layers unchanged, for WS-T3.1 to build on. Slice WS-A10.1
+(2026-10-22) made transaction-local grants know their family — a sibling meets `OwnershipError`, an
+external execution coordinates, every verdict answers its decider in D.3's order and a closed
+child's record records it in its witness, a storage's exclusive grant leaves its orecs `Unlocked`,
+and a pending count per footprint, released by the re-executed access and ordered by age for doomed
+transactions, keeps re-grants from starving a waiter (ADR-020 I.1, I.3, I.5, I.7, D.3) —, with
+both executors' suite counts and the cache-hit path's cost unchanged.
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 

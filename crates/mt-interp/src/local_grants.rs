@@ -50,15 +50,16 @@
 //!   its age until the transaction ends —, and a transaction-local establishment over a footprint
 //!   a count holds back (an ordinary waiter's, an older transaction's) retries and waits for the
 //!   count (`RetryWait::Pending`). The `ReExecute` frame pops before the instruction re-executes,
-//!   so its exit would release a registration one step too early: [`Interpreter::step_re_execute`]
+//!   so its exit would release a registration one step too early: `Interpreter::step_re_execute`
 //!   runs the instruction itself, and the `Resend` frame's re-issued send ends the same way
-//!   ([`Interpreter::after_reissue`]). No transaction waits while it holds a grant, and a wait on
+//!   (`Interpreter::after_reissue`). No transaction waits while it holds a grant, and a wait on
 //!   a count goes from a younger transaction to an older one or to an ordinary waiter, so the
 //!   coordination forms no wait cycle.
 //! - **The witness** (ADR-020 D.3; D35, question 10): every verdict path answers its decider,
 //!   and a closed child's record — a member's — records each verdict its evaluation depends on
 //!   ([`record_verdict`]): the barrier's slow path through the attempt's mode
-//!   (`transactions::AttemptAccess`), a storage's verdicts (`mt_facilities::shared`), a plan's
+//!   (`transactions::AttemptAccess`) — a primitive's resolution too ([`resolve_object_of`]) —, a
+//!   storage's verdicts (`mt_facilities::shared`), a plan's
 //!   ([`Interpreter::validate_borrows_recorded`]). An outer attempt records nothing: it has no
 //!   predecessors (§20.14).
 //! - **Diagnostics** (I.4; §4.16.7): such a wait is an `#access` edge to the granting attempt's
@@ -111,6 +112,30 @@ pub fn record_verdict_of(process: &mut Process, entry: VerdictEntry) {
     if let Some(attempt) = process.attempt.as_deref_mut() {
         record_verdict(attempt, entry);
     }
+}
+
+/// `mt_authority::resolve_object` for a primitive `process` runs (ADR-020 D.3: the barrier's
+/// slow path on a miss): through the mode of the attempt it runs, if any
+/// (`transactions::AttemptAccess`), so the verdict a miss takes reaches a closed child's witness
+/// ([`record_verdict`]); outside an attempt, and in an outer one, exactly `resolve_object`.
+pub fn resolve_object_of(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    oop: Oop,
+    op: mt_authority::Access,
+) -> Result<mt_authority::Resolution, mt_authority::AccessFault> {
+    let Process {
+        attempt, authority, ..
+    } = process;
+    mt_authority::resolve_object_in(
+        &mut <crate::transactions::InAttempt as Mode>::access(attempt),
+        &interp.authority,
+        authority,
+        heap,
+        oop,
+        op,
+    )
 }
 
 /// Why [`Interpreter::establish_local_grant`] established nothing (ADR-019 F.3).
@@ -619,7 +644,9 @@ impl Interpreter {
             RetryWait::Lease { lease } => {
                 self.register_local_wait(heap, process, lease, PendingWaiter::Transaction { age })
             }
-            RetryWait::Pending { key } => self.authority.write().register_pending_wait(key, pid, age),
+            RetryWait::Pending { key } => {
+                self.authority.write().register_pending_wait(key, pid, age)
+            }
             RetryWait::None | RetryWait::Grants { .. } => None,
         }?;
         SessionQueues::install(self, heap, process);
@@ -729,7 +756,7 @@ impl mt_process::AccessExit for SessionQueues {
         self.tables.write().leave_local_wait(lease, pid);
     }
 
-    /// Every registration of `pid` in the pending counts goes ([`release_pending_of`]; ADR-020
+    /// Every registration of `pid` in the pending counts goes (`release_pending_of`; ADR-020
     /// I.5), the counts' waiters woken. Allocation-free.
     fn leave_pending(&self, pid: Pid) {
         let _zone = mt_core::NoAllocZone::enter();

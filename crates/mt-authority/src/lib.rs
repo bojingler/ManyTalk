@@ -141,10 +141,10 @@
 //! ([`AccessFault::Coordinate`], [`Denied::Wait`] to a bytecode, [`SharedVerdict::Coordinate`],
 //! [`GrantRefusal::local`], [`Lent::Local`]) instead of `OwnershipError`, `AccessSuspended` or
 //! `BorrowConflict`; the waits for such a grant's return queue here — a storage's in its FIFO as
-//! local tickets, every other one in the grant's lease queue — and F.3's fairness flags
-//! ([`Grant::pending_external`], a storage's `PENDING_EXTERNAL`, [`mark_pending_external`]) stop
-//! a conflicting transaction-local re-grant while an external waiter waits (the [`grants`] module
-//! documentation).
+//! local tickets, every other one in the grant's lease queue — and F.3's fairness flags (a region
+//! grant entry's `pending_external`, a storage's `PENDING_EXTERNAL`, [`mark_pending_external`])
+//! stopped a conflicting transaction-local re-grant while an external waiter waited — since
+//! WS-A10.1 the pending counts of ADR-020 I.5 (the [`grants`] module documentation).
 //!
 //! WS-A9.4 (ADR-019 J; §4.5, §4.9.2, §4.14.5) builds shared regions of ordinary objects: a region
 //! of [`Domain::Shared`] whose record names its manager ([`AuthorityTables::try_create_shared_region`],
@@ -187,6 +187,26 @@
 //! entry, a discard drops the layer's entries ([`tm::RedoBuffer::truncate_to`], allocation-free)
 //! and a merge folds them into the enclosing layer ([`tm::RedoBuffer::fold_above`], given the
 //! enclosing layer's mark too), so the commit's write-back order is unchanged.
+//!
+//! Slice WS-A10.1 (ADR-020 I.1, I.3, I.5, I.7, D.3; §4.16.5–4.16.7, §20.13) makes transaction-local
+//! grants know their family: a grant's class carries its transaction's age
+//! ([`GrantClass::TransactionLocal`]), a context its transaction's
+//! ([`AuthorityContext::enter_transaction`], [`AuthorityContext::leave_transaction`]), and every
+//! verdict path tells a grant's [`Locality`] for the executing context — the holder and its
+//! delegates admitted, another execution of the same transaction `OwnershipError`
+//! ([`SharedVerdict::Family`], [`Lent::Family`]), an external one `Coordinate` — and answers its
+//! decider in D.3's order: an independent reason, then external authority, then the family's own
+//! grants ([`Grant::family_decider`]: the position the grant is held for,
+//! [`AuthorityTables::set_grant_position`], or the parent). The barrier's slow path hands every
+//! verdict it takes to the access mode ([`AccessMode::record_verdict`], [`resolve_in`],
+//! [`resolve_object_in`]), which a closed child's attempt records in its witness; the cache-hit
+//! path is unchanged. The pending count per footprint replaces WS-A9.3's flags
+//! ([`AccessQueues::register_count`], [`AuthorityTables::pending_conflict`],
+//! [`AuthorityTables::pending_regrant`], [`Released`]): an ordinary waiter holds back every
+//! transaction-local establishment over its footprint until its re-executed access has its
+//! verdict, a doomed transaction every younger one's until it ends. A transaction-local exclusive
+//! grant over a storage takes the local form ([`shared::grant_exclusive_local`]), whose cells
+//! [`shared::cell_granted`] tells from an ordinary grant's `Granted` ones.
 
 mod barrier;
 pub mod boundary;
@@ -207,11 +227,10 @@ pub use barrier::{
     read_bytes, read_shared_location_trusted, read_shared_slot_trusted, read_slot,
     read_slot_resolving, read_slot_trusted, read_unit_trusted, read_word, read_word_trusted,
     resolve, resolve_in, resolve_object, resolve_object_in, shared_store_check,
-    shared_writes_admitted, shares, validate_store,
-    write_binding, write_bookkeeping_slot_trusted, write_byte, write_byte_trusted,
-    write_owned_byte_trusted, write_owned_slot_trusted, write_shared_byte_trusted,
-    write_shared_slot_trusted, write_slot, write_slot_resolving, write_slot_trusted, write_word,
-    write_word_trusted,
+    shared_writes_admitted, shares, validate_store, write_binding, write_bookkeeping_slot_trusted,
+    write_byte, write_byte_trusted, write_owned_byte_trusted, write_owned_slot_trusted,
+    write_shared_byte_trusted, write_shared_slot_trusted, write_slot, write_slot_resolving,
+    write_slot_trusted, write_word, write_word_trusted,
 };
 pub use boundary::{
     BoundaryKinds, CoveredFootprint, Mode, Recipient, Violation, validate_result,

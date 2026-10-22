@@ -102,7 +102,7 @@
 //! (§16.7.2), and an object the producer may not read, or whose access a grant coordinates, is
 //! described `#unreadable`. A slot that cannot be read marks the description unreadable.
 
-use mt_authority::{Access, resolve_object};
+use mt_authority::Access;
 use mt_core::layout::{
     association_object, class_object, export_projection as ep, projected_description as pd,
     well_known_classes as w,
@@ -201,14 +201,7 @@ macro_rules! attempt {
 /// (§16.7.2), and an object a grant coordinates or suspends for the producer reads as unreadable
 /// rather than waiting (ADR-019 F.3, I.1).
 fn readable(interp: &Interpreter, heap: &Heap, process: &mut Process, object: Oop) -> bool {
-    resolve_object(
-        &interp.authority,
-        &mut process.authority,
-        heap,
-        object,
-        Access::Read,
-    )
-    .is_ok()
+    mt_interp::local_grants::resolve_object_of(interp, heap, process, object, Access::Read).is_ok()
 }
 
 /// The safe class name of `object`: its class record's name Symbol (`#'Foo class'` for a

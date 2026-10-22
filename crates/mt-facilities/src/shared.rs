@@ -44,15 +44,17 @@
 //! answers `SharedVerdict::Coordinate`) is otherwise authorized, and `at:` and `at:put:` as well
 //! as the waiting forms wait for it transparently — never `AccessSuspended` — in the storage's
 //! FIFO, with the waiting forms' frame, checkpoints and baton rule ([`access_in`]): the ticket is
-//! marked local, and while a local ticket is queued the storage is pending external, its
-//! `PENDING_EXTERNAL` bit set under the same lock (`mt_authority::mark_pending_external`), which
-//! stops another transaction-local grant over it. The re-issued access revalidates everything:
-//! an ordinary grant met then is the independent reason the ordinary form signals
-//! `AccessSuspended` for. The last local ticket's leaving clears the bit and wakes the attempts
-//! waiting for that (`mt_interp::local_grants::SessionQueues`). Inside an attempt `at:` and
-//! `at:put:` retry instead and wait at the retry point for the grant's return
-//! (`RetryWait::Lease`; [`ordinary_in_attempt`]); a process its host steps outside the scheduler
-//! cannot wait and signals `AccessSuspended`.
+//! marked local and registered in the storage's pending count (ADR-020 I.5; slice WS-A10.1), and
+//! while a local ticket is queued the storage is pending external, its `PENDING_EXTERNAL` bit set
+//! under the same lock (`mt_authority::mark_pending_external`); the count stops another
+//! transaction-local grant over the storage. The re-issued access revalidates everything: an
+//! ordinary grant met then is the independent reason the ordinary form signals `AccessSuspended`
+//! for. The last local ticket's leaving clears the bit and wakes the attempts waiting for the
+//! count (`mt_interp::local_grants::SessionQueues`). Inside an attempt `at:` and `at:put:` retry
+//! instead and wait at the retry point for the grant's return (`RetryWait::Lease`, registered with
+//! the transaction's age; [`ordinary_in_attempt`]), and a grant of the attempt's own transaction
+//! is `OwnershipError` (ADR-020 I.1); a process its host steps outside the scheduler cannot wait
+//! and signals `AccessSuspended`.
 //!
 //! **Inside an attempt** (I.3, WS-A9.2b; §4.14.2: "Inside a transaction, a waiting access follows
 //! the transaction's coordination and recovery rules"; §16.5, §16.6) the rows' `fun_in_attempt`
