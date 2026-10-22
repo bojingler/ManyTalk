@@ -94,7 +94,7 @@ reference. Runtime-protected structures reference each other by id, never by add
   hold (an image lineage issues at most 2³² − 3 tags).
 - `Footprint = Sub(id) | Range { obj, first, len, layout_ver } | Union(..)`
 - `Lease { kind: Exclusive | ReadOnly | Alloc { dest, delegable, quota, fresh_sub }, footprint,
-  principal, issuer, lifetime, state, grant_class: Ordinary | TransactionLocal(attempt), ledger links, wait_queue }`
+  principal, issuer, lifetime, state, grant_class: Ordinary | TransactionLocal(age), ledger links, wait_queue }`
 - `SharedRef { region, RW | RO }`, `TransferUnit { region }`, `Endpoint { state, recipient_domain, unit, disposition }`
 
 A region is a logical ownership domain, never a root set: membership is the subdivision tag each
@@ -129,6 +129,20 @@ grant is marked pending, every worker executing an affected principal flushes it
 cache at its next safepoint, then the grant becomes active. The same handshake serves transfer
 acceptance, registration, sealing and GC. Boundary validation (§7) runs under the acceptance
 lock and handshake so mutation cannot invalidate it.
+
+**Inside a transaction (M6; ADR-020 H.2, H.5, H.7, I; slice WS-A10.2).** A plan admitted inside an
+attempt grants with the same compound acceptance, but its borrows and allocation leases are
+*transaction-local* — class `TransactionLocal(age)`, the transaction's —, held by the invocations
+(`Holder::Invocation`), each per-position grant knowing its position; a member's default
+allocation lease excludes transaction-locally too, without a lease record. Such a grant excludes
+for real: the holder and its delegates are admitted, another execution of the same transaction
+meets `OwnershipError`, and an external one that only it refuses waits for its return and
+revalidates (§4.16.6). The grants return by the family's owner — a member's at its establishment,
+after the merge or the discard, the operation's at its end, an abandoned operation's once every
+member has stopped —, never at a re-execution; a member's explicit return of one is deferred to
+its establishment, and an explicit return of an ordinary lease stays refused inside an attempt.
+Ordinary inspection never shows them; `RuntimeDiagnostics leases` answers `#transactionLocal` with
+the transaction.
 
 **Memory model (ADR-015).** Ownership pays for the memory model: owned and actor-owned storage,
 completed values and sealed bindings are accessed with plain loads and stores (relaxed single-word
@@ -631,8 +645,10 @@ A doom (`#familyDoomed`, first writer wins) stops every member: in M6a the membe
 detects it itself, and the others meet it when they hand in, wake or re-execute. The owner then
 abandons the operation, discarding the contributions allocation-free, and retries the whole outer
 attempt. A member that admits an operation is the parent of a nested family.
-`parallelCollectTransfer:` and the task scopes stay refused, naming §11.9.6 and §10.6, and a plan
-that would install grants waits for WS-A10.2.
+`parallelCollectTransfer:` and the task scopes stay refused, naming §11.9.6 and §10.6. A plan's
+borrows and allocation leases are transaction-local grants of the transaction, held by the
+invocations and returned by the owner at each member's establishment (WS-A10.2; section 3 and
+section 5).
 
 ## 5. Transactions (ADR-006)
 
@@ -1036,9 +1052,9 @@ the enclosing attempt; a retry or a fatal end drops open layers with the attempt
 *Slice WS-F4.1 (2026-10-22)* built the members and their acceptor (ADR-020 B.3–B.5, C.6, D, E,
 F.1, F.3, H, K.3–K.5): `parallelCollect:`, `parallelDo:` and the reductions inside a transaction,
 serial (M6a), described with the structured operations in section 4. With it the closed-children
-paragraph below is built, except for three later parts: the speculation window (WS-F4.2), the
-plans' transaction-local grants (WS-A10.2) and the member export's report label and arming
-(WS-X2.1, built since).
+paragraph below is built, except for one later part, the speculation window (WS-F4.2); the
+member export's report label and arming are WS-X2.1's and the plans' transaction-local grants
+WS-A10.2's (below).
 
 *Slice WS-X2.1 (2026-10-22)* places the failures of closed children (ADR-020 F.2, F.5, F.6, G.4;
 §19.9: "after a child abort, they belong to the parent transaction"). A layer's reservation is
@@ -1055,6 +1071,29 @@ them with the reason and the record, so an export that retries leaves the reserv
 `outer` and `pass` of an exception whose handler lies below a layer's boundary are refused inside
 the layer, as below a transaction's (ADR-019 L.1, D33), and an export's read that cannot join the
 read set takes F.6's path at every boundary.
+
+*Slice WS-A10.2 (2026-10-22)* gives the members' plans their grants (ADR-020 H.2, H.3, H.5, H.7,
+I.5, I.6, I.8). Inside an attempt `admit_positions` installs a plan's requests as M4 does —
+`plans::install_requests`, in the round that advances the shared epoch for a shared region —, but
+as transaction-local grants of the transaction's age held by the invocations, each per-position
+grant recording its position for D.3's decider (`set_grant_position`), a closed child's validation
+recorded in its witness (`validate_borrows_recorded`); a request that meets a pending count the
+transaction does not outrank retries the admitting attempt, which waits for the count (I.5). A
+member's default allocation lease, created inside its attempt, is marked transaction-local in the
+fresh-storage table (`set_default_class`), so its fresh storage excludes as an explicit lease's
+does, with no lease record. A member holds its position's leases from its materialisation and again
+from each re-execution; its grants return by the owner at its establishment (`return_member_grants`),
+the operation's at its end, an abandoned operation's after every discard
+(`return_operation_grants`), each return passing `#leaseReturned` in the owner's name. A
+sequential lending's member installs its grant at its start, doomed by an older transaction's
+pending registration or waiting out an ordinary waiter's. `leaseReturn` and
+`leaseTemporaryFootprints` became transactional with attempt functions: a member's return of its
+own transaction-local lease is deferred (`Attempt::deferred_returns`, its handle written under the
+undo log; completed at the establishment, undone by a re-execution or a discarded layer);
+temporary footprints over a lease of the transaction are recorded in the attempt
+(`Attempt::temporaries`) and die with the execution or layer that made them; over an ordinary
+lease both refuse with `TransactionEffectError`. `RuntimeDiagnostics leases` answers the class
+`#transactionLocal` and the transaction's age as a seventh field.
 
 Closed children (§20) are nested attempts sharing the family's entry cut. A parent-local acceptor
 loop establishes outcomes in logical order by validating each child's reads against accepted

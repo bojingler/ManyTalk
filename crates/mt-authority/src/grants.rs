@@ -750,7 +750,7 @@ fn suspends(g: &Grant, pid: u64, op: Access) -> bool {
 /// I.1, D.3, slice WS-A10.1): the classification of a refusal asks the decision again over fewer
 /// grants, in D.3's order of the reasons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Consulted {
+pub(crate) enum Consulted {
     /// Every live grant: the verdict itself.
     All,
     /// The ordinary grants only: whether the access is *otherwise authorized* (§4.16.6, "with the
@@ -765,10 +765,16 @@ enum Consulted {
 impl Consulted {
     /// Whether this decision consults `g` for an execution of `ctx`.
     fn consults(self, g: &Grant, ctx: &AuthorityContext) -> bool {
+        self.consults_locality(g.locality(ctx.pid, ctx.family))
+    }
+
+    /// Whether this decision consults an exclusion of `locality` — a grant's, or a live
+    /// fresh-storage holder's (`AuthorityTables::fresh_locality`; ADR-020 H.2, slice WS-A10.2).
+    pub(crate) fn consults_locality(self, locality: Locality) -> bool {
         match self {
             Consulted::All => true,
-            Consulted::Ordinary => g.class == GrantClass::Ordinary,
-            Consulted::WithoutFamily => g.locality(ctx.pid, ctx.family) != Locality::Family,
+            Consulted::Ordinary => locality == Locality::Ordinary,
+            Consulted::WithoutFamily => locality != Locality::Family,
         }
     }
 
@@ -903,6 +909,14 @@ impl AuthorityTables {
     /// The live grant of `lease`, if installed.
     pub fn grant(&self, lease: LeaseIdx) -> Option<&Grant> {
         self.grants.get(lease)
+    }
+
+    /// Whether a transaction-local exclusion lives (ADR-019 F.3; ADR-020 H.2): a
+    /// transaction-local grant — a borrow's or an explicit allocation lease's — or a member's
+    /// transaction-local default allocation lease. A refusal looks for one only then, so
+    /// ordinary execution pays two loads per refusal.
+    pub fn has_local_exclusions(&self) -> bool {
+        self.grants.has_local() || self.has_local_defaults()
     }
 
     /// The live grants over `region`'s storage, in installation order up to removals.
@@ -1901,7 +1915,7 @@ impl AuthorityTables {
         probe: &mut LazyProbe<F>,
     ) -> Decided<Result<Verdict, crate::AccessFault>> {
         use crate::AccessFault::{Coordinate, Ownership, Suspended};
-        if self.grants.has_local()
+        if self.has_local_exclusions()
             && self
                 .decide(ctx, tag, op, probe, Consulted::Ordinary)
                 .is_ok()
@@ -1917,6 +1931,10 @@ impl AuthorityTables {
                 }
             } else if let Some(g) = self.local_exclusion(ctx, tag, op, probe, Locality::Family) {
                 return Decided::new(Err(Ownership), g.family_decider());
+            } else if let Some(decider) = self.fresh_family_default(ctx, SubdivisionId(tag.0)) {
+                // A member's transaction-local default allocation lease, which has no grant
+                // entry (ADR-018 A9.1; ADR-020 H.2, slice WS-A10.2): the family's verdict too.
+                return Decided::new(Err(Ownership), decider);
             }
         }
         if self.authority_present(ctx, tag, op, probe) {
@@ -2110,8 +2128,9 @@ impl AuthorityTables {
             Domain::Escrow | Domain::Discarded | Domain::Runtime => return Err(Ownership),
             Domain::Process(_) | Domain::Actor(_) => {}
         }
-        // Fresh storage (B.4 step 2; WS-A8): a live allocation lease's holder alone.
-        if let Some(verdict) = self.fresh_verdict(ctx, sub_id, region.domain) {
+        // Fresh storage (B.4 step 2; WS-A8): a live allocation lease's holder alone — its
+        // transaction-local holders passed over as `consulted` says (ADR-020 H.2, I.1).
+        if let Some(verdict) = self.fresh_verdict(ctx, sub_id, region.domain, consulted) {
             return verdict;
         }
         let grants: &[LeaseIdx] = if self.grants.is_empty() {

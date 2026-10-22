@@ -56,7 +56,7 @@ pub(crate) use ownership::set_storage_marks;
 /// answers and how a return step ends.
 pub use ownership::{
     BorrowAssignment, BorrowPlan, BorrowRefusal, FootprintCoverage, GrantSet, LeaseReturn,
-    SequentialLending,
+    PlanVerdict, SequentialLending,
 };
 /// The lease, footprint and grant primitives of structured execution (ADR-018 J), implemented
 /// beside the ownership primitives and registered by `mt_facilities::structured`; each fails
@@ -65,6 +65,9 @@ pub use ownership::{
     footprint_release, lease_return, lease_state, lease_temporary_footprints, leases_snapshot,
     region_grants, region_whole_footprint, shared_storage_footprint,
 };
+/// Their attempt functions (ADR-020 H.5, H.7, O; slice WS-A10.2): a member's deferred return of
+/// a transaction-local lease, and temporary footprints over the transaction's own leases.
+pub use ownership::{lease_return_in_attempt, lease_temporary_footprints_in_attempt};
 /// The shared-region primitives of transactions' milestone (ADR-019 J, O), implemented beside
 /// the ownership primitives and registered by `mt-facilities`: declared by slice M5.0, filled by
 /// WS-A9.4 (§4.14.5: creation with its manager, the manager's control).

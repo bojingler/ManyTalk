@@ -8,6 +8,26 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-A10.2 (2026-10-22): plans' grants inside transactions (ADR-020 H.2, H.3, H.5, H.7, I.5,
+  I.6, I.8). A `parallelCollect:`, `parallelDo:` or reduction admitted inside a transaction may
+  lend footprints and issue allocation leases to its invocations: they are transaction-local
+  grants of the transaction, held by the invocations, excluding the transaction's other
+  executions with `OwnershipError` and making an external access or establishment that only they
+  refuse wait for their return. A member's default allocation lease excludes transaction-locally
+  too. The owner returns a member's grants at its establishment — after the merge or the discard
+  —, the operation's when it ends and an abandoned operation's once every member has stopped,
+  each return passing `#leaseReturned`; a plan or a sequential regrant meeting a pending count
+  waits for it or dooms its transaction in age order (I.5). Inside a transaction a member's
+  explicit return of its own lease is deferred to its establishment, and temporary footprints may
+  be made over a lease of the transaction, dying with the execution or layer that made them; both
+  refuse an ordinary lease with `TransactionEffectError`. `RuntimeDiagnostics leases` answers
+  `#transactionLocal` and the transaction for these grants. The stage-6 rows F-34.3-025, 080 to
+  089, 091, 102, 105, 135, R-34.3-01 and R-20.13.2-01, F-34.3-090's grant leg and the member's
+  exhaustion leg of F-34.3-184 and X-27.6.10-03 run under both executors, with
+  `TransactionLocalGrantTest` (9 tests). F-34.3-084 and 105 assert the error their constructions
+  meet, as the owner decided on 2026-10-22: "Please resume with F-34.3-084 and 105 unchanged, but
+  conduct on the assertation that they must result in an error." The rows are unchanged; no
+  construction the specification authorizes reaches them (ADR-020's owner decisions, R.2).
 - Slice WS-X2.1 (2026-10-22): failure across child boundaries (ADR-020 F.2, F.5, F.6, G.4;
   §19.9). A closed child's failure now lands in the domain it belongs to after the child's abort:
   - an `atomicNested:` layer's reservation, description and reconstruction lie in the enclosing
@@ -1515,6 +1535,12 @@ once 0.1.0 is cut at milestone M7.
 
 ### Changed
 
+- `leaseReturn` and `leaseTemporaryFootprints` are transactional inside an attempt, each with an
+  attempt function that refuses an ordinary lease (slice WS-A10.2; ADR-020 H.5, H.7, O), so no
+  row of the effect registry is staged any more; `RuntimeDiagnostics leases` records gain a
+  seventh field, the transaction of a transaction-local lease (`nil` for an ordinary one, I.8).
+  The stage-6 checkpoint vocabulary gains `awaitBeforeAccess` (ADR-020 R.5), the arrival a queued
+  shared-storage access passes before it performs.
 - Inside a transaction, a parallel collection or reduction is no longer refused (slice WS-F4.1,
   ADR-020 H.1): `TransactionTest >> testEffectsWithoutATransactionalVariantAreRefused` now expects
   its results. `parallelCollectTransfer:`, its empty input included, and the task scopes stay
@@ -1779,6 +1805,13 @@ once 0.1.0 is cut at milestone M7.
   under a sequential plan — use the fixed tree; F-34.3-070 keeps its tree test.
 
 ### Fixed
+
+- A family's owner could deliver an operation whose member had doomed the transaction and settled
+  abandoned between the owner's doom check and its read of the operation's state (parallel
+  executor): the owner now re-checks the doom when it finds the operation settled and abandons it
+  (slice WS-A10.2's finding in WS-F4.1's acceptor). The frozen view of a family being admitted is
+  kept in the roots across the world stop that installs the plan's grants, and thawed back into
+  the parent when the installation is refused (WS-A10.2).
 
 - A session's synchronous blocking-service operations (`netListen`, `netLocalPort`, `netShutdown`,
   `netClose`, the clocks, `entropyBytes`) no longer leave their ids among the scheduler's early

@@ -227,7 +227,9 @@ mod tests {
         // ADR-020 A.6-A.7, O (slice M6.0): `atomicNestedRun` joins M5's rows, transactional, and
         // `collectionRun` and `reductionRun` declare their attempt functions; since WS-F4.1 (H.1,
         // O) they are transactional, and `callbackLeaseGranted` too, with an attempt function that
-        // passes a member's start and refuses anywhere else in an attempt.
+        // passes a member's start and refuses anywhere else in an attempt; since WS-A10.2 (H.5,
+        // H.7, O) `leaseReturn` and `leaseTemporaryFootprints` too — a member's deferred return,
+        // footprints over the transaction's own leases —, so no row is `Staged` any more.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
@@ -241,9 +243,8 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 20),
-                ("forbidden", 67),
-                ("staged", 1),
-                ("transactional", 138),
+                ("forbidden", 66),
+                ("transactional", 140),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -252,7 +253,7 @@ mod tests {
             .map(|e| (e.name, e.tx))
             .collect();
         exceptions.sort_unstable_by_key(|(name, _)| *name);
-        use TxClass::{Diagnostic as D, Forbidden as F, Staged as S, Transactional as T};
+        use TxClass::{Diagnostic as D, Forbidden as F, Transactional as T};
         assert_eq!(
             exceptions,
             [
@@ -270,8 +271,9 @@ mod tests {
                 ("collectionRun", T),
                 ("footprintUnion", F),
                 ("futureState", F),
+                ("leaseReturn", T),
                 ("leaseState", F),
-                ("leaseTemporaryFootprints", S),
+                ("leaseTemporaryFootprints", T),
                 ("processYield", T),
                 ("reductionRun", T),
                 ("regionGrants", F),
@@ -337,6 +339,8 @@ mod tests {
                 "sharedAwaitAtPut",
                 "collectionRun",
                 "reductionRun",
+                "leaseReturn",
+                "leaseTemporaryFootprints",
                 "callbackLeaseGranted",
                 "afterCommit"
             ]

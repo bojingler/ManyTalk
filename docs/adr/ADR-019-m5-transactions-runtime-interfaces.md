@@ -1163,6 +1163,18 @@ abandonment and an explicit lease return are forbidden. The rest:
 | `SystemChangeNotifier`, `Smalltalk at:put:`, the compiler, class and value-class definition | Forbidden (§28.3) |
 | `RuntimeDiagnostics`, `Checkpoint`, `ScheduleScript`, `RuntimeFaultInjection` | Diagnostic |
 
+*Note (M6; ADR-020 H.1, H.5, H.7, O; slices WS-F4.1 and WS-A10.2).* What M6 changes here: borrow
+establishment and return, allocation delegation and temporary footprints through collections are
+no longer `Staged` — a plan admitted inside an attempt installs transaction-local grants of the
+transaction, held by the invocations (ADR-020 H.2, I) —, and no row of `mt-tx`'s registry is
+staged any more. `leaseReturn` is `Transactional`, its attempt function deciding: a family member's
+return of one of its transaction-local leases is a deferred return, completed at the member's
+establishment (ADR-020 H.7; D35, question 9); an explicit return of an ordinary lease, held from
+outside the transaction, stays refused with `TransactionEffectError` before effect, for the reason
+above (a holder's in-place writes rely on its ordinary grant outliving the attempt).
+`leaseTemporaryFootprints` is `Transactional` over an allocation lease of the current transaction
+only, and `TransactionEffectError` over an ordinary one (ADR-020 H.5; D35, question 8).
+
 **H.4 Services and deferred effects (ADR-014's open question).** Every service protocol stays
 refused inside a transaction except through one deferred-effect protocol, `Transaction
 afterCommit: aBlock` (a corpus choice):

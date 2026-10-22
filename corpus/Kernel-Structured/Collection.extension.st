@@ -12,7 +12,8 @@ Collection >> parallelCollect: aBlock [
 	input order: its writes and allocations join the transaction when it is established and are
 	published by the outer commit, a failed or cancelled invocation's are discarded (§20.1–20.10;
 	ADR-020 H; the members run one after another in M6a, J.1). A plan that lends or issues
-	authority is not available there before ADR-020's slice WS-A10.2."
+	authority grants it there transaction-locally, for the transaction, each invocation's grants
+	returned at its establishment (ADR-020 H.2, I.6)."
 	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #collect plan: nil
 ]

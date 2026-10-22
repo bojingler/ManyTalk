@@ -32,6 +32,7 @@
 //! shared region's object, and `transferUnitDefine` (`mt-facilities`) the region itself.
 
 use mt_authority::shared as cells;
+use mt_authority::tm::Decided;
 use mt_authority::{
     AccessFault, AuthorityContext, Coverage, FootprintId, FootprintKind, GrantRefusal,
     GrantRequest, Principal, RegionId, RetryWaiters, Selection, SubdivisionId,
@@ -50,7 +51,7 @@ use crate::placeholders::{
     footprint_descriptor_object as fd, global_names, owned_region_object,
     region_control_object as rc, region_descriptor_object,
 };
-use crate::runtime::{rt_int, rt_set_slot, rt_slot, small};
+use crate::runtime::{rt_int, rt_set_owned_slot, rt_set_slot, rt_slot, small};
 use crate::{Interpreter, VmError};
 
 /// Sets the marks of the `SharedStorage` whose cells the installed grant of `request` covers
@@ -1381,6 +1382,10 @@ impl GrantSet {
     }
 }
 
+/// A plan's validation with its decider (ADR-020 D.3): what
+/// [`Interpreter::resolve_borrows_decided`] hands its caller for a closed child's witness.
+pub type PlanVerdict = Decided<Result<(), GrantRefusal>>;
+
 /// How one return step ended (ADR-018 B.6; [`Interpreter::return_lease`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeaseReturn {
@@ -1976,6 +1981,11 @@ impl Interpreter {
     /// the tables (issuer authority, validity, the plan's overlaps — a disjoint plan's mutable
     /// footprints may not overlap, §4.16.3 —, the live grants), the sequential request with it.
     /// No effect; a refusal leaves nothing behind. The answer holds oops (see [`GrantRequest`]).
+    ///
+    /// **Inside a transaction** (the issuer's `AuthorityContext::family` set; ADR-020 H.2, I.1;
+    /// slice WS-A10.2) every request is of class `GrantClass::TransactionLocal` of the issuer's
+    /// transaction: a plan admitted there grants transaction-locally, and its validation meets
+    /// the pending counts its transaction does not outrank (I.5).
     pub fn resolve_borrows(
         &self,
         heap: &Heap,
@@ -1984,7 +1994,28 @@ impl Interpreter {
         assignment: BorrowAssignment,
         holder: impl Fn(u32) -> Pid,
     ) -> Result<BorrowPlan, BorrowRefusal> {
+        self.resolve_borrows_decided(heap, issuer, requests, assignment, holder, &mut |_, _| {})
+    }
+
+    /// [`resolve_borrows`](Self::resolve_borrows) handing the whole plan's validation, with its
+    /// decider, to `decided` — the requests as validated and the verdict —, for a closed child's
+    /// witness to record (ADR-020 D.3: "a nested admission's plan checks"; slice WS-A10.2). Not
+    /// called when the plan fails before its validation (its form) or lends nothing.
+    pub fn resolve_borrows_decided(
+        &self,
+        heap: &Heap,
+        issuer: &AuthorityContext,
+        requests: Oop,
+        assignment: BorrowAssignment,
+        holder: impl Fn(u32) -> Pid,
+        decided: &mut dyn FnMut(&[GrantRequest], PlanVerdict),
+    ) -> Result<BorrowPlan, BorrowRefusal> {
         use mt_core::layout::borrow_request as br;
+        // ADR-020 H.2: inside a transaction the plan's grants are transaction-local.
+        let class = match issuer.family {
+            Some(age) => GrantClass::TransactionLocal(age),
+            None => GrantClass::Ordinary,
+        };
         let mut plan = BorrowPlan::default();
         if requests.is_null() || requests == self.nil {
             return Ok(plan);
@@ -2052,7 +2083,7 @@ impl Interpreter {
                 )?;
                 Ok(GrantRequest {
                     kind,
-                    class: mt_ledger::GrantClass::Ordinary,
+                    class,
                     delegation,
                     footprint: resolved.footprint,
                     region: resolved.region,
@@ -2132,11 +2163,11 @@ impl Interpreter {
         if let Some((request, _)) = &plan.sequential {
             all.push(request.clone());
         }
-        self.authority
-            .read()
-            .validate_grants(issuer, &mut all)
-            .verdict
-            .map_err(BorrowRefusal::Grant)?;
+        let verdict = self.authority.read().validate_grants(issuer, &mut all);
+        if !all.is_empty() {
+            decided(&all, verdict);
+        }
+        verdict.verdict.map_err(BorrowRefusal::Grant)?;
         let mut validated = all.into_iter();
         for (request, ..) in plan.grants.iter_mut() {
             *request = validated.next().expect("one validated request per grant");
@@ -2206,6 +2237,28 @@ impl Interpreter {
         holder: Holder,
         holder_pid: Pid,
     ) -> Result<LeaseIdx, GrantRefusal> {
+        let lease = self.regrant_sequential_record(lending, holder, holder_pid)?;
+        if let Err(refusal) = self.install_sequential(lending) {
+            // Back to returned, kept for the operation's end.
+            self.ledger.begin_lease_return(lease);
+            self.ledger
+                .finish_lease_return(lease, |w| self.sched.wake_all(w));
+            return Err(refusal);
+        }
+        Ok(lease)
+    }
+
+    /// The ledger's half of [`grant_sequential`](Self::grant_sequential): the fault hook, then the
+    /// reused record granted again to `holder` under its slot's next generation, the lending's
+    /// lease and holder updated. A transactional operation's member installs the grant itself at
+    /// its start (ADR-020 H.5, I.5; slice WS-A10.2: `Interpreter::begin_sequential_grant`), so its
+    /// materialisation stops here: the member's context and its `ChildAuthority` name the lease.
+    pub fn regrant_sequential_record(
+        &self,
+        lending: &mut SequentialLending,
+        holder: Holder,
+        holder_pid: Pid,
+    ) -> Result<LeaseIdx, GrantRefusal> {
         let refused = GrantRefusal {
             category: mt_core::ErrorCategory::ResourceFailure,
             request: 0,
@@ -2228,19 +2281,20 @@ impl Interpreter {
         };
         lending.lease = lease;
         lending.request.holder = holder_pid;
-        let installed = self.authority.write().install_grants(
+        Ok(lease)
+    }
+
+    /// The tables' half of [`grant_sequential`](Self::grant_sequential): the lending's grant
+    /// installed under its current lease, validated once more under the write lock — the
+    /// acceptance point of this grant (§4.16.4: "the grant to each invocation has its own
+    /// acceptance point"). The caller sets a storage's marks in its world stop.
+    pub fn install_sequential(&self, lending: &mut SequentialLending) -> Result<(), GrantRefusal> {
+        let lease = lending.lease;
+        self.authority.write().install_grants(
             &lending.issuer,
             std::slice::from_mut(&mut lending.request),
             &[lease],
-        );
-        if let Err(refusal) = installed {
-            // Back to returned, kept for the operation's end.
-            self.ledger.begin_lease_return(lease);
-            self.ledger
-                .finish_lease_return(lease, |w| self.sched.wake_all(w));
-            return Err(refusal);
-        }
-        Ok(lease)
+        )
     }
 
     /// The end of the operation (ADR-018 B.7): a grant still live returns (a no-op when its
@@ -2440,6 +2494,191 @@ pub fn lease_return(
         return out;
     }
     Ok(PrimResult::Return(call.receiver(process)))
+}
+
+/// `leaseReturn` inside an attempt (ADR-020 H.7, O; D35, question 9; §4.11.5: "a
+/// transaction-local lease return" is "mandatory settlement, not a forbidden external authority
+/// operation"; §16.6; slice WS-A10.2): a member's explicit return of one of its transaction-local
+/// leases is a **deferred return**. It begins at once — the lease leaves the member's
+/// `AuthorityContext`, so nothing new is delegated under it and the member's own accesses under it
+/// end (its caches flushed), and its handle reads as returned (`LEASE` nil, `STATE` `#returned`,
+/// written through the attempt's mode, so the undo log restores them) —, all of it tentative state
+/// of the member, recorded in `Attempt::deferred_returns`: a re-execution undoes it with the undo
+/// replay and gives the leases back (E.1), a discarded execution's return is dropped with it, a
+/// discarded `atomicNested:` layer's is undone at its discard. It completes at the member's
+/// establishment, when its owner returns its grants (I.6): until then the exclusion stands
+/// (§20.13.3's "authority then applicable"), so the deferred return passes
+/// `#leaseReturnBeforeAcceptance` (a hold leaves it unbegun) and not `#leaseReturned`, which the
+/// owner passes at the completion. Its verdict enters the member's witness, decided by its own
+/// authority (D.3). The holder checks and refusals are the ordinary form's (`OwnershipError`, a
+/// default lease's and a selected allocation lease's `BorrowConflict`); a second return is a
+/// no-op. Any other return inside an attempt — an ordinary lease's, held from outside the
+/// transaction, or a lease of an outer attempt — stays refused with `TransactionEffectError`
+/// before effect (ADR-019 H.3: a holder's in-place writes rely on its ordinary grant outliving
+/// the attempt). Without an attempt record the ordinary function. Answers the receiver.
+pub fn lease_return_in_attempt(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    use crate::transactions::{InAttempt, Mode};
+    use mt_authority::tm::{Decider, VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
+    if process.attempt.is_none() {
+        return lease_return(interp, heap, process, call);
+    }
+    let handle = call.receiver(process);
+    let Some((lease_slot, holder_slot, state_slot, allocation)) =
+        lease_handle_slots(interp, heap, handle)
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    if let Some(out) = holder_or_signal(interp, heap, process, call, handle, holder_slot)? {
+        return Ok(out);
+    }
+    if allocation && is_default_handle(heap, handle) {
+        return Ok(signal_borrow_conflict(
+            interp,
+            heap,
+            process,
+            call,
+            "a default allocation lease returns at its holder's settlement (§4.21.9)",
+        ));
+    }
+    let Some(lease) = rt_slot(heap, handle, lease_slot)?
+        .small_integer_value()
+        .and_then(LeaseIdx::unpack)
+    else {
+        // Returned already, or its return begun (a second return is a no-op, §4.16.1).
+        return Ok(PrimResult::Return(handle));
+    };
+    let info = interp.ledger.lease(lease);
+    let deferrable = match (&info, process.invocation, process.authority.family) {
+        (Some(info), Some((scope, position)), Some(age)) => {
+            process
+                .attempt
+                .as_deref()
+                .is_some_and(|attempt| attempt.member.is_some())
+                && info.class == GrantClass::TransactionLocal(age)
+                && info.holder == Holder::Invocation(scope, position)
+                && info.state == mt_ledger::LeaseState::Active
+        }
+        _ => false,
+    };
+    if !deferrable {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::TRANSACTION_EFFECT_ERROR,
+            "an explicit return of a lease held from outside the transaction, inside a transaction: refused before effect (ADR-019 H.3); a member's transaction-local lease returns deferred (ADR-020 H.7)",
+        );
+    }
+    if allocation
+        && process
+            .authority
+            .alloc_stack
+            .iter()
+            .any(|s| s.lease == Some(lease))
+    {
+        return Ok(signal_borrow_conflict(
+            interp,
+            heap,
+            process,
+            call,
+            "the allocation lease is the selected allocation domain: its allocateDuring: ends first",
+        ));
+    }
+    if let Some(out) =
+        interp.runtime_checkpoint(heap, process, call, "leaseReturnBeforeAcceptance", true)
+    {
+        return out;
+    }
+    // The tentative half: the handle, through the attempt's mode (its old contents undo-logged).
+    let returned = interp.intern(heap, process, b"returned")?;
+    let handle = call.receiver(process);
+    let nil = interp.nil;
+    for (slot, value) in [(lease_slot, nil), (state_slot, returned)] {
+        if let Err(fault) = rt_set_owned_slot(
+            &mut InAttempt::access(&mut process.attempt),
+            &interp.authority,
+            heap,
+            handle,
+            slot,
+            value,
+        ) {
+            return Ok(super::fault(interp, heap, process, call, fault));
+        }
+    }
+    process.authority.leases.retain(|&l| l != lease);
+    process.authority.flush();
+    if let Some(attempt) = process.attempt.as_deref_mut() {
+        attempt.deferred_returns.push(lease);
+    }
+    let footprint = info.map_or(u32::MAX, |info| info.footprint);
+    crate::local_grants::record_verdict_of(
+        process,
+        VerdictEntry {
+            subject: VerdictSubject::Footprint(FootprintId(footprint)),
+            op: VerdictOp::Lease,
+            verdict: VerdictOutcome::Admitted,
+            decider: Decider::Own,
+        },
+    );
+    Ok(PrimResult::Return(call.receiver(process)))
+}
+
+/// `AllocationLease >> temporaryDisjointRangesOf:specifications:`, `temporarySlotsOf:indices:`
+/// inside an attempt (`leaseTemporaryFootprints`; ADR-020 H.5, O; §4.23.8: "available only as
+/// part of transaction-compatible collection authority setup"; D35, question 8; slice WS-A10.2):
+/// over an allocation lease of the current transaction — a member's explicit transaction-local
+/// lease or its default allocation lease, whose fresh storage it lends to its nested members —
+/// the ordinary function, the footprints attempt-local bookkeeping (`Attempt::temporaries`),
+/// invalidated at their lease's return and at the discard of the attempt or layer that
+/// established them (F-34.3-135); over an ordinary lease, held from outside the transaction, the
+/// holder meets `TransactionEffectError` before effect. Another process's lease is the ordinary
+/// function's `OwnershipError`. Without an attempt record the ordinary function.
+pub fn lease_temporary_footprints_in_attempt(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(handle) = interp.allocation_lease_of(heap, call.receiver(process)) else {
+        return Ok(PrimResult::Fail);
+    };
+    if process.attempt.is_none() || handle.holder.0 != process.pid {
+        return crate::allocation::temporary_footprints(interp, heap, process, call, handle);
+    }
+    let current = match process.authority.family {
+        Some(age) => {
+            let class = GrantClass::TransactionLocal(age);
+            match (handle.default, handle.lease) {
+                (true, _) => interp
+                    .authority
+                    .read()
+                    .default_lease(Pid(process.pid))
+                    .is_some_and(|record| record.class == class),
+                (false, Some(lease)) => interp
+                    .ledger
+                    .lease(lease)
+                    .is_some_and(|info| info.class == class),
+                // A returned lease: the ordinary function's `OwnershipError`.
+                (false, None) => true,
+            }
+        }
+        None => false,
+    };
+    if !current {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::TRANSACTION_EFFECT_ERROR,
+            "temporary footprints over an allocation lease held from outside the transaction, inside a transaction: available only over the transaction's own leases, as part of a transaction-compatible collection's authority setup (§4.23.8; ADR-020 H.5)",
+        );
+    }
+    crate::allocation::temporary_footprints(interp, heap, process, call, handle)
 }
 
 /// `BorrowLease >> isReturned`, `footprint`; `AllocationLease >> isReturned` (`leaseState`,
@@ -2660,12 +2899,15 @@ fn coverage_name(interp: &Interpreter, coverage: Option<&Coverage>) -> &'static 
 
 /// `RuntimeDiagnostics class >> leases` (`leasesSnapshot`, ADR-018 K; §31, §4.16.7: diagnostics,
 /// not ordinary inspection): an Array of read-only records `{ kind. class. state. holderPid.
-/// depth. coverage }`, one per live lease in slot order — `kind` `#exclusive`, `#readOnly` or
-/// `#allocation`; `class` `#ordinary` (transaction-local grants are M5's); `state` `#active`,
-/// `#returning` or `#returned` (a sequential lending's record between grants); `depth` the
-/// lease's distance from the root of its lease tree; `coverage` `#subtree`, `#range`, `#union`,
-/// `#fresh`, `#sharedStorage`, or `#none` without a live grant. Counts and pids only, never
-/// contents or another process's storage.
+/// depth. coverage. transaction }`, one per live lease in slot order — `kind` `#exclusive`,
+/// `#readOnly` or `#allocation`; `class` `#ordinary` or `#transactionLocal` (ADR-020 I.8; slice
+/// WS-A10.2: a grant of a plan admitted inside a transaction, or the grant API's); `state`
+/// `#active`, `#returning` or `#returned` (a sequential lending's record between grants); `depth`
+/// the lease's distance from the root of its lease tree; `coverage` `#subtree`, `#range`,
+/// `#union`, `#fresh`, `#sharedStorage`, or `#none` without a live grant; `transaction` the age of
+/// a transaction-local lease's transaction — the id of its outermost attempt's first attempt
+/// (ADR-020 A.1) —, `nil` for an ordinary one. Counts, pids and ids only, never contents or
+/// another process's storage.
 pub fn leases_snapshot(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2675,6 +2917,14 @@ pub fn leases_snapshot(
     let leases = interp.ledger.live_leases();
     let mut rows: Vec<[Vec<u8>; 3]> = Vec::with_capacity(leases.len());
     let mut numbers: Vec<(i64, i64)> = Vec::with_capacity(leases.len());
+    // ADR-020 I.8: a transaction-local lease's class and transaction.
+    let classes: Vec<Option<i64>> = leases
+        .iter()
+        .map(|(_, info)| match info.class {
+            GrantClass::Ordinary => None,
+            GrantClass::TransactionLocal(age) => Some(age.0 as i64),
+        })
+        .collect();
     {
         let tables = interp.authority.read();
         for (idx, info) in &leases {
@@ -2700,10 +2950,17 @@ pub fn leases_snapshot(
     let outer = interp.new_array(heap, process, rows.len())?;
     let mark = interp.scratch.len();
     interp.scratch.push(outer);
-    for (i, (names, (holder, depth))) in rows.iter().zip(numbers).enumerate() {
+    for (i, ((names, (holder, depth)), transaction)) in
+        rows.iter().zip(numbers).zip(classes).enumerate()
+    {
         let kind = interp.intern(heap, process, &names[0])?;
         interp.scratch.push(kind);
-        let class = interp.intern(heap, process, b"ordinary")?;
+        let class: &[u8] = if transaction.is_some() {
+            b"transactionLocal"
+        } else {
+            b"ordinary"
+        };
+        let class = interp.intern(heap, process, class)?;
         interp.scratch.push(class);
         let state = interp.intern(heap, process, &names[1])?;
         interp.scratch.push(state);
@@ -2715,6 +2972,7 @@ pub fn leases_snapshot(
             small(holder),
             small(depth),
             coverage,
+            transaction.map_or(interp.nil, small),
         ];
         interp.scratch.truncate(mark + 1);
         let record = read_only_record(interp, heap, process, &values)?;

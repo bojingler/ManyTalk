@@ -1847,6 +1847,10 @@ impl Interpreter {
         // before a reconstruction is signalled or the next attempt begins (§4.11.6, §4.16.5:
         // "rollback restores authority only after discarded executions can no longer use it").
         self.return_local_grants(&mut attempt);
+        // ADR-020 H.5 (F-34.3-135; slice WS-A10.2): a member's temporary footprints die with the
+        // execution that established them — its re-execution or abandonment —, and a deferred
+        // return of its goes with the record (H.7: the re-execution gives the leases back).
+        self.invalidate_temporaries(&attempt.temporaries);
         // C.6: internal retries and aborts never wear a lease down.
         for (lease, words) in attempt.quota.charges() {
             self.ledger.refund_quota(lease, words);
@@ -2693,6 +2697,19 @@ impl Interpreter {
             self.ledger.refund_quota(lease, words);
         }
         attempt.quota.truncate(quota);
+        // ADR-020 H.5, H.7 (slice WS-A10.2): the temporary footprints the layer established die
+        // with it, and the deferred returns it made are undone — their leases back in the
+        // member's context (whose capacity they left), their handles restored by the replay.
+        let temporaries = (marks.temporaries as usize).min(attempt.temporaries.len());
+        self.invalidate_temporaries(&attempt.temporaries[temporaries..]);
+        attempt.temporaries.truncate(temporaries);
+        let deferred = (marks.deferred as usize).min(attempt.deferred_returns.len());
+        for &lease in &attempt.deferred_returns[deferred..] {
+            if !process.authority.leases.contains(&lease) {
+                process.authority.leases.push(lease);
+            }
+        }
+        attempt.deferred_returns.truncate(deferred);
         let Some(mut layer) = attempt.pop_layer() else {
             return;
         };

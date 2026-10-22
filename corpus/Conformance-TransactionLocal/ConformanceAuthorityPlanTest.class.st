@@ -26,7 +26,6 @@ ConformanceAuthorityPlanTest >> testTransactionOrderDoesNotOverrideTheAcceptedPl
 	into slot 2 and answers #updated; the outer commit publishes it. C0's denial is decided by C1's
 	grant, active in C0's entry state, so its verdict entry holds at C0's establishment (D35,
 	question 10; ADR-020 D.3)."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
 	fixture := ConformanceAuthorityPlanFixture new.
 	storage := fixture storage.
 	disjointPlan := fixture disjointPlan.

@@ -3,18 +3,18 @@
 allocations and the references it installed discarded while a sibling's survive (F-34.3-102); a
 failed child unable to export a reference to its discarded allocation (F-34.3-103); a
 transaction-local allocation exclusion coordinating an external borrow (F-34.3-105, order
-allocationExclusionCoordinates); temporary footprints invalid once their lease returns and across
+allocationExclusionCoordinates; its construction refused for its independent reason, §4.21.2, the
+owner's decision of 2026-10-22, ADR-020 R.2); temporary footprints invalid once their lease returns and across
 a retry (F-34.3-135, order temporaryFootprintsAcrossRetry); a descendant's failure discarding its
 allocations and the contributions its own descendants merged into it (F-34.3-168); and a parent's
 retry discarding the tentative recursive graph (F-34.3-169, order retryDiscardsRecursiveGraph).
 The recursive rows build with ConformanceTreeBuilder; the failures carry
 ConformanceAllocationFailure.
 
-Written by WS-D6's round 1; the tests skip until the slices of ADR-020 S they name have merged:
-WS-F4.1 (transaction-compatible collections and their members' allocations, H.5, H.6), with
-WS-A10.2 where a plan's grants or an explicit allocation lease are inside the transaction
-(F-34.3-102, F-34.3-105, F-34.3-135) and WS-X2.1 for the member's export (F-34.3-103, running
-since WS-X2.1)."
+Written by WS-D6's round 1 for the slices of ADR-020 S they name: WS-F4.1 (transaction-compatible
+collections and their members' allocations, H.5, H.6), with WS-A10.2 where a plan's grants or an
+explicit allocation lease are inside the transaction (F-34.3-102, F-34.3-105, F-34.3-135, running
+since WS-A10.2) and WS-X2.1 for the member's export (F-34.3-103, running since WS-X2.1)."
 Class {
 	#name : #ConformanceTransactionalAllocationTest,
 	#superclass : #ConformanceAllocationCase,
@@ -52,29 +52,31 @@ ConformanceTransactionalAllocationTest class >> failCarryingFreshNode [
 { #category : #tasks }
 ConformanceTransactionalAllocationTest class >> allocateInto: aDescriptor tag: aString log: aLog [
 	"F-34.3-105's transaction, in a task — role 'parent<aString>' — that holds the shared region but
-	does not manage it: one member holds an allocation lease into the region and allocates a node
-	under it, notes #memberAllocated<aString>, waits until the manager is parked on its borrow's
-	establishment — any wait but a script's hold — and notes that wait's kind. The task logs the
-	transaction's answer."
+	does not manage it: one member would hold an allocation lease into the region and allocate a
+	node under it, noting #memberAllocated<aString>. The plan is refused at the operation's
+	admission, before any member starts: a shared region is no eligible destination (§4.21.2) —
+	OwnershipError, at once and before effect, nothing allocated. The transaction handles the
+	refusal, notes #refused<aString>, waits for the manager's borrow (#managerLent<aString>) and
+	commits, unaffected. The task logs the refusal's class name, whether its reason is §4.21.2's,
+	and the transaction's answer."
 	| outcome |
 	Processor activeProcess name: 'parent' , aString.
 	outcome := Transaction atomic: [
-		#(1)
-			parallelDo: [ :i :authority |
-				| var kind |
-				(authority allocationNamed: #growth) allocateDuring: [ ConformanceGraphNode payload: #member ].
-				ConformanceTransactionalAllocationTest note: 'memberAllocated' , aString.
-				kind := nil.
-				[ kind isNil ] whileTrue: [
-					RuntimeDiagnostics processes do: [ :row |
-						((row at: 2) = ('manager' , aString) and: [ (row at: 4) == #waiting and: [ (row at: 5) ~~ #checkpoint ] ])
-							ifTrue: [ kind := row at: 5 ] ].
-					kind isNil ifTrue: [ Processor yield ] ].
-				ConformanceTransactionalAllocationTest note: 'managerWaits' , aString , ' ' , kind printString ]
-			under: (AllocationRequest into: aDescriptor named: #growth).
-		#committed ].
-	ConformanceAllocationCase logEntry: outcome in: aLog.
-	^ outcome
+		| refusal |
+		refusal := [
+			#(1)
+				parallelDo: [ :i :authority |
+					(authority allocationNamed: #growth) allocateDuring: [ ConformanceGraphNode payload: #member ].
+					ConformanceTransactionalAllocationTest note: 'memberAllocated' , aString ]
+				under: (AllocationRequest into: aDescriptor named: #growth).
+			#(#none false) ]
+				on: OwnershipError
+				do: [ :e | e return: { e class name asSymbol. e messageText includesSubstring: '4.21.2' } ].
+		ConformanceTransactionalAllocationTest note: 'refused' , aString.
+		Checkpoint await: ('managerLent' , aString) asSymbol.
+		refusal , #(#committed) ].
+	outcome do: [ :each | ConformanceAllocationCase logEntry: each in: aLog ].
+	^ outcome last
 ]
 
 { #category : #callbacks }
@@ -203,7 +205,6 @@ ConformanceTransactionalAllocationTest >> testAFailedChildsDelegatedAllocationsA
 	its slot; the second then fails. Its failure, established, discards the node — a walk of the
 	graph finds no #failed node — and the reference it installed — its slot holds its earlier node
 	again —, while the first child's installed node survives; the parent's handler commits."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 2.
 	slots := parent children.
@@ -254,23 +255,27 @@ ConformanceTransactionalAllocationTest >> testALocalAllocationExclusionCoordinat
 	<conforms: 'F-34.3-105'>
 	| shared descriptor log script var fault |
 	"§34.3 'transaction-local allocation conflicts receiving transparent external coordination'
-	(§4.21.10: 'Transaction-local allocation exclusions follow §§4.16.6–4.16.7'; §4.21.6; ADR-020
-	H.5, I.4), order allocationExclusionCoordinates: inside the transaction of a task that holds a
-	shared region but does not manage it, a member holds an allocation lease into the region and
-	allocates a node under it. The region's manager — the test process —, outside the transaction,
-	establishes a whole-region exclusive borrow for a fork of its own: otherwise authorized,
-	excluded only by the member's fresh storage. The establishment waits — the member sees the
-	manager parked — without BorrowConflict, and the fork is accepted and runs after the member's
-	establishment returned the lease."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
+	(§4.21.10: 'Transaction-local allocation exclusions follow §§4.16.6–4.16.7'; §4.21.2; ADR-020
+	H.5, R.2), order allocationExclusionCoordinates. The row's construction is not authorized —
+	§4.21.2: 'Shared regions, transfer escrow, and runtime-protected regions are not eligible under
+	this protocol' —, so the owner decided (2026-10-22): 'resume with F-34.3-084 and 105 unchanged,
+	but conduct on the assertation that they must result in an error'. The construction is kept:
+	inside the transaction of a task that holds a shared region but does not manage it, a member's
+	AllocationRequest into: the region. It results in the refusal the specification gives at its
+	first unauthorized step, the plan's acceptance: OwnershipError naming §4.21.2, signalled at once
+	and before effect — never a wait or a coordination —, its reason the destination's
+	ineligibility and not a transaction-local grant; no member starts and nothing is allocated, the
+	transaction handles the refusal and commits. Nothing then excludes the region's manager — the
+	test process — outside the transaction: its whole-region exclusive borrow for a fork of its own
+	is accepted at once, while the task's transaction is still open, and the fork runs."
 	Processor activeProcess name: 'manager105'.
 	shared := SharedRegion create.
 	descriptor := shared descriptor.
 	log := self newLog.
 	script := ScheduleScript named: #allocationExclusionCoordinates.
-	script checkpoint: #memberAllocated105 for: nil occurrence: 1.
+	script checkpoint: #refused105 for: 'parent105'.
 	script checkpoint: #managerLends105 for: 'manager105'.
-	script order: #memberAllocated105 before: #managerLends105.
+	script order: #refused105 before: #managerLends105.
 	self runSchedule: script during: [
 		| holder |
 		holder := Task execute: [ ConformanceTransactionalAllocationTest allocateInto: descriptor tag: '105' log: log ].
@@ -281,12 +286,13 @@ ConformanceTransactionalAllocationTest >> testALocalAllocationExclusionCoordinat
 					fork: [ ConformanceTransactionalAllocationTest note: 'forkRan105' ]
 					under: (BorrowRequest exclusive: shared control wholeRegionFootprint).
 				scope join ] ].
+		ConformanceTransactionalAllocationTest note: 'managerLent105'.
 		self assert: #committed equals: holder observation value ].
 	self assert: #ok equals: fault.
-	self assert: { #committed } equals: (self entriesOf: log).
-	self assert: 1 equals: (self notesBeginningWith: 'managerWaits105 ') size.
-	self assert: (self indexOf: #memberAllocated105 occurrence: 1) < (self indexOf: #leaseReturned occurrence: 1).
-	self assert: (self indexOf: #leaseReturned occurrence: 1) < (self indexOf: #forkRan105 occurrence: 1)
+	self assert: #(#OwnershipError true #committed) equals: (self entriesOf: log).
+	self assert: 0 equals: (self arrivalsAt: #memberAllocated105).
+	self assert: (self indexOf: #refused105 occurrence: 1) < (self indexOf: #forkRan105 occurrence: 1).
+	self assert: (self indexOf: #forkRan105 occurrence: 1) < (self indexOf: #managerLent105 occurrence: 1)
 ]
 
 { #category : #tests }
@@ -303,7 +309,6 @@ ConformanceTransactionalAllocationTest >> testTemporaryFootprintsDieWithTheirLea
 	temporary footprints as before the transaction, both attempts having had two more while they
 	lent. In the second attempt, after the member's establishment returned its lease, its
 	descriptors answer invalid."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
 	trigger := self newFlag.
 	log := self newLog.
 	script := ScheduleScript named: #temporaryFootprintsAcrossRetry.

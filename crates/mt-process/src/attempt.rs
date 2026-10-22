@@ -27,7 +27,8 @@
 //! made without the TM recording them, round 1's region-0 slots (C.11); since WS-T2.2 the TM
 //! records every one (D.7: `var` bindings and stripes in the read set), and the count is gone.
 //! M6 fills
-//! [`Attempt::local_grants`], [`Attempt::parent`] and [`Attempt::marks`] (closed children, B.11).
+//! [`Attempt::parent`] and [`Attempt::marks`] (closed children, B.11); [`Attempt::local_grants`]
+//! stays the harness's, a family's grants being its invocations' (ADR-020 I.6; slice WS-A10.2).
 //! The logs keep their entries private so that their owner may change the representation without
 //! changing a caller.
 //!
@@ -69,7 +70,7 @@
 use std::sync::Arc;
 
 use mt_authority::tm::{Location, ReadCounts, ReadSet, RedoBuffer, RedoCounts, WitnessLog};
-use mt_authority::{Access, PendingKey, Selection};
+use mt_authority::{Access, FootprintId, PendingKey, Selection};
 use mt_core::{AttemptId, LeaseIdx, Oop};
 use mt_heap::{AttemptStamp, Heap};
 
@@ -544,6 +545,14 @@ pub struct LayerMarks {
     /// The number of quota-charge entries before the layer: charges coalesce only above the
     /// innermost layer's mark, so a discard refunds exactly the layer's (ADR-020 B.2).
     pub quota: u32,
+    /// The number of deferred returns before the layer ([`Attempt::deferred_returns`]; ADR-020
+    /// H.7; slice WS-A10.2): a discard undoes the layer's — their leases back in the member's
+    /// context —, a merge keeps them for the enclosing layer.
+    pub deferred: u32,
+    /// The number of temporary footprints established before the layer
+    /// ([`Attempt::temporaries`]; ADR-020 H.5, F-34.3-135; slice WS-A10.2): a discard
+    /// invalidates the layer's.
+    pub temporaries: u32,
 }
 
 /// One `atomicNested:` layer in progress (ADR-020 A.2, B.2; §20.14): a nested segment of the
@@ -746,7 +755,10 @@ pub struct Attempt {
     /// The deferred `afterCommit:` blocks, in registration order (H.4): tentative state of the
     /// attempt, dropped by a retry or an abort.
     pub after_commit: Vec<Oop>,
-    /// The transaction-local grants it holds (F.3; M6 fills it).
+    /// The transaction-local grants it holds itself (F.3): the harness's grant API's
+    /// (`Holder::Attempt`). A family's are held by its invocations and return at their
+    /// establishments (ADR-020 I.6; slice WS-A10.2), so the commit and the rollback find none of
+    /// them here (`return_local_grants` stays a check).
     pub local_grants: Vec<LeaseIdx>,
     /// A family member's parent label — the attempt id of the parent's innermost layer when it
     /// admitted the operation (ADR-020 B.3) —; `None` for an outer attempt.
@@ -787,8 +799,18 @@ pub struct Attempt {
     /// WS-F4.1).
     pub accepted_request: bool,
     /// A member's explicit returns of its transaction-local leases, due at its establishment
-    /// (ADR-020 H.7). Empty until WS-A10.2.
+    /// (ADR-020 H.7; slice WS-A10.2): tentative state of the member — each lease out of its
+    /// `AuthorityContext`, its handle `#returned` under the undo log —, which a re-execution or a
+    /// discard drops with the record (its leases given back by the re-execution, E.1) and a
+    /// layer's discard undoes above its mark ([`LayerMarks::deferred`]); the owner completes the
+    /// returns when it returns the member's grants at its establishment (I.6).
     pub deferred_returns: Vec<LeaseIdx>,
+    /// The temporary footprints the record established over its transaction's own allocation
+    /// leases (`leaseTemporaryFootprints`; ADR-020 H.5; slice WS-A10.2): attempt-local runtime
+    /// bookkeeping, invalidated at the discard of the attempt that created them — a member's
+    /// re-execution or abandonment — or of the layer ([`LayerMarks::temporaries`]), and at the
+    /// return of their lease (ADR-018 C.7), whichever comes first (F-34.3-135).
+    pub temporaries: Vec<FootprintId>,
 }
 
 impl Attempt {
@@ -829,6 +851,7 @@ impl Attempt {
             report: None,
             accepted_request: false,
             deferred_returns: Vec::new(),
+            temporaries: Vec::new(),
         }
     }
 
@@ -936,6 +959,8 @@ impl Attempt {
             after_commit: mark(self.after_commit.len()),
             grants: mark(self.local_grants.len()),
             quota: mark(self.quota.len()),
+            deferred: mark(self.deferred_returns.len()),
+            temporaries: mark(self.temporaries.len()),
         }
     }
 
@@ -1106,7 +1131,9 @@ mod tests {
                 reads: 0,
                 after_commit: 0,
                 grants: 0,
-                quota: 0
+                quota: 0,
+                deferred: 0,
+                temporaries: 0
             }
         );
         attempt.layers.push(Layer {
@@ -1117,6 +1144,8 @@ mod tests {
                 after_commit: 4,
                 grants: 5,
                 quota: 6,
+                deferred: 7,
+                temporaries: 8,
             },
             label: AttemptId(10),
             chunks: ChunkRanges::new(),
@@ -1528,7 +1557,9 @@ mod tests {
                 reads: 0,
                 after_commit: 1,
                 grants: 0,
-                quota: 1
+                quota: 1,
+                deferred: 0,
+                temporaries: 0
             }
         );
         attempt.push_layer(layer(AttemptId(31), marks));

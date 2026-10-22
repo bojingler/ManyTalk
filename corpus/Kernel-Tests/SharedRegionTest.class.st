@@ -11,7 +11,8 @@ J.5: a compound update is atomic only inside Transaction atomic:. J.6: the manag
 subregions and ranges and lends them through a structured operation's plan; while the borrow
 lives the lent objects are the holder's, and TransferUnit define: and basicResize: refuse the
 region and its objects. J.7: allocations into the region inside a transaction are tentative, and
-lending inside one is staged. J.8 — an image save refusing a live shared region — is the
+lending inside one goes through a collection's plan, which grants transaction-locally (ADR-020
+H.2). J.8 — an image save refusing a live shared region — is the
 manytalk CLI's test. The rows are Conformance-SharedAccess's (F-34.3-224 to F-34.3-228); these
 cover the rest of J. Children and futures report through SharedStorage cells and the class-side
 faultOf:, never through the test case, which is process-owned and crosses no boundary."
@@ -339,14 +340,26 @@ SharedRegionTest >> testTheRegionNeverBecomesATransferUnitOrOwnedStorage [
 ]
 
 { #category : #'tests - transactions' }
-SharedRegionTest >> testLendingInsideATransactionIsStaged [
-	"J.7 (§4.16.5; H.2): lending a shared region inside a transaction is transaction-compatible
-	borrowing, which stage 6 brings; at stage 5 the structured operation and the whole-region
-	footprint are refused before effect."
-	| shared |
+SharedRegionTest >> testLendingInsideATransactionGrantsTransactionLocally [
+	"J.7 (§4.16.5; ADR-019 H.2; ADR-020 H.2, I.3, I.6, I.7, R.3; slice WS-A10.2): lending a shared
+	region inside a transaction is transaction-compatible borrowing, through a collection's plan
+	only: the manager registers a range of the region's object outside the transaction and lends
+	it exclusively to the one member of a parallelCollect: inside it — a transaction-local grant,
+	installed in the round that advances the shared epoch —, which writes and reads the slot; the
+	outer commit publishes the write, and the grant has returned by then. The whole-region
+	footprint's creation and a task scope stay refused inside the transaction before effect."
+	| shared object footprint answers |
 	shared := SharedRegion create.
-	self assert: #TransactionEffectError equals: (Transaction atomic: [
-		SharedRegionTest faultOf: [ shared control wholeRegionFootprint ] ]).
-	self assert: #TransactionEffectError equals: (Transaction atomic: [
-		SharedRegionTest faultOf: [ TaskScope run: [ :scope | scope join ] ] ])
+	object := shared allocateDuring: [ Array with: 1 with: 2 ].
+	footprint := shared control registerRangeOf: object from: 1 length: 1.
+	answers := Transaction atomic: [
+		{ (#(1) parallelCollect: [ :i |
+				object at: 1 put: 41.
+				(object at: 1) + i ]
+				under: (BorrowRequest exclusiveEach: { footprint })) first.
+		  SharedRegionTest faultOf: [ shared control wholeRegionFootprint ].
+		  SharedRegionTest faultOf: [ TaskScope run: [ :scope | scope join ] ] } ].
+	self assert: #(42 #TransactionEffectError #TransactionEffectError) equals: answers.
+	self assert: 41 equals: (object at: 1).
+	self assert: 2 equals: (object at: 2)
 ]

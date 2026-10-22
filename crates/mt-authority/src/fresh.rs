@@ -37,12 +37,12 @@ use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use mt_core::{ErrorCategory, LeaseIdx, Pid, Tag};
+use mt_core::{ErrorCategory, LeaseIdx, Pid, ScopeIdx, Tag};
 use mt_ledger::{GrantClass, LeaseKind};
 
 use crate::barrier::AccessFault;
 use crate::context::AuthorityContext;
-use crate::grants::{Coverage, Delegation, Grant, GrantRequest, Verdict};
+use crate::grants::{Consulted, Coverage, Delegation, Grant, GrantRequest, Locality, Verdict};
 use crate::tables::{
     AuthorityTables, Domain, FootprintId, IdHasher, Principal, RegionId, SubdivisionId,
     SubdivisionKind, TagSpaceExhausted,
@@ -115,6 +115,16 @@ pub struct DefaultLeaseRecord {
     /// The live temporary footprints the default lease issued (C.7), invalidated and freed when
     /// its holder settles.
     pub temporaries: Vec<FootprintId>,
+    /// Ordinary, or — for a member of a transaction-compatible operation (ADR-020 H.2, H.5; slice
+    /// WS-A10.2) — transaction-local, of the member's transaction: its exclusion is then the
+    /// family's `OwnershipError` for every other execution of the transaction and a coordination
+    /// for an external one (I.1), as an explicit lease's grant of that class gives. A default
+    /// lease keeps no lease record (A9.1): its class lives here, set when its fresh subdivision is
+    /// created ([`AuthorityTables::set_default_class`]).
+    pub class: GrantClass,
+    /// The position of the transaction-compatible operation a transaction-local default lease is
+    /// held for (ADR-020 D.3's "position j", as `Grant::held_for` is for a grant).
+    pub held_for: Option<(ScopeIdx, u32)>,
 }
 
 /// The allocation leases of the authority tables (ADR-018 C), beside the grant table: one record
@@ -129,6 +139,11 @@ pub(crate) struct FreshTable {
     /// no live default lease exists. Decremented under the read lock by
     /// [`AuthorityTables::end_default_shared`].
     live_defaults: AtomicUsize,
+    /// How many of the live `defaults` are transaction-local (ADR-020 H.2; slice WS-A10.2): a
+    /// refusal looks for a transaction-local exclusion only while one lives
+    /// ([`AuthorityTables::has_local_exclusions`]). Decremented under the read lock with
+    /// `live_defaults`.
+    local_defaults: AtomicUsize,
     /// The issuer of each live temporary footprint, by footprint id (C.7).
     temporaries: HashMap<u32, FreshHolder, BuildHasherDefault<IdHasher>>,
     /// Every footprint id ever established as a temporary footprint, one bit per id: set at
@@ -158,6 +173,10 @@ pub struct AllocationGrantRequest {
     /// The quota in words of fresh storage for the whole lease tree (C.6), an owner-issued
     /// request's only.
     pub quota: Option<u64>,
+    /// Ordinary, or transaction-local of the issuer's transaction: a plan admitted inside a
+    /// transaction gives its members transaction-local allocation leases (ADR-020 H.2, H.5; slice
+    /// WS-A10.2), whose grant then excludes the fresh storage transaction-locally (I.1).
+    pub class: GrantClass,
     /// Resolved by validation: the destination region (inherited for a redelegation).
     pub region: Option<RegionId>,
     /// Resolved by validation: the subdivision the fresh one hangs under — the destination's root,
@@ -180,11 +199,17 @@ impl AllocationGrantRequest {
             source: None,
             delegable: true,
             quota: None,
+            class: GrantClass::Ordinary,
             region: None,
             parent_sub: None,
             quota_root: None,
             fresh: None,
         }
+    }
+
+    /// The same request of class `class` (ADR-020 H.2: transaction-local inside a transaction).
+    pub fn of_class(self, class: GrantClass) -> AllocationGrantRequest {
+        AllocationGrantRequest { class, ..self }
     }
 
     /// A redelegation of `source` to `holder` (`fromLease:named:`, §4.22.3).
@@ -326,13 +351,26 @@ impl AuthorityTables {
     /// lease's holder with an ownership verdict (its own working storage, A9.1), every other
     /// principal refused, the destination's owner included —; `None` for storage no live holder
     /// has, which the ownership and borrow rules decide (step 3).
+    ///
+    /// `consulted` names the holders the decision counts (ADR-020 I.1, D.3; slice WS-A10.2): the
+    /// classification of a refusal asks again with the transaction-local holders, or the
+    /// context's family's, passed over as if their leases had ended and consolidated (C.4) —
+    /// an explicit lease by its grant's class, a default lease by its record's
+    /// ([`DefaultLeaseRecord::class`]).
     pub(crate) fn fresh_verdict(
         &self,
         ctx: &AuthorityContext,
         sub: SubdivisionId,
         domain: Domain,
+        consulted: Consulted,
     ) -> Option<Result<Verdict, AccessFault>> {
-        Some(match self.live_fresh_holder(sub)? {
+        let holder = match consulted {
+            Consulted::All => self.live_fresh_holder(sub)?,
+            _ => self.live_fresh_holder_where(sub, |holder| {
+                consulted.consults_locality(self.fresh_locality(ctx, holder))
+            })?,
+        };
+        Some(match holder {
             FreshHolder::Lease(lease) => {
                 let holder = self.fresh.leases.get(&lease).map(|r| r.holder);
                 if holder == Some(Pid(ctx.pid)) && ctx.leases.contains(&lease) {
@@ -344,6 +382,96 @@ impl AuthorityTables {
             FreshHolder::Default(pid) if pid.0 == ctx.pid => Ok(Verdict::Owner),
             FreshHolder::Default(_) => Err(AccessFault::Ownership),
         })
+    }
+
+    /// [`live_fresh_holder`](Self::live_fresh_holder) counting only the holders `counts` accepts:
+    /// a holder it passes over is walked past as if its lease had ended and consolidated (C.4).
+    /// Called for refusals only (the classification of ADR-020 D.3), so it may walk.
+    fn live_fresh_holder_where(
+        &self,
+        sub: SubdivisionId,
+        counts: impl Fn(FreshHolder) -> bool,
+    ) -> Option<FreshHolder> {
+        if self.fresh.leases.is_empty() && self.fresh.live_defaults.load(Ordering::Acquire) == 0 {
+            return None;
+        }
+        let mut at = Some(sub);
+        while let Some(s) = at {
+            let record = self.subdivision(s.tag())?;
+            let holder = match record.kind {
+                SubdivisionKind::Fresh(lease) if self.fresh.leases.contains_key(&lease) => {
+                    Some(FreshHolder::Lease(lease))
+                }
+                SubdivisionKind::Default(pid)
+                    if self
+                        .fresh
+                        .defaults
+                        .get(&pid.0)
+                        .is_some_and(|d| d.live.load(Ordering::Acquire)) =>
+                {
+                    Some(FreshHolder::Default(pid))
+                }
+                _ => None,
+            };
+            if let Some(holder) = holder
+                && counts(holder)
+            {
+                return Some(holder);
+            }
+            at = record.parent;
+        }
+        None
+    }
+
+    /// How the live fresh-storage holder `holder` stands to an execution of `ctx` (ADR-020 I.1;
+    /// `Grant::locality`): an explicit lease by its grant, a default allocation lease by its
+    /// record's class — the family's when the record's transaction is the context's or the
+    /// context is its holder, external for another transaction's.
+    pub(crate) fn fresh_locality(&self, ctx: &AuthorityContext, holder: FreshHolder) -> Locality {
+        match holder {
+            FreshHolder::Lease(lease) => self
+                .grants
+                .get(lease)
+                .map_or(Locality::Ordinary, |g| g.locality(ctx.pid, ctx.family)),
+            FreshHolder::Default(pid) => match self.fresh.defaults.get(&pid.0).map(|d| d.class) {
+                Some(GrantClass::TransactionLocal(age))
+                    if Some(age) == ctx.family || pid.0 == ctx.pid =>
+                {
+                    Locality::Family
+                }
+                Some(GrantClass::TransactionLocal(_)) => Locality::External,
+                _ => Locality::Ordinary,
+            },
+        }
+    }
+
+    /// The decider of a refusal of `ctx`'s access to subdivision `sub` that only a live
+    /// transaction-local default allocation lease of the context's own transaction gives
+    /// (ADR-020 I.1, D.3; slice WS-A10.2): the position the nearest such lease on the
+    /// subdivision's chain is held for, else the parent's. `None` when none excludes the context
+    /// — an explicit lease's family exclusion is a grant's, which the grant table answers. Called
+    /// for refusals only, so it may walk.
+    pub(crate) fn fresh_family_default(
+        &self,
+        ctx: &AuthorityContext,
+        sub: SubdivisionId,
+    ) -> Option<crate::tm::Decider> {
+        if !self.has_local_defaults() {
+            return None;
+        }
+        let holder = self.live_fresh_holder_where(sub, |holder| {
+            matches!(holder, FreshHolder::Default(pid) if pid.0 != ctx.pid)
+                && self.fresh_locality(ctx, holder) == Locality::Family
+        })?;
+        let FreshHolder::Default(pid) = holder else {
+            return None;
+        };
+        Some(
+            match self.fresh.defaults.get(&pid.0).and_then(|d| d.held_for) {
+                Some((scope, position)) => crate::tm::Decider::Position { scope, position },
+                None => crate::tm::Decider::Parent,
+            },
+        )
     }
 
     /// Whether `ctx` holds the fresh storage `holder` names: the designated holder of a live
@@ -483,10 +611,47 @@ impl AuthorityTables {
                 live: AtomicBool::new(true),
                 escaped: AtomicBool::new(false),
                 temporaries: Vec::new(),
+                class: GrantClass::Ordinary,
+                held_for: None,
             },
         );
         *self.fresh.live_defaults.get_mut() += 1;
         sub
+    }
+
+    /// Makes `holder`'s live default allocation lease of class `class`, held for `held_for`
+    /// (ADR-020 H.2, H.5, D.3; slice WS-A10.2): a member of a transaction-compatible operation
+    /// creates its default lease's fresh storage inside its attempt, and the storage then excludes
+    /// transaction-locally — the family's `OwnershipError`, an external coordination (I.1) —, as
+    /// an explicit lease's transaction-local grant does. Called under the write lock that created
+    /// the record, before any other execution can meet it. `false` when the record is missing or
+    /// not live. Allocates nothing.
+    pub fn set_default_class(
+        &mut self,
+        holder: Pid,
+        class: GrantClass,
+        held_for: Option<(ScopeIdx, u32)>,
+    ) -> bool {
+        let Some(record) = self.fresh.defaults.get_mut(&holder.0) else {
+            return false;
+        };
+        if !*record.live.get_mut() {
+            return false;
+        }
+        let was_local = record.class != GrantClass::Ordinary;
+        record.class = class;
+        record.held_for = held_for;
+        match (was_local, class != GrantClass::Ordinary) {
+            (false, true) => *self.fresh.local_defaults.get_mut() += 1,
+            (true, false) => *self.fresh.local_defaults.get_mut() -= 1,
+            _ => {}
+        }
+        true
+    }
+
+    /// Whether a transaction-local default allocation lease lives (ADR-020 H.2): one load.
+    pub(crate) fn has_local_defaults(&self) -> bool {
+        self.fresh.local_defaults.load(Ordering::Acquire) > 0
     }
 
     /// As [`create_default_from_credit`](Self::create_default_from_credit) for a holder without a
@@ -516,7 +681,11 @@ impl AuthorityTables {
         }
         *record.live.get_mut() = false;
         let temporaries = std::mem::take(&mut record.temporaries);
+        let local = record.class != GrantClass::Ordinary;
         *self.fresh.live_defaults.get_mut() -= 1;
+        if local {
+            *self.fresh.local_defaults.get_mut() -= 1;
+        }
         for id in temporaries {
             self.fresh.temporaries.remove(&id.0);
             self.invalidate(id);
@@ -542,6 +711,9 @@ impl AuthorityTables {
             return Some(false);
         }
         self.fresh.live_defaults.fetch_sub(1, Ordering::AcqRel);
+        if record.class != GrantClass::Ordinary {
+            self.fresh.local_defaults.fetch_sub(1, Ordering::AcqRel);
+        }
         Some(true)
     }
 
@@ -907,7 +1079,9 @@ impl AuthorityTables {
             self.grants.insert(Grant {
                 lease,
                 kind: LeaseKind::Allocation,
-                class: GrantClass::Ordinary,
+                // ADR-020 H.2, H.5: a member's lease of a plan admitted inside a transaction is
+                // transaction-local, and so is the exclusion of its fresh storage.
+                class: request.class,
                 holder: request.holder,
                 span: 1,
                 delegation: Delegation::None,
@@ -1096,6 +1270,34 @@ impl AuthorityTables {
             ));
         }
         Ok(())
+    }
+
+    /// Invalidates the temporary footprint `id` and frees its record, whoever holds its issuer
+    /// (ADR-020 H.5; F-34.3-135; slice WS-A10.2): the discard of the attempt or the layer that
+    /// established it — a family member's re-execution or abandonment, a layer's discard —, so
+    /// that no descriptor of a discarded execution outlives it; its id answers invalid from then
+    /// on, and its issuer's return finds it gone. No borrow of it lives at a discard: a
+    /// member's nested operations settle inside it. `false` when it was no live temporary
+    /// footprint. Allocates nothing (a discard's `NoAllocZone`).
+    pub fn forget_temporary(&mut self, id: FootprintId) -> bool {
+        let Some(issuer) = self.fresh.temporaries.remove(&id.0) else {
+            return false;
+        };
+        match issuer {
+            FreshHolder::Lease(lease) => {
+                if let Some(record) = self.fresh.leases.get_mut(&lease) {
+                    record.temporaries.retain(|&t| t != id);
+                }
+            }
+            FreshHolder::Default(pid) => {
+                if let Some(record) = self.fresh.defaults.get_mut(&pid.0) {
+                    record.temporaries.retain(|&t| t != id);
+                }
+            }
+        }
+        self.invalidate(id);
+        self.free_footprint(id);
+        true
     }
 
     /// Releases the unused temporary footprint `id` for `ctx` (C.7, §4.23.6: "an explicit
@@ -2528,5 +2730,122 @@ mod tests {
         }
         assert_eq!(w.t.temporary_issuer_of(ids[0]), None);
         assert!(!w.t.footprint_is_valid(ids[1]));
+    }
+
+    #[test]
+    fn transaction_local_fresh_storage_excludes_its_family_and_coordinates_outside() {
+        // ADR-020 H.2, H.5, I.1, D.3 (slice WS-A10.2): a member's transaction-local allocation
+        // lease — explicit, its grant of that class held for a position, or its default lease,
+        // its record of that class — admits its holder as before; the parent, which owns the
+        // destination and runs in the same transaction, meets OwnershipError decided by the
+        // position the lease is held for, never AccessSuspended (ADR-019 I.1's class for an
+        // ordinary grant); the owner outside the transaction meets the explicit lease's
+        // coordination. Once the leases end the owner is admitted again.
+        let mut w = world();
+        let age = mt_core::AttemptId(40);
+        let class = GrantClass::TransactionLocal(age);
+        let scope = ScopeIdx::new(3, 1);
+        let outside = w.owner.clone();
+        let (l, fresh) = w
+            .accept(
+                &outside,
+                vec![AllocationGrantRequest::into(Pid(7), w.region).of_class(class)],
+                0,
+            )
+            .unwrap()[0];
+        assert_eq!(w.t.grant(l).map(|g| g.class), Some(class));
+        assert!(w.t.set_grant_position(l, scope, 2));
+        assert!(w.t.has_local_exclusions());
+        let mut member = holder(7, &[l]);
+        member.enter_transaction(age);
+        let mut parent = w.owner.clone();
+        parent.enter_transaction(age);
+        for op in [Access::Read, Access::Write] {
+            assert_eq!(
+                w.t.verdict(&member, fresh.tag(), op),
+                Ok(Verdict::Lease(Domain::Process(1)))
+            );
+            let decided = w.t.verdict_at(&parent, fresh.tag(), op, || None);
+            assert_eq!(decided.verdict, Err(AccessFault::Ownership));
+            assert_eq!(
+                decided.decider,
+                crate::tm::Decider::Position { scope, position: 2 }
+            );
+            let decided = w.t.verdict_at(&outside, fresh.tag(), op, || None);
+            assert_eq!(decided.verdict, Err(AccessFault::Coordinate(l)));
+            assert_eq!(decided.decider, crate::tm::Decider::External);
+        }
+        // A member's default lease, made transaction-local at its creation.
+        let root = w.root;
+        let sub = default_sub(&mut w, 9, root);
+        assert!(w.t.set_default_class(Pid(9), class, Some((scope, 4))));
+        assert!(w.t.has_local_defaults());
+        let mut defaulted = holder(9, &[]);
+        defaulted.enter_transaction(age);
+        for op in [Access::Read, Access::Write] {
+            assert_eq!(w.t.verdict(&defaulted, sub.tag(), op), Ok(Verdict::Owner));
+            let decided = w.t.verdict_at(&parent, sub.tag(), op, || None);
+            assert_eq!(decided.verdict, Err(AccessFault::Ownership));
+            assert_eq!(
+                decided.decider,
+                crate::tm::Decider::Position { scope, position: 4 }
+            );
+        }
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            assert_eq!(w.t.end_default_shared(Pid(9)), Some(true));
+            w.t.remove_grant(l).unwrap();
+        }
+        assert!(!w.t.has_local_defaults());
+        assert!(!w.t.has_local_exclusions());
+        for op in [Access::Read, Access::Write] {
+            assert_eq!(w.t.verdict(&parent, fresh.tag(), op), Ok(Verdict::Owner));
+            assert_eq!(w.t.verdict(&parent, sub.tag(), op), Ok(Verdict::Owner));
+        }
+    }
+
+    #[test]
+    fn a_discard_forgets_the_temporary_footprints_its_execution_established() {
+        // ADR-020 H.5 (F-34.3-135; §4.23.8: "child or parent rollback invalidates affected
+        // temporary descriptors"; slice WS-A10.2): a temporary footprint a discarded execution
+        // established is invalidated and freed at the discard, allocation-free, its issuer's
+        // list updated, so that the lease's later return finds only the survivors.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let (l, fresh) = w
+            .accept(
+                &owner,
+                vec![AllocationGrantRequest::into(Pid(7), w.region)],
+                0,
+            )
+            .unwrap()[0];
+        let b = holder(7, &[l]);
+        let (buffer, hash) = (Oop::small_integer(600).unwrap(), 0x60);
+        let ids =
+            w.t.establish_temporaries(
+                &b,
+                FreshHolder::Lease(l),
+                buffer,
+                fresh.tag(),
+                hash,
+                &[(0, 1), (1, 1)],
+            )
+            .unwrap();
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            assert!(w.t.forget_temporary(ids[0]));
+            assert!(!w.t.forget_temporary(ids[0]), "once");
+        }
+        assert!(!w.t.footprint_is_valid(ids[0]));
+        assert_eq!(w.t.temporary_issuer_of(ids[0]), None);
+        assert!(w.t.footprint(ids[0]).is_none(), "the record is freed");
+        assert_eq!(w.t.allocation_lease(l).unwrap().temporaries, vec![ids[1]]);
+        assert_eq!(w.t.temporary_footprint_count(), 1);
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            w.t.remove_grant(l).unwrap();
+        }
+        assert!(!w.t.footprint_is_valid(ids[1]));
+        assert_eq!(w.t.temporary_footprint_count(), 0);
     }
 }

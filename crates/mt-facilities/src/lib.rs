@@ -319,7 +319,16 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         structured::CHILD_AUTHORITY_AT,
     ),
-    entry("leaseReturn", E::Authority, structured::LEASE_RETURN),
+    // ADR-020 H.7, O (slice WS-A10.2): a member's explicit return of a transaction-local lease
+    // is a deferred return inside its attempt; any other return there stays refused before
+    // effect (ADR-019 H.3), now in the attempt function rather than the gate.
+    entry_tx(
+        "leaseReturn",
+        E::Authority,
+        TxClass::Transactional,
+        structured::LEASE_RETURN,
+    )
+    .in_attempt(mt_interp::primitives::lease_return_in_attempt),
     // ADR-019: a lifecycle observation of a grant (H.2).
     entry_tx(
         "leaseState",
@@ -327,13 +336,16 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         TxClass::Forbidden,
         structured::LEASE_STATE,
     ),
-    // ADR-019: transaction-compatible through collections, M6 (H.2, H.3).
+    // ADR-019 H.2, H.3; ADR-020 H.5, O (slice WS-A10.2): transaction-compatible through
+    // collections — over a lease of the current transaction only (D35, question 8), refused over
+    // an ordinary lease in the attempt function. The last `Staged` row: the class is unused now.
     entry_tx(
         "leaseTemporaryFootprints",
         E::Authority,
-        TxClass::Staged,
+        TxClass::Transactional,
         structured::LEASE_TEMPORARY_FOOTPRINTS,
-    ),
+    )
+    .in_attempt(mt_interp::primitives::lease_temporary_footprints_in_attempt),
     entry(
         "footprintRelease",
         E::Authority,
@@ -525,7 +537,8 @@ mod tests {
         // ADR-020 H.1, O (slice WS-F4.1): the collections and reductions are transaction-compatible.
         assert_eq!(class("collectionRun"), TxClass::Transactional);
         assert_eq!(class("callbackLeaseGranted"), TxClass::Transactional);
-        assert_eq!(class("leaseTemporaryFootprints"), TxClass::Staged);
+        assert_eq!(class("leaseTemporaryFootprints"), TxClass::Transactional);
+        assert_eq!(class("leaseReturn"), TxClass::Transactional);
         assert_eq!(class("actorCurrentControl"), TxClass::Transactional);
         assert_eq!(class("actorMessageRun"), TxClass::Forbidden);
         assert_eq!(class("futureState"), TxClass::Forbidden);
@@ -536,7 +549,9 @@ mod tests {
             .map(|e| e.name)
             .collect();
         // ADR-020 A.6, H.1 (slices M6.0, WS-F4.1): `collectionRun` and `reductionRun` admit a
-        // family inside an attempt, `callbackLeaseGranted` passes a member's start there.
+        // family inside an attempt, `callbackLeaseGranted` passes a member's start there; H.5,
+        // H.7 (slice WS-A10.2): `leaseReturn` returns a member's transaction-local lease
+        // deferred, `leaseTemporaryFootprints` describes the transaction's own leases only.
         assert_eq!(
             with_second,
             [
@@ -546,6 +561,8 @@ mod tests {
                 "sharedAwaitAtPut",
                 "collectionRun",
                 "reductionRun",
+                "leaseReturn",
+                "leaseTemporaryFootprints",
                 "callbackLeaseGranted"
             ]
         );

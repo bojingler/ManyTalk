@@ -93,15 +93,30 @@ impl Interpreter {
             || process
                 .invocation
                 .is_some_and(|(scope, _)| self.ledger.spend_scope_credit(scope));
+        // ADR-020 H.2, H.5 (slice WS-A10.2): a member of a transaction-compatible operation
+        // creates its default lease inside its attempt; the lease then excludes
+        // transaction-locally, held for the member's position (D.3), as an explicit lease of a
+        // plan admitted there does. It keeps no lease record (A9.1): the class is the record's.
+        let local = match (process.authority.family, &process.attempt) {
+            (Some(age), Some(attempt)) if attempt.member.is_some() => Some((
+                mt_ledger::GrantClass::TransactionLocal(age),
+                process.invocation,
+            )),
+            _ => None,
+        };
         let sub = {
             let mut tables = self.authority.write();
-            if credited {
+            let sub = if credited {
                 tables.create_default_from_credit(pid, lease.region, lease.parent)
             } else {
                 tables
                     .try_create_default(pid, lease.region, lease.parent)
                     .map_err(|_| AllocFault::TagSpaceExhausted)?
+            };
+            if let Some((class, held_for)) = local {
+                tables.set_default_class(pid, class, held_for);
             }
+            sub
         };
         process.authority.default = Some(DefaultLease {
             sub: Some(sub),

@@ -652,6 +652,14 @@ They become invalid when their lease returns and never migrate to an ancestor (�
 F-34.3-137); `aDescriptor release` invalidates an unused one and fails with `BorrowConflict` while
 it is lent. An invalidated temporary footprint's record is freed in the same step, its id
 answering invalid from then on (G.3).
+*Note (M6; ADR-020 H.5, I.6; D35, question 8; slice WS-A10.2).* Inside a transaction temporary
+footprints are established only over an allocation lease of the current transaction — a member's
+transaction-local lease, explicit or default —, as attempt-local runtime bookkeeping: the attempt
+records them (`Attempt::temporaries`) and the member's witness their verdict, and besides their
+lease's return (at the member's establishment, by the owner) the discard of the attempt or
+`atomicNested:` layer that established them invalidates them — a re-execution, an abandonment, a
+discarded layer, a failed member's discard (F-34.3-135). Over an ordinary lease, held from outside
+the transaction, `leaseTemporaryFootprints` signals `TransactionEffectError` before effect.
 
 **C.8 Structural restrictions** (§4.22.10, §4.17, §4.13.4–4.13.5): `TransferUnit define:`,
 registration, `unregister:` of a registration a live lease depends on, `basicResize:` of an object
