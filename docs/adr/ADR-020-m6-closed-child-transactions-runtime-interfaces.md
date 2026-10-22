@@ -3063,3 +3063,138 @@ own sections at 5–7 %):
   flattened `atomic:` in the same place, so the layer's added cost falls from about 16.7 µs to
   13.2 µs. The detach and re-attach around the reconstruction are gone, and the reconstruction is
   allocated in the frame the worker already has.
+
+## Implementation notes (WS-A10.2: plans' grants inside transactions, 2026-10-22)
+
+H.2, H.3, H.5, H.7, I.5, I.6 and I.8 over WS-F4.1's members and WS-A10.1's grants, on main 7d7daab
+merged with 92b886f (WS-X2.1).
+
+- **Admission (H.2).** `admit_positions` resolves a plan inside an attempt through
+  `plans::resolve_requests_of`: the requests take the class `TransactionLocal(age)` from the
+  issuer's family, a member's validation is recorded in its witness (`validate_borrows_recorded`,
+  one entry per request), and the explicit allocation leases are of the same class
+  (`AllocationGrantRequest::of_class`). `plans::install_requests` installs them as M4 does, in
+  the round that advances the shared epoch for a shared region (I.7); `hold_for_positions` records
+  each per-position grant's position (`set_grant_position`, D.3's `Position` decider). A request
+  that meets a pending count the transaction does not outrank (`Refusal::Pending`) retries the
+  admitting attempt, which waits for the count (`RetryWait::Pending`, I.5); a member's retry dooms
+  its transaction.
+- **Default leases (H.2, H.5).** A member's default allocation lease, created at its first
+  allocation in its default domain inside its attempt, is marked transaction-local in the
+  fresh-storage table (`set_default_class`: `DefaultLeaseRecord.class` and `held_for`), with no
+  lease record. Fresh verdicts tell its locality as grant verdicts do (`Consulted`,
+  `fresh_locality`, `fresh_family_default`); the tables count the local defaults, so
+  `classify_refusal` asks nothing new while there are none (`has_local_exclusions`).
+- **Members (H.3).** A member's `AuthorityContext` holds its position's leases, a sequential
+  lending's lease while it holds it and the operation's own leases, from its materialisation and
+  again from each re-execution (`member_leases`): `EntryCheckpoint` keeps no leases, so the
+  re-execution's context is rebuilt from the ledger, which also undoes a deferred return (E.1).
+- **Returns (I.6).** The owner returns a member's grants at its establishment, after the merge or
+  the discard and before `establish_position` and the end of its default lease
+  (`return_member_grants`, in `establish_member` and `establish_exhaustion`); the operation's own
+  when it ends, before its outcome is delivered; an abandoned operation's once every member has
+  stopped and discarded its contribution, before the retry (`return_operation_grants`). Each
+  return goes through `return_lease`, waking its waiters under the lock that removes the grant.
+  `return_local_grants` stays a check.
+- **Sequential lending (H.5, I.5).** The member installs its position's grant at its start, in
+  `callbackLeaseGranted`'s attempt function (`begin_sequential_grant`), after
+  `pending_regrant`: an older transaction's registration dooms its transaction; an ordinary
+  waiter's count parks it, registered among the count's waiters, until the count clears.
+- **Deferred return (H.7).** `leaseReturn`'s attempt function (`lease_return_in_attempt`) defers
+  a member's return of its own active transaction-local lease: the lease leaves its context, the
+  caches are flushed, the handle's `LEASE` and `STATE` are written under the undo log, the lease
+  is pushed on `Attempt.deferred_returns` and the verdict entered (`Lease`, `Own`), after
+  `#leaseReturnBeforeAcceptance`. It completes when the owner returns the member's grants. A
+  discarded `atomicNested:` layer undoes the returns above its mark (`LayerMarks.deferred`).
+  Every other return inside an attempt is `TransactionEffectError` before effect.
+- **Temporary footprints (H.5).** `leaseTemporaryFootprints`' attempt function admits only a
+  lease of the current transaction (its class), records the ids in `Attempt.temporaries` and the
+  verdict (`Tag`, `Lease`, `Own`); a rollback, a member's discard and a discarded layer (above
+  `LayerMarks.temporaries`) invalidate them, as their lease's return does. Over an ordinary
+  lease: `TransactionEffectError`.
+- **Diagnostics (I.8).** `RuntimeDiagnostics leases` records gain a seventh field, the
+  transaction's age (`nil` for an ordinary lease), beside `#transactionLocal`.
+- `mt-tx`'s registry: `leaseReturn` and `leaseTemporaryFootprints` are `Transactional` with
+  attempt functions; no row is staged any more (diagnostic 20, forbidden 66, transactional 140).
+
+Departures from H and I:
+1. **A sequential regrant that waits parks the materialised member** at its start, inside its
+   attempt and before its callback, on the count's queue, and asks again when woken. I.5 leaves
+   the position unmaterialised and has the last release request a driver. A driver has no frame to
+   park, and serial readiness leaves nothing else to run.
+2. **`#leaseReturned` for a family's returns** passes once per return step, in the owner's name and
+   frame, through `Scheduler::pass`: recorded, never held, and never bound to a member's name.
+3. **H.5's "fresh-storage grants return before establishment"** is built as I.6 has it: at the
+   establishment, after the merge or the discard, before the outcome is recorded.
+4. **`#leaseReturned`'s bookkeeping allocates** (the owner's name) in an abandonment's last step,
+   as a settlement's does. The guarded discard step allocates nothing.
+5. **Two fixes in WS-F4.1's code.** `run_acceptor` re-checks the doom when it finds the operation
+   settled: a member that doomed the transaction and settled abandoned between the owner's check
+   and its read of the scope's state, under the parallel executor, was delivered as finished, its
+   cancellation reaching the parent. And the frozen view is rooted across `install_requests`'
+   world stop and thawed back into the parent when the installation is refused.
+6. **The stage-6 vocabulary gains `awaitBeforeAccess`** (R.5 amended). A queued `SharedStorage`
+   access passes `#awaitParked` and `#awaitBeforeAccess`, never `#sharedWriteBeforeAcceptance`
+   (ADR-019's notes of WS-A9.2). F-34.3-080, 081, 083, 088 and 025 read the writer's performing
+   arrival there; R.1's text of 083 and 088 is unchanged.
+7. **F-34.3-083's writer begins after the member's nested admission.** WS-A10.1's count holds back
+   every overlapping transaction-local establishment, a delegated sub-borrow beneath the
+   transaction's own grant included, so a nested plan over a footprint an ordinary waiter waits
+   for dooms the transaction. An exemption for establishments beneath a grant the transaction
+   holds over the footprint would remove it.
+8. **F-34.3-084 and 105** assert the error their constructions meet (R.2). 105's construction and
+   084's first are refused at the admission with `OwnershipError` naming §4.21.2. 084's second, an
+   outside fork under `BorrowRequest exclusive:` of the member's footprint, is refused with
+   `OwnershipError` for the issuer's authority (§4.15.2).
+9. Test details: F-34.3-085 handles the `BorrowConflict` inside the scope body (a fork's failure
+   otherwise). F-34.3-088's manager awaits `#awaitBeforeAccess` before it lends.
+
+For the slices after it:
+- **WS-F4.2:** `begin_sequential_grant` assumes serial readiness: no grant of its own operation
+  exists at the regrant, so a sequentially lent member must stay a head (H.5). The returns sit
+  before `establish_position`, and `member_leases` rebuilds a re-executed member's context. The
+  doom re-check is in `run_acceptor`'s `Settled` branch.
+- **WS-T4.2:** members' witnesses gain entries for nested plans' validations, deferred returns and
+  temporary footprints.
+- **WS-C7.1:** plans inside a transaction now grant, for Example 15 and E-33.6-04.
+- **WS-E7:** `diag.grants` shows the new field as `field7` until `ToolSession leaseFieldNames`
+  names it `transaction`.
+
+**Tests.**
+- Unskipped (20): the fifteen tests of `Conformance-TransactionLocal`, F-34.3-102, 105 and 135,
+  F-34.3-090's grant leg and the member's exhaustion leg of F-34.3-184 and X-27.6.10-03 (WS-X2.1
+  merged first).
+- New: `TransactionLocalGrantTest` (9): the deferred return completed at the establishment,
+  undone by a re-execution, dropped with a discarded layer; an ordinary lease's return refused;
+  the abandonment's returns after `#familyDoomed` and the discard, before the retry; temporary
+  footprints over an ordinary lease refused; a sequential lending, its regrant waiting out an
+  ordinary waiter and dooming a younger holder. Changed: `TransactionalCollectionTest
+  >> testAPlanThatLendsGrantsTransactionLocally`, `SharedRegionTest
+  >> testLendingInsideATransactionGrantsTransactionLocally`. Unit tests in `fresh.rs`.
+
+**Verification**, on the merge with main 92b886f:
+- `scripts/check.sh` is green.
+- Both executors: 1237 SUnit tests, 1183 passing and 54 skipped; main had 1228, 1155 and 73. A
+  per-test diff shows only the 19 unskipped tests that need no feature, the 9 new ones and the 2
+  renamed. The fault-injection build: 1227 passing and 10 skipped under both executors (main
+  1198 and 30).
+- The interleaving packages (the transaction, shared-access, borrowing, transaction-local,
+  allocation and closed-children packages) pass over reference seeds 1..300: 139 tests, 130
+  passing and 9 skipping (WS-T4.2's and WS-F4.2's). The slice's classes (82 tests with
+  `ConformanceTransactionExhaustionTest`) pass over parallel seeds 1..100, in the plain build (75
+  passing, 7 skipping without the feature) and the fault-injection build (82 passing).
+- `tx_grants` (18) passes under `MANYTALK_GC_STRESS=7` and 100 runs in a row; the slice's classes
+  (75 tests) pass under `MANYTALK_GC_STRESS=7` under both executors.
+
+**Costs**, release builds of main 92b886f and the slice, alternating, medians of five runs, each set
+started on a quiet reading (below 5 %); other agents pushed the CPU to 5–9 % during some sections,
+and `tx_costs` marked them.
+- The `Plain` benchmark (the barrier's cache-hit path): 3 224 → 3 281 ms in a noisy first set,
+  then 3 239 → 3 250 ms and 3 242 → 3 254 ms on quiet ones.
+- G.5 outside a transaction, 10 µs bodies (`parallelCollect:`): 1 134 → 1 141 ms on one worker,
+  103 → 103 ms on 15.
+- `tx_costs`, two rounds: the empty transaction 997.5/995.0 → 992.5/997.5 ns per attempt; 2 000 000
+  `SharedStorage` reads inside transactions 511/519 → 521/519 ms.
+- For the record: 2 000 `parallelDo:` of four members whose plan lends one `SharedStorage`
+  read-only take 102–103 ms outside a transaction and 124–131 ms (median 125) inside one, about
+  51 and 63 µs per operation.

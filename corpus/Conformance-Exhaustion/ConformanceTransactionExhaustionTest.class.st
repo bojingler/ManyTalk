@@ -24,7 +24,7 @@ the entry of a layer whose reservation cannot be allocated (#nestedEntry) is Res
 before any effect. WS-D6 wrote them in M6's round 1; they skip until WS-T3.1 (the layers) or
 WS-F4.1 and WS-A10.2 (members holding grants), with WS-X2.1 (each boundary's reservation in its
 enclosing layer's chunks, the member's export), have merged — and, like the others, without the
-cargo feature. The three layer legs run since WS-X2.1; the member's leg waits for WS-A10.2."
+cargo feature. The three layer legs run since WS-X2.1, the member's leg since WS-A10.2."
 Class {
 	#name : #ConformanceTransactionExhaustionTest,
 	#superclass : #TestCase,
