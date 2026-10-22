@@ -949,6 +949,19 @@ a commit, a discard or a label's ranges walk the label's own chunks; a relabel s
 first chunk for a nested label; and a debug assertion that a label is open on one worker at a time.
 Round 1 builds the rest (ADR-020 S).
 
+*Slice WS-T4.1 (2026-10-22)* built the TM of closed children in `mt_authority::tm`: the layered
+redo of an `atomicNested:` layer, whose writes shadow the enclosing layers' entries, whose discard
+drops its entries and whose merge folds them into the enclosing layer (`fold_above` takes that
+layer's mark beside its own); the parent's view frozen into its family with atomic oop words; a
+member's reads through the family view — its own redo, the established members' delta for the
+head, the parent's frozen redo, the parent's chain, the base at its own `rv` — with extensions that
+revalidate the family's retained reads before its own (a stale retained read dooms the transaction)
+and a head that raises the family's `rv`; the acceptor's family extension and validation; the
+establishment into the delta and the retained reads, deduplicated and bounded (ADR-020 F.6); and the
+fold, which writes the delta in place where the parent owns the object and into its innermost
+layer elsewhere. `mt-conformance/tests/tx_families.rs` holds it to WS-T4.0's model on threads and
+over seeded interleavings.
+
 Closed children (§20) are nested attempts sharing the family's entry cut. A parent-local acceptor
 loop establishes outcomes in logical order by validating each child's reads against accepted
 predecessors; invalid candidates are discarded and re-executed with the same `Process`; failures

@@ -179,6 +179,22 @@
 //! outermost merge each location has one entry, at its first write, so the commit is unchanged;
 //! outside layers nothing shadows, and a write costs what it did.
 //!
+//! **Its second part builds the family's views and validation** (C, D.1–D.4, F.6): the frozen
+//! parent view P and R_P with atomic oop words ([`FrozenRedo`], [`FrozenReads`]: frozen at the
+//! admission, given back at the fold); a family's TM state as [`FamilyTm`], which
+//! `mt_process::family::TxFamily` implements; a member's reads through its view
+//! ([`Tx::with_view`], [`ViewRef`]) in C.3's order — own redo, D for the head, P, the parent's
+//! chain, the base —, its extensions revalidating R_P, the chain and, for the head, R_est (a
+//! stale one dooms the transaction, [`Conflict::Doomed`]) before its own reads, and the head
+//! raising the family's `rv`; the owner's acceptor steps 1–2 ([`extend_family`],
+//! [`base_reads_current`], [`verdicts_hold`], [`validate_contribution`]) and the establishment
+//! ([`Delta::establish`]) into D and the deduplicated retained reads ([`RetainedReads`]); the
+//! fold ([`Tx::fold`]), which writes D in place where the parent owns the object and into its
+//! innermost layer elsewhere; and F.6's bounds — [`RETAINED_READS`], [`WITNESS_ENTRIES`], every
+//! read set and witness growing with `try_reserve` — whose exhaustion is
+//! [`Conflict::Exhausted`]. `mt-conformance`'s `tx_families.rs` holds them to WS-T4.0's model.
+//! The candidate's datums and their validation ([`witness_holds`]) are WS-T4.2's.
+//!
 //! # Coverage
 //!
 //! Every shared location is under the TM (WS-T2.2): a `SharedStorage` cell under its inline orec,
@@ -200,10 +216,11 @@
 //! on `(identity hash, unit)`, never on an address, and every hit compares the entry's relocated
 //! location, so a collection rehashes nothing (M).
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use mt_core::layout::{global_binding, shared_storage_object as so};
-use mt_core::{AttemptId, Oop};
+use mt_core::{AttemptId, Oop, ScopeIdx};
 use mt_heap::SharedHeap;
 
 use crate::mode::ModeFault;
@@ -217,6 +234,18 @@ use crate::shared_tables::SharedTables;
 /// rollback may perform where it may not allocate (§27.6.8) — and the next attempt grows a fresh
 /// one.
 pub const KEPT_ENTRIES: usize = 4096;
+
+/// How many entries a family's retained reads R_est and each member's read set — its layers' and
+/// its nested folds' included — hold at most (ADR-020 F.6, 2^20; §27.6.6's witness resources).
+/// Passing it is a witness exhaustion ([`Conflict::Exhausted`]). An outer attempt's read set has
+/// no bound but its growth, which `try_reserve` makes fallible too.
+pub const RETAINED_READS: usize = 1 << 20;
+
+/// How many entries a member's witness log holds at most, a candidate's datums and every member's
+/// verdict entries together (ADR-020 F.6, 2^16). Past it the log records nothing more and says so
+/// ([`WitnessLog::exhausted`]): a head's unrecorded verdicts hold by construction (D.3), a
+/// candidate is discarded at its turn.
+pub const WITNESS_ENTRIES: usize = 1 << 16;
 
 /// Up to this many entries the redo buffer is searched linearly; beyond it the index answers.
 const LINEAR_REDO: usize = 8;
@@ -418,6 +447,10 @@ pub struct ReadCounts {
 /// and its extension's revalidation fails on the older entry. A way names an entry by its index
 /// and every hit is compared with the entry itself, so a stale way costs a duplicate, never a lost
 /// read, and the filter needs nothing at a collection.
+///
+/// The set grows with `try_reserve` (ADR-020 F.6): a growth that fails, or a family member's set
+/// that would pass [`RETAINED_READS`], records nothing and answers [`Conflict::Exhausted`], a
+/// witness exhaustion, instead of aborting the VM.
 #[derive(Clone, Debug)]
 pub struct ReadSet {
     entries: Vec<ReadEntry>,
@@ -494,19 +527,28 @@ impl ReadSet {
     }
 
     /// Records `entry`, whose location keys the filter by `key` (`mix(identity hash, unit)`),
-    /// unless the filter shows it recorded already at the same version.
-    fn record(&mut self, entry: ReadEntry, key: usize) {
+    /// unless the filter shows it recorded already at the same version; within `limit` entries
+    /// ([`RETAINED_READS`] for a family member, `usize::MAX` otherwise), growing with
+    /// `try_reserve` (ADR-020 F.6). Past the limit or on a failed growth it records nothing and
+    /// answers [`Conflict::Exhausted`].
+    fn record(&mut self, entry: ReadEntry, key: usize, limit: usize) -> Result<(), Conflict> {
         let way = key % READ_FILTER_WAYS;
         if self.entries.get(self.filter[way] as usize) == Some(&entry) {
-            return;
+            return Ok(());
         }
+        self.reserve(limit)?;
         self.filter[way] = u32::try_from(self.entries.len()).unwrap_or(EMPTY);
         self.entries.push(entry);
+        Ok(())
     }
 
-    /// Whether every entry still holds (D.3 step 4's revalidation).
-    fn revalidate(&self, tables: &SharedTables, heap: &SharedHeap) -> bool {
-        self.entries.iter().all(|entry| entry.holds(tables, heap))
+    /// Makes room for one more entry within `limit` entries, growing with `try_reserve`
+    /// (ADR-020 F.6), or answers [`Conflict::Exhausted`].
+    fn reserve(&mut self, limit: usize) -> Result<(), Conflict> {
+        if self.entries.len() >= limit || self.entries.try_reserve(1).is_err() {
+            return Err(Conflict::Exhausted);
+        }
+        Ok(())
     }
 }
 
@@ -843,18 +885,28 @@ impl RedoBuffer {
             return;
         }
         if n == LINEAR_REDO + 1 || 2 * n > self.index.len() {
-            // The index starts here, or grows: rebuild it from the entries' kept hashes, oldest
-            // first, so that each location's slot ends at its newest entry.
-            let size = (2 * n).next_power_of_two().max(INDEX_MIN);
-            if self.index.len() < size {
-                self.index = vec![EMPTY; size];
-            } else {
-                self.index.fill(EMPTY);
-            }
-            (0..n).for_each(|k| self.index_entry(k));
+            // The index starts here, or grows.
+            self.reindex();
         } else {
             self.index_entry(n - 1);
         }
+    }
+
+    /// Rebuilds the index from the entries' kept hashes, oldest first, so that each location's
+    /// slot ends at its newest entry; nothing while [`LINEAR_REDO`] entries or fewer are searched
+    /// linearly. Allocates only to grow the index.
+    fn reindex(&mut self) {
+        let n = self.entries.len();
+        if n <= LINEAR_REDO {
+            return;
+        }
+        let size = (2 * n).next_power_of_two().max(INDEX_MIN);
+        if self.index.len() < size {
+            self.index = vec![EMPTY; size];
+        } else {
+            self.index.fill(EMPTY);
+        }
+        (0..n).for_each(|k| self.index_entry(k));
     }
 
     /// The number of the location's newest entry, if any: the only one outside layers; inside
@@ -1008,9 +1060,21 @@ pub enum Conflict {
     /// own, a code change — or a member would wait on another transaction's grant or a regrant
     /// met an older transaction's registration; every execution of the transaction stops at its
     /// next safepoint and the outermost attempt retries, performing the root's wait at its retry
-    /// point (whole-outer-attempt retry, D35 question 1). Declared by slice M6.0, which builds no
-    /// family; WS-F4.1 answers it.
+    /// point (whole-outer-attempt retry, D35 question 1). Declared by slice M6.0. Since WS-T4.1
+    /// the TM answers it where it finds a retained read stale: a family member's extension that
+    /// meets a stale R_P, chain or R_est ([`Tx::with_view`]; C.4) and a failed family extension
+    /// ([`extend_family`]; D.1 step 1, C.5). WS-F4.1 performs it: the detector sets the root's
+    /// flag, and the members abandon.
     Doomed,
+    /// A witness exhaustion (ADR-020 F.6; §27.6.6): a read set or a family's retained reads that
+    /// would pass [`RETAINED_READS`] — a family member's, its layers' and nested folds' included —
+    /// or that could not grow (`try_reserve`). **Not a retry**, whose attempt would meet the same
+    /// bound: a member stops, discards its contribution and hands in an exhaustion, which ends its
+    /// operation with an operation-level `ResourceExhausted` failure; an outer attempt aborts
+    /// without retrying and its boundary delivers its reservation (WS-F4.1, WS-X2.1). Answered
+    /// since WS-T4.1; until those slices route it, the interpreter retries on it like any
+    /// conflict, which only a failed allocation can reach outside a family.
+    Exhausted,
 }
 
 impl Conflict {
@@ -1023,6 +1087,7 @@ impl Conflict {
             Conflict::AuthorityChanged => "authority changed under the attempt",
             Conflict::CodeChanged => "code was modified while the attempt ran",
             Conflict::Doomed => "an established outcome of the transaction lost its justification",
+            Conflict::Exhausted => "a read set or a witness passed its bound or could not grow",
         }
     }
 }
@@ -1134,7 +1199,8 @@ pub type DefaultClock = NoTick;
 /// The TM state of one attempt, borrowed from its record for one access or one commit (ADR-019
 /// D.3–D.5; see the module documentation for the contract). The fields are the record's
 /// (`mt_process::attempt::Attempt`'s `age`, `rv`, `reads` and `redo`), and, inside an
-/// `atomicNested:` layer, the innermost layer's mark in the redo buffer ([`Tx::in_layer`]).
+/// `atomicNested:` layer, the innermost layer's mark in the redo buffer ([`Tx::in_layer`]); a
+/// family member's also borrows its family's view ([`Tx::with_view`]).
 #[derive(Debug)]
 pub struct Tx<'a> {
     /// The transaction's age (A.1): its first attempt's id, kept across retries, unique among
@@ -1150,6 +1216,8 @@ pub struct Tx<'a> {
     /// which [`Tx::write`] and [`Tx::write_unit`] buffer ([`RedoBuffer::put_layered`]); 0 outside
     /// layers.
     layer: u32,
+    /// A family member's view (ADR-020 C.3; [`Tx::with_view`]), `None` for an outer attempt.
+    view: Option<ViewRef<'a>>,
 }
 
 /// The windows of D.3's extension in which `Tx::read_with`'s hook runs: after the sample, after
@@ -1175,6 +1243,7 @@ impl<'a> Tx<'a> {
             reads,
             redo,
             layer: 0,
+            view: None,
         }
     }
 
@@ -1191,14 +1260,36 @@ impl<'a> Tx<'a> {
         }
     }
 
-    /// The TM state of a family member (ADR-020 C.3): this `Tx` whose shared reads, after the
-    /// member's own redo buffer, consult `view` — the established predecessors' delta for a head,
-    /// the frozen parent view and the parent's chain — before the base at the member's `rv`.
-    /// Declared by slice M6.0, which builds no family; **the body is WS-T4.1's**, and the view's
-    /// construction in `mt_interp::transactions`' `tx()` merges through WS-T3.
+    /// The TM state of a family member (ADR-020 C.3–C.4, H.6): this `Tx` — the member's own
+    /// record's fields — reading through its family's `view`. A shared read answers, in C.3's
+    /// order:
+    ///
+    /// 1. the member's own redo buffer, layers included, unrecorded (§16.7.9; F-34.3-060);
+    /// 2. for the head only, the established predecessors' delta D, under the family's delta lock
+    ///    — stable while the head runs, since the owner establishes only the next position;
+    /// 3. the frozen parent view's redo P;
+    /// 4. when the parent is itself a member, the parent's own chain: its family's D (that member
+    ///    runs as the head, H.6) and P, and so on outward;
+    /// 5. the base at the member's `rv`, recorded with per-read validation, within
+    ///    [`RETAINED_READS`] entries ([`Conflict::Exhausted`] past them, F.6). A version past `rv`
+    ///    extends as ADR-019 D.3 does — the sample first, `s := max(GVC.fetch_max(v), v)` — but
+    ///    revalidates every part of the view (C.4): the frozen parent read set R_P and the chain's
+    ///    reads, and for the head the retained reads R_est, a failure there dooming the
+    ///    transaction ([`Conflict::Doomed`], E.3: an established outcome or the parent's own
+    ///    execution lost its justification); then its own reads and the recheck of the location,
+    ///    a failure there re-executing the member ([`Conflict::ReadInvalidated`], E.1); then `rv
+    ///    := s`, and the head raises the family's `rv` with `fetch_max` (C.4), which keeps C.5's
+    ///    invariant (I): it revalidated every retained read after the sample. A candidate (M6b)
+    ///    keeps its `rv` private.
+    ///
+    /// Writes go to the member's own redo buffer as an attempt's do. A candidate's witness datums
+    /// (D.3) are WS-T4.2's to record. `mt_interp`'s `tx()` builds the view from the member's
+    /// record (`MemberLink`'s family and mode; WS-F4.1 through WS-T3's `transactions.rs`).
     pub fn with_view(self, view: ViewRef<'a>) -> Tx<'a> {
-        let _ = view;
-        unimplemented!("Tx::with_view: the family view is WS-T4.1's (ADR-020 C.3)")
+        Tx {
+            view: Some(view),
+            ..self
+        }
     }
 
     /// Begins an attempt (B.4 step 2, B.6 step 3): drops both logs and samples the read version
@@ -1243,7 +1334,8 @@ impl<'a> Tx<'a> {
 
     /// The 64-bit unit at `location` — `Slot { object, slot: unit }` of a shared byte or word
     /// object — in the attempt's view (D.1, D.3): the attempt's own redo entry for the unit first,
-    /// otherwise the unit read whole under its stripe and recorded as [`Tx::read`] records a slot.
+    /// for a family member the family's view next (ADR-020 C.3, [`Tx::with_view`]), otherwise the
+    /// unit read whole under its stripe and recorded as [`Tx::read`] records a slot.
     pub fn read_unit(
         &mut self,
         tables: &SharedTables,
@@ -1254,6 +1346,9 @@ impl<'a> Tx<'a> {
             return self.redo.entries[k]
                 .unit
                 .ok_or(ModeFault::Cell(CellError::Bounds));
+        }
+        if let Some((_, unit)) = self.view_value(heap, location) {
+            return unit.ok_or(ModeFault::Cell(CellError::Bounds));
         }
         let (bits, version, stripe) =
             shared::load_unit(tables, heap, location).map_err(ModeFault::Cell)?;
@@ -1272,13 +1367,17 @@ impl<'a> Tx<'a> {
         location: Location,
         window: impl FnMut(Window),
     ) -> Result<Oop, ModeFault> {
+        // A unit's entry is read through `read_unit`, never as a pointer value.
+        let pointer = |(value, unit): (Oop, Option<u64>)| match unit {
+            None => Ok(value),
+            Some(_) => Err(ModeFault::Cell(CellError::Bounds)),
+        };
         if let Some(k) = self.redo.find(heap, location) {
             let entry = self.redo.entries[k];
-            // A unit's entry is read through `read_unit`, never as a pointer value.
-            return match entry.unit {
-                None => Ok(entry.value),
-                Some(_) => Err(ModeFault::Cell(CellError::Bounds)),
-            };
+            return pointer((entry.value, entry.unit));
+        }
+        if let Some(found) = self.view_value(heap, location) {
+            return pointer(found);
         }
         let read = shared::load_location(tables, heap, location).map_err(ModeFault::Cell)?;
         let Some(version) = read.version else {
@@ -1303,6 +1402,11 @@ impl<'a> Tx<'a> {
     /// Steps 3–4 of [`Tx::read`] for a read that found `entry` (D.3): within `rv` it is recorded;
     /// past it the read extends — sample, revalidate, recheck, and only then `rv := s` — and is
     /// recorded, or the attempt must retry. `window` is the test-only hook of the extension.
+    ///
+    /// A family member's extension (ADR-020 C.4) revalidates the retained reads of its view
+    /// first — R_P and the chain's, R_est for the head —, whose failure dooms the transaction,
+    /// and then its own reads; the head raises the family's `rv` after `rv := s`. Its read set
+    /// holds at most [`RETAINED_READS`] entries (F.6).
     fn accept(
         &mut self,
         tables: &SharedTables,
@@ -1311,15 +1415,27 @@ impl<'a> Tx<'a> {
         key: usize,
         mut window: impl FnMut(Window),
     ) -> Result<(), ModeFault> {
+        let limit = if self.view.is_some() {
+            RETAINED_READS
+        } else {
+            usize::MAX
+        };
         let version = entry.version();
         if version <= *self.rv {
-            self.reads.record(entry, key);
-            return Ok(());
+            return self
+                .reads
+                .record(entry, key, limit)
+                .map_err(ModeFault::Conflict);
         }
         // The extension (D.3 step 4): sample, revalidate, recheck, and only then `rv := s`.
         let sample = GVC.fetch_max(version, Ordering::SeqCst).max(version);
         window(Window::AfterSample);
-        if !self.reads.revalidate(tables, heap) {
+        if let Some(view) = self.view
+            && !retained_hold(tables, heap, view.family, view.head)
+        {
+            return Err(ModeFault::Conflict(Conflict::Doomed));
+        }
+        if !revalidate(tables, heap, [self.reads.entries()]) {
             return Err(ModeFault::Conflict(Conflict::ReadInvalidated));
         }
         window(Window::AfterRevalidation);
@@ -1327,9 +1443,43 @@ impl<'a> Tx<'a> {
             return Err(ModeFault::Conflict(Conflict::ReadInvalidated));
         }
         window(Window::BeforeRvUpdate);
+        self.reads.reserve(limit).map_err(ModeFault::Conflict)?;
         *self.rv = sample;
-        self.reads.record(entry, key);
-        Ok(())
+        if let Some(view) = self.view
+            && view.head
+        {
+            view.family.rv().fetch_max(sample, Ordering::SeqCst);
+        }
+        self.reads
+            .record(entry, key, limit)
+            .map_err(ModeFault::Conflict)
+    }
+
+    /// C.3 steps 2–4 (ADR-020; H.6): the value and unit the family view holds for `location`, if
+    /// any part of it does — for the head its family's D first, then P, then, outward, each
+    /// enclosing family's D and P, the parent members having run as heads. `None` for an outer
+    /// attempt, and when the base answers.
+    fn view_value(&self, heap: &SharedHeap, location: Location) -> Option<(Oop, Option<u64>)> {
+        let view = self.view?;
+        let (mut family, mut head) = (view.family, view.head);
+        loop {
+            if head {
+                let delta = family
+                    .delta()
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if let Some(k) = delta.redo.find(heap, location) {
+                    let entry = delta.redo.entries[k];
+                    return Some((entry.value, entry.unit));
+                }
+            }
+            let frozen = family.frozen_redo();
+            if let Some(k) = frozen.find(heap, location) {
+                return Some((frozen.value(k), frozen.contents(k)));
+            }
+            family = family.outer()?;
+            head = true;
+        }
     }
 
     /// Buffers `value` for the pointer-valued shared `location` (D.4) — a cell, a `var` binding's
@@ -1783,9 +1933,15 @@ const WITNESS_FILTER_WAYS: usize = 64;
 /// family's retained reads. The entries and the filter live in one box allocated at the first
 /// record, so an attempt that records nothing — every outer attempt, whose record is built at
 /// each entry and each retry — holds one null word. **Slice M6.0 declares the log and its
-/// containers**, which nothing fills: WS-A10.1 records the verdicts, WS-T4.2 the datums, and
-/// WS-T4 bounds both (`WITNESS_ENTRIES`, every growth with `try_reserve`, F.6) and validates them
-/// ([`witness_holds`]).
+/// containers**: WS-A10.1 records the verdicts, WS-T4.2 the datums, and WS-T4.1 bounds both and
+/// validates the verdicts ([`verdicts_hold`]; the datums are [`witness_holds`], WS-T4.2's).
+///
+/// **Bounded** (ADR-020 F.6): at most [`WITNESS_ENTRIES`] entries, each growth with
+/// `try_reserve`. A record past the bound or whose growth fails records nothing, answers `false`
+/// and marks the log [`exhausted`](WitnessLog::exhausted): a head past the bound records no more
+/// verdicts, which hold for it by construction (D.3), while a candidate's exhausted log makes it
+/// stop recording and wait for its turn, where it is discarded and re-executed as the head
+/// (WS-T4.2, WS-F4.2).
 #[derive(Clone, Debug, Default)]
 pub struct WitnessLog {
     /// The entries, from the first record on.
@@ -1799,13 +1955,29 @@ struct WitnessEntries {
     verdicts: Vec<VerdictEntry>,
     /// Per way, one more than the index of the verdict entry it remembers; 0 for none.
     filter: [u32; WITNESS_FILTER_WAYS],
+    /// Whether a record was refused, past [`WITNESS_ENTRIES`] or for a failed growth (F.6).
+    exhausted: bool,
+}
+
+impl WitnessEntries {
+    /// Makes room for one more entry in `vector`, within [`WITNESS_ENTRIES`] entries in all and
+    /// growing with `try_reserve`; marks the log exhausted and answers `false` otherwise.
+    fn room<T>(vector: &mut Vec<T>, total: usize, exhausted: &mut bool) -> bool {
+        if *exhausted || total >= WITNESS_ENTRIES || vector.try_reserve(1).is_err() {
+            *exhausted = true;
+            return false;
+        }
+        true
+    }
 }
 
 impl PartialEq for WitnessLog {
-    /// Two logs are equal when their entries are; the filter is a cache, and a log emptied by
-    /// [`clear`](WitnessLog::clear) equals one that never recorded.
+    /// Two logs are equal when their entries are and both or neither are exhausted; the filter is
+    /// a cache, and a log emptied by [`clear`](WitnessLog::clear) equals one that never recorded.
     fn eq(&self, other: &WitnessLog) -> bool {
-        self.datums() == other.datums() && self.verdicts() == other.verdicts()
+        self.datums() == other.datums()
+            && self.verdicts() == other.verdicts()
+            && self.exhausted() == other.exhausted()
     }
 }
 
@@ -1824,8 +1996,17 @@ impl WitnessLog {
                 datums: Vec::new(),
                 verdicts: Vec::new(),
                 filter: [0; WITNESS_FILTER_WAYS],
+                exhausted: false,
             })
         })
+    }
+
+    /// Whether a record was refused since the last [`clear`](WitnessLog::clear): the log passed
+    /// [`WITNESS_ENTRIES`] or could not grow (ADR-020 F.6), so it lacks entries the member's
+    /// evaluation depended on — harmless for a head, whose verdicts hold by construction (D.3); a
+    /// candidate is discarded at its turn.
+    pub fn exhausted(&self) -> bool {
+        self.entries.as_ref().is_some_and(|e| e.exhausted)
     }
 
     /// Number of entries, datums and verdicts.
@@ -1848,18 +2029,30 @@ impl WitnessLog {
         self.entries.as_ref().map_or(&[], |e| e.verdicts.as_slice())
     }
 
-    /// Records a candidate's datum (D.3). May allocate.
-    pub fn record_datum(&mut self, entry: WitnessEntry) {
-        self.entries_mut().datums.push(entry);
+    /// Records a candidate's datum (D.3); answers whether it was recorded — `false` once the log
+    /// is [`exhausted`](WitnessLog::exhausted) (F.6). May allocate, with `try_reserve`.
+    pub fn record_datum(&mut self, entry: WitnessEntry) -> bool {
+        let entries = self.entries_mut();
+        let total = entries.datums.len() + entries.verdicts.len();
+        if !WitnessEntries::room(&mut entries.datums, total, &mut entries.exhausted) {
+            return false;
+        }
+        entries.datums.push(entry);
+        true
     }
 
     /// Records an authority verdict (D.3) unless the filter shows it recorded already; answers
-    /// whether it was recorded. May allocate.
+    /// whether it was recorded — `false` for a duplicate and once the log is
+    /// [`exhausted`](WitnessLog::exhausted) (F.6). May allocate, with `try_reserve`.
     pub fn record_verdict(&mut self, entry: VerdictEntry) -> bool {
         let way = Self::way(&entry);
         let entries = self.entries_mut();
         let remembered = entries.filter[way] as usize;
         if remembered > 0 && entries.verdicts.get(remembered - 1) == Some(&entry) {
+            return false;
+        }
+        let total = entries.datums.len() + entries.verdicts.len();
+        if !WitnessEntries::room(&mut entries.verdicts, total, &mut entries.exhausted) {
             return false;
         }
         entries.verdicts.push(entry);
@@ -1875,13 +2068,14 @@ impl WitnessLog {
         (hasher.finish() % WITNESS_FILTER_WAYS as u64) as usize
     }
 
-    /// Empties the log (an establishment, a discard) without allocating; the box stays for the
-    /// record's next execution.
+    /// Empties the log (an establishment, a discard) without allocating, its exhaustion
+    /// forgotten; the box stays for the record's next execution.
     pub fn clear(&mut self) {
         if let Some(entries) = &mut self.entries {
             entries.datums.clear();
             entries.verdicts.clear();
             entries.filter = [0; WITNESS_FILTER_WAYS];
+            entries.exhausted = false;
         }
     }
 
@@ -1909,7 +2103,7 @@ impl WitnessLog {
 
 /// Visits the reference words of `words` in place (ADR-020 M): a frozen form's oops are atomic
 /// words that only the collector writes, during the world stop.
-fn trace_words(words: &[std::sync::atomic::AtomicU64], visitor: &mut dyn FnMut(&mut Oop)) {
+fn trace_words(words: &[AtomicU64], visitor: &mut dyn FnMut(&mut Oop)) {
     for word in words {
         let mut oop = Oop::from_raw(word.load(Ordering::Relaxed));
         if oop.is_reference() {
@@ -1919,17 +2113,69 @@ fn trace_words(words: &[std::sync::atomic::AtomicU64], visitor: &mut dyn FnMut(&
     }
 }
 
-/// The parent's redo buffer frozen into its family at admission (ADR-020 C.1–C.2; the P of a
+/// A word of a frozen form, as the collector last left it (ADR-020 M). Relaxed: the collector
+/// writes the words only during a world stop, whose handshake orders its stores before every
+/// member's loads after it, and nothing else writes them.
+fn frozen_oop(word: &AtomicU64) -> Oop {
+    Oop::from_raw(word.load(Ordering::Relaxed))
+}
+
+/// A vector of `n` elements' room, allocated with `try_reserve_exact` (ADR-020 F.6), or the
+/// exhaustion.
+fn room_for<T>(n: usize) -> Result<Vec<T>, Conflict> {
+    let mut vector = Vec::new();
+    vector
+        .try_reserve_exact(n)
+        .map_err(|_| Conflict::Exhausted)?;
+    Ok(vector)
+}
+
+/// The kind of a frozen entry's location (ADR-019 D.1): where its orec lives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrozenKind {
+    /// A `SharedStorage` cell.
+    Cell,
+    /// A slot or a unit under its stripe.
+    Slot,
+    /// A `var` binding's `VALUE`.
+    Binding,
+    /// A read-set entry of a stripe, which names no object.
+    Stripe,
+}
+
+/// What a frozen redo entry holds beside its oops.
+#[derive(Clone, Copy, Debug)]
+struct FrozenEntry {
+    kind: FrozenKind,
+    /// The cell's index, the slot or unit, a binding's `VALUE`.
+    unit: usize,
+    /// A unit's contents ([`RedoEntry::unit`]).
+    contents: Option<u64>,
+    /// The identity hash of the location's object ([`RedoEntry`]'s `hash`).
+    hash: u32,
+    /// The entry it shadows ([`RedoEntry::shadows`]).
+    shadows: u32,
+}
+
+/// The parent's redo buffer frozen into its family at admission (ADR-020 C.1–C.2, H.2; the P of a
 /// member's entry state): read by the members without a lock while the parent waits in the
 /// operation's join, given back when the operation ends (C.6). Its oops are atomic words that
 /// only the collector writes, during the world stop (M), so the members read it through `&self`.
-/// **Slice M6.0 declares it empty**; WS-T4.1 builds the freeze, the index the members' reads
-/// consult (C.3 step 3) and the thaw, and owns the representation of everything but the oops.
+/// Slice M6.0 declared it; **WS-T4.1 builds it**: the entries as the parent buffered them — its
+/// open layers' shadowing entries included (B.2), so the thaw gives back exactly what the freeze
+/// took — and an index of each location's newest entry by `(identity hash, unit)`, address-free
+/// (M), which C.3 step 3 consults ([`Tx::with_view`]).
 #[derive(Debug, Default)]
 pub struct FrozenRedo {
-    /// The oops of the frozen entries — each location's object and each pointer value — as
-    /// atomic words (M).
-    oops: Box<[std::sync::atomic::AtomicU64]>,
+    /// The oops of entry `k` — its location's object at `2k`, its value at `2k + 1` (the
+    /// SmallInteger 0 for a unit's entry) — as atomic words (M).
+    oops: Box<[AtomicU64]>,
+    /// What each entry holds beside its oops.
+    entries: Box<[FrozenEntry]>,
+    /// Entry numbers by `mix(hash, unit)`, [`EMPTY`] where none, each location's newest — the
+    /// redo buffer's index as frozen —; empty for [`LINEAR_REDO`] entries or fewer, which are
+    /// searched from the newest.
+    index: Box<[u32]>,
 }
 
 impl FrozenRedo {
@@ -1938,9 +2184,123 @@ impl FrozenRedo {
         FrozenRedo::default()
     }
 
+    /// Freezes the parent's redo buffer at the admission of its operation (ADR-020 H.2, C.1):
+    /// moves every entry into the frozen form, which the members share, and leaves `redo` empty
+    /// with its capacity kept for the thaw ([`thaw`](Self::thaw)). Allocates the frozen form
+    /// with `try_reserve_exact` (F.6): a failed allocation answers [`Conflict::Exhausted`] and
+    /// leaves `redo` as it was, so the admission establishes nothing (ADR-018 D.4 row 1).
+    pub fn freeze(redo: &mut RedoBuffer) -> Result<FrozenRedo, Conflict> {
+        let n = redo.entries.len();
+        let mut oops = room_for(2 * n)?;
+        let mut entries = room_for(n)?;
+        let mut index = Vec::new();
+        if n > LINEAR_REDO {
+            index = room_for(redo.index.len())?;
+            index.extend_from_slice(&redo.index);
+        }
+        for entry in &redo.entries {
+            oops.push(AtomicU64::new(entry.location.object().raw()));
+            oops.push(AtomicU64::new(entry.value.raw()));
+            let kind = match entry.location {
+                Location::Cell { .. } => FrozenKind::Cell,
+                Location::Slot { .. } => FrozenKind::Slot,
+                Location::Binding { .. } => FrozenKind::Binding,
+            };
+            entries.push(FrozenEntry {
+                kind,
+                unit: entry.location.unit(),
+                contents: entry.unit,
+                hash: entry.hash,
+                shadows: entry.shadows,
+            });
+        }
+        redo.entries.clear();
+        redo.locks.clear();
+        Ok(FrozenRedo {
+            oops: oops.into_boxed_slice(),
+            entries: entries.into_boxed_slice(),
+            index: index.into_boxed_slice(),
+        })
+    }
+
+    /// Gives the frozen entries back to the parent's redo buffer when the operation ends (C.6),
+    /// in their order and with their shadows, as [`freeze`](Self::freeze) took them, their oops
+    /// as the collector left them; `redo` is the buffer the freeze emptied, whose kept capacity
+    /// takes them without allocating, and the index is rebuilt.
+    pub fn thaw(&self, redo: &mut RedoBuffer) {
+        debug_assert!(
+            redo.is_empty(),
+            "the parent buffered nothing while its operation ran"
+        );
+        redo.entries.clear();
+        redo.entries.reserve(self.entries.len());
+        for (k, entry) in self.entries.iter().enumerate() {
+            redo.entries.push(RedoEntry {
+                location: self.location(k),
+                value: self.value(k),
+                unit: entry.contents,
+                hash: entry.hash,
+                shadows: entry.shadows,
+                locked: 0,
+            });
+        }
+        redo.reindex();
+    }
+
+    /// Number of frozen entries.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
     /// Whether nothing is frozen.
     pub fn is_empty(&self) -> bool {
-        self.oops.is_empty()
+        self.entries.is_empty()
+    }
+
+    /// The location of entry `k`, its object as the collector last left it.
+    fn location(&self, k: usize) -> Location {
+        let object = frozen_oop(&self.oops[2 * k]);
+        let unit = self.entries[k].unit;
+        match self.entries[k].kind {
+            FrozenKind::Cell => Location::Cell {
+                storage: object,
+                index: unit,
+            },
+            FrozenKind::Binding => Location::Binding { binding: object },
+            FrozenKind::Slot | FrozenKind::Stripe => Location::Slot { object, slot: unit },
+        }
+    }
+
+    /// The value of entry `k`: a pointer value, or the SmallInteger 0 of a unit's entry.
+    fn value(&self, k: usize) -> Oop {
+        frozen_oop(&self.oops[2 * k + 1])
+    }
+
+    /// The contents of entry `k` when it is a unit's ([`RedoEntry::unit`]).
+    fn contents(&self, k: usize) -> Option<u64> {
+        self.entries[k].contents
+    }
+
+    /// The number of `location`'s newest frozen entry, if any (C.3 step 3): searched from the
+    /// newest while few, by the index otherwise, every probe comparing the relocated location.
+    fn find(&self, heap: &SharedHeap, location: Location) -> Option<usize> {
+        if self.index.is_empty() {
+            return (0..self.entries.len())
+                .rev()
+                .find(|&k| self.location(k) == location);
+        }
+        let mask = self.index.len() - 1;
+        let mut slot = mix(heap.ident_hash(location.object()), location.unit()) & mask;
+        loop {
+            let k = self.index[slot];
+            if k == EMPTY {
+                return None;
+            }
+            if self.location(k as usize) == location {
+                return Some(k as usize);
+            }
+            slot = (slot + 1) & mask;
+        }
     }
 
     /// Relocates the frozen oops in place (ADR-020 M; the world is stopped).
@@ -1949,15 +2309,28 @@ impl FrozenRedo {
     }
 }
 
-/// The parent's read set frozen into its family at admission (ADR-020 C.1–C.2; R_P): every
-/// member's extension revalidates it, and a failure dooms the transaction (C.4, E.3); it joins
-/// the parent's read set again at the fold (C.6). Its oops are atomic words that only the
-/// collector writes (M). **Slice M6.0 declares it empty**; WS-T4.1 builds it.
+/// What a frozen read-set entry holds beside its oop.
+#[derive(Clone, Copy, Debug)]
+struct FrozenRead {
+    kind: FrozenKind,
+    /// The cell's index or the stripe's.
+    index: u32,
+    /// The version read.
+    version: u64,
+}
+
+/// The parent's read set frozen into its family at admission (ADR-020 C.1–C.2, H.2; R_P): every
+/// member's extension revalidates it, and so does the family extension, a failure dooming the
+/// transaction (C.4–C.5, E.3); it joins the parent's read set again at the fold (C.6). Its oops are
+/// atomic words that only the collector writes (M). Slice M6.0 declared it; **WS-T4.1 builds
+/// it**.
 #[derive(Debug, Default)]
 pub struct FrozenReads {
-    /// The oops of the frozen entries — the storages and bindings whose orecs they name — as
-    /// atomic words (M); a stripe's entry holds none.
-    oops: Box<[std::sync::atomic::AtomicU64]>,
+    /// The storage or binding of entry `k` whose orec it names, as an atomic word (M); 0 for a
+    /// stripe's entry, which names none.
+    oops: Box<[AtomicU64]>,
+    /// What each entry holds beside its oop.
+    entries: Box<[FrozenRead]>,
 }
 
 impl FrozenReads {
@@ -1966,9 +2339,86 @@ impl FrozenReads {
         FrozenReads::default()
     }
 
+    /// Freezes the parent's read set at the admission of its operation (ADR-020 H.2, C.1): moves
+    /// every entry into the frozen form and leaves `reads` empty, its capacity kept for the thaw.
+    /// Allocates with `try_reserve_exact` (F.6): a failure answers [`Conflict::Exhausted`] and
+    /// leaves `reads` as it was.
+    pub fn freeze(reads: &mut ReadSet) -> Result<FrozenReads, Conflict> {
+        let n = reads.entries.len();
+        let mut oops = room_for(n)?;
+        let mut entries = room_for(n)?;
+        for &entry in &reads.entries {
+            let (oop, kind, index) = match entry {
+                ReadEntry::Cell { storage, index, .. } => (storage, FrozenKind::Cell, index),
+                ReadEntry::Binding { binding, .. } => (binding, FrozenKind::Binding, 0),
+                ReadEntry::Stripe { stripe, .. } => (Oop::NULL, FrozenKind::Stripe, stripe),
+            };
+            oops.push(AtomicU64::new(oop.raw()));
+            entries.push(FrozenRead {
+                kind,
+                index,
+                version: entry.version(),
+            });
+        }
+        reads.entries.clear();
+        Ok(FrozenReads {
+            oops: oops.into_boxed_slice(),
+            entries: entries.into_boxed_slice(),
+        })
+    }
+
+    /// Gives the frozen entries back to the parent's read set when the operation ends (C.6), in
+    /// their order, growing with `try_reserve` within `limit` entries (F.6:
+    /// [`RETAINED_READS`] when the parent is itself a family member, `usize::MAX` otherwise) or
+    /// answering [`Conflict::Exhausted`].
+    pub fn thaw(&self, reads: &mut ReadSet, limit: usize) -> Result<(), Conflict> {
+        let n = self.entries.len();
+        if reads.entries.len() + n > limit || reads.entries.try_reserve(n).is_err() {
+            return Err(Conflict::Exhausted);
+        }
+        reads.entries.extend((0..n).map(|k| self.entry(k)));
+        Ok(())
+    }
+
+    /// Number of frozen entries.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
     /// Whether nothing is frozen.
     pub fn is_empty(&self) -> bool {
-        self.oops.is_empty()
+        self.entries.is_empty()
+    }
+
+    /// Entry `k` as a read-set entry, its oop as the collector last left it.
+    fn entry(&self, k: usize) -> ReadEntry {
+        let FrozenRead {
+            kind,
+            index,
+            version,
+        } = self.entries[k];
+        let oop = frozen_oop(&self.oops[k]);
+        match kind {
+            FrozenKind::Cell => ReadEntry::Cell {
+                storage: oop,
+                index,
+                version,
+            },
+            FrozenKind::Binding => ReadEntry::Binding {
+                binding: oop,
+                version,
+            },
+            FrozenKind::Stripe | FrozenKind::Slot => ReadEntry::Stripe {
+                stripe: index,
+                version,
+            },
+        }
+    }
+
+    /// Whether every frozen entry still holds its recorded version (C.4–C.5's revalidation of
+    /// R_P: one SeqCst load per entry, as [`revalidate`]'s).
+    pub fn holds(&self, tables: &SharedTables, heap: &SharedHeap) -> bool {
+        (0..self.entries.len()).all(|k| self.entry(k).holds(tables, heap))
     }
 
     /// Relocates the frozen oops in place (ADR-020 M; the world is stopped).
@@ -1977,19 +2427,161 @@ impl FrozenReads {
     }
 }
 
+/// The key of read entry `entry` among a family's retained reads: the orec it names — a cell's or
+/// a binding's object by identity hash and unit, a stripe by its index — and its version,
+/// address-free, so a collection changes no key (ADR-019 M).
+fn retained_key(heap: &SharedHeap, entry: ReadEntry) -> usize {
+    let orec = match entry {
+        ReadEntry::Cell { storage, index, .. } => mix(heap.ident_hash(storage), index as usize),
+        ReadEntry::Binding { binding, .. } => mix(heap.ident_hash(binding), global_binding::VALUE),
+        ReadEntry::Stripe { stripe, .. } => mix(stripe, usize::MAX),
+    };
+    orec ^ (entry.version() as usize).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
+/// A family's retained reads R_est (ADR-020 C.1, C.6, D.4, D.6, F.6): the read sets of the members
+/// established so far — every outcome's, a failed or cancelled member's reads being its failure
+/// witness (F.1) —, each `(orec, version)` kept once however many members read it, through an
+/// open-addressing index keyed by the orec — an object's identity hash and unit, or a stripe —
+/// and the version, address-free, that compares the relocated entry on every probe (M). At most
+/// [`RETAINED_READS`] entries, every growth with `try_reserve`: a join past the
+/// bound or whose growth fails is a witness exhaustion, which joins nothing (F.6). Every head's
+/// extension and every family extension revalidates it (C.4–C.5); it joins the parent's read set
+/// at the fold (C.6), where the outer commit validates it (§16.7.13).
+#[derive(Clone, Debug, Default)]
+pub struct RetainedReads {
+    entries: Vec<ReadEntry>,
+    /// Entry numbers by [`retained_key`], [`EMPTY`] where none: a power of two at least twice the
+    /// entries, or empty before the first.
+    index: Vec<u32>,
+}
+
+impl PartialEq for RetainedReads {
+    /// Two sets are equal when their entries are, in order; the index is a cache.
+    fn eq(&self, other: &RetainedReads) -> bool {
+        self.entries == other.entries
+    }
+}
+
+impl Eq for RetainedReads {}
+
+impl RetainedReads {
+    /// An empty set.
+    pub const fn new() -> RetainedReads {
+        RetainedReads {
+            entries: Vec::new(),
+            index: Vec::new(),
+        }
+    }
+
+    /// Number of entries.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether the set is empty.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The entries in joining order.
+    pub fn entries(&self) -> &[ReadEntry] {
+        &self.entries
+    }
+
+    /// Joins `reads` — an established member's read set (D.4) — keeping each `(orec, version)`
+    /// once. Past [`RETAINED_READS`] entries or on a failed growth it answers
+    /// [`Conflict::Exhausted`] and joins nothing: the entries it had added are taken out again.
+    pub fn join(&mut self, heap: &SharedHeap, reads: &[ReadEntry]) -> Result<(), Conflict> {
+        let before = self.entries.len();
+        for &entry in reads {
+            if let Err(exhausted) = self.insert(heap, entry) {
+                self.entries.truncate(before);
+                self.rebuild(heap);
+                return Err(exhausted);
+            }
+        }
+        Ok(())
+    }
+
+    /// Empties the set without allocating.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.index.fill(EMPTY);
+    }
+
+    /// Visits every oop the entries hold; the index keys on identity hashes (M).
+    pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        for entry in &mut self.entries {
+            entry.trace(visitor);
+        }
+    }
+
+    /// Adds `entry` unless it is held already.
+    fn insert(&mut self, heap: &SharedHeap, entry: ReadEntry) -> Result<(), Conflict> {
+        let key = retained_key(heap, entry);
+        if self.slot(key, entry).1 {
+            return Ok(());
+        }
+        let n = self.entries.len();
+        if n >= RETAINED_READS || self.entries.try_reserve(1).is_err() {
+            return Err(Conflict::Exhausted);
+        }
+        if 2 * (n + 1) > self.index.len() {
+            let size = (2 * (n + 1)).next_power_of_two().max(INDEX_MIN);
+            let mut index = room_for(size)?;
+            index.resize(size, EMPTY);
+            self.index = index;
+            self.rebuild(heap);
+        }
+        self.entries.push(entry);
+        let (slot, _) = self.slot(key, entry);
+        self.index[slot] = n as u32;
+        Ok(())
+    }
+
+    /// The slot `entry` with `key` occupies, `true`, or the free slot it would take, `false`.
+    fn slot(&self, key: usize, entry: ReadEntry) -> (usize, bool) {
+        if self.index.is_empty() {
+            return (0, false);
+        }
+        let mask = self.index.len() - 1;
+        let mut slot = key & mask;
+        loop {
+            match self.index[slot] {
+                EMPTY => return (slot, false),
+                k if self.entries[k as usize] == entry => return (slot, true),
+                _ => slot = (slot + 1) & mask,
+            }
+        }
+    }
+
+    /// Re-enters every entry into the index, which has room (allocation-free).
+    fn rebuild(&mut self, heap: &SharedHeap) {
+        self.index.fill(EMPTY);
+        for k in 0..self.entries.len() {
+            let entry = self.entries[k];
+            let (slot, _) = self.slot(retained_key(heap, entry), entry);
+            self.index[slot] = k as u32;
+        }
+    }
+}
+
 /// A family's delta D and retained reads R_est (ADR-020 C.1–C.2, C.6, D.4): the folded redo
 /// buffers of the members established so far, newest wins in logical order, and their read sets
 /// deduplicated by orec and version — written only by the operation's owner at an establishment,
 /// read only by the head (C.3 step 2), under the family's delta lock (a leaf lock). Declared by
-/// slice M6.0 (`mt_process::family::TxFamily` holds one); WS-T4.1 builds the fold into it and
-/// the head's reads through it.
+/// slice M6.0 (`mt_process::family::TxFamily` holds one); WS-T4.1 builds the establishment into it
+/// ([`Delta::establish`]), the head's reads through it ([`Tx::with_view`]) and the fold out of it
+/// ([`Tx::fold`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Delta {
-    /// The established members' shared writes, folded in logical order.
+    /// The established members' shared writes, folded in logical order: one entry per location,
+    /// the newest establishment's value.
     pub redo: RedoBuffer,
     /// The established members' shared reads (R_est), every outcome's: a failed or cancelled
     /// member's reads are its failure witness (F.1).
-    pub reads: ReadSet,
+    pub reads: RetainedReads,
 }
 
 impl Delta {
@@ -1997,13 +2589,41 @@ impl Delta {
     pub const fn new() -> Delta {
         Delta {
             redo: RedoBuffer::new(),
-            reads: ReadSet::new(),
+            reads: RetainedReads::new(),
         }
     }
 
     /// Whether nothing is established in it.
     pub fn is_empty(&self) -> bool {
         self.redo.is_empty() && self.reads.is_empty()
+    }
+
+    /// Establishes a member's outcome in its family (ADR-020 D.4; §16.7.8 conditions 7 and the
+    /// merge), the owner holding the delta lock: its read set joins R_est, deduplicated and
+    /// bounded, in every outcome (F.1, D.6); a success's redo buffer — `redo`, `None` for a
+    /// failure or a cancellation, whose writes are discarded — folds into D in the member's
+    /// buffering order, each entry replacing D's for its location or appended, so D holds the
+    /// newest value of every location in logical order. The reads join first: a witness
+    /// exhaustion ([`Conflict::Exhausted`], F.6) establishes nothing, and the owner ends the
+    /// operation with an operation-level `ResourceExhausted` failure (WS-F4.1).
+    pub fn establish(
+        &mut self,
+        heap: &SharedHeap,
+        redo: Option<&RedoBuffer>,
+        reads: &ReadSet,
+    ) -> Result<(), Conflict> {
+        self.reads.join(heap, reads.entries())?;
+        if let Some(redo) = redo {
+            for entry in &redo.entries {
+                debug_assert!(
+                    entry.shadows == EMPTY,
+                    "a member completes after its layers ended (ADR-020 B.2)"
+                );
+                self.redo
+                    .put_layered(heap, entry.location, entry.value, entry.unit, 0);
+            }
+        }
+        Ok(())
     }
 
     /// Visits every oop the delta holds (ADR-020 M; under its lock, which no stopped worker holds).
@@ -2013,20 +2633,70 @@ impl Delta {
     }
 }
 
-/// The family view a member's shared reads consult after its own redo buffer (ADR-020 C.3), in
-/// order: the established predecessors' delta D — a head's alone, read under the family's delta
-/// lock, stable while the head runs —, the frozen parent view's redo P, and, when the parent is
-/// itself a member, the parent's own chain behind it (H.6); the base at the member's `rv` comes
-/// last. A candidate (M6b) skips D and records every read answered by the frozen view or the base
-/// in its witness log. Borrowed for one access, as [`Tx`] is ([`Tx::with_view`]). Declared by
-/// slice M6.0; WS-T4.1 builds the read path through it.
+/// A family's part of the TM (ADR-020 C.1–C.2, H.6): what a member's view and the owner's acceptor
+/// read of a family — `mt_process::family::TxFamily` implements it — its read version, the
+/// parent's frozen redo P and read set R_P, its delta D with the retained reads R_est under the
+/// family's delta lock, and, when the parent is itself a member, the family that member belongs to
+/// and runs in as the head (H.6), whose view lies behind this one's.
+pub trait FamilyTm: std::fmt::Debug {
+    /// The family's read version (C.4): a member starts from it, a head's extension and a family
+    /// extension raise it with `fetch_max`.
+    fn rv(&self) -> &AtomicU64;
+    /// The parent's frozen redo buffer P (C.3 step 3).
+    fn frozen_redo(&self) -> &FrozenRedo;
+    /// The parent's frozen read set R_P (C.4–C.5).
+    fn frozen_reads(&self) -> &FrozenReads;
+    /// D and R_est under the family's delta lock (C.3 step 2, C.4–C.5).
+    fn delta(&self) -> &Mutex<Delta>;
+    /// The family the parent belongs to when it is itself a member (H.6), or `None`.
+    fn outer(&self) -> Option<&dyn FamilyTm>;
+}
+
+/// The family view a member's shared reads consult after its own redo buffer (ADR-020 C.3,
+/// [`Tx::with_view`]): its family — D for the head only, P, then the parent's chain when the
+/// parent is a member (H.6), through [`FamilyTm::outer`] — and the member's mode. Borrowed for one
+/// access, as [`Tx`] is. Slice M6.0 declared it as the delta and a slice of frozen buffers;
+/// WS-T4.1 gives it the family, whose chain the extensions revalidate (C.4) and whose `rv` a head
+/// raises, and the mode, which decides whether D answers.
 #[derive(Clone, Copy, Debug)]
 pub struct ViewRef<'a> {
-    /// D under the family's delta lock — a head's view; `None` for a candidate.
-    pub delta: Option<&'a std::sync::Mutex<Delta>>,
-    /// The frozen parent view's redo P, then the parent's chain when the parent is a member,
-    /// innermost first.
-    pub frozen: &'a [&'a FrozenRedo],
+    /// The member's family.
+    pub family: &'a dyn FamilyTm,
+    /// Whether the member runs as the head (`MemberMode::Head`): its reads consult D and its
+    /// extensions revalidate R_est and raise the family's `rv` (C.3–C.4); a candidate (M6b) does
+    /// neither and keeps its `rv` private.
+    pub head: bool,
+}
+
+/// Whether the retained reads of `family`'s view still hold their recorded versions (ADR-020 C.4,
+/// C.5's (I)): R_P, R_est when `with_delta` — the head's view, the family extension's —, and
+/// outward the chain's R_P and R_est (H.6), each parent member having run as the head. The
+/// R_est checks use [`revalidate`] under the family's delta lock.
+fn retained_hold(
+    tables: &SharedTables,
+    heap: &SharedHeap,
+    family: &dyn FamilyTm,
+    with_delta: bool,
+) -> bool {
+    let (mut family, mut with_delta) = (family, with_delta);
+    loop {
+        if !family.frozen_reads().holds(tables, heap) {
+            return false;
+        }
+        if with_delta {
+            let delta = family
+                .delta()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if !revalidate(tables, heap, [delta.reads.entries()]) {
+                return false;
+            }
+        }
+        match family.outer() {
+            Some(outer) => (family, with_delta) = (outer, true),
+            None => return true,
+        }
+    }
 }
 
 /// The revalidation of an extension over several read sets (ADR-020 C.4, C.5): whether every
@@ -2034,7 +2704,9 @@ pub struct ViewRef<'a> {
 /// read set and its chain, and for a head the family's retained reads. A member's own failure
 /// re-executes it (E.1); a failure in R_P, the chain or R_est dooms the transaction (E.3).
 /// Declared by slice M6.0 over the read sets' entries (D.3 step 4's check, one SeqCst load per
-/// entry); WS-T4.1 calls it from the members' and the family's extensions.
+/// entry); since WS-T4.1 every extension calls it — an attempt's over its own reads, a member's
+/// over its own reads and R_est, the family extension over R_est, D.2's item 1 over a
+/// contribution's reads — and [`FrozenReads::holds`] checks R_P the same way.
 pub fn revalidate<'r>(
     tables: &SharedTables,
     heap: &SharedHeap,
@@ -2042,6 +2714,179 @@ pub fn revalidate<'r>(
 ) -> bool {
     sets.into_iter()
         .all(|set| set.iter().all(|entry| entry.holds(tables, heap)))
+}
+
+/// The family extension (ADR-020 D.1 step 1, C.5), before the owner establishes a contribution
+/// whose read version `rv` exceeds the family's: the sample first, `s := max(GVC.fetch_max(rv),
+/// rv)` (ADR-019 D.3's lazy clock), then the revalidation of R_P ∪ R_est and of the chain's
+/// retained reads (H.6), then the raise of the family's `rv` to `s` with `fetch_max` — the only
+/// raise besides a head's extension, and like it one that revalidated R_est, which keeps (I). C.5's
+/// recheck, D.2's item 1 over the contribution's base reads, runs after it, in the validation
+/// ([`base_reads_current`], [`validate_contribution`]). A stale retained read answers
+/// [`Conflict::Doomed`]: an established outcome or the parent's own execution lost its
+/// justification (E.3). Nothing happens when `rv` does not exceed the family's.
+pub fn extend_family(
+    tables: &SharedTables,
+    heap: &SharedHeap,
+    family: &dyn FamilyTm,
+    rv: u64,
+) -> Result<(), Conflict> {
+    if rv <= family.rv().load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    let sample = GVC.fetch_max(rv, Ordering::SeqCst).max(rv);
+    if !retained_hold(tables, heap, family, true) {
+        return Err(Conflict::Doomed);
+    }
+    family.rv().fetch_max(sample, Ordering::SeqCst);
+    Ok(())
+}
+
+/// D.2's item 1 (ADR-020): whether a contribution's base reads are current — every entry of the
+/// member's read set still holds its recorded version ([`revalidate`]). It keeps (I) as the
+/// reads join R_est (C.5) and catches an ordinary write or a commit since a read, which would
+/// otherwise surface only at the outer commit. A stale read invalidates the contribution: the
+/// member is re-executed (E.1).
+pub fn base_reads_current(tables: &SharedTables, heap: &SharedHeap, reads: &ReadSet) -> bool {
+    revalidate(tables, heap, [reads.entries()])
+}
+
+/// D.2's item 3 (ADR-020; D35 question 10, the owner's clarification of 2026-10-21): whether a
+/// member's verdict entries hold under its actual entry state E_i. An entry differs exactly when
+/// its decider is a [`Decider::Position`] that precedes the member — `precedes(scope, position)`,
+/// which the caller answers from the family tree: a position before the member's in its own
+/// family, or one whose family hangs under a position that is — since E_i has that grant
+/// returned; every other decider holds by construction, an external one as recorded (D.3). No
+/// recomputation against the tables is needed. A head's entries never fail it (M6a); a promoted
+/// candidate's are checked at its establishment (M6b), whose exhausted log
+/// ([`WitnessLog::exhausted`]) WS-T4.2 refuses on its own.
+pub fn verdicts_hold(
+    witness: &WitnessLog,
+    mut precedes: impl FnMut(ScopeIdx, u32) -> bool,
+) -> bool {
+    witness.verdicts().iter().all(|entry| match entry.decider {
+        Decider::Position { scope, position } => !precedes(scope, position),
+        Decider::None | Decider::Own | Decider::Parent | Decider::External => true,
+    })
+}
+
+/// What the owner's acceptor found for the contribution at a family's frontier (ADR-020 D.1
+/// steps 1–2, [`validate_contribution`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Validation {
+    /// Valid: the owner establishes it (D.4, [`Delta::establish`]) once D.2's item 4, the code
+    /// epoch, is the transaction's.
+    Valid,
+    /// Invalid: its base reads are stale or a verdict entry differs (D.2 items 1 and 3); the
+    /// owner discards the contribution and the member re-executes as the head (E.1).
+    Invalid,
+    /// The family extension found a retained read stale: the transaction is doomed (E.3).
+    Doomed,
+}
+
+/// D.1's steps 1–2 for the contribution at a family's frontier (ADR-020), in their order: the
+/// family extension when the member's read version `rv` exceeds the family's ([`extend_family`],
+/// step 1: sample, revalidate R_P ∪ R_est, raise); then D.2's validation — item 1, the base
+/// reads in `reads` current ([`base_reads_current`]), which is C.5's recheck and so runs after
+/// the sample, and item 3, the verdict entries of `witness` ([`verdicts_hold`], `precedes` as
+/// there). Item 2, a candidate's datums ([`witness_holds`]), is WS-T4.2's, and item 4, the code
+/// epoch, the caller's. The owner calls it at every establishment, under no lock (WS-F4.1).
+pub fn validate_contribution(
+    tables: &SharedTables,
+    heap: &SharedHeap,
+    family: &dyn FamilyTm,
+    rv: u64,
+    reads: &ReadSet,
+    witness: &WitnessLog,
+    precedes: impl FnMut(ScopeIdx, u32) -> bool,
+) -> Validation {
+    if extend_family(tables, heap, family, rv).is_err() {
+        return Validation::Doomed;
+    }
+    if base_reads_current(tables, heap, reads) && verdicts_hold(witness, precedes) {
+        Validation::Valid
+    } else {
+        Validation::Invalid
+    }
+}
+
+/// Writes `entry`'s value — or a unit's contents, whole — into its object in place, as ADR-019
+/// J.7's owner-only path does: no orec is touched, the object being the writer's own (the fold's
+/// application of D, ADR-020 C.6).
+fn write_in_place(heap: &SharedHeap, entry: &RedoEntry) {
+    match (entry.location, entry.unit) {
+        (Location::Cell { storage, index }, _) => {
+            heap.set_slot(storage, so::value_slot(index), entry.value)
+        }
+        (Location::Binding { binding }, _) => {
+            heap.set_slot(binding, global_binding::VALUE, entry.value)
+        }
+        (Location::Slot { object, slot }, None) => heap.set_slot(object, slot, entry.value),
+        (Location::Slot { object, slot }, Some(unit)) => {
+            heap.update_unit_seqcst(object, slot, u64::MAX, unit)
+        }
+    }
+}
+
+impl Tx<'_> {
+    /// Folds a family into this, its parent's, record when the operation ends — every position
+    /// established, every member settled (ADR-020 C.6, H.4) —, the family's frozen view `frozen`
+    /// given back and its delta consumed:
+    ///
+    /// 1. R_P rejoins the read set, then every entry of R_est, both growing with `try_reserve` —
+    ///    within [`RETAINED_READS`] entries when the parent is itself a member (H.6) — or
+    ///    answering [`Conflict::Exhausted`] (F.6: an outer attempt aborts without retrying, a
+    ///    member hands in an exhaustion);
+    /// 2. P returns to the redo buffer, as the freeze took it ([`FrozenRedo::thaw`]);
+    /// 3. **D is applied**, in logical order: an entry for which `in_place` answers `true` — the
+    ///    caller's `Attempt::owns` over the entry's object, which then undo-logs the location
+    ///    unless the innermost open label owns it (B.2's `owns_innermost`), with the old contents
+    ///    it reads before answering — is written in place as ADR-019 J.7 writes owner-only
+    ///    storage; every other entry is buffered in the innermost layer ([`Tx::in_layer`],
+    ///    [`RedoBuffer::put_layered`]), so the parent's later accesses to an object its members
+    ///    wrote take one path and see the members' values (§16.3), and no redo entry can
+    ///    overwrite a later in-place write at the commit's write-back;
+    /// 4. `rv` becomes the family's (C.6), which (I) makes sound: every retained read held at its
+    ///    sample point, so a read-only commit after the fold commits at it without validation.
+    ///
+    /// The outer commit is ADR-019 D.5 unchanged ([`Tx::commit`]): a writing commit validates
+    /// every retained read — the parent's own, every established member's — at its linearization
+    /// point, §16.7.13's joint validation.
+    pub fn fold(
+        &mut self,
+        heap: &SharedHeap,
+        frozen: (&FrozenRedo, &FrozenReads),
+        delta: &mut Delta,
+        family_rv: u64,
+        mut in_place: impl FnMut(&RedoEntry) -> bool,
+    ) -> Result<(), ModeFault> {
+        let limit = if self.view.is_some() {
+            RETAINED_READS
+        } else {
+            usize::MAX
+        };
+        let (redo, reads) = frozen;
+        reads.thaw(self.reads, limit).map_err(ModeFault::Conflict)?;
+        for &entry in delta.reads.entries() {
+            let key = retained_key(heap, entry);
+            self.reads
+                .record(entry, key, limit)
+                .map_err(ModeFault::Conflict)?;
+        }
+        redo.thaw(self.redo);
+        for entry in &delta.redo.entries {
+            if in_place(entry) {
+                write_in_place(heap, entry);
+            } else {
+                self.redo
+                    .put_layered(heap, entry.location, entry.value, entry.unit, self.layer);
+            }
+        }
+        *self.rv = (*self.rv).max(family_rv);
+        delta.redo.clear();
+        delta.reads.clear();
+        Ok(())
+    }
 }
 
 /// D.2's item 2 (ADR-020; §16.7.6): whether a candidate's witness holds against its actual entry
@@ -2235,6 +3080,8 @@ mod tests {
             Conflict::ValidationFailed,
             Conflict::AuthorityChanged,
             Conflict::CodeChanged,
+            Conflict::Doomed,
+            Conflict::Exhausted,
         ];
         for (i, c) in all.iter().enumerate() {
             assert!(all[i + 1..].iter().all(|d| d != c));
@@ -3061,14 +3908,17 @@ mod tests {
             for i in 0..n {
                 // Distinct versions keep the filter from merging the entries.
                 set_orec(&heap, t, i, Orec::Unlocked(0));
-                tx.reads.record(
-                    ReadEntry::Cell {
-                        storage: t,
-                        index: i as u32,
-                        version: 0,
-                    },
-                    i,
-                );
+                tx.reads
+                    .record(
+                        ReadEntry::Cell {
+                            storage: t,
+                            index: i as u32,
+                            version: 0,
+                        },
+                        i,
+                        usize::MAX,
+                    )
+                    .unwrap();
             }
             assert_eq!((tx.reads.len(), tx.redo.len()), (n, n));
             {
@@ -3112,21 +3962,27 @@ mod tests {
             .orec(7)
             .store(Orec::Unlocked(6).to_word(), Ordering::SeqCst);
         let mut reads = ReadSet::new();
-        reads.record(
+        let record = |reads: &mut ReadSet, entry, key| reads.record(entry, key, usize::MAX);
+        record(
+            &mut reads,
             ReadEntry::Binding {
                 binding,
                 version: 4,
             },
             0,
-        );
-        reads.record(
+        )
+        .unwrap();
+        record(
+            &mut reads,
             ReadEntry::Stripe {
                 stripe: 7,
                 version: 6,
             },
             1,
-        );
-        assert!(reads.revalidate(&tables, &heap));
+        )
+        .unwrap();
+        let holds = |reads: &ReadSet| revalidate(&tables, &heap, [reads.entries()]);
+        assert!(holds(&reads));
         assert_eq!(
             reads.counts(),
             ReadCounts {
@@ -3136,16 +3992,13 @@ mod tests {
             }
         );
         heap.set_slot(binding, global_binding::OREC, Orec::Unlocked(5).to_oop());
-        assert!(
-            !reads.revalidate(&tables, &heap),
-            "a newer binding version fails it"
-        );
+        assert!(!holds(&reads), "a newer binding version fails it");
         heap.set_slot(binding, global_binding::OREC, Orec::Unlocked(4).to_oop());
         tables
             .stripes()
             .orec(7)
             .store(Orec::TxLocked(2).to_word(), Ordering::SeqCst);
-        assert!(!reads.revalidate(&tables, &heap), "a held stripe fails it");
+        assert!(!holds(&reads), "a held stripe fails it");
     }
     /// A `var` binding of layout version 7 — KEY, VALUE, OREC `Unlocked(0)` — holding `value`,
     /// in region 0 and rooted in `roots`.
@@ -4369,5 +5222,746 @@ mod tests {
             .write(&heap, cell(s, 0), int(2))
             .unwrap();
         let _ = a.tx().commit(&tables, &heap);
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // The family's views and validation (ADR-020 C, D.1–D.4, F.6; slice WS-T4.1, part 2)
+    // -----------------------------------------------------------------------------------------
+
+    /// A family at the tm level, as `mt_process::family::TxFamily` is one (ADR-020 C.2): its read
+    /// version, the parent's frozen view, the delta, and the family its parent belongs to (H.6).
+    #[derive(Debug, Default)]
+    struct TestFamily {
+        rv: AtomicU64,
+        redo: FrozenRedo,
+        reads: FrozenReads,
+        delta: Mutex<Delta>,
+        outer: Option<Box<TestFamily>>,
+    }
+
+    impl FamilyTm for TestFamily {
+        fn rv(&self) -> &AtomicU64 {
+            &self.rv
+        }
+
+        fn frozen_redo(&self) -> &FrozenRedo {
+            &self.redo
+        }
+
+        fn frozen_reads(&self) -> &FrozenReads {
+            &self.reads
+        }
+
+        fn delta(&self) -> &Mutex<Delta> {
+            &self.delta
+        }
+
+        fn outer(&self) -> Option<&dyn FamilyTm> {
+            self.outer.as_deref().map(|f| f as &dyn FamilyTm)
+        }
+    }
+
+    impl TestFamily {
+        /// The family `parent` admits (H.2): its redo buffer and read set frozen into it, its
+        /// read version the family's.
+        fn admitted(parent: &mut Record) -> TestFamily {
+            TestFamily {
+                rv: AtomicU64::new(parent.rv),
+                redo: FrozenRedo::freeze(&mut parent.redo).unwrap(),
+                reads: FrozenReads::freeze(&mut parent.reads).unwrap(),
+                ..TestFamily::default()
+            }
+        }
+
+        /// Establishes `member`'s success (D.4): its redo into D, its reads into R_est.
+        fn establish(&self, heap: &SharedHeap, member: &Record) {
+            self.delta
+                .lock()
+                .unwrap()
+                .establish(heap, Some(&member.redo), &member.reads)
+                .unwrap();
+        }
+
+        /// The family's read version now.
+        fn rv_now(&self) -> u64 {
+            self.rv.load(Ordering::SeqCst)
+        }
+    }
+
+    impl Record {
+        /// A member of `family` (B.3): the transaction's age, its `rv` the family's.
+        fn member(age: u64, family: &TestFamily) -> Record {
+            Record {
+                age: AttemptId(age),
+                rv: family.rv_now(),
+                reads: ReadSet::new(),
+                redo: RedoBuffer::new(),
+            }
+        }
+
+        /// The member's TM state reading through `family`'s view, as the head or a candidate.
+        fn view<'a>(&'a mut self, family: &'a TestFamily, head: bool) -> Tx<'a> {
+            Tx::new(self.age, &mut self.rv, &mut self.reads, &mut self.redo)
+                .with_view(ViewRef { family, head })
+        }
+    }
+
+    /// A closure over the collector's visitor as roots.
+    struct FnRoots<F: FnMut(&mut dyn FnMut(&mut Oop))>(F);
+
+    impl<F: FnMut(&mut dyn FnMut(&mut Oop))> Roots for FnRoots<F> {
+        fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+            (self.0)(visitor)
+        }
+    }
+
+    /// Frozen forms as collector roots (ADR-020 M): their atomic words relocated in place.
+    struct Frozen<'a>(&'a FrozenRedo, &'a FrozenReads);
+
+    impl Roots for Frozen<'_> {
+        fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+            self.0.trace(visitor);
+            self.1.trace(visitor);
+        }
+    }
+
+    const DOOMED: Result<Oop, ModeFault> = Err(ModeFault::Conflict(Conflict::Doomed));
+
+    #[test]
+    fn frozen_forms_answer_the_newest_entry_follow_a_collection_and_thaw_back() {
+        // ADR-020 C.1, C.6, M (WS-T4.1): the parent's redo buffer — an open layer's shadow among
+        // its entries, past LINEAR_REDO so the frozen index answers — and its read set, frozen
+        // at the admission, answer each location's newest entry; a collection moves their
+        // objects and relocates the atomic words in place; the thaw gives back the buffer and the
+        // set as they were, whose open layer can still be discarded. The freeze leaves the
+        // parent's logs empty with their capacity kept.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storages(&mut heap, &mut roots, 1, 16)[0];
+        let mut parent = Record::new(1);
+        for i in 0..10 {
+            parent.tx().write(&heap, cell(s, i), int(i as i64)).unwrap();
+        }
+        let mark = parent.redo.mark();
+        parent
+            .tx()
+            .in_layer(mark)
+            .write(&heap, cell(s, 3), int(103))
+            .unwrap();
+        for i in 10..13 {
+            assert_eq!(parent.tx().read(&tables, &heap, cell(s, i)), Ok(int(0)));
+        }
+        let capacity = (
+            parent.redo.entries.capacity(),
+            parent.reads.entries.capacity(),
+        );
+        let redo = FrozenRedo::freeze(&mut parent.redo).unwrap();
+        let reads = FrozenReads::freeze(&mut parent.reads).unwrap();
+        assert!(parent.redo.is_empty() && parent.reads.is_empty(), "moved");
+        assert_eq!(
+            (
+                parent.redo.entries.capacity(),
+                parent.reads.entries.capacity()
+            ),
+            capacity
+        );
+        assert_eq!((redo.len(), reads.len()), (11, 3));
+        let found = |heap: &SharedHeap, l| redo.find(heap, l).map(|k| redo.value(k));
+        for _ in 0..2 {
+            let s = roots.oops[0];
+            assert_eq!(found(&heap, cell(s, 3)), Some(int(103)), "the shadow");
+            assert_eq!(found(&heap, cell(s, 9)), Some(int(9)));
+            assert_eq!(found(&heap, cell(s, 12)), None, "read, not written");
+            assert!(reads.holds(&tables, &heap));
+            heap.collect(&mut [&mut roots, &mut Frozen(&redo, &reads)]);
+            assert_ne!(roots.oops[0], s, "the collection moved the storage");
+        }
+        let s = roots.oops[0];
+        redo.thaw(&mut parent.redo);
+        reads.thaw(&mut parent.reads, usize::MAX).unwrap();
+        let mut expected: Vec<_> = (0..10).map(|i| (cell(s, i), int(i as i64), None)).collect();
+        expected.push((cell(s, 3), int(103), Some(3)));
+        assert_eq!(layout(&parent.redo), expected, "the buffer as it was");
+        assert_layered(&heap, &parent.redo, &[mark]);
+        let read = |index| ReadEntry::Cell {
+            storage: s,
+            index,
+            version: 0,
+        };
+        assert_eq!(parent.reads.entries(), [read(10), read(11), read(12)]);
+        parent.redo.truncate_to(mark);
+        assert_eq!(newest(&heap, &parent.redo, cell(s, 3)), Some(int(3)));
+        let mut empty = Record::new(2);
+        assert!(FrozenRedo::freeze(&mut empty.redo).unwrap().is_empty());
+        assert!(FrozenReads::freeze(&mut empty.reads).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_member_reads_its_redo_then_d_as_the_head_then_p_then_the_chain_then_the_base() {
+        // ADR-020 C.3, H.6 (WS-T4.1): a member's read answers from its own redo, unrecorded; for
+        // the head from D; from P; when the parent is itself a member, from that member's family's
+        // D and P — its parent ran as the head —; and last from the base at the member's rv,
+        // recorded. A candidate skips its own family's D. A unit reads through the view as a
+        // pointer does, and a unit's entry is no pointer.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        storage(&mut heap, &mut roots, 8);
+        shared_object(&mut heap, &mut roots, Format::Bytes, 16);
+        let (s, bytes) = (roots.oops[0], roots.oops[1]);
+        let unit = Location::byte_unit(bytes, 0);
+        // The outer family O: its parent wrote cell 4 := 31 (P); an established member wrote
+        // cell 4 := 32 and cell 5 := 30 (D).
+        let mut grandparent = Record::new(1);
+        grandparent.tx().write(&heap, cell(s, 4), int(31)).unwrap();
+        let outer = TestFamily::admitted(&mut grandparent);
+        let mut established = Record::member(1, &outer);
+        established.tx().write(&heap, cell(s, 5), int(30)).unwrap();
+        established.tx().write(&heap, cell(s, 4), int(32)).unwrap();
+        outer.establish(&heap, &established);
+        // The family F, admitted by a member of O: P holds cells 0 := 10, 1 := 11 and the unit's
+        // byte 0 := 0x2A; R_P cell 2 and the unit.
+        let mut parent = Record::member(1, &outer);
+        let mut tx = parent.view(&outer, true);
+        tx.write(&heap, cell(s, 0), int(10)).unwrap();
+        tx.write(&heap, cell(s, 1), int(11)).unwrap();
+        tx.write_unit(&tables, &heap, unit, 0xFF, 0x2A).unwrap();
+        assert_eq!(tx.read(&tables, &heap, cell(s, 2)), Ok(int(0)));
+        let mut family = TestFamily::admitted(&mut parent);
+        family.outer = Some(Box::new(outer));
+        assert_eq!(family.reads.len(), 2, "R_P: cell 2 and the unit");
+        // An established member of F: cells 0 := 20 and 3 := 21 (D).
+        let mut first = Record::member(1, &family);
+        first.tx().write(&heap, cell(s, 0), int(20)).unwrap();
+        first.tx().write(&heap, cell(s, 3), int(21)).unwrap();
+        family.establish(&heap, &first);
+        // The head writes cell 1 := 40 and reads through its view.
+        let mut head = Record::member(1, &family);
+        let mut tx = head.view(&family, true);
+        tx.write(&heap, cell(s, 1), int(40)).unwrap();
+        assert_eq!(tx.read(&tables, &heap, cell(s, 1)), Ok(int(40)), "own redo");
+        assert_eq!(tx.read(&tables, &heap, cell(s, 0)), Ok(int(20)), "D, not P");
+        assert_eq!(tx.read(&tables, &heap, cell(s, 3)), Ok(int(21)), "D");
+        assert_eq!(tx.read_unit(&tables, &heap, unit), Ok(0x2A), "P's unit");
+        assert_eq!(
+            tx.read(&tables, &heap, unit),
+            Err(ModeFault::Cell(CellError::Bounds)),
+            "a unit's entry is no pointer"
+        );
+        assert_eq!(tx.read(&tables, &heap, cell(s, 4)), Ok(int(32)), "O's D");
+        assert_eq!(tx.read(&tables, &heap, cell(s, 5)), Ok(int(30)), "O's D");
+        assert!(tx.reads.is_empty(), "what the view answers is not recorded");
+        assert_eq!(tx.read(&tables, &heap, cell(s, 6)), Ok(int(0)), "the base");
+        assert_eq!(head.reads.len(), 1, "the base read is recorded");
+        // A candidate skips D but not the chain: its parent ran as O's head.
+        let mut candidate = Record::member(1, &family);
+        let mut tx = candidate.view(&family, false);
+        assert_eq!(tx.read(&tables, &heap, cell(s, 0)), Ok(int(10)), "P, not D");
+        assert_eq!(tx.read(&tables, &heap, cell(s, 3)), Ok(int(0)), "the base");
+        assert_eq!(tx.read(&tables, &heap, cell(s, 4)), Ok(int(32)), "O's D");
+        assert_eq!(candidate.reads.len(), 1);
+        // A unit write keeps P's byte 0: it reads the unit through the view first (D.1).
+        let mut writer = Record::member(1, &family);
+        let mut tx = writer.view(&family, true);
+        tx.write_unit(&tables, &heap, unit, 0xFF00, 0x0700).unwrap();
+        assert_eq!(tx.read_unit(&tables, &heap, unit), Ok(0x072A));
+        assert!(writer.reads.is_empty(), "P answered the unit");
+    }
+
+    /// A family whose R_P is a read of cell 0 and whose R_est an established member's read of
+    /// cell 1, both of storage `s` at their current versions, its `rv` the clock's now.
+    fn family_reading(tables: &SharedTables, heap: &SharedHeap, s: Oop) -> TestFamily {
+        let mut parent = Record::new(1);
+        parent.tx().read(tables, heap, cell(s, 0)).unwrap();
+        let family = TestFamily::admitted(&mut parent);
+        let mut first = Record::member(1, &family);
+        first
+            .view(&family, true)
+            .read(tables, heap, cell(s, 1))
+            .unwrap();
+        family.establish(heap, &first);
+        family
+    }
+
+    #[test]
+    fn an_extension_revalidates_the_view_and_only_the_head_raises_the_family_rv() {
+        // ADR-020 C.4, C.5, E.1, E.3 (WS-T4.1): a member's base read past its rv extends —
+        // sample, then R_P and, for the head, R_est, a stale one dooming the transaction; then
+        // its own reads and the recheck, a stale one re-executing the member; then rv := s, and
+        // the head raises the family's rv with fetch_max. A candidate keeps its rv private and
+        // its view holds no R_est. Cell 0 is R_P's, cell 1 R_est's, cell 2 the member's own read,
+        // cell 3 the location an ordinary write moves past the member's rv.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storages(&mut heap, &mut roots, 1, 4)[0];
+        let write = |i: usize| {
+            shared::write_cell(&heap, s, i, int(7)).unwrap();
+        };
+        // `stale` writes the cells given after the member's own read and before its extension.
+        let run = |head: bool, stale: &[usize]| {
+            let family = family_reading(&tables, &heap, s);
+            let rv = family.rv_now();
+            let mut member = Record::member(2, &family);
+            let mut tx = member.view(&family, head);
+            tx.read(&tables, &heap, cell(s, 2)).unwrap();
+            stale.iter().for_each(|&i| write(i));
+            write(3);
+            let ahead = orec(&heap, s, 3).version().unwrap();
+            let read = tx.read(&tables, &heap, cell(s, 3));
+            (read, *tx.rv, ahead, rv, family.rv_now())
+        };
+        // Everything holds: the head extends and raises the family's rv.
+        let (read, rv, ahead, before, family_rv) = run(true, &[]);
+        assert_eq!(read, Ok(int(7)));
+        assert!(ahead > before);
+        assert_eq!(
+            (rv, family_rv),
+            (ahead, ahead),
+            "rv := s, the family's raised"
+        );
+        // A candidate extends and keeps its rv private.
+        let (read, rv, ahead, before, family_rv) = run(false, &[]);
+        assert_eq!(read, Ok(int(7)));
+        assert_eq!((rv, family_rv), (ahead, before), "the family's rv unraised");
+        // A stale R_P dooms the head and the candidate: the parent's execution lost its
+        // justification.
+        assert_eq!(run(true, &[0]).0, DOOMED);
+        assert_eq!(run(false, &[0]).0, DOOMED);
+        // A stale R_est dooms the head; a candidate's view holds no R_est.
+        assert_eq!(run(true, &[1]).0, DOOMED);
+        assert_eq!(run(false, &[1]).0, Ok(int(7)));
+        // A stale read of its own re-executes the member; the doom comes first when both are.
+        assert_eq!(run(true, &[2]).0, RETRY_READ);
+        assert_eq!(run(false, &[2]).0, RETRY_READ);
+        assert_eq!(run(true, &[0, 2]).0, DOOMED);
+        // A refused extension changes no rv.
+        let (_, rv, _, before, family_rv) = run(true, &[1]);
+        assert_eq!((rv, family_rv), (before, before));
+    }
+
+    #[test]
+    fn a_nested_family_revalidates_the_parents_chain() {
+        // ADR-020 C.4–C.5, H.6 (WS-T4.1): when the parent is itself a member, the retained reads
+        // of its family — R_P and R_est — lie behind the nested family's own and are part of
+        // every view in it: a stale one dooms a nested head's extension, a nested candidate's,
+        // and the nested family's extension alike.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storages(&mut heap, &mut roots, 1, 4)[0];
+        for stale in [0, 1] {
+            for head in [true, false] {
+                let outer = family_reading(&tables, &heap, s);
+                let mut parent = Record::member(1, &outer);
+                let mut nested = TestFamily::admitted(&mut parent);
+                nested.outer = Some(Box::new(outer));
+                let mut member = Record::member(1, &nested);
+                shared::write_cell(&heap, s, stale, int(9)).unwrap();
+                shared::write_cell(&heap, s, 3, int(9)).unwrap();
+                assert_eq!(
+                    member.view(&nested, head).read(&tables, &heap, cell(s, 3)),
+                    DOOMED,
+                    "cell {stale}, head {head}"
+                );
+                assert_eq!(
+                    extend_family(&tables, &heap, &nested, read_version() + 1),
+                    Err(Conflict::Doomed)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_family_extension_samples_revalidates_the_retained_reads_and_raises() {
+        // ADR-020 D.1 step 1, C.5 (WS-T4.1): a contribution whose rv exceeds the family's first
+        // raises the family's rv — the clock sampled with fetch_max, then R_P ∪ R_est
+        // revalidated, then the raise —, and a stale retained read dooms the transaction
+        // instead; a contribution within the family's rv changes nothing.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storages(&mut heap, &mut roots, 1, 2)[0];
+        let family = family_reading(&tables, &heap, s);
+        let (rv, clock) = (family.rv_now(), read_version());
+        assert_eq!(extend_family(&tables, &heap, &family, rv), Ok(()));
+        assert_eq!((family.rv_now(), read_version()), (rv, clock), "nothing");
+        assert_eq!(extend_family(&tables, &heap, &family, clock + 5), Ok(()));
+        assert_eq!(read_version(), clock + 5, "the lazy clock caught up");
+        assert_eq!(family.rv_now(), clock + 5, "raised to the sample");
+        for stale in [0, 1] {
+            let family = family_reading(&tables, &heap, s);
+            let rv = family.rv_now();
+            shared::write_cell(&heap, s, stale, int(9)).unwrap();
+            let past = read_version() + 3;
+            assert_eq!(
+                extend_family(&tables, &heap, &family, past),
+                Err(Conflict::Doomed),
+                "cell {stale} stale"
+            );
+            assert_eq!(family.rv_now(), rv, "no raise");
+        }
+    }
+
+    #[test]
+    fn validation_checks_the_base_reads_and_the_verdicts_after_the_family_extension() {
+        // ADR-020 D.1 steps 1–2, D.2 items 1 and 3; D35 question 10 (WS-T4.1): a contribution is
+        // valid while its base reads are current and no verdict entry's decider is a position
+        // preceding the member — the owner's, the parent's, an external one, a later position's
+        // hold —; a stale base read or a preceding position's verdict invalidates it, and a
+        // failed family extension dooms the transaction.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storages(&mut heap, &mut roots, 1, 4)[0];
+        let scope = mt_core::ScopeIdx::new(1, 2);
+        let other = mt_core::ScopeIdx::new(3, 1);
+        // The member at position 2 of `scope`; position 0 of `other` hangs under its position 1.
+        let precedes = |s: ScopeIdx, j: u32| (s == scope && j < 2) || (s == other && j == 0);
+        let verdict = |decider| VerdictEntry {
+            subject: VerdictSubject::Tag(Tag(40)),
+            op: VerdictOp::Write,
+            verdict: VerdictOutcome::Admitted,
+            decider,
+        };
+        let family = family_reading(&tables, &heap, s);
+        let mut member = Record::member(2, &family);
+        member
+            .view(&family, true)
+            .read(&tables, &heap, cell(s, 2))
+            .unwrap();
+        let validate = |member: &Record, witness: &WitnessLog| {
+            validate_contribution(
+                &tables,
+                &heap,
+                &family,
+                member.rv,
+                &member.reads,
+                witness,
+                precedes,
+            )
+        };
+        let mut witness = WitnessLog::new();
+        assert_eq!(validate(&member, &witness), Validation::Valid);
+        for decider in [
+            Decider::None,
+            Decider::Own,
+            Decider::Parent,
+            Decider::External,
+            Decider::Position { scope, position: 3 },
+            Decider::Position {
+                scope: other,
+                position: 1,
+            },
+        ] {
+            witness.record_verdict(verdict(decider));
+        }
+        assert_eq!(validate(&member, &witness), Validation::Valid);
+        for position in [
+            Decider::Position { scope, position: 1 },
+            Decider::Position {
+                scope: other,
+                position: 0,
+            },
+        ] {
+            let mut witness = witness.clone();
+            witness.record_verdict(verdict(position));
+            assert_eq!(
+                validate(&member, &witness),
+                Validation::Invalid,
+                "{position:?}"
+            );
+            assert!(!verdicts_hold(&witness, precedes));
+        }
+        assert!(base_reads_current(&tables, &heap, &member.reads));
+        shared::write_cell(&heap, s, 2, int(5)).unwrap();
+        assert!(!base_reads_current(&tables, &heap, &member.reads));
+        assert_eq!(validate(&member, &witness), Validation::Invalid, "stale");
+        // A contribution past the family's rv extends it first; a stale R_P dooms.
+        let mut ahead = Record::member(2, &family);
+        ahead.rv = read_version() + 2;
+        assert_eq!(validate(&ahead, &witness), Validation::Valid);
+        assert_eq!(family.rv_now(), ahead.rv, "raised");
+        shared::write_cell(&heap, s, 0, int(6)).unwrap();
+        ahead.rv = read_version() + 2;
+        assert_eq!(validate(&ahead, &witness), Validation::Doomed);
+    }
+
+    #[test]
+    fn an_establishment_folds_a_success_into_d_newest_wins_and_keeps_every_outcomes_reads() {
+        // ADR-020 D.4, F.1, D.6 (WS-T4.1): a success's redo folds into D in logical order — one
+        // entry per location at its first establishment, the newest value —, a failure's is
+        // dropped, and every outcome's reads join R_est, each (orec, version) once, across a
+        // collection, which the address-free keys survive.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        storage(&mut heap, &mut roots, 8);
+        let at = |roots: &RootSet, i: usize| cell(roots.oops[0], i);
+        let family = TestFamily::default();
+        family.rv.store(read_version(), Ordering::SeqCst);
+        let member =
+            |heap: &SharedHeap, roots: &RootSet, writes: &[(usize, i64)], reads: &[usize]| {
+                let mut m = Record::member(1, &family);
+                for &(i, v) in writes {
+                    m.tx().write(heap, at(roots, i), int(v)).unwrap();
+                }
+                for &i in reads {
+                    m.tx().read(&tables, heap, at(roots, i)).unwrap();
+                }
+                m
+            };
+        let first = member(&heap, &roots, &[(0, 1), (1, 2)], &[2]);
+        family.establish(&heap, &first);
+        let second = member(&heap, &roots, &[(1, 3), (3, 4)], &[2, 4]);
+        family.establish(&heap, &second);
+        let failed = member(&heap, &roots, &[(0, 9)], &[5]);
+        family
+            .delta
+            .lock()
+            .unwrap()
+            .establish(&heap, None, &failed.reads)
+            .unwrap();
+        let read = |roots: &RootSet, index| ReadEntry::Cell {
+            storage: roots.oops[0],
+            index,
+            version: 0,
+        };
+        {
+            let delta = family.delta.lock().unwrap();
+            let expected: Vec<_> = [(0, 1), (1, 3), (3, 4)]
+                .iter()
+                .map(|&(i, v)| (at(&roots, i), int(v), None))
+                .collect();
+            assert_eq!(layout(&delta.redo), expected);
+            assert_eq!(
+                delta.reads.entries(),
+                [read(&roots, 2), read(&roots, 4), read(&roots, 5)],
+                "cell 2 once"
+            );
+        }
+        heap.collect(&mut [
+            &mut roots,
+            &mut FnRoots(|v: &mut dyn FnMut(&mut Oop)| family.delta.lock().unwrap().trace(v)),
+        ]);
+        let again = member(&heap, &roots, &[], &[2, 6]);
+        family.establish(&heap, &again);
+        assert_eq!(
+            family.delta.lock().unwrap().reads.entries(),
+            [
+                read(&roots, 2),
+                read(&roots, 4),
+                read(&roots, 5),
+                read(&roots, 6)
+            ],
+            "the moved storage's cell 2 found by its identity hash"
+        );
+    }
+
+    #[test]
+    fn the_fold_applies_d_in_place_or_into_the_innermost_layer_and_gives_back_the_view() {
+        // ADR-020 C.6 (WS-T4.1): the fold gives back the parent's read set — R_P, then R_est —
+        // and redo buffer, and applies D in logical order: an entry the parent owns in place,
+        // after the caller's undo logging, which reads the old contents; every other entry into
+        // the parent's innermost layer, which shadows an older entry, so the layer's discard
+        // takes the family's effect with it, and its merge and the outer commit publish it. Its
+        // rv becomes the family's; an empty fold commits read-only at it.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        storage(&mut heap, &mut roots, 8);
+        shared_object(&mut heap, &mut roots, Format::Pointers, 2);
+        let (s, own) = (roots.oops[0], roots.oops[1]);
+        let owned = Location::Slot {
+            object: own,
+            slot: 0,
+        };
+        // The parent: cell 0 := 10, then in a layer cell 1 := 11 and a read of cell 3 (R_P);
+        // the member reads cell 4 (R_est) and writes cells 0, 1, 2 and the owned slot.
+        let folded = |merge: bool| {
+            let mut parent = Record::new(1);
+            parent.tx().write(&heap, cell(s, 0), int(10)).unwrap();
+            let mark = parent.redo.mark();
+            let mut tx = parent.tx().in_layer(mark);
+            tx.write(&heap, cell(s, 1), int(11)).unwrap();
+            tx.read(&tables, &heap, cell(s, 3)).unwrap();
+            let family = TestFamily::admitted(&mut parent);
+            let mut member = Record::member(1, &family);
+            let mut tx = member.view(&family, true);
+            assert_eq!(tx.read(&tables, &heap, cell(s, 4)), Ok(int(0)));
+            for (l, v) in [
+                (cell(s, 0), 20),
+                (cell(s, 1), 21),
+                (cell(s, 2), 22),
+                (owned, 23),
+            ] {
+                tx.write(&heap, l, int(v)).unwrap();
+            }
+            family.establish(&heap, &member);
+            let raised = read_version() + 1;
+            family.rv.store(raised, Ordering::SeqCst);
+            let mut logged = Vec::new();
+            let mut delta = family.delta.lock().unwrap();
+            parent
+                .tx()
+                .in_layer(mark)
+                .fold(
+                    &heap,
+                    (&family.redo, &family.reads),
+                    &mut delta,
+                    raised,
+                    |entry| {
+                        let mine = entry.location == owned;
+                        if mine {
+                            logged.push(heap.slot(own, 0));
+                        }
+                        mine
+                    },
+                )
+                .unwrap();
+            assert!(delta.is_empty(), "consumed");
+            assert_eq!(logged, [int(0)], "the old contents, read before the write");
+            assert_eq!(heap.slot(own, 0), int(23), "in place");
+            assert_eq!(parent.rv, raised, "the family's rv");
+            let read = |index| ReadEntry::Cell {
+                storage: s,
+                index,
+                version: 0,
+            };
+            assert_eq!(
+                parent.reads.entries(),
+                [read(3), read(4)],
+                "R_P, then R_est"
+            );
+            assert_eq!(
+                layout(&parent.redo),
+                [
+                    (cell(s, 0), int(10), None),
+                    (cell(s, 1), int(21), None),
+                    (cell(s, 0), int(20), Some(0)),
+                    (cell(s, 2), int(22), None),
+                ],
+                "the layer's own entry replaced, an older one shadowed, a new one appended"
+            );
+            drop(delta);
+            if merge {
+                parent.redo.fold_above(mark, 0);
+                assert!(matches!(
+                    parent.tx().commit(&tables, &heap),
+                    Ok(Committed::Written { .. })
+                ));
+            } else {
+                parent.redo.truncate_to(mark);
+                assert_eq!(layout(&parent.redo), [(cell(s, 0), int(10), None)]);
+            }
+            heap.set_slot(own, 0, int(0));
+        };
+        folded(false);
+        folded(true);
+        for (i, v) in [(0, 20), (1, 21), (2, 22)] {
+            assert_eq!(value(&heap, s, i), int(v), "published by the outer commit");
+        }
+        // An empty family folds into a read-only commit at the family's rv.
+        let mut parent = Record::new(2);
+        let family = TestFamily::admitted(&mut parent);
+        let rv = read_version() + 1;
+        let mut delta = Delta::new();
+        let mut tx = parent.tx();
+        tx.fold(&heap, (&family.redo, &family.reads), &mut delta, rv, |_| {
+            false
+        })
+        .unwrap();
+        assert_eq!(tx.commit(&tables, &heap), Ok(Committed::ReadOnly { rv }));
+    }
+
+    #[test]
+    fn read_sets_retained_reads_and_witness_logs_are_bounded() {
+        // ADR-020 F.6 (WS-T4.1): a member's read set takes RETAINED_READS entries and then
+        // answers a witness exhaustion, recording nothing, where an outer attempt's grows on; a
+        // family's retained reads take RETAINED_READS distinct entries, duplicates still joining,
+        // and a join past them joins nothing, the entries it had added taken out again; a witness
+        // log takes WITNESS_ENTRIES entries and is then exhausted until cleared.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storages(&mut heap, &mut roots, 1, 2)[0];
+        let stripe = |i: usize, version| ReadEntry::Stripe {
+            stripe: i as u32,
+            version,
+        };
+        let family = TestFamily::default();
+        family.rv.store(read_version(), Ordering::SeqCst);
+        let mut member = Record::member(1, &family);
+        for i in 0..RETAINED_READS {
+            member.reads.record(stripe(i, 0), i, usize::MAX).unwrap();
+        }
+        assert_eq!(
+            member.view(&family, true).read(&tables, &heap, cell(s, 0)),
+            Err(ModeFault::Conflict(Conflict::Exhausted))
+        );
+        assert_eq!(member.reads.len(), RETAINED_READS, "nothing recorded");
+        let mut outer = Record::new(2);
+        outer.reads = member.reads.clone();
+        assert_eq!(outer.tx().read(&tables, &heap, cell(s, 0)), Ok(int(0)));
+        assert_eq!(
+            outer.reads.len(),
+            RETAINED_READS + 1,
+            "no bound outside a family"
+        );
+        let mut retained = RetainedReads::new();
+        let all: Vec<_> = (0..RETAINED_READS - 1).map(|i| stripe(i, 1)).collect();
+        retained.join(&heap, &all).unwrap();
+        retained.join(&heap, &all[..10]).unwrap();
+        assert_eq!(
+            retained.len(),
+            RETAINED_READS - 1,
+            "duplicates join nothing"
+        );
+        assert_eq!(
+            retained.join(&heap, &[stripe(0, 2), stripe(1, 2)]),
+            Err(Conflict::Exhausted)
+        );
+        assert_eq!(
+            retained.len(),
+            RETAINED_READS - 1,
+            "the first taken out again"
+        );
+        assert_eq!(retained.join(&heap, &[stripe(1, 2)]), Ok(()));
+        assert_eq!(retained.len(), RETAINED_READS);
+        let mut log = WitnessLog::new();
+        let verdict = |i: usize| VerdictEntry {
+            subject: VerdictSubject::Slots {
+                object: int(1),
+                first: i as u32,
+                len: 1,
+            },
+            op: VerdictOp::Read,
+            verdict: VerdictOutcome::Admitted,
+            decider: Decider::Own,
+        };
+        let datum = WitnessEntry {
+            location: cell(int(3), 0),
+            datum: 7,
+            reference: false,
+        };
+        for i in 0..WITNESS_ENTRIES {
+            assert!(log.record_verdict(verdict(i)));
+        }
+        assert!(!log.exhausted());
+        assert!(!log.record_verdict(verdict(WITNESS_ENTRIES)));
+        assert!(!log.record_datum(datum));
+        assert!(log.exhausted() && log.len() == WITNESS_ENTRIES);
+        log.clear();
+        assert!(!log.exhausted() && log.record_datum(datum));
     }
 }

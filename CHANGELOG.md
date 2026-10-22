@@ -8,6 +8,18 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-T4.1, part 2 (2026-10-22): the family TM of ADR-020 C, D.1–D.4 and F.6 in
+  `mt_authority::tm` — the parent's view frozen into its family with atomic oop words
+  (`FrozenRedo`, `FrozenReads`), a member's reads through it (`Tx::with_view` over `FamilyTm`,
+  which `TxFamily` implements) in C.3's order, with extensions that revalidate the family's retained
+  reads (a stale one dooms the transaction, `Conflict::Doomed`) and a head that raises the family's
+  `rv`, the acceptor's family extension and validation (`validate_contribution`; `verdicts_hold` for
+  D.2's item 3), the establishment into the delta and the deduplicated retained reads
+  (`Delta::establish`, `RetainedReads`), the fold, which writes D in place where the parent owns the
+  object (`Tx::fold`), and F.6's bounds, every read set growing with `try_reserve`
+  (`Conflict::Exhausted`); `mt-conformance/tests/tx_families.rs`, the family harness at the tm
+  level, with R.4's exit tests `members_never_see_an_inconsistent_view` and
+  `readers_never_see_a_family_in_part`.
 - Slice WS-T4.1, part 1 (2026-10-22): the layered redo of ADR-020 B.2 in `mt_authority::tm` — an
   `atomicNested:` layer's shared write shadows the enclosing layers' entry for its location
   (`RedoBuffer::put_layered`, through `Tx::in_layer`), every read answers the newest entry, a
