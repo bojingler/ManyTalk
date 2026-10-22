@@ -1,0 +1,36 @@
+# Stage-6 conformance plan: one [[row]] per stage-6 requirement of conformance/matrix.toml.
+# Committed empty by slice M6.0 (ADR-020 A.7, R.5); hand-maintained by work stream D (WS-D6,
+# ADR-020 R, S), which adds every row with its test skeleton in M6's round 1, the ambiguity
+# entries recording D35's decisions 8 to 10 at the rows they touch. The rows, their forms,
+# packages, streams and assertions are ADR-020 R.1, the stances R.2; the narrative becomes
+# docs/conformance.md "Stage 6 plan". tools/stage_plan.py --stage 6 --check keeps this file and
+# the matrix in step; until WS-D6 fills it, it reports the 51 stage-6 rows (50 live, R-4.22.11-01
+# withdrawn) as unplanned.
+#
+# Fields (as in stage5-plan.toml; the stage-6 vocabulary is tools/stage_plan.py STAGES[6])
+#   id          matrix row (stage = 6)
+#   facility    nested-transactions | closed-children | ordered-establishment | witnesses |
+#               recovery | derived-cancellation | structured-outcomes | transaction-local-grants |
+#               transactional-allocation | callback-identity
+#   form        sunit            in-image SUnit test, several processes, no forced order
+#               interleaving     SUnit test declaring a ScheduleScript; one test method per order
+#               rust-harness     mt-conformance test for what the image cannot observe
+#               fault-injection  Governor script over the seven InjectionPoints
+#   package     Conformance-ClosedChildren | Conformance-TransactionLocal | Conformance-Allocation |
+#               Examples-ProgrammingModel | mt-conformance
+#   blocked_by  the ADR-020 facilities the tests need, by facility (never a primitive name)
+#   streams     the stream whose code makes the row pass first (WS-T3, WS-T4, WS-F4, WS-A10,
+#               WS-X2, WS-C7), then WS-D6 (the tests); WS-E7 where it contributes
+#   assertion   one-line sketch of what the tests assert (ADR-020 R.1)
+#   orders      interleaving rows only: the scripted orders (ScheduleScript names), one method each
+#   checkpoints interleaving rows only: the runtime-internal checkpoints of ADR-020 P the scripts
+#               bind (nestedEntered, nestedMerged, nestedRolledBack, childCompleted,
+#               childEstablished, childInvalidated, childPromoted, familyDoomed), and
+#               callbackStarted, collectionAdmitted, leaseGranted, leaseReturned, scopeJoinParked,
+#               sharedWriteBeforeAcceptance, atomicEntered, atomicBeforeCommit, atomicCommitted,
+#               atomicRetrying, atomicAbortIntercepted and atomicRolledBack
+#   injection   fault-injection rows only: { point = ..., class = ... }
+#   companions  rows other than rust-harness: the mt-conformance::<module>::<test> companions the
+#               matrix links by hand beside the corpus tests, each listed there (F-34.3-059's
+#               tx_rows::members_never_see_mixed_versions)
+#   ambiguity   rows ambiguous or only partly testable as written, and the stance taken

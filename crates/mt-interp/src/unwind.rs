@@ -307,8 +307,18 @@ impl Interpreter {
                 "an AccessWait frame on top (it lies below its Resend frame, ADR-019 I.2)",
             )),
             // ADR-019 A.4, F.3 (WS-A9.3): a bytecode access parked on a transaction-local grant:
-            // the safepoint, then the instruction below executes again.
+            // the safepoint, then the instruction below executes again. (ADR-020 J.3's turn wait
+            // re-executes the same way once WS-F4.2 enters it.)
             NativeKind::ReExecute { .. } => self.step_re_execute(heap, process, index),
+            // ADR-020 A.2 (slice M6.0): a layer's and a member's boundary frames are declared and
+            // never pushed — `atomicNestedRun` fails into its body until WS-T3.1, no member exists
+            // before WS-F4.1 —, so one stepped is a broken stack.
+            NativeKind::NestedBoundary { .. } => Step::Error(VmError::Layout(
+                "a NestedBoundary frame before WS-T3.1 (ADR-020 A.2, B.2: no layer exists)",
+            )),
+            NativeKind::ChildBoundary { .. } => Step::Error(VmError::Layout(
+                "a ChildBoundary frame before WS-F4.1 (ADR-020 A.2, B.3: no family member exists)",
+            )),
         }
     }
 

@@ -28,8 +28,10 @@
 //! band, the wake order and the yield at an unscripted checkpoint are drawn from the seed, so
 //! a run replays from it; `--band-weights`, `--ledger-children`, `--ledger-endpoints`,
 //! `--ledger-actors`, `--ledger-leases` and `--ledger-aggregates` configure the scheduler and the
-//! ledger ([`RuntimeOptions`]), and `--orec-stripes` the session's striped orec table (ADR-019
-//! D.1), which the session installs in the authority tables before anything runs.
+//! ledger ([`RuntimeOptions`]), `--orec-stripes` the session's striped orec table (ADR-019
+//! D.1), which the session installs in the authority tables before anything runs, and
+//! `--speculation-window` the closed-child families' window (ADR-020 J.2), which it hands to the
+//! session's `World` (0 until WS-F4.2 reads it).
 //!
 //! # The clock (ADR-011 notes "WS-K3")
 //!
@@ -129,6 +131,10 @@ pub struct RuntimeOptions {
     /// Allocated when the session is wired, before anything runs: the orecs of region 0's slots,
     /// class-side `var` slots and byte and word units (WS-T2.2).
     pub orec_stripes: usize,
+    /// `--speculation-window N`: how many positions past a closed-child family's frontier may
+    /// run ahead inside a transaction (ADR-020 J.2), handed to the session's `World`; 0 — every
+    /// member after its predecessors — until WS-F4.2 reads it and makes 16 the default.
+    pub speculation_window: u32,
     /// The clock the reference executor measures sleeps on — the command's rule, not a flag
     /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
     /// of `manytalk build`: a test device, deterministic), the monotonic clock for `manytalk
@@ -149,6 +155,7 @@ impl Default for RuntimeOptions {
             quantum: DEFAULT_QUANTUM,
             secondary_pool: None,
             orec_stripes: mt_authority::StripeTable::DEFAULT_STRIPES,
+            speculation_window: 0,
             clock: Clock::Virtual,
         }
     }
@@ -402,6 +409,10 @@ impl Session {
         let stripes = mt_authority::StripeTable::new(options.orec_stripes)
             .unwrap_or_else(|_| mt_authority::StripeTable::default());
         let _ = interp.authority.set_stripes(stripes);
+        // ADR-020 J.2: the speculation window, read by the families from WS-F4.2.
+        interp
+            .world
+            .set_speculation_window(options.speculation_window);
         interp.set_scheduler(Arc::clone(&sched));
         interp.set_ledger(Arc::clone(&ledger));
         interp.set_value_semantics(Box::new(ValuesAdapter(values.clone())));

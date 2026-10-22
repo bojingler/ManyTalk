@@ -456,6 +456,17 @@ would be warned about if a method of it captured `self` in a future; no such met
 - **Tests.** The compiler's unit tests; `manytalk`'s `build_warns_and_lint_reports_boundary_captures`;
   `ToolSessionTest >> testReportsBoundaryCaptureWarnings`; the example's four tests.
 
+## Amendment (ADR-020 H.2: plans inside attempts, 2026-10-22)
+
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) amends this record: a plan admitted inside an attempt grants transaction-locally (ADR-020
+H.2); one `under:` per operation is unchanged.
+
+*Built in slice M6.0 (2026-10-22; ADR-020 "Implementation notes (M6.0)"):* `validate_grants` answers its verdict with its decider (`Decided`; `Own` for an admission
+or the issuer's `OwnershipError`, `External` for a refusal by another grant, a registration's
+validity or a region's state), which `install_grants` and the interpreter's `validate_borrows` pass
+on unread. Every structured operation still refuses inside an attempt, so no plan is admitted there
+before WS-F4.1 and WS-A10.2.
+
 ## Open questions
 
 - The read-only borrow constructor's name and the allocation limits' names (M4's record).

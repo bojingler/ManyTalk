@@ -296,20 +296,24 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         TxClass::Forbidden,
         structured::SCOPED_RESULT_STATE,
     ),
-    // ADR-019: closed child transactions arrive with stage 6 (H.2, G).
+    // ADR-019: closed child transactions arrive with stage 6 (H.2, G). ADR-020 A.6 (slice
+    // M6.0): the attempt function is declared, still refusing; WS-F4.1 makes the row
+    // `Transactional` with the family's admission.
     entry_tx(
         "collectionRun",
         E::Suspension,
         TxClass::Staged,
         structured::COLLECTION_RUN,
-    ),
-    // ADR-019: closed child transactions arrive with stage 6 (H.2, G).
+    )
+    .in_attempt(mt_interp::families::prim_collection_run_in_attempt),
+    // ADR-019: closed child transactions arrive with stage 6 (H.2, G); ADR-020 A.6 as above.
     entry_tx(
         "reductionRun",
         E::Suspension,
         TxClass::Staged,
         structured::REDUCTION_RUN,
-    ),
+    )
+    .in_attempt(mt_interp::families::prim_reduction_run_in_attempt),
     entry(
         "childAuthorityAt",
         E::ProcessState,
@@ -525,17 +529,28 @@ mod tests {
             .filter(|e| e.fun_in_attempt.is_some())
             .map(|e| e.name)
             .collect();
+        // ADR-020 A.6 (slice M6.0): `collectionRun` and `reductionRun` declare their attempt
+        // functions, still refusing — the rows stay staged, so the gate refuses first.
         assert_eq!(
             with_second,
             [
                 "sharedAt",
                 "sharedAtPut",
                 "sharedAwaitAt",
-                "sharedAwaitAtPut"
+                "sharedAwaitAtPut",
+                "collectionRun",
+                "reductionRun"
             ]
         );
-        // The attempt instantiations fail into their bodies on a malformed receiver too.
-        for name in ["sharedAwaitAt", "sharedAwaitAtPut"] {
+        assert_eq!(class("reductionRun"), TxClass::Staged);
+        // The attempt instantiations fail into their bodies on a malformed receiver too; without
+        // an attempt record the collections' attempt functions are their ordinary ones.
+        for name in [
+            "sharedAwaitAt",
+            "sharedAwaitAtPut",
+            "collectionRun",
+            "reductionRun",
+        ] {
             let entry = PRIMITIVES.iter().find(|e| e.name == name).unwrap();
             let call = PrimCall {
                 name,

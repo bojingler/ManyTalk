@@ -82,6 +82,9 @@ Runtime options (before or after the command; ADR-011 A):
                             `SharedStorage` cells and `var` bindings: a power of two between 16
                             and 268435456 (default 262144 = 2^18, 2 MiB; ADR-019 D.1; `run`,
                             `test`, `serve`)
+  --speculation-window <n>  how many positions past a closed-child family's frontier may run
+                            ahead inside a transaction (ADR-020 J.2; `run`, `test`, `serve`);
+                            0 runs every member after its predecessors, the default until M6b
 ";
 
 /// Help of `manytalk build`.
@@ -373,6 +376,12 @@ fn parse_runtime_flag(
             let stripes = parse_u64(&value(args, i, "--orec-stripes")?)?;
             runtime.orec_stripes =
                 mt_authority::StripeTable::check(stripes).map_err(|e| e.to_string())?;
+        }
+        "--speculation-window" => {
+            // ADR-020 J.2 (slice M6.0): parsed and handed to the session; read from WS-F4.2.
+            runtime.speculation_window =
+                u32::try_from(parse_u64(&value(args, i, "--speculation-window")?)?)
+                    .map_err(|_| "--speculation-window is too large".to_string())?;
         }
         _ => return Ok(false),
     }
@@ -1216,6 +1225,33 @@ mod tests {
             "--orec-stripes needs a value"
         );
         assert!(USAGE.contains("--orec-stripes"));
+    }
+
+    #[test]
+    fn the_speculation_window_is_parsed_for_run_test_and_serve() {
+        // ADR-020 J.2, A.6 (slice M6.0): parsed, default 0 (serial members) until WS-F4.2.
+        assert_eq!(RuntimeOptions::default().speculation_window, 0);
+        for command in ["run", "test", "serve"] {
+            let parsed = parse(&args(&[command, "--speculation-window", "16"])).unwrap();
+            let runtime = match parsed {
+                Command::Run(r) => r.runtime,
+                Command::Test(t) => t.runtime,
+                Command::Serve(s) => s.runtime,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(runtime.speculation_window, 16, "{command}");
+        }
+        let before = parse(&args(&["--speculation-window", "0", "test"])).unwrap();
+        assert!(matches!(before, Command::Test(t) if t.runtime.speculation_window == 0));
+        assert_eq!(
+            parse(&args(&["test", "--speculation-window", "4294967296"])).unwrap_err(),
+            "--speculation-window is too large"
+        );
+        assert_eq!(
+            parse(&args(&["run", "--speculation-window"])).unwrap_err(),
+            "--speculation-window needs a value"
+        );
+        assert!(USAGE.contains("--speculation-window"));
     }
 
     #[test]

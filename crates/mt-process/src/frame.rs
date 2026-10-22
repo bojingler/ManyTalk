@@ -32,7 +32,8 @@ pub enum FrameKind {
 /// Frame markers (ADR-003). `Unwind` and `Handler` are set on the activations of methods whose
 /// primitive is `unwindMarker` / `handlerMarker` (`ensure:`, `ifCurtailed:`, `on:do:`);
 /// `RuntimeCleanup` marks native frames with a bounded, non-allocating hook that runs when the
-/// frame is discarded; `AbortBoundary` makes handler search interceptable (§18.2, M5);
+/// frame is discarded; `AbortBoundary` makes handler search interceptable (§18.2, M5; from M6
+/// also a layer's `NestedBoundary` and a member's `ChildBoundary`, ADR-020 A.2);
 /// `ScopeBoundary` marks a task scope's exit frame (ADR-018 E.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Marker {
@@ -248,10 +249,81 @@ pub enum NativeKind {
     /// frame and lets the instruction execute again from its start, revalidating everything
     /// ("Revalidation after suspension"). Its drop hook leaves the process's registration in the
     /// lease queue (`crate::AccessExit::leave_lease`), so no exit leaves one behind.
+    ///
+    /// Since slice M6.0 the frame names what it waits for ([`ReExecuteWait`]; ADR-020 A.2, J.3): a
+    /// grant's return as before, or — declared, entered by WS-F4.2 — a candidate's turn, for an
+    /// access that met the grant of a position preceding it, which re-executes after the
+    /// candidate's promotion under the authority then applicable.
     ReExecute {
-        /// The transaction-local grant the instruction waits for.
-        lease: LeaseIdx,
+        /// What the instruction waits for before it executes again.
+        wait: ReExecuteWait,
     },
+    /// The boundary frame of an `atomicNested:` layer (ADR-020 A.2, B.2, G; §20.14), marked
+    /// [`Marker::AbortBoundary`] while the layer's block runs above it: it merges the layer when
+    /// the block returns or a transfer whose target lies below reaches it, and discards it — the
+    /// failure exported in the layer's view and reconstructed in the enclosing attempt — when an
+    /// exception crosses. Declared by slice M6.0 and never pushed: `atomicNestedRun` fails into
+    /// its method body until WS-T3.1.
+    NestedBoundary {
+        /// The layer's block runs, or the layer exits.
+        phase: NestedPhase,
+    },
+    /// The boundary frame at the base of a family member's invocation (ADR-020 A.2, B.3, D.1,
+    /// E.1–E.2; §20.1), below the corpus entry `SafeCallable >> privateCallback:`, marked
+    /// [`Marker::AbortBoundary`] while the callback runs: it intercepts the member's crossing
+    /// exception, hands its candidate outcome in, waits for its turn (`WaitReason::Turn`), and
+    /// re-executes the callback or settles. Declared by slice M6.0 and never pushed: no member
+    /// exists before WS-F4.1.
+    ChildBoundary {
+        /// Where the member's invocation is.
+        phase: ChildPhase,
+    },
+}
+
+/// What a [`NativeKind::ReExecute`] frame's instruction waits for before it executes again
+/// (ADR-019 F.3; ADR-020 A.2, J.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReExecuteWait {
+    /// The return of another attempt's transaction-local grant `lease` (WS-A9.3): registered in
+    /// the grant's lease queue, which the frame's drop hook leaves.
+    Lease(LeaseIdx),
+    /// The turn of the candidate the process runs as, in the operation `ScopeIdx` (ADR-020 J.3; M6b):
+    /// its access met the grant of a preceding position, and it parks on `WaitReason::Turn` until
+    /// it is promoted, holding no registration. Declared by slice M6.0, entered by WS-F4.2.
+    Turn(ScopeIdx),
+}
+
+/// The phase of an `atomicNested:` layer's boundary frame (ADR-020 A.2, B.2, G.3–G.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NestedPhase {
+    /// The layer's block runs above the frame, which is its abort boundary.
+    Body,
+    /// The layer exits: what reached the frame — the block's value, a transfer out of the layer,
+    /// a cancellation, an exception's crossing — is merged or discarded, then completed.
+    Exit {
+        /// What reached the frame.
+        transfer: ExitTransfer,
+    },
+}
+
+/// The phase of a family member's boundary frame (ADR-020 A.2, B.3, D.1, E.1–E.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChildPhase {
+    /// The member's callback runs above the frame, which is its abort boundary.
+    Body,
+    /// The callback exits: what reached the frame — its value, a transfer, a cancellation, an
+    /// exception's crossing — becomes the member's candidate outcome.
+    Exit {
+        /// What reached the frame.
+        transfer: ExitTransfer,
+    },
+    /// The candidate outcome is handed in; the member waits for its turn.
+    Awaiting,
+    /// The member's contribution was invalid: it restores its entry state and runs the callback
+    /// again from the frame (E.1–E.2).
+    Reexecute,
+    /// The member's outcome is established (or abandoned): it settles.
+    Settling,
 }
 
 /// The phase of a transaction's boundary frame (ADR-019 A.4, B.4–B.6).
@@ -461,6 +533,18 @@ impl NativeKind {
                         transfer: ExitTransfer::Pending(pending),
                         ..
                     },
+            }
+            | NativeKind::NestedBoundary {
+                phase:
+                    NestedPhase::Exit {
+                        transfer: ExitTransfer::Pending(pending),
+                    },
+            }
+            | NativeKind::ChildBoundary {
+                phase:
+                    ChildPhase::Exit {
+                        transfer: ExitTransfer::Pending(pending),
+                    },
             } => pending.trace(visitor),
             NativeKind::AtomicBoundary {
                 phase: AtomicPhase::Retry { wait, .. },
@@ -472,10 +556,19 @@ impl NativeKind {
             | NativeKind::StructuredJoin { .. }
             | NativeKind::AtomicBoundary { .. }
             | NativeKind::AccessWait { .. }
-            | NativeKind::ReExecute { .. } => {}
+            | NativeKind::ReExecute { .. }
+            | NativeKind::NestedBoundary { .. }
+            | NativeKind::ChildBoundary { .. } => {}
         }
     }
 }
+
+// ADR-020 A.2 (slice M6.0): the closed children's frames and the turn wait fit the frame record's
+// native state, whose largest kinds (`ScopeExit`, `AtomicBoundary`) set its size at 48 bytes.
+const _: () = assert!(
+    std::mem::size_of::<NativeKind>() == 48,
+    "NativeKind stays 48 bytes (ADR-020 A.2)"
+);
 
 impl Pending {
     /// Visits every oop the transfer holds.

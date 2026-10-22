@@ -285,6 +285,7 @@ fn grant_and_admit(
         .expect("the issuer waits in the scheduler");
     s.interp
         .validate_borrows(&issuer, &mut borrows)
+        .verdict
         .expect("the borrows validate");
     s.interp
         .validate_allocations(&issuer, &mut allocations, &borrows)
@@ -722,17 +723,20 @@ fn consolidation_scenario(stress: Option<u32>) {
     assert!(!reads(&s, &owner_ctx, node_tag));
     let principal = |pid: Pid| mt_authority::Principal::process(pid.0);
     assert_eq!(
-        mt_authority::validate_result(&s.heap, &s.interp.authority, node, principal(builder_pid)),
+        mt_authority::validate_result(&s.heap, &s.interp.authority, node, principal(builder_pid))
+            .verdict,
         Ok(()),
         "fresh storage descending from a lease the invoker holds (B.4, E.7)"
     );
     assert_eq!(
-        mt_authority::validate_result(&s.heap, &s.interp.authority, node, principal(owner_pid)),
+        mt_authority::validate_result(&s.heap, &s.interp.authority, node, principal(owner_pid))
+            .verdict,
         Ok(()),
         "the destination's own domain"
     );
     assert!(
         mt_authority::validate_result(&s.heap, &s.interp.authority, node, principal(Pid(1 << 40)))
+            .verdict
             .is_err(),
         "anyone else"
     );

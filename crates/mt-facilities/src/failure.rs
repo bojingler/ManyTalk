@@ -738,6 +738,7 @@ impl Encoder<'_> {
             self.recipient,
             Mode::RepeatedSharing,
         )
+        .verdict
         .is_ok()
     }
 

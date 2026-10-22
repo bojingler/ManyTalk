@@ -3366,6 +3366,18 @@ release, `-p mt-net` 25 tests, `-p mt-sched` 43, `-p mt-interp --test executor` 
 manytalk --test serve` 11 in each of three runs; the interleaving packages' 53 tests over
 reference seeds 1..300 and the web suites' 119 over 20 parallel seeds, without a failure.
 
+## Amendment (ADR-020: closed children's checkpoints and waits, 2026-10-22)
+
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) amends this record: A.1's runtime-internal checkpoints gain ADR-020 P's eight
+(`nestedEntered`, `nestedMerged`, `nestedRolledBack`, `childCompleted`, `childEstablished`,
+`childInvalidated`, `childPromoted`, `familyDoomed`); B.1's wait reasons gain `Turn`, which a
+candidate's access also waits on (J.3); F.3's non-resumable kind `Boundary` covers a layer's
+reconstruction; the reference executor's seeded decisions order members as any processes (K.1).
+
+*Built in slice M6.0 (2026-10-22; ADR-020 "Implementation notes (M6.0)"):* `WaitReason::Turn(ScopeIdx)` with the kind `turn`, which registers nothing and which
+`waitChains` reads as no edge until WS-F4.1; P's checkpoint names in the stage-6 vocabulary of
+`tools/stage_plan.py`, no runtime site reaching them before T3.1, F4.1 and F4.2.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

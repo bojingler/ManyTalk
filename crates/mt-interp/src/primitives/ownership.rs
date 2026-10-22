@@ -1463,12 +1463,14 @@ impl Interpreter {
     /// Step 1 of a compound acceptance (ADR-018 B.3): validates a plan's resolved borrow
     /// requests for `issuer` without effect, under the tables' read lock, in §4.15.3's order —
     /// issuer authority, footprint validity, the plan's own overlaps, the live grants. Fills each
-    /// delegated request's `parent`. A refusal establishes nothing (F-34.3-021).
+    /// delegated request's `parent`. A refusal establishes nothing (F-34.3-021). The verdict
+    /// comes with its decider (ADR-020 D.3; `mt_authority::tm::Decided`), which a member's
+    /// witness records for a nested admission from WS-A10.1.
     pub fn validate_borrows(
         &self,
         issuer: &AuthorityContext,
         requests: &mut [GrantRequest],
-    ) -> Result<(), GrantRefusal> {
+    ) -> mt_authority::tm::Decided<Result<(), GrantRefusal>> {
         self.authority.read().validate_grants(issuer, requests)
     }
 
@@ -2095,6 +2097,7 @@ impl Interpreter {
         self.authority
             .read()
             .validate_grants(issuer, &mut all)
+            .verdict
             .map_err(BorrowRefusal::Grant)?;
         let mut validated = all.into_iter();
         for (request, ..) in plan.grants.iter_mut() {

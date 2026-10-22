@@ -368,14 +368,14 @@ impl SharedTables {
     }
 
     /// [`AuthorityTables::verdict_at`]: the slow path for one access to known slots (ADR-018
-    /// B.4 step 4).
+    /// B.4 step 4), its verdict with its decider (ADR-020 D.3).
     pub fn verdict_at(
         &self,
         ctx: &AuthorityContext,
         tag: Tag,
         op: Access,
         probe: impl FnOnce() -> Option<crate::grants::SlotProbe>,
-    ) -> Result<crate::grants::Verdict, AccessFault> {
+    ) -> crate::tm::Decided<Result<crate::grants::Verdict, AccessFault>> {
         self.read().verdict_at(ctx, tag, op, probe)
     }
 

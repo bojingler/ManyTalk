@@ -9,9 +9,13 @@
 //! operating system commits pages lazily; the GC threshold (`SharedHeap::capacity_words`) is a
 //! separate word that grows after collections.
 
+use std::collections::HashMap;
+use std::hash::BuildHasherDefault;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use mt_core::{AttemptId, Format, Header0, Oop};
+
+use crate::ids::MixHasher;
 
 /// Words of the two header words.
 pub const HEADER_WORDS: usize = 2;
@@ -22,6 +26,11 @@ pub const CHUNK_WORDS: usize = 1 << 16;
 /// Words in the first chunk opened for a transaction attempt; doubled on every refill up to
 /// [`CHUNK_WORDS`], so a short attempt wastes little space.
 pub const ATTEMPT_CHUNK_WORDS: usize = 1 << 10;
+/// Words in the first chunk opened for a closed child's label (ADR-020 A.5; slice M6.0): an
+/// `atomicNested:` layer's, a family member's or a member's report label's (F.2), opened with
+/// `Heap::begin_nested_attempt`; doubled on every refill up to [`CHUNK_WORDS`] as an attempt's
+/// is, so a label that allocates little — most members and layers — keeps little.
+pub const NESTED_CHUNK_WORDS: usize = 1 << 7;
 
 /// One contiguous allocation chunk of the active space (ADR-006 hook 11).
 ///
@@ -49,6 +58,128 @@ pub struct Chunk {
 impl Chunk {
     pub(crate) fn contains(&self, index: usize) -> bool {
         index >= self.start && index < self.top
+    }
+}
+
+/// The index of a label's chunks: per attempt label, the positions in the chunk table of its
+/// chunks not discarded.
+type LabelIndex = HashMap<AttemptId, Vec<usize>, BuildHasherDefault<MixHasher>>;
+
+/// The chunk table of the active space and its chunk list per label (ADR-020 A.5; slice M6.0):
+/// the chunks sorted by start, as before, and beside them, for every attempt label that owns
+/// chunks not discarded, the positions of those chunks in the table, ascending. A relabel
+/// (`Heap::commit_attempt`), a discard (`Heap::discard_attempt`) and a label's address ranges
+/// (`Heap::attempt_chunk_ranges`) walk the label's own list instead of the whole table under its
+/// lock — which M6 would otherwise do once per family member and once per `atomicNested:`.
+///
+/// **Invariant**: a position lies in the list of label `a` exactly when the chunk there is labelled
+/// `a` and not discarded, and every list is sorted. Positions stay valid between collections —
+/// chunks are only appended, a discarded chunk keeps its place until the next collection drops it —
+/// and a collection, which rebuilds the table, rebuilds the lists from it ([`ChunkTable::replace`])
+/// while the world is stopped. The lists change nothing any lookup answers: a label's ranges are
+/// the ranges the whole-table scan found, in the same (address) order.
+///
+/// **Allocation**: [`ChunkTable::push`] may allocate (the slow path of an allocation, never inside a
+/// `NoAllocZone`); [`ChunkTable::discard`] and a relabel into committed state allocate nothing,
+/// so the rollback and the commit of an attempt stay allocation-free (ADR-019 B.7, D.6); a relabel
+/// into a parent label may grow the parent's list.
+#[derive(Debug, Default)]
+pub(crate) struct ChunkTable {
+    /// Every chunk of the active space, sorted by `start`.
+    pub(crate) chunks: Vec<Chunk>,
+    /// Per label, the positions of its chunks not discarded, ascending.
+    labels: LabelIndex,
+}
+
+impl ChunkTable {
+    /// Appends `chunk` (its start above every chunk's in the table) and enters it into its label's
+    /// list; answers its position. May allocate.
+    pub(crate) fn push(&mut self, chunk: Chunk) -> usize {
+        let index = self.chunks.len();
+        if let Some(attempt) = chunk.attempt
+            && !chunk.discarded
+        {
+            self.labels.entry(attempt).or_default().push(index);
+        }
+        self.chunks.push(chunk);
+        index
+    }
+
+    /// The positions of `attempt`'s chunks not discarded, ascending.
+    pub(crate) fn label(&self, attempt: AttemptId) -> &[usize] {
+        self.labels.get(&attempt).map_or(&[], Vec::as_slice)
+    }
+
+    /// Relabels every chunk of `attempt` as `into`'s (a parent label, or committed state for
+    /// `None`) and answers how many there were. Into committed state allocates nothing; into a
+    /// parent label the parent's list takes the positions, kept sorted (it may grow).
+    pub(crate) fn relabel(&mut self, attempt: AttemptId, into: Option<AttemptId>) -> usize {
+        let Some(moved) = self.labels.remove(&attempt) else {
+            return 0;
+        };
+        for &position in &moved {
+            self.chunks[position].attempt = into;
+        }
+        let n = moved.len();
+        if let Some(parent) = into {
+            let list = self.labels.entry(parent).or_default();
+            if list.is_empty() {
+                *list = moved;
+            } else {
+                list.extend_from_slice(&moved);
+                list.sort_unstable();
+            }
+        }
+        n
+    }
+
+    /// Marks every chunk of `attempt` discarded — the next collection drops their objects — and
+    /// answers how many there were. Allocation-free: the label's list is freed.
+    pub(crate) fn discard(&mut self, attempt: AttemptId) -> usize {
+        let Some(discarded) = self.labels.remove(&attempt) else {
+            return 0;
+        };
+        for &position in &discarded {
+            self.chunks[position].discarded = true;
+        }
+        discarded.len()
+    }
+
+    /// Takes the chunks out for a collection, which rebuilds them; the lists go with them.
+    pub(crate) fn take_chunks(&mut self) -> Vec<Chunk> {
+        self.labels.clear();
+        std::mem::take(&mut self.chunks)
+    }
+
+    /// Installs `chunks` — a collection's or a restored image's — and rebuilds every label's list
+    /// from them (the world is stopped).
+    pub(crate) fn replace(&mut self, chunks: Vec<Chunk>) {
+        self.labels.clear();
+        for (position, chunk) in chunks.iter().enumerate() {
+            if let Some(attempt) = chunk.attempt
+                && !chunk.discarded
+            {
+                self.labels.entry(attempt).or_default().push(position);
+            }
+        }
+        self.chunks = chunks;
+    }
+
+    /// Whether every label's list agrees with the table (the invariant above; tests).
+    #[cfg(test)]
+    pub(crate) fn lists_agree(&self) -> bool {
+        let mut scanned = LabelIndex::default();
+        for (position, chunk) in self.chunks.iter().enumerate() {
+            if let Some(attempt) = chunk.attempt
+                && !chunk.discarded
+            {
+                scanned.entry(attempt).or_default().push(position);
+            }
+        }
+        let listed: usize = self.labels.values().map(Vec::len).sum();
+        scanned.len() == self.labels.values().filter(|l| !l.is_empty()).count()
+            && listed == scanned.values().map(Vec::len).sum::<usize>()
+            && scanned.iter().all(|(a, l)| self.label(*a) == l.as_slice())
     }
 }
 

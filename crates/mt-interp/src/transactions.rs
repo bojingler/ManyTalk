@@ -210,13 +210,37 @@ pub enum Export {
     Retry,
 }
 
-/// `TxHooks::reserve_failure` (ADR-019 B.4 step 1, L.7): secures the reporting reservation of an
-/// attempt's entry in `Process.reserved_failure` — the one held when it was allocated with the
-/// tag `Interpreter::runtime_tag` answers now, else a `TransactionFailure` allocated with that
-/// tag outside any attempt (`AllocationClass::Reporting`, after the fault hook
-/// `(BeforeCompoundAcceptance, Reporting, AttemptEntry)`). `Ok(false)` when it cannot: the entry
-/// signals `ResourceExhausted` before any effect.
-pub type ReserveFailure = fn(&mut Interpreter, &mut Heap, &mut Process) -> Result<bool, VmError>;
+/// Which abort boundary's reporting reservation `TxHooks::reserve_failure` secures (ADR-020 F.5,
+/// A.6; ADR-019 L.7): the fault operation its hook passes, `(BeforeCompoundAcceptance, Reporting,
+/// AttemptEntry)` or `(…, NestedEntry)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ReservationSite {
+    /// An outer attempt's entry (`atomicRun`, ADR-019 B.4 step 1): the reservation it secures is
+    /// kept in `Process.reserved_failure`, the outer boundary's.
+    Entry,
+    /// An `atomicNested:` layer's entry (ADR-020 F.5, G.2): the reservation it secures is kept in
+    /// the layer (`mt_process::attempt::Layer.reserved`). Declared by slice M6.0; WS-T3.1 passes
+    /// it.
+    NestedEntry,
+}
+
+/// `TxHooks::reserve_failure` (ADR-019 B.4 step 1, L.7; ADR-020 F.5, A.6): secures the reporting
+/// reservation of the boundary `site` names and **answers it** — `held` itself when it is a
+/// reservation allocated with the tag `Interpreter::runtime_tag` answers now (the steady state
+/// allocates nothing), else a `TransactionFailure` allocated with that tag outside any attempt
+/// (`AllocationClass::Reporting`, after the fault hook `(BeforeCompoundAcceptance, Reporting,
+/// AttemptEntry)` for an outer entry, `NestedEntry` for a layer's) — or `None` when it cannot:
+/// the entry then signals `ResourceExhausted` before any effect. The hook writes no slot of the
+/// process: the caller keeps what it answers where its boundary keeps it — `atomicRun`'s entry in
+/// `Process.reserved_failure`, as before, a layer's entry in its `Layer` (WS-T3.1). `held` is
+/// `Oop::NULL` when nothing is held, and is read before any allocation.
+pub type ReserveFailure = fn(
+    &mut Interpreter,
+    &mut Heap,
+    &mut Process,
+    ReservationSite,
+    Oop,
+) -> Result<Option<Oop>, VmError>;
 
 /// `TxHooks::export` (ADR-019 L.3; §18.2 step 4, §19.3–19.6, §19.11.5): encodes the exception
 /// crossing the boundary for the receiving domain before the rollback, through the trusted
@@ -226,14 +250,19 @@ pub type ReserveFailure = fn(&mut Interpreter, &mut Heap, &mut Process) -> Resul
 pub type ExportFailure =
     fn(&mut Interpreter, &mut Heap, &mut Process, Oop) -> Result<Export, VmError>;
 
-/// `TxHooks::reconstruct` (ADR-019 L.4; §18.2 steps 5–8, §19.9): after the rollback, the fresh
-/// exception the `atomic:` send signals — a typed reconstruction, or a `TransactionFailure`
-/// (descriptive delivery, or the reserved one under exhaustion, L.6–L.7) — built with the tag
-/// `Interpreter::runtime_tag` answers, after the fault hook `(DuringFailureEncoding, Reporting,
-/// FailureReconstruct)`. The boundary frame has popped: an oop the export holds is rooted by the
-/// implementation across its allocations.
+/// `TxHooks::reconstruct` (ADR-019 L.4; §18.2 steps 5–8, §19.9; ADR-020 F.5, A.6): after the
+/// rollback, the fresh exception the `atomic:` send signals — a typed reconstruction, or a
+/// `TransactionFailure` (descriptive delivery, or the reserved one under exhaustion, L.6–L.7) —
+/// built with the tag `Interpreter::runtime_tag` answers, after the fault hook
+/// `(DuringFailureEncoding, Reporting, FailureReconstruct)`. **It takes the reservation it
+/// spends** (the last argument, `Oop::NULL` for none): the boundary passes its own — the outer
+/// boundary `Process.reserved_failure`, a layer's boundary its `Layer.reserved` (WS-T3.1) — and
+/// the hook roots it across its allocations; when the hook delivers it (exhaustion) the answer is
+/// that very object, and the boundary forgets its slot: the reservation is spent. The boundary
+/// frame has popped: an oop the export holds is rooted by the implementation across its
+/// allocations.
 pub type Reconstruct =
-    fn(&mut Interpreter, &mut Heap, &mut Process, Export) -> Result<Oop, VmError>;
+    fn(&mut Interpreter, &mut Heap, &mut Process, Export, Oop) -> Result<Oop, VmError>;
 
 /// The transaction hooks (ADR-019 A.6, L): function pointers that `mt_tx::install` sets, as
 /// `mt_facilities::install` sets the `FailureEncoder`, because their bodies need the facilities'
@@ -616,8 +645,13 @@ pub fn prim_atomic_run(
     let Some(hooks) = interp.tx_hooks else {
         return Ok(PrimResult::Fail);
     };
-    // B.4 step 1: the reporting reservation, outside any attempt, before any effect (L.7).
-    if !(hooks.reserve_failure)(interp, heap, process)? {
+    // B.4 step 1: the reporting reservation, outside any attempt, before any effect (L.7): the
+    // one held is reused when its tag is current, and the answer is kept in
+    // `Process.reserved_failure`, the outer boundary's (ADR-020 F.5).
+    let held = process.reserved_failure;
+    let Some(reservation) =
+        (hooks.reserve_failure)(interp, heap, process, ReservationSite::Entry, held)?
+    else {
         return interp.signal_well_known_from_primitive(
             heap,
             process,
@@ -625,7 +659,8 @@ pub fn prim_atomic_run(
             well_known_classes::RESOURCE_EXHAUSTED,
             "the reserved TransactionFailure of a transaction's entry could not be allocated (ADR-019 L.7)",
         );
-    }
+    };
+    process.reserved_failure = reservation;
     let Some(id) = interp.world.next_attempt_id() else {
         return interp.signal_well_known_from_primitive(
             heap,
@@ -677,6 +712,29 @@ pub fn prim_atomic_run(
         block,
         &[],
     ))))
+}
+
+/// `Transaction class >> privateAtomicNested: aBlock` (`atomicNestedRun`; ADR-020 G, O; §20.14,
+/// §18.1; D24): a synchronous closed child of the enclosing attempt — a layer of the invoking
+/// process's attempt record above a `NestedBoundary` frame, merged on success, discarded and its
+/// failure reconstructed in the enclosing attempt on an escaping exception — and, outside a
+/// transaction, `atomicRun`'s entry, so that `atomicNested:` behaves as `atomic:` there in every
+/// respect (G.2; F-34.3-223).
+///
+/// **Slice M6.0**: fails into the method body, which answers `self atomic: aBlock` when
+/// `Transaction isActive` is false — the same behaviour as `atomic:`'s outside a transaction —
+/// and refuses inside a transaction with `TransactionEffectError` naming the slice that builds
+/// the layer. WS-T3.1 builds G.2–G.6 here (the reservation through `TxHooks::reserve_failure`
+/// with [`ReservationSite::NestedEntry`], the layer, `#nestedEntered`) and the entry outside a
+/// transaction as `atomicRun`'s; the row is `Transactional` from now on (O), so the effect gate
+/// already lets the send reach the body inside an attempt.
+pub fn prim_atomic_nested_run(
+    _: &mut Interpreter,
+    _: &mut Heap,
+    _: &mut Process,
+    _: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    Ok(PrimResult::Fail)
 }
 
 /// `Transaction class >> isActive` (ADR-019 B.1; WS-T1.3): whether the active process runs in a
@@ -1260,11 +1318,17 @@ impl Interpreter {
         };
         // Step 6: the receiving continuation; the mode switched with the rollback.
         pop_frame(process);
-        // Steps 7–8.
-        let failure = match (hooks.reconstruct)(self, heap, process, export) {
+        // Steps 7–8, the outer boundary's reservation passed to the hook, which spends it under
+        // exhaustion: delivered, it is forgotten here — the next entry takes a new one (ADR-020
+        // F.5, ADR-019 L.7).
+        let reserved = process.reserved_failure;
+        let failure = match (hooks.reconstruct)(self, heap, process, export, reserved) {
             Ok(failure) => failure,
             Err(e) => return Step::Error(e),
         };
+        if failure == process.reserved_failure {
+            process.reserved_failure = Oop::NULL;
+        }
         switched(self.signal_existing(heap, process, failure, FaultCompletion::PushValue))
     }
 

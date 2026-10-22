@@ -94,6 +94,13 @@
 //!   frame, an establishment before acceptance; inside an attempt the attempt retries and waits at
 //!   its retry point. The grant API (`Interpreter::establish_local_grant`) gives such grants to a
 //!   live attempt, whose every end returns them.
+//! - **Closed children are declared** (ADR-020 A.6; §20; slice M6.0): the module [`families`]
+//!   (the acceptor and the members' lifecycle, stubs for WS-F4.1; the declared attempt functions
+//!   of `collectionRun` and `reductionRun`, still refusing), `atomicNestedRun` in [`transactions`]
+//!   failing into its method body until WS-T3.1, `TxHooks`' two new signatures (the reservation
+//!   answered, [`ReservationSite`]; the reservation the reconstruction spends) and the session's
+//!   speculation window ([`World::speculation_window`], `--speculation-window`, 0 until WS-F4.2).
+//!   Nothing behaves differently: every structured operation still refuses inside an attempt.
 //!
 //! # Hosts
 //!
@@ -116,6 +123,7 @@ pub mod capture;
 pub mod defaults;
 pub mod exec;
 pub mod executor;
+pub mod families;
 mod invocations;
 pub mod local_grants;
 pub mod placeholders;
@@ -130,7 +138,7 @@ pub mod transactions;
 pub mod unwind;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use mt_authority::SharedTables;
@@ -155,7 +163,7 @@ pub use traits::{
     AllocContext, BigIntegerOps, CompareOp, CompileRequest, CompletionFailure, Host, HostError,
     IntegerOp, NullHost, StubBigIntegers, StubValues, ValueSemantics,
 };
-pub use transactions::{Export, TxHooks};
+pub use transactions::{Export, ReservationSite, TxHooks};
 
 /// The outcome of one interpreter step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -431,6 +439,10 @@ pub struct World {
     /// included, draws a fresh id from it, starting at `AttemptId::FIRST` (`TxLocked(0)` is the
     /// ordinary writer's pseudo-attempt). Drawn by WS-T1.1's entry and WS-T1.2's retry.
     next_attempt: AtomicU64,
+    /// The speculation window (ADR-020 J.2; `--speculation-window N`): how many positions past a
+    /// family's frontier may run ahead as candidates. Set by the session before anything runs;
+    /// 0 — M6a's serial readiness — until WS-F4.2 makes 16 the default and reads it.
+    speculation_window: AtomicU32,
 }
 
 impl Default for World {
@@ -606,6 +618,7 @@ impl World {
             sequential: Mutex::new(HashMap::new()),
             sequential_count: AtomicUsize::new(0),
             next_attempt: AtomicU64::new(mt_core::AttemptId::FIRST.0),
+            speculation_window: AtomicU32::new(0),
         };
         // Lazily initialised std locks are touched once here, never first inside a settlement.
         drop(lock(&world.outcomes));
@@ -624,6 +637,18 @@ impl World {
     pub fn next_attempt_id(&self) -> Option<mt_core::AttemptId> {
         let id = mt_core::AttemptId(self.next_attempt.fetch_add(1, Ordering::Relaxed));
         id.is_valid().then_some(id)
+    }
+
+    /// The session's speculation window (ADR-020 J.2): how many positions past a family's
+    /// frontier may run ahead. 0 by default — every member runs as the head, M6a's serial
+    /// readiness — and read by nothing before WS-F4.2.
+    pub fn speculation_window(&self) -> u32 {
+        self.speculation_window.load(Ordering::Relaxed)
+    }
+
+    /// Sets the speculation window (`--speculation-window N`, ADR-020 J.2), before anything runs.
+    pub fn set_speculation_window(&self, window: u32) {
+        self.speculation_window.store(window, Ordering::Relaxed);
     }
 
     /// Records the sequential lending of operation `scope` (ADR-018 B.7), admitted with it.

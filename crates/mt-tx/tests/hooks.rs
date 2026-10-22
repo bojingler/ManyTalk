@@ -25,8 +25,8 @@ use mt_core::{AllocationClass, Oop, Tag};
 use mt_facilities::failure::{Reason, minimal_failure};
 use mt_heap::{Heap, HeapConfig, Roots};
 use mt_interp::{
-    CompletionFailure, Executor, Export, Interpreter, PrimitiveRegistry, Run, TxHooks,
-    ValueSemantics, VmError,
+    CompletionFailure, Executor, Export, Interpreter, PrimitiveRegistry, ReservationSite, Run,
+    TxHooks, ValueSemantics, VmError,
 };
 use mt_process::Process;
 use mt_sched::{Mode, Scheduler};
@@ -177,10 +177,23 @@ fn an_entry_reuses_the_reservation_of_its_domain_and_reserves_anew_for_another()
     let mut s = Session::open(1);
     let mut process = s.interp.new_process(&mut s.heap).expect("a process");
     let records = s.interp.non_resumable_count();
-    assert_eq!(
-        export::reserve_failure(&mut s.interp, &mut s.heap, &mut process),
-        Ok(true)
-    );
+    // ADR-020 F.5 (slice M6.0): the hook answers the reservation; the entry keeps it in
+    // `Process.reserved_failure`, as `atomicRun`'s does.
+    let reserve = |s: &mut Session, process: &mut Process| {
+        let held = process.reserved_failure;
+        let reserved = export::reserve_failure(
+            &mut s.interp,
+            &mut s.heap,
+            process,
+            ReservationSite::Entry,
+            held,
+        );
+        if let Ok(Some(reservation)) = reserved {
+            process.reserved_failure = reservation;
+        }
+        reserved.map(|r| r.is_some())
+    };
+    assert_eq!(reserve(&mut s, &mut process), Ok(true));
     let first = process.reserved_failure;
     assert_eq!(s.interp.class_name_of(&s.heap, first), "TransactionFailure");
     let tag = s.interp.runtime_tag(&mut process).expect("the home region");
@@ -188,20 +201,14 @@ fn an_entry_reuses_the_reservation_of_its_domain_and_reserves_anew_for_another()
     assert_eq!(s.interp.non_resumable_kind(first), None);
     assert_eq!(s.interp.non_resumable_count(), records, "no record");
     let counts = s.heap.alloc_stats().count;
-    assert_eq!(
-        export::reserve_failure(&mut s.interp, &mut s.heap, &mut process),
-        Ok(true)
-    );
+    assert_eq!(reserve(&mut s, &mut process), Ok(true));
     assert_eq!(process.reserved_failure, first, "reused");
     assert_eq!(s.heap.alloc_stats().count, counts, "nothing allocated");
     // A reservation of another receiving domain (another tag) is not reused.
     s.heap.set_tag(first, Tag::RUNTIME);
     let mark = s.interp.pinned().len();
     s.interp.pinned().push(first);
-    assert_eq!(
-        export::reserve_failure(&mut s.interp, &mut s.heap, &mut process),
-        Ok(true)
-    );
+    assert_eq!(reserve(&mut s, &mut process), Ok(true));
     let first = s.interp.pinned_roots()[mark];
     s.interp.pinned().truncate(mark);
     let second = process.reserved_failure;
@@ -217,22 +224,33 @@ fn an_exhausted_delivery_fills_the_reservation_without_allocating() {
     // spent, and a second delivery without one is a layout error rather than an invention.
     let mut s = Session::open(1);
     let mut process = s.interp.new_process(&mut s.heap).expect("a process");
-    assert_eq!(
-        export::reserve_failure(&mut s.interp, &mut s.heap, &mut process),
-        Ok(true)
-    );
-    let reserved = process.reserved_failure;
+    let reserved = export::reserve_failure(
+        &mut s.interp,
+        &mut s.heap,
+        &mut process,
+        ReservationSite::Entry,
+        mt_core::Oop::NULL,
+    )
+    .expect("reserved")
+    .expect("a reservation");
+    process.reserved_failure = reserved;
     let minimal = minimal_failure(Reason::EncodingExhaustion, process.pid);
     let counts = s.heap.alloc_stats().count;
+    // ADR-020 F.5 (slice M6.0): the boundary passes the reservation it holds, and forgets it when
+    // the hook delivers that very object — it is spent.
     let delivered = export::reconstruct(
         &mut s.interp,
         &mut s.heap,
         &mut process,
         Export::Minimal(minimal),
+        reserved,
     )
     .expect("delivered");
     assert_eq!(s.heap.alloc_stats().count, counts, "nothing allocated");
     assert_eq!(delivered, reserved);
+    if delivered == process.reserved_failure {
+        process.reserved_failure = mt_core::Oop::NULL;
+    }
     assert!(process.reserved_failure.is_null(), "spent");
     assert_eq!(
         s.heap.slot(delivered, tf::REASON),
@@ -243,12 +261,14 @@ fn an_exhausted_delivery_fills_the_reservation_without_allocating() {
         Oop::small_integer(minimal.pack()).unwrap()
     );
     assert_eq!(s.heap.slot(delivered, tf::DESCRIPTION), s.interp.nil());
+    let spent = process.reserved_failure;
     assert!(
         export::reconstruct(
             &mut s.interp,
             &mut s.heap,
             &mut process,
-            Export::Minimal(minimal)
+            Export::Minimal(minimal),
+            spent
         )
         .is_err()
     );

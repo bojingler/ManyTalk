@@ -1792,6 +1792,12 @@ diagnostics (§4.16.7; ADR-019 I.4).
 `WaitReason::Access(AccessWaitIdx)` with its kind; `waitChains` treats the edge as one it cannot
 follow until WS-A9.2 builds the queues and the edge.
 
+## Note (2026-10-22): ADR-020 and actor turns
+
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) lists this record among those it amends, with none in substance: a turn's transaction runs
+transaction-compatible operations as any process does (ADR-020 H), and §14.4's rules hold through
+H.2 and I.6. Slice M6.0 changes nothing here.
+
 ## Open questions (answered at the acceptance review, 2026-10-18)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

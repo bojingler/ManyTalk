@@ -98,7 +98,28 @@ cells. Inside a transaction they are read in its one consistent view and written
 together with its other writes, and an abort publishes none of them; outside, every read and
 write of one is a single event that never sees a commit in part. Constants (sealed class
 variables and globals, ADR-014) are read as they are. Round 1 refused writes of these locations
-inside a transaction; that refusal is gone."
+inside a transaction; that refusal is gone.
+
+Closed child transactions (spec §20; ADR-020; milestone M6). atomicNested: aBlock is a synchronous
+closed child of the enclosing transaction (§20.14, D24; the receiver is decided, ADR-020 G.1):
+
+	Transaction atomic: [
+		ledger debit: amount.
+		[ Transaction atomicNested: [
+			audit record: amount.
+			audit validate ] ]
+			on: AuditFailure
+			do: [ :failure | ledger noteUnaudited: amount ] ].
+
+Its writes merge into the enclosing attempt when its block completes, and nothing of them is
+published before the outer commit; an exception that no handler inside the block accepts discards
+them and reaches the enclosing attempt's handlers as a fresh reconstruction, which they may
+recover from — resuming it signals TransactionBoundaryError (§18.3); a cancellation goes on
+outward. Outside a transaction it behaves as atomic: in every respect. Slice M6.0 (ADR-020 A.7)
+declared it: outside a transaction it answers atomic:'s value, inside one it refuses with
+TransactionEffectError until slice WS-T3.1 builds the layer; WS-C7 rewrites this comment once it
+has. The parallel collections and reductions inside a transaction (§20.1) arrive with WS-F4.1,
+until then refused as staged."
 Class {
 	#name : #Transaction,
 	#superclass : #IdentityObject,
@@ -130,6 +151,30 @@ Transaction class >> privateAtomic: aBlock [
 	((aBlock isKindOf: BlockClosure) and: [ aBlock numArgs = 0 ])
 		ifFalse: [ ^ InvalidArgument signal: 'Transaction atomic: takes a block of no argument' ].
 	^ self error: 'Transaction atomic: is not available in this runtime (primitive #atomicRun without the transaction hooks, ADR-019 A.6)'
+]
+
+{ #category : #running }
+Transaction class >> atomicNested: aBlock [
+	"Evaluate aBlock, a block of no argument, as a closed child of the enclosing transaction and
+	answer its value (§20.14; ADR-020 G): its writes merge into the enclosing attempt when it
+	completes, and an exception no handler inside accepts discards them and is reconstructed in
+	the enclosing attempt; outside a transaction, as atomic:. Slice M6.0: as atomic: outside a
+	transaction, refused inside one until slice WS-T3.1."
+	^ self privateAtomicNested: aBlock
+]
+
+{ #category : #private }
+Transaction class >> privateAtomicNested: aBlock [
+	"The atomicNestedRun primitive (ADR-020 G, O): inside a transaction, a layer of the attempt
+	above a nested abort boundary (G.2-G.6); outside, atomicRun's entry (§20.14; F-34.3-223).
+	Slice M6.0 registers it failing into this body, which checks aBlock, answers self atomic:
+	aBlock outside a transaction — the same behaviour in every respect, retries and aborts
+	included — and refuses inside one with TransactionEffectError until WS-T3.1 builds the layer."
+	<primitive: #atomicNestedRun>
+	((aBlock isKindOf: BlockClosure) and: [ aBlock numArgs = 0 ])
+		ifFalse: [ ^ InvalidArgument signal: 'Transaction atomicNested: takes a block of no argument' ].
+	self isActive ifFalse: [ ^ self atomic: aBlock ].
+	^ TransactionEffectError signal: 'Transaction atomicNested: inside a transaction: a closed child transaction, which arrives with stage 6 (ADR-020 G; slice WS-T3.1)'
 ]
 
 { #category : #testing }

@@ -32,7 +32,20 @@
 //!   `TransactionFailure` with its `origin`), and the delivery of the reserved failure under
 //!   exhaustion without allocating (ADR-019 L.3–L.7).
 //!
-//! The acceptor loop, witnesses and closed children are M6's (§20, ADR-006 "Closed children").
+//! # Slice M6.0 (ADR-020 A.6–A.7, O)
+//!
+//! - [`PRIMITIVES`] registers `atomicNestedRun` (`Transaction class >> privateAtomicNested:`),
+//!   `Transactional`, failing into its method body until WS-T3.1 builds the layer (G): outside a
+//!   transaction the body answers `self atomic: aBlock`, inside one it refuses.
+//! - [`HOOKS`]' two new signatures (F.5): [`export::reserve_failure`] answers the reservation it
+//!   secured for the boundary its `mt_interp::ReservationSite` names instead of writing
+//!   `Process.reserved_failure` — `atomicRun`'s entry keeps it there as before —, and
+//!   [`export::reconstruct`] takes the reservation it spends. The bodies changed with the
+//!   signatures only; WS-X2.1 builds F.5's placement and arming at delivery.
+//!
+//! The acceptor loop, witnesses and closed children are built by M6's round-1 streams (§20,
+//! ADR-006 "Closed children", ADR-020): the families in `mt_interp::families`, the layers in
+//! `mt_interp::transactions`.
 
 use mt_bytecode::EffectCategory as E;
 use mt_interp::transactions;
@@ -76,6 +89,13 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "attemptsSnapshot",
         E::Diagnostics,
         transactions::prim_attempts_snapshot,
+    ),
+    // ADR-020 O, A.7 (slice M6.0): `Transaction atomicNested:`'s primitive, failing into its body
+    // until WS-T3.1.
+    PrimitiveEntry::new(
+        "atomicNestedRun",
+        E::ProcessState,
+        transactions::prim_atomic_nested_run,
     ),
 ];
 
@@ -130,7 +150,7 @@ mod tests {
         process.stack.push(mt_core::Oop::NULL);
         for entry in PRIMITIVES
             .iter()
-            .filter(|e| ["atomicRun", "afterCommit"].contains(&e.name))
+            .filter(|e| ["atomicRun", "afterCommit", "atomicNestedRun"].contains(&e.name))
         {
             let call = PrimCall {
                 name: entry.name,
@@ -166,11 +186,23 @@ mod tests {
         install(&mut interp);
         let hooks = interp.tx_hooks().expect("installed");
         // The reservation (L.7): a heap without the TransactionFailure class cannot reserve, and an
-        // entry then signals ResourceExhausted before any effect.
-        assert_eq!(
-            (hooks.reserve_failure)(&mut interp, &mut heap, &mut process),
-            Ok(false)
-        );
+        // entry then signals ResourceExhausted before any effect. Since slice M6.0 the hook answers
+        // the reservation (ADR-020 F.5), for an outer entry and a layer's alike, and writes no slot.
+        for site in [
+            mt_interp::ReservationSite::Entry,
+            mt_interp::ReservationSite::NestedEntry,
+        ] {
+            assert_eq!(
+                (hooks.reserve_failure)(
+                    &mut interp,
+                    &mut heap,
+                    &mut process,
+                    site,
+                    mt_core::Oop::NULL
+                ),
+                Ok(None)
+            );
+        }
         assert!(process.reserved_failure.is_null());
     }
 
@@ -182,11 +214,13 @@ mod tests {
         // waiting forms' too (I.3), since WS-T1.3 the observations of another process and
         // `outer`, which refuse inside an attempt (H.1, L.1), and `afterCommit`, which registers
         // there (H.4), since WS-T1.4 the reads and stores C.11's audit routes through the mode.
+        // ADR-020 A.6-A.7, O (slice M6.0): `atomicNestedRun` joins M5's rows, transactional, and
+        // `collectionRun` and `reductionRun` declare their attempt functions, still staged.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 225);
+        assert_eq!(entries.len(), 226);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -197,7 +231,7 @@ mod tests {
                 ("diagnostic", 20),
                 ("forbidden", 68),
                 ("staged", 3),
-                ("transactional", 134),
+                ("transactional", 135),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -253,6 +287,7 @@ mod tests {
             "transactionIsActive",
             "afterCommit",
             "sharedRegionControl",
+            "atomicNestedRun",
         ] {
             assert_eq!(class(name), T, "{name}");
         }
@@ -287,6 +322,8 @@ mod tests {
                 "sharedAtPut",
                 "sharedAwaitAt",
                 "sharedAwaitAtPut",
+                "collectionRun",
+                "reductionRun",
                 "afterCommit"
             ]
         );
@@ -320,7 +357,8 @@ mod tests {
                 mt_interp::Export::Minimal(mt_ledger::MinimalFailure::new(
                     mt_ledger::Reason::EncodingExhaustion,
                     1
-                ))
+                )),
+                mt_core::Oop::NULL
             )
             .is_err(),
             "no reserved failure to answer"

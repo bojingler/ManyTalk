@@ -212,7 +212,7 @@ fn nested_return_allocates_nothing() {
             parent: None,
             manager: false,
         }];
-        interp.validate_borrows(&b, &mut borrows).unwrap();
+        interp.validate_borrows(&b, &mut borrows).verdict.unwrap();
         let mut reservation = interp
             .ledger
             .reserve(Plan {

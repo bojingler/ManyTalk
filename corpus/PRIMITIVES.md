@@ -90,7 +90,12 @@ Conventions:
   commit for a region-0 one since WS-T2.2), `globalAt` reads a `var` binding through it (under the
   binding's own orec since WS-T2.2, ADR-019 D.1), and `valueComplete`
   refuses construction storage older than the attempt. Every other row runs as outside, ordinary
-  execution calling the first function with no transaction test.
+  execution calling the first function with no transaction test. Since slice M6.0 (ADR-020 A.6)
+  `collectionRun` and `reductionRun` declare their second function too
+  (`mt_interp::families::prim_collection_run_in_attempt`, `prim_reduction_run_in_attempt`), still
+  refusing: the rows stay staged, so the gate refuses them first, and without an attempt record
+  the second function calls the first; WS-F4.1 makes them transactional, their second function
+  the admission of a family of closed children (ADR-020 H).
 
 ## Objects and reflection
 
@@ -505,3 +510,23 @@ region's objects as shared locations or refuse them (`resolve_object`'s audit).
 | `sharedRegionCreate` | `SharedRegion class >> create` | J.1 (§4.14.5; built by WS-A9.4): an empty region of the shared domain with a fresh tag, managed by the creating process — or, in a turn, its actor —, after `(BeforeCompoundAcceptance, Admission, SharedRegionCreate)` and `#sharedRegionCreateBeforeAcceptance`, answered as a runtime-protected, boundary-shareable `SharedRegion` (the region id, its read-only `RegionDescriptor`, the manager's pid, its `RegionControl` with no registration), made in the process's default domain whatever allocation domain is selected. Nobody owns the region's objects: every execution holding one reads and writes it (J.3), any holder of the `SharedRegion` allocates into it (`allocationDomainSelect`), its manager registers and lends through the control. A save refuses while one is live (J.8). Signals `TransactionEffectError`, `ResourceExhausted` (a denied admission, a spent tag budget) before any effect. Forbidden. | never | authority |
 | `sharedRegionControl` | `SharedRegion >> control` | J.1, J.6 (built by WS-A9.4): the region's `RegionControl`, for the managing principal only — the creating process, or any turn of its actor; possessing it grants nothing more, since every operation of the control checks the manager again. The registrations, the whole-region footprint and the grants over a shared region are installed inside one quiescence round that flushes every worker's caches (J.6), and a grant over it established inside a transaction is staged (J.7). Signals `OwnershipError`. Transactional. | not a `SharedRegion` | process state |
 | `attemptsSnapshot` | `RuntimeDiagnostics class >> attempts`, `attempts: aLimit` | N (§31; WS-T1.3): a read-only Array of read-only records `{ pid. name. retries. state. waitKind. reads. redo. undo }`, one per transaction of a process the scheduler holds — the calling process's own included —, oldest first by the transaction's age, at most 1024 or `aLimit` (1 to 1024): `retries` the attempts discarded so far, `state` `#running`, `#parked` (waiting), `#committing` (its boundary exiting towards a commit, a hold at `#atomicBeforeCommit`) or `#retrying` (at its retry point between two attempts, the boundary frame's `Retry` phase, no log), `waitKind` a parked process's wait kind or `nil`, then the sizes of the read set, the redo buffer and the undo log. A process another worker runs at that moment is out of its slot and not listed. Counts and pids, never contents, locations or versions. Diagnostic. | `aLimit` not an Integer from 1 to 1024 | diagnostics |
+
+## Closed child transactions (M6, ADR-020 O; `mt-tx`)
+
+`Transaction atomicNested:`, §20.14's synchronous closed child of the enclosing attempt (D24; the
+receiver `Transaction` decided, ADR-020 G.1), implemented beside `atomicRun` in
+`mt_interp::transactions` and registered by `mt-tx` after the transaction rows. **Slice M6.0
+registered the row failing into its method body** (ADR-020 A.6–A.7): the body checks the block,
+answers `self atomic: aBlock` outside a transaction — `atomicNested:` behaves as `atomic:` there in
+every respect — and signals `TransactionEffectError` inside one, naming slice WS-T3.1, which builds
+the layer (G.2–G.6): the layer's reservation (`(BeforeCompoundAcceptance, Reporting, NestedEntry)`,
+`TxHooks::reserve_failure` with `ReservationSite::NestedEntry`), a `NativeKind::NestedBoundary`
+frame marked `Marker::AbortBoundary`, `#nestedEntered`, the merge (`#nestedMerged`) or the discard
+(`#nestedRolledBack`) with the failure reconstructed in the enclosing attempt. The transaction
+class is given last in the semantics. M6's other changes of rows — `collectionRun`,
+`reductionRun`, `callbackLeaseGranted`, `leaseTemporaryFootprints` and `leaseReturn` inside an
+attempt (ADR-020 O) — are their streams' (WS-F4.1, WS-A10.2).
+
+| Name | Receiver / arguments | Semantics | Failure | Effect |
+|---|---|---|---|---|
+| `atomicNestedRun` | `Transaction class >> privateAtomicNested: aBlock` (the façade of `atomicNested:`) | G (§20.14, §18.1): inside an attempt a layer of its record — fresh label, marks, entry checkpoint, its own reservation —, merged into the enclosing attempt on a normal return or a valid transfer out, discarded on an exception's crossing, whose reconstruction is signalled at the send in the enclosing attempt (resuming it signals `TransactionBoundaryError`), or on a cancellation, which goes on outward; outside an attempt `atomicRun`'s entry. **Slice M6.0**: fails into the body — `self atomic: aBlock` outside a transaction, `TransactionEffectError` inside one until WS-T3.1. Signals `ResourceExhausted` (the reservation), `InvalidArgument` (not a niladic block). Transactional. | always (slice M6.0); later a block that does not take zero arguments | process state |

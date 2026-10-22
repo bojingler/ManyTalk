@@ -76,16 +76,81 @@
 //! entry's fairness flag (`Grant::pending_external`, "a flag of the grant entry for regions"),
 //! which clears with the entry. The diagnostics read a lease queue's dependency as the grant's
 //! holder, the granting attempt's process (I.4: an `#access` edge, diagnostics only, §4.16.7).
+//!
+//! **The pending count per footprint** (ADR-020 I.5; D35, question 5; slice M6.0 declares it).
+//! M6 moves F.3's fairness flags into one count per footprint, keyed by a storage or a region's
+//! footprint ([`PendingKey`]): a doomed transaction registers in it with its age, and an ordinary
+//! waiter registers too ([`PendingWaiter`]), released by the re-executed access itself once it
+//! has its verdict (`mt_process::Process.pending` names the registration). An establishment of a
+//! conflicting transaction-local grant by a transaction younger than a registered one, or over a
+//! footprint an ordinary waiter's registration holds, retries and waits for the count
+//! (`RetryWait::Pending`, keyed by the same [`PendingKey`]); an older transaction ignores a
+//! younger one's registration. Slice M6.0 declares the key, the registrations and the count
+//! ([`AccessQueues::pending_registrations`]), which nothing fills; WS-A10.1 builds the
+//! registration, the release and the waits, and retires the flags above.
 
 use std::collections::VecDeque;
 
 use mt_core::layout::shared_storage_object as so;
-use mt_core::{AccessWaitIdx, LeaseIdx, Oop, Pid};
+use mt_core::{AccessWaitIdx, AttemptId, LeaseIdx, Oop, Pid};
 use mt_heap::SharedHeap;
 use mt_ledger::WaitList;
 
 use crate::context::Access;
-use crate::tables::AuthorityTables;
+use crate::tables::{AuthorityTables, FootprintId};
+
+/// What a pending count is kept for (ADR-020 I.5): a `SharedStorage` — whose oop is a root of
+/// the tables while it is counted — or a footprint of a region. `RetryWait::Pending` and
+/// `mt_process::Process.pending` are keyed by it. Declared by slice M6.0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PendingKey {
+    /// A `SharedStorage`'s storage object.
+    Storage(Oop),
+    /// A region's footprint: a registered subregion or range, or a whole region's.
+    Footprint(FootprintId),
+}
+
+impl PendingKey {
+    /// The storage object, for a storage's key.
+    pub const fn storage(self) -> Option<Oop> {
+        match self {
+            PendingKey::Storage(storage) => Some(storage),
+            PendingKey::Footprint(_) => None,
+        }
+    }
+
+    /// Visits the oop the key holds, if any (a footprint's holds none).
+    pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        if let PendingKey::Storage(storage) = self {
+            visitor(storage);
+        }
+    }
+}
+
+/// Who waits in a pending count (ADR-020 I.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PendingWaiter {
+    /// An ordinary execution waiting for a transaction-local grant's return: no conflicting
+    /// transaction-local grant over the footprint is established until its access has its
+    /// verdict.
+    Ordinary,
+    /// A doomed transaction of age `age` waiting at its retry point: a conflicting establishment
+    /// by a younger transaction waits for it, an older one's ignores it (older wins, as commits
+    /// do, ADR-019 B.9).
+    Transaction {
+        /// The transaction's age (ADR-020 A.1).
+        age: AttemptId,
+    },
+}
+
+/// One registration in a pending count (ADR-020 I.5): the waiting process and its kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PendingRegistration {
+    /// The waiting process.
+    pub pid: Pid,
+    /// Its kind: ordinary, or a transaction with its age.
+    pub waiter: PendingWaiter,
+}
 
 /// Sets or clears the `PENDING_EXTERNAL` bit of `storage`'s `STATE` word (ADR-019 F.3; layout
 /// `shared_storage_object`; ADR-006 "anti-starvation"), with a compare-exchange loop, as every
@@ -295,6 +360,9 @@ pub struct AccessQueues {
     slots: Vec<QueueSlot>,
     /// How many queues live (so a return over an unqueued storage looks no further).
     live: usize,
+    /// The pending counts per footprint (ADR-020 I.5): each key with its registrations. Declared
+    /// by slice M6.0 and empty; WS-A10.1 fills it.
+    pending: Vec<(PendingKey, Vec<PendingRegistration>)>,
 }
 
 impl AccessQueues {
@@ -704,12 +772,30 @@ impl AccessQueues {
             .sum()
     }
 
-    /// Visits the storages of the live queues (roots of the tables); a lease queue holds none.
+    /// The registrations of the pending count kept for `key` (ADR-020 I.5), oldest first; none
+    /// while nobody waits. Slice M6.0: always none (WS-A10.1 registers).
+    pub fn pending_registrations(&self, key: PendingKey) -> &[PendingRegistration] {
+        self.pending
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map_or(&[], |(_, registrations)| registrations.as_slice())
+    }
+
+    /// How many waiters the pending count kept for `key` holds (ADR-020 I.5).
+    pub fn pending_count(&self, key: PendingKey) -> usize {
+        self.pending_registrations(key).len()
+    }
+
+    /// Visits the storages of the live queues and of the pending counts (roots of the tables); a
+    /// lease queue and a footprint's count hold none.
     pub(crate) fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         for queue in self.slots.iter_mut().filter_map(|s| s.queue.as_mut()) {
             if let QueueKey::Storage(storage) = &mut queue.key {
                 visitor(storage);
             }
+        }
+        for (key, _) in &mut self.pending {
+            key.trace(visitor);
         }
     }
 }

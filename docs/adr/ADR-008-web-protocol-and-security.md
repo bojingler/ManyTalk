@@ -584,3 +584,13 @@ no primitive and changes no runtime file. What landed, with the decisions the st
   `crates/manytalk/tests/serve.rs` (a managed shared region on one socket, a held one on a
   second); `tools/browser_check.py` single, `--two-tabs`, `--actor-cycle`, `--regions` with its
   shared leg and `--attempts` against a throw-away server.
+
+## Amendment (ADR-020 I.8, N: families in the diagnostics, 2026-10-22)
+
+ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner on 2026-10-21, D35) amends this record: `diag.attempts` gains the families and ADR-020 N.1's fields, and
+`diag.grants` the `#transactionLocal` mark (I.8); `lifecycle.*` still shows no attempt, member or
+transaction-local grant (N.2).
+
+*Built in slice M6.0 (2026-10-22; ADR-020 "Implementation notes (M6.0)"):* nothing of the protocol. A process's wait kind can be `#turn` (`WaitReason::Turn`), which no
+process enters before WS-F4.1; N.1's fields and the families in the provisional attempts view arrive
+with WS-F4 and WS-E7.1 (`browser_check.py --attempts`' family leg).

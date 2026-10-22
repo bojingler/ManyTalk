@@ -351,13 +351,18 @@ pub enum FaultOperation {
     /// A shared region's creation (`sharedRegionCreate`, ADR-019 J.1), `(BeforeCompoundAcceptance,
     /// Admission, SharedRegionCreate)`.
     SharedRegionCreate,
+    /// The reporting reservation at a nested abort boundary's entry (ADR-020 F.5, A.4; §20.14,
+    /// §27.6.10 row 3): an `atomicNested:` layer's own receiving-domain `TransactionFailure`,
+    /// `(BeforeCompoundAcceptance, Reporting, NestedEntry)`; a failure signals
+    /// `ResourceExhausted` before any effect. Declared by slice M6.0; WS-T3.1 reserves under it.
+    NestedEntry,
     /// Every operation (filter), or no specific operation (call site).
     Any,
 }
 
 impl FaultOperation {
     /// Every operation, `Any` last.
-    pub const ALL: [FaultOperation; 25] = [
+    pub const ALL: [FaultOperation; 26] = [
         FaultOperation::ChildCreate,
         FaultOperation::EndpointCreate,
         FaultOperation::EscrowPublish,
@@ -382,6 +387,7 @@ impl FaultOperation {
         FaultOperation::AttemptEntry,
         FaultOperation::FailureReconstruct,
         FaultOperation::SharedRegionCreate,
+        FaultOperation::NestedEntry,
         FaultOperation::Any,
     ];
 
@@ -413,6 +419,7 @@ impl FaultOperation {
             FaultOperation::AttemptEntry => "attemptEntry",
             FaultOperation::FailureReconstruct => "failureReconstruct",
             FaultOperation::SharedRegionCreate => "sharedRegionCreate",
+            FaultOperation::NestedEntry => "nestedEntry",
             FaultOperation::Any => "any",
         }
     }
@@ -539,19 +546,24 @@ mod tests {
             assert!(operation.matches(operation));
         }
         assert!(!FaultOperation::EscrowPublish.matches(FaultOperation::ChildCreate));
-        // ADR-018 A.3: the nine operations of structured execution, by their corpus symbols, and
-        // ADR-019 A.3's three of transactions.
-        assert_eq!(FaultOperation::ALL.len(), 25);
+        // ADR-018 A.3: the nine operations of structured execution, by their corpus symbols,
+        // ADR-019 A.3's three of transactions and ADR-020 A.4's nested entry (slice M6.0).
+        assert_eq!(FaultOperation::ALL.len(), 26);
         for (symbol, operation) in [
             ("#attemptEntry", FaultOperation::AttemptEntry),
             ("#failureReconstruct", FaultOperation::FailureReconstruct),
             ("#sharedRegionCreate", FaultOperation::SharedRegionCreate),
+            ("#nestedEntry", FaultOperation::NestedEntry),
         ] {
             assert_eq!(symbol.parse::<FaultOperation>(), Ok(operation));
         }
         assert!(
             !FaultOperation::FailureEncode.matches(FaultOperation::FailureReconstruct),
             "the encoder and the reconstruction are told apart (X-27.6.10-03)"
+        );
+        assert!(
+            !FaultOperation::AttemptEntry.matches(FaultOperation::NestedEntry),
+            "an outer entry's reservation and a layer's are told apart (ADR-020 F.5)"
         );
         for (symbol, operation) in [
             ("#scopeRun", FaultOperation::ScopeRun),

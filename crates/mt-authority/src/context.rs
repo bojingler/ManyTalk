@@ -1,8 +1,9 @@
 //! The per-process authority context: home domain, allocation-domain stack and the two
 //! per-operation tag-set caches (ADR-002), with the third set of shared regions' tags that slice
-//! M5.0 declares (`cache_sh`, ADR-019 J.3).
+//! M5.0 declares (`cache_sh`, ADR-019 J.3) and the family that slice M6.0 declares
+//! ([`AuthorityContext::family`], ADR-020 I.1).
 
-use mt_core::{ActorId, LeaseIdx, Tag};
+use mt_core::{ActorId, AttemptId, LeaseIdx, Tag};
 
 use crate::tables::{RegionId, SubdivisionId};
 
@@ -141,6 +142,14 @@ pub struct AuthorityContext {
     /// the third set ([`sync_shared`](Self::sync_shared)), which empties the set when a quiescence
     /// round has installed a registration or a grant over a shared region since.
     pub sh_epoch: u64,
+    /// The transaction the process runs in, by its age (ADR-020 I.1, A.1): set where the mode
+    /// switches — an attempt's entry, exit and rollback, a member's start — and passed by every
+    /// verdict path, so that a transaction-local grant admits its holder and delegates, answers
+    /// `OwnershipError` to the rest of its own transaction and `Coordinate` to an external
+    /// execution. Declared by slice M6.0 and `None` everywhere: the verdict paths still pass `None`
+    /// and take the holder's pid as the family (`Grant::is_external_local`); WS-A10.1 sets it and
+    /// passes it.
+    pub family: Option<AttemptId>,
 }
 
 /// The value of an empty cache entry: no subdivision ever carries it (the table would need
@@ -162,6 +171,7 @@ impl AuthorityContext {
             cache_wr: [EMPTY; CACHE_WAYS],
             cache_sh: [EMPTY; CACHE_WAYS],
             sh_epoch: 0,
+            family: None,
         }
     }
 
@@ -376,6 +386,20 @@ mod tests {
             !turn.permits(Tag(4), Access::Read),
             "a turn starts with empty caches"
         );
+    }
+
+    #[test]
+    fn no_context_is_in_a_family_before_ws_a10_1() {
+        // ADR-020 I.1 (slice M6.0): the field is declared and `None` for every constructor; the
+        // verdict paths take the holder's pid as the family until WS-A10.1 sets and passes it.
+        let turn = AuthorityContext::for_turn(8, RegionId(2), SubdivisionId(4), ActorId::new(5, 1));
+        for c in [
+            AuthorityContext::new(7, RegionId(1), SubdivisionId(3)),
+            turn,
+            AuthorityContext::unbound(9),
+        ] {
+            assert_eq!(c.family, None);
+        }
     }
 
     #[test]

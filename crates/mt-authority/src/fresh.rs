@@ -1438,7 +1438,9 @@ mod tests {
             .unwrap()[0];
         let mut whole_borrow = vec![borrow(LeaseKind::ReadOnly, 9)];
         let GrantRefusal { category, .. } =
-            w.t.validate_grants(&owner, &mut whole_borrow).unwrap_err();
+            w.t.validate_grants(&owner, &mut whole_borrow)
+                .verdict
+                .unwrap_err();
         assert_eq!(category, ErrorCategory::BorrowConflict);
         let (sub, footprint) = w.t.register_subregion(1, w.root).unwrap();
         let mut narrow = vec![GrantRequest {
@@ -1446,7 +1448,7 @@ mod tests {
             coverage: Coverage::Subtree(sub),
             ..borrow(LeaseKind::Exclusive, 9)
         }];
-        assert_eq!(w.t.validate_grants(&owner, &mut narrow), Ok(()));
+        assert_eq!(w.t.validate_grants(&owner, &mut narrow).verdict, Ok(()));
     }
 
     #[test]
@@ -1910,7 +1912,8 @@ mod tests {
             lend(slots[0], node, node_hash, NAMED_SLOTS + 1, 1, 9),
         ];
         assert_eq!(
-            w.t.validate_grants(&holder(99, &[l1]), &mut requests.clone()),
+            w.t.validate_grants(&holder(99, &[l1]), &mut requests.clone())
+                .verdict,
             Err(GrantRefusal {
                 category: ErrorCategory::OwnershipError,
                 request: 0,
@@ -1919,7 +1922,7 @@ mod tests {
             }),
             "a temporary footprint is lent by its lease's holder"
         );
-        w.t.validate_grants(&b, &mut requests).unwrap();
+        w.t.validate_grants(&b, &mut requests).verdict.unwrap();
         assert_eq!(
             requests[0].parent,
             Some(l1),
@@ -1939,6 +1942,7 @@ mod tests {
                     named,
                 })
             })
+            .verdict
             .is_ok()
         };
         for op in [Access::Read, Access::Write] {
@@ -2005,6 +2009,7 @@ mod tests {
                     named: false,
                 })
             })
+            .verdict
         };
         assert_eq!(class(&w, &b, 1, 1), Err(AccessFault::Suspended));
         assert_eq!(
@@ -2099,6 +2104,7 @@ mod tests {
         };
         let category = |w: &World, issuer: &AuthorityContext, request: GrantRequest| {
             w.t.validate_grants(issuer, &mut [request])
+                .verdict
                 .map_err(|r| r.category)
         };
         // Alive: the issuer first, as for any footprint.
@@ -2432,6 +2438,7 @@ mod tests {
         let mut later = vec![borrow(LeaseKind::ReadOnly, 9)];
         assert_eq!(
             w.t.validate_grants(&owner, &mut later)
+                .verdict
                 .unwrap_err()
                 .category,
             ErrorCategory::BorrowConflict,
@@ -2443,7 +2450,7 @@ mod tests {
         assert_eq!(w.t.default_lease_count(w.region), 0, "never below zero");
         assert!(!w.t.region_has_grants(w.region));
         let mut live = vec![borrow(LeaseKind::ReadOnly, 9)];
-        assert_eq!(w.t.validate_grants(&owner, &mut live), Ok(()));
+        assert_eq!(w.t.validate_grants(&owner, &mut live).verdict, Ok(()));
         w.t.reserve_grants(&live);
         w.t.install_grants(&owner, &mut live, &[lease(40)]).unwrap();
         assert_eq!(
@@ -2498,10 +2505,11 @@ mod tests {
             manager: false,
         };
         let mut by_holder = vec![lend(ids[0], 20)];
-        assert_eq!(w.t.validate_grants(&child, &mut by_holder), Ok(()));
+        assert_eq!(w.t.validate_grants(&child, &mut by_holder).verdict, Ok(()));
         let mut by_owner = vec![lend(ids[0], 21)];
         assert_eq!(
             w.t.validate_grants(&w.owner, &mut by_owner)
+                .verdict
                 .unwrap_err()
                 .category,
             ErrorCategory::BorrowConflict
@@ -2509,6 +2517,7 @@ mod tests {
         let mut by_stranger = vec![lend(ids[0], 22)];
         assert_eq!(
             w.t.validate_grants(&holder(9, &[]), &mut by_stranger)
+                .verdict
                 .unwrap_err()
                 .category,
             ErrorCategory::OwnershipError

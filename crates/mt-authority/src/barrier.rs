@@ -353,6 +353,7 @@ pub fn shared_store_check(
         Recipient::Shared,
         Mode::RepeatedSharing,
     )
+    .verdict
     .map_err(AccessFault::Boundary)
 }
 
@@ -369,7 +370,11 @@ fn barrier_miss(
     op: Access,
     at: Option<At<'_>>,
 ) -> Miss {
-    match tables.verdict_at(ctx, tag, op, || at.map(At::probe)) {
+    // The verdict alone: its decider (ADR-020 D.3) is recorded from WS-A10.1.
+    match tables
+        .verdict_at(ctx, tag, op, || at.map(At::probe))
+        .verdict
+    {
         Ok(Verdict::Owner) => {
             ctx.admit(tag, op);
             Miss::Retry
@@ -395,7 +400,7 @@ fn barrier_miss(
                     ..
                 }) = at
                 && let Err(violation) =
-                    boundary::validate_store_into(heap, tables, value, domain, tag)
+                    boundary::validate_store_into(heap, tables, value, domain, tag).verdict
             {
                 return Miss::Fault(AccessFault::Boundary(violation));
             }
@@ -479,7 +484,9 @@ pub fn resolve_object(
         index: None,
         value: None,
     };
-    let verdict = tables.verdict_at(ctx, tag, op, || Some(at.probe()))?;
+    let verdict = tables
+        .verdict_at(ctx, tag, op, || Some(at.probe()))
+        .verdict?;
     match verdict {
         Verdict::Owner => ctx.admit(tag, op),
         Verdict::Lease(_) if op == Access::Read => ctx.admit(tag, Access::Read),
@@ -521,6 +528,7 @@ pub fn validate_store(
         Resolution::Plain => Ok(()),
         Resolution::ValidateStores(domain) => {
             boundary::validate_store_into(heap, tables, value, domain, target)
+                .verdict
                 .map_err(AccessFault::Boundary)
         }
         // ADR-019 J.4: a store into a shared region's object is validated for repeated sharing.
@@ -1253,6 +1261,7 @@ pub fn shared_writes_admitted(
             value: None,
         };
         if t.verdict_at(ctx, tag, Access::Write, || Some(at.probe()))
+            .verdict
             .is_err()
         {
             return false;
