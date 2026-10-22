@@ -144,6 +144,13 @@ pub fn prim_callback_lease_granted_in_attempt(
         .as_deref()
         .is_none_or(|attempt| attempt.member.is_some());
     if member {
+        // ADR-020 H.5, I.5 (slice WS-A10.2): a sequential lending's member installs its
+        // transaction-local grant here, or is doomed or held by a pending count.
+        if interp.is_instance_of_well_known(heap, call.receiver(process), w::SAFE_CALLABLE)
+            && let Some(out) = interp.begin_sequential_grant(heap, process)
+        {
+            return out;
+        }
         return crate::structured::prim_callback_lease_granted(interp, heap, process, call);
     }
     interp.signal_from_primitive(
@@ -880,6 +887,10 @@ impl Interpreter {
         process.attempt = Some(Box::new(record));
         process.txn = Some(id);
         process.authority.flush();
+        // ADR-020 E.1, H.3, H.7 (slice WS-A10.2): the position's leases again, as its
+        // materialisation gave them — a deferred return of the discarded execution dropped with
+        // it, the grants kept —, with empty caches.
+        process.authority.leases = self.member_leases(scope, position);
         process.authority.enter_transaction(family.root.age);
         self.attach_attempt(heap, process);
         if let Some(slot) = family
@@ -1121,6 +1132,13 @@ impl Interpreter {
             }
             match self.ledger.scope_state(scope) {
                 Some(ScopeState::Settled) => {
+                    // A member that doomed the transaction after the check above and settled
+                    // abandoned — under the parallel executor, between the two — leaves an
+                    // abandoned operation, never one to deliver: its doom precedes its settlement,
+                    // which the ledger's lock orders before this read (slice WS-A10.2's finding).
+                    if family.root.is_doomed() {
+                        return self.abandon_family(heap, process, scope, &family);
+                    }
                     return self.finish_family(heap, process, index, scope, &family, c_now);
                 }
                 None => return Step::Error(VmError::Layout("a join without its scope")),
@@ -1311,6 +1329,10 @@ impl Interpreter {
             }
         };
         drop(record);
+        // ADR-020 I.6, D.4 condition 5 (slice WS-A10.2): the member's grants return after the
+        // merge or the discard, before the outcome is recorded — a deferred return completing
+        // here (H.7) —, and its default allocation lease ends.
+        self.return_member_grants(heap, process, scope, position);
         if let Some(pid) = member_pid {
             self.end_default_of(pid);
         }
@@ -1394,6 +1416,8 @@ impl Interpreter {
         let member_object = self.member_object(heap, scope, position);
         self.discard_contribution(heap, &contribution.record, member_object);
         drop(contribution);
+        // F.6, I.6 (slice WS-A10.2): its grants return at its turn, after the discard.
+        self.return_member_grants(heap, process, scope, position);
         let entry = FailureEntry {
             minimal: MinimalFailure::new(Reason::ApplicationExhaustion, process.pid)
                 .with_flag(flags::DETAIL_OMITTED),
@@ -1452,6 +1476,8 @@ impl Interpreter {
         for (lease, words) in record.quota.charges() {
             self.ledger.refund_quota(lease, words);
         }
+        // ADR-020 H.5 (F-34.3-135; slice WS-A10.2): its temporary footprints die with it.
+        self.invalidate_temporaries(&record.temporaries);
         let name = record.checkpoint.name;
         if member_object.is_reference() && !name.is_null() {
             heap.set_slot(member_object, process_object::NAME, name);
@@ -1506,7 +1532,10 @@ impl Interpreter {
                 return Step::Parked(WaitReason::Scope(scope));
             }
         }
-        self.end_operation_plan(scope);
+        // I.6 (slice WS-A10.2): every grant of the abandoned operation — its own, and its
+        // members' — returns only now, every member having stopped and discarded its contribution,
+        // and before the retry; `#leaseReturned` after `#familyDoomed` and the discards.
+        self.return_operation_grants(heap, process, scope);
         if let Some(credits) = self.ledger.free_scope(scope) {
             self.authority.return_tag_credits(credits);
         }
@@ -1547,12 +1576,15 @@ impl Interpreter {
             if let Some(attempt) = process.attempt.as_deref_mut() {
                 attempt.operation = None;
             }
-            self.end_operation_plan(scope);
+            self.return_operation_grants(heap, process, scope);
             if let Some(credits) = self.ledger.free_scope(scope) {
                 self.authority.return_tag_credits(credits);
             }
             return self.retry_attempt_for(heap, process, RetryWait::None, Some(conflict));
         }
+        // I.6 (slice WS-A10.2): the operation's own grants return when it ends, before its
+        // outcome is delivered; its members' returned at their establishments.
+        self.return_operation_grants(heap, process, scope);
         self.world.remove_family(scope);
         if let Some(attempt) = process.attempt.as_deref_mut() {
             attempt.operation = None;

@@ -169,13 +169,16 @@ RuntimeDiagnostics class >> checkpointTrace [
 { #category : #structured }
 RuntimeDiagnostics class >> leases [
 	"Diagnostics of the live leases (spec §31, §4.16.7; ADR-018 K): an Array of read-only
-	records { kind. class. state. holderPid. depth. coverage }, one per live lease — kind
-	#exclusive, #readOnly or #allocation; class #ordinary; state #active, #returning or
-	#returned (a sequential lending's record between grants); depth the lease's distance from the
-	root of its lease tree; coverage #subtree, #range, #union, #fresh, #sharedStorage, or #none
-	without a live grant. Counts and pids only, never contents or another process's storage;
-	being diagnostics, it reports grants of every class (§4.16.7). A structured child's default
-	allocation lease has no lease record and is not listed (ADR-018 A9.1)."
+	records { kind. class. state. holderPid. depth. coverage. transaction }, one per live lease —
+	kind #exclusive, #readOnly or #allocation; class #ordinary, or #transactionLocal for a grant of
+	a plan admitted inside a transaction (ADR-020 I.8); state #active, #returning or #returned (a
+	sequential lending's record between grants); depth the lease's distance from the root of its
+	lease tree; coverage #subtree, #range, #union, #fresh, #sharedStorage, or #none without a live
+	grant; transaction the age of a transaction-local lease's transaction (the id of its first
+	attempt), nil for an ordinary one. Counts, pids and ids only, never contents or another
+	process's storage; being diagnostics, it reports grants of every class (§4.16.7), which the
+	ordinary inspection (OwnedRegion >> grants, SharedRegion >> grants) never does. A structured
+	child's default allocation lease has no lease record and is not listed (ADR-018 A9.1)."
 	<primitive: #leasesSnapshot>
 	self primitiveFailed
 ]

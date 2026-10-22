@@ -230,7 +230,6 @@ ConformanceRetryTest >> testConflictRecoveryAcrossALocalGrantIsSilent [
 	Neither transaction saw an exception inside or around it, neither was cancelled, both
 	completed, and the increment landed once. Written by WS-D6's round 1 (ADR-020 R.3); skips until
 	WS-F4.1 and WS-A10.2 (a plan's grants inside an attempt) have merged."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
 	control := SharedStorage managedSize: 1 initial: 0.
 	storage := control readWrite.
 	plan := BorrowRequest exclusiveEach: { control footprint }.

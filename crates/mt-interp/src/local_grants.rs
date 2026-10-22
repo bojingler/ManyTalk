@@ -179,6 +179,27 @@ pub fn retry_wait_for(conflict: LocalConflict) -> RetryWait {
     }
 }
 
+/// Records the verdict `decided` of a plan's validation over `requests` in the witness of the
+/// attempt `process` runs, when it is a closed child's (ADR-020 D.3: "a nested admission's plan
+/// checks and establishments"): one entry per request admitted, or the refused request's, each
+/// with the plan's decider ([`Interpreter::validate_borrows_recorded`]; a transactional admission's
+/// validation, slice WS-A10.2). Nothing for an outer attempt or outside one.
+pub fn record_plan_verdict(
+    process: &mut Process,
+    requests: &[GrantRequest],
+    decided: mt_authority::tm::Decided<Result<(), GrantRefusal>>,
+) {
+    if process
+        .attempt
+        .as_deref()
+        .is_some_and(|attempt| attempt.member.is_some())
+    {
+        for entry in plan_entries(requests, decided) {
+            record_verdict_of(process, entry);
+        }
+    }
+}
+
 /// The verdict entries of a plan's validation (ADR-020 D.3): one per request admitted — an
 /// establishment of its kind over its footprint —, or the refused request's with the refusal's
 /// category, each with the plan's decider.
@@ -362,9 +383,7 @@ impl Interpreter {
         requests: &mut [GrantRequest],
     ) -> Result<(), GrantRefusal> {
         let decided = self.validate_borrows(issuer, requests);
-        for entry in plan_entries(requests, decided) {
-            record_verdict_of(process, entry);
-        }
+        record_plan_verdict(process, requests, decided);
         decided.verdict
     }
 
@@ -387,6 +406,231 @@ impl Interpreter {
             .iter()
             .map(|&lease| self.return_lease_tree(lease))
             .sum()
+    }
+
+    /// **A member's grants at its establishment** (ADR-020 I.6, D.4 condition 5, H.7; §4.16.5:
+    /// "child failure or cancellation returns its grants after discarding its contribution";
+    /// §4.21.10; slice WS-A10.2): every lease position `position` of the transactional operation
+    /// `scope` holds — its borrows, its allocation leases with their temporary footprints, a
+    /// sequential lending's grant, a lease it returned explicitly, whose deferred return completes
+    /// here —, each with the leases delegated beneath it, descendant-first, returned by the
+    /// owner `owner` after the merge of a success or the discard of a failure or a cancellation
+    /// and before the outcome is recorded, through `return_lease`: the grant removed and a
+    /// storage's marks restored in the step, the processes waiting for it woken under the lock
+    /// that removes it. `#leaseReturned` is passed in the owner's name as the return begins
+    /// ([`pass_lease_returned`](Self::pass_lease_returned)), so it precedes whatever the woken
+    /// waiters do on every executor. Not at a candidate's completion, not at a re-execution: a
+    /// re-executed member runs under the plan accepted at admission (E.1). Allocation-free but
+    /// for the pass's bookkeeping. Answers how many leases returned.
+    pub(crate) fn return_member_grants(
+        &self,
+        heap: &Heap,
+        owner: &Process,
+        scope: mt_core::ScopeIdx,
+        position: u32,
+    ) -> usize {
+        let Some(pid) = self.ledger.invocation_pid(scope, position) else {
+            return 0;
+        };
+        if !self.holds_leases(pid) {
+            return 0;
+        }
+        self.pass_lease_returned(heap, owner);
+        self.return_all_of(pid)
+    }
+
+    /// **An operation's grants when it ends** (ADR-020 I.6; ADR-018 B.6, B.7; slice WS-A10.2) —
+    /// its own grants, a sequential lending's record and the leases of the positions that never
+    /// started or were abandoned (`Interpreter::end_operation_plan`) —, returned by its owner
+    /// `owner` before its outcome is delivered (C.6, H.4), or once every member of an abandoned
+    /// operation has stopped and discarded its contribution (E.3: "rollback restores authority
+    /// only after discarded executions can no longer use it"), `#leaseReturned` passed in the
+    /// owner's name as the return begins when anything is returned. Idempotent.
+    pub(crate) fn return_operation_grants(
+        &self,
+        heap: &Heap,
+        owner: &Process,
+        scope: mt_core::ScopeIdx,
+    ) {
+        if self.operation_holds_grants(scope) {
+            self.pass_lease_returned(heap, owner);
+        }
+        self.end_operation_plan(scope);
+    }
+
+    /// Whether the transactional operation `scope` or one of its positions still holds a lease
+    /// ([`return_operation_grants`](Self::return_operation_grants)).
+    fn operation_holds_grants(&self, scope: mt_core::ScopeIdx) -> bool {
+        let Some((own, stride, count)) = self.ledger.with_scope(scope, |r| {
+            (!r.operation_leases.is_empty(), r.lease_stride, r.count)
+        }) else {
+            return false;
+        };
+        let lending = self
+            .world
+            .with_sequential(scope, |lending| lending.lease)
+            .and_then(|lease| self.ledger.lease(lease))
+            .is_some_and(|info| info.state == mt_ledger::LeaseState::Active);
+        own || lending
+            || (stride > 0
+                && (0..count).any(|position| {
+                    self.ledger
+                        .invocation_pid(scope, position)
+                        .is_some_and(|pid| self.holds_leases(pid))
+                }))
+    }
+
+    /// **A sequential lending's grant inside a transaction** (ADR-020 H.5, I.5; §4.16.5's sixth
+    /// rule; §4.16.4: "the grant to each invocation has its own acceptance point"; D35, question
+    /// 5; slice WS-A10.2): the member at a position of a transactional operation that lends
+    /// sequentially installs its transaction-local grant at its start — its corpus entry's
+    /// `privateLeaseGranted`, inside its attempt, before `#leaseGranted` —, its materialisation
+    /// having granted the reused record again (`regrant_sequential_record`), so its context and its
+    /// `ChildAuthority` name the lease. Position *i* + 1 starts only once position *i* is
+    /// established and its grant returned (serial readiness, M6a), so the regrant meets no grant
+    /// of its own operation; it asks the pending counts (`AuthorityTables::pending_regrant`):
+    ///
+    /// - an **older transaction** waits for the footprint: the member's transaction is doomed
+    ///   (E.3) — `retry_attempt`, `RetryWait::Pending`: its outermost attempt rolls back,
+    ///   returning every grant of its families, and waits for the count, so no cycle closes;
+    /// - only **ordinary waiters** wait for it: the member waits until the count clears,
+    ///   registered among the count's waiters, its callback not begun — an ordinary waiter
+    ///   waits for nothing the holder's transaction holds, and no new waiter registers while no
+    ///   grant covers the footprint, so the count drains —; a release wakes it and the re-issued
+    ///   primitive asks again;
+    /// - otherwise the grant is installed — a storage's local mark set inside a world stop, a
+    ///   shared region's grant inside the round that flushes every cache (ADR-019 J.6) — and
+    ///   records the position it is held for (D.3).
+    ///
+    /// `None` to go on to `#leaseGranted`: nothing to install (no sequential lending, a grant
+    /// installed already — a re-executed member's, kept across its re-execution, E.1 —), or
+    /// installed now. `Some` answers the primitive: a doom's control step, or the park.
+    pub(crate) fn begin_sequential_grant(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+    ) -> Option<Result<PrimResult, VmError>> {
+        let (scope, position) = process.invocation?;
+        if !self.world.lends_sequentially(scope) {
+            return None;
+        }
+        let age = process.authority.family?;
+        let pid = Pid(process.pid);
+        let (lease, coverage, shared, region) = self.world.with_sequential(scope, |lending| {
+            (
+                lending.lease,
+                lending.request.coverage.clone(),
+                matches!(lending.request.coverage, Coverage::SharedCells { .. }),
+                lending.request.region,
+            )
+        })?;
+        let holds = self.ledger.lease(lease).is_some_and(|info| {
+            info.state == mt_ledger::LeaseState::Active
+                && info.holder == Holder::Invocation(scope, position)
+        });
+        if !holds || self.authority.read().grant(lease).is_some() {
+            return None;
+        }
+        let regrant = self.authority.read().pending_regrant(&coverage, age);
+        match regrant {
+            mt_authority::PendingRegrant::Proceed => {}
+            mt_authority::PendingRegrant::Doom(key) => {
+                return Some(Ok(PrimResult::Control(self.retry_attempt(
+                    heap,
+                    process,
+                    RetryWait::Pending { key },
+                ))));
+            }
+            mt_authority::PendingRegrant::Wait(key) => {
+                let queue = self.authority.write().register_pending_wait(key, pid, age);
+                if let Some(queue) = queue {
+                    SessionQueues::install(self, heap, process);
+                    return Some(Ok(PrimResult::Park(WaitReason::Access(queue))));
+                }
+                // The count cleared meanwhile: the grant is installed now.
+            }
+        }
+        let shared_region = region.is_some_and(|r| self.authority.is_shared_region(r));
+        let stop = if shared || shared_region {
+            Some(self.stop_world(heap, process))
+        } else {
+            None
+        };
+        let installed = self.world.with_sequential(scope, |lending| {
+            let installed = self.install_sequential(lending);
+            if installed.is_ok() {
+                let mut tables = self.authority.write();
+                tables.set_grant_position(lending.lease, scope, position);
+                if let Some(stop) = &stop {
+                    crate::primitives::set_storage_marks(
+                        &mut tables,
+                        stop,
+                        &lending.request,
+                        lending.lease,
+                    );
+                }
+            }
+            installed
+        })?;
+        if shared_region && installed.is_ok() {
+            self.flush_every_cache_in_round();
+        }
+        drop(stop);
+        process.authority.flush();
+        match installed {
+            Ok(()) => None,
+            // Another transaction's grant, or a count that holds the regrant back after all: an
+            // internal conflict, which dooms the member's transaction (I.4, I.5); anything else
+            // the admission secured cannot fail but the same way.
+            Err(refusal) => {
+                let wait = match refusal.local {
+                    Some(conflict) => retry_wait_for(conflict),
+                    None => RetryWait::None,
+                };
+                Some(Ok(PrimResult::Control(
+                    self.retry_attempt(heap, process, wait),
+                )))
+            }
+        }
+    }
+
+    /// Passes `#leaseReturned` in the name and frame of `process` (ADR-018 I; ADR-020 I.6, P):
+    /// a return by a family's owner — of a member's grants at its establishment, of an
+    /// operation's at its end or abandonment —, recorded and never held (`Scheduler::pass`, as a
+    /// settling holder's), since the owner is in the middle of its join step. A script error has
+    /// nowhere to go from there and is dropped, as a settlement drops one.
+    pub(crate) fn pass_lease_returned(&self, heap: &Heap, process: &Process) {
+        let name = self.process_name(heap, process);
+        let context = self.frame_context(heap, process);
+        let _ = self
+            .sched
+            .pass(Pid(process.pid), "leaseReturned", name.as_deref(), &context);
+    }
+
+    /// The leases a member at `position` of the transactional operation `scope` holds in its
+    /// `AuthorityContext` from its start (ADR-020 H.3, E.1; slice WS-A10.2): its position's by the
+    /// plan's stride, a sequential lending's grant while it holds it, and the operation's own —
+    /// what its materialisation gave it, and what a re-execution gives it again, a deferred return
+    /// of the discarded execution undone with it (H.7): `EntryCheckpoint` does not hold the
+    /// context's leases.
+    pub(crate) fn member_leases(&self, scope: mt_core::ScopeIdx, position: u32) -> Vec<LeaseIdx> {
+        let mut leases = Vec::new();
+        let operation = self.ledger.with_scope(scope, |r| {
+            let stride = r.lease_stride as usize;
+            let at = position as usize * stride;
+            leases.extend_from_slice(r.position_leases.get(at..at + stride).unwrap_or(&[]));
+            r.operation_leases.to_vec()
+        });
+        if let Some(lease) = self.world.with_sequential(scope, |lending| lending.lease)
+            && self.ledger.lease(lease).is_some_and(|info| {
+                info.state == mt_ledger::LeaseState::Active
+                    && info.holder == Holder::Invocation(scope, position)
+            })
+        {
+            leases.push(lease);
+        }
+        leases.extend(operation.unwrap_or_default());
+        leases
     }
 
     /// Registers `process`, which is about to wait for the return of the transaction-local grant

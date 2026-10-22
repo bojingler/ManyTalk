@@ -992,7 +992,7 @@ fn fork_blocks(
     requests.refresh(interp, roots);
     if !requests.is_empty()
         && let Err(refusal) =
-            plans::install_requests(interp, heap, process, &mut requests, &reservation)
+            plans::install_requests(interp, heap, process, &mut requests, &reservation, None)
     {
         // Nothing was installed; the allocation leases' credits went back with the refusal.
         drop(reservation);
@@ -2637,9 +2637,11 @@ fn refuse_plan_without_positions(
 
 /// The admission proper over the leaves rooted at `interp.scratch[mark..mark + leaves]`.
 ///
-/// **Inside an attempt** (`transactional`; ADR-020 H.2, B.5, C.1–C.2; slice WS-F4.1) the same
-/// compound acceptance with these differences: a plan that would install grants is refused before
-/// any effect — its transaction-local grants are WS-A10.2's —; the members' `Process` objects are
+/// **Inside an attempt** (`transactional`; ADR-020 H.2, B.5, C.1–C.2; slices WS-F4.1, WS-A10.2)
+/// the same compound acceptance with these differences: the plan's requests are transaction-local
+/// grants of the transaction, held by the invocations (`plans`' module documentation), a closed
+/// child's validation recorded in its witness and each per-position grant's position recorded
+/// after the acceptance (`plans::hold_for_positions`); the members' `Process` objects are
 /// allocated by the owner beside the input snapshot, the result Array and the minimal failure, in
 /// the parent attempt's chunks; the parent's redo buffer and read set are frozen into the family
 /// before the acceptance (a failed freeze establishes nothing); after it the record is made
@@ -2677,29 +2679,21 @@ fn admit_positions(
     if plans::has_requests(interp, heap, call.arg(process, plan_arg)) {
         interp.intern_handle_symbols(heap, process)?;
     }
-    let mut requests = match plans::resolve_requests(
+    // ADR-020 H.2, I, D.3 (slice WS-A10.2): inside an attempt the plan's requests become
+    // transaction-local grants of the transaction, held by the invocations, and a closed child's
+    // admission records the plan's verdict in its witness.
+    let plan = call.arg(process, plan_arg);
+    let mut requests = match plans::resolve_requests_of(
         interp,
         heap,
-        &process.authority,
-        call.arg(process, plan_arg),
+        process,
+        plan,
         BorrowAssignment::Collection(count),
         |i| Pid(base.0 + u64::from(i)),
     ) {
         Ok(requests) => requests,
         Err(refusal) => return plans::signal_refusal(interp, heap, process, call, refusal),
     };
-    // ADR-020 H.2, I (slice WS-F4.1): inside an attempt a plan's requests become
-    // transaction-local grants, which arrive with WS-A10.2; until then such a plan is refused
-    // before any effect. A plan of snapshots only, or `AllocationRequest private`, installs none.
-    if transactional && !requests.is_empty() {
-        return interp.signal_from_primitive(
-            heap,
-            process,
-            call,
-            global_names::TRANSACTION_EFFECT_ERROR,
-            "a plan that lends footprints or issues allocation leases to the invocations of a parallel collection or reduction inside a transaction: its transaction-local grants arrive with slice WS-A10.2 (ADR-020 H.2, I)",
-        );
-    }
     // The positions' default allocation lease (§4.3, §4.21.2; ADR-018 A9.1): the invoker's
     // selected allocation domain, validated with the plan's requests before any effect; one
     // group for the whole operation, ended with its plan.
@@ -2996,11 +2990,19 @@ fn admit_positions(
     // its pid block.
     requests.refresh(interp, roots);
     if !requests.is_empty() {
-        if let Err(refusal) =
-            plans::install_requests(interp, heap, process, &mut requests, &reservation)
-        {
+        if let Err(refusal) = plans::install_requests(
+            interp,
+            heap,
+            process,
+            &mut requests,
+            &reservation,
+            frozen.as_ref(),
+        ) {
             drop(reservation);
             interp.authority.return_tag_credits(count);
+            if let Some(frozen) = &frozen {
+                plans::thaw_view(process, frozen);
+            }
             return plans::signal_refusal(interp, heap, process, call, refusal.into());
         }
         let indices = reservation.lease_indices();
@@ -3067,6 +3069,8 @@ fn admit_positions(
     if let Some(frozen) = frozen {
         ledger.make_transactional(scope, processes);
         interp.found_family(process, scope, count, frozen);
+        // ADR-020 D.3 (slice WS-A10.2): each per-position grant knows its position.
+        plans::hold_for_positions(interp, scope, &requests, &lease_indices);
     }
     if let Some(lease) = child_default.lease() {
         interp.begin_default_group(lease, 1);
@@ -3411,7 +3415,11 @@ impl Interpreter {
                     )
                 })
                 .unwrap_or((false, false));
-            let stop = if shared || region {
+            // ADR-020 H.5, I.5 (slice WS-A10.2): a transactional operation's member installs its
+            // transaction-local grant itself at its start, where a pending count dooms or holds
+            // it (`Interpreter::begin_sequential_grant`): here only the reused record is granted
+            // again, so that its context and its `ChildAuthority` name the lease.
+            let stop = if (shared || region) && !transactional {
                 let mut roots: [&mut dyn Roots; 3] = [&mut *creator, &mut *child, &mut *self];
                 Some(heap.stop_world(&mut roots))
             } else {
@@ -3419,8 +3427,12 @@ impl Interpreter {
             };
             let granted = self.world.with_sequential(scope, |lending| {
                 let kind = lending.request.kind;
-                let granted =
-                    self.grant_sequential(lending, Holder::Invocation(scope, position), pid);
+                let holder = Holder::Invocation(scope, position);
+                let granted = if transactional {
+                    self.regrant_sequential_record(lending, holder, pid)
+                } else {
+                    self.grant_sequential(lending, holder, pid)
+                };
                 if let (Ok(lease), Some(stop), Coverage::SharedCells { storage }) =
                     (&granted, &stop, &lending.request.coverage)
                 {
@@ -3433,7 +3445,7 @@ impl Interpreter {
                 }
                 granted.map(|lease| (lease, kind))
             });
-            if region && matches!(granted, Some(Ok(_))) {
+            if region && !transactional && matches!(granted, Some(Ok(_))) {
                 self.flush_every_cache_in_round();
                 creator.authority.flush();
             }

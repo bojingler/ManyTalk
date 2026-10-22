@@ -8,7 +8,10 @@ return gives the authority back, after every lease issued beneath me has returne
 wait the child's cancellation cannot abandon, §4.16.1); a second return is a no-op. Return is
 also mandatory: when my holder settles, whatever its end, every lease it still holds returns
 before its outcome becomes visible (§4.16.2, §10.3). isReturned answers whether I have, footprint
-what I cover.
+what I cover. A plan admitted inside a transaction grants transaction-locally (ADR-020 H.2): my
+exclusion is then real for everyone else — another execution of the transaction meets
+OwnershipError, an external one waits —, and I return at my holder's establishment, by its owner,
+not at its settlement (I.6).
 
 I am runtime-protected (mt_core::layout::borrow_lease) and holder-bound: only my designated
 execution may use me (§7.5, OwnershipError), and no boundary passes me. A lease of a sequential
@@ -28,7 +31,12 @@ BorrowLease class >> new [
 { #category : #returning }
 BorrowLease >> return [
 	"Return the borrowed authority once every lease issued beneath it has returned (§4.16.1);
-	the holder only. A second return is a no-op."
+	the holder only. A second return is a no-op. Inside a transaction the holder's return of a
+	transaction-local lease — a member's, granted by a plan admitted there — is deferred (ADR-020
+	H.7; D35, question 9): it begins at once, the lease leaving the member's authority and reading
+	as returned, and completes at the member's establishment, the exclusion standing until then;
+	a re-execution undoes it. An ordinary lease's return inside a transaction is
+	TransactionEffectError before effect (ADR-019 H.3)."
 	<primitive: #leaseReturn>
 	^ OwnershipError signal: 'a lease is returned by its holder only'
 ]

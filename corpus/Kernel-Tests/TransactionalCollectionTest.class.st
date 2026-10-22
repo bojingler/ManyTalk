@@ -18,8 +18,8 @@ re-executes itself, is doomed or is discarded with an atomicNested: layer open (
 paths, with WS-F4.1), which MANYTALK_GC_STRESS holds to leaving nothing behind; the three legs of
 E.5 — a failure with an accepted cancellation handled and committed with no second cancellation,
 an acceptance re-armed by a forced retry, and a failure with the cancellation handled and then an
-abort by another exception, the request delivered after it —; and the refusals that stay: a plan
-whose grants are transaction-local (WS-A10.2's). The callbacks are class-side methods, so that no
+abort by another exception, the request delivered after it —; and a plan that lends, whose grants
+are transaction-local (WS-A10.2's). The callbacks are class-side methods, so that no
 block sent to a boundary operation captures the test case; a scripted transaction runs in a task
 named after its role, so that the test process stays free to write and release."
 Class {
@@ -590,20 +590,26 @@ TransactionalCollectionTest >> testARequestHandledThenAbortedIsDeliveredAfterThe
 	self assert: nil equals: (out at: 1)
 ]
 
-{ #category : #'tests - refusals' }
-TransactionalCollectionTest >> testAPlanThatLendsIsRefusedUntilItsGrantsArrive [
-	"ADR-020 H.2, I (slice WS-F4.1): inside a transaction a plan's requests become
-	transaction-local grants, which arrive with WS-A10.2 — until then such a plan is refused
-	before any effect, naming the slice —, while a plan of snapshots only is admitted."
+{ #category : #'tests - grants' }
+TransactionalCollectionTest >> testAPlanThatLendsGrantsTransactionLocally [
+	"ADR-020 H.2, I.1, I.6, I.8 (slices WS-F4.1, WS-A10.2): inside a transaction a plan's requests
+	become transaction-local grants of the transaction, held by the invocations — once refused
+	until WS-A10.2 —: a member reads the lent footprint under its read-only grant, which the
+	diagnostics list with the class #transactionLocal and the transaction's age while it lives; a
+	plan of snapshots only is admitted as before; and every grant has returned when the operation
+	ends, before its outcome is delivered."
 	| region data footprint answers |
 	region := OwnedRegion create.
-	data := region allocateDuring: [ Array new: 2 ].
+	data := region allocateDuring: [ Array with: 7 with: 8 ].
 	footprint := region registerRangeOf: data from: 1 length: 2.
 	answers := Transaction atomic: [ | var count |
 		count := 0.
-		{ [ #(1) parallelCollect: [ :i | i ] under: (BorrowRequest readOnly: footprint) ]
-			on: TransactionEffectError do: [ :e | e return: e messageText ].
-		  #(1 2) parallelCollect: [ :i | count := count + i. count ] under: #(count) } ].
-	self assert: ((answers at: 1) includesSubstring: 'WS-A10.2').
-	self assert: #(1 2) equals: (answers at: 2) asArray
+		{ (#(1 2) parallelCollect: [ :i |
+				(data at: i) + (RuntimeDiagnostics leases count: [ :row | (row at: 2) == #transactionLocal and: [ (row at: 7) isInteger ] ]) ]
+				under: (BorrowRequest readOnly: footprint)) asArray.
+		  (#(1 2) parallelCollect: [ :i | count := count + i. count ] under: #(count)) asArray.
+		  RuntimeDiagnostics leases count: [ :row | (row at: 2) == #transactionLocal ] } ].
+	self assert: #(8 9) equals: (answers at: 1).
+	self assert: #(1 2) equals: (answers at: 2).
+	self assert: 0 equals: (answers at: 3)
 ]

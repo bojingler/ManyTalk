@@ -89,7 +89,6 @@ ConformanceIllustrativeOutcomeTest >> testTheIllustrativeOutcomeWhenTheTransacti
 	waits: the member sees it parked on #access. (4) A's retry settles the member and returns the
 	grant before B proceeds: #familyDoomed and #leaseReturned before B's write. (5) B then writes:
 	the cell holds B's value, which the retried member reads, and A commits."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
 	results := self illustrativeOrder: #illustrativeOutcomeRetry tag: 'R01a' aborting: false.
 	self assert: { #committed. #ok. #b. { #ok } } equals: results.
 	self assert: #(#'memberSawR01a #before' #'memberSawR01a #b') equals: (self notesBeginningWith: 'memberSawR01a ').
@@ -106,7 +105,6 @@ ConformanceIllustrativeOutcomeTest >> testTheIllustrativeOutcomeWhenTheTransacti
 	borrow and write, A aborting — its member fails while B waits. (1) to (3) as in the retry; (4)
 	A's abort settles the member — its failure established, its grant returned — before B proceeds;
 	(5) B then writes, with no OwnershipError, and A's transaction is aborted."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
 	results := self illustrativeOrder: #illustrativeOutcomeAbort tag: 'R01b' aborting: true.
 	self assert: { #aborted. #ok. #b. { #ok } } equals: results.
 	self assert: #(#'memberSawR01b #before') equals: (self notesBeginningWith: 'memberSawR01b ').
@@ -118,7 +116,7 @@ ConformanceIllustrativeOutcomeTest >> testTheIllustrativeOutcomeWhenTheTransacti
 { #category : #tests }
 ConformanceIllustrativeOutcomeTest >> testARetrySettlesChildrenBeforeRestoringAuthority [
 	<conforms: 'F-34.3-025'>
-	| control storage trigger plan log script var answers |
+	| control storage trigger plan log script var answers performing |
 	"§34.3 'transaction retry settling children before restoring borrowed authority', order
 	retrySettlesChildrenFirst (§16.5 'Internal conflict recovery: 1. Stops affected descendants';
 	§4.16.5 'parent retry first stops affected children and returns their grants'; 'rollback
@@ -126,9 +124,10 @@ ConformanceIllustrativeOutcomeTest >> testARetrySettlesChildrenBeforeRestoringAu
 	I.6): a member holds an exclusive transaction-local grant of the storage and writes it
 	tentatively; an ordinary writer waits; the trigger forces a retry. #familyDoomed, the member's
 	discard — its write never reaches the cell — and #leaseReturned precede the writer's write,
-	which precedes the retried operation's grant (#collectionAdmitted): the retried member reads
+	which — its performing #awaitBeforeAccess, right before it — precedes the retried operation's
+	grant (#collectionAdmitted; the writer's registration in the storage's pending count holds the
+	retried admission back until its access has its verdict, ADR-020 I.5): the retried member reads
 	the writer's value, then writes its own, which the commit publishes."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
 	ConformanceTransactionLocalCase named: 'manager025'.
 	control := SharedStorage managedSize: 1 initial: #before.
 	storage := control readWrite.
@@ -160,5 +159,6 @@ ConformanceIllustrativeOutcomeTest >> testARetrySettlesChildrenBeforeRestoringAu
 	self assert: #(#'memberSaw025 #before' #'memberSaw025 #writer') equals: (self notesBeginningWith: 'memberSaw025 ').
 	self assertPassOf: #familyDoomed occurrence: 1 before: #leaseReturned occurrence: 1.
 	self assertPassOf: #leaseReturned occurrence: 1 before: #writerWrote025 occurrence: 1.
-	self assertPassOf: #writerWrote025 occurrence: 1 before: #collectionAdmitted occurrence: 2
+	performing := self lastIndexOf: #awaitBeforeAccess before: (self indexOf: #writerWrote025 occurrence: 1).
+	self assert: (performing > 0 and: [ performing < (self indexOf: #collectionAdmitted occurrence: 2) ])
 ]

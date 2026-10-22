@@ -18,9 +18,13 @@ docs/conformance.md 'Stage 6 plan'); it declares no test of its own. Its pattern
   attempt runs and neither of which is rolled back; a retried member, whose writer has finished,
   stops waiting at the writer's note.
 - Orders are read from the trace (indexOf:occurrence:, lastIndexOf:before:): the owner's
-  #childEstablished and the grants' #leaseReturned before the writer's performing pass of
-  #sharedWriteBeforeAcceptance — its last pass before its note, the earlier one being the access
-  that waited (ADR-019 P) —, the retried operation's #collectionAdmitted after the write.
+  #childEstablished and the grants' #leaseReturned — passed by the owner as it returns them
+  (ADR-020 I.6) — before the writer's performing pass of #awaitBeforeAccess, its last pass
+  before its note: a plain at:put: that a transaction-local grant suspends waits transparently in
+  the storage's queue, with the waiting forms' checkpoints — #awaitParked as it parks,
+  #awaitBeforeAccess once it has revalidated, right before its write (ADR-019 F.3, I.2, P; it
+  does not pass #sharedWriteBeforeAcceptance then, WS-A9.2's notes) —; the retried operation's
+  #collectionAdmitted after that performing pass.
 - The trigger, which dooms the family while it lives (R.5): the parent reads it before the
   operation; a script holds the member after a read while the driver writes it; released, the
   member reads it, its version above the member's read version, so the extension finds the

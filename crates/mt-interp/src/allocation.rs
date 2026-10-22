@@ -37,14 +37,15 @@
 //! belong to operations refused inside an attempt (`Forbidden` or `Staged`) and run only outside
 //! one.
 
+use mt_authority::tm::{Decider, VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
 use mt_authority::{
-    AllocationGrantRequest, AllocationRefusal, AuthorityContext, FreshHolder, GrantRefusal,
-    GrantRequest, Resolution, Selection, TagSpaceExhausted, validate_store,
+    AllocationGrantRequest, AllocationRefusal, AuthorityContext, FootprintId, FreshHolder,
+    GrantRefusal, GrantRequest, Resolution, Selection, TagSpaceExhausted, validate_store,
 };
 use mt_core::layout::{allocation_lease as al, well_known_classes};
 use mt_core::{LeaseIdx, Oop, Pid, Tag};
 use mt_heap::{AllocRequest, Heap};
-use mt_ledger::{GrantClass, Holder, Issuer, LeaseInit, LeaseKind, Reservation};
+use mt_ledger::{Holder, Issuer, LeaseInit, LeaseKind, Reservation};
 use mt_process::Process;
 
 use crate::primitives::GrantSet;
@@ -177,7 +178,8 @@ impl Interpreter {
                 reservation,
                 LeaseInit {
                     kind: LeaseKind::Allocation,
-                    class: GrantClass::Ordinary,
+                    // ADR-020 H.2: transaction-local for a plan admitted inside a transaction.
+                    class: request.class,
                     holder: holder(i),
                     holder_pid: request.holder,
                     issuer: issued_by,
@@ -777,6 +779,22 @@ impl Interpreter {
         Ok(object)
     }
 
+    /// Invalidates the temporary footprints `ids` a discarded attempt or layer established (ADR-020
+    /// H.5; F-34.3-135; §4.23.8: "child or parent rollback invalidates affected temporary
+    /// descriptors"; slice WS-A10.2): a family member's re-execution or abandonment, an
+    /// `atomicNested:` layer's discard. Their records are freed, their ids answer invalid from
+    /// then on and their issuing lease's return finds them gone. One write lock of the tables
+    /// while there are any; allocation-free (a discard's `NoAllocZone`).
+    pub(crate) fn invalidate_temporaries(&self, ids: &[FootprintId]) {
+        if ids.is_empty() {
+            return;
+        }
+        let mut tables = self.authority.write();
+        for &id in ids {
+            tables.forget_temporary(id);
+        }
+    }
+
     /// Gives `process` its reserved `ResourceExhausted` when it holds none (ADR-018 C.6,
     /// §27.6.5): allocated in its home region, before it can need it.
     pub fn reserve_exhaustion(
@@ -992,6 +1010,20 @@ pub(crate) fn temporary_footprints(
         hash,
         &spans,
     );
+    // ADR-020 D.3 (slice WS-A10.2): a lease operation's verdict, decided by the member's own
+    // authority, enters a closed child's witness.
+    crate::local_grants::record_verdict_of(
+        process,
+        VerdictEntry {
+            subject: VerdictSubject::Tag(tag),
+            op: VerdictOp::Lease,
+            verdict: match checked {
+                Ok(_) => VerdictOutcome::Admitted,
+                Err(category) => VerdictOutcome::Refused(category),
+            },
+            decider: Decider::Own,
+        },
+    );
     if let Err(category) = checked {
         let reason = match category {
             C::InvalidFootprint => {
@@ -1076,6 +1108,12 @@ pub(crate) fn temporary_footprints(
             );
         }
     };
+    // ADR-020 H.5 (F-34.3-135; slice WS-A10.2): inside a member's attempt the footprints are
+    // attempt-local bookkeeping, invalidated at the discard of the attempt or layer that
+    // established them (`Interpreter::invalidate_temporaries`) as well as at their lease's return.
+    if let Some(attempt) = process.attempt.as_deref_mut() {
+        attempt.temporaries.extend_from_slice(&ids);
+    }
     // The hidden `LEASE` slot names the issuer: the packed lease index, or the holder's pid
     // negated for a default allocation lease (A9.4).
     let packed = small(match issuer {

@@ -50,25 +50,62 @@ ConformanceLocalGrantTest class >> delegatingMember: aFootprint reading: aRefere
 
 { #category : #tasks }
 ConformanceLocalGrantTest class >> allocateInto: aDescriptor tag: aString log: aLog [
-	"F-34.3-084's transaction, in a task — role 'parent<aString>' — that holds the shared region but
-	does not manage it: one member holds an allocation lease into the region (AllocationRequest
-	into:named: of the region's descriptor), allocates a node under it, notes
-	#memberAllocated<aString>, waits until the manager is parked on its borrow's establishment —
-	any wait but a script's hold — and notes the kind of that wait. The task logs the
+	"F-34.3-084's first construction (WS-D6.1's), in a task — role 'parent<aString>' — that holds
+	the shared region but does not manage it: inside its transaction one member would hold an
+	allocation lease into the region (AllocationRequest into:named: of the region's descriptor),
+	allocate a node under it and note #memberAllocated<aString>. The plan is refused at the
+	operation's admission, before any member starts: a shared region is no eligible destination
+	(§4.21.2) — OwnershipError, at once and before effect. The transaction handles the refusal,
+	notes #refused<aString>, waits for the manager's borrow (#managerLent<aString>) and commits,
+	unaffected. The task logs the refusal's class name, whether its reason is §4.21.2's, and the
 	transaction's answer."
 	| outcome |
 	ConformanceTransactionLocalCase named: 'parent' , aString.
 	outcome := Transaction atomic: [
-		#(1)
-			parallelDo: [ :i :authority |
-				(authority allocationNamed: #growth) allocateDuring: [ Array new: 4 ].
-				ConformanceTransactionLocalCase note: 'memberAllocated' , aString.
-				ConformanceTransactionLocalCase note: 'managerWaits' , aString , ' ' ,
-					(ConformanceTransactionLocalCase awaitWaitOf: 'manager' , aString except: #checkpoint) printString ]
-			under: (AllocationRequest into: aDescriptor named: #growth).
-		#committed ].
-	ConformanceTransactionLocalCase logEntry: outcome in: aLog.
-	^ outcome
+		| refusal |
+		refusal := [
+			#(1)
+				parallelDo: [ :i :authority |
+					(authority allocationNamed: #growth) allocateDuring: [ Array new: 4 ].
+					ConformanceTransactionLocalCase note: 'memberAllocated' , aString ]
+				under: (AllocationRequest into: aDescriptor named: #growth).
+			#(#none false) ]
+				on: OwnershipError
+				do: [ :e | e return: { e class name asSymbol. e messageText includesSubstring: '4.21.2' } ].
+		ConformanceTransactionLocalCase note: 'refused' , aString.
+		Checkpoint await: ('managerLent' , aString) asSymbol.
+		refusal , #(#committed) ].
+	outcome do: [ :each | ConformanceTransactionLocalCase logEntry: each in: aLog ].
+	^ outcome last
+]
+
+{ #category : #tasks }
+ConformanceLocalGrantTest class >> borrowFootprint: aFootprint holding: aReference tag: aString log: aLog [
+	"F-34.3-084's second construction (R.1's), in a task — role 'outside<aString>' — outside any
+	transaction. It lawfully holds aReference, a read-write SharedReference to the storage, whose
+	manager is the test process — the transaction's process —, and aFootprint, the storage's
+	footprint (a description, which grants nothing, §4.11.2). Once a member holds its
+	transaction-local exclusive grant of the storage (#memberHolds<aString>) the task asks for an
+	ordinary TaskScope fork under BorrowRequest exclusive: aFootprint. The establishment is refused
+	at the fork: send, at once, before any effect and without waiting: only the owner of a
+	footprint, a lease holder or a shared storage's manager may issue a borrow (§4.15.2), so the
+	outside execution may not issue this one, whatever the transaction-local grant. The task logs
+	the refusal's class name, whether its reason is the issuer's authority, and whether it names a
+	transaction-local grant, then notes #outsideRefused<aString>; it answers whether it held no
+	reference."
+	| answer |
+	ConformanceTransactionLocalCase named: 'outside' , aString.
+	ConformanceTransactionLocalCase awaitNote: ('memberHolds' , aString) asSymbol.
+	answer := TaskScope run: [ :scope |
+		[ scope
+				fork: [ ConformanceTransactionLocalCase note: 'outsideForkRan' , aString ]
+				under: (BorrowRequest exclusive: aFootprint).
+		  #(#none false false) ]
+			on: OwnershipError, BorrowConflict
+			do: [ :e | e return: { e class name asSymbol. e messageText includesSubstring: 'can lend it'. e messageText includesSubstring: 'transaction-local' } ] ].
+	answer do: [ :each | ConformanceTransactionLocalCase logEntry: each in: aLog ].
+	ConformanceTransactionLocalCase note: 'outsideRefused' , aString.
+	^ aReference isNil
 ]
 
 { #category : #tasks }
@@ -140,11 +177,11 @@ ConformanceLocalGrantTest >> testAReadOnlyLocalGrantDelaysAnOrdinaryWrite [
 	behavior', §4.15.6, §4.11.6; ADR-020 I.1, I.4, I.6): inside the manager's transaction a member
 	holds a read-only transaction-local grant of a SharedStorage. An ordinary writer's at:put: waits
 	— parked on #access — without OwnershipError; while it waits the member still reads the value
-	from before the write; the write lands after the member's establishment returned the grant
-	(#childEstablished, #leaseReturned, then the writer's performing #sharedWriteBeforeAcceptance).
-	An explicit return of the grant by the member would change nothing: it would complete only at
+	from before the write; the write lands after the member's establishment and the operation's
+	end returned the grant (#childEstablished, #leaseReturned, then the writer's performing
+	#awaitBeforeAccess: the transparent wait's arrival before its write, ADR-019 P). An explicit
+	return of the grant by the member would change nothing: it would complete only at
 	the member's establishment (D35, question 9; ADR-020 H.7)."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
 	ConformanceTransactionLocalCase named: 'manager080'.
 	control := SharedStorage managedSize: 1 initial: #before.
 	storage := control readWrite.
@@ -167,22 +204,23 @@ ConformanceLocalGrantTest >> testAReadOnlyLocalGrantDelaysAnOrdinaryWrite [
 	self assertPassOf: #childEstablished occurrence: 1 before: #writerWrote080 occurrence: 1.
 	self assertPassOf: #leaseReturned occurrence: 1 before: #writerWrote080 occurrence: 1.
 	self assert: (self indexOf: #leaseReturned occurrence: 1)
-		< (self lastIndexOf: #sharedWriteBeforeAcceptance before: (self indexOf: #writerWrote080 occurrence: 1))
+		< (self lastIndexOf: #awaitBeforeAccess before: (self indexOf: #writerWrote080 occurrence: 1))
 ]
 
 { #category : #tests }
 ConformanceLocalGrantTest >> testADelayedWriteLandsAcrossARetry [
 	<conforms: 'F-34.3-081'>
-	| control storage trigger plan log script var answers |
+	| control storage trigger plan log script var answers performing |
 	"§34.3 'the same scenario followed by transaction retry', order delayedWriteAcrossRetry
 	(§4.16.5 'parent retry first stops affected children and returns their grants', §4.16.6
 	'Preservation of the grant'; ADR-020 E.3, I.5, I.6; R.5's trigger): while the writer waits, the
 	driver writes the trigger the parent read and the member, released, reads it: the transaction
 	is doomed (#familyDoomed, detected by the member). The member is stopped and the grant returned
-	(#leaseReturned) before the write lands; the write lands before the retried operation's grant
-	(its #collectionAdmitted), so the retried member reads the written value. The writer met no
-	OwnershipError."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
+	(#leaseReturned) before the write lands; the write — its performing #awaitBeforeAccess, right
+	before it — lands before the retried operation's grant (its #collectionAdmitted): the writer's
+	registration in the storage's pending count holds the retried admission back until the
+	writer's re-executed access has its verdict (ADR-020 I.5), so the retried member reads the
+	written value. The writer met no OwnershipError."
 	ConformanceTransactionLocalCase named: 'manager081'.
 	control := SharedStorage managedSize: 1 initial: #before.
 	storage := control readWrite.
@@ -212,7 +250,8 @@ ConformanceLocalGrantTest >> testADelayedWriteLandsAcrossARetry [
 	self assert: #(#'memberSaw081 #before' #'memberSaw081 #after') equals: (self notesBeginningWith: 'memberSaw081 ').
 	self assertPassOf: #familyDoomed occurrence: 1 before: #leaseReturned occurrence: 1.
 	self assertPassOf: #leaseReturned occurrence: 1 before: #writerWrote081 occurrence: 1.
-	self assertPassOf: #writerWrote081 occurrence: 1 before: #collectionAdmitted occurrence: 2
+	performing := self lastIndexOf: #awaitBeforeAccess before: (self indexOf: #writerWrote081 occurrence: 1).
+	self assert: (performing > 0 and: [ performing < (self indexOf: #collectionAdmitted occurrence: 2) ])
 ]
 
 { #category : #tests }
@@ -225,7 +264,6 @@ ConformanceLocalGrantTest >> testADelayedWriteLandsAfterAnAbort [
 	settled'; ADR-020 I.6): while the writer waits, the member fails; the failure, unhandled,
 	aborts the transaction (#atomicRolledBack). The member is settled — its failure established,
 	its grant returned — before the write lands, and the writer met no OwnershipError."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
 	ConformanceTransactionLocalCase named: 'manager082'.
 	control := SharedStorage managedSize: 1 initial: #before.
 	storage := control readWrite.
@@ -261,21 +299,27 @@ ConformanceLocalGrantTest >> testAWriteWaitsForTheDelegatesToSettle [
 	longer access the returned grant', order writeAfterDescendantsSettle (§4.16.1 'Settles
 	authorized descendants still using delegated authority', §4.16.6; ADR-020 H.6, I.6): the member
 	holds an exclusive transaction-local grant with read-only delegation and lends the footprint
-	to two nested members of its own. The writer waits; both nested members read the value from
-	before the write while it waits. The write proceeds only after the nested members and the member
-	have settled: the three #childEstablished and their #leaseReturned come before the writer's
-	performing #sharedWriteBeforeAcceptance. A return the member made explicitly would complete only
-	at its establishment (D35, question 9)."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
+	to two nested members of its own. The writer begins once the member's nested operation is
+	admitted (#collectionAdmitted in the member's name), so that the delegated read-only grants are
+	live before it waits: a transaction-local establishment over a footprint an ordinary waiter
+	waits for would be an internal conflict that dooms the member's transaction (ADR-020 I.5). The
+	writer waits; both nested members read the value from before the write while it waits. The write proceeds only after the nested members and the member
+	have settled: the nested members' two #childEstablished, the member's completion (the third
+	#childCompleted) and the return of its grant (#leaseReturned, which its owner passes as it
+	returns it at the member's establishment, ADR-020 I.6) come before the writer's performing
+	#awaitBeforeAccess, and the member's #childEstablished — the owner's arrival after that
+	return, the step's last effect (P), which the woken writer may overtake under the parallel
+	executor — follows. A return the member made explicitly would complete only at its
+	establishment (D35, question 9)."
 	ConformanceTransactionLocalCase named: 'manager083'.
 	control := SharedStorage managedSize: 1 initial: #before.
 	storage := control readWrite.
 	footprint := control footprint.
 	log := self newLog.
 	script := ScheduleScript named: #writeAfterDescendantsSettle.
-	script checkpoint: #memberHolds083 for: 'member083' occurrence: 1.
+	script checkpoint: #collectionAdmitted for: 'member083' occurrence: 1.
 	script checkpoint: #writerBegins083 for: 'writer083'.
-	script order: #memberHolds083 before: #writerBegins083.
+	script order: #collectionAdmitted before: #writerBegins083.
 	self runSchedule: script during: [
 		| writer |
 		writer := Task execute: [ ConformanceTransactionLocalCase write: #after into: storage tag: '083' log: log ].
@@ -288,36 +332,51 @@ ConformanceLocalGrantTest >> testAWriteWaitsForTheDelegatesToSettle [
 	self assert: #after equals: (storage at: 1).
 	self assert: #(#'nestedSaw083 true #before' #'nestedSaw083 true #before') equals: (self notesBeginningWith: 'nestedSaw083 ').
 	wrote := self indexOf: #writerWrote083 occurrence: 1.
-	performing := self lastIndexOf: #sharedWriteBeforeAcceptance before: wrote.
+	performing := self lastIndexOf: #awaitBeforeAccess before: wrote.
 	self assert: 3 equals: (self arrivalsAt: #childEstablished).
-	self assert: (self indexOf: #childEstablished occurrence: 3) < performing.
-	self assert: (self lastIndexOf: #leaseReturned before: performing) > (self indexOf: #childEstablished occurrence: 2)
+	self assert: (self indexOf: #childEstablished occurrence: 2) < performing.
+	self assert: (self indexOf: #childCompleted occurrence: 3) < performing.
+	self assert: (self lastIndexOf: #leaseReturned before: performing) > (self indexOf: #childCompleted occurrence: 3)
 ]
 
 { #category : #tests }
 ConformanceLocalGrantTest >> testAnExternalBorrowCoordinates [
 	<conforms: 'F-34.3-084'>
-	| shared descriptor log script var fault |
+	| shared descriptor log script var fault control storage footprint outsideLog outside answers |
 	"§34.3 'an external borrow-establishment operation coordinating rather than receiving
 	BorrowConflict solely because of a transaction-local grant', order externalBorrowCoordinates
-	(§4.16.6 'Covered operations: establishment of another borrow'; §4.21.6, §4.21.10; ADR-020
-	H.5, I.4): the shared region's manager — the test process — and a task that holds the region
-	but does not manage it. Inside the task's transaction a member holds an allocation lease into
-	the region and allocates under it: its fresh storage is the one transaction-local exclusion an
-	external execution can meet alone (the plan's stance in docs/conformance.md). Outside any
-	transaction the manager then establishes an ordinary read-only borrow of the whole region for a
-	fork of its own, which would forbid the member's growth: the establishment waits — the member
-	sees the manager parked — instead of failing with BorrowConflict, and the fork is accepted and
-	runs after the member's establishment returned the lease."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
+	(§4.16.6 'Covered operations: establishment of another borrow'; ADR-020 R.2). Neither of the
+	row's constructions is authorized, so the owner decided (2026-10-22): 'resume with F-34.3-084
+	and 105 unchanged, but conduct on the assertion that they must result in an error'. Each
+	construction is kept and results in the refusal the specification gives at the first step it
+	does not authorize — signalled at once and before effect, never a wait or a coordination, the
+	transaction and its members unaffected —, for its independent reason, not the
+	transaction-local grant.
+
+	WS-D6.1's construction: inside the transaction of a task that holds a shared region but does
+	not manage it, a member's AllocationRequest into: the region. A shared region is no eligible
+	destination (§4.21.2: 'Shared regions, transfer escrow, and runtime-protected regions are not
+	eligible under this protocol'): the admission is refused with OwnershipError naming §4.21.2,
+	no member starts, nothing is allocated, the transaction handles it and commits; and nothing
+	then excludes the manager's read-only whole-region borrow for a fork of its own, accepted at
+	once while the task's transaction is still open.
+
+	R.1's construction: while a member of the test process's transaction holds an exclusive
+	transaction-local grant of a SharedStorage the test process manages, an ordinary task outside
+	the transaction — holding a read-write SharedReference to the storage and its footprint —
+	asks for a TaskScope fork under BorrowRequest exclusive: of that footprint. The outside
+	execution may not issue that borrow (§4.15.2: only an owner, a lease holder or a shared
+	storage's manager may): OwnershipError at once, its reason the issuer's authority, no
+	transaction-local grant named, the fork never runs; the member, which waited for the refusal,
+	reads the storage, and the transaction commits."
 	ConformanceTransactionLocalCase named: 'manager084'.
 	shared := SharedRegion create.
 	descriptor := shared descriptor.
 	log := self newLog.
 	script := ScheduleScript named: #externalBorrowCoordinates.
-	script checkpoint: #memberAllocated084 for: nil occurrence: 1.
+	script checkpoint: #refused084 for: 'parent084'.
 	script checkpoint: #managerLends084 for: 'manager084'.
-	script order: #memberAllocated084 before: #managerLends084.
+	script order: #refused084 before: #managerLends084.
 	self runSchedule: script during: [
 		| holder |
 		holder := Task execute: [ ConformanceLocalGrantTest allocateInto: descriptor tag: '084' log: log ].
@@ -328,12 +387,29 @@ ConformanceLocalGrantTest >> testAnExternalBorrowCoordinates [
 					fork: [ ConformanceTransactionLocalCase note: #forkRan084 ]
 					under: (BorrowRequest readOnly: shared control wholeRegionFootprint).
 				scope join ] ].
+		ConformanceTransactionLocalCase note: #managerLent084.
 		self assert: #committed equals: holder observation value ].
 	self assert: #ok equals: fault.
-	self assert: { #committed } equals: (self entriesOf: log).
-	self assert: 1 equals: (self notesBeginningWith: 'managerWaits084 ') size.
-	self assertPassOf: #'memberAllocated084' occurrence: 1 before: #leaseReturned occurrence: 1.
-	self assertPassOf: #leaseReturned occurrence: 1 before: #forkRan084 occurrence: 1
+	self assert: #(#OwnershipError true #committed) equals: (self entriesOf: log).
+	self assert: 0 equals: (self arrivalsAt: #memberAllocated084).
+	self assertPassOf: #refused084 occurrence: 1 before: #forkRan084 occurrence: 1.
+	self assertPassOf: #forkRan084 occurrence: 1 before: #managerLent084 occurrence: 1.
+	control := SharedStorage managedSize: 1 initial: #before.
+	storage := control readWrite.
+	footprint := control footprint.
+	outsideLog := self newLog.
+	outside := Task execute: [ ConformanceLocalGrantTest borrowFootprint: footprint holding: storage tag: '084b' log: outsideLog ].
+	answers := Transaction atomic: [
+		#(1) parallelCollect: [ :i |
+				ConformanceTransactionLocalCase named: 'member084b'.
+				ConformanceTransactionLocalCase note: #memberHolds084b.
+				ConformanceTransactionLocalCase awaitNote: #outsideRefused084b.
+				storage at: 1 ]
+			under: (BorrowRequest exclusiveEach: { footprint }) ].
+	self assert: false equals: outside observation value.
+	self assert: #(#before) equals: answers.
+	self assert: #(#OwnershipError true false) equals: (self entriesOf: outsideLog).
+	self assert: 0 equals: (self arrivalsAt: #outsideForkRan084b)
 ]
 
 { #category : #tests }
@@ -347,9 +423,9 @@ ConformanceLocalGrantTest >> testAnIndependentOrdinaryGrantStillRefuses [
 	delegation, to an ordinary fork, which runs a transaction whose member holds a transaction-local
 	read-only grant of the same footprint beside the fork's ordinary one. While the member holds
 	it, the manager's ordinary write is AccessSuspended at once and its conflicting ordinary borrow
-	— an exclusive one, for another fork — BorrowConflict at once: the independent reasons win over
+	— an exclusive one, for another fork, whose refusal is signalled at the fork: send in its
+	scope's body, which answers it — BorrowConflict at once: the independent reasons win over
 	coordination, nothing waits. An external verdict holds as recorded (D35, question 10)."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
 	ConformanceTransactionLocalCase named: 'manager085'.
 	control := SharedStorage managedSize: 1 initial: #before.
 	storage := control readWrite.
@@ -361,10 +437,9 @@ ConformanceLocalGrantTest >> testAnIndependentOrdinaryGrantStillRefuses [
 		Checkpoint await: #memberHolds085.
 		faults := {
 			ConformanceTransactionLocalCase faultOf: [ storage at: 1 put: #manager ].
-			ConformanceTransactionLocalCase faultOf: [
-				TaskScope run: [ :inner |
-					inner fork: [ #never ] under: (BorrowRequest exclusive: footprint).
-					inner join ] ] }.
+			TaskScope run: [ :inner |
+				ConformanceTransactionLocalCase faultOf: [
+					inner fork: [ #never ] under: (BorrowRequest exclusive: footprint) ] ] }.
 		ConformanceTransactionLocalCase note: #managerChecked085.
 		scope join ].
 	self assert: { #AccessSuspended. #BorrowConflict } equals: faults.
@@ -381,7 +456,6 @@ ConformanceLocalGrantTest >> testAReadOnlyReferenceStillCannotWrite [
 	a writer holding only a read-only SharedReference — started once the member holds — writes:
 	OwnershipError at once — the member waits for the writer's note before it goes on, so nothing
 	waited for the grant —, and the cell is unchanged."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
 	ConformanceTransactionLocalCase named: 'manager086'.
 	control := SharedStorage managedSize: 1 initial: #before.
 	storage := control readWrite.
@@ -416,7 +490,6 @@ ConformanceLocalGrantTest >> testACancelledWaitingWriteIsNotPerformed [
 	CancellationCapability cancels it at its park. The writer ends cancelled without writing; the
 	member, which waited for the cancellation, reads the value from before; the transaction commits
 	unaffected and the cell never received the writer's value."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
 	ConformanceTransactionLocalCase named: 'manager087'.
 	control := SharedStorage managedSize: 1 initial: #before.
 	storage := control readWrite.
@@ -455,11 +528,12 @@ ConformanceLocalGrantTest >> testRevalidationFindsAnIndependentChange [
 	use pre-suspension validation as a permanent authorization'; 'A delayed write does not become
 	authorized merely because the exclusion ended'; ADR-020 I.4, I.5; ADR-019 F.3): the writer
 	waits on the member's grant; once the grant has returned, the script holds the writer at its
-	second #sharedWriteBeforeAcceptance — the re-executed access, before its verdict. Meanwhile the
-	manager, after its transaction, lends the storage exclusively to an ordinary fork. Released, the
-	writer revalidates and meets the fork's ordinary grant: AccessSuspended, the independent reason,
-	and the cell keeps its value."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
+	first #awaitBeforeAccess — the woken access, about to perform after it revalidated (the
+	transparent wait's arrival, ADR-019 F.3, I.2, P), a hold leaving it unperformed. Meanwhile the
+	manager, after its transaction and once the writer is held there, lends the storage
+	exclusively to an ordinary fork. Released, the
+	writer revalidates from its start and meets the fork's ordinary grant: AccessSuspended, the
+	independent reason, and the cell keeps its value."
 	ConformanceTransactionLocalCase named: 'manager088'.
 	control := SharedStorage managedSize: 1 initial: #before.
 	storage := control readWrite.
@@ -470,14 +544,15 @@ ConformanceLocalGrantTest >> testRevalidationFindsAnIndependentChange [
 	script checkpoint: #memberHolds088 for: 'member088' occurrence: 1.
 	script checkpoint: #writerBegins088 for: 'writer088'.
 	script order: #memberHolds088 before: #writerBegins088.
-	script checkpoint: #sharedWriteBeforeAcceptance for: 'writer088' occurrence: 2.
+	script checkpoint: #awaitBeforeAccess for: 'writer088' occurrence: 1.
 	script checkpoint: #exclusiveLent088.
-	script order: #exclusiveLent088 before: #sharedWriteBeforeAcceptance.
+	script order: #exclusiveLent088 before: #awaitBeforeAccess.
 	self runSchedule: script during: [
 		| writer |
 		writer := Task execute: [ ConformanceTransactionLocalCase write: #after into: storage tag: '088' log: log ].
 		answers := Transaction atomic: [
 			#(1) parallelCollect: [ :i | ConformanceTransactionLocalCase member: 'member088' reading: storage trigger: nil tag: '088' ] under: plan ].
+		Checkpoint await: #awaitBeforeAccess.
 		TaskScope run: [ :scope |
 			scope
 				fork: [
@@ -503,7 +578,6 @@ ConformanceLocalGrantTest >> testRepeatedLocalGrantsDoNotStarveAWriter [
 	starts while a member runs. The writer performs within two of the loop's transactions — the
 	round it read before its write and the one after differ by at most 2 —, under both executors:
 	a bound by transactions, not by time (ADR-020 R.2)."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
 	ConformanceTransactionLocalCase named: 'manager089'.
 	control := SharedStorage managedSize: 1 initial: #before.
 	storage := control readWrite.
@@ -534,7 +608,6 @@ ConformanceLocalGrantTest >> testLocalGrantsAppearOnlyAsDiagnostics [
 	#ordinary lease, while the manager's ordinary inspection, SharedRegion >> grants
 	(regionGrants), lists the fork's ordinary grant alone — held by the fork —: no record of the
 	transaction-local one. The browser's leg is WS-E7's (browser_check.py --attempts)."
-	self skip: 'needs WS-F4.1, WS-A10.2 (ADR-020 S)'.
 	ConformanceTransactionLocalCase named: 'manager091'.
 	shared := SharedRegion create.
 	shared allocateDuring: [ Array new: 2 ].

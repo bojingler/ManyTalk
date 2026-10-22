@@ -61,7 +61,9 @@ AllocationLease >> return [
 	allocated consolidates into the issuing lease, or into the destination and its owner.
 	Returning a lease selected as the allocation domain is BorrowConflict: the binding ends
 	first, and so is returning a default lease, which returns at its holder's settlement. A second
-	return is a no-op."
+	return is a no-op. Inside a transaction a member's return of its transaction-local lease is
+	deferred to its establishment (ADR-020 H.7), an ordinary lease's refused with
+	TransactionEffectError (ADR-019 H.3), as for a BorrowLease."
 	<primitive: #leaseReturn>
 	^ self primitiveFailed
 ]
@@ -102,7 +104,12 @@ AllocationLease >> temporaryDisjointRangesOf: anObject specifications: specifica
 	specification of 1-based indexed slots, all or none; answers their FootprintDescriptors
 	(§4.23.4). The holder only (OwnershipError); InvalidFootprint for an object outside the fresh
 	storage or malformed, out-of-range or overlapping specifications; BorrowConflict where a live
-	grant covers a slot. Describing lends nothing: borrow the descriptors through a plan."
+	grant covers a slot. Describing lends nothing: borrow the descriptors through a plan. Inside a
+	transaction only over a lease of the transaction itself — a member's transaction-local or
+	default lease, whose fresh storage it lends to its nested members (§4.23.8; ADR-020 H.5) —,
+	the footprints invalid once the lease returns or the execution or atomicNested: layer that
+	established them is discarded; over a lease held from outside the transaction,
+	TransactionEffectError before effect (D35, question 8)."
 	<primitive: #leaseTemporaryFootprints>
 	^ self primitiveFailed
 ]
@@ -111,7 +118,8 @@ AllocationLease >> temporaryDisjointRangesOf: anObject specifications: specifica
 AllocationLease >> temporarySlotsOf: anObject indices: indices [
 	"Establish one temporary footprint per named reference slot of anObject — 1-based, the
 	instVarAt: index — all or none (§4.23.3-4.23.4), as temporaryDisjointRangesOf:specifications:
-	does for ranges; each a #slot FootprintDescriptor."
+	does for ranges — inside a transaction too, over the transaction's own leases only —; each a
+	#slot FootprintDescriptor."
 	<primitive: #leaseTemporaryFootprints>
 	^ self primitiveFailed
 ]

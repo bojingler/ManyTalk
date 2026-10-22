@@ -32,12 +32,23 @@
 //! `AllocationLease` per allocation lease, made when the child materialises, after the
 //! acceptance, so a heap that cannot hold them is the materialisation failure of row 2.
 //!
-//! **Transactions** (ADR-019 C.11): outside attempts only. Every operation whose plan this
-//! module resolves, installs or turns into handles — `scopeFork`, `collectionRun`,
-//! `reductionRun` — is refused inside a transaction's attempt before effect (`Forbidden` or
-//! `Staged`, H.2), and children and positions materialise with no attempt attached to the
-//! worker (B.8), so the trusted stores into a `ChildAuthority` and its lease handles keep
-//! `rt_set_slot`, which a debug build holds to that.
+//! **Transactions** (ADR-020 H.2, I.1, I.5, I.7, D.3; slice WS-A10.2). A collection's or a
+//! reduction's plan admitted inside a transaction's attempt — the issuer's
+//! `AuthorityContext::family` set — **grants transaction-locally**: every borrow and allocation
+//! request is of class `GrantClass::TransactionLocal` of the issuer's transaction
+//! ([`resolve_requests`]), held by its invocations (`Holder::Invocation(scope, i)`), so its
+//! validation meets the pending counts the transaction does not outrank ([`Refusal::Pending`]: the
+//! admitting attempt retries and waits for the count) and another transaction's grants
+//! ([`Refusal::Coordinate`]: it retries and waits for the return). A closed child's admission
+//! records the plan's verdict in its witness ([`resolve_requests_of`]). [`install_requests`]
+//! installs the grants as outside, inside the quiescence round that advances the shared epoch and
+//! flushes every cache for a shared region's footprint (I.7), and keeps the parent's frozen view
+//! rooted across that round (it is the family's only once the family is founded); after the
+//! acceptance each per-position grant records the position it is held for
+//! ([`hold_for_positions`], the decider `Position` of D.3). Task scopes stay refused inside a
+//! transaction (H.7). Children and positions materialise with no attempt attached to the worker
+//! (B.8), so the trusted stores into a `ChildAuthority` and its lease handles keep `rt_set_slot`,
+//! which a debug build holds to that.
 
 use mt_authority::boundary::CoveredFootprint;
 use mt_authority::{
@@ -50,11 +61,12 @@ use mt_core::layout::{
 };
 use mt_core::{ErrorCategory, LeaseIdx, Oop, Pid, Tag};
 use mt_heap::{AllocRequest, Heap, Roots};
-use mt_ledger::{LeaseKind, PlanLease, Reservation};
+use mt_ledger::{GrantClass, LeaseKind, PlanLease, Reservation};
 use mt_process::Process;
+use mt_process::family::FrozenView;
 
 use crate::allocation::PlanRefusal;
-use crate::primitives::{BorrowAssignment, BorrowRefusal, PrimCall, PrimResult};
+use crate::primitives::{BorrowAssignment, BorrowRefusal, PlanVerdict, PrimCall, PrimResult};
 use crate::runtime::{rt_set_slot, rt_slot, small, symbol_is};
 use crate::{Interpreter, VmError};
 
@@ -70,8 +82,15 @@ pub(crate) enum Refusal {
     /// No refusal (ADR-019 F.3; §4.16.6, "establishment of another borrow"; slice WS-A9.3): only
     /// another attempt's transaction-local grant, this lease, stands in the plan's way, so the
     /// establishment parks before acceptance and validates again from B.3's step 1 when the
-    /// grant has returned ([`signal_refusal`] parks it).
+    /// grant has returned ([`signal_refusal`] parks it; inside an attempt the attempt retries and
+    /// waits at its retry point for the return, ADR-020 I.4).
     Coordinate(LeaseIdx),
+    /// No refusal either (ADR-020 I.5; D35, question 5; slice WS-A10.2): a transaction-local
+    /// request — a plan admitted inside a transaction — meets the pending count of this key,
+    /// which an ordinary waiter or an older transaction holds: an internal conflict of the
+    /// admitting attempt, which retries and waits for the count (`RetryWait::Pending`); a member
+    /// that would wait dooms its transaction instead (I.4).
+    Pending(mt_authority::PendingKey),
 }
 
 impl From<BorrowRefusal> for Refusal {
@@ -90,12 +109,12 @@ impl From<BorrowRefusal> for Refusal {
 impl From<GrantRefusal> for Refusal {
     fn from(refusal: GrantRefusal) -> Refusal {
         match refusal.local {
-            // F.3: an ordinary request meets only the transaction-local grants of other
-            // transactions (a pending count, ADR-020 I.5, holds transaction-local requests alone).
+            // F.3: a request meets the transaction-local grants of other transactions; a pending
+            // count (ADR-020 I.5) holds a transaction-local request alone — a plan admitted
+            // inside a transaction (slice WS-A10.2).
             Some(LocalConflict::Grant(lease)) => Refusal::Coordinate(lease),
-            Some(LocalConflict::Pending(_)) | None => {
-                Refusal::Category(refusal.category, refusal.reason)
-            }
+            Some(LocalConflict::Pending(key)) => Refusal::Pending(key),
+            None => Refusal::Category(refusal.category, refusal.reason),
         }
     }
 }
@@ -135,6 +154,18 @@ pub(crate) fn signal_refusal(
 ) -> Result<PrimResult, VmError> {
     match refusal {
         Refusal::Coordinate(lease) => Ok(interp.park_on_local_grant(heap, process, lease)),
+        // ADR-020 I.5: only a transaction-local request meets a count, and only inside an attempt,
+        // which retries and waits for it — a member dooms its transaction (`retry_attempt_for`).
+        Refusal::Pending(key) if process.attempt.is_some() => Ok(PrimResult::Control(
+            interp.retry_attempt(heap, process, mt_process::RetryWait::Pending { key }),
+        )),
+        Refusal::Pending(_) => interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            ErrorCategory::BorrowConflict.name(),
+            "a pending count holds the footprint back (§4.16.6, Progress)",
+        ),
         Refusal::Named(class, message) => {
             interp.signal_from_primitive(heap, process, call, class, message)
         }
@@ -378,6 +409,10 @@ fn collect_targets(coverage: &Coverage, out: &mut Vec<Oop>) {
 /// their form and its allocation requests not resolved — a lease's quota and destination matter
 /// only to a holder (§11.2; WS-C5's question 1, round 3). `AllocationRequest private` requests no
 /// lease: it marks the plan [`Requests::private`] (A9.2), once at most (`InvalidArgument`).
+///
+/// Inside a transaction — `issuer.family` set — every request is of class
+/// `GrantClass::TransactionLocal` of the issuer's transaction (ADR-020 H.2; slice WS-A10.2): the
+/// borrows by `resolve_borrows`, the allocation leases here.
 pub(crate) fn resolve_requests(
     interp: &Interpreter,
     heap: &Heap,
@@ -385,6 +420,64 @@ pub(crate) fn resolve_requests(
     plan: Oop,
     assignment: BorrowAssignment,
     pid_of: impl Fn(u32) -> Pid,
+) -> Result<Requests, Refusal> {
+    resolve_requests_with(
+        interp,
+        heap,
+        issuer,
+        plan,
+        assignment,
+        pid_of,
+        &mut |_, _| {},
+    )
+}
+
+/// [`resolve_requests`] by the process `process` itself, the issuer (ADR-020 D.3; slice
+/// WS-A10.2): when it runs a closed child's attempt — a member admitting a nested operation —
+/// the validation of the plan's borrows enters its witness, one entry per admitted request or
+/// the refused request's, each with the plan's decider (`local_grants::record_plan_verdict`, as
+/// `Interpreter::validate_borrows_recorded` records an establishment's).
+pub(crate) fn resolve_requests_of(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    plan: Oop,
+    assignment: BorrowAssignment,
+    pid_of: impl Fn(u32) -> Pid,
+) -> Result<Requests, Refusal> {
+    let member = process
+        .attempt
+        .as_deref()
+        .is_some_and(|attempt| attempt.member.is_some());
+    if !member {
+        return resolve_requests(interp, heap, &process.authority, plan, assignment, pid_of);
+    }
+    let mut verdict: Option<(Vec<GrantRequest>, PlanVerdict)> = None;
+    let resolved = resolve_requests_with(
+        interp,
+        heap,
+        &process.authority,
+        plan,
+        assignment,
+        pid_of,
+        &mut |requests, decided| verdict = Some((requests.to_vec(), decided)),
+    );
+    if let Some((requests, decided)) = verdict {
+        crate::local_grants::record_plan_verdict(process, &requests, decided);
+    }
+    resolved
+}
+
+/// [`resolve_requests`] handing the borrows' validation to `decided` (see
+/// `Interpreter::resolve_borrows_decided`).
+fn resolve_requests_with(
+    interp: &Interpreter,
+    heap: &Heap,
+    issuer: &AuthorityContext,
+    plan: Oop,
+    assignment: BorrowAssignment,
+    pid_of: impl Fn(u32) -> Pid,
+    decided: &mut dyn FnMut(&[GrantRequest], PlanVerdict),
 ) -> Result<Requests, Refusal> {
     let width = match assignment {
         BorrowAssignment::Fork => 1,
@@ -400,7 +493,13 @@ pub(crate) fn resolve_requests(
     if borrow_requests.is_empty() && allocation_requests.is_empty() {
         return Ok(requests);
     }
-    let resolved = interp.resolve_borrows(heap, issuer, borrowing, assignment, &pid_of)?;
+    let resolved =
+        interp.resolve_borrows_decided(heap, issuer, borrowing, assignment, &pid_of, decided)?;
+    // ADR-020 H.2: a plan admitted inside a transaction gives transaction-local leases.
+    let class = match issuer.family {
+        Some(age) => GrantClass::TransactionLocal(age),
+        None => GrantClass::Ordinary,
+    };
     let collection = matches!(assignment, BorrowAssignment::Collection(_));
     let each = |index: usize| {
         borrow_requests.get(index).is_some_and(|&request| {
@@ -459,7 +558,7 @@ pub(crate) fn resolve_requests(
         for position in 0..width {
             let (resolved, _name) =
                 interp.resolve_allocation_request(heap, pid_of(position), request)?;
-            requests.allocations.push(resolved);
+            requests.allocations.push(resolved.of_class(class));
             requests.allocation_holders.push((
                 position,
                 PlanLease::Allocation {
@@ -489,12 +588,20 @@ pub(crate) fn resolve_requests(
 /// scheduler before the world is released (ADR-019 J.6; `Interpreter::install_in_round`'s
 /// order): any process may hold a `Verdict::Shared` for the region's tags, which no stripe can
 /// stop the way a cell's `Granted` orec stops a write.
+///
+/// Inside a transaction (ADR-020 H.2, I.3, I.7; slice WS-A10.2) the grants are transaction-local:
+/// a storage takes its local mark (`set_storage_marks`: its orecs left alone), a shared region's
+/// grants are installed in the same round as outside, so they have the flush by construction.
+/// `frozen` is the parent's view the admission froze before the acceptance (C.1), which no root
+/// holds before the family is founded: its oops ride in the scratch holder across the world stop
+/// with the requests'.
 pub(crate) fn install_requests(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     requests: &mut Requests,
     reservation: &Reservation<'_>,
+    frozen: Option<&FrozenView>,
 ) -> Result<(), PlanRefusal> {
     let shared = requests
         .borrows
@@ -516,8 +623,19 @@ pub(crate) fn install_requests(
         );
     }
     let mark = requests.root(interp);
+    let view = interp.scratch.len();
+    if let Some(frozen) = frozen {
+        frozen.trace(&mut |oop| interp.scratch.push(*oop));
+    }
     let stop = interp.stop_world(heap, process);
     requests.refresh(interp, mark);
+    if let Some(frozen) = frozen {
+        let mut at = view;
+        frozen.trace(&mut |oop| {
+            *oop = interp.scratch[at];
+            at += 1;
+        });
+    }
     interp.scratch.truncate(mark);
     let installed = interp.install_plan(
         &mut process.authority,
@@ -542,6 +660,55 @@ pub(crate) fn install_requests(
     drop(stop);
     process.authority.flush();
     installed
+}
+
+/// Records, for each transaction-local grant of an accepted plan held for one position — a
+/// per-position borrow, an allocation lease —, the position it is held for in the operation
+/// `scope` (ADR-020 D.3's "position j"; `AuthorityTables::set_grant_position`; slice WS-A10.2), so
+/// that a verdict it gives another execution of its transaction answers `Decider::Position`. One
+/// write lock of the tables, right after the acceptance that installed the grants: the scope's
+/// index exists only once its record is accepted, and no execution of the transaction runs
+/// meanwhile — the parent is in its admission, and the operation's members have not started.
+/// The operation's own grants keep `Decider::Parent`. Nothing for ordinary grants. Allocation-free.
+pub(crate) fn hold_for_positions(
+    interp: &Interpreter,
+    scope: mt_core::ScopeIdx,
+    requests: &Requests,
+    indices: &[LeaseIdx],
+) {
+    let local = requests
+        .borrows
+        .iter()
+        .any(|r| r.class != GrantClass::Ordinary)
+        || requests
+            .allocations
+            .iter()
+            .any(|r| r.class != GrantClass::Ordinary);
+    if !local {
+        return;
+    }
+    let mut tables = interp.authority.write();
+    for (j, &(position, _)) in requests.borrow_holders.iter().enumerate() {
+        if let Some(&lease) = indices.get(requests.operation + j) {
+            tables.set_grant_position(lease, scope, position);
+        }
+    }
+    for (k, &(position, _)) in requests.allocation_holders.iter().enumerate() {
+        if let Some(&lease) = indices.get(requests.borrows.len() + k) {
+            tables.set_grant_position(lease, scope, position);
+        }
+    }
+}
+
+/// Gives the frozen view `frozen` back to the parent `process`'s record (ADR-020 C.1, H.2) when
+/// its admission establishes nothing after the freeze — a plan refused at its acceptance, which a
+/// raced grant can cause (B.3 step 4): the redo buffer and the read set as they were before the
+/// freeze, which left their capacity for this. Allocation-free.
+pub(crate) fn thaw_view(process: &mut Process, frozen: &FrozenView) {
+    if let Some(attempt) = process.attempt.as_deref_mut() {
+        frozen.redo.thaw(&mut attempt.redo);
+        let _ = frozen.reads.thaw(&mut attempt.reads, usize::MAX);
+    }
 }
 
 impl Interpreter {
