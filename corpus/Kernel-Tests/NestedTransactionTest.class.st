@@ -623,12 +623,11 @@ NestedTransactionTest >> testAValueTheLayerAllocatedCrossesItsBoundaryAsACopy [
 	"ADR-020 G.4, F.2 (§19.4, §19.11; ADR-019 L.3): a completed value the layer allocated — the
 	LargeInteger dividend of its ZeroDivide — is copied out by the export at the layer's boundary,
 	as at an attempt's, so the reconstruction the enclosing transaction receives keeps the value
-	after the layer's discard and a collection. Until WS-X2.1 the export's recipient is the
-	attempt record's id (ADR-020 S), not the layer's label, so the value is neither copied nor
-	refused and the reconstruction would refer into the layer's discarded chunks: the test waits
-	for WS-X2.1."
+	after the layer's discard and a collection. The export's recipient is the innermost open
+	label, the layer's (ADR-020 F.5's first correction, made ahead of WS-X2.1): naming the
+	attempt record's id instead left the value neither copied nor refused, and the reconstruction
+	referred into the layer's discarded chunks."
 	| dividend |
-	self skip: 'needs WS-X2.1 (ADR-020 S)'.
 	dividend := Transaction atomic: [
 		[ Transaction atomicNested: [ (ZeroDivide dividend: (2 raisedTo: 100)) signal ] ]
 			on: ZeroDivide do: [ :e | e return: e dividend ] ].

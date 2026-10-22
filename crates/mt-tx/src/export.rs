@@ -232,13 +232,24 @@ fn arm(heap: &mut Heap, process: &Process, nil: Oop, tag: Oop, origin: Oop) {
 /// reservation and runs the trusted encoder for the abort boundary of the running attempt, with
 /// the process's own domain as the receiving one. The exception is rooted across the
 /// allocations; the boundary frame's transfer holds it too.
+///
+/// The aborted scope the encoder copies completed values out of, and refuses references into,
+/// is the innermost open label (ADR-020 G.4, F.5): the layer's at a nested boundary, the
+/// attempt's at the outer one, where no layer is open any more. Naming the attempt's id at a
+/// nested boundary let a value the layer allocated cross uncopied into a reconstruction that the
+/// layer's discard left dangling (found by WS-T3.1; the recipient is the first of F.5's
+/// corrections, made by the integrator ahead of WS-X2.1).
 pub fn export(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     exception: Oop,
 ) -> Result<Export, VmError> {
-    let Some((attempt, code_epoch)) = process.attempt.as_ref().map(|a| (a.id, a.code_epoch)) else {
+    let Some((attempt, code_epoch)) = process
+        .attempt
+        .as_ref()
+        .map(|a| (a.innermost_label(), a.code_epoch))
+    else {
         return Err(VmError::Layout(
             "an abort boundary's export outside its attempt (ADR-019 L.3)",
         ));
