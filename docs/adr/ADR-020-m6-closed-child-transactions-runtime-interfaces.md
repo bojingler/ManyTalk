@@ -3631,9 +3631,12 @@ For the slices after it:
 
 **Verification.**
 - `scripts/check.sh` is green.
-- Both executors run 1243 SUnit tests, 1190 passing and 53 skipped, test by test the base's (no
-  corpus change). The kernel image is byte-identical to the base's. The fault-injection build
-  passes 1234 and skips 9 under both executors.
+- Both executors run 1243 SUnit tests on the base, 1190 passing and 53 skipped, test by test the
+  base's (no corpus change). The kernel image is byte-identical to the base's. The
+  fault-injection build passes 1234 and skips 9 under both executors.
+- Merged with main 4257d20 (WS-E7.1), everything here ran again: both executors run 1248 tests,
+  1195 passing and 53 skipped, test by test main's, and the image is byte-identical to main's. The
+  fault-injection build passes 1239 and skips 9 under both executors.
 - The interleaving packages (transactions, shared access, borrowing, transaction-local,
   allocation, closed children) pass over reference seeds 1..300: 139 tests, 130 passing and 9
   skipping (WS-F4.2's), as on the base.
