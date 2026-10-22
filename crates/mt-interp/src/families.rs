@@ -1213,6 +1213,8 @@ impl Interpreter {
     /// runs on as the head.
     ///
     /// [`promote`]: Interpreter::promote
+    // Out of line: `run_for`, whose loop the bytecode dispatch is inlined into, keeps one call.
+    #[inline(never)]
     pub(crate) fn poll_member(&mut self, heap: &mut Heap, process: &mut Process) -> Option<Step> {
         let attempt = process.attempt.as_deref()?;
         let link = attempt.member.as_ref()?;
@@ -1229,17 +1231,7 @@ impl Interpreter {
         if !doomed && !turn {
             return None;
         }
-        let index = Self::child_boundary(process)?;
-        let open = process.frames[index].marker == Marker::AbortBoundary
-            && matches!(
-                process.frames[index].kind,
-                FrameKind::Native(NativeKind::ChildBoundary {
-                    phase: ChildPhase::Body
-                })
-            );
-        if !open {
-            return None;
-        }
+        Self::running_boundary(process)?;
         if doomed {
             return Some(self.member_conflict(
                 heap,
@@ -1249,6 +1241,50 @@ impl Interpreter {
             ));
         }
         self.promote(heap, process)
+    }
+
+    /// The index of the boundary of the member `process` while its callback runs — the frame
+    /// still its abort boundary, in `ChildPhase::Body` —, where a doom or its turn reaches it;
+    /// `None` once its callback has completed or it re-executes, restarts or abandons.
+    fn running_boundary(process: &Process) -> Option<usize> {
+        let index = Self::child_boundary(process)?;
+        let open = process.frames[index].marker == Marker::AbortBoundary
+            && matches!(
+                process.frames[index].kind,
+                FrameKind::Native(NativeKind::ChildBoundary {
+                    phase: ChildPhase::Body
+                })
+            );
+        open.then_some(index)
+    }
+
+    /// A cancellation's unwinding in a member of a doomed transaction (ADR-020 E.3, slice
+    /// WS-F4.2; from [`unwind`]): the word the member accepted at a cancellation point may be its
+    /// owner's abandonment of the doomed operation (`abandon_family`), which a candidate running
+    /// beside the detector meets before its next quantum's poll. While its callback runs and it is
+    /// no family's parent itself — a parent meets the doom in its operation's join —, it abandons
+    /// through [`member_conflict`], as at its poll: its frames above its boundary dropped without
+    /// their cleanups. `None` otherwise, and the cancellation unwinds, running the cleanups.
+    ///
+    /// [`unwind`]: Interpreter::unwind
+    /// [`member_conflict`]: Interpreter::member_conflict
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn abandon_doomed_member(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+    ) -> Option<Step> {
+        // The word was read relaxed: the doom, set before the owner's abandonment set the word,
+        // is read after it.
+        std::sync::atomic::fence(Ordering::Acquire);
+        let attempt = process.attempt.as_deref()?;
+        let link = attempt.member.as_ref()?;
+        if attempt.operation.is_some() || !link.family.root.is_doomed() {
+            return None;
+        }
+        Self::running_boundary(process)?;
+        Some(self.member_conflict(heap, process, RetryWait::None, Some(Conflict::Doomed)))
     }
 
     /// A candidate's promotion at its turn (ADR-020 J.3, D.1 step 1, D.2 items 1–2, E.2; slice
@@ -1347,6 +1383,8 @@ impl Interpreter {
     /// having promoted it first (`Interpreter::poll_member`), so the operation runs under
     /// the authority then applicable. A flag set already wakes the member before it parks.
     /// Outside a candidate the primitive fails, which no caller lets happen.
+    #[cold]
+    #[inline(never)]
     pub fn park_for_turn(&mut self, process: &mut Process) -> PrimResult {
         let Some(scope) = Self::candidate_scope(process) else {
             return PrimResult::Fail;
@@ -1366,6 +1404,8 @@ impl Interpreter {
     /// authority of its actual entry state, in which that grant has returned. Outside a
     /// candidate — which the barrier never answers `Denied::Turn` — the instruction executes
     /// again at once.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn wait_for_turn(&mut self, process: &mut Process) -> Step {
         let Some(scope) = Self::candidate_scope(process) else {
             return Step::Continue;
@@ -1998,7 +2038,8 @@ impl Interpreter {
     /// The abandonment of a doomed transaction's operation by its owner (ADR-020 E.3, I.6): every
     /// contribution handed in discarded in its slot and its member woken, the operation's word set
     /// so that its unstarted positions settle without running and its running members are woken —
-    /// they abandon at their next cancellation point —; once every member has settled, the operation's
+    /// they abandon at their next quantum's poll or cancellation point, without their cleanups
+    /// ([`Interpreter::abandon_doomed_member`]) —; once every member has settled, the operation's
     /// grants returned and its record released, and the owner's own attempt retried from its
     /// outermost boundary, performing the root's wait at its retry point — or, when the owner is
     /// itself a member, abandoned as its members were, so that the outermost attempt retries.
@@ -2676,5 +2717,85 @@ mod tests {
         // next step to release it.
         assert!(interp.ledger.settle_established(scope, 0, |_| {}));
         assert_eq!(interp.ledger.scope_state(scope), Some(ScopeState::Settled));
+    }
+
+    #[test]
+    fn a_doomed_members_cancellation_point_abandons_without_its_cleanups() {
+        // ADR-020 E.3 (slice WS-F4.2): the owner's abandonment of a doomed operation sets the
+        // operation's word while a candidate runs beside the detector, before its next quantum's
+        // poll. At its next cancellation point the candidate accepts the word and, its
+        // transaction doomed, abandons as at its poll: the frames above its boundary dropped
+        // without their cleanups — never unwound —, its boundary abandoning, not the detector.
+        // Undoomed, nothing abandons it, and the acceptance unwinds as everywhere.
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        });
+        let mut interp = Interpreter::new(&heap);
+        let (_parent, scope, family) = owner_under(&mut interp, 2, 1);
+        let nil = interp.nil;
+        let mut member = Process::new(
+            101,
+            Oop::NULL,
+            mt_authority::AuthorityContext::new(
+                101,
+                mt_authority::RegionId(1),
+                mt_authority::SubdivisionId(3),
+            ),
+        );
+        let word = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        member.cancel = mt_process::Cancellation::sticky(Arc::clone(&word));
+        let boundary = member.push_native_fresh(
+            NativeKind::ChildBoundary {
+                phase: ChildPhase::Body,
+            },
+            Marker::AbortBoundary,
+            nil,
+        );
+        let id = AttemptId(31);
+        member.attempt = Some(Box::new(Interpreter::member_record(
+            id,
+            boundary,
+            &family,
+            1,
+            EntryCheckpoint::default(),
+            MemberMode::Candidate,
+        )));
+        member.txn = Some(id);
+        // A frame of the callback's whose drop hook an unwinding would run.
+        member.push_native_fresh(
+            NativeKind::ReExecute {
+                wait: mt_process::ReExecuteWait::Turn(scope),
+            },
+            Marker::RuntimeCleanup,
+            nil,
+        );
+        assert!(
+            interp
+                .abandon_doomed_member(&mut heap, &mut member)
+                .is_none(),
+            "undoomed, the cancellation unwinds"
+        );
+        assert_eq!(member.frames.len(), 2);
+        // The detector, elsewhere, dooms the transaction; the owner's abandonment sets the word.
+        assert!(family.root.doom(None));
+        word.store(true, Ordering::Relaxed);
+        assert!(member.accept_cancellation());
+        assert_eq!(
+            interp.unwind(
+                &mut heap,
+                &mut member,
+                Pending::Terminate(Termination::Cancelled)
+            ),
+            Step::Continue
+        );
+        assert_eq!(member.frames.len(), 1, "the callback's frames dropped");
+        assert!(matches!(
+            member.frames[0].kind,
+            FrameKind::Native(NativeKind::ChildBoundary {
+                phase: ChildPhase::Abandoning { detector: false }
+            })
+        ));
     }
 }

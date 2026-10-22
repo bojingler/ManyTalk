@@ -3751,7 +3751,9 @@ that family first) whose boundary is in `ChildPhase::Body` abandons when its tra
 and a candidate is promoted when its turn flag is set. A quantum is the safepoint every running
 process reaches anyway — at most `DEFAULT_QUANTUM` (1 024) steps apart, and first thing after
 every wake —, so a head's and an outer attempt's sends and backward jumps run the instructions
-they ran on the base, and the poll costs one load of the record's link per quantum.
+they ran on the base, and the poll costs one load of the record's link per quantum. A doomed
+member that accepts a cancellation — its owner's abandonment sets the operation's word — abandons
+at that cancellation point the same way, without its cleanups.
 
 Departures from C, D, E, H, J and K:
 1. **J.2's readiness is *q* ≤ frontier + W**, W counting the positions past the frontier: J.2's
@@ -3762,7 +3764,13 @@ Departures from C, D, E, H, J and K:
    candidates: it costs one check per quantum. A member abandons within a quantum of the doom.
    Not polled: a member that is a family's parent (its join's abandonment stops its nested family
    first) and a member whose boundary has left `ChildPhase::Body` (it meets the doom at its
-   hand-in).
+   hand-in). The owner's abandonment sets the operation's word, which a candidate running beside
+   the detector can accept at a send or a backward jump before its next poll: a member that
+   accepts a cancellation while its transaction is doomed abandons there instead of unwinding
+   (`Interpreter::unwind` hands a cancellation's unwinding in a doomed member to
+   `abandon_doomed_member`, whatever the cancellation point), so no `ensure:` or
+   `ifCurtailed:` block of a doomed member runs (E.3's "runs no `ensure:` block"; the parallel
+   executor met it about once in 400 runs of `testACandidatesDoomIsFoundByThePoll` before).
 3. **The owner sets the turn flag after each establishment**, not once after D.1's loop, before
    the step's arrival: equivalent, the loop's next round sees the slot complete.
 4. **A frontier position that settled without running is passed** (`pass_unstarted`), new in D.1:
@@ -3805,23 +3813,63 @@ Departures from C, D, E, H, J and K:
 **Tests.**
 - Unskipped: F-34.3-003, 058, 064, 078, 138, 139 (2) and R-20.11-01 (2), in
   `ConformanceOrderedEstablishmentTest` and `ConformanceWitnessTest`.
-- New: ten `TransactionalCollectionTest` tests — members ahead of their turn, every completion
+- New: eleven `TransactionalCollectionTest` tests — members ahead of their turn, every completion
   order of three members (R.4), a candidate waiting at a preceding position's grant and
   re-executing its access after its promotion (a primitive's access, and an instance-variable
   bytecode's under its `ReExecute` frame, with the fixture `TransactionalBoxFixture`), a
-  candidate's denial by a later position's grant holding, a valid and an invalid promotion, a
-  spinning candidate restarted, a candidate's doom found by the poll, forty members whose
-  candidates wait for their turn at their nested admissions holding no worker; unit tests of the
-  ledger's window (`scopes.rs`), the barrier's turn verdict (`barrier.rs`) and the turn flags and
-  the pass (`families.rs`). `tx_families`' executor leg runs under windows 0 and 16.
+  candidate whose witness log passes its bound (70 000 distinct cells) waiting for its turn and
+  re-executing as the head, a candidate's denial by a later position's grant holding, a valid and
+  an invalid promotion, a spinning candidate restarted, a candidate's doom found by the poll, forty
+  members whose candidates wait for their turn at their nested admissions holding no worker; unit
+  tests of the ledger's window (`scopes.rs`), the barrier's turn verdict (`barrier.rs`), and the
+  turn flags, the pass and a doomed member's cancellation point (`families.rs`). `tx_families`'
+  executor leg runs under windows 0 and 16.
 
-**Verification.** COUNTS
+**Verification.** Release builds: 1 259 tests under each executor, 1 215 passed and 44 skipped
+(the base: 1 248, 1 195 and 53) — the nine rows' tests unskipped and the eleven new ones, nothing
+else changed, both executors alike test by test; the fault-injection build passes all 1 259 under
+each. Under `--speculation-window 0`: 1 195 pass and 64 skip (the rows and the new tests skip).
+The slice's classes (148 tests) under windows 1 and 2 over 20 seeds of each executor (140 and 144
+pass, the rest skip), over parallel seeds 1..100 (147 pass, `Example29` needing the
+fault-injection build; that build 148) and in a soak over parallel seeds 1..500 under the default
+window, 1..200 under windows 1 and 2 and reference seeds 1..300 under window 2; the interleaving
+packages over reference seeds 1..300 (199 of 200 under window 16, 190 under window 0, the rest
+skipping); `MANYTALK_GC_STRESS=7` on 55 tests of the slice's classes in a debug build under both
+executors; `tx_families`, `tx_rows`, `tx_stress`, `tx_grants` and `family_model` in release;
+`scripts/check.sh`. The doomed member's cancellation point (departure 2) was found by the window-2
+parallel run of an earlier verification: `testACandidatesDoomIsFoundByThePoll` failed about once
+in 400 parallel runs; with it, 8 000 parallel runs of that test under windows 1 and 16 passed, and
+then the whole verification above.
 
-**Costs.** COSTS
+**Costs.** Release builds of main 3d02c7a and of the slice on the M4 Max, each section started
+with total CPU below 5 % (2.5 to 3.8 %), base and slice alternating, 5 runs each, medians:
+- the `Plain` loop (C.1): −0.4 % and +0.1 % in two rounds;
+- `tx_costs`' rollback rows: the empty transaction 975–985 against 980–1 003 ns per attempt
+  (+1 %: the poll's call at each quantum of an attempt), the owned writes and reads within 5 ns;
+- its detection rows, the in-attempt accesses: `var` and class-side reads and writes and the
+  `SharedStorage` write within ±8 ns of the base. The `SharedStorage` read row depends on the
+  process's environment size, which moves the stack's start: over 64 environments padded by 0 to
+  4 032 bytes its 2 000 × 1 000 in-attempt reads take 498 to 1 043 ms on the base and 491 to 975
+  ms on the slice, medians 515 and 504 ms; `cargo bench`'s own environment lands the slice on a
+  slow offset (53 ns added per read against the base's 19–23), and a one-line wrapper script on a
+  fast one (18–21 ns). Nothing on that path changed (`AttemptAccess::read_shared`'s machine code
+  is identical): a single environment's row does not measure the code;
+- **the doom poll**: a family's head reading a `SharedStorage` cell 2 000 000 times, 584 against
+  569 ms — nothing measurable, one call per quantum;
+- G.5's `parallelCollect:` outside a transaction (100 000 bodies of about 10 µs): 1 139 against
+  1 097 ms on one worker, 103 against 102 ms on 15 — unchanged.
 
 For the slices after it:
 - **WS-F4.3:** the window's measurements are yours: G.5's bodies inside a transaction on 1 to 15
-  workers under windows 0 and 16 (for the record here: RECORD). The drivers claim up to
+  workers under windows 0 and 16. For the record here (100 000 bodies of about 10 µs, medians of
+  5): on 1 worker the base (M6a) 1 545 ms, window 0 1 523, window 16 2 672; on 15 workers 2 187,
+  2 185 and 5 812 (5 621 to 7 540). Window 0 costs what M6a did; window 16 is slower on both, and
+  a profile names the cause: each establishment relabels the member's chunks into the parent's
+  label by sorting the parent's whole list (`ChunkTable::relabel`, `sort_unstable` under the chunk
+  table's mutex, the list growing with every establishment), and the candidates' hand-ins
+  (`Heap::end_attempt`) wait on that mutex — over 3 s on 15 workers about 1 000 samples in
+  `end_attempt`'s lock wait and 700 in `relabel` under window 16, against 1 and 205 under window
+  0. A merge of the sorted lists, or an unsorted list, is the first thing to try. The drivers claim up to
   `DRIVER_CHUNK` positions each in parallel mode and run them one after another until one parks,
   the rest then stolen; the owner still establishes every member (D35, stream default 14). A
   candidate's sends and jumps cost what a head's do; its poll runs once per quantum.

@@ -662,14 +662,18 @@ contradicted one discarded and re-executed as the head. After each establishment
 the turn flag of the frontier's running candidate and wakes it; the candidate validates at its
 next quantum's poll — `tm::validate_promotion` — and continues as the head (`#childPromoted`),
 re-executes as the head, or dooms the transaction, so a candidate spinning on its predecessor's
-write is restarted at its turn. A candidate's nested admission parks on `#turn`, and so does an
+write is restarted at its turn; one whose witness log passes its bound (F.6) is discarded at once
+and waits for its turn to re-execute as the head (`ChildPhase::Restart`), which records no datum.
+A candidate's nested admission parks on `#turn`, and so does an
 access whose verdict a preceding position's grant decides: the access mode's `awaits_turn` turns
 that verdict into `AccessFault::Turn` before it reaches the evaluation or the witness, a bytecode
 parks under a `ReExecute { Turn }` frame and a primitive under its `Resend` frame, and the access
 runs again after the promotion under the authority then applicable (J.3). The same quantum poll is
 every member's **doom poll** (E.3's note): a member checks its transaction's doom once per
 quantum, at the start of `Interpreter::run_for`, so the sends and backward jumps of every loop pay
-nothing for it. A frontier position the derived decision settled before it was claimed is passed,
+nothing for it; a doomed member that accepts a cancellation — the owner's abandonment sets the
+operation's word — abandons at that cancellation point instead of unwinding, so none of its
+cleanups runs (`Interpreter::unwind`). A frontier position the derived decision settled before it was claimed is passed,
 so that a later candidate's contribution never waits behind it.
 `parallelCollectTransfer:` and the task scopes stay refused, naming §11.9.6 and §10.6. A plan's
 borrows and allocation leases are transaction-local grants of the transaction, held by the

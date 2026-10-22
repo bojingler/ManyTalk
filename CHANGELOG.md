@@ -35,19 +35,28 @@ once 0.1.0 is cut at milestone M7.
     waits for its turn and re-executes as the head (`ChildPhase::Restart`).
   - **The doom poll.** Every member polls its transaction's doom, and a candidate its turn flag,
     once per quantum at the start of `Interpreter::run_for`, so heads and outer attempts pay
-    nothing at their sends and backward jumps.
+    nothing at their sends and backward jumps. A doomed member that accepts a cancellation — the
+    owner's abandonment of the operation sets its word — abandons at that cancellation point
+    instead of unwinding, so none of its cleanups runs.
   - `RuntimeDiagnostics speculationWindow` (primitive `speculationWindow`) answers the session's
     window.
   - Rows: the tests of F-34.3-003, 058, 064, 078, 138, 139 (2) and R-20.11-01 (2) run, each
     skipping under a window too small for its order (`skipUnlessAhead:`).
-  - New tests: ten in `TransactionalCollectionTest` (members ahead of their turn, every
+  - New tests: eleven in `TransactionalCollectionTest` (members ahead of their turn, every
     completion order of three members, a candidate waiting at a preceding position's grant — by a
     primitive's access and by an instance-variable bytecode, with the fixture
-    `TransactionalBoxFixture` — and one whose denial by a later position's grant holds, a valid
-    and an invalid promotion, a spinning candidate restarted, a candidate's doom found by the poll,
+    `TransactionalBoxFixture` —, one whose witness log passes its bound restarting as the head,
+    one whose denial by a later position's grant holds, a valid and an invalid promotion, a
+    spinning candidate restarted, a candidate's doom found by the poll,
     candidates waiting for their turn holding no worker); unit tests of the ledger's window, the
-    barrier's turn verdict and the family's turn flags. `tx_families`' executor leg runs under
-    windows 0 and 16.
+    barrier's turn verdict, the family's turn flags and a doomed member's cancellation point.
+    `tx_families`' executor leg runs under windows 0 and 16.
+  - Costs (ADR-020's notes): the `Plain` loop, the in-attempt accesses, a head's loop and G.5
+    outside a transaction unchanged; inside a transaction G.5's 10 µs bodies take as long under
+    window 0 as on M6a and longer under window 16 (1.7× on one worker, 2.7× on 15), the owner's
+    relabelling of each member's chunks under the chunk table's mutex the cause found, left to
+    WS-F4.3. `tx_costs`' in-attempt `SharedStorage` read row depends on the process's environment
+    size (`benches/RESULTS.md`, "Threats to validity").
 
 - Slice WS-T4.2 (2026-10-22): the candidate's view and its witness at the TM level (ADR-020 C.3,
   D.2–D.3, J.3, F.6; §16.7.5–16.7.9), M6's second round-2 slice (M6b). Members still run one at a

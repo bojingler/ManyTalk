@@ -478,4 +478,11 @@ more had marked once the machine was quiet again.
   per transaction), ages without the runtime's per-attempt id draw unless stated.
 - **Image loops** carry the interpreter's ~300 ns per iteration; the per-operation figures are
   differences of loops of 1 to 3 s timed in milliseconds, so a few ns are within their noise.
+- **The environment's size** (found by WS-F4.2, 2026-10-22): it moves the process's stack, and
+  the in-attempt `SharedStorage` read loop of `tx_costs` takes 498 to 1 043 ms on one build and
+  491 to 975 ms on another over 64 environments padded by 0 to 4 032 bytes (medians 515 and 504
+  ms), so one fixed environment — `cargo bench`'s — can land a build on a slow offset whose code
+  on that path did not change (53 ns added per read against 19–23, and 18–21 ns through a
+  one-line wrapper script). A row that moves between builds whose code on its path is identical
+  is measured over several environment sizes before it is believed.
 - **One machine, one compiler**; no CPU pinning on macOS.

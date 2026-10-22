@@ -190,6 +190,21 @@ TransactionalCollectionTest >> waitUntil: aString waitsOn: aKind [
 	self fail: aString , ' never waited on ' , aKind
 ]
 
+{ #category : #waiting }
+TransactionalCollectionTest >> waitForMemberAt: anInteger in: aState [
+	"Yield until RuntimeDiagnostics attempts lists the family member at position anInteger in the
+	member state aState (ADR-020 N.1) — whatever its process's name, which the rollback of a
+	discarded execution restores to its entry name — and answer its record."
+	| var row |
+	1 to: 2000000 do: [ :i |
+		row := RuntimeDiagnostics attempts
+			detect: [ :each | (each at: 12) = anInteger and: [ (each at: 14) == aState ] ]
+			ifNone: [ nil ].
+		row notNil ifTrue: [ ^ row ].
+		Processor yield ].
+	self fail: 'the member at ' , anInteger printString , ' never reached ' , aState printString
+]
+
 { #category : #notes }
 TransactionalCollectionTest >> indexOf: aSymbol occurrence: anInteger [
 	"The position in the trace of the anInteger-th pass of aSymbol, or 0."
@@ -394,6 +409,29 @@ TransactionalCollectionTest class >> boxedMembersIn: aRole out: anOut [
 ]
 
 { #category : #tasks }
+TransactionalCollectionTest class >> exhaustingReadsOf: aStorage out: anOut [
+	"In a task named 'ownerTCX': C0 is held at #c0HeldTCX; C1 notes its start and reads every cell
+	of aStorage — more distinct locations than a witness log takes (ADR-020 F.6: 2^16 entries) —,
+	answering their sum. The answers go into anOut."
+	| answers |
+	Processor activeProcess name: 'ownerTCX'.
+	answers := Transaction atomic: [
+		(#(0 1) parallelCollect: [ :i |
+			TransactionalCollectionTest nameAndNoteAt: i.
+			TransactionalCollectionTest note: 'started C' , i printString.
+			i = 0
+				ifTrue: [
+					Checkpoint reach: #c0HeldTCX.
+					#c0 ]
+				ifFalse: [ | var sum |
+					sum := 0.
+					1 to: aStorage size do: [ :k | sum := sum + (aStorage at: k) ].
+					sum ] ]) asArray ].
+	answers doWithIndex: [ :each :k | anOut at: k put: each ].
+	^ #done
+]
+
+{ #category : #tasks }
 TransactionalCollectionTest class >> promotionReading: aCell early: aBoolean out: anOut [
 	"In a task named 'ownerTCP': C0 is held at #c0HeldTCP, then writes 5 into aCell. C1 notes its
 	start; it reads aCell before (aBoolean, its read noted) or after #c1HeldTCP, where it is held
@@ -554,6 +592,37 @@ TransactionalCollectionTest >> testACandidatesInstanceVariableAccessWaitsForItsT
 	self assert: { #candidate. #awaitingTurn } equals: { seen at: 13. seen at: 14 }.
 	self assert: 1 equals: (self arrivalsAt: #'started C1').
 	self assert: 1 equals: (self arrivalsAt: #childPromoted).
+	self assert: 0 equals: (self arrivalsAt: #childInvalidated)
+]
+
+{ #category : #'tests - candidates' }
+TransactionalCollectionTest >> testACandidatesExhaustedWitnessWaitsForItsTurn [
+	"ADR-020 F.6's first bullet, J.3 (slice WS-F4.2): C1, run ahead as a candidate while C0 is held,
+	reads more distinct cells than its witness log can record a datum for: the log is exhausted, so
+	C1 stops — its execution discarded, the name it gave itself with it — and waits for its turn,
+	listed #awaitingTurn as a #candidate without a record (ChildPhase::Restart), instead of handing
+	an exhaustion in. Released, C0 is established, and C1 re-executes as the head, which records
+	no datum, reads every cell and completes: its sum is the cells', it was neither promoted nor
+	invalidated, and no operation-level failure ends the collection."
+	| cells out script var seen |
+	RuntimeDiagnostics speculationWindow = 0 ifTrue: [
+		^ self skip: 'needs a speculation window of at least 1 (ADR-020 J.2)' ].
+	cells := SharedStorage size: 70000 initial: 1.
+	out := SharedStorage size: 2 initial: nil.
+	script := ScheduleScript named: #exhaustedWitnessTCX.
+	script checkpoint: #c0HeldTCX for: 'C0' occurrence: 1.
+	script checkpoint: #lookedTCX.
+	script order: #lookedTCX before: #c0HeldTCX.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [ TransactionalCollectionTest exhaustingReadsOf: cells out: out ].
+		seen := self waitForMemberAt: 1 in: #awaitingTurn.
+		Checkpoint reach: #lookedTCX.
+		self assert: #done equals: task observation value ].
+	self assert: { #c0. 70000 } equals: { out at: 1. out at: 2 }.
+	self assert: { nil. #candidate. #awaitingTurn } equals: { seen at: 2. seen at: 13. seen at: 14 }.
+	self assert: 2 equals: (self arrivalsAt: #'started C1').
+	self assert: 0 equals: (self arrivalsAt: #childPromoted).
 	self assert: 0 equals: (self arrivalsAt: #childInvalidated)
 ]
 

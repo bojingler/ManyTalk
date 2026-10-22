@@ -97,7 +97,19 @@ impl Interpreter {
     /// Starts or continues the unwind of `pending`: runs the innermost pending cleanup above the
     /// transfer's floor (one per call, through an `UnwindContinue` frame), or completes the
     /// transfer when none is left.
+    ///
+    /// A cancellation's unwinding in a member of a doomed transaction abandons instead, its frames
+    /// above its boundary dropped without their cleanups (ADR-020 E.3; slice WS-F4.2;
+    /// `Interpreter::abandon_doomed_member`): the cancellation may be its owner's abandonment of
+    /// the doomed operation, which sets the operation's word, and a candidate running beside the
+    /// detector accepts it at a cancellation point before its next quantum's poll.
     pub fn unwind(&mut self, heap: &mut Heap, process: &mut Process, pending: Pending) -> Step {
+        if matches!(pending, Pending::Terminate(Termination::Cancelled))
+            && process.attempt.is_some()
+            && let Some(step) = self.abandon_doomed_member(heap, process)
+        {
+            return step;
+        }
         let floor = match pending {
             Pending::Return { home, .. } => match process.live_index(home) {
                 Some(i) => i,
