@@ -1393,6 +1393,15 @@ fn a_layers_label_is_attached_above_the_attempts_only_while_its_process_runs() {
         reserved.iter().all(|r| r.is_reference()),
         "each layer holds its reservation"
     );
+    // ADR-020 F.5 (slice WS-X2.1): each layer's reservation lies in the chunks of the label
+    // enclosing it — the attempt's for the outer layer, the outer layer's for the inner one.
+    for (k, &reservation) in reserved.iter().enumerate() {
+        assert_eq!(
+            s.heap.attempt_of(reservation),
+            Some(labels[k]),
+            "layer {k}'s reservation in its enclosing label"
+        );
+    }
     assert_eq!(s.heap.current_attempt(WorkerId(0)), None, "all detached");
     let before: Vec<(usize, usize)> = labels.iter().map(|&l| s.chunks_of(l)).collect();
     assert!(
@@ -1483,6 +1492,12 @@ fn a_retry_drops_the_open_layers_and_keeps_the_outer_reservation() {
             .iter()
             .all(|r| r.is_reference() && *r != outer)
     );
+    // ADR-020 F.5 (slice WS-X2.1): the outer boundary's reservation lies outside any attempt, each
+    // layer's in its enclosing label's chunks, which the retry's rollback discards with it.
+    assert_eq!(s.heap.attempt_of(outer), None, "outside any attempt");
+    for (k, &reservation) in layer_reservations.iter().enumerate() {
+        assert_eq!(s.heap.attempt_of(reservation), Some(labels[k]));
+    }
     let boundary = process.live_index(attempt.boundary).expect("the boundary");
     assert_eq!(
         s.interp
@@ -1653,4 +1668,236 @@ fn layers_across_workers(stress: Option<u32>) {
     drop(pool);
     assert_eq!(s.heap.open_attempt(), None);
     assert_eq!(s.collect(), 0);
+}
+
+// -------------------------------------------------------------------------------------------------
+// Failure across child boundaries (ADR-020 F.2, F.5, G.4; slice WS-X2.1)
+// -------------------------------------------------------------------------------------------------
+
+/// The objects of class `class` the stack of `pid`, parked, refers to — its operand stack and the
+/// slots of its frames' reified contexts, where a handler's signal moved the temporaries.
+fn on_the_stack_of(s: &Session, pid: Pid, class: &str) -> Vec<Oop> {
+    let (stack, contexts) = s
+        .sched
+        .with_process(pid, |p| {
+            let contexts: Vec<Oop> = p
+                .frames
+                .iter()
+                .filter(|f| f.is_materialised())
+                .map(|f| f.context)
+                .collect();
+            (p.stack.clone(), contexts)
+        })
+        .expect("a parked process");
+    let mut found: Vec<Oop> = stack
+        .into_iter()
+        .chain(
+            contexts
+                .into_iter()
+                .flat_map(|c| (0..s.heap.len(c)).map(move |i| (c, i)))
+                .map(|(c, i)| s.heap.slot(c, i)),
+        )
+        .filter(|o| o.is_reference() && s.interp.class_name_of(&s.heap, *o) == class)
+        .collect();
+    found.sort_unstable_by_key(|o| o.raw());
+    found.dedup();
+    found
+}
+
+/// The labels of the chunks that are neither committed state nor discarded.
+fn undecided_labels(s: &Session) -> Vec<AttemptId> {
+    let mut labels: Vec<AttemptId> = s
+        .heap
+        .chunks()
+        .iter()
+        .filter(|c| !c.discarded)
+        .filter_map(|c| c.attempt)
+        .collect();
+    labels.sort_unstable_by_key(|l| l.0);
+    labels.dedup();
+    labels
+}
+
+#[test]
+fn a_layers_failure_lands_in_the_enclosing_layers_chunks() {
+    // ADR-020 F.2, F.5, G.4 (§19.9): inside two layers the inner one fails with an exception
+    // without a schema; its description, encoded once the inner layer's label is detached, and the
+    // descriptive TransactionFailure built after its discard both lie in the outer layer's chunks
+    // — the enclosing attempt's, not committed state and not the discarded layer's —, so they live
+    // and die with the outer layer. Released, the outer layer merges, the transaction commits, and
+    // the next collection clears nothing.
+    let mut s = Session::open(1);
+    let holder = s.admit(
+        "Transaction atomic: [ Transaction atomicNested: [ | delivered | \
+           delivered := [ Transaction atomicNested: [ TransactionSchemalessErrorFixture new signal: 'inner' ] ] \
+             on: TransactionFailure do: [ :e | e return: e ]. \
+           Checkpoint await: #held. \
+           delivered description isNil ifTrue: [ 0 ] ifFalse: [ 1 ] ] ]",
+    );
+    assert!(matches!(s.run(holder), Run::Deadlock(_)));
+    let (labels, _) = labels_of(&s, holder);
+    assert_eq!(labels.len(), 2, "the attempt and the outer layer");
+    let delivered = on_the_stack_of(&s, holder, "TransactionFailure");
+    assert_eq!(delivered.len(), 1, "the reconstruction on the stack");
+    let description = s.heap.slot(
+        delivered[0],
+        mt_core::layout::transaction_failure::DESCRIPTION,
+    );
+    assert!(description.is_reference(), "a descriptive delivery");
+    assert_eq!(s.heap.attempt_of(delivered[0]), Some(labels[1]));
+    assert_eq!(s.heap.attempt_of(description), Some(labels[1]));
+    let go = s.admit("Checkpoint reach: #held. 0");
+    assert_eq!(s.run(go), Run::Done(int(0)));
+    assert_eq!(s.run(holder), Run::Done(int(1)));
+    assert_eq!(s.heap.open_attempt(), None);
+    assert_eq!(s.collect(), 0);
+}
+
+#[test]
+fn a_members_description_is_relabelled_into_the_parent_at_its_establishment() {
+    // ADR-020 F.2 (§19.9; slice WS-X2.1): a member of a transaction-compatible collection fails;
+    // its description, encoded under a report label of its own, is relabelled into the parent's
+    // label when its failure is established, so once the parent holds the CollectionFailure's
+    // description it lies in the parent attempt's chunks and no other label keeps an undecided
+    // chunk: the member's own label went with its discard. The parent's commit makes it committed
+    // state; an abort after the same failure discards it, leaving no undecided chunk either.
+    let mut s = Session::open(1);
+    let holder = s.admit(
+        "Transaction atomic: [ | description | \
+           description := [ #(1 2) parallelCollect: [ :i | i = 2 ifTrue: [ Error signal: 'two' ]. i ]. nil ] \
+             on: CollectionFailure do: [ :f | f return: (f failures at: 1) ]. \
+           Checkpoint await: #held. \
+           description messageText size ]",
+    );
+    assert!(matches!(s.run(holder), Run::Deadlock(_)));
+    let parent = s.attempt_of(holder).expect("parked inside its attempt");
+    let descriptions = on_the_stack_of(&s, holder, "FailureDescription");
+    assert_eq!(
+        descriptions.len(),
+        1,
+        "the description on the parent's stack"
+    );
+    assert_eq!(s.heap.attempt_of(descriptions[0]), Some(parent));
+    assert_eq!(undecided_labels(&s), vec![parent], "no report label left");
+    let go = s.admit("Checkpoint reach: #held. 0");
+    assert_eq!(s.run(go), Run::Done(int(0)));
+    assert_eq!(s.run(holder), Run::Done(int(3)));
+    assert_eq!(s.heap.open_attempt(), None);
+    assert_eq!(s.collect(), 0);
+    assert_eq!(
+        s.int(
+            "[ Transaction atomic: [ \
+               [ #(1 2) parallelCollect: [ :i | i = 1 ifTrue: [ Error signal: 'one' ]. i ] ] \
+                 on: CollectionFailure do: [ :f | f return: nil ]. \
+               1 / 0 ] ] on: ZeroDivide do: [ :e | 7 ]"
+        ),
+        7
+    );
+    assert_eq!(
+        s.heap.open_attempt(),
+        None,
+        "the abort left no report label"
+    );
+    assert_eq!(s.collect(), 0);
+}
+
+#[test]
+fn an_outer_witness_exhaustion_delivers_the_reservation_armed_at_its_delivery() {
+    // ADR-020 F.6, F.5 (slice WS-X2.1): an outer attempt whose read set cannot grow aborts without
+    // retrying (`retry_attempt_for` with `Conflict::Exhausted`, as a read or a fold that meets it
+    // answers), and its boundary delivers the transaction's reservation — the one its entry
+    // allocated outside any attempt — armed only now: no exception crossed, so its tag and message
+    // text are `#ResourceExhausted`, its origin `#error`, its reason `#applicationExhaustion`, and
+    // it carries no description. The owned write is rolled back, the attempt never retried, and
+    // the reservation is spent.
+    let mut s = Session::open(1);
+    let mut process = s.spawn(
+        "| owned | owned := Array with: #entry. \
+         { [ Transaction atomic: [ owned at: 1 put: #tentative. 7 ] ] \
+             on: TransactionFailure \
+             do: [ :e | e return: { e reason. e tag. e origin. e messageText. e description isNil } ]. \
+           owned at: 1. \
+           RuntimeDiagnostics checkpointTrace count: [ :x | x == #atomicRetrying ] }",
+    );
+    step_until(&mut s, &mut process, |p| {
+        p.attempt.as_ref().is_some_and(|a| !a.undo.is_empty())
+    });
+    let reserved = process.reserved_failure;
+    assert!(reserved.is_reference(), "the entry reserved");
+    assert_eq!(s.heap.attempt_of(reserved), None, "outside any attempt");
+    let nil = s.interp.nil();
+    for slot in [
+        mt_core::layout::transaction_failure::TAG,
+        mt_core::layout::transaction_failure::ORIGIN,
+    ] {
+        assert_eq!(s.heap.slot(reserved, slot), nil, "unarmed before");
+    }
+    let _ = s.interp.retry_attempt_for(
+        &mut s.heap,
+        &mut process,
+        RetryWait::None,
+        Some(mt_authority::tm::Conflict::Exhausted),
+    );
+    assert!(process.attempt.is_none(), "aborted");
+    assert!(process.reserved_failure.is_null(), "the reservation spent");
+    let pid = s.admit_process(process);
+    let answer = match s.run(pid) {
+        Run::Done(answer) => answer,
+        other => panic!("{other:?}\n{}", s.transcript.lock().unwrap()),
+    };
+    let text = |s: &Session, oop: Oop| String::from_utf8_lossy(s.heap.bytes(oop)).into_owned();
+    let delivered = s.heap.slot(answer, 0);
+    assert_eq!(text(&s, s.heap.slot(delivered, 0)), "applicationExhaustion");
+    assert_eq!(text(&s, s.heap.slot(delivered, 1)), "ResourceExhausted");
+    assert_eq!(text(&s, s.heap.slot(delivered, 2)), "error");
+    assert_eq!(text(&s, s.heap.slot(delivered, 3)), "ResourceExhausted");
+    assert_eq!(s.heap.slot(delivered, 4), s.interp.true_object());
+    assert_eq!(text(&s, s.heap.slot(answer, 1)), "entry", "rolled back");
+    assert_eq!(s.heap.slot(answer, 2), int(0), "never retried");
+    assert_eq!(s.heap.open_attempt(), None);
+    assert_eq!(s.collect(), 0);
+}
+
+#[test]
+fn an_invalidated_failures_report_label_is_discarded_with_its_contribution() {
+    // ADR-020 F.2, E.1 (slice WS-X2.1): a member reads a cell and fails; before its establishment
+    // an ordinary write changes the cell, so the owner finds the member's read stale and discards
+    // its contribution — the report label its failure was encoded under with it — and the member
+    // re-executes, reads the new value and fails again, now established. Whether the transaction
+    // commits or aborts afterwards, no label keeps an undecided chunk: neither the first
+    // execution's labels nor its report label leaked.
+    for abort in [false, true] {
+        let mut s = Session::open(1);
+        assert_eq!(
+            s.int("Smalltalk at: #X21Cell put: (SharedStorage size: 1 initial: 0). 0"),
+            0
+        );
+        let holder = s.admit(&format!(
+            "[ Transaction atomic: [ | seen | \
+               seen := [ #(1) parallelCollect: [ :i | | v | v := X21Cell at: 1. \
+                     (RuntimeDiagnostics checkpointTrace includes: #x21Read) \
+                       ifFalse: [ Checkpoint await: #x21Read ]. \
+                     Error signal: 'saw ' , v printString ]. 0 ] \
+                 on: CollectionFailure \
+                 do: [ :f | f return: ((f failures at: 1) messageText = 'saw 5' ifTrue: [ 1 ] ifFalse: [ 2 ]) ]. \
+               {abort} seen ] ] on: ZeroDivide do: [ :e | -1 ]",
+            abort = if abort { "1 / 0." } else { "" }
+        ));
+        assert!(matches!(s.run(holder), Run::Deadlock(_)), "abort {abort}");
+        let go = s.admit("X21Cell at: 1 put: 5. Checkpoint reach: #x21Read. 0");
+        assert_eq!(s.run(go), Run::Done(int(0)));
+        assert_eq!(
+            s.run(holder),
+            Run::Done(int(if abort { -1 } else { 1 })),
+            "abort {abort}\n{}",
+            s.transcript.lock().unwrap()
+        );
+        assert!(
+            s.int("RuntimeDiagnostics checkpointTrace count: [ :e | e == #childInvalidated ]") >= 1,
+            "the first execution was invalidated (abort {abort})"
+        );
+        assert_eq!(s.heap.open_attempt(), None, "abort {abort}");
+        assert!(undecided_labels(&s).is_empty(), "abort {abort}");
+        assert_eq!(s.collect(), 0);
+    }
 }

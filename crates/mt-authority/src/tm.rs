@@ -1073,8 +1073,8 @@ pub enum Conflict {
     /// bound: a member stops, discards its contribution and hands in an exhaustion, which ends its
     /// operation with an operation-level `ResourceExhausted` failure; an outer attempt aborts
     /// without retrying and its boundary delivers its reservation (WS-F4.1, WS-X2.1). Answered
-    /// since WS-T4.1; until those slices route it, the interpreter retries on it like any
-    /// conflict, which only a failed allocation can reach outside a family.
+    /// since WS-T4.1 and routed so since WS-F4.1, a failure export's read included since WS-X2.1
+    /// (`Export::Exhausted`); outside a family only a failed allocation reaches it.
     Exhausted,
 }
 

@@ -24,7 +24,7 @@ the entry of a layer whose reservation cannot be allocated (#nestedEntry) is Res
 before any effect. WS-D6 wrote them in M6's round 1; they skip until WS-T3.1 (the layers) or
 WS-F4.1 and WS-A10.2 (members holding grants), with WS-X2.1 (each boundary's reservation in its
 enclosing layer's chunks, the member's export), have merged — and, like the others, without the
-cargo feature."
+cargo feature. The three layer legs run since WS-X2.1; the member's leg waits for WS-A10.2."
 Class {
 	#name : #ConformanceTransactionExhaustionTest,
 	#superclass : #TestCase,
@@ -214,7 +214,6 @@ ConformanceTransactionExhaustionTest >> testEncodingExhaustionAtALayerDeliversIt
 	completes — nothing it wrote remains — and the enclosing attempt's handler receives the layer's
 	own reservation, a TransactionFailure with #encodingExhaustion and no description; the
 	enclosing attempt recovers, writes and commits."
-	self skip: 'needs WS-T3.1, WS-X2.1 (ADR-020 S)'.
 	self assertLayerReservation: (self layerAbortUnderInjectionAt: #failureEncode) reason: #encodingExhaustion
 ]
 
@@ -227,7 +226,6 @@ ConformanceTransactionExhaustionTest >> testReconstructionExhaustionAtALayerDeli
 	reconstruction's first allocation failing in the enclosing attempt after the layer's rollback:
 	the enclosing attempt receives the layer's reservation with #reconstructionExhaustion, the
 	layer's writes are gone, and the transaction commits."
-	self skip: 'needs WS-T3.1, WS-X2.1 (ADR-020 S)'.
 	self assertLayerReservation: (self layerAbortUnderInjectionAt: #failureReconstruct) reason: #reconstructionExhaustion
 ]
 
@@ -277,7 +275,6 @@ ConformanceTransactionExhaustionTest >> testALayersEntryWithoutItsReservationIsR
 	atomicNested: entry whose reservation cannot be allocated signals ResourceExhausted before any
 	effect — its block never ran, the owned Array is untouched — and the enclosing attempt handles
 	it; its next atomicNested: reserves and runs, and the transaction commits."
-	self skip: 'needs WS-T3.1, WS-X2.1 (ADR-020 S)'.
 	owned := Array with: #entry.
 	outcome := nil.
 	self failAt: #beforeCompoundAcceptance class: #reporting operation: #nestedEntry during: [

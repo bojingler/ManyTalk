@@ -236,6 +236,8 @@ pub struct MemberLink {                 // the record of a member (B.3)
 //   nested_spare: Oop                  an unspent reservation of an outermost layer, reused (F.5)
 //   accepted_request: bool             its join consumed its owner's cancellation request (E.5)
 //   deferred_returns: Vec<LeaseIdx>    a member's explicit returns, due at its establishment (H.7)
+//   report: Option<AttemptId>          a member's report label from its export to its hand-in
+//                                      (F.2; added by WS-X2.1, see its implementation notes)
 // and keeps `parent` (the parent's label, Some for a member) and `local_grants`.
 // Process gains `pending: Option<PendingKey>`, a waiter's registration in a pending count (I.5).
 ```
@@ -2908,3 +2910,129 @@ machine (CPU below 5 %), release builds, alternating, base 5981a02 → main cb19
     3.21–3.25 and 0.92 µs).
 
 The three slices left M5's transaction paths as fast as they were.
+
+## Implementation notes (WS-X2.1: failure across child boundaries, 2026-10-22)
+
+F.2, F.5's placement and arming, and F.6, over WS-T3.1's layers and WS-F4.1's members, on main
+7d7daab. The hooks' bodies are `mt-tx/src/export.rs`'s; the placement is `mt_facilities::failure`'s
+new `Placement::CurrentLabel` and `encode_placed`.
+
+**Layers (F.5, G.4).**
+- **The reservation.** `reserve_failure` allocates a layer's reservation (`NestedEntry`) in the
+  worker's current allocation frame — the enclosing label's chunks, the layer's own label not open
+  yet — and an outer entry's outside any attempt, as before. A spare lies in the chunks of the
+  layer that keeps it, so a reservation always lies in its enclosing label's chunks.
+- **The export.** `nested_crossing` detaches the layer's label before the export, so the
+  description, its copies and projections go to the enclosing label; the recipient stays the
+  layer's label; the discard finds the label detached.
+- **The reconstruction** is built after the discard in the worker's current frame, the enclosing
+  label, under exhaustion the layer's reservation delivered.
+- **Removed:** `exchange_layer_reservation` and the detach and re-attach around the reconstruct
+  hook (T3.1's departures 2 and 3).
+
+**Arming at delivery (F.5).** `Export::{Description, Minimal}` carry an `Arming { tag, origin }`.
+`export` pins them across the encoder and writes nothing into a reservation. The boundary frame
+keeps the arming on its operand stack (`keep_arming`) across a hold at `#atomicRolledBack` or
+`#nestedRolledBack`. `reconstruct` pins it with the reservation and the description,
+`descriptive` takes the origin from it, and `deliver_reserved` writes `TAG`, `MESSAGE_TEXT`,
+`ORIGIN`, `REASON` and `MINIMAL` together, the description, signal context and cause nil,
+allocation-free. F.6's outer exhaustion (`abort_exhausted`) delivers `Process.reserved_failure`,
+the outer boundary's, with the tag `#ResourceExhausted`, the origin `#error` and the reason
+`#applicationExhaustion`.
+
+**Members (F.2).**
+- **The report label.** `complete_member_failure` takes a fresh id, opens it above the member's
+  label (`begin_nested_attempt`), records it in the member's record (`Attempt.report`), runs the
+  export and closes the label. A minimal record or a retry discards it at once. The hand-in moves
+  it into `Contribution.report`.
+- **Establishment.** A failure's establishment relabels the report label into the family's parent
+  label (`commit_attempt(report, Some(parent label))`). Every other path discards it: an
+  invalidation, an abandonment (at the hand-in, in the slot, at the owner's abandonment), an
+  exhaustion, a doomed hand-in, and a rollback of the record before the hand-in.
+- **Recipient and witness.** The recipient is `AbortBoundary { attempt: the member's label,
+  receiving: the invoker's domain }` (`Interpreter::member_receiving_domain`: the operation's owner,
+  its actor's in a turn). The encoder records each boundary verdict of its admissibility checks as
+  a `VerdictEntry` (the value's tag, `Boundary(recipient)`), through `record_verdict_of`, which a
+  member's record keeps.
+- A member has no reservation; its aggregate entry carries the minimal record (F.6).
+
+**Exhaustion (F.6).** A read of the export that cannot join the read set (`Conflict::Exhausted`)
+makes the encoder answer `Encoded::Exhausted` and the hook `Export::Exhausted`. The outer boundary
+and a layer's take `retry_attempt_for(.., Some(Exhausted))`, which aborts an outer attempt without
+a retry. A member's boundary takes `member_conflict(.., Some(Exhausted))`, which hands in an
+exhaustion. `FailureDescription of:` inside an attempt does the same. The VmFault stand-in of a
+fatal member and a member's minimal record need nothing placed: no description, no reservation;
+M4's delivery materialises their entries in the parent's attempt.
+
+**`outer` and `pass` below a layer** (T3.1's open item 7, decided). ADR-019 L.1's rule and D33 apply
+at the innermost open abort boundary. §20.14 says "handlers outside it are across the child's
+abort boundary", and a forwarded search from below the layer would run them on the layer's
+tentative state (§18.2). So `exceptionOuter`'s attempt function refuses, before effect and inside
+the layer, an exception whose active handler lies below the innermost layer's `NestedBoundary`,
+with `TransactionEffectError`; a handler inside the layer may handle it, otherwise it crosses as the
+layer's failure. A transfer out (`return:`, `retry`, `resume:`) still merges the layer (G.3).
+
+Departures from F and S:
+1. **`Attempt.report`** (a layout change of the record, A.2 amended): F.2 does not say where the
+   report label lives between the export and the hand-in. The record keeps it, so a fatal end's
+   rollback can discard it.
+2. **A layer's description in the enclosing label.** F.2 and G.4 place only the reconstruction
+   and the reservation there. The description goes there too, by detaching the layer's label for
+   the export, since a descriptive reconstruction carries it (§19.9).
+3. **`Export::Exhausted` and `Encoded::Exhausted`** are new: without them an export's read past a
+   member's bound would re-execute the member forever.
+4. **The arming across a hold** is kept on the boundary frame's operand stack, which F.5 leaves
+   open.
+5. **`abort_exhausted`'s tag** is `#ResourceExhausted` and its origin `#error`, F.6's "minimal
+   `ResourceExhausted` failure"; F.5 names no tag for a delivery with no exception.
+6. **A minimal record's or a retry's report label** is discarded at the export, not with the
+   contribution: nothing refers into it.
+7. **Call sites changed** (S: "X2.1 changes the hooks' bodies in export.rs, not their call
+   sites"): `transactions.rs`' `abort_crossing`, `abort_exhausted`, `nested_crossing` and
+   `rollback_attempt`, and `families.rs`' member failure path, as the brief asks.
+8. **Left as built:** an export's `Retry` answered for a `Conflict::Doomed` read re-executes a
+   member (the member meets the doom at its next read); the export's verdicts of a reference-free
+   value, admitted without a check, are not recorded.
+
+**Tests.**
+- Unskipped: F-34.3-103, C-6-006, F-34.3-222's placement leg, F-34.3-181's layer leg, and the
+  layer legs of F-34.3-184 and X-27.6.10-03 (encoding, reconstruction, entry). The member's
+  exhaustion leg still needs WS-A10.2, unmerged.
+- New: `ChildFailureExportTest` (four tests: a member's description, a layer's description and a
+  layer's delivered reservation refused by the enclosing transaction's abort; the description
+  committed with the parent), `NestedTransactionTest >> testOuterAndPassBelowALayerAreRefusedInsideIt`;
+  in `transactions.rs` the layers' reservations in their enclosing labels (two existing tests
+  extended), the layer's failure in the enclosing layer's chunks, the member's description
+  relabelled into the parent, an invalidated failure's report label discarded (a mutation that
+  keeps it fails the test), and the outer exhaustion's armed delivery; in `hooks.rs` an export
+  that retries leaves the reservation unarmed, and the delivery arms it.
+- On the base binary, F-34.3-222's placement leg, `ChildFailureExportTest`'s three refusals and
+  the `outer`/`pass` leg fail. F-34.3-103, C-6-006, 181's leg and the three exhaustion legs passed
+  there already, on WS-F4.1's and WS-T3.1's interim paths.
+
+**Verification.**
+- `scripts/check.sh` is green.
+- Both executors: 1228 SUnit tests, 1155 passing and 73 skipped; the base had 1223, 1147 and 76.
+  A per-test diff shows only the seven unskipped tests (four passing, three skipping without the
+  feature) and the five new ones (four passing, one skipping without the feature).
+- The fault-injection build: 1198 passing and 30 skipped under both executors (base 1186 and 37).
+- Under `MANYTALK_GC_STRESS=7` in a debug fault-injection build, `NestedTransactionTest`,
+  `Conformance-Exhaustion`, the transaction-export classes, `ChildFailureExportTest`,
+  `ConformanceCallbackIdentityTest`, `ConformanceTransactionalAllocationTest` and
+  `TransactionalCollectionTest` pass 105 and skip 4 (WS-A10.2's) under both executors.
+- The interleaving packages pass over reference seeds 1..300 (148 tests, 120 passing, 28
+  skipping), and the slice's classes over 100 parallel seeds of the fault-injection build.
+
+**Costs**, release builds of the base (7d7daab) and the slice, alternating, after the machine was
+quiet (below 5 %; the readings before each run 4.6–6.2 %, one at 9.9 %, and `tx_costs` marked its
+own sections at 5–7 %):
+- `tx_costs`' `failures` section, two rounds of medians of five, µs per failure inside a
+  transaction: `Error signal:` 17.15/17.50 → 17.50/17.45; `ConformancePayloadFailure` with 0, 64
+  and 1 024 elements 20.05/19.95 → 19.95/19.95, 20.90/21.05 → 20.80/20.90 and 42.30/38.80 →
+  38.25/38.55; the reserved failure under fault injection 15.80/16.00 → 15.95/15.95. Equal within
+  noise.
+- One layer's discard, 20 000 `atomicNested:` layers failing with an `Error` handled in the
+  enclosing transaction, six runs each: 380–387 ms → 314–323 ms, against 48–54 ms → 55–57 ms for a
+  flattened `atomic:` in the same place, so the layer's added cost falls from about 16.7 µs to
+  13.2 µs. The detach and re-attach around the reconstruction are gone, and the reconstruction is
+  allocated in the frame the worker already has.

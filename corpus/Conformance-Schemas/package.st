@@ -21,5 +21,5 @@ establishment.
 Stage 6 (ADR-020 R.3; docs/conformance.md 'Stage 6 plan'): F-34.3-181's child-abort leg — an
 allocation of the parent attempt surviving an atomicNested: layer's abort with its identity, one
 of the layer refused (ConformanceTransactionExportTest >> testAParentAllocationSurvivesALayersAbort)
-—, written by WS-D6 in M6's round 1, skipping until WS-T3.1 and WS-X2.1 have merged."
+—, written by WS-D6 in M6's round 1, running since WS-T3.1 and WS-X2.1 have merged."
 Package { #name : #'Conformance-Schemas', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Concurrency' ] }

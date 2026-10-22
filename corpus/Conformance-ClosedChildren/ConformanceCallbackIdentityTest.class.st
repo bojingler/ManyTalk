@@ -10,7 +10,7 @@ named after their roles, so that the test can write while a member or the parent
 Written by WS-D6's round 1; C-6-005's tests skip until WS-F4.1 (members, re-execution with the
 same Process, the members' Process objects allocated in the parent attempt at admission) has
 merged, C-6-006's until WS-X2.1 too (a member's export with the abort-boundary recipient of its
-own label)."
+own label, under its report label); both run since."
 Class {
 	#name : #ConformanceCallbackIdentityTest,
 	#superclass : #ConformanceClosedChildCase,
@@ -142,7 +142,6 @@ ConformanceCallbackIdentityTest >> testACallbackProcessCrossesTheChildAbortButNo
 	very Process — the parent notes its identity hash, the member's —; the outer transaction then
 	aborts with a ConformanceChildFailure carrying it, and the outer boundary refuses it, discarded
 	with the parent attempt: the delivery is a descriptive TransactionFailure, the field omitted."
-	self skip: 'needs WS-F4.1, WS-X2.1 (ADR-020 S)'.
 	failure := [ Transaction atomic: [
 			| held |
 			held := [ #(0) parallelCollect: [ :i | ConformanceCallbackIdentityTest failWithOwnProcess ].

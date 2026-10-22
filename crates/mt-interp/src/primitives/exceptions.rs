@@ -176,6 +176,19 @@ pub fn exception_outer(
 /// after `atomic:` returns. Its `return:`, `retry`, `retryUsing:` and `resume:` stay transfers out
 /// of the attempt, which commit (B.5). An exception handled inside the attempt goes on as outside
 /// ([`exception_outer`]): a forwarded `Warning` or `Notification` then crosses (L.1).
+///
+/// **The same rule at a layer's boundary** (ADR-020 G.4, T3.1's open item 7, decided by slice
+/// WS-X2.1; §20.14: "handlers established inside the block are in scope under §18.1; handlers
+/// outside it are across the child's abort boundary"; §18.2; D33): the boundary that counts is
+/// the **innermost open abort boundary** — the innermost `atomicNested:` layer's `NestedBoundary`
+/// frame while a layer is open, else the attempt's (a family member's `ChildBoundary` for a
+/// member, below which its own process has no handler). A layer entered in a handler block of the
+/// enclosing attempt that forwards that handler's exception would run the enclosing attempt's
+/// handlers — across the layer's boundary — on the layer's tentative state, so it is refused
+/// alike, inside the layer, where its handlers may handle the refusal or let it cross as the
+/// layer's failure; the layer's merge or discard comes first, and the code forwards after
+/// `atomicNested:` returns. A `return:`, `retry`, `retryUsing:` or `resume:` of such an exception
+/// is a transfer out of the layer, which merges it (G.3).
 pub fn exception_outer_in_attempt(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -183,23 +196,31 @@ pub fn exception_outer_in_attempt(
     call: &PrimCall,
 ) -> Out {
     let exception = call.receiver(process);
-    let boundary = process
-        .attempt
-        .as_ref()
-        .and_then(|attempt| process.live_index(attempt.boundary));
+    let (boundary, layered) = process.attempt.as_ref().map_or((None, false), |attempt| {
+        let frame = attempt
+            .layers
+            .last()
+            .map_or(attempt.boundary, |layer| layer.boundary);
+        (process.live_index(frame), !attempt.layers.is_empty())
+    });
     let handler = process
         .find_handler(exception)
         .and_then(|activation| process.live_index(activation.handler));
     if let (Some(boundary), Some(handler)) = (boundary, handler)
         && handler < boundary
     {
+        let message = if layered {
+            "outer or pass of an exception whose handler lies below an atomicNested: layer's abort boundary: refused inside the layer, so that no handler across the layer's boundary runs on its tentative state (ADR-020 G.4, ADR-019 L.1; §20.14, §18.2); forward it after atomicNested: returns"
+        } else {
+            "outer or pass of an exception whose handler lies below the transaction's abort boundary: refused inside the transaction, so that no outside handler runs on its tentative state (ADR-019 L.1; §18.2); forward it after atomic: returns"
+        };
         process.stack.truncate(call.base - 1);
         return Ok(
             match interp.signal_named(
                 heap,
                 process,
                 crate::placeholders::global_names::TRANSACTION_EFFECT_ERROR,
-                "outer or pass of an exception whose handler lies below the transaction's abort boundary: refused inside the transaction, so that no outside handler runs on its tentative state (ADR-019 L.1; §18.2); forward it after atomic: returns",
+                message,
                 mt_process::FaultCompletion::PushValue,
             ) {
                 Some(step) => PrimResult::Control(step),
