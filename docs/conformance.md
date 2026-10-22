@@ -56,7 +56,7 @@ layout. Every tool answers `--help`.
 | `python3 tools/conformance_sync.py --check` | Fail when a selector in the matrix is not defined in the corpus, a pragma names an unknown ID, a pragma is malformed, a selector is defined twice, or `--sync` would change the matrix; hand-linked Rust test names (`mt-conformance::<module>::<test>`) are kept by `--sync` and exempt from the corpus lookup |
 | `python3 tools/conformance_sync.py --report` | Per-stage counts of rows with and without tests and their statuses |
 | `python3 tools/conformance_results.py RESULTS.json [...]` | Set `passing`/`failing` from one or more results files (schema below); a `skipped` test is listed with its reason and never counts as passing; `--stage N` additionally fails unless every row of stage 1..N is passing; `--require-mode reference\|parallel` fails unless every file declares that `run.mode`, and the comma list `reference,parallel` admits either mode and requires each to be present (both executors ran; the worst outcome over both decides every row); `--require-soak N` fails unless every test of the gated stages passed with `seeds_run >= N` or is skipped with a message; `--dry-run` reports without writing |
-| `python3 tools/stage_plan.py --stage N [--check]` | Report the stage-N plan (`conformance/stageN-plan.toml`, sections "Stage 2 plan", "Stage 3 plan", "Stage 4 plan" and "Stage 5 plan" below; stage 4's vocabulary is ADR-018 M.4, stage 5's ADR-019 Q.5, stage 6's ADR-020 R.5, whose plan slice M6.0 committed empty for WS-D6) per test form, package, facility, stream and — for stages 3 to 6 — runtime checkpoint; `--check` fails when the plan and the stage-N rows of the matrix disagree, an entry is malformed against the stage's vocabulary (`STAGES` in the tool), or an `interleaving` row lists fewer matrix tests than orders (covered by the tools' tests) |
+| `python3 tools/stage_plan.py --stage N [--check]` | Report the stage-N plan (`conformance/stageN-plan.toml`, sections "Stage 2 plan" to "Stage 6 plan" below; stage 4's vocabulary is ADR-018 M.4, stage 5's ADR-019 Q.5, stage 6's ADR-020 R.5 with the flag `m6b` of J.5's rows, which WS-D6 planned in M6's round 1) per test form, package, facility, stream and — for stages 3 to 6 — runtime checkpoint, and the rows a stage's flag marks; `--check` fails when the plan and the stage-N rows of the matrix disagree, an entry is malformed against the stage's vocabulary (`STAGES` in the tool; a flag is `true` or absent), or an `interleaving` row lists fewer matrix tests than orders (covered by the tools' tests) |
 | `python3 tools/stage2_plan.py [--check]` | The same for stage 2 under the tool's original name (`stage_plan.py --stage 2`) |
 | `python3 -B -m unittest discover -s tools/tests` | The tools' own tests (fixtures with small corpus trees and matrices; gate in `scripts/check.sh`) |
 
@@ -126,8 +126,10 @@ keeps names of that shape across `--sync` and `--check` does not look for them i
 `stage2_plan.py --check` requires every linked `rust-harness` row to list one), and
 `conformance_results.py` ingests Rust and corpus results alike. The three stage-2 rows live in
 `crates/mt-conformance/tests/ledger_rows.rs` (F-34.3-030, F-34.3-033, C-6-004), stage 4's companion
-in `lease_rows.rs` and stage 5's row R-3.4.1-01 in `tx_rows.rs`, which records itself with
-`RowTest::record(Status::Skipped, ..)` and the slices it waits for until they merge ("Stage 5
+in `lease_rows.rs` and stage 5's row R-3.4.1-01 in `tx_rows.rs`, which recorded itself with
+`RowTest::record(Status::Skipped, ..)` and the slices it waited for until they merged ("Stage 5
+plan"); stage 6's companion of F-34.3-059, `members_never_see_mixed_versions`, lives in `tx_rows.rs`
+too and records itself skipped the same way until WS-T4.1 and WS-F4.1 have merged ("Stage 6
 plan").
 
 ### Programming-model examples
@@ -1988,6 +1990,285 @@ stages 1 to 5 over 1000 seeds. `manytalk test --parallel --timeout 120` gives th
 `manytalk test`. `tools/browser_check.py` passes against a server of its own on a throw-away port:
 single, `--two-tabs` (the second tab answered in 5 ms while the first evaluated for 3.6 s),
 `--actor-cycle`, `--regions` and `--attempts`.
+
+## Stage 6 plan
+
+Milestone M6 (`docs/roadmap.md`) turns the 50 live stage-6 rows green (ADR-020 R.1), every row of
+stages 1 to 5 staying green, under both executors and over the 1000-seed soak (R.6): the general
+§34.3 bullets of closed children (F-34.3-003, 004, 025, 043, 078, 102, 103, 105, 135, 138, 139,
+168, 169, 194), the witness-model group (F-34.3-058 to F-34.3-066), `atomicNested:` (D24;
+F-34.3-219 to F-34.3-223), the transaction-local-grant rows the owner re-staged from stage 5 (D32;
+F-34.3-080 to F-34.3-089, F-34.3-091, R-34.3-01), Companion §6's callback identity (C-6-005,
+C-6-006), the §33.6 examples 4, 15 and 24 to 26, and the normative statements R-20.11-01 (§20.11's
+stale-failure example), R-20.13.2-01 (§20.13.2's counterexample) and R-4.22.11-02 (§4.22.11's
+recursive pattern); R-4.22.11-01 is withdrawn and keeps its entry. `conformance/stage6-plan.toml` is
+the machine-readable plan — one `[[row]]` per row with its full assertion sketch, the stance on
+every ambiguous row and, for J.5's nine rows, the flag `m6b` — and `python3 tools/stage_plan.py
+--stage 6 --check` keeps it in step with the matrix; a tool test pins R.1's counts. The rows'
+tests are WS-D6's: the new packages `Conformance-ClosedChildren` (24 rows) and
+`Conformance-TransactionLocal` (14), additions to `Conformance-Allocation` (6), and the Rust
+companion of F-34.3-059 in `mt-conformance/tests/tx_rows.rs`; the six example rows are WS-C7's
+(slice M6.0 committed E-33.6-15's skipping skeleton, which keeps R-4.22.11-02 `planned`, R.2).
+Four rows of stage 5 gain legs (R.3), and `ConformanceRetryTest`, `ConformanceTransactionExportTest`
+and `ConformanceTransactionExhaustionTest` hold them.
+
+**Skeletons first, then the slices** (WS-D6's round 1, 2026-10-22). No closed child runs before
+WS-T3.1 and WS-F4.1, so every test of a stage-6 row and every M6 leg is written as the
+specification demands, with the assertions it will make, and calls `self skip: 'needs <slices>
+(ADR-020 S)'` as its first statement, on one line, naming the slices of ADR-020 S's slice table it
+waits for; the stream that merges the last of them removes the line without touching the test.
+`manytalk test` reports such a test `skipped` with that reason in both executors,
+`conformance_sync.py --sync` links it — its row is `planned` —, and `tools/conformance_results.py`
+never counts a skip as passing; a skipped leg leaves a `passing` row of stage 5 as it is. A test
+names the slice that verifies its row in S's table and, where that slice builds on another
+stream's slice for the row's own mechanism, that one too: WS-T4's rows name WS-T4.1 beside
+WS-F4.1, which runs them with members, and A10.2's rows WS-F4.1 beside WS-A10.2; M6b's rows name
+round 2's WS-T4.2 and WS-F4.2. The Rust companion records its skip through the adapter
+(`RowTest::record`) before it boots anything. The skip reasons and their tests:
+
+| Skip reason (`needs … (ADR-020 S)`) | Tests | Rows |
+|---|---|---|
+| `WS-T3.1` | 6 | F-34.3-219, 220, 221 (2), 222 (the resumption leg), 223 |
+| `WS-T3.1, WS-X2.1` | 5 | F-34.3-222 (the placement leg); M6 legs of F-34.3-181, F-34.3-184 and X-27.6.10-03 at a layer's boundary (3 tests: encoding, reconstruction, the entry) |
+| `WS-F4.1` | 13 | F-34.3-004, 043 (2), 062, 063, 065 (2), 168, 169, 194 (2), C-6-005 (2) |
+| `WS-T4.1, WS-F4.1` | 6 | F-34.3-059, 060, 061, 066 (3); and the Rust companion of F-34.3-059 |
+| `WS-F4.1, WS-X2.1` | 2 | F-34.3-103, C-6-006 |
+| `WS-F4.1, WS-A10.2` | 19 | F-34.3-025, 080 to 089, 091, 102, 105, 135, R-34.3-01 (2), R-20.13.2-01; the M6 leg of F-34.3-090 |
+| `WS-F4.1, WS-A10.2, WS-X2.1` | 1 | the member's exhaustion leg of F-34.3-184 and X-27.6.10-03 |
+| `WS-T4.2, WS-F4.2` | 8 | F-34.3-003, 058, 064, 138, 139 (2), R-20.11-01 (2) |
+| `WS-A10.2, WS-T4.2, WS-F4.2` | 1 | F-34.3-078 |
+
+### Vocabulary
+
+Facilities (`STAGES[6]` of `tools/stage_plan.py`, ADR-020 R.5): `nested-transactions` (§20.14; B.2,
+G), `closed-children` (§20.1; H.6), `ordered-establishment` (§20.2, §20.5, §20.11; D, J),
+`witnesses` (§16.7; C, D.2–D.3), `recovery` (§16.7.10–16.7.11; E.1–E.3), `derived-cancellation`
+(§16.7.12, §20.7; E.4–E.5), `structured-outcomes` (§20.8, §20.10, §20.12; E.6, H.4),
+`transaction-local-grants` (§4.11.6, §4.16.5–4.16.7, §20.13; H.2, I), `transactional-allocation`
+(§4.21.10, §4.22.9, §4.23.8; H.5) and `callback-identity` (Companion §2.3–2.6; B.5). Forms: 21
+`sunit` (the withdrawn row among them), 30 `interleaving`, no `fault-injection` and no
+`rust-harness` row: the fault-injection legs belong to stage-5 rows (R.3) and F-34.3-059 has a Rust
+companion. Packages: Conformance-ClosedChildren 24, Conformance-TransactionLocal 14,
+Examples-ProgrammingModel 7 (the withdrawn row among them), Conformance-Allocation 6. Primary
+streams: WS-F4 17, WS-A10 16, WS-C7 7, WS-T3 5, WS-T4 4, WS-X2 2; WS-D6 writes the conformance
+packages' tests, WS-E7 contributes F-34.3-091's browser leg. An `interleaving` row names the
+runtime-internal checkpoints its scripts bind or whose passes its orders read from the trace — P's
+`#nestedMerged`, `#childCompleted`, `#childEstablished`, `#childInvalidated` and `#familyDoomed`, and
+`#collectionAdmitted`, `#leaseReturned`, `#sharedWriteBeforeAcceptance`, `#atomicEntered`,
+`#atomicBeforeCommit`, `#atomicRetrying` and `#atomicRolledBack`; `#nestedEntered`,
+`#nestedRolledBack`, `#childPromoted`, `#callbackStarted`, `#leaseGranted`, `#scopeJoinParked`,
+`#atomicCommitted` and `#atomicAbortIntercepted` belong to the vocabulary and no row's script binds
+them. The vocabulary's one flag, `m6b` (true or absent), marks J.5's rows: F-34.3-003, 058, 064,
+078, 138, 139, R-20.11-01, E-33.6-24 and E-33.6-25.
+
+### Rows
+
+The tests are those `conformance_sync.py` links (the count per class).
+
+| ID | Facility | Form (orders; checkpoints) | Tests | Waits for |
+|---|---|---|---|---|
+| F-34.3-219 | nested-transactions | sunit | `ConformanceNestedTransactionTest` (1) | WS-T3.1 |
+| F-34.3-220 | nested-transactions | sunit | `ConformanceNestedTransactionTest` (1) | WS-T3.1 |
+| F-34.3-221 | nested-transactions | interleaving (`nestedUnpublishedUntilCommit`, `nestedDiscardedByOuterAbort`; `#nestedMerged`, `#atomicBeforeCommit`, `#atomicRolledBack`) | `ConformanceNestedTransactionTest` (2) | WS-T3.1 |
+| F-34.3-222 | nested-transactions | sunit | `ConformanceNestedTransactionTest` (2) | WS-T3.1; the placement leg WS-X2.1 too |
+| F-34.3-223 | nested-transactions | sunit | `ConformanceNestedTransactionTest` (1) | WS-T3.1 |
+| F-34.3-004 | structured-outcomes | sunit | `ConformanceChildOutcomeTest` (1) | WS-F4.1 |
+| F-34.3-194 | closed-children | sunit | `ConformanceChildOutcomeTest` (2) | WS-F4.1 |
+| F-34.3-043 | recovery | interleaving (`retryDiscardsImportedEnvironments`, `reexecutionRestoresPrivateCells`; `#atomicBeforeCommit`, `#atomicRetrying`, `#atomicEntered`, `#childInvalidated`) | `ConformanceChildRecoveryTest` (2) | WS-F4.1 |
+| F-34.3-059 | witnesses | interleaving (`mixedVersionsRejected`; `#childEstablished`, `#familyDoomed`) | `ConformanceWitnessTest` (1), `mt-conformance::tx_rows::members_never_see_mixed_versions` | WS-T4.1, WS-F4.1 |
+| F-34.3-060 | witnesses | sunit | `ConformanceWitnessTest` (1) | WS-T4.1, WS-F4.1 |
+| F-34.3-061 | witnesses | interleaving (`failurePayloadDependency`; `#atomicBeforeCommit`, `#atomicRetrying`) | `ConformanceWitnessTest` (1) | WS-T4.1, WS-F4.1 |
+| F-34.3-062 | recovery | interleaving (`recoveryInvalidated`; `#atomicBeforeCommit`, `#atomicRetrying`) | `ConformanceChildRecoveryTest` (1) | WS-F4.1 |
+| F-34.3-063 | recovery | interleaving (`laterOutcomeInvalidated`; `#atomicBeforeCommit`, `#atomicRetrying`) | `ConformanceChildRecoveryTest` (1) | WS-F4.1 |
+| F-34.3-065 | derived-cancellation | interleaving (`derivedCancellationDiscardedOnRetry`, `externalRequestSurvivesRetry`; `#atomicBeforeCommit`, `#atomicRetrying`) | `ConformanceChildRecoveryTest` (2) | WS-F4.1 |
+| F-34.3-066 | witnesses | interleaving (`jointValidationSuccess`, `jointValidationFailure`, `jointValidationRecovery`; `#atomicBeforeCommit`, `#atomicRetrying`) | `ConformanceWitnessTest` (3) | WS-T4.1, WS-F4.1 |
+| C-6-005 | callback-identity | interleaving (`identityAcrossChildRetry`, `identityAcrossParentRetry`; `#childInvalidated`, `#atomicBeforeCommit`, `#atomicRetrying`) | `ConformanceCallbackIdentityTest` (2) | WS-F4.1 |
+| C-6-006 | callback-identity | sunit | `ConformanceCallbackIdentityTest` (1) | WS-F4.1, WS-X2.1 |
+| F-34.3-003 | ordered-establishment | interleaving, M6b (`staleCandidateFailure`; `#childCompleted`, `#childInvalidated`) | `ConformanceOrderedEstablishmentTest` (1) | WS-T4.2, WS-F4.2 |
+| F-34.3-058 | witnesses | interleaving, M6b (`summaryContradicted`; `#childCompleted`, `#childInvalidated`) | `ConformanceWitnessTest` (1) | WS-T4.2, WS-F4.2 |
+| F-34.3-064 | ordered-establishment | interleaving, M6b (`staleCandidateDisappears`; `#childCompleted`, `#childInvalidated`) | `ConformanceOrderedEstablishmentTest` (1) | WS-T4.2, WS-F4.2 |
+| F-34.3-078 | derived-cancellation | interleaving, M6b (`candidateCancellationDeterminesNothing`; `#childCompleted`, `#collectionAdmitted`, `#childEstablished`) | `ConformanceOrderedEstablishmentTest` (1) | WS-A10.2, WS-T4.2, WS-F4.2 |
+| F-34.3-138 | ordered-establishment | interleaving, M6b (`noEarlySiblingCancellation`; `#childCompleted`, `#childEstablished`) | `ConformanceOrderedEstablishmentTest` (1) | WS-T4.2, WS-F4.2 |
+| F-34.3-139 | structured-outcomes | interleaving, M6b (`membershipWithLateFailure`, `membershipWithCancelledFailure`; `#childCompleted`, `#childEstablished`) | `ConformanceOrderedEstablishmentTest` (2) | WS-T4.2, WS-F4.2 |
+| R-20.11-01 | ordered-establishment | interleaving, M6b (`staleFailureExample`, `contrastingValidFailure`; `#childCompleted`, `#childInvalidated`, `#childEstablished`) | `ConformanceOrderedEstablishmentTest` (2) | WS-T4.2, WS-F4.2 |
+| F-34.3-080 | transaction-local-grants | interleaving (`readOnlyBorrowDelaysWrite`; `#childEstablished`, `#leaseReturned`, `#sharedWriteBeforeAcceptance`) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-081 | transaction-local-grants | interleaving (`delayedWriteAcrossRetry`; `#familyDoomed`, `#leaseReturned`, `#collectionAdmitted`) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-082 | transaction-local-grants | interleaving (`delayedWriteAcrossAbort`; `#childEstablished`, `#leaseReturned`, `#atomicRolledBack`) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-083 | transaction-local-grants | interleaving (`writeAfterDescendantsSettle`; `#childEstablished`, `#leaseReturned`, `#sharedWriteBeforeAcceptance`) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-084 | transaction-local-grants | interleaving (`externalBorrowCoordinates`; `#leaseReturned`) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-085 | transaction-local-grants | sunit | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-086 | transaction-local-grants | sunit | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-087 | transaction-local-grants | interleaving (`cancelSuspendedWrite`) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-088 | transaction-local-grants | interleaving (`revalidationAfterSuspension`; `#sharedWriteBeforeAcceptance`) | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-089 | transaction-local-grants | sunit | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-091 | transaction-local-grants | sunit | `ConformanceLocalGrantTest` (1) | WS-F4.1, WS-A10.2; the browser's leg WS-E7.1 |
+| R-34.3-01 | transaction-local-grants | interleaving (`illustrativeOutcomeRetry`, `illustrativeOutcomeAbort`; `#familyDoomed`, `#leaseReturned`, `#childEstablished`) | `ConformanceIllustrativeOutcomeTest` (2) | WS-F4.1, WS-A10.2 |
+| R-20.13.2-01 | transaction-local-grants | sunit | `ConformanceAuthorityPlanTest` (1), over `ConformanceAuthorityPlanFixture` | WS-F4.1, WS-A10.2 |
+| F-34.3-025 | transaction-local-grants | interleaving (`retrySettlesChildrenFirst`; `#familyDoomed`, `#leaseReturned`, `#collectionAdmitted`) | `ConformanceIllustrativeOutcomeTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-102 | transactional-allocation | sunit | `ConformanceTransactionalAllocationTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-103 | transactional-allocation | sunit | `ConformanceTransactionalAllocationTest` (1) | WS-F4.1, WS-X2.1 |
+| F-34.3-105 | transactional-allocation | interleaving (`allocationExclusionCoordinates`; `#leaseReturned`) | `ConformanceTransactionalAllocationTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-135 | transactional-allocation | interleaving (`temporaryFootprintsAcrossRetry`; `#familyDoomed`) | `ConformanceTransactionalAllocationTest` (1) | WS-F4.1, WS-A10.2 |
+| F-34.3-168 | transactional-allocation | sunit | `ConformanceTransactionalAllocationTest` (1), with `ConformanceTreeBuilder` | WS-F4.1 |
+| F-34.3-169 | transactional-allocation | interleaving (`retryDiscardsRecursiveGraph`; `#atomicBeforeCommit`, `#atomicRetrying`) | `ConformanceTransactionalAllocationTest` (1), with `ConformanceTreeBuilder` | WS-F4.1 |
+| E-33.6-04 | transactional-allocation | sunit | WS-C7.1's | WS-C7.1 over WS-F4.1, WS-A10.2 |
+| E-33.6-15 | transactional-allocation | sunit | `Example15TransactionalRollback` (1; slice M6.0's skeleton) | WS-F4.1, WS-A10.2 and WS-C7.1 |
+| E-33.6-24 | ordered-establishment | interleaving, M6b (`laterFailureAwaitsPredecessor`, the plan's provisional name) | WS-C7.2's | WS-C7.2 over WS-T4.2, WS-F4.2 |
+| E-33.6-25 | structured-outcomes | interleaving, M6b (`failureMembershipFirstSchedule`, `failureMembershipSecondSchedule`, provisional) | WS-C7.2's | WS-C7.2 over WS-T4.2, WS-F4.2 |
+| E-33.6-26 | transaction-local-grants | sunit | WS-C7.1's | WS-C7.1 over WS-F4.1, WS-A10.2 |
+| R-4.22.11-02 | transactional-allocation | sunit | `Example12RecursiveConstruction` (2), `Example14PartialProgress` (1), `Example15TransactionalRollback` (1) | E-33.6-15's skeleton (WS-C7.1); `planned` until it passes (R.2) |
+| R-4.22.11-01 | transactional-allocation | sunit | withdrawn | — |
+
+Rows of earlier stages with an M6 leg (R.3), each a test beside the existing ones, skipping until
+its slices merge; the four `stage5-plan.toml` ambiguity entries that WS-D5 left open for M6 are
+settled with them, F-34.3-187's staying open until M7:
+
+- F-34.3-090, `Conformance-Transactions.ConformanceRetryTest>>testConflictRecoveryAcrossALocalGrantIsSilent`
+  (order `conflictRecoveryAcrossALocalGrant`): a second transaction meeting a member's exclusive
+  transaction-local grant retries (`#atomicRetrying`), waits for the grant's return and commits (its
+  second `#atomicEntered`), neither transaction seeing an exception, a cancellation or a callback
+  (I.4, I.5; WS-F4.1, WS-A10.2).
+- F-34.3-181, `Conformance-Schemas.ConformanceTransactionExportTest>>testAParentAllocationSurvivesALayersAbort`:
+  an Array the outer attempt allocated survives an `atomicNested:` layer's abort with its identity
+  as a `#survivingReference`, one the layer allocated is refused (F.2, G.4; WS-T3.1, WS-X2.1).
+- F-34.3-184 and X-27.6.10-03, `Conformance-Exhaustion.ConformanceTransactionExhaustionTest`: the
+  encoding and the reconstruction failing at a layer's boundary deliver the layer's own reservation
+  in the enclosing attempt, which commits (both rows); a member's exhausted encoding leaves a
+  `#minimal` aggregate entry, its contribution discarded and its grant returned (both rows); a
+  layer's entry without its reservation (`#nestedEntry`) is `ResourceExhausted` before effect
+  (F-34.3-184) (F.5, F.6; WS-T3.1 or WS-F4.1 and WS-A10.2, with WS-X2.1).
+
+Counts: 61 SUnit tests of WS-D6 — 34 in `Conformance-ClosedChildren`, 15 in
+`Conformance-TransactionLocal`, 6 in `Conformance-Allocation` and the 6 legs (1 in
+`Conformance-Transactions`, 1 in `Conformance-Schemas`, 4 in `Conformance-Exhaustion`) — and the
+Rust companion; with M6.0's skeleton and R-4.22.11-02's three tests of stage 4 the stage-6 rows
+list 59 distinct corpus tests and the companion, and 46 of the 50 live rows are `planned` — the 44
+of the conformance packages, E-33.6-15 and R-4.22.11-02 —, the four examples WS-C7 has still to
+write `missing`.
+
+### Rows ambiguous or only partly testable as written
+
+The plan's `ambiguity` fields carry each stance in full (35 rows); in short, with the departures
+from ADR-020 R.1 and S marked:
+
+- **The owner's decisions (D35).** Question 6: F-34.3-194 is tested unconditionally, its condition
+  'once §3.1 item 3 is resolved' naming nothing in the specification. Question 8: F-34.3-135's
+  temporary footprints lie over the transaction's own lease, as `leaseTemporaryFootprints` must
+  inside a transaction. Question 9: F-34.3-080 and F-34.3-083 would see a member's explicit return
+  deferred to its establishment, so the write still lands only then. Question 10: R-20.13.2-01's
+  denial is decided by C1's grant, active in C0's entry state, so its verdict entry holds;
+  F-34.3-085's independent ordinary grant is an external verdict that holds as recorded (the
+  owner's clarification); F-34.3-078's members meet no preceding position's grant, the disjoint
+  plan giving each its own cell.
+- **Not constructible as R.1 writes it** (departures, reported): F-34.3-084's external borrow of
+  'the lent footprint' needs an external issuer with authority over a footprint the transaction's
+  parent lent — the parent is that issuer and is inside the transaction, and a lease letting an
+  external execution issue a conflicting borrow conflicts with the transaction's grant first (an
+  independent reason, which F-34.3-085 tests) —, so the test uses the one transaction-local
+  exclusion an external execution can meet alone, a member's fresh storage in a shared region,
+  against the manager's read-only whole-region borrow; F-34.3-105 (exclusive) and F-34.3-084 then
+  both need an allocation lease into a shared region, which §4.21.2 makes ineligible — WS-A10.2
+  and the owner decide. R-20.13.2-01's 'read-write shared reference' would be a SharedStorage's
+  `SharedReference`, which lends only whole (ADR-018 B.5, question 7 closed), so its fixture's two
+  slots are a shared region's Array's, with registered singleton ranges.
+- **The slices a test names** (departures from S's table): F-34.3-102 names WS-A10.2 beside
+  WS-F4.1, its plan lending slots and an explicit allocation lease inside the transaction (H.2,
+  H.5); F-34.3-168 and F-34.3-169 name WS-F4.1 as the table does, where M6.0's E-33.6-15 skeleton
+  names WS-A10.2 for the same construction; R.3 gives the layer's entry leg of F-34.3-184 to
+  WS-X2, although WS-T3.1 already reserves under `#nestedEntry`. F-34.3-220 and F-34.3-223 would
+  run today (flattening is M5's; M6.0's fallback body gives the outside behaviour) and skip until
+  WS-T3.1, which verifies them with F-34.3-219.
+- **Legs as tests.** F-34.3-222's placement leg (WS-X2.1) apart from its resumption leg (WS-T3.1),
+  F-34.3-194's commit and abort, R.3's legs of earlier rows.
+- **What cannot be observed directly.** A member's pid is read from `RuntimeDiagnostics processes`
+  (C-6-005); F-34.3-058's 'note of the frontier' is the order of C1's start and read before C0's
+  write, N.1's frontier fields not existing yet; F-34.3-135's first attempt's descriptors are
+  unreachable after the retry, so their death is the live count of temporary footprints in
+  `ledgerCounts`; a layer's reconstruction's placement shows only at a later boundary (F-34.3-222);
+  F-34.3-091's ordinary inspection belongs to the manager, who cannot inspect inside its own
+  transaction, so an ordinary fork lends onward. F-34.3-078 follows R.2's stance: the provisional
+  cancellation it observes is a member's acceptance of a derived decision before its own
+  establishment, which determines nothing until then.
+- **Fixtures and readings.** CollectionFailure's positions are 1-based input positions where R.1
+  numbers from 0 (F-34.3-004, F-34.3-139); `ConformanceLayerFailure` is a resumable Error, so that
+  resumability is observable (F-34.3-220, F-34.3-222); `ConformanceTreeBuilder` builds each child in
+  a collection of its own, so that a handled failure keeps its siblings' results, and counts its
+  nodes in a shared cell (F-34.3-168); E-33.6-24's and E-33.6-25's order names are the plan's,
+  WS-C7.2's to keep or change. M6a's tests are written to hold with members run ahead as well
+  (F-34.3-004, 043, 059), since the default window opens with WS-F4.2.
+
+### The closed-child harness
+
+The stage-6 packages keep the habits of stage 5 — logs written outside attempts, notes that
+survive rollback, one test method per scripted order named after its script, processes named for
+their roles, class-side bodies so that no block sent to a boundary operation captures the test
+case — and add ADR-020 R.5's patterns (`ConformanceClosedChildCase`,
+`ConformanceTransactionLocalCase`):
+
+- **Naming members for their roles.** A callback names its process first — `'C0'`, `'C1'`, … by
+  logical position, 0-based as §20.11 numbers them (`memberAt:`) —, so that a script binds the
+  checkpoints it reaches by role. The name is transactional process state, restored from the
+  member's entry checkpoint: a re-executed member names itself again, and a retried parent's
+  members are new processes with the same roles, so scripts bind occurrences
+  (`checkpoint:for:occurrence:`); a plain role binding would fail the run at the second process of
+  the role. `#callbackStarted` comes before the callback's first statement, so a script binds it by
+  occurrence alone, if at all.
+- **Holding a member at a checkpoint by occurrence.** A member arrives at a checkpoint of the test
+  after its naming or after a read (`#c0Read043`, `#c1Starts059`, `#memberRead081`), bound for its
+  role and occurrence 1 and ordered after the arrival that releases it; the transaction runs in a
+  task named after its role, so that the test process stays free to wait for the arrival
+  (`Checkpoint await:` answers at it) and to write. Where the test process must be the
+  transaction's parent — it manages the storage the plan lends (`Conformance-TransactionLocal`) —,
+  another member's arrival or a driver task releases the hold, and a member waits for an
+  external writer's park inside its attempt by polling `RuntimeDiagnostics processes` with
+  `Processor yield`, diagnostics an attempt runs and never rolls back.
+- **Forcing a re-execution.** A script holds a member after its read while the test writes the
+  location it read: released, the member completes, its establishment finds its base read stale
+  (D.2 item 1), and the owner discards it and re-executes it with the same `Process`
+  (`#childInvalidated`).
+- **The trigger that dooms a family while it lives.** The parent reads a trigger cell before the
+  operation; a script holds a member after a read while the test — or a driver — writes the
+  trigger; released, the member reads it, whose version exceeds the member's read version, so its
+  extension finds the parent's retained read stale and dooms the transaction (C.4, E.3;
+  `#familyDoomed`), which stops its members, returns the operation's grants and retries from its
+  outermost attempt. An established member's stale read alone dooms nothing before the outer
+  commit, since an establishment revalidates the retained reads only when the member's read version
+  exceeds the family's (D.1, step 1); a whole retry at the commit is forced instead by holding a
+  parent that writes a shared cell at `#atomicBeforeCommit` while the test writes a location some
+  retained read covers (§16.7.13's joint validation).
+- **Reading a re-executed member's notes by occurrence.** Notes are checkpoint arrivals, recorded
+  and never rolled back, so every execution's notes stay in the trace in pass order:
+  `notesBeginningWith:` answers them, the first execution's first, `indexOf:occurrence:` places an
+  arrival and `assertPassOf:occurrence:before:occurrence:` orders two; a parent notes each attempt's
+  start, so that notes are attributed to attempts.
+- **Counting establishments through `#childEstablished`**, the owner's arrival after each
+  position's establishment — merged or discarded, its grants returned, its aggregate entry
+  recorded, the derived decision taken —, invalidations through `#childInvalidated` and dooms
+  through `#familyDoomed` (P). A grant's return passes `#leaseReturned`, and an external writer's
+  performing access is its last `#sharedWriteBeforeAcceptance` before its own note, the earlier one
+  being the access that waited.
+- **External executions in `Conformance-TransactionLocal`** are tasks: the ordinary writer, which
+  arrives at a checkpoint the script holds until the grant is live and writes with the plain
+  `at:put:` (a transaction-local grant suspends it transparently, §4.14.2), a driver of the
+  trigger, and a canceller handed the writer's `CancellationCapability` (§16.6 refuses a
+  cancellation request inside a transaction). A footprint a child lends onward is its own lease's
+  (`BorrowLease >> footprint`), a descriptor registered for a shared region being process-owned.
+- **The Rust companion** (`tx_rows.rs`) boots the kernel image as R-3.4.1-01 does and runs
+  `ConformanceMixedVersionProbe runUnscripted: 8` — a writer task moving a pair together while
+  transactions of four members read it — under the reference executor (seeded) and a four-worker
+  parallel executor over 64 seeds, expecting no torn pair.
+
+**Round 1** (WS-D6, 2026-10-22; base main 588b3f4). The whole suite is 1179 tests, 1081 passing and
+98 skipped — the base's 1118 (1081, 37) and the 61 new tests, each skipped with the slices it
+names —, under each executor, every earlier test's outcome unchanged; the fault-injection build
+passes 1117 and skips 62 under each executor, and its `--filter Conformance-Exhaustion` runs 26
+tests, 22 passing and the 4 new legs skipped. `cargo test -p mt-conformance --test tx_rows
+members_never_see_mixed_versions` records the companion `skipped`. `stage_plan.py --stage 6
+--check` passes with 51 rows, 46 of them `planned`; R-4.22.11-02 stays `planned` after an ingest.
+Each test was also run once without its skip line, in a scratch copy of the corpus: every one stops
+at a facility M6.0 stages (`TransactionEffectError` for `atomicNested:` inside a transaction or a
+collection inside one) or waits for an arrival that facility would have made, none on a selector
+of its own; F-34.3-220's and F-34.3-223's, which need nothing staged, pass.
 
 ## Adding a requirement test
 

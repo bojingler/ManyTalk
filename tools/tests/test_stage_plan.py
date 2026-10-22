@@ -58,22 +58,77 @@ class CommittedStage3PlanTests(unittest.TestCase):
 
 
 class CommittedStage6PlanTests(unittest.TestCase):
-    """ADR-020 A.7, R.5: slice M6.0 adds the stage-6 vocabulary and commits an empty plan, which
-    WS-D6 fills in M6's round 1; until then every stage-6 row of the matrix is reported as
-    unplanned. The 51 rows are the 50 live ones of ADR-020 R.1 and the withdrawn R-4.22.11-01."""
+    """ADR-020 A.7, R.1, R.5: slice M6.0 added the stage-6 vocabulary and an empty plan; WS-D6's
+    round 1 planned every row — the 50 live ones of R.1 and the withdrawn R-4.22.11-01 — and wrote
+    the tests of the conformance packages and F-34.3-059's Rust companion, each skipping until the
+    slices of ADR-020 S it names have merged. The counts are R.1's, the withdrawn row counted with
+    the examples (WS-C7, sunit); J.5's nine rows carry the flag m6b."""
 
-    def test_the_committed_plan_is_empty_and_every_stage6_row_unplanned(self):
+    M6B = ["E-33.6-24", "E-33.6-25", "F-34.3-003", "F-34.3-058", "F-34.3-064", "F-34.3-078",
+           "F-34.3-138", "F-34.3-139", "R-20.11-01"]
+    COMPANION = "mt-conformance::tx_rows::members_never_see_mixed_versions"
+
+    def test_the_committed_plan_matches_the_committed_matrix(self):
         rows = stage_plan.load_plan(REPO / "conformance" / "stage6-plan.toml")
-        self.assertEqual(rows, [])
         reqs = stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")
+        stage6 = stage_plan.vocabulary(6)
         stage_ids = [r.id for r in reqs if r.stage == 6]
         self.assertEqual(len(stage_ids), 51)
         self.assertEqual(sum(1 for r in reqs if r.stage == 6 and r.status != "withdrawn"), 50)
-        problems = stage_plan.check_plan(rows, stage_ids, stage_plan.vocabulary(6))
-        self.assertEqual(problems, [f"{rid}: stage-6 row without a plan entry" for rid in stage_ids])
-        code, _, err = ToolCase.run_main(stage_plan.main, ["--stage", "6", "--check"])
-        self.assertEqual(code, 1)
-        self.assertIn("stage_plan: 51 problem(s)", err)
+        tests = {r.id: list(r.tests) for r in reqs if r.stage == 6}
+        self.assertEqual(stage_plan.check_plan(rows, stage_ids, stage6, tests), [])
+        self.assertEqual(len(rows), 51)
+        self.assertEqual(Counter(r["form"] for r in rows), {"sunit": 21, "interleaving": 30})
+        self.assertEqual(Counter(r["streams"][0] for r in rows),
+                         {"WS-F4": 17, "WS-A10": 16, "WS-C7": 7, "WS-T3": 5, "WS-T4": 4, "WS-X2": 2})
+        self.assertEqual(Counter(r["package"] for r in rows),
+                         {"Conformance-ClosedChildren": 24, "Conformance-TransactionLocal": 14,
+                          "Examples-ProgrammingModel": 7, "Conformance-Allocation": 6})
+        # Every row has its tests linked since WS-D6's round 1 but the examples WS-C7 has still to
+        # write and the withdrawn row; E-33.6-15 lists slice M6.0's skipping skeleton.
+        unlinked = sorted(r["id"] for r in rows if not tests[r["id"]])
+        self.assertEqual(unlinked, ["E-33.6-04", "E-33.6-24", "E-33.6-25", "E-33.6-26", "R-4.22.11-01"])
+        report = stage_plan.render_report(rows, stage6)
+        self.assertIn("51 stage-6 rows planned", report)
+        self.assertIn("By runtime checkpoint", report)
+        self.assertIn("Flagged m6b: 9", report)
+        code, out, err = ToolCase.run_main(stage_plan.main, ["--stage", "6", "--check"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("51 plan entries match the 51 stage-6 rows", out)
+
+    def test_m6b_flags_the_nine_rows_of_j5(self):
+        # ADR-020 J.5: the rows that need a member executed before its predecessor's
+        # establishment, round 2's; every one an interleaving row.
+        rows = stage_plan.load_plan(REPO / "conformance" / "stage6-plan.toml")
+        flagged = sorted(r["id"] for r in rows if r.get("m6b"))
+        self.assertEqual(flagged, self.M6B)
+        self.assertTrue(all(r["form"] == "interleaving" for r in rows if r.get("m6b")))
+        live = [r for r in rows if r["id"] != "R-4.22.11-01"]
+        self.assertEqual(sum(1 for r in live if not r.get("m6b")), 41)
+
+    def test_f_34_3_059_links_its_rust_companion(self):
+        # ADR-020 R.1: F-34.3-059's companion in tx_rows.rs, linked by hand; no other stage-6 row
+        # declares one.
+        rows = {r["id"]: r for r in stage_plan.load_plan(REPO / "conformance" / "stage6-plan.toml")}
+        reqs = {r.id: r for r in stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")}
+        self.assertEqual(rows["F-34.3-059"]["companions"], [self.COMPANION])
+        self.assertIn(self.COMPANION, reqs["F-34.3-059"].tests)
+        self.assertEqual([rid for rid, row in rows.items() if "companions" in row], ["F-34.3-059"])
+
+    def test_the_m6b_flag_is_a_stage6_field_true_when_present(self):
+        stage6 = stage_plan.vocabulary(6)
+        self.assertEqual(stage6.flags, ("m6b",))
+        self.assertEqual(stage_plan.vocabulary(5).flags, ())
+        row = entry("F-34.3-003", form="interleaving", package="Conformance-ClosedChildren",
+                    facility="ordered-establishment", streams=["WS-F4", "WS-D6"], m6b=True)
+        self.assertEqual(stage_plan.check_row(row, stage6), [])
+        self.assertIn("Flagged m6b: 1", stage_plan.render_report([row], stage6))
+        for bad in (False, "true", 1):
+            self.assertIn("F-34.3-003: m6b, when present, is true",
+                          stage_plan.check_row(dict(row, m6b=bad), stage6))
+        stage5 = entry("F-34.3-090", form="interleaving", package="Conformance-Transactions",
+                       facility="shared-memory", streams=["WS-T2", "WS-D5"], m6b=True)
+        self.assertIn("F-34.3-090: unknown field 'm6b'", stage_plan.check_row(stage5, stage_plan.vocabulary(5)))
 
     def test_r_4_22_11_02_stays_planned_with_its_four_legs(self):
         # ADR-020 R.2 (D35, stream default 15): the required recursive pattern lists its two
@@ -149,15 +204,18 @@ class CommittedStage5PlanTests(unittest.TestCase):
 
     def test_every_ambiguity_is_settled_or_left_open(self):
         # WS-D5's round 2: each of the 25 entries states whether the slices settled it (the stance
-        # the code takes, citing their notes) or what stays open for a later milestone; the open
-        # questions are M6's closed children and M7's code-modification protocol.
+        # the code takes, citing their notes) or what stays open for a later milestone. WS-D6's
+        # round 1 settled the four left open for M6's closed children with ADR-020 R.3's legs;
+        # M7's code-modification protocol remains.
         rows = stage_plan.load_plan(REPO / "conformance" / "stage5-plan.toml")
         ambiguous = {r["id"]: r["ambiguity"] for r in rows if "ambiguity" in r}
         self.assertEqual(len(ambiguous), 25)
         for rid, text in ambiguous.items():
             self.assertRegex(text, r"^(Settled|Open)", rid)
         left_open = sorted(rid for rid, text in ambiguous.items() if "Open for M" in text or "Open until M" in text)
-        self.assertEqual(left_open, ["F-34.3-090", "F-34.3-181", "F-34.3-184", "F-34.3-187", "X-27.6.10-03"])
+        self.assertEqual(left_open, ["F-34.3-187"])
+        for rid in ("F-34.3-090", "F-34.3-181", "F-34.3-184", "X-27.6.10-03"):
+            self.assertIn("ADR-020 R.3", ambiguous[rid], rid)
 
     def test_r_3_4_1_01_links_its_rust_test(self):
         # ADR-019 C.10, Q.1: the row's one test is the Rust harness's, linked by hand; no stage-5

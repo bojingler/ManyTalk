@@ -2452,11 +2452,63 @@ the layer's entries and points the index back at the shadowed ones, allocation-f
   write, `var` write and class-side `var` write rows are within 1.5 % of the base: medians of five
   runs, release builds alternating on a quiet machine.
 
+## Implementation notes (WS-D6.1, round 1: the stage-6 plan, 2026-10-22)
+
+`conformance/stage6-plan.toml` plans the 51 stage-6 rows: the 50 live rows and the withdrawn
+R-4.22.11-01. Every row has the stage-5 plan's fields, and the 30 interleaving rows have their
+orders and checkpoints. J.5's nine rows carry `m6b = true`, a flag that `STAGES[6]` of
+`tools/stage_plan.py` declares, checks and reports.
+
+The new tests:
+- **`Conformance-ClosedChildren`** (new): 34 tests for its 24 rows, with the harness
+  `ConformanceClosedChildCase`, which follows R.5's patterns.
+- **`Conformance-TransactionLocal`** (new): 15 tests for its 14 rows.
+- **`Conformance-Allocation`**: 6 tests.
+- **R.3's legs**: F-34.3-090, 181, 184 and X-27.6.10-03 in their stage-5 classes, their stage-5
+  ambiguity entries settled. F-34.3-187 stays open until M7.
+- **`tx_rows.rs`**: `members_never_see_mixed_versions`, F-34.3-059's companion.
+
+All 61 corpus tests skip with `needs <slices> (ADR-020 S)` as their first statement. The suite has
+1179 tests under each executor, 1081 passing and 98 skipped; the fault-injection build passes 1117.
+Forty-six live rows are `planned`, and E-33.6-04, 24, 25 and 26 stay `missing` until WS-C7 writes
+them. The plan's 35 ambiguity entries record D35's questions 5, 6, 8, 9 and 10 at the rows they
+touch, together with the owner's clarification that an external verdict holds as recorded
+(F-34.3-085).
+
+Departures from R and S:
+
+- **F-34.3-084 and F-34.3-105, open, for WS-A10.2 and the owner.** §4.15.2 lets only an owner, a
+  lease holder or a shared storage's manager issue a borrow. The owner of a footprint that a
+  transaction lends is the transaction's own process, so R.1's ordinary fork borrowing "the lent
+  footprint" from outside the transaction is not authorized. Its establishment would be refused
+  for that reason, not "solely because of a transaction-local grant".
+
+  WS-D6.1 wrote both tests over a member's fresh storage in a shared region, set against the
+  manager's whole-region borrow, as 105's assertion is. That needs a transaction-local allocation
+  lease into a shared region, which §4.21.2 makes ineligible ("Shared regions, transfer escrow,
+  and runtime-protected regions are not eligible under this protocol"). Both tests skip with
+  WS-F4.1 and WS-A10.2.
+
+  WS-A10.2 looks for a construction the specification authorizes, or shows that none exists, and
+  the owner decides the rows' stance, as with F-34.3-194's reference (D35, question 6).
+- **R-20.13.2-01's fixture**: a shared region's Array with registered singleton ranges. A
+  `SharedStorage` lends only whole (ADR-018 B.5, question 7).
+- **Skip reasons beyond S's table.** F-34.3-102 names WS-A10.2 beside WS-F4.1; T4's rows name
+  WS-T4.1 with WS-F4.1; A10.2's rows also name WS-F4.1; F-34.3-222 is split into its resumption leg
+  (WS-T3.1) and its placement leg (WS-T3.1, WS-X2.1).
+- **`ConformanceTreeBuilder`** (R-4.22.11-02's pattern) runs each child in its own
+  `parallelCollect:`.
+
+With the skips removed, F-34.3-220 and 223 pass already. Every other test stops at M6.0's staged
+`TransactionEffectError`, or waits for a checkpoint its facility will reach. None fails on a
+missing selector.
+
 ## Implementation notes (WS-A10.1: transaction-local grants that know their family, 2026-10-22)
 
 I.1, I.3, I.5, I.7 and D.3's verdict entries, on main b2c5b9e merged with 588b3f4 (WS-T4.1's first
-part). No layout version changes: the grant entry trades WS-A9.3's flag for `held_for`, and
-`GrantClass::TransactionLocal` carries the age where it carried the attempt.
+part) and 5981a02 (WS-D6.1). No layout version changes: the grant entry trades WS-A9.3's flag for
+`held_for`, and `GrantClass::TransactionLocal` carries the age where it carried the attempt. The
+stage-6 rows of transaction-local grants keep their skips: they wait for WS-F4.1 and WS-A10.2.
 
 **I.1, the family in every verdict.**
 

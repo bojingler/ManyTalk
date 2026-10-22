@@ -24,10 +24,14 @@ nothing, ADR-018 M.1) — every declared companion listed in the matrix, every l
 declared. A stage that names runtime-internal checkpoints (stage 3: the actor
 checkpoints of ADR-017 G with ADR-018's ``actorClosed``; stage 4: those of ADR-018 I; stage 5:
 those of ADR-019 P; stage 6: those of ADR-020 P with the earlier ones its interleavings bind)
-accepts only those in ``checkpoints``. The stage-4 plan was committed empty by slice M4.0
-(ADR-018 N); WS-D4 planned every row in round 1, with the test skeletons of the conformance
-packages. The stage-5 plan was committed empty by slice M5.0 (ADR-019 A.7, Q.5), for WS-D5 to fill
-in M5's round 1; the stage-6 plan by slice M6.0 (ADR-020 A.7, R.5), for WS-D6 in M6's round 1.
+accepts only those in ``checkpoints``. A stage's vocabulary may also name boolean flags an entry
+carries when true (``flags``; stage 6: ``m6b``, ADR-020 J.5's nine rows that need a member executed
+before its predecessor's establishment, which round 2 makes pass); any other value is malformed.
+The stage-4 plan was committed empty by slice M4.0 (ADR-018 N); WS-D4 planned every row in round
+1, with the test skeletons of the conformance packages. The stage-5 plan was committed empty by
+slice M5.0 (ADR-019 A.7, Q.5), for WS-D5 to fill in M5's round 1; the stage-6 plan by slice M6.0
+(ADR-020 A.7, R.5), and WS-D6 planned its 51 rows in M6's round 1, with every row's test written
+to skip until the slices of ADR-020 S it names have merged.
 
 ``--matrix`` and ``--plan`` override the repository paths (the plan defaults to
 ``conformance/stage<N>-plan.toml``). ``tools/stage2_plan.py`` is this tool with ``--stage 2``.
@@ -61,13 +65,15 @@ OPTIONAL = ("orders", "checkpoints", "injection", "companions", "ambiguity")
 
 @dataclass(frozen=True)
 class Vocabulary:
-    """What a stage's plan entries may name."""
+    """What a stage's plan entries may name: ``flags`` are the stage's boolean fields, present
+    only when true (stage 6's ``m6b``)."""
 
     stage: int
     facilities: tuple[str, ...]
     packages: tuple[str, ...]
     streams: tuple[str, ...]
     checkpoints: tuple[str, ...] = ()
+    flags: tuple[str, ...] = ()
 
 
 STAGES: dict[int, Vocabulary] = {
@@ -153,7 +159,8 @@ STAGES: dict[int, Vocabulary] = {
     # ADR-020 R.5 (slice M6.0): the closed-child rows of M6, the work streams of its rounds (S),
     # and the runtime-internal checkpoints of ADR-020 P with the earlier ones its interleavings
     # bind (a callback's start, a collection's admission, a lease's grant and return, a join's
-    # park, a shared write's acceptance, the transaction's).
+    # park, a shared write's acceptance, the transaction's). WS-D6's round 1 added the flag m6b,
+    # J.5's rows that need a member run ahead of its predecessor's establishment (round 2).
     6: Vocabulary(
         stage=6,
         facilities=(
@@ -174,6 +181,7 @@ STAGES: dict[int, Vocabulary] = {
             "atomicBeforeCommit", "atomicCommitted", "atomicRetrying", "atomicAbortIntercepted",
             "atomicRolledBack",
         ),
+        flags=("m6b",),
     ),
 }
 
@@ -206,8 +214,11 @@ def check_row(row: dict, vocab: Vocabulary) -> list[str]:
     rid = row.get("id", "?")
     problems = [f"{rid}: missing field {name!r}" for name in REQUIRED if name not in row]
     for name in row:
-        if name not in REQUIRED + OPTIONAL:
+        if name not in REQUIRED + OPTIONAL + vocab.flags:
             problems.append(f"{rid}: unknown field {name!r}")
+    for flag in vocab.flags:
+        if flag in row and row[flag] is not True:
+            problems.append(f"{rid}: {flag}, when present, is true")
     if problems:
         return problems
     if row["facility"] not in vocab.facilities:
@@ -328,6 +339,10 @@ def render_report(rows: list[dict], vocab: Vocabulary) -> str:
         bound = Counter(c for r in rows for c in (r.get("checkpoints") or []) if isinstance(c, str))
         out += ["", "By runtime checkpoint (interleaving rows that bind it):"]
         out += [f"  {name:<28} {bound.get(name, 0):>3}" for name in vocab.checkpoints]
+    for flag in vocab.flags:
+        flagged = [r["id"] for r in rows if r.get(flag) is True and "id" in r]
+        out += ["", f"Flagged {flag}: {len(flagged)}"]
+        out += [f"  {rid}" for rid in flagged]
     ambiguous = [r["id"] for r in rows if r.get("ambiguity")]
     out += ["", f"Ambiguous or partly testable as written: {len(ambiguous)}"]
     out += [f"  {rid}" for rid in ambiguous]

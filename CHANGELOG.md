@@ -18,6 +18,12 @@ once 0.1.0 is cut at milestone M7.
   leaves its orecs `Unlocked`, its holder writing through TL2; a pending count per footprint,
   registered with the waiter and in age order for doomed transactions, replaces WS-A9.3's fairness
   flags; and a grant over a shared region's footprint advances the shared epoch.
+- WS-D6, round 1 (2026-10-22): the stage-6 plan (`conformance/stage6-plan.toml`, 51 rows, J.5's
+  nine flagged `m6b`) and a test for every stage-6 row and every M6 leg of a stage-5 row, written
+  as the specification demands and skipping with `needs <slices> (ADR-020 S)` until those slices
+  merge — 61 SUnit tests in the new `Conformance-ClosedChildren` and `Conformance-TransactionLocal`
+  and in `Conformance-Allocation`, `-Transactions`, `-Schemas` and `-Exhaustion`, and F-34.3-059's
+  Rust companion in `tx_rows.rs` —, with `docs/conformance.md`'s "Stage 6 plan".
 - Slice WS-T4.1, part 1 (2026-10-22): the layered redo of ADR-020 B.2 in `mt_authority::tm` — an
   `atomicNested:` layer's shared write shadows the enclosing layers' entry for its location
   (`RedoBuffer::put_layered`, through `Tx::in_layer`), every read answers the newest entry, a

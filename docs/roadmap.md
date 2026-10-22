@@ -1031,13 +1031,18 @@ built ADR-020 B.2's layered redo in `tm` — a layer's shared write shadows the 
 entry, a discard drops the layer's entries without allocating and a merge folds them into the
 enclosing layer, whose mark `fold_above` takes beside the layer's own because one mark cannot tell
 the two kinds of shadow apart —, held to a stack of maps over 400 seeded runs, with the commit's
-order and a transaction without layers unchanged, for WS-T3.1 to build on. Slice WS-A10.1
-(2026-10-22) made transaction-local grants know their family — a sibling meets `OwnershipError`, an
-external execution coordinates, every verdict answers its decider in D.3's order and a closed
-child's record records it in its witness, a storage's exclusive grant leaves its orecs `Unlocked`,
-and a pending count per footprint, released by the re-executed access and ordered by age for doomed
-transactions, keeps re-grants from starving a waiter (ADR-020 I.1, I.3, I.5, I.7, D.3) —, with
-both executors' suite counts and the cache-hit path's cost unchanged.
+order and a transaction without layers unchanged, for WS-T3.1 to build on. WS-D6's round 1
+(2026-10-22) planned the 51 stage-6 rows (`conformance/stage6-plan.toml`, J.5's nine flagged `m6b`)
+and wrote every row's test — 61 SUnit tests, the new packages `Conformance-ClosedChildren` and
+`Conformance-TransactionLocal` among them, and F-34.3-059's Rust companion — each skipping with the
+slices of ADR-020 S it waits for, so that 46 of the 50 live rows are `planned` and every stream
+removes one line per test when it merges. Slice WS-A10.1 (2026-10-22) made transaction-local grants
+know their family — a sibling meets `OwnershipError`, an external execution coordinates, every
+verdict answers its decider in D.3's order and a closed child's record records it in its witness, a
+storage's exclusive grant leaves its orecs `Unlocked`, and a pending count per footprint, released
+by the re-executed access and ordered by age for doomed transactions, keeps re-grants from starving
+a waiter (ADR-020 I.1, I.3, I.5, I.7, D.3) —, with both executors' suite counts and the cache-hit
+path's cost unchanged; its rows wait for WS-F4.1 and WS-A10.2, which build on it.
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 

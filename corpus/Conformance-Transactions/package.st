@@ -27,5 +27,10 @@ WS-D5 wrote them in its round 1 (ADR-019 R) as the specification demands; each s
 slices it names merged. Those of WS-T1.1 (attempts over owner-only state), of WS-T1.2 with
 WS-T2.1 (TL2 over SharedStorage cells inside attempts and the retry) and of WS-X1.1 (failure
 export and reconstruction) run, and since WS-T1.3 (the effect gate, the boundary's rule for
-Warning and Notification with the Transcript's deferral, and the forwarding) all of them do."
-Package { #name : #'Conformance-Transactions', #requires : [ #SUnit, #'Kernel-Transactions', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Transfer' ] }
+Warning and Notification with the Transcript's deferral, and the forwarding) all of them do.
+
+Stage 6 adds one leg (ADR-020 R.3; docs/conformance.md 'Stage 6 plan'): F-34.3-090's silent
+recovery of a second transaction that meets a closed child's transaction-local grant
+(ConformanceRetryTest, order conflictRecoveryAcrossALocalGrant), which WS-D6 wrote in M6's round
+1 and which skips until WS-F4.1 and WS-A10.2 have merged; the row stays passing meanwhile."
+Package { #name : #'Conformance-Transactions', #requires : [ #SUnit, #'Kernel-Transactions', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Transfer', #'Kernel-Structured' ] }

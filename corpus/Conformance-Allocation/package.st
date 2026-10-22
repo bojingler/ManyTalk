@@ -27,9 +27,20 @@ allocation', 'Required illustrative outcome' and 'Recursive allocation delegatio
   and sealing at every level. Interleavings siblingReadsDescendantFreshNode,
   ownerExcludedUntilOutermostReturn and cancelTreeWhileDescendantsHold.
 
+- ConformanceTransactionalAllocationTest (stage 6; ADR-020 H.5, H.6, R.1): F-34.3-102, F-34.3-103,
+  F-34.3-105 (interleaving allocationExclusionCoordinates), F-34.3-135 (interleaving
+  temporaryFootprintsAcrossRetry), F-34.3-168 and F-34.3-169 (interleaving
+  retryDiscardsRecursiveGraph) (§4.21.10, §4.22.9, §4.23.8) — a failed child's delegated
+  allocations and installed references discarded, its export refusing them, a transaction-local
+  allocation exclusion coordinating an external borrow, temporary footprints dying with their
+  lease and with a retry, a descendant's failure discarding its subtree and the contributions
+  merged into it, a parent's retry discarding the tentative graph.
+
 ConformanceAllocationCase is the shared harness (logs, faults as data, the owner's graph in an
 OwnedRegion, ledger counts), ConformanceGraphNode the node a test grows. WS-D4 wrote them as
 skeletons in its round 1; they run since WS-F3.6 (ADR-018 N); slice A9 removed the depth rows
-(F-34.3-140, F-34.3-141, F-34.3-158, F-34.3-159) with ConformanceTreeBuilder and added the default
-allocation rows."
+(F-34.3-140, F-34.3-141, F-34.3-158, F-34.3-159) with the M4 ConformanceTreeBuilder and added the
+default allocation rows. M6's ConformanceTreeBuilder is the recursive construction of §4.22.11 for
+the transactional rows, and ConformanceAllocationFailure F-34.3-103's failure; WS-D6 wrote the
+stage-6 tests in M6's round 1, each skipping until the slices of ADR-020 S it names have merged."
 Package { #name : #'Conformance-Allocation', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transfer' ] }

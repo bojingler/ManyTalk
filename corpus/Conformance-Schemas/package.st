@@ -16,5 +16,10 @@ fixture ConformanceCountingValue, which counts its constructor's calls through c
 arrivals), surviving references validated against the receiving boundary (F-34.3-181) and schema
 establishment refused inside a transaction (F-34.3-187). Written by WS-D5 in M5's round 1; they
 run since WS-X1.1 (export and reconstruction), F-34.3-187 since WS-T1.3's effect gate refuses the
-establishment."
+establishment.
+
+Stage 6 (ADR-020 R.3; docs/conformance.md 'Stage 6 plan'): F-34.3-181's child-abort leg — an
+allocation of the parent attempt surviving an atomicNested: layer's abort with its identity, one
+of the layer refused (ConformanceTransactionExportTest >> testAParentAllocationSurvivesALayersAbort)
+—, written by WS-D6 in M6's round 1, skipping until WS-T3.1 and WS-X2.1 have merged."
 Package { #name : #'Conformance-Schemas', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Concurrency' ] }
