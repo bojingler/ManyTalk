@@ -976,6 +976,117 @@ fn attempt_chunk_ranges_hold_exactly_the_attempts_own_allocations_across_workers
 }
 
 #[test]
+fn random_relabels_keep_every_labels_ranges_exact_and_in_address_order() {
+    // ADR-020 A.5, B.2, D.4 (slice WS-F4.3): labels take turns on a worker in a random order —
+    // each turn opens a fresh chunk, so the labels' chunk positions interleave — and are
+    // relabelled into one another (a merge or an establishment into a parent label whose chunks
+    // lie below, between and above the child's), committed, discarded and collected at random.
+    // After every step each label's ranges are in address order, hold exactly the objects its
+    // shadow says it owns and nothing else, and number its chunks in the table; the relabel
+    // answers how many chunks it moved. Optionally under collector stress (every 3rd allocation).
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Owner {
+        Committed,
+        Label(AttemptId),
+        Discarded,
+    }
+    for seed in 0..32u64 {
+        let mut rng = Rng(seed);
+        let mut heap = heap(seed, 1);
+        if seed % 4 == 3 {
+            heap.set_gc_stress_every(3);
+        }
+        let labels: Vec<AttemptId> = (1..=5).map(|l| AttemptId(100 * seed + l)).collect();
+        let mut roots = RootSet::new();
+        let mut owner: Vec<Owner> = Vec::new();
+        for step in 0..300 {
+            match rng.below(10) {
+                0..=5 => {
+                    let label = labels[rng.below(5) as usize];
+                    heap.begin_attempt(W0, label);
+                    for _ in 0..=rng.below(12) {
+                        let len = 1 + rng.below(200) as usize;
+                        let o = heap
+                            .alloc(W0, &mut roots, AllocRequest::pointers(class(2), len))
+                            .unwrap();
+                        roots.push(o);
+                        owner.push(Owner::Label(label));
+                    }
+                    heap.end_attempt(W0, label).unwrap();
+                    let o = heap
+                        .alloc(W0, &mut roots, AllocRequest::pointers(class(2), 1))
+                        .unwrap();
+                    roots.push(o);
+                    owner.push(Owner::Committed);
+                }
+                6 | 7 => {
+                    let from = labels[rng.below(5) as usize];
+                    let into = if rng.chance(20) {
+                        None
+                    } else {
+                        Some(labels[rng.below(5) as usize]).filter(|&l| l != from)
+                    };
+                    let chunks = heap
+                        .chunks()
+                        .iter()
+                        .filter(|c| c.attempt == Some(from) && !c.discarded)
+                        .count();
+                    assert_eq!(
+                        heap.commit_attempt(from, into),
+                        Ok(chunks),
+                        "seed {seed} step {step}: the relabel moves every chunk of its label"
+                    );
+                    let to = into.map_or(Owner::Committed, Owner::Label);
+                    for o in owner.iter_mut().filter(|o| **o == Owner::Label(from)) {
+                        *o = to;
+                    }
+                }
+                8 => {
+                    let label = labels[rng.below(5) as usize];
+                    heap.discard_attempt(label).unwrap();
+                    for o in owner.iter_mut().filter(|o| **o == Owner::Label(label)) {
+                        *o = Owner::Discarded;
+                    }
+                }
+                _ => heap.collect(&mut [&mut roots]),
+            }
+            let chunks = heap.chunks();
+            for &label in &labels {
+                let mut ranges = Vec::new();
+                heap.attempt_chunk_ranges(label, &mut ranges);
+                assert!(
+                    ranges.windows(2).all(|w| w[0].1 <= w[1].0),
+                    "seed {seed} step {step}: label {} in address order",
+                    label.0
+                );
+                assert_eq!(
+                    ranges.len(),
+                    chunks
+                        .iter()
+                        .filter(|c| c.attempt == Some(label) && !c.discarded)
+                        .count(),
+                    "seed {seed} step {step}: label {}'s chunks",
+                    label.0
+                );
+                for (k, (&o, &who)) in roots.iter().zip(&owner).enumerate() {
+                    if o.is_null() {
+                        assert_eq!(who, Owner::Discarded, "seed {seed} step {step}: root {k}");
+                        continue;
+                    }
+                    let inside = ranges.iter().any(|&(s, e)| (s..e).contains(&o.raw()));
+                    assert_eq!(
+                        inside,
+                        who == Owner::Label(label),
+                        "seed {seed} step {step}: root {k} ({who:?}) against label {}",
+                        label.0
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn workers_opening_chunks_at_once_keep_the_chunk_table_sorted() {
     // ADR-006 hook 11: the chunk table is sorted by `start`, and the collector finds an object's
     // chunk by halves. A worker bumps the space and appends its chunk as one step under the

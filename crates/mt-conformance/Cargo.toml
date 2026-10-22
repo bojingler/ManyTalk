@@ -55,3 +55,10 @@ harness = false
 [[bench]]
 name = "tx_costs"
 harness = false
+
+# ADR-020 Q's measurements (slice WS-F4.3; §34.4): closed child transactions' bookkeeping, the
+# acceptor, recovery, the read path, the witness, the heap's share and the scaling of G.5's
+# program inside a transaction.
+[[bench]]
+name = "family_costs"
+harness = false

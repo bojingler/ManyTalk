@@ -2124,6 +2124,55 @@ an internal retry 0.12 µs plus 3.1 ns per undo entry, an export 13.6–15.8 µs
 invocation overhead of at most 1 µs. Q.1 lists what M6 records at its close, and Q.2 what F4.3
 reports for the target the owner sets after it (D35, question 7).
 
+**Q's measurements (WS-F4.3, 2026-10-22).** Release builds of WS-F4.3's part 1 (cf05b81, the
+relabel's merge), the M4 Max of ADR-011's Evidence, every section from a quiet reading (below 5 %)
+under the measuring lock; the bench `mt-conformance/benches/family_costs.rs`. The method, every
+table, the profiles and the threats are in `crates/mt-conformance/benches/RESULTS.md` ("ADR-020
+Q"); WS-F4.3's implementation notes say what part 1 changed.
+
+*Q.2's report: the speed-up over the inline loop of G.5's program from one invoking transaction*
+(medians of 3; K = 200 000, 100 000 and 10 000 bodies; M4's operation outside a transaction for
+comparison):
+
+| body | operation | 1 worker | 2 | 4 | 8 | 15 |
+|---|---|---:|---:|---:|---:|---:|
+| 1 µs | window 16 (the default) | 0.39× | 0.50× | 0.58× | 0.29× | 0.28× |
+| | window 0 (M6a's serial readiness) | 0.36× | 0.27× | 0.20× | 0.15× | 0.14× |
+| | M4, outside a transaction | 0.69× | 1.21× | 2.30× | 3.29× | 4.49× |
+| 10 µs | window 16 | 0.82× | 1.45× | 2.44× | 2.17× | 1.78× |
+| | window 0 | 0.81× | 0.67× | 0.59× | 0.57× | 0.54× |
+| | M4 | 0.92× | 1.84× | 3.62× | 6.73× | 10.23× |
+| 100 µs | window 16 | 0.96× | 1.87× | 3.67× | 6.38× | 7.95× |
+| | window 0 | 0.98× | 0.89× | 0.91× | 0.90× | 0.89× |
+| | M4 | 0.98× | 1.95× | 3.92× | 7.44× | 12.00× |
+| 10 µs, full conflict (50 000 bodies, each incrementing one counter) | window 16 | 0.40× | 0.65× | 0.53× | 0.46× | 0.46× |
+| | window 0 | 0.78× | 0.64× | 0.60× | 0.57× | 0.54× |
+
+A member's overhead on one parallel worker, (elapsed − the inline loop) / K, under the default
+window: 2.10 µs with 1 µs bodies, 2.32 µs with 10 µs bodies, 4.1 µs with 100 µs bodies (±1 µs:
+10 000 invocations timed in milliseconds), and 1.53 µs with an empty body, against 0.54 µs for
+M4's invocation (window 0: 1.92 µs).
+
+The bound is the one Q.2 named, the operation's owner establishing in order — and its rate falls as
+workers are added, because its establishments take the locks every worker's members take too (the
+chunk table's, the open-label map's, the ledger's, the world's family map, the scheduler's):
+profiled with 1 µs bodies, the owner's acceptor holds 64 % of the sample periods on 4 workers and
+81 % on 15, the workers waiting for work 6 % and 72 % of theirs: the operation advances a member
+every 2.3 µs on 4 workers and every 4.9 µs on 15 — about 430 000 and 200 000 members a second —,
+the owner busy for 1.5 µs and 4.0 µs of it. Under full conflict every candidate re-executes, so the
+window is never faster than serial readiness.
+
+*Q.1's measurements*, in brief (the tables in `RESULTS.md`):
+
+| Q.1 item | measured |
+|---|---|
+| closed-child bookkeeping | an empty `atomicNested:` costs 0.9 µs over the bare block inside an attempt, a flattened `atomic:` 0.63 µs; a layer's write is undo-logged for 3 ns more than the filter's hit, and a discarded layer's replay is below 3 ns an entry; a member with an empty body costs 1.5 to 2.0 µs, 0.9 to 1.4 µs more than M4's invocation |
+| the acceptor | an establishment's tm work: 12 ns, plus 7.5 ns per read-set entry, 4.4 ns per redo entry, 2.3 ns per undo entry, 1.0 ns per verdict entry and 9 ns per candidate datum; the fold 6 ns per retained read or redo entry (315 µs for 4 096 members); a family extension 4.1 to 4.5 ns per retained read |
+| conflict recovery | a re-execution costs its wasted execution again plus about 2 µs (13.8 µs a member with 10 µs bodies, 20.2 µs with 16 redo entries, 108.6 µs with 256); a doom costs the work it discards and nothing measurable beyond it (within the milliseconds' spread), whatever the members established and their redo entries |
+| the read path inside a member | against an ordinary read of a `SharedStorage` cell (240 ns a loop iteration): own redo −9.5 ns, D −2.5 ns, P −1.0 ns, the base +19.5 ns, an outer attempt's read +5 ns (medians over eight environment sizes) |
+| the authority witness | a verdict entry's record 16 ns, its filter's drop as much (a SipHash per entry); a datum's record 3.3 ns; D.2's item 3 0.5 ns and item 2 3.5 ns per entry; a candidate parked at a preceding position's grant costs 15 µs (one worker) to 18 µs (15 workers) more than one the window lets run on, how often it parks given by construction, not counted; the share of checks on the slow path not measured (WS-F4.3's notes, departure 1) |
+| the heap's and the witness's share | a relabel 29 to 45 ns per member whatever the parent's list holds, a discard 23 ns; a member's first chunk of 128 words keeps 102 unused (816 bytes) until the next collection; R_est holds one entry per input read, 16 for 2 000 members reading the same 16 |
+
 ## Amendments to earlier ADRs (for the integrator, with slice M6.0)
 
 - **ADR-002.** Every verdict takes the accessing context's family (`AuthorityContext.family`, I.1):
@@ -4005,3 +4054,190 @@ feature); examples 24 and 25 over seeds 1..10 of each executor skip their three 
 under windows 0 and 1 and pass all four under window 2; under `MANYTALK_GC_STRESS=17` in a debug
 build they pass under both executors. Every run that loaded the machine waited until WS-F4.3's
 measuring lock was released.
+
+## Implementation notes (WS-F4.3: the relabel's cost and M6's measurements, 2026-10-22)
+
+A.5's relabel and Q (all of it), on main fe1c53c (WS-F4.2's merge). Part 1 changes `mt-heap`, with
+the integrator's approval (S); part 2 measures what Q.1 and Q.2 list, and its tables are in
+Evidence ("Q's measurements (WS-F4.3)").
+
+**Part 1: the relabel (A.5, D.4).** Each establishment relabels the member's chunks into the
+parent's label (`Heap::commit_attempt(member, Some(parent))`), and M6.0's chunk table did it by
+appending the member's chunk positions to the parent's list and sorting the whole list, under the
+chunk table's mutex.
+
+- *What relies on the lists' order:* nothing at run time. A record's ownership test scans its
+  ranges (`ChunkRanges::contains`, C.6's test included), a discard and a relabel visit each
+  position once, and a collection rebuilds every list from the table (`ChunkTable::replace`).
+  Only `attempt_chunk_ranges`' documented address order and M6.0's unit test read it.
+- *The change:* `ChunkTable::relabel` merges the member's sorted list into the parent's
+  (`space::merge_sorted_run`). A run above the parent's last position is appended; any other is
+  merged from the back of the grown list. The relabel thus costs the member's positions and the
+  parent's positions above the member's lowest — chunks that predecessors running beside the
+  member opened after it started, which the window bounds —, never the parent's whole list, and
+  nothing is sorted under the mutex. The representation, a sorted list of positions per label, is
+  unchanged, so A.5 needs no amendment, and a label's ranges keep their address order.
+- *Why the sort cost so much:* the parent's list grows by at least one chunk per established member
+  until the next collection compacts the label's objects into a few copy chunks. Under window 0 the
+  members' chunks arrive in order and `sort_unstable` only scanned the list, one pass per
+  establishment. Under the window, a candidate whose process resumes after a later member has run
+  opens a fresh chunk above that member's (an attach opens a new chunk, ADR-019 B.8), so the
+  appended positions land out of order and the sort ran in full. On 15 workers the members'
+  hand-ins (`end_attempt`) then waited for the mutex the owner held while sorting.
+
+G.5's 10 µs bodies (K = 100 000, L = 50) inside `Transaction atomic:`, release builds of fe1c53c and
+of part 1 alternating run by run, medians of 5, ms (the inline loop: 1 019 to 1 049 ms); each worker
+count a section of its own under the measuring lock, started on a quiet reading (3.6 % and 4.0 %;
+2.8 % and 3.0 % after):
+
+| workers | window | fe1c53c | part 1 | speed-up over the inline loop, part 1 |
+|---|---|---:|---:|---:|
+| 1 | 0 | 1 496 (1 490–1 517) | 1 290 (1 278–1 320) | 0.80× |
+| 1 | 16 | 2 649 (2 629–2 660) | 1 254 (1 238–1 267) | 0.82× |
+| 15 | 0 | 2 180 (2 174–2 198) | 1 950 (1 942–1 954) | 0.54× |
+| 15 | 16 | 5 873 (2 928–7 481) | 590 (561–604) | 1.77× |
+
+Window 0 gains 11 to 14 %, the scans of the list it no longer makes. The default window is no
+longer slower than serial readiness: on one worker it is 3 % faster, on 15 workers 3.3 times as
+fast. Its time grows linearly with K (exploratory runs on 15 workers: 288, 606, 1 137 and
+2 284 ms for 50 000 to 400 000 bodies).
+
+**Where the window's time goes** (macOS `sample` of part 1's binary, the operation alone):
+
+- *One worker* (K = 140 000, 1.5 s sampled). Before part 1 the relabel took 1 049 of the run's
+  1 506 samples (70 %), all in `sort_unstable`'s quicksort under `ChunkTable::relabel` ←
+  `commit_attempt` ← `run_acceptor`: the one-worker slowdown was the sort, not a lock. After it,
+  the owner's acceptor takes 20 of 758 samples under window 16 and 27 of 755 under window 0, and
+  the rest is the interpreter running the bodies and the members' lifecycles. What a member still
+  costs over the inline loop, (elapsed − inline) / K, is 2.3 µs under window 16 and 2.5 µs under
+  window 0 — its lifecycle (Evidence, Q.1's member overhead), not the window.
+- *15 workers, window 16* (K = 600 000, 3 s sampled, 862 samples per thread). The owner is the
+  bound Q.2 expects: its acceptor holds 655 of the 862 sample periods (76 %), while the workers
+  wait for work 60 % of theirs (`idle_wait`, 7 695 of 12 930 samples). Of the acceptor's 655
+  samples, the relabel's `commit_attempt` takes 116 — its own work 17, the rest the chunk table's
+  mutex (`publish_tlab` 39) and the open-label map's (`worker_with_open` 35) —, the establishment's
+  ledger step 99 (56 waiting for the ledger's lock), `invocation_pid` 76 (74 waiting for it),
+  waking a sleeping worker for the next member 69 (28 in the semaphore's signal), the
+  `#childEstablished` arrival 49 (33 in `Scheduler::reach`, half of it the pass trace's
+  `Instant::elapsed`), the drivers' request 22 and the turn flag 20 (16 waiting for the slot
+  lock). Lock waits are 1 132 samples over all threads (9 % of the workers' time): the chunk
+  table's mutex (the members' `end_attempt` at their hand-in 160, chunk refills 99, TLAB
+  publications 37), the ledger's (the members' settlement 96 and the owner's lookups above), the
+  world's family map (`World::family`, 88), the family's slot lock (the members' boundary steps
+  and hand-ins, about 130) and the scheduler's queues (77).
+- *15 workers, window 0* (K = 200 000): the workers wait 92 % of their samples and the acceptor
+  holds 14 % of the periods: the time goes to the chain of hand-offs — an establishment requests a
+  driver, an idle worker wakes, materialises the next member, runs it and hands it in, and the
+  owner wakes — whose cross-worker wake-ups cost about 6.6 µs per member over one worker's
+  12.9 µs.
+
+Nothing of these was changed: Q.2's levers (a head establishing itself, a delta snapshot, a larger
+window, a family chunk for members' small allocations) wait for the owner's target, and the rest
+are bottlenecks for the record, below.
+
+**Tests (part 1).** `space.rs`: every way of dealing ten positions to a list, a run or neither
+(3^10 cases) merges into the sorted union; a child's chunks below, between and above its
+parent's, a grandchild relabelled into the child first. `alloc.rs`: a parent and two children
+taking turns on a worker, so that their chunks interleave, relabelled into the parent, its ranges
+the scan's in address order and holding every object of the children, across a collection and
+the commit. `tests/properties.rs`: 32 seeds of 300 random steps over five labels — turns that
+open interleaved chunks, relabels into another label or committed state, discards, collections,
+every fourth seed under collector stress (every third allocation) — after each of which every
+label's ranges are in address order, number its chunks, and hold exactly the objects its shadow
+says it owns. The mutation that appends without merging fails the unit tests.
+
+**Part 2: Q's measurements.** On part 1's tree, with part 1's release binary, through a new bench,
+`mt-conformance/benches/family_costs.rs` (`harness = false`: compiled by `scripts/check.sh`, never
+run by it). Through `manytalk run`: layers, a member's overhead, a member's read path, candidates
+parked at a preceding grant, a doom, and G.5's program inside `Transaction atomic:` (`scaling`,
+`conflict`). In-process, on the booted kernel image or at the tm and heap levels: re-executions
+counted by attempt ids, an establishment by contribution size, R_est's deduplication, the fold, a
+family extension, the witness's records and checks, relabels and discards, a member's first
+chunk. Each group of sections ran under the measuring lock from a quiet reading, the bench's own
+CPU readings before and after each section; medians of 5, G.5's scaling rows medians of 3, and
+the read path over eight environment sizes. Q.2's and Q.1's tables are in Evidence, every table
+and the method in `benches/RESULTS.md` ("ADR-020 Q").
+
+Departures from Q:
+1. **The share of a member's checks that take the slow path is not measured.** Neither the
+   barrier's fast path nor its slow path counts its checks, and a counter on the fast path would
+   change what it measures. Measured instead: what a slow-path check adds, the verdict entry's
+   record and its filter. By D.3's construction a member starts with empty caches, so its first
+   check of each subject takes the slow path and records one entry, and every later check of it
+   hits the cache; G.5's bodies make no check at all.
+2. **How often candidates park at a preceding grant is given by construction, not counted**:
+   `parks` makes every member read its predecessor's lent slot, so under the window every member
+   that starts before its predecessor's establishment parks once. What the parks cost is measured
+   as what the window adds to those members beyond what it adds to members denied at once by a
+   later position's grant: 15 µs a member on one worker, 18 µs on 15.
+3. **A doom is timed in milliseconds.** Changing a retained read from outside a transaction takes
+   an ordinary task, whose delay needs `SystemClock`, which the in-process session does not wire;
+   so the doom runs through `manytalk run`, and its own cost is within the runs' spread.
+4. **The acceptor is measured at the tm level** (`tm::validate_contribution`, `Delta::establish`,
+   the parent's undo append); the interpreter's share of an establishment — the relabel, the
+   ledger, the wake, the arrival — is in the empty member's overhead and the profiles.
+5. **The full-conflict rows take 50 000 bodies**, not 100 000: every candidate re-executes, and
+   with the inline loop one worker's run passes `manytalk run`'s step budget (200 million steps).
+
+**Bottlenecks found and not fixed** (outside part 1's approval, or Q.2's levers), with their
+evidence in part 1's profiles and in `RESULTS.md`:
+- *The owner's establishment under contention*: past 4 workers the owner slows down (1 µs bodies:
+  1.5 µs of the owner's time a member on 4 workers, 4.0 µs on 15) on locks every worker's members
+  take — the chunk table's mutex (the members' `end_attempt` at their hand-in, chunk refills,
+  `Heap::commit_attempt`'s `publish_tlab`, a second acquisition before the relabel's, which reads
+  no chunk's top), the open-label map (`worker_with_open`, `open_label`), the ledger's lock
+  (`invocation_pid`, the establishment's ledger step, the members' settlement), the world's
+  family map (`World::family`), the family's slot lock and the scheduler's queues (waking a
+  sleeping worker). Lock waits are 9 to 10 % of the workers' samples on 15 workers (10 µs and
+  1 µs bodies). Q.2's first lever, a head establishing itself, takes the owner out of the path;
+  short of it, the owner's and the hand-in's locks are where the time goes.
+- *A head reads D under the delta lock at every read* its own redo does not answer
+  (`Tx::view_value`): uncontended on one worker, part of a base read's 15 ns over an outer
+  attempt's (the read path's table), but a lock the owner's establishments take too; Q.2's
+  second lever, a delta published as an immutable snapshot, removes it.
+- *The `#childEstablished` arrival's pass trace* reads the clock (`Instant::elapsed` in
+  `Scheduler::pass_unscripted`) at every pass of an unscripted checkpoint in parallel mode: 16 of
+  the owner's 655 samples, and members pass `#callbackStarted` and `#childCompleted` too.
+- *A verdict entry's filter way is a SipHash* (`WitnessLog::way`, `DefaultHasher`): 16 ns per
+  record, a duplicate's drop included, where a datum's mix costs 3.3 ns.
+- *A member's first chunk*: 128 words of which G.5's bodies use 26, so 816 bytes per member stay
+  unused until the next collection (80 MB for 100 000 members): Q.2's fourth lever.
+- *Window 0 on many workers*: every member crosses workers twice (a driver woken for it, the owner
+  woken by its hand-in), 6.6 µs a member on 15 workers over one worker's 12.9 µs.
+- *Registering many footprints in one region* (M4, `RegionControl >> registerRangeOf:from:length:`)
+  grows quadratically — 3.5 s for 2 000 footprints, more than 80 s for 10 000 —, which set
+  `parks`' size.
+
+For the slices after it:
+- **WS-D6.2:** nothing of the gate depends on these numbers; the default window stays 16.
+- **Round 3:** nothing.
+- **M7's §34.4 baseline:** `family_costs` is M6's part of it, beside ADR-019's `tx_costs`,
+  `tm_costs` and `commit_clock`. Q.2's levers wait for the owner's target (D35, question 7); the
+  bottlenecks above are the candidates should the target ask for more than the owner gives.
+
+**Verification.** Part 1, before its commit: `mt-heap`'s tests in release and under
+`MANYTALK_GC_STRESS` 1 and 7, `tx_families` in release and under `MANYTALK_GC_STRESS=7`, the
+transaction classes (`--filter Transaction --filter Conformance-ClosedChildren --filter
+Conformance-TransactionLocal`, 268 tests: 254 passing, 14 skipped) under `MANYTALK_GC_STRESS=17` in
+a debug build under both executors, and `scripts/check.sh`. Merged with main 480145b (WS-C7.2,
+corpus and documentation only), everything ran again on the merged tree: `scripts/check.sh` is
+green; both executors run 1 263 tests, 1 219 passing and 44 skipped, main's counts; the
+fault-injection build passes all 1 263 under each; `tx_families`, `tx_rows`, `tx_stress`,
+`tx_grants` and `family_model` pass in release, and `tx_families` under `MANYTALK_GC_STRESS=7`;
+the transaction classes (269 tests, 255 passing, 14 skipped) pass over parallel seeds 1..100 and
+under `MANYTALK_GC_STRESS=17` in a debug build under both executors, the parallel run with
+`--timeout 120`.
+
+**The integrator, at the merge** (main 480145b and the slice): part 1's change to `mt-heap` was
+reviewed on its own (the merge from the back, its debug checks and its tests), as S asks of a change
+to M6.0's heap. The merged tree passes `scripts/check.sh`, both executors' suites under the default
+window (1263 tests, 1219 passing, 44 skipped) and under `--speculation-window 0` (1196 passing, 67
+skipped), and the fault-injection build under both (1263 of 1263). The interleaving packages pass
+over reference seeds 1..100 (247 tests, 246 passing, 1 skipped), the family classes over parallel
+seeds 1..30 (253 tests, 248 passing, 5 skipped), and the slice's classes under window 2 over seeds
+1..10 of each executor (184 tests, 176 passing, 8 skipped). Under `MANYTALK_GC_STRESS=17` in a
+debug build, the transaction classes pass under both executors (391 tests, 376 passing, 15
+skipped), the parallel run with `--timeout 120`. In release, `tx_families` (also under
+`MANYTALK_GC_STRESS=7`), `tx_rows`, `tx_stress`, `tx_grants`, `family_model`, the unit tests of
+`tm`, `barrier`, `scopes` and `families`, and `mt-heap`'s tests (also under `MANYTALK_GC_STRESS=7`)
+pass.
