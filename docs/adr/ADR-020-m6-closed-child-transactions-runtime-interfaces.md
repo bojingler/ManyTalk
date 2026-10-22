@@ -488,15 +488,16 @@ states and checks (C.8):
 It holds at admission (the parent's reads are valid at its `rv`, ADR-019 D.3) and is kept by three
 rules: an establishment validates the member's base reads against the current orecs before appending
 them (D.2, item 1); an establishment of a member whose `rv` exceeds the family's first raises the
-family's `rv` by an extension over R_P ∪ R_est — sample, revalidate, recheck — and dooms the
-transaction if it fails (D.1, step 1); and only an extension that revalidated R_est raises the
-family's `rv` (C.4). From (I) and ADR-019 D.3's argument follows **opacity in a family**: a head's
-base reads at versions at most its `rv` hold their values at that sample point, D's entries derive
-from reads that hold there too, and P from the parent's, so the head's observations are explained by
-one state S_rv ⊕ P ⊕ D; a candidate's by S_rv' ⊕ P at its own `rv'`, which its extensions keep
-consistent with R_P. A read that would break the explanation carries a version above the reader's
-`rv` and extends, which revalidates, so no member executes on a view no serialization explains
-(§16.3, §16.4, §24.4).
+family's `rv` by an extension over R_P ∪ R_est — sample, revalidate, recheck, the recheck being
+D.2's item 1 over the member's base reads, which therefore runs after the sample — and dooms the
+transaction if the revalidation fails (D.1, step 1); and only an extension that revalidated R_est
+raises the family's `rv` (C.4). From (I) and ADR-019 D.3's argument follows **opacity in a family**:
+a head's base reads at versions at most its `rv` hold their values at that sample point, D's entries
+derive from reads that hold there too, and P from the parent's, so the head's observations are
+explained by one state S_rv ⊕ P ⊕ D; a candidate's by S_rv' ⊕ P at its own `rv'`, which its
+extensions keep consistent with R_P. A read that would break the explanation carries a version above
+the reader's `rv` and extends, which revalidates, so no member executes on a view no serialization
+explains (§16.3, §16.4, §24.4).
 
 **C.6 Merge, fold, and joint validation at publication.** An established member's contribution joins
 the family (D.4): its redo into D (newest wins, in logical order), its read set into R_est,
@@ -550,7 +551,8 @@ holds against E_i (D.3) and its base reads are current; (S) every successful out
 serializable at its linearization point with the ordinary writes and the other transaction; (V)
 every established member's verdicts are those E_i gives at their evaluation points (D.3); and, as a
 liveness property under weak fairness, (L) with finitely many external writes every operation
-eventually establishes every position or dooms its transaction. The tool, decided (D35, question 4):
+eventually establishes every position or dooms its transaction, the doom reaching the outermost
+attempt's retry — the parent leaves the operation's join (E.3). The tool, decided (D35, question 4):
 **`stateright`** (ADR-007's list of dev-dependencies, "model checking of protocols"), as
 `crates/mt-conformance/tests/family_model.rs` — a bounded configuration in `cargo test` (so
 `scripts/check.sh` runs it in seconds) and the full bound in the stage-6 gate's exit tests (R.6).
@@ -623,7 +625,10 @@ and the ledger's (`retire_driver`: the driver table's lock is never taken under 
 
 A head needs only 1 and 4, and 3 holds for it by construction: it read the actual entry state, D
 included, met the authority E_i gives — its predecessors' grants had returned before it started —,
-and nothing was established while it ran.
+and nothing was established while it ran. A promoted candidate (J.3) is not such a head: the verdict
+entries it recorded as a candidate are checked by item 3 at its establishment. They hold while J.3's
+parking rule does; R.4's harness, which switches the rule off, depends on that check (found by
+WS-T4.0's model, C.8).
 
 **D.3 The witness W_i** (§16.7.6). §16.7.1 lets "a version check, dependency graph, verified
 analysis, or another mechanism" establish a witness and lets an implementation "conservatively
