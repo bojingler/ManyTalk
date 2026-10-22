@@ -231,9 +231,11 @@ TransactionalCollectionTest >> testMembersRunOneAfterAnotherInLogicalOrder [
 	"ADR-020 J.1, D.1, K.4 (M6a's window of zero, manytalk --speculation-window 0): a member starts
 	only once its predecessor is established — the owner establishes, makes the next position
 	ready and requests its driver —, so every member runs as the head, in enumeration order, under
-	either executor. Under a wider window testMembersRunAheadOfTheirTurn holds instead."
-	RuntimeDiagnostics speculationWindow = 0 ifFalse: [
-		^ self skip: 'serial readiness needs a speculation window of 0 (ADR-020 J.1)' ].
+	either executor. Under a wider window (M6b) a member may start ahead of its predecessor's
+	establishment — testMembersRunAheadOfTheirTurn forces it —, and each is still established
+	after its end, in logical order."
+	| serial |
+	serial := RuntimeDiagnostics speculationWindow = 0.
 	Transaction atomic: [
 		#(0 1 2) parallelDo: [ :i |
 			TransactionalCollectionTest note: 'start ' , i printString.
@@ -243,7 +245,9 @@ TransactionalCollectionTest >> testMembersRunOneAfterAnotherInLogicalOrder [
 		ended := self indexOf: ('end ' , i printString) asSymbol occurrence: 1.
 		established := self indexOf: #childEstablished occurrence: i + 1.
 		started := self indexOf: ('start ' , (i + 1) printString) asSymbol occurrence: 1.
-		self assert: (ended > 0 and: [ ended < established and: [ established < started ] ]) ]
+		self assert: (ended > 0 and: [ ended < established ]).
+		serial ifTrue: [ self assert: established < started ] ].
+	self assert: 3 equals: (self arrivalsAt: #childEstablished)
 ]
 
 { #category : #'tests - window' }
@@ -310,6 +314,367 @@ TransactionalCollectionTest >> testEveryCompletionOrderOfThreeMembersIsEstablish
 		self assert: 111 equals: (cell at: 1).
 		firsts := order collect: [ :i | self indexOf: ('ended ' , i printString) asSymbol occurrence: 1 ].
 		self assert: ((firsts at: 1) < (firsts at: 2) and: [ (firsts at: 2) < (firsts at: 3) ]) ]
+]
+
+{ #category : #fixtures }
+TransactionalCollectionTest class >> sharedSlots: anInteger [
+	"Answer { slots. footprints }: anInteger slots of an Array in a fresh shared region managed by
+	the calling process, and their registered singleton footprints in slot order — what
+	BorrowRequest exclusiveEach: lends one per position (the fixture of R-20.13.2-01 and example 26,
+	ADR-020 I.2)."
+	| shared slots |
+	shared := SharedRegion create.
+	slots := shared allocateDuring: [ Array new: anInteger ].
+	^ { slots. ((1 to: anInteger) collect: [ :k | shared control registerRangeOf: slots from: k length: 1 ]) asArray }
+]
+
+{ #category : #tasks }
+TransactionalCollectionTest class >> grantedMembersIn: aRole count: anInteger reading: aSlot hold: aHold out: anOut [
+	"In a task named aRole, the manager of anInteger fresh slots (sharedSlots:): anInteger members
+	under the plan that lends slot i to position i - 1 (BorrowRequest exclusiveEach:). Each names
+	itself and notes its start. C0 is held at aHold, then writes 7 into slot 1; the member at
+	position aSlot - 1, but C0, writes 99 into slot aSlot; every other member reads slot aSlot, a
+	denial answering #denied. The answers go into anOut, outside the transaction, and after them
+	what slot aSlot holds once the transaction has committed."
+	| fixture slots aPlan answers |
+	Processor activeProcess name: aRole.
+	fixture := self sharedSlots: anInteger.
+	slots := fixture at: 1.
+	aPlan := BorrowRequest exclusiveEach: (fixture at: 2).
+	answers := Transaction atomic: [
+		((1 to: slots size) asArray
+			parallelCollect: [ :position |
+				TransactionalCollectionTest nameAndNoteAt: position - 1.
+				TransactionalCollectionTest note: 'started C' , (position - 1) printString.
+				position = 1
+					ifTrue: [
+						Checkpoint reach: aHold.
+						slots at: 1 put: 7.
+						#written ]
+					ifFalse: [
+						position = aSlot
+							ifTrue: [
+								slots at: aSlot put: 99.
+								#updated ]
+							ifFalse: [ [ slots at: aSlot ] on: OwnershipError do: [ :failure | failure return: #denied ] ] ] ]
+			under: aPlan) asArray ].
+	answers doWithIndex: [ :each :k | anOut at: k put: each ].
+	anOut at: anInteger + 1 put: (slots at: aSlot).
+	^ #done
+]
+
+{ #category : #tasks }
+TransactionalCollectionTest class >> promotionReading: aCell early: aBoolean out: anOut [
+	"In a task named 'ownerTCP': C0 is held at #c0HeldTCP, then writes 5 into aCell. C1 notes its
+	start; it reads aCell before (aBoolean, its read noted) or after #c1HeldTCP, where it is held
+	until C0 is established, and answers what it read. The answers go into anOut."
+	| answers |
+	Processor activeProcess name: 'ownerTCP'.
+	answers := Transaction atomic: [
+		(#(0 1) parallelCollect: [ :i |
+			TransactionalCollectionTest nameAndNoteAt: i.
+			TransactionalCollectionTest note: 'started C' , i printString.
+			i = 0
+				ifTrue: [
+					Checkpoint reach: #c0HeldTCP.
+					aCell at: 1 put: 5.
+					#written ]
+				ifFalse: [ | var seen |
+					aBoolean ifTrue: [
+						seen := aCell at: 1.
+						TransactionalCollectionTest note: 'c1Read ' , seen printString ].
+					Checkpoint reach: #c1HeldTCP.
+					aBoolean ifFalse: [ seen := aCell at: 1 ].
+					seen ] ]) asArray ].
+	answers doWithIndex: [ :each :k | anOut at: k put: each ].
+	^ #done
+]
+
+{ #category : #tasks }
+TransactionalCollectionTest class >> spinningOn: aFlag out: anOut [
+	"In a task named 'ownerTCS': C0 is held at #c0HeldTCS, then sets aFlag; C1 notes that it spins
+	and yields until it reads aFlag set — which, run ahead as a candidate, it never does: its view
+	cannot show C0's write. The answers go into anOut."
+	| answers |
+	Processor activeProcess name: 'ownerTCS'.
+	answers := Transaction atomic: [
+		(#(0 1) parallelCollect: [ :i |
+			TransactionalCollectionTest nameAndNoteAt: i.
+			i = 0
+				ifTrue: [
+					Checkpoint reach: #c0HeldTCS.
+					aFlag at: 1 put: true.
+					#set ]
+				ifFalse: [
+					TransactionalCollectionTest note: #spinningTCS.
+					[ aFlag at: 1 ] whileFalse: [ Processor yield ].
+					#done ] ]) asArray ].
+	answers doWithIndex: [ :each :k | anOut at: k put: each ].
+	^ #done
+]
+
+{ #category : #tasks }
+TransactionalCollectionTest class >> doomedSpinBy: aTrigger log: aLog [
+	"In a task named 'ownerTCD': the transaction notes its attempt and reads aTrigger before its
+	operation. In its first attempt C1 runs ahead as a candidate and spins without reading anything,
+	its ifCurtailed: block noting a cancellation that would reach it; C0 is held at #c0HeldTCD
+	while the test writes aTrigger, then reads it, which dooms the transaction (the trigger of R.5).
+	The transaction retries; in its second attempt C1 does not spin. The task logs the answers."
+	| answers |
+	Processor activeProcess name: 'ownerTCD'.
+	answers := Transaction atomic: [ | first |
+		TransactionalCollectionTest note: #attemptTCD.
+		first := (RuntimeDiagnostics checkpointTrace count: [ :each | each == #attemptTCD ]) = 1.
+		aTrigger at: 1.
+		(#(0 1) parallelCollect: [ :i |
+			TransactionalCollectionTest nameAndNoteAt: i.
+			i = 0
+				ifTrue: [
+					Checkpoint reach: #c0HeldTCD.
+					aTrigger at: 1 ]
+				ifFalse: [
+					first ifTrue: [
+						[ TransactionalCollectionTest note: #c1SpinsTCD.
+						  [ true ] whileTrue: [ Processor yield ] ]
+							ifCurtailed: [ TransactionalCollectionTest note: #c1CurtailedTCD ] ].
+					#c1 ] ]) asArray ].
+	answers doWithIndex: [ :each :k | aLog at: k put: each ].
+	^ #done
+]
+
+{ #category : #tasks }
+TransactionalCollectionTest class >> nestedMembersIn: aRole count: anInteger out: anOut [
+	"In a task named aRole: anInteger members, each of which names itself and admits a
+	parallelCollect: of its own — which a candidate does only at its turn — and answers its
+	position plus the nested member's answer; C0 is held at #c0HeldTCL first. The sum of the answers
+	goes into anOut."
+	| answers |
+	Processor activeProcess name: aRole.
+	answers := Transaction atomic: [
+		((0 to: anInteger - 1) asArray parallelCollect: [ :i |
+			TransactionalCollectionTest nameAndNoteAt: i.
+			i = 0 ifTrue: [ Checkpoint reach: #c0HeldTCL ].
+			i + (#(1) parallelCollect: [ :x | x ]) first ]) asArray ].
+	anOut at: 1 put: (answers inject: 0 into: [ :sum :each | sum + each ]).
+	^ #done
+]
+
+{ #category : #'tests - candidates' }
+TransactionalCollectionTest >> testACandidateWaitsForItsTurnAtAPrecedingPositionsGrant [
+	"ADR-020 J.3, D.3, I.1, N.1 (D35, question 10; slice WS-F4.2): slot 1 lent to C0 and slot 2 to C1
+	(BorrowRequest exclusiveEach:, transaction-local grants accepted at the admission). C0 is held
+	until the test has seen C1 waiting: C1, run ahead as a candidate, reads slot 1, which C0's
+	grant — a preceding position's — excludes, so its access parks for its turn before the verdict
+	reaches its evaluation — its record a #candidate, #awaitingTurn, on #turn — instead of
+	receiving OwnershipError. Released, C0 writes 7 into slot 1 and is established, its grant
+	returned; C1 is promoted at its turn (#childPromoted) and executes the read again under the
+	authority then applicable — admitted, reading C0's write from the delta. Each callback ran
+	once, nothing was invalidated, and the commit publishes slot 1."
+	| out script var seen |
+	RuntimeDiagnostics speculationWindow = 0 ifTrue: [
+		^ self skip: 'needs a speculation window of at least 1 (ADR-020 J.2)' ].
+	out := SharedStorage size: 3 initial: nil.
+	script := ScheduleScript named: #candidateAtAGrantTCJ.
+	script checkpoint: #c0HeldTCJ for: 'C0' occurrence: 1.
+	script checkpoint: #lookedTCJ.
+	script order: #lookedTCJ before: #c0HeldTCJ.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [
+			TransactionalCollectionTest grantedMembersIn: 'ownerTCJ' count: 2 reading: 1 hold: #c0HeldTCJ out: out ].
+		self waitUntil: 'C1' waitsOn: #turn.
+		seen := RuntimeDiagnostics attempts detect: [ :each | (each at: 2) = 'C1' ] ifNone: [ nil ].
+		Checkpoint reach: #lookedTCJ.
+		self assert: #done equals: task observation value ].
+	self assert: #(#written 7 7) equals: { out at: 1. out at: 2. out at: 3 }.
+	self assert: seen notNil.
+	self assert: { #candidate. #awaitingTurn } equals: { seen at: 13. seen at: 14 }.
+	self assert: 1 equals: (self arrivalsAt: #'started C1').
+	self assert: 1 equals: (self arrivalsAt: #childPromoted).
+	self assert: 0 equals: (self arrivalsAt: #childInvalidated)
+]
+
+{ #category : #'tests - candidates' }
+TransactionalCollectionTest >> testACandidatesDenialByALaterPositionsGrantHolds [
+	"ADR-020 D.3, D.2 item 3, I.1, I.2 (D35, question 10 and its clarification; slice WS-F4.2): slots
+	1 to 3 lent one per position. C0 is held until C1 has completed: C1, run ahead as a candidate,
+	reads slot 3, which C2's grant — a later position's — excludes: OwnershipError, which it
+	handles, and its verdict entry, decided by a position that does not precede it, holds at its
+	establishment as recorded (the authority then applicable, §20.13.3), so C1 is established with
+	its #denied without a re-execution; C2 writes 99 into slot 3. Each callback ran once, nothing
+	was invalidated, and the commit publishes slot 3."
+	| out script |
+	RuntimeDiagnostics speculationWindow = 0 ifTrue: [
+		^ self skip: 'needs a speculation window of at least 1 (ADR-020 J.2)' ].
+	out := SharedStorage size: 4 initial: nil.
+	script := ScheduleScript named: #laterDenialHoldsTCK.
+	script checkpoint: #c0HeldTCK for: 'C0' occurrence: 1.
+	script checkpoint: #childCompleted for: 'C1' occurrence: 1.
+	script order: #childCompleted before: #c0HeldTCK.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [
+			TransactionalCollectionTest grantedMembersIn: 'ownerTCK' count: 3 reading: 3 hold: #c0HeldTCK out: out ].
+		self assert: #done equals: task observation value ].
+	self assert: #(#written #denied #updated 99) equals: { out at: 1. out at: 2. out at: 3. out at: 4 }.
+	#(0 1 2) do: [ :i | self assert: 1 equals: (self arrivalsAt: ('started C' , i printString) asSymbol) ].
+	self assert: 0 equals: (self arrivalsAt: #childInvalidated)
+]
+
+{ #category : #'tests - candidates' }
+TransactionalCollectionTest >> testAValidCandidateIsPromotedAndContinuesAsTheHead [
+	"ADR-020 J.3, C.3 (slice WS-F4.2): C1 starts ahead of C0 as a candidate — C0 is held until C1's
+	start — and is held before any read until C0 has been established. At its turn it is promoted:
+	it validates (nothing read, nothing stale), passes #childPromoted and continues as the head,
+	whose next read consults the delta: it reads C0's 5. It ran once, nothing was invalidated."
+	| cell out script |
+	RuntimeDiagnostics speculationWindow = 0 ifTrue: [
+		^ self skip: 'needs a speculation window of at least 1 (ADR-020 J.2)' ].
+	cell := SharedStorage size: 1 initial: 0.
+	out := SharedStorage size: 2 initial: nil.
+	script := ScheduleScript named: #validPromotionTCP.
+	script checkpoint: #c0HeldTCP for: 'C0' occurrence: 1.
+	script checkpoint: #'started C1' for: 'C1' occurrence: 1.
+	script order: #'started C1' before: #c0HeldTCP.
+	script checkpoint: #c1HeldTCP for: 'C1' occurrence: 1.
+	script checkpoint: #childEstablished for: 'ownerTCP' occurrence: 1.
+	script order: #childEstablished before: #c1HeldTCP.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [ TransactionalCollectionTest promotionReading: cell early: false out: out ].
+		self assert: #done equals: task observation value ].
+	self assert: #(#written 5) equals: { out at: 1. out at: 2 }.
+	self assert: 5 equals: (cell at: 1).
+	self assert: 1 equals: (self arrivalsAt: #'started C1').
+	self assert: 1 equals: (self arrivalsAt: #childPromoted).
+	self assert: 0 equals: (self arrivalsAt: #childInvalidated)
+]
+
+{ #category : #'tests - candidates' }
+TransactionalCollectionTest >> testAnInvalidCandidateReexecutesAsTheHeadAtItsTurn [
+	"ADR-020 J.3, D.2 item 2, E.2 (slice WS-F4.2): C1 runs ahead of C0 as a candidate and reads the
+	cell C0 then writes — 0, a datum of its witness —; C0 is held until that read, and C1 then
+	until C0 has been established. At its turn C1's promotion finds its datum contradicted by the
+	delta: it discards itself and re-executes as the head (no #childPromoted, no owner's
+	#childInvalidated: its own discovery, E.2), reading C0's 5 this time."
+	| cell out script |
+	RuntimeDiagnostics speculationWindow = 0 ifTrue: [
+		^ self skip: 'needs a speculation window of at least 1 (ADR-020 J.2)' ].
+	cell := SharedStorage size: 1 initial: 0.
+	out := SharedStorage size: 2 initial: nil.
+	script := ScheduleScript named: #invalidPromotionTCQ.
+	script checkpoint: #c0HeldTCP for: 'C0' occurrence: 1.
+	script checkpoint: #'c1Read 0'.
+	script order: #'c1Read 0' before: #c0HeldTCP.
+	script checkpoint: #c1HeldTCP for: 'C1' occurrence: 1.
+	script checkpoint: #childEstablished for: 'ownerTCP' occurrence: 1.
+	script order: #childEstablished before: #c1HeldTCP.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [ TransactionalCollectionTest promotionReading: cell early: true out: out ].
+		self assert: #done equals: task observation value ].
+	self assert: #(#written 5) equals: { out at: 1. out at: 2 }.
+	self assert: #(#'c1Read 0' #'c1Read 5') equals: (self notesBeginningWith: 'c1Read ').
+	self assert: 2 equals: (self arrivalsAt: #'started C1').
+	self assert: 0 equals: (self arrivalsAt: #childPromoted).
+	self assert: 0 equals: (self arrivalsAt: #childInvalidated)
+]
+
+{ #category : #'tests - candidates' }
+TransactionalCollectionTest >> testASpinningCandidateIsRestartedAtItsTurn [
+	"ADR-020 J.3 (slice WS-F4.2: 'a candidate that waits on shared state its predecessor writes is
+	promoted or restarted when its turn comes, instead of spinning'): C1 runs ahead as a candidate
+	and spins until a flag is set — C0 is held until C1 spins —; C0 then sets it, which C1's view
+	cannot show. At C1's turn its quantum's poll finds the turn flag: its witness (flag, false)
+	meets C0's true in the delta, so it restarts as the head, reads the flag set and completes —
+	never left spinning."
+	| flag out script |
+	RuntimeDiagnostics speculationWindow = 0 ifTrue: [
+		^ self skip: 'needs a speculation window of at least 1 (ADR-020 J.2)' ].
+	flag := SharedStorage size: 1 initial: false.
+	out := SharedStorage size: 2 initial: nil.
+	script := ScheduleScript named: #spinningCandidateTCS.
+	script checkpoint: #c0HeldTCS for: 'C0' occurrence: 1.
+	script checkpoint: #spinningTCS for: 'C1' occurrence: 1.
+	script order: #spinningTCS before: #c0HeldTCS.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [ TransactionalCollectionTest spinningOn: flag out: out ].
+		self assert: #done equals: task observation value ].
+	self assert: #(#set #done) equals: { out at: 1. out at: 2 }.
+	self assert: (flag at: 1).
+	self assert: 2 equals: (self arrivalsAt: #spinningTCS).
+	self assert: 0 equals: (self arrivalsAt: #childInvalidated)
+]
+
+{ #category : #'tests - candidates' }
+TransactionalCollectionTest >> testACandidatesDoomIsFoundByThePoll [
+	"ADR-020 E.3 and its note (slice WS-F4.2): C1 runs ahead as a candidate and spins without reading
+	anything — no read can meet the doom for it —, while C0 is held and the test writes the trigger
+	the transaction read before its operation; released, C0 reads it and dooms the transaction
+	(#familyDoomed). C1 finds the doom at its next quantum's poll and abandons, its frames dropped
+	without their cleanups (its ifCurtailed: block never runs); the whole transaction retries, and
+	its second attempt commits."
+	| trigger log script |
+	RuntimeDiagnostics speculationWindow = 0 ifTrue: [
+		^ self skip: 'needs a speculation window of at least 1 (ADR-020 J.2)' ].
+	trigger := SharedStorage size: 1 initial: 0.
+	log := SharedStorage size: 2 initial: nil.
+	script := ScheduleScript named: #doomFoundByThePollTCD.
+	script checkpoint: #c0HeldTCD for: 'C0' occurrence: 1.
+	script checkpoint: #triggerWrittenTCD.
+	script order: #triggerWrittenTCD before: #c0HeldTCD.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [ TransactionalCollectionTest doomedSpinBy: trigger log: log ].
+		Checkpoint await: #c1SpinsTCD.
+		Checkpoint await: #c0HeldTCD.
+		trigger at: 1 put: 1.
+		Checkpoint reach: #triggerWrittenTCD.
+		self assert: #done equals: task observation value ].
+	self assert: #(1 #c1) equals: { log at: 1. log at: 2 }.
+	self assert: 2 equals: (self arrivalsAt: #attemptTCD).
+	self assert: 1 equals: (self arrivalsAt: #c1SpinsTCD).
+	self assert: 1 equals: (self arrivalsAt: #familyDoomed).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying).
+	self assert: 0 equals: (self arrivalsAt: #c1CurtailedTCD)
+]
+
+{ #category : #'tests - candidates' }
+TransactionalCollectionTest >> testCandidatesWaitingForTheirTurnHoldNoWorker [
+	"ADR-020 K.3, J.3, H.6 (§27.4; slice WS-F4.2): forty members each admit a parallelCollect: of
+	their own, which a candidate does only at its turn. C0 is held until every member the window
+	lets run ahead — up to the window, every worker's worth and more under the parallel executor —
+	waits on #turn at its nested admission: they hold no worker and help nobody, the frontier's
+	member, C0, still runs once released, and each later member is promoted in turn, admits its
+	nested operation as the head and completes."
+	| expected out script |
+	RuntimeDiagnostics speculationWindow = 0 ifTrue: [
+		^ self skip: 'needs a speculation window of at least 1 (ADR-020 J.2)' ].
+	expected := RuntimeDiagnostics speculationWindow min: 39.
+	out := SharedStorage size: 1 initial: nil.
+	script := ScheduleScript named: #turnWaitsHoldNoWorkerTCL.
+	script checkpoint: #c0HeldTCL for: 'C0' occurrence: 1.
+	script checkpoint: #lookedTCL.
+	script order: #lookedTCL before: #c0HeldTCL.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [ TransactionalCollectionTest nestedMembersIn: 'ownerTCL' count: 40 out: out ].
+		self waitUntil: 'C0' waitsOn: #checkpoint.
+		self waitUntilTurnWaitsReach: expected.
+		Checkpoint reach: #lookedTCL.
+		self assert: #done equals: task observation value ].
+	self assert: ((0 to: 39) asArray inject: 40 into: [ :sum :each | sum + each ]) equals: (out at: 1)
+]
+
+{ #category : #waiting }
+TransactionalCollectionTest >> waitUntilTurnWaitsReach: anInteger [
+	"Yield until at least anInteger processes are parked on #turn."
+	1 to: 2000000 do: [ :i |
+		(RuntimeDiagnostics processes count: [ :row | (row at: 4) == #waiting and: [ (row at: 5) == #turn ] ])
+			>= anInteger ifTrue: [ ^ self ].
+		Processor yield ].
+	self fail: 'fewer than ' , anInteger printString , ' members ever waited on #turn'
 ]
 
 { #category : #'tests - views' }

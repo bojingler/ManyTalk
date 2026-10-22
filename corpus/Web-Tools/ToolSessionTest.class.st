@@ -11,12 +11,15 @@ ToolSessionTest class >> familyLendingFrom: aFootprint [
 	"The family test's fork (ADR-020 N.2, I.8; F-34.3-091's pattern): it names itself
 	toolFamilyOwner and, inside Transaction atomic:, lends aFootprint — its own ordinary lease's,
 	read-only delegable — read-only to the three members of a parallelCollect:, a transaction-local
-	grant the operation holds; each member names itself toolC<i> and answers i. Answers #committed."
+	grant the operation holds; each member names itself toolC<i> and answers i, toolC0 under a
+	speculation window (ADR-020 J.2) after #toolC0Held, which the family test holds until toolC1
+	has completed ahead of it. Answers #committed."
 	Processor activeProcess name: 'toolFamilyOwner'.
 	Transaction atomic: [
 		#(0 1 2)
 			parallelCollect: [ :i |
 				Processor activeProcess name: 'toolC' , i printString.
+				(i = 0 and: [ RuntimeDiagnostics speculationWindow > 0 ]) ifTrue: [ Checkpoint reach: #toolC0Held ].
 				i ]
 			under: (BorrowRequest readOnly: aFootprint) ].
 	^ #committed
@@ -1025,20 +1028,27 @@ ToolSessionTest >> testReportsUnknownSelectors [
 
 { #category : #tests }
 ToolSessionTest >> testShowsAFamilyAsATreeAndItsLocalGrantOnlyAsDiagnostics [
-	"ADR-020 N.1, N.2, I.8 (section 31, section 4.16.7, section 20.12.1; F-34.3-091's protocol leg): the manager of a shared region lends the whole region, read-only delegable, to a fork, whose transaction lends it read-only to a collection's three members — a transaction-local grant held by the operation. While the owner is held after the first member's establishment, the second has completed and waits on #turn. diag.attempts answers the family as a tree: the owner's attempt at depth 0 with its family — three positions, the frontier at 1, one success, one position not started, the window 0, not doomed, the waiting member's pid —, the operation's transaction-local grant counted on it, and right after it the member at depth 1: its parent's pid, position 1, the head, complete with a candidate success, parked on turn; the totals count one family and one complete member, and diag.processes marks the member. diag.grants lists the transaction-local lease with its transaction's age under transaction and the fork's ordinary lease with none; lifecycle.regions, asked by the manager, lists the ordinary grant only, and lifecycle.self the session's own name and priority: no member and no transaction-local grant under lifecycle."
-	| shared script var description var attempts var grants var rows owner member family records leases local ordinary region lent |
+	"ADR-020 N.1, N.2, I.8 (section 31, section 4.16.7, section 20.12.1; F-34.3-091's protocol leg): the manager of a shared region lends the whole region, read-only delegable, to a fork, whose transaction lends it read-only to a collection's three members — a transaction-local grant held by the operation. While the owner is held after the first member's establishment, the second has completed and waits on #turn — under a speculation window (ADR-020 J.2) the first is held until the second has completed ahead of it, a candidate, and the third has run ahead too. diag.attempts answers the family as a tree: the owner's attempt at depth 0 with its family — three positions, the frontier at 1, one success, the window, one position not started under a window of 0 and none under a wider one, not doomed, the waiting members' pids —, the operation's transaction-local grant counted on it, and right after it the member at depth 1: its parent's pid, position 1, the head under a window of 0 and a candidate under a wider one, complete with a candidate success, parked on turn; the totals count one family and its complete members, and diag.processes marks the member. diag.grants lists the transaction-local lease with its transaction's age under transaction and the fork's ordinary lease with none; lifecycle.regions, asked by the manager, lists the ordinary grant only, and lifecycle.self the session's own name and priority: no member and no transaction-local grant under lifecycle."
+	| window mode members shared script var description var attempts var grants var rows owner member family records leases local ordinary region lent |
+	window := RuntimeDiagnostics speculationWindow.
+	mode := window = 0 ifTrue: [ 'head' ] ifFalse: [ 'candidate' ].
 	shared := SharedRegion create.
 	shared allocateDuring: [ Array new: 2 ].
 	script := ScheduleScript named: #toolSessionFamily.
 	script checkpoint: #childEstablished for: 'toolFamilyOwner' occurrence: 1.
 	script checkpoint: #toolFamilyLooked.
 	script order: #toolFamilyLooked before: #childEstablished.
+	window > 0 ifTrue: [
+		script checkpoint: #toolC0Held for: 'toolC0' occurrence: 1.
+		script checkpoint: #childCompleted for: 'toolC1' occurrence: 1.
+		script order: #childCompleted before: #toolC0Held ].
 	self runSchedule: script during: [
 		TaskScope run: [ :scope |
 			scope
 				fork: [ :authority | ToolSessionTest familyLendingFrom: authority leases first footprint ]
 				under: (BorrowRequest exclusive: shared control wholeRegionFootprint delegation: #readOnly).
 			self waitUntil: [ self isProcessNamed: 'toolC1' waitingOn: #turn ].
+			window > 0 ifTrue: [ self waitUntil: [ self isProcessNamed: 'toolC2' waitingOn: #turn ] ].
 			self waitUntil: [ self isProcessNamed: 'toolFamilyOwner' waitingOn: #checkpoint ].
 			description := self regionsReplyKeeping: { shared }.
 			attempts := (self replyTo: '{"id": 1, "op": "diag.attempts", "args": {}}') at: 'result'.
@@ -1055,15 +1065,17 @@ ToolSessionTest >> testShowsAFamilyAsATreeAndItsLocalGrantOnlyAsDiagnostics [
 		equals: ((records collect: [ :each | each at: 'pid' ]) indexOf: (owner at: 'pid')) + 1.
 	self assert: { 0. 1 } equals: { owner at: 'depth'. member at: 'depth' }.
 	family := owner at: 'family'.
-	self assert: { owner at: 'pid'. 3. 1. 1. 0. 0. 0. 0. 0. 1. false }
+	members := window = 0 ifTrue: [ 1 ] ifFalse: [ 2 ].
+	self assert: { owner at: 'pid'. 3. 1. 1. 0. 0. 0. 0. window. 2 - members. false }
 		equals: (ToolSession familyFieldNames collect: [ :key | family at: key ]).
-	self assert: { member at: 'pid' } equals: (family at: 'members').
+	self assert: members equals: (family at: 'members') size.
+	self assert: (member at: 'pid') equals: (family at: 'members') first.
 	self assert: { 1. nil. nil } equals: { owner at: 'grants'. owner at: 'parent'. owner at: 'member' }.
-	self assert: { owner at: 'pid'. 1. 'head'. 'complete'. 'succeeded'. 0. 0. nil }
+	self assert: { owner at: 'pid'. 1. mode. 'complete'. 'succeeded'. 0. 0. nil }
 		equals: { member at: 'parent'. member at: 'position'. member at: 'mode'. member at: 'member'. member at: 'outcome'. member at: 'reexecutions'. member at: 'grants'. member at: 'family' }.
 	self assert: { 'parked'. 'turn' } equals: { member at: 'state'. member at: 'waitKind' }.
-	self assert: { 1. 1 } equals: { attempts at: 'families'. attempts at: 'members' }.
-	self assert: 1 equals: ((attempts at: 'byMember') at: 'complete').
+	self assert: { 1. members } equals: { attempts at: 'families'. attempts at: 'members' }.
+	self assert: members equals: ((attempts at: 'byMember') at: 'complete').
 	self assert: ((rows detect: [ :each | (each at: 'name') = 'toolC1' ]) at: 'inTransaction').
 	leases := grants at: 'records'.
 	local := leases select: [ :each | (each at: 'class') = 'transactionLocal' ].

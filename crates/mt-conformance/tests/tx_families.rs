@@ -71,7 +71,10 @@
 //! the same workload as a Smalltalk doit in a booted session ([`family_workload`]) — the members
 //! the interpreter's, materialised by drivers and established by the owner's acceptor — under
 //! three seeds of the reference executor and the parallel executor, and under collector stress
-//! with `MANYTALK_GC_STRESS`. Its members are heads (serial readiness until WS-F4.2).
+//! with `MANYTALK_GC_STRESS` — under a window of 0, every member the head (M6a's serial
+//! readiness), and since WS-F4.2 under the default window too ([`WINDOWS`]), the later members
+//! running ahead as candidates, invalidated, promoted or restarted at their turn as their views
+//! go stale.
 //!
 //! The matrix has no row for these (they are exit tests, not §34.3 bullets), so they carry no
 //! `// conforms:` comment.
@@ -1876,6 +1879,11 @@ fn the_fold_writes_what_the_parent_owns_in_place_and_the_outer_commit_publishes_
     );
 }
 
+/// The speculation windows of the executor-level legs (ADR-020 J.2; slice WS-F4.2): 0, M6a's serial
+/// readiness, every member the head; and the default, 16, which lets every later position of the
+/// workload's three run ahead as a candidate.
+const WINDOWS: [u32; 2] = [0, mt_interp::DEFAULT_SPECULATION_WINDOW];
+
 /// The executors of the executor-level legs (slice WS-F4.1), as `tx_stress` has them: three seeds
 /// of the reference executor, which preempts processes between steps, and the parallel executor
 /// with four workers.
@@ -1969,17 +1977,24 @@ fn executor_members_never_see_an_inconsistent_view() {
     // interpreter's — materialised by drivers, their records begun at their boundaries, handed in
     // and established by the owner's acceptor in logical order, re-executed or doomed with their
     // transaction as their views go stale —, under three seeds of the reference executor and under
-    // the parallel executor (and under collector stress with `MANYTALK_GC_STRESS`). No member and
-    // no parent after its fold sees a view no state explains, no read-only transaction sees a
-    // family or a transfer in part, every family commits once with its answers in logical order,
-    // and the members ran as attempts of their own, some of them more than once.
+    // the parallel executor (and under collector stress with `MANYTALK_GC_STRESS`), each under a
+    // window of 0 (heads only) and the default window (slice WS-F4.2: candidates run ahead, their
+    // reads recording datums, validated at their turn or their establishment). No member's
+    // established outcome and no parent after its fold rests on a view no state explains — a
+    // candidate's failed check is discarded with it, never established —, no read-only transaction
+    // sees a family or a transfer in part, every family commits once with its answers in logical
+    // order, and the members ran as attempts of their own, some of them more than once.
     let (families, rounds) = (2, scaled(3));
     let (transferers, commits) = (2, scaled(10));
     let (readers, reads) = (2, scaled(10));
     let ticks = scaled(20);
     let mut again = 0;
-    for executors in EXECUTORS {
+    for (executors, window) in EXECUTORS
+        .into_iter()
+        .flat_map(|executors| WINDOWS.into_iter().map(move |window| (executors, window)))
+    {
         let mut s = ExecSession::open(executors);
+        s.interp.world.set_speculation_window(window);
         let mark = s.attempt_mark();
         let seen = s.ints(&family_workload(
             families,
@@ -1991,22 +2006,31 @@ fn executor_members_never_see_an_inconsistent_view() {
             ticks,
         ));
         let attempts = s.attempts_since(mark);
-        assert_eq!(seen[0], 0, "{executors:?}: a check failed: {seen:?}");
+        assert_eq!(
+            seen[0], 0,
+            "{executors:?}, window {window}: a check failed: {seen:?}"
+        );
         let x = (families * rounds) as i64 * (D + E) + (transferers * commits) as i64;
         assert_eq!(
             (seen[1], seen[2]),
             (x, -x),
-            "{executors:?}: every transfer and every family committed once"
+            "{executors:?}, window {window}: every transfer and every family committed once"
         );
-        assert_eq!(seen[3], (families * rounds) as i64, "{executors:?}: w");
-        assert_eq!(seen[4], ticks as i64, "{executors:?}: z");
+        assert_eq!(
+            seen[3],
+            (families * rounds) as i64,
+            "{executors:?}, window {window}: w"
+        );
+        assert_eq!(seen[4], ticks as i64, "{executors:?}, window {window}: z");
         let transactions = families * rounds * (1 + POSITIONS as u64) + transferers * commits;
         assert!(
             attempts >= transactions + readers * reads,
-            "{executors:?}: the members ran as attempts of their own: {attempts}"
+            "{executors:?}, window {window}: the members ran as attempts of their own: {attempts}"
         );
         again += attempts - transactions - readers * reads;
-        eprintln!("{executors:?}: {attempts} attempts for {transactions} transactions");
+        eprintln!(
+            "{executors:?}, window {window}: {attempts} attempts for {transactions} transactions"
+        );
     }
     assert!(again > 0, "retries, re-executions or dooms ran");
 }
