@@ -1949,8 +1949,8 @@ mod tests {
     fn a_doom_discards_the_contributions_handed_in_without_allocating() {
         // ADR-020 E.3, B.7 (slice WS-F4.1; R.4's abandonment allocation-free under the guard):
         // the transaction doomed while position 0's member still runs and two later
-        // contributions wait in their slots, the owner's step abandons the operation — each
-        // contribution discarded inside a `NoAllocZone`, the slots emptied, the operation's word
+        // contributions wait in their slots, the owner's step abandons the operation inside a
+        // `NoAllocZone` — each contribution discarded, the slots emptied, the operation's word
         // set, the positions that never started settled cancelled — and waits for the running
         // member to settle.
         let mut heap = Heap::new(HeapConfig {
@@ -1971,9 +1971,20 @@ mod tests {
             let handed_in = contribution(&heap, &family, scope, position, cell);
             family.slots.lock().unwrap()[position as usize] = Slot::Complete(handed_in);
         }
+        // The owner waits for position 0's member, parked as its join is when a doom comes (its
+        // registration as the scope's waiter grows the waiter list, which keeps its capacity).
+        assert_eq!(
+            interp.run_acceptor(&mut heap, &mut parent, 0, scope, false),
+            Step::Parked(WaitReason::Scope(scope))
+        );
         assert!(family.root.doom(Some(RetryWait::None)));
         assert!(!family.root.doom(None), "first writer wins");
-        let step = interp.run_acceptor(&mut heap, &mut parent, 0, scope, false);
+        // The owner's whole abandonment step under the guard: the debug global allocator panics
+        // at any allocation inside the zone.
+        let step = {
+            let _zone = NoAllocZone::enter();
+            interp.run_acceptor(&mut heap, &mut parent, 0, scope, false)
+        };
         assert_eq!(step, Step::Parked(WaitReason::Scope(scope)));
         assert!(
             family
