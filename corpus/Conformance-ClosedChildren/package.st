@@ -1,0 +1,44 @@
+"Conformance tests of closed child transactions (spec §20, §16.3–16.7, §17, §18.3, §19.9,
+Companion §2.3–2.6; ADR-020 B–G, R.1; docs/conformance.md 'Stage 6 plan'): the 24 stage-6 rows
+of nested transactions, closed children and their witnesses, ordered establishment, recovery,
+derived cancellation, structured outcomes and callback identity.
+
+- ConformanceNestedTransactionTest: Transaction atomicNested: — an escaping exception discarding
+  the layer's writes, execution-state changes and allocations while the enclosing attempt
+  recovers and commits (F-34.3-219), the flattened atomic: in its place keeping them (F-34.3-220),
+  a merged layer unpublished until the outer commit and discarded by its abort (F-34.3-221, two
+  scripted orders), the layer's reconstruction refusing resume: and belonging to the enclosing
+  attempt (F-34.3-222, two legs), atomicNested: outside a transaction behaving as atomic:
+  (F-34.3-223).
+- ConformanceChildOutcomeTest: parent recovery after mixed child outcomes (F-34.3-004) and
+  nested parallel collections inside a transaction (F-34.3-194, two legs).
+- ConformanceChildRecoveryTest: imported environments discarded by a retry and by a member's
+  re-execution (F-34.3-043), recovery writes and later outcomes invalidated with the outcome they
+  depend on (F-34.3-062, F-34.3-063), attempt-local derived cancellation removed by a retry while
+  an external request persists (F-34.3-065); all scripted.
+- ConformanceWitnessTest: the witness-model group — mixed versions rejected (F-34.3-059, beside
+  its Rust companion mt-conformance::tx_rows::members_never_see_mixed_versions), reads a failed
+  child's own writes explain (F-34.3-060), failure-payload dependencies retained (F-34.3-061),
+  joint validation at the outer commit (F-34.3-066, three orders) and, in M6b, a summary
+  contradicted by the actual predecessor (F-34.3-058).
+- ConformanceOrderedEstablishmentTest: M6b's members run ahead — a stale candidate failure
+  discarded and disappearing (F-34.3-003, F-34.3-064), a candidate cancellation determining
+  nothing (F-34.3-078), no early sibling cancellation (F-34.3-138), stable aggregation order with
+  varying membership (F-34.3-139, two orders) and §20.11's stale-failure example with its contrast
+  (R-20.11-01, two orders).
+- ConformanceCallbackIdentityTest: a callback's Process identity across a member's re-execution
+  and a parent's retry (C-6-005, two orders) and its export across the child's and the parent's
+  abort (C-6-006).
+
+ConformanceClosedChildCase is the shared harness (ADR-020 R.5's patterns); the fixtures are
+ConformanceLayerFailure, ConformanceChildFailure, ConformanceConditionFailure,
+ConformanceZombieObserved and ConformanceMixedVersionProbe, the Smalltalk half of F-34.3-059's
+Rust companion.
+
+WS-D6 wrote every test in its round 1 (ADR-020 R, S) as the specification demands; each skips at
+its start until the slices of ADR-020 S's slice table that it names have merged — WS-T3.1 for the
+layers (WS-X2.1 too for the reconstruction's placement), WS-F4.1 for the families of M6a's serial
+members (WS-T4.1 too for the witness rows of WS-T4, WS-X2.1 for the member's export), round 2's
+WS-T4.2 and WS-F4.2 for M6b's members run ahead (WS-A10.2 too for F-34.3-078's grant) — and the
+stream that merges the last of them removes the one line."
+Package { #name : #'Conformance-ClosedChildren', #requires : [ #SUnit, #'Kernel-Transactions', #'Kernel-Structured', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Processes' ] }
