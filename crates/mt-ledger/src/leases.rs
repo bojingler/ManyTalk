@@ -43,24 +43,28 @@ pub enum LeaseKind {
     Allocation,
 }
 
-/// The class of a grant (ADR-006 hook 6): ordinary, or transaction-local to one attempt (M5;
+/// The class of a grant (ADR-006 hook 6): ordinary, or transaction-local to one transaction (M5;
 /// declared now and unused before it, §4.16.5–4.16.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GrantClass {
     /// An ordinary grant: never waited for (§4.11.3); a conflicting request is `BorrowConflict`.
     Ordinary,
-    /// A transaction-local grant of one attempt (§4.11.6, §4.16.5; ADR-019 F.3): an external
-    /// execution that meets only such grants coordinates instead of failing (§4.16.6; slice
-    /// WS-A9.3).
+    /// A transaction-local grant of the transaction of this **age** — its first attempt's id,
+    /// kept across retries, which names the transaction and every family in it (§4.11.6, §4.16.5;
+    /// ADR-019 F.3; ADR-020 A.1, I.1; slice WS-A10.1, which replaced WS-A9.3's granting attempt
+    /// id): an external execution that meets only such grants coordinates instead of failing
+    /// (§4.16.6), another execution of the same transaction meets `OwnershipError`, and the
+    /// holder and its delegates are admitted by the lease in their context.
     TransactionLocal(AttemptId),
 }
 
 impl GrantClass {
-    /// The attempt a transaction-local grant belongs to; `None` for an ordinary grant.
-    pub const fn attempt(self) -> Option<AttemptId> {
+    /// The age of the transaction a transaction-local grant belongs to (ADR-020 A.1); `None` for
+    /// an ordinary grant.
+    pub const fn age(self) -> Option<AttemptId> {
         match self {
             GrantClass::Ordinary => None,
-            GrantClass::TransactionLocal(attempt) => Some(attempt),
+            GrantClass::TransactionLocal(age) => Some(age),
         }
     }
 }

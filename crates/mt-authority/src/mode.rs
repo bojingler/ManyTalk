@@ -21,6 +21,9 @@
 //!   authority checked by the caller. `Plain` writes it (D.2); `InAttempt` buffers it (D.4).
 //! - [`AccessMode::read_shared_unit`] and [`AccessMode::write_shared_unit`]: the same for the
 //!   64-bit units of a shared byte or word object (D.1), which hold no reference.
+//! - [`AccessMode::record_verdict`] (ADR-020 D.3; slice WS-A10.1): an authority verdict the
+//!   barrier's slow path took, with its decider, for a closed child's witness. `Plain` records
+//!   nothing.
 //!
 //! Owned reads are the same plain loads in both modes, and the barrier makes them itself.
 //!
@@ -52,7 +55,7 @@ use mt_heap::Heap;
 use crate::barrier::AccessFault;
 use crate::shared::CellError;
 use crate::shared_tables::SharedTables;
-use crate::tm::{Conflict, Location};
+use crate::tm::{Conflict, Location, VerdictEntry};
 
 /// Why a mode did not perform an access (ADR-019 A.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -130,6 +133,18 @@ pub trait AccessMode {
         mask: u64,
         bits: u64,
     ) -> Result<(), ModeFault>;
+
+    /// An authority verdict the evaluation depends on (ADR-020 D.3; D35, question 10), taken on
+    /// the barrier's slow path — a miss, a refill, every verdict it never caches, a store's
+    /// validation under a lease — and handed to the mode with its decider: an attempt's mode
+    /// records it in the witness of a record that carries one, a closed child's
+    /// (`Attempt::witness`; slice WS-A10.1). The cache-hit path never calls it: the caches hold
+    /// positive verdicts only, each recorded at its refill. [`Plain`] records nothing — this
+    /// default —, so ordinary execution's slow path pays a call it inlines away.
+    #[inline(always)]
+    fn record_verdict(&mut self, entry: VerdictEntry) {
+        let _ = entry;
+    }
 }
 
 /// Ordinary execution's mode (ADR-019 C.1): every barrier function as it was before M5 — owned

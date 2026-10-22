@@ -46,24 +46,43 @@
 //! access pays nothing for it.
 //!
 //! **Transaction-local grants** (ADR-019 F.3, A.5; §4.11.6, §4.16.5–4.16.7; slice WS-A9.3): a
-//! grant of class `GrantClass::TransactionLocal(attempt)` belongs to one attempt, whose process is
-//! its family in M5 ([`Grant::is_external_local`]). It establishes real exclusion, but an
-//! execution outside its attempt that it alone refuses is *otherwise authorized* and coordinates
-//! instead of failing (§4.16.6): the slow path answers
-//! [`Coordinate(lease)`](crate::AccessFault::Coordinate) for such an access
-//! ([`AuthorityTables::verdict_at`], before any refusal is classified), a storage access gets
-//! [`SharedVerdict::Coordinate`] ([`AuthorityTables::shared_verdict`]), an establishment a
-//! refusal with [`GrantRefusal::local`] set ([`AuthorityTables::validate_grants`], only after
-//! every request passed every independent check), and a structural operation [`Lent::Local`]
-//! ([`AuthorityTables::storage_lent_by`], [`AuthorityTables::footprint_lent_by`]). An
-//! independent reason refuses first — missing authority, an ordinary grant's suspension or
-//! conflict —, so a transaction-local exclusion is never misclassified as one. F.3's fairness
-//! lives here too: an external waiter flags the grant's entry ([`Grant::pending_external`]), a
-//! storage's waiters make it pending external ([`AccessQueues::pending_external`]), and either
-//! refuses another attempt's transaction-local request over the footprint
-//! ([`LocalConflict::Pending`], [`LocalConflict::PendingStorage`]); the waits themselves are
-//! registered under the tables' lock ([`AuthorityTables::register_local_wait`],
-//! [`AuthorityTables::register_pending_wait`]), so a return never misses one.
+//! grant of class `GrantClass::TransactionLocal(age)` belongs to one transaction, named by its
+//! age (ADR-020 A.1, I.1; slice WS-A10.1). It establishes real exclusion, and how it stands to an
+//! execution is its [`Locality`] for the execution's context ([`Grant::locality`]): the context's
+//! *family* — every execution of the transaction, `AuthorityContext::family` — or an *external*
+//! execution, outside the transaction (§4.11.6). An external execution that the grant alone
+//! refuses is *otherwise authorized* and coordinates instead of failing (§4.16.6): the slow path
+//! answers [`Coordinate(lease)`](crate::AccessFault::Coordinate) for such an access
+//! ([`AuthorityTables::verdict_at`]), a storage access gets [`SharedVerdict::Coordinate`]
+//! ([`AuthorityTables::shared_verdict`]), an establishment a refusal with
+//! [`GrantRefusal::local`] set ([`AuthorityTables::validate_grants`]), and a structural operation
+//! [`Lent::Local`] ([`AuthorityTables::storage_lent_by`], [`AuthorityTables::footprint_lent_by`]).
+//! Within the family the accepted plan rules (ADR-020 I.1; §20.13, §4.15.6): the holder and its
+//! delegates hold the lease in their context and are admitted as any borrower is, and every other
+//! execution of the transaction meets the verdict its own authority gives under the grant's
+//! exclusion — `OwnershipError` ([`SharedVerdict::Family`], [`Lent::Family`], a refusal of
+//! category `OwnershipError`), never `AccessSuspended`, which ADR-019 I.1 gives to authority an
+//! *ordinary* grant suspends.
+//!
+//! **The order of the reasons** (ADR-020 D.3): every verdict path decides the independent reasons
+//! first — the context's own authority, an ordinary grant's suspension or conflict —, then an
+//! external transaction-local grant, and a family grant only when nothing else refuses, so each
+//! verdict has one **decider** ([`Decider`], answered with the verdict in a [`Decided`]): `None`
+//! (region 0, a class rule), `Own` (the context's home, its own leases and fresh storage), `Parent`
+//! (an operation's lease held by its pid block, or a transaction-local grant held for no
+//! position — the parent's), `Position { scope, position }` (a family grant held for that
+//! position, [`Grant::held_for`]) or `External` (another execution's ordinary grant, another
+//! transaction's grant, a registration, a region's state). A closed child's witness records the
+//! verdicts with their deciders (the interpreter's `local_grants`), and its establishment needs
+//! only those whose decider is a preceding position (ADR-020 D.2 item 3).
+//!
+//! **Fairness** (ADR-020 I.5; D35, question 5; slice WS-A10.1, which retires WS-A9.3's flags):
+//! every wait for a transaction-local grant registers in the **pending count** of the grant's
+//! footprint ([`PendingKey`]; [`AuthorityTables::register_local_wait`], `access_queues`'
+//! documentation), and a transaction-local request over a footprint a count holds back — an
+//! ordinary waiter's, or an older transaction's — is an internal conflict of the establishing
+//! attempt ([`LocalConflict::Pending`]), which retries and waits for the count; the waits register
+//! under the tables' lock, so a return or a release never misses one.
 //!
 //! Slice A6.1 accepts subtree coverages (a registered subregion, a whole region) and unions of
 //! them; A6.2 adds ranges, A6.3 shared storage, WS-A8 fresh storage.
@@ -73,12 +92,12 @@ mod access_queues;
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 
-use mt_core::{AccessWaitIdx, ErrorCategory, LeaseIdx, Oop, Pid};
+use mt_core::{AccessWaitIdx, AttemptId, ErrorCategory, LeaseIdx, Oop, Pid, ScopeIdx};
 use mt_ledger::{GrantClass, LeaseKind};
 
 pub use access_queues::{
-    AccessQueues, AccessTicket, Left, PendingKey, PendingRegistration, PendingWaiter, RetryWaiters,
-    mark_pending_external,
+    AccessQueues, AccessTicket, Left, PendingKey, PendingRegistration, PendingRegrant,
+    PendingWaiter, Released, RetryWaiters, mark_pending_external,
 };
 
 use crate::context::{Access, AuthorityContext};
@@ -87,27 +106,20 @@ use crate::tables::{
 };
 use crate::tm::{Decided, Decider};
 
-/// The decider of an access verdict until WS-A10.1 (ADR-020 D.3, A.3; slice M6.0): the context's
-/// own authority admitted the access, or refused it for authority it lacks
-/// ([`Own`](Decider::Own)); a live grant of another execution suspends it or another attempt's
-/// transaction-local grant excludes it ([`External`](Decider::External)).
-fn access_decider(verdict: &Result<Verdict, crate::AccessFault>) -> Decider {
-    match verdict {
-        Err(crate::AccessFault::Suspended | crate::AccessFault::Coordinate(_)) => Decider::External,
-        _ => Decider::Own,
-    }
-}
-
-/// The decider of a plan's verdict until WS-A10.1 (ADR-020 D.3, A.3; slice M6.0): admitted, or
-/// refused for the issuer's missing authority ([`Own`](Decider::Own)); refused by a live grant, a
-/// registration's validity or a region's state, or coordinating with another attempt's
-/// transaction-local grant ([`External`](Decider::External)).
-fn plan_decider(verdict: &Result<(), GrantRefusal>) -> Decider {
-    match verdict {
-        Ok(()) => Decider::Own,
-        Err(refusal) if refusal.category == ErrorCategory::OwnershipError => Decider::Own,
-        Err(_) => Decider::External,
-    }
+/// How a live grant stands to an execution (ADR-020 I.1; ADR-019 F.3; §4.11.6): what
+/// [`Grant::locality`] answers for an execution's pid and family.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Locality {
+    /// An ordinary grant: its exclusion suspends (`AccessSuspended`) or conflicts
+    /// (`BorrowConflict`), an independent reason.
+    Ordinary,
+    /// A transaction-local grant of the execution's own transaction — its family's —, or one the
+    /// execution's pid holds: within the family the accepted plan rules, and an execution the
+    /// grant excludes meets `OwnershipError` (ADR-020 I.1).
+    Family,
+    /// A transaction-local grant of another transaction: the execution is external to it and
+    /// coordinates (§4.16.6) — an ordinary one waits, a transaction retries and waits (I.4).
+    External,
 }
 
 /// What a borrow's holder may lend on (§4.15.2; ADR-018 B.8).
@@ -203,32 +215,62 @@ pub struct Grant {
     /// The borrowed footprint.
     pub footprint: FootprintId,
     /// The highest version an exclusive shared-storage grant replaced in its cells' orecs, which
-    /// its return resumes from (B.5); 0 otherwise.
+    /// its return resumes from (B.5); 0 otherwise — a transaction-local exclusive grant over a
+    /// storage leaves its orecs alone (ADR-020 I.3).
     pub saved_version: u64,
-    /// A transaction-local grant's fairness flag (ADR-019 F.3, "a flag of the grant entry for
-    /// regions"; §4.16.6 "Progress"; slice WS-A9.3): an external execution that waits for the
-    /// grant's return sets it, and while it is set, establishing another transaction-local grant
-    /// over an overlapping footprint fails inside the establishing attempt as an internal
-    /// conflict — compatible read-only grants included, which would otherwise keep a waiting
-    /// writer out for ever. It clears with the entry, at the return. A storage's waiters set the
-    /// storage's `PENDING_EXTERNAL` bit as well, which outlives the grant until they have
-    /// performed ([`AccessQueues::pending_external`]). Always `false` for an ordinary grant.
-    pub pending_external: bool,
+    /// The position of a transaction-compatible operation a transaction-local grant is held for
+    /// (ADR-020 D.3: "position j", decided from the grant's holder): the decider of a verdict the
+    /// grant gives another execution of its transaction ([`Grant::family_decider`]). `None` for an
+    /// ordinary grant, for an operation's own grant held by its pid block and for the grant API's
+    /// grant held by an attempt itself — the parent's, which do not change while the operation
+    /// runs. Set by [`AuthorityTables::set_grant_position`] under the write lock of the
+    /// acceptance that installs the grant (WS-A10.2's plans inside attempts).
+    pub held_for: Option<(ScopeIdx, u32)>,
 }
 
 impl Grant {
-    /// Whether this is a transaction-local grant of an attempt other than `family` — an
-    /// exclusion that an execution outside that attempt coordinates with instead of failing
-    /// (ADR-019 F.3; §4.11.6: "An external execution, relative to a transaction-local grant, is
-    /// an execution outside the outer transaction attempt containing that grant"). `family` is
-    /// the accessing or establishing context's own attempt, `None` outside attempts. In M5 an
-    /// attempt's family is its own process, which holds the grants the grant API gives it, so a
-    /// grant `pid` holds is never external to `pid`; M6 widens the family to the attempt's
-    /// closed children.
-    pub fn is_external_local(&self, pid: u64, family: Option<mt_core::AttemptId>) -> bool {
+    /// How this grant stands to an execution of process `pid` in the transaction `family`
+    /// (`AuthorityContext::family`; ADR-020 I.1; ADR-019 F.3; §4.11.6: "An external execution,
+    /// relative to a transaction-local grant, is an execution outside the outer transaction
+    /// attempt containing that grant"): [`Locality::Ordinary`] for an ordinary grant;
+    /// [`Locality::Family`] for a transaction-local grant of the execution's own transaction, or
+    /// one `pid` holds — the holder is in its grant's family whatever its context says —;
+    /// [`Locality::External`] for another transaction's.
+    pub fn locality(&self, pid: u64, family: Option<AttemptId>) -> Locality {
         match self.class {
-            GrantClass::Ordinary => false,
-            GrantClass::TransactionLocal(attempt) => Some(attempt) != family && !self.holds(pid),
+            GrantClass::Ordinary => Locality::Ordinary,
+            GrantClass::TransactionLocal(age) if Some(age) == family || self.holds(pid) => {
+                Locality::Family
+            }
+            GrantClass::TransactionLocal(_) => Locality::External,
+        }
+    }
+
+    /// Whether this is a transaction-local grant of another transaction than `family` that `pid`
+    /// does not hold ([`Grant::locality`] answers [`Locality::External`]): an exclusion that the
+    /// execution coordinates with instead of failing (ADR-019 F.3; §4.16.6).
+    pub fn is_external_local(&self, pid: u64, family: Option<AttemptId>) -> bool {
+        self.locality(pid, family) == Locality::External
+    }
+
+    /// The decider of a verdict this transaction-local grant gives another execution of its
+    /// transaction (ADR-020 D.3): the position it is held for ([`held_for`](Self::held_for)) —
+    /// which precedes the member when the position does in its family, or its family hangs under
+    /// one that does —, else the parent's (an operation's own grant, the grant API's grant of an
+    /// attempt).
+    pub fn family_decider(&self) -> Decider {
+        match self.held_for {
+            Some((scope, position)) => Decider::Position { scope, position },
+            None => Decider::Parent,
+        }
+    }
+
+    /// The pending count a wait for this grant registers in (ADR-020 I.5): its storage's for a
+    /// grant over a `SharedStorage`'s cells, its footprint's otherwise.
+    pub fn pending_key(&self) -> PendingKey {
+        match self.coverage {
+            Coverage::SharedCells { storage } => PendingKey::Storage(storage),
+            _ => PendingKey::Footprint(self.footprint),
         }
     }
 
@@ -287,11 +329,13 @@ pub struct GrantRefusal {
     pub request: usize,
     /// Why, for the message text.
     pub reason: &'static str,
-    /// Set when no independent reason refuses the plan and only transaction-local grants of
-    /// other attempts stand in its way (ADR-019 F.3; §4.16.6; slice WS-A9.3): the establishment
-    /// coordinates instead of failing — an external one parks before acceptance and validates
-    /// again from step 1 when woken, an attempt retries — and `category` (`BorrowConflict`) is
-    /// only what a caller that cannot wait would report. `None` for every other refusal.
+    /// Set when no independent reason refuses the plan and only transaction-local grants of other
+    /// transactions — or, for a transaction-local request, a pending count (ADR-020 I.5) — stand
+    /// in its way (ADR-019 F.3; §4.16.6; slice WS-A9.3): the establishment coordinates instead of
+    /// failing — an external one parks before acceptance and validates again from step 1 when
+    /// woken, an attempt retries — and `category` (`BorrowConflict`) is only what a caller that
+    /// cannot wait would report. `None` for every other refusal, a family grant's
+    /// `OwnershipError` included (ADR-020 I.1).
     pub local: Option<LocalConflict>,
 }
 
@@ -309,43 +353,63 @@ impl GrantRefusal {
         }
     }
 
-    /// The refusal of request `request` by transaction-local grants alone (`local`).
+    /// The refusal of request `request` by transaction-local grants or a pending count alone
+    /// (`local`).
     const fn coordinating(request: usize, local: LocalConflict) -> GrantRefusal {
         GrantRefusal {
             category: ErrorCategory::BorrowConflict,
             request,
             reason: match local {
                 LocalConflict::Grant(_) => {
-                    "a transaction-local grant of another attempt is live over the footprint (§4.16.6)"
+                    "a transaction-local grant of another transaction is live over the footprint (§4.16.6)"
                 }
-                LocalConflict::Pending(_) | LocalConflict::PendingStorage(_) => {
-                    "an external execution waits for a transaction-local grant over the footprint: no other transaction-local grant over it until it has proceeded (§4.16.6, Progress)"
+                LocalConflict::Pending(_) => {
+                    "an external execution or an older transaction waits for a transaction-local grant over the footprint: no younger transaction-local grant over it until it has its verdict (§4.16.6, Progress)"
                 }
             },
             local: Some(local),
         }
     }
+
+    /// The refusal of request `request` by a transaction-local grant of the issuer's own
+    /// transaction alone (ADR-020 I.1; §20.13, §4.15.6): `OwnershipError`, the verdict the
+    /// issuer's own authority gives under the family grant's exclusion — never a coordination.
+    const fn family(request: usize) -> GrantRefusal {
+        GrantRefusal::new(
+            ErrorCategory::OwnershipError,
+            request,
+            "a transaction-local grant of the same transaction excludes the footprint: within a transaction the accepted plan rules (§20.13, §4.15.6)",
+        )
+    }
 }
 
-/// What an establishment met when only transaction-local grants of other attempts refuse it
-/// (ADR-019 F.3; §4.16.6; slice WS-A9.3), and so what it waits for.
+/// What an establishment met when only transaction-local grants of other transactions, or a
+/// pending count, refuse it (ADR-019 F.3; ADR-020 I.5; §4.16.6), and so what it waits for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalConflict {
-    /// A live transaction-local grant of another attempt that the request overlaps
+    /// A live transaction-local grant of another transaction that the request overlaps
     /// incompatibly: an external establishment waits for its return (the lease's wait,
     /// `WaitReason::Access`); an establishing attempt retries and waits for it at its retry
     /// point (§4.16.6 option 3, "ordinary internal conflict handling").
     Grant(LeaseIdx),
-    /// Fairness (F.3), a transaction-local request only: it overlaps another attempt's live
-    /// transaction-local grant whose entry an external waiter flagged
-    /// ([`Grant::pending_external`]); the establishing attempt retries, returning its grants,
-    /// and its retry waits for that grant's return, which clears the flag.
-    Pending(LeaseIdx),
-    /// Fairness (F.3), a transaction-local request over a `SharedStorage` only: an external access
-    /// to the storage waits for a transaction-local grant (the storage's `PENDING_EXTERNAL`,
-    /// [`AccessQueues::pending_external`]); the establishing attempt retries and its retry waits
-    /// until the flag clears. The storage oop is used at once, before any allocation moves it.
-    PendingStorage(Oop),
+    /// Fairness (ADR-020 I.5; D35, question 5), a transaction-local request only: it overlaps the
+    /// pending count of this key, which an ordinary waiter or an older transaction holds; the
+    /// establishing attempt retries, returning its grants, and its retry waits for the count
+    /// (`RetryWait::Pending`). A storage's key is used at once, before any allocation moves it.
+    Pending(PendingKey),
+}
+
+/// The transaction-local conflicts a plan's requests met beside the independent reasons, each the
+/// first of its kind with its request (ADR-020 D.3's order: another transaction's grant, then a
+/// family grant, then a pending count).
+#[derive(Debug, Default)]
+struct Met {
+    /// Another transaction's grant (§4.16.6): the establishment coordinates.
+    external: Option<(usize, LeaseIdx)>,
+    /// A grant of the establishing transaction itself, with its decider (ADR-020 I.1).
+    family: Option<(usize, Decider)>,
+    /// A pending count holding a transaction-local request back (ADR-020 I.5).
+    pending: Option<(usize, PendingKey)>,
 }
 
 /// The slow path's admission (ADR-018 B.4).
@@ -397,45 +461,61 @@ impl Verdict {
 pub enum Lent {
     /// Nothing lends it.
     No,
-    /// An ordinary grant (or a transaction-local grant of the operating process's own attempt):
-    /// the operation refuses with `BorrowConflict`, an independent reason.
+    /// An ordinary grant: the operation refuses with `BorrowConflict`, an independent reason.
     Ordinary,
-    /// Only transaction-local grants of other attempts, this one among them: the operation is
+    /// Only transaction-local grants of other transactions, this one among them: the operation is
     /// otherwise authorized and waits for its return (§4.16.6).
     Local(LeaseIdx),
+    /// Only transaction-local grants of the operating execution's own transaction, this one
+    /// among them — its family's (ADR-020 I.1): `OwnershipError`, decided after every other
+    /// reason (D.3).
+    Family(LeaseIdx),
 }
 
 impl Lent {
-    /// The classification of `grants` for the process `pid` (every grant ordinary for `None`).
-    fn of<'a>(grants: impl Iterator<Item = &'a Grant>, pid: Option<u64>) -> Lent {
-        let mut lent = Lent::No;
+    /// The classification of `grants` for the context `ctx` (every grant ordinary for `None`), in
+    /// ADR-020 D.3's order: an ordinary grant first, then another transaction's, then the
+    /// family's.
+    fn of<'a>(grants: impl Iterator<Item = &'a Grant>, ctx: Option<&AuthorityContext>) -> Lent {
+        let (mut external, mut family) = (None, None);
         for g in grants {
-            match pid {
-                Some(pid) if g.is_external_local(pid, None) => {
-                    if lent == Lent::No {
-                        lent = Lent::Local(g.lease);
-                    }
+            match ctx.map(|ctx| g.locality(ctx.pid, ctx.family)) {
+                Some(Locality::External) => {
+                    external.get_or_insert(g.lease);
                 }
-                _ => return Lent::Ordinary,
+                Some(Locality::Family) => {
+                    family.get_or_insert(g.lease);
+                }
+                Some(Locality::Ordinary) | None => return Lent::Ordinary,
             }
         }
-        lent
+        match (external, family) {
+            (Some(lease), _) => Lent::Local(lease),
+            (None, Some(lease)) => Lent::Family(lease),
+            (None, None) => Lent::No,
+        }
     }
 }
 
 /// How the live grants over a `SharedStorage` treat one access to its cells
-/// ([`AuthorityTables::shared_verdict`]; ADR-018 B.5, ADR-019 I.1, F.3).
+/// ([`AuthorityTables::shared_verdict`]; ADR-018 B.5, ADR-019 I.1, F.3; ADR-020 I.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SharedVerdict {
     /// No grant suspends it.
     Admitted,
-    /// A live ordinary grant (or a transaction-local grant of the accessor's own attempt)
-    /// suspends it: `AccessSuspended`, or the waiting forms' FIFO wait (I.1–I.2).
+    /// A live ordinary grant suspends it: `AccessSuspended`, or the waiting forms' FIFO wait
+    /// (I.1–I.2).
     Suspended,
-    /// Only the transaction-local grants of other attempts exclude it, `lease` among them
+    /// Only the transaction-local grants of other transactions exclude it, `lease` among them
     /// (§4.16.6; F.3, WS-A9.3): an external access waits in the storage's FIFO, an attempt
     /// retries and waits at its retry point.
     Coordinate(LeaseIdx),
+    /// Only transaction-local grants of the accessor's own transaction exclude it, `lease` among
+    /// them (ADR-020 I.1; §20.13, §4.15.6): `OwnershipError`, the verdict the accessor's own
+    /// authority gives under the family grant's exclusion — never `AccessSuspended`, which is an
+    /// ordinary grant's (ADR-019 I.1). An M6b candidate meeting a preceding position's grant waits
+    /// for its turn instead (J.3, WS-F4.2).
+    Family(LeaseIdx),
 }
 
 /// What a queued waiting access depends on (ADR-019 I.4; Foundation §31), as
@@ -666,25 +746,35 @@ fn suspends(g: &Grant, pid: u64, op: Access) -> bool {
     }
 }
 
-/// Which live grants a decision of the slow path consults (ADR-019 F.3; slice WS-A9.3).
+/// Which live grants a decision of the slow path consults (ADR-019 F.3, slice WS-A9.3; ADR-020
+/// I.1, D.3, slice WS-A10.1): the classification of a refusal asks the decision again over fewer
+/// grants, in D.3's order of the reasons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Consulted {
     /// Every live grant: the verdict itself.
     All,
-    /// Every live grant but the transaction-local grants of attempts outside the context's
-    /// family ([`Grant::is_external_local`]): whether the access is *otherwise authorized*
-    /// (§4.16.6, "with the transaction-local exclusions removed").
-    WithoutExternalLocal,
+    /// The ordinary grants only: whether the access is *otherwise authorized* (§4.16.6, "with the
+    /// transaction-local exclusions removed") — refused here, an independent reason decides.
+    Ordinary,
+    /// Every live grant but the context's family's ([`Locality::Family`]): refused here and
+    /// admitted over the ordinary grants, another transaction's grant excludes the access;
+    /// admitted here, a family grant does (ADR-020 I.1).
+    WithoutFamily,
 }
 
 impl Consulted {
-    /// Whether `g`, if consulted, suspends `op` by `pid` ([`suspends`]).
-    fn suspends(self, g: &Grant, pid: u64, op: Access) -> bool {
-        let consults = match self {
+    /// Whether this decision consults `g` for an execution of `ctx`.
+    fn consults(self, g: &Grant, ctx: &AuthorityContext) -> bool {
+        match self {
             Consulted::All => true,
-            Consulted::WithoutExternalLocal => !g.is_external_local(pid, None),
-        };
-        consults && suspends(g, pid, op)
+            Consulted::Ordinary => g.class == GrantClass::Ordinary,
+            Consulted::WithoutFamily => g.locality(ctx.pid, ctx.family) != Locality::Family,
+        }
+    }
+
+    /// Whether `g`, if consulted, suspends `op` by `ctx` ([`suspends`]).
+    fn suspends(self, g: &Grant, ctx: &AuthorityContext, op: Access) -> bool {
+        self.consults(g, ctx) && suspends(g, ctx.pid, op)
     }
 }
 
@@ -873,66 +963,96 @@ impl AuthorityTables {
     /// request is delegated from or one of that lease's ancestors: `BorrowConflict` otherwise; an
     /// ordinary grant is never waited for, §4.11.3).
     ///
-    /// **Transaction-local grants** (ADR-019 F.3; §4.16.6; slice WS-A9.3): a live
-    /// transaction-local grant of another attempt that a request overlaps incompatibly is no
-    /// independent reason — the request is *otherwise authorized* — so it answers no
-    /// `BorrowConflict` of its own: every request is checked to the end first, and only when no
-    /// independent reason refuses any of them does the first such conflict answer a refusal with
-    /// [`GrantRefusal::local`] set, on which the establishment coordinates (§4.16.6: "It does not
-    /// require an operation to wait when an independent reason already requires rejection").
-    /// A transaction-local request also meets the fairness flags of F.3: another attempt's
-    /// flagged grant over an overlapping footprint ([`Grant::pending_external`]), or a storage's
-    /// pending external waiter ([`AccessQueues::pending_external`]). A transaction-local grant of
-    /// the request's own attempt is the family's: the ordinary rules apply to it (M6 brings the
-    /// plan's rules for the family).
+    /// **Transaction-local grants** (ADR-019 F.3; ADR-020 I.1, I.5, D.3; §4.16.6): a live
+    /// transaction-local grant that a request overlaps incompatibly is no independent reason, so
+    /// it answers no `BorrowConflict` of its own: every request is checked to the end first, and
+    /// only when no independent reason refuses any of them does the first such conflict answer —
+    /// another transaction's grant a refusal with [`GrantRefusal::local`] set, on which the
+    /// establishment coordinates (§4.16.6: "It does not require an operation to wait when an
+    /// independent reason already requires rejection"); else a grant of the issuer's own
+    /// transaction, its family's, `OwnershipError` (§20.13; ADR-020 I.1); else, for a
+    /// transaction-local request, a pending count the establishing transaction does not outrank
+    /// ([`AuthorityTables::pending_conflict`]; I.5), a refusal with [`LocalConflict::Pending`],
+    /// on which the establishing attempt retries and waits for the count. The family is the
+    /// request's transaction for a transaction-local request, the issuer's otherwise
+    /// (`AuthorityContext::family`), and a grant the designated holder holds is its own.
     ///
-    /// **The decider** (ADR-020 D.3, A.3; slice M6.0): the verdict comes with the authority that
-    /// decided it, which a member's witness records for a nested admission's plan (WS-A10.1):
-    /// `Own` or `External` until WS-A10.1 (`plan_decider`); nothing reads it before.
+    /// **The decider** (ADR-020 D.3, A.3; slice WS-A10.1): the verdict comes with the authority
+    /// that decided it, which a member's witness records for a nested admission's plan: `Own`
+    /// for an admission — the issuer's authority — and for a refusal by the issuer's missing
+    /// authority or the plan's own form, `External` for a registration's validity, a live
+    /// ordinary grant or another transaction's, a pending count and a default lease's growth,
+    /// and a family grant's ([`Grant::family_decider`]: its position, or the parent's).
     pub fn validate_grants(
         &self,
         issuer: &AuthorityContext,
         requests: &mut [GrantRequest],
     ) -> Decided<Result<(), GrantRefusal>> {
-        let verdict = self.validate_plan(issuer, requests);
-        Decided::new(verdict, plan_decider(&verdict))
+        match self.validate_plan(issuer, requests) {
+            Ok(()) => Decided::new(Ok(()), Decider::Own),
+            Err((refusal, decider)) => Decided::new(Err(refusal), decider),
+        }
     }
 
-    /// The verdict of [`validate_grants`](Self::validate_grants), before its decider.
+    /// The verdict of [`validate_grants`](Self::validate_grants) with the decider of a refusal.
     fn validate_plan(
         &self,
         issuer: &AuthorityContext,
         requests: &mut [GrantRequest],
-    ) -> Result<(), GrantRefusal> {
+    ) -> Result<(), (GrantRefusal, Decider)> {
         let principal = Principal::of(issuer);
-        let mut local: Option<GrantRefusal> = None;
+        let mut met = Met::default();
         for i in 0..requests.len() {
             // A dead temporary descriptor is `InvalidFootprint` before the issuer's authority
             // (§4.23.6–4.23.7; WS-A8, slice A8.5): its death is fixed at its lease's return.
-            self.temporary_alive_for(&requests[i], i)?;
-            let parent = self.issuer_authority(issuer, principal, &requests[i], i)?;
+            self.temporary_alive_for(&requests[i], i)
+                .map_err(|refusal| (refusal, Decider::External))?;
+            let parent = self
+                .issuer_authority(issuer, principal, &requests[i], i)
+                .map_err(|refusal| {
+                    let decider = match refusal.category {
+                        ErrorCategory::BorrowConflict => Decider::External,
+                        _ => Decider::Own,
+                    };
+                    (refusal, decider)
+                })?;
             requests[i].parent = parent;
             let request = &requests[i];
-            self.footprint_valid_for(request, i)?;
+            self.footprint_valid_for(request, i)
+                .map_err(|refusal| (refusal, Decider::External))?;
             for earlier in &requests[..i] {
                 if self.coverages_overlap(&earlier.coverage, &request.coverage)
                     && (earlier.kind != LeaseKind::ReadOnly || request.kind != LeaseKind::ReadOnly)
                 {
-                    return Err(GrantRefusal::new(
-                        ErrorCategory::InvalidFootprint,
-                        i,
-                        "the plan's footprints overlap and one of them is lent exclusively",
+                    return Err((
+                        GrantRefusal::new(
+                            ErrorCategory::InvalidFootprint,
+                            i,
+                            "the plan's footprints overlap and one of them is lent exclusively",
+                        ),
+                        Decider::Own,
                     ));
                 }
             }
-            if let Some(conflict) = self.compatible_with_live(request, i)? {
-                local.get_or_insert(GrantRefusal::coordinating(i, conflict));
-            }
+            self.compatible_with_live(issuer, request, i, &mut met)?;
         }
-        match local {
-            Some(refusal) => Err(refusal),
-            None => Ok(()),
+        // ADR-020 D.3's order: another transaction's grant, then a family grant, then a count.
+        if let Some((i, lease)) = met.external {
+            return Err((
+                GrantRefusal::coordinating(i, LocalConflict::Grant(lease)),
+                Decider::External,
+            ));
         }
+        if let Some((i, decider)) = met.family {
+            return Err((GrantRefusal::family(i), decider));
+        }
+        if let Some((i, key)) = met.pending {
+            return Err((
+                GrantRefusal::coordinating(i, LocalConflict::Pending(key)),
+                Decider::External,
+            ));
+        }
+        Ok(())
     }
 
     /// The issuer's authority over request `i` (B.3 step 1): `Ok(None)` for the owner, the
@@ -1054,15 +1174,19 @@ impl AuthorityTables {
         Ok(())
     }
 
-    /// Request `i` against the live grants (B.3 step 1, §4.11.3): `Err` for an independent
-    /// refusal, `Ok(Some(conflict))` when only transaction-local grants of other attempts — or,
-    /// for a transaction-local request, F.3's fairness flags — stand in its way (ADR-019 F.3;
-    /// WS-A9.3), `Ok(None)` when it is compatible.
+    /// Request `i` against the live grants and the pending counts (B.3 step 1, §4.11.3): `Err`
+    /// for an independent refusal with its decider; otherwise the first transaction-local
+    /// conflict of each kind is noted in `met` — another transaction's grant, a family grant with
+    /// its decider (ADR-020 I.1, D.3), and for a transaction-local request a pending count that
+    /// holds it back (I.5) — for [`validate_plan`](Self::validate_plan) to answer once every
+    /// request passed every independent check.
     fn compatible_with_live(
         &self,
+        issuer: &AuthorityContext,
         request: &GrantRequest,
         i: usize,
-    ) -> Result<Option<LocalConflict>, GrantRefusal> {
+        met: &mut Met,
+    ) -> Result<(), (GrantRefusal, Decider)> {
         // A whole-region borrow would cover the fresh storage of the default allocation leases
         // that live with the region as their destination (§4.21.6; ADR-018 A9.1), which have no
         // grant entry: they are counted with the region instead.
@@ -1070,60 +1194,78 @@ impl AuthorityTables {
             && self.default_lease_count(region) > 0
             && self.covers_whole_region(&request.coverage, region)
         {
-            return Err(GrantRefusal::new(
-                ErrorCategory::BorrowConflict,
-                i,
-                "a structured child's default allocation lease grows the region (§4.21.6)",
+            return Err((
+                GrantRefusal::new(
+                    ErrorCategory::BorrowConflict,
+                    i,
+                    "a structured child's default allocation lease grows the region (§4.21.6)",
+                ),
+                Decider::External,
             ));
         }
         let live = match request.region {
             Some(region) => self.grants.of_region(region),
             None => self.grants.of_shared(),
         };
-        // The request's attempt, for a transaction-local request: its family (F.3).
-        let family = request.class.attempt();
-        let mut local = None;
+        // The establishing transaction (ADR-020 I.1): the request's for a transaction-local
+        // request, the issuer's otherwise.
+        let family = request.class.age().or(issuer.family);
         for &lease in live {
             let Some(g) = self.grants.get(lease) else {
                 continue;
             };
             if !self.coverages_overlap(&g.coverage, &request.coverage)
                 || self.is_lease_ancestor(lease, request.parent)
+                || (g.kind == LeaseKind::ReadOnly && request.kind == LeaseKind::ReadOnly)
             {
                 continue;
             }
-            let external = g.is_external_local(request.holder.0, family);
-            if g.kind == LeaseKind::ReadOnly && request.kind == LeaseKind::ReadOnly {
-                // Compatible by mode. Fairness (F.3): a transaction-local request does not join
-                // a grant an external waiter flagged, which would keep that waiter out for ever.
-                if family.is_some() && external && g.pending_external && local.is_none() {
-                    local = Some(LocalConflict::Pending(lease));
+            match g.locality(request.holder.0, family) {
+                // §4.16.6: another transaction's exclusion is coordinated with, never a conflict.
+                Locality::External => {
+                    met.external.get_or_insert((i, lease));
                 }
-                continue;
-            }
-            if external {
-                // §4.16.6: another attempt's exclusion is coordinated with, never a conflict.
-                if !matches!(local, Some(LocalConflict::Grant(_))) {
-                    local = Some(LocalConflict::Grant(lease));
+                // ADR-020 I.1: within the transaction the accepted plan rules.
+                Locality::Family => {
+                    met.family.get_or_insert((i, g.family_decider()));
                 }
-                continue;
+                Locality::Ordinary => {
+                    return Err((
+                        GrantRefusal::new(
+                            ErrorCategory::BorrowConflict,
+                            i,
+                            "an incompatible grant is live over the footprint",
+                        ),
+                        Decider::External,
+                    ));
+                }
             }
-            return Err(GrantRefusal::new(
-                ErrorCategory::BorrowConflict,
-                i,
-                "an incompatible grant is live over the footprint",
-            ));
         }
-        // Fairness over a shared storage (F.3): its pending external waiter outlives the grant it
-        // waited for until it has performed.
-        if local.is_none()
-            && family.is_some()
-            && let Coverage::SharedCells { storage } = request.coverage
-            && self.access_queues.pending_external(storage)
+        // Fairness (ADR-020 I.5): a count outlives the grant its waiters waited for, so a
+        // transaction-local request meets it whether or not a grant still covers the footprint.
+        if met.pending.is_none()
+            && let Some(age) = request.class.age()
+            && let Some(key) = self.pending_conflict(&request.coverage, age)
         {
-            local = Some(LocalConflict::PendingStorage(storage));
+            met.pending = Some((i, key));
         }
-        Ok(local)
+        Ok(())
+    }
+
+    /// Records the position `position` of the operation `scope` as what the transaction-local
+    /// grant of `lease` is held for (ADR-020 D.3: "position j", decided from the grant's holder;
+    /// [`Grant::held_for`]), so that a verdict the grant gives another execution of its
+    /// transaction answers `Decider::Position`. Called under the write lock of the acceptance
+    /// that installed the grant, before any other execution can meet it (WS-A10.2's plans inside
+    /// attempts; a test). `false` for an unknown lease or an ordinary grant. Allocates nothing.
+    pub fn set_grant_position(&mut self, lease: LeaseIdx, scope: ScopeIdx, position: u32) -> bool {
+        match self.grants.get_mut(lease) {
+            Some(grant) if grant.class != GrantClass::Ordinary => {
+                grant.held_for = Some((scope, position));
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Step 2 of B.3 for the table: secures the capacity `requests` will take, so that
@@ -1189,7 +1331,7 @@ impl AuthorityTables {
                 region: request.region,
                 footprint: request.footprint,
                 saved_version: 0,
-                pending_external: false,
+                held_for: None,
             };
             if matches!(request.class, GrantClass::TransactionLocal(_)) {
                 self.grants.local += 1;
@@ -1328,47 +1470,58 @@ impl AuthorityTables {
         }
     }
 
-    /// The verdict of [`shared_access`](Self::shared_access) with ADR-019 F.3's classification
-    /// (§4.16.6; slice WS-A9.3): [`SharedVerdict::Coordinate`] when the access would be admitted
-    /// were the transaction-local grants of other attempts removed — the external access waits
-    /// for the grant it names, in the storage's FIFO —, [`SharedVerdict::Suspended`] when an
-    /// ordinary grant (or the family's own) suspends it, an independent reason
-    /// (`AccessSuspended`).
+    /// The verdict of [`shared_access`](Self::shared_access) classified in ADR-020 D.3's order of
+    /// the reasons (ADR-019 F.3, I.1; ADR-020 I.1; §4.16.6): [`SharedVerdict::Suspended`] when an
+    /// ordinary grant suspends it, an independent reason (`AccessSuspended`);
+    /// [`SharedVerdict::Coordinate`] when the access would be admitted were the transaction-local
+    /// grants removed and another transaction's excludes it — the external access waits for the
+    /// grant it names, in the storage's FIFO —; [`SharedVerdict::Family`] when only a grant of the
+    /// context's own transaction excludes it (`OwnershipError`).
     ///
-    /// **The decider** (ADR-020 D.3, A.3; slice M6.0): every `SharedStorage` verdict comes with
-    /// the authority that decided it, which a member's witness records (WS-A10.1): `Own` for an
-    /// admission, `External` for a suspension or a coordination until WS-A10.1; nothing reads it
-    /// before. The shared primitives ask only when the storage's `STATE` records a grant, so the
-    /// decider is computed on that slow path alone.
+    /// **The decider** (ADR-020 D.3, A.3; slice WS-A10.1): every `SharedStorage` verdict comes
+    /// with the authority that decided it, which a member's witness records: `Own` for an
+    /// admission — the `SharedReference`, or a lease the context holds over the storage —, the
+    /// parent's for one by a lease an operation's pid block holds, `External` for a suspension
+    /// or a coordination, a family grant's ([`Grant::family_decider`]) for its exclusion. The
+    /// shared primitives ask only when the storage's `STATE` records a grant, so the decider is
+    /// computed on that slow path alone.
     pub fn shared_verdict(
         &self,
         ctx: &AuthorityContext,
         storage: Oop,
         op: Access,
     ) -> Decided<SharedVerdict> {
-        let verdict = self.shared_verdict_of(ctx, storage, op);
-        let decider = match verdict {
-            SharedVerdict::Admitted => Decider::Own,
-            SharedVerdict::Suspended | SharedVerdict::Coordinate(_) => Decider::External,
-        };
-        Decided::new(verdict, decider)
-    }
-
-    /// The verdict of [`shared_verdict`](Self::shared_verdict), before its decider.
-    fn shared_verdict_of(&self, ctx: &AuthorityContext, storage: Oop, op: Access) -> SharedVerdict {
         if self.shared_admits(ctx, storage, op, Consulted::All) {
-            return SharedVerdict::Admitted;
+            let by_block = self.grants.of_shared().iter().any(|&l| {
+                self.grants.get(l).is_some_and(|g| {
+                    matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage)
+                        && g.span > 1
+                        && g.holds(ctx.pid)
+                        && ctx.leases.contains(&g.lease)
+                })
+            });
+            let decider = if by_block {
+                Decider::Parent
+            } else {
+                Decider::Own
+            };
+            return Decided::new(SharedVerdict::Admitted, decider);
         }
-        if self.grants.has_local()
-            && self.shared_admits(ctx, storage, op, Consulted::WithoutExternalLocal)
-            && let Some(g) = self
-                .suspending_grants(ctx, storage, op)
-                .into_iter()
-                .find(|g| g.is_external_local(ctx.pid, None))
-        {
-            return SharedVerdict::Coordinate(g.lease);
+        if self.grants.has_local() && self.shared_admits(ctx, storage, op, Consulted::Ordinary) {
+            let excluding = |locality: Locality| {
+                self.suspending_grants(ctx, storage, op)
+                    .into_iter()
+                    .find(|g| g.locality(ctx.pid, ctx.family) == locality)
+            };
+            if !self.shared_admits(ctx, storage, op, Consulted::WithoutFamily) {
+                if let Some(g) = excluding(Locality::External) {
+                    return Decided::new(SharedVerdict::Coordinate(g.lease), Decider::External);
+                }
+            } else if let Some(g) = excluding(Locality::Family) {
+                return Decided::new(SharedVerdict::Family(g.lease), g.family_decider());
+            }
         }
-        SharedVerdict::Suspended
+        Decided::new(SharedVerdict::Suspended, Decider::External)
     }
 
     /// Whether the grants over `storage` that `consulted` names admit `op` by `ctx`: the rule of
@@ -1388,7 +1541,7 @@ impl AuthorityTables {
             .iter()
             .filter_map(|&l| self.grants.get(l))
             .filter(over)
-            .filter(|g| consulted == Consulted::All || !g.is_external_local(ctx.pid, None))
+            .filter(|g| consulted.consults(g, ctx))
             .collect();
         let held = |g: &Grant| g.holds(ctx.pid) && ctx.leases.contains(&g.lease);
         match live.iter().find(|g| g.kind == LeaseKind::Exclusive) {
@@ -1501,17 +1654,17 @@ impl AuthorityTables {
                 _ => AccessDependency::Unknown,
             };
         }
+        // ADR-020 I.5: a transaction waiting at its retry point for a pending count waits behind
+        // the waiters registered in it — an ordinary waiter, or an older transaction.
+        if queues.count_key(queue).is_some() {
+            return match queues.first_blocking(queue, None) {
+                Some(first) if queues.is_count_waiter(queue, pid) => AccessDependency::Behind(first),
+                _ => AccessDependency::Unknown,
+            };
+        }
         let Some(storage) = queues.storage(queue) else {
             return AccessDependency::Unknown;
         };
-        // An attempt waiting for the storage's pending external state to clear (F.3) waits behind
-        // the external accesses that made it pending.
-        if queues.is_pending_waiter(queue, pid) {
-            return match queues.first_local(queue) {
-                Some(first) => AccessDependency::Behind(first),
-                None => AccessDependency::Unknown,
-            };
-        }
         let (op, ticketed) = match (queues.ticket_of(queue, pid), queues.retry_op(queue, pid)) {
             (Some(ticket), _) => (ticket.op, true),
             (None, Some(op)) => (op, false),
@@ -1593,18 +1746,19 @@ impl AuthorityTables {
     }
 
     /// Who lends some of the storage of `target` (tagged `tag`, identity hash `hash`), for a
-    /// structural operation by the process `pid` (ADR-018 C.8; ADR-019 F.3, slice WS-A9.3;
-    /// §4.16.6: "registration, unregistration, or structural modification"): [`Lent::Ordinary`]
-    /// when an ordinary grant — or a transaction-local grant of `pid`'s own — covers it, an
-    /// independent reason for `BorrowConflict`; [`Lent::Local`] when only transaction-local
-    /// grants of other attempts do, which the operation waits for; [`Lent::No`] otherwise. With
-    /// `pid` `None` every grant counts as ordinary.
+    /// structural operation by the execution of `ctx` (ADR-018 C.8; ADR-019 F.3, slice WS-A9.3;
+    /// ADR-020 I.1; §4.16.6: "registration, unregistration, or structural modification"), in
+    /// ADR-020 D.3's order: [`Lent::Ordinary`] when an ordinary grant covers it, an independent
+    /// reason for `BorrowConflict`; [`Lent::Local`] when only transaction-local grants do and one
+    /// is another transaction's, which the operation waits for; [`Lent::Family`] when only grants
+    /// of the execution's own transaction do (`OwnershipError`); [`Lent::No`] otherwise. With
+    /// `ctx` `None` every grant counts as ordinary.
     pub fn storage_lent_by(
         &self,
         tag: mt_core::Tag,
         target: Oop,
         hash: u32,
-        pid: Option<u64>,
+        ctx: Option<&AuthorityContext>,
     ) -> Lent {
         if self.grants.is_empty() {
             return Lent::No;
@@ -1634,13 +1788,17 @@ impl AuthorityTables {
                     .get(l)
                     .is_some_and(|g| range_overlaps(&g.coverage, &probe))
             }));
-        Lent::of(covering.filter_map(|&l| self.grants.get(l)), pid)
+        Lent::of(covering.filter_map(|&l| self.grants.get(l)), ctx)
     }
 
     /// Who lends footprint `footprint` (ADR-018 C.8, §4.13.5; ADR-019 F.3): the grants whose
     /// footprint is `footprint` or a union containing it, classified for the unregistering
-    /// process `pid` as [`storage_lent_by`](Self::storage_lent_by) does.
-    pub fn footprint_lent_by(&self, footprint: FootprintId, pid: Option<u64>) -> Lent {
+    /// execution of `ctx` as [`storage_lent_by`](Self::storage_lent_by) does.
+    pub fn footprint_lent_by(
+        &self,
+        footprint: FootprintId,
+        ctx: Option<&AuthorityContext>,
+    ) -> Lent {
         let Some(record) = self.footprint(footprint) else {
             return Lent::No;
         };
@@ -1659,7 +1817,7 @@ impl AuthorityTables {
                         })
                 })
             });
-        Lent::of(lending, pid)
+        Lent::of(lending, ctx)
     }
 
     /// The slow path of the barrier with grants (ADR-018 B.4 steps 1 and 3; ADR-002 (a)–(c)):
@@ -1697,18 +1855,25 @@ impl AuthorityTables {
     /// [`Ownership`](crate::AccessFault::Ownership) otherwise. Admitted accesses never reach the
     /// classification.
     ///
-    /// **Transaction-local exclusions** (ADR-019 F.3; §4.16.6; slice WS-A9.3) are told apart
-    /// first: a refused access that would be admitted with the transaction-local grants of
-    /// other attempts removed — *otherwise authorized* — answers
-    /// [`Coordinate(lease)`](crate::AccessFault::Coordinate), naming one such grant that excludes
-    /// it, never a refusal; an access some other grant or the missing authority refuses is
-    /// classified as before. While no transaction-local grant lives a refusal pays one load for
-    /// it.
+    /// **Transaction-local exclusions** (ADR-019 F.3; ADR-020 I.1, D.3; §4.16.6) are told apart in
+    /// D.3's order of the reasons, each by deciding again over fewer grants: a refusal that the
+    /// ordinary grants alone give — missing authority or an ordinary grant's suspension — is an
+    /// independent reason, classified by ADR-019 I.1's rule as above; otherwise the access is
+    /// *otherwise authorized*, and when another transaction's grant excludes it the verdict is
+    /// [`Coordinate(lease)`](crate::AccessFault::Coordinate), naming one such grant, never a
+    /// refusal; when only a grant of the context's own transaction excludes it — its family's,
+    /// `AuthorityContext::family` — the verdict is [`Ownership`](crate::AccessFault::Ownership),
+    /// what its own authority gives under the exclusion, never `AccessSuspended` (§20.13; ADR-020
+    /// I.1). While no transaction-local grant lives a refusal pays one load for it.
     ///
-    /// **The decider** (ADR-020 D.3, A.3; slice M6.0): the verdict comes with the authority that
-    /// decided it, which a member's witness records at a refill and for every verdict the barrier
-    /// never caches (WS-A10.1): `Own` or `External` until WS-A10.1 (`access_decider`); nothing
-    /// reads it before. This is the slow path: a cache hit computes no decider.
+    /// **The decider** (ADR-020 D.3, A.3; slice WS-A10.1): the verdict comes with the authority
+    /// that decided it, which a member's witness records at a refill and for every verdict the
+    /// barrier never caches. An admission: region 0's `None`, the context's ownership or own lease
+    /// or fresh storage `Own`, a lease an operation's pid block holds the parent's, a shared
+    /// region's openness `External`. A refusal: missing authority `Own` (an escrowed or discarded
+    /// unit's region `External`), an ordinary grant's suspension and another transaction's
+    /// exclusion `External`, a family grant's exclusion its position or the parent's
+    /// ([`Grant::family_decider`]). This is the slow path: a cache hit computes no decider.
     pub fn verdict_at(
         &self,
         ctx: &AuthorityContext,
@@ -1716,56 +1881,123 @@ impl AuthorityTables {
         op: Access,
         probe: impl FnOnce() -> Option<SlotProbe>,
     ) -> Decided<Result<Verdict, crate::AccessFault>> {
-        let verdict = self.verdict_of(ctx, tag, op, probe);
-        Decided::new(verdict, access_decider(&verdict))
+        let mut probe = LazyProbe::new(probe);
+        match self.decide(ctx, tag, op, &mut probe, Consulted::All) {
+            Ok(verdict) => {
+                Decided::new(Ok(verdict), self.admission_decider(ctx, tag, op, verdict))
+            }
+            Err(_) => self.classify_refusal(ctx, tag, op, &mut probe),
+        }
     }
 
-    /// The verdict of [`verdict_at`](Self::verdict_at), before its decider.
-    fn verdict_of(
+    /// The classification of a refused access in ADR-020 D.3's order (see
+    /// [`verdict_at`](Self::verdict_at)), with its decider. Called for refusals only, so it may
+    /// walk.
+    fn classify_refusal<F: FnOnce() -> Option<SlotProbe>>(
         &self,
         ctx: &AuthorityContext,
         tag: mt_core::Tag,
         op: Access,
-        probe: impl FnOnce() -> Option<SlotProbe>,
-    ) -> Result<Verdict, crate::AccessFault> {
-        let mut probe = LazyProbe::new(probe);
-        match self.decide(ctx, tag, op, &mut probe, Consulted::All) {
-            Err(crate::AccessFault::Ownership) => {
-                if let Some(lease) = self.local_exclusion(ctx, tag, op, &mut probe) {
-                    Err(crate::AccessFault::Coordinate(lease))
-                } else if self.authority_present(ctx, tag, op, &mut probe) {
-                    Err(crate::AccessFault::Suspended)
-                } else {
-                    Err(crate::AccessFault::Ownership)
+        probe: &mut LazyProbe<F>,
+    ) -> Decided<Result<Verdict, crate::AccessFault>> {
+        use crate::AccessFault::{Coordinate, Ownership, Suspended};
+        if self.grants.has_local() && self.decide(ctx, tag, op, probe, Consulted::Ordinary).is_ok()
+        {
+            // Otherwise authorized (§4.16.6): only transaction-local grants refuse it — another
+            // transaction's first, the family's only when nothing else does (D.3).
+            if self
+                .decide(ctx, tag, op, probe, Consulted::WithoutFamily)
+                .is_err()
+            {
+                if let Some(g) = self.local_exclusion(ctx, tag, op, probe, Locality::External) {
+                    return Decided::new(Err(Coordinate(g.lease)), Decider::External);
                 }
+            } else if let Some(g) = self.local_exclusion(ctx, tag, op, probe, Locality::Family) {
+                return Decided::new(Err(Ownership), g.family_decider());
             }
-            decided => decided,
+        }
+        if self.authority_present(ctx, tag, op, probe) {
+            Decided::new(Err(Suspended), Decider::External)
+        } else {
+            Decided::new(Err(Ownership), self.missing_authority_decider(tag))
         }
     }
 
-    /// ADR-019 F.3's classification of a refused access (§4.16.6, "Governing distinction"):
-    /// when the access is *otherwise authorized* — admitted were the transaction-local grants of
-    /// other attempts removed — the live transaction-local grant of another attempt over the
-    /// accessed storage that excludes it, which the access coordinates with; `None` otherwise,
-    /// and at once while no transaction-local grant lives. The family is the context's process
-    /// (M5: [`Grant::is_external_local`]). Called for refusals only, so it may walk.
+    /// The decider of an access a context lacks the authority for (ADR-020 D.3): the context's
+    /// own authority (`Own`), but for an escrowed or discarded unit's region, a region's state
+    /// (`External`), and the runtime's own storage, which nothing changes (`None`).
+    fn missing_authority_decider(&self, tag: mt_core::Tag) -> Decider {
+        match self
+            .subdivision(tag)
+            .and_then(|s| self.region(s.region))
+            .map(|r| r.domain)
+        {
+            Some(Domain::Escrow | Domain::Discarded) => Decider::External,
+            Some(Domain::Runtime) => Decider::None,
+            _ => Decider::Own,
+        }
+    }
+
+    /// The decider of an admitted access (ADR-020 D.3): region 0 `None`; ownership, the
+    /// context's own fresh storage and its own leases `Own`; a lease an operation's pid block
+    /// holds (`Grant::span` above 1: the operation's, ADR-018 B.7) the parent's; a shared region's
+    /// openness, which another execution's grant would change, `External`.
+    fn admission_decider(
+        &self,
+        ctx: &AuthorityContext,
+        tag: mt_core::Tag,
+        op: Access,
+        verdict: Verdict,
+    ) -> Decider {
+        let Some(sub) = self.subdivision(tag) else {
+            return Decider::Own;
+        };
+        let sub_id = SubdivisionId(tag.0);
+        // The leases of the context that cover the subdivision in the operation's mode, by span.
+        let lease_decider = || {
+            let mut decider = None;
+            for g in ctx.leases.iter().filter_map(|&l| self.grants.get(l)) {
+                if g.holds(ctx.pid)
+                    && g.region == Some(sub.region)
+                    && mode_permits(g.kind, op)
+                    && (self.covers_sub(&g.coverage, sub_id) || g.coverage.has_ranges())
+                {
+                    if g.span <= 1 {
+                        return Some(Decider::Own);
+                    }
+                    decider = Some(Decider::Parent);
+                }
+            }
+            decider
+        };
+        match verdict {
+            Verdict::Owner if sub.region == self.shared_region() => Decider::None,
+            Verdict::Owner | Verdict::RangeChecked(None) => Decider::Own,
+            Verdict::Lease(_) | Verdict::RangeChecked(Some(_)) => {
+                lease_decider().unwrap_or(Decider::Own)
+            }
+            Verdict::Shared { .. } => lease_decider().unwrap_or(Decider::External),
+        }
+    }
+
+    /// The live transaction-local grant of `locality` for `ctx` — another transaction's
+    /// ([`Locality::External`]) or the context's own transaction's ([`Locality::Family`]) — over
+    /// the accessed storage that excludes the access (ADR-019 F.3; ADR-020 I.1): the grant the
+    /// access coordinates with, or whose exclusion decides its `OwnershipError`. Called for
+    /// refusals only, so it may walk.
     fn local_exclusion<F: FnOnce() -> Option<SlotProbe>>(
         &self,
         ctx: &AuthorityContext,
         tag: mt_core::Tag,
         op: Access,
         probe: &mut LazyProbe<F>,
-    ) -> Option<LeaseIdx> {
-        if !self.grants.has_local() {
-            return None;
-        }
-        self.decide(ctx, tag, op, probe, Consulted::WithoutExternalLocal)
-            .ok()?;
+        locality: Locality,
+    ) -> Option<&Grant> {
         let region = self.subdivision(tag)?.region;
         let sub = SubdivisionId(tag.0);
         let probed = probe.get();
-        let excluding = |g: &Grant| {
-            g.is_external_local(ctx.pid, None)
+        let excluding = |g: &&Grant| {
+            g.locality(ctx.pid, ctx.family) == locality
                 && suspends(g, ctx.pid, op)
                 && (self.covers_sub(&g.coverage, sub)
                     || probed.is_some_and(|p| range_overlaps(&g.coverage, &p)))
@@ -1773,8 +2005,8 @@ impl AuthorityTables {
         self.grants
             .of_region(region)
             .iter()
-            .copied()
-            .find(|&l| self.grants.get(l).is_some_and(excluding))
+            .filter_map(|&l| self.grants.get(l))
+            .find(excluding)
     }
 
     /// The decision of [`verdict_at`](Self::verdict_at) before a refusal is classified, over the
@@ -1817,7 +2049,7 @@ impl AuthorityTables {
                 self.grants.get(l).is_some_and(|h| {
                     h.parent == Some(lease)
                         && range_overlaps(&h.coverage, &probe)
-                        && consulted.suspends(h, ctx.pid, op)
+                        && consulted.suspends(h, ctx, op)
                 })
             });
             if !lent_on && let Some(domain) = domain {
@@ -1832,7 +2064,7 @@ impl AuthorityTables {
         let verdict = self.subtree_verdict(ctx, tag, op, consulted)?;
         let suspended = self.grants.ranges_of(probe.hash).iter().any(|&l| {
             self.grants.get(l).is_some_and(|g| {
-                range_overlaps(&g.coverage, &probe) && consulted.suspends(g, ctx.pid, op)
+                range_overlaps(&g.coverage, &probe) && consulted.suspends(g, ctx, op)
             })
         });
         if suspended {
@@ -1888,7 +2120,7 @@ impl AuthorityTables {
         if Principal::of(ctx).holds(region.domain) {
             let suspended = grants.iter().any(|&l| {
                 self.grants.get(l).is_some_and(|g| {
-                    self.covers_sub(&g.coverage, sub_id) && consulted.suspends(g, ctx.pid, op)
+                    self.covers_sub(&g.coverage, sub_id) && consulted.suspends(g, ctx, op)
                 })
             });
             return if suspended {
@@ -1913,7 +2145,7 @@ impl AuthorityTables {
                 self.grants.get(l).is_some_and(|h| {
                     h.parent == Some(lease)
                         && self.covers_sub(&h.coverage, sub_id)
-                        && consulted.suspends(h, ctx.pid, op)
+                        && consulted.suspends(h, ctx, op)
                 })
             });
             if !lent_on {
@@ -1974,13 +2206,13 @@ impl AuthorityTables {
                 continue;
             }
             let lent_on =
-                covering().any(|h| h.parent == Some(lease) && consulted.suspends(h, ctx.pid, op));
+                covering().any(|h| h.parent == Some(lease) && consulted.suspends(h, ctx, op));
             if !lent_on {
                 return Ok(Verdict::Shared { cached: false });
             }
         }
         // The region's openness, suspended by a covering grant (§4.15.6).
-        if covering().any(|g| consulted.suspends(g, ctx.pid, op)) {
+        if covering().any(|g| consulted.suspends(g, ctx, op)) {
             return Err(crate::AccessFault::Ownership);
         }
         Ok(Verdict::Shared { cached: false })
@@ -2966,7 +3198,7 @@ mod tests {
                 region: None,
                 footprint: FootprintId(0),
                 saved_version: 0,
-                pending_external: false,
+                held_for: None,
             },
         );
         let mut seen = 0;
@@ -3415,55 +3647,181 @@ mod tests {
         }
     }
 
+    /// The context of process `pid` holding `leases`, in the transaction aged `age` (ADR-020
+    /// I.1: its family).
+    fn member(pid: u64, w: &World, leases: &[LeaseIdx], age: u64) -> AuthorityContext {
+        let mut ctx = holder(pid, w, leases);
+        ctx.enter_transaction(mt_core::AttemptId(age));
+        ctx
+    }
+
     #[test]
-    fn an_establishment_coordinates_only_when_no_independent_reason_refuses() {
-        // ADR-019 F.3 (§4.16.6: "establishment of another borrow"; "It does not require an
-        // operation to wait when an independent reason already requires rejection"): an ordinary
-        // request that only another attempt's transaction-local grant conflicts with is refused
-        // with `local` set — the establishment waits —; a later request's invalid footprint
-        // refuses independently first; an ordinary grant's conflict is `BorrowConflict`. A
-        // transaction-local request meets the same grant as an internal conflict, and its own
-        // attempt's grant as an ordinary one would be met (the family's). Compatible read-only
-        // grants coexist, unless an external waiter flagged one (F.3's fairness: `Pending`).
+    fn the_family_meets_ownership_error_and_an_external_execution_coordinates() {
+        // ADR-020 I.1 (§20.13, §4.15.6, §4.16.6; D.3's order): a transaction-local grant of the
+        // transaction aged 30 admits its holder and delegates — the lease in their context —;
+        // another execution of the same transaction, the owner among them, meets the verdict its
+        // own authority gives under the exclusion, `OwnershipError`, never `AccessSuspended`;
+        // an external ordinary execution and another transaction coordinate. An ordinary grant
+        // refuses first (independent), another transaction's grant before a family one.
+        use crate::AccessFault::{Coordinate, Ownership, Suspended};
         let mut w = world();
         let owner = w.owner.clone();
         let tl = w
             .install(&owner, vec![local(&w, LeaseKind::Exclusive, w.a, 7, 30)], 0)
             .unwrap()[0];
-        let refusal =
-            w.t.validate_grants(&owner, &mut [request(&w, LeaseKind::Exclusive, w.a1, 8)])
-                .verdict
-                .unwrap_err();
+        let parent = {
+            let mut ctx = owner.clone();
+            ctx.enter_transaction(mt_core::AttemptId(30));
+            ctx
+        };
+        let other = {
+            let mut ctx = owner.clone();
+            ctx.enter_transaction(mt_core::AttemptId(31));
+            ctx
+        };
+        for op in [Access::Read, Access::Write] {
+            let verdict = |ctx: &AuthorityContext| w.t.verdict_at(ctx, w.a1.0.tag(), op, || None);
+            assert_eq!(
+                verdict(&member(7, &w, &[tl], 30)),
+                Decided::new(Ok(Verdict::Lease(Domain::Process(1))), Decider::Own),
+                "the holder, its lease in its context"
+            );
+            assert_eq!(
+                verdict(&parent),
+                Decided::new(Err(Ownership), Decider::Parent),
+                "the owner inside the transaction: the family's own grant, no suspension"
+            );
+            assert_eq!(
+                verdict(&member(8, &w, &[], 30)).verdict,
+                Err(Ownership),
+                "a sibling without authority"
+            );
+            assert_eq!(
+                verdict(&owner),
+                Decided::new(Err(Coordinate(tl)), Decider::External),
+                "an external ordinary execution"
+            );
+            assert_eq!(
+                verdict(&other),
+                Decided::new(Err(Coordinate(tl)), Decider::External),
+                "another transaction"
+            );
+        }
+        // The grant held for position 2 of an operation: its decider (D.3, "position j").
+        let scope = mt_core::ScopeIdx::new(4, 1);
+        assert!(w.t.set_grant_position(tl, scope, 2));
+        assert_eq!(
+            w.t.verdict_at(&parent, w.a.0.tag(), Access::Write, || None)
+                .decider,
+            Decider::Position { scope, position: 2 }
+        );
+        // Over `b`: an ordinary read-only grant beside the family's exclusive one is independent.
+        let family_b = w
+            .install(&owner, vec![local(&w, LeaseKind::Exclusive, w.b, 9, 30)], 1)
+            .unwrap()[0];
+        assert_eq!(
+            w.t.verdict(&parent, w.b.0.tag(), Access::Read),
+            Err(Ownership)
+        );
+        w.t.remove_grant(family_b);
+        let ordinary = w
+            .install(&owner, vec![request(&w, LeaseKind::ReadOnly, w.b, 9)], 2)
+            .unwrap()[0];
+        let family_b = w
+            .install(&owner, vec![local(&w, LeaseKind::ReadOnly, w.b, 10, 30)], 3)
+            .unwrap()[0];
+        assert_eq!(
+            w.t.verdict_at(&parent, w.b.0.tag(), Access::Write, || None),
+            Decided::new(Err(Suspended), Decider::External),
+            "an ordinary grant decides first"
+        );
+        w.t.remove_grant(ordinary);
+        // Another transaction's grant beside the family's: the external one decides (D.3).
+        let external_b = w
+            .install(&owner, vec![local(&w, LeaseKind::ReadOnly, w.b, 11, 32)], 4)
+            .unwrap()[0];
+        let decided = w.t.verdict_at(&parent, w.b.0.tag(), Access::Write, || None);
+        assert_eq!(
+            decided,
+            Decided::new(Err(Coordinate(external_b)), Decider::External)
+        );
+        w.t.remove_grant(external_b);
+        assert_eq!(
+            w.t.verdict_at(&parent, w.b.0.tag(), Access::Write, || None),
+            Decided::new(Err(Ownership), Decider::Parent),
+            "the family's alone"
+        );
+        assert_eq!(
+            w.t.verdict(&parent, w.b.0.tag(), Access::Read),
+            Ok(Verdict::Owner),
+            "a read-only grant admits every read"
+        );
+        w.t.remove_grant(family_b);
+        w.t.remove_grant(tl);
+        assert!(!w.t.grants.has_local());
+    }
+
+    #[test]
+    fn an_establishment_coordinates_only_when_no_independent_reason_refuses() {
+        // ADR-019 F.3 (§4.16.6: "establishment of another borrow"; "It does not require an
+        // operation to wait when an independent reason already requires rejection"); ADR-020
+        // I.1, I.5, D.3: an ordinary request that only another transaction's grant conflicts with
+        // is refused with `local` set — the establishment waits —; a later request's invalid
+        // footprint refuses independently first; an ordinary grant's conflict is
+        // `BorrowConflict`. A transaction-local request meets another transaction's grant as an
+        // internal conflict, and its own transaction's grant as the family's: `OwnershipError`,
+        // decided by the grant's position or the parent's. Compatible read-only grants coexist;
+        // an ordinary waiter's registration in the footprint's pending count holds back every
+        // transaction-local request over it — past the grant's return — and no ordinary one.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let tl = w
+            .install(&owner, vec![local(&w, LeaseKind::Exclusive, w.a, 7, 30)], 0)
+            .unwrap()[0];
+        let refused =
+            w.t.validate_grants(&owner, &mut [request(&w, LeaseKind::Exclusive, w.a1, 8)]);
+        let refusal = refused.verdict.unwrap_err();
         assert_eq!(refusal.local, Some(LocalConflict::Grant(tl)));
         assert_eq!(refusal.category, ErrorCategory::BorrowConflict);
+        assert_eq!(refused.decider, Decider::External);
         let mut stale = request(&w, LeaseKind::ReadOnly, w.b, 9);
         stale.footprint = FootprintId(999);
-        let refusal =
-            w.t.validate_grants(
-                &owner,
-                &mut [request(&w, LeaseKind::Exclusive, w.a1, 8), stale],
-            )
-            .verdict
-            .unwrap_err();
+        let refused = w.t.validate_grants(
+            &owner,
+            &mut [request(&w, LeaseKind::Exclusive, w.a1, 8), stale],
+        );
+        let refusal = refused.verdict.unwrap_err();
         assert_eq!(
             (refusal.category, refusal.request, refusal.local),
             (ErrorCategory::InvalidFootprint, 1, None),
             "an independent reason in a later request refuses first"
         );
-        // Another attempt's transaction-local request: an internal conflict.
+        assert_eq!(refused.decider, Decider::External, "a registration's validity");
+        // Another transaction's transaction-local request: an internal conflict.
         let refusal =
             w.t.validate_grants(&owner, &mut [local(&w, LeaseKind::ReadOnly, w.a, 9, 31)])
                 .verdict
                 .unwrap_err();
         assert_eq!(refusal.local, Some(LocalConflict::Grant(tl)));
-        // The same attempt's: the family's own grant, an ordinary conflict.
-        let refusal =
-            w.t.validate_grants(&owner, &mut [local(&w, LeaseKind::ReadOnly, w.a, 9, 30)])
-                .verdict
-                .unwrap_err();
+        // The same transaction's: the family's grant, `OwnershipError` (ADR-020 I.1).
+        let refused =
+            w.t.validate_grants(&owner, &mut [local(&w, LeaseKind::ReadOnly, w.a, 9, 30)]);
         assert_eq!(
-            (refusal.category, refusal.local),
-            (ErrorCategory::BorrowConflict, None)
+            (
+                refused.verdict.map_err(|r| (r.category, r.local)),
+                refused.decider
+            ),
+            (
+                Err((ErrorCategory::OwnershipError, None)),
+                Decider::Parent
+            )
+        );
+        let scope = mt_core::ScopeIdx::new(5, 1);
+        assert!(w.t.set_grant_position(tl, scope, 0));
+        assert_eq!(
+            w.t.validate_grants(&owner, &mut [local(&w, LeaseKind::ReadOnly, w.a, 9, 30)])
+                .decider,
+            Decider::Position { scope, position: 0 }
         );
         // An ordinary grant's conflict is independent.
         let ordinary = w
@@ -3483,49 +3841,172 @@ mod tests {
                 .verdict
                 .is_ok()
         );
-        // An external waiter flags it: another attempt's read-only request is refused for
-        // fairness, an ordinary one is not (fairness stops transaction-local grants only).
-        assert!(w.t.register_local_wait(ro, Pid(1), true).is_some());
-        assert!(w.t.grant(ro).unwrap().pending_external);
-        let refusal =
-            w.t.validate_grants(&owner, &mut [local(&w, LeaseKind::ReadOnly, w.b, 12, 33)])
+        // An ordinary waiter registers in the footprint's pending count (I.5): another
+        // transaction's read-only request is held back, an ordinary one is not.
+        let (_, key) =
+            w.t.register_local_wait(ro, Pid(1), PendingWaiter::Ordinary)
+                .expect("the grant lives");
+        assert_eq!(key, PendingKey::Footprint(w.b.1));
+        let refused = |w: &World| {
+            w.t.validate_grants(&owner, &mut [local(w, LeaseKind::ReadOnly, w.b, 12, 33)])
                 .verdict
-                .unwrap_err();
-        assert_eq!(refusal.local, Some(LocalConflict::Pending(ro)));
+        };
+        assert_eq!(
+            refused(&w).unwrap_err().local,
+            Some(LocalConflict::Pending(key))
+        );
         assert!(
             w.t.validate_grants(&owner, &mut [request(&w, LeaseKind::ReadOnly, w.b, 12)])
                 .verdict
                 .is_ok()
         );
-        // The return takes the waiter and the flag goes with the entry.
-        let _zone = mt_core::NoAllocZone::enter();
-        assert_eq!(w.t.take_local_waiters(ro).as_slice(), [Pid(1)]);
-        assert!(w.t.remove_grant(ro).is_some());
-        assert!(w.t.remove_grant(ordinary).is_some());
+        // The return takes the lease waiter; the count outlives the grant until the waiter's
+        // access has its verdict.
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            assert_eq!(w.t.take_local_waiters(ro).as_slice(), [Pid(1)]);
+            assert!(w.t.remove_grant(ro).is_some());
+            assert!(w.t.remove_grant(ordinary).is_some());
+        }
         assert!(
-            w.t.register_local_wait(ro, Pid(1), true).is_none(),
+            w.t.register_local_wait(ro, Pid(1), PendingWaiter::Ordinary)
+                .is_none(),
             "no grant, no wait"
         );
-        drop(_zone);
-        assert!(
-            w.t.validate_grants(&owner, &mut [local(&w, LeaseKind::ReadOnly, w.b, 12, 33)])
-                .verdict
-                .is_ok()
+        assert_eq!(
+            refused(&w).unwrap_err().local,
+            Some(LocalConflict::Pending(key))
         );
+        let released = {
+            let _zone = mt_core::NoAllocZone::enter();
+            w.t.release_pending_of(Pid(1)).expect("registered")
+        };
+        assert_eq!(released.key, Some(key));
+        assert!(w.t.release_pending_of(Pid(1)).is_none(), "once");
+        assert!(refused(&w).is_ok());
+    }
+
+    #[test]
+    fn the_pending_count_holds_back_younger_transactions_in_age_order() {
+        // ADR-020 I.5 (D35, question 5): a doomed transaction registers with its age in the
+        // pending count of the footprint whose grant it waits for; an establishment over an
+        // overlapping footprint by a younger transaction meets it — past the grant's return — and
+        // waits for the count (registered among its waiters, behind the registration), while an
+        // older transaction's ignores it and the transaction ignores its own. A sequential regrant
+        // is doomed by an older registration and waits out an ordinary one. A release wakes the
+        // count's waiters, which re-check.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let g = w
+            .install(&owner, vec![local(&w, LeaseKind::Exclusive, w.a, 7, 50)], 0)
+            .unwrap()[0];
+        let (_, key) =
+            w.t.register_local_wait(
+                g,
+                Pid(20),
+                PendingWaiter::Transaction {
+                    age: mt_core::AttemptId(40),
+                },
+            )
+            .expect("the grant lives");
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            assert_eq!(w.t.take_local_waiters(g).as_slice(), [Pid(20)]);
+            assert!(w.t.remove_grant(g).is_some());
+        }
+        let establish = |w: &World, age: u64, at: (SubdivisionId, FootprintId)| {
+            w.t.validate_grants(&owner, &mut [local(w, LeaseKind::Exclusive, at, 8, age)])
+                .verdict
+                .map_err(|r| r.local)
+        };
+        assert_eq!(
+            establish(&w, 45, w.a1),
+            Err(Some(LocalConflict::Pending(key))),
+            "a younger transaction over an overlapping footprint"
+        );
+        assert_eq!(establish(&w, 35, w.a1), Ok(()), "an older one ignores it");
+        assert_eq!(establish(&w, 40, w.a), Ok(()), "its own");
+        assert_eq!(establish(&w, 45, w.b), Ok(()), "a disjoint footprint");
+        // The younger transaction waits for the count, behind the registration; an older one has
+        // nothing to wait for.
+        let waiting = w
+            .t
+            .register_pending_wait(key, Pid(21), mt_core::AttemptId(45))
+            .expect("held back");
+        assert_eq!(
+            w.t.access_dependency(waiting, Pid(21)),
+            AccessDependency::Behind(Pid(20))
+        );
+        assert!(
+            w.t.register_pending_wait(key, Pid(22), mt_core::AttemptId(35))
+                .is_none()
+        );
+        // The sequential regrant (WS-F4.1 calls it): doomed by the older registration.
+        let a = Coverage::Subtree(w.a.0);
+        assert_eq!(
+            w.t.pending_regrant(&a, mt_core::AttemptId(45)),
+            PendingRegrant::Doom(key)
+        );
+        assert_eq!(
+            w.t.pending_regrant(&a, mt_core::AttemptId(35)),
+            PendingRegrant::Proceed
+        );
+        assert_eq!(
+            w.t.pending_regrant(&Coverage::Subtree(w.b.0), mt_core::AttemptId(45)),
+            PendingRegrant::Proceed
+        );
+        // The transaction ends: its registration goes and the count's waiter is woken; the
+        // re-check finds nothing holding it back and leaves.
+        let released = {
+            let _zone = mt_core::NoAllocZone::enter();
+            w.t.release_pending_of(Pid(20)).expect("registered")
+        };
+        assert_eq!(released.waiters.as_slice(), [Pid(21)]);
+        assert!(
+            w.t.register_pending_wait(key, Pid(21), mt_core::AttemptId(45))
+                .is_none()
+        );
+        assert_eq!(establish(&w, 45, w.a1), Ok(()));
+        assert_eq!(w.t.access_queues().queue_count(), 0, "the count is freed");
+        // An ordinary waiter's count is waited out by a regrant, whatever its age.
+        let g = w
+            .install(&owner, vec![local(&w, LeaseKind::Exclusive, w.a, 7, 50)], 1)
+            .unwrap()[0];
+        let (_, key) =
+            w.t.register_local_wait(g, Pid(23), PendingWaiter::Ordinary)
+                .expect("the grant lives");
+        assert_eq!(
+            w.t.pending_regrant(&a, mt_core::AttemptId(1)),
+            PendingRegrant::Wait(key)
+        );
+        w.t.release_pending_of(Pid(23));
+        assert_eq!(
+            w.t.pending_regrant(&a, mt_core::AttemptId(1)),
+            PendingRegrant::Proceed
+        );
+        w.t.take_local_waiters(g);
+        w.t.remove_grant(g);
     }
 
     #[test]
     fn every_verdict_answers_its_decider() {
-        // ADR-020 D.3, A.3 (slice M6.0): the barrier's slow path and a plan's validation answer the
-        // authority that decided them — `Own` for the context's own authority, admitting or
-        // missing, `External` for another execution's live grant — until WS-A10.1 tells the
-        // parent's and the positions' grants apart; nothing reads it yet.
+        // ADR-020 D.3, A.3 (slice WS-A10.1): the barrier's slow path, a storage's verdict and a
+        // plan's validation answer the authority that decided them: `None` for region 0, `Own`
+        // for the context's own authority — admitting (ownership, its own lease) or missing —,
+        // `Parent` for a lease an operation's pid block holds, `External` for another
+        // execution's grant, a registration's validity and a shared region's openness; a family
+        // grant's position or the parent's (the test above).
         let mut w = world();
         let owner = w.owner.clone();
         w.install(&owner, vec![request(&w, LeaseKind::Exclusive, w.a, 5)], 0)
             .unwrap();
         let child = holder(5, &w, &[lease(0)]);
         let stranger = holder(9, &w, &[]);
+        assert_eq!(
+            w.t.verdict_at(&owner, mt_core::Tag(mt_core::layout::IMAGE_SHARED_TAG), Access::Read, || None),
+            Decided::new(Ok(Verdict::Owner), Decider::None),
+            "region 0"
+        );
         assert_eq!(
             w.t.verdict_at(&owner, w.b.0.tag(), Access::Write, || None),
             Decided::new(Ok(Verdict::Owner), Decider::Own),
@@ -3545,8 +4026,18 @@ mod tests {
             w.t.verdict_at(&child, w.a.0.tag(), Access::Read, || None)
                 .decider,
             Decider::Own,
-            "the holder, admitted by its lease"
+            "the holder, admitted by its own lease"
         );
+        // A read-only footprint lent to an operation's pid block: the operation's, the parent's.
+        let block = w
+            .install(&owner, vec![request(&w, LeaseKind::ReadOnly, w.b, 100)], 1)
+            .unwrap()[0];
+        assert!(w.t.set_holder_span(block, 4));
+        assert_eq!(
+            w.t.verdict_at(&holder(102, &w, &[block]), w.b.0.tag(), Access::Read, || None),
+            Decided::new(Ok(Verdict::Lease(Domain::Process(1))), Decider::Parent)
+        );
+        w.t.remove_grant(block);
         let mut over_b = [request(&w, LeaseKind::Exclusive, w.b, 6)];
         assert_eq!(
             w.t.validate_grants(&owner, &mut over_b),
@@ -3565,65 +4056,88 @@ mod tests {
             (Err(ErrorCategory::OwnershipError), Decider::Own),
             "the issuer's missing authority"
         );
+        // A shared region's openness is external authority (a region's state).
+        let mut s = shared_world();
+        let open = s.t.verdict_at(&holder(9, &s, &[]), s.a.0.tag(), Access::Read, || None);
+        assert_eq!(
+            open,
+            Decided::new(Ok(Verdict::Shared { cached: true }), Decider::External)
+        );
+        let manager = s.owner.clone();
+        s.install(&manager, vec![request(&s, LeaseKind::Exclusive, s.a, 7)], 0)
+            .unwrap();
+        assert_eq!(
+            s.t.verdict_at(&holder(7, &s, &[lease(0)]), s.a.0.tag(), Access::Write, || None),
+            Decided::new(Ok(Verdict::Shared { cached: false }), Decider::Own),
+            "the borrower, by its lease"
+        );
     }
 
     #[test]
     fn a_structural_operation_tells_a_transaction_local_lender_apart() {
-        // ADR-019 F.3; ADR-018 C.8 (§4.16.6: "registration, unregistration, or structural
-        // modification"): storage another attempt's transaction-local grant alone lends is
-        // `Lent::Local` for the owner's structural operation, which waits; an ordinary lender —
-        // or the operator's own transaction-local grant — is `Lent::Ordinary`, a `BorrowConflict`.
-        // A footprint's lenders are classified alike for an unregistration.
+        // ADR-019 F.3; ADR-018 C.8; ADR-020 I.1 (§4.16.6: "registration, unregistration, or
+        // structural modification"): storage another transaction's grant alone lends is
+        // `Lent::Local` for the owner's structural operation, which waits; an ordinary lender is
+        // `Lent::Ordinary`, a `BorrowConflict`; a lender of the operator's own transaction is
+        // `Lent::Family`, `OwnershipError`. A footprint's lenders are classified alike for an
+        // unregistration.
         let mut w = world();
         let owner = w.owner.clone();
         let target = Oop::small_integer(77).unwrap();
         assert_eq!(
-            w.t.storage_lent_by(w.a.0.tag(), target, 3, Some(1)),
+            w.t.storage_lent_by(w.a.0.tag(), target, 3, Some(&owner)),
             Lent::No
         );
         let tl = w
             .install(&owner, vec![local(&w, LeaseKind::Exclusive, w.a, 7, 30)], 0)
             .unwrap()[0];
         assert_eq!(
-            w.t.storage_lent_by(w.a1.0.tag(), target, 3, Some(1)),
+            w.t.storage_lent_by(w.a1.0.tag(), target, 3, Some(&owner)),
             Lent::Local(tl)
         );
         assert_eq!(
-            w.t.storage_lent_by(w.a1.0.tag(), target, 3, Some(7)),
-            Lent::Ordinary,
+            w.t.storage_lent_by(w.a1.0.tag(), target, 3, Some(&holder(7, &w, &[]))),
+            Lent::Family(tl),
             "the holder's own"
+        );
+        assert_eq!(
+            w.t.storage_lent_by(w.a1.0.tag(), target, 3, Some(&member(1, &w, &[], 30))),
+            Lent::Family(tl),
+            "the owner inside the grant's transaction"
         );
         assert_eq!(
             w.t.storage_lent_by(w.a1.0.tag(), target, 3, None),
             Lent::Ordinary
         );
         assert!(w.t.storage_is_lent(w.a1.0.tag(), target, 3));
-        assert_eq!(w.t.footprint_lent_by(w.a.1, Some(1)), Lent::Local(tl));
-        assert_eq!(w.t.footprint_lent_by(w.b.1, Some(1)), Lent::No);
+        assert_eq!(w.t.footprint_lent_by(w.a.1, Some(&owner)), Lent::Local(tl));
+        assert_eq!(w.t.footprint_lent_by(w.b.1, Some(&owner)), Lent::No);
         let ordinary = w
             .install(&owner, vec![request(&w, LeaseKind::ReadOnly, w.b, 8)], 1)
             .unwrap()[0];
-        assert_eq!(w.t.footprint_lent_by(w.b.1, Some(1)), Lent::Ordinary);
+        assert_eq!(w.t.footprint_lent_by(w.b.1, Some(&owner)), Lent::Ordinary);
         assert_eq!(
-            w.t.storage_lent_by(w.b.0.tag(), target, 3, Some(1)),
+            w.t.storage_lent_by(w.b.0.tag(), target, 3, Some(&owner)),
             Lent::Ordinary
         );
         w.t.remove_grant(ordinary);
         w.t.remove_grant(tl);
         assert_eq!(
-            w.t.storage_lent_by(w.a1.0.tag(), target, 3, Some(1)),
+            w.t.storage_lent_by(w.a1.0.tag(), target, 3, Some(&owner)),
             Lent::No
         );
     }
 
     #[test]
-    fn a_shared_access_coordinates_with_another_attempts_grant_only() {
-        // ADR-019 F.3, I.1 (§4.16.6: "accesses through shared references"): over a storage, an
-        // access only another attempt's transaction-local grant refuses is
+    fn a_shared_access_coordinates_with_another_transactions_grant_only() {
+        // ADR-019 F.3, I.1 (§4.16.6: "accesses through shared references"); ADR-020 I.1, I.5:
+        // over a storage, an access only another transaction's grant refuses is
         // `SharedVerdict::Coordinate` — a reader and a writer under an exclusive one, a writer
-        // under a read-only one —; an ordinary grant beside it suspends independently. The
-        // diagnostics' dependency of a waiting access goes to the granting attempt's process
-        // when only its grant suspends it (I.4).
+        // under a read-only one —; one only its own transaction's grant refuses is
+        // `SharedVerdict::Family` (`OwnershipError`); an ordinary grant beside it suspends
+        // independently. The diagnostics' dependency of a waiting access goes to the granting
+        // attempt's process (I.4). A local ticket registers in the storage's pending count, which
+        // holds back every transaction-local request over the storage until it leaves.
         let mut w = world();
         let storage = Oop::small_integer(500).unwrap();
         let manager = w.owner.clone();
@@ -3633,25 +4147,30 @@ mod tests {
         let reader = holder(9, &w, &[]);
         for op in [Access::Read, Access::Write] {
             assert_eq!(
-                w.t.shared_verdict(&reader, storage, op).verdict,
-                SharedVerdict::Coordinate(tl)
-            );
-            // ADR-020 D.3 (slice M6.0): another execution's grant decided it.
-            assert_eq!(
-                w.t.shared_verdict(&reader, storage, op).decider,
-                Decider::External
+                w.t.shared_verdict(&reader, storage, op),
+                Decided::new(SharedVerdict::Coordinate(tl), Decider::External)
             );
             assert_eq!(
                 w.t.shared_access(&reader, storage, op),
                 Err(crate::AccessFault::Suspended),
                 "shared_access refuses any suspension, as the retry point asks"
             );
+            assert_eq!(
+                w.t.shared_verdict(&member(9, &w, &[], 30), storage, op),
+                Decided::new(SharedVerdict::Family(tl), Decider::Parent),
+                "a sibling"
+            );
+            assert_eq!(
+                w.t.shared_verdict(&member(7, &w, &[tl], 30), storage, op),
+                Decided::new(SharedVerdict::Admitted, Decider::Own),
+                "the holder, its lease in its context"
+            );
         }
         assert_eq!(
             w.t.shared_verdict(&holder(7, &w, &[]), storage, Access::Read)
                 .verdict,
-            SharedVerdict::Suspended,
-            "the family's own grant, not its lease: M6's"
+            SharedVerdict::Family(tl),
+            "the grant API's holder without the lease in its context: its family's grant"
         );
         let (queue, ticket) = w.t.enqueue_access(storage, Pid(9), Access::Write, true);
         assert!(w.t.access_queues().pending_external(storage));
@@ -3660,10 +4179,11 @@ mod tests {
             AccessDependency::Holders(vec![Pid(7)])
         );
         assert!(w.t.remove_grant(tl).is_some());
-        // While the write waits — the storage pending external — another attempt's
-        // transaction-local request over the storage is refused for fairness (F.3), however
-        // compatible; an attempt registered to wait for the flag is handed over when the last
-        // local ticket leaves.
+        // While the write waits — registered in the storage's pending count — another
+        // transaction's transaction-local request over the storage is held back, however
+        // compatible; a transaction waiting for the count is woken when the last local ticket
+        // leaves.
+        let key = PendingKey::Storage(storage);
         let mut requests = cells_request(&mut w, storage, LeaseKind::ReadOnly, 7);
         requests[0].class = GrantClass::TransactionLocal(mt_core::AttemptId(31));
         assert_eq!(
@@ -3671,23 +4191,28 @@ mod tests {
                 .verdict
                 .unwrap_err()
                 .local,
-            Some(LocalConflict::PendingStorage(storage))
+            Some(LocalConflict::Pending(key))
         );
-        assert!(w.t.register_pending_wait(storage, Pid(20)).is_some());
+        let waiting = w
+            .t
+            .register_pending_wait(key, Pid(20), mt_core::AttemptId(31))
+            .expect("held back");
         assert_eq!(
-            w.t.access_dependency(queue, Pid(20)),
+            w.t.access_dependency(waiting, Pid(20)),
             AccessDependency::Behind(Pid(9)),
-            "the pending waiter waits behind the external access"
+            "the count's waiter waits behind the external access"
         );
         let left = {
             let _zone = mt_core::NoAllocZone::enter();
             w.t.leave_access_queue(queue, ticket)
         };
-        let (at, waiters) = left.cleared.expect("the last local ticket left");
-        assert_eq!((at, waiters.as_slice()), (storage, &[Pid(20)][..]));
+        let released = left.released.expect("the local ticket's registration");
+        assert_eq!(released.cleared, Some(storage));
+        assert_eq!(released.waiters.as_slice(), [Pid(20)]);
         assert!(!w.t.access_queues().pending_external(storage));
         assert!(
-            w.t.register_pending_wait(storage, Pid(20)).is_none(),
+            w.t.register_pending_wait(key, Pid(20), mt_core::AttemptId(31))
+                .is_none(),
             "nothing pends"
         );
         let ro = w.install(&manager, requests, 1).unwrap()[0];

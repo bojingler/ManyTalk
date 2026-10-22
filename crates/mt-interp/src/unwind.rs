@@ -266,13 +266,17 @@ impl Interpreter {
                     if let Some(next) = self.ledger.release_sender(mt_core::Pid(process.pid)) {
                         self.sched.wake(next);
                     }
+                    // ADR-020 I.5: a cancelled waiter's pending registration goes with its wait.
+                    self.release_pending(process);
                     return step;
                 }
                 if process.pop_frame().is_none() {
                     return Step::Error(VmError::NotRunnable);
                 }
                 let lookup = (!lookup_class.is_null()).then_some(lookup_class);
-                self.send_in::<M>(heap, process, selector, arity as usize, lookup)
+                // ADR-020 I.5: the re-issued operation releases its pending registration once it
+                // has its verdict (`local_grants`).
+                self.reissue::<M>(heap, process, selector, arity as usize, lookup)
             }
             NativeKind::FaultScope => {
                 // The block of `faultInject` completed: the drop hook removes the governor; the
@@ -309,7 +313,7 @@ impl Interpreter {
             // ADR-019 A.4, F.3 (WS-A9.3): a bytecode access parked on a transaction-local grant:
             // the safepoint, then the instruction below executes again. (ADR-020 J.3's turn wait
             // re-executes the same way once WS-F4.2 enters it.)
-            NativeKind::ReExecute { .. } => self.step_re_execute(heap, process, index),
+            NativeKind::ReExecute { .. } => self.step_re_execute::<M>(heap, process, index),
             // ADR-020 A.2 (slice M6.0): a layer's and a member's boundary frames are declared and
             // never pushed — `atomicNestedRun` fails into its body until WS-T3.1, no member exists
             // before WS-F4.1 —, so one stepped is a broken stack.

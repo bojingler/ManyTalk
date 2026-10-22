@@ -815,6 +815,11 @@ pub struct Interpreter {
     /// path (ADR-018 G.4; WS-A7, `invocations`): emptied at every collection, like `cache`.
     pub(crate) operations: invocations::OperationCache,
     pub(crate) yield_requested: bool,
+    /// Whether the operation this interpreter is re-executing for a process registered in a
+    /// pending count waited again for a transaction-local grant (ADR-020 I.5; slice WS-A10.1):
+    /// cleared before the re-executed bytecode or primitive runs, set when it registers anew
+    /// (`local_grants`). Left clear, the operation had its verdict, and the registration goes.
+    pub(crate) pending_renewed: bool,
     /// Whether this interpreter's trace covers the shared state — the authority tables, the
     /// scheduler's processes, the ledger's records and the [`World`] — besides its own roots:
     /// true for the interpreter a host creates, false for the siblings of the other workers, so
@@ -950,6 +955,7 @@ impl Interpreter {
             cache: MethodCache::new(),
             operations: invocations::OperationCache::default(),
             yield_requested: false,
+            pending_renewed: false,
             traces_shared: false,
         };
         interp.selectors = KnownSelectors::resolve(heap, &interp);

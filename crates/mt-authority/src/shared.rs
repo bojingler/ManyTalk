@@ -909,6 +909,13 @@ pub fn has_grants(heap: &Heap, storage: Oop) -> bool {
     state(heap, storage).is_some_and(|w| w & (so::READONLY_COUNT_MASK | so::EXCLUSIVE_ACTIVE) != 0)
 }
 
+/// Whether cell `i` of `storage` is `Granted`: an ordinary exclusive grant's cell, which its
+/// holder writes in place ([`write_granted_cell`]) — a transaction-local exclusive grant leaves
+/// its cells `Unlocked` and its holder writes through TL2 (ADR-020 I.3). One load.
+pub fn cell_granted(heap: &SharedHeap, storage: Oop, i: usize) -> bool {
+    cell_ok(heap, storage, i) && matches!(load_orec(heap, storage, i), Ok(Orec::Granted(_)))
+}
+
 /// Initialises the cells of a freshly allocated storage object: every value `initial`, every
 /// orec `Unlocked(0)`, `STATE` zero, `SIZE` the cell count and `MANAGER` as given. The caller
 /// validated `initial` for repeated sharing.

@@ -78,7 +78,10 @@ mod tm_support;
 use std::time::{Duration, Instant};
 
 use mt_authority::shared as cells;
-use mt_authority::{AccessDependency, AuthorityContext, FootprintId, GrantRefusal, LocalConflict};
+use mt_authority::{
+    AccessDependency, AuthorityContext, FootprintId, GrantRefusal, LocalConflict,
+    PendingRegistration, PendingWaiter,
+};
 use mt_core::layout::footprint_descriptor_object as fd;
 use mt_core::layout::shared_reference as sr;
 use mt_core::layout::shared_storage_object as so;
@@ -558,10 +561,36 @@ fn all_registrations(s: &ExecSession) -> (usize, usize, usize, usize) {
     )
 }
 
-/// Lets the session run until the tables hold no wait registration any more.
+/// The pending count a wait for the live grant of `lease` registers in (ADR-020 I.5).
+fn key_of(s: &ExecSession, lease: LeaseIdx) -> PendingKey {
+    s.interp
+        .authority
+        .read()
+        .grant(lease)
+        .map(|g| g.pending_key())
+        .expect("the grant lives")
+}
+
+/// The registrations of the pending count of `key` (ADR-020 I.5).
+fn registered(s: &ExecSession, key: PendingKey) -> Vec<PendingRegistration> {
+    s.interp
+        .authority
+        .read()
+        .access_queues()
+        .pending_registrations(key)
+        .to_vec()
+}
+
+/// Lets the session run until the tables hold no wait registration any more — no queue, ticket,
+/// retry waiter, lease waiter, pending registration or count waiter (ADR-020 I.5).
 fn await_no_registrations(s: &mut ExecSession) {
     let deadline = Instant::now() + Duration::from_secs(120);
-    while all_registrations(s) != (0, 0, 0, 0) {
+    let pending = |s: &ExecSession| {
+        let tables = s.interp.authority.read();
+        let queues = tables.access_queues();
+        queues.registered() + queues.count_waiting()
+    };
+    while all_registrations(s) != (0, 0, 0, 0) || pending(s) != 0 {
         assert!(
             Instant::now() < deadline,
             "{:?} left registered",
@@ -1123,14 +1152,16 @@ fn bytecode_and_primitive_accesses_to_a_test_object_wait() {
             matches!(top, Some(NativeKind::Resend { .. })),
             "{executors:?}: the primitive parked under its Resend frame: {top:?}"
         );
-        // The grants' entries carry the fairness flag of the external waiters (F.3).
-        for lease in leases {
-            assert!(
-                s.interp
-                    .authority
-                    .read()
-                    .grant(lease)
-                    .is_some_and(|g| g.pending_external),
+        // Each external waiter registers as an ordinary waiter in its grant's pending count
+        // (ADR-020 I.5, which replaced F.3's flag of the grant entry).
+        for (lease, owner) in leases.into_iter().zip([leg.owner_one, leg.owner_two]) {
+            let key = key_of(&s, lease);
+            assert_eq!(
+                registered(&s, key),
+                [PendingRegistration {
+                    pid: owner,
+                    waiter: PendingWaiter::Ordinary
+                }],
                 "{executors:?}"
             );
         }
@@ -1525,17 +1556,18 @@ fn an_independent_authority_change_is_caught_at_revalidation() {
 }
 
 #[test]
-fn pending_external_stops_a_re_grant() {
-    // ADR-019 F.3, Fairness (§4.16.6 "Progress"): while an external write waits for another
-    // attempt's read-only transaction-local grant over a storage, the storage is pending
-    // external, and a second attempt's read-only transaction-local grant over it — compatible by
-    // mode — is refused as an internal conflict (`LocalConflict::PendingStorage`), installing
-    // nothing. The refused attempt retries, as the grant API's caller retries it, and waits at
-    // its retry point (`RetryWait::Pending`, an `#access` wait behind the writer) until the flag
-    // clears: the first grant's return wakes the write, which performs and leaves, and the
-    // retried attempt's next grant follows that write. Over a region the waiting owner flags the
-    // grant's entry, which refuses the second attempt's grant the same way
-    // (`LocalConflict::Pending`) until the flagged grant has returned.
+fn the_pending_count_stops_a_re_grant() {
+    // ADR-019 F.3, Fairness (§4.16.6 "Progress"); ADR-020 I.5 (slice WS-A10.1): while an external
+    // write waits for another transaction's read-only transaction-local grant over a storage, its
+    // local ticket is registered in the storage's pending count — the storage pending external —,
+    // and a second transaction's read-only transaction-local grant over it — compatible by mode —
+    // is refused as an internal conflict (`LocalConflict::Pending`), installing nothing. The
+    // refused attempt retries, as the grant API's caller retries it, and waits at its retry point
+    // among the count's waiters (`RetryWait::Pending`, an `#access` wait behind the writer) until
+    // the registration goes: the first grant's return wakes the write, which performs and leaves,
+    // and the retried attempt's next grant follows that write. Over a region the waiting owner
+    // registers in its footprint's count, which refuses the second transaction's grant the same
+    // way — past the first grant's return — until the owner's re-executed access has its verdict.
     for executors in BOTH {
         let mut s = ExecSession::open(executors);
         let leg = open_storage_leg(&mut s, "#committed");
@@ -1571,13 +1603,13 @@ fn pending_external_stops_a_re_grant() {
             0,
         );
         let Err(LocalGrantRefusal::Refused(GrantRefusal {
-            local: Some(LocalConflict::PendingStorage(at)),
+            local: Some(LocalConflict::Pending(at)),
             ..
         })) = refused
         else {
             panic!("{executors:?}: a pending storage refuses the re-grant: {refused:?}");
         };
-        assert_eq!(at, storage, "{executors:?}");
+        assert_eq!(at, PendingKey::Storage(storage), "{executors:?}");
         assert_eq!(
             state_of(&s, storage) & so::READONLY_COUNT_MASK,
             1,
@@ -1636,8 +1668,8 @@ fn pending_external_stops_a_re_grant() {
         await_no_registrations(&mut s);
         s.interp.pinned().pop();
 
-        // Over a region: the waiting owner flags the grant's entry. It waits again after its
-        // write, parked, the issuer of the re-grant.
+        // Over a region: the waiting owner registers in the footprint's pending count. It waits
+        // again after its write, parked, the issuer of the re-grant.
         drop(s);
         let mut s = ExecSession::open(executors);
         let leg = open_region_leg(
@@ -1654,15 +1686,16 @@ fn pending_external_stops_a_re_grant() {
             0,
         )
         .expect("the first grant is accepted");
+        let key = key_of(&s, first);
         s.eval("Checkpoint reach: #tlOwnersGo. 0");
         await_wait(&mut s, leg.owner_one, "access");
-        assert!(
-            s.interp
-                .authority
-                .read()
-                .grant(first)
-                .is_some_and(|g| g.pending_external),
-            "{executors:?}: the waiter flagged the grant"
+        assert_eq!(
+            registered(&s, key),
+            [PendingRegistration {
+                pid: leg.owner_one,
+                waiter: PendingWaiter::Ordinary
+            }],
+            "{executors:?}: the waiter registered in the footprint's count"
         );
         let answer = s.eval(
             "Task execute: [ Processor activeProcess name: 'tlSecondRegion'. \
@@ -1684,15 +1717,20 @@ fn pending_external_stops_a_re_grant() {
             matches!(
                 refused,
                 Err(LocalGrantRefusal::Refused(GrantRefusal {
-                    local: Some(LocalConflict::Pending(lease)),
+                    local: Some(LocalConflict::Pending(at)),
                     ..
-                })) if lease == first
+                })) if at == key
             ),
-            "{executors:?}: the flagged grant refuses the re-grant: {refused:?}"
+            "{executors:?}: the count refuses the re-grant: {refused:?}"
         );
         s.eval("Checkpoint reach: #tlRelease. 0");
-        // The owner's write performed once the flagged grant returned; it waits again.
+        // The owner's write performed once the grant returned — its registration released by the
+        // re-executed access itself —; it waits again.
         await_wait(&mut s, leg.owner_one, "checkpoint");
+        assert!(
+            registered(&s, key).is_empty(),
+            "{executors:?}: released after the re-executed access"
+        );
         let regranted = grant_local(
             &mut s,
             second,
@@ -1902,9 +1940,23 @@ fn another_attempt_meeting_a_transaction_local_grant_retries() {
                 AccessDependency::Holders(vec![leg.holder]),
                 "{executors:?}"
             );
+            // ADR-020 I.5: the doomed transaction registers with its age in the storage's
+            // pending count, not as an ordinary waiter: the storage is not pending external.
+            let key = tables.grant(lease).map(|g| g.pending_key()).unwrap();
             assert!(
-                !tables.grant(lease).is_some_and(|g| g.pending_external),
-                "{executors:?}: an attempt sets no fairness flag"
+                matches!(
+                    queues.pending_registrations(key),
+                    [PendingRegistration {
+                        pid,
+                        waiter: PendingWaiter::Transaction { .. }
+                    }] if *pid == other
+                ),
+                "{executors:?}: {:?}",
+                queues.pending_registrations(key)
+            );
+            assert!(
+                !queues.pending_external(storage_in(&s, leg.pin, 1)),
+                "{executors:?}"
             );
         }
         assert_eq!(small(cell_at(&s, leg.pin, 3)), 0, "{executors:?}");

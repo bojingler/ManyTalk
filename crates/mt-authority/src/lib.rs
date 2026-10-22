@@ -199,7 +199,8 @@ pub use barrier::{
     publish_slot_once_trusted, read_binding, read_binding_trusted, read_byte, read_byte_trusted,
     read_bytes, read_shared_location_trusted, read_shared_slot_trusted, read_slot,
     read_slot_resolving, read_slot_trusted, read_unit_trusted, read_word, read_word_trusted,
-    resolve, resolve_object, shared_store_check, shared_writes_admitted, shares, validate_store,
+    resolve, resolve_in, resolve_object, resolve_object_in, shared_store_check,
+    shared_writes_admitted, shares, validate_store,
     write_binding, write_bookkeeping_slot_trusted, write_byte, write_byte_trusted,
     write_owned_byte_trusted, write_owned_slot_trusted, write_shared_byte_trusted,
     write_shared_slot_trusted, write_slot, write_slot_resolving, write_slot_trusted, write_word,
@@ -216,8 +217,9 @@ pub use fresh::{
 };
 pub use grants::{
     AccessDependency, AccessQueues, AccessTicket, Coverage, Delegation, Grant, GrantRefusal,
-    GrantRequest, Left, Lent, LocalConflict, PendingKey, PendingRegistration, PendingWaiter,
-    RetryWaiters, SharedVerdict, SlotProbe, Verdict, mark_pending_external,
+    GrantRequest, Left, Lent, LocalConflict, Locality, PendingKey, PendingRegistration,
+    PendingRegrant, PendingWaiter, Released, RetryWaiters, SharedVerdict, SlotProbe, Verdict,
+    mark_pending_external,
 };
 pub use mode::{AccessMode, ModeFault, Plain};
 pub use mt_ledger::GrantClass;

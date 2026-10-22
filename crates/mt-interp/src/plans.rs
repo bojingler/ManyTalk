@@ -40,7 +40,6 @@
 //! `rt_set_slot`, which a debug build holds to that.
 
 use mt_authority::boundary::CoveredFootprint;
-use mt_authority::shared as cells;
 use mt_authority::{
     AllocationGrantRequest, AllocationRefusal, AllocationRefusalKind, AuthorityContext, Coverage,
     GrantRefusal, GrantRequest, LocalConflict,
@@ -91,12 +90,10 @@ impl From<BorrowRefusal> for Refusal {
 impl From<GrantRefusal> for Refusal {
     fn from(refusal: GrantRefusal) -> Refusal {
         match refusal.local {
-            // F.3: an ordinary request meets only the transaction-local grants of attempts (the
-            // fairness flags stop transaction-local requests alone).
-            Some(LocalConflict::Grant(lease) | LocalConflict::Pending(lease)) => {
-                Refusal::Coordinate(lease)
-            }
-            Some(LocalConflict::PendingStorage(_)) | None => {
+            // F.3: an ordinary request meets only the transaction-local grants of other
+            // transactions (a pending count, ADR-020 I.5, holds transaction-local requests alone).
+            Some(LocalConflict::Grant(lease)) => Refusal::Coordinate(lease),
+            Some(LocalConflict::Pending(_)) | None => {
                 Refusal::Category(refusal.category, refusal.reason)
             }
         }
@@ -532,15 +529,9 @@ pub(crate) fn install_requests(
         let leases = &reservation.lease_indices()[..requests.borrows.len()];
         let mut tables = interp.authority.write();
         for (request, &lease) in requests.borrows.iter().zip(leases) {
-            let Coverage::SharedCells { storage } = request.coverage else {
-                continue;
-            };
-            if request.kind == LeaseKind::Exclusive {
-                let saved = cells::grant_exclusive(&stop, storage, lease.slot);
-                tables.set_saved_version(lease, saved);
-            } else {
-                cells::grant_read_only(&stop, storage);
-            }
+            // ADR-020 I.3: a transaction-local exclusive grant (WS-A10.2's plans inside attempts)
+            // takes the storage's local form, which leaves its orecs alone.
+            crate::primitives::set_storage_marks(&mut tables, &stop, request, lease);
         }
     }
     if region && installed.is_ok() {

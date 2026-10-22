@@ -581,6 +581,14 @@ impl AccessMode for AttemptAccess<'_> {
             _ => tx(attempt).write_unit(tables, heap, location, mask, bits),
         }
     }
+
+    /// ADR-020 D.3 (slice WS-A10.1): a verdict of the barrier's slow path goes into the witness
+    /// of a record that carries one — a closed child's (`local_grants::record_verdict`).
+    fn record_verdict(&mut self, entry: mt_authority::tm::VerdictEntry) {
+        if let Some(attempt) = self.attempt.as_deref_mut() {
+            crate::local_grants::record_verdict(attempt, entry);
+        }
+    }
 }
 
 /// The step that began or ended an attempt answers [`Step::ModeSwitch`] where it would have
@@ -697,6 +705,8 @@ pub fn prim_atomic_run(
         id, boundary, id.0, rv, code_epoch, checkpoint,
     )));
     process.txn = Some(id);
+    // ADR-020 I.1 (WS-A10.1): the context joins its transaction's family, aged by its first id.
+    process.authority.enter_transaction(id);
     // Step 4: the attempt's allocations go to its chunks from here on (B.8).
     heap.begin_attempt(heap.worker(), id);
     // Step 5: a hold parks before the body, nothing locked; the frame arrives again when it is
@@ -1431,6 +1441,7 @@ impl Interpreter {
             process.frames[i].marker = Marker::None;
         }
         process.txn = None;
+        process.authority.leave_transaction();
         process.epoch = 0;
         drop(attempt);
         Ok(deferred)
@@ -1500,6 +1511,7 @@ impl Interpreter {
             process.frames[i].marker = Marker::None;
         }
         process.txn = None;
+        process.authority.leave_transaction();
         process.epoch = 0;
         drop(attempt);
     }
@@ -1722,10 +1734,11 @@ impl Interpreter {
                     }
                 }
             }
-            // ADR-019 F.3 (WS-A9.3): a transaction-local grant's return, or a storage's pending
-            // external state to clear.
+            // ADR-019 F.3 (WS-A9.3): a transaction-local grant's return — the transaction
+            // registered with its age in the grant's pending count meanwhile —, or a pending count
+            // to stop holding the transaction back (ADR-020 I.5, WS-A10.1).
             RetryWait::Lease { .. } | RetryWait::Pending { .. } => {
-                if let Some(reason) = self.retry_wait_local(heap, process, wait) {
+                if let Some(reason) = self.retry_wait_local(heap, process, wait, age) {
                     return Step::Parked(reason);
                 }
             }
@@ -1788,6 +1801,8 @@ impl Interpreter {
             Attempt::new(id, boundary, id.0, rv, code_epoch, checkpoint).retrying(age, retries),
         ));
         process.txn = Some(id);
+        // ADR-020 I.1: the retried attempt's context is in the family of the transaction's age.
+        process.authority.enter_transaction(age);
         // Step 4.
         heap.begin_attempt(heap.worker(), id);
         // Step 5: a hold parks before the body; the frame, in `Body` again, re-arrives when it is

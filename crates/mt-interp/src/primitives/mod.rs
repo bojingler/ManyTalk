@@ -66,6 +66,9 @@ pub use ownership::{
 /// the ownership primitives and registered by `mt-facilities`: declared by slice M5.0, filled by
 /// WS-A9.4 (§4.14.5: creation with its manager, the manager's control).
 pub use ownership::{shared_region_control, shared_region_create};
+/// The marks a grant's acceptance sets on the `SharedStorage` it covers, in its ordinary or its
+/// transaction-local form (ADR-018 B.5; ADR-020 I.3), shared with `plans`' installation.
+pub(crate) use ownership::set_storage_marks;
 
 /// The activation of a one-shot callable for a process other than the running one, which
 /// structured execution shares with `childCreate` (ADR-018 E.3, F.3).

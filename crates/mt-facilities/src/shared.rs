@@ -286,9 +286,12 @@ fn read_in<M: transactions::Mode>(
 }
 
 /// The write of `value` into cell `i` of `storage`, which the grants admit: the holder of an
-/// exclusive grant writes its `Granted` cell in place after the mode's owned-write hook (an
-/// owner-only cell for it, ADR-019 C.2; its orec stays `Granted` until the return releases the
-/// versions, ADR-018 B.5), anyone else through the mode's shared write. Answers `value`.
+/// ordinary exclusive grant writes its `Granted` cell in place after the mode's owned-write hook
+/// (an owner-only cell for it, ADR-019 C.2; its orec stays `Granted` until the return releases
+/// the versions, ADR-018 B.5), anyone else through the mode's shared write — the holder of a
+/// transaction-local exclusive grant too, whose cells keep their `Unlocked` orecs (ADR-020 I.3:
+/// lent storage keeps its class), so its write goes to its redo buffer until the outer commit.
+/// Answers `value`.
 fn write_in<M: transactions::Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -298,7 +301,7 @@ fn write_in<M: transactions::Mode>(
     value: Oop,
 ) -> Out {
     let cell = Location::Cell { storage, index: i };
-    if cells::has_grants(heap, storage) {
+    if cells::has_grants(heap, storage) && cells::cell_granted(heap, storage, i) {
         let logged = M::access(&mut process.attempt).write_owned(&interp.authority, heap, cell);
         if let Err(fault) = logged {
             return mode_failed(interp, heap, process, fault);
@@ -346,10 +349,14 @@ const SUSPENDED: &str = "a borrow of the shared storage suspends this access";
 /// holder of a read-only sub-lease of it to read; read-only grants admit every reader and no
 /// writer) signals `AccessSuspended` before any cell is touched (§4.14.2 "Suspended access"; I.1:
 /// the reference's authority is present), which every `OwnershipError` handler receives
-/// (F-34.3-215); another attempt's transaction-local grant alone retries the attempt, which waits
-/// at its retry point for the grant's return (`RetryWait::Lease`; §4.16.6 option 3, "ordinary
-/// internal conflict handling"; slice WS-A9.3) — never a refusal. Otherwise the attempt's read or
-/// write. One load of `STATE` while nothing is lent.
+/// (F-34.3-215); another transaction's transaction-local grant alone retries the attempt, which
+/// waits at its retry point for the grant's return (`RetryWait::Lease`; §4.16.6 option 3,
+/// "ordinary internal conflict handling"; slice WS-A9.3; ADR-020 I.4) — never a refusal; a grant
+/// of the attempt's own transaction alone signals `OwnershipError` (ADR-020 I.1, §20.13: within
+/// the transaction the accepted plan rules). Otherwise the attempt's read or write — a holder's
+/// of a transaction-local exclusive grant through TL2 (I.3). The verdict goes into the attempt's
+/// witness when it is a closed child's (ADR-020 D.3: "every `SharedStorage` verdict"). One load
+/// of `STATE` while nothing is lent.
 fn ordinary_in_attempt<M: transactions::Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -359,12 +366,12 @@ fn ordinary_in_attempt<M: transactions::Mode>(
     op: Access,
 ) -> Out {
     if cells::has_grants(heap, storage) {
-        let verdict = interp
+        let decided = interp
             .authority
             .read()
-            .shared_verdict(&process.authority, storage, op)
-            .verdict;
-        match verdict {
+            .shared_verdict(&process.authority, storage, op);
+        record_shared_verdict(process, storage, op, decided);
+        match decided.verdict {
             SharedVerdict::Admitted => {}
             SharedVerdict::Suspended => {
                 return signal_well_known(
@@ -380,9 +387,51 @@ fn ordinary_in_attempt<M: transactions::Mode>(
                 let retry = interp.retry_attempt(heap, process, RetryWait::Lease { lease });
                 return Ok(PrimResult::Control(retry));
             }
+            SharedVerdict::Family(_) => {
+                return signal_well_known(interp, heap, process, call, w::OWNERSHIP_ERROR, FAMILY);
+            }
         }
     }
     perform::<M>(interp, heap, process, call, (storage, i), op)
+}
+
+/// The text of the `OwnershipError` of an access a grant of the accessor's own transaction
+/// excludes (ADR-020 I.1).
+const FAMILY: &str = "a transaction-local grant of the same transaction excludes this access: within a transaction the accepted plan rules (§20.13)";
+
+/// Records a `SharedStorage` verdict in the witness of the attempt `process` runs, when it is a
+/// closed child's (ADR-020 D.3; `mt_interp::local_grants::record_verdict`): the storage, the
+/// operation, the verdict and its decider.
+fn record_shared_verdict(
+    process: &mut Process,
+    storage: Oop,
+    op: Access,
+    decided: mt_authority::tm::Decided<SharedVerdict>,
+) {
+    use mt_authority::tm::{VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
+    if process.attempt.is_none() {
+        return;
+    }
+    let verdict = match decided.verdict {
+        SharedVerdict::Admitted => VerdictOutcome::Admitted,
+        SharedVerdict::Suspended => VerdictOutcome::Fault(mt_authority::AccessFault::Suspended),
+        SharedVerdict::Coordinate(lease) => {
+            VerdictOutcome::Fault(mt_authority::AccessFault::Coordinate(lease))
+        }
+        SharedVerdict::Family(_) => VerdictOutcome::Fault(mt_authority::AccessFault::Ownership),
+    };
+    mt_interp::local_grants::record_verdict_of(
+        process,
+        VerdictEntry {
+            subject: VerdictSubject::Storage(storage),
+            op: match op {
+                Access::Read => VerdictOp::Read,
+                Access::Write => VerdictOp::Write,
+            },
+            verdict,
+            decider: decided.decider,
+        },
+    );
 }
 
 /// The access an admitted `at:` or `at:put:` performs when it never queued: the mode's read, or
@@ -515,6 +564,9 @@ enum Decision {
     /// independent reason even after a wait for a transaction-local grant ("Revalidation after
     /// suspension").
     Suspended,
+    /// Only a grant of the accessor's own transaction excludes it: `OwnershipError` (ADR-020
+    /// I.1).
+    Family,
     /// Queued now under this ticket: it parks.
     Enqueued(AccessWaitIdx, u64),
     /// Already queued and suspended, or behind another waiter: it parks again.
@@ -653,6 +705,9 @@ fn access_in<M: transactions::Mode>(
             SharedVerdict::Coordinate(_) => {
                 queue_or_wait(&mut tables, queued, storage, pid, op, true)
             }
+            // ADR-020 I.1: a grant of the accessor's own transaction (a holder outside its
+            // attempt, which no ordinary execution is): `OwnershipError`, never a wait.
+            SharedVerdict::Family(_) => Decision::Family,
         };
         // The storage's `PENDING_EXTERNAL` bit follows its local tickets in the same step (F.3).
         if tables.access_queues().pending_external(storage) {
@@ -665,6 +720,10 @@ fn access_in<M: transactions::Mode>(
         Decision::Suspended => {
             leave_queue(process, queued);
             signal_well_known(interp, heap, process, call, w::ACCESS_SUSPENDED, SUSPENDED)
+        }
+        Decision::Family => {
+            leave_queue(process, queued);
+            signal_well_known(interp, heap, process, call, w::OWNERSHIP_ERROR, FAMILY)
         }
         Decision::PerformQueued => {
             if let Some(out) = arrive(interp, heap, process, call, AWAIT_BEFORE_ACCESS, true) {
@@ -744,7 +803,11 @@ fn queue_or_wait(
 /// waits holding tentative state, nor for an ordinary grant's return, an application event
 /// (§16.6) — and never takes a ticket of the storage's FIFO, so a retried attempt, which may not
 /// repeat this access at all, strands no queue. The grants are only read here: the decision to
-/// wait is the retry point's, taken again under the write lock.
+/// wait is the retry point's, taken again under the write lock. Transaction-local grants follow
+/// the verdicts of ADR-020 I.1 and I.4: another transaction's alone retries the attempt, which
+/// waits for that grant's return (`RetryWait::Lease`) registered with its age in the grant's
+/// pending count (I.5); one of the attempt's own transaction alone is `OwnershipError`. The
+/// verdict goes into the attempt's witness when it is a closed child's (D.3).
 fn await_in_attempt<M: transactions::Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -757,15 +820,25 @@ fn await_in_attempt<M: transactions::Mode>(
         // The ancestry first: the ledger's lock and the tables' never nest.
         let ancestry = interp.ledger.structured_ancestry(Pid(process.pid));
         let scheduled = is_scheduled(interp, process);
-        let suspended = {
+        let (decided, at_once) = {
             let tables = interp.authority.read();
-            match tables.shared_access(&process.authority, storage, op) {
-                Ok(()) => None,
-                Err(_) => Some(
-                    !scheduled
-                        || tables.suspended_by_ancestry(&process.authority, storage, op, &ancestry),
-                ),
+            let decided = tables.shared_verdict(&process.authority, storage, op);
+            let at_once = decided.verdict == SharedVerdict::Suspended
+                && (!scheduled
+                    || tables.suspended_by_ancestry(&process.authority, storage, op, &ancestry));
+            (decided, at_once)
+        };
+        record_shared_verdict(process, storage, op, decided);
+        let suspended = match decided.verdict {
+            SharedVerdict::Admitted => None,
+            SharedVerdict::Coordinate(lease) => {
+                let retry = interp.retry_attempt(heap, process, RetryWait::Lease { lease });
+                return Ok(PrimResult::Control(retry));
             }
+            SharedVerdict::Family(_) => {
+                return signal_well_known(interp, heap, process, call, w::OWNERSHIP_ERROR, FAMILY);
+            }
+            SharedVerdict::Suspended => Some(at_once),
         };
         match suspended {
             None => {}
