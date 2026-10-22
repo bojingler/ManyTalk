@@ -143,12 +143,15 @@ pub struct AuthorityContext {
     /// round has installed a registration or a grant over a shared region since.
     pub sh_epoch: u64,
     /// The transaction the process runs in, by its age (ADR-020 I.1, A.1): set where the mode
-    /// switches — an attempt's entry, exit and rollback, a member's start — and passed by every
-    /// verdict path, so that a transaction-local grant admits its holder and delegates, answers
-    /// `OwnershipError` to the rest of its own transaction and `Coordinate` to an external
-    /// execution. Declared by slice M6.0 and `None` everywhere: the verdict paths still pass `None`
-    /// and take the holder's pid as the family (`Grant::is_external_local`); WS-A10.1 sets it and
-    /// passes it.
+    /// switches — an attempt's entry ([`enter_transaction`](Self::enter_transaction)), its exit
+    /// and rollback ([`leave_transaction`](Self::leave_transaction)), a member's start (WS-F4.1
+    /// calls `enter_transaction` with the transaction's age when it materialises a member) — and
+    /// read by every verdict path, so that a transaction-local grant admits its holder and
+    /// delegates (the lease in their context), answers `OwnershipError` to the rest of its own
+    /// transaction — its *family* — and `Coordinate` to an external execution
+    /// (`crate::Grant::locality`). `None` outside transactions, and at a retry point between two
+    /// attempts. Declared by slice M6.0; set since WS-A10.1. A change needs no cache flush: the
+    /// family classifies refusals only, and the caches hold admissions (ADR-020 D.3).
     pub family: Option<AttemptId>,
 }
 
@@ -273,6 +276,23 @@ impl AuthorityContext {
         !self.alloc_stack.is_empty()
     }
 
+    /// The process enters the transaction aged `age` (ADR-020 I.1, A.1): an attempt's entry — the
+    /// first attempt's and every retried one's —, and a member's start (WS-F4.1), whose context
+    /// joins its transaction's family. From here every verdict path tells the transaction's own
+    /// transaction-local grants, its family's, from other transactions' (`crate::Grant::locality`).
+    /// No cache is flushed: the family changes no admission (see [`family`](Self::family)).
+    #[inline]
+    pub fn enter_transaction(&mut self, age: AttemptId) {
+        self.family = Some(age);
+    }
+
+    /// The process leaves its transaction (ADR-020 I.1): an attempt's commit, its rollback — for
+    /// a retry the retry point runs outside any attempt —, a member's end.
+    #[inline]
+    pub fn leave_transaction(&mut self) {
+        self.family = None;
+    }
+
     /// Admits `tag` for `op` after a successful slow-path check (a write verdict also admits
     /// reads; a read verdict never admits writes; denials are never admitted).
     #[inline]
@@ -389,9 +409,11 @@ mod tests {
     }
 
     #[test]
-    fn no_context_is_in_a_family_before_ws_a10_1() {
-        // ADR-020 I.1 (slice M6.0): the field is declared and `None` for every constructor; the
-        // verdict paths take the holder's pid as the family until WS-A10.1 sets and passes it.
+    fn a_context_joins_its_transactions_family_where_the_mode_switches() {
+        // ADR-020 I.1 (slice M6.0 declared the field, WS-A10.1 sets it): every constructor starts
+        // outside any transaction; an attempt's entry (and a member's start) enters the family of
+        // the transaction's age, its commit or rollback leaves it, and neither touches the caches,
+        // which hold admissions the family does not change.
         let turn = AuthorityContext::for_turn(8, RegionId(2), SubdivisionId(4), ActorId::new(5, 1));
         for c in [
             AuthorityContext::new(7, RegionId(1), SubdivisionId(3)),
@@ -400,6 +422,14 @@ mod tests {
         ] {
             assert_eq!(c.family, None);
         }
+        let mut c = AuthorityContext::new(7, RegionId(1), SubdivisionId(3));
+        c.admit(Tag(3), Access::Write);
+        c.enter_transaction(AttemptId(40));
+        assert_eq!(c.family, Some(AttemptId(40)));
+        assert!(c.permits(Tag(3), Access::Write), "no flush");
+        c.leave_transaction();
+        assert_eq!(c.family, None);
+        assert!(c.permits(Tag(3), Access::Write), "no flush");
     }
 
     #[test]

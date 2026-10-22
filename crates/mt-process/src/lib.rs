@@ -222,6 +222,20 @@ pub trait AccessExit: Send + Sync + std::fmt::Debug {
     /// retry point (`RetryWait::Lease`) leaves the stack. Its registration in the grant's lease
     /// queue, if any is left, goes; nobody is woken. Idempotent; allocates nothing (§27.6.8).
     fn leave_lease(&self, lease: LeaseIdx, pid: Pid);
+
+    /// The registrations of process `pid` in the pending counts go (ADR-020 I.5; slice
+    /// WS-A10.1): its re-executed operation had its verdict, it was cancelled while it waited, its
+    /// transaction ended (the boundary frame left the stack), or it ended fatally
+    /// ([`Process::pending`]). Each count released from wakes the transactions waiting for it at
+    /// their retry point, and a storage no ordinary waiter waits for any more stops being
+    /// pending external. Idempotent; allocates nothing (§27.6.8).
+    fn leave_pending(&self, pid: Pid);
+
+    /// The wait of process `pid` at its retry point for the pending count of `key`
+    /// (`RetryWait::Pending`; ADR-020 I.5) has ended otherwise than by a release — the
+    /// cancellation the retry point delivers, the fatal end —: its registration among the count's
+    /// waiters, if any is left, goes; nobody is woken. Idempotent; allocates nothing.
+    fn leave_count(&self, key: PendingKey, pid: Pid);
 }
 
 /// Lifecycle state of a process (§8.5: exactly one terminal outcome).
@@ -456,10 +470,16 @@ pub struct Process {
     /// (ADR-019 I.2; [`AccessExit`]): installed by the primitive that first queues an access of
     /// the process, `None` before, and taken by [`leave_access_waits`](Self::leave_access_waits).
     pub access_exit: Option<Arc<dyn AccessExit>>,
-    /// The waiter's registration in a pending count (ADR-020 I.5, A.2): the footprint or storage
-    /// whose count holds the process while its re-executed access has no verdict yet, released
-    /// by that access itself, a cancellation or the process's end; a root while it names a
-    /// storage. Declared by slice M6.0 and always `None`; WS-A10.1 registers.
+    /// The waiter's registration in a pending count (ADR-020 I.5, A.2; slice WS-A10.1): the
+    /// footprint or storage whose count holds the process — the latest it registered in —, set
+    /// when the process waits for a transaction-local grant's return: an ordinary execution
+    /// parked at a `ReExecute` frame or a primitive's `Resend` frame, its registration released by
+    /// the re-executed operation itself once it has its verdict, a cancellation or the process's
+    /// end; a transaction at its retry point (`RetryWait::Lease`), registered with its age and
+    /// released when the transaction ends — its boundary frame leaves the stack — or the process
+    /// does. The tables keep the registrations ([`AccessExit::leave_pending`] releases every one of
+    /// the process's); a local ticket of a storage's FIFO registers with its ticket instead. A root
+    /// while it names a storage.
     pub pending: Option<PendingKey>,
     generation: u64,
 }
@@ -660,8 +680,19 @@ impl Process {
     /// mandatory cleanup), passes a queued waiting access's turn on (ADR-019 I.2: its ticket
     /// leaves the queue through [`access_exit`](Self::access_exit), the next head woken), and
     /// leaves the registration of a transaction's boundary frame that waits at its retry point
-    /// for the grants over a storage (I.3, [`AccessExit::leave_retry`]).
+    /// for the grants over a storage (I.3, [`AccessExit::leave_retry`]), a grant's return (F.3)
+    /// or a pending count (ADR-020 I.5, [`AccessExit::leave_count`]). A transaction's boundary
+    /// frame leaves the stack when the transaction ends — committed, aborted, cancelled, ended
+    /// fatally —, which releases the transaction's registrations in the pending counts
+    /// ([`pending`](Self::pending), [`AccessExit::leave_pending`]; I.5: "or when the transaction
+    /// ends").
     pub fn run_drop_hook(&mut self, frame: &Frame) {
+        if let FrameKind::Native(NativeKind::AtomicBoundary { .. }) = frame.kind
+            && self.pending.take().is_some()
+            && let Some(exit) = &self.access_exit
+        {
+            exit.leave_pending(Pid(self.pid));
+        }
         if let FrameKind::Native(kind) = frame.kind {
             match kind {
                 NativeKind::UnwindContinue(_)
@@ -683,11 +714,7 @@ impl Process {
                 NativeKind::AtomicBoundary {
                     phase:
                         AtomicPhase::Retry {
-                            wait:
-                                RetryWait::Grants { storage, .. }
-                                | RetryWait::Pending {
-                                    key: PendingKey::Storage(storage),
-                                },
+                            wait: RetryWait::Grants { storage, .. },
                             ..
                         },
                 } => {
@@ -695,9 +722,20 @@ impl Process {
                         exit.leave_retry(storage, Pid(self.pid));
                     }
                 }
+                // ADR-020 I.5 (WS-A10.1): a transaction's wait for a pending count ends.
+                NativeKind::AtomicBoundary {
+                    phase:
+                        AtomicPhase::Retry {
+                            wait: RetryWait::Pending { key },
+                            ..
+                        },
+                } => {
+                    if let Some(exit) = &self.access_exit {
+                        exit.leave_count(key, Pid(self.pid));
+                    }
+                }
                 // ADR-019 F.3 (WS-A9.3): a wait for a transaction-local grant's return ends. A
-                // turn's wait (ADR-020 J.3) and a footprint's pending count (I.5) hold no
-                // registration before their streams.
+                // turn's wait (ADR-020 J.3) holds no registration before WS-F4.2.
                 NativeKind::ReExecute {
                     wait: ReExecuteWait::Lease(lease),
                 }
@@ -722,12 +760,17 @@ impl Process {
     /// every [`NativeKind::AccessWait`] frame left on the stack — each ticket leaves its queue,
     /// the turn passing on — and of a boundary frame waiting at its retry point for grants (I.3:
     /// its registration leaves) — or for a transaction-local grant (F.3: a `ReExecute` frame, a
-    /// boundary frame's lease or pending wait) —, and forgets [`access_exit`](Self::access_exit),
-    /// so frames dropped later call nothing again. The frames themselves stay. Allocates nothing.
+    /// boundary frame's lease wait) or a pending count (ADR-020 I.5) —, releases the process's
+    /// registrations in the pending counts ([`pending`](Self::pending): the process ends), and
+    /// forgets [`access_exit`](Self::access_exit), so frames dropped later call nothing again.
+    /// The frames themselves stay. Allocates nothing.
     pub fn leave_access_waits(&mut self) {
         let Some(exit) = self.access_exit.take() else {
             return;
         };
+        if self.pending.take().is_some() {
+            exit.leave_pending(Pid(self.pid));
+        }
         for frame in self.frames.iter().rev() {
             match frame.kind {
                 FrameKind::Native(NativeKind::AccessWait { queue, ticket }) => {
@@ -736,14 +779,17 @@ impl Process {
                 FrameKind::Native(NativeKind::AtomicBoundary {
                     phase:
                         AtomicPhase::Retry {
-                            wait:
-                                RetryWait::Grants { storage, .. }
-                                | RetryWait::Pending {
-                                    key: PendingKey::Storage(storage),
-                                },
+                            wait: RetryWait::Grants { storage, .. },
                             ..
                         },
                 }) => exit.leave_retry(storage, Pid(self.pid)),
+                FrameKind::Native(NativeKind::AtomicBoundary {
+                    phase:
+                        AtomicPhase::Retry {
+                            wait: RetryWait::Pending { key },
+                            ..
+                        },
+                }) => exit.leave_count(key, Pid(self.pid)),
                 FrameKind::Native(
                     NativeKind::ReExecute {
                         wait: ReExecuteWait::Lease(lease),
@@ -1445,13 +1491,16 @@ mod tests {
         assert_eq!(p.cancel.mask_depth, 0);
     }
 
-    /// An [`AccessExit`] that records the tickets, the retry waits and the lease waits that left
-    /// (its capacity reserved, so that recording allocates nothing inside a zone).
+    /// An [`AccessExit`] that records the tickets, the retry waits, the lease waits, the pending
+    /// registrations and the count waits that left (its capacity reserved, so that recording
+    /// allocates nothing inside a zone).
     #[derive(Debug)]
     struct Recorded(
         std::sync::Mutex<Vec<(AccessWaitIdx, u64)>>,
         std::sync::Mutex<Vec<(Oop, Pid)>>,
         std::sync::Mutex<Vec<(LeaseIdx, Pid)>>,
+        std::sync::Mutex<Vec<Pid>>,
+        std::sync::Mutex<Vec<(PendingKey, Pid)>>,
     );
 
     impl Default for Recorded {
@@ -1460,11 +1509,15 @@ mod tests {
                 std::sync::Mutex::new(Vec::with_capacity(8)),
                 std::sync::Mutex::new(Vec::with_capacity(8)),
                 std::sync::Mutex::new(Vec::with_capacity(8)),
+                std::sync::Mutex::new(Vec::with_capacity(8)),
+                std::sync::Mutex::new(Vec::with_capacity(8)),
             );
             // A pthread mutex is boxed at its first lock: lock it once outside every zone.
             drop(recorded.0.lock());
             drop(recorded.1.lock());
             drop(recorded.2.lock());
+            drop(recorded.3.lock());
+            drop(recorded.4.lock());
             recorded
         }
     }
@@ -1480,6 +1533,14 @@ mod tests {
 
         fn leave_lease(&self, lease: LeaseIdx, pid: Pid) {
             self.2.lock().unwrap().push((lease, pid));
+        }
+
+        fn leave_pending(&self, pid: Pid) {
+            self.3.lock().unwrap().push(pid);
+        }
+
+        fn leave_count(&self, key: PendingKey, pid: Pid) {
+            self.4.lock().unwrap().push((key, pid));
         }
     }
 
@@ -1547,11 +1608,69 @@ mod tests {
             "each lease wait once: popped, unwound, and the one the fatal end left"
         );
         assert_eq!(
-            *recorded.1.lock().unwrap(),
-            [(int(9), Pid(1))],
-            "the pending wait, at the fatal end"
+            *recorded.4.lock().unwrap(),
+            [(PendingKey::Storage(int(9)), Pid(1))],
+            "the count wait (ADR-020 I.5), at the fatal end"
         );
+        assert!(recorded.1.lock().unwrap().is_empty(), "no grants wait");
         assert!(recorded.0.lock().unwrap().is_empty(), "no ticket");
+    }
+
+    #[test]
+    fn a_pending_registration_goes_when_the_transaction_or_the_process_ends() {
+        // ADR-020 I.5 (WS-A10.1): a transaction's registration in a pending count is released when
+        // the transaction ends — its boundary frame leaves the stack, whatever its phase, popped or
+        // dropped by an unwind — and a process's at its fatal end; a count wait at the retry point
+        // leaves with its frame. Each once, allocation-free; a frame of another kind releases
+        // nothing.
+        let key = PendingKey::Footprint(mt_authority::FootprintId(4));
+        let recorded = Arc::new(Recorded::default());
+        let mut p = process();
+        p.access_exit = Some(recorded.clone());
+        p.pending = Some(key);
+        p.push_native_fresh(NativeKind::FaultScope, Marker::RuntimeCleanup, int(1));
+        p.pop_frame();
+        assert_eq!(p.pending, Some(key), "another frame releases nothing");
+        p.push_native_fresh(
+            NativeKind::AtomicBoundary {
+                phase: AtomicPhase::Retry {
+                    wait: RetryWait::Pending { key },
+                    age: AttemptId(3),
+                    retries: 1,
+                    yields: Some(0),
+                },
+            },
+            Marker::None,
+            int(1),
+        );
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            p.pop_frame();
+        }
+        assert_eq!(p.pending, None, "the transaction ended");
+        assert_eq!(*recorded.3.lock().unwrap(), [Pid(1)]);
+        assert_eq!(*recorded.4.lock().unwrap(), [(key, Pid(1))]);
+        p.pending = Some(key);
+        p.push_native_fresh(
+            NativeKind::AtomicBoundary {
+                phase: AtomicPhase::Body,
+            },
+            Marker::AbortBoundary,
+            int(1),
+        );
+        p.drop_all_frames();
+        assert_eq!(*recorded.3.lock().unwrap(), [Pid(1), Pid(1)], "unwound");
+        p.pending = Some(key);
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            p.leave_access_waits();
+        }
+        assert_eq!(p.pending, None);
+        assert_eq!(
+            *recorded.3.lock().unwrap(),
+            [Pid(1), Pid(1), Pid(1)],
+            "the fatal end"
+        );
     }
 
     #[test]
@@ -1793,13 +1912,13 @@ mod tests {
             "a turn holds no lease"
         );
         assert_eq!(p.cancel.mask_depth, 0);
-        // A footprint's pending count, waited for at a retry point, leaves nothing before WS-A10.1.
+        // A footprint's pending count, waited for at a retry point, leaves no retry registration:
+        // the boundary frame's drop leaves the count's wait (ADR-020 I.5; slice WS-A10.1).
+        let key = PendingKey::Footprint(mt_authority::FootprintId(4));
         p.push_native_fresh(
             NativeKind::AtomicBoundary {
                 phase: AtomicPhase::Retry {
-                    wait: RetryWait::Pending {
-                        key: PendingKey::Footprint(mt_authority::FootprintId(4)),
-                    },
+                    wait: RetryWait::Pending { key },
                     age: AttemptId(3),
                     retries: 1,
                     yields: Some(0),
@@ -1810,6 +1929,7 @@ mod tests {
         );
         p.drop_all_frames();
         assert!(recorded.1.lock().unwrap().is_empty());
+        assert_eq!(*recorded.4.lock().unwrap(), [(key, Pid(p.pid))]);
     }
 
     #[test]

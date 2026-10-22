@@ -3852,10 +3852,10 @@ pub fn prim_array_as_read_only_copy(
     if !receiver.is_reference() || !interp.is_instance_of_well_known(heap, receiver, w::ARRAY) {
         return Ok(PrimResult::Fail);
     }
-    if let Err(f) = mt_authority::resolve_object(
-        &interp.authority,
-        &mut process.authority,
+    if let Err(f) = crate::local_grants::resolve_object_of(
+        interp,
         heap,
+        process,
         receiver,
         mt_authority::Access::Read,
     ) {

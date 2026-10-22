@@ -278,13 +278,22 @@ impl Interpreter {
                     if let Some(next) = self.ledger.release_sender(mt_core::Pid(process.pid)) {
                         self.sched.wake(next);
                     }
+                    // ADR-020 I.5: a cancelled waiter's pending registration goes with its wait.
+                    self.release_pending(process);
                     return step;
                 }
                 if process.pop_frame().is_none() {
                     return Step::Error(VmError::NotRunnable);
                 }
                 let lookup = (!lookup_class.is_null()).then_some(lookup_class);
-                self.send_in::<M>(heap, process, selector, arity as usize, lookup)
+                // ADR-020 I.5: a re-issued operation that waited registered in a pending count
+                // releases its registration once it has its verdict (`local_grants`); any other
+                // re-issues its send as before.
+                if process.pending.is_some() {
+                    self.reissue::<M>(heap, process, selector, arity as usize, lookup)
+                } else {
+                    self.send_in::<M>(heap, process, selector, arity as usize, lookup)
+                }
             }
             NativeKind::FaultScope => {
                 // The block of `faultInject` completed: the drop hook removes the governor; the
@@ -321,7 +330,7 @@ impl Interpreter {
             // ADR-019 A.4, F.3 (WS-A9.3): a bytecode access parked on a transaction-local grant:
             // the safepoint, then the instruction below executes again. (ADR-020 J.3's turn wait
             // re-executes the same way once WS-F4.2 enters it.)
-            NativeKind::ReExecute { .. } => self.step_re_execute(heap, process, index),
+            NativeKind::ReExecute { .. } => self.step_re_execute::<M>(heap, process, index),
             // ADR-020 B.2, G (WS-T3.1): an `atomicNested:` layer's boundary frame — its block
             // returned, a hold at `#nestedEntered` released, or the layer's exit: the merge or the
             // discard (`mt_interp::transactions`).
@@ -513,10 +522,10 @@ impl Interpreter {
         if records_context {
             // A store under a lease would put the signalling Context into the destination's
             // graph, which no store under a lease admits (ADR-018 B.4 step 5).
-            let resolution = mt_authority::resolve_object(
-                &self.authority,
-                &mut process.authority,
+            let resolution = crate::local_grants::resolve_object_of(
+                self,
                 heap,
+                process,
                 exception,
                 mt_authority::Access::Write,
             );

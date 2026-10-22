@@ -4113,3 +4113,18 @@ in `Process.reserved_failure` as before, and `reconstruct` takes the one it spen
 clearing the field when it was spent —; and, built, the chunk list per label, the relabel stamp and
 the nested first chunk (A.5). C.2's two predicates and the quota coalescing are WS-T3.1's, which
 opens the first layer.
+
+*Built in slice WS-A10.1 (2026-10-22; ADR-020 "Implementation notes (WS-A10.1)"):* **F.3**'s "as
+built" changes in four places. First, a grant's class carries its transaction's age and a context
+its transaction's family, so the harness's holder, its lease absent from its context, meets its
+own grant with the family's `OwnershipError` instead of an ordinary suspension. **I.1**'s rule is
+unchanged: `AccessSuspended` stays the class of authority an ordinary grant suspends. Second, the
+region flag and the storage's queue state are replaced as the fairness by the pending count per
+footprint, which outlives the return and is released by the re-executed access; `PENDING_EXTERNAL`
+mirrors a storage's ordinary registrations. Third, an attempt that meets another transaction's
+grant still retries and never dooms the holder, but registers with its age and so holds back
+younger transactions' establishments; it is released when its transaction ends. Fourth,
+`establish_local_grant` advances the shared epoch over a shared region's footprint. **D.6**: a
+transaction-local exclusive grant over a storage marks no orec `Granted`. **D.3**: a closed child's
+record records its verdict entries, which only the harness's member records exercise until
+WS-F4.1.

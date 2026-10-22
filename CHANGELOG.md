@@ -11,6 +11,28 @@ once 0.1.0 is cut at milestone M7.
 - Slice WS-T3.1 (2026-10-22): `Transaction atomicNested:` inside a transaction (ADR-020 B.2, G):
   a layer merged on every valid exit and discarded, its failure reconstructed in the enclosing
   transaction; F-34.3-219 to 223 run, 222's placement leg waiting for WS-X2.1.
+- Slice WS-A10.1 (2026-10-22): transaction-local grants that know their family (ADR-020 I.1, I.3,
+  I.5, I.7, D.3) — a grant belongs to its transaction's age and a context to its transaction's
+  family, so the holder and its delegates are admitted, a sibling meets `OwnershipError` and an
+  external execution coordinates; every verdict answers its decider in D.3's order and a closed
+  child's record records its verdicts in its witness (the barrier's slow path and the primitives'
+  resolution through the attempt's mode, `SharedStorage` verdicts, the plan checks, a store's
+  boundary check), the cache-hit path unchanged; a transaction-local exclusive grant over a storage
+  leaves its orecs `Unlocked`, its holder writing through TL2; a pending count per footprint,
+  registered with the waiter and in age order for doomed transactions, replaces WS-A9.3's fairness
+  flags; and a grant over a shared region's footprint advances the shared epoch.
+- Slice WS-T4.1, part 2 (2026-10-22): the family TM of ADR-020 C, D.1–D.4 and F.6 in
+  `mt_authority::tm` — the parent's view frozen into its family with atomic oop words
+  (`FrozenRedo`, `FrozenReads`), a member's reads through it (`Tx::with_view` over `FamilyTm`,
+  which `TxFamily` implements) in C.3's order, with extensions that revalidate the family's retained
+  reads (a stale one dooms the transaction, `Conflict::Doomed`) and a head that raises the family's
+  `rv`, the acceptor's family extension and validation (`validate_contribution`; `verdicts_hold` for
+  D.2's item 3), the establishment into the delta and the deduplicated retained reads
+  (`Delta::establish`, `RetainedReads`), the fold, which writes D in place where the parent owns the
+  object (`Tx::fold`), and F.6's bounds, every read set growing with `try_reserve`
+  (`Conflict::Exhausted`); `mt-conformance/tests/tx_families.rs`, the family harness at the tm
+  level, with R.4's exit tests `members_never_see_an_inconsistent_view` and
+  `readers_never_see_a_family_in_part`.
 - WS-D6, round 1 (2026-10-22): the stage-6 plan (`conformance/stage6-plan.toml`, 51 rows, J.5's
   nine flagged `m6b`) and a test for every stage-6 row and every M6 leg of a stage-5 row, written
   as the specification demands and skipping with `needs <slices> (ADR-020 S)` until those slices

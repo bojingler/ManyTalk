@@ -34,14 +34,14 @@
 use mt_authority::shared as cells;
 use mt_authority::{
     AccessFault, AuthorityContext, Coverage, FootprintId, FootprintKind, GrantRefusal,
-    GrantRequest, Principal, RegionId, RetryWaiters, Selection, SubdivisionId, resolve_object,
+    GrantRequest, Principal, RegionId, RetryWaiters, Selection, SubdivisionId,
 };
 use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes};
 use mt_core::{
     AllocationClass, Branch, FaultOperation, InjectionPoint, LeaseIdx, NoAllocZone, Oop, Pid, Tag,
 };
-use mt_heap::{AllocRequest, Heap};
-use mt_ledger::{Holder, Issuer, LeaseInit, Reservation, ReturnStep};
+use mt_heap::{AllocRequest, Heap, SharedHeap};
+use mt_ledger::{GrantClass, Holder, Issuer, LeaseInit, LeaseKind, Reservation, ReturnStep};
 use mt_process::{FaultCompletion, Process, WaitReason};
 
 use super::objects::{indexed_size, instance_size};
@@ -52,6 +52,35 @@ use crate::placeholders::{
 };
 use crate::runtime::{rt_int, rt_set_slot, rt_slot, small};
 use crate::{Interpreter, VmError};
+
+/// Sets the marks of the `SharedStorage` whose cells the installed grant of `request` covers
+/// (ADR-018 B.5; ADR-020 I.3), in the acceptance's world stop and under the tables' write lock that
+/// installed it, before any `shared*` primitive can run: an ordinary exclusive grant sets
+/// `EXCLUSIVE_ACTIVE` and `Granted` orecs, the version its return resumes from saved; a
+/// transaction-local exclusive grant sets `EXCLUSIVE_ACTIVE` alone and leaves the orecs
+/// `Unlocked` — its holder's writes stay in its redo buffer until the outer commit, its reads are
+/// recorded TL2 reads, and every access path checks the verdict before it touches an orec —; a
+/// read-only grant counts itself. Nothing for any other coverage.
+pub(crate) fn set_storage_marks(
+    tables: &mut mt_authority::AuthorityTables,
+    heap: &SharedHeap,
+    request: &GrantRequest,
+    lease: LeaseIdx,
+) {
+    let Coverage::SharedCells { storage } = request.coverage else {
+        return;
+    };
+    match (request.kind, request.class) {
+        (LeaseKind::Exclusive, GrantClass::Ordinary) => {
+            let saved = cells::grant_exclusive(heap, storage, lease.slot);
+            tables.set_saved_version(lease, saved);
+        }
+        (LeaseKind::Exclusive, GrantClass::TransactionLocal(_)) => {
+            cells::grant_exclusive_local(heap, storage);
+        }
+        _ => cells::grant_read_only(heap, storage),
+    }
+}
 
 type Out = Result<PrimResult, VmError>;
 
@@ -463,7 +492,7 @@ pub(super) fn lent_storage_conflict(
     let hash = heap.ident_hash(target);
     let (lent, entitled) = {
         let tables = interp.authority.read();
-        let lent = tables.storage_lent_by(tag, target, hash, Some(process.pid));
+        let lent = tables.storage_lent_by(tag, target, hash, Some(&process.authority));
         let owner = tables
             .region_of_tag(tag)
             .is_some_and(|r| tables.manages(&process.authority, r));
@@ -476,6 +505,10 @@ pub(super) fn lent_storage_conflict(
         mt_authority::Lent::No => return None,
         mt_authority::Lent::Local(lease) if entitled => {
             return Some(interp.park_on_local_grant(heap, process, lease));
+        }
+        // ADR-020 I.1: within its transaction the accepted plan rules — `OwnershipError`.
+        mt_authority::Lent::Family(_) => {
+            return Some(fault(interp, heap, process, call, AccessFault::Ownership));
         }
         mt_authority::Lent::Local(_) | mt_authority::Lent::Ordinary => {}
     }
@@ -1033,9 +1066,16 @@ pub fn region_unregister(
     let lent = interp
         .authority
         .read()
-        .footprint_lent_by(id, Some(process.pid));
-    if let mt_authority::Lent::Local(lease) = lent {
-        return Ok(interp.park_on_local_grant(heap, process, lease));
+        .footprint_lent_by(id, Some(&process.authority));
+    match lent {
+        mt_authority::Lent::Local(lease) => {
+            return Ok(interp.park_on_local_grant(heap, process, lease));
+        }
+        // ADR-020 I.1: within its transaction the accepted plan rules — `OwnershipError`.
+        mt_authority::Lent::Family(_) => {
+            return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
+        }
+        mt_authority::Lent::No | mt_authority::Lent::Ordinary => {}
     }
     match interp.authority.unregister(&process.authority, id) {
         Ok(()) => Ok(PrimResult::Return(control)),
@@ -1265,10 +1305,10 @@ pub fn basic_resize(
         return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
     }
     if tag.0 != IMAGE_SHARED_TAG
-        && let Err(f) = resolve_object(
-            &interp.authority,
-            &mut process.authority,
+        && let Err(f) = crate::local_grants::resolve_object_of(
+            interp,
             heap,
+            process,
             receiver,
             mt_authority::Access::Write,
         )
@@ -1575,15 +1615,7 @@ impl Interpreter {
         let installed = tables.install_grants(issuer, requests, leases);
         if installed.is_ok() {
             for (request, &lease) in requests.iter().zip(leases) {
-                let Coverage::SharedCells { storage } = request.coverage else {
-                    continue;
-                };
-                if request.kind == mt_ledger::LeaseKind::Exclusive {
-                    let saved = cells::grant_exclusive(heap, storage, lease.slot);
-                    tables.set_saved_version(lease, saved);
-                } else {
-                    cells::grant_read_only(heap, storage);
-                }
+                set_storage_marks(&mut tables, heap, request, lease);
             }
         }
         installed
@@ -1713,15 +1745,21 @@ impl Interpreter {
                 Some(grant) => match grant.coverage {
                     Coverage::SharedCells { storage } => {
                         // The marks go in the step that removes the grant: no access is admitted
-                        // between the two (see the documentation above).
-                        if grant.kind == mt_ledger::LeaseKind::Exclusive {
-                            cells::return_exclusive(
-                                &self.shared_heap,
-                                storage,
-                                grant.saved_version,
-                            );
-                        } else {
-                            cells::return_read_only(&self.shared_heap, storage);
+                        // between the two (see the documentation above). A transaction-local
+                        // exclusive grant wrote nothing in place: its mark clears without a
+                        // version change (ADR-020 I.3).
+                        match (grant.kind, grant.class) {
+                            (mt_ledger::LeaseKind::Exclusive, GrantClass::Ordinary) => {
+                                cells::return_exclusive(
+                                    &self.shared_heap,
+                                    storage,
+                                    grant.saved_version,
+                                );
+                            }
+                            (mt_ledger::LeaseKind::Exclusive, GrantClass::TransactionLocal(_)) => {
+                                cells::return_exclusive_local(&self.shared_heap, storage);
+                            }
+                            _ => cells::return_read_only(&self.shared_heap, storage),
                         }
                         (
                             Some(storage),

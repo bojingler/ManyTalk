@@ -131,7 +131,7 @@
 
 use mt_authority::boundary::{self, Mode, Recipient};
 use mt_authority::shared::CellError;
-use mt_authority::{Access, ModeFault, resolve_object};
+use mt_authority::{Access, ModeFault};
 use mt_core::layout::{
     class_object, exception_escape_schema as es, exception_object, failure_description as fd,
     well_known_classes as w,
@@ -1554,14 +1554,8 @@ pub fn prim_encode(
         return fail();
     }
     // The encoder reads by trusted access: the caller must hold read authority itself.
-    if resolve_object(
-        &interp.authority,
-        &mut process.authority,
-        heap,
-        exception,
-        Access::Read,
-    )
-    .is_err()
+    if mt_interp::local_grants::resolve_object_of(interp, heap, process, exception, Access::Read)
+        .is_err()
     {
         return fail();
     }

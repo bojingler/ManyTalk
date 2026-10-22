@@ -1036,11 +1036,25 @@ order and a transaction without layers unchanged, for WS-T3.1 to build on. WS-D6
 and wrote every row's test — 61 SUnit tests, the new packages `Conformance-ClosedChildren` and
 `Conformance-TransactionLocal` among them, and F-34.3-059's Rust companion — each skipping with the
 slices of ADR-020 S it waits for, so that 46 of the 50 live rows are `planned` and every stream
-removes one line per test when it merges. Slice WS-T3.1 (2026-10-22) built `atomicNested:`'s
-layers over that redo — a layer of the attempt with its own label, marks, checkpoint and
-reservation, merged on every valid exit, discarded allocation-free with its failure reconstructed
-in the enclosing attempt, the two ownership predicates and the quota marks of B.2 — and removed the
-skips of F-34.3-219 to 223, which pass under both executors but for 222's placement leg (WS-X2.1).
+removes one line per test when it merges. Slice WS-T4.1's second part (2026-10-22) built the
+family's views and validation — the parent's view frozen into the family, a member's reads through
+it with extensions that revalidate the family's retained reads, the acceptor's family extension and
+validation, the establishment into the delta and the deduplicated, bounded retained reads, and the
+fold —, which `mt-conformance/tests/tx_families.rs` holds to WS-T4.0's model on threads and over 100
+seeded interleavings per layout in release, with no member seeing an inconsistent view and no
+ordinary reader a family in part.
+Slice WS-A10.1 (2026-10-22) made transaction-local grants
+know their family — a sibling meets `OwnershipError`, an external execution coordinates, every
+verdict answers its decider in D.3's order and a closed child's record records it in its witness, a
+storage's exclusive grant leaves its orecs `Unlocked`, and a pending count per footprint, released
+by the re-executed access and ordered by age for doomed transactions, keeps re-grants from starving
+a waiter (ADR-020 I.1, I.3, I.5, I.7, D.3) —, with both executors' suite counts and the cache-hit
+path's cost unchanged; its rows wait for WS-F4.1 and WS-A10.2, which build on it.
+Slice WS-T3.1 (2026-10-22) built `atomicNested:`'s layers over WS-T4.1's layered redo — a layer
+of the attempt with its own label, marks, checkpoint and reservation, merged on every valid exit,
+discarded allocation-free with its failure reconstructed in the enclosing attempt, the two
+ownership predicates and the quota marks of B.2 — and removed the skips of F-34.3-219 to 223, which
+pass under both executors but for 222's placement leg (WS-X2.1).
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 

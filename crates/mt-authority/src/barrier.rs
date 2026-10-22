@@ -55,7 +55,7 @@ use crate::context::{Access, AuthorityContext};
 use crate::grants::{SlotProbe, Verdict};
 use crate::mode::{AccessMode, ModeFault};
 use crate::shared_tables::SharedTables;
-use crate::tm::Location;
+use crate::tm::{Decided, Location, VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
 
 /// A token proving that the caller is a trusted runtime path (a primitive implementation or
 /// the interpreter reading its own structures). Application-level accesses never hold one, so
@@ -247,9 +247,11 @@ enum Admit {
 /// The order (ADR-019 J.3): the reserved tags, region 0's constant test, then the read or write
 /// set; a shared region's tag never enters those two, so its access misses them and reaches
 /// [`dispatch_miss`], which probes the third set, `cache_sh`, before the slow path. An owned
-/// access that hits pays nothing more than before.
+/// access that hits pays nothing more than before. `mode` reaches only the miss path, which hands
+/// it the verdict it takes ([`AccessMode::record_verdict`]; ADR-020 D.3).
 #[inline]
-fn dispatch(
+fn dispatch<M: AccessMode>(
+    mode: &mut M,
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     tag: Tag,
@@ -274,7 +276,7 @@ fn dispatch(
     if ctx.permits(tag, op) {
         return Ok(Admit::Owned);
     }
-    dispatch_miss(tables, ctx, tag, op, at)
+    dispatch_miss(mode, tables, ctx, tag, op, at)
 }
 
 /// The miss path of [`dispatch`] (ADR-019 J.3), out of line so that the owned fast path keeps
@@ -283,7 +285,8 @@ fn dispatch(
 /// shared region is emptied first), one hit —; anything else takes the slow path.
 #[cold]
 #[inline(never)]
-fn dispatch_miss(
+fn dispatch_miss<M: AccessMode>(
+    mode: &mut M,
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     tag: Tag,
@@ -294,7 +297,7 @@ fn dispatch_miss(
     if ctx.permits_shared(tag) {
         return Ok(Admit::Shared);
     }
-    match barrier_miss(tables, ctx, tag, op, at) {
+    match barrier_miss(mode, tables, ctx, tag, op, at) {
         Miss::Retry => Err(Denied::Retry),
         Miss::Proceed => Ok(Admit::Owned),
         Miss::ProceedShared => Ok(Admit::Shared),
@@ -357,24 +360,74 @@ pub fn shared_store_check(
     .map_err(AccessFault::Boundary)
 }
 
+/// The verdict entry of an access the slow path decided (ADR-020 D.3): about the subdivision's tag
+/// for a verdict decided by tag — the ones the caches keep: an owner's, a lease's read, a shared
+/// region's openness —, about the accessed object's slots for one decided per access or refused
+/// (`VerdictSubject::Slots`, the physical slot, or the whole object for a bulk access); the
+/// operation, the verdict — admitted, or the fault — and its decider.
+fn access_entry(
+    tag: Tag,
+    op: Access,
+    at: Option<At<'_>>,
+    decided: Decided<Result<Verdict, AccessFault>>,
+) -> VerdictEntry {
+    let by_tag = matches!(
+        decided.verdict,
+        Ok(Verdict::Owner | Verdict::Shared { cached: true })
+    ) || (op == Access::Read && matches!(decided.verdict, Ok(Verdict::Lease(_))));
+    let subject = match at {
+        Some(at) if !by_tag => slots_of(at),
+        _ => VerdictSubject::Tag(tag),
+    };
+    VerdictEntry {
+        subject,
+        op: match op {
+            Access::Read => VerdictOp::Read,
+            Access::Write => VerdictOp::Write,
+        },
+        verdict: match decided.verdict {
+            Ok(_) => VerdictOutcome::Admitted,
+            Err(fault) => VerdictOutcome::Fault(fault),
+        },
+        decider: decided.decider,
+    }
+}
+
+/// The slots an access touches as a verdict entry's subject (ADR-020 D.3): the physical slot,
+/// or the whole object.
+fn slots_of(at: At<'_>) -> VerdictSubject {
+    let (first, len) = match at.index {
+        Some(index) => (index, 1),
+        None => (0, at.heap.len(at.oop)),
+    };
+    VerdictSubject::Slots {
+        object: at.oop,
+        first: u32::try_from(first).unwrap_or(u32::MAX),
+        len: u32::try_from(len).unwrap_or(u32::MAX),
+    }
+}
+
 /// The slow path: one cold out-of-line call that refills the per-operation set and reports
 /// `Retry`, admits one uncached access (a write under a lease after validating what it stores,
 /// an access to range-granted storage after deciding it per slot), or a self-contained denial.
-/// Kept out of line so the fast path spills nothing.
+/// Kept out of line so the fast path spills nothing. Every verdict it takes — the access's, and
+/// a write's validation under a lease (ADR-018 B.4 step 5) — goes to `mode` with its decider
+/// ([`AccessMode::record_verdict`]; ADR-020 D.3: "the barrier's slow path on a miss, at a
+/// refill and for every verdict it never caches"), which an attempt's mode records in a closed
+/// child's witness and `Plain` ignores.
 #[cold]
 #[inline(never)]
-fn barrier_miss(
+fn barrier_miss<M: AccessMode>(
+    mode: &mut M,
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     tag: Tag,
     op: Access,
     at: Option<At<'_>>,
 ) -> Miss {
-    // The verdict alone: its decider (ADR-020 D.3) is recorded from WS-A10.1.
-    match tables
-        .verdict_at(ctx, tag, op, || at.map(At::probe))
-        .verdict
-    {
+    let decided = tables.verdict_at(ctx, tag, op, || at.map(At::probe));
+    mode.record_verdict(access_entry(tag, op, at, decided));
+    match decided.verdict {
         Ok(Verdict::Owner) => {
             ctx.admit(tag, op);
             Miss::Retry
@@ -394,15 +447,27 @@ fn barrier_miss(
             // B.4 step 5: what a lease installs belongs to the destination's graph.
             if op == Access::Write
                 && let Some(domain) = verdict.lease_domain()
-                && let Some(At {
-                    heap,
-                    value: Some(value),
-                    ..
-                }) = at
-                && let Err(violation) =
-                    boundary::validate_store_into(heap, tables, value, domain, tag).verdict
+                && let Some(
+                    at @ At {
+                        heap,
+                        value: Some(value),
+                        ..
+                    },
+                ) = at
             {
-                return Miss::Fault(AccessFault::Boundary(violation));
+                let checked = boundary::validate_store_into(heap, tables, value, domain, tag);
+                mode.record_verdict(VerdictEntry {
+                    subject: slots_of(at),
+                    op: VerdictOp::Boundary(Recipient::Owner(domain)),
+                    verdict: match checked.verdict {
+                        Ok(()) => VerdictOutcome::Admitted,
+                        Err(violation) => VerdictOutcome::Boundary(violation),
+                    },
+                    decider: checked.decider,
+                });
+                if let Err(violation) = checked.verdict {
+                    return Miss::Fault(AccessFault::Boundary(violation));
+                }
             }
             Miss::Proceed
         }
@@ -417,14 +482,28 @@ fn barrier_miss(
 /// classified as every refusal of the grant table is (ADR-019 I.1: the owner's is
 /// `AccessSuspended`): primitives that hold the object use [`resolve_object`]. A write to a
 /// shared region's object (ADR-019 J.3, J.4), whose stores are validated per reference and made
-/// per slot through the mode, refuses here for the same reason.
+/// per slot through the mode, refuses here for the same reason. In ordinary execution's mode:
+/// [`resolve_in`] hands the verdict of a miss to an attempt's mode (ADR-020 D.3).
 pub fn resolve(
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     tag: Tag,
     op: Access,
 ) -> Result<(), AccessFault> {
-    match dispatch(tables, ctx, tag, op, None) {
+    resolve_in(&mut crate::mode::Plain, tables, ctx, tag, op)
+}
+
+/// [`resolve`] in `mode`, which receives the verdict the slow path takes on a miss
+/// ([`AccessMode::record_verdict`]; ADR-020 D.3): a primitive of a closed child resolves through
+/// its attempt's mode, so its verdicts reach the child's witness.
+pub fn resolve_in<M: AccessMode>(
+    mode: &mut M,
+    tables: &SharedTables,
+    ctx: &mut AuthorityContext,
+    tag: Tag,
+    op: Access,
+) -> Result<(), AccessFault> {
+    match dispatch(mode, tables, ctx, tag, op, None) {
         Ok(_) if op == Access::Write && !ctx.permits(tag, op) && is_dynamic(tag) => {
             Err(AccessFault::Ownership)
         }
@@ -453,8 +532,23 @@ fn is_dynamic(tag: Tag) -> bool {
 /// primitive tells by [`shares`] (the boot process's exceptions take their own path through
 /// `begin_signal`) —, so a primitive that reads or writes the slots of whatever it resolved asks
 /// [`shares`] once per object and goes through the mode when it answers `true` (the audit of
-/// J.3 and C.11).
+/// J.3 and C.11). In ordinary execution's mode: [`resolve_object_in`] hands the verdict of a
+/// miss to an attempt's mode (ADR-020 D.3).
 pub fn resolve_object(
+    tables: &SharedTables,
+    ctx: &mut AuthorityContext,
+    heap: &Heap,
+    oop: Oop,
+    op: Access,
+) -> Result<Resolution, AccessFault> {
+    resolve_object_in(&mut crate::mode::Plain, tables, ctx, heap, oop, op)
+}
+
+/// [`resolve_object`] in `mode`, which receives the verdict the slow path takes on a miss
+/// ([`AccessMode::record_verdict`]; ADR-020 D.3): a primitive of a closed child resolves through
+/// its attempt's mode, so its verdicts reach the child's witness.
+pub fn resolve_object_in<M: AccessMode>(
+    mode: &mut M,
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     heap: &Heap,
@@ -466,7 +560,7 @@ pub fn resolve_object(
     }
     let tag = heap.tag(oop);
     if !is_dynamic(tag) || ctx.permits(tag, op) {
-        return match dispatch(tables, ctx, tag, op, None) {
+        return match dispatch(mode, tables, ctx, tag, op, None) {
             Ok(_) | Err(Denied::Retry) => Ok(Resolution::Plain),
             Err(Denied::Fault(f)) => Err(f),
             Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
@@ -484,9 +578,9 @@ pub fn resolve_object(
         index: None,
         value: None,
     };
-    let verdict = tables
-        .verdict_at(ctx, tag, op, || Some(at.probe()))
-        .verdict?;
+    let decided = tables.verdict_at(ctx, tag, op, || Some(at.probe()));
+    mode.record_verdict(access_entry(tag, op, Some(at), decided));
+    let verdict = decided.verdict?;
     match verdict {
         Verdict::Owner => ctx.admit(tag, op),
         Verdict::Lease(_) if op == Access::Read => ctx.admit(tag, Access::Read),
@@ -576,7 +670,7 @@ pub fn read_slot<M: AccessMode>(
         index: Some(index),
         value: None,
     };
-    match dispatch(tables, ctx, tag, Access::Read, Some(at))? {
+    match dispatch(mode, tables, ctx, tag, Access::Read, Some(at))? {
         Admit::Owned => Ok(heap.slot(oop, index)),
         // Shared storage (`var` class variables, class-side cells, `#globals` instances, a shared
         // region's objects): with `Plain` the versioned read under the slot's stripe, one
@@ -629,7 +723,7 @@ pub fn write_slot<M: AccessMode>(
         object: oop,
         slot: index,
     };
-    match dispatch(tables, ctx, tag, Access::Write, Some(at))? {
+    match dispatch(mode, tables, ctx, tag, Access::Write, Some(at))? {
         Admit::Owned => {
             mode.write_owned(tables, heap, location).map_err(denied)?;
             heap.set_slot(oop, index, value);
@@ -700,7 +794,7 @@ pub fn read_binding<M: AccessMode>(
         index: Some(index),
         value: None,
     };
-    match dispatch(tables, ctx, tag, Access::Read, Some(at))? {
+    match dispatch(mode, tables, ctx, tag, Access::Read, Some(at))? {
         Admit::Owned => Ok(heap.slot(binding, index)),
         // No binding lives in a shared region of ordinary objects; were one to, its `VALUE`
         // would be a striped shared location like any other slot there (ADR-019 J.3).
@@ -878,7 +972,7 @@ pub fn read_byte<M: AccessMode>(
         value: None,
     };
     let tag = heap.tag(oop);
-    match dispatch(tables, ctx, tag, Access::Read, Some(at))? {
+    match dispatch(mode, tables, ctx, tag, Access::Read, Some(at))? {
         Admit::Owned => Ok(heap.byte(oop, index)),
         Admit::Shared => {
             let unit = mode
@@ -913,7 +1007,7 @@ pub fn write_byte<M: AccessMode>(
     };
     let tag = heap.tag(oop);
     let location = Location::byte_unit(oop, index);
-    match dispatch(tables, ctx, tag, Access::Write, Some(at))? {
+    match dispatch(mode, tables, ctx, tag, Access::Write, Some(at))? {
         Admit::Owned => {
             mode.write_owned(tables, heap, location).map_err(denied)?;
             heap.set_byte(oop, index, value);
@@ -954,7 +1048,7 @@ pub fn read_word<M: AccessMode>(
         value: None,
     };
     let tag = heap.tag(oop);
-    match dispatch(tables, ctx, tag, Access::Read, Some(at))? {
+    match dispatch(mode, tables, ctx, tag, Access::Read, Some(at))? {
         Admit::Owned => Ok(heap.word(oop, index)),
         Admit::Shared => {
             let location = Location::Slot {
@@ -994,7 +1088,7 @@ pub fn write_word<M: AccessMode>(
         object: oop,
         slot: index,
     };
-    match dispatch(tables, ctx, tag, Access::Write, Some(at))? {
+    match dispatch(mode, tables, ctx, tag, Access::Write, Some(at))? {
         Admit::Owned => {
             mode.write_owned(tables, heap, location).map_err(denied)?;
             heap.set_word(oop, index, value);
@@ -1028,7 +1122,7 @@ pub fn read_bytes<'h, M: AccessMode>(
         index: None,
         value: None,
     };
-    match dispatch(tables, ctx, heap.tag(oop), Access::Read, Some(at))? {
+    match dispatch(mode, tables, ctx, heap.tag(oop), Access::Read, Some(at))? {
         Admit::Owned => Ok(Cow::Borrowed(heap.bytes(oop))),
         Admit::Shared => shared_bytes(mode, tables, heap, oop)
             .map(Cow::Owned)
@@ -2158,6 +2252,223 @@ mod tests {
             resolve_object(&tables, &mut owner, &heap, lent, Access::Write),
             Ok(Resolution::Plain)
         );
+    }
+
+    /// An access mode that performs every access as [`Plain`] does and records the verdicts the
+    /// barrier's slow path hands it (ADR-020 D.3), as an attempt's mode records a closed child's.
+    #[derive(Default)]
+    struct Recorder {
+        entries: Vec<VerdictEntry>,
+    }
+
+    impl AccessMode for Recorder {
+        fn write_owned(
+            &mut self,
+            tables: &SharedTables,
+            heap: &Heap,
+            location: Location,
+        ) -> Result<(), ModeFault> {
+            Plain.write_owned(tables, heap, location)
+        }
+
+        fn read_shared(
+            &mut self,
+            tables: &SharedTables,
+            heap: &Heap,
+            location: Location,
+        ) -> Result<Oop, ModeFault> {
+            Plain.read_shared(tables, heap, location)
+        }
+
+        fn write_shared(
+            &mut self,
+            tables: &SharedTables,
+            heap: &Heap,
+            location: Location,
+            value: Oop,
+        ) -> Result<(), ModeFault> {
+            Plain.write_shared(tables, heap, location, value)
+        }
+
+        fn read_shared_unit(
+            &mut self,
+            tables: &SharedTables,
+            heap: &Heap,
+            location: Location,
+        ) -> Result<u64, ModeFault> {
+            Plain.read_shared_unit(tables, heap, location)
+        }
+
+        fn write_shared_unit(
+            &mut self,
+            tables: &SharedTables,
+            heap: &Heap,
+            location: Location,
+            mask: u64,
+            bits: u64,
+        ) -> Result<(), ModeFault> {
+            Plain.write_shared_unit(tables, heap, location, mask, bits)
+        }
+
+        fn record_verdict(&mut self, entry: VerdictEntry) {
+            self.entries.push(entry);
+        }
+    }
+
+    #[test]
+    fn the_slow_path_hands_every_verdict_to_the_mode_and_a_hit_none() {
+        // ADR-020 D.3 (slice WS-A10.1): "the barrier's slow path on a miss, at a refill and for
+        // every verdict it never caches" — each with its decider, a negative verdict like a
+        // positive one, the store's validation under a lease as a boundary entry; the fast path
+        // records nothing. A refill's entry names the tag, an uncached or refused verdict the
+        // object's slots.
+        use crate::grants::{Coverage, Delegation, GrantRequest};
+        use crate::tm::Decider;
+        use mt_core::{AttemptId, LeaseIdx, Pid};
+        use mt_ledger::{GrantClass, LeaseKind};
+        let (tables, mut owner, mut child) = world();
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let nil = object(&mut heap, &mut roots, Tag::VALUE, Format::Pointers, 0);
+        heap.set_nil(nil);
+        let region = owner.home.region;
+        let (sub, footprint) = tables
+            .register_subregion(1, owner.home.subdivision)
+            .unwrap();
+        let (other, other_footprint) = tables
+            .register_subregion(1, owner.home.subdivision)
+            .unwrap();
+        let lent = object(&mut heap, &mut roots, sub.tag(), Format::Pointers, 2);
+        let kept = object(&mut heap, &mut roots, owner.home_tag(), Format::Pointers, 1);
+        let private = object(&mut heap, &mut roots, child.home_tag(), Format::Pointers, 1);
+        let excluded = object(&mut heap, &mut roots, other.tag(), Format::Pointers, 1);
+        let request = |kind, class, footprint, coverage, holder| GrantRequest {
+            kind,
+            class,
+            delegation: Delegation::None,
+            footprint,
+            region: Some(region),
+            coverage,
+            holder: Pid(holder),
+            parent: None,
+            manager: false,
+        };
+        let (lease, local) = (LeaseIdx::new(0, 0), LeaseIdx::new(1, 0));
+        let mut requests = vec![
+            request(
+                LeaseKind::Exclusive,
+                GrantClass::Ordinary,
+                footprint,
+                Coverage::Subtree(sub),
+                child.pid,
+            ),
+            request(
+                LeaseKind::Exclusive,
+                GrantClass::TransactionLocal(AttemptId(30)),
+                other_footprint,
+                Coverage::Subtree(other),
+                9,
+            ),
+        ];
+        {
+            let mut t = tables.write();
+            t.reserve_grants(&requests);
+            t.install_grants(&owner, &mut requests, &[lease, local])
+                .unwrap();
+        }
+        child.leases.push(lease);
+        let mut mode = Recorder::default();
+        // A refill: one entry about the tag; the hit that follows records nothing.
+        assert_eq!(
+            read_slot(&mut mode, &tables, &mut owner, &heap, kept, 0),
+            Err(Denied::Retry)
+        );
+        assert_eq!(
+            read_slot(&mut mode, &tables, &mut owner, &heap, kept, 0),
+            Ok(nil)
+        );
+        assert_eq!(
+            mode.entries,
+            [VerdictEntry {
+                subject: VerdictSubject::Tag(owner.home_tag()),
+                op: VerdictOp::Read,
+                verdict: VerdictOutcome::Admitted,
+                decider: Decider::Own,
+            }]
+        );
+        mode.entries.clear();
+        // Refusals: the owner's suspended alias (an ordinary grant: External), a stranger's
+        // missing authority (Own), another transaction's exclusion (External).
+        assert!(read_slot(&mut mode, &tables, &mut owner, &heap, lent, 0).is_err());
+        assert!(read_slot(&mut mode, &tables, &mut child, &heap, kept, 0).is_err());
+        assert_eq!(
+            write_slot(&mut mode, &tables, &mut owner, &heap, excluded, 0, nil),
+            Err(Denied::Wait(local))
+        );
+        let slots = |object| VerdictSubject::Slots {
+            object,
+            first: 0,
+            len: 1,
+        };
+        assert_eq!(
+            mode.entries,
+            [
+                VerdictEntry {
+                    subject: slots(lent),
+                    op: VerdictOp::Read,
+                    verdict: VerdictOutcome::Fault(AccessFault::Suspended),
+                    decider: Decider::External,
+                },
+                VerdictEntry {
+                    subject: slots(kept),
+                    op: VerdictOp::Read,
+                    verdict: VerdictOutcome::Fault(AccessFault::Ownership),
+                    decider: Decider::Own,
+                },
+                VerdictEntry {
+                    subject: slots(excluded),
+                    op: VerdictOp::Write,
+                    verdict: VerdictOutcome::Fault(AccessFault::Coordinate(local)),
+                    decider: Decider::External,
+                },
+            ]
+        );
+        mode.entries.clear();
+        // A write under a lease, never cached: the access's entry and the store's validation, a
+        // boundary entry; a refused store's violation is one too.
+        assert_eq!(
+            write_slot(&mut mode, &tables, &mut child, &heap, lent, 0, kept),
+            Ok(())
+        );
+        assert!(write_slot(&mut mode, &tables, &mut child, &heap, lent, 0, private).is_err());
+        let owner_domain = VerdictOp::Boundary(Recipient::Owner(Domain::Process(1)));
+        assert_eq!(
+            mode.entries
+                .iter()
+                .map(|e| (e.op, e.verdict, e.decider))
+                .collect::<Vec<_>>(),
+            [
+                (VerdictOp::Write, VerdictOutcome::Admitted, Decider::Own),
+                (owner_domain, VerdictOutcome::Admitted, Decider::Own),
+                (VerdictOp::Write, VerdictOutcome::Admitted, Decider::Own),
+                (
+                    owner_domain,
+                    VerdictOutcome::Boundary(Violation::ProcessOwned {
+                        tag: child.home_tag()
+                    }),
+                    Decider::External
+                ),
+            ]
+        );
+        mode.entries.clear();
+        // A primitive's bulk resolution in the mode records its verdict too.
+        child.flush();
+        assert_eq!(
+            resolve_object_in(&mut mode, &tables, &mut child, &heap, lent, Access::Write),
+            Ok(Resolution::ValidateStores(Domain::Process(1)))
+        );
+        assert_eq!(mode.entries.len(), 1);
+        assert_eq!(mode.entries[0].decider, Decider::Own);
     }
 
     #[test]

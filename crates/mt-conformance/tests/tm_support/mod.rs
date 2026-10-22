@@ -534,6 +534,16 @@ impl ExecSession {
         if boot {
             bootstrap(&mut heap, &mut interp);
         }
+        // A debugging aid, read as `manytalk` reads it (docs/development.md):
+        // `MANYTALK_GC_STRESS=N` collects at every N-th allocation of each worker, which turns a
+        // missed root into a prompt failure — the session's own objects included, so a test reads
+        // the oops it checks afresh after every evaluation. Set after the boot phase.
+        if let Some(every) = std::env::var("MANYTALK_GC_STRESS")
+            .ok()
+            .and_then(|n| n.parse::<u32>().ok())
+        {
+            heap.set_gc_stress_every(every);
+        }
         let pool = match executors {
             Executors::Reference(_) => None,
             Executors::Parallel(workers) => {

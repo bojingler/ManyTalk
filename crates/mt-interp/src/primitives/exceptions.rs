@@ -223,10 +223,10 @@ pub fn unhandled_exception(
 ) -> Out {
     let exception = call.receiver(process);
     if exception.is_reference()
-        && let Err(f) = mt_authority::resolve_object(
-            &interp.authority,
-            &mut process.authority,
+        && let Err(f) = crate::local_grants::resolve_object_of(
+            interp,
             heap,
+            process,
             exception,
             mt_authority::Access::Read,
         )
