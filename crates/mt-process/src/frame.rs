@@ -262,8 +262,11 @@ pub enum NativeKind {
     /// [`Marker::AbortBoundary`] while the layer's block runs above it: it merges the layer when
     /// the block returns or a transfer whose target lies below reaches it, and discards it — the
     /// failure exported in the layer's view and reconstructed in the enclosing attempt — when an
-    /// exception crosses. Declared by slice M6.0 and never pushed: `atomicNestedRun` fails into
-    /// its method body until WS-T3.1.
+    /// exception crosses, or a cancellation, which goes on outward. Declared by slice M6.0;
+    /// `atomicNestedRun` pushes it and `mt_interp::transactions` steps it since WS-T3.1. Its
+    /// phase records what reached it, and the layer's presence on the attempt record whether the
+    /// merge or the discard is done, so a hold at `#nestedMerged` or `#nestedRolledBack` resumes
+    /// the frame after it.
     NestedBoundary {
         /// The layer's block runs, or the layer exits.
         phase: NestedPhase,

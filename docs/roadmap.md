@@ -1050,6 +1050,11 @@ storage's exclusive grant leaves its orecs `Unlocked`, and a pending count per f
 by the re-executed access and ordered by age for doomed transactions, keeps re-grants from starving
 a waiter (ADR-020 I.1, I.3, I.5, I.7, D.3) —, with both executors' suite counts and the cache-hit
 path's cost unchanged; its rows wait for WS-F4.1 and WS-A10.2, which build on it.
+Slice WS-T3.1 (2026-10-22) built `atomicNested:`'s layers over WS-T4.1's layered redo — a layer
+of the attempt with its own label, marks, checkpoint and reservation, merged on every valid exit,
+discarded allocation-free with its failure reconstructed in the enclosing attempt, the two
+ownership predicates and the quota marks of B.2 — and removed the skips of F-34.3-219 to 223, which
+pass under both executors but for 222's placement leg (WS-X2.1).
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 

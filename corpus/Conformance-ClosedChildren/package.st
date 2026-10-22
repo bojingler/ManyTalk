@@ -40,5 +40,6 @@ its start until the slices of ADR-020 S's slice table that it names have merged 
 layers (WS-X2.1 too for the reconstruction's placement), WS-F4.1 for the families of M6a's serial
 members (WS-T4.1 too for the witness rows of WS-T4, WS-X2.1 for the member's export), round 2's
 WS-T4.2 and WS-F4.2 for M6b's members run ahead (WS-A10.2 too for F-34.3-078's grant) — and the
-stream that merges the last of them removes the one line."
+stream that merges the last of them removes the one line. WS-T3.1 removed the six lines naming it
+alone: ConformanceNestedTransactionTest runs but F-34.3-222's placement leg (WS-X2.1)."
 Package { #name : #'Conformance-ClosedChildren', #requires : [ #SUnit, #'Kernel-Transactions', #'Kernel-Structured', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Processes' ] }

@@ -161,6 +161,39 @@
 //! point waits for what an attempt that met another attempt's transaction-local grant asks
 //! (`RetryWait::Lease`, `RetryWait::Pending`; `Interpreter::retry_wait_local`).
 //!
+//! # What slice WS-T3.1 builds: `atomicNested:` layers (ADR-020 B.2, G, F.5; §20.14)
+//!
+//! - **The entry** ([`prim_atomic_nested_run`], G.2): outside a transaction `atomicRun`'s entry;
+//!   inside one the layer's reservation (`TxHooks::reserve_failure` with
+//!   [`ReservationSite::NestedEntry`], reusing the spare an enclosing layer or the attempt keeps,
+//!   F.5), a fresh label, the layer's entry checkpoint and marks, a `NativeKind::NestedBoundary {
+//!   Body }` frame marked `Marker::AbortBoundary`, `Process.epoch` the label, the layer pushed on
+//!   the record (`Attempt::push_layer`: the quota's floor, the undo filter cleared) and its label
+//!   opened above the enclosing one (`Heap::begin_nested_attempt`), `#nestedEntered`, the block in
+//!   the attempt's mode. Writes inside the layer: owned ones logged unless the innermost label
+//!   allocated the object (`Attempt::owns_innermost`), the attempt's and the enclosing layers'
+//!   objects written in place but logged (`Attempt::owns`: they bypass the TM), shared ones
+//!   shadowing the enclosing entry (`tx()` builds `Tx::in_layer`).
+//! - **The boundary** (`Interpreter::step_nested_boundary`): the unwinder stops at it and handler
+//!   search ends at it by L.1's rule, as at the attempt's. Every transfer whose target lies below
+//!   merges the layer (G.3: `Heap::commit_attempt(label, Some(enclosing))`,
+//!   `RedoBuffer::fold_above(mark, enclosing mark)`, the layer popped with its checkpoint dropped,
+//!   `#nestedMerged`); a crossing exception is exported, the layer discarded and the
+//!   reconstruction signalled at the send in the enclosing attempt (G.4, `#nestedRolledBack`); a
+//!   cancellation discards the layer and goes on outward (G.5). The discard replays and truncates
+//!   the layer's segment of every log but the read set, credits its quota charges back, restores
+//!   its checkpoint and discards its label, allocation-free inside a `NoAllocZone`.
+//! - **What drops open layers** (B.6's retry, B.7's fatal end): `Interpreter::rollback_attempt`
+//!   detaches and discards their labels with the attempt's, their reservations going with the
+//!   record; `Process.reserved_failure` stays the outer boundary's. The executor attaches the
+//!   attempt's label and every open layer's in order, and detaches them in reverse (B.8 as
+//!   amended). A frame of an enclosing label reified inside a layer keeps its context in that
+//!   label's chunks (`Interpreter::alloc_in_enclosing_label`).
+//! - **As built until WS-X2.1** (S, F.5): the export's recipient is the record's id, the
+//!   reconstruction is allocated outside the attempt (its labels detached for the hook's call),
+//!   and a layer's reservation, allocated outside the attempt, is lent to
+//!   `Process.reserved_failure` for the export's arming only.
+//!
 //! # Staged limitations (refusals before effect)
 //!
 //! - **Runtime stores into shared storage on the program's behalf** ([`REGION_ZERO_OWNED_STORE`]):
@@ -183,10 +216,10 @@ use mt_core::no_alloc::NoAllocZone;
 use mt_core::{AttemptId, Format, Oop};
 use mt_heap::Heap;
 use mt_ledger::MinimalFailure;
-use mt_process::attempt::{EntryCheckpoint, Undone};
+use mt_process::attempt::{ChunkRanges, EntryCheckpoint, UndoEntry, Undone};
 use mt_process::{
-    AtomicPhase, Attempt, ExitTransfer, FaultCompletion, FrameKind, Marker, NativeKind, Pending,
-    Process, RetryWait, Termination, WaitReason,
+    AtomicPhase, Attempt, ExitTransfer, FaultCompletion, FrameKind, Layer, Marker, NativeKind,
+    NestedPhase, Pending, Process, RetryWait, Termination, WaitReason,
 };
 
 use crate::primitives::{PrimCall, PrimResult};
@@ -219,8 +252,8 @@ pub enum ReservationSite {
     /// kept in `Process.reserved_failure`, the outer boundary's.
     Entry,
     /// An `atomicNested:` layer's entry (ADR-020 F.5, G.2): the reservation it secures is kept in
-    /// the layer (`mt_process::attempt::Layer.reserved`). Declared by slice M6.0; WS-T3.1 passes
-    /// it.
+    /// the layer (`mt_process::attempt::Layer.reserved`). Declared by slice M6.0; WS-T3.1's
+    /// entry passes it ([`prim_atomic_nested_run`]).
     NestedEntry,
 }
 
@@ -327,14 +360,20 @@ pub const fn backoff_yields(retries: u32) -> u8 {
 }
 
 /// The TM state of `attempt` for one access or one commit (ADR-019 D.3–D.5; `mt_authority::tm`'s
-/// contract): the record's age, read version, read set and redo buffer, disjoint borrows.
+/// contract): the record's age, read version, read set and redo buffer, disjoint borrows — in the
+/// innermost open `atomicNested:` layer (`Tx::in_layer` at the record's `marks.redo`, ADR-020
+/// B.2; WS-T3.1), so a layer's shared write shadows the enclosing layers' entry for its location
+/// instead of overwriting it; outside layers the mark is 0 and a write replaces in place, as
+/// before layers existed.
 fn tx(attempt: &mut Attempt) -> Tx<'_> {
+    let layer = attempt.marks.redo;
     Tx::new(
         attempt.age,
         &mut attempt.rv,
         &mut attempt.reads,
         &mut attempt.redo,
     )
+    .in_layer(layer)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -438,6 +477,32 @@ fn restore_byte_unit(heap: &Heap, object: Oop, unit: usize, word: u64) {
     }
 }
 
+/// Replays `entries` backwards with trusted stores (ADR-019 C.2, C.3, B.7): the whole undo log at
+/// an attempt's rollback, a layer's segment at its discard (ADR-020 B.2), so the oldest contents
+/// of a unit logged twice come back last. Allocation-free.
+fn replay_undo(heap: &Heap, entries: &[UndoEntry]) {
+    for entry in entries.iter().rev() {
+        match (entry.location, entry.old) {
+            (Location::Slot { object, slot }, Undone::Oop(old)) => heap.set_slot(object, slot, old),
+            (Location::Slot { object, slot }, Undone::Word(word)) => {
+                if heap.format(object) == Format::Bytes {
+                    restore_byte_unit(heap, object, slot, word);
+                } else {
+                    heap.set_word(object, slot, word);
+                }
+            }
+            (Location::Cell { storage, index }, Undone::Oop(old)) => {
+                heap.set_slot_seqcst(storage, shared_storage_object::value_slot(index), old)
+            }
+            // A binding is shared storage, which the attempt buffers and never logs (D.4).
+            (Location::Binding { binding }, Undone::Oop(old)) => {
+                heap.set_slot(binding, global_binding::VALUE, old)
+            }
+            (Location::Cell { .. } | Location::Binding { .. }, Undone::Word(_)) => {}
+        }
+    }
+}
+
 /// The contents of `location` a rollback restores (C.2): a pointer slot's reference, the 64-bit
 /// unit of a byte or word object, a cell's value.
 fn old_contents(heap: &Heap, location: Location) -> Undone {
@@ -455,11 +520,20 @@ fn old_contents(heap: &Heap, location: Location) -> Undone {
 }
 
 /// Logs the old contents of `location`, about to be written, into `attempt`'s undo log, unless
-/// the attempt allocated its object (ADR-019 C.2, C.3): the one place every owned write inside an
-/// attempt is recorded. The caller checked the location's bounds.
+/// the innermost open label allocated its object (ADR-019 C.2, C.3; ADR-020 B.2): the one place
+/// every owned write inside an attempt is recorded. Inside an `atomicNested:` layer a store into an
+/// object the attempt or an enclosing layer allocated is logged in the layer's segment
+/// (`Attempt::owns_innermost`), whose filter its entry cleared, so the layer's discard restores
+/// the value the unit had at its entry. The caller checked the location's bounds.
 fn log_owned(attempt: &mut Attempt, heap: &Heap, location: Location) {
     let object = location.object();
-    if attempt.owns(heap, object) {
+    // Without a layer the attempt's own label is the innermost one: M5's predicate, as before.
+    let innermost = if attempt.layers.is_empty() {
+        attempt.owns(heap, object)
+    } else {
+        attempt.owns_innermost(heap, object)
+    };
+    if innermost {
         return;
     }
     let old = old_contents(heap, location);
@@ -529,8 +603,14 @@ impl AccessMode for AttemptAccess<'_> {
         };
         match location {
             // The attempt's own allocation is owner-only wherever it lives (§3.4.1; J.7): in
-            // place, no log (a discard takes it away).
+            // place, no log (a discard takes it away) — but for an object of an older label of the
+            // record, written inside an `atomicNested:` layer, which is logged in the layer's
+            // segment, so the layer's discard restores it (ADR-020 B.2). Without a layer every
+            // label of the record is the innermost one: nothing to ask.
             Location::Slot { object, slot } if attempt.owns(heap, object) => {
+                if !attempt.layers.is_empty() {
+                    log_owned(attempt, heap, location);
+                }
                 heap.set_slot(object, slot, value);
                 Ok(())
             }
@@ -573,7 +653,11 @@ impl AccessMode for AttemptAccess<'_> {
             return mt_authority::shared::plain_write_unit(tables, heap, location, mask, bits);
         };
         match location {
+            // As `write_shared`: in place, logged only inside a layer for an older label's object.
             Location::Slot { object, slot } if attempt.owns(heap, object) => {
+                if !attempt.layers.is_empty() {
+                    log_owned(attempt, heap, location);
+                }
                 heap.update_unit_seqcst(object, slot, mask, bits);
                 Ok(())
             }
@@ -724,27 +808,142 @@ pub fn prim_atomic_run(
     ))))
 }
 
-/// `Transaction class >> privateAtomicNested: aBlock` (`atomicNestedRun`; ADR-020 G, O; §20.14,
-/// §18.1; D24): a synchronous closed child of the enclosing attempt — a layer of the invoking
-/// process's attempt record above a `NestedBoundary` frame, merged on success, discarded and its
-/// failure reconstructed in the enclosing attempt on an escaping exception — and, outside a
-/// transaction, `atomicRun`'s entry, so that `atomicNested:` behaves as `atomic:` there in every
-/// respect (G.2; F-34.3-223).
+/// `Transaction class >> privateAtomicNested: aBlock` (`atomicNestedRun`; ADR-020 G, B.2, F.5, O;
+/// §20.14, §18.1; D24; slice WS-T3.1): a synchronous closed child of the enclosing attempt — a
+/// layer of the invoking process's attempt record above a `NestedBoundary` frame, merged on
+/// success, discarded and its failure reconstructed in the enclosing attempt on an escaping
+/// exception, discarded on a cancellation, which goes on outward — and, outside a transaction,
+/// `atomicRun`'s entry ([`prim_atomic_run`]), so that `atomicNested:` behaves as `atomic:` there in
+/// every respect, retries and aborts included (G.2; F-34.3-223).
 ///
-/// **Slice M6.0**: fails into the method body, which answers `self atomic: aBlock` when
-/// `Transaction isActive` is false — the same behaviour as `atomic:`'s outside a transaction —
-/// and refuses inside a transaction with `TransactionEffectError` naming the slice that builds
-/// the layer. WS-T3.1 builds G.2–G.6 here (the reservation through `TxHooks::reserve_failure`
-/// with [`ReservationSite::NestedEntry`], the layer, `#nestedEntered`) and the entry outside a
-/// transaction as `atomicRun`'s; the row is `Transactional` from now on (O), so the effect gate
-/// already lets the send reach the body inside an attempt.
+/// Inside a transaction (G.2), in this order, every step before the frame's push effect-free:
+///
+/// 1. **the layer's reservation** (F.5): `TxHooks::reserve_failure` with
+///    [`ReservationSite::NestedEntry`] — after the fault hook `(BeforeCompoundAcceptance,
+///    Reporting, NestedEntry)` — reusing the spare the enclosing layer keeps (the attempt's for an
+///    outermost layer) when its tag is current; one that cannot be had signals `ResourceExhausted`
+///    before any effect. Until WS-X2.1 the hook allocates it outside any attempt, as the outer
+///    boundary's;
+/// 2. a fresh label from the session's attempt ids (ADR-020 A.1);
+/// 3. the layer's entry checkpoint (ADR-019 C.4) and its marks (`Attempt::entry_marks`);
+/// 4. the `NestedBoundary { Body }` frame over the receiver and the block, marked
+///    `Marker::AbortBoundary`, `Process.epoch` set to the label — so a store into a frame or
+///    context older than the layer is logged in its segment —, the layer pushed on the record
+///    (`Attempt::push_layer`: the marks, the quota's floor, the undo filter cleared) and its label
+///    opened on the worker above the enclosing one (`Heap::begin_nested_attempt`, A.5);
+/// 5. the arrival at `#nestedEntered` — a hold parks before the block, nothing locked —;
+/// 6. the block, activated above the frame in the attempt's mode: no mode switch, no process
+///    switch (§20.14's child "does not create a logical process").
+///
+/// Fails into the method body for anything but a block of no argument (`InvalidArgument` there),
+/// and without the transaction hooks. A step whose `Process.txn` a test set without a record
+/// evaluates the block in place, as `atomicRun` does there.
 pub fn prim_atomic_nested_run(
-    _: &mut Interpreter,
-    _: &mut Heap,
-    _: &mut Process,
-    _: &PrimCall,
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
 ) -> Result<PrimResult, VmError> {
-    Ok(PrimResult::Fail)
+    if call.arity != 1 || interp.block_arity(heap, call.arg(process, 0)) != Some(0) {
+        return Ok(PrimResult::Fail);
+    }
+    // G.2: outside a transaction, `atomicRun`'s entry (B.4), its retries and its abort.
+    if process.txn.is_none() {
+        return prim_atomic_run(interp, heap, process, call);
+    }
+    let Some(hooks) = interp.tx_hooks else {
+        return Ok(PrimResult::Fail);
+    };
+    if process.attempt.is_none() {
+        let block = call.arg(process, 0);
+        process.stack.truncate(call.base - 1);
+        return Ok(PrimResult::Control(interp.invoke_block(
+            heap,
+            process,
+            block,
+            &[],
+        )));
+    }
+    // 1. F.5: the reservation, before any effect. The hook reads the spare it is handed before it
+    // allocates anything (a GC point), and the spare stays in its slot, rooted, until the hook has
+    // answered: kept when nothing could be reserved, consumed otherwise — moved into the layer
+    // when reused, dropped when its tag is another receiving domain's.
+    let held = process
+        .attempt
+        .as_deref_mut()
+        .map_or(Oop::NULL, |attempt| *attempt.spare_slot());
+    let Some(reserved) =
+        (hooks.reserve_failure)(interp, heap, process, ReservationSite::NestedEntry, held)?
+    else {
+        return interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            well_known_classes::RESOURCE_EXHAUSTED,
+            "the reserved TransactionFailure of an atomicNested: layer's entry could not be allocated (ADR-020 F.5)",
+        );
+    };
+    if let Some(attempt) = process.attempt.as_deref_mut() {
+        *attempt.spare_slot() = Oop::NULL;
+    }
+    // 2. A fresh label (A.1); a spent counter leaves the reservation as the spare it was.
+    let Some(label) = interp.world.next_attempt_id() else {
+        if let Some(attempt) = process.attempt.as_deref_mut() {
+            *attempt.spare_slot() = reserved;
+        }
+        return interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            well_known_classes::RESOURCE_EXHAUSTED,
+            "the session's attempt ids are spent (ADR-019 A.1)",
+        );
+    };
+    // 3. Nothing below allocates on the heap: the oops read here stay valid.
+    let name = if process.object.is_reference() {
+        rt_slot(heap, process.object, process_object::NAME)?
+    } else {
+        Oop::NULL
+    };
+    let checkpoint = EntryCheckpoint::capture(process, call.base - 1, name);
+    // 4. The frame carries the layer's epoch, as an attempt's boundary carries the attempt's.
+    process.epoch = label.0;
+    let boundary = process.push_native(
+        NativeKind::NestedBoundary {
+            phase: NestedPhase::Body,
+        },
+        Marker::AbortBoundary,
+        call.arity,
+    );
+    process.frames.last_mut().expect("just pushed").code = call.method(interp);
+    let Some(attempt) = process.attempt.as_deref_mut() else {
+        return Err(VmError::Layout(
+            "an atomicNested: layer without its attempt record",
+        ));
+    };
+    let marks = attempt.entry_marks();
+    attempt.push_layer(Layer {
+        marks,
+        label,
+        chunks: ChunkRanges::new(),
+        boundary,
+        checkpoint,
+        reserved,
+        spare: Oop::NULL,
+    });
+    heap.begin_nested_attempt(heap.worker(), label);
+    // 5. A hold parks before the block; the frame, in `Body`, re-arrives when it is stepped.
+    if let Some(step) = interp.frame_checkpoint(heap, process, "nestedEntered") {
+        return Ok(PrimResult::Control(step));
+    }
+    // 6.
+    let block = process.stack[call.base];
+    Ok(PrimResult::Control(interp.invoke_block(
+        heap,
+        process,
+        block,
+        &[],
+    )))
 }
 
 /// `Transaction class >> isActive` (ADR-019 B.1; WS-T1.3): whether the active process runs in a
@@ -1426,6 +1625,12 @@ impl Interpreter {
         if !self.commit_code_epoch(record) {
             return Err(ModeFault::Conflict(tm::Conflict::CodeChanged));
         }
+        // ADR-020 B.2: every `atomicNested:` layer was merged or discarded at its own boundary,
+        // which lies above this one, before the commit.
+        debug_assert!(
+            record.layers.is_empty(),
+            "an outer commit with an open atomicNested: layer"
+        );
         tx(record).commit(&self.authority, heap)?;
         let Some(mut attempt) = process.attempt.take() else {
             return Ok(Vec::new());
@@ -1462,30 +1667,10 @@ impl Interpreter {
             return;
         };
         let _zone = NoAllocZone::enter();
-        // C.2, C.3: backwards, so the oldest contents of a unit logged twice come back last.
-        for entry in attempt.undo.entries().iter().rev() {
-            match (entry.location, entry.old) {
-                (Location::Slot { object, slot }, Undone::Oop(old)) => {
-                    heap.set_slot(object, slot, old)
-                }
-                (Location::Slot { object, slot }, Undone::Word(word)) => {
-                    if heap.format(object) == Format::Bytes {
-                        restore_byte_unit(heap, object, slot, word);
-                    } else {
-                        heap.set_word(object, slot, word);
-                    }
-                }
-                (Location::Cell { storage, index }, Undone::Oop(old)) => {
-                    heap.set_slot_seqcst(storage, shared_storage_object::value_slot(index), old)
-                }
-                // A binding is shared storage, which the attempt buffers and never logs (D.4).
-                (Location::Binding { binding }, Undone::Oop(old)) => {
-                    heap.set_slot(binding, global_binding::VALUE, old)
-                }
-                (Location::Cell { .. } | Location::Binding { .. }, Undone::Word(_)) => {}
-            }
-        }
-        // C.4.
+        // C.2, C.3: backwards, so the oldest contents of a unit logged twice come back last —
+        // the open layers' segments included (ADR-020 B.2): the whole log is the attempt's.
+        replay_undo(heap, attempt.undo.entries());
+        // C.4: the attempt's entry checkpoint; an open layer's, taken later, goes with it.
         attempt.checkpoint.restore_into(process);
         let name = attempt.checkpoint.name;
         if process.object.is_reference() && !name.is_null() {
@@ -1500,13 +1685,34 @@ impl Interpreter {
         for (lease, words) in attempt.quota.charges() {
             self.ledger.refund_quota(lease, words);
         }
-        // B.8: detached, then discarded: the next collection drops the chunks' objects.
+        // B.8: detached, then discarded: the next collection drops the chunks' objects. A
+        // rollback that drops open `atomicNested:` layers without their exits — an internal retry
+        // (B.6) or a fatal end (B.7) inside one (ADR-020 B.2, F.5) — detaches their labels,
+        // innermost first, before the attempt's, and discards them too; their reservations and
+        // spares go with the record, so no root keeps one, while the outer boundary's own
+        // (`Process.reserved_failure`) stays.
         let worker = heap.worker();
-        if heap.current_attempt(worker) == Some(attempt.id) {
-            let _ = heap.end_attempt(worker, attempt.id);
+        for label in attempt
+            .layers
+            .iter()
+            .rev()
+            .map(|layer| layer.label)
+            .chain(std::iter::once(attempt.id))
+        {
+            if heap.current_attempt(worker) == Some(label) {
+                let _ = heap.end_attempt(worker, label);
+            }
         }
-        let discarded = heap.discard_attempt(attempt.id);
-        debug_assert!(discarded.is_ok(), "the attempt is open on no worker");
+        for label in attempt
+            .layers
+            .iter()
+            .rev()
+            .map(|layer| layer.label)
+            .chain(std::iter::once(attempt.id))
+        {
+            let discarded = heap.discard_attempt(label);
+            debug_assert!(discarded.is_ok(), "the attempt is open on no worker");
+        }
         if let Some(i) = process.live_index(attempt.boundary) {
             process.frames[i].marker = Marker::None;
         }
@@ -1535,24 +1741,52 @@ impl Interpreter {
 
     /// Attaches `process`'s attempt, if it runs in one, to this worker (B.8): the executor calls it
     /// when it takes the process, so the attempt's allocations go to its own chunks on whichever
-    /// worker runs it.
+    /// worker runs it. Inside `atomicNested:` layers the attempt's label and then every open
+    /// layer's, in order, so the innermost layer's allocations go to its chunks and each label
+    /// lies above the one it encloses on the worker's attempt stack (ADR-020 B.2, ADR-019 B.8 as
+    /// amended; WS-T3.1); a layer's label reopens with a nested first chunk (A.5). Nothing to do
+    /// when the innermost label is the worker's current one already.
     pub(crate) fn attach_attempt(&self, heap: &mut Heap, process: &Process) {
         if let Some(attempt) = &process.attempt {
             let worker = heap.worker();
-            if heap.current_attempt(worker) != Some(attempt.id) {
-                heap.begin_attempt(worker, attempt.id);
+            let current = heap.current_attempt(worker);
+            if current == Some(attempt.innermost_label()) {
+                return;
+            }
+            let labels =
+                || std::iter::once(attempt.id).chain(attempt.layers.iter().map(|l| l.label));
+            // A label below the innermost one already current (never left so by the executor):
+            // only the labels above it are attached.
+            let attached = current
+                .and_then(|current| labels().position(|label| label == current))
+                .map_or(0, |k| k + 1);
+            for (k, label) in labels().enumerate().skip(attached) {
+                if k == 0 {
+                    heap.begin_attempt(worker, label);
+                } else {
+                    heap.begin_nested_attempt(worker, label);
+                }
             }
         }
     }
 
     /// Detaches `process`'s attempt, if attached to this worker (B.8): the executor calls it
     /// whenever a run ends — a yield, a park, a settlement — so another process on the worker
-    /// never allocates into the attempt's chunks.
+    /// never allocates into the attempt's chunks. Inside layers every open layer's label is
+    /// detached first, innermost first, then the attempt's (ADR-020 B.2). Allocation-free.
     pub(crate) fn detach_attempt(&self, heap: &mut Heap, process: &Process) {
         if let Some(attempt) = &process.attempt {
             let worker = heap.worker();
-            if heap.current_attempt(worker) == Some(attempt.id) {
-                let _ = heap.end_attempt(worker, attempt.id);
+            for label in attempt
+                .layers
+                .iter()
+                .rev()
+                .map(|layer| layer.label)
+                .chain(std::iter::once(attempt.id))
+            {
+                if heap.current_attempt(worker) == Some(label) {
+                    let _ = heap.end_attempt(worker, label);
+                }
             }
         }
     }
@@ -1625,11 +1859,22 @@ impl Interpreter {
         // cancellation"). The attempt is rolled back as B.7 rolls a cancelled attempt back and
         // the cancellation goes on below the boundary; the cleanups it has not run yet were
         // tentative and would run on a view no serialization explains (§16.3).
+        // An `atomicNested:` layer's boundary carrying the cancellation outward counts as well
+        // (ADR-020 G.5): the layer is discarded, the cancellation still unwinding.
         let cancelling = process.frames[index + 1..].iter().any(|frame| {
-            frame.kind
-                == FrameKind::Native(NativeKind::UnwindContinue(Pending::Terminate(
-                    Termination::Cancelled,
-                )))
+            matches!(
+                frame.kind,
+                FrameKind::Native(
+                    NativeKind::UnwindContinue(Pending::Terminate(Termination::Cancelled))
+                        | NativeKind::NestedBoundary {
+                            phase: NestedPhase::Exit {
+                                transfer: ExitTransfer::Pending(Pending::Terminate(
+                                    Termination::Cancelled
+                                )),
+                            },
+                        }
+                )
+            )
         });
         if cancelling {
             process.drop_frames_above(index);
@@ -1813,5 +2058,420 @@ impl Interpreter {
         // Step 6: the block runs again from its start, in the attempt's mode.
         let block = process.stack[frame.base as usize];
         switched(self.invoke_block(heap, process, block, &[]))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The nested boundary (ADR-020 B.2, G; §20.14; slice WS-T3.1)
+// ---------------------------------------------------------------------------------------------
+
+/// Whether the innermost open layer of `process`'s attempt is the one whose `NestedBoundary` frame
+/// lies at `index`, its merge or discard still to come: the layer's presence on the record
+/// records what the frame's exit has done, as the record's presence records an attempt's commit
+/// or rollback (ADR-019 P), so a hold at `#nestedMerged` or `#nestedRolledBack` resumes the frame
+/// after it. The layers above a boundary frame closed before its own exit began: the unwinder
+/// stops at the innermost boundary first.
+fn layer_open_at(process: &Process, index: usize) -> bool {
+    process
+        .attempt
+        .as_deref()
+        .and_then(|attempt| attempt.layers.last())
+        .is_some_and(|layer| process.live_index(layer.boundary) == Some(index))
+}
+
+/// Exchanges the innermost layer's reservation with `Process.reserved_failure`, around the
+/// export at the layer's boundary (ADR-020 F.5 as built until WS-X2.1): `TxHooks::export` arms the
+/// reservation that slot holds — the tag Symbol, the message text, the origin — and the
+/// reconstruction that may deliver it reads the origin back from it, so the layer's reservation
+/// is lent there for the export's call alone, and the outer boundary's put back, whatever the
+/// export answers, before anything else runs (the export neither parks nor drops a layer). Called
+/// twice, it restores both slots. WS-X2.1's arming at delivery makes the lending unnecessary.
+fn exchange_layer_reservation(process: &mut Process) {
+    let Process {
+        attempt,
+        reserved_failure,
+        ..
+    } = process;
+    if let Some(layer) = attempt
+        .as_deref_mut()
+        .and_then(|attempt| attempt.layers.last_mut())
+    {
+        std::mem::swap(reserved_failure, &mut layer.reserved);
+    }
+}
+
+impl Interpreter {
+    /// Allocates `request` in the chunks of `label`, a label of `process`'s attempt below its
+    /// innermost one — the attempt's own, or an enclosing `atomicNested:` layer's (ADR-020 B.2;
+    /// WS-T3.1): the open layers above `label` are detached from the worker for the allocation, so
+    /// the worker allocates for `label`, and attached again in order after it, each opening a
+    /// fresh nested chunk when it next allocates. `Interpreter::materialise` places there the
+    /// context of a frame pushed under `label` and reified inside a deeper layer — a walk of the
+    /// senders —, which then lives and dies with its frame's label rather than with the layer's
+    /// discard. A label the record does not have, or a record not attached to this worker,
+    /// allocates where the worker allocates now. A GC point, as any allocation.
+    pub(crate) fn alloc_in_enclosing_label(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        request: mt_heap::AllocRequest,
+        label: AttemptId,
+    ) -> Result<Oop, VmError> {
+        let worker = heap.worker();
+        // `depth`: how many open layers lie at or below `label` — 0 for the attempt's own label —,
+        // so the layers above it are `layers[depth..]`.
+        let depth = process.attempt.as_deref().and_then(|attempt| {
+            let attached = heap.current_attempt(worker) == Some(attempt.innermost_label());
+            let depth = if label == attempt.id {
+                Some(0)
+            } else {
+                attempt
+                    .layers
+                    .iter()
+                    .position(|layer| layer.label == label)
+                    .map(|k| k + 1)
+            };
+            depth.filter(|_| attached)
+        });
+        let Some(depth) = depth else {
+            return self.alloc(heap, process, request);
+        };
+        if let Some(attempt) = process.attempt.as_deref() {
+            for layer in attempt.layers[depth..].iter().rev() {
+                let _ = heap.end_attempt(worker, layer.label);
+            }
+        }
+        let allocated = self.alloc(heap, process, request);
+        if let Some(attempt) = process.attempt.as_deref() {
+            for layer in &attempt.layers[depth..] {
+                heap.begin_nested_attempt(worker, layer.label);
+            }
+        }
+        allocated
+    }
+
+    /// Records the transfer that reached the `NestedBoundary` frame at `index` (ADR-020 G.3–G.5):
+    /// its phase becomes `Exit { transfer }`, replacing an earlier transfer — an exception escaping
+    /// a cleanup replaces a cancellation, as at the attempt's boundary (§8.7's last paragraph;
+    /// G.5's "an exception escaping a cleanup there crosses as the layer's failure"). The frame
+    /// stays the layer's abort boundary (`Marker::AbortBoundary`) until the merge or the discard.
+    pub(crate) fn begin_nested_exit(
+        &mut self,
+        process: &mut Process,
+        index: usize,
+        transfer: ExitTransfer,
+    ) {
+        process.frames[index].kind = FrameKind::Native(NativeKind::NestedBoundary {
+            phase: NestedPhase::Exit { transfer },
+        });
+    }
+
+    /// Steps an `atomicNested:` layer's boundary frame, which is on top (ADR-020 G.2–G.5): in
+    /// `Body`, the block returned its value — the layer merges — or a hold at `#nestedEntered` was
+    /// released and the block is activated; in `Exit`, the merge or the discard of the layer and
+    /// the completion of what reached the frame. The phase and the layer's presence on the record
+    /// together say what is done ([`layer_open_at`]).
+    pub(crate) fn step_nested_boundary(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        phase: NestedPhase,
+    ) -> Step {
+        match phase {
+            NestedPhase::Body => {
+                let frame = process.frames[index];
+                if process.stack.len() > frame.operand_base() {
+                    // G.3: the block returned; its value is on the frame's operand stack.
+                    self.begin_nested_exit(process, index, ExitTransfer::Normal);
+                    return self.step_nested_exit(heap, process, index, ExitTransfer::Normal);
+                }
+                // The block was never activated: a hold at `#nestedEntered` released (G.2). The
+                // holder's re-arrival passes; then the block.
+                if let Some(step) = self.frame_checkpoint(heap, process, "nestedEntered") {
+                    return step;
+                }
+                let block = process.stack[frame.base as usize];
+                self.invoke_block(heap, process, block, &[])
+            }
+            NestedPhase::Exit { transfer } => self.step_nested_exit(heap, process, index, transfer),
+        }
+    }
+
+    /// The layer's exit (ADR-020 G.3–G.5): a cancellation and an exception's crossing discard it,
+    /// every other transfer merges it.
+    fn step_nested_exit(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        transfer: ExitTransfer,
+    ) -> Step {
+        match transfer {
+            ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled)) => {
+                self.nested_cancelled(heap, process, index)
+            }
+            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(exception))) => {
+                self.nested_crossing(heap, process, index, exception)
+            }
+            _ => self.nested_merged(heap, process, index, transfer),
+        }
+    }
+
+    /// G.3: the block's return, a valid non-local return out of it, or any transfer whose target
+    /// lies below the frame — `return:`, `retry`, `retryUsing:` or `resume:` of an exception
+    /// handled below — merges the layer into the enclosing attempt ([`merge_layer`]), arrives at
+    /// `#nestedMerged` — after the merge, so a hold resumes after it — and completes the transfer:
+    /// the block's value answers `atomicNested:`, or the unwind goes on below, where the next
+    /// boundary — an enclosing layer's, the attempt's — acts on it in turn. Nothing is published:
+    /// the merged writes are the enclosing attempt's tentative state until its commit, and its
+    /// abort discards them (F-34.3-221).
+    ///
+    /// [`merge_layer`]: Interpreter::merge_layer
+    fn nested_merged(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        transfer: ExitTransfer,
+    ) -> Step {
+        if layer_open_at(process, index) {
+            self.merge_layer(heap, process, index);
+        }
+        if let Some(step) = self.frame_checkpoint(heap, process, "nestedMerged") {
+            return step;
+        }
+        match transfer {
+            ExitTransfer::Normal => {
+                let operand_base = process.frames[index].operand_base();
+                let value = process.stack.get(operand_base).copied().unwrap_or(self.nil);
+                self.return_from_top(heap, process, value)
+            }
+            ExitTransfer::Pending(pending) => {
+                pop_frame(process);
+                self.unwind(heap, process, pending)
+            }
+        }
+    }
+
+    /// G.5: a cancellation delivered within the block reached the frame after the layer's in-scope
+    /// cleanups ran inside it: the layer is discarded — the cleanups' changes included (§20.7) —,
+    /// the frame arrives at `#nestedRolledBack`, pops, and the cancellation goes on outward through
+    /// the enclosing attempt (§8.7): the layer's boundary does not stop it.
+    fn nested_cancelled(&mut self, heap: &mut Heap, process: &mut Process, index: usize) -> Step {
+        if layer_open_at(process, index) {
+            self.discard_layer(heap, process, index);
+        }
+        if let Some(step) = self.frame_checkpoint(heap, process, "nestedRolledBack") {
+            return step;
+        }
+        pop_frame(process);
+        self.unwind(heap, process, Pending::Terminate(Termination::Cancelled))
+    }
+
+    /// G.4: an exception that no handler inside the block accepted crossed the layer's boundary —
+    /// intercepted by ADR-019 L.1's rule at `#atomicAbortIntercepted`, its in-scope cleanups run
+    /// inside the layer —: the export encodes it in the attempt's view, the layer is discarded
+    /// with its reads kept ([`discard_layer`]), the frame arrives at `#nestedRolledBack`, pops,
+    /// and `TxHooks::reconstruct` builds the fresh exception — typed, non-resumable of the boundary
+    /// kind, or a `TransactionFailure` (ADR-019 L.4–L.6) —, which is signalled at the
+    /// `atomicNested:` send: handler selection starts in the enclosing attempt, whose handlers may
+    /// recover and commit (§20.8; F-34.3-219), and resuming it signals `TransactionBoundaryError`
+    /// (§18.3; F-34.3-222). Across a hold at `#nestedRolledBack` the frame's transfer holds the
+    /// export — the description, or a minimal record as a SmallInteger — in place of the crossing
+    /// exception. An export whose read could not be made consistent retries the whole outer
+    /// attempt (G.6).
+    ///
+    /// **As built until WS-X2.1** (ADR-020 S, F.5): the hooks of ADR-019 serve the layer — the
+    /// export's recipient is the attempt record's id (`Recipient::AbortBoundary { attempt: the
+    /// record's id }`, not the layer's label), the reconstruction is allocated outside the attempt
+    /// (not in the enclosing layer's chunks), and the layer's reservation, allocated outside the
+    /// attempt at its entry, is lent to `Process.reserved_failure` for the export's arming
+    /// ([`exchange_layer_reservation`]) and passed to the reconstruction, which spends it under
+    /// exhaustion.
+    ///
+    /// [`discard_layer`]: Interpreter::discard_layer
+    fn nested_crossing(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        exception: Oop,
+    ) -> Step {
+        let Some(hooks) = self.tx_hooks else {
+            return Step::Error(VmError::Layout(
+                "an atomicNested: layer's boundary without transaction hooks (ADR-019 A.6: mt_tx::install)",
+            ));
+        };
+        if layer_open_at(process, index) {
+            // Before the discard, in the layer's view (ADR-019 L.3), the layer's reservation lent.
+            exchange_layer_reservation(process);
+            let export = (hooks.export)(self, heap, process, exception);
+            exchange_layer_reservation(process);
+            let held = match export {
+                Ok(Export::Description(description)) => description,
+                Ok(Export::Minimal(minimal)) => small(minimal.pack()),
+                Ok(Export::Retry) => return self.retry_attempt(heap, process, RetryWait::None),
+                Err(e) => return Step::Error(e),
+            };
+            self.begin_nested_exit(
+                process,
+                index,
+                ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(held))),
+            );
+            self.discard_layer(heap, process, index);
+        }
+        // After the discard, which the layer's absence records (P).
+        if let Some(step) = self.frame_checkpoint(heap, process, "nestedRolledBack") {
+            return step;
+        }
+        // The export, read afresh: a collection during a hold moved it.
+        let held = match process.frames[index].kind {
+            FrameKind::Native(NativeKind::NestedBoundary {
+                phase:
+                    NestedPhase::Exit {
+                        transfer:
+                            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(held))),
+                    },
+            }) => held,
+            _ => return Step::Error(VmError::Layout("an aborting NestedBoundary frame")),
+        };
+        let export = match held.small_integer_value() {
+            Some(packed) => Export::Minimal(
+                MinimalFailure::unpack(packed)
+                    .unwrap_or_else(|| {
+                        MinimalFailure::new(mt_ledger::Reason::EncodingExhaustion, 0)
+                    })
+                    .with_origin(process.pid),
+            ),
+            None => Export::Description(held),
+        };
+        pop_frame(process);
+        // The layer's reservation, which its discard left as the spare of the layer enclosing it
+        // (F.5): passed to the hook, which spends it under exhaustion — then it is forgotten
+        // there, and the next nested entry reserves anew.
+        let reserved = process
+            .attempt
+            .as_deref_mut()
+            .map_or(Oop::NULL, |attempt| *attempt.spare_slot());
+        // As built until WS-X2.1 the reconstruction is allocated outside the attempt, as the outer
+        // boundary's: the attempt's labels are detached from the worker for the hook's call —
+        // nothing of the attempt is allocated, read or written meanwhile —, so ADR-019 C.11's
+        // check of the trusted stores that fill the fresh exception holds as it does after an
+        // outer rollback, and attached again after it. WS-X2.1 places it in the enclosing layer's
+        // chunks instead.
+        self.detach_attempt(heap, process);
+        let reconstructed = (hooks.reconstruct)(self, heap, process, export, reserved);
+        self.attach_attempt(heap, process);
+        let failure = match reconstructed {
+            Ok(failure) => failure,
+            Err(e) => return Step::Error(e),
+        };
+        if let Some(attempt) = process.attempt.as_deref_mut()
+            && *attempt.spare_slot() == failure
+        {
+            *attempt.spare_slot() = Oop::NULL;
+        }
+        // At the send, in the enclosing attempt: no mode switch.
+        self.signal_existing(heap, process, failure, FaultCompletion::PushValue)
+    }
+
+    /// ADR-020 B.2's merge of the innermost layer, whose `NestedBoundary` frame lies at `index`:
+    /// its label detached (`Heap::end_attempt`) and its chunks relabelled into the enclosing label
+    /// — an enclosing layer's, or the attempt's — (`Heap::commit_attempt(label, Some(enclosing))`,
+    /// which bumps the worker's relabel stamp, so the enclosing record reads its ranges again, and
+    /// may allocate to grow the enclosing label's chunk list: a merge is no rollback), the redo
+    /// layer folded into the enclosing one (`RedoBuffer::fold_above(layer's mark, enclosing
+    /// layer's mark)`, 0 for an outermost layer: WS-T4.1's amendment), the layer popped — its
+    /// undo segment, read-set portion, `afterCommit:` registrations and quota charges become the
+    /// enclosing layer's, its checkpoint is dropped (§20.14 merges execution-state changes), the
+    /// undo filter cleared —, its unspent reservation kept as the enclosing layer's spare (F.5),
+    /// `Process.epoch` the enclosing label again and the frame no abort boundary any more.
+    fn merge_layer(&mut self, heap: &mut Heap, process: &mut Process, index: usize) {
+        let Some(attempt) = process.attempt.as_deref_mut() else {
+            return;
+        };
+        let Some(layer) = attempt.pop_layer() else {
+            return;
+        };
+        let enclosing = attempt.innermost_label();
+        let worker = heap.worker();
+        if heap.current_attempt(worker) == Some(layer.label) {
+            let _ = heap.end_attempt(worker, layer.label);
+        }
+        let merged = heap.commit_attempt(layer.label, Some(enclosing));
+        debug_assert!(merged.is_ok(), "the layer's label is open on no worker");
+        // `pop_layer` made the enclosing layer's marks the record's: 0 for the attempt's own.
+        attempt
+            .redo
+            .fold_above(layer.marks.redo, attempt.marks.redo);
+        *attempt.spare_slot() = layer.reserved;
+        let epoch = attempt.layers.last().map_or(attempt.epoch, |l| l.label.0);
+        process.epoch = epoch;
+        process.frames[index].marker = Marker::None;
+    }
+
+    /// ADR-020 B.2's discard of the innermost layer, whose `NestedBoundary` frame lies at `index`,
+    /// after every frame above it is gone: its undo segment replayed backwards and truncated (the
+    /// filter cleared), its redo layer dropped (`RedoBuffer::truncate_to`, the enclosing layers'
+    /// entries the newest again), its `afterCommit:` registrations dropped, its transaction-local
+    /// grants returned (none is expected: a collection inside the layer returns its own before the
+    /// layer can exit), its quota charges credited back (C.6: a discard never wears a lease down),
+    /// its entry checkpoint restored (ADR-019 C.4, the process's name included), its label detached
+    /// and its chunks discarded — the next collection drops their objects —, and the layer popped,
+    /// its unspent reservation kept as the enclosing layer's spare (F.5), `Process.epoch` the
+    /// enclosing label again and the frame no abort boundary any more. The read-set entries above
+    /// the mark stay: they are the discarded layer's failure witness (§16.7.9, §20.6), which the
+    /// outer commit validates (§16.7.13). Allocation-free, inside a `NoAllocZone` (§27.6.8, as
+    /// ADR-019 B.7's rollback); debug builds check first that no collection has cleared a
+    /// reference into a discarded chunk.
+    fn discard_layer(&mut self, heap: &mut Heap, process: &mut Process, index: usize) {
+        self.check_discards(heap);
+        let _zone = NoAllocZone::enter();
+        let Some(attempt) = process.attempt.as_deref_mut() else {
+            return;
+        };
+        let Some(marks) = attempt.layers.last().map(|layer| layer.marks) else {
+            return;
+        };
+        let undo = marks.undo as usize;
+        replay_undo(
+            heap,
+            &attempt.undo.entries()[undo.min(attempt.undo.len())..],
+        );
+        attempt.undo.truncate(undo);
+        attempt.redo.truncate_to(marks.redo);
+        attempt.after_commit.truncate(marks.after_commit as usize);
+        let grants = marks.grants as usize;
+        if attempt.local_grants.len() > grants {
+            for &lease in &attempt.local_grants[grants..] {
+                self.return_lease_tree(lease);
+            }
+            attempt.local_grants.truncate(grants);
+        }
+        let quota = marks.quota as usize;
+        for (lease, words) in attempt.quota.charges_above(quota) {
+            self.ledger.refund_quota(lease, words);
+        }
+        attempt.quota.truncate(quota);
+        let Some(mut layer) = attempt.pop_layer() else {
+            return;
+        };
+        *attempt.spare_slot() = layer.reserved;
+        let epoch = attempt.layers.last().map_or(attempt.epoch, |l| l.label.0);
+        // ADR-019 C.4 at the layer's entry: the frames above the boundary are gone.
+        layer.checkpoint.restore_into(process);
+        let name = layer.checkpoint.name;
+        if process.object.is_reference() && !name.is_null() {
+            heap.set_slot(process.object, process_object::NAME, name);
+        }
+        process.epoch = epoch;
+        let worker = heap.worker();
+        if heap.current_attempt(worker) == Some(layer.label) {
+            let _ = heap.end_attempt(worker, layer.label);
+        }
+        let discarded = heap.discard_attempt(layer.label);
+        debug_assert!(discarded.is_ok(), "the layer's label is open on no worker");
+        process.frames[index].marker = Marker::None;
     }
 }

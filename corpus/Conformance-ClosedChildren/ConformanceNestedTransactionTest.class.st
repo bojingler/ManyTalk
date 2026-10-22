@@ -11,12 +11,13 @@ holds an allocation lease with a quota, so that the layer can select a lease and
 scripted orders run the transaction in a task named after its role and bind #nestedMerged,
 #atomicBeforeCommit and #atomicRolledBack (ADR-020 P, ADR-019 P).
 
-Written by WS-D6's round 1; every test skips until WS-T3.1 (the layers, ADR-020 B.2 and G) has
-merged, the placement leg of F-34.3-222 until WS-X2.1 too (the reconstruction in the enclosing
-layer's chunks, F.5). F-34.3-220's test needs nothing of WS-T3.1 — flattening is M5's — and skips
-beside F-34.3-219, whose contrast it is, until the slice that verifies both (ADR-020 S); F-34.3-223's
-outside behaviour exists since slice M6.0 through the fallback of privateAtomicNested:, and its
-test skips until WS-T3.1 builds the primitive's own entry (G.2)."
+Written by WS-D6's round 1, every test skipping until WS-T3.1 (the layers, ADR-020 B.2 and G) had
+merged; WS-T3.1 removed the skips, and every test runs but the placement leg of F-34.3-222, which
+skips until WS-X2.1 (the reconstruction in the enclosing layer's chunks, F.5). F-34.3-220's test
+needs nothing of WS-T3.1 — flattening is M5's — and ran beside F-34.3-219, whose contrast it is,
+from the slice that verifies both (ADR-020 S); F-34.3-223's outside behaviour existed since slice
+M6.0 through the fallback of privateAtomicNested:, and since WS-T3.1 the primitive's own entry
+gives it (G.2)."
 Class {
 	#name : #ConformanceNestedTransactionTest,
 	#superclass : #ConformanceClosedChildCase,
@@ -170,7 +171,6 @@ ConformanceNestedTransactionTest >> testAnEscapingExceptionDiscardsTheLayerAndTh
 	value —, the domain is the fork's default again and the allocation unreachable; the outer
 	block's later allocation of 600 words stays within the quota, the layer's charge refunded with
 	its discard; and the outer commit keeps the outer block's writes and the recovery."
-	self skip: 'needs WS-T3.1 (ADR-020 S)'.
 	region := OwnedRegion create.
 	cell := SharedStorage size: 2 initial: #entry.
 	log := self newLog.
@@ -198,7 +198,6 @@ ConformanceNestedTransactionTest >> testAFlattenedInnerAtomicKeepsTheHandledBloc
 	its allocation stay when its exception is handled, and commit with the outer transaction; the
 	handler receives the very exception object the inner block signalled, still resumable — no
 	boundary reconstructed it."
-	self skip: 'needs WS-T3.1 (ADR-020 S)'.
 	region := OwnedRegion create.
 	cell := SharedStorage size: 2 initial: #entry.
 	log := self newLog.
@@ -224,7 +223,6 @@ ConformanceNestedTransactionTest >> testAMergedLayerIsUnpublishedUntilTheOuterCo
 	cell and merges (#nestedMerged); the outer attempt is held at #atomicBeforeCommit, where an
 	ordinary reader — the test — still reads the cell's value from before the transaction;
 	released, the outer attempt commits and the merged write is visible."
-	self skip: 'needs WS-T3.1 (ADR-020 S)'.
 	cell := self newCell: #before.
 	script := ScheduleScript named: #nestedUnpublishedUntilCommit.
 	script checkpoint: #nestedMerged for: 'outer221a' occurrence: 1.
@@ -254,7 +252,6 @@ ConformanceNestedTransactionTest >> testAnOuterAbortDiscardsAMergedLayer [
 	reader; released, the outer block signals an Error, which aborts the outer attempt
 	(#atomicRolledBack) and the merged layer's write with it: the cell keeps its value from before
 	the transaction and the outside handler receives the Error's text."
-	self skip: 'needs WS-T3.1 (ADR-020 S)'.
 	cell := self newCell: #before.
 	script := ScheduleScript named: #nestedDiscardedByOuterAbort.
 	script checkpoint: #nestedMerged for: 'outer221b' occurrence: 1.
@@ -286,7 +283,6 @@ ConformanceNestedTransactionTest >> testALayersReconstructionCannotBeResumed [
 	reconstruction — the original's class and message text, another object (the two identity
 	hashes the notes record differ) — and resume: on it signals TransactionBoundaryError, which
 	the handler catches; the transaction commits."
-	self skip: 'needs WS-T3.1 (ADR-020 S)'.
 	outcome := Transaction atomic: [
 		[ Transaction atomicNested: [
 				| original |
@@ -346,7 +342,6 @@ ConformanceNestedTransactionTest >> testAtomicNestedOutsideATransactionBehavesAs
 	exception escaping it aborts it, the write undone, and reaches the handler outside as a
 	reconstruction that refuses resume: with TransactionBoundaryError, as atomic:'s does; after
 	both, no transaction is active."
-	self skip: 'needs WS-T3.1 (ADR-020 S)'.
 	cell := self newCell: #before.
 	committed := Transaction atomicNested: [
 		cell at: 1 put: #committed.

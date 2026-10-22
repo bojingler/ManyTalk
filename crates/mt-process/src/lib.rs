@@ -79,8 +79,11 @@
 //!   their body runs, and the wait [`WaitReason::Turn`] (kind `#turn`, a member waiting for its
 //!   establishment or a candidate for its turn), which a [`NativeKind::ReExecute`] frame can wait
 //!   on too ([`ReExecuteWait::Turn`]; J.3) — all within `NativeKind`'s 48 bytes, asserted at
-//!   compile time. [`Process::pending`] names a waiter's registration in a pending count (I.5). No
-//!   frame is pushed, no wait entered and no field set before the streams.
+//!   compile time. [`Process::pending`] names a waiter's registration in a pending count (I.5).
+//!   Slice WS-T3.1 pushes the first of them: `atomicNested:`'s layers ([`Attempt::push_layer`],
+//!   the two ownership predicates [`Attempt::owns`] and [`Attempt::owns_innermost`], the quota
+//!   charges coalescing above the innermost layer's mark, B.2); [`Process::epoch`] is the
+//!   innermost layer's label inside one. The members' frame, wait and fields are WS-F4.1's.
 
 pub mod attempt;
 pub mod family;

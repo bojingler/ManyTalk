@@ -86,6 +86,12 @@ attempt's view (ADR-019 L.3): projections of region-0 and shared-region objects 
 exception's own fields reporting the attempt's tentative writes at its abort boundary and in a
 FailureDescription of: it runs, the committed values outside, references read out of them validated
 against the discarded attempt, and a read a commit invalidated retrying the transaction instead of
-exporting — with the fixtures ProjectionRegionZeroFixture and TransactionRegionZeroFailure. Kernel
-packages never require SUnit; this package does, so it loads after the kernel and the system."
+exporting — with the fixtures ProjectionRegionZeroFixture and TransactionRegionZeroFailure. M6's
+WS-T3.1 adds NestedTransactionTest (ADR-020 B.2, G, F.5, R.4: Transaction atomicNested: inside a
+transaction — a layer merged on every valid exit, discarded with its failure reconstructed in the
+enclosing transaction or on a cancellation that goes on outward; the undo filter and the shadowed
+redo, the two ownership predicates and the quota marks, the reservation and its fault-injection
+legs, the label stack across preemption and migration, the holds at the layers' checkpoints, and
+the retry and the fatal end that drop open layers). Kernel packages never require SUnit; this
+package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

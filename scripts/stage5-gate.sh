@@ -78,11 +78,12 @@ soak_filters=(
 )
 # The fault-injection build's soak: the rows' injection tests and every runtime suite that injects
 # (stage 4's selection with TransactionFailureTest, and M4's TaskScopeTest, ParallelCollectionTest
-# and StructuredPlanTest, whose injection tests no earlier soak ran in that build).
+# and StructuredPlanTest, whose injection tests no earlier soak ran in that build; since WS-T3.1
+# M6's NestedTransactionTest, whose reservation legs inject, ADR-020 R.6).
 fi_soak_filters=(
     --filter Conformance-Exhaustion --filter ExportProjectionTest --filter ActorTest
     --filter Example29 --filter TransactionFailureTest --filter TaskScopeTest
-    --filter ParallelCollectionTest --filter StructuredPlanTest
+    --filter ParallelCollectionTest --filter StructuredPlanTest --filter NestedTransactionTest
 )
 rust_rows=(--test ledger_rows --test lease_rows --test tx_rows)
 

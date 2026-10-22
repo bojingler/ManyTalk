@@ -156,25 +156,46 @@ Transaction class >> privateAtomic: aBlock [
 { #category : #running }
 Transaction class >> atomicNested: aBlock [
 	"Evaluate aBlock, a block of no argument, as a closed child of the enclosing transaction and
-	answer its value (§20.14; ADR-020 G): its writes merge into the enclosing attempt when it
-	completes, and an exception no handler inside accepts discards them and is reconstructed in
-	the enclosing attempt; outside a transaction, as atomic:. Slice M6.0: as atomic: outside a
-	transaction, refused inside one until slice WS-T3.1."
+	answer its value (spec §20.14; ADR-020 G). The block runs in this process, with its dynamic
+	bindings, process-local state and handlers, and sees the enclosing transaction's writes.
+	When it returns, or leaves by a non-local return or a handler's return:, retry or resume:
+	below, its writes and allocations merge into the enclosing transaction: still tentative,
+	published only by the outer commit and discarded by an outer abort. An exception that no
+	handler inside the block accepts discards them — every owned, lexical and shared write the
+	block made, its allocations, its afterCommit: registrations, its quota charges, its dynamic and
+	process-local state and its allocation domain — and reaches the enclosing transaction's
+	handlers as a fresh reconstruction of its class (or a TransactionFailure), signalled at this
+	send: they may recover and commit, and resuming it signals TransactionBoundaryError (§18.3).
+	A Warning or Notification no handler inside forwards stays inside, as at atomic:'s boundary.
+	A cancellation discards the block's writes and goes on outward. A conflict retries the whole
+	enclosing transaction. Outside a transaction, as atomic: in every respect.
+
+		Transaction atomic: [
+			ledger debit: amount.
+			[ Transaction atomicNested: [ audit record: amount. audit validate ] ]
+				on: AuditFailure
+				do: [ :failure | ledger noteUnaudited: amount ] ].
+
+	Unlike a nested atomic:, which runs in place (§18.1), the handler here meets the state
+	before the block, never its partial writes."
 	^ self privateAtomicNested: aBlock
 ]
 
 { #category : #private }
 Transaction class >> privateAtomicNested: aBlock [
-	"The atomicNestedRun primitive (ADR-020 G, O): inside a transaction, a layer of the attempt
-	above a nested abort boundary (G.2-G.6); outside, atomicRun's entry (§20.14; F-34.3-223).
-	Slice M6.0 registers it failing into this body, which checks aBlock, answers self atomic:
-	aBlock outside a transaction — the same behaviour in every respect, retries and aborts
-	included — and refuses inside one with TransactionEffectError until WS-T3.1 builds the layer."
+	"The atomicNestedRun primitive (ADR-020 G, B.2, F.5, O; slice WS-T3.1): inside a transaction
+	it reserves the layer's TransactionFailure (ResourceExhausted before any effect when it
+	cannot), opens a layer of the attempt — a fresh label, the marks of its logs, its entry
+	checkpoint — above a nested abort boundary frame, arrives at #nestedEntered and activates
+	aBlock; the frame merges the layer (#nestedMerged) on every valid exit, discards it
+	(#nestedRolledBack) on a crossing exception, whose reconstruction it signals at this send, and
+	on a cancellation, which goes on outward. Outside a transaction it is atomicRun's entry
+	(§20.14; F-34.3-223). Fails for anything but a block of no argument, and in a runtime without
+	the transaction hooks."
 	<primitive: #atomicNestedRun>
 	((aBlock isKindOf: BlockClosure) and: [ aBlock numArgs = 0 ])
 		ifFalse: [ ^ InvalidArgument signal: 'Transaction atomicNested: takes a block of no argument' ].
-	self isActive ifFalse: [ ^ self atomic: aBlock ].
-	^ TransactionEffectError signal: 'Transaction atomicNested: inside a transaction: a closed child transaction, which arrives with stage 6 (ADR-020 G; slice WS-T3.1)'
+	^ self error: 'Transaction atomicNested: is not available in this runtime (primitive #atomicNestedRun without the transaction hooks, ADR-019 A.6)'
 ]
 
 { #category : #testing }

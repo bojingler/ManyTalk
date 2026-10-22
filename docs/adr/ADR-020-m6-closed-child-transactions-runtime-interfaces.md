@@ -2709,3 +2709,73 @@ work between its runs (5–21 %).
 - The empty transaction: 990–1 005 ns on the base, 1 020–1 037 ns on the slice. The slice's first
   commit measures 1 000–1 017 ns against its own base b2c5b9e's 1 010–1 017 ns, so the difference
   comes with the merge's code placement, not from the slice's paths.
+
+## Implementation notes (WS-T3.1: layers and `atomicNested:`, 2026-10-22)
+
+B.2 and G over WS-T4.1's layered redo, on ADR-019's hooks as built, on main a512a44.
+
+- **The two ownership predicates.** `Attempt::owns` covers any label of the record or of its open
+  layers, and bypasses the TM. `owns_innermost` decides whether a store needs an undo entry.
+  `QuotaCharges` coalesces above the innermost layer's mark.
+- **Entry inside a transaction.** `prim_atomic_nested_run` reserves (`ReservationSite::NestedEntry`,
+  reusing a spare), opens the layer's label, takes the checkpoint and the marks, clears the undo
+  filter, pushes `NestedBoundary` and arrives at `#nestedEntered`. Outside a transaction it is
+  `atomicRun`'s entry.
+- **Merge.** `commit_attempt` into the enclosing label, then `fold_above` with the enclosing mark,
+  then `#nestedMerged`.
+- **Discard.** Allocation-free inside the `NoAllocZone`, with the reads kept, arriving at
+  `#nestedRolledBack`; the reconstruction is signalled at the send. A cancellation unwinds
+  outward.
+- **The attempt's plumbing.** `tx()` buffers through `in_layer`. The per-quantum attachment
+  attaches the label stack and detaches it in reverse, and `rollback_attempt` and
+  `detach_attempt` drop every open layer, innermost first.
+- **Rows.** F-34.3-219, 220, 221 (both orders), 222's resumption leg and 223 pass under both
+  executors. `NestedTransactionTest` has 27 tests.
+
+Departures:
+1. A context reified inside a layer for a frame of an enclosing label is allocated in that label's
+   chunks (`alloc_in_enclosing_label`), not outside the attempt. Outside would break C.11's
+   trusted-store check on later stores into its pc and temporaries.
+2. The layer's reservation is lent to `Process.reserved_failure` for the export call only, so that
+   ADR-019's export arms it, and swapped back before anything else runs
+   (`exchange_layer_reservation`). WS-X2.1's arming at delivery removes the exchange.
+3. The attempt's labels are detached around the reconstruct hook, since the reconstruction is
+   still allocated outside the attempt (as built until WS-X2.1, F.5). WS-X2.1, which moves it
+   into the enclosing layer's chunks, removes the detach.
+4. `value_complete_in_attempt` asks `owns_innermost`.
+5. `#nestedRolledBack` is also arrived at for a cancellation's discard.
+6. An unspent reservation becomes the enclosing layer's spare, and a layer's own spare is dropped
+   with it.
+7. **Open:** `outer` and `pass` are still refused only below the attempt's boundary, not below a
+   layer's (ADR-019 L.1, D33). Who decides: WS-X2.1, beside the layer's resumption.
+8. Files beyond WS-T3's list:
+   - `structured.rs` (`innermost_boundary`'s nested arm), `objects.rs` and `blocks.rs`;
+   - the comments of `Conformance-ClosedChildren`;
+   - `scripts/stage5-gate.sh`, whose fault-injection soak now selects `NestedTransactionTest`,
+     as `test_stage5_gate.py` requires.
+
+**The export's recipient** (found by WS-T3.1). A layer's export used ADR-019's recipient, the
+attempt record's id. A completed value the layer allocated inside a typed payload, such as the
+LargeInteger dividend of a `ZeroDivide`, was therefore neither copied nor refused, and the
+reconstruction referred into the layer's discarded chunks. Debug builds panicked at the next
+discard check, and release builds cleared the field to nil.
+
+The integrator made F.5's first correction in the next commit, ahead of WS-X2.1: the recipient is
+the innermost open label (`Attempt::innermost_label`). `testAValueTheLayerAllocatedCrossesItsBoundaryAsACopy`
+no longer skips. The other corrections stay WS-X2.1's: the reservation and the reconstruction in
+the enclosing layer's chunks, and arming at delivery.
+
+**Verification.**
+- 1206 SUnit tests under each executor, 1110 passing and 96 skipped; main had 1179, with 1081 and
+  98. Only the 33 tests above changed, by a per-test diff.
+- The fault-injection build passes 1149.
+- Under `MANYTALK_GC_STRESS=17`, `--filter Transaction` passes in debug under both executors.
+- The interleavings pass over reference seeds 1..300, and the new rows over 100 parallel seeds.
+- The discard is allocation-free under the guard.
+- `scripts/check.sh` is green.
+
+**Costs**, medians in release, with some sections flagged at 5 % CPU or more by other agents' runs:
+- the `Plain` loop: 3 236 ms against 3 270 ms, and the slice was ahead in two earlier rounds;
+- the empty transaction, owned writes, and the retry's rollback and re-entry are unchanged;
+- one layer costs 245 ns for entry and merge over a flattened `atomic:`, and 16.4 µs for entry and
+  discard, the export and the reconstruction included.

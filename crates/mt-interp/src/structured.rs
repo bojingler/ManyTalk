@@ -1333,10 +1333,12 @@ enum ExitAction {
     Cancel,
 }
 
-/// The innermost boundary frame at or above `floor`: where an unwind stops (E.6). Two kinds — a
-/// scope exit frame whose body still runs, and a transaction's boundary frame while its attempt
-/// is open, which keeps `Marker::AbortBoundary` from the entry to the commit or the rollback
-/// (ADR-019 B.5, B.7: `Interpreter::unwind` hands either one the transfer).
+/// The innermost boundary frame at or above `floor`: where an unwind stops (E.6). Three kinds — a
+/// scope exit frame whose body still runs, a transaction's boundary frame while its attempt is
+/// open, which keeps `Marker::AbortBoundary` from the entry to the commit or the rollback
+/// (ADR-019 B.5, B.7), and an `atomicNested:` layer's boundary frame while its layer is open, which
+/// keeps the marker from the layer's entry to its merge or discard (ADR-020 B.2, G.3–G.5; WS-T3.1):
+/// `Interpreter::unwind` hands each one the transfer.
 pub(crate) fn innermost_boundary(process: &Process, floor: usize) -> Option<usize> {
     (floor..process.frames.len()).rev().find(|&i| {
         let frame = &process.frames[i];
@@ -1345,9 +1347,9 @@ pub(crate) fn innermost_boundary(process: &Process, floor: usize) -> Option<usiz
                 phase: ScopePhase::Body,
                 ..
             }) => true,
-            FrameKind::Native(NativeKind::AtomicBoundary { .. }) => {
-                frame.marker == Marker::AbortBoundary
-            }
+            FrameKind::Native(
+                NativeKind::AtomicBoundary { .. } | NativeKind::NestedBoundary { .. },
+            ) => frame.marker == Marker::AbortBoundary,
             _ => false,
         }
     })

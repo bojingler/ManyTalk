@@ -8,6 +8,9 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-T3.1 (2026-10-22): `Transaction atomicNested:` inside a transaction (ADR-020 B.2, G):
+  a layer merged on every valid exit and discarded, its failure reconstructed in the enclosing
+  transaction; F-34.3-219 to 223 run, 222's placement leg waiting for WS-X2.1.
 - Slice WS-A10.1 (2026-10-22): transaction-local grants that know their family (ADR-020 I.1, I.3,
   I.5, I.7, D.3) — a grant belongs to its transaction's age and a context to its transaction's
   family, so the holder and its delegates are admitted, a sibling meets `OwnershipError` and an

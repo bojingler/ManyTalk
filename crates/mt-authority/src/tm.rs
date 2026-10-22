@@ -162,10 +162,11 @@
 //! C.3), the revalidation over several read sets ([`revalidate`]; C.4), the witness log with its
 //! datum and verdict entries ([`WitnessLog`], [`WitnessEntry`], [`VerdictEntry`]; D.3), the
 //! decider every verdict path answers ([`Decider`], [`Decided`]; D.3, D35 question 10), the datum
-//! validation ([`witness_holds`]; D.2) and [`Conflict::Doomed`] (E.3). No family exists before
-//! WS-F4.1 and no layer before WS-T3.1, so nothing calls them: the bodies that need a design —
-//! the shadowing redo, the view's read path, the datum validation — are WS-T4.1's and WS-T4.2's
-//! (`unimplemented!` until then), and the containers' bodies are written.
+//! validation ([`witness_holds`]; D.2) and [`Conflict::Doomed`] (E.3). Slice M6.0 declared them,
+//! with the containers' bodies written; the bodies that need a design — the shadowing redo, the
+//! view's read path, the datum validation — are WS-T4.1's and WS-T4.2's (the datum validation
+//! `unimplemented!` until WS-T4.2). Since WS-T3.1, `Transaction atomicNested:` opens layers over
+//! the layered redo; no family exists before WS-F4.1.
 //!
 //! **Slice WS-T4.1 builds the layered redo** (B.2, its first part, merged before WS-T3.1 opens
 //! the first layer): a layer's write of a location an enclosing layer — or the attempt below

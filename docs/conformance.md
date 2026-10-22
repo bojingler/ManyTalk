@@ -1877,7 +1877,7 @@ MT_RESULTS=$OUT/rust.json cargo test -p mt-conformance --test ledger_rows --test
 ./target/fi/release/manytalk test --image ... --parallel --seeds 1..$N --filter Conformance-Exhaustion \
     --filter ExportProjectionTest --filter ActorTest --filter Example29 --filter TransactionFailureTest \
     --filter TaskScopeTest --filter ParallelCollectionTest --filter StructuredPlanTest \
-    --coverage -o $OUT/results-fi-soak.json
+    --filter NestedTransactionTest --coverage -o $OUT/results-fi-soak.json
 MT_RESULTS=$OUT/results-soak.json MT_SOAK_SEEDS=$N cargo test -p mt-conformance --test ledger_rows \
     --test lease_rows --test tx_rows
 # 5. The exit tests that are not rows, release build
@@ -1918,6 +1918,8 @@ and `SharedQueueTest` (WS-C6.1's compound updates as transactions, with writers 
 fault-injection soak adds `TransactionFailureTest` and M4's `TaskScopeTest`,
 `ParallelCollectionTest` and `StructuredPlanTest`, whose injection tests (3, 3, 3 and 2) no
 earlier soak ran in the fault-injection build — 157 tests in that build, 11 s over 100 seeds.
+Slice WS-T3.1 adds M6's `NestedTransactionTest` to the fault-injection soak, whose three
+reservation legs inject (ADR-020 R.6 soaks it in stage 6's gate as well).
 
 **Round 1** (WS-D5, 2026-10-20; base 37405c2). The whole suite is 966 tests, 885 passing and 81
 skipped — the 30 of before and the 51 new tests, each with the slices it names —, under each
@@ -2028,7 +2030,7 @@ round 2's WS-T4.2 and WS-F4.2. The Rust companion records its skip through the a
 
 | Skip reason (`needs … (ADR-020 S)`) | Tests | Rows |
 |---|---|---|
-| `WS-T3.1` | 6 | F-34.3-219, 220, 221 (2), 222 (the resumption leg), 223 |
+| `WS-T3.1` | 6 | F-34.3-219, 220, 221 (2), 222 (the resumption leg), 223 — removed by WS-T3.1, under which all six pass in both executors |
 | `WS-T3.1, WS-X2.1` | 5 | F-34.3-222 (the placement leg); M6 legs of F-34.3-181, F-34.3-184 and X-27.6.10-03 at a layer's boundary (3 tests: encoding, reconstruction, the entry) |
 | `WS-F4.1` | 13 | F-34.3-004, 043 (2), 062, 063, 065 (2), 168, 169, 194 (2), C-6-005 (2) |
 | `WS-T4.1, WS-F4.1` | 6 | F-34.3-059, 060, 061, 066 (3); and the Rust companion of F-34.3-059 |

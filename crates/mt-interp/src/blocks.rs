@@ -59,15 +59,26 @@ impl Interpreter {
         // ADR-019 C.3: the context of a frame older than the running attempt (a smaller epoch)
         // takes the frame's temporaries for good, so it must survive the attempt's discard: it
         // is allocated outside the attempt's chunks, and the attempt's stores into it are
-        // undo-logged. A context of one of the attempt's own frames is tentative.
-        if process
-            .attempt
-            .as_ref()
-            .is_some_and(|attempt| process.frames[index].epoch < attempt.epoch)
-        {
-            request = request.outside_attempt();
-        }
-        let ctx = self.alloc(heap, process, request)?;
+        // undo-logged. A context of one of the attempt's own frames is tentative. Inside
+        // `atomicNested:` layers the running epoch is the innermost layer's label (ADR-020 B.2;
+        // WS-T3.1), and a frame of the attempt or of an enclosing layer — older than the
+        // innermost layer, its epoch the label it was pushed under — keeps its context with that
+        // label's allocations: in its chunks, never in the layer's, whose discard the frame
+        // outlives, and the runtime's own stores into it once that label is the innermost again
+        // hold to C.11. A layer's stores into it are undo-logged, as into any older object.
+        let epoch = process.frames[index].epoch;
+        let enclosing = match process.attempt.as_deref() {
+            Some(attempt) if epoch < attempt.epoch => {
+                request = request.outside_attempt();
+                None
+            }
+            Some(_) if epoch < process.epoch => Some(mt_core::AttemptId(epoch)),
+            _ => None,
+        };
+        let ctx = match enclosing {
+            Some(label) => self.alloc_in_enclosing_label(heap, process, request, label)?,
+            None => self.alloc(heap, process, request)?,
+        };
         // Re-read the frame: the collector may have moved everything it refers to.
         let f = process.frames[index];
         // C.11 bookkeeping: the fill of a fresh `Context` before anything can reach it — inside
