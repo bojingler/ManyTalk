@@ -1095,6 +1095,18 @@ R-4.22.11-02 pass under both executors, ingested from the examples' runs. It rew
 `Transaction`'s class comment and getting-started's transactions section, added the parallel
 protocol's staging and §20.12.3's latency consequence to `Collection`'s, and corrected
 `Example29MinimalFailureUnderExhaustion`'s.
+Round 2 (M6b) began with slice WS-E7.1 (2026-10-22), families in the provisional-attempts view
+(ADR-020 N.1, N.2, I.8). `RuntimeDiagnostics attempts` now lists a family's members as well as the
+transactions. Each member gives its parent, position, mode, state, candidate outcome and
+re-executions, and the parent's record carries the family's counts. Every record also counts the
+process's transaction-local grants and open layers. `diag.attempts` and the Processes view show
+the families as a tree under their parents' attempts. A member is marked head or candidate, and a
+complete member's outcome is marked *provisional* until it is established. Nothing of this
+appears under `lifecycle.*`. `diag.grants` names a lease's transaction. `browser_check.py
+--attempts` gained its family leg, a transaction held with a member waiting for its turn. The
+slice also made both diagnostics answer a copy of a process's name: a member's name set inside
+its attempt had left a snapshot holding a reference into discarded chunks. A live candidate's
+marking waits for WS-F4.2 and round 3's browser checks.
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 

@@ -27,9 +27,16 @@
 //! through them, and WS-F4.1 the families, the acceptor and the members' lifecycle
 //! (`mt_interp::families`): a family is created at a transactional admission, its root at the
 //! transaction's first, and doomed first writer wins ([`TxRoot::doom`]).
+//!
+//! **Diagnostics** (ADR-020 N.1; slice WS-E7.1): `RuntimeDiagnostics attempts` reads what the
+//! family keeps — its positions, frontier and window, its slots under the slot lock
+//! ([`TxFamily::census`], [`TxFamily::slot_view`], allocation-free) and two counts nothing else
+//! reads, the invalidations ([`TxFamily::note_invalidation`]) and each position's re-executions
+//! ([`TxFamily::note_reexecution`], allocated at the family's first re-execution) — counts and
+//! pids only, never contents, locations or versions.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 pub use mt_authority::tm::Delta;
 use mt_authority::tm::{FrozenReads, FrozenRedo};
@@ -262,6 +269,70 @@ pub struct TxFamily {
     /// re-arrived at first by the released join step (ADR-020 D.1, P: the join frame keeps no
     /// phase, and a held arrival's pass is recorded at its re-arrival). Owner-only.
     pub arrival: AtomicU8,
+    /// The invalid contributions the owner discarded so far (ADR-020 E.1; N.1's invalidations),
+    /// counted by the acceptor and read by the diagnostics only (slice WS-E7.1).
+    pub invalidations: AtomicU32,
+    /// Each position's re-executions so far (ADR-020 E.1–E.2; N.1), after an invalidation or
+    /// after its own stale read: allocated at the family's first re-execution — a family that
+    /// re-executes nothing allocates nothing for it — and read by the diagnostics only (slice
+    /// WS-E7.1).
+    pub reexecutions: OnceLock<Box<[AtomicU32]>>,
+}
+
+/// The positions of a family by the state of their slots, read under the slot lock for the
+/// diagnostics (ADR-020 N.1; slice WS-E7.1): counts only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FamilyCensus {
+    /// Positions not started: unstarted, or ready and not materialised yet.
+    pub unstarted: u32,
+    /// Positions whose member runs, as the head or as a candidate.
+    pub running: u32,
+    /// Positions whose candidate outcome waits for its establishment.
+    pub complete: u32,
+    /// Positions handed back to their member to re-execute.
+    pub reexecute: u32,
+    /// Established successes.
+    pub succeeded: u32,
+    /// Established failures.
+    pub failed: u32,
+    /// Established cancellations, an exhaustion's position among them (F.6).
+    pub cancelled: u32,
+}
+
+/// One position's slot as the diagnostics see it (ADR-020 N.1; slice WS-E7.1): its state, and
+/// for a candidate outcome handed in its kind, its member's mode and the sizes of its record's
+/// logs — counts only, read under the slot lock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotView {
+    /// Not started.
+    Unstarted,
+    /// Its member runs.
+    Running {
+        /// How it runs.
+        mode: MemberMode,
+    },
+    /// Its member handed its candidate outcome in.
+    Complete {
+        /// How its member ran.
+        mode: MemberMode,
+        /// The candidate outcome's kind.
+        outcome: MemberOutcome,
+        /// Read-set entries of its record.
+        reads: usize,
+        /// Redo entries of its record.
+        redo: usize,
+        /// Undo entries of its record.
+        undo: usize,
+        /// Its record's open `atomicNested:` layers.
+        layers: usize,
+    },
+    /// Handed back for a re-execution.
+    Reexecute {
+        /// How its member ran.
+        mode: MemberMode,
+    },
+    /// Established, with its outcome.
+    Established(MemberOutcome),
 }
 
 impl TxFamily {
@@ -295,7 +366,98 @@ impl TxFamily {
             code_epoch: 0,
             frontier: AtomicU32::new(0),
             arrival: AtomicU8::new(0),
+            invalidations: AtomicU32::new(0),
+            reexecutions: OnceLock::new(),
         }
+    }
+
+    /// Counts an invalid contribution the owner discarded (ADR-020 E.1; N.1): one relaxed add,
+    /// off every path but the invalidation's.
+    pub fn note_invalidation(&self) {
+        self.invalidations.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Counts a re-execution of the member at `position` (ADR-020 E.1–E.2; N.1): one relaxed
+    /// add, after allocating the counts at the family's first re-execution (the re-execution
+    /// allocates its fresh record anyway; never under a lock).
+    pub fn note_reexecution(&self, position: u32) {
+        let counts = self
+            .reexecutions
+            .get_or_init(|| (0..self.positions).map(|_| AtomicU32::new(0)).collect());
+        if let Some(count) = counts.get(position as usize) {
+            count.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// The re-executions of the member at `position` so far (N.1).
+    pub fn reexecutions_of(&self, position: u32) -> u32 {
+        self.reexecutions
+            .get()
+            .and_then(|counts| counts.get(position as usize))
+            .map_or(0, |count| count.load(Ordering::Relaxed))
+    }
+
+    /// The re-executions of every member so far (N.1).
+    pub fn total_reexecutions(&self) -> u32 {
+        self.reexecutions.get().map_or(0, |counts| {
+            counts
+                .iter()
+                .map(|count| count.load(Ordering::Relaxed))
+                .fold(0, u32::saturating_add)
+        })
+    }
+
+    /// The positions by the state of their slots (N.1): one pass under the slot lock, a leaf
+    /// lock, allocation-free.
+    pub fn census(&self) -> FamilyCensus {
+        let mut census = FamilyCensus::default();
+        let slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        for slot in slots.iter() {
+            let count = match slot {
+                Slot::Unstarted => &mut census.unstarted,
+                Slot::Running { .. } => &mut census.running,
+                Slot::Complete(_) => &mut census.complete,
+                Slot::Reexecute(_) => &mut census.reexecute,
+                Slot::Established(MemberOutcome::Succeeded) => &mut census.succeeded,
+                Slot::Established(MemberOutcome::Failed) => &mut census.failed,
+                Slot::Established(MemberOutcome::Cancelled | MemberOutcome::Exhausted) => {
+                    &mut census.cancelled
+                }
+            };
+            *count += 1;
+        }
+        census
+    }
+
+    /// The slot of `position` as the diagnostics see it (N.1), under the slot lock,
+    /// allocation-free; `None` outside the family.
+    pub fn slot_view(&self, position: u32) -> Option<SlotView> {
+        let slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        Some(match slots.get(position as usize)? {
+            Slot::Unstarted => SlotView::Unstarted,
+            Slot::Running { mode } => SlotView::Running { mode: *mode },
+            Slot::Complete(contribution) => {
+                let record = &contribution.record;
+                SlotView::Complete {
+                    mode: record
+                        .member
+                        .as_ref()
+                        .map_or(MemberMode::Head, |link| link.mode),
+                    outcome: contribution.outcome,
+                    reads: record.reads.len(),
+                    redo: record.redo.len(),
+                    undo: record.undo.len(),
+                    layers: record.layers.len(),
+                }
+            }
+            Slot::Reexecute(record) => SlotView::Reexecute {
+                mode: record
+                    .member
+                    .as_ref()
+                    .map_or(MemberMode::Head, |link| link.mode),
+            },
+            Slot::Established(outcome) => SlotView::Established(*outcome),
+        })
     }
 
     /// This family nested in `outer` (ADR-020 H.6): its parent is the member at `position` of
@@ -494,5 +656,101 @@ mod tests {
             FrozenView::new(),
         );
         assert!(*family != other, "two families are two operations");
+    }
+
+    #[test]
+    fn the_diagnostics_read_the_slots_and_the_counts_the_family_keeps() {
+        // ADR-020 N.1 (slice WS-E7.1): the census counts the positions by slot, a slot's view
+        // names a handed-in outcome's kind with its record's log sizes, and the invalidations and
+        // re-executions are counted where they happen; the re-executions' counts are allocated at
+        // the first one only.
+        let family = TxFamily::new(
+            Arc::new(TxRoot::new(AttemptId(5))),
+            AttemptId(6),
+            Pid(1),
+            ScopeIdx::new(2, 1),
+            5,
+            0,
+            17,
+            FrozenView::new(),
+        );
+        assert_eq!(
+            family.census(),
+            FamilyCensus {
+                unstarted: 5,
+                ..FamilyCensus::default()
+            }
+        );
+        assert!(family.reexecutions.get().is_none());
+        assert_eq!(family.reexecutions_of(1), 0);
+        let mut member = record(7);
+        member.member = Some(MemberLink {
+            family: Arc::new(TxFamily::new(
+                Arc::new(TxRoot::new(AttemptId(5))),
+                AttemptId(6),
+                Pid(1),
+                ScopeIdx::new(2, 1),
+                1,
+                0,
+                17,
+                FrozenView::new(),
+            )),
+            position: 1,
+            mode: MemberMode::Candidate,
+        });
+        {
+            let mut slots = family.slots.lock().unwrap();
+            slots[0] = Slot::Established(MemberOutcome::Succeeded);
+            slots[1] = Slot::Complete(Box::new(Contribution {
+                record: member,
+                outcome: MemberOutcome::Failed,
+                payload: Oop::NULL,
+                minimal: None,
+                report: None,
+            }));
+            slots[2] = Slot::Running {
+                mode: MemberMode::Head,
+            };
+            slots[3] = Slot::Reexecute(record(8));
+        }
+        assert_eq!(
+            family.census(),
+            FamilyCensus {
+                unstarted: 1,
+                running: 1,
+                complete: 1,
+                reexecute: 1,
+                succeeded: 1,
+                ..FamilyCensus::default()
+            }
+        );
+        assert_eq!(
+            family.slot_view(1),
+            Some(SlotView::Complete {
+                mode: MemberMode::Candidate,
+                outcome: MemberOutcome::Failed,
+                reads: 0,
+                redo: 0,
+                undo: 0,
+                layers: 0,
+            })
+        );
+        assert_eq!(
+            family.slot_view(3),
+            Some(SlotView::Reexecute {
+                mode: MemberMode::Head
+            })
+        );
+        assert_eq!(family.slot_view(5), None);
+        family.note_invalidation();
+        family.note_reexecution(3);
+        family.note_reexecution(3);
+        family.note_reexecution(1);
+        family.note_reexecution(9);
+        assert_eq!(family.invalidations.load(Ordering::Relaxed), 1);
+        assert_eq!(family.reexecutions_of(3), 2);
+        assert_eq!(family.reexecutions_of(1), 1);
+        assert_eq!(family.reexecutions_of(9), 0);
+        assert_eq!(family.total_reexecutions(), 3);
     }
 }

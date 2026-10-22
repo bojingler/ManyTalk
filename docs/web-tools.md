@@ -159,8 +159,24 @@ log), the attempts discarded so far and the sizes of the read set, the redo buff
 log; counts and pids, never contents, locations or versions. A totals line counts them by state,
 with the discarded attempts summed, and says when more exist than are shown (at most 50). The
 records are rendered generically, as the Regions view renders leases: a field a later runtime
-appends — M6's transaction-local grants — gets a column of its own. A transaction is shown only
-here, as diagnostics: no lifecycle operation lists an attempt (§4.16.7's second treatment).
+appends gets a column of its own. Since M6 each row also shows its open `atomicNested:` layers
+(**Layers**) and the transaction-local grants its process holds (**Local grants**, ADR-020 I.8:
+a member's per-position grants; a family's parent holds the operation's own), and the **families**
+of closed children (ADR-020 N.2; §20.1, §20.12.1) are drawn as a tree: inside a transaction
+the invocations of a `parallelCollect:`, `parallelDo:` or reduction are members of a family, and
+the parent's row — the attempt that admitted the operation, parked in its join — is followed by a
+row with the family's counts ("Family of 3 positions, 1 established in logical order (1
+succeeded, 0 failed, 0 cancelled) · 0 invalidations, 0 re-executions · window 0: one member
+after another · 1 not started"; the transaction's doom when it is doomed), then by its members,
+indented one level per family, a nested family's under the member that admitted it. A member's
+**Member** cell names its position (`C1`), its state — running, complete, awaiting its turn
+(M6b), re-executing, abandoning — and a complete member's candidate outcome, with a badge for its
+mode, *head* or *candidate*, and the badge *provisional* on a complete outcome: §20.12.1's
+provisional detection, which the family's owner establishes in logical order, after which the
+member settles and leaves the list and the family's row counts it. A member waiting for its
+establishment is parked on the wait kind `turn`. A totals line adds the families and the members
+by state. A transaction is shown only here, as diagnostics: no lifecycle operation lists an
+attempt, a member or a transaction-local grant (§4.16.7's second treatment).
 **Actors**
 (badge *diagnostics*, ADR-017 J, §31.1) lists `RuntimeDiagnostics actors` — name, state, the
 active turn's pid, queued messages, the mailbox capacity (`unbounded` for a mailbox declared so;
@@ -240,7 +256,9 @@ diagnostics. A connection task is an independent child, which no plan with reque
 
 **Leases**, **Structured operations** and **Counts** (badge *diagnostics*, `diag.grants`):
 `RuntimeDiagnostics leases` across the whole image — every live lease with its kind (`exclusive`,
-`readOnly`, `allocation` once WS-A8 lands), grant class (`ordinary`), state, holder (pid and the
+`readOnly`, `allocation` once WS-A8 lands), grant class (`ordinary`, or since M6 `transactionLocal`
+for a grant a plan makes inside a transaction, with the age of its transaction in the
+**Transaction** column; ADR-020 I.8), state, holder (pid and the
 holder process's name), depth in its lease tree and coverage (`subtree`, `range`, `union`,
 `fresh`, `sharedStorage`), with totals by kind and class, the deepest depth and the range
 coverages — a structured child's default allocation lease has no lease record and is not listed
@@ -329,10 +347,30 @@ The provisional attempts (ADR-019 N; one diagnostic operation, since M5):
 ```json
 { "id": 19, "op": "diag.attempts", "args": { "limit": 50 } }
 { "id": 19, "result": { "total": 2, "byState": { "parked": 1, "retrying": 1 }, "retries": 1,
+                        "families": 0, "members": 0, "byMember": {},
                         "attempts": [ { "pid": 133, "name": "attempt 1", "retries": 0, "state": "parked", "waitKind": "checkpoint",
-                                        "reads": 1, "redo": 1, "undo": 0 },
+                                        "reads": 1, "redo": 1, "undo": 0, "grants": 0, "layers": 0, "parent": null,
+                                        "position": null, "mode": null, "member": null, "outcome": null,
+                                        "reexecutions": null, "family": null, "depth": 0 },
                                       { "pid": 137, "name": "w", "retries": 1, "state": "retrying", "waitKind": "access",
-                                        "reads": 0, "redo": 0, "undo": 0 } ] } }
+                                        "reads": 0, "redo": 0, "undo": 0, "grants": 0, "layers": 0, "parent": null,
+                                        "position": null, "mode": null, "member": null, "outcome": null,
+                                        "reexecutions": null, "family": null, "depth": 0 } ] } }
+
+{ "id": 20, "op": "diag.attempts", "args": {} }
+{ "id": 20, "result": { "total": 2, "byState": { "parked": 2 }, "retries": 0,
+                        "families": 1, "members": 1, "byMember": { "complete": 1 },
+                        "attempts": [ { "pid": 82, "name": "family 1", "retries": 0, "state": "parked", "waitKind": "checkpoint",
+                                        "reads": 0, "redo": 0, "undo": 0, "grants": 0, "layers": 0, "parent": null,
+                                        "position": null, "mode": null, "member": null, "outcome": null,
+                                        "reexecutions": null, "depth": 0,
+                                        "family": { "owner": 82, "positions": 3, "frontier": 1, "succeeded": 1, "failed": 0,
+                                                    "cancelled": 0, "invalidations": 0, "reexecutions": 0, "window": 0,
+                                                    "unstarted": 1, "doomed": false, "members": [ 84 ] } },
+                                      { "pid": 84, "name": "member 1 2", "retries": 0, "state": "parked", "waitKind": "turn",
+                                        "reads": 0, "redo": 0, "undo": 0, "grants": 1, "layers": 0, "parent": 82,
+                                        "position": 1, "mode": "head", "member": "complete", "outcome": "succeeded",
+                                        "reexecutions": 0, "family": null, "depth": 1 } ] } }
 ```
 
 `diag.attempts` answers one snapshot of `RuntimeDiagnostics attempts` (WS-T1.3) — every live
@@ -347,8 +385,25 @@ commit) or `retrying` (at its retry point between two attempts: rolled back, no 
 the redo buffer and the undo log —; `total` counts the records, `byState` tallies them by state
 and `retries` sums their retries. Counts and pids, never contents, locations or versions (§31). A
 process another worker runs at the moment of the snapshot (the parallel executor) is not listed.
-The records are read generically, as `diag.grants` reads its records: an element a later runtime
-appends is answered as `field9`, …, a value that is not `nil`, a Boolean, a number, a String, a
+Since M6 (ADR-020 N.1, N.2; slice WS-E7.1) every record also carries `grants`, the
+transaction-local grants its process holds, and `layers`, its open `atomicNested:` layers; the
+members of a closed-child family are listed too — one whose candidate outcome is handed in and
+waits on `turn` for its establishment, re-executes or abandons included — each with `parent`, the
+pid of the attempt that admitted its operation, `position` (0 for the first), `mode` (`head` or
+`candidate`), `member` (`running`, `complete`, `awaitingTurn`, `reexecuting`, `abandoning`),
+`outcome`, a complete member's candidate outcome (`succeeded`, `failed`, `cancelled`, `exhausted`),
+provisional until its establishment — after which the member is no longer listed —, and
+`reexecutions`, all six `null` for an outer attempt; and the record of a family's parent carries
+`family`: `{ owner, positions, frontier, succeeded, failed, cancelled, invalidations,
+reexecutions, window, unstarted, doomed, members }` — the positions established so far in
+logical order (the frontier) and their outcomes, the invalid contributions discarded, the
+members' re-executions, the window (0 until M6b), the positions not started, whether the
+transaction is doomed and the pids of the listed members. The records come **as a tree**: each
+record whose parent is not listed, in the snapshot's order, followed by its family's members in
+position order, depth first, each with its `depth`; `limit` cuts that order. `families`,
+`members` and `byMember` (the members by state) count them all. A `String` name is a copy (a
+member names itself inside its own attempt). The records are read generically, as `diag.grants`
+reads its records: an element a later runtime appends is answered as `field18`, …, a value that is not `nil`, a Boolean, a number, a String, a
 Symbol or an Array of those as its class name. **No lifecycle operation shows an attempt**: `lifecycle.self` answers
 only the session's own name and priority and `lifecycle.regions` the ordinary authority state of
 its kept regions (§4.16.7's second treatment; from M6 no transaction-local grant either) — a
@@ -439,7 +494,7 @@ logical and one diagnostic operation):
 { "id": 18, "result": { "leases": { "total": 1, "byKind": { "exclusive": 1 }, "byClass": { "ordinary": 1 }, "byState": { "active": 1 },
                                     "byCoverage": { "subtree": 1 }, "byDepth": { "0": 1 }, "maxDepth": 0,
                                     "records": [ { "kind": "exclusive", "class": "ordinary", "state": "active", "holderPid": 815,
-                                                   "holderName": "borrower", "depth": 0, "coverage": "subtree" } ] },
+                                                   "holderName": "borrower", "depth": 0, "coverage": "subtree", "transaction": null } ] },
                         "scopes": { "total": 1, "byKind": { "scope": 1 }, "byState": { "settling": 1 }, "unsettled": 1,
                                     "records": [ { "kind": "scope", "state": "settling", "ownerPid": 812, "ownerName": "connection 7",
                                                    "positions": 1, "unsettled": 1, "cancelled": false } ] },
@@ -471,7 +526,9 @@ registrations and the grants being the manager's to inspect. No record carries a
 tentative allocation or, from M6, a transaction-local grant. `diag.grants` answers `{ leases, scopes,
 ledger }`: `leases` the records of `RuntimeDiagnostics leases` — `{ total, byKind, byClass,
 byState, byCoverage, byDepth, maxDepth, records: [{ kind, class, state, holderPid, holderName,
-depth, coverage }] }`, the tallies over every live lease (`maxDepth` `null` without one),
+depth, coverage, transaction }] }`, the tallies over every live lease (`maxDepth` `null` without one),
+`transaction` the age of a transaction-local lease's transaction — class `transactionLocal`, a
+grant a plan makes inside a transaction, ADR-020 I.8 — and `null` for an ordinary one,
 `holderName` the name `diag.processes` shows for the holder's pid (`null` for a process without a
 row, such as an invocation not started yet); a lease over a shared region's footprint is among
 them, with the coverage an owned region's would have, its record not naming the region it covers
@@ -755,7 +812,7 @@ handle no socket answers to (it ends on the network failure and `pruneFinished` 
 loopback port and stopped (`HttpServerTest >> testListenerActorServesUntilStopped`), the session's
 transcript subscription with the `Transcript` service, `diag.actors`, `diag.waitChains` and
 `server.stop` (`ToolSessionTest`), and since M5 `diag.attempts` — an attempt held at a checkpoint
-listed with its eight fields and its process marked, the bound with the oldest transaction first,
+listed with its fields and its process marked, the bound with the oldest transaction first,
 nothing of it under `lifecycle.*` — and the access edges of `diag.waitChains`: a task waiting in
 `awaitAt:put:` under a child's read-only borrow, and a transaction waiting at its retry point,
 each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter
@@ -764,7 +821,13 @@ session's task created, kept beside an owned region and described as its manager
 grant listed while a scope's child borrows its subregion; one another process created, described
 as any holder sees it; the bound both kinds share; nothing of a transaction held over a shared
 region's objects; and `diag.grants` listing a read-only lease over a shared region's range with
-its holder.
+its holder — and since M6 the families (ADR-020 N): a fork's transaction holding its collection's
+owner after the first member's establishment, `diag.attempts` answers the owner's attempt with its
+family and, one level deeper right after it, the second member complete with a candidate success
+and waiting on `turn`, marked by `diag.processes`; `diag.grants` lists the operation's
+transaction-local grant with its transaction's age, which `lifecycle.regions`, asked by the shared
+region's manager, does not list beside the fork's ordinary grant; and the tree order of synthetic
+records, nested families and a member whose parent is not listed among them.
 
 ### In a real browser
 
@@ -860,6 +923,18 @@ is handed the waiter's observation and waits for it. The second tab finds the wa
 with both processes and the attempt (`build/attempts-access.png`), and releases the doit through a
 checkpoint; the doit cancels the waiter at its retry point and answers `'#cancelled, cell 0'`, and
 chain and attempt are gone. Each doit gives up after a minute and releases its hold itself.
+Since M6 a family leg follows (ADR-020 N.2, `attempts.families`): the view renders a synthetic tree
+— a family with a head and a candidate member, both complete and provisional, a nested family under
+a member, a re-executing member and one whose parent is not listed — and checks the rows' order,
+depths, badges and the family rows (`attempts.families_rendering`); then the first tab runs a
+transaction whose collection lends each of its three members a fresh `SharedStorage` and is held
+after the first member's establishment, and the second tab finds the owner's row, the family's row
+(three positions, one established, one not started) and the second member's row indented under it —
+the head, complete with a candidate success marked *provisional*, waiting on `turn`, its
+transaction-local grant counted —, the member marked in the processes table, the grant in
+`diag.grants` with its transaction's age, nothing under `lifecycle.*` (`build/attempts-family.png`),
+releases the hold from its workspace (`'committed 60'`) and finds the family gone. Members are all
+heads until M6b, so a live candidate's marking is left to M6's final browser checks.
 `attempts.ok` summarises the checks, `attempts.complete` says whether the access leg could be set
 up. A doit that holds something open in a served image waits on the
 monotonic clock with yields (`[ SystemClock monotonicMillis < until ] whileTrue: [ Processor

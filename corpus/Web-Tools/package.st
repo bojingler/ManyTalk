@@ -5,8 +5,9 @@ their own Task (ADR-011 H.5): the request dispatcher for evaluation, transcript 
 the Transcript service), the read-only browsing operations, the diagnostics of the processes tool
 and its actor inspector (diag.processes, diag.actors, diag.waitChains), the region and lease
 inspector of ADR-018 K (lifecycle.regions over the OwnedRegions and, since M5, the SharedRegions
-the session keeps — ADR-019 J.9 —, diag.grants over the lease and scope diagnostics), and
-server.stop; RecordingConnection is its test double, ToolSessionActorFixture an actor its tests
+the session keeps — ADR-019 J.9 —, diag.grants over the lease and scope diagnostics), the
+provisional attempts of ADR-019 N (diag.attempts; since M6 the closed-child families as a tree
+under their parents' attempts, ADR-020 N), and server.stop; RecordingConnection is its test double, ToolSessionActorFixture an actor its tests
 use."
 Package {
 	#name : #'Web-Tools',

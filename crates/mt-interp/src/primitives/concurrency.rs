@@ -466,8 +466,10 @@ pub fn process_check_cancellation(
 /// `{ pid. name. band. state. waitKind. steps. pool. inTransaction }`, one per process the
 /// scheduler knows (`pool` is `#default` or `#secondary`, the logical association of §6.6, never
 /// a worker; `inTransaction` whether the process runs a transaction — inside an attempt or at its
-/// retry point, as `RuntimeDiagnostics attempts` lists it —, ADR-019 N, appended by WS-T1.3 so
-/// that the earlier indices keep their meaning).
+/// retry point, as `RuntimeDiagnostics attempts` lists it, a closed-child family's member included
+/// since WS-E7.1 —, ADR-019 N, appended by WS-T1.3 so that the earlier indices keep their
+/// meaning). A `String` name is answered as a completed copy (ADR-020 N.1, WS-E7.1): a name set
+/// inside an attempt or a member lives in its provisional chunks.
 pub fn processes_snapshot(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -500,14 +502,32 @@ pub fn processes_snapshot(
         .collect();
     let nil = interp.nil;
     let mark = interp.scratch.len();
-    // The name oops first, rooted in the scratch holder, before anything is allocated.
-    for info in &infos {
+    // The name oops first, rooted in the scratch holder, before anything is allocated — a String
+    // copied, so that no row reaches into an attempt's or a family member's chunks (ADR-020 N.1,
+    // slice WS-E7.1: `transactions::diagnostic_name_copy`).
+    let mut copies: Vec<(usize, Vec<u8>)> = Vec::new();
+    for (i, info) in infos.iter().enumerate() {
         let name = if info.object.is_reference() {
             rt_slot(heap, info.object, process_object::NAME).unwrap_or(nil)
         } else {
             nil
         };
-        interp.scratch.push(name);
+        match crate::transactions::diagnostic_name_copy(interp, heap, name) {
+            Some(bytes) => {
+                copies.push((i, bytes));
+                interp.scratch.push(nil);
+            }
+            None => interp.scratch.push(name),
+        }
+    }
+    for (i, bytes) in &copies {
+        let copy = interp.new_byte_value(
+            heap,
+            process,
+            mt_core::layout::well_known_classes::STRING,
+            bytes,
+        )?;
+        interp.scratch[mark + i] = copy;
     }
     let outer = interp.new_array(heap, process, infos.len())?;
     interp.scratch.push(outer);

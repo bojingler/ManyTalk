@@ -1,10 +1,26 @@
-"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), and server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one). The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
+"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), and server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one). The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
 Class {
 	#name : #ToolSessionTest,
 	#superclass : #TestCase,
 	#instVars : [ 'connection' ],
 	#category : 'Web-Tools'
 }
+
+{ #category : #fixtures }
+ToolSessionTest class >> familyLendingFrom: aFootprint [
+	"The family test's fork (ADR-020 N.2, I.8; F-34.3-091's pattern): it names itself
+	toolFamilyOwner and, inside Transaction atomic:, lends aFootprint — its own ordinary lease's,
+	read-only delegable — read-only to the three members of a parallelCollect:, a transaction-local
+	grant the operation holds; each member names itself toolC<i> and answers i. Answers #committed."
+	Processor activeProcess name: 'toolFamilyOwner'.
+	Transaction atomic: [
+		#(0 1 2)
+			parallelCollect: [ :i |
+				Processor activeProcess name: 'toolC' , i printString.
+				i ]
+			under: (BorrowRequest readOnly: aFootprint) ].
+	^ #committed
+]
 
 { #category : #running }
 ToolSessionTest >> setUp [
@@ -606,7 +622,7 @@ ToolSessionTest >> testBoundsTheGrantDiagnostics [
 
 { #category : #tests }
 ToolSessionTest >> testReadsDiagnosticRecordsItDoesNotKnow [
-	"Diagnostic records are read generically (ADR-018 K; WS-A8's allocation leases and any later field): an element beyond the known names appears under field<n>, a Symbol as its String, an Array element by element, and a value that is no nil, Boolean, number, String or Array of those as its class name only, never its printString (section 31.1)."
+	"Diagnostic records are read generically (ADR-018 K; WS-A8's allocation leases and any later field): an element beyond the known names appears under field<n> (a lease record's seventh is named transaction since WS-E7.1, ADR-020 I.8), a Symbol as its String, an Array element by element, and a value that is no nil, Boolean, number, String or Array of those as its class name only, never its printString (section 31.1)."
 	| session secret record |
 	session := ToolSession on: connection.
 	secret := OrderedCollection new.
@@ -618,7 +634,7 @@ ToolSessionTest >> testReadsDiagnosticRecordsItDoesNotKnow [
 	self assert: 'allocation' equals: (record at: 'kind').
 	self assert: 7 equals: (record at: 'holderPid').
 	self assert: 'fresh' equals: (record at: 'coverage').
-	self assert: 4096 equals: (record at: 'field7').
+	self assert: 4096 equals: (record at: 'transaction').
 	self assert: #('a' 1) equals: (record at: 'field8').
 	self assert: '<OrderedCollection>' equals: (record at: 'field9').
 	self deny: ((Json render: record) includesSubstring: 'contents')
@@ -662,7 +678,7 @@ ToolSessionTest >> edgeOfPid: aPid in: aResult [
 
 { #category : #tests }
 ToolSessionTest >> testListsProvisionalAttemptsAsDiagnostics [
-	"diag.attempts (ADR-019 N; section 31, section 4.16.7: provisional transactional state shown only as diagnostics): an attempt held at a checkpoint inside its body — TransactionTest's held attempt: two writes to an owned Array, a read of one cell and a write of another — is listed with the eight keys of RuntimeDiagnostics attempts: its pid and process name, no retry, parked on a checkpoint, one read, one buffered write and two undo entries; the totals count it by state, and diag.processes marks its process inTransaction and no other. Once it has committed it is neither listed nor marked."
+	"diag.attempts (ADR-019 N; section 31, section 4.16.7: provisional transactional state shown only as diagnostics): an attempt held at a checkpoint inside its body — TransactionTest's held attempt: two writes to an owned Array, a read of one cell and a write of another — is listed with the keys of RuntimeDiagnostics attempts and its depth in the tree (ADR-020 N.1, N.2): its pid and process name, no retry, parked on a checkpoint, one read, one buffered write and two undo entries, no transaction-local grant, no layer, no member part and no family, depth 0; the totals count it by state, no family and no member, and diag.processes marks its process inTransaction and no other. Once it has committed it is neither listed nor marked."
 	| cell other script var holder var result var rows record marked |
 	cell := SharedStorage size: 1 initial: 0.
 	other := SharedStorage size: 1 initial: 0.
@@ -690,9 +706,12 @@ ToolSessionTest >> testListsProvisionalAttemptsAsDiagnostics [
 	self assert: 1 equals: (result at: 'attempts') size.
 	record := self attemptNamed: 'toolHeld' in: result.
 	self assert: record notNil.
-	self assert: 8 equals: record size.
+	self assert: 18 equals: record size.
 	self assert: { 0. 'parked'. 'checkpoint'. 1. 1. 2 }
 		equals: { record at: 'retries'. record at: 'state'. record at: 'waitKind'. record at: 'reads'. record at: 'redo'. record at: 'undo' }.
+	self assert: { 0. 0. 0 } equals: { record at: 'grants'. record at: 'layers'. record at: 'depth' }.
+	self assert: (#('parent' 'position' 'mode' 'member' 'outcome' 'reexecutions' 'family') allSatisfy: [ :key | (record at: key) isNil ]).
+	self assert: { 0. 0 } equals: { result at: 'families'. result at: 'members' }.
 	marked := rows select: [ :each | each at: 'inTransaction' ].
 	self assert: 1 equals: marked size.
 	self assert: 'toolHeld' equals: (marked first at: 'name').
@@ -1002,4 +1021,88 @@ ToolSessionTest >> testReportsUnknownSelectors [
 	reply := self replyTo: '{"id": 4, "op": "code.source", "args": {"class": "Integer", "side": "instance", "selector": "noSuchSelector"}}'.
 	self assert: ((reply at: 'error') at: 'tag') equals: 'notFound'.
 	self assert: (((reply at: 'error') at: 'text') includesSubstring: 'Integer')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testShowsAFamilyAsATreeAndItsLocalGrantOnlyAsDiagnostics [
+	"ADR-020 N.1, N.2, I.8 (section 31, section 4.16.7, section 20.12.1; F-34.3-091's protocol leg): the manager of a shared region lends the whole region, read-only delegable, to a fork, whose transaction lends it read-only to a collection's three members — a transaction-local grant held by the operation. While the owner is held after the first member's establishment, the second has completed and waits on #turn. diag.attempts answers the family as a tree: the owner's attempt at depth 0 with its family — three positions, the frontier at 1, one success, one position not started, the window 0, not doomed, the waiting member's pid —, the operation's transaction-local grant counted on it, and right after it the member at depth 1: its parent's pid, position 1, the head, complete with a candidate success, parked on turn; the totals count one family and one complete member, and diag.processes marks the member. diag.grants lists the transaction-local lease with its transaction's age under transaction and the fork's ordinary lease with none; lifecycle.regions, asked by the manager, lists the ordinary grant only, and lifecycle.self the session's own name and priority: no member and no transaction-local grant under lifecycle."
+	| shared script var description var attempts var grants var rows owner member family records leases local ordinary region lent |
+	shared := SharedRegion create.
+	shared allocateDuring: [ Array new: 2 ].
+	script := ScheduleScript named: #toolSessionFamily.
+	script checkpoint: #childEstablished for: 'toolFamilyOwner' occurrence: 1.
+	script checkpoint: #toolFamilyLooked.
+	script order: #toolFamilyLooked before: #childEstablished.
+	self runSchedule: script during: [
+		TaskScope run: [ :scope |
+			scope
+				fork: [ :authority | ToolSessionTest familyLendingFrom: authority leases first footprint ]
+				under: (BorrowRequest exclusive: shared control wholeRegionFootprint delegation: #readOnly).
+			self waitUntil: [ self isProcessNamed: 'toolC1' waitingOn: #turn ].
+			self waitUntil: [ self isProcessNamed: 'toolFamilyOwner' waitingOn: #checkpoint ].
+			description := self regionsReplyKeeping: { shared }.
+			attempts := (self replyTo: '{"id": 1, "op": "diag.attempts", "args": {}}') at: 'result'.
+			grants := ((self replyTo: '{"id": 2, "op": "diag.grants", "args": {}}') at: 'result') at: 'leases'.
+			rows := ((self replyTo: '{"id": 3, "op": "diag.processes", "args": {}}') at: 'result') at: 'processes'.
+			Checkpoint reach: #toolFamilyLooked.
+			scope join ] ].
+	owner := self attemptNamed: 'toolFamilyOwner' in: attempts.
+	member := self attemptNamed: 'toolC1' in: attempts.
+	self assert: owner notNil.
+	self assert: member notNil.
+	records := attempts at: 'attempts'.
+	self assert: ((records collect: [ :each | each at: 'pid' ]) indexOf: (member at: 'pid'))
+		equals: ((records collect: [ :each | each at: 'pid' ]) indexOf: (owner at: 'pid')) + 1.
+	self assert: { 0. 1 } equals: { owner at: 'depth'. member at: 'depth' }.
+	family := owner at: 'family'.
+	self assert: { owner at: 'pid'. 3. 1. 1. 0. 0. 0. 0. 0. 1. false }
+		equals: (ToolSession familyFieldNames collect: [ :key | family at: key ]).
+	self assert: { member at: 'pid' } equals: (family at: 'members').
+	self assert: { 1. nil. nil } equals: { owner at: 'grants'. owner at: 'parent'. owner at: 'member' }.
+	self assert: { owner at: 'pid'. 1. 'head'. 'complete'. 'succeeded'. 0. 0. nil }
+		equals: { member at: 'parent'. member at: 'position'. member at: 'mode'. member at: 'member'. member at: 'outcome'. member at: 'reexecutions'. member at: 'grants'. member at: 'family' }.
+	self assert: { 'parked'. 'turn' } equals: { member at: 'state'. member at: 'waitKind' }.
+	self assert: { 1. 1 } equals: { attempts at: 'families'. attempts at: 'members' }.
+	self assert: 1 equals: ((attempts at: 'byMember') at: 'complete').
+	self assert: ((rows detect: [ :each | (each at: 'name') = 'toolC1' ]) at: 'inTransaction').
+	leases := grants at: 'records'.
+	local := leases select: [ :each | (each at: 'class') = 'transactionLocal' ].
+	ordinary := leases select: [ :each | (each at: 'class') = 'ordinary' and: [ (each at: 'holderPid') = (owner at: 'pid') ] ].
+	self assert: 1 equals: local size.
+	self assert: (owner at: 'pid') equals: (local first at: 'holderPid').
+	self assert: (local first at: 'transaction') isInteger.
+	self assert: 1 equals: ordinary size.
+	self assert: nil equals: (ordinary first at: 'transaction').
+	region := (description at: 'regions') first.
+	self assert: 1 equals: (region at: 'grants') size.
+	lent := (region at: 'grants') first.
+	self assert: #('footprintKind' 'holderPid' 'mode' 'state') equals: (self keysOf: lent).
+	self assert: (owner at: 'pid') equals: (lent at: 'holderPid').
+	self assert: #('name' 'priority') equals: (self keysOf: ((self replyTo: '{"id": 4, "op": "lifecycle.self", "args": {}}') at: 'result'))
+]
+
+{ #category : #tests }
+ToolSessionTest >> testOrdersTheAttemptsAsTheirFamiliesTree [
+	"ADR-020 N.2 (treeOf:, describeAttempt:): records in the snapshot's order — an outer attempt with a family, its two members, the second of which is the parent of a nested family with one member, listed last, an unrelated outer attempt and a member whose parent is not listed — come as a tree: each record whose parent is not listed, followed by its family's members in position order, depth first, with their depths; each family entry names its listed members' pids, read under familyFieldNames."
+	| session family nested records ordered |
+	session := ToolSession on: connection.
+	family := { 10. 2. 0. 0. 0. 0. 0. 0. 0. 0. false }.
+	nested := { 21. 1. 0. 0. 0. 0. 0. 0. 0. 0. false }.
+	records := {
+		{ 10. 'outer'. 0. #parked. #scope. 0. 0. 0. 0. 0. nil. nil. nil. nil. nil. nil. family }.
+		{ 15. 'other'. 0. #running. nil. 0. 0. 0. 0. 0. nil. nil. nil. nil. nil. nil. nil }.
+		{ 21. 'second'. 0. #parked. #scope. 0. 0. 0. 0. 0. 10. 1. #head. #running. nil. 0. nested }.
+		{ 20. 'first'. 0. #parked. #turn. 1. 0. 0. 0. 0. 10. 0. #head. #complete. #failed. 0. nil }.
+		{ 30. 'stray'. 0. #parked. #turn. 0. 0. 0. 0. 0. 99. 3. #candidate. #complete. #succeeded. 1. nil }.
+		{ 31. 'nested'. 0. #parked. #checkpoint. 0. 0. 0. 0. 1. 21. 0. #head. #running. nil. 0. nil } }
+		collect: [ :each | session describeAttempt: each ].
+	ordered := session treeOf: records.
+	self assert: #('outer' 'first' 'second' 'nested' 'other' 'stray') equals: (ordered collect: [ :each | each at: 'name' ]).
+	self assert: #(0 1 1 2 0 0) equals: (ordered collect: [ :each | each at: 'depth' ]).
+	self assert: #(20 21) equals: (((ordered at: 1) at: 'family') at: 'members').
+	self assert: #(31) equals: (((ordered at: 3) at: 'family') at: 'members').
+	self assert: 10 equals: (((ordered at: 1) at: 'family') at: 'owner').
+	self assert: false equals: (((ordered at: 1) at: 'family') at: 'doomed').
+	self assert: 'failed' equals: ((ordered at: 2) at: 'outcome').
+	self assert: 'candidate' equals: ((ordered at: 6) at: 'mode')
 ]
