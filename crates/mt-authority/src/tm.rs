@@ -167,6 +167,18 @@
 //! the shadowing redo, the view's read path, the datum validation — are WS-T4.1's and WS-T4.2's
 //! (`unimplemented!` until then), and the containers' bodies are written.
 //!
+//! **Slice WS-T4.1 builds the layered redo** (B.2, its first part, merged before WS-T3.1 opens
+//! the first layer): a layer's write of a location an enclosing layer — or the attempt below
+//! every layer — wrote appends an entry that shadows that one ([`RedoBuffer::put_layered`],
+//! through [`Tx::in_layer`]'s [`Tx::write`] and [`Tx::write_unit`]), every read answers the
+//! newest entry, a discard drops the layer's entries and points the index back at what they
+//! shadowed ([`RedoBuffer::truncate_to`], allocation-free), and a merge folds them into the
+//! enclosing layer ([`RedoBuffer::fold_above`], which takes the enclosing layer's mark beside the
+//! layer's own: the one mark of ADR-020 A.3 cannot tell a shadow of the enclosing layer's entry,
+//! which goes, from a shadow of an entry below it, which its discard still needs). After the
+//! outermost merge each location has one entry, at its first write, so the commit is unchanged;
+//! outside layers nothing shadows, and a write costs what it did.
+//!
 //! # Coverage
 //!
 //! Every shared location is under the TM (WS-T2.2): a `SharedStorage` cell under its inline orec,
@@ -500,7 +512,11 @@ impl ReadSet {
 
 /// One buffered shared write of an attempt (ADR-019 D.4): the location and the value its commit
 /// writes back — for the 64-bit unit of a byte or word object (D.1), the unit's contents in the
-/// attempt's view. The location and a pointer value are roots while buffered.
+/// attempt's view. The location and a pointer value are roots while buffered. Inside an
+/// `atomicNested:` layer an entry may **shadow** an older entry of the same location (ADR-020
+/// B.2; [`RedoBuffer::put_layered`]): its link names that entry by number, so it survives a
+/// collection unchanged, and it sits in the padding beside `hash`, so the entry keeps its 64
+/// bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RedoEntry {
     /// The location written.
@@ -514,6 +530,10 @@ pub struct RedoEntry {
     /// The identity hash of the location's object, which keys the index (ADR-019 M); fixed at
     /// allocation (ADR-001), so a collection leaves it valid.
     hash: u32,
+    /// The number of the entry this one shadows (ADR-020 B.2) — the location's newest entry when
+    /// a layer above it buffered this one, always the location's next older entry — or [`EMPTY`]:
+    /// every entry outside layers, where the buffer holds one entry per location.
+    shadows: u32,
     /// The version the location's orec carried when the commit locked it (D.5 step 1): what a
     /// failed commit restores and what a read-set entry on the locked orec must match.
     locked: u64,
@@ -531,6 +551,18 @@ impl RedoEntry {
     pub const fn unit(&self) -> Option<u64> {
         self.unit
     }
+
+    /// The number of the entry this one shadows (ADR-020 B.2): the location's entry in an
+    /// enclosing layer or below every open layer, which [`RedoBuffer::truncate_to`] makes the
+    /// newest again and [`RedoBuffer::fold_above`] may fold this one into; `None` for an entry
+    /// that shadows nothing — every entry outside layers.
+    pub const fn shadows(&self) -> Option<u32> {
+        if self.shadows == EMPTY {
+            None
+        } else {
+            Some(self.shadows)
+        }
+    }
 }
 
 /// How many entries of each kind a [`RedoBuffer`] holds (`Attempt::census`, ADR-019 C.10).
@@ -545,10 +577,23 @@ pub struct RedoCounts {
 
 /// The shared writes of an attempt (ADR-019 D.4): no orec is touched before commit, and a later
 /// read in the attempt answers the buffered value (D.3 step 1). One entry per location, keyed by
-/// `(identity hash, unit)` (M): up to eight entries are searched in order, beyond that an
+/// `(identity hash, unit)` (M): up to eight entries are searched from the newest, beyond that an
 /// open-addressing index of entry numbers answers, each probe comparing the entry's relocated
 /// location. A commit writes the entries back under their locked orecs (D.5) and a rollback drops
 /// them.
+///
+/// **Layers** (ADR-020 B.2; §20.14). An `atomicNested:` layer begins at a [`mark`](Self::mark),
+/// the buffer's length then, and owns the entries above it. Its write of a location whose newest
+/// entry lies below its mark appends an entry that **shadows** that one
+/// ([`put_layered`](Self::put_layered)), so every layer — and the attempt's own entries below the
+/// outermost mark — holds at most one entry per location, every link names the location's next
+/// older entry, which lies below the shadowing entry's layer, and the index answers the newest
+/// entry of each location. A layer's discard drops its entries
+/// ([`truncate_to`](Self::truncate_to)), its merge folds them into the enclosing layer
+/// ([`fold_above`](Self::fold_above)); after the outermost merge the buffer again holds one entry
+/// per location in the order of its first write, so the commit's lock and write-back order is the
+/// one a run without layers buffers. Outside layers nothing shadows, and a write costs what it
+/// did before layers existed.
 ///
 /// Beside them the commit keeps, as scratch, the stripes it holds with the version each carried
 /// when it was locked (reserved before the commit's allocation-free step, sorted inside it):
@@ -558,8 +603,9 @@ pub struct RedoCounts {
 #[derive(Clone, Debug, Default)]
 pub struct RedoBuffer {
     entries: Vec<RedoEntry>,
-    /// Entry numbers by `mix(hash, unit)`, [`EMPTY`] where none: valid while more than
-    /// [`LINEAR_REDO`] entries are buffered, a power of two at least twice their number.
+    /// Entry numbers by `mix(hash, unit)`, [`EMPTY`] where none — one slot per location, holding
+    /// its newest entry: valid while more than [`LINEAR_REDO`] entries are buffered, a power of
+    /// two at least twice their number.
     index: Vec<u32>,
     /// The commit's scratch: `(stripe, version)` of every stripe it holds, each once.
     locks: Vec<(u32, u64)>,
@@ -567,14 +613,16 @@ pub struct RedoBuffer {
 
 impl PartialEq for RedoBuffer {
     /// Two buffers are equal when they buffer the same values for the same locations in the
-    /// same order; the index and a commit's scratch are not compared.
+    /// same order, with the same shadows (ADR-020 B.2); the index and a commit's scratch are not
+    /// compared.
     fn eq(&self, other: &RedoBuffer) -> bool {
         self.entries.len() == other.entries.len()
-            && self
-                .entries
-                .iter()
-                .zip(&other.entries)
-                .all(|(a, b)| a.location == b.location && a.value == b.value && a.unit == b.unit)
+            && self.entries.iter().zip(&other.entries).all(|(a, b)| {
+                a.location == b.location
+                    && a.value == b.value
+                    && a.unit == b.unit
+                    && a.shadows == b.shadows
+            })
     }
 }
 
@@ -601,7 +649,8 @@ impl RedoBuffer {
         self.entries.is_empty()
     }
 
-    /// The entries in buffering order.
+    /// The entries in buffering order — while layers are open, a shadowed entry before those that
+    /// shadow it (ADR-020 B.2).
     pub fn entries(&self) -> &[RedoEntry] {
         &self.entries
     }
@@ -644,37 +693,121 @@ impl RedoBuffer {
     }
 
     /// The mark of a layer's start (ADR-020 B.2): the buffer's length when an `atomicNested:`
-    /// layer begins, which the layer's `LayerMarks.redo` keeps and [`truncate_to`](Self::truncate_to)
-    /// and [`fold_above`](Self::fold_above) take. Slice M6.0.
+    /// layer begins, which the layer's `LayerMarks.redo` keeps and
+    /// [`put_layered`](Self::put_layered), [`truncate_to`](Self::truncate_to) and
+    /// [`fold_above`](Self::fold_above) take. Slice M6.0.
     pub fn mark(&self) -> u32 {
         u32::try_from(self.entries.len()).unwrap_or(u32::MAX)
     }
 
-    /// A layer's discard (ADR-020 B.2): drops the entries above `mark` and restores the index to
-    /// the entries they shadowed, so the enclosing layer reads its own tentative values again.
-    /// Allocation-free (inside the discard's `NoAllocZone`). Declared by slice M6.0, which opens no
-    /// layer; **the body is WS-T4.1's** with the shadowing of [`put_layered`](Self::put_layered).
+    /// A layer's discard (ADR-020 B.2; §20.14): drops every entry above `mark`, the start of the
+    /// innermost open layer, and points the index back at the entries they shadowed, so the
+    /// enclosing layer reads its own tentative values again and a location the layer wrote first
+    /// has no entry left. Nothing is written back: the layer's shared writes were never published.
+    /// Allocation-free, inside the discard's `NoAllocZone` (§27.6.8): the index is restored in
+    /// place, newest entry first, and the entries' capacity is kept. A `mark` at or past the end
+    /// drops nothing.
     pub fn truncate_to(&mut self, mark: u32) {
-        let _ = mark;
-        unimplemented!("RedoBuffer::truncate_to: the layered redo is WS-T4.1's (ADR-020 B.2)")
+        let mark = mark as usize;
+        let n = self.entries.len();
+        debug_assert!(
+            mark <= n,
+            "an open layer's mark {mark} lies within the buffer ({n} entries)"
+        );
+        if mark >= n {
+            return;
+        }
+        // While more than LINEAR_REDO entries stay the index answers, so each dropped entry's slot
+        // goes back to the entry it shadowed, or is emptied when it shadowed none; with fewer the
+        // index is unused until the buffer grows past LINEAR_REDO again, which rebuilds it.
+        if mark > LINEAR_REDO {
+            for k in (mark..n).rev() {
+                let Some(slot) = self.slot_of(k) else {
+                    continue;
+                };
+                match self.entries[k].shadows {
+                    EMPTY => self.unindex(slot),
+                    shadowed => self.index[slot] = shadowed,
+                }
+            }
+        }
+        self.entries.truncate(mark);
     }
 
-    /// A layer's merge (ADR-020 B.2): copies each value buffered above `mark` that shadows an
-    /// entry below it into that entry and drops the shadow, so the enclosing layer again holds
-    /// one entry per key and the commit's write-back and lock order (buffering order) are
-    /// unchanged; an entry above `mark` that shadows nothing stays. Declared by slice M6.0; **the
-    /// body is WS-T4.1's**.
-    pub fn fold_above(&mut self, mark: u32) {
-        let _ = mark;
-        unimplemented!("RedoBuffer::fold_above: the layered redo is WS-T4.1's (ADR-020 B.2)")
+    /// A layer's merge (ADR-020 B.2; §20.14): folds the innermost open layer, which began at
+    /// `mark`, into the layer enclosing it, which began at `enclosing` — 0 when the layer merges
+    /// into the attempt's own entries, below every layer; `enclosing ≤ mark`.
+    ///
+    /// Each entry above `mark` that shadows an entry of the enclosing layer — one at or above
+    /// `enclosing` — has its value copied into that entry and is dropped. Every other entry above
+    /// `mark` stays, moved down over the dropped ones in its order, and belongs to the enclosing
+    /// layer from now on: one that shadows nothing, and one that shadows an entry below
+    /// `enclosing` — a location no layer between wrote —, whose link the enclosing layer's own
+    /// discard still needs. So after a merge the enclosing layer again holds one entry per
+    /// location, and after the outermost merge (`enclosing` 0) the buffer holds one entry per
+    /// location in the order of its first write: the commit's lock and write-back order
+    /// (buffering order, [`Tx::commit_with`]) is the one the same writes buffer without layers.
+    /// Allocation-free: the entries are folded and moved in place, and their index slots
+    /// re-pointed.
+    ///
+    /// The enclosing layer's start is a parameter because the merging layer's mark alone cannot
+    /// decide it: an entry above `mark` that shadows an entry below the enclosing layer must stay
+    /// for the enclosing layer's discard, one that shadows the enclosing layer's own entry must go,
+    /// and an empty enclosing layer shares its mark with the layer it encloses (WS-T4.1, departing
+    /// from ADR-020 A.3's `fold_above(mark)`).
+    pub fn fold_above(&mut self, mark: u32, enclosing: u32) {
+        let (mark, enclosing) = (mark as usize, enclosing as usize);
+        let n = self.entries.len();
+        debug_assert!(
+            enclosing <= mark && mark <= n,
+            "the enclosing layer's mark {enclosing} ≤ the layer's mark {mark} ≤ {n} entries"
+        );
+        if mark >= n {
+            return;
+        }
+        // The index answers now; its slots are re-pointed as the entries fold and move.
+        let indexed = n > LINEAR_REDO;
+        let mut kept = mark;
+        for k in mark..n {
+            let entry = self.entries[k];
+            let slot = if indexed { self.slot_of(k) } else { None };
+            match entry.shadows {
+                // The enclosing layer's own entry for the location takes the newer value, and
+                // stays where the location was first written.
+                shadowed if shadowed != EMPTY && shadowed as usize >= enclosing => {
+                    debug_assert!(
+                        (shadowed as usize) < mark,
+                        "a layer's entry shadows an entry below the layer"
+                    );
+                    let into = &mut self.entries[shadowed as usize];
+                    into.value = entry.value;
+                    into.unit = entry.unit;
+                    if let Some(slot) = slot {
+                        self.index[slot] = shadowed;
+                    }
+                }
+                // The enclosing layer's entry from now on, shadowing what it shadowed.
+                _ => {
+                    if let Some(slot) = slot {
+                        self.index[slot] = kept as u32;
+                    }
+                    self.entries[kept] = entry;
+                    kept += 1;
+                }
+            }
+        }
+        self.entries.truncate(kept);
     }
 
     /// Buffers `value` — or, for the unit of a byte or word object, its contents `unit` — for
-    /// `location` inside the layer that began at `mark` (ADR-020 B.2): replaces the location's
-    /// newest entry when it lies at or above `mark`, and otherwise **shadows** it — appends a new
-    /// entry linked to the one it shadows —, so that a later [`truncate_to`](Self::truncate_to)
-    /// restores the enclosing layer's value; reads find the newest entry. With `mark` 0 it is
-    /// [`Tx::write`]'s put. Declared by slice M6.0; **the body is WS-T4.1's**.
+    /// `location` inside the innermost open layer, which began at `mark` (ADR-020 B.2): replaces
+    /// the location's newest entry when it lies at or above `mark` — the layer's own —, and
+    /// otherwise **shadows** it: appends a new entry linked to it, so that a later
+    /// [`truncate_to`](Self::truncate_to) restores the enclosing layer's value; a location with no
+    /// entry gets one that shadows nothing. Reads find the newest entry. With `mark` 0 — no layer,
+    /// or a layer that began on an empty buffer — every entry is the innermost layer's and the
+    /// write replaces in place: [`Tx::write`]'s put, which costs what it did before layers
+    /// existed.
     pub fn put_layered(
         &mut self,
         heap: &SharedHeap,
@@ -683,14 +816,52 @@ impl RedoBuffer {
         unit: Option<u64>,
         mark: u32,
     ) {
-        let _ = (heap, location, value, unit, mark);
-        unimplemented!("RedoBuffer::put_layered: the layered redo is WS-T4.1's (ADR-020 B.2)")
+        debug_assert!(
+            mark as usize <= self.entries.len(),
+            "the innermost layer's mark {mark} lies within the buffer ({} entries)",
+            self.entries.len()
+        );
+        let shadows = match self.find(heap, location) {
+            Some(k) if k >= mark as usize => {
+                self.entries[k].value = value;
+                self.entries[k].unit = unit;
+                return;
+            }
+            Some(k) => k as u32,
+            None => EMPTY,
+        };
+        self.entries.push(RedoEntry {
+            location,
+            value,
+            unit,
+            hash: heap.ident_hash(location.object()),
+            shadows,
+            locked: 0,
+        });
+        let n = self.entries.len();
+        if n <= LINEAR_REDO {
+            return;
+        }
+        if n == LINEAR_REDO + 1 || 2 * n > self.index.len() {
+            // The index starts here, or grows: rebuild it from the entries' kept hashes, oldest
+            // first, so that each location's slot ends at its newest entry.
+            let size = (2 * n).next_power_of_two().max(INDEX_MIN);
+            if self.index.len() < size {
+                self.index = vec![EMPTY; size];
+            } else {
+                self.index.fill(EMPTY);
+            }
+            (0..n).for_each(|k| self.index_entry(k));
+        } else {
+            self.index_entry(n - 1);
+        }
     }
 
-    /// The number of the entry buffered for `location`, if any.
+    /// The number of the location's newest entry, if any: the only one outside layers; inside
+    /// them the innermost layer's that wrote it (ADR-020 B.2).
     fn find(&self, heap: &SharedHeap, location: Location) -> Option<usize> {
         if self.entries.len() <= LINEAR_REDO {
-            return self.entries.iter().position(|e| e.location == location);
+            return self.entries.iter().rposition(|e| e.location == location);
         }
         let mask = self.index.len() - 1;
         let mut slot = mix(heap.ident_hash(location.object()), location.unit()) & mask;
@@ -706,48 +877,69 @@ impl RedoBuffer {
         }
     }
 
-    /// Buffers `value` — or, for the unit of a byte or word object, its contents `unit` — for
-    /// `location`, replacing what was buffered for it.
-    fn put(&mut self, heap: &SharedHeap, location: Location, value: Oop, unit: Option<u64>) {
-        if let Some(k) = self.find(heap, location) {
-            self.entries[k].value = value;
-            self.entries[k].unit = unit;
-            return;
-        }
-        self.entries.push(RedoEntry {
-            location,
-            value,
-            unit,
-            hash: heap.ident_hash(location.object()),
-            locked: 0,
-        });
-        let n = self.entries.len();
-        if n <= LINEAR_REDO {
-            return;
-        }
-        if n == LINEAR_REDO + 1 || 2 * n > self.index.len() {
-            // The index starts here, or grows: rebuild it from the entries' kept hashes.
-            let size = (2 * n).next_power_of_two().max(INDEX_MIN);
-            if self.index.len() < size {
-                self.index = vec![EMPTY; size];
-            } else {
-                self.index.fill(EMPTY);
-            }
-            (0..n).for_each(|k| self.index_entry(k));
-        } else {
-            self.index_entry(n - 1);
-        }
-    }
-
-    /// Enters entry `k` into the index (linear probing).
+    /// Enters entry `k` into the index (linear probing): into the slot of the entry it shadows,
+    /// which the index holds as its location's newest, or into a free slot.
     fn index_entry(&mut self, k: usize) {
-        let mask = self.index.len() - 1;
         let entry = self.entries[k];
+        if entry.shadows != EMPTY
+            && let Some(slot) = self.slot_of(entry.shadows as usize)
+        {
+            self.index[slot] = k as u32;
+            return;
+        }
+        let mask = self.index.len() - 1;
         let mut slot = mix(entry.hash, entry.location.unit()) & mask;
         while self.index[slot] != EMPTY {
             slot = (slot + 1) & mask;
         }
         self.index[slot] = k as u32;
+    }
+
+    /// The index slot that holds entry `k`, its location's newest entry (ADR-020 B.2). Every
+    /// newest entry has one; a probe that reaches a free slot first answers `None`, which debug
+    /// builds report.
+    fn slot_of(&self, k: usize) -> Option<usize> {
+        let mask = self.index.len() - 1;
+        let entry = &self.entries[k];
+        let mut slot = mix(entry.hash, entry.location.unit()) & mask;
+        loop {
+            match self.index[slot] {
+                found if found as usize == k => return Some(slot),
+                EMPTY => {
+                    debug_assert!(
+                        false,
+                        "redo entry {k} is its location's newest but unindexed"
+                    );
+                    return None;
+                }
+                _ => slot = (slot + 1) & mask,
+            }
+        }
+    }
+
+    /// Empties index slot `hole` (linear probing's backward shift, allocation-free): every later
+    /// slot of its cluster whose entry's home slot the hole would cut off moves back into it. A
+    /// layer's discard empties slots newest first, the reverse of their insertion, so each emptied
+    /// slot ends its probe chains and nothing moves; the shift keeps the index whole for a slot
+    /// emptied in any order.
+    fn unindex(&mut self, mut hole: usize) {
+        let mask = self.index.len() - 1;
+        let mut next = (hole + 1) & mask;
+        loop {
+            let k = self.index[next];
+            if k == EMPTY {
+                break;
+            }
+            let entry = &self.entries[k as usize];
+            let home = mix(entry.hash, entry.location.unit()) & mask;
+            // The entry stays when its home lies cyclically in (hole, next].
+            if (next.wrapping_sub(home) & mask) >= (next.wrapping_sub(hole) & mask) {
+                self.index[hole] = k;
+                hole = next;
+            }
+            next = (next + 1) & mask;
+        }
+        self.index[hole] = EMPTY;
     }
 
     /// The version the commit's lock remembered for the orec of read-set `entry`, if the commit
@@ -941,7 +1133,8 @@ pub type DefaultClock = NoTick;
 
 /// The TM state of one attempt, borrowed from its record for one access or one commit (ADR-019
 /// D.3–D.5; see the module documentation for the contract). The fields are the record's
-/// (`mt_process::attempt::Attempt`'s `age`, `rv`, `reads` and `redo`).
+/// (`mt_process::attempt::Attempt`'s `age`, `rv`, `reads` and `redo`), and, inside an
+/// `atomicNested:` layer, the innermost layer's mark in the redo buffer ([`Tx::in_layer`]).
 #[derive(Debug)]
 pub struct Tx<'a> {
     /// The transaction's age (A.1): its first attempt's id, kept across retries, unique among
@@ -953,6 +1146,10 @@ pub struct Tx<'a> {
     pub reads: &'a mut ReadSet,
     /// The shared writes.
     pub redo: &'a mut RedoBuffer,
+    /// The innermost open layer's mark in `redo` (ADR-020 B.2; the record's `marks.redo`), at
+    /// which [`Tx::write`] and [`Tx::write_unit`] buffer ([`RedoBuffer::put_layered`]); 0 outside
+    /// layers.
+    layer: u32,
 }
 
 /// The windows of D.3's extension in which `Tx::read_with`'s hook runs: after the sample, after
@@ -977,6 +1174,20 @@ impl<'a> Tx<'a> {
             rv,
             reads,
             redo,
+            layer: 0,
+        }
+    }
+
+    /// This `Tx` inside the `atomicNested:` layer that began at `mark` in the redo buffer — the
+    /// innermost open layer, the record's `marks.redo` (ADR-020 B.2; §20.14): its writes shadow
+    /// the enclosing layers' entries instead of overwriting them ([`RedoBuffer::put_layered`]),
+    /// so the layer's discard restores them; its reads answer the newest entry, as every read
+    /// does. `mt_interp::transactions`' `tx()` builds it from the record (WS-T3.1). Outside
+    /// layers [`Tx::new`]'s mark 0 holds.
+    pub fn in_layer(self, mark: u32) -> Tx<'a> {
+        Tx {
+            layer: mark,
+            ..self
         }
     }
 
@@ -1007,7 +1218,8 @@ impl<'a> Tx<'a> {
     /// The value of the pointer-valued shared `location` in the attempt's view (D.3): a cell, a
     /// `var` binding's `VALUE`, a slot of a region-0 object or a class-side `var` slot (WS-T2.2).
     ///
-    /// 1. the attempt's own redo entry for the location answers, if there is one;
+    /// 1. the attempt's own redo entry for the location answers, if there is one — inside layers
+    ///    the newest, so a layer reads its own write before an enclosing layer's (ADR-020 B.2);
     /// 2. otherwise the location's orec is loaded — a cell's inline, a binding's `OREC`, a slot's
     ///    stripe (D.1): `TxLocked` waits (D.6: spin, then yield; a single-worker heap never meets a
     ///    hold, which debug builds assert); `Granted` is the exclusive holder's owner-only cell,
@@ -1122,9 +1334,10 @@ impl<'a> Tx<'a> {
 
     /// Buffers `value` for the pointer-valued shared `location` (D.4) — a cell, a `var` binding's
     /// `VALUE`, a slot of a region-0 object or a class-side `var` slot —, replacing an earlier
-    /// write of it in the attempt; no orec is touched. The caller validated `value` for repeated
-    /// sharing and checked the authority first (see the module documentation). A location outside
-    /// its object answers `ModeFault::Cell(CellError::Bounds)`.
+    /// write of it in the attempt, or, inside a layer, in the layer and shadowing an enclosing
+    /// layer's (ADR-020 B.2; [`Tx::in_layer`]); no orec is touched. The caller validated `value`
+    /// for repeated sharing and checked the authority first (see the module documentation). A
+    /// location outside its object answers `ModeFault::Cell(CellError::Bounds)`.
     pub fn write(
         &mut self,
         heap: &SharedHeap,
@@ -1139,15 +1352,18 @@ impl<'a> Tx<'a> {
         if !in_bounds {
             return Err(ModeFault::Cell(CellError::Bounds));
         }
-        self.redo.put(heap, location, value, None);
+        self.redo
+            .put_layered(heap, location, value, None, self.layer);
         Ok(())
     }
 
     /// Buffers the bits of `bits` that `mask` selects for the 64-bit unit at `location` of a
     /// shared byte or word object (D.1, D.4). The unit is written back whole at the commit, so
-    /// the write reads it first in the attempt's view ([`Tx::read_unit`]: its own redo, or a
-    /// transactional read whose read-set entry the commit validates) — another process's bytes of
-    /// the unit are never lost to the write-back. A location that is no unit answers `Bounds`.
+    /// the write reads it first in the attempt's view ([`Tx::read_unit`]: its own redo — inside a
+    /// layer the newest entry, an enclosing layer's included —, or a transactional read whose
+    /// read-set entry the commit validates) — another process's bytes of the unit are never lost
+    /// to the write-back — and buffers it as [`Tx::write`] buffers a value, in the innermost
+    /// layer. A location that is no unit answers `Bounds`.
     pub fn write_unit(
         &mut self,
         tables: &SharedTables,
@@ -1158,7 +1374,8 @@ impl<'a> Tx<'a> {
     ) -> Result<(), ModeFault> {
         let current = self.read_unit(tables, heap, location)?;
         let next = (current & !mask) | (bits & mask);
-        self.redo.put(heap, location, UNIT_VALUE, Some(next));
+        self.redo
+            .put_layered(heap, location, UNIT_VALUE, Some(next), self.layer);
         Ok(())
     }
 
@@ -1238,6 +1455,13 @@ impl<'a> Tx<'a> {
             self.age.is_valid(),
             "a commit locks orecs with a valid age (ADR-019 A.1), not {:?}",
             self.age
+        );
+        // ADR-020 B.2: every layer was merged or discarded before the commit, so each location
+        // has one entry and one lock, as without layers.
+        debug_assert!(
+            self.redo.entries.iter().all(|e| e.shadows == EMPTY),
+            "a commit's redo buffer holds a layer's shadowing entry: every layer is merged \
+             (fold_above) or discarded (truncate_to) before the commit (ADR-020 B.2)"
         );
         // D.6: the step allocates nothing while it holds an orec. The stripe table and the
         // scratch of the stripes it locks are therefore reached and reserved first
@@ -1982,12 +2206,14 @@ mod tests {
             value: int(9),
             unit: None,
             hash: 0,
+            shadows: EMPTY,
             locked: 0,
         };
         let mut seen = Vec::new();
         entry.trace(&mut |o| seen.push(*o));
         assert_eq!(seen, [int(3), int(9)], "the storage and the value");
         assert_eq!(entry.unit(), None, "a pointer-valued location");
+        assert_eq!(entry.shadows(), None, "outside layers nothing shadows");
         let mut binding = Location::Binding { binding: int(4) };
         assert_eq!(
             (binding.object(), binding.unit()),
@@ -3443,5 +3669,705 @@ mod tests {
         assert_eq!(own.redo.mark(), 0);
         own.tx().write(&heap, cell(s, 0), int(4)).unwrap();
         assert_eq!(own.redo.mark(), 1);
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // The layered redo (ADR-020 B.2; §20.14; slice WS-T4.1)
+    // -----------------------------------------------------------------------------------------
+
+    /// A heap of one worker for the layered redo's tests. They allocate every object first and
+    /// read it back from their root set, so they also run under `MANYTALK_GC_STRESS=N` — a
+    /// collection at every N-th allocation, read here as `manytalk` and `mt-heap`'s tests read it.
+    fn layered_heap() -> Heap {
+        let heap = heap_with(1);
+        if let Some(every) = std::env::var("MANYTALK_GC_STRESS")
+            .ok()
+            .and_then(|n| n.parse::<u32>().ok())
+        {
+            heap.set_gc_stress_every(every);
+        }
+        heap
+    }
+
+    /// `count` storages of `size` cells holding 0, read back from `roots` after the last
+    /// allocation, which may have moved the earlier ones.
+    fn storages(heap: &mut Heap, roots: &mut RootSet, count: usize, size: usize) -> Vec<Oop> {
+        let first = roots.oops.len();
+        for _ in 0..count {
+            storage(heap, roots, size);
+        }
+        roots.oops[first..].to_vec()
+    }
+
+    /// What a read in the attempt answers first for `location` (D.3 step 1): its newest entry's
+    /// value, if any.
+    fn newest(heap: &SharedHeap, redo: &RedoBuffer, location: Location) -> Option<Oop> {
+        redo.find(heap, location).map(|k| redo.entries[k].value)
+    }
+
+    /// The entries as `(location, value, the entry each shadows)`.
+    fn layout(redo: &RedoBuffer) -> Vec<(Location, Oop, Option<u32>)> {
+        redo.entries()
+            .iter()
+            .map(|e| (e.location, e.value, e.shadows()))
+            .collect()
+    }
+
+    /// ADR-020 B.2's invariants of a buffer whose open layers began at `marks`, outermost first:
+    /// the attempt's own entries and each layer's hold at most one entry per location; the
+    /// attempt's own entries shadow nothing; an entry that shadows nothing is its location's
+    /// oldest; a link names the location's next older entry, below the shadowing entry's layer;
+    /// and while the index answers (more than `LINEAR_REDO` entries) it holds exactly each
+    /// location's newest entry, which `find` answers.
+    fn assert_layered(heap: &SharedHeap, redo: &RedoBuffer, marks: &[u32]) {
+        let entries = redo.entries();
+        let n = entries.len();
+        let starts: Vec<usize> = std::iter::once(0)
+            .chain(marks.iter().map(|&m| m as usize))
+            .collect();
+        assert!(
+            starts.windows(2).all(|w| w[0] <= w[1]) && starts.iter().all(|&s| s <= n),
+            "the marks {marks:?} ascend within {n} entries"
+        );
+        for (layer, &start) in starts.iter().enumerate() {
+            let end = starts.get(layer + 1).copied().unwrap_or(n);
+            for k in start..end {
+                let e = entries[k];
+                assert!(
+                    entries[start..k].iter().all(|o| o.location != e.location),
+                    "entry {k}: one entry per location in its layer"
+                );
+                match e.shadows() {
+                    None => assert!(
+                        entries[..k].iter().all(|o| o.location != e.location),
+                        "entry {k} shadows nothing, so it is its location's oldest"
+                    ),
+                    Some(j) => {
+                        let j = j as usize;
+                        assert!(
+                            layer > 0 && j < start,
+                            "entry {k} shadows {j}, below its layer"
+                        );
+                        assert_eq!(entries[j].location, e.location, "entry {k} shadows {j}");
+                        assert!(
+                            entries[j + 1..k].iter().all(|o| o.location != e.location),
+                            "entry {k} shadows its location's next older entry"
+                        );
+                    }
+                }
+            }
+        }
+        if n > LINEAR_REDO {
+            let mut held: Vec<u32> = redo.index.iter().copied().filter(|&k| k != EMPTY).collect();
+            held.sort_unstable();
+            let newest: Vec<u32> = (0..n)
+                .filter(|&k| {
+                    entries[k + 1..]
+                        .iter()
+                        .all(|o| o.location != entries[k].location)
+                })
+                .map(|k| k as u32)
+                .collect();
+            assert_eq!(
+                held, newest,
+                "the index holds each location's newest entry, once"
+            );
+            for &k in &newest {
+                assert_eq!(
+                    redo.find(heap, entries[k as usize].location),
+                    Some(k as usize)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_layers_write_shadows_the_enclosing_entry_and_every_read_answers_the_newest() {
+        // ADR-020 B.2 (WS-T4.1): a layer's write of a location an enclosing layer — or the
+        // attempt below every layer — wrote appends an entry that shadows it; the layer's second
+        // write of it replaces its own entry; a location new to the buffer gets an entry that
+        // shadows nothing. Every read answers the newest entry, so x, written at three depths,
+        // chains its entries newest to oldest. A unit written in a layer is read in the layer's
+        // view, the attempt's bytes kept, and shadows too. Outside layers nothing shadows, and
+        // the link costs the entry no space.
+        assert_eq!(
+            std::mem::size_of::<RedoEntry>(),
+            64,
+            "the link sits in the padding beside the hash"
+        );
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        storage(&mut heap, &mut roots, 4);
+        shared_object(&mut heap, &mut roots, Format::Bytes, 16);
+        let (s, bytes) = (roots.oops[0], roots.oops[1]);
+        let (x, y, z, w) = (cell(s, 0), cell(s, 1), cell(s, 2), cell(s, 3));
+        let unit = Location::byte_unit(bytes, 8);
+        let mut a = Record::new(1);
+        // The attempt: x := 1, y := 2, bytes 8 and 9 := 1 and 2 (one unit).
+        let mut tx = a.tx();
+        tx.write(&heap, x, int(1)).unwrap();
+        tx.write(&heap, y, int(2)).unwrap();
+        tx.write_unit(&tables, &heap, unit, 0xFFFF, 0x0201).unwrap();
+        assert!(
+            a.redo.entries().iter().all(|e| e.shadows().is_none()),
+            "nothing shadows outside layers"
+        );
+        // Layer 1: x := 10, then 11 in its own entry; z := 3, new to the buffer.
+        let m1 = a.redo.mark();
+        let mut tx = a.tx().in_layer(m1);
+        tx.write(&heap, x, int(10)).unwrap();
+        tx.write(&heap, x, int(11)).unwrap();
+        tx.write(&heap, z, int(3)).unwrap();
+        assert_eq!(tx.read(&tables, &heap, x), Ok(int(11)), "the layer's own");
+        assert_eq!(tx.read(&tables, &heap, y), Ok(int(2)), "the attempt's");
+        // Layer 2: x := 20 shadows layer 1's; y := 21 shadows the attempt's, which layer 1 never
+        // wrote; byte 9 := 0xAB reads the unit in the layer's view and shadows the attempt's.
+        let m2 = a.redo.mark();
+        let mut tx = a.tx().in_layer(m2);
+        tx.write(&heap, x, int(20)).unwrap();
+        tx.write(&heap, y, int(21)).unwrap();
+        tx.write_unit(&tables, &heap, unit, 0xFF << 8, 0xAB << 8)
+            .unwrap();
+        assert_eq!(tx.read(&tables, &heap, x), Ok(int(20)));
+        assert_eq!(tx.read(&tables, &heap, y), Ok(int(21)));
+        assert_eq!(tx.read(&tables, &heap, z), Ok(int(3)), "layer 1's");
+        assert_eq!(
+            tx.read_unit(&tables, &heap, unit),
+            Ok(0xAB01),
+            "byte 8 the attempt's, byte 9 the layer's"
+        );
+        assert_eq!(tx.read(&tables, &heap, w), Ok(int(0)), "no entry: the base");
+        assert_eq!(
+            layout(&a.redo),
+            [
+                (x, int(1), None),
+                (y, int(2), None),
+                (unit, UNIT_VALUE, None),
+                (x, int(11), Some(0)),
+                (z, int(3), None),
+                (x, int(20), Some(3)),
+                (y, int(21), Some(1)),
+                (unit, UNIT_VALUE, Some(2)),
+            ]
+        );
+        assert_eq!(a.redo.entries()[7].unit(), Some(0xAB01));
+        assert_eq!(
+            a.redo.entries()[2].unit(),
+            Some(0x0201),
+            "the attempt's unit, kept under the shadow"
+        );
+        assert_eq!(
+            a.reads.counts(),
+            ReadCounts {
+                cells: 1,
+                bindings: 0,
+                stripes: 1
+            },
+            "w's read and the unit's first; a read the buffer answers takes no entry"
+        );
+        assert_layered(&heap, &a.redo, &[m1, m2]);
+    }
+
+    #[test]
+    fn truncate_to_discards_a_layer_and_points_the_index_back_at_what_it_shadowed() {
+        // ADR-020 B.2 (WS-T4.1): a layer's discard drops its entries in place, allocation-free
+        // (the debug allocator panics inside the `NoAllocZone`), and the enclosing layer reads its
+        // own values again: a location the layer shadowed answers the older entry, one it wrote
+        // first has none. Nested layers discard innermost first, back to the attempt's own buffer
+        // exactly. Past `LINEAR_REDO` entries the index answers, and the discarded entries' slots
+        // go back to what they shadowed or are emptied (the backward shift); a discard to
+        // `LINEAR_REDO` entries or fewer leaves the index to the next growth, which rebuilds it.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storages(&mut heap, &mut roots, 1, 24)[0];
+        let at = |i: usize| cell(s, i);
+        let mut a = Record::new(1);
+        for i in 0..12 {
+            a.tx().write(&heap, at(i), int(i as i64)).unwrap();
+        }
+        let attempt = a.redo.clone();
+        // Layer 1 shadows 0 and 1 and writes 12 first.
+        let m1 = a.redo.mark();
+        for (i, v) in [(0, 100), (1, 101), (12, 112)] {
+            a.tx().in_layer(m1).write(&heap, at(i), int(v)).unwrap();
+        }
+        let layer1 = a.redo.clone();
+        // Layer 2 shadows layer 1's 0 and the attempt's 2 and writes 13 first.
+        let m2 = a.redo.mark();
+        for (i, v) in [(0, 200), (2, 202), (13, 213)] {
+            a.tx().in_layer(m2).write(&heap, at(i), int(v)).unwrap();
+        }
+        assert_layered(&heap, &a.redo, &[m1, m2]);
+        assert_eq!(newest(&heap, &a.redo, at(0)), Some(int(200)));
+        {
+            let _zone = mt_core::no_alloc::NoAllocZone::enter();
+            a.redo.truncate_to(m2);
+        }
+        assert_eq!(a.redo, layer1, "layer 1's buffer again");
+        assert_layered(&heap, &a.redo, &[m1]);
+        assert_eq!(
+            [0, 1, 2, 12, 13].map(|i| newest(&heap, &a.redo, at(i))),
+            [
+                Some(int(100)),
+                Some(int(101)),
+                Some(int(2)),
+                Some(int(112)),
+                None
+            ]
+        );
+        {
+            let _zone = mt_core::no_alloc::NoAllocZone::enter();
+            a.redo.truncate_to(m1);
+        }
+        assert_eq!(a.redo, attempt, "the attempt's own buffer again");
+        assert_layered(&heap, &a.redo, &[]);
+        assert_eq!(
+            [0, 1, 12].map(|i| newest(&heap, &a.redo, at(i))),
+            [Some(int(0)), Some(int(1)), None]
+        );
+        // The buffer goes on: a new layer writes 12 again and reads its writes through the index.
+        let m = a.redo.mark();
+        let mut tx = a.tx().in_layer(m);
+        tx.write(&heap, at(12), int(312)).unwrap();
+        tx.write(&heap, at(3), int(303)).unwrap();
+        assert_eq!(tx.read(&tables, &heap, at(12)), Ok(int(312)));
+        assert_eq!(tx.read(&tables, &heap, at(3)), Ok(int(303)));
+        assert_layered(&heap, &a.redo, &[m]);
+        // Across LINEAR_REDO: an attempt of 3 entries and a layer of 13 more starts the index; the
+        // layer's discard leaves 3, searched linearly, and growing past LINEAR_REDO rebuilds it.
+        let mut b = Record::new(2);
+        for i in 0..3 {
+            b.tx().write(&heap, at(i), int(i as i64)).unwrap();
+        }
+        let small = b.redo.clone();
+        let mark = b.redo.mark();
+        for i in 0..13 {
+            b.tx()
+                .in_layer(mark)
+                .write(&heap, at(i), int(1000 + i as i64))
+                .unwrap();
+        }
+        assert_eq!(b.redo.len(), 16);
+        assert_layered(&heap, &b.redo, &[mark]);
+        {
+            let _zone = mt_core::no_alloc::NoAllocZone::enter();
+            b.redo.truncate_to(mark);
+        }
+        assert_eq!(b.redo, small);
+        for i in 0..20 {
+            b.tx().write(&heap, at(i), int(2000 + i as i64)).unwrap();
+        }
+        assert_eq!(b.redo.len(), 20);
+        assert_layered(&heap, &b.redo, &[]);
+        for i in 0..20 {
+            assert_eq!(newest(&heap, &b.redo, at(i)), Some(int(2000 + i as i64)));
+        }
+    }
+
+    #[test]
+    fn fold_above_merges_a_layer_into_the_enclosing_one() {
+        // ADR-020 B.2 (WS-T4.1): a merge folds each entry of the layer that shadows an entry of
+        // the enclosing layer into it — which takes the newer value where the location was first
+        // written — and keeps the others as the enclosing layer's, moved down in their order: one
+        // that shadows nothing, and one that shadows an entry below the enclosing layer, whose
+        // link the enclosing layer's own discard needs. That second kind is why the merge takes
+        // the enclosing layer's mark: folded into the attempt's entry, as ADR-020 A.3's one mark
+        // would have it, y keeps the merged layer's value after the enclosing layer's discard. A
+        // fold into an empty enclosing layer — one that wrote nothing and shares the merged
+        // layer's mark, or an attempt that buffered nothing — keeps every entry. After the
+        // outermost merge each location has one entry, at its first write; the index follows.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let s = storages(&mut heap, &mut roots, 1, 24)[0];
+        let (x, y, z) = (cell(s, 0), cell(s, 1), cell(s, 2));
+        // x := 1, y := 2; layer 1: x := 10; layer 2: x := 20, y := 21, z := 3.
+        let build = |heap: &SharedHeap| {
+            let mut redo = RedoBuffer::new();
+            redo.put_layered(heap, x, int(1), None, 0);
+            redo.put_layered(heap, y, int(2), None, 0);
+            let m1 = redo.mark();
+            redo.put_layered(heap, x, int(10), None, m1);
+            let m2 = redo.mark();
+            for (l, v) in [(x, 20), (y, 21), (z, 3)] {
+                redo.put_layered(heap, l, int(v), None, m2);
+            }
+            (redo, m1, m2)
+        };
+        let fold = |redo: &mut RedoBuffer, mark: u32, enclosing: u32| {
+            let _zone = mt_core::no_alloc::NoAllocZone::enter();
+            redo.fold_above(mark, enclosing);
+        };
+        // Layer 2 merges into layer 1, which is then discarded.
+        let (mut redo, m1, m2) = build(&heap);
+        fold(&mut redo, m2, m1);
+        assert_eq!(
+            layout(&redo),
+            [
+                (x, int(1), None),
+                (y, int(2), None),
+                (x, int(20), Some(0)),
+                (y, int(21), Some(1)),
+                (z, int(3), None),
+            ],
+            "x folded into layer 1's entry; y and z kept as layer 1's"
+        );
+        assert_layered(&heap, &redo, &[m1]);
+        redo.truncate_to(m1);
+        assert_eq!(
+            layout(&redo),
+            [(x, int(1), None), (y, int(2), None)],
+            "layer 1's discard restores y, which only the merged layer 2 wrote"
+        );
+        // Layer 2 merges into layer 1, and layer 1 into the attempt.
+        let (mut redo, m1, m2) = build(&heap);
+        fold(&mut redo, m2, m1);
+        fold(&mut redo, m1, 0);
+        assert_eq!(
+            layout(&redo),
+            [(x, int(20), None), (y, int(21), None), (z, int(3), None)]
+        );
+        assert_layered(&heap, &redo, &[]);
+        // An empty enclosing layer: layer 1 writes nothing, so layer 2 begins at its mark.
+        let mut redo = RedoBuffer::new();
+        redo.put_layered(&heap, x, int(1), None, 0);
+        let (m1, m2) = (redo.mark(), redo.mark());
+        redo.put_layered(&heap, x, int(20), None, m2);
+        redo.put_layered(&heap, z, int(3), None, m2);
+        fold(&mut redo, m2, m1);
+        assert_eq!(
+            layout(&redo),
+            [(x, int(1), None), (x, int(20), Some(0)), (z, int(3), None)],
+            "nothing of layer 1's to fold into: both entries stay, layer 1's now"
+        );
+        assert_layered(&heap, &redo, &[m1]);
+        let merged = redo.clone();
+        redo.truncate_to(m1);
+        assert_eq!(layout(&redo), [(x, int(1), None)], "layer 1's discard");
+        let mut redo = merged;
+        fold(&mut redo, m1, 0);
+        assert_eq!(
+            layout(&redo),
+            [(x, int(20), None), (z, int(3), None)],
+            "layer 1's merge"
+        );
+        // An attempt that buffered nothing: its layer begins at 0 and keeps its entries.
+        let mut redo = RedoBuffer::new();
+        let m1 = redo.mark();
+        redo.put_layered(&heap, y, int(21), None, m1);
+        redo.put_layered(&heap, x, int(20), None, m1);
+        redo.put_layered(&heap, y, int(22), None, m1);
+        fold(&mut redo, m1, 0);
+        assert_eq!(layout(&redo), [(y, int(22), None), (x, int(20), None)]);
+        // Through the index: the folded entries' slots go to the entries they folded into, the
+        // kept entries' to their new numbers.
+        let at = |i: usize| cell(s, i);
+        let mut redo = RedoBuffer::new();
+        for i in 0..12 {
+            redo.put_layered(&heap, at(i), int(i as i64), None, 0);
+        }
+        let m1 = redo.mark();
+        for i in [0, 1, 12, 13] {
+            redo.put_layered(&heap, at(i), int(100 + i as i64), None, m1);
+        }
+        let m2 = redo.mark();
+        for i in [0, 2, 12, 14, 15] {
+            redo.put_layered(&heap, at(i), int(200 + i as i64), None, m2);
+        }
+        assert_layered(&heap, &redo, &[m1, m2]);
+        fold(&mut redo, m2, m1);
+        assert_layered(&heap, &redo, &[m1]);
+        fold(&mut redo, m1, 0);
+        assert_layered(&heap, &redo, &[]);
+        let expected: Vec<_> = [
+            200, 101, 202, 3, 4, 5, 6, 7, 8, 9, 10, 11, 212, 113, 214, 215,
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| (at(i), int(v), None))
+        .collect();
+        assert_eq!(layout(&redo), expected, "each location at its first write");
+    }
+
+    #[test]
+    fn merged_layers_leave_the_commits_lock_and_write_back_order_unchanged() {
+        // ADR-020 B.2 (WS-T4.1): after the outermost merge every location has one entry, at its
+        // first write, so the commit locks and writes back in the order the same writes — less a
+        // discarded layer's — buffer without layers, and publishes the newest values. A collection
+        // while two layers are open relocates the shadowing entries with the others and leaves
+        // their links and the index valid.
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        storage(&mut heap, &mut roots, 12);
+        let at = |roots: &RootSet, i: usize| cell(roots.oops[0], i);
+        let mut layered = Record::new(1);
+        let mut flat = Record::new(2);
+        // A write of `layered` inside the layer that began at `mark`, and the same of `flat`.
+        let both = |heap: &SharedHeap,
+                    (layered, flat): (&mut Record, &mut Record),
+                    mark: u32,
+                    l: Location,
+                    v: i64| {
+            layered.tx().in_layer(mark).write(heap, l, int(v)).unwrap();
+            flat.tx().write(heap, l, int(v)).unwrap();
+        };
+        // The attempt: cells 0 to 5 := 100 + i.
+        for i in 0..6 {
+            let l = at(&roots, i);
+            both(&heap, (&mut layered, &mut flat), 0, l, 100 + i as i64);
+        }
+        // Layer 1: 2 := 200, 6 := 206, 7 := 207.
+        let m1 = layered.redo.mark();
+        for (i, v) in [(2, 200), (6, 206), (7, 207)] {
+            both(&heap, (&mut layered, &mut flat), m1, at(&roots, i), v);
+        }
+        // Layer 2, merged: 0 := 300, 6 := 306, 8 := 308.
+        let m2 = layered.redo.mark();
+        for (i, v) in [(0, 300), (6, 306), (8, 308)] {
+            both(&heap, (&mut layered, &mut flat), m2, at(&roots, i), v);
+        }
+        heap.collect(&mut [
+            &mut roots,
+            &mut Logs(&mut layered.reads, &mut layered.redo),
+            &mut Logs(&mut flat.reads, &mut flat.redo),
+        ]);
+        assert_layered(&heap, &layered.redo, &[m1, m2]);
+        layered.redo.fold_above(m2, m1);
+        // Layer 2', discarded: 1 := 401, 9 := 409, which the flat run never writes.
+        let m2 = layered.redo.mark();
+        for (i, v) in [(1, 401), (9, 409)] {
+            layered
+                .tx()
+                .in_layer(m2)
+                .write(&heap, at(&roots, i), int(v))
+                .unwrap();
+        }
+        layered.redo.truncate_to(m2);
+        // Layer 1 again: 10 := 210; merged into the attempt, which writes 11 := 111, 3 := 113.
+        both(&heap, (&mut layered, &mut flat), m1, at(&roots, 10), 210);
+        layered.redo.fold_above(m1, 0);
+        for (i, v) in [(11, 111), (3, 113)] {
+            both(&heap, (&mut layered, &mut flat), 0, at(&roots, i), v);
+        }
+        assert_eq!(
+            layered.redo, flat.redo,
+            "the flat run's buffer, in its order"
+        );
+        assert_eq!(
+            layered
+                .redo
+                .entries()
+                .iter()
+                .map(|e| e.location.unit())
+                .collect::<Vec<_>>(),
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11],
+            "each location at its first write"
+        );
+        assert_layered(&heap, &layered.redo, &[]);
+        assert!(matches!(
+            layered.tx().commit(&tables, &heap),
+            Ok(Committed::Written { .. })
+        ));
+        let s = roots.oops[0];
+        for (i, v) in [300, 101, 200, 113, 104, 105, 306, 207, 308, 0, 210, 111]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(value(&heap, s, i), int(v), "cell {i}");
+        }
+        assert_eq!(
+            orec(&heap, s, 9),
+            Orec::Unlocked(0),
+            "the discarded layer's location untouched"
+        );
+    }
+
+    #[test]
+    fn emptying_an_index_slot_keeps_its_cluster_reachable() {
+        // `RedoBuffer::unindex`'s backward shift (WS-T4.1): a layer's discard empties index slots
+        // newest first, the reverse of their insertion, so an emptied slot always ends its probe
+        // chains and the shift moves nothing; it keeps the index whole for a slot emptied
+        // anywhere, which this test does by hand: of two locations with one home slot, emptying
+        // the first's slot leaves the second, inserted past it, reachable.
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let s = storages(&mut heap, &mut roots, 1, 64)[0];
+        let mut redo = RedoBuffer::new();
+        for i in 0..9 {
+            redo.put_layered(&heap, cell(s, i), int(i as i64), None, 0);
+        }
+        let mask = redo.index.len() - 1;
+        let home = |i: usize| mix(heap.ident_hash(s), i) & mask;
+        // 55 cells over 32 slots: two share a home.
+        let (a, b) = (9..64)
+            .flat_map(|a| (a + 1..64).map(move |b| (a, b)))
+            .find(|&(a, b)| home(a) == home(b))
+            .unwrap();
+        redo.put_layered(&heap, cell(s, a), int(100), None, 0);
+        redo.put_layered(&heap, cell(s, b), int(200), None, 0);
+        assert_eq!(redo.index.len(), mask + 1, "no rebuild in between");
+        let first = redo.find(&heap, cell(s, a)).unwrap();
+        let slot = redo.slot_of(first).unwrap();
+        redo.unindex(slot);
+        assert_eq!(redo.find(&heap, cell(s, a)), None, "unindexed");
+        assert_eq!(
+            newest(&heap, &redo, cell(s, b)),
+            Some(int(200)),
+            "reachable past the emptied slot"
+        );
+        for i in 0..9 {
+            assert_eq!(newest(&heap, &redo, cell(s, i)), Some(int(i as i64)));
+        }
+    }
+
+    /// The reference the layered redo is held to (ADR-020 B.2): the attempt's writes and each
+    /// open layer's as maps in first-write order, innermost last. A write replaces the innermost
+    /// map's value or appends; a read answers the innermost map that has the location; a merge
+    /// writes the innermost map into the enclosing one in its order; a discard pops it.
+    struct Stack(Vec<Vec<(usize, i64)>>);
+
+    impl Stack {
+        fn write(&mut self, key: usize, value: i64) {
+            let map = self.0.last_mut().unwrap();
+            match map.iter_mut().find(|(k, _)| *k == key) {
+                Some(entry) => entry.1 = value,
+                None => map.push((key, value)),
+            }
+        }
+
+        fn read(&self, key: usize) -> Option<i64> {
+            self.0
+                .iter()
+                .rev()
+                .find_map(|map| map.iter().find(|(k, _)| *k == key).map(|&(_, v)| v))
+        }
+
+        fn merge(&mut self) {
+            let top = self.0.pop().unwrap();
+            for (key, value) in top {
+                self.write(key, value);
+            }
+        }
+    }
+
+    /// A seeded xorshift64* generator.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) % n
+        }
+    }
+
+    #[test]
+    fn the_layered_redo_agrees_with_a_stack_of_maps_over_random_layers() {
+        // ADR-020 B.2 (WS-T4.1) against its reference, `Stack`: 400 seeded runs of 60 operations
+        // — writes in the innermost layer, layers opened up to four deep, merged and discarded —
+        // over 5 locations (the buffer searched linearly) and over 40 (the index past
+        // LINEAR_REDO, its slots re-pointed and emptied), with a collection at a random step of
+        // each run. After every operation each location's newest entry answers the stack's value
+        // and the buffer keeps B.2's invariants; at the end every layer is merged and the buffer
+        // is the stack's last map, in its order, shadowing nothing: the commit's order.
+        const STEPS: u64 = 60;
+        let _clock = shared::clock_lock();
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let _ = storages(&mut heap, &mut roots, 4, 10);
+        let at = |roots: &RootSet, key: usize| cell(roots.oops[key / 10], key % 10);
+        for (keys, seeds) in [(5, 1..=200u64), (40, 201..=400)] {
+            for seed in seeds {
+                let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+                let mut redo = RedoBuffer::new();
+                let mut marks: Vec<u32> = Vec::new();
+                let mut stack = Stack(vec![Vec::new()]);
+                let collect_at = rng.below(STEPS);
+                for step in 0..STEPS {
+                    if step == collect_at {
+                        let mut reads = ReadSet::new();
+                        heap.collect(&mut [&mut roots, &mut Logs(&mut reads, &mut redo)]);
+                    }
+                    match rng.below(10) {
+                        0..=4 => {
+                            let key = rng.below(keys) as usize;
+                            let value = (seed * 1000 + step) as i64;
+                            let mark = marks.last().copied().unwrap_or(0);
+                            redo.put_layered(&heap, at(&roots, key), int(value), None, mark);
+                            stack.write(key, value);
+                        }
+                        5 | 6 => {
+                            if marks.len() < 4 {
+                                marks.push(redo.mark());
+                                stack.0.push(Vec::new());
+                            }
+                        }
+                        7 | 8 => {
+                            if let Some(mark) = marks.pop() {
+                                let enclosing = marks.last().copied().unwrap_or(0);
+                                let _zone = mt_core::no_alloc::NoAllocZone::enter();
+                                redo.fold_above(mark, enclosing);
+                                drop(_zone);
+                                stack.merge();
+                            }
+                        }
+                        _ => {
+                            if let Some(mark) = marks.pop() {
+                                let _zone = mt_core::no_alloc::NoAllocZone::enter();
+                                redo.truncate_to(mark);
+                                drop(_zone);
+                                stack.0.pop();
+                            }
+                        }
+                    }
+                    for key in 0..keys as usize {
+                        assert_eq!(
+                            newest(&heap, &redo, at(&roots, key)),
+                            stack.read(key).map(int),
+                            "seed {seed}, step {step}, location {key}"
+                        );
+                    }
+                    assert_layered(&heap, &redo, &marks);
+                }
+                while let Some(mark) = marks.pop() {
+                    redo.fold_above(mark, marks.last().copied().unwrap_or(0));
+                    stack.merge();
+                }
+                let expected: Vec<_> = stack.0[0]
+                    .iter()
+                    .map(|&(key, value)| (at(&roots, key), int(value), None))
+                    .collect();
+                assert_eq!(layout(&redo), expected, "seed {seed}: the commit's order");
+                assert_layered(&heap, &redo, &[]);
+            }
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "holds a layer's shadowing entry")]
+    fn a_commit_before_every_layer_has_ended_is_a_runtime_bug() {
+        // ADR-020 B.2: every layer is merged or discarded before the outer commit (WS-T3.1's
+        // boundaries), so the commit meets one entry per location; a buffer that still shadows
+        // would lock a cell's orec twice, which debug builds report before the first lock.
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storage(&mut heap, &mut roots, 1);
+        let mut a = Record::new(1);
+        a.tx().write(&heap, cell(s, 0), int(1)).unwrap();
+        let mark = a.redo.mark();
+        a.tx()
+            .in_layer(mark)
+            .write(&heap, cell(s, 0), int(2))
+            .unwrap();
+        let _ = a.tx().commit(&tables, &heap);
     }
 }
