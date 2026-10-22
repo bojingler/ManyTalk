@@ -3324,3 +3324,38 @@ For the slices after it:
   executors and under `MANYTALK_GC_STRESS=1` under the reference executor, and the whole package
   under `MANYTALK_GC_STRESS=7` under both.
 - No runtime code changed, so no cost was measured.
+
+## Round 1's costs (integrator, 2026-10-22)
+
+Release builds of 7d7daab (WS-F4.1's merge) and main 89e6034 (after WS-X2.1, WS-A10.2 and
+WS-C7.1), alternating, each set started on a quiet reading (below 5 %). The machine was in use
+during some `tx_costs` sections, which the bench marked at 5 to 27 %.
+
+- **Outside transactions: no regression.** The `Plain` loop's medians, two sets: 3 310 and 3 293 ms
+  for the base, 3 260 and 3 266 ms for main. G.5's `parallelCollect:` with 10 µs bodies: 1 151 to
+  1 169 ms against 1 131 to 1 151 ms on one worker, and 103 to 114 ms against 102 to 115 ms on 15.
+- **Failure publication is faster.** In µs per failure inside a transaction, two rounds:
+  `Error signal:` goes from 17.10/17.10 to 16.30/16.25. `ConformancePayloadFailure` with 0, 64 and
+  1 024 elements goes from 19.85/19.85, 21.25/20.95 and 38.50/38.65 to 19.10/19.75, 20.25/19.95
+  and 35.10/35.15.
+- **Unchanged:** an internal retry's rollback and re-entry, and the empty transaction (about 1 µs
+  per attempt).
+- **An access inside an attempt is 2 to 3 % slower** (about 7 to 10 ns), and the slowdown came
+  with WS-A10.2's merge. The rollback section ran three more rounds in rotating order, adding the
+  X2.1 merge (92b886f). It shows ms per 3 000 000 accesses inside attempts:
+
+  | access | base 7d7daab | X2.1 merge 92b886f | main 89e6034 |
+  |---|---|---|---|
+  | owned write, first in the attempt | 1 114, 1 123, 1 121 | 1 115, 1 120, 1 118 | 1 156, 1 147, 1 140 |
+  | owned write, repeated | 1 075, 1 102, 1 077 | 1 084, 1 093, 1 079 | 1 107, 1 104, 1 113 |
+  | owned read | 974, 962, 968 | 985, 968, 972 | 994, 987, 989 |
+
+  A `SharedStorage` read inside a transaction went from 509 and 510 to 518 and 516 ms per
+  2 000 000. WS-C7.1 changed no code, only comments in kernel classes. WS-A10.2 changed nothing on
+  this path: `exec.rs`'s owned-write path, the barrier's cache hit and the undo filter are
+  untouched, and its additions are slow paths and attempt fields. The likely cause is therefore
+  code generation, an inlining or layout change in the crates WS-A10.2 grew, `mt-authority`'s
+  `fresh.rs` and `grants.rs` most of all. This is a hypothesis; it is not verified.
+- **Baseline.** The slices of round 2 measure against main 89e6034. M7's §34.4 baseline, which
+  tries `#[inline]` on the hot accessors first (D34), takes the case over unless a slice before it
+  finds the cause.
