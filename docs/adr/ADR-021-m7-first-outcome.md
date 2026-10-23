@@ -1681,7 +1681,7 @@ names the experiments; P1.2 reports them, P1.3 the baseline.
 - **ADR-020.** Q.2's levers' disposition (E.4 d); `family_costs` part of the baseline (E.5);
   WS-A10.2's departures kept (I).
 
-## Open questions (defaults apply until the owner decides)
+## Open questions (as proposed; decided 2026-10-23, D37, see the owner decisions below)
 
 The owner's:
 
@@ -1754,6 +1754,57 @@ owner's taste without changing the design: `Kernel-Compiler`'s class names, `Met
 compile:in:`, `Recompiler`, `PackageManager apply:` and the `CodeChange` names, `SharedCache`'s
 protocol, `Object >> objectId`, `Object >> become:`'s refusal, the `SystemChange` kinds, the
 `R-21.1-nn` identifiers (hand-selected rows, as every `R-` row is).
+
+## Owner decisions (D37, 2026-10-23)
+
+The owner decided the sixteen questions on 2026-10-23 (D37), after this record was merged as
+Proposed (main 80e5849): questions 1, 2, 4, 5, 8, 10 and 12 to 16 as the record proposed them,
+question 9 as it recommended, and questions 3, 6, 7 and 11 otherwise. Appendix A's homes are
+accepted as tabled. The sections named read with these decisions; the integrator applies what they
+change to the slices' briefs.
+
+1. **The editor** (D.4). *Decided*: the textarea.
+2. **The debugger's place** (D.5). *Decided*: the error-report viewer; no debugger in 0.1.
+3. **§34.4 targets** (E.3, E.4 d). *Decided*: a target for finer closed-child bodies — **M4 parity:
+   10 µs bodies inside one transaction at least 8× on 15 workers** (ADR-020 Q.2 measured 1.78×; M4's
+   futures outside a transaction reach 10.2×) — beside the two ratified numbers. *Consequence*:
+   ADR-020 Q.2's structural levers and WS-F4.3's bottlenecks come into 0.1 as E.4 (d) describes, in
+   slice A11.2 after P1.2's measurements; A11.2 grows beyond its M and the integrator re-sizes it at
+   round 2's briefs; P1.3's baseline carries the target as a check (J.1); inventory row 27's
+   deferral is withdrawn.
+4. **The markers' syntax** (F.1). *Decided*: the form word before the name inside the declaration
+   string with an optional `:= rule`; `once` as the `WriteOnce` facility.
+5. **The release profile** (E.4 c, G.3). *Decided*: by the rule; a thin-LTO profile is confirmed
+   should the rule choose it.
+6. **What 0.1 defers, and the size** (A.4, K). *Decided*: size L with the deferrals of A.4, and the
+   three least-loss cuts: `diag.workers` and `lifecycle.actors` (D.7) to a 0.1.x release, the
+   inspector's `inspect.elements` paging (D.3), and the `--cancel` leg of the browser check (D.9).
+   *Consequence*: slices E8.3 and E8.4 shrink accordingly, and K's table and the gate's browser legs
+   (J.1) read without them; the statement is unchanged, none of the three being a conformance item.
+7. **The public repository and the security contact** (G.7; decision queue item 12). *Decided*: the
+   repository stays private past 0.1; the security contact is named when it goes public.
+   *Consequence*: round 3 ends with the tag `v0.1.0` and the archive in the private repository;
+   `SECURITY.md` keeps its deferral; G.7's publication step leaves the release.
+8. **The version and its name** (G.2). *Decided*: `0.1.0`, "ManyTalk 0.1".
+9. **`--sources-dir` and `--open`** (D.6, G.4). *Decided*: both built, `--sources-dir` as the opt-in
+   grant of one directory (the recommendation). *Consequence*: the "if accepted" clauses of D.6,
+   G.4, E8.4 and `mt-net`'s `fileWrite` apply.
+10. **Reissuing retired tags** (E.4 h). *Decided*: the horizon measured and published as a known
+    limit; the census and the reissue in M8.
+11. **`docs/history.md`** (H). *Decided*: the owner adds the document before 0.1; the README's link
+    stays.
+12. **A new version of a class with subclasses** (C.5). *Decided*: refused in 0.1.
+13. **`Compiler evaluate:`** (B.1). *Decided*: the Rust path for doits.
+14. **A self-hosted `manytalk build`** (B.3). *Decided*: the fixpoint only in 0.1; ADR-009's phase 3
+    amended as listed.
+15. **Signing and notarisation** (G.1). *Decided*: an unsigned archive with the Gatekeeper note.
+16. **A run-time class's class-side allocations** (C.8). *Decided*: (a′) — the declaration path
+    allocates the forms' facilities into region 0; a hand-written `initialize` stays under ADR-011
+    E.3.
+
+**Appendix A** is accepted as tabled: slice C8.0 applies every home, the two value refactors
+included, a refactor that runs long falling back to `IdentityObject` for 0.1 with the value home
+noted. The design round's worktree was removed the same day.
 
 ## Appendix A: the homes of the 42 direct subclasses of `Object` (F.7)
 

@@ -1805,6 +1805,17 @@ once 0.1.0 is cut at milestone M7.
 
 ### Changed
 
+- ADR-021's sixteen questions decided by the owner on 2026-10-23 (roadmap decision D37), the record
+  staying Proposed: the textarea editor; an error-report viewer, no debugger; a §34.4 target of M4
+  parity for 10 µs bodies inside one transaction (at least 8× on 15 workers), which brings ADR-020
+  Q.2's structural levers into 0.1; the form word inside the declaration string with `once` as the
+  `WriteOnce` facility; the release profile by the rule; size L with three cuts (`diag.workers` and
+  `lifecycle.actors` to a 0.1.x, `inspect.elements` paging, the `--cancel` leg); the repository
+  private past 0.1; `0.1.0`, "ManyTalk 0.1"; `--sources-dir` and `--open` built; the tag budget's
+  horizon published and the reissue in M8; `docs/history.md` added by the owner; new versions of
+  classes with subclasses refused; the Rust path for doits; the fixpoint only; an unsigned archive;
+  a run-time class's forms allocated by the declaration path into region 0; Appendix A's 42 homes
+  accepted as tabled.
 - ADR-020 is accepted as built, with the departures in its implementation notes and the amendments
   made at the merges, after the acceptance review of 2026-10-23 (roadmap decision D36). WS-A10.2's
   two open departures stay as built until a measurement or a row asks; F-34.3-194's broken reference

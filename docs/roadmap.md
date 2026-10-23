@@ -32,6 +32,7 @@ and the production VM must agree on every row.
 | D22 | Observing a cancelled producer: `value`, `join`, a request future's observation and a transfer claim on a cancelled independent producer signal the cancelled-producer condition (`ProducerCancelled`), an ordinary failure of the observer, instead of cancelling it; the observer's own pending cancellation is delivered first; outcome-mediated cancellation stays for structured observation only (Foundation §8.8, §9.3, §4.19.3 as revised, approved 2026-10-19; ADR-011 amendment, built as slice A11 and accepted as built on 2026-10-19) |
 | D23 | Suspended and waiting shared-storage access: an access whose authority a live ordinary grant suspends signals `AccessSuspended`, a refinement of `OwnershipError`; `awaitAt:` and `awaitAt:put:` wait instead — a cancellation point, in waiting order, revalidated, at once `AccessSuspended` when the grant is held by the waiter or a structured ancestor, with no progress promise against ordinary grants — while transaction-local conflicts keep §4.16.6 (Foundation §4.11.3, §4.11.4, §4.14.2, §4.15.6, §31 as revised, approved 2026-10-19; built in M5 beside §4.16.6's transparent suspension) |
 | D24 | Synchronous closed child transactions: `atomicNested:` is a closed child of the enclosing attempt in the invoking process — merged on success, discarded and exported on an escaping exception (resumption `TransactionBoundaryError`), cancellation continuing outward, invalidation retrying at least the outer attempt, `atomic:` outside a transaction; `atomic:` stays flattened (Foundation §18.1, §20.1, §20.14 as revised, approved 2026-10-19; built in M6a beside the serial closed children) |
+| D37 | The M7 design (ADR-021, Proposed) decided on its sixteen questions: the textarea editor; an error-report viewer and no debugger; a §34.4 target for finer closed-child bodies — 10 µs bodies inside one transaction at least 8× on 15 workers (M4 parity), which brings ADR-020 Q.2's structural levers into 0.1 —; the form word inside the declaration string, `once` as the `WriteOnce` facility; the release profile by the rule; size L with the three least-loss cuts (`diag.workers` and `lifecycle.actors` to a 0.1.x, `inspect.elements` paging, the `--cancel` leg); the repository private past 0.1, the security contact when it goes public; `0.1.0`, "ManyTalk 0.1"; `--sources-dir` and `--open` built; the tag budget's horizon published, the reissue in M8; the owner adds `docs/history.md`; new versions of classes with subclasses refused; the Rust path for doits; the fixpoint only (ADR-009 phase 3 amended); an unsigned archive; a run-time class's forms allocated by the declaration path into region 0, its hand-written `initialize` under ADR-011 E.3; Appendix A's 42 homes accepted as tabled; the design worktree removed (owner's decisions 2026-10-23) | Slice M7.0, then round 1 beginning with C8.0 |
 | D36 | The record of M6 binds: ADR-020 is accepted as built, with the departures in its implementation notes and the amendments made at the merges; WS-A10.2's two open departures stay as built — a sequential regrant's wait parking the materialised member, and I.5's count holding back a sub-borrow beneath the transaction's own grant, which makes such a nested plan retry — until a measurement or a row asks; F-34.3-194's broken reference ("§3.1 item 3") waits for the next revision of the Foundation; M6's 16 stream worktrees removed (acceptance review, accepted 2026-10-23) | M7 starts from a fixed closed-children base |
 | D35 | The M6 design (ADR-020, Proposed) decided on its ten questions: whole-outer-attempt retry as the only recovery of an established outcome, members not yet established re-executed alone (ADR-006's open question 2); `Transaction atomicNested:`; two rounds, M6a's serial members (41 rows) before M6b's members run ahead (9 rows); `stateright` for the model check; between transactions over transaction-local grants, an older waiting transaction keeps younger ones from re-granting; no re-staging, F-34.3-194 tested unconditionally and its broken reference noted for a correction of the specification; no scaling target yet ("Measure first": the owner sets one after WS-F4.3 has measured); `leaseTemporaryFootprints` over the transaction's own leases only; an explicit return of a transaction-local lease completing at the member's establishment; and authority in the witness, in the owner's words: "A child's witness records each authority verdict on which its evaluation depends. At establishment, validate those verdicts against the authority that would apply at their corresponding evaluation points, starting from the child's actual entry state. A differing verdict invalidates the candidate." — and "recording a verdict need not make it an establishment-time revalidation obligation", so a verdict of external authority holds as recorded (owner's decisions, 2026-10-21); and, during round 1, F-34.3-084 and 105, which no authorized construction reaches, in the owner's words: "Please resume with F-34.3-084 and 105 unchanged, but conduct on the assertation that they must result in an error." — the rows unchanged, each test asserting its error before effect (2026-10-22, ADR-020 R.2); and, after WS-F4.3's measurements, M6's scaling target, the owner's choice "Ratify, levers to M7": G.5's 100 µs bodies inside one transaction at least 7× the inline loop on 15 workers (measured 7.95×), no target for finer bodies, Q.2's levers, WS-F4.3's bottlenecks and M4's quadratic footprint registration ("With M7's baseline") to M7's §34.4 baseline (2026-10-23, ADR-020 Q.2) |
 | D34 | The record of M5 binds: ADR-019 is accepted as built, with the departures in its implementation notes and the amendments made at the merges; the commit clock stays one `GVC` ticked by writing commits (D.8's measurement); thin LTO is not adopted, and M7's §34.4 baseline first tries `#[inline]` on the heap accessors that shared reads cross crates for, measured against thin LTO; the reference executor leaves a blocking-service wake's flag for the next park, as parallel mode does (fix slice WS-K5); WS-D5's five open ambiguities go to M6 and M7 (acceptance review, accepted 2026-10-21) |
@@ -56,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | M (ADR-021 proposes L) | design round (ADR-021, Proposed) |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | design round done: ADR-021 (Proposed) decided by the owner (D37, 2026-10-23); slice M7.0 next |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1196,8 +1197,8 @@ the pass trace's clock read at every unscripted checkpoint, the verdict filter's
 mostly empty first chunks, window 0's cross-worker hand-offs —, and M4's quadratic footprint
 registration (`RegionControl >> registerRangeOf:from:length:`, 3.5 s for 2 000 footprints).
 
-Progress (2026-10-23): started with a design round. ADR-021 (Proposed; defaults apply until the
-owner decides its sixteen questions) fixes what ManyTalk 0.1 contains and leaves out, and settles
+Progress (2026-10-23): started with a design round. ADR-021 (Proposed; its sixteen questions
+decided by the owner the same day, D37) fixes what ManyTalk 0.1 contains and leaves out, and settles
 every hand-over of the earlier records (its section L: 38 items, 31 in a slice, 1 already built, 6
 deferred with their reason), the last one the owner's finding of 2026-10-23 that 42 corpus classes
 are direct subclasses of `Object` beside §1's two roots: slice C8.0 re-parents them (Appendix A
@@ -1245,6 +1246,13 @@ and fixes), WS-C8 (`PackageManager`, `SharedCache`, comments), WS-E8 (the editin
 (the baseline), WS-D7 (the statement and the gates), WS-H1 (the documents and the release) —, round
 2 (the fixpoint complete, the classifier and new versions, the inspector, the experiments decided),
 and round 3, the release gate over 1000 seeds on the release candidate and the tag `v0.1.0`.
+
+Decided (2026-10-23, D37): the owner answered the sixteen questions — the decisions table above and
+ADR-021's "Owner decisions" —; what differs from the record's defaults: a §34.4 target of M4 parity
+for 10 µs bodies inside one transaction (ADR-020 Q.2's structural levers come into 0.1), the three
+least-loss cuts (`diag.workers` and `lifecycle.actors` to a 0.1.x, `inspect.elements` paging, the
+`--cancel` leg), the repository private past 0.1, `--sources-dir` built, and `docs/history.md` added
+by the owner. Appendix A's homes are accepted as tabled. Next: slice M7.0, then round 1.
 
 ### After the first outcome
 
@@ -1301,9 +1309,11 @@ parcel — `docs/compatibility-plan.md` is the running list.
 10. Rust dependency policy: std-only in the runtime crates — decided 2026-10-18 (ADR-007
     accepted).
 11. Browser editor: textarea first (default) vs vendored CodeMirror 5. ADR-021 D.4 proposes the
-    textarea for 0.1 (Proposed, its open question 1).
+    textarea for 0.1 (Proposed, its open question 1). **Decided 2026-10-23 (D37):** the textarea.
 12. License: MIT (decided 2026-10-17; LICENSE confirmed by the owner). Repository: private on GitHub
     (2026-10-17); the timing of going public is open, and the security contact in `SECURITY.md` is
     deferred until the repository becomes public. ADR-021 G.7 proposes going public with the
     `v0.1.0` tag and naming the contact in `SECURITY.md` then (Proposed, its open question 7).
+    **Decided 2026-10-23 (D37):** the repository stays private past 0.1; the contact is named when
+    it goes public.
 13. Quiescent-only image saves through stage 6 — decided 2026-10-18 (ADR-005 accepted).
