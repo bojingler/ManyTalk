@@ -12,14 +12,19 @@ membershipWithLateFailure and membershipWithCancelledFailure); and §20.11's req
 example with C1 forced before C0, beside its contrasting valid failure (R-20.11-01, orders
 staleFailureExample and contrastingValidFailure). C0 names itself and is held at a checkpoint it
 reaches after its naming until the later members have done what the order needs; the scripts
-bind #childCompleted (the member's), #childEstablished, #childInvalidated (the owner's),
-#collectionAdmitted and #leaseReturned by role and occurrence (ADR-020 K.2, P). The transaction
-runs in the test process, named after its role, since every hold is released by another member's
-arrival.
+bind #childCompleted (the member's), #childInvalidated (the owner's) and #collectionAdmitted by
+role and occurrence, and the assertions read #childEstablished and #leaseReturned from the trace
+(ADR-020 K.2, P). A later member that a derived decision must cancel works on until the
+cancellation reaches it rather than holding at a checkpoint released by an establishment: an
+establishment's step wakes what it releases before its own arrival, so such a hold raced the
+decision under the parallel executor (WS-D6.2). The transaction runs in the test process, named
+after its role, since every hold is released by another member's arrival.
 
-Written by WS-D6's round 1; every test skips until round 2's WS-T4.2 (a candidate's view without
+Written by WS-D6's round 1; every test skipped until round 2's WS-T4.2 (a candidate's view without
 the delta, its witness log, validation by datum) and WS-F4.2 (the window, candidates, promotion)
-have merged — F-34.3-078's until WS-A10.2 too, its member holding a transaction-local grant."
+had merged — F-34.3-078's until WS-A10.2 too, its member holding a transaction-local grant.
+WS-F4.2 removed the skips: each test now skips only under a speculation window smaller than the
+members its order runs ahead (skipUnlessAhead:), and every one runs under the default window, 16."
 Class {
 	#name : #ConformanceOrderedEstablishmentTest,
 	#superclass : #ConformanceClosedChildCase,
@@ -110,11 +115,14 @@ ConformanceOrderedEstablishmentTest class >> earlyFailureMemberAt: anInteger cel
 ]
 
 { #category : #callbacks }
-ConformanceOrderedEstablishmentTest class >> membershipMemberAt: anInteger [
+ConformanceOrderedEstablishmentTest class >> membershipMemberAt: anInteger waiting: aBoolean [
 	"F-34.3-139's callback. C0 is held at #c0Named139. C1 fails at once; C2 succeeds; C3 arrives at
 	#c3Started139 — which the second order waits for before it releases C0, so that C3 runs ahead
-	of C0's establishment —, then at #c3Named139 — held there in the second order until C1's
-	failure is established —, yields, and fails."
+	of C0's establishment —, then, when aBoolean (the second order), works on until a cancellation
+	reaches it — the decision derived from C1's established failure —, and otherwise yields and
+	fails. (WS-D6.2: a hold at a second checkpoint after the start note, released by C1's
+	establishment, raced the derived decision under the parallel executor — C3 could be cancelled
+	before it arrived there.)"
 	ConformanceClosedChildCase memberAt: anInteger.
 	anInteger = 0 ifTrue: [
 		Checkpoint reach: #c0Named139.
@@ -122,7 +130,7 @@ ConformanceOrderedEstablishmentTest class >> membershipMemberAt: anInteger [
 	anInteger = 1 ifTrue: [ (ConformanceChildFailure payload: 1) signal: 'C1 fails' ].
 	anInteger = 3 ifTrue: [
 		Checkpoint reach: #c3Started139.
-		Checkpoint reach: #c3Named139.
+		aBoolean ifTrue: [ ConformanceClosedChildCase spinUntilCancelled ].
 		Processor yield.
 		(ConformanceChildFailure payload: 3) signal: 'C3 fails' ].
 	^ #c2
@@ -133,9 +141,12 @@ ConformanceOrderedEstablishmentTest class >> staleExampleAt: anInteger condition
 	"§20.11's children. C0, held at #c0Named2011 until C1 has completed, sets shared.condition :=
 	true when aBoolean (the stale-failure example) and leaves it alone otherwise (the contrasting
 	valid failure). C1 reads the condition, notes what it read and signals
-	ConformanceConditionFailure when it is false. C2 performs other work — held at #c2Named2011 in
-	the contrasting order until C1's failure is established —, its ifCurtailed: block noting a
-	cancellation."
+	ConformanceConditionFailure when it is false. C2 performs other work: it notes its start
+	(#c2Started2011) and, in the contrasting order, works on until a cancellation reaches it —
+	the decision derived from C1's established failure —, its ifCurtailed: block, which covers its
+	start note, noting the cancellation; in the stale-failure example it completes. (WS-D6.2: a hold
+	at a second checkpoint after the start note, released by C1's establishment, raced the derived
+	decision under the parallel executor — C2 could be cancelled before it arrived there.)"
 	| condition |
 	ConformanceClosedChildCase memberAt: anInteger.
 	anInteger = 0 ifTrue: [
@@ -143,8 +154,8 @@ ConformanceOrderedEstablishmentTest class >> staleExampleAt: anInteger condition
 		aBoolean ifTrue: [ aCondition at: 1 put: true ].
 		^ #c0 ].
 	anInteger = 2 ifTrue: [
-		Checkpoint reach: #c2Started2011.
-		[ Checkpoint reach: #c2Named2011.
+		[ Checkpoint reach: #c2Started2011.
+		  aBoolean ifFalse: [ ConformanceClosedChildCase spinUntilCancelled ].
 		  Processor yield.
 		  ConformanceClosedChildCase note: #c2Done2011 ]
 			ifCurtailed: [ ConformanceClosedChildCase note: #c2Curtailed2011 ].
@@ -335,7 +346,7 @@ ConformanceOrderedEstablishmentTest >> testALateFailureJoinsTheAggregateInPositi
 	script order: #childCompleted before: #c0Named139.
 	self runSchedule: script during: [
 		outcome := Transaction atomic: [
-			[ #(0 1 2 3) parallelCollect: [ :i | ConformanceOrderedEstablishmentTest membershipMemberAt: i ].
+			[ #(0 1 2 3) parallelCollect: [ :i | ConformanceOrderedEstablishmentTest membershipMemberAt: i waiting: false ].
 			  #noFailure ]
 				on: CollectionFailure
 				do: [ :failure | failure return: { failure positions asArray. (failure failures collect: [ :each | each messageText ]) asArray } ] ] ].
@@ -347,10 +358,10 @@ ConformanceOrderedEstablishmentTest >> testACancelledLaterFailureLeavesOneEntry 
 	<conforms: 'F-34.3-139'>
 	| script var outcome |
 	"§34.3 F-34.3-139, order membershipWithCancelledFailure (§20.12.4: another child may 'accept
-	cancellation before reaching its failure'; ADR-020 E.4, H.4): the same operation, with C3 held
-	before its failure until C1's failure is established (the owner's second #childEstablished),
-	and C0 held until C3 has started (#c3Started139), so that C3 runs ahead of C0's establishment:
-	the derived decision reaches C3 first and C3 is cancelled, so the aggregate holds input
+	cancellation before reaching its failure'; ADR-020 E.4, H.4): the same operation, with C3
+	working on before its failure until a cancellation reaches it, and C0 held until C3 has started
+	(#c3Started139), so that C3 runs ahead of C0's establishment: the decision derived from C1's
+	established failure reaches C3 first and C3 is cancelled, so the aggregate holds input
 	position 2 alone — entry 1 —, the cancellation retained: one schedule, another membership, the
 	same order."
 	self skipUnlessAhead: 3.
@@ -361,12 +372,9 @@ ConformanceOrderedEstablishmentTest >> testACancelledLaterFailureLeavesOneEntry 
 	script order: #childCompleted before: #c0Named139.
 	script checkpoint: #c3Started139 for: 'C3' occurrence: 1.
 	script order: #c3Started139 before: #c0Named139.
-	script checkpoint: #c3Named139 for: 'C3' occurrence: 1.
-	script checkpoint: #childEstablished for: 'parent139b' occurrence: 2.
-	script order: #childEstablished before: #c3Named139.
 	self runSchedule: script during: [
 		outcome := Transaction atomic: [
-			[ #(0 1 2 3) parallelCollect: [ :i | ConformanceOrderedEstablishmentTest membershipMemberAt: i ].
+			[ #(0 1 2 3) parallelCollect: [ :i | ConformanceOrderedEstablishmentTest membershipMemberAt: i waiting: true ].
 			  #noFailure ]
 				on: CollectionFailure
 				do: [ :failure | failure return: { failure positions asArray. (failure failures collect: [ :each | each messageText ]) asArray. failure cancellation notNil } ] ] ].
@@ -409,14 +417,14 @@ ConformanceOrderedEstablishmentTest >> testTheContrastingValidFailure [
 	"§20.11.4's contrasting valid failure, order contrastingValidFailure (ADR-020 F.4, E.4): the same
 	schedule, but C0 establishes success without changing the condition, so C1's candidate failure
 	validates at its turn and is established after C0 — C1 ran once —; only then is C2, started
-	ahead of C0's establishment (C0 is held until C2 has passed #c2Started2011) and held before its
-	work until that establishment, cancelled: its ifCurtailed: block runs after C0's establishment
-	(the first #childEstablished), at which C1's turn came — its candidate failure, complete before
-	C0 was released, cancelled nothing. The derived decision is taken in the establishment's step,
-	whose last effect is the owner's arrival at #childEstablished (ADR-020 P), so under the parallel
-	executor C2's cleanup may pass before that arrival on another worker. The parent's handler
-	receives the aggregate with ConditionFailure at input position 2 and the cancellation
-	retained."
+	ahead of C0's establishment (C0 is held until C2 has passed #c2Started2011) and working on
+	until a cancellation reaches it, cancelled: its ifCurtailed: block runs after C0's
+	establishment (the first #childEstablished), at which C1's turn came — its candidate failure,
+	complete before C0 was released, cancelled nothing. The derived decision is taken in the
+	second establishment's step, whose last effect is the owner's arrival at #childEstablished
+	(ADR-020 P), so under the parallel executor C2's cleanup may pass before that arrival on another
+	worker. The parent's handler receives the aggregate with ConditionFailure at input position 2
+	and the cancellation retained."
 	self skipUnlessAhead: 2.
 	ConformanceClosedChildCase named: 'parent2011b'.
 	condition := self newCell: false.
@@ -426,9 +434,6 @@ ConformanceOrderedEstablishmentTest >> testTheContrastingValidFailure [
 	script order: #childCompleted before: #c0Named2011.
 	script checkpoint: #c2Started2011 for: 'C2' occurrence: 1.
 	script order: #c2Started2011 before: #c0Named2011.
-	script checkpoint: #c2Named2011 for: 'C2' occurrence: 1.
-	script checkpoint: #childEstablished for: 'parent2011b' occurrence: 2.
-	script order: #childEstablished before: #c2Named2011.
 	self runSchedule: script during: [ outcome := self staleExampleWithCondition: condition changes: false ].
 	self assert: { #(2). #(#ConformanceConditionFailure). true } equals: outcome.
 	self assert: 1 equals: (self arrivalsAt: #handler2011).

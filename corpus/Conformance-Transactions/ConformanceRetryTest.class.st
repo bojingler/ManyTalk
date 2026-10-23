@@ -14,7 +14,8 @@ the retry), which made the attempts that a commit must retry write the cell they
 read-only attempt commits at its read version without validation (ADR-019 D.5). M6 adds
 F-34.3-090's leg over a transaction-local grant (ADR-020 R.3), order
 conflictRecoveryAcrossALocalGrant: a second transaction meeting a member's grant retries, waits
-and commits, silently; WS-D6 wrote it in M6's round 1, skipping until WS-F4.1 and WS-A10.2."
+and commits, silently; WS-D6 wrote it in M6's round 1, skipping until WS-F4.1 and WS-A10.2 had
+merged, and it runs since WS-A10.2."
 Class {
 	#name : #ConformanceRetryTest,
 	#superclass : #ConformanceTransactionCase,
@@ -228,8 +229,8 @@ ConformanceRetryTest >> testConflictRecoveryAcrossALocalGrantIsSilent [
 	grant's return; only then is the member released. The member is established, its grant
 	returned, and the second transaction's retried attempt (its second #atomicEntered) commits.
 	Neither transaction saw an exception inside or around it, neither was cancelled, both
-	completed, and the increment landed once. Written by WS-D6's round 1 (ADR-020 R.3); skips until
-	WS-F4.1 and WS-A10.2 (a plan's grants inside an attempt) have merged."
+	completed, and the increment landed once. Written by WS-D6's round 1 (ADR-020 R.3); it skipped
+	until WS-F4.1 and WS-A10.2 (a plan's grants inside an attempt) had merged."
 	control := SharedStorage managedSize: 1 initial: 0.
 	storage := control readWrite.
 	plan := BorrowRequest exclusiveEach: { control footprint }.

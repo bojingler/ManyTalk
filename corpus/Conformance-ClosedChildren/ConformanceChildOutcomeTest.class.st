@@ -8,9 +8,9 @@ grandchild's handled failure discarding that grandchild's writes only, and an ou
 discarding everything. The callbacks are class-side methods that name their processes for their
 logical positions; the transactions run in the test process, since no script holds them.
 
-Written by WS-D6's round 1; every test skips until WS-F4.1 (transaction-compatible collections
+Written by WS-D6's round 1; every test skipped until WS-F4.1 (transaction-compatible collections
 with M6a's serial members, nested operations, the acceptor and the derived decision, ADR-020 D,
-E, H) has merged."
+E, H) had merged, and runs since, with M6b's members run ahead too (WS-F4.2's window)."
 Class {
 	#name : #ConformanceChildOutcomeTest,
 	#superclass : #ConformanceClosedChildCase,

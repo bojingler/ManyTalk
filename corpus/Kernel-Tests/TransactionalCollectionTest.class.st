@@ -435,7 +435,12 @@ TransactionalCollectionTest class >> exhaustingReadsOf: aStorage out: anOut [
 TransactionalCollectionTest class >> promotionReading: aCell early: aBoolean out: anOut [
 	"In a task named 'ownerTCP': C0 is held at #c0HeldTCP, then writes 5 into aCell. C1 notes its
 	start; it reads aCell before (aBoolean, its read noted) or after #c1HeldTCP, where it is held
-	until C0 is established, and answers what it read. The answers go into anOut."
+	until C0 is established, and answers what it read. The answers go into anOut. After the hold C1
+	yields, ending its quantum, so that its next quantum's poll — where a candidate whose turn has
+	come is promoted (ADR-020 J.3) — runs before it reads or completes: under the parallel
+	executor C1 may reach #c1HeldTCP only after C0's establishment and pass it without a hold, and
+	without the yield it then read or completed as a candidate in the same quantum (WS-D6.2, found
+	at one of 1000 parallel seeds)."
 	| answers |
 	Processor activeProcess name: 'ownerTCP'.
 	answers := Transaction atomic: [
@@ -452,6 +457,7 @@ TransactionalCollectionTest class >> promotionReading: aCell early: aBoolean out
 						seen := aCell at: 1.
 						TransactionalCollectionTest note: 'c1Read ' , seen printString ].
 					Checkpoint reach: #c1HeldTCP.
+					Processor yield.
 					aBoolean ifFalse: [ seen := aCell at: 1 ].
 					seen ] ]) asArray ].
 	answers doWithIndex: [ :each :k | anOut at: k put: each ].

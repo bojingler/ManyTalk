@@ -13,8 +13,9 @@ so its commit validates every retained read (ADR-019 D.5), and the script holds 
 re-execution by holding it after its read (ConformanceClosedChildCase). Each attempt notes its
 start, so that the notes of every attempt and every execution are read by occurrence.
 
-Written by WS-D6's round 1; every test skips until WS-F4.1 (M6a's families, the acceptor,
-re-execution, doom and the derived decision, ADR-020 D, E, H) has merged."
+Written by WS-D6's round 1; every test skipped until WS-F4.1 (M6a's families, the acceptor,
+re-execution, doom and the derived decision, ADR-020 D, E, H) had merged, and runs since, with
+M6b's members run ahead too (WS-F4.2's window)."
 Class {
 	#name : #ConformanceChildRecoveryTest,
 	#superclass : #ConformanceClosedChildCase,
@@ -116,21 +117,27 @@ ConformanceChildRecoveryTest class >> chainFrom: aY through: anX into: aZ named:
 
 { #category : #callbacks }
 ConformanceChildRecoveryTest class >> gatedAt: anInteger by: aGate [
-	"F-34.3-065's callback at logical position anInteger: it notes that it runs; position 0 reads
-	aGate and fails while it is closed (0), and its established failure cancels the unfinished
-	positions 1 and 2 (ADR-020 E.4)."
+	"F-34.3-065's callback at logical position anInteger: it notes that it runs and reads aGate;
+	while the gate is closed (0) position 0 fails, and its established failure cancels the
+	unfinished positions 1 and 2 (ADR-020 E.4), which meanwhile wait for that derived cancellation
+	and note it as they accept it ('cancelled065 C1'). Without the wait, a member run ahead of C0's
+	establishment (M6b) could complete first and keep its own outcome (D35, stream default 13), and
+	the decision would cancel nothing (WS-D6.2). With the gate open every position completes."
 	ConformanceClosedChildCase memberAt: anInteger.
 	ConformanceClosedChildCase note: 'ran065 C' , anInteger printString.
-	(anInteger = 0 and: [ (aGate at: 1) = 0 ])
-		ifTrue: [ (ConformanceChildFailure payload: 0) signal: 'the gate is closed' ].
+	(aGate at: 1) = 0 ifTrue: [
+		anInteger = 0 ifTrue: [ (ConformanceChildFailure payload: 0) signal: 'the gate is closed' ].
+		[ ConformanceClosedChildCase spinUntilCancelled ]
+			ifCurtailed: [ ConformanceClosedChildCase note: 'cancelled065 C' , anInteger printString ] ].
 	^ anInteger
 ]
 
 { #category : #tasks }
 ConformanceChildRecoveryTest class >> derivedCancellationBy: aGate writing: anOut named: aRole log: aLog [
 	"F-34.3-065's task: inside Transaction atomic: three callbacks gated by aGate; while the gate is
-	closed C0 fails and the derived decision cancels C1 and C2; the parent's handler writes anOut —
-	a writing commit, validated — and recovers. The task logs the transaction's answer."
+	closed C0 fails and the derived decision cancels C1 and C2; the parent's handler notes whether
+	the aggregate retained that cancellation ('handled065 true'), writes anOut — a writing commit,
+	validated — and recovers. The task logs the transaction's answer."
 	| outcome |
 	ConformanceClosedChildCase named: aRole.
 	outcome := Transaction atomic: [
@@ -140,6 +147,7 @@ ConformanceChildRecoveryTest class >> derivedCancellationBy: aGate writing: anOu
 		  #allRan ]
 			on: CollectionFailure
 			do: [ :failure |
+				ConformanceClosedChildCase note: 'handled065 ' , failure cancellation notNil printString.
 				anOut at: 1 put: #recovered.
 				failure return: #recovered ] ].
 	ConformanceClosedChildCase logEntry: outcome in: aLog.
@@ -290,10 +298,13 @@ ConformanceChildRecoveryTest >> testDerivedCancellationIsDiscardedOnRetry [
 	cancellation requests', order derivedCancellationDiscardedOnRetry (§16.7.12: a derived decision
 	'must not become an independent persistent cancellation request against a later retry';
 	§20.7, Companion §2.4; ADR-020 E.4): with the gate closed, C0 reads it and fails; its
-	established failure cancels C1 and C2 and the parent recovers. The commit is held at
-	#atomicBeforeCommit while the test opens the gate, so C0's retained read is stale and the
-	transaction retries: in the retried attempt C0 succeeds and C1 and C2 run uncancelled — their
-	notes follow the second attempt's start — and the transaction answers #allRan."
+	established failure cancels C1 and C2 — which wait for it, run ahead or not —, so the parent's
+	handler receives the aggregate with the cancellation retained and recovers. The commit is held
+	at #atomicBeforeCommit while the test opens the gate, so C0's retained read is stale and the
+	transaction retries: the derived cancellation went with the first attempt — every
+	'cancelled065' note precedes the second attempt's start —, and in the retried attempt C0
+	succeeds and C1 and C2 run uncancelled — their notes follow the second attempt's start —, no
+	handler runs and the transaction answers #allRan."
 	gate := self newCell: 0.
 	out := self newCell: #none.
 	log := self newLog.
@@ -312,6 +323,10 @@ ConformanceChildRecoveryTest >> testDerivedCancellationIsDiscardedOnRetry [
 	self assert: { #allRan } equals: (self entriesOf: log).
 	self assert: #allRan equals: (out at: 1).
 	self assert: 2 equals: (self arrivalsAt: #attempt065).
+	self assert: #(#'handled065 true') equals: (self notesBeginningWith: 'handled065 ').
+	#(#'cancelled065 C1' #'cancelled065 C2') do: [ :note |
+		(self arrivalsAt: note) > 0 ifTrue: [
+			self assertPassOf: note occurrence: (self arrivalsAt: note) before: #attempt065 occurrence: 2 ] ].
 	self assertPassOf: #attempt065 occurrence: 2 before: #'ran065 C1' occurrence: (self arrivalsAt: #'ran065 C1').
 	self assertPassOf: #attempt065 occurrence: 2 before: #'ran065 C2' occurrence: (self arrivalsAt: #'ran065 C2')
 ]
@@ -322,10 +337,11 @@ ConformanceChildRecoveryTest >> testAnExternalRequestSurvivesTheRetry [
 	| gate out log script |
 	"§34.3 F-34.3-065, order externalRequestSurvivesRetry (§16.7.12: 'An independently recorded
 	external cancellation request remains effective regardless of whether a derived decision is
-	discarded'; §20.10's last paragraph, §8.9; ADR-020 E.5, ADR-019 B.6): the same scenario; while
-	the commit is held at #atomicBeforeCommit the test cancels the task and then opens the gate. The
-	request is not snapshot data: the failed commit's rollback does not erase it, and the retry
-	point delivers it — the task ends cancelled, no second attempt starts, nothing is committed."
+	discarded'; §20.10's last paragraph, §8.9; ADR-020 E.5, ADR-019 B.6): the same scenario — the
+	first attempt's handler receives the derived cancellation retained —; while the commit is held
+	at #atomicBeforeCommit the test cancels the task and then opens the gate. The request is not
+	snapshot data: the failed commit's rollback does not erase it, and the retry point delivers it
+	— the task ends cancelled, no second attempt starts, nothing is committed."
 	gate := self newCell: 0.
 	out := self newCell: #none.
 	log := self newLog.
@@ -343,6 +359,7 @@ ConformanceChildRecoveryTest >> testAnExternalRequestSurvivesTheRetry [
 		Checkpoint reach: #gateOpened065.
 		self assert: task observation awaitOutcome isCancelled ].
 	self assert: 1 equals: (self arrivalsAt: #attempt065).
+	self assert: #(#'handled065 true') equals: (self notesBeginningWith: 'handled065 ').
 	self assert: #() equals: (self entriesOf: log).
 	self assert: #none equals: (out at: 1)
 ]

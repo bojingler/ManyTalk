@@ -8,8 +8,55 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- WS-D6, round 2 (WS-D6.2, 2026-10-23): every stage-6 row green and the stage-6 gate as one command
+  (ADR-020 R.6, S; docs/conformance.md "The stage-6 gate").
+  - **`scripts/stage6-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build]`**, derived from
+    the stage-5 gate: the release binaries and a fresh image, the reference runs, the Rust rows
+    (F-34.3-059's companion beside stage 5's row), the parallel soaks over seeds 1..N — stage 5's
+    selection with M6's runtime suites, the fault-injection build's with
+    `TransactionalCollectionTest` —, the exit tests `tx_stress`, `shared_cells`, `tx_grants` and
+    `tx_families` and the model check `family_model` at its full bound, the interleaving rows of
+    stages 5 and 6 over reference seeds 1..300, the plans and the matrix, and last the stage-6
+    ingestion after stage 5's count, which writes the matrix only when every step before it
+    passed; `tools/tests/test_stage6_gate.py` fails when a row's test of stages 1 to 6, an R.4
+    suite or a class with an injection test falls outside the selections, or a filter selects
+    nothing the corpus defines.
+  - **The gate over 100 seeds** passed every step and recorded the 44 stage-6 rows that were still
+    `planned` as `passing`: all 277 rows of stages 1 to 6 pass under both executors, every test
+    over 100 seeds (six minutes: the soak 878 tests in 137 s, the fault-injection soak 234 in 23
+    s, the Rust rows' soak 77 s, the exit tests 24 s with a 64 GB peak, the model check at its
+    full bound 18 s, the interleaving rows of stages 5 and 6 over reference seeds 1..300 46 s).
+  - **`FamilyLitmusTest`** (`Kernel-Tests`), R.4's family opacity in the image, which S gave to
+    WS-T4 and no slice had written: a head and a candidate that read `x` and are held while a commit
+    moves the pair re-execute before they could see `x + y ≠ 0`, and families of four members check
+    the sum against two writers, unscripted, for the soak.
+  - **F-34.3-065's test asserts what its row claims under every window**: with members run ahead
+    its C1 and C2 could complete before C0's failure was established, so the derived cancellation
+    whose discard the order shows cancelled nothing; they now wait for it, and the handler notes
+    that the aggregate retained it.
+  - **Races in tests fixed**, found over 1000 parallel seeds (the runtime correct in each):
+    R-20.11-01's contrasting order and F-34.3-139's second order held a later member at a
+    checkpoint released by an establishment, which the derived decision could outrun — the member
+    now works on until the cancellation reaches it —; E-33.6-25's second order releases record
+    2's check only once a watcher sees record 4's held; `TransactionalCollectionTest`'s promotion
+    legs yield after their hold, so that a candidate polls for its turn before it reads.
+  - **The plan reviewed**: every `ambiguity` of `conformance/stage6-plan.toml` (43) begins
+    "Settled" or "Open" — F-34.3-083's exemption of establishments beneath the transaction's own
+    grant stays open (WS-A10.2's departure 7) —, says where a test asserts less than R.1 and why
+    (F-34.3-078, R-20.11-01, F-34.3-083: an establishment's step wakes its waiters before its last
+    effect), and no `blocked_by` names a slice; the M6 legs' four stage-5 entries and the stage-6
+    packages' comments say the tests run.
+  - Both executors run 1266 SUnit tests, 1222 passing and 44 skipped (1198 and 68 under
+    `--speculation-window 0`), test by test alike; the fault-injection build passes all 1266.
+    Under `MANYTALK_GC_STRESS=17` in debug builds the stage-6 tests and M6's runtime suites pass
+    under both executors (153 tests; the 55 that inject in the fault-injection build).
+
 - Slice WS-F4.3, part 2 (2026-10-22): M6's measurements (ADR-020 Q; §34.4, §29.1), for the
-  owner, who sets M6's scaling target after them (D35, question 7).
+  owner, who sets M6's scaling target after them (D35, question 7). The owner set it on
+  2026-10-23 ("Ratify, levers to M7"): G.5's 100 µs bodies inside one transaction at least 7× on
+  15 workers under the default window (measured 7.95×), no target for finer bodies; Q.2's levers,
+  the bottlenecks WS-F4.3 measured (ADR-020's notes) and M4's quadratic footprint registration go
+  to M7's §34.4 baseline.
   - **The bench `family_costs`** (`mt-conformance`, `harness = false`): `atomicNested:` layers,
     a member's overhead, a member's read path, candidates parked at a preceding grant, a doom and
     G.5's program inside a transaction through `manytalk run`; re-executions, an establishment by

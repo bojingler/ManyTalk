@@ -11,7 +11,8 @@ precedes the retried operation's grant (F-34.3-025, order retrySettlesChildrenFi
 test process, the storage's manager; B and the driver of the trigger are tasks
 (ConformanceTransactionLocalCase).
 
-Written by WS-D6's round 1; every test skips until WS-F4.1 and WS-A10.2 have merged."
+Written by WS-D6's round 1; every test skipped until WS-F4.1 and WS-A10.2 had merged, and runs
+since."
 Class {
 	#name : #ConformanceIllustrativeOutcomeTest,
 	#superclass : #ConformanceTransactionLocalCase,

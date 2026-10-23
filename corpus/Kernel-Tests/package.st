@@ -110,6 +110,10 @@ collection's plan, granted transaction-locally. WS-E7.1 adds FamilyDiagnosticsTe
 RuntimeDiagnostics attempts over a closed-child family — a member held inside a layer under its
 parent's family entry while the later positions wait, the counts after an establishment, a
 failure and a re-execution, a failed member waiting on #turn provisionally with its per-position
-transaction-local grant). Kernel packages never require SUnit; this
+transaction-local grant). WS-D6.2 adds FamilyLitmusTest, R.4's family opacity in the image, which
+S gave to WS-T4 and no slice had written (ADR-020 C.3-C.5, E.1-E.3: a head and a candidate that
+read x, are held while the pair moves and re-execute before they could see x + y ~= 0, and
+families of four members checking the sum against two writers, unscripted, for the soak).
+Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

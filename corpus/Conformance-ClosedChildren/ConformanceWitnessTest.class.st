@@ -12,9 +12,10 @@ its role; members name themselves for their positions; the scripts hold a member
 #childEstablished and #childInvalidated (ADR-020 P).
 
 Written by WS-D6's round 1; the M6a rows (WS-T4's: the family view, the members' extensions and
-the retained reads) skip until WS-T4.1 and WS-F4.1, which runs them with members, have merged;
+the retained reads) skipped until WS-T4.1 and WS-F4.1, which runs them with members, had merged;
 F-34.3-058 until round 2's WS-T4.2 and WS-F4.2 (a candidate's view and witness, members run
-ahead)."
+ahead). All of them run since; F-34.3-058's test skips under a speculation window of 0, which
+runs no member ahead (skipUnlessAhead:)."
 Class {
 	#name : #ConformanceWitnessTest,
 	#superclass : #ConformanceClosedChildCase,

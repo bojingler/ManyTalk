@@ -6,8 +6,9 @@ the body is §20.13.2's verbatim but for the plan's one under: argument (ADR-013
 both executors: the answer does not depend on the physical order (ADR-020 R.2), and the reference
 executor runs C0 before C1 in enumeration order, as §20.13.2 asks.
 
-Written by WS-D6's round 1; the test skips until WS-F4.1 (transaction-compatible collections) and
-WS-A10.2 (their plans' grants inside attempts, all accepted at admission) have merged."
+Written by WS-D6's round 1; the test skipped until WS-F4.1 (transaction-compatible collections) and
+WS-A10.2 (their plans' grants inside attempts, all accepted at admission) had merged, and runs
+since."
 Class {
 	#name : #ConformanceAuthorityPlanTest,
 	#superclass : #ConformanceTransactionLocalCase,

@@ -80,6 +80,24 @@ Example25ScheduleDependentFailures class >> check: anInteger [
 	^ #valid
 ]
 
+{ #category : #scheduling }
+Example25ScheduleDependentFailures class >> watchRecord4 [
+	"The second order's watcher, a task outside the transaction: yield until record 4's check (the
+	process C3) waits at its checkpoint — held at #example25Record4Checking —, then arrive at
+	#example25Record4Held, which releases record 2's check. Answers #held. (WS-D6.2: releasing
+	record 2's check as soon as record 4's had started left a window in which record 2's failure
+	could be established, and its cancellation reach record 4's check, before that check arrived
+	at its hold, so that the schedule never saw the arrival — under the parallel executor.)"
+	1 to: 2000000 do: [ :i |
+		(RuntimeDiagnostics processes anySatisfy: [ :row |
+			(row at: 2) = 'C3' and: [ (row at: 4) == #waiting and: [ (row at: 5) == #checkpoint ] ] ])
+				ifTrue: [
+					Checkpoint reach: #example25Record4Held.
+					^ #held ].
+		Processor yield ].
+	^ Error signal: 'record 4''s check never waited at its checkpoint'
+]
+
 { #category : #checking }
 Example25ScheduleDependentFailures >> checkBatch [
 	"The batch checked inside Transaction atomic: by the test process, named owner25 for the
@@ -122,16 +140,22 @@ Example25ScheduleDependentFailures >> testTheResponseReachesRecord4First [
 	<conforms: 'E-33.6-25'>
 	| script var report |
 	self skipUnlessAhead: 2.
-	"Record 2's check waits until record 4's has started; record 4's is held at work until record
-	2's failure is established, the owner's second establishment (record 1's is the first)."
+	"Record 2's check waits until record 4's has started and is held at work — a watcher task sees
+	it waiting there —, where it stays until record 2's failure is established, the owner's
+	second establishment (record 1's is the first)."
 	script := ScheduleScript named: #laterFailureCancelledFirst.
 	script checkpoint: #example25Record2Checking for: 'C1' occurrence: 1.
 	script checkpoint: #example25Record4Started for: 'C3' occurrence: 1.
-	script order: #example25Record4Started before: #example25Record2Checking.
+	script checkpoint: #example25Record4Held.
+	script order: #example25Record4Held before: #example25Record2Checking.
 	script checkpoint: #example25Record4Checking for: 'C3' occurrence: 1.
 	script checkpoint: #childEstablished for: 'owner25' occurrence: 2.
 	script order: #childEstablished before: #example25Record4Checking.
-	self runSchedule: script during: [ report := self checkBatch ].
+	self runSchedule: script during: [
+		| watcher |
+		watcher := Task execute: [ Example25ScheduleDependentFailures watchRecord4 ].
+		report := self checkBatch.
+		self assert: #held equals: watcher observation value ].
 	"Only record 2's failure was established: record 4's check accepted the response's
 	cancellation before it reached its failure, which the report retains."
 	self assert: { #(2). #('record 2 is invalid'). true } equals: report.
