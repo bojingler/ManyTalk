@@ -88,7 +88,11 @@ errors go to standard error. The token appears nowhere else (SECURITY.md).
 
 1. The image generates the token at start: `SessionToken generate`, 16 bytes of
    operating-system entropy (`entropyBytes`, §30.4) as 32 lowercase hex digits. The CLI reads
-   the server's `url` inside the server's own process and prints it once.
+   the server's `url` inside the server's own process and prints it once. `SessionToken` is a
+   value class (ADR-021 F.7, slice C8.0): one field, `text`, compared by content, built by
+   `withText:` over `basicNew`, `setText:` and `complete`, no `=`, `hash` or `new` of its own;
+   being reference-free it could cross a boundary as data, though the connection task builds its
+   handler's token from the token text that crosses it, as before.
 2. `GET /` and `GET /index.html` are served only with `?token=<token>`; without it, or with a
    wrong one, the answer is `403 Forbidden`. The static assets under `/web/` are public: the
    page references them without a token, and they are the same files as in the repository.
@@ -598,7 +602,12 @@ package, class or selector in a `code.*` request), `unavailable` (`server.stop` 
 listener actor). Compile errors are `evaluationFailed` too:
 `Compiler evaluate:` signals `CompilationError`, whose description names position and problem.
 Binary frames are ignored; pings are answered; a close frame is answered and ends the session,
-which then withdraws its transcript subscription.
+which then withdraws its transcript subscription. A `WebSocketFrame` is a value of four fields —
+`fin`, `opcode`, the unmasked `payload` and the `maskingKey` or nil, all of them values, so a frame
+is reference-free and crosses boundaries as data — built by one factory
+(`fin:opcode:payload:maskingKey:` over `basicNew` and `complete`) that `readFrom:timeout:`, the
+convenience constructors and `maskedWith:` (a new frame, not a mutation) go through (ADR-021 F.7,
+slice C8.0).
 
 `ToolSession` (`corpus/Web-Tools/ToolSession.class.st`) is the dispatcher; `ToolSessionTest`
 exercises every operation over a `RecordingConnection` without a network (the transcript

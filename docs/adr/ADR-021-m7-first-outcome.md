@@ -1934,6 +1934,237 @@ conformance packages, as `RESULTS.md` notes —, so no kernel path pays it; shou
 a per-metaclass cache of the `var` slots in the store path recovers it without changing the
 layout. The `var` class variable rows (bindings, not slots) are unchanged.
 
+## Appendix A: the homes of the 42 direct subclasses of `Object` (F.7)
+
+Verified on f448f22. *Move*: **header** — a header change only (`#superclass : #IdentityObject`,
+or `#superclass : #ValueObject, #kind : #abstract` for a class-side-only class with a pure
+protocol); **value** — a refactor into a value class (fields, factories over `basicNew` and
+`complete`, callers, tests). *Debatable* homes are marked; the owner adjusts them here.
+
+| Class | Package | New home | Reason | Move |
+|---|---|---|---|---|
+| `Base64` | Web-Server | `ValueObject`, abstract | class-side only; a pure encoder (RFC 4648) | header |
+| `ByteWriter` | Web-Server | `IdentityObject` | a growable byte accumulator, mutated as it is written | header |
+| `ConnectionTask` | Web-Server | `IdentityObject` | the body of a connection's task: socket, handler, state | header |
+| `EchoSession` | Web-Server | `IdentityObject` | a test session recording what it received | header |
+| `Hex` | Web-Server | `ValueObject`, abstract | class-side only; a pure hex encoder | header |
+| `HttpRequest` | Web-Server | `IdentityObject` (value home later) | a parsed request whose `headers` is an owned `Dictionary` and whose body is added after the head; a value needs value headers and one-step construction (refactor M, not for 0.1) | header — *debatable* |
+| `HttpRequestHandler` | Web-Server | `IdentityObject` (value home later) | an immutable configuration (token, assets directory, session class) whose protocol is socket I/O; as a value it would be shareable across connection tasks | header — *debatable* |
+| `HttpResponse` | Web-Server | `IdentityObject` | built header by header, then serialised: a builder | header |
+| `HttpServer` | Web-Server | `IdentityObject` | the listener actor's behaviour: connections, running state | header |
+| `Json` | Web-Server | `IdentityObject` | a reader with a cursor (`text`, `position`); the class-side `parse:` and `render:` stay pure façades | header |
+| `MemorySocket` | Web-Server | `IdentityObject` | an in-memory socket recording its writes | header |
+| `NetListener` | Web-Server | `IdentityObject` | a listening socket handle | header |
+| `NetSocket` | Web-Server | `IdentityObject` | a connection with its read buffer | header |
+| `ServerConnection` | Web-Server | `IdentityObject` | the server's table record holding an owner-bound task observation and a cancellation capability | header |
+| `SessionToken` | Web-Server | `ValueObject`, `#kind : #value`, `#fields : [ #text ]` | an immutable secret compared by content; built with `basicNew` and `setText:` today, no `=` or `hash` of its own; `matches:` (constant time) and `printOn:` (never the text) stay ordinary methods; `complete` ends `withText:` | value (S) — *debatable*: identity if the slice runs long |
+| `Sha1` | Web-Server | `IdentityObject` | a hasher with five mutable words of state | header |
+| `SystemClock` | Web-Server | `IdentityObject` | class-side only; external effects (§30.1) — either home preserves behaviour, identity keeps "under `ValueObject`" meaning pure | header — *debatable* |
+| `SystemEntropy` | Web-Server | `IdentityObject` | class-side only; external entropy (§30.4) | header — *debatable* |
+| `SystemFile` | Web-Server | `IdentityObject` | class-side only; file reads (§30.1) | header — *debatable* |
+| `WebSocketConnection` | Web-Server | `IdentityObject` | a socket with its open state | header |
+| `WebSocketFrame` | Web-Server | `ValueObject`, `#kind : #value`, `#fields : [ #fin, #opcode, #payload, #maskingKey ]` | a parsed frame: four value fields (Boolean, Integer, ByteArray, ByteArray or nil), built with `basicNew` and one setter, no `=` or `hash`; reference-free, so it crosses boundaries as data; callers `WebSocketConnection`, `RecordingConnection`, `TestCase`, `WebSocketFrameTest`, `WebSocketConnectionTest`, `HttpServerTest` | value (S–M) — *debatable*: identity if the slice runs long |
+| `WebText` | Web-Server | `ValueObject`, abstract | class-side only; pure String helpers | header |
+| `RecordingConnection` | Web-Tools | `IdentityObject` | a test double recording the texts sent | header |
+| `ToolSession` | Web-Tools | `IdentityObject` | a browser tab's session: connection, queues, kept regions | header |
+| `ToolSessionActorFixture` | Web-Tools | `IdentityObject` | an actor behaviour logging into a `SharedReference` | header |
+| `WebTools` | Web-Tools | `IdentityObject` | class-side only; spawns the listener (an effect) | header — *debatable* |
+| `WebAssets` | Web-Assets | `ValueObject`, abstract | class-side only (generated); answers `ByteArray` values, pure | header, in `web/embed.py`'s template |
+| `ServiceSubscribers` | System | `IdentityObject` | a mutable subscriber list owned by a service's turns | header |
+| `SystemChangeNotifier` | System | `IdentityObject` | a service actor's behaviour | header |
+| `TranscriptService` | System | `IdentityObject` | a service actor's behaviour | header |
+| `ServiceSubscriberFixture` | Kernel-Tests | `IdentityObject` | an actor behaviour with a log | header |
+| `StructuredTestFixture` | Kernel-Tests | `IdentityObject` | class-side only; a boot-time `DynamicBinding` constant, a fixture | header — *debatable* |
+| `SystemChangeFixture` | Kernel-Tests | `IdentityObject` | a class whose method dictionary a test changes | header |
+| `TransactionalBoxFixture` | Kernel-Tests | `IdentityObject` | a mutable box read and written by bytecodes | header |
+| `TransactionCodeChangeFixture` | Kernel-Tests | `IdentityObject` | class-side only; code modification and a `var` class variable | header |
+| `ExampleCardGateway` | Examples-ProgrammingModel | `ValueObject`, abstract | class-side only; "pure computation" by its own comment | header |
+| `ExampleFault` | Examples-ProgrammingModel | `ValueObject`, abstract | class-side only; classifies a block's refusal, no state of its own (the block's effects are the block's) | header — *debatable* |
+| `ExampleImporter` | Examples-ProgrammingModel | `IdentityObject` | class-side only; mutates the owned table it is given | header — *debatable* |
+| `ExampleStockroom` | Examples-ProgrammingModel | `IdentityObject` | class-side only; mutates the bins it is given | header — *debatable* |
+| `TreeBuilder` | Examples-ProgrammingModel | `IdentityObject` | class-side only; allocates nodes into regions (the §4.22.11 pattern) | header |
+| `ConformanceTreeBuilder` | Conformance-Allocation | `IdentityObject` | class-side only; allocates under leases | header |
+| `ConformanceMixedVersionProbe` | Conformance-ClosedChildren | `IdentityObject` | class-side only; runs writer tasks and transactions | header |
+
+Totals: 34 under `IdentityObject` and 6 under `ValueObject` as abstract classes by a header change,
+2 under `ValueObject` as value classes by a refactor; 12 homes debatable; 4 value homes noted for
+after 0.1 (`HttpRequest`, `HttpRequestHandler`, `HttpResponse`, `Json`).
+
+*Applied by slice C8.0 on 2026-10-23 exactly as tabled: 34 header moves to `IdentityObject`, 6 to
+`ValueObject` with `#kind : #abstract` (`WebAssets`' through `web/embed.py`'s template),
+`SessionToken` and `WebSocketFrame` as value classes; no fallback, no row changed ("Implementation
+notes of slice C8.0" below).*
+
+## Implementation notes of slice C8.0 (the two roots of `Object`, 2026-10-23)
+
+Slice WS-C8.0 (K "WS-C8"; F.7; Appendix A) on main 86f2c41 (slice M7.0 merged), the first slice of
+round 1, so that WS-B7.1's planner refusal follows an already conforming corpus. What landed, and
+where:
+
+- **The homes, as tabled — no fallback.** 34 classes under `IdentityObject` by a header change
+  (`#superclass : #IdentityObject`, nothing else in the file): `ByteWriter`, `ConnectionTask`,
+  `EchoSession`, `HttpRequest`, `HttpRequestHandler`, `HttpResponse`, `HttpServer`, `Json`,
+  `MemorySocket`, `NetListener`, `NetSocket`, `ServerConnection`, `Sha1`, `SystemClock`,
+  `SystemEntropy`, `SystemFile`, `WebSocketConnection` (Web-Server); `RecordingConnection`,
+  `ToolSession`, `ToolSessionActorFixture`, `WebTools` (Web-Tools); `ServiceSubscribers`,
+  `SystemChangeNotifier`, `TranscriptService` (System); `ServiceSubscriberFixture`,
+  `StructuredTestFixture`, `SystemChangeFixture`, `TransactionalBoxFixture`,
+  `TransactionCodeChangeFixture` (Kernel-Tests); `ExampleImporter`, `ExampleStockroom`,
+  `TreeBuilder` (Examples-ProgrammingModel); `ConformanceTreeBuilder` (Conformance-Allocation);
+  `ConformanceMixedVersionProbe` (Conformance-ClosedChildren). 6 class-side-only pure helpers under
+  `ValueObject` with `#kind : #abstract`: `Base64`, `Hex`, `WebText`, `ExampleCardGateway`,
+  `ExampleFault`, and `WebAssets`, whose header `web/embed.py`'s `HEADER` template now writes
+  (regenerated, `--check` green; WS-E8 reviews the template). 2 value classes by the refactors
+  below. The corpus has exactly two files with `#superclass : #Object`, `IdentityObject`'s and
+  `ValueObject`'s; `Object subclasses` answers `#(#IdentityObject #ValueObject)` under both
+  executors (`manytalk run --eval`, by hand), and `Smalltalk allClasses count: [:each | each
+  superclass == Object]` is 2.
+- **`SessionToken` as a value.** Header `#kind : #value, #fields : [ #text ]`; `withText:` is `^
+  self basicNew setText: aString; complete`, `generate` calls it, `setText:` is the one setter;
+  `text`, `matches:` (constant time), `urlForPort:`, `announcement:`, `announceOn:port:` and
+  `printOn:` (never the text) are unchanged ordinary methods; no `=`, `hash` or `new` (§1.7.4).
+  Tokens with the same text are `=`, `==` (representation identity, §1.1) and hash alike, from the
+  descriptor; a completed token is reference-free. No caller changed — `HttpServer on:token:` and
+  `HttpServer class >> fromSpec:`, `ConnectionTask` (`SessionToken withText: aTokenText`, the text
+  that crossed the task's boundary), `HttpRequestHandler token:`, `HttpServerTest` all build through
+  `withText:` and compare through `matches:`, none by identity.
+- **`WebSocketFrame` as a value.** Header `#kind : #value, #fields : [ #fin, #opcode, #payload,
+  #maskingKey ]`; one new factory `fin:opcode:payload:maskingKey:` (`basicNew`, the one setter
+  `setFin:opcode:payload:maskingKey:`, `complete`) through which `fin:opcode:payload:` (key nil),
+  `readFrom:timeout:` and the instance-side `maskedWith:` (a new frame, the receiver being
+  immutable) go — the three construction sites that had `basicNew` and the setter without
+  `complete`. Every field is a value: `fin` a Boolean, `opcode` a SmallInteger, `payload` a
+  `ByteArray` (`NetSocket >> next:timeout:` and `MemorySocket >> next:timeout:` answer `ByteArray
+  copyFrom:to:` values, `ByteWriter contents` and `utf8Encoded` `ByteArray`s), `maskingKey` a
+  `ByteArray` or nil — so a completed frame is reference-free (`RuntimeDiagnostics
+  isReferenceFree:` true) and crosses boundaries as data. The callers `WebSocketConnection`,
+  `RecordingConnection`, `HttpServerTest`, `WebSocketConnectionTest` and `WebSocketFrameTest` needed
+  no change: they use the factories and the accessors only; `TestCase >> assert:equals:`'s comment
+  names the frame test's payloads and stays. Both class comments describe the value form.
+- **`R-1-01`, first leg.** Seeded in `tools/spec_matrix.py` (`SEEDED`: group `object-model`, the
+  heading `## 1. Object model`, source `spec/foundation_specification.md:64`), stage 1 by hand,
+  linked by `conformance_sync.py --sync` to `Conformance-Execution.ObjectBranchesTest`'s two tests:
+  `testObjectHasExactlyTheTwoRoots` (`Object subclasses` of size 2 holding both roots, each root's
+  superclass `Object`, `Object superclass` nil, every other class of `Smalltalk allClasses`
+  inheriting from exactly one root) and `testDefiningAClassUnderObjectIsRefusedBeforeEffect`,
+  which skips with `needs WS-A11.1 (ADR-021 C.3): classDefine refusing Object as the superclass
+  before effect`. **Status after the run: `planned`** — `conformance_results.py` flips a row to
+  `passing` only when every listed test passed and a skip never counts (docs/conformance.md), so
+  the row waits for A11.1; its `notes` field says so. `spec_matrix.py --check`,
+  `conformance_sync.py --check` and `stage_plan.py --stage 6 --check` are green; `docs/coverage.md`
+  regenerated (299 rows: 277 passing, 1 planned, 10 withdrawn, 11 missing).
+- **The conventions.** The rule's sentence in `CONTRIBUTING.md` (Conventions), `docs/development.md`
+  (Conventions), `corpus/README.md` (Conventions, naming the three categories and the classes that
+  illustrate them; the Web-Server, Web-Assets and Conformance-Execution rows), ADR-009 Decision 3 (a
+  dated amendment note; the Consequences bullet on corpus reviews), `web/EMBED.md` (the generated
+  header).
+- **The D27 findings: none.** After the moves `manytalk lint corpus` reports no boundary-capture
+  finding (4294 methods checked). Reviewed by hand: the instance sides of the 34 identity classes
+  send exactly one boundary operation, `HttpServer`'s `Task execute:` for the connection task, whose
+  block captures the handle, the token text, the assets directory, the control reference, the
+  session class and the listener's reference as immutable bindings and never `self`; every other
+  boundary send among the moved classes is class-side (`TreeBuilder`'s, `ConformanceTreeBuilder`'s
+  and `ConformanceMixedVersionProbe`'s `parallelCollect:` and `Task execute:`, `HttpServer class`'s
+  and `SystemChangeNotifier class`'s `Actor spawn:`), where the receiver is a class and shareable.
+  That the warning now applies was shown on a scratch copy of the corpus with three probe methods:
+  `ToolSession >> probeSelfCapture` (`^ [ self isOpen ] future`) and `TranscriptService >>
+  probeSelfCapture` (`^ Task execute: [ self flush ]`) each reported as `boundary-capture: … the
+  block of #future / #execute: captures self; a ToolSession / TranscriptService owned by a process
+  or an actor cannot cross the boundary (BoundaryViolation at run time) …`, while `Base64 class >>
+  probeSelfCapture` (a class-side receiver of a moved abstract value class) was not. No pragma
+  added, nothing restructured.
+- **Documentation.** The class comments of `SessionToken`, `WebSocketFrame` and `ObjectBranchesTest`
+  and the `Conformance-Execution` package comment; `docs/web-tools.md` (the token flow's item 1,
+  the frames paragraph of `ToolSession`'s protocol); `CHANGELOG.md` (one entry under Unreleased,
+  "Changed"); `docs/roadmap.md` (M7's status row and progress); this section and Appendix A's note.
+  `README.md` untouched (the integrator's).
+
+**Decided conservatively, where the brief left room:**
+
+1. No `#constraints` on the two value classes: the brief gives the headers exactly, and a `#text`
+   constraint on `SessionToken`'s field would refuse a Symbol a caller might pass; the factories'
+   arguments stay the callers' promise, as §1.9.2 allows.
+2. `ObjectBranchesTest`'s second leg skips unconditionally rather than probing for `classDefine`'s
+   façade: WS-A11.1 owns the façade's name and rewrites the body (its brief says so).
+3. `R-1-01` is a seeded row of `tools/spec_matrix.py`, not a hand-added matrix entry, so `--check`
+   verifies its text and source against the specification like the other `R-` rows; its group is
+   `object-model` (the §1 heading), where the other seeded rows use `normative-examples` or
+   `instrumentation`.
+4. Two tests of the value form are added beyond the brief's row tests — `SessionTokenTest >>
+   testTokensAreValuesComparedByText` and `WebSocketFrameTest >>
+   testFramesAreValuesThatCrossBoundariesAsData` (equality, representation identity, hash,
+   `isReferenceFree:`, a frame decoded in a child and answered from its future, `maskedWith:`
+   answering a new frame) — so that the Web-Server suite verifies the value form itself; the
+   suite's count changes by exactly these two and `ObjectBranchesTest`'s two.
+
+**Verification** (on 86f2c41's base; `main` had not moved when the slice was verified, so no merge
+was needed; the slice's own release binaries, the runtime unchanged). `scripts/check.sh` green
+(rustfmt, build, `cargo test --workspace` with `serve.rs`, clippy, rustdoc, `manytalk lint corpus`
+with 0 findings over 4294 methods, the matrix, the tools' tests). **1275 SUnit tests, 1230 passing
+and 45 skipped, under each executor** — the base's 1271 (1227, 44) plus exactly the four tests
+above: `ObjectBranchesTest >> testObjectHasExactlyTheTwoRoots` (passing),
+`testDefiningAClassUnderObjectIsRefusedBeforeEffect` (skipped), `SessionTokenTest >>
+testTokensAreValuesComparedByText` and `WebSocketFrameTest >>
+testFramesAreValuesThatCrossBoundariesAsData` (passing) — and the **fault-injection build passes
+1274 with that one skip under each executor**; the results files compared per test with runs of the
+base's image under the same binaries show no other outcome changed. `manytalk inspect` on the
+rebuilt image: layout version 8, 442 classes (441), 4294 methods (4289: the frame factory and the
+four tests), 445 globals (444), 228 primitives in use, 442 of 442 class sides and 19 of 28 class
+variables sealed as before, 76 of 76 well-known classes, 3 idle actors; `cargo test -p mt-boot
+--test corpus` passes; `Object subclasses` answers `#(#IdentityObject #ValueObject)` under both
+executors by hand. The web packages, `System` and `Conformance-Execution` pass under both executors
+(141 tests, 140 passing, the one skip), and `Web-Server`, `Web-Tools`, `Web-Assets` and `System`
+pass under `MANYTALK_GC_STRESS=17` in a debug build with the parallel executor and `--timeout 120`
+(132 tests, 267 s). The interleaving packages of the stage-6 gate over reference seeds 1..100 under
+both executors: 152 of 152, identical per test to the base's image. The browser checks against a
+throw-away server on port 8796 from the slice's build, `MT_DEVTOOLS_PORT` of its own: the default
+leg, `--two-tabs`, `--actor-cycle` and `--regions` green; `--attempts` green on its first four
+checks (the attempt at a checkpoint listed from a second tab and marked in the processes table, its
+release, the generic rendering, the wait-cycle edge of a transaction at its retry point) and
+**not on its family check** (`member`, `member_row`): the server reports the held family's second
+member with mode `head` where the leg expects a complete `candidate` — the same against a server of
+the base's image on a quiet machine, and the runtime's family code is unchanged since M6's close
+(M7.0's runtime diffs are the declarations record's reader and the primitive table), so the
+disagreement between the leg and J.3's promotion of a complete candidate at the frontier predates
+the slice and is recorded here for WS-E8 and the release gate's step 4 (J.1). `python3 -B -m
+unittest discover -s tools/tests -p test_browser_check.py`: 8 tests pass (the invocation `python3
+-m unittest tools/tests/test_browser_check.py` from the repository root cannot import the tests'
+`helpers`; from `tools/tests` it passes — pre-existing, WS-E8's).
+
+*Integrator's note at the merge (2026-10-23):* on the merged tree, with the slice's image and
+binaries rebuilt, the five browser legs passed against a throw-away server, the `--attempts` leg
+twice in a row with its family check, so the failure the slice met on the base's image did not
+reproduce; it is recorded for WS-E8 as intermittent — a timing sensitivity of the leg or of the
+marking under the window — rather than as a settled disagreement.
+
+**For the slices after it:**
+
+- *WS-B7.1*: the corpus has exactly two direct subclasses of `Object`, so the planner's refusal
+  (`BootErrorKind::Branch`) can merge with `manytalk build`, `cargo test -p mt-boot --test corpus`
+  and `lint` green over it; `ObjectBranchesTest >> testObjectHasExactlyTheTwoRoots` is the
+  image-side check beside the planner's unit test.
+- *WS-A11.1*: complete `ObjectBranchesTest >> testDefiningAClassUnderObjectIsRefusedBeforeEffect`
+  (replace the skip: `classDefine` with `Object` as the superclass refused before effect, `Object
+  subclasses` unchanged afterwards) and ingest a run so `R-1-01` flips to `passing`; the row's
+  `notes` field names the slice.
+- *WS-D7.1*: `R-1-01` already exists in `SEEDED` and in the matrix with both tests linked at stage
+  1 — merge rather than re-add; a stage gate's `--stage N` meets this `planned` stage-1 row until
+  A11.1 lands.
+- *WS-E8*: `web/embed.py`'s `HEADER` template declares `#superclass : #ValueObject, #kind :
+  #abstract` for `WebAssets` (`web/EMBED.md` says so); `ToolSession`, `RecordingConnection`,
+  `ToolSessionActorFixture` and `WebTools` are under `IdentityObject`, so a block capturing a
+  session's `self` into a boundary send is now warned about at compile time. Also E8's: the
+  `--attempts` leg's family check fails on main 86f2c41 before this slice (above: the complete
+  second member reported as `head` where the leg expects `candidate`), so the release gate's
+  browser step meets it until the leg or the server's marking is settled; and the documented
+  invocation `python3 -m unittest tools/tests/test_browser_check.py` cannot import `helpers` from
+  the repository root (the `discover -s tools/tests` form that `check.sh` runs passes).
+- *WS-B6* (`BoundaryRules`, the headers leg of B6.3): `ReceiverKind::of_chain` meets
+  `IdentityObject` for every identity class now; the in-image header reader round-trips `#kind :
+  #abstract` for the six helpers and the two value headers.
+- The four value homes noted for later stay identity for 0.1 (`HttpRequest`, `HttpResponse`,
+  `HttpRequestHandler`, `Json`).
+
 ## Implementation notes of slice D7.1 (WS-D7, round 1, 2026-10-23)
 
 Slice D7.1 (K "WS-D7", D7.1) on main 86f2c41, the merge of slice M7.0: the staged-conformance
@@ -1983,12 +2214,13 @@ and the release gate's frame. What landed, and where:
   `session::primitive_registry`'s three tables, not a placeholder; the two exception markers the
   interpreter resolves itself excepted). `manytalk pack`'s refusal and the build's refusal to save
   while a shared region is live stay in `cli.rs`, named in the rows' notes.
-- **The matrix.** `tools/spec_matrix.py` seeds nine `R-` rows: `R-1-01` (F.7, group `object-model`,
-  source §1) and `R-21.1-01..08` (group `staged-conformance`, sources §21.1, §32, §28.5, §30.3,
-  §19.11, §29, §4.17, §31), all at **stage 1**; `conformance_sync.py --sync` linked the ten corpus
-  tests; a run under both executors recorded the eight statement rows `passing`
-  (`conformance_results.py --require-mode reference,parallel`). The matrix has 307 rows: 285
-  `passing`, 11 `missing` (the stage-7 to stage-9 rows and `R-1-01`), 10 `withdrawn`, 0 `planned`.
+- **The matrix.** `tools/spec_matrix.py` seeds the eight rows `R-21.1-01..08` (group
+  `staged-conformance`, sources §21.1, §32, §28.5, §30.3, §19.11, §29, §4.17, §31) at **stage 1**,
+  beside C8.0's `R-1-01` (F.7, group `object-model`, source §1, stage 1); `conformance_sync.py
+  --sync` linked the ten corpus tests; a run under both executors recorded the eight statement rows
+  `passing` (`conformance_results.py --require-mode reference,parallel`). The matrix has 307 rows:
+  285 `passing`, 1 `planned` (`R-1-01`, its second leg skipping until WS-A11.1), 11 `missing` (the
+  stage-7 to stage-9 rows), 10 `withdrawn`.
   `docs/coverage.md` regenerated. `spec_matrix.py --check` gained `check_statement` (A.2's rule, in
   `scripts/check.sh`): the statement's list of the rows of stages 7 to 9 names exactly the rows of
   stage 7 or higher and none of them is `passing`, its list of the withdrawn rows exactly the
@@ -2045,10 +2277,14 @@ and the release gate's frame. What landed, and where:
    registry (`mt-boot` does not depend on `mt-interp`); the cross-check against the binary's registry
    is `statement.rs`'s, over `mt_boot::inspect_image`'s report and `session::primitive_registry`'s
    tables, rather than a new line of `inspect` in `cli.rs` (the integrator's file).
-5. **`R-1-01` is `missing`, not `planned`**: WS-C8.0 had not merged when the slice ingested, and a
-   `planned` row must list a test (`spec_matrix.py --check`) that `conformance_sync.py --check` must
-   find in the corpus; the row carries its note naming C8.0's `ObjectBranchesTest`, and
-   `conformance_sync.py --sync` links the test when it is in the tree.
+5. **`R-1-01` is C8.0's row.** Both slices seeded it — the brief asked D7.1 to add it with C8.0's
+   test linked, and C8.0 had not merged when D7.1 ingested (its row was `missing` with a note naming
+   C8.0). At the merge of C8.0 (main 270a85f, before this slice's final verification) C8.0's entry
+   was kept — `planned`, both legs of `Conformance-Execution.ObjectBranchesTest` linked, the second
+   (`classDefine` with `Object` as the superclass refused before effect) skipping until WS-A11.1
+   builds the primitive — and D7.1's duplicate seed and row were dropped. `conformance_results.py
+   --stage N` meets this one `planned` stage-1 row until A11.1 lands, which is what the stage-6
+   gate's two ingestion gates report inside the release gate.
 6. **The stage-6 gate writes the matrix only at 1000 seeds or more** inside the release gate; a
    rehearsal with fewer seeds runs it with `--dry-run` (J.1 names no rule; a rehearsal must not
    record rows over a handful of seeds).
@@ -2061,8 +2297,9 @@ and the release gate's frame. What landed, and where:
    *system primitives*.
 
 **The rows after the ingest:** `R-21.1-01` to `R-21.1-08` `passing` (stage 1; the tests above, the
-cargo tests in the notes); `R-1-01` `missing` (stage 1; note naming C8.0); the 11 rows of stages 7 to
-9 `missing` as before; the 10 withdrawn rows unchanged. `spec_matrix.py --check`: 307 requirements
+cargo tests in the notes); `R-1-01` `planned` (stage 1; C8.0's row, its first leg passing and its
+second skipping until WS-A11.1); the 11 rows of stages 7 to 9 `missing` as before; the 10 withdrawn
+rows unchanged. `spec_matrix.py --check`: 307 requirements
 consistent with the specification, the statement's two lists consistent with the matrix.
 
 **Verification** (base main 86f2c41 with the slice; release binaries): `scripts/check.sh` green with
@@ -2112,8 +2349,8 @@ built yet. The post-merge run is recorded below.
   `release-gate.sh` and `docs_check.py` and the repository map's `Conformance-Statement` line were
   written by this slice; `package.sh`'s assumed interface is departure 8; the CHANGELOG's `## [0.1.0]`
   heading fails step 8 until round 3, as J.1 intends.
-- *C8.0*: `R-1-01` is seeded at stage 1 with its note; `<conforms: 'R-1-01'>` on `ObjectBranchesTest`
-  and `conformance_sync.py --sync` link it (D7 syncs at its next ingest otherwise).
+- *C8.0* (merged at 270a85f before this slice's final verification): `R-1-01`'s seed, row, tests
+  and note are C8.0's; D7.1's duplicate was dropped at the merge (departure 5).
 - *C8.1*: `Object >> become:` exists in the form A.2 names; keep it or adjust its comment;
   `testParcelsAreAbsent` checks `PackageManager` understands no parcel-loading selector once the class
   exists.
@@ -2121,59 +2358,3 @@ built yet. The post-merge run is recorded below.
   (ADR-016's amendment) lets D7 add the header leg to `R-21.1-05`'s test.
 - *A11*: a primitive answering the binary's version and format versions would let the record compute
   `version` (departure 2); not needed for 0.1.
-
-## Appendix A: the homes of the 42 direct subclasses of `Object` (F.7)
-
-Verified on f448f22. *Move*: **header** — a header change only (`#superclass : #IdentityObject`,
-or `#superclass : #ValueObject, #kind : #abstract` for a class-side-only class with a pure
-protocol); **value** — a refactor into a value class (fields, factories over `basicNew` and
-`complete`, callers, tests). *Debatable* homes are marked; the owner adjusts them here.
-
-| Class | Package | New home | Reason | Move |
-|---|---|---|---|---|
-| `Base64` | Web-Server | `ValueObject`, abstract | class-side only; a pure encoder (RFC 4648) | header |
-| `ByteWriter` | Web-Server | `IdentityObject` | a growable byte accumulator, mutated as it is written | header |
-| `ConnectionTask` | Web-Server | `IdentityObject` | the body of a connection's task: socket, handler, state | header |
-| `EchoSession` | Web-Server | `IdentityObject` | a test session recording what it received | header |
-| `Hex` | Web-Server | `ValueObject`, abstract | class-side only; a pure hex encoder | header |
-| `HttpRequest` | Web-Server | `IdentityObject` (value home later) | a parsed request whose `headers` is an owned `Dictionary` and whose body is added after the head; a value needs value headers and one-step construction (refactor M, not for 0.1) | header — *debatable* |
-| `HttpRequestHandler` | Web-Server | `IdentityObject` (value home later) | an immutable configuration (token, assets directory, session class) whose protocol is socket I/O; as a value it would be shareable across connection tasks | header — *debatable* |
-| `HttpResponse` | Web-Server | `IdentityObject` | built header by header, then serialised: a builder | header |
-| `HttpServer` | Web-Server | `IdentityObject` | the listener actor's behaviour: connections, running state | header |
-| `Json` | Web-Server | `IdentityObject` | a reader with a cursor (`text`, `position`); the class-side `parse:` and `render:` stay pure façades | header |
-| `MemorySocket` | Web-Server | `IdentityObject` | an in-memory socket recording its writes | header |
-| `NetListener` | Web-Server | `IdentityObject` | a listening socket handle | header |
-| `NetSocket` | Web-Server | `IdentityObject` | a connection with its read buffer | header |
-| `ServerConnection` | Web-Server | `IdentityObject` | the server's table record holding an owner-bound task observation and a cancellation capability | header |
-| `SessionToken` | Web-Server | `ValueObject`, `#kind : #value`, `#fields : [ #text ]` | an immutable secret compared by content; built with `basicNew` and `setText:` today, no `=` or `hash` of its own; `matches:` (constant time) and `printOn:` (never the text) stay ordinary methods; `complete` ends `withText:` | value (S) — *debatable*: identity if the slice runs long |
-| `Sha1` | Web-Server | `IdentityObject` | a hasher with five mutable words of state | header |
-| `SystemClock` | Web-Server | `IdentityObject` | class-side only; external effects (§30.1) — either home preserves behaviour, identity keeps "under `ValueObject`" meaning pure | header — *debatable* |
-| `SystemEntropy` | Web-Server | `IdentityObject` | class-side only; external entropy (§30.4) | header — *debatable* |
-| `SystemFile` | Web-Server | `IdentityObject` | class-side only; file reads (§30.1) | header — *debatable* |
-| `WebSocketConnection` | Web-Server | `IdentityObject` | a socket with its open state | header |
-| `WebSocketFrame` | Web-Server | `ValueObject`, `#kind : #value`, `#fields : [ #fin, #opcode, #payload, #maskingKey ]` | a parsed frame: four value fields (Boolean, Integer, ByteArray, ByteArray or nil), built with `basicNew` and one setter, no `=` or `hash`; reference-free, so it crosses boundaries as data; callers `WebSocketConnection`, `RecordingConnection`, `TestCase`, `WebSocketFrameTest`, `WebSocketConnectionTest`, `HttpServerTest` | value (S–M) — *debatable*: identity if the slice runs long |
-| `WebText` | Web-Server | `ValueObject`, abstract | class-side only; pure String helpers | header |
-| `RecordingConnection` | Web-Tools | `IdentityObject` | a test double recording the texts sent | header |
-| `ToolSession` | Web-Tools | `IdentityObject` | a browser tab's session: connection, queues, kept regions | header |
-| `ToolSessionActorFixture` | Web-Tools | `IdentityObject` | an actor behaviour logging into a `SharedReference` | header |
-| `WebTools` | Web-Tools | `IdentityObject` | class-side only; spawns the listener (an effect) | header — *debatable* |
-| `WebAssets` | Web-Assets | `ValueObject`, abstract | class-side only (generated); answers `ByteArray` values, pure | header, in `web/embed.py`'s template |
-| `ServiceSubscribers` | System | `IdentityObject` | a mutable subscriber list owned by a service's turns | header |
-| `SystemChangeNotifier` | System | `IdentityObject` | a service actor's behaviour | header |
-| `TranscriptService` | System | `IdentityObject` | a service actor's behaviour | header |
-| `ServiceSubscriberFixture` | Kernel-Tests | `IdentityObject` | an actor behaviour with a log | header |
-| `StructuredTestFixture` | Kernel-Tests | `IdentityObject` | class-side only; a boot-time `DynamicBinding` constant, a fixture | header — *debatable* |
-| `SystemChangeFixture` | Kernel-Tests | `IdentityObject` | a class whose method dictionary a test changes | header |
-| `TransactionalBoxFixture` | Kernel-Tests | `IdentityObject` | a mutable box read and written by bytecodes | header |
-| `TransactionCodeChangeFixture` | Kernel-Tests | `IdentityObject` | class-side only; code modification and a `var` class variable | header |
-| `ExampleCardGateway` | Examples-ProgrammingModel | `ValueObject`, abstract | class-side only; "pure computation" by its own comment | header |
-| `ExampleFault` | Examples-ProgrammingModel | `ValueObject`, abstract | class-side only; classifies a block's refusal, no state of its own (the block's effects are the block's) | header — *debatable* |
-| `ExampleImporter` | Examples-ProgrammingModel | `IdentityObject` | class-side only; mutates the owned table it is given | header — *debatable* |
-| `ExampleStockroom` | Examples-ProgrammingModel | `IdentityObject` | class-side only; mutates the bins it is given | header — *debatable* |
-| `TreeBuilder` | Examples-ProgrammingModel | `IdentityObject` | class-side only; allocates nodes into regions (the §4.22.11 pattern) | header |
-| `ConformanceTreeBuilder` | Conformance-Allocation | `IdentityObject` | class-side only; allocates under leases | header |
-| `ConformanceMixedVersionProbe` | Conformance-ClosedChildren | `IdentityObject` | class-side only; runs writer tasks and transactions | header |
-
-Totals: 34 under `IdentityObject` and 6 under `ValueObject` as abstract classes by a header change,
-2 under `ValueObject` as value classes by a refactor; 12 homes debatable; 4 value homes noted for
-after 0.1 (`HttpRequest`, `HttpRequestHandler`, `HttpResponse`, `Json`).

@@ -2571,6 +2571,16 @@ tests = ["Examples-ProgrammingModel.Example30DefaultAllocationGrowth>>testAChild
 status = "passing"
 
 [[requirement]]
+id = "R-1-01"
+group = "object-model"
+text = "`Object`'s only direct subclasses are `ValueObject` and `IdentityObject`; ordinary subclass creation and reflective modification preserve the division"
+source = "spec/foundation_specification.md:64"
+stage = 1
+tests = ["Conformance-Execution.ObjectBranchesTest>>testDefiningAClassUnderObjectIsRefusedBeforeEffect", "Conformance-Execution.ObjectBranchesTest>>testObjectHasExactlyTheTwoRoots"]
+status = "planned"
+notes = "Hand-selected row of ADR-021 F.7 (slice C8.0, 2026-10-23). The first leg, testObjectHasExactlyTheTwoRoots, passes under both executors since C8.0 re-parented the 42 direct subclasses of Object (Appendix A); the second leg, testDefiningAClassUnderObjectIsRefusedBeforeEffect (classDefine with Object as the superclass refused before effect, C.3), skips until WS-A11.1 builds the primitive and completes it, so the row stays planned until then (a skip never counts as passing)."
+
+[[requirement]]
 id = "R-17.2-01"
 group = "normative-examples"
 text = "Normative example: transactional assignment to an outer lexical variable — each retry restarts from 0, success leaves 1, final abort leaves 0"
@@ -2652,16 +2662,6 @@ source = "spec/foundation_specification.md:8174"
 stage = 2
 tests = ["Conformance-Transfer.TransferResultBuildTest>>testBuildRunsLocallyUnderAFreshRegionAndSealsIt", "Conformance-Transfer.TransferResultBuildTest>>testDescriptorConstructionChecksTheUnit", "Conformance-Transfer.TransferResultBuildTest>>testFailingConstructionLeavesTheRegionUnsealedAndMutationsInPlace"]
 status = "passing"
-
-[[requirement]]
-id = "R-1-01"
-group = "object-model"
-text = "Object's only direct subclasses are ValueObject and IdentityObject; ordinary subclass creation and reflective modification preserve the division (the boot planner, classDefine and the classifier refuse a third root)"
-source = "spec/foundation_specification.md:64"
-stage = 1
-tests = []
-status = "missing"
-notes = "ADR-021 F.7 (slice C8.0 with D7.1): a hand-selected stage-1 row. The first leg, Object subclasses exactly the two roots, is Conformance-Execution.ObjectBranchesTest (WS-C8.0); the second, classDefine with Object as the superclass refused before effect, skips until WS-A11.1; the boot planner's refusal of a third root has its unit test in mt-boot (WS-B7.1). Linked by D7.1 when C8.0's test is in the corpus; missing until then."
 
 [[requirement]]
 id = "R-21.1-01"

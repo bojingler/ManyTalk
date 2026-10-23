@@ -1,7 +1,7 @@
 "Fixture of ToolSessionTest (ADR-017 J): an actor behaviour standing in for the listener actor and for an actor whose turn waits. It records into a SharedReference given as its spawn arguments — cell 1 the number of #stop messages received, cell 2 set when a waitOn: turn starts to wait —, so a test observes from outside the actor that server.stop sent #stop, and its waitOn: turn parks on a Future, so diag.waitChains has a known edge to show."
 Class {
 	#name : #ToolSessionActorFixture,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'log' ],
 	#category : 'Web-Tools'
 }

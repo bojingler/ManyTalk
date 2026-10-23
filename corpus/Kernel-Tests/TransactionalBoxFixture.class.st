@@ -5,7 +5,7 @@ meets the barrier's slow path in the bytecode loop and parks under a ReExecute f
 turn."
 Class {
 	#name : #TransactionalBoxFixture,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'contents' ],
 	#category : 'Kernel-Tests'
 }

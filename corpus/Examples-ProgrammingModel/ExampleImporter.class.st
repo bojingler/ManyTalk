@@ -4,7 +4,7 @@ line, the row and that working collection — at the first row without an amount
 Transaction atomic:, a failed import leaves the table as it was. Class-side methods only."
 Class {
 	#name : #ExampleImporter,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#category : 'Examples-ProgrammingModel'
 }
 

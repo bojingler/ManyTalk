@@ -36,3 +36,23 @@ SessionTokenTest >> testPrintingHidesTheText [
 	self assert: (token urlForPort: 8765) equals: 'http://127.0.0.1:8765/?token=secret-token-text'.
 	self assert: (token announcement: 8765) equals: 'ManyTalk web tools: http://127.0.0.1:8765/?token=secret-token-text'
 ]
+
+{ #category : #tests }
+SessionTokenTest >> testTokensAreValuesComparedByText [
+	"A token is a value (spec §1.2, §1.7; ADR-021 F.7, slice C8.0): two tokens with the same text
+	are equal, identical in representation and hash alike, answered from the descriptor; a
+	completed token is reference-free and crosses a boundary as data."
+	| token twin other |
+	token := SessionToken withText: 'abc123'.
+	twin := SessionToken withText: 'abc123'.
+	other := SessionToken withText: 'abc124'.
+	self assert: token isValue.
+	self assert: token isCompleted.
+	self assert: token equals: twin.
+	self assert: token == twin.
+	self assert: token hash equals: twin hash.
+	self deny: token = other.
+	self assert: (RuntimeDiagnostics isReferenceFree: token).
+	self assert: ([ token matches: 'abc123' ] future value).
+	self assert: ([ token ] future value) equals: token
+]

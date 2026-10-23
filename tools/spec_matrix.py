@@ -57,6 +57,10 @@ COMPANION = ROOT / "spec" / "companion.md"
 # Normative examples and scenarios that are tests in their own right but are not bullets.
 # (id, group, text, regex locating the heading line in the Foundation)
 SEEDED = [
+    ("R-1-01", "object-model",
+     "`Object`'s only direct subclasses are `ValueObject` and `IdentityObject`; ordinary subclass "
+     "creation and reflective modification preserve the division",
+     r"^## 1\. Object model"),
     ("R-17.2-01", "normative-examples",
      "Normative example: transactional assignment to an outer lexical variable — each retry restarts "
      "from 0, success leaves 1, final abort leaves 0",
@@ -98,12 +102,7 @@ SEEDED = [
      "Transfer-result construction helper TransferResult build: creates a fresh region, executes "
      "locally under its allocation domain, seals a transfer unit, is forbidden in transactions",
      r"^## 33\.5 "),
-    # ADR-021 F.7 (slice C8.0 with D7.1): the two roots of Object, a hand-selected stage-1 row.
-    ("R-1-01", "object-model",
-     "Object's only direct subclasses are ValueObject and IdentityObject; ordinary subclass creation "
-     "and reflective modification preserve the division (the boot planner, classDefine and the "
-     "classifier refuse a third root)",
-     r"^## 1\. Object model"),
+    # R-1-01, the two roots of Object (ADR-021 F.7), is seeded above by slice C8.0.
     # ADR-021 A.2 (slice D7.1): the staged-conformance statement of ManyTalk 0.1 — hand-selected
     # normative statements of §21.1 ("Level 0 disabled") and of the sections the statement cites,
     # each a facility 0.1 leaves out with its rejection before effect; stage 1, the reference

@@ -1,7 +1,7 @@
 "One connection in the HttpServer's table (ADR-011 H.5, ADR-017 J): the socket handle, what the server keeps of the Task serving the connection, and the control cell the task writes and the server reads — the connection's state, #request while the HTTP request is being served, #session once a WebSocket session runs. The listener actor runs every slice in a fresh process (§13.2), and a Task is owner-bound to the process that created it (ADR-011 C.5), so task: keeps the two handles any later turn may use: the observation (a Future: isFinished reads isPending, outcome its Outcome through awaitOutcome — Level 0 observations) and the CancellationCapability (cancel, a bearer capability, §8.11.4); the Task itself is dropped with the turn that spawned it."
 Class {
 	#name : #ServerConnection,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'handle', 'observation', 'cancellation', 'control' ],
 	#category : 'Web-Server'
 }

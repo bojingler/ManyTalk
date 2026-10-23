@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 next |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0 and WS-D7.1 built (2026-10-23) |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1281,6 +1281,26 @@ store path's scan a chain of dependent loads; no kernel class has such a slot �
 WS-B7.1's compiler half, WS-A11.1, WS-C8.1, WS-E8.1, WS-P1.1, WS-D7.1 and WS-H1.1 — starts from
 here.
 
+Slice WS-C8.0 (2026-10-23), the two roots of `Object` (ADR-021 F.7 and Appendix A; Foundation §1):
+the 42 direct subclasses of `Object` re-parented exactly as tabled — 34 under `IdentityObject` by a
+header change, 6 class-side-only pure helpers as abstract value classes (`Base64`, `Hex`, `WebText`,
+`ExampleCardGateway`, `ExampleFault`, and `WebAssets` through `web/embed.py`'s template),
+`SessionToken` and `WebSocketFrame` as value classes built by one factory over `basicNew` and
+`complete`, reference-free so they cross boundaries as data, no caller changed —, so `Object
+subclasses` answers exactly the two roots under both executors; row `R-1-01` with
+`Conformance-Execution.ObjectBranchesTest` (the first leg passing, the second skipping until
+WS-A11.1 builds `classDefine`; the row `planned` until then); the rule stated in `CONTRIBUTING.md`,
+`docs/development.md`, `corpus/README.md` and as a dated note on ADR-009's Decision 3; the D27
+boundary-capture warning of `manytalk lint` now reaches the moved identity classes and reports
+nothing on the corpus (shown live on scratch probes). 1275 SUnit tests (1230 passing, 45 skipped)
+under each executor — the base's 1271 plus the four new tests, every other outcome identical to the
+base's image per test —, the fault-injection build passing 1274 with the one skip; the web packages
+and `System` under GC stress; the interleaving packages over reference seeds 1..100 unchanged under
+both executors; the browser checks green but the `--attempts` leg's family check, which failed in
+the slice's runs on the base's image too and passed twice at the merge — intermittent, recorded for
+WS-E8 (ADR-021 "Implementation notes of slice C8.0"). Next in round 1: WS-B7.1's planner refusal of
+a third root on the now conforming corpus.
+
 Round 1, WS-D7.1 (2026-10-23): the staged-conformance statement is real in three places — the
 section "The staged-conformance statement of ManyTalk 0.1" of `docs/conformance.md` (A.2's table
 with each refusal before effect and its test, the three things it also says, the 11 rows of stages 7
@@ -1288,7 +1308,7 @@ to 9 and the 10 withdrawn rows by identifier), the image's value `StagedConforma
 (`System`, built at boot and sealed), and the package `Conformance-Statement`, whose ten tests prove
 the refusals under both executors beside `crates/manytalk/tests/statement.rs` for the command line
 —; the rows `R-21.1-01..08` are `passing` at stage 1 (the reference language is §34.2's reference
-core), `R-1-01` waits for WS-C8.0's test, `spec_matrix.py --check` compares the statement's lists
+core), `R-1-01` is C8.0's (`planned`, both legs of `ObjectBranchesTest` linked, the second skipping until WS-A11.1 builds `classDefine`), `spec_matrix.py --check` compares the statement's lists
 with the matrix, `scripts/check.sh` runs `tools/docs_check.py` (every relative link in `*.md`
 resolves; the owner's `docs/history.md` link allowed, D37 question 11) and `web/embed.py --check`,
 and `scripts/release-gate.sh` lays down J.1's frame — steps 0 to 3 and 7 to 9 built, 4 to 6 stubs

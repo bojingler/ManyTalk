@@ -1,7 +1,7 @@
 "An in-memory stand-in for NetSocket. It answers the bytes it was created on and records everything written to it, so HTTP parsing and WebSocket framing are tested without a network. It implements the subset of the NetSocket protocol the server classes use: next:timeout:, readUntilDoubleCrlf:timeout:, poll: (always true: the remaining bytes or the end of the data are waiting, unless beSilent made the socket one whose peer never sends), write:, shutdown, close and isOpen."
 Class {
 	#name : #MemorySocket,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'bytes', 'position', 'written', 'open', 'silent' ],
 	#category : 'Web-Server'
 }

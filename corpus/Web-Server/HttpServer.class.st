@@ -5,7 +5,7 @@ Only values, shared references, an actor reference and a class cross into a conn
 What follows: several tabs are served concurrently, and an evaluation that does not return blocks its own connection only; a stop takes effect within one slice (acceptTimeoutMillis). A plain server object (not an actor) keeps the M2 table protocol for the tests: accepted:, pruneFinished, shutDown, connectionCount, sessionCount."
 Class {
 	#name : #HttpServer,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'port', 'listener', 'handler', 'running', 'connections' ],
 	#category : 'Web-Server'
 }
