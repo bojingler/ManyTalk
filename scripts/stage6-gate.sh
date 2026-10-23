@@ -27,9 +27,10 @@
 #      (family_model -- --include-ignored, ADR-020 C.8);
 #   the interleaving rows over reference seeds 1..300 (stages 5 and 6: their packages and the M6b
 #   examples 24 and 25); the stage plans and the matrix against the corpus; and last
-#   4. both executors, every row of stages 1 to 6 over N seeds (277 rows; the stage-5 count, 227,
-#      checked first as a dry run), which records the rows in conformance/matrix.toml and
-#      docs/coverage.md only when every earlier step passed.
+#   4. both executors, every row of stages 1 to 6 over N seeds (277 rows at M6's close, 286 with
+#      M7's hand-selected stage-1 rows R-1-01 and R-21.1-01..08, ADR-021 F.7 and A.2; the stage-5
+#      count, 227 then 236, checked first as a dry run), which records the rows in
+#      conformance/matrix.toml and docs/coverage.md only when every earlier step passed.
 # Every step runs whatever an earlier one answered; the exit status is 1 when any step failed.
 # Every run takes the default speculation window (16, ADR-020 J.2): the M6b rows' tests skip under
 # a window too small for their orders, and a skipped test never turns a row passing.
@@ -212,9 +213,10 @@ for stage in 6 5 4 3 2; do
 done
 run_step conformance-sync 600 python3 tools/conformance_sync.py --check
 
-# 4. Both executors, every row of stages 1 to 6 (277), every test over N seeds: the stage-5 count
-#    (227) as a dry run, then the stage-6 gate, which records the rows' statuses only when every
-#    step before it passed (a dry run otherwise, or with --dry-run).
+# 4. Both executors, every row of stages 1 to 6 (277 at M6's close; 286 with M7's stage-1 rows
+#    R-1-01 and R-21.1-01..08), every test over N seeds: the stage-5 count (227, then 236) as a
+#    dry run, then the stage-6 gate, which records the rows' statuses only when every step before
+#    it passed (a dry run otherwise, or with --dry-run).
 results=("$out/results.json" "$out/results-fi.json" "$out/rust.json" "$out/results-soak.json"
          "$out/results-fi-soak.json")
 run_step gate-stage5 600 python3 tools/conformance_results.py "${results[@]}" --stage 5 \
