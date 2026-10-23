@@ -1281,6 +1281,24 @@ store path's scan a chain of dependent loads; no kernel class has such a slot �
 WS-B7.1's compiler half, WS-A11.1, WS-C8.1, WS-E8.1, WS-P1.1, WS-D7.1 and WS-H1.1 — starts from
 here.
 
+Round 1, WS-D7.1 (2026-10-23): the staged-conformance statement is real in three places — the
+section "The staged-conformance statement of ManyTalk 0.1" of `docs/conformance.md` (A.2's table
+with each refusal before effect and its test, the three things it also says, the 11 rows of stages 7
+to 9 and the 10 withdrawn rows by identifier), the image's value `StagedConformance current`
+(`System`, built at boot and sealed), and the package `Conformance-Statement`, whose ten tests prove
+the refusals under both executors beside `crates/manytalk/tests/statement.rs` for the command line
+—; the rows `R-21.1-01..08` are `passing` at stage 1 (the reference language is §34.2's reference
+core), `R-1-01` waits for WS-C8.0's test, `spec_matrix.py --check` compares the statement's lists
+with the matrix, `scripts/check.sh` runs `tools/docs_check.py` (every relative link in `*.md`
+resolves; the owner's `docs/history.md` link allowed, D37 question 11) and `web/embed.py --check`,
+and `scripts/release-gate.sh` lays down J.1's frame — steps 0 to 3 and 7 to 9 built, 4 to 6 stubs
+until D7.2, the fixpoint and the archive "not built yet" until WS-B6.3 and WS-H1.1. Two departures
+from A.2, recorded in ADR-021's "Implementation notes of slice D7.1": the Tonel reader refuses the
+header key `#exportDescriber` rather than keeping it as data (the row's test proves the `#described`
+field kind exports through the projection, the describer never sent), and no primitive answers the
+binary's version in the image, so the record states it and the cargo test checks it against
+`manytalk --version`.
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: speculative pure prefetch with

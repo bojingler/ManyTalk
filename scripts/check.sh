@@ -23,8 +23,14 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --quiet
 step "manytalk lint corpus (capture plans and boundary captures)"
 ./target/debug/manytalk lint corpus
 
-step "conformance matrix check"
+step "conformance matrix check (with the staged-conformance statement's rows, ADR-021 A.2)"
 python3 tools/spec_matrix.py --check
+
+step "documentation links (every relative link in *.md resolves, ADR-021 H)"
+python3 tools/docs_check.py
+
+step "embedded web assets up to date (web/embed.py --check, ADR-021 J.2)"
+python3 web/embed.py --check
 
 step "conformance tools tests"
 python3 -B -m unittest discover -s tools/tests

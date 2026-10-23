@@ -1934,6 +1934,194 @@ conformance packages, as `RESULTS.md` notes —, so no kernel path pays it; shou
 a per-metaclass cache of the `var` slots in the store path recovers it without changing the
 layout. The `var` class variable rows (bindings, not slots) are unchanged.
 
+## Implementation notes of slice D7.1 (WS-D7, round 1, 2026-10-23)
+
+Slice D7.1 (K "WS-D7", D7.1) on main 86f2c41, the merge of slice M7.0: the staged-conformance
+statement real in three places, the matrix's new rows, the documentation checks in `scripts/check.sh`
+and the release gate's frame. What landed, and where:
+
+- **The statement (A.2).** The section "The staged-conformance statement of ManyTalk 0.1" of
+  `docs/conformance.md`: A.2's table — every facility 0.1 leaves out, its rejection before effect as
+  the code performs it, the test, the milestone it is expected in —, the three things the statement
+  also says, the 11 rows of stages 7 to 9 by identifier ("The rows of stages 7 to 9") and the 10
+  withdrawn rows with the revision that withdrew them ("The withdrawn rows"). `README.md`'s pointer is
+  WS-H1's (two sentences sent through the slice's report); `docs/development.md` gained the rows for
+  `release-gate.sh`, `docs_check.py` and `check.sh`'s new steps and the repository map's line for
+  `Conformance-Statement`; `corpus/README.md` the package's row.
+- **`StagedConformance`** (`corpus/System/StagedConformance.class.st`): a value class with the eleven
+  fields A.2 lists — `version` `'0.1.0'`, `stages` `#(1 2 3 4 5 6)`, `levelZero` `#disabled`, `replay`
+  `#absent`, `become` `#refused`, `nativeIntegration` `#primitiveTable`, `describers` `#notRun`,
+  `persistedImages` `#quiescentOnly`, `parcels` `#absent`, `debugger` `#absent`, `platforms`
+  `#(#'macos-arm64')` — bound to the class variable `Current` in the class-side `initialize` at boot
+  and sealed with it (ADR-014; `manytalk inspect`: 20 of 29 class variables sealed, one more than
+  M7.0's 19 of 28); `StagedConformance current` answers it. The class comment is the statement in
+  the image's words.
+- **`Conformance-Statement`** (`corpus/Conformance-Statement/`): `StagedConformanceTest`, ten tests
+  carrying the rows `R-21.1-01` to `R-21.1-08` — `testTheImageCarriesTheStatement` and
+  `testLevelZeroHasNoEntryPoint` (01), `testReplayIsAbsent` (02), `testBecomeRefusesBeforeEffect`
+  (03), `testAnUnknownPrimitiveFallsIntoItsBody` and `testNoForeignFunctionSurfaceExists` (04),
+  `testADescribedFieldIsExportedThroughTheProjectionAndTheDescriberIsNeverSent` (05),
+  `testNoRunTimeImageSaveProtocolExists` (06), `testParcelsAreAbsent` (07) and
+  `testToolsReachNoOtherProcessContext` (08, over a `ToolSession` on a `RecordingConnection`) — with
+  the fixtures `StatementPrimitiveFixture` (an identity class into which the test installs, through
+  `Compiler compile:in:classified:` and `addSelector:withMethod:`, a method declaring the primitive
+  `#statementUnknownPrimitive`, which no table knows, sees it run its body and removes it),
+  `StatementDescribedReport` (an export projection over `source`, and `describeForExport` counting
+  its runs in a shared probe cell) and `StatementDescribedFailure` (an `Error` whose `#report` field
+  is `#described`). The package requires `SUnit`, `System`, `Kernel-Exceptions`, `Kernel-Shared`,
+  `Kernel-Concurrency`, `Web-Tools` and `Web-Assets`.
+- **`Object >> become:`** (`corpus/Kernel-Objects/Object.class.st`, category *system primitives*):
+  `^ self shouldNotImplement`, its comment citing §28.5 and the row — added here because WS-C8.1,
+  which owns `Object`'s comment and the method, had not merged; C8.1 keeps or adjusts it.
+- **The command line's refusals** (J.2): `crates/manytalk/tests/statement.rs` —
+  `level0_replay_and_record_have_no_option` (`--level0`, `--level-0`, `--replay` and `--record` are
+  usage errors with exit status 2 on `run`, `test`, `serve` and as global options, and no help text
+  offers them), `the_image_carries_the_statement_the_binary_prints` (the record's `version` equals
+  the version `manytalk --version` prints; `levelZero`, `stages`, `replay`, `isValue`) and
+  `every_primitive_the_image_uses_is_implemented` (every name `mt_boot::inspect_image` reports —
+  `manytalk inspect`'s `primitives used: 228` — is an implemented entry of the binary's registry,
+  `session::primitive_registry`'s three tables, not a placeholder; the two exception markers the
+  interpreter resolves itself excepted). `manytalk pack`'s refusal and the build's refusal to save
+  while a shared region is live stay in `cli.rs`, named in the rows' notes.
+- **The matrix.** `tools/spec_matrix.py` seeds nine `R-` rows: `R-1-01` (F.7, group `object-model`,
+  source §1) and `R-21.1-01..08` (group `staged-conformance`, sources §21.1, §32, §28.5, §30.3,
+  §19.11, §29, §4.17, §31), all at **stage 1**; `conformance_sync.py --sync` linked the ten corpus
+  tests; a run under both executors recorded the eight statement rows `passing`
+  (`conformance_results.py --require-mode reference,parallel`). The matrix has 307 rows: 285
+  `passing`, 11 `missing` (the stage-7 to stage-9 rows and `R-1-01`), 10 `withdrawn`, 0 `planned`.
+  `docs/coverage.md` regenerated. `spec_matrix.py --check` gained `check_statement` (A.2's rule, in
+  `scripts/check.sh`): the statement's list of the rows of stages 7 to 9 names exactly the rows of
+  stage 7 or higher and none of them is `passing`, its list of the withdrawn rows exactly the
+  `withdrawn` rows, and its own rows exist and are named; `tools/tests/test_spec_matrix.py` covers
+  it, including the repository's own statement against its matrix.
+- **`tools/docs_check.py`** (H): every relative link in every `*.md` of the tree resolves — inline
+  links and images, reference definitions, angle-bracket and quoted forms, fragments and queries
+  dropped, URLs and links inside fenced code or code spans ignored, `.git`, `target`, `build`,
+  `.claude`, `plans` and their like skipped —; the allow-list `tools/docs_check_allow.txt` names the
+  links the owner owns whose targets are not in the tree yet, today `README.md`'s `docs/history.md`
+  (D37, question 11), reported as a known failure without failing the check and reported for removal
+  once it resolves. On the tree: 92 relative links in 77 files, 0 unresolved, 1 allowed failure.
+  `web/embed.py --check` already existed; both are steps of `scripts/check.sh` (J.2).
+  `tools/tests/test_docs_check.py` covers the forms, the skipped directories, the allow-list and the
+  repository.
+- **`scripts/release-gate.sh`** (J.1): the frame — `[--seeds N] [--out DIR] [--dry-run] [--no-build]
+  [--no-browser] [--with-benches]`, each step in its own process group under a wall-clock limit (the
+  stage-6 gate's limiter), its log `DIR/<step>-<name>.log`, wall time and peak resident size in the
+  summary, exit 1 when any step failed — with steps 0 (the binaries, a fresh image), 1 (the stage-6
+  gate with `--no-build` into `DIR/stage6`), 2 (the fixpoint; "not built yet" with a failure while
+  `manytalk help verify` offers no `--fixpoint`), 3 (`--filter Conformance-Statement` under both
+  executors, `spec_matrix.py --check`), 7 (`scripts/check.sh`), 8 (the version line against
+  `Cargo.toml`'s workspace version, `## [0.1.0]` in `CHANGELOG.md`) and 9 (`scripts/package.sh --out
+  DIR/package`, the archive unpacked and smoke-tested next to its executable; "not built yet" while
+  the script does not exist); steps 4, 5 and 6 are stubs that fail with "not built yet" until D7.2.
+  `--dry-run` lists the ten steps (fourteen lines: step 0 has three, step 3 three) with their
+  commands and limits and runs nothing. `tools/tests/test_release_gate.py` checks the script as
+  `test_stage6_gate.py` checks the stage-6 gate. `scripts/stage6-gate.sh`'s comments name the row
+  counts after M7's rows (286 of stages 1 to 6, 236 of stages 1 to 5).
+
+**Departures from A.2 and J.1, decided conservatively:**
+
+1. **`#exportDescriber` is refused, not kept as data.** A.2 says the header key is "read and kept as
+   data, never run", and ADR-016's amendment says the Tonel reader keeps it; the Tonel reader
+   (`mt-syntax`, `CLASS_KEYS`) refuses it as `unknown header key #exportDescriber`, so no class can
+   declare a describer — a rejection before any class exists, stronger than A.2's. The row's test
+   proves the substance: a field declared `#described` crosses a boundary as its class's projection
+   and the would-be describer is never sent (the probe counts its runs). The statement's table says
+   what the code does; the row is `passing`. When WS-B7.1's Tonel reader and WS-B6.1's
+   `ClassDefinitionReader` keep the key as data, the test gains the header leg (a fixture declaring
+   `#exportDescriber : #describeForExport`, exported through its projection).
+2. **The record's facts are stated, not computed.** The brief asked for the record "built as a
+   constant at boot from the image's own facts where they exist (`manytalk version`'s numbers)": no
+   primitive answers the binary's version, the image format, the bytecode or the layout version in
+   the image, and adding one is WS-A11's file (`system.rs`). The record states `'0.1.0'` and
+   `statement.rs` checks it against `manytalk --version` at test time; a mismatch fails the gate's
+   step 7.
+3. **The statement's rows are at stage 1**, not at a later stage: the reference language is §34.2's
+   reference core, Level 0 disabled from the first stage on, so every `--stage N` gate from 1 on
+   requires them (the stage-6 gate, step 1 of the release gate, among them); no plan file covers
+   stage 1, so M6's plan vocabulary is not widened for M7's rows.
+4. **`manytalk inspect` is unchanged.** A.2's "`manytalk inspect` reporting every primitive the
+   image uses as implemented": `inspect` reports the names it finds (`primitives used:`) and knows no
+   registry (`mt-boot` does not depend on `mt-interp`); the cross-check against the binary's registry
+   is `statement.rs`'s, over `mt_boot::inspect_image`'s report and `session::primitive_registry`'s
+   tables, rather than a new line of `inspect` in `cli.rs` (the integrator's file).
+5. **`R-1-01` is `missing`, not `planned`**: WS-C8.0 had not merged when the slice ingested, and a
+   `planned` row must list a test (`spec_matrix.py --check`) that `conformance_sync.py --check` must
+   find in the corpus; the row carries its note naming C8.0's `ObjectBranchesTest`, and
+   `conformance_sync.py --sync` links the test when it is in the tree.
+6. **The stage-6 gate writes the matrix only at 1000 seeds or more** inside the release gate; a
+   rehearsal with fewer seeds runs it with `--dry-run` (J.1 names no rule; a rehearsal must not
+   record rows over a handful of seeds).
+7. **`--dry-run` lists the steps and runs nothing** (the brief's definition), unlike the stage-6
+   gate's `--dry-run`, which runs and writes no matrix.
+8. **Step 9 assumes `scripts/package.sh --out DIR`** writing one `manytalk-*.tar.gz` into DIR, the
+   archive holding `manytalk`, `kernel.mtimage` and `corpus/` next to each other (G.1); WS-H1.1
+   decides the interface and D7.2 adjusts the step if it differs.
+9. **`Object >> become:`** was added by this slice in C8.1's form (the brief's instruction), category
+   *system primitives*.
+
+**The rows after the ingest:** `R-21.1-01` to `R-21.1-08` `passing` (stage 1; the tests above, the
+cargo tests in the notes); `R-1-01` `missing` (stage 1; note naming C8.0); the 11 rows of stages 7 to
+9 `missing` as before; the 10 withdrawn rows unchanged. `spec_matrix.py --check`: 307 requirements
+consistent with the specification, the statement's two lists consistent with the matrix.
+
+**Verification** (base main 86f2c41 with the slice; release binaries): `scripts/check.sh` green with
+`docs_check.py` and `embed.py --check` in it. The whole suite is **1281 tests, 1237 passing and 44
+skipped** (`needs feature fault-injection`) under each executor — the base's 1271 (1227, 44) plus
+the ten tests of `StagedConformanceTest`, every outcome identical between the executors, test by test
+—; the fault-injection build passes all 1281 under each executor. `cargo test -p manytalk --test
+statement`: 3 passed (12.5 s, three image builds). `manytalk inspect` on the rebuilt image: runtime
+layout version 8, 446 classes (441), 4321 methods (4289), 449 globals (444), 228 primitives used
+(unchanged: the unknown primitive is compiled at run time, never a corpus method), 446 of 446 class
+sides and 20 of 29 class variables sealed, 76 of 76 well-known classes, 3 idle actors.
+`python3 -B -m unittest discover -s tools/tests`: 146 tests (the base's 126 and the twenty of
+`test_docs_check.py`, `test_release_gate.py` and `test_spec_matrix.py`). The release gate's dry run
+lists the ten steps; its rehearsal is below.
+
+**The rehearsal of the release gate** (`scripts/release-gate.sh --seeds 1 --no-browser --no-build`,
+on a quiet machine with the measuring lock taken, the output under the session's scratch directory;
+base 86f2c41 with the slice, before the merge of C8.0): 551 s in all, exit status 1 as the frame
+intends until the slices land. Step 0 `image` passed (0 s, 94 MB); step 1 `stage6-gate` **failed**
+after 176 s (62.4 GB peak, the exit tests') at its two ingestion gates alone — `stage gate 5 FAILED:
+235 of 236 row(s) passing` and `stage gate 6 FAILED: 285 of 286`, the one row `R-1-01`, which this
+tree had `missing` and which the merge of C8.0 brings as `planned` (its second leg skips until
+WS-A11.1 builds `classDefine`), so the stage gates meet one unfinished stage-1 row until then —,
+every other step of the stage-6 gate green: reference 3 s, reference-fi 0 s, rust-rows 53 s (16.7
+GB), soak 1 s, soak-fi 1 s, soak-rust 25 s, exit-tests 27 s (62.4 GB), model-check 19 s (2.5 GB),
+interleavings 47 s, the plans, the sync, `mode gate passed` and `soak gate passed` at both gates;
+step 2 `fixpoint` not built yet; step 3 `statement-reference` passed (0 s, 30 MB),
+`statement-parallel` passed (0 s, 31 MB), `statement-matrix` passed (1 s); step 4 skipped
+(`--no-browser`); steps 5 and 6 not built yet; step 7 `check` passed (374 s, 66.8 GB peak — `cargo
+test --workspace`'s exit tests); step 8 `version` failed as J.1 intends (`version line matches 0.1.0
+with the three format versions`, `CHANGELOG.md has no ## [0.1.0] heading`); step 9 `package` not
+built yet. The post-merge run is recorded below.
+
+**For D7.2, E8, H1, C8.1 and the others:**
+
+- *D7.2*: steps 4, 5 and 6 replace the stubs `stub_step 4|5|6` (the browser legs are
+  `browser_flags`; `--with-benches` is read into `benches`); step 2 drops its `help verify` guard
+  when B6.3 has landed, step 9 its existence guard when H1.1 has; `test_release_gate.py` then asserts
+  the real commands; `docs_check_allow.txt`'s entry goes when `docs/history.md` is in the tree; the
+  F-34.3-186/187 legs as planned.
+- *E8*: `embed.py --check` is in `check.sh` as it exists (no flag was added); E8.3 and E8.4 complete
+  `testToolsReachNoOtherProcessContext`'s assertions (`inspect.*` over the session's own task,
+  another process's object `OwnershipError`; `server.cancelConnection` a server control) and keep
+  the row's note true; E8.4's `fileWrite` under `--sources-dir` is stated as a fact in the native row.
+- *H1*: the README's two sentences (A.2) are in the report; `docs_check.py` allows the
+  `docs/history.md` link until the owner adds the file; `development.md`'s rows for `check.sh`,
+  `release-gate.sh` and `docs_check.py` and the repository map's `Conformance-Statement` line were
+  written by this slice; `package.sh`'s assumed interface is departure 8; the CHANGELOG's `## [0.1.0]`
+  heading fails step 8 until round 3, as J.1 intends.
+- *C8.0*: `R-1-01` is seeded at stage 1 with its note; `<conforms: 'R-1-01'>` on `ObjectBranchesTest`
+  and `conformance_sync.py --sync` link it (D7 syncs at its next ingest otherwise).
+- *C8.1*: `Object >> become:` exists in the form A.2 names; keep it or adjust its comment;
+  `testParcelsAreAbsent` checks `PackageManager` understands no parcel-loading selector once the class
+  exists.
+- *B7.1, B6.1*: keeping `#exportDescriber` as data in the Tonel reader and `ClassDefinitionReader`
+  (ADR-016's amendment) lets D7 add the header leg to `R-21.1-05`'s test.
+- *A11*: a primitive answering the binary's version and format versions would let the record compute
+  `version` (departure 2); not needed for 0.1.
+
 ## Appendix A: the homes of the 42 direct subclasses of `Object` (F.7)
 
 Verified on f448f22. *Move*: **header** — a header change only (`#superclass : #IdentityObject`,

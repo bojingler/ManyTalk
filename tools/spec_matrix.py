@@ -17,7 +17,12 @@ stay stable as the documents change.
 Usage:
     tools/spec_matrix.py            regenerate conformance/matrix.toml (preserving the hand-maintained
                                     fields stage, tests, status, notes) and docs/coverage.md
-    tools/spec_matrix.py --check    verify matrix and coverage against the specification; exit 1 on drift
+    tools/spec_matrix.py --check    verify matrix and coverage against the specification, and the
+                                    staged-conformance statement of docs/conformance.md against the
+                                    matrix (ADR-021 A.2: its list of the rows of stages 7 to 9 names
+                                    exactly the rows of stage 7 or higher, none of them passing; its
+                                    list of the withdrawn rows exactly the withdrawn rows; its own rows
+                                    R-21.1-01..08 exist and are named); exit 1 on drift
 
 The ``tests`` fields are filled by ``tools/conformance_sync.py`` and the ``passing``/``failing``
 statuses by ``tools/conformance_results.py``; all three share the model and renderers in
@@ -93,7 +98,63 @@ SEEDED = [
      "Transfer-result construction helper TransferResult build: creates a fresh region, executes "
      "locally under its allocation domain, seals a transfer unit, is forbidden in transactions",
      r"^## 33\.5 "),
+    # ADR-021 F.7 (slice C8.0 with D7.1): the two roots of Object, a hand-selected stage-1 row.
+    ("R-1-01", "object-model",
+     "Object's only direct subclasses are ValueObject and IdentityObject; ordinary subclass creation "
+     "and reflective modification preserve the division (the boot planner, classDefine and the "
+     "classifier refuse a third root)",
+     r"^## 1\. Object model"),
+    # ADR-021 A.2 (slice D7.1): the staged-conformance statement of ManyTalk 0.1 — hand-selected
+    # normative statements of §21.1 ("Level 0 disabled") and of the sections the statement cites,
+    # each a facility 0.1 leaves out with its rejection before effect; stage 1, the reference
+    # language being §34.2's reference core, so that every --stage N gate requires them.
+    ("R-21.1-01", "staged-conformance",
+     "Level 0 disabled: ManyTalk 0.1 is the reference language — explicit concurrency, transactions, "
+     "ownership, cancellation, logical reflection and external-effect semantics — with no Level 0 "
+     "entry point (no CLI option, no primitive, no class); StagedConformance current levelZero "
+     "answers #disabled",
+     r"^### 21\.1 "),
+    ("R-21.1-02", "staged-conformance",
+     "Replay is an optional capability 0.1 does not provide: no manifest, no recording; manytalk run "
+     "--replay and --record are usage errors; StagedConformance current replay answers #absent",
+     r"^## 32\. "),
+    ("R-21.1-03", "staged-conformance",
+     "A public become: is optional and 0.1 does not provide it: Object >> become: is defined and "
+     "refuses before effect with shouldNotImplement",
+     r"^### 28\.5 "),
+    ("R-21.1-04", "staged-conformance",
+     "Native integration is the primitive table alone: every primitive the image uses is implemented "
+     "with an effect category, no foreign-function call exists, and a method declaring an unknown "
+     "<primitive:> runs its fallback body",
+     r"^### 30\.3 "),
+    ("R-21.1-05", "staged-conformance",
+     "Describers (ADR-016 §4) are an extension outside the baseline that 0.1 leaves out: a field "
+     "declared #described is exported through its class's projection and the describer method is "
+     "never sent",
+     r"^## 19\.11 "),
+    ("R-21.1-06", "staged-conformance",
+     "Images are saved only at quiescence: manytalk build saves at the end of the boot phase and "
+     "refuses while an actor is not idle or a shared region is live; no run-time save protocol exists",
+     r"^## 29\. "),
+    ("R-21.1-07", "staged-conformance",
+     "Parcels as a load mechanism are not in 0.1: manytalk pack is refused with exit status 2 and "
+     "nothing loads a parcel",
+     r"^## 4\.17 "),
+    ("R-21.1-08", "staged-conformance",
+     "No debugger: no debug authority, no context inspection or mutation of another process; the "
+     "tools' inspect.* and server.cancelConnection reach no other process's context",
+     r"^## 31\. "),
 ]
+
+# The staged-conformance statement of ManyTalk 0.1 in docs/conformance.md (ADR-021 A.2): its
+# section, the two lists `--check` compares with the matrix, and the rows it carries.
+CONFORMANCE_DOC = ROOT / "docs" / "conformance.md"
+STATEMENT_HEADING = "## The staged-conformance statement of ManyTalk 0.1"
+LATER_ROWS_HEADING = "### The rows of stages 7 to 9"
+WITHDRAWN_ROWS_HEADING = "### The withdrawn rows"
+STATEMENT_ROWS = tuple(f"R-21.1-{n:02d}" for n in range(1, 9))
+STATEMENT_STAGE = 7  # the first stage the statement leaves out
+ID_RE = re.compile(r"`([A-Z]+-[0-9][0-9.]*-[0-9]+)`")
 
 
 def read_lines(path: Path) -> list[str]:
@@ -261,7 +322,75 @@ def merge(generated: list[Requirement], existing: dict[str, dict]) -> list[Requi
     return merged
 
 
-def check(generated: list[Requirement], existing: dict[str, dict]) -> int:
+def statement_section(text: str) -> str | None:
+    """The statement's section of ``docs/conformance.md``: from ``STATEMENT_HEADING`` to the next
+    top-level (``## ``) heading; ``None`` when the document has no such section."""
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.strip() == STATEMENT_HEADING), None)
+    if start is None:
+        return None
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    return "\n".join(lines[start:end])
+
+
+def listed_ids(section: str, heading: str) -> list[str] | None:
+    """The identifiers the bullets under ``heading`` (a ``### `` heading of the statement's
+    section) name — the first backticked identifier of every ``- `` line up to the next heading
+    —; ``None`` when the heading is missing."""
+    lines = section.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.strip() == heading), None)
+    if start is None:
+        return None
+    ids: list[str] = []
+    for line in lines[start + 1:]:
+        if line.startswith("#"):
+            break
+        if line.lstrip().startswith("- "):
+            found = ID_RE.search(line)
+            if found:
+                ids.append(found.group(1))
+    return ids
+
+
+def check_statement(existing: dict[str, dict], text: str) -> list[str]:
+    """ADR-021 A.2's check of the staged-conformance statement against the matrix: the section
+    exists; its list of the rows of stages 7 to 9 names exactly the identifiers of every row of
+    stage ``STATEMENT_STAGE`` or higher, and none of them is ``passing``; its list of the
+    withdrawn rows names exactly the ``withdrawn`` rows; and every row the statement carries
+    (``STATEMENT_ROWS``) is in the matrix and named in the section — so a row moving in or out of
+    the statement fails ``scripts/check.sh``."""
+    section = statement_section(text)
+    if section is None:
+        return [f"docs/conformance.md has no section {STATEMENT_HEADING!r} (ADR-021 A.2)"]
+    problems: list[str] = []
+    later_rows = {id_ for id_, e in existing.items() if int(e.get("stage", 0)) >= STATEMENT_STAGE}
+    withdrawn_rows = {id_ for id_, e in existing.items() if e.get("status") == "withdrawn"}
+    for heading, expected, what in ((LATER_ROWS_HEADING, later_rows, f"stage {STATEMENT_STAGE} or higher"),
+                                    (WITHDRAWN_ROWS_HEADING, withdrawn_rows, "withdrawn")):
+        listed = listed_ids(section, heading)
+        if listed is None:
+            problems.append(f"the statement has no list {heading!r} (ADR-021 A.2)")
+            continue
+        for id_ in sorted(set(listed) - expected):
+            problems.append(f"the statement lists {id_} under {heading!r} but the matrix has no such {what} row")
+        for id_ in sorted(expected - set(listed)):
+            problems.append(f"the statement does not list the {what} row {id_} under {heading!r}")
+        for id_ in sorted({i for i in listed if listed.count(i) > 1}):
+            problems.append(f"the statement lists {id_} twice under {heading!r}")
+        if heading == LATER_ROWS_HEADING:
+            for id_ in listed:
+                if existing.get(id_, {}).get("status") == "passing":
+                    problems.append(f"the statement lists {id_} as left out of 0.1 but the row is passing")
+    for id_ in STATEMENT_ROWS:
+        if id_ not in existing:
+            problems.append(f"the statement's row {id_} is missing from the matrix")
+        if f"`{id_}`" not in section:
+            problems.append(f"the statement's section does not name its row {id_}")
+    return problems
+
+
+def check(generated: list[Requirement], existing: dict[str, dict],
+          conformance_text: str | None = None) -> int:
     problems: list[str] = []
     gen_by_id = {r.id: r for r in generated}
     for r in generated:
@@ -287,6 +416,9 @@ def check(generated: list[Requirement], existing: dict[str, dict]) -> int:
     merged = merge(generated, existing)
     if not COVERAGE.exists() or COVERAGE.read_text(encoding="utf-8") != render_coverage(merged):
         problems.append("docs/coverage.md is stale; run tools/spec_matrix.py")
+    if conformance_text is None:
+        conformance_text = CONFORMANCE_DOC.read_text(encoding="utf-8") if CONFORMANCE_DOC.exists() else ""
+    problems += check_statement(existing, conformance_text)
     for p in problems:
         print(f"spec_matrix: {p}", file=sys.stderr)
     if problems:

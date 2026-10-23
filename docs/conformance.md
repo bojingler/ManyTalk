@@ -12,6 +12,10 @@ The specification is turned into tests through a matrix of stable requirement id
 | `E-33.6-nn` | Foundation §33.6 required executable programming-model examples | `E-33.6-12` |
 | `R-<section>-nn` | Hand-selected normative statements elsewhere ("must", "must not") that need a direct test | `R-4.16.3-01` |
 
+The `R-` rows are seeded by `tools/spec_matrix.py` (`SEEDED`: the normative examples, the
+instrumentation row `R-3.4.1-01`, and since M7 `R-1-01` — §1's two roots of `Object`, ADR-021 F.7 —
+and the staged-conformance statement's `R-21.1-01` to `R-21.1-08`, ADR-021 A.2, all at stage 1).
+
 Identifiers never change meaning. If the specification is revised, a withdrawn bullet keeps its
 ID with status `withdrawn`; new bullets get new numbers. `tools/spec_matrix.py` holds to this
 (`stabilize`): the extractors number the `F-34.3`, `C-6` and `X-27.6.10` families by position,
@@ -50,7 +54,7 @@ layout. Every tool answers `--help`.
 | Command | Purpose |
 |---|---|
 | `python3 tools/spec_matrix.py` | Extract the bullets from `spec/` and merge them into the matrix, preserving `stage`, `tests`, `status`, `notes`; regenerate `docs/coverage.md` |
-| `python3 tools/spec_matrix.py --check` | Fail when a bullet has no row, a row no longer matches the specification, a status is inconsistent or the coverage page is stale (gate in `scripts/check.sh`) |
+| `python3 tools/spec_matrix.py --check` | Fail when a bullet has no row, a row no longer matches the specification, a status is inconsistent, the coverage page is stale, or the staged-conformance statement below disagrees with the matrix (ADR-021 A.2: its list of the rows of stages 7 to 9 names exactly the rows of stage 7 or higher, none of them `passing`; its list of the withdrawn rows exactly the `withdrawn` rows; its own rows `R-21.1-01..08` exist and are named) (gate in `scripts/check.sh`) |
 | `python3 tools/conformance_sync.py` | Print the mapping requirement ID → test selectors found in `corpus/` |
 | `python3 tools/conformance_sync.py --sync` | Write those selectors into the `tests` fields, flip `missing → planned` (and `planned → missing` when a row's tests all disappeared), regenerate `docs/coverage.md` |
 | `python3 tools/conformance_sync.py --check` | Fail when a selector in the matrix is not defined in the corpus, a pragma names an unknown ID, a pragma is malformed, a selector is defined twice, or `--sync` would change the matrix; hand-linked Rust test names (`mt-conformance::<module>::<test>`) are kept by `--sync` and exempt from the corpus lookup |
@@ -2535,6 +2539,158 @@ rows they assert on. `manytalk test --parallel --timeout 120` gives the counts o
 `--two-tabs`, `--actor-cycle`, `--regions` and `--attempts`, whose family leg checks a live
 candidate's marking under the default window (and M6a's expectations under `--speculation-window
 0`).
+
+## The staged-conformance statement of ManyTalk 0.1
+
+ADR-021 A.2 (§21.1, §21.4, §21.6, §34.1, §34.2; slice WS-D7.1). ManyTalk 0.1 is a conforming
+implementation of the **reference language**: ManyTalk with Level 0 disabled (§21.1), which retains
+explicit concurrency, transactions, ownership, cancellation, logical reflection and external-effect
+semantics. Every execution of 0.1 is a reference execution, so §21.4's refinement obligation is met
+by construction: the committed projection of an execution is the execution. The speculation 0.1
+does perform — members of a closed-child family running ahead of their turn as candidates within
+the speculation window (ADR-020 J) — is §16.7's and §20's, inside transactions, and is not Level 0
+(§21–26). Diagnostics (`RuntimeDiagnostics`, the `diag.*` operations) are implementation
+observations outside the lifecycle APIs (§21.6, §31), and an application that depends on them is
+outside the whole-execution guarantee, which 0.1 states.
+
+The statement lists every facility 0.1 leaves out, how it is **rejected before effect**, and the
+test that proves the rejection: `corpus/Conformance-Statement`, the class `StagedConformanceTest`,
+every test under both executors and in the stage-6 gate's soak (`Conformance-` selects the
+package), beside the cargo tests of `crates/manytalk/tests/statement.rs` and `cli.rs` for the
+command line's refusals. The rows it carries are `R-21.1-01` to `R-21.1-08`, hand-selected normative
+statements of §21.1 ("Level 0 disabled") and of the sections named, which `tools/spec_matrix.py`
+seeds as `R-` rows at **stage 1** — the reference language is §34.2's reference core, Level 0
+disabled from the first stage on, so every `--stage N` gate from 1 on, the stage-6 gate among them,
+requires them; the rows name their cargo tests in their notes.
+
+| Left out of 0.1 | Specification | Rejected before effect | Test | Expected in |
+|---|---|---|---|---|
+| Level 0 (restricted and broader): deferred references, segments, conditional views, the irrevocable prefix, fallback | §21–26, §16.7.14 | no entry point exists: no CLI option (`manytalk run --level0` is a usage error, exit status 2, as is `--level0` on `test`, `serve` or as a global option), no primitive, no class (none of Level 0's classes is a global, `RuntimeDiagnostics` has no selector for it); `StagedConformance current levelZero` answers `#disabled`; the stage-7 and stage-8 rows stay `missing` in the matrix | `R-21.1-01`: `StagedConformanceTest` (the record, no entry point) and `statement.rs` (the usage errors, the record's version against `manytalk --version`) | M8 (stage 7), M9 (stage 8) |
+| Replay (§32) | §32.1–32.7, F-34.3-199 | no manifest, no recording: `manytalk run --replay` and `--record` are usage errors (exit status 2); no replay class or selector exists; `StagedConformance current replay` answers `#absent` | `R-21.1-02`: `StagedConformanceTest` and `statement.rs` | M10 |
+| Public `become:` | §28.5, compatibility row 6 | `Object >> become:` is defined and refuses before effect — `shouldNotImplement`, an `Error` that is not `MessageNotUnderstood` —, its comment citing §28.5 (an optional facility 0.1 does not provide; a parcel may, under its own ADR); the receiver and the argument are as they were | `R-21.1-03`: `StagedConformanceTest` (the method was added by D7.1 in WS-C8.1's form) | M10 (if ever) |
+| Unrestricted native integration | §30.1–30.3, §33.4 | the native surface is the primitive table alone (the rows of `corpus/PRIMITIVES.md`, each with an effect category); the external-effect primitives are `mt-net`'s (loopback sockets, the clock, entropy, `fileRead` under `--assets-dir` only, and `fileWrite` under `--sources-dir` only, D37 question 9); no foreign-function call exists, and a method declaring an unknown `<primitive:>` runs its fallback body | `R-21.1-04`: `StagedConformanceTest` (a method compiled at run time with a primitive no table knows runs its body; no foreign-function surface) and `statement.rs` (every primitive `manytalk inspect` reports the image using is an implemented entry of the binary's registry, not a placeholder) | M10 (broader native integration) |
+| Describers (ADR-016 §4) | §19.11, ADR-016 §4 | no class can declare a describer: the Tonel reader refuses the header key `#exportDescriber` as an unknown key (a rejection before any class exists); a field declared `#described` is exported through its class's projection and a describer method is never sent; `StagedConformance current describers` answers `#notRun`. A.2 says the key is "read and kept as data": that becomes true when WS-B7.1's Tonel reader and WS-B6.1's `ClassDefinitionReader` keep it (ADR-016's amendment), and the test gains the header leg then | `R-21.1-05`: a `#described` field crosses a future's boundary as its class's projection, the would-be describer — counting its runs in a shared probe cell — never sent | when projections prove insufficient (ADR-016 §4) |
+| Persisted non-quiescent images (A7) | §29, ADR-005 "Images are saved only at quiescence through stage 6" | the only image save is `manytalk build`'s at the end of the boot phase; it fails when an actor is not idle (`persist_actors`) or a shared region is live; no run-time save protocol exists (`Smalltalk` understands no snapshot or save selector, no image writer is a global); `StagedConformance current persistedImages` answers `#quiescentOnly` | `R-21.1-06`: `StagedConformanceTest` (no save protocol) and `cli.rs`'s `a_build_whose_boot_phase_leaves_a_shared_region_writes_no_image` (the refusal, cited as the row's test) | M10 |
+| Parcels | §4.17–4.20 as a load mechanism, decision D9 | `manytalk pack` is refused with exit status 2 and the message "not implemented yet"; no parcel class or loader exists, and `PackageManager` (WS-C8.1) loads no parcel; `StagedConformance current parcels` answers `#absent` | `R-21.1-07`: `StagedConformanceTest` and `cli.rs`'s `usage_and_unimplemented_commands` | M10 |
+| A debugger (edit and restart) | §31 ("Debugger mutation requires its own authority and synchronization protocol") | no `<mt-debugger>`, no `DebugAuthority`; 0.1 ships the error-report viewer of ADR-021 D.5 and the cancellation of a connection's evaluation (D.4), which grant no context inspection or mutation (§28.2): `inspect.*` and `server.cancelConnection` reach no other process's context — today they answer `unavailable` (slice M7.0); WS-E8.3 completes `inspect.*` over the session's own task, where another process's object answers `OwnershipError`, and WS-E8.4 `server.cancelConnection` as a control of the listener over the connection tasks' cancellation capabilities; `StagedConformance current debugger` answers `#absent` | `R-21.1-08`: `StagedConformanceTest` over a `ToolSession` on a `RecordingConnection` (the answers of today; E8.3 and E8.4 complete the assertions) | M10 |
+| Linux and every other platform; remote access (TLS, non-loopback binding) | mission statement ("More Virtual Machines" later); ADR-008 | `mt-net` refuses every address but loopback unconditionally; the release archive is arm64 macOS only; `StagedConformance current platforms` answers `#(#'macos-arm64')` | the existing `mt-net` tests, `SECURITY.md` | M10 (Linux); when remote development is requested (ADR-008) |
+
+Three things the statement also says: (1) **Of §27.6.10's exhaustion scenarios**, row 6 ("After an
+ordinary Level 0 effect is published", `X-27.6.10-06`) is Level 0's; rows 1 to 5, 7 and 8 pass at
+their stages, and `F-34.3-142` ("every exhaustion scenario") therefore stays at stage 8 and
+`missing`. (2) **The withdrawn rows** are listed below by identifier with the revision that
+withdrew them. (3) **Classes defined in the image** (ADR-021 C.3, C.8; D37, question 16): their
+`local`, `dynamic` and `once` bindings are served by facilities the declaration path allocates;
+their other class-side bindings hold only shareable data, and a class-side `initialize` that stores
+a fresh identity object — which passes at boot, in region 0 — is refused at run time with
+`BoundaryViolation` (ADR-011 E.3).
+
+**Where the statement lives.** This section is the normative text. `README.md` carries a
+two-sentence pointer. The image carries its own copy as data, the read-only value
+`StagedConformance current` (`corpus/System/StagedConformance.class.st`, a value class with the
+fields `{ version. stages. levelZero. replay. become. nativeIntegration. describers.
+persistedImages. parcels. debugger. platforms }` — `'0.1.0'`, `#(1 2 3 4 5 6)`, `#disabled`,
+`#absent`, `#refused`, `#primitiveTable`, `#notRun`, `#quiescentOnly`, `#absent`, `#absent`,
+`#(#'macos-arm64')` —, bound in the class-side `initialize` at boot and sealed with it), so that a
+program — and `StagedConformanceTest` — can ask the image what it is. Its facts are stated, not
+computed: no primitive answers the binary's version in the image, so `statement.rs` checks the
+record against `manytalk --version`. `tools/spec_matrix.py --check` (in `scripts/check.sh`)
+compares the two lists below with the matrix: the first names exactly the identifiers of every row
+of stage 7 or higher and none of them is `passing`, the second exactly the `withdrawn` rows, and
+every row `R-21.1-01` to `R-21.1-08` is in the matrix and named here — so a row moving in or out of
+the statement fails `scripts/check.sh` (`tools/tests/test_spec_matrix.py`).
+
+### The rows of stages 7 to 9
+
+Eleven rows keep their stage and the status `missing` (ADR-021 A.3): nothing is re-staged,
+withdrawn or marked by hand, and `conformance_results.py --stage 6` is the gate.
+
+- `F-34.3-191` (stage 7) — identity hash observed inside a speculative attempt, then validated at
+  acceptance
+- `F-34.3-192` (stage 7) — borrow revocation racing an in-flight speculative access
+- `F-34.3-127` (stage 8) — whole-candidate validation followed by interference before suffix
+  publication
+- `F-34.3-128` (stage 8) — recovery preserving an already published ordinary prefix
+- `F-34.3-129` (stage 8) — an already established read remaining valid despite a later write
+- `F-34.3-130` (stage 8) — segment-wide coordination preserving ordinary exception semantics
+- `F-34.3-142` (stage 8) — every exhaustion scenario in §27.6.10 (row 6 is Level 0's; the others
+  pass at their stages)
+- `X-27.6.10-06` (stage 8) — after an ordinary Level 0 effect is published: preserve the irrevocable
+  prefix; do not repeat or retract the effect
+- `E-33.6-20` (stage 8) — nontransactional Level 0 suffix recovery after an ordinary effect has
+  become irreversible (the one §33.6 example without a live class)
+- `R-23.7.5-01` (stage 8) — the normative transition example of §23.7.5: whole-candidate validation,
+  published `x := 4` preserved, the suffix recovered
+- `F-34.3-199` (stage 9) — replay divergence handling and cancellation-observation-point fidelity
+  (§32, an optional extension)
+
+### The withdrawn rows
+
+Ten rows carry the status `withdrawn`, each by the Foundation revision of 2026-10-19 (default
+allocation leases, redelegation without a depth; ADR-018 A9.5); a withdrawn row keeps its
+identifier (above, "Identifiers").
+
+- `E-33.6-13` — the recursive construction with a redelegation depth
+- `E-33.6-27` — redelegation depth exhausted
+- `E-33.6-28` — the local fallback at depth zero
+- `F-34.3-095` — unrelated child allocations retaining ordinary child ownership (rewritten as
+  `F-34.3-202`)
+- `F-34.3-140` — finite allocation depth not being mistaken for a memory or child-count quota
+- `F-34.3-141` — explicit local fallback preserving the distinction from logical parallel callbacks
+- `F-34.3-158` — depth-zero leases rejecting redelegation (its successor is `F-34.3-208`,
+  nondelegable leases)
+- `F-34.3-159` — descendant leases decreasing the remaining depth
+- `R-4.22.11-01` — the `TreeBuilder` pattern with descendant allocation leases (replaced by
+  `R-4.22.11-02`)
+- `R-4.22.12.5-01` — the explicit local fallback when the remaining redelegation depth is 0
+
+## The release gate
+
+ADR-021 J.1 (slice WS-D7.1 laid down the frame; slice D7.2 completes it): M7's exit as **one
+command**, derived from `scripts/stage6-gate.sh`, with ten steps numbered as J.1 numbers them:
+
+```sh
+scripts/release-gate.sh --seeds 1000                       # the gate, M7's exit (the default count)
+scripts/release-gate.sh --seeds 1 --no-browser --out DIR   # a rehearsal: the steps that exist, quickly
+scripts/release-gate.sh --dry-run                          # list the ten steps; run nothing
+```
+
+`[--seeds N] [--out DIR] [--dry-run] [--no-build] [--no-browser] [--with-benches]`: the seeds are
+the stage-6 gate's (default 1000), the output directory (default `build/release-gate`) holds the
+fresh image, the stage-6 gate's directory, the results files and one log per step, `--dry-run` lists
+the steps with their commands and limits and runs nothing, `--no-build` uses the binaries in
+`target/release` and `target/fi/release` as they are, `--no-browser` skips step 4 and reports it
+"skipped", `--with-benches` makes step 5 rerun the two regression rows on a quiet machine. Each step
+runs in a process group of its own under a wall-clock limit, stopped whole when the limit passes;
+the summary lists every step with its outcome, wall time and peak resident size; the exit status is
+1 when any step failed — a stub counts as failed, a skipped step does not.
+
+| Step | What runs | Covers | Limit |
+|---|---|---|---:|
+| 0 | `cargo build --release -p manytalk`, the same with `--features fault-injection` into `target/fi` (unless `--no-build`); `manytalk build corpus -o DIR/kernel.mtimage` | the release binaries and a fresh image, never a stale `build/kernel.mtimage` | 3600 s each build, 600 s the image |
+| 1 | `scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build` | every row of stages 1 to 6 over N seeds under both executors, the exit tests, the model check ("The stage-6 gate"); it writes the matrix only in a run over at least 1000 seeds, the gate's count, and runs with `--dry-run` below that | 3600 + 12·N s |
+| 2 | `manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel` | the bootstrap fixpoint (ADR-021 B.4), 0 differences; **"not built yet"**, a failure, while `manytalk help verify` offers no `--fixpoint` (WS-B6.3) | 1800 s |
+| 3 | `manytalk test --image DIR/kernel.mtimage --filter Conformance-Statement --coverage -o DIR/statement.json`, the same with `--parallel`, then `python3 tools/spec_matrix.py --check` | the statement's tests under both executors and the statement's rows against the matrix (above) | 600 s each |
+| 4 | `tools/browser_check.py` against a throw-away server on a free port with every flag: (none), `--two-tabs`, `--actor-cycle`, `--regions`, `--attempts`, `--edit`, `--inspect` (no `--cancel`: D37, question 6) | the browser checks (ADR-021 D.9); `--no-browser` skips the step; **a stub until D7.2** | — |
+| 5 | `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md`, with `--with-benches` the two regression rows (`family_costs --only scaling --runs 3`) | the §34.4 baseline present and measured on an ancestor of HEAD (ADR-021 E.6); **a stub until D7.2** | — |
+| 6 | `scripts/quickstart-check.sh` | the README quickstart on a clean machine (ADR-021 G.5); **a stub until D7.2** | — |
+| 7 | `scripts/check.sh` | fmt, build, test, clippy, doc, `lint`, the matrix with the statement's check, `docs_check.py`, `web/embed.py --check`, the tools' tests | 3600 s |
+| 8 | `manytalk --version` against `Cargo.toml`'s workspace version, and `grep '^## [<version>]' CHANGELOG.md` | the version line `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 8)` and the CHANGELOG's `## [0.1.0]` heading — failing until round 3 cuts the section (ADR-021 G.6), as J.1 intends | 60 s |
+| 9 | `scripts/package.sh --out DIR/package`, then the one `manytalk-*.tar.gz` it wrote unpacked into `DIR/package/unpacked` and, next to the executable: `./manytalk --version`, `./manytalk run --eval '3 + 4'` (7; the image found next to the executable, ADR-021 G.1) and `./manytalk verify corpus kernel.mtimage` | the archive and its smoke test; **"not built yet"**, a failure, while `scripts/package.sh` does not exist (WS-H1.1, which decides its interface: the gate assumes `--out DIR` and one archive in it) | 1800 s |
+
+`tools/tests/test_release_gate.py` checks, with every run of `scripts/check.sh`, that the script
+parses and answers `--help`, that a dry run lists the ten steps with their commands and limits and
+creates nothing, that the steps run what J.1 names (the stage-6 gate with `--no-build`, the
+fixpoint with `--fixpoint --parallel`, the statement under both executors with `spec_matrix.py
+--check`, `scripts/check.sh`, the version line and the CHANGELOG heading, `scripts/package.sh` and
+the smoke test), that the browser flags follow D37, that every step has a limit, that the stubs
+report "not built yet", and that the statement's filter selects the statement's tests, which the
+corpus defines.
+
+**Slice D7.1's rehearsal** (2026-10-23; base main 86f2c41 with the slice): `scripts/release-gate.sh
+--seeds 1 --no-browser --out <scratch>` ran steps 0, 1, 3, 7 and 8 and reported steps 2, 4, 5, 6
+and 9 "not built yet" — exit status 1, as expected until the slices land; the numbers are in
+ADR-021's "Implementation notes of slice D7.1".
 
 ## Adding a requirement test
 
