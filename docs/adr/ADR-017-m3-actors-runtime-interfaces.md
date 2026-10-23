@@ -1798,6 +1798,25 @@ ADR-020 (M6's runtime interfaces, Proposed; its questions decided by the owner o
 transaction-compatible operations as any process does (ADR-020 H), and §14.4's rules hold through
 H.2 and I.6. Slice M6.0 changes nothing here.
 
+## Amendment (ADR-021: `SystemChange`'s kinds, the third service actor, string indexing, 2026-10-23)
+
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+2026-10-23, D37) amends this record: `SystemChange` (J, the notifier's value) gains the kinds
+`#classDefined`, `#classChanged`, `#classVersioned`, `#classRemoved`, `#packageDefined` and
+`#packageRemoved` (ADR-021 C.7), each a reference-free value as today, published by the slices
+that build the changes (WS-C8.1 the package operations, WS-C8.2 class definition, the classifier
+and new versions); the browser subscribes through `code.subscribe` with a second `SharedQueue`
+drained into `code.changed` events (WS-E8.1), every subscriber receiving the five existing kinds
+unchanged; `PackageManager` is the third service actor beside `Transcript` and
+`SystemChangeNotifier` — spawned at boot, bound to a sealed class variable, idle in the saved image
+(H), its turn the structured-op lock of the tools (C.1; WS-C8.1) —; and the string-indexing item
+this record sent to M7 (D18) is decided by E.4 (b)'s rule (an ASCII format kind set at completion,
+`at:` and `size` O(1) for ASCII strings).
+
+*Built in slice M7.0 (2026-10-23; ADR-021 "Implementation notes (M7.0)"):* the six kinds in
+`SystemChange`'s class comment and `SystemChange class >> kinds`, with the constructor
+`kind:named:` for the changes that are not method changes; nothing publishes them yet.
+
 ## Open questions (answered at the acceptance review, 2026-10-18)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

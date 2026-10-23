@@ -601,6 +601,30 @@ decider, records an entry or calls the local forms: WS-A10.1 builds the family i
 deciders and an entry at each check D.3 lists, the local forms over shared storage and the pending
 count (I.1, I.3–I.5, I.7); WS-A10.2 the deferred return (H.7). The barrier's fast path is unchanged.
 
+## Amendment (ADR-021: the baseline's rules, `ownerOf`, a run-time class's region-0 facilities, 2026-10-23)
+
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on 2026-10-23,
+D37) amends this record: the cache placement and the per-method home-tag flag of the open questions
+below are decided by ADR-021 E.4 (a)'s rules in slice P1.2 — the cargo feature `barrier-stats`, a
+measuring build, counts slow-path entries by cause over the suite, G.5's program, the soak's
+selection and a browser session; more than 0.5 % misses from collisions hash the tag into the slot
+(`(tag * K) >> 28`) or go 2-way, the cheaper that brings collisions under 0.5 %; the flag is adopted
+at 2 % on dispatch-bound code or 10 % on the tight owned loop without a loss elsewhere —; the
+registration of a region's ranges becomes O(log n) (E.4 e, a defect fixed in A11.1); worker-local
+batches of subdivision records and tag credits join the tables' storage if E.4 (f)'s rule adopts
+them (A11.2); `ownerOf` (D.3, `RuntimeDiagnostics ownerOf:`) answers an owner's kind and pid, never
+a tag; and the **declaration path allocates a run-time class's form facilities into region 0** (C.8,
+alternative (a′), the owner's decision D37, question 16): `classDefine` allocates one
+`ProcessLocal`, `DynamicBinding` or `WriteOnce` per declared `local`, `dynamic` or `once` binding
+into the image-shared region (`IMAGE_SHARED_TAG`) — the only path that allocates there beside the
+boot process, reachable only through the one writer, as the primitive's class objects are
+runtime-protected today — and stores them into the fresh bindings before answering, while a
+hand-written class-side `initialize` stays under ADR-011 E.3.
+
+*Declared in slice M7.0 (2026-10-23; ADR-021 "Implementation notes (M7.0)"):* `ownerOf` as an
+always-failing placeholder with its row in `corpus/PRIMITIVES.md`, built by WS-A11.1. The barrier
+is unchanged.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

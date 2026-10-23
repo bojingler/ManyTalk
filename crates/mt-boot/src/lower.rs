@@ -75,11 +75,14 @@
 //! `nil`); FORMAT is `encode(Pointers, class_side.len())`; NAME `nil`;
 //! INSTANCE_VARIABLE_NAMES the Symbols of the class-instance variables this class declares;
 //! CLASS_VARIABLES (`class_object::CLASS_SIDE_DECLARATIONS`) the class side's declarations
-//! record: an Array (possibly empty) of the Symbols of the class variables and class-instance
-//! variables the class declares `var` ([`crate::PlannedClass::var_declarations`]; every one
-//! under `#classVariables : #classic`), runtime-protected until `Smalltalk bootstrapSeal`
-//! seals the class side (ADR-014; class variables themselves are reached through binding
-//! literals, never by lookup); CATEGORY and COMMENT `nil`; THIS_CLASS the class object;
+//! record: an Array (possibly empty) of read-only `{ name. form }` pairs, one per class
+//! variable or class-instance variable the class declares `var`
+//! ([`crate::PlannedClass::var_declarations`]; every one under `#classVariables : #classic`),
+//! its name Symbol first and the form Symbol `#var` second (runtime layout version 8, ADR-021
+//! F.1: the forms `local`, `dynamic` and `once` of §4.9.1 are WS-B7.1's), runtime-protected
+//! until `Smalltalk bootstrapSeal` seals the class side (ADR-014; class variables themselves
+//! are reached through binding literals, never by lookup); CATEGORY and COMMENT `nil`;
+//! THIS_CLASS the class object;
 //! CLASS_INDEX the metaclass index; KIND `KIND_IDENTITY`; DESCRIPTOR `nil`; SUBCLASSES the direct
 //! subclasses' metaclass objects; PACKAGE the package Symbol; DOMAIN `nil`; EXPORT_PROJECTION
 //! `nil`.
@@ -922,6 +925,24 @@ impl<B: ImageBuilder> Lowering<'_, B> {
         Ok(array)
     }
 
+    /// The class side's declarations record of a class that declares `var_names` `var`
+    /// (ADR-014 §2; ADR-021 F.1, runtime layout version 8): an Array of `{ name. form }` pairs,
+    /// each a read-only two-slot Array of the name Symbol and the form Symbol
+    /// [`class_object::FORM_VAR`] — the only form the corpus declares until WS-B7.1 lowers
+    /// `local`, `dynamic` and `once` —, in record order. The record itself is runtime-protected
+    /// (tag 0) until `Smalltalk bootstrapSeal` retags it with the class side's sealed state.
+    fn declarations_record(&mut self, var_names: &[String]) -> Res<B::Handle, B> {
+        let mut pairs = Vec::with_capacity(var_names.len());
+        for name in var_names {
+            let name = self.sym(name)?;
+            let form = self.sym(class_object::FORM_VAR)?;
+            let pair = self.array_of(&[name, form], Tag::RUNTIME)?;
+            self.b.freeze(pair)?;
+            pairs.push(pair);
+        }
+        self.array_of(&pairs, Tag::RUNTIME)
+    }
+
     fn string(&mut self, text: &str, needed_for: &str) -> Res<B::Handle, B> {
         let class = self.required(self.core.string, "String", needed_for)?;
         self.stats.strings += 1;
@@ -1123,9 +1144,10 @@ impl<B: ImageBuilder> Lowering<'_, B> {
             self.set(h.metaclass, class_object::FORMAT, value)?;
             let value = self.symbols_array(&class.class_inst_vars, Tag::RUNTIME)?;
             self.set(h.metaclass, class_object::INSTANCE_VARIABLE_NAMES, value)?;
-            // The class side's declarations record (ADR-014): the `var` names; runtime-protected
-            // until the boot phase seals the class side (`Smalltalk bootstrapSeal`).
-            let value = self.symbols_array(&class.var_declarations, Tag::RUNTIME)?;
+            // The class side's declarations record (ADR-014; ADR-021 F.1, runtime layout
+            // version 8): one `{ name. #var }` pair per `var` name; runtime-protected until the
+            // boot phase seals the class side (`Smalltalk bootstrapSeal`).
+            let value = self.declarations_record(&class.var_declarations)?;
             self.set(h.metaclass, class_object::CLASS_SIDE_DECLARATIONS, value)?;
             self.set(h.metaclass, class_object::THIS_CLASS, h.class)?;
             let value = self.int(i64::from(h.meta_index.get()))?;

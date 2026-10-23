@@ -204,3 +204,24 @@ kernel class). The plan now also rejects an escape-schema field kind outside the
 `ValueClass named:fields:equalityKey:constraints:exportProjection:` with `{ #fields -> { … }.
 #limits -> { … } }`, through the same validator. `#exportDescriber` is not read (ADR-016 §4 is
 not built); a header that declares it keeps the key as unknown data.
+
+## Amendment (ADR-021: the class-side forms as markers, the in-image header reader, the two roots, 2026-10-23)
+
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+2026-10-23, D37) amends this record: the class-side forms `local`, `dynamic` and `once` of §4.9.1
+are **markers inside declaration strings** beside ADR-012's `var` — `'local Cache := [ Dictionary
+new ]'`, `'dynamic Current := nil'`, `'once Default := [ self new ]'` in `#classVars` and
+`#classInstVars` alike, and in the classic definition string (`tonel::parse_variable_names`'s
+contract) — with an optional `:= rule` as a block or a literal (ADR-021 F.1; the owner's decision
+D37, question 4), the standard form stated first (D6): a constant binding holding a `ProcessLocal`,
+a `DynamicBinding` or a `WriteOnce` initialised in the class-side `initialize`, read `value` and
+stored `value:`, the marker a shortcut the compiler desugars to it (WS-B7.1; mirrored by
+`Kernel-Compiler`, WS-B6.3). `ClassDefinitionReader` (`Kernel-Compiler`, WS-B6.1) is the in-image
+reader of the Tonel class header as a `ClassDefinition` value, headers only, the unknown keys kept
+as data; `#exportDescriber` is read and kept as data. The boot planner refuses a third direct
+subclass of `Object` (F.7, `BootErrorKind::Branch`; WS-B7.1 after WS-C8.0 re-parents the 42
+classes of Appendix A), the reader's default kind `Identity` for a missing `#kind` unchanged.
+
+*Declared in slice M7.0 (2026-10-23):* nothing of the syntax changes yet — the forms are WS-B7.1's
+—; the metaclass's declarations record already holds `{ name. form }` pairs (ADR-005, runtime
+layout version 8), every one `{ name. #var }`, so a form has its place in the image.

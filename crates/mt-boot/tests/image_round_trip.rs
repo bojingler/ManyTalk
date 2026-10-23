@@ -328,16 +328,26 @@ fn builds_and_reloads_a_small_kernel() {
         );
         // ADR-014: the metaclass holds the class side's declarations record (the names the
         // class declares `var`), runtime-protected until the boot phase seals the class side.
+        // Since runtime layout version 8 (ADR-021 F.1) every entry is a read-only
+        // `{ name. form }` pair, and every form the corpus declares is `#var`.
         let declarations = view
             .slot(metaclass, class_object::CLASS_SIDE_DECLARATIONS)
             .unwrap();
         assert_eq!(heap.tag(declarations), Tag::RUNTIME);
+        let entries = view.slots(declarations);
         assert_eq!(
-            view.slots(declarations).len(),
+            entries.len(),
             class.var_declarations.len(),
             "{}",
             class.name
         );
+        for (entry, declared) in entries.iter().zip(&class.var_declarations) {
+            assert_eq!(heap.tag(*entry), Tag::IMMUTABLE, "{}", class.name);
+            let pair = view.slots(*entry);
+            assert_eq!(pair.len(), 2, "{}", class.name);
+            assert_eq!(view.text(pair[0]).as_deref(), Some(declared.as_str()));
+            assert_eq!(view.text(pair[1]).as_deref(), Some(class_object::FORM_VAR));
+        }
         assert!(!view.class_side_sealed(class_object));
     }
 
@@ -582,7 +592,8 @@ fn builds_and_reloads_a_small_kernel() {
     let default_binding = class_variables[0];
     assert_eq!(heap.tag(default_binding), SHARED);
     assert!(!view.is_sealed_binding(default_binding));
-    // Lazy initialisation needs `var` (ADR-014 §4); the image records the declarations.
+    // Lazy initialisation needs `var` (ADR-014 §4); the image records the declarations as
+    // `{ name. #var }` pairs (runtime layout version 8), which `var_declarations` reads back.
     assert_eq!(view.var_declarations(counter), ["Default", "instances"]);
     assert_eq!(
         view.slot(default_binding, global_binding::KEY),

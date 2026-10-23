@@ -286,6 +286,20 @@ place through `&self` — and `mt-heap`'s debug assertion that a label is open o
 (ADR-020 A.5), which the detachment before a hand-over keeps true. No hand-over happens before
 WS-F4.1.
 
+## Amendment (ADR-021: no debug authority in 0.1, the ASCII mark at completion, 2026-10-23)
+
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+2026-10-23, D37) amends this record: §5's debug authority (item 4, "M7's debug authority (stopping
+a process)") is **not shipped in 0.1**: no tool reads another process's objects after stopping it
+— the inspector of ADR-021 D.3 reads under the session's own task's authority through §28.1's
+logical reflection and answers `OwnershipError` for another process's objects, shown as "not
+readable from this session" —, and `server.cancelConnection` (D.5) is a control operation of the
+server over the listener's own cancellation capabilities, not that authority; a minimal debugger
+with `DebugAuthority` is M10's (the owner's decision D37, question 2: the error-report viewer). §5.1
+holds for the ASCII mark E.4 (b) may adopt: set at completion only, never on a reader's first use.
+
+*Declared in slice M7.0 (2026-10-23):* nothing changed here.
+
 ## Open questions
 
 - Whether the authority probe can be hoisted out of loops over one owned object before static

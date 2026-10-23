@@ -200,16 +200,27 @@ fn split_class_file(text: &str) -> ClassFile {
 }
 
 /// The primitive names documented in `corpus/PRIMITIVES.md`: every table row whose first cell
-/// is a backquoted name.
-fn documented_primitives(markdown: &str) -> BTreeSet<String> {
-    markdown
-        .lines()
-        .filter_map(|line| {
-            let cell = line.strip_prefix("| `")?;
-            let name: String = cell.chars().take_while(|c| *c != '`').collect();
-            (!name.is_empty() && !name.contains(' ')).then_some(name)
-        })
-        .collect()
+/// is a backquoted name. The second set holds the rows marked **Placeholder**: primitives a
+/// vocabulary slice registered as the always-failing entry for a later stream to build (ADR-021
+/// K, slice M7.0), which no corpus method declares yet — exempt from the rule that every row is
+/// used until the stream adds the method.
+fn documented_primitives(markdown: &str) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut documented = BTreeSet::new();
+    let mut placeholders = BTreeSet::new();
+    for line in markdown.lines() {
+        let Some(cell) = line.strip_prefix("| `") else {
+            continue;
+        };
+        let name: String = cell.chars().take_while(|c| *c != '`').collect();
+        if name.is_empty() || name.contains(' ') {
+            continue;
+        }
+        if line.contains("**Placeholder") {
+            placeholders.insert(name.clone());
+        }
+        documented.insert(name);
+    }
+    (documented, placeholders)
 }
 
 fn collect_st_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -364,15 +375,24 @@ fn every_corpus_method_parses() {
 
     let primitives_md =
         fs::read_to_string(corpus.join("PRIMITIVES.md")).expect("corpus/PRIMITIVES.md must exist");
-    let documented = documented_primitives(&primitives_md);
+    let (documented, placeholders) = documented_primitives(&primitives_md);
     for name in used_primitives.difference(&documented) {
         problems.push(format!(
             "primitive #{name} is used but not documented in PRIMITIVES.md"
         ));
     }
     for name in documented.difference(&used_primitives) {
+        if placeholders.contains(name) {
+            // A placeholder row (ADR-021 K, slice M7.0) has its method added by its stream.
+            continue;
+        }
         problems.push(format!(
             "primitive #{name} is documented in PRIMITIVES.md but never used"
+        ));
+    }
+    for name in placeholders.intersection(&used_primitives) {
+        problems.push(format!(
+            "primitive #{name} is used by the corpus but PRIMITIVES.md still marks it a placeholder"
         ));
     }
 

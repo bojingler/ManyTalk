@@ -78,7 +78,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use mt_boot::{
-    ImageView, class_index_of, compile_doit_into_image, define_value_class, doit_warnings_in_image,
+    ImageView, class_index_of, compile_doit_into_image, compile_method_into_image,
+    define_value_class, doit_warnings_in_image,
 };
 use mt_bytecode::EffectCategory;
 use mt_core::{Branch, ClassIndex, Format, Oop, ServiceId};
@@ -451,6 +452,27 @@ impl Host for CliHost {
             source,
             request.receiver,
             class,
+            &self.primitive_effects,
+            true,
+        )
+        .map_err(|e| HostError::Compilation(e.to_string()))
+    }
+
+    fn compile_method(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        source: &str,
+        class: Oop,
+        category: Option<&str>,
+    ) -> Result<Oop, HostError> {
+        compile_method_into_image(
+            heap,
+            roots,
+            &self.values,
+            source,
+            class,
+            category,
             &self.primitive_effects,
             true,
         )

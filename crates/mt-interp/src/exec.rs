@@ -47,7 +47,9 @@ use mt_heap::Heap;
 use mt_process::{FaultCompletion, FrameKind, Pending, Process, ProcessState, RetryWait};
 
 use crate::blocks::HomeStatus;
-use crate::runtime::{require, rt_bytes, rt_int, rt_set_owned_slot, rt_slot, special};
+use crate::runtime::{
+    declares_var, require, rt_bytes, rt_int, rt_set_owned_slot, rt_slot, special,
+};
 use crate::transactions::Mode;
 use crate::{Interpreter, Step, VmError};
 
@@ -775,10 +777,11 @@ impl Interpreter {
     /// Whether a store into class-side slot `slot` of the class object `receiver` is refused
     /// because its class side is sealed (ADR-014 §1): the metaclass's declarations record
     /// (`class_object::CLASS_SIDE_DECLARATIONS`) is read-only and the variable of the slot is
-    /// not declared `var` by the metaclass of the chain that adds it. A slot no metaclass of the
-    /// chain names (an instance variable of `Class` itself) is sealed with its class side. Reads
-    /// are unaffected; an unsealed class side (the boot phase, a hand-built class) answers
-    /// `false` at once.
+    /// not declared `var` — a `{ name. #var }` pair of the record of the metaclass of the chain
+    /// that adds it (runtime layout version 8, ADR-021 F.1; `runtime::declares_var`). A slot no
+    /// metaclass of the chain names (an instance variable of `Class` itself) is sealed with its
+    /// class side. Reads are unaffected; an unsealed class side (the boot phase, a hand-built
+    /// class) answers `false` at once.
     pub fn is_sealed_class_side_slot(&self, heap: &Heap, receiver: Oop, slot: usize) -> bool {
         let declarations_of = |metaclass: Oop| -> Option<Oop> {
             let declarations =
@@ -822,8 +825,7 @@ impl Interpreter {
                     return true;
                 };
                 let declared_var = declarations_of(current).is_some_and(|declarations| {
-                    (0..heap.len(declarations))
-                        .any(|i| rt_slot(heap, declarations, i).is_ok_and(|d| d == name))
+                    declares_var(heap, declarations, name, self.selectors.var_form)
                 });
                 return !declared_var;
             }

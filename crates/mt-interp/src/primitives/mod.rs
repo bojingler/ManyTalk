@@ -381,6 +381,9 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         objects::metaclass_sole_instance,
     ),
+    // ADR-021's reflection row declared by slice M7.0 as an always-failing placeholder: the
+    // lazy numeric object ID of §2.1 (D.3; ADR-001's side table), built by WS-A11.1.
+    entry("objectId", E::ImmutableRead, not_implemented),
     // Values
     // Inside an attempt only the attempt's own construction storage completes (ADR-019 C.11).
     entry(
@@ -607,6 +610,20 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         blocks::safe_callable_capture_names,
     ),
+    // ADR-021 B.2's compiled-code rows, declared by slice M7.0 as always-failing placeholders
+    // (the Smalltalk fallback runs) and built by WS-B6.2 over `mt-boot`'s lowering: the
+    // assembly of a `MethodModel` into a verified `CompiledMethod`, and the immutable reads the
+    // fixpoint's comparison needs (B.4).
+    entry(
+        "compiledMethodAssemble",
+        E::ReflectiveModification,
+        not_implemented,
+    ),
+    entry("methodBytecodes", E::ImmutableRead, not_implemented),
+    entry("methodLiterals", E::ImmutableRead, not_implemented),
+    entry("methodHeader", E::ImmutableRead, not_implemented),
+    entry("methodTemps", E::ImmutableRead, not_implemented),
+    entry("methodDisassemble", E::ImmutableRead, not_implemented),
     // Exceptions and unwinding
     entry("handlerMarker", E::Pure, not_implemented),
     entry("unwindMarker", E::Pure, not_implemented),
@@ -764,6 +781,25 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Diagnostics,
         system::compiler_warnings,
     ),
+    // ADR-021 B.1 (slice M7.0): the method twin of `compilerEvaluate`, built.
+    entry(
+        "compilerCompile",
+        E::ReflectiveModification,
+        system::compiler_compile,
+    ),
+    // ADR-021's system rows, declared by slice M7.0 as always-failing placeholders (the
+    // Smalltalk fallback runs) and built by WS-A11.1: class definition at run time and the
+    // binding primitives of C.3, the owner diagnostic of D.3, the collection counters of E.1
+    // and the tag budget of E.4 (h).
+    entry("globalBinding", E::ImmutableRead, not_implemented),
+    entry("globalRemove", E::ReflectiveModification, not_implemented),
+    entry("classDefine", E::ReflectiveModification, not_implemented),
+    entry("classSeal", E::ReflectiveModification, not_implemented),
+    entry("classBind", E::ReflectiveModification, not_implemented),
+    entry("classUpdate", E::ReflectiveModification, not_implemented),
+    entry("ownerOf", E::Diagnostics, not_implemented),
+    entry("collectionStats", E::Diagnostics, not_implemented),
+    entry("tagBudget", E::Diagnostics, not_implemented),
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
     entry("clockMonotonicMillis", E::External, system::host_operation),
     entry("clockSleepMillis", E::Suspension, system::clock_sleep),
@@ -1134,9 +1170,11 @@ mod tests {
         // `exportProjectionFor` and `valueIsReferenceFree`; M2's `transcriptTake` was retired
         // in M3, when the `Transcript` service actor took over the fan-out, ADR-017 J; and
         // `numberCompare`, the total numeric order of the Foundation's §1.8.4,
-        // `allocationDomainDefaultLease` of ADR-018 A9.4 and `compilerWarnings` of slice A13),
-        // the twelve `Web-*` host primitives and the twelve concurrency primitives of M2 slice 1.
-        assert_eq!(PRIMITIVES.len(), 132 + 12 + 12);
+        // `allocationDomainDefaultLease` of ADR-018 A9.4 and `compilerWarnings` of slice A13;
+        // slice M7.0 added ADR-021's seventeen rows: `compilerCompile` built, and the sixteen
+        // placeholders of B.2, C.3, D.3, E.1 and E.4 (h) that WS-B6 and WS-A11 build), the
+        // twelve `Web-*` host primitives and the twelve concurrency primitives of M2 slice 1.
+        assert_eq!(PRIMITIVES.len(), 132 + 17 + 12 + 12);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());
@@ -1149,6 +1187,36 @@ mod tests {
         assert!(registry.is_implemented("checkpointReach"));
         assert!(!registry.is_implemented("handlerMarker"));
         assert!(!registry.is_implemented("nope"));
+        // ADR-021's rows (slice M7.0): the one built, and the placeholders of B.2, C.3, D.3,
+        // E.1 and E.4 (h), registered so that a method declaring one compiles and falls through.
+        assert!(registry.is_implemented("compilerCompile"));
+        for placeholder in [
+            "compiledMethodAssemble",
+            "methodBytecodes",
+            "methodLiterals",
+            "methodHeader",
+            "methodTemps",
+            "methodDisassemble",
+            "globalBinding",
+            "globalRemove",
+            "classDefine",
+            "classSeal",
+            "classBind",
+            "classUpdate",
+            "objectId",
+            "ownerOf",
+            "collectionStats",
+            "tagBudget",
+        ] {
+            assert!(
+                registry.lookup(placeholder.as_bytes()).is_some(),
+                "{placeholder} is not registered"
+            );
+            assert!(
+                !registry.is_implemented(placeholder),
+                "{placeholder} is a placeholder until its stream builds it"
+            );
+        }
         assert_eq!(registry.table().len(), PRIMITIVES.len());
         assert_eq!(registry.names().count(), PRIMITIVES.len());
         assert!(format!("{registry:?}").contains("entries"));

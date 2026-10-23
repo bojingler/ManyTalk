@@ -247,3 +247,20 @@ saves and a read-set entry for it holds no oop. A hash observed inside an attemp
 (`mt_authority::orecs::StripeTable`) indexes an orec as `mix(IDENT_HASH, unit) mod 2ᵏ`, Knuth's
 multiplicative hash of the identity hash plus the slot or 64-bit unit; nothing uses it before
 WS-T2.2. Runtime layout version 7 adds no header bit.
+
+## Amendment (ADR-021: the object ID observed, an ASCII kind, the tag space, 2026-10-23)
+
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+2026-10-23, D37) amends this record: `objectId` (ADR-021 D.3; `IdentityObject >> objectId`, a
+corpus choice) **observes the lazy ID** of §2.1 — observing reserves it (§2.5), so the inspector
+asks for it only on request (`inspect.id`) and a value, which has no allocation identity, is refused
+before any reservation —; a format kind for ASCII-only byte values (`variableByteAscii`, among the
+kinds of FORMAT bits 8–13), set at completion only (ADR-015 §5.1), joins the header if E.4 (b)'s
+rule adopts it (slice A11.2, under the same runtime layout version); and the tag space's reissue of
+retired tags is decided per the owner's question 10: the budget's horizon measured and published as
+a known limit in 0.1 (`RuntimeDiagnostics tagBudget`, E.4 h), the census and the reissue built in
+M8.
+
+*Declared in slice M7.0 (2026-10-23; ADR-021 "Implementation notes (M7.0)"):* `objectId` is
+registered as an always-failing placeholder with its row in `corpus/PRIMITIVES.md`, built by
+WS-A11.1; no header bit changed. Runtime layout version 8 (ADR-005) touches no header.

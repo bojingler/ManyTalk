@@ -4554,3 +4554,23 @@ derived decision, `DerivedCancel` moved from `ChildRecord`) and `processes`, all
 `fun_in_attempt` slots of `collectionRun` and `reductionRun` (`mt_interp::families`), which stay
 `Staged`, so the effect gate refuses them first: inside an attempt every structured operation
 refuses as in M5. The rest is WS-F4.1's, WS-A10.2's and WS-X2.1's.
+
+## Amendment (ADR-021: F.7's `parallelCollect:`, the tag space, the unhandled report, A9.6, 2026-10-23)
+
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+2026-10-23, D37) amends this record: F.7's "the in-image compiler compiles packages with
+`parallelCollect:`" is built in `Recompiler` (ADR-021 B.5; WS-B6.3) — the methods of a package as
+the callbacks of one plain `parallelCollect:`, assembly and installation serial with the one writer
+—; G.3's open question 6, reissuing retired tags a full collection proves absent, is decided per the
+owner's question 10 (D37): the budget's horizon measured by `RuntimeDiagnostics tagBudget` (E.4 h)
+and published as a known limit in 0.1, the census in `Heap::collect` and the reissue built in M8; a
+callback's unhandled error under `manytalk serve` is reported to the `Transcript` service instead of
+standard error, so the Transcript tool shows it where the user is (D.5; the debugger stays M10's);
+A9.6's remedy — fresh subdivisions without the authority tables' global write lock, through
+worker-local batches of reserved subdivision records and tag credits — is decided by E.4 (f)'s rule
+(adopted when allocating callbacks reach 90 % of compute-only callbacks' speed-up on 15 workers with
+no row slower; A11.2). M4's quadratic footprint registration (ADR-020 Q.2, WS-F4.3's finding) is a
+defect fixed in A11.1 (E.4 e: registrations sorted per indexed object, O(log n)).
+
+*Declared in slice M7.0 (2026-10-23):* `tagBudget` as an always-failing placeholder with its row in
+`corpus/PRIMITIVES.md`, built by WS-A11.1; nothing else changed here.

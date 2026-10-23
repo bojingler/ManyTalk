@@ -1806,6 +1806,134 @@ change to the slices' briefs.
 included, a refactor that runs long falling back to `IdentityObject` for 0.1 with the value home
 noted. The design round's worktree was removed the same day.
 
+## Implementation notes (M7.0, integrator, 2026-10-23)
+
+Slice M7.0 (K "Slice M7.0, the vocabulary") on main 3c0e598, the commit every round-1 stream
+branches from. What landed, and where:
+
+- **The version (G.2).** `[workspace.package] version = "0.1.0"`; `manytalk version` and
+  `--version` print `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 8)` from
+  `mt_heap::FORMAT_VERSION`, `mt_bytecode::BYTECODE_VERSION` and
+  `mt_core::layout::RUNTIME_LAYOUT_VERSION`; `crates/manytalk/tests/cli.rs` asserts the line;
+  `docs/conformance.md`'s results-schema sample names `0.1.0`.
+- **Runtime layout version 8 (F.1; ADR-005 "runtime layout version 8").**
+  `mt_core::layout::RUNTIME_LAYOUT_VERSION = 8`; `class_object::CLASS_SIDE_DECLARATIONS` documents
+  the record as `{ name. form }` pairs and `class_object::FORM_VAR` names the `var` form; the
+  lowering writes one read-only two-slot Array per `var` name (`Lowerer::declarations_record`,
+  `mt-boot/src/lower.rs`), the record itself runtime-protected until `bootstrapSeal` retags it;
+  the interpreter reads the pairs through `runtime::declares_var` (`mt-interp/src/runtime.rs`) in
+  the class-side store path (`Interpreter::is_sealed_class_side_slot`) and in `bindingsSeal`;
+  `ImageView::var_declarations` reads the `var` names back, and `mt-boot/tests/image_round_trip.rs`
+  checks every entry's shape. Every entry is `{ name. #var }`, so nothing behaves differently; the
+  image format and bytecode versions stay 1 and 2.
+- **The placeholders.** Sixteen rows in `mt-interp/src/primitives/mod.rs` over `not_implemented`
+  (the Smalltalk fallback runs), each with its row in `corpus/PRIMITIVES.md` marked
+  **Placeholder** and its stream named: B.2's `compiledMethodAssemble` (reflective modification),
+  `methodBytecodes`, `methodLiterals`, `methodHeader`, `methodTemps`, `methodDisassemble`
+  (immutable read); C.3's `globalBinding` (immutable read), `globalRemove`, `classDefine`,
+  `classSeal`, `classBind`, `classUpdate` (reflective modification); D.3's `objectId` (immutable
+  read: an ID's reservation is unobservable but through the ID) and `ownerOf` (diagnostics);
+  E.1's `collectionStats` and E.4 (h)'s `tagBudget` (diagnostics). The table has 132 + 17 kernel
+  rows. `corpus_syntax.rs` exempts a placeholder row from its "every row is used" rule and refuses
+  a corpus method that declares one while the mark stands (the stream removes the mark with the
+  method) — a convention bullet in `PRIMITIVES.md` and `corpus/README.md` says so.
+- **`compilerCompile` (B.1), built.** `mt_boot::compile_method_into_image(heap, roots, values,
+  source, class, category, primitive_effects, keep_source)` beside `compile_doit_into_image`:
+  `class_context` of the class or metaclass object, `mt_syntax::parse_method`,
+  `mt_compiler::compile_method` under `#immutable`, `CodeLowerer::lower_method` with the category
+  and the source — the boot's own lowering, the image's binding objects as literals, Symbols
+  interned under the symbol lock. `Host::compile_method` (`mt-interp/src/traits.rs`, declining by
+  default) is implemented by `manytalk`'s host; the primitive `system::compiler_compile`
+  (reflective modification, so forbidden inside a transaction by the effect gate) validates a
+  String source, a class or metaclass scope and a Symbol or `nil` category, and signals
+  `CompilationError` with the compiler's message as `compilerEvaluate` does. The corpus method is
+  **`Compiler class >> compile: aString in: aBehavior classified: aSymbol`** (`System`), the
+  fallback body signalling `CompilationError` (`'cannot compile: ', aString printString`, so a
+  non-String source signals it too). The round trip, `crates/manytalk/tests/compile.rs`:
+  `recompiled_methods_equal_the_installed_ones` opens the built image, recompiles
+  `OrderedCollection >> addLast:` (an identity class), `SystemChange >> printOn:` (a value class),
+  `SystemChangeNotifier class >> notify:` (a class-side method over a class variable), `Iterable >>
+  detect:ifNone:` (a block with a non-local return), `Behavior >> basicNew` (a primitive),
+  `ValueEqualityTest >> testIdenticalFieldsUnequal` (a pragma) and `Compiler class >>
+  compile:in:classified:` itself, and compares a textual shape of the whole object graph — header,
+  bytecodes, temps, pragmas, source, category, every literal, nested blocks with their manifests;
+  classes, Symbols and binding objects by identity — with the installed method's, asserting the
+  method is not installed; `compile_in_classified_answers_an_uninstalled_method` drives the façade
+  through `manytalk run --eval` (an uninstalled method with its selector, class, category, arity
+  and source; a class-side method in the metaclass's scope; the compiler's message; the generic
+  error for a non-class scope; `TransactionEffectError` inside a transaction). `CompilerTest`
+  (`Kernel-Tests`, four tests) checks the same in SUnit.
+- **`SystemChange` (C.7).** The six kinds in the class comment and `kind`'s comment, `SystemChange
+  class >> kinds` (all eleven) and the constructor `kind:named:` for the changes that are not
+  method changes (`globalBound:` delegates to it); nothing publishes them.
+- **`ToolSession` (D.1, D.3, D.5, D.7).** `ToolSession class >> unavailableOperations` lists the
+  eighteen names (`code.save`, `code.removeMethod`, `code.classify`, `code.defineClass`,
+  `code.removeClass`, `code.definePackage`, `code.removePackage`, `code.export`, `code.subscribe`,
+  `code.unsubscribe`, `inspect.object`, `inspect.fields`, `inspect.elements`, `inspect.id`,
+  `inspect.release`, `diag.owner`, `diag.collections`, `server.cancelConnection`), which the
+  dispatch answers with the error tag `unavailable` and a text naming the operation;
+  `ToolSessionTest >> testM7OperationsAreUnavailableUntilTheirSlices` checks every name, and that
+  `diag.workers`, `lifecycle.actors` and `lifecycle.closeActor` stay `unknownOperation` (D37,
+  question 6).
+- **Amendments and pointers.** Dated amendment notes in ADR-001, -002, -004, -008, -009, -011,
+  -012, -013, -014, -015, -016, -017, -018, -019 and -020, ADR-005's version-8 implementation
+  notes and a note in ADR-006, each pointing here and, for questions 14 and 16, to D37;
+  `docs/development.md` (stream P's row, the `manytalk version` row), `docs/architecture.md`,
+  `docs/roadmap.md`, `CHANGELOG.md`, the ADR index. `README.md` is untouched, as K asks.
+
+**Decided conservatively, where K or B.1 left room:**
+
+1. `floatBits` is **not** registered: B.2 does not need it, and B.4's comparison of Float literals
+   has `Float >> ieeeEquals:` with `isNegativeZero` in the corpus (a Float literal is never a NaN).
+   WS-B6 adds the row with its method if the fixpoint's comparison wants bit patterns after all.
+2. `compile_method_into_image` compiles under the default temporaries policy `#immutable` (ADR-012
+   §6): the image carries no package policy until WS-B7.1 lowers the package records, and the
+   corpus has no `#classic` package, so every installed method recompiles equal.
+3. The record's pairs are read-only Arrays (tag 1) from their allocation; only the record carries
+   the sealed state, as F.1 says. `declares_var` treats an entry that is not a two-slot pointer
+   Array as declaring nothing, and any form but `var` as a constant binding, so a `local`, `dynamic`
+   or `once` entry WS-B7.1 writes is sealed by the store path without a further runtime change.
+4. `lifecycle.closeActor` is declared with neither `unavailable` nor a placeholder: it is part of
+   the `lifecycle.actors` feature D37 cut.
+5. `corpus_syntax.rs` learns the placeholder mark (a test of `mt-syntax`, outside K's file list),
+   the smallest change that lets a `PRIMITIVES.md` row exist without a corpus method, as K asks.
+6. `CompilerTest` (four SUnit tests) is added beyond the two tests K names, so that the corpus
+   verifies its own façade; the suite's count changes by exactly these and `ToolSessionTest`'s one.
+
+**Verification** (on 3c0e598's base, the slice's binaries in release): `scripts/check.sh` green.
+1271 SUnit tests, 1227 passing and 44 skipped, under each executor — the base's 1266 (1222, 44)
+plus the five tests above, every other outcome identical in the results files —; the
+fault-injection build passes all 1271 under each executor. `manytalk inspect` on the rebuilt image:
+layout version 8, 441 classes (440), 4289 methods (4280), 444 globals (443), 228 primitives in use
+(227), 441 of 441 class sides and 19 of 28 class variables sealed as before, 76 of 76 well-known
+classes, 3 idle actors; `manytalk verify` green. The round-trip test passes in debug and release
+and under `MANYTALK_GC_STRESS=7` (debug and release). The interleaving packages over reference
+seeds 1..100 under both executors: 152 of 152, identical per test against the base.
+
+**Costs** (a quiet machine, user plus system below 5 %; release builds of 3c0e598 and of the
+slice alternating, 5 runs each). The `Plain` loop of `plans/m5/bench` has medians of 3161, 3199
+and 3200 ms for the base against 3224, 3206 and 3212 ms for the slice over three passes (+2.0,
++0.2 and +0.4 %; the third pass with both binaries built at 64-byte function alignment): within
+noise. `tx_costs`' own `plain` section — a loop with `\\`, `size` and `>` beside the sends
+`bench.st` has — measures the slice's image 5–6 % slower (3634–3655 ms against 3439–3453 ms),
+and three cross runs locate it in the image's object placement, not in the code: the two binaries
+are equal over one image (the base's corpus lowered by each, −0.6 %), the base binary is equal
+over both corpora (−0.8 %), and the slice binary runs the base corpus's image 4.5 % faster than
+its own; the method cache indexes by the selector Symbol's address (`send::MethodCache::index`),
+so the record's pairs and the slice's new methods, which shift every later object of the image,
+move the loop's hot selectors across the cache's slots — M6.0's code-placement finding on the
+heap's side, which any corpus change can move again. `tx_costs`' `detection` rows on the class-side
+`var` fixtures: the slot read 342.0 and 338.5 ns per operation against the base's 336.0 and 337.0
+(within noise), and the slot **store 431.0 and 434.5 ns against 412.5 and 412.0 — about 19 ns
+(+4.5 %) dearer, measured twice**: a store into a sealed class side scans the declarations record
+for the slot's name (`Interpreter::is_sealed_class_side_slot`), and with F.1's shape every entry
+is an object of its own, so the scan is a chain of dependent loads where it read one flat Array;
+comparing the form by identity (`KnownSelectors::var_form`) rather than by bytes took back about 3
+ns. No kernel class declares a class-side `var` slot — only the fixtures of `Kernel-Tests` and the
+conformance packages, as `RESULTS.md` notes —, so no kernel path pays it; should the baseline mind,
+a per-metaclass cache of the `var` slots in the store path recovers it without changing the
+layout. The `var` class variable rows (bindings, not slots) are unchanged.
+
 ## Appendix A: the homes of the 42 direct subclasses of `Object` (F.7)
 
 Verified on f448f22. *Move*: **header** — a header change only (`#superclass : #IdentityObject`,

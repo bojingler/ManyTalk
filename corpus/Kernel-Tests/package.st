@@ -114,6 +114,9 @@ transaction-local grant). WS-D6.2 adds FamilyLitmusTest, R.4's family opacity in
 S gave to WS-T4 and no slice had written (ADR-020 C.3-C.5, E.1-E.3: a head and a candidate that
 read x, are held while the pair moves and re-execute before they could see x + y ~= 0, and
 families of four members checking the sum against two writers, unscripted, for the soak).
+Slice M7.0 adds CompilerTest: Compiler compile:in:classified: (ADR-021 B.1) answers a method
+installed nowhere, compiles class-side methods in the metaclass's scope, signals
+CompilationError and is refused inside a transaction.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

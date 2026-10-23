@@ -462,6 +462,43 @@ version, the layout byte of the flags, the corpus hash and the sizes and counts 
 methods add, `manytalk inspect` reports the kernel image as before (ADR-019 "Implementation notes
 (M5.0)").
 
+## Implementation notes (runtime layout version 8: M7 slice M7.0, 2026-10-23; ADR-021 amendment)
+
+`mt_core::layout::RUNTIME_LAYOUT_VERSION` is **8**; the bytecode version stays 2 and the image
+format version 1. ADR-021 F.1's class-side forms (`local`, `dynamic`, `once`; §4.9.1) change what
+the runtime reads from one slot, and ADR-021 B.1–B.2 add primitives over the compiled-code layout:
+
+- **The metaclass's declarations record** (`class_object::CLASS_SIDE_DECLARATIONS`, slot 5 of a
+  metaclass object; ADR-014) is an Array of **`{ name. form }` pairs** instead of the bare `var`
+  Symbols: each entry a read-only two-slot Array (tag 1) of the binding's name Symbol and its form
+  Symbol — `#var` (`class_object::FORM_VAR`), and `#local`, `#dynamic` or `#once` once WS-B7.1
+  lowers the forms (a form's initialisation rule lives in the facility the binding holds, not in
+  the record) —, the record itself runtime-protected (tag 0) until `Smalltalk bootstrapSeal` retags
+  it with the class side's sealed state, as before. `mt-boot`'s lowering writes the pairs
+  (`declarations_record`); `mt-interp`'s class-side store path
+  (`Interpreter::is_sealed_class_side_slot`) and `bindingsSeal` read them through
+  `runtime::declares_var` — a name is `var` when a pair names it with the form `var`, so a `local`,
+  `dynamic` or `once` entry is a constant binding to the store path —; `ImageView::var_declarations`
+  reads the `var` names back. Every entry the corpus declares is `{ name. #var }`, so nothing
+  behaves differently; no slot index, object size, well-known class or header bit changed.
+- **New primitives.** `compilerCompile` (ADR-021 B.1; `Compiler class >> compile:in:classified:`),
+  the method twin of `compilerEvaluate`: `mt_boot::compile_method_into_image` compiles a method's
+  source in a class's or metaclass's scope under `#immutable` and lowers it through the same
+  `CodeLowerer` as the boot with its category and source, installing nothing — built, with a
+  round-trip test (`crates/manytalk/tests/compile.rs`) that the result equals the installed method
+  slot by slot. The always-failing placeholders `compiledMethodAssemble` (a `MethodModel` lowered
+  into the eleven header slots of bytecode version 2 and the literal frame, re-verified by
+  `mt_bytecode::verify_method`) and the reflection rows `methodBytecodes`, `methodLiterals`,
+  `methodHeader`, `methodTemps` and `methodDisassemble` (B.2) are WS-B6.2's.
+- **`manytalk version` and `--version`** print `manytalk 0.1.0 (image format 1, bytecode 2,
+  runtime layout 8)` (ADR-021 G.2), the three format versions a user reporting a mismatch needs.
+
+The kernel image carries no new class. `manytalk verify` refuses an image of layout 7 and `manytalk
+build` rebuilds it. Apart from the version, the layout byte of the flags, the corpus hash, the pairs
+and the sizes and counts the new methods add (`Compiler class >> compile:in:classified:`,
+`SystemChange`'s and `ToolSession`'s constants, `CompilerTest`, one more primitive in use),
+`manytalk inspect` reports the kernel image as before (ADR-021 "Implementation notes (M7.0)").
+
 ## Consequences
 
 - The verifier makes "no store into an argument" and "every store is a barrier" structural

@@ -224,6 +224,36 @@ pub(crate) fn symbol_is(heap: &Heap, oop: Oop, name: &[u8]) -> bool {
     oop.is_reference() && heap.format(oop) == mt_core::Format::Bytes && heap.bytes(oop) == name
 }
 
+/// Whether the class side's declarations record `declarations` — the Array of `{ name. form }`
+/// pairs in `class_object::CLASS_SIDE_DECLARATIONS` of a metaclass (ADR-014 §2; ADR-021 F.1,
+/// runtime layout version 8) — declares the Symbol `name` with the form `var`: a pair whose
+/// first slot is `name` (Symbols are interned, so identity decides) and whose second slot is
+/// the Symbol [`class_object::FORM_VAR`] — `var_form`, the interned Symbol
+/// [`KnownSelectors::var_form`] compared by identity, or, when the image has no such Symbol
+/// (`Oop::NULL`), the Symbol's bytes. A `local`, `dynamic` or `once` entry, once WS-B7.1 writes
+/// one, is a constant binding holding its facility and answers `false`, as a name with no entry
+/// does; an entry that is not a two-slot pointer Array declares nothing. Plain loads
+/// ([`rt_slot`]): the record is runtime state, read by the class-side store path at every store
+/// into a sealed class side and by `bindingsSeal`; the name is compared before the form, so a
+/// store touches the pairs and nothing else.
+pub(crate) fn declares_var(heap: &Heap, declarations: Oop, name: Oop, var_form: Oop) -> bool {
+    (0..heap.len(declarations)).any(|i| {
+        rt_slot(heap, declarations, i).is_ok_and(|pair| {
+            pair.is_reference()
+                && heap.format(pair) == mt_core::Format::Pointers
+                && heap.len(pair) == 2
+                && rt_slot(heap, pair, 0).is_ok_and(|n| n == name)
+                && rt_slot(heap, pair, 1).is_ok_and(|form| {
+                    if var_form.is_null() {
+                        symbol_is(heap, form, class_object::FORM_VAR.as_bytes())
+                    } else {
+                        form == var_form
+                    }
+                })
+        })
+    })
+}
+
 /// The selectors the runtime sends itself, resolved once from the symbol table. A missing
 /// selector stays `Oop::NULL`; the paths that need it then fail with
 /// [`VmError::MissingSelector`].
@@ -245,6 +275,12 @@ pub struct KnownSelectors {
     pub new: Oop,
     /// `at:put:`
     pub at_put: Oop,
+    /// `var`, not a selector: the form Symbol of a mutable class-side binding in a metaclass's
+    /// declarations record (`class_object::FORM_VAR`; ADR-021 F.1, runtime layout version 8),
+    /// which the class-side store path compares by identity (`runtime::declares_var`).
+    /// `Oop::NULL` in an image that interned no `var` (no class declares one): the path then
+    /// compares bytes.
+    pub var_form: Oop,
 }
 
 impl KnownSelectors {
@@ -260,6 +296,7 @@ impl KnownSelectors {
             value1: find("value:"),
             new: find("new"),
             at_put: find("at:put:"),
+            var_form: find(class_object::FORM_VAR),
         }
     }
 
@@ -274,6 +311,7 @@ impl KnownSelectors {
             &mut self.value1,
             &mut self.new,
             &mut self.at_put,
+            &mut self.var_form,
         ] {
             visitor(s);
         }

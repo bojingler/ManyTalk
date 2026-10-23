@@ -157,6 +157,34 @@ run — its home region is the image-shared region, the same privilege that lets
 storage. Every global binding is sealed, the class names included, not only the `#globals`. Two
 builds stay byte-identical.
 
+## Amendment (ADR-021: phase 3 reached as a mechanism and an acceptance test, not as the build, 2026-10-23)
+
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+2026-10-23, D37) amends this record, **a departure recorded** (ADR-021 B.3; the owner's decision
+D37, question 14: the fixpoint only in 0.1): phase 3's "packages compiled and installed by the
+in-image compiler, in parallel" and "once the corpus contains the ManyTalk compiler (M7 fixpoint),
+`bootstrap` compiles and installs packages itself" are not how 0.1 builds its image. `manytalk
+build` keeps Rust lowering as phase 1 (about 20 ms, against seconds through the interpreter), runs
+the boot phase and saves; the in-image compiler (`Kernel-Compiler`, WS-B6) is **proven at the
+bootstrap fixpoint** — `manytalk verify --fixpoint`, every method recompiled in the image and
+compared slot by slot with the installed one (B.4), the methods of a package as the callbacks of
+one plain `parallelCollect:` (B.5, ADR-018 F.7) — and **used** by the browser's save and the
+new-version workflow through `PackageManager` (C.2, C.5); D2 ("in-image recompilation yields
+byte-identical bytecode, checked by `manytalk verify`") is met either way, and a `build
+--self-hosted` that recompiles and reinstalls the corpus before saving is deferred (a round-2 slice
+of WS-B6 if the owner asks later). The ManyTalk-native table's M7 row ("`Smalltalk bootstrap`
+compiles the corpus with the in-image compiler (fixpoint)") reads the same way; P7 is delivered by
+ADR-021 C.4–C.5 (the classifier and the new-version workflow); Decision 3's review items gain the
+two roots of `Object` (F.7: a class is a subclass of `IdentityObject` or `ValueObject`, never of
+`Object`; a class-side-only helper with a pure protocol is an abstract value class). The Rust
+compiler stays the stage-0 compiler for the kernel and the oracle of the fixpoint test, as this
+record keeps it.
+
+*Declared in slice M7.0 (2026-10-23; ADR-021 "Implementation notes (M7.0)"):* `compilerCompile`
+(B.1) compiles a method's source in a class's scope with the Rust compiler through the boot's own
+lowering and installs nothing — the method twin of `compilerEvaluate`, which the browser's save
+uses until WS-B6.3 switches `Compiler compile:in:classified:` to the in-image `MethodCompiler`.
+
 ## Consequences
 
 - `manytalk build` = lower → boot → save; `run` initialises nothing; `test` drives one process

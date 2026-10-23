@@ -236,11 +236,15 @@ mod tests {
         // passes a member's start and refuses anywhere else in an attempt; since WS-A10.2 (H.5,
         // H.7, O) `leaseReturn` and `leaseTemporaryFootprints` too — a member's deferred return,
         // footprints over the transaction's own leases —, so no row is `Staged` any more.
+        // ADR-021 (slice M7.0): seventeen rows join the kernel table in their categories' classes
+        // — `compilerCompile` built, and the placeholders of B.2, C.3, D.3, E.1 and E.4 (h):
+        // seven reflective modifications (forbidden), seven immutable reads (transactional) and
+        // three diagnostics.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 227);
+        assert_eq!(entries.len(), 244);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -248,9 +252,9 @@ mod tests {
         assert_eq!(
             classes,
             BTreeMap::from([
-                ("diagnostic", 21),
-                ("forbidden", 66),
-                ("transactional", 140),
+                ("diagnostic", 24),
+                ("forbidden", 73),
+                ("transactional", 147),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries

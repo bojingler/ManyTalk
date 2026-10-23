@@ -1,5 +1,7 @@
 //! Lowering compiled code into a *loaded* image at run time: the `compilerEvaluate` path of
-//! the interpreter's host (`manytalk run --eval`, `Compiler evaluate:`).
+//! the interpreter's host (`manytalk run --eval`, `Compiler evaluate:`) and, since slice M7.0,
+//! its method twin `compilerCompile` (`Compiler compile:in:classified:`, ADR-021 B.1;
+//! [`compile_method_into_image`]).
 //!
 //! [`LiveHeap`] is the [`ImageBuilder`] over a heap restored from an image. It uses the same
 //! [`CodeLowerer`] as the boot, so a method compiled at run time has exactly the layout of a
@@ -31,7 +33,7 @@ use mt_bytecode::EffectCategory;
 use mt_compiler::boundaries::{
     BoundaryContext, BoundaryKind, BoundarySpec, BoundaryTable, ReceiverKind, doit_warnings,
 };
-use mt_compiler::{ClassContext, ClassVariable, GlobalNames, compile_doit};
+use mt_compiler::{ClassContext, ClassVariable, GlobalNames, compile_doit, compile_method};
 use mt_core::layout::{
     class_object, global_binding, method_dictionary, special_objects, symbol_table,
 };
@@ -772,6 +774,86 @@ pub fn compile_doit_into_image(
     live.oop(handle).map_err(|e| LiveError::Lower(e.into()))
 }
 
+/// Compiles `source` as a method of the class or metaclass object `class` and lowers it into
+/// the image, installing it nowhere: the `CompiledMethod` object is answered, rooted nowhere —
+/// the caller roots it at once. The method twin of [`compile_doit_into_image`] (ADR-021 B.1,
+/// slice M7.0: the `compilerCompile` primitive behind `Compiler compile:in:classified:`), so a
+/// method compiled at run time has exactly the layout `manytalk build` gives one: the same
+/// [`CodeLowerer`], the image's own binding objects as `Global` and `ClassVariable` literals (a
+/// name bound nowhere is a compile error, "undeclared"), Symbols interned under the heap's
+/// symbol lock, the Rust verifier's acceptance (`mt_compiler` verifies every method it
+/// produces). Installation stays `Behavior >> addSelector:withMethod:` (§28.3).
+///
+/// The source is parsed as a method (`pattern body`) and compiled in the class's scope
+/// ([`class_context`]: the instance variables of the chain, the class variables with their
+/// declaring classes, the class side for a metaclass) under the default temporaries policy,
+/// `#immutable` (ADR-012 §6): the image carries no package policy until WS-B7.1 lowers the
+/// package records, and the corpus has no `#classic` package, so this is the policy `build`
+/// compiled every installed method under. Globals are the image's globals table;
+/// `primitive_effects` is the runtime's primitive table (for `<primitive:>` pragmas).
+/// `category` is interned into `CATEGORY` (`None` stores `nil`, as a doit's); the source is
+/// kept in `SOURCE` when `keep_source` is set. A parse or compile error is
+/// [`LiveError::Compile`] with the compiler's own message and position; a `class` that is not
+/// a class or metaclass object is [`LiveError::Layout`].
+#[allow(clippy::too_many_arguments)]
+pub fn compile_method_into_image(
+    heap: &mut Heap,
+    roots: &mut dyn Roots,
+    values: &Values,
+    source: &str,
+    class: Oop,
+    category: Option<&str>,
+    primitive_effects: &BTreeMap<String, EffectCategory>,
+    keep_source: bool,
+) -> Result<Oop, LiveError> {
+    let (context, classes, known_oops, globals) = {
+        let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
+        // `class_context` refuses anything but a class or metaclass object (`LiveError::Layout`).
+        let context = class_context(&view, class)?;
+        let classes = code_classes(&view)?;
+        let known = (
+            view.nil(),
+            view.special(special_objects::TRUE),
+            view.special(special_objects::FALSE),
+        );
+        (context, classes, known, view.global_names())
+    };
+    let mut scope = GlobalNames::new(globals);
+    for (name, effect) in primitive_effects {
+        scope.declare_primitive(name.clone(), *effect);
+    }
+    let position = |span: mt_syntax::Span| span.line_column(source);
+    let node = mt_syntax::parse_method(source).map_err(|e| {
+        let (line, column) = position(e.span);
+        LiveError::Compile {
+            message: e.message,
+            line,
+            column,
+        }
+    })?;
+    let method = compile_method(&node, &context, &scope).map_err(|e| {
+        let (line, column) = position(e.span);
+        LiveError::Compile {
+            message: e.message,
+            line,
+            column,
+        }
+    })?;
+    let mut live = LiveHeap::new(heap, roots, values).map_err(|e| LiveError::Lower(e.into()))?;
+    let known = WellKnownObjects {
+        nil: live.handle(known_oops.0),
+        true_object: live.handle(known_oops.1),
+        false_object: live.handle(known_oops.2),
+    };
+    let owner = live.handle(class);
+    let mut bindings = LiveBindings;
+    let handle = {
+        let mut code = CodeLowerer::new(&mut live, &mut bindings, classes, known);
+        code.lower_method(&method, owner, keep_source.then_some(source), category)?
+    };
+    live.oop(handle).map_err(|e| LiveError::Lower(e.into()))
+}
+
 /// One boundary-capture warning of a doit (slice A13): its position in the source and the
 /// text of [`mt_compiler::boundaries::BoundaryWarning::message`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -907,7 +989,8 @@ pub fn doit_warnings_in_image(
 /// **sealed** when the
 /// definition completes (ADR-014 §1): the metaclass's declarations record
 /// (`class_object::CLASS_SIDE_DECLARATIONS`) is an empty read-only Array — a run-time value
-/// class declares no class-side variables and has no class-side `initialize`. Answers the class
+/// class declares no class-side variables and has no class-side `initialize`, so the record has
+/// no `{ name. form }` pair (runtime layout version 8, ADR-021 F.1). Answers the class
 /// object; **the name is not bound** — the corpus façade decides about `Smalltalk` (§1.10).
 /// Nothing is created when the declaration is rejected.
 ///

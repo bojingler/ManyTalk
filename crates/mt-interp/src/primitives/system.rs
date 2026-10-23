@@ -12,7 +12,9 @@ use mt_process::{FaultCompletion, Marker, Process, WaitReason};
 
 use super::{PrimCall, PrimResult, fault, int_arg};
 use crate::placeholders::global_names;
-use crate::runtime::{rt_binding_value, rt_int, rt_set_slot, rt_slot, small, special};
+use crate::runtime::{
+    declares_var, rt_binding_value, rt_int, rt_set_slot, rt_slot, small, special,
+};
 use crate::send::activate_method;
 use crate::traits::{CompileRequest, NullHost};
 use crate::transactions::Mode;
@@ -271,11 +273,13 @@ fn class_side_declarations(
 /// definition (`mt_boot::define_value_class`).
 ///
 /// - A class: every class-variable binding of the class whose name its declarations record
-///   does not list (`var`) becomes read-only (tag 1), so the access barrier refuses ordinary
-///   and reflective stores with `ImmutableError` and reads stay plain loads; then the record
-///   itself becomes read-only, which the class-side store path reads as "class-side instance
-///   variables not declared `var` are constants" (`Interpreter::is_sealed_class_side_slot`).
-///   A metaclass without a record gets an empty one first.
+///   does not list with the form `var` — the record holds `{ name. form }` pairs since runtime
+///   layout version 8 (ADR-021 F.1; `runtime::declares_var`) — becomes read-only (tag 1), so
+///   the access barrier refuses ordinary and reflective stores with `ImmutableError` and reads
+///   stay plain loads; then the record itself becomes read-only, which the class-side store
+///   path reads as "class-side instance variables not declared `var` are constants"
+///   (`Interpreter::is_sealed_class_side_slot`). A metaclass without a record gets an empty one
+///   first.
 /// - The system dictionary (`Smalltalk`): every global binding becomes read-only — the
 ///   `#globals` of the manifests, the class names and every other boot-time global; rebinding
 ///   one is `Smalltalk at:put:`.
@@ -339,8 +343,7 @@ pub fn bindings_seal(
         for i in 0..stop.len(bindings) {
             let binding = rt_slot(&stop, bindings, i)?;
             let key = rt_slot(&stop, binding, global_binding::KEY)?;
-            let declared_var = (0..stop.len(declarations))
-                .any(|j| rt_slot(&stop, declarations, j).is_ok_and(|name| name == key));
+            let declared_var = declares_var(&stop, declarations, key, interp.selectors.var_form);
             if !declared_var {
                 stop.set_tag(binding, Tag::IMMUTABLE);
             }
@@ -582,6 +585,63 @@ pub fn compiler_evaluate(
     process.stack.push(receiver);
     activate_method(interp, heap, process, method, 0, Marker::None)?;
     Ok(PrimResult::Pushed)
+}
+
+/// `Compiler class >> compile: aString in: aBehavior classified: aSymbol` (ADR-021 B.1, slice
+/// M7.0): the method twin of [`compiler_evaluate`]. The host compiles the String as a method in
+/// the scope of `aBehavior` — a class or a metaclass object — and lowers it into the image with
+/// `aSymbol` (or `nil`) as its category and its source kept, installing nothing
+/// (`Host::compile_method`, `mt_boot::compile_method_into_image`); the verified `CompiledMethod`
+/// is answered, and `Behavior >> addSelector:withMethod:` installs it (§28.3). A syntax, scope
+/// or policy error signals `CompilationError` with the compiler's own message, as `evaluate:`
+/// does. Fails into the method body — which signals the generic `CompilationError` — for a
+/// source that is not a String, a scope that is neither a class nor a metaclass object, a
+/// category that is neither a Symbol nor `nil`, and a host without a compiler. Reflective
+/// modification, forbidden in a transaction (§28.3): the effect gate signals
+/// `TransactionEffectError` before the primitive runs, and the primitive fails if reached.
+pub fn compiler_compile(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let source = call.arg(process, 0);
+    let scope = call.arg(process, 1);
+    let category = call.arg(process, 2);
+    if !interp.is_instance_of_well_known(heap, source, well_known_classes::STRING)
+        || process.txn.is_some()
+    {
+        return Ok(PrimResult::Fail);
+    }
+    let is_behavior = interp.is_class_object(heap, scope)
+        || interp.is_instance_of_well_known(heap, scope, well_known_classes::METACLASS);
+    if !is_behavior {
+        return Ok(PrimResult::Fail);
+    }
+    let category = if category == interp.nil {
+        None
+    } else if interp.is_instance_of_well_known(heap, category, well_known_classes::SYMBOL) {
+        Some(String::from_utf8_lossy(heap.bytes(category)).into_owned())
+    } else {
+        return Ok(PrimResult::Fail);
+    };
+    let bytes = match string_arg(interp, heap, process, source) {
+        Ok(b) => b,
+        Err(f) => return Ok(fault(interp, heap, process, call, f)),
+    };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let compiled = with_host(interp, heap, process, |host, heap, roots| {
+        host.compile_method(heap, roots, &text, scope, category.as_deref())
+    });
+    match compiled {
+        Ok(method) => Ok(PrimResult::Return(method)),
+        // The compiler's own message names the line, column, problem and fix, as `evaluate:`'s
+        // does (ADR-012's merge note).
+        Err(crate::traits::HostError::Compilation(message)) => {
+            interp.signal_from_primitive(heap, process, call, "CompilationError", &message)
+        }
+        Err(_) => Ok(PrimResult::Fail),
+    }
 }
 
 /// `Compiler class >> warningsFor:` / `warningsFor:for:` (slice A13): the boundary-capture

@@ -62,7 +62,16 @@ use crate::Format;
 /// binding's stays `Unlocked(0)` and is never read) —, the layouts [`transaction_failure`] and
 /// [`shared_region`] are new, and the well-known classes 73–75 are `TransactionFailure`,
 /// `AccessSuspended` and `SharedRegion` (appended, so no other moves).
-pub const RUNTIME_LAYOUT_VERSION: u16 = 7;
+///
+/// 8 since slice M7.0, the vocabulary of the first outcome (ADR-021 F.1, G.2; ADR-005 notes
+/// "runtime layout version 8"): the metaclass's declarations record
+/// ([`class_object::CLASS_SIDE_DECLARATIONS`]) holds `{ name. form }` pairs — each entry a
+/// read-only two-slot Array of a class-side binding's name Symbol and its form Symbol (`#var`;
+/// `#local`, `#dynamic` and `#once` once WS-B7.1 lowers the forms of §4.9.1) — instead of the
+/// bare Symbols of the `var` names. Every entry the lowering writes in M7.0 is `{ name. #var }`,
+/// so nothing behaves differently; no slot index, object size, well-known class or header bit
+/// changed, and the image format (1) and bytecode (2) versions are unchanged.
+pub const RUNTIME_LAYOUT_VERSION: u16 = 8;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
@@ -375,18 +384,27 @@ pub mod class_object {
     /// [`CLASS_SIDE_DECLARATIONS`]): class variables belong to the class.
     pub const CLASS_VARIABLES: usize = 5;
     /// For a **metaclass** object, slot [`CLASS_VARIABLES`] holds the **class-side
-    /// declarations** of its sole instance (ADR-014): an Array of the Symbols of the class
-    /// variables and class-side instance variables that class declares `var` (every one of
-    /// them under the package policy `#classVariables : #classic`), possibly empty. The Array
-    /// carries the class side's **sealed state** in its H1 tag: runtime-protected (tag 0) until
-    /// the class side is sealed, read-only (tag 1) afterwards — sealing retags it together with
-    /// every class-variable binding not declared `var`, and the interpreter's class-side store
-    /// path refuses a store into a class-side instance variable that is not declared `var` once
-    /// it is read-only. `nil` means no `var` declarations and an unsealed class side (a
-    /// metaclass built by hand, or by an image of runtime layout version 2 before ADR-014). No
-    /// slot index, object size or header bit changed: H0 bits 6–7 stay reserved for the
-    /// transaction and Level 0 barriers (ADR-001).
+    /// declarations** of its sole instance (ADR-014; ADR-021 F.1, runtime layout version 8): an
+    /// Array of `{ name. form }` pairs, possibly empty — one read-only two-slot Array per class
+    /// variable or class-side instance variable the class declares with a form, its name Symbol
+    /// first and its form Symbol second: `#var` (ADR-014 §2; every class-side variable under the
+    /// package policy `#classVariables : #classic`), and `#local`, `#dynamic` or `#once` for the
+    /// forms of §4.9.1 once WS-B7.1 lowers them (a form's initialisation rule lives in the
+    /// facility the binding holds, not here). A binding with no entry is a constant. Until
+    /// layout version 7 the record was an Array of the bare `var` Symbols. The Array carries the
+    /// class side's **sealed state** in its H1 tag: runtime-protected (tag 0) until the class
+    /// side is sealed, read-only (tag 1) afterwards — sealing retags it together with every
+    /// class-variable binding not declared `var`, and the interpreter's class-side store path
+    /// refuses a store into a class-side instance variable that is not declared `var` once it is
+    /// read-only. `nil` means no declarations and an unsealed class side (a metaclass built by
+    /// hand, or by an image of runtime layout version 2 before ADR-014). No slot index, object
+    /// size or header bit changed: H0 bits 6–7 stay reserved for the transaction and Level 0
+    /// barriers (ADR-001).
     pub const CLASS_SIDE_DECLARATIONS: usize = CLASS_VARIABLES;
+    /// The form Symbol of a `var` entry of the declarations record (ADR-014 §2; ADR-021 F.1):
+    /// a mutable class-side binding, a shared cell that sealing leaves alone. The forms
+    /// `local`, `dynamic` and `once` of §4.9.1 join it with WS-B7.1's lowering.
+    pub const FORM_VAR: &str = "var";
     /// Symbol: the category, or `nil`.
     pub const CATEGORY: usize = 6;
     /// String: the class comment, or `nil`.
@@ -1892,7 +1910,7 @@ mod tests {
         // fallback, WS-T2.0), which starts Unlocked(0); a TransactionFailure is the exception
         // prefix, then its five fields; a SharedRegion is four runtime-protected slots; the
         // well-known classes 73-75 follow ScopeStateError.
-        assert_eq!(RUNTIME_LAYOUT_VERSION, 7);
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 7) };
         assert_eq!(well_known_classes::COUNT, 76);
         assert_eq!(
             well_known_classes::TRANSACTION_FAILURE,
@@ -1944,6 +1962,20 @@ mod tests {
             ],
             shared_region::SLOT_COUNT,
         );
+    }
+
+    #[test]
+    fn layout_version_8_pairs_the_declarations_record() {
+        // ADR-021 F.1 (slice M7.0): the metaclass's declarations record holds `{ name. form }`
+        // pairs in the slot the `var` Symbols occupied; nothing else moved — the class object
+        // keeps its sixteen slots and the well-known classes their 76 positions.
+        assert_eq!(RUNTIME_LAYOUT_VERSION, 8);
+        assert_eq!(
+            class_object::CLASS_SIDE_DECLARATIONS,
+            class_object::CLASS_VARIABLES
+        );
+        assert_eq!(class_object::SLOT_COUNT, 16);
+        assert_eq!(well_known_classes::COUNT, 76);
     }
 
     #[test]

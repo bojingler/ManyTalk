@@ -111,7 +111,9 @@ into an image and `manytalk verify` proves the image matches them.
   `--fix` rewrites it.
 - Primitives are `<primitive: #symbolicName>` pragmas with a Smalltalk fallback body; every
   name is documented in `PRIMITIVES.md`, which the test `crates/mt-syntax/tests/corpus_syntax.rs`
-  cross-checks together with the syntax of every method.
+  cross-checks together with the syntax of every method. A row marked **Placeholder** (slice
+  M7.0, ADR-021) is registered as the always-failing primitive and has no corpus method yet: the
+  stream that builds it adds the method and removes the mark.
 - Conformance tests are SUnit `test*` methods carrying `<conforms: 'F-34.3-047'>` pragmas
   (docs/conformance.md).
 - The corpus is not an import of a standard library (ADR-009 Decision 3): class concepts are

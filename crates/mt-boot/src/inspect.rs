@@ -356,13 +356,23 @@ impl<'h> ImageView<'h> {
         (declarations != self.nil() && self.has_slots(declarations)).then_some(declarations)
     }
 
-    /// The class-side variables a class declares `var` (ADR-014 §2), as text.
+    /// The class-side variables a class declares `var` (ADR-014 §2), as text: the names of the
+    /// record's `{ name. form }` pairs whose form is `#var` (runtime layout version 8, ADR-021
+    /// F.1; an entry of another form, or one that is not a pair, is not a `var`).
     pub fn var_declarations(&self, class: Oop) -> Vec<String> {
         self.class_side_declarations(class)
-            .map(|names| {
-                self.slots(names)
+            .map(|record| {
+                self.slots(record)
                     .into_iter()
-                    .filter_map(|n| self.text(n))
+                    .filter_map(|pair| {
+                        let pair = self.slots(pair);
+                        let [name, form] = pair.as_slice() else {
+                            return None;
+                        };
+                        (self.text(*form).as_deref() == Some(class_object::FORM_VAR))
+                            .then(|| self.text(*name))
+                            .flatten()
+                    })
                     .collect()
             })
             .unwrap_or_default()

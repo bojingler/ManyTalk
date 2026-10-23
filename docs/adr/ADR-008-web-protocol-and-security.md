@@ -645,3 +645,31 @@ operations, and its answers gain fields:
   workspace. Before WS-F4.2 every member is the head, so a live candidate's marking is left to M6's
   final browser checks.
 
+
+## Amendment (ADR-021: the editing half, the inspector, the inspectors completed, 2026-10-23)
+
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+2026-10-23, D37) amends this record: the **editing half** of the browser is built — the `code.*`
+operations `code.save`, `code.removeMethod`, `code.classify`, `code.defineClass`,
+`code.removeClass`, `code.definePackage`, `code.removePackage`, `code.export`, `code.subscribe` and
+`code.unsubscribe` with the event `code.changed` (ADR-021 D.1, C.7), every one through the
+`PackageManager` actor (C.1), every refusal before effect (D.2), method saves through §28.3's path
+and class-header edits classified per §28.6.1 (C.4) with the new-version workflow (C.5) —;
+`<mt-inspector>` with `inspect.object`, `inspect.fields`, `inspect.elements` (without paging, D37
+question 6), `inspect.id` (the numeric ID on request only, §2.5) and `inspect.release`, and the
+diagnostic `diag.owner` (D.3); `diag.collections` and `server.cancelConnection` (D.5, D.7); the
+editor a `<textarea>` (D.4; D37 question 1) and **no `<mt-debugger>`** in 0.1 — the error-report
+viewer instead: the logical stack of a failed evaluation and callbacks' unhandled reports in the
+Transcript under `serve` (D.5; D37 question 2) —; `manytalk serve --open` and `--sources-dir`, the
+opt-in grant of one directory under which the image rewrites the Tonel files of the packages it
+loaded or defined through `mt-net`'s `fileWrite` (D.6, G.4; D37 question 9); the security model
+unchanged (D.8). `diag.workers`, `lifecycle.actors` and `lifecycle.closeActor` are cut from 0.1 to a
+0.1.x release (D37, question 6).
+
+*Declared in slice M7.0 (2026-10-23; ADR-021 "Implementation notes (M7.0)"):* `ToolSession`
+dispatches the eighteen new operation names to the error tag `unavailable` (`ToolSession class >>
+unavailableOperations`), so a page or a test that calls one early gets `unavailable` rather than
+`unknownOperation`; `ToolSessionTest >> testM7OperationsAreUnavailableUntilTheirSlices` checks it,
+and that the cut names stay `unknownOperation`. `Compiler compile:in:classified:` over the new
+primitive `compilerCompile` (B.1) is what WS-E8.1's save compiles through, so the editing half
+depends on M7.0 alone. Nothing of `web/` changed.

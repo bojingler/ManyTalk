@@ -1,7 +1,7 @@
 "I am one code modification as SystemChangeNotifier publishes it (ADR-014 §5; ADR-017 J): an immutable value of Symbols and an Integer, so I cross into every subscriber — an actor or a SharedQueue — and stay reference-free (ADR-016 §2).
 
-- kind: #methodAdded, #methodChanged (a method replaced under its selector), #methodRemoved, #classDeclared (a value class declared at run time, ValueClass named:...) or #globalBound (Smalltalk at:put:, ADR-014 §3);
-- className: the name of the class whose method dictionary or definition changed — for a class-side method the name of its instance side — or, for #globalBound, the global's name;
+- kind: #methodAdded, #methodChanged (a method replaced under its selector), #methodRemoved, #classDeclared (a value class declared at run time, ValueClass named:...) or #globalBound (Smalltalk at:put:, ADR-014 §3); and, since slice M7.0, the kinds of M7's code-modification path (ADR-021 C.7), each published by the slice that builds its change: #classDefined (a class defined at run time through PackageManager, C.3; WS-C8.2), #classChanged (an ordinary header change in place — comment, category, package, an added class-side variable —, C.4; WS-C8.2), #classVersioned (a new version of a class, C.5: className the name, epoch the epoch after the rebind; WS-C8.2), #classRemoved (Smalltalk removeKey:, C.6; WS-C8.2), #packageDefined and #packageRemoved (the manager's registry, C.6; WS-C8.1) — SystemChange kinds lists all eleven. Nothing publishes the six new kinds in slice M7.0 itself; every subscriber keeps receiving the five existing kinds unchanged, and the browser subscribes to all of them through code.subscribe (WS-E8.1);
+- className: the name of the class whose method dictionary or definition changed — for a class-side method the name of its instance side — or, for #globalBound, the global's name, for a package kind the package's name;
 - side: #instance or #class for a method change, nil otherwise;
 - selector: the method's selector, nil otherwise;
 - epoch: the code-modification epoch of §28.3 (RuntimeDiagnostics codeModificationEpoch) read just after the change succeeded — the changes one process makes carry increasing epochs.
@@ -37,7 +37,24 @@ SystemChange class >> kind: aKind behavior: aBehavior selector: aSelectorOrNil [
 { #category : #'instance creation' }
 SystemChange class >> globalBound: aSymbol [
 	"Smalltalk at: aSymbol put: ... rebound or created the global aSymbol; the epoch is read now."
-	^ self kind: #globalBound className: aSymbol side: nil selector: nil epoch: RuntimeDiagnostics codeModificationEpoch
+	^ self kind: #globalBound named: aSymbol
+]
+
+{ #category : #'instance creation' }
+SystemChange class >> kind: aKind named: aSymbol [
+	"A change of the whole class, global or package aSymbol names (no side, no selector): one of
+	the kinds that are not method changes — #globalBound, #classDeclared, and M7's #classDefined,
+	#classChanged, #classVersioned, #classRemoved, #packageDefined and #packageRemoved (ADR-021
+	C.7). The epoch is read now, so build the change after the modification succeeded."
+	^ self kind: aKind className: aSymbol side: nil selector: nil epoch: RuntimeDiagnostics codeModificationEpoch
+]
+
+{ #category : #constants }
+SystemChange class >> kinds [
+	"Every kind a change may carry (the vocabulary of ADR-014 §5 and ADR-021 C.7): the three
+	method kinds, #classDeclared and #globalBound, and the six kinds of M7's code-modification
+	path, which their slices publish (see the class comment)."
+	^ #(#methodAdded #methodChanged #methodRemoved #classDeclared #globalBound #classDefined #classChanged #classVersioned #classRemoved #packageDefined #packageRemoved)
 ]
 
 { #category : #initialization }
@@ -51,7 +68,9 @@ SystemChange >> setKind: aKind className: aName side: aSide selector: aSelector 
 
 { #category : #accessing }
 SystemChange >> kind [
-	"#methodAdded, #methodChanged, #methodRemoved, #classDeclared or #globalBound."
+	"One of SystemChange kinds: #methodAdded, #methodChanged, #methodRemoved, #classDeclared or
+	#globalBound, or one of M7's #classDefined, #classChanged, #classVersioned, #classRemoved,
+	#packageDefined and #packageRemoved (ADR-021 C.7)."
 	^ kind
 ]
 

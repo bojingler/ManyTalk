@@ -8,6 +8,22 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice M7.0 (2026-10-23), M7's vocabulary (ADR-021 K "Slice M7.0"), with nothing that behaves
+  differently: the workspace version `0.1.0`, `manytalk version` and `--version` printing
+  `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 8)` (G.2); runtime layout version 8
+  — the metaclass's declarations record as `{ name. form }` pairs, every entry `{ name. #var }`
+  (F.1; images rebuild) —; the primitive `compilerCompile` behind `Compiler compile: aString in:
+  aBehavior classified: aSymbol`, the method twin of `evaluate:`, which compiles a method in a
+  class's scope through the boot's own lowering and installs nothing, equal slot by slot to what
+  `build` installed (B.1; the browser's save compiles through it from WS-E8.1); the sixteen
+  always-failing placeholders of B.2, C.3, D.3, E.1 and E.4 (h) with their `PRIMITIVES.md` rows
+  (`compiledMethodAssemble`, `methodBytecodes`, `methodLiterals`, `methodHeader`, `methodTemps`,
+  `methodDisassemble`, `globalBinding`, `globalRemove`, `classDefine`, `classSeal`, `classBind`,
+  `classUpdate`, `objectId`, `ownerOf`, `collectionStats`, `tagBudget`); `SystemChange`'s six new
+  kinds (C.7), published by nothing yet; `ToolSession`'s eighteen new operation names answering
+  `unavailable` until their slices (D.1, D.3, D.5, D.7; `diag.workers` and `lifecycle.actors`
+  cut by D37); the amendments ADR-021 lists for ADR-001 to ADR-020; `CompilerTest` and one
+  `ToolSessionTest` test.
 - ADR-021, M7's design round (Proposed, 2026-10-23): what ManyTalk 0.1 for macOS contains and leaves
   out — the reference language (stages 1–6, Level 0 disabled) with a staged-conformance statement
   whose refusals are tested; the in-image compiler at the bootstrap fixpoint (`manytalk verify
