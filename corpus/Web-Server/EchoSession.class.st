@@ -1,7 +1,7 @@
 "A WebSocket session for the HttpServer tests: each step receives one message, records its text and answers it prefixed with 'echo: '; the session is done when the connection closes. It shows the session protocol a ConnectionTask expects from the object the session class answers for a connection (HttpRequestHandler >> sessionClass:): run (serve until the connection ends), step (handle one message, false once done), listener: (the listener actor's reference, which an echo session ignores) and close."
 Class {
 	#name : #EchoSession,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'connection', 'received' ],
 	#category : 'Web-Server'
 }

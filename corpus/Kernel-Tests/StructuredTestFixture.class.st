@@ -5,7 +5,7 @@ value may cross to the child is inherited from the snapshot its scope or collect
 is left out and its default shows (§6.2, §10.4, §11.3)."
 Class {
 	#name : #StructuredTestFixture,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#classVars : [ 'Binding' ],
 	#category : 'Kernel-Tests'
 }

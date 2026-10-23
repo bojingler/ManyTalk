@@ -1,7 +1,8 @@
 "Lowercase hexadecimal text for byte arrays: digests in tests and the session token."
 Class {
 	#name : #Hex,
-	#superclass : #Object,
+	#superclass : #ValueObject,
+	#kind : #abstract,
 	#category : 'Web-Server'
 }
 

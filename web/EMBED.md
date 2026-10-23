@@ -32,7 +32,10 @@ to the method, `contentTypeFor:` to the media type, `fileNameFor:` to the file u
 (for `--assets-dir`, below) and `paths` lists every path served; a path outside the table is a
 404, so there is no path traversal. Adding an asset means adding a row to `ROUTES` in
 `embed.py` and re-running it. Every other class in the corpus is hand-written;
-`WebAssets.class.st` is the only generated source and must not be edited.
+`WebAssets.class.st` is the only generated source and must not be edited. The header the
+script's template writes declares `#superclass : #ValueObject, #kind : #abstract`: `WebAssets` is
+class-side only and pure, an abstract value class under the two-roots rule (ADR-021 F.7, slice
+C8.0; `corpus/README.md` "Conventions").
 
 ## Serving from disk: `manytalk serve --assets-dir web/`
 

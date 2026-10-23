@@ -1,7 +1,7 @@
 "Fixture of TranscriptServiceTest and SystemChangeNotifierTest (ADR-014 §5, ADR-017 J): an actor behaviour subscribed to a system service. It records what the service publishes — transcriptOutput: aString, systemChanged: aSystemChange — into a SharedReference given as its spawn arguments, cell 1 the count and the cells after it the entries, so a test reads from outside the actor what reached it."
 Class {
 	#name : #ServiceSubscriberFixture,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'log' ],
 	#category : 'Kernel-Tests'
 }

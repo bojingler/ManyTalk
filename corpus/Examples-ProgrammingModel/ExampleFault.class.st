@@ -7,7 +7,8 @@ example asserts the refusal itself. A class-side method: a child calls it withou
 test case, which is process-owned and crosses no boundary (ADR-018 B.4)."
 Class {
 	#name : #ExampleFault,
-	#superclass : #Object,
+	#superclass : #ValueObject,
+	#kind : #abstract,
 	#category : 'Examples-ProgrammingModel'
 }
 

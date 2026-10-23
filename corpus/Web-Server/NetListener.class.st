@@ -1,7 +1,7 @@
 "A listening TCP socket on 127.0.0.1, identified by the small integer handle mt-net hands out. The address is fixed by ADR-008: the primitive binds loopback only, and no primitive exists in the image for binding anything else. accept answers a NetSocket per connection. Every primitive is described in PRIMITIVES.md; a failed primitive falls through to the method body, which signals NetError."
 Class {
 	#name : #NetListener,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'handle', 'port' ],
 	#category : 'Web-Server'
 }

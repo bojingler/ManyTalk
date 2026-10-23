@@ -136,6 +136,15 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
   code-modification epoch and is refused inside a transaction); mutable system state belongs to
   a service, an actor from M3, reached through a sealed reference. Unconverted classic code
   declares `#classVariables : #classic` in `package.st` or is converted with `manytalk convert`.
+- The two roots of `Object` (Foundation §1; ADR-021 F.7): a class is a subclass of
+  `IdentityObject` or `ValueObject`, never of `Object`; a class-side-only helper with a pure
+  protocol is an abstract value class (`#superclass : #ValueObject, #kind : #abstract`), one whose
+  protocol is external effects or mutation of its arguments an identity class, and an immutable
+  object compared by content a value class (`#kind : #value`, `#fields`, factories over `basicNew`
+  and `complete`, no `=`, `hash` or `new` of its own). `Conformance-Execution.ObjectBranchesTest`
+  (row `R-1-01`) asserts in the image that `Object subclasses` is exactly the two roots; the boot
+  planner refuses a third root from WS-B7.1 on, and the D27 boundary-capture warning of `manytalk
+  lint` applies to every identity class, which is what the rule buys.
 - The compiler enforces the temporaries rule (ADR-012), the corpus passes plans with `under:`
   only (ADR-013; `manytalk lint` reports a keyword-per-facet selector), and the boot phase seals
   class-side state and global bindings (ADR-014).

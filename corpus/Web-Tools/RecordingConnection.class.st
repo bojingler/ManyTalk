@@ -1,7 +1,7 @@
 "A stand-in for WebSocketConnection in ToolSession tests: it hands out the queued incoming texts one by one as text frames, reports the connection closed when they run out, always has input waiting (hasInput:, the next text or the end), and records every text sent."
 Class {
 	#name : #RecordingConnection,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'incoming', 'sent', 'open' ],
 	#category : 'Web-Tools'
 }

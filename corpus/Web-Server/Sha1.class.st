@@ -1,7 +1,7 @@
 "The SHA-1 message digest of RFC 3174 (FIPS 180-1) over a ByteArray, answering the 20-byte digest as a ByteArray. Every intermediate value is kept below 2^32 by masking before shifting, so the arithmetic never needs large integers. The WebSocket handshake (RFC 6455 section 4.2.2) is its only use in the image; it is not a general cryptographic facility."
 Class {
 	#name : #Sha1,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'h0', 'h1', 'h2', 'h3', 'h4' ],
 	#category : 'Web-Server'
 }

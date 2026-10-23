@@ -1,8 +1,11 @@
-"One frame of RFC 6455 section 5.2: the FIN bit, the opcode, the unmasked payload and, for frames that were or will be masked, the 4-byte masking key. readFrom:timeout: decodes a frame from anything that answers next:timeout: (a NetSocket or a MemorySocket); encode answers the frame bytes, masked when a key is present (clients mask, the server never does). 64-bit lengths are decoded, but a frame longer than maxPayloadSize is refused before its payload is read."
+"One frame of RFC 6455 section 5.2: the FIN bit, the opcode, the unmasked payload and, for frames that were or will be masked, the 4-byte masking key. readFrom:timeout: decodes a frame from anything that answers next:timeout: (a NetSocket or a MemorySocket); encode answers the frame bytes, masked when a key is present (clients mask, the server never does). 64-bit lengths are decoded, but a frame longer than maxPayloadSize is refused before its payload is read.
+
+I am a value (spec §1.2, §1.7; ADR-021 F.7, slice C8.0) of four fields — fin (a Boolean), opcode (an Integer), payload (a ByteArray, unmasked) and maskingKey (a 4-byte ByteArray, or nil for an unmasked frame) — all of them values, so a completed frame is reference-free (ADR-016 §2) and crosses boundaries as data: a decoded frame may be answered from a future or handed to another task as it is. Two frames with the same fields are = and ==, and hash alike, answered from my descriptor (§1.7.4: no =, hash or new of my own). Construction follows §1.3 and §1.9: every frame comes from one factory, fin:opcode:payload:maskingKey:, which obtains construction storage with basicNew, sets the four fields with one setter and sends complete — the other instance-creation methods, readFrom:timeout: and maskedWith: (a new frame, not a mutation) go through it. The accessors, the testing methods and encode are ordinary methods over the completed fields."
 Class {
 	#name : #WebSocketFrame,
-	#superclass : #Object,
-	#instVars : [ 'fin', 'opcode', 'payload', 'maskingKey' ],
+	#superclass : #ValueObject,
+	#kind : #value,
+	#fields : [ #fin, #opcode, #payload, #maskingKey ],
 	#category : 'Web-Server'
 }
 
@@ -43,8 +46,15 @@ WebSocketFrame class >> maxPayloadSize [
 ]
 
 { #category : #'instance creation' }
+WebSocketFrame class >> fin: aBoolean opcode: anInteger payload: aByteArray maskingKey: aKeyOrNil [
+	"The one factory (§1.3): construction storage, the setter, then completion by the runtime; the completed frame is answered."
+	^ self basicNew setFin: aBoolean opcode: anInteger payload: aByteArray maskingKey: aKeyOrNil; complete
+]
+
+{ #category : #'instance creation' }
 WebSocketFrame class >> fin: aBoolean opcode: anInteger payload: aByteArray [
-	^ self basicNew setFin: aBoolean opcode: anInteger payload: aByteArray maskingKey: nil
+	"An unmasked frame."
+	^ self fin: aBoolean opcode: anInteger payload: aByteArray maskingKey: nil
 ]
 
 { #category : #'instance creation' }
@@ -108,7 +118,7 @@ WebSocketFrame class >> readFrom: aSource timeout: milliseconds [
 	key := masked ifTrue: [ aSource next: 4 timeout: milliseconds ] ifFalse: [ nil ].
 	payload := length = 0 ifTrue: [ #[] ] ifFalse: [ aSource next: length timeout: milliseconds ].
 	masked ifTrue: [ payload := self mask: payload with: key ].
-	^ self basicNew setFin: fin opcode: opcode payload: payload maskingKey: key
+	^ self fin: fin opcode: opcode payload: payload maskingKey: key
 ]
 
 { #category : #masking }
@@ -123,6 +133,7 @@ WebSocketFrame class >> mask: aByteArray with: aKey [
 
 { #category : #initialization }
 WebSocketFrame >> setFin: aBoolean opcode: anInteger payload: aByteArray maskingKey: aKeyOrNil [
+	"Initialise construction storage (§1.3); only the factory sends me, before complete."
 	fin := aBoolean.
 	opcode := anInteger.
 	payload := aByteArray.
@@ -211,8 +222,8 @@ WebSocketFrame >> isPong [
 
 { #category : #converting }
 WebSocketFrame >> maskedWith: aKey [
-	"A copy that encodes masked with the 4-byte key, as a client would send it."
-	^ self class basicNew setFin: fin opcode: opcode payload: payload maskingKey: aKey
+	"The frame with the same FIN bit, opcode and payload that encodes masked with the 4-byte key, as a client would send it: a new value, the receiver being immutable."
+	^ self class fin: fin opcode: opcode payload: payload maskingKey: aKey
 ]
 
 { #category : #converting }

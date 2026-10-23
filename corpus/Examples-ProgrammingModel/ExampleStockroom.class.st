@@ -6,7 +6,7 @@ block made of the working collection: the collection itself, a read-only copy, o
 describes it. Class-side methods only."
 Class {
 	#name : #ExampleStockroom,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#category : 'Examples-ProgrammingModel'
 }
 
