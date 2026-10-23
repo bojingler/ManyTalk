@@ -383,7 +383,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     ),
     // ADR-021's reflection row declared by slice M7.0 as an always-failing placeholder: the
     // lazy numeric object ID of §2.1 (D.3; ADR-001's side table), built by WS-A11.1.
-    entry("objectId", E::ImmutableRead, not_implemented),
+    // ADR-021 D.3 (slice WS-A11.1): the lazy ID observed, reserved on first observation (§2.5).
+    entry("objectId", E::ImmutableRead, system::object_id),
     // Values
     // Inside an attempt only the attempt's own construction storage completes (ADR-019 C.11).
     entry(
@@ -791,15 +792,30 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // Smalltalk fallback runs) and built by WS-A11.1: class definition at run time and the
     // binding primitives of C.3, the owner diagnostic of D.3, the collection counters of E.1
     // and the tag budget of E.4 (h).
-    entry("globalBinding", E::ImmutableRead, not_implemented),
-    entry("globalRemove", E::ReflectiveModification, not_implemented),
-    entry("classDefine", E::ReflectiveModification, not_implemented),
-    entry("classSeal", E::ReflectiveModification, not_implemented),
-    entry("classBind", E::ReflectiveModification, not_implemented),
-    entry("classUpdate", E::ReflectiveModification, not_implemented),
-    entry("ownerOf", E::Diagnostics, not_implemented),
-    entry("collectionStats", E::Diagnostics, not_implemented),
-    entry("tagBudget", E::Diagnostics, not_implemented),
+    // ADR-021 C.3, C.8 (slice WS-A11.1): the class-definition primitives, each a reflective
+    // modification the effect gate refuses inside a transaction; `globalBinding` an immutable
+    // read. The inspectors' and the baseline's diagnostics (D.3, E.1, E.4 h) beside them.
+    entry("globalBinding", E::ImmutableRead, system::global_binding),
+    entry(
+        "globalRemove",
+        E::ReflectiveModification,
+        system::global_remove,
+    ),
+    entry(
+        "classDefine",
+        E::ReflectiveModification,
+        system::class_define,
+    ),
+    entry("classSeal", E::ReflectiveModification, system::class_seal),
+    entry("classBind", E::ReflectiveModification, system::class_bind),
+    entry(
+        "classUpdate",
+        E::ReflectiveModification,
+        system::class_update,
+    ),
+    entry("ownerOf", E::Diagnostics, system::owner_of),
+    entry("collectionStats", E::Diagnostics, system::collection_stats),
+    entry("tagBudget", E::Diagnostics, system::tag_budget),
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
     entry("clockMonotonicMillis", E::External, system::host_operation),
     entry("clockSleepMillis", E::Suspension, system::clock_sleep),

@@ -160,12 +160,20 @@ pub enum NativeKind {
         depth: u32,
     },
     /// `behaviorMethodDictionary`: filling `dictionary` with `at:put:` sends, one per step,
-    /// `cursor` entries done.
+    /// `cursor` of `count` entries done, each read from `snapshot` — the consistent copy of the
+    /// method dictionary the primitive took before its first send (ADR-021 L.12, slice A11.1:
+    /// the published dictionary is read once, never again between the sends, during which an
+    /// installer may change it).
     BuildDictionary {
         /// The dictionary under construction (`Oop::NULL` until `new` answered).
         dictionary: Oop,
+        /// The runtime Array of `2 × count` slots holding the selectors and methods pairwise
+        /// (`snapshot[2i]` the selector, `snapshot[2i + 1]` its method).
+        snapshot: Oop,
         /// Entries already stored.
         cursor: u32,
+        /// Entries in the snapshot.
+        count: u32,
     },
     /// A parked send (ADR-011 B.2): pushed over the receiver and arguments of a primitive that
     /// answered `Park`. Stepping it runs the safepoint (cancellation requested while waiting is
@@ -524,7 +532,14 @@ impl NativeKind {
             NativeKind::HandlerSearch { exception, .. }
             | NativeKind::HandlerRun { exception, .. } => visitor(exception),
             NativeKind::UnwindContinue(pending) => pending.trace(visitor),
-            NativeKind::BuildDictionary { dictionary, .. } => visitor(dictionary),
+            NativeKind::BuildDictionary {
+                dictionary,
+                snapshot,
+                ..
+            } => {
+                visitor(dictionary);
+                visitor(snapshot);
+            }
             NativeKind::Resend {
                 selector,
                 lookup_class,

@@ -1,22 +1,28 @@
 //! Globals, the transcript, the compiler and the host operations (`corpus/PRIMITIVES.md`
-//! "System"; `corpus/Web-Server/PRIMITIVES.md`).
+//! "System"; `corpus/Web-Server/PRIMITIVES.md`); since slice WS-A11.1 the class-definition
+//! primitives of ADR-021 C.3 (`classDefine`, `classSeal`, `classBind`, `classUpdate`,
+//! `globalBinding`, `globalRemove`) and the inspectors' and baseline's rows (`objectId`,
+//! `ownerOf`, `collectionStats`, `tagBudget`; D.3, E.1, E.4 h).
 
 use mt_authority::{AccessFault, Denied, read_bytes};
 use mt_core::layout::{
-    IMAGE_SHARED_TAG, class_object, global_binding, globals_table, special_objects,
-    well_known_classes,
+    IMAGE_SHARED_TAG, association_object, class_object, global_binding, globals_table,
+    special_objects, well_known_classes,
 };
-use mt_core::{Format, Oop, Pid, Tag};
-use mt_heap::{AllocRequest, Heap, Roots};
+use mt_core::{Branch, Format, Oop, Pid, Tag};
+use mt_heap::{AllocRequest, Heap, Roots, WorldStop};
 use mt_process::{FaultCompletion, Marker, Process, WaitReason};
 
 use super::{PrimCall, PrimResult, fault, int_arg};
 use crate::placeholders::global_names;
 use crate::runtime::{
-    declares_var, rt_binding_value, rt_int, rt_set_slot, rt_slot, small, special,
+    declares_var, rt_binding_value, rt_int, rt_set_slot, rt_slot, small, special, symbol_is,
 };
 use crate::send::activate_method;
-use crate::traits::{CompileRequest, NullHost};
+use crate::traits::{
+    BindingForm, ClassDefinitionSpec, ClassSideBinding, CompileRequest, DefinedKind, DefinedShape,
+    EscapeSchemaSpec, ExportProjectionSpec, NullHost, SchemaDefault,
+};
 use crate::transactions::Mode;
 use crate::{Interpreter, VmError};
 
@@ -121,52 +127,19 @@ pub fn global_at_put(
     // The code-modification boundary (§28.3, ADR-015 H7): the binding and larger tables are
     // allocated first, then the table is re-read and changed with the world stopped, so no worker
     // reads a global half rebound or a table half shifted; preparation made stale by another
-    // worker's change meanwhile is done again.
+    // worker's change meanwhile is done again. `classBind` shares the two halves
+    // (`prepare_global_binding`, `insert_global_under_stop`; ADR-021 C.3, slice WS-A11.1).
     loop {
         let mark = interp.scratch.len();
+        interp.scratch.push(call.arg(process, 0));
+        interp.scratch.push(call.arg(process, 1));
         if global_index(interp, heap, call.arg(process, 0))?.is_none() {
-            let array_class = interp.require_class(well_known_classes::ARRAY)?;
-            let binding = interp.alloc(
-                heap,
-                process,
-                AllocRequest::pointers(array_class, global_binding::SLOT_COUNT)
-                    .with_tag(Tag(IMAGE_SHARED_TAG)),
-            )?;
-            rt_set_slot(heap, binding, global_binding::KEY, call.arg(process, 0))?;
-            rt_set_slot(heap, binding, global_binding::VALUE, call.arg(process, 1))?;
-            // The inline orec of the binding's VALUE starts `Unlocked(0)` (layout version 7;
-            // ADR-019 A.2): a sealed binding's is never read.
-            rt_set_slot(
-                heap,
-                binding,
-                global_binding::OREC,
-                small(global_binding::OREC_UNLOCKED_ZERO),
-            )?;
-            // A global created at run time is sealed when bound (ADR-014 §3).
-            heap.set_tag(binding, Tag::IMMUTABLE);
-            interp.scratch.push(binding);
-            let globals = special(heap, interp, special_objects::GLOBALS)?;
-            let size = rt_int(heap, globals, globals_table::SIZE)? as usize;
-            if size >= heap.len(rt_slot(heap, globals, globals_table::KEYS)?) {
-                for slot in [globals_table::KEYS, globals_table::BINDINGS] {
-                    let globals = special(heap, interp, special_objects::GLOBALS)?;
-                    let array = rt_slot(heap, globals, slot)?;
-                    let class = heap.class_index(array);
-                    let tag = heap.tag(array);
-                    let larger = interp.alloc(
-                        heap,
-                        process,
-                        AllocRequest::pointers(class, (size * 2).max(8)).with_tag(tag),
-                    )?;
-                    interp.scratch.push(larger);
-                }
-            }
+            prepare_global_binding(interp, heap, process, mark, mark + 1)?;
         }
         let mut stop = interp.stop_world(heap, process);
         let (key, value) = (call.arg(process, 0), call.arg(process, 1));
         let globals = special(&stop, interp, special_objects::GLOBALS)?;
-        let mut keys = rt_slot(&stop, globals, globals_table::KEYS)?;
-        let mut bindings = rt_slot(&stop, globals, globals_table::BINDINGS)?;
+        let bindings = rt_slot(&stop, globals, globals_table::BINDINGS)?;
         if let Some(i) = global_index(interp, &stop, key)? {
             let binding = rt_slot(&stop, bindings, i)?;
             rebind(&mut stop, binding, value);
@@ -175,59 +148,130 @@ pub fn global_at_put(
             interp.scratch.truncate(mark);
             return Ok(PrimResult::Return(value));
         }
-        if interp.scratch.len() == mark {
+        if interp.scratch.len() == mark + 2 {
             // Another worker removed the binding meanwhile: prepare one.
             drop(stop);
+            interp.scratch.truncate(mark);
             continue;
         }
-        let binding = interp.scratch[mark];
-        let size = rt_int(&stop, globals, globals_table::SIZE)? as usize;
-        if size >= stop.len(keys) {
-            let prepared = (interp.scratch.len() == mark + 3)
-                .then(|| (interp.scratch[mark + 1], interp.scratch[mark + 2]))
-                .filter(|(k, _)| stop.len(*k) > size);
-            let Some((larger_keys, larger_bindings)) = prepared else {
-                drop(stop);
-                interp.scratch.truncate(mark);
-                continue;
-            };
-            for i in 0..size {
-                let (k, b) = (rt_slot(&stop, keys, i)?, rt_slot(&stop, bindings, i)?);
-                rt_set_slot(&mut stop, larger_keys, i, k)?;
-                rt_set_slot(&mut stop, larger_bindings, i, b)?;
-            }
-            rt_set_slot(&mut stop, globals, globals_table::KEYS, larger_keys)?;
-            rt_set_slot(&mut stop, globals, globals_table::BINDINGS, larger_bindings)?;
-            (keys, bindings) = (larger_keys, larger_bindings);
+        let binding = interp.scratch[mark + 2];
+        let larger = (interp.scratch.len() == mark + 5)
+            .then(|| (interp.scratch[mark + 3], interp.scratch[mark + 4]));
+        if !insert_global_under_stop(interp, &mut stop, globals, key, binding, larger)? {
+            drop(stop);
+            interp.scratch.truncate(mark);
+            continue;
         }
-        // The builder leaves KEYS sorted by byte order; keep it that way.
-        let name = crate::runtime::rt_bytes(&stop, key)?.to_vec();
-        let mut at = size;
-        for i in 0..size {
-            let k = rt_slot(&stop, keys, i)?;
-            if crate::runtime::rt_bytes(&stop, k)? > name.as_slice() {
-                at = i;
-                break;
-            }
-        }
-        for i in (at..size).rev() {
-            let (k, b) = (rt_slot(&stop, keys, i)?, rt_slot(&stop, bindings, i)?);
-            rt_set_slot(&mut stop, keys, i + 1, k)?;
-            rt_set_slot(&mut stop, bindings, i + 1, b)?;
-        }
-        rt_set_slot(&mut stop, keys, at, key)?;
-        rt_set_slot(&mut stop, bindings, at, binding)?;
-        rt_set_slot(
-            &mut stop,
-            globals,
-            globals_table::SIZE,
-            small(size as i64 + 1),
-        )?;
         interp.bump_code_epoch();
         drop(stop);
         interp.scratch.truncate(mark);
         return Ok(PrimResult::Return(call.arg(process, 1)));
     }
+}
+
+/// The preparation of a new global binding, outside the stop (`globalAtPut`'s first half, shared
+/// with `classBind`): a fresh **sealed** binding `[key, value, Unlocked(0)]` in the image-shared
+/// region (a global created at run time is sealed when bound, ADR-014 §3; the inline orec of its
+/// VALUE starts `Unlocked(0)`, layout version 7, ADR-019 A.2) and, when the globals table is
+/// full, larger KEYS and BINDINGS arrays — pushed onto the scratch holder: one entry, or three.
+/// `key` and `value` are read from the scratch slots given, since every allocation is a GC point.
+fn prepare_global_binding(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    key_slot: usize,
+    value_slot: usize,
+) -> Result<(), VmError> {
+    let array_class = interp.require_class(well_known_classes::ARRAY)?;
+    let binding = interp.alloc(
+        heap,
+        process,
+        AllocRequest::pointers(array_class, global_binding::SLOT_COUNT)
+            .with_tag(Tag(IMAGE_SHARED_TAG)),
+    )?;
+    rt_set_slot(heap, binding, global_binding::KEY, interp.scratch[key_slot])?;
+    rt_set_slot(
+        heap,
+        binding,
+        global_binding::VALUE,
+        interp.scratch[value_slot],
+    )?;
+    rt_set_slot(
+        heap,
+        binding,
+        global_binding::OREC,
+        small(global_binding::OREC_UNLOCKED_ZERO),
+    )?;
+    heap.set_tag(binding, Tag::IMMUTABLE);
+    interp.scratch.push(binding);
+    let globals = special(heap, interp, special_objects::GLOBALS)?;
+    let size = rt_int(heap, globals, globals_table::SIZE)? as usize;
+    if size >= heap.len(rt_slot(heap, globals, globals_table::KEYS)?) {
+        for slot in [globals_table::KEYS, globals_table::BINDINGS] {
+            let globals = special(heap, interp, special_objects::GLOBALS)?;
+            let array = rt_slot(heap, globals, slot)?;
+            let class = heap.class_index(array);
+            let tag = heap.tag(array);
+            let larger = interp.alloc(
+                heap,
+                process,
+                AllocRequest::pointers(class, (size * 2).max(8)).with_tag(tag),
+            )?;
+            interp.scratch.push(larger);
+        }
+    }
+    Ok(())
+}
+
+/// The insertion of a prepared `binding` for `key` into the globals table, with the world
+/// stopped (`globalAtPut`'s second half, shared with `classBind`): a full table moves into the
+/// `larger` KEYS and BINDINGS arrays when they were prepared and still fit — `false` otherwise,
+/// and nothing changed: the caller prepares again —; the entry goes in at its sorted place (the
+/// builder leaves KEYS sorted by byte order) and the size grows. The caller advances the epoch.
+fn insert_global_under_stop(
+    interp: &Interpreter,
+    stop: &mut WorldStop<'_>,
+    globals: Oop,
+    key: Oop,
+    binding: Oop,
+    larger: Option<(Oop, Oop)>,
+) -> Result<bool, VmError> {
+    let mut keys = rt_slot(stop, globals, globals_table::KEYS)?;
+    let mut bindings = rt_slot(stop, globals, globals_table::BINDINGS)?;
+    let size = rt_int(stop, globals, globals_table::SIZE)? as usize;
+    if size >= stop.len(keys) {
+        let Some((larger_keys, larger_bindings)) = larger.filter(|(k, _)| stop.len(*k) > size)
+        else {
+            return Ok(false);
+        };
+        for i in 0..size {
+            let (k, b) = (rt_slot(stop, keys, i)?, rt_slot(stop, bindings, i)?);
+            rt_set_slot(stop, larger_keys, i, k)?;
+            rt_set_slot(stop, larger_bindings, i, b)?;
+        }
+        rt_set_slot(stop, globals, globals_table::KEYS, larger_keys)?;
+        rt_set_slot(stop, globals, globals_table::BINDINGS, larger_bindings)?;
+        (keys, bindings) = (larger_keys, larger_bindings);
+    }
+    let name = crate::runtime::rt_bytes(stop, key)?.to_vec();
+    let mut at = size;
+    for i in 0..size {
+        let k = rt_slot(stop, keys, i)?;
+        if crate::runtime::rt_bytes(stop, k)? > name.as_slice() {
+            at = i;
+            break;
+        }
+    }
+    for i in (at..size).rev() {
+        let (k, b) = (rt_slot(stop, keys, i)?, rt_slot(stop, bindings, i)?);
+        rt_set_slot(stop, keys, i + 1, k)?;
+        rt_set_slot(stop, bindings, i + 1, b)?;
+    }
+    rt_set_slot(stop, keys, at, key)?;
+    rt_set_slot(stop, bindings, at, binding)?;
+    rt_set_slot(stop, globals, globals_table::SIZE, small(size as i64 + 1))?;
+    let _ = interp;
+    Ok(true)
 }
 
 /// The code-modification store into a global binding (ADR-014 §3): the value is written
@@ -325,34 +369,49 @@ pub fn bindings_seal(
         )?;
         interp.scratch.push(fresh);
     }
-    let stop = interp.stop_world(heap, process);
+    let mut stop = interp.stop_world(heap, process);
     let class = call.receiver(process);
-    let metaclass = interp.class_of(&stop, class)?;
-    let declarations = match interp.scratch.get(mark).copied() {
+    let fresh = interp.scratch.get(mark).copied();
+    seal_class_side(interp, &mut stop, class, fresh)?;
+    drop(stop);
+    interp.scratch.truncate(mark);
+    Ok(PrimResult::Return(call.receiver(process)))
+}
+
+/// Seals the class side of `class` with the world stopped (ADR-014 §1; `bindingsSeal`'s
+/// mechanism, shared with `classSeal`, ADR-021 C.3): every class-variable binding whose name the
+/// declarations record does not list with the form `var` becomes read-only (tag 1), then the
+/// record itself. `fresh` is the empty record prepared for a metaclass without one.
+fn seal_class_side(
+    interp: &Interpreter,
+    stop: &mut WorldStop<'_>,
+    class: Oop,
+    fresh: Option<Oop>,
+) -> Result<(), VmError> {
+    let metaclass = interp.class_of(stop, class)?;
+    let declarations = match fresh {
         Some(fresh) => {
             stop.set_slot(metaclass, class_object::CLASS_SIDE_DECLARATIONS, fresh);
             fresh
         }
-        None => rt_slot(&stop, metaclass, class_object::CLASS_SIDE_DECLARATIONS)?,
+        None => rt_slot(stop, metaclass, class_object::CLASS_SIDE_DECLARATIONS)?,
     };
-    let bindings = rt_slot(&stop, class, class_object::CLASS_VARIABLES)?;
+    let bindings = rt_slot(stop, class, class_object::CLASS_VARIABLES)?;
     if bindings.is_reference()
         && bindings != interp.nil
         && stop.format(bindings) == Format::Pointers
     {
         for i in 0..stop.len(bindings) {
-            let binding = rt_slot(&stop, bindings, i)?;
-            let key = rt_slot(&stop, binding, global_binding::KEY)?;
-            let declared_var = declares_var(&stop, declarations, key, interp.selectors.var_form);
+            let binding = rt_slot(stop, bindings, i)?;
+            let key = rt_slot(stop, binding, global_binding::KEY)?;
+            let declared_var = declares_var(stop, declarations, key, interp.selectors.var_form);
             if !declared_var {
                 stop.set_tag(binding, Tag::IMMUTABLE);
             }
         }
     }
     stop.set_tag(declarations, Tag::IMMUTABLE);
-    drop(stop);
-    interp.scratch.truncate(mark);
-    Ok(PrimResult::Return(call.receiver(process)))
+    Ok(())
 }
 
 /// `RuntimeDiagnostics class >> codeModificationEpoch` and `isSealed:` (§31 diagnostics;
@@ -887,4 +946,1841 @@ pub fn clock_sleep(
     }
     let deadline = interp.sched.deadline_in(millis as u64);
     Ok(PrimResult::Park(WaitReason::Sleep(deadline)))
+}
+
+// ======================================================================================
+// The class-definition primitives (ADR-021 C.3, C.8; §28.3, §1.7.1, §1.8, §4.9.1; slice
+// WS-A11.1), every one reflective modification and refused inside a transaction by the
+// effect gate (ADR-019 H.1) before it runs; `globalBinding` is an immutable read.
+// ======================================================================================
+
+/// How deep `classDefine` and `classUpdate` authorize the read of their argument graph
+/// (`authorize_reads`): the Array of pairs, the pairs, their values (Arrays, Symbols, Strings),
+/// the declarations and schema entries inside those, and their elements.
+const DEFINITION_DEPTH: usize = 8;
+
+/// Where a class-side facility `classDefine` allocates goes (ADR-021 C.8, alternative (a′)).
+enum FacilityTarget {
+    /// The `VALUE` of the class-variable binding of that name.
+    ClassVariable(String),
+    /// The class object's slot of its `index`-th own class-side instance variable.
+    ClassSideSlot(usize),
+}
+
+/// A class-side binding with a form `classDefine` or `classUpdate` serves: its target, the
+/// form, and the facility's rule (or a binding's initial value for `classUpdate`), which is
+/// `nil` when the declaration gave none.
+struct Facility {
+    target: FacilityTarget,
+    form: BindingForm,
+    rule: Oop,
+}
+
+/// A parsed `ClassDefinition` argument: the spec the host lowers and the facilities the
+/// primitive allocates afterwards (C.8).
+struct ParsedDefinition {
+    spec: ClassDefinitionSpec,
+    facilities: Vec<Facility>,
+}
+
+/// A parsed `ClassUpdate` argument (ADR-021 C.3, `classUpdate`).
+struct ParsedUpdate {
+    /// `Some` when the update sets the comment (to a String, or to `nil`).
+    comment: Option<Oop>,
+    category: Option<Option<String>>,
+    package: Option<Option<String>>,
+    /// The class variables added, each with its form and its initial value or rule.
+    additions: Vec<Facility>,
+}
+
+/// The text of a Symbol or String argument element.
+fn text_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<String> {
+    (is_symbol(interp, heap, oop)
+        || interp.is_instance_of_well_known(heap, oop, well_known_classes::STRING))
+    .then(|| String::from_utf8_lossy(heap.bytes(oop)).into_owned())
+}
+
+/// Whether `oop` is an `Array`.
+fn is_array(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
+    interp.is_instance_of_well_known(heap, oop, well_known_classes::ARRAY)
+}
+
+/// The elements of an Array argument element.
+fn elements(interp: &Interpreter, heap: &Heap, oop: Oop, what: &str) -> Result<Vec<Oop>, String> {
+    if !is_array(interp, heap, oop) {
+        return Err(format!("{what} is not an Array"));
+    }
+    Ok((0..heap.len(oop)).map(|i| heap.slot(oop, i)).collect())
+}
+
+/// The `(key, value)` pairs of an argument: an Array of `key -> value` Associations or of
+/// two-slot Arrays `{ key. value }`, the keys Symbols. `nil` is no pairs.
+fn pairs_of(
+    interp: &Interpreter,
+    heap: &Heap,
+    oop: Oop,
+    what: &str,
+) -> Result<Vec<(String, Oop)>, String> {
+    if oop == interp.nil {
+        return Ok(Vec::new());
+    }
+    let association = interp.global_class(heap, global_names::ASSOCIATION);
+    let mut pairs = Vec::new();
+    for entry in elements(interp, heap, oop, what)? {
+        let (key, value) = if entry.is_reference()
+            && association.is_some_and(|a| heap.class_index_of(entry) == Some(a))
+            && heap.len(entry) >= association_object::SLOT_COUNT
+        {
+            (
+                heap.slot(entry, association_object::KEY),
+                heap.slot(entry, association_object::VALUE),
+            )
+        } else if is_array(interp, heap, entry) && heap.len(entry) == 2 {
+            (heap.slot(entry, 0), heap.slot(entry, 1))
+        } else {
+            return Err(format!(
+                "{what}: every entry is a key -> value Association or a {{ key. value }} pair"
+            ));
+        };
+        let Some(key) = text_of(interp, heap, key).filter(|_| is_symbol(interp, heap, key)) else {
+            return Err(format!("{what}: a key is not a Symbol"));
+        };
+        pairs.push((key, value));
+    }
+    Ok(pairs)
+}
+
+/// The names of an Array of Symbols or Strings (`#instVars`, `#fields`, `#equalityKey`).
+fn names_of(
+    interp: &Interpreter,
+    heap: &Heap,
+    oop: Oop,
+    what: &str,
+) -> Result<Vec<String>, String> {
+    if oop == interp.nil {
+        return Ok(Vec::new());
+    }
+    elements(interp, heap, oop, what)?
+        .into_iter()
+        .map(|e| text_of(interp, heap, e).ok_or_else(|| format!("{what}: a name is not a Symbol")))
+        .collect()
+}
+
+/// One class-side declaration of `#classVars` or `#classInstVars`: a name (a Symbol or a String,
+/// a form marker before it as in a header, `'local Cache'`), or an Array `{ name. form }` or
+/// `{ name. form. rule }` with `form` one of `#var #local #dynamic #once` or `nil` (a constant)
+/// and `rule` the facility's literal rule (ADR-021 F.1: `ProcessLocal default: rule`,
+/// `DynamicBinding default: rule`; `nil` when absent).
+fn declaration_of(
+    interp: &Interpreter,
+    heap: &Heap,
+    oop: Oop,
+    what: &str,
+) -> Result<(String, BindingForm, Oop), String> {
+    if let Some(text) = text_of(interp, heap, oop) {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        return match words.as_slice() {
+            [name] => Ok((name.to_string(), BindingForm::Constant, interp.nil)),
+            [marker, name] => match BindingForm::from_marker(marker) {
+                Some(form) => Ok((name.to_string(), form, interp.nil)),
+                None => Err(format!(
+                    "{what}: {marker:?} is not a form marker (var, local, dynamic or once; §4.9.1)"
+                )),
+            },
+            _ => Err(format!(
+                "{what}: {text:?} is not a declaration (a name, or a form marker and a name)"
+            )),
+        };
+    }
+    let parts = elements(interp, heap, oop, what)?;
+    let (name, form, rule) = match parts.as_slice() {
+        [name, form] => (*name, *form, interp.nil),
+        [name, form, rule] => (*name, *form, *rule),
+        _ => {
+            return Err(format!(
+                "{what}: a declaration is a name, {{ name. form }} or {{ name. form. rule }}"
+            ));
+        }
+    };
+    let Some(name) = text_of(interp, heap, name) else {
+        return Err(format!("{what}: a declared name is not a Symbol"));
+    };
+    let form = if form == interp.nil {
+        BindingForm::Constant
+    } else {
+        match text_of(interp, heap, form).filter(|_| is_symbol(interp, heap, form)) {
+            Some(word) if word == "constant" => BindingForm::Constant,
+            Some(word) => BindingForm::from_marker(&word).ok_or_else(|| {
+                format!("{what}: #{word} is not a form (var, local, dynamic or once; §4.9.1)")
+            })?,
+            None => return Err(format!("{what}: the form of {name} is not a Symbol")),
+        }
+    };
+    Ok((name, form, rule))
+}
+
+/// The declarations of `#classVars` or `#classInstVars`, with the facilities the forms need:
+/// `once` is refused until its facility exists (WS-C8.1's `WriteOnce`; the seam of ADR-021 C.8),
+/// and a rule on a constant or `var` binding is refused in a definition (those are bound by the
+/// class-side `initialize`).
+fn declarations_of(
+    interp: &Interpreter,
+    heap: &Heap,
+    oop: Oop,
+    what: &str,
+    target: impl Fn(&str, usize) -> FacilityTarget,
+    rules_for_constants: bool,
+) -> Result<(Vec<ClassSideBinding>, Vec<Facility>), String> {
+    let mut declared = Vec::new();
+    let mut facilities = Vec::new();
+    if oop == interp.nil {
+        return Ok((declared, facilities));
+    }
+    for (i, entry) in elements(interp, heap, oop, what)?.into_iter().enumerate() {
+        let (name, form, rule) = declaration_of(interp, heap, entry, what)?;
+        match form {
+            BindingForm::Once => {
+                return Err(format!(
+                    "{what}: the once form of {name} needs the WriteOnce facility of Kernel-Shared (WS-C8.1), which this image does not define yet; declare it local, dynamic, var or as a constant"
+                ));
+            }
+            BindingForm::Local | BindingForm::Dynamic => facilities.push(Facility {
+                target: target(&name, i),
+                form,
+                rule,
+            }),
+            BindingForm::Constant | BindingForm::Var if rule != interp.nil => {
+                if rules_for_constants {
+                    facilities.push(Facility {
+                        target: target(&name, i),
+                        form,
+                        rule,
+                    });
+                } else {
+                    return Err(format!(
+                        "{what}: {name} is bound by the class-side initialize, not by a rule in the definition"
+                    ));
+                }
+            }
+            BindingForm::Constant | BindingForm::Var => {}
+        }
+        declared.push(ClassSideBinding { name, form });
+    }
+    Ok((declared, facilities))
+}
+
+/// A literal reconstruction default of an escape schema's omission.
+fn schema_default(interp: &Interpreter, heap: &Heap, oop: Oop) -> Result<SchemaDefault, String> {
+    if oop == interp.nil {
+        return Ok(SchemaDefault::Nil);
+    }
+    if oop == interp.true_object {
+        return Ok(SchemaDefault::Boolean(true));
+    }
+    if oop == interp.false_object {
+        return Ok(SchemaDefault::Boolean(false));
+    }
+    if let Some(value) = oop.small_integer_value() {
+        return Ok(SchemaDefault::Integer(value));
+    }
+    if let Some(text) = text_of(interp, heap, oop) {
+        return Ok(if is_symbol(interp, heap, oop) {
+            SchemaDefault::Symbol(text)
+        } else {
+            SchemaDefault::Text(text)
+        });
+    }
+    Err("escapeSchema: a reconstruction default is a literal (nil, a Boolean, an Integer, a String or a Symbol)".into())
+}
+
+/// Pairs of `name -> Symbol` (schema fields, constraints, projection fields).
+fn symbol_pairs(
+    interp: &Interpreter,
+    heap: &Heap,
+    oop: Oop,
+    what: &str,
+) -> Result<Vec<(String, String)>, String> {
+    pairs_of(interp, heap, oop, what)?
+        .into_iter()
+        .map(|(key, value)| {
+            match text_of(interp, heap, value).filter(|_| is_symbol(interp, heap, value)) {
+                Some(symbol) => Ok((key, symbol)),
+                None => Err(format!("{what}: the value of {key} is not a Symbol")),
+            }
+        })
+        .collect()
+}
+
+/// The `#escapeSchema` of a definition (§19.11.1): `{ #tag -> Symbol. #delivery -> Symbol.
+/// #fields -> pairs. #omitting -> pairs. #causalLimit -> Integer }`.
+fn escape_schema_of(
+    interp: &Interpreter,
+    heap: &Heap,
+    oop: Oop,
+) -> Result<EscapeSchemaSpec, String> {
+    let what = "escapeSchema";
+    let mut schema = EscapeSchemaSpec {
+        tag: String::new(),
+        delivery: None,
+        fields: Vec::new(),
+        omitting: Vec::new(),
+        causal_limit: None,
+    };
+    for (key, value) in pairs_of(interp, heap, oop, what)? {
+        match key.as_str() {
+            "tag" => {
+                schema.tag = text_of(interp, heap, value)
+                    .filter(|_| is_symbol(interp, heap, value))
+                    .ok_or("escapeSchema: #tag is not a Symbol")?;
+            }
+            "delivery" => {
+                schema.delivery = if value == interp.nil {
+                    None
+                } else {
+                    Some(
+                        text_of(interp, heap, value)
+                            .filter(|_| is_symbol(interp, heap, value))
+                            .ok_or("escapeSchema: #delivery is not a Symbol")?,
+                    )
+                };
+            }
+            "fields" => schema.fields = symbol_pairs(interp, heap, value, "escapeSchema fields")?,
+            "omitting" => {
+                schema.omitting = pairs_of(interp, heap, value, "escapeSchema omitting")?
+                    .into_iter()
+                    .map(|(field, default)| Ok((field, schema_default(interp, heap, default)?)))
+                    .collect::<Result<_, String>>()?;
+            }
+            "causalLimit" => {
+                schema.causal_limit = if value == interp.nil {
+                    None
+                } else {
+                    Some(
+                        value
+                            .small_integer_value()
+                            .filter(|n| *n >= 0)
+                            .ok_or("escapeSchema: #causalLimit is not a non-negative Integer")?,
+                    )
+                };
+            }
+            other => return Err(format!("escapeSchema: unknown key #{other}")),
+        }
+    }
+    if schema.tag.is_empty() {
+        return Err("escapeSchema: #tag is required".into());
+    }
+    Ok(schema)
+}
+
+/// The `#exportProjection` of a definition (ADR-016 §3), the shape `valueClassDeclare`'s
+/// `exportProjection:` takes: `{ #fields -> pairs. #limits -> pairs }`.
+fn export_projection_of(
+    interp: &Interpreter,
+    heap: &Heap,
+    oop: Oop,
+) -> Result<ExportProjectionSpec, String> {
+    let mut projection = ExportProjectionSpec::default();
+    for (key, value) in pairs_of(interp, heap, oop, "exportProjection")? {
+        match key.as_str() {
+            "fields" => {
+                projection.fields = symbol_pairs(interp, heap, value, "exportProjection fields")?;
+            }
+            "limits" => {
+                projection.limits = pairs_of(interp, heap, value, "exportProjection limits")?
+                    .into_iter()
+                    .map(|(limit, value)| {
+                        value
+                            .small_integer_value()
+                            .map(|v| (limit, v))
+                            .ok_or("exportProjection: a limit is not an Integer".to_string())
+                    })
+                    .collect::<Result<_, String>>()?;
+            }
+            other => projection.unknown.push(other.to_string()),
+        }
+    }
+    Ok(projection)
+}
+
+/// The class object a `#superclass` entry names: a class object, or the Symbol of a bound
+/// class.
+fn superclass_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Result<Oop, String> {
+    if interp.is_class_object(heap, oop) {
+        return Ok(oop);
+    }
+    if is_symbol(interp, heap, oop) {
+        let name = String::from_utf8_lossy(heap.bytes(oop)).into_owned();
+        return match interp.global(heap, &name) {
+            Some(class) if interp.is_class_object(heap, class) => Ok(class),
+            _ => Err(format!("superclass: #{name} is not the name of a class")),
+        };
+    }
+    Err("superclass: not a class or the name of one".into())
+}
+
+/// Parses and validates the shape of a `ClassDefinition` argument (ADR-021 C.3, the keys of the
+/// Tonel header): the problems the primitive decides before the host lowers anything — the
+/// kinds of every entry, `Object` as the superclass (§1, F.7), a privileged-domain superclass
+/// (§1.8), a bound name, an unknown key, the `once` form before its facility exists.
+fn parse_definition(
+    interp: &Interpreter,
+    heap: &Heap,
+    definition: Oop,
+) -> Result<ParsedDefinition, String> {
+    let mut spec = ClassDefinitionSpec {
+        name: String::new(),
+        superclass: Oop::NULL,
+        kind: DefinedKind::Identity,
+        shape: DefinedShape::Pointers,
+        instance_variables: Vec::new(),
+        equality_key: None,
+        constraints: Vec::new(),
+        class_variables: Vec::new(),
+        class_instance_variables: Vec::new(),
+        category: None,
+        package: None,
+        comment: None,
+        escape_schema: None,
+        export_projection: None,
+    };
+    let mut facilities = Vec::new();
+    let mut inst_vars = Vec::new();
+    let mut fields = Vec::new();
+    let mut key_given = None;
+    for (key, value) in pairs_of(interp, heap, definition, "a class definition")? {
+        match key.as_str() {
+            "name" => {
+                spec.name = text_of(interp, heap, value)
+                    .filter(|_| is_symbol(interp, heap, value))
+                    .ok_or("name: not a Symbol")?;
+            }
+            "superclass" => spec.superclass = superclass_of(interp, heap, value)?,
+            "kind" => {
+                spec.kind = match text_of(interp, heap, value)
+                    .filter(|_| is_symbol(interp, heap, value))
+                    .as_deref()
+                {
+                    Some("identity") => DefinedKind::Identity,
+                    Some("value") => DefinedKind::Value,
+                    Some("abstract") => DefinedKind::Abstract,
+                    _ => return Err("kind: one of #identity, #value or #abstract".into()),
+                };
+            }
+            "type" => {
+                spec.shape = match text_of(interp, heap, value)
+                    .filter(|_| is_symbol(interp, heap, value))
+                    .as_deref()
+                {
+                    Some("pointers" | "normal") => DefinedShape::Pointers,
+                    Some("variable") => DefinedShape::Variable,
+                    Some("variableByte" | "bytes") => DefinedShape::Bytes,
+                    Some("variableWord" | "words") => DefinedShape::Words,
+                    _ => {
+                        return Err(
+                            "type: one of #pointers, #variable, #variableByte or #variableWord"
+                                .into(),
+                        );
+                    }
+                };
+            }
+            "instVars" => inst_vars = names_of(interp, heap, value, "instVars")?,
+            "fields" => fields = names_of(interp, heap, value, "fields")?,
+            "equalityKey" => {
+                key_given = Some(if value == interp.nil {
+                    None
+                } else {
+                    Some(names_of(interp, heap, value, "equalityKey")?)
+                });
+            }
+            "constraints" => spec.constraints = symbol_pairs(interp, heap, value, "constraints")?,
+            "classVars" => {
+                let (declared, mut found) = declarations_of(
+                    interp,
+                    heap,
+                    value,
+                    "classVars",
+                    |name, _| FacilityTarget::ClassVariable(name.to_string()),
+                    false,
+                )?;
+                spec.class_variables = declared;
+                facilities.append(&mut found);
+            }
+            "classInstVars" => {
+                let (declared, mut found) = declarations_of(
+                    interp,
+                    heap,
+                    value,
+                    "classInstVars",
+                    |_, index| FacilityTarget::ClassSideSlot(index),
+                    false,
+                )?;
+                spec.class_instance_variables = declared;
+                facilities.append(&mut found);
+            }
+            "category" | "package" => {
+                let text = if value == interp.nil {
+                    None
+                } else {
+                    Some(
+                        text_of(interp, heap, value)
+                            .ok_or_else(|| format!("{key}: not a Symbol or a String"))?,
+                    )
+                };
+                if key == "category" {
+                    spec.category = text;
+                } else {
+                    spec.package = text;
+                }
+            }
+            "comment" => {
+                spec.comment = if value == interp.nil {
+                    None
+                } else if interp.is_instance_of_well_known(heap, value, well_known_classes::STRING)
+                {
+                    Some(String::from_utf8_lossy(heap.bytes(value)).into_owned())
+                } else {
+                    return Err("comment: not a String".into());
+                };
+            }
+            "domain" => {
+                if value != interp.nil {
+                    return Err(
+                        "domain: a privileged equality domain is refused at run time (§1.8)".into(),
+                    );
+                }
+            }
+            "escapeSchema" => {
+                if value != interp.nil {
+                    spec.escape_schema = Some(escape_schema_of(interp, heap, value)?);
+                }
+            }
+            "exportProjection" => {
+                if value != interp.nil {
+                    spec.export_projection = Some(export_projection_of(interp, heap, value)?);
+                }
+            }
+            other => return Err(format!("unknown key #{other} in a class definition")),
+        }
+    }
+    if spec.name.is_empty() {
+        return Err("name: a class definition names its class".into());
+    }
+    if spec.superclass.is_null() {
+        return Err("superclass: a class definition names its superclass".into());
+    }
+    // §1, F.7: `Object` has exactly two direct subclasses, `ValueObject` and `IdentityObject`.
+    let object = interp
+        .well_known_class(well_known_classes::OBJECT)
+        .and_then(|index| interp.class_object(heap, index).ok());
+    if object == Some(spec.superclass) {
+        return Err(
+            "superclass: Object has exactly two direct subclasses, ValueObject and IdentityObject (§1; ADR-021 F.7): define the class under one of them".into(),
+        );
+    }
+    // §1.8: a privileged equality domain is never joined at run time.
+    if rt_slot(heap, spec.superclass, class_object::DOMAIN).is_ok_and(|d| d != interp.nil) {
+        return Err(
+            "superclass: a class of a privileged equality domain cannot be subclassed at run time (§1.8)".into(),
+        );
+    }
+    if global_index(
+        interp,
+        heap,
+        interp.symbol_named(heap, &spec.name).unwrap_or(Oop::NULL),
+    )
+    .ok()
+    .flatten()
+    .is_some()
+    {
+        return Err(format!(
+            "name: #{} is bound in Smalltalk already (a new version rebinds through classBind, ADR-021 C.5)",
+            spec.name
+        ));
+    }
+    match spec.kind {
+        DefinedKind::Identity => {
+            if !fields.is_empty() || key_given.is_some() || !spec.constraints.is_empty() {
+                return Err("an identity class declares instVars, not fields, an equalityKey or constraints".into());
+            }
+            spec.instance_variables = inst_vars;
+        }
+        DefinedKind::Value | DefinedKind::Abstract => {
+            if !inst_vars.is_empty() {
+                return Err("a value class declares fields, not instVars".into());
+            }
+            spec.instance_variables = fields;
+            spec.equality_key = key_given.flatten();
+        }
+    }
+    Ok(ParsedDefinition { spec, facilities })
+}
+
+/// The index of the instance variable `name` in the whole layout of `class` (inherited first),
+/// or `None`.
+fn instance_variable_index(
+    interp: &Interpreter,
+    heap: &Heap,
+    class: Oop,
+    name: &str,
+) -> Result<Option<usize>, VmError> {
+    let mut chain = Vec::new();
+    let mut at = class;
+    while at.is_reference() && at != interp.nil && chain.len() < 256 {
+        chain.push(at);
+        at = rt_slot(heap, at, class_object::SUPERCLASS)?;
+    }
+    let mut index = 0;
+    for class in chain.into_iter().rev() {
+        let names = rt_slot(heap, class, class_object::INSTANCE_VARIABLE_NAMES)?;
+        if names.is_reference() && names != interp.nil {
+            for i in 0..heap.len(names) {
+                if symbol_is(heap, rt_slot(heap, names, i)?, name.as_bytes()) {
+                    return Ok(Some(index + i));
+                }
+            }
+            index += heap.len(names);
+        }
+    }
+    Ok(None)
+}
+
+/// Allocates the facility of one class-side binding with a form **into region 0**
+/// (`IMAGE_SHARED_TAG`; ADR-021 C.8, alternative (a′), the owner's decision D37 question 16):
+/// a `ProcessLocal` with the rule `#default` and the declared literal as its initializer
+/// (`ProcessLocal default: rule`) for `local`, a `DynamicBinding` with the literal as its
+/// default (`DynamicBinding default: rule`) for `dynamic` — the facilities of F.1's standard
+/// forms, built by the declaration path rather than by the class-side `initialize`, which runs
+/// under ADR-011 E.3 and could not allocate them —, and stores it into the binding `target`
+/// names of the class in scratch slot `class_slot`: the `VALUE` of a class-variable binding or
+/// the class object's slot of a class-side instance variable. The rule lives in scratch slot
+/// `rule_slot` (every allocation is a GC point). For a constant or `var` binding (an update's
+/// initial value) the rule itself is stored. The rule has passed the boundary check for
+/// repeated sharing (E.3) before. The facility's slots are found by name in its class's layout.
+fn install_facility(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    class_slot: usize,
+    target: &FacilityTarget,
+    form: BindingForm,
+    rule_slot: usize,
+) -> Result<(), VmError> {
+    let value = match form {
+        BindingForm::Local | BindingForm::Dynamic => {
+            let (facility_name, slots): (&'static str, &[(&str, bool)]) = match form {
+                BindingForm::Local => ("ProcessLocal", &[("rule", false), ("initializer", true)]),
+                _ => ("DynamicBinding", &[("default", true)]),
+            };
+            let Some(index) = interp.global_class(heap, facility_name) else {
+                return Err(VmError::MissingClass(facility_name));
+            };
+            let facility_class = interp.class_object(heap, index)?;
+            let named = rt_int(heap, facility_class, class_object::FORMAT)
+                .ok()
+                .and_then(class_object::decode)
+                .map_or(0, |(_, named)| named as usize);
+            let mut positions = Vec::with_capacity(slots.len());
+            for (slot, _) in slots {
+                let Some(position) = instance_variable_index(interp, heap, facility_class, slot)?
+                else {
+                    return Err(VmError::MissingClass(facility_name));
+                };
+                positions.push(position);
+            }
+            // The `#default` rule Symbol first (an allocation), then the facility itself.
+            let default = interp.intern(heap, process, b"default")?;
+            let mark = interp.scratch.len();
+            interp.scratch.push(default);
+            let facility = interp.alloc(
+                heap,
+                process,
+                AllocRequest::pointers(index, named)
+                    .with_tag(Tag(IMAGE_SHARED_TAG))
+                    .for_runtime(),
+            )?;
+            let default = interp.scratch[mark];
+            interp.scratch.truncate(mark);
+            let rule = interp.scratch[rule_slot];
+            for ((_, takes_rule), position) in slots.iter().zip(positions) {
+                let value = if *takes_rule { rule } else { default };
+                rt_set_slot(heap, facility, position, value)?;
+            }
+            facility
+        }
+        BindingForm::Constant | BindingForm::Var => interp.scratch[rule_slot],
+        BindingForm::Once => return Err(VmError::MissingClass("WriteOnce")),
+    };
+    let class = interp.scratch[class_slot];
+    match target {
+        FacilityTarget::ClassVariable(name) => {
+            let bindings = rt_slot(heap, class, class_object::CLASS_VARIABLES)?;
+            for i in 0..heap.len(bindings) {
+                let binding = rt_slot(heap, bindings, i)?;
+                if symbol_is(
+                    heap,
+                    rt_slot(heap, binding, global_binding::KEY)?,
+                    name.as_bytes(),
+                ) {
+                    heap.set_slot(binding, global_binding::VALUE, value);
+                    return Ok(());
+                }
+            }
+            Err(VmError::Layout("a class variable the definition declared"))
+        }
+        FacilityTarget::ClassSideSlot(own) => {
+            let metaclass = interp.class_of(heap, class)?;
+            let total = rt_int(heap, metaclass, class_object::FORMAT)
+                .ok()
+                .and_then(class_object::decode)
+                .map_or(0, |(_, named)| named as usize);
+            let names = rt_slot(heap, metaclass, class_object::INSTANCE_VARIABLE_NAMES)?;
+            let own_count = if names.is_reference() && names != interp.nil {
+                heap.len(names)
+            } else {
+                0
+            };
+            let slot = total - own_count + own;
+            if slot >= heap.len(class) {
+                return Err(VmError::Layout("a class-side instance variable slot"));
+            }
+            heap.set_slot(class, slot, value);
+            Ok(())
+        }
+    }
+}
+
+/// Publishes the class in scratch slot `class_slot` and its metaclass in the `CLASS_TABLE`
+/// special array under the world stop (ADR-021 C.3: "the table grown first, outside the stop,
+/// the entry published under it so that the class-side `initialize` may instantiate"; ADR-015
+/// H7), advancing the code-modification epoch. `SUBCLASSES` stays untouched — the link is
+/// `classBind`'s —, so `Smalltalk allClasses` does not list the class yet.
+fn publish_class_table_entries(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    class_slot: usize,
+) -> Result<(), VmError> {
+    let array_class = interp.require_class(well_known_classes::ARRAY)?;
+    loop {
+        let mark = interp.scratch.len();
+        let class = interp.scratch[class_slot];
+        let metaclass = interp.class_of(heap, class)?;
+        let needed = interp.class_index_of_class(heap, class)?.get() as usize
+            + 1
+            + interp
+                .class_index_of_class(heap, metaclass)?
+                .get()
+                .saturating_sub(interp.class_index_of_class(heap, class)?.get())
+                as usize;
+        let table = heap.slot(heap.image_root(), special_objects::CLASS_TABLE);
+        let len = if table.is_reference() {
+            heap.len(table)
+        } else {
+            0
+        };
+        if len < needed {
+            let larger = interp.alloc(
+                heap,
+                process,
+                AllocRequest::pointers(array_class, needed.max(len * 2)).with_tag(Tag::RUNTIME),
+            )?;
+            interp.scratch.push(larger);
+        }
+        let stop = interp.stop_world(heap, process);
+        let class = interp.scratch[class_slot];
+        let metaclass = interp.class_of(&stop, class)?;
+        let class_index = interp.class_index_of_class(&stop, class)?.get() as usize;
+        let meta_index = interp.class_index_of_class(&stop, metaclass)?.get() as usize;
+        let needed = class_index.max(meta_index) + 1;
+        let root = stop.image_root();
+        let mut table = stop.slot(root, special_objects::CLASS_TABLE);
+        let len = if table.is_reference() {
+            stop.len(table)
+        } else {
+            0
+        };
+        if len < needed {
+            let prepared = interp
+                .scratch
+                .get(mark)
+                .copied()
+                .filter(|larger| stop.len(*larger) >= needed);
+            let Some(larger) = prepared else {
+                drop(stop);
+                interp.scratch.truncate(mark);
+                continue;
+            };
+            for i in 0..len {
+                let value = stop.slot(table, i);
+                stop.set_slot(larger, i, value);
+            }
+            stop.set_slot(root, special_objects::CLASS_TABLE, larger);
+            table = larger;
+        }
+        stop.set_slot(table, class_index, class);
+        stop.set_slot(table, meta_index, metaclass);
+        interp.bump_code_epoch();
+        drop(stop);
+        interp.scratch.truncate(mark);
+        return Ok(());
+    }
+}
+
+/// `Behavior class >> primDefine: aClassDefinition` (ADR-021 C.3, C.8; §28.3, §1.7.1, §1.8,
+/// §4.9.1; slice WS-A11.1): defines a class of **any kind** from a whole `ClassDefinition` —
+/// an Array of `key -> value` Associations (or `{ key. value }` pairs) with the keys of the
+/// Tonel header: `#name`, `#superclass` (a class or its name), `#kind` (`#identity`, the
+/// default, `#value`, `#abstract`), `#type`, `#instVars`, `#fields`, `#equalityKey`,
+/// `#constraints`, `#classVars` and `#classInstVars` (each entry a name, `'form name'`,
+/// `{ name. form }` or `{ name. form. rule }`), `#category`, `#package`, `#comment`,
+/// `#escapeSchema`, `#exportProjection`; `#domain` other than `nil` and any other key are refused
+/// — **validated completely before effect**: the argument's shape here (`parse_definition`),
+/// `Object` as the superclass (§1's two roots, F.7), a privileged-domain superclass (§1.8), a
+/// name bound in `Smalltalk`, the `once` form before WS-C8.1's `WriteOnce` exists, a rule that
+/// is not admissible for repeated sharing (ADR-011 E.3: it is stored into a region-0 facility);
+/// and in the host's `define_class` (`mt_boot`) the superclass's kind against the class's, the
+/// shape, distinct non-shadowing instance variables and class-side variables, a value class's
+/// fields, key and constraints under `valueClassDeclare`'s validator, an abstract value class
+/// without fields, the escape schema under the boot plan's rules (an `Exception` subclass only),
+/// the export projection under ADR-016's. Every refusal signals `InvalidDeclaration` with the
+/// problem's text (a boundary problem `BoundaryViolation`), and the image is as it was.
+///
+/// Then the host allocates the class and metaclass objects — sixteen slots, `Tag::RUNTIME`, the
+/// method dictionaries empty, CLASS_VARIABLES fresh unsealed bindings, the declarations record
+/// with the forms, for a value class the `ValueDescriptor` with a fresh nominal domain
+/// (`define_value_class`'s validator and descriptor completer, not its sealing), SUBCLASSES
+/// untouched —, this primitive publishes the class-table entries under the world stop and
+/// advances the epoch ([`publish_class_table_entries`]), allocates the forms' facility objects
+/// into region 0 and stores them into the fresh bindings (C.8, alternative (a′):
+/// [`install_facility`]), and answers the class **unbound and unsealed**: its class-side
+/// `initialize` may store into the bindings, `classSeal` seals them, `classBind` publishes the
+/// `SUBCLASSES` links and the name last. Until then the class is reachable from its definer and
+/// the class table only, and `Smalltalk allClasses` does not list it. Reflective modification:
+/// refused inside a transaction by the effect gate (`TransactionEffectError`); fails into the
+/// body for an argument that is not an Array and when the host declines.
+pub fn class_define(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let definition = call.arg(process, 0);
+    if process.txn.is_some() || !is_array(interp, heap, definition) {
+        return Ok(PrimResult::Fail);
+    }
+    if let Some(refused) =
+        super::authorize_reads(interp, heap, process, call, &[definition], DEFINITION_DEPTH)
+    {
+        return Ok(refused);
+    }
+    let parsed = match parse_definition(interp, heap, definition) {
+        Ok(parsed) => parsed,
+        Err(message) => {
+            return interp.signal_from_primitive(
+                heap,
+                process,
+                call,
+                global_names::INVALID_DECLARATION,
+                &message,
+            );
+        }
+    };
+    // ADR-011 E.3: a rule is stored into a region-0 facility, so it must be admissible for
+    // repeated sharing — refused before anything is created.
+    for facility in &parsed.facilities {
+        if let Err(f) = mt_authority::shared_store_check(&interp.authority, heap, facility.rule) {
+            return Ok(fault(interp, heap, process, call, f));
+        }
+    }
+    let mark = interp.scratch.len();
+    for facility in &parsed.facilities {
+        interp.scratch.push(facility.rule);
+    }
+    let result = with_host(interp, heap, process, |host, heap, roots| {
+        host.define_class(heap, roots, &parsed.spec)
+    });
+    let class = match result {
+        Ok(class) => class,
+        Err(crate::traits::HostError::Compilation(message)) => {
+            interp.scratch.truncate(mark);
+            return interp.signal_from_primitive(
+                heap,
+                process,
+                call,
+                global_names::INVALID_DECLARATION,
+                &message,
+            );
+        }
+        Err(_) => {
+            interp.scratch.truncate(mark);
+            return Ok(PrimResult::Fail);
+        }
+    };
+    let class_slot = interp.scratch.len();
+    interp.scratch.push(class);
+    let installed = (|| -> Result<(), VmError> {
+        publish_class_table_entries(interp, heap, process, class_slot)?;
+        for (i, facility) in parsed.facilities.iter().enumerate() {
+            install_facility(
+                interp,
+                heap,
+                process,
+                class_slot,
+                &facility.target,
+                facility.form,
+                mark + i,
+            )?;
+        }
+        Ok(())
+    })();
+    let class = interp.scratch[class_slot];
+    interp.scratch.truncate(mark);
+    installed?;
+    Ok(PrimResult::Return(class))
+}
+
+/// Whether `class` is published: its name's global binding holds it, or its superclass's
+/// `SUBCLASSES` lists it (both are `classBind`'s, in one publication).
+fn is_published(interp: &Interpreter, heap: &Heap, class: Oop) -> Result<bool, VmError> {
+    let name = rt_slot(heap, class, class_object::NAME)?;
+    if is_symbol(interp, heap, name)
+        && let Some(i) = global_index(interp, heap, name)?
+    {
+        let globals = special(heap, interp, special_objects::GLOBALS)?;
+        let bindings = rt_slot(heap, globals, globals_table::BINDINGS)?;
+        let binding = rt_slot(heap, bindings, i)?;
+        if heap.slot(binding, global_binding::VALUE) == class {
+            return Ok(true);
+        }
+    }
+    let superclass = rt_slot(heap, class, class_object::SUPERCLASS)?;
+    if superclass.is_reference() && superclass != interp.nil {
+        let subclasses = rt_slot(heap, superclass, class_object::SUBCLASSES)?;
+        if subclasses.is_reference() && subclasses != interp.nil {
+            for i in 0..heap.len(subclasses) {
+                if rt_slot(heap, subclasses, i)? == class {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// `Class >> privateSealDefined` (ADR-021 C.3; ADR-014 §1; slice WS-A11.1): seals the class
+/// side of a class `classBind` has not published — the defining turn holds the only reference,
+/// so no published binding is ever unsealed (C.8) — re-using `bindingsSeal`'s mechanism
+/// ([`seal_class_side`]): under the world stop every class-variable binding not declared `var`
+/// becomes read-only (tag 1), then the declarations record. Answers the receiver; idempotent.
+/// Fails into the body for anything but an unpublished class (a bound name, a linked subclass:
+/// the boot process keeps `bindingsSeal` for the corpus) and inside a transaction.
+pub fn class_seal(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let class = call.receiver(process);
+    if process.txn.is_some() || !interp.is_class_object(heap, class) {
+        return Ok(PrimResult::Fail);
+    }
+    let Some(declarations) = class_side_declarations(interp, heap, class)? else {
+        return Ok(PrimResult::Fail);
+    };
+    if is_published(interp, heap, class)? {
+        return Ok(PrimResult::Fail);
+    }
+    let mark = interp.scratch.len();
+    if declarations == interp.nil {
+        let array_class = interp.require_class(well_known_classes::ARRAY)?;
+        let fresh = interp.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(array_class, 0).with_tag(Tag::RUNTIME),
+        )?;
+        interp.scratch.push(fresh);
+    }
+    let mut stop = interp.stop_world(heap, process);
+    let class = call.receiver(process);
+    let fresh = interp.scratch.get(mark).copied();
+    seal_class_side(interp, &mut stop, class, fresh)?;
+    drop(stop);
+    interp.scratch.truncate(mark);
+    Ok(PrimResult::Return(call.receiver(process)))
+}
+
+/// `Class >> primBind` (ADR-021 C.3, C.5; §28.3, §1.10, §28.6.2; slice WS-A11.1): the last
+/// step of every definition and version — under the world stop and in **one publication**,
+/// links the class into its superclass's `SUBCLASSES` and its metaclass into the superclass's
+/// metaclass's, and binds its name in `Smalltalk` as `globalAtPut` does (the binding sealed) or,
+/// for a new version, rebinds the name whose binding holds another class (the old class stays
+/// linked and reachable, retired: §28.6.6), advancing the code-modification epoch. The larger
+/// `SUBCLASSES` Arrays, the binding and larger globals arrays are allocated first, outside the
+/// stop, and the preparation is redone when another publication made it stale. Answers the
+/// class; the caller announces `#globalBound` or `#classDefined` (WS-C8.2's `PackageManager`).
+/// Fails into the body for a receiver that is not a class, a class whose class side is not
+/// sealed (ADR-014 §1: every published class side is sealed — `classSeal` first), one already
+/// linked, or a name bound to something that is not a class; inside a transaction the effect
+/// gate refuses before effect.
+pub fn class_bind(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let class = call.receiver(process);
+    if process.txn.is_some() || !interp.is_class_object(heap, class) {
+        return Ok(PrimResult::Fail);
+    }
+    let name = rt_slot(heap, class, class_object::NAME)?;
+    let superclass = rt_slot(heap, class, class_object::SUPERCLASS)?;
+    if !is_symbol(interp, heap, name) || !interp.is_class_object(heap, superclass) {
+        return Ok(PrimResult::Fail);
+    }
+    match class_side_declarations(interp, heap, class)? {
+        Some(declarations)
+            if declarations != interp.nil && heap.tag(declarations) == Tag::IMMUTABLE => {}
+        _ => return Ok(PrimResult::Fail),
+    }
+    // Already linked, or a name bound to something that is not a class (a version rebinds a
+    // class's name only).
+    let subclasses = rt_slot(heap, superclass, class_object::SUBCLASSES)?;
+    if subclasses.is_reference() && subclasses != interp.nil {
+        for i in 0..heap.len(subclasses) {
+            if rt_slot(heap, subclasses, i)? == class {
+                return Ok(PrimResult::Fail);
+            }
+        }
+    }
+    if let Some(i) = global_index(interp, heap, name)? {
+        let globals = special(heap, interp, special_objects::GLOBALS)?;
+        let bindings = rt_slot(heap, globals, globals_table::BINDINGS)?;
+        let binding = rt_slot(heap, bindings, i)?;
+        let bound = heap.slot(binding, global_binding::VALUE);
+        if !interp.is_class_object(heap, bound) {
+            return Ok(PrimResult::Fail);
+        }
+    }
+    let array_class = interp.require_class(well_known_classes::ARRAY)?;
+    let runtime_array =
+        |len: usize| AllocRequest::pointers(array_class, len).with_tag(Tag::RUNTIME);
+    let base = interp.scratch.len();
+    interp.scratch.push(class);
+    loop {
+        let mark = interp.scratch.len();
+        // 1. The preparation, outside the stop (every allocation a GC point: oops re-read).
+        let class = interp.scratch[base];
+        let lengths = super::objects::new_class_lengths(interp, heap, class)?;
+        let subclasses = interp.alloc(heap, process, runtime_array(lengths.subclasses + 1))?;
+        interp.scratch.push(subclasses);
+        let meta_subclasses =
+            interp.alloc(heap, process, runtime_array(lengths.meta_subclasses + 1))?;
+        interp.scratch.push(meta_subclasses);
+        let class = interp.scratch[base];
+        let name = rt_slot(heap, class, class_object::NAME)?;
+        interp.scratch.push(name);
+        let bound = global_index(interp, heap, name)?.is_some();
+        if !bound {
+            // The binding and larger globals arrays, as `globalAtPut` prepares them.
+            prepare_global_binding(interp, heap, process, mark + 2, base)?;
+        }
+        // 2. The change, with the world stopped and nothing allocated.
+        let mut stop = interp.stop_world(heap, process);
+        let class = interp.scratch[base];
+        let now = super::objects::new_class_lengths(interp, &stop, class)?;
+        if now.subclasses != lengths.subclasses || now.meta_subclasses != lengths.meta_subclasses {
+            drop(stop);
+            interp.scratch.truncate(mark);
+            continue;
+        }
+        let metaclass = interp.class_of(&stop, class)?;
+        let name = interp.scratch[mark + 2];
+        let globals = special(&stop, interp, special_objects::GLOBALS)?;
+        let bound_now = global_index(interp, &stop, name)?;
+        if bound_now.is_none() && interp.scratch.len() == mark + 3 {
+            // Unbound now, nothing prepared: another worker removed the binding meanwhile.
+            drop(stop);
+            interp.scratch.truncate(mark);
+            continue;
+        }
+        let inserted = match bound_now {
+            Some(i) => {
+                let bindings = rt_slot(&stop, globals, globals_table::BINDINGS)?;
+                let binding = rt_slot(&stop, bindings, i)?;
+                rebind(&mut stop, binding, class);
+                true
+            }
+            None => {
+                let binding = interp.scratch[mark + 3];
+                let larger = (interp.scratch.len() == mark + 6)
+                    .then(|| (interp.scratch[mark + 4], interp.scratch[mark + 5]));
+                insert_global_under_stop(interp, &mut stop, globals, name, binding, larger)?
+            }
+        };
+        if !inserted {
+            drop(stop);
+            interp.scratch.truncate(mark);
+            continue;
+        }
+        for (owner, entry, prepared) in [
+            (now.superclass, class, interp.scratch[mark]),
+            (now.super_meta, metaclass, interp.scratch[mark + 1]),
+        ] {
+            let current = stop.slot(owner, class_object::SUBCLASSES);
+            let len = if current.is_reference() && current != interp.nil {
+                stop.len(current)
+            } else {
+                0
+            };
+            for i in 0..len {
+                let value = stop.slot(current, i);
+                stop.set_slot(prepared, i, value);
+            }
+            stop.set_slot(prepared, len, entry);
+            stop.set_slot(owner, class_object::SUBCLASSES, prepared);
+        }
+        interp.bump_code_epoch();
+        drop(stop);
+        let class = interp.scratch[base];
+        interp.scratch.truncate(base);
+        return Ok(PrimResult::Return(class));
+    }
+}
+
+/// Parses a `ClassUpdate` argument (ADR-021 C.3, `classUpdate`): `#comment` (a String or
+/// `nil`), `#category` and `#package` (a Symbol, a String or `nil`), `#classVars` (declarations
+/// of class variables to add, each with its form and an optional initial value — for a `local`
+/// or `dynamic` binding the facility's rule); `#classInstVars` is refused (a class object's
+/// layout cannot grow in place: a new version), and so is any other key.
+fn parse_update(interp: &Interpreter, heap: &Heap, update: Oop) -> Result<ParsedUpdate, String> {
+    let mut parsed = ParsedUpdate {
+        comment: None,
+        category: None,
+        package: None,
+        additions: Vec::new(),
+    };
+    for (key, value) in pairs_of(interp, heap, update, "a class update")? {
+        match key.as_str() {
+            "comment" => {
+                if value != interp.nil
+                    && !interp.is_instance_of_well_known(heap, value, well_known_classes::STRING)
+                {
+                    return Err("comment: not a String".into());
+                }
+                parsed.comment = Some(value);
+            }
+            "category" | "package" => {
+                let text = if value == interp.nil {
+                    None
+                } else {
+                    Some(
+                        text_of(interp, heap, value)
+                            .ok_or_else(|| format!("{key}: not a Symbol or a String"))?,
+                    )
+                };
+                if key == "category" {
+                    parsed.category = Some(text);
+                } else {
+                    parsed.package = Some(text);
+                }
+            }
+            "classVars" => {
+                let (_, mut facilities) = declarations_of(
+                    interp,
+                    heap,
+                    value,
+                    "classVars",
+                    |name, _| FacilityTarget::ClassVariable(name.to_string()),
+                    true,
+                )?;
+                // Every addition gets a binding, a plain constant without a value included.
+                let declared = elements(interp, heap, value, "classVars")?
+                    .into_iter()
+                    .map(|entry| declaration_of(interp, heap, entry, "classVars"))
+                    .collect::<Result<Vec<_>, _>>()?;
+                for (name, form, rule) in declared {
+                    let known = facilities.iter().any(
+                        |f| matches!(&f.target, FacilityTarget::ClassVariable(n) if *n == name),
+                    );
+                    if !known {
+                        facilities.push(Facility {
+                            target: FacilityTarget::ClassVariable(name),
+                            form,
+                            rule,
+                        });
+                    }
+                }
+                parsed.additions.append(&mut facilities);
+            }
+            "classInstVars" => {
+                return Err(
+                    "classInstVars: a class-side instance variable cannot be added in place (the class object's layout; ADR-021 C.3) — define a new version".into(),
+                );
+            }
+            other => return Err(format!("unknown key #{other} in a class update")),
+        }
+    }
+    Ok(parsed)
+}
+
+/// Whether the class or a superclass declares the class variable `name`, or the class side of
+/// the chain a class-side instance variable of that name.
+fn class_side_name_visible(
+    interp: &Interpreter,
+    heap: &Heap,
+    class: Oop,
+    name: &str,
+) -> Result<bool, VmError> {
+    let mut at = class;
+    for _ in 0..256 {
+        if !at.is_reference() || at == interp.nil {
+            break;
+        }
+        let bindings = rt_slot(heap, at, class_object::CLASS_VARIABLES)?;
+        if bindings.is_reference() && bindings != interp.nil {
+            for i in 0..heap.len(bindings) {
+                let binding = rt_slot(heap, bindings, i)?;
+                if symbol_is(
+                    heap,
+                    rt_slot(heap, binding, global_binding::KEY)?,
+                    name.as_bytes(),
+                ) {
+                    return Ok(true);
+                }
+            }
+        }
+        at = rt_slot(heap, at, class_object::SUPERCLASS)?;
+    }
+    let metaclass = interp.class_of(heap, class)?;
+    Ok(instance_variable_index(interp, heap, metaclass, name)?.is_some())
+}
+
+/// `Class >> primUpdate: aClassUpdate` (ADR-021 C.3, C.4; §28.3; slice WS-A11.1): the
+/// **ordinary** header changes applied in place — the comment, the category, the package, and
+/// class variables **added** with their forms (F.1) —, under the world stop with the
+/// code-modification epoch advanced; nothing else (a layout change, a value class's fields or
+/// key, the superclass, the kind are a new version, C.5). The argument is an Array of pairs
+/// (`parse_update`): `#comment -> aString`, `#category -> #Sym`, `#package -> #Sym`,
+/// `#classVars -> { declaration ... }` where a declaration is a name, `'form name'`, `{ name.
+/// form }` or `{ name. form. value }` — the value the binding's initial value (a constant or
+/// `var` binding: the "optional re-initialisation" C.3 names, since an existing class's
+/// `initialize` never re-runs), or for `local` and `dynamic` the facility's rule, allocated into
+/// region 0 as `classDefine` allocates it (C.8). An added name must not be visible already
+/// (declared by the class or a superclass, or a class-side instance variable of the chain);
+/// `once` waits for WS-C8.1; `#classInstVars` is refused (the class object's layout). Every
+/// value must be admissible for repeated sharing (ADR-011 E.3). The new bindings are created
+/// sealed (tag 1) unless `var`, and the declarations record gains their `{ name. form }` pairs
+/// with its sealed state kept. Every refusal is `InvalidDeclaration` (a boundary problem
+/// `BoundaryViolation`) before effect. Answers the receiver; fails into the body for a receiver
+/// that is not a class.
+pub fn class_update(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let class = call.receiver(process);
+    let update = call.arg(process, 0);
+    if process.txn.is_some()
+        || !interp.is_class_object(heap, class)
+        || !is_array(interp, heap, update)
+    {
+        return Ok(PrimResult::Fail);
+    }
+    if let Some(refused) =
+        super::authorize_reads(interp, heap, process, call, &[update], DEFINITION_DEPTH)
+    {
+        return Ok(refused);
+    }
+    let parsed = match parse_update(interp, heap, update) {
+        Ok(parsed) => parsed,
+        Err(message) => {
+            return interp.signal_from_primitive(
+                heap,
+                process,
+                call,
+                global_names::INVALID_DECLARATION,
+                &message,
+            );
+        }
+    };
+    let Some(declarations) = class_side_declarations(interp, heap, class)? else {
+        return Ok(PrimResult::Fail);
+    };
+    // Validation before effect: the added names and the values.
+    let mut added: Vec<&str> = Vec::new();
+    for facility in &parsed.additions {
+        let FacilityTarget::ClassVariable(name) = &facility.target else {
+            continue;
+        };
+        let problem = if added.contains(&name.as_str()) {
+            Some(format!("classVars: {name} is added twice"))
+        } else if class_side_name_visible(interp, heap, class, name)? {
+            Some(format!(
+                "classVars: {name} is a class-side variable of the class or a superclass already"
+            ))
+        } else {
+            None
+        };
+        if let Some(message) = problem {
+            return interp.signal_from_primitive(
+                heap,
+                process,
+                call,
+                global_names::INVALID_DECLARATION,
+                &message,
+            );
+        }
+        added.push(name);
+        if let Err(f) = mt_authority::shared_store_check(&interp.authority, heap, facility.rule) {
+            return Ok(fault(interp, heap, process, call, f));
+        }
+    }
+    if let Some(comment) = parsed.comment
+        && let Err(f) = mt_authority::shared_store_check(&interp.authority, heap, comment)
+    {
+        return Ok(fault(interp, heap, process, call, f));
+    }
+    let array_class = interp.require_class(well_known_classes::ARRAY)?;
+    let base = interp.scratch.len();
+    interp.scratch.push(class);
+    interp.scratch.push(parsed.comment.unwrap_or(Oop::NULL));
+    for facility in &parsed.additions {
+        interp.scratch.push(facility.rule);
+    }
+    let rules = base + 2;
+    let result = (|| -> Result<Option<PrimResult>, VmError> {
+        // The Symbols of the category and the package.
+        let intern = |interp: &mut Interpreter,
+                      heap: &mut Heap,
+                      process: &mut Process,
+                      text: &Option<Option<String>>|
+         -> Result<Oop, VmError> {
+            match text {
+                Some(Some(text)) => interp.intern(heap, process, text.as_bytes()),
+                _ => Ok(Oop::NULL),
+            }
+        };
+        let category = intern(interp, heap, process, &parsed.category)?;
+        interp.scratch.push(category);
+        let package = intern(interp, heap, process, &parsed.package)?;
+        interp.scratch.push(package);
+        let symbols = rules + parsed.additions.len();
+        // The new bindings, each with its value or facility, sealed unless `var`.
+        let bindings_at = interp.scratch.len();
+        for (i, facility) in parsed.additions.iter().enumerate() {
+            let FacilityTarget::ClassVariable(name) = &facility.target else {
+                continue;
+            };
+            let key = interp.intern(heap, process, name.as_bytes())?;
+            interp.scratch.push(key);
+            let binding = interp.alloc(
+                heap,
+                process,
+                AllocRequest::pointers(array_class, global_binding::SLOT_COUNT)
+                    .with_tag(Tag(IMAGE_SHARED_TAG)),
+            )?;
+            let key = interp.scratch.pop().expect("pushed above");
+            rt_set_slot(heap, binding, global_binding::KEY, key)?;
+            rt_set_slot(heap, binding, global_binding::VALUE, interp.nil)?;
+            rt_set_slot(
+                heap,
+                binding,
+                global_binding::OREC,
+                small(global_binding::OREC_UNLOCKED_ZERO),
+            )?;
+            interp.scratch.push(binding);
+            // A one-binding holder for `install_facility`: a class object whose CLASS_VARIABLES
+            // is the binding alone is what the helper searches; it searches the class in a
+            // scratch slot, so the binding's value is set here instead.
+            let value = match facility.form {
+                BindingForm::Local | BindingForm::Dynamic => {
+                    let holder = interp.alloc(
+                        heap,
+                        process,
+                        AllocRequest::pointers(array_class, 1).with_tag(Tag::RUNTIME),
+                    )?;
+                    interp.scratch.push(holder);
+                    facility_object(interp, heap, process, facility.form, rules + i)?
+                }
+                _ => interp.scratch[rules + i],
+            };
+            let binding = interp.scratch[bindings_at + i];
+            heap.set_slot(binding, global_binding::VALUE, value);
+            if facility.form != BindingForm::Var {
+                heap.set_tag(binding, Tag::IMMUTABLE);
+            }
+            interp.scratch.truncate(bindings_at + i + 1);
+        }
+        let _ = symbols;
+        // The larger CLASS_VARIABLES Array and declarations record, filled under the stop.
+        let class = interp.scratch[base];
+        let old_bindings = rt_slot(heap, class, class_object::CLASS_VARIABLES)?;
+        let old_len = if old_bindings.is_reference() && old_bindings != interp.nil {
+            heap.len(old_bindings)
+        } else {
+            0
+        };
+        let metaclass = interp.class_of(heap, class)?;
+        let old_record = rt_slot(heap, metaclass, class_object::CLASS_SIDE_DECLARATIONS)?;
+        let old_pairs = if old_record.is_reference() && old_record != interp.nil {
+            heap.len(old_record)
+        } else {
+            0
+        };
+        let with_form: Vec<(usize, BindingForm)> = parsed
+            .additions
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.form != BindingForm::Constant)
+            .map(|(i, f)| (i, f.form))
+            .collect();
+        let new_bindings = interp.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(array_class, old_len + parsed.additions.len())
+                .with_tag(Tag::RUNTIME),
+        )?;
+        let new_bindings_at = interp.scratch.len();
+        interp.scratch.push(new_bindings);
+        let new_record = interp.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(array_class, old_pairs + with_form.len()).with_tag(Tag::RUNTIME),
+        )?;
+        interp.scratch.push(new_record);
+        let pairs_at = interp.scratch.len();
+        for (i, form) in &with_form {
+            let FacilityTarget::ClassVariable(name) = &parsed.additions[*i].target else {
+                unreachable!("every addition is a class variable");
+            };
+            let name = interp.intern(heap, process, name.as_bytes())?;
+            interp.scratch.push(name);
+            let marker = form.marker().expect("a form with a marker");
+            let form = interp.intern(heap, process, marker.as_bytes())?;
+            interp.scratch.push(form);
+            let pair = interp.alloc(
+                heap,
+                process,
+                AllocRequest::pointers(array_class, 2).with_tag(Tag::RUNTIME),
+            )?;
+            let form = interp.scratch.pop().expect("pushed above");
+            let name = interp.scratch.pop().expect("pushed above");
+            rt_set_slot(heap, pair, 0, name)?;
+            rt_set_slot(heap, pair, 1, form)?;
+            heap.set_tag(pair, Tag::IMMUTABLE);
+            interp.scratch.push(pair);
+        }
+        // The change, with the world stopped and nothing allocated.
+        let stop = interp.stop_world(heap, process);
+        let class = interp.scratch[base];
+        let metaclass = interp.class_of(&stop, class)?;
+        let current_bindings = stop.slot(class, class_object::CLASS_VARIABLES);
+        let current_len = if current_bindings.is_reference() && current_bindings != interp.nil {
+            stop.len(current_bindings)
+        } else {
+            0
+        };
+        let current_record = stop.slot(metaclass, class_object::CLASS_SIDE_DECLARATIONS);
+        let current_pairs = if current_record.is_reference() && current_record != interp.nil {
+            stop.len(current_record)
+        } else {
+            0
+        };
+        if current_len != old_len || current_pairs != old_pairs {
+            // Another update changed the class meanwhile: the preparation is stale.
+            drop(stop);
+            return Ok(Some(PrimResult::Fail));
+        }
+        let new_bindings = interp.scratch[new_bindings_at];
+        for i in 0..old_len {
+            let binding = stop.slot(current_bindings, i);
+            stop.set_slot(new_bindings, i, binding);
+        }
+        for i in 0..parsed.additions.len() {
+            let binding = interp.scratch[bindings_at + i];
+            stop.set_slot(new_bindings, old_len + i, binding);
+        }
+        let new_record = interp.scratch[new_bindings_at + 1];
+        for i in 0..old_pairs {
+            let pair = stop.slot(current_record, i);
+            stop.set_slot(new_record, i, pair);
+        }
+        for (k, _) in with_form.iter().enumerate() {
+            let pair = interp.scratch[pairs_at + k];
+            stop.set_slot(new_record, old_pairs + k, pair);
+        }
+        let sealed = current_record.is_reference()
+            && current_record != interp.nil
+            && stop.tag(current_record) == Tag::IMMUTABLE;
+        if sealed {
+            stop.set_tag(new_record, Tag::IMMUTABLE);
+        }
+        stop.set_slot(class, class_object::CLASS_VARIABLES, new_bindings);
+        stop.set_slot(metaclass, class_object::CLASS_SIDE_DECLARATIONS, new_record);
+        let comment = interp.scratch[base + 1];
+        if !comment.is_null() {
+            stop.set_slot(class, class_object::COMMENT, comment);
+        }
+        if parsed.category.is_some() {
+            let category = interp.scratch[symbols];
+            let value = if category.is_null() {
+                interp.nil
+            } else {
+                category
+            };
+            stop.set_slot(class, class_object::CATEGORY, value);
+        }
+        if parsed.package.is_some() {
+            let package = interp.scratch[symbols + 1];
+            let value = if package.is_null() {
+                interp.nil
+            } else {
+                package
+            };
+            stop.set_slot(class, class_object::PACKAGE, value);
+            stop.set_slot(metaclass, class_object::PACKAGE, value);
+        }
+        interp.bump_code_epoch();
+        drop(stop);
+        Ok(None)
+    })();
+    interp.scratch.truncate(base);
+    let _ = declarations;
+    match result? {
+        Some(outcome) => Ok(outcome),
+        None => Ok(PrimResult::Return(call.receiver(process))),
+    }
+}
+
+/// A `ProcessLocal` or `DynamicBinding` facility built from the rule in scratch slot
+/// `rule_slot` into region 0 (ADR-021 C.8), the object alone — [`install_facility`]'s allocation
+/// without the store; `classUpdate` stores it into a binding it prepares.
+fn facility_object(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    form: BindingForm,
+    rule_slot: usize,
+) -> Result<Oop, VmError> {
+    // A throw-away holder class is not needed: the shared helper stores through a target, so
+    // the facility is built here with the same recipe.
+    let (facility_name, slots): (&'static str, &[(&str, bool)]) = match form {
+        BindingForm::Local => ("ProcessLocal", &[("rule", false), ("initializer", true)]),
+        BindingForm::Dynamic => ("DynamicBinding", &[("default", true)]),
+        _ => return Ok(interp.scratch[rule_slot]),
+    };
+    let Some(index) = interp.global_class(heap, facility_name) else {
+        return Err(VmError::MissingClass(facility_name));
+    };
+    let facility_class = interp.class_object(heap, index)?;
+    let named = rt_int(heap, facility_class, class_object::FORMAT)
+        .ok()
+        .and_then(class_object::decode)
+        .map_or(0, |(_, named)| named as usize);
+    let mut positions = Vec::with_capacity(slots.len());
+    for (slot, _) in slots {
+        let Some(position) = instance_variable_index(interp, heap, facility_class, slot)? else {
+            return Err(VmError::MissingClass(facility_name));
+        };
+        positions.push(position);
+    }
+    let default = interp.intern(heap, process, b"default")?;
+    let mark = interp.scratch.len();
+    interp.scratch.push(default);
+    let facility = interp.alloc(
+        heap,
+        process,
+        AllocRequest::pointers(index, named)
+            .with_tag(Tag(IMAGE_SHARED_TAG))
+            .for_runtime(),
+    )?;
+    let default = interp.scratch[mark];
+    interp.scratch.truncate(mark);
+    let rule = interp.scratch[rule_slot];
+    for ((_, takes_rule), position) in slots.iter().zip(positions) {
+        let value = if *takes_rule { rule } else { default };
+        rt_set_slot(heap, facility, position, value)?;
+    }
+    Ok(facility)
+}
+
+/// `SystemDictionary >> bindingAt: aSymbol` and `Class >> classVariableBindingAt: aSymbol`
+/// (ADR-021 C.3, B.2; immutable read; slice WS-A11.1): the `global_binding` object of a bound
+/// global, or of a class variable the receiver or one of its superclasses declares — the
+/// object B.2's literal frames hold by identity (`Literal::Global`, `Literal::ClassVariable`),
+/// a read-only Array `{ key. value. orec }` once sealed, a region-0 cell while unsealed or
+/// `var`. The receiver tells the two apart. Fails into the body (`KeyNotFound`) for an unbound
+/// name and for an argument that is not a Symbol.
+pub fn global_binding(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let key = call.arg(process, 0);
+    if !is_symbol(interp, heap, key) {
+        return Ok(PrimResult::Fail);
+    }
+    let receiver = call.receiver(process);
+    if receiver == special(heap, interp, special_objects::SMALLTALK)? {
+        let Some(i) = global_index(interp, heap, key)? else {
+            return Ok(PrimResult::Fail);
+        };
+        let globals = special(heap, interp, special_objects::GLOBALS)?;
+        let bindings = rt_slot(heap, globals, globals_table::BINDINGS)?;
+        return Ok(PrimResult::Return(rt_slot(heap, bindings, i)?));
+    }
+    if !interp.is_class_object(heap, receiver) {
+        return Ok(PrimResult::Fail);
+    }
+    let mut at = receiver;
+    for _ in 0..256 {
+        if !at.is_reference() || at == interp.nil {
+            break;
+        }
+        let bindings = rt_slot(heap, at, class_object::CLASS_VARIABLES)?;
+        if bindings.is_reference() && bindings != interp.nil {
+            for i in 0..heap.len(bindings) {
+                let binding = rt_slot(heap, bindings, i)?;
+                if rt_slot(heap, binding, global_binding::KEY)? == key {
+                    return Ok(PrimResult::Return(binding));
+                }
+            }
+        }
+        at = rt_slot(heap, at, class_object::SUPERCLASS)?;
+    }
+    Ok(PrimResult::Fail)
+}
+
+/// `SystemDictionary >> primRemoveKey: aSymbol` (ADR-021 C.3, C.6; §28.3, §28.6.6; slice
+/// WS-A11.1): removes the globals table's entry for the Symbol under `globalAtPut`'s publication
+/// protocol — the world stopped, the entries above it shifted down, the size decremented, the
+/// code-modification epoch advanced — and answers the value that was bound. The
+/// `global_binding` object is untouched: it keeps its value for the compiled code that holds it
+/// as a literal (§28.6.6: a removed class stays reachable through its instances and methods).
+/// `TransactionEffectError` inside a transaction before effect; fails into the body
+/// (`KeyNotFound`) for an unbound name and for an argument that is not a Symbol.
+pub fn global_remove(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let key = call.arg(process, 0);
+    if !is_symbol(interp, heap, key) {
+        return Ok(PrimResult::Fail);
+    }
+    if process.txn.is_some() {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::TRANSACTION_EFFECT_ERROR,
+            "binding modification inside a transaction (code modification, §28.3)",
+        );
+    }
+    let stop = interp.stop_world(heap, process);
+    let key = call.arg(process, 0);
+    let Some(i) = global_index(interp, &stop, key)? else {
+        drop(stop);
+        return Ok(PrimResult::Fail);
+    };
+    let globals = special(&stop, interp, special_objects::GLOBALS)?;
+    let keys = rt_slot(&stop, globals, globals_table::KEYS)?;
+    let bindings = rt_slot(&stop, globals, globals_table::BINDINGS)?;
+    let size = rt_int(&stop, globals, globals_table::SIZE)? as usize;
+    let binding = rt_slot(&stop, bindings, i)?;
+    let value = stop.slot(binding, global_binding::VALUE);
+    let nil = interp.nil;
+    for j in i + 1..size {
+        let (k, b) = (stop.slot(keys, j), stop.slot(bindings, j));
+        stop.set_slot(keys, j - 1, k);
+        stop.set_slot(bindings, j - 1, b);
+    }
+    stop.set_slot(keys, size - 1, nil);
+    stop.set_slot(bindings, size - 1, nil);
+    stop.set_slot(globals, globals_table::SIZE, small(size as i64 - 1));
+    interp.bump_code_epoch();
+    drop(stop);
+    Ok(PrimResult::Return(value))
+}
+
+// ======================================================================================
+// The inspectors' and the baseline's primitives (ADR-021 D.3, D.7, E.1, E.4 (h); §2.1, §2.5,
+// §31, §29.1; slice WS-A11.1).
+// ======================================================================================
+
+/// `IdentityObject >> objectId` (ADR-021 D.3; §2.1, §2.5; ADR-001's lazy ID; a corpus choice;
+/// slice WS-A11.1): the numeric object ID of an identity object as an Integer — assigned by
+/// ADR-001's side table when first observed (**observing reserves it**, §2.5: the inspector asks
+/// on request only), the same ever after, stable across collections (the table is rebuilt for the
+/// survivors) and across a save and restore of the image (§2.1). Never an address or a hash.
+/// Fails into the body for a value (immediate or completed: no allocation identity, §2.1 — the
+/// receiver of the corpus method is an `IdentityObject`, so this guards reflection), before any
+/// reservation; signals `ResourceExhausted` when the identity domain is spent (§2.1:
+/// "exhaustion signals allocation failure rather than wrapping or reusing IDs").
+pub fn object_id(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    if !receiver.is_reference() || heap.branch(receiver) == Branch::Value {
+        return Ok(PrimResult::Fail);
+    }
+    let worker = heap.worker();
+    match heap.object_id(worker, receiver) {
+        Ok(id) => match i64::try_from(id.raw()).ok().and_then(Oop::small_integer) {
+            Some(oop) => Ok(PrimResult::Return(oop)),
+            None => Err(VmError::Layout(
+                "an object ID beyond the SmallInteger range",
+            )),
+        },
+        Err(_) => interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            "ResourceExhausted",
+            "the identity domain is exhausted: no object ID can be reserved (§2.1)",
+        ),
+    }
+}
+
+/// `RuntimeDiagnostics class >> ownerOf: anObject` (ADR-021 D.3; ADR-002 amendment; §31; slice
+/// WS-A11.1): the owning domain of an object as a read-only record `{ domain. pid. actor.
+/// referenceFree }` — a diagnostic, never a lifecycle fact. `domain` is `#value` for an
+/// immediate or a completed value (no owner, §4.3), `#process` with the owning process's pid for
+/// a process-owned region's object, `#actor` with the identity hash of the owning actor's
+/// reference (what `RuntimeDiagnostics actors` shows as `referenceHash`; never a table index)
+/// for an actor-owned region's, `#image` for region 0 (the boot's shared storage, the sealed
+/// bindings and the forms' facilities), `#shared` for a shared region of ordinary objects
+/// (§4.14.5), `#runtime` for runtime-protected metadata (classes, methods), `#readOnly` for a
+/// read-only identity object (a literal Array, a descriptor), `#escrow` and `#discarded` for a
+/// unit in escrow or discarded, `#retired` for an object whose region retired with its owner;
+/// never a tag, an address, a record index or a worker (§31, hook 10). `referenceFree` is the
+/// header's mark of ADR-016 §2 (`isReferenceFree:`). Reading the domain takes no authority over
+/// the object's contents, which are never read.
+pub fn owner_of(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let object = call.arg(process, 0);
+    let reference_free = heap.keeps_reference_free(object);
+    let mut pid: Option<i64> = None;
+    let mut actor: Option<mt_core::ActorId> = None;
+    let domain: &[u8] = if !object.is_reference() || heap.branch(object) == Branch::Value {
+        b"value"
+    } else {
+        match heap.tag(object) {
+            Tag::RUNTIME => b"runtime",
+            Tag::IMMUTABLE => b"readOnly",
+            Tag(IMAGE_SHARED_TAG) => b"image",
+            tag => {
+                let tables = interp.authority.read();
+                match tables.region_of_tag(tag).and_then(|r| tables.region(r)) {
+                    Some(region) => match region.domain {
+                        mt_authority::Domain::Process(owner) => {
+                            pid = Some(Pid(owner).as_small());
+                            b"process"
+                        }
+                        mt_authority::Domain::Actor(id) => {
+                            actor = Some(id);
+                            b"actor"
+                        }
+                        mt_authority::Domain::Shared => b"shared",
+                        mt_authority::Domain::Escrow => b"escrow",
+                        mt_authority::Domain::Discarded => b"discarded",
+                        mt_authority::Domain::Runtime => b"runtime",
+                    },
+                    None => b"retired",
+                }
+            }
+        }
+    };
+    // The actor's reference hash under the ledger's lock, after the tables' is released.
+    let actor_hash = actor.and_then(|id| {
+        interp
+            .ledger
+            .with_actor(id, |record| record.reference)
+            .filter(|reference| reference.is_reference())
+            .map(|reference| i64::from(heap.ident_hash(reference)))
+    });
+    let domain = interp.intern(heap, process, domain)?;
+    let nil = interp.nil;
+    let values = [
+        domain,
+        pid.map_or(nil, small),
+        actor_hash.map_or(nil, small),
+        interp.boolean(reference_free),
+    ];
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
+}
+
+/// `RuntimeDiagnostics class >> collections` (ADR-021 E.1, D.7; §29.1, §31; slice WS-A11.1):
+/// the collection counters `Heap::collect` keeps always, as a read-only record `{ count.
+/// totalMillis. maxMillis. lastLiveWords. lastRootsVisited }` — the collections so far, the
+/// wall-clock time of all of them and the longest of them in milliseconds (Floats, since a pause
+/// is a fraction of a millisecond), the words the survivors of the last one occupy (the live
+/// heap it left) and the root slots it visited —, so that `gc_costs` and a served image
+/// (`diag.collections`) read the same numbers. Diagnostics: runs inside a transaction unrolled
+/// back.
+pub fn collection_stats(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let stats = heap.stats();
+    let count = i64::try_from(stats.collections).unwrap_or(i64::MAX);
+    let total =
+        super::numbers::alloc_float(interp, heap, process, stats.total_pause.as_secs_f64() * 1e3)?;
+    let mark = interp.scratch.len();
+    interp.scratch.push(total);
+    let max =
+        super::numbers::alloc_float(interp, heap, process, stats.max_pause.as_secs_f64() * 1e3)?;
+    let total = interp.scratch[mark];
+    interp.scratch.truncate(mark);
+    let values = [
+        small(count),
+        total,
+        max,
+        small(i64::try_from(stats.last_live_words).unwrap_or(i64::MAX)),
+        small(i64::try_from(stats.last_roots).unwrap_or(i64::MAX)),
+    ];
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
+}
+
+/// `RuntimeDiagnostics class >> tagBudget` (ADR-021 E.4 (h); ADR-018 A.7, D.2, G.3; §31; slice
+/// WS-A11.1): the tag budget as a read-only record `{ issued. retired. credits. remaining }` —
+/// the subdivision tags this image lineage has issued, how many of them are retired (issued,
+/// without a live subdivision: their regions went with their owners), the tag credits
+/// admissions hold, and the tags still available to new credits and creations —, from which the
+/// baseline computes the horizon of a workload (the owner's decision D37, question 10: measured
+/// and published as a known limit in 0.1; the census and the reissue are M8's). Counting only.
+pub fn tag_budget(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let (budget, live) = {
+        let tables = interp.authority.read();
+        (tables.tag_budget(), tables.subdivision_count())
+    };
+    let issued = i64::from(budget.issued);
+    let retired = issued - i64::try_from(live).unwrap_or(0);
+    let values = [
+        small(issued),
+        small(retired.max(0)),
+        small(i64::from(budget.credits)),
+        small(i64::from(budget.available())),
+    ];
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
 }

@@ -20,8 +20,9 @@
 //! - **Values** complete through `mt_values::Values` directly (shared with the host by
 //!   reference; a declaration draws a domain id from its atomic generator).
 //! - **Classes** are not defined through the builder trait (those operations answer
-//!   [`HeapBuildError::NotAtRunTime`]); [`define_value_class`] creates a value class and its
-//!   metaclass at run time for `valueClassDeclare`, and the image cannot be written.
+//!   [`HeapBuildError::NotAtRunTime`]); [`define_class`] creates a class of any kind and its
+//!   metaclass at run time — `classDefine`'s (ADR-021 C.3, slice A11.1) and, through
+//!   [`define_value_class`], `valueClassDeclare`'s —, and the image cannot be written.
 //!
 //! Every oop the lowering holds lives in the builder's handle stack, which is traced together
 //! with the caller's roots by every allocation; a collection may run inside any allocation.
@@ -35,16 +36,20 @@ use mt_compiler::boundaries::{
 };
 use mt_compiler::{ClassContext, ClassVariable, GlobalNames, compile_doit, compile_method};
 use mt_core::layout::{
-    class_object, global_binding, method_dictionary, special_objects, symbol_table,
+    IMAGE_SHARED_TAG, class_object, global_binding, method_dictionary, special_objects,
+    symbol_table,
 };
 use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag};
 use mt_heap::{AllocRequest, ClassRecord, Heap, ImageMeta, Roots};
+use mt_syntax::tonel::{ClassKind, EscapeSchema, ExportProjectionDecl, InstanceShape, StonValue};
 use mt_values::{Declaration, DeclarationError, DeclaredDomain, Values};
 
 use crate::heap_builder::{Handle, HeapBuildError};
 use crate::image::{ClassSpec, CoreClasses, ImageBuilder, WellKnownObjects};
 use crate::inspect::{ImageView, class_index_of};
-use crate::lower::{Bindings, CodeClasses, CodeLowerer, LowerError, ManifestSlots};
+use crate::lower::{
+    Bindings, CodeClasses, CodeLowerer, EscapeSchemaSlots, LowerError, ManifestSlots,
+};
 use crate::plan::CLASS_OBJECT_SLOT_NAMES;
 use crate::values::{CompleterError, ValueClassDecl};
 
@@ -142,11 +147,6 @@ impl<'h> LiveHeap<'h> {
         self.values
             .complete_bytes(self.heap, oop)
             .map_err(|e| HeapBuildError::Completer(CompleterError::Values(e)))
-    }
-
-    /// Element count of the object behind a handle.
-    fn len_of(&self, handle: Handle) -> Result<usize, HeapBuildError> {
-        Ok(self.heap.len(self.object(handle)?))
     }
 
     /// Appends a class record (no objects yet).
@@ -567,6 +567,9 @@ pub enum LiveError {
     /// The export projection declared with a run-time value class is not complete and sound
     /// (ADR-016 §3); the problems, joined.
     Projection(String),
+    /// A class definition at run time is invalid before anything is created (ADR-021 C.3,
+    /// [`define_class`]): the text names the problem.
+    Invalid(String),
 }
 
 /// An export projection declared with a run-time value class (ADR-016 §3): `(field Symbol,
@@ -594,6 +597,7 @@ impl fmt::Display for LiveError {
             LiveError::Lower(e) => write!(f, "{e}"),
             LiveError::Declaration(e) => write!(f, "invalid value declaration: {e}"),
             LiveError::Projection(problems) => write!(f, "invalid export projection: {problems}"),
+            LiveError::Invalid(problem) => write!(f, "invalid class definition: {problem}"),
         }
     }
 }
@@ -975,34 +979,74 @@ pub fn doit_warnings_in_image(
         .collect())
 }
 
+/// A class definition at run time (ADR-021 C.3; slice A11.1): what [`define_class`] lowers into
+/// a class and its metaclass — every name as text, the superclass as its class object. Built by
+/// `manytalk`'s host from the `classDefine` primitive's validated argument, and by
+/// [`define_value_class`] for `valueClassDeclare`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuntimeClassSpec {
+    /// The class name.
+    pub name: String,
+    /// The superclass object.
+    pub superclass: Oop,
+    /// Identity, value or abstract value.
+    pub kind: ClassKind,
+    /// The instance shape (`#type`).
+    pub shape: InstanceShape,
+    /// The instance variables the class adds (`#instVars`), or a value class's own fields
+    /// (`#fields`), in layout order.
+    pub instance_variables: Vec<String>,
+    /// A value class's `#equalityKey`; `None` means every field (§1.7.1).
+    pub equality_key: Option<Vec<String>>,
+    /// A value class's `#constraints`: field → constraint.
+    pub constraints: Vec<(String, String)>,
+    /// `#classVars`: each name with its form marker (`var`, `local`, `dynamic`, `once`; `None`
+    /// for a constant), ADR-021 F.1.
+    pub class_variables: Vec<(String, Option<String>)>,
+    /// `#classInstVars`, likewise.
+    pub class_instance_variables: Vec<(String, Option<String>)>,
+    /// `#category`.
+    pub category: Option<String>,
+    /// `#package`.
+    pub package: Option<String>,
+    /// `#comment`.
+    pub comment: Option<String>,
+    /// `#escapeSchema` (an `Exception` subclass only, §19.11.1).
+    pub escape_schema: Option<EscapeSchema>,
+    /// `#exportProjection` (ADR-016 §3).
+    pub export_projection: Option<ExportProjectionDecl>,
+    /// Whether the class side is sealed when the definition completes (ADR-014 §1:
+    /// `valueClassDeclare`, whose class has no class-side `initialize`), or left unsealed for the
+    /// class-side `initialize` and `classSeal` of ADR-021 C.3's sequence (`classDefine`).
+    pub seal: bool,
+}
+
+/// Whether `text` is a variable or class name: a letter or underscore, then letters, digits and
+/// underscores, and none of the reserved words (what the Tonel reader accepts in a header).
+fn is_name(text: &str) -> bool {
+    let mut chars = text.chars();
+    let first_ok = chars.next().is_some_and(|c| c == '_' || c.is_alphabetic());
+    first_ok
+        && chars.all(|c| c == '_' || c.is_ascii_digit() || c.is_alphabetic())
+        && !matches!(
+            text,
+            "self" | "super" | "thisContext" | "nil" | "true" | "false"
+        )
+}
+
 /// Creates a concrete value class and its metaclass in a loaded image (`valueClassDeclare`,
-/// `ValueClass named:fields:equalityKey:constraints:`): class-table records for both, class
-/// and metaclass objects with the `mt_core::layout::class_object` slots (empty method
-/// dictionaries, `KIND_VALUE`, `PACKAGE` and `CATEGORY` `nil` — a run-time class belongs to
-/// no package), and the value descriptor established through
-/// `mt_values::Values::declare_value_class` (fields = the superclass chain's fields followed by
-/// `own_fields`, a fresh nominal domain). The new classes are **not published**: the
-/// superclass's and its metaclass's `SUBCLASSES` and the `CLASS_TABLE` special array, which
-/// every worker reads, are extended by the caller as a code modification with the world stopped
-/// (ADR-015 H7; the `valueClassDeclare` primitive of `mt-interp` does it, allocating the larger
-/// arrays first). Until then nothing reachable refers to the new objects. The class side is
-/// **sealed** when the
-/// definition completes (ADR-014 §1): the metaclass's declarations record
-/// (`class_object::CLASS_SIDE_DECLARATIONS`) is an empty read-only Array — a run-time value
-/// class declares no class-side variables and has no class-side `initialize`, so the record has
-/// no `{ name. form }` pair (runtime layout version 8, ADR-021 F.1). Answers the class
-/// object; **the name is not bound** — the corpus façade decides about `Smalltalk` (§1.10).
-/// Nothing is created when the declaration is rejected.
+/// `ValueClass named:fields:equalityKey:constraints:`): [`define_class`] with the kind `Value`,
+/// the superclass given (`ValueObject` for the façade), the fields, key and constraints as
+/// Symbols of the image, no class-side variables, no package or category (a run-time class of
+/// the façade belongs to no package), and the class side **sealed** when the definition
+/// completes (ADR-014 §1): a value class declared through the façade has neither a class-side
+/// `initialize` nor class-side variables, so its definition is complete here. The new class is
+/// **not published** and **its name is not bound** — the `valueClassDeclare` primitive publishes
+/// the class table and `SUBCLASSES` as a code modification (ADR-015 H7), the corpus façade
+/// decides about `Smalltalk` (§1.10). Nothing is created when the declaration is rejected.
 ///
-/// `name` is the class-name Symbol, `superclass` a value class object (`ValueObject` for the
-/// façade), `own_fields`, `equality_key` and `constraints` interned Symbols of the image.
-///
-/// `projection` is the class's export projection (ADR-016 §3), declared with the definition: it
-/// is validated completely before anything is created (`crate::projection::validate_projection_parts`
-/// against the class's fields: a problem is [`LiveError::Projection`] and no class exists) and
-/// established with the class as a fresh read-only `ExportProjection` in its
-/// `class_object::EXPORT_PROJECTION` slot, exactly as the boot lowers a header's
-/// `#exportProjection`.
+/// `projection` is the class's export projection (ADR-016 §3), validated completely before
+/// anything is created ([`LiveError::Projection`]) and established with the class.
 #[allow(clippy::too_many_arguments)]
 pub fn define_value_class(
     heap: &mut Heap,
@@ -1015,12 +1059,146 @@ pub fn define_value_class(
     constraints: &[(Oop, Oop)],
     projection: Option<&LiveProjection>,
 ) -> Result<Oop, LiveError> {
-    let (metaclass_class, super_index, super_meta, super_meta_index, chain_fields, name_text) = {
+    let spec = {
         let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
-        let metaclass_class = view
-            .class_named("Metaclass")
-            .and_then(|c| class_index_of(&view, c))
-            .ok_or_else(|| LiveError::Layout("the image has no class Metaclass".into()))?;
+        let symbol = |oop: Oop, what: &str| -> Result<String, LiveError> {
+            let is_symbol = view
+                .class_of(oop)
+                .and_then(|c| view.class_name(c))
+                .is_some_and(|c| c == "Symbol");
+            match view.text(oop) {
+                Some(text) if is_symbol => Ok(text),
+                _ => Err(LiveError::Invalid(format!("{what} is not a Symbol"))),
+            }
+        };
+        let name_text = view
+            .text(name)
+            .ok_or_else(|| LiveError::Layout("the class name is not a Symbol".into()))?;
+        let fields = own_fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| symbol(*f, &format!("field {}", i + 1)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let key = equality_key
+            .map(|key| {
+                key.iter()
+                    .enumerate()
+                    .map(|(i, f)| symbol(*f, &format!("equality key entry {}", i + 1)))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?;
+        let constraints = constraints
+            .iter()
+            .map(|(f, c)| {
+                Ok((
+                    symbol(*f, "a constrained field")?,
+                    symbol(*c, "a constraint")?,
+                ))
+            })
+            .collect::<Result<Vec<_>, LiveError>>()?;
+        let text = |oop: Oop| view.text(oop).unwrap_or_default();
+        let export_projection = projection.map(|p| ExportProjectionDecl {
+            fields: p.fields.iter().map(|&(f, k)| (text(f), text(k))).collect(),
+            limits: p.limits.iter().map(|&(l, v)| (text(l), v)).collect(),
+            extra: p
+                .unknown
+                .iter()
+                .map(|k| (k.clone(), StonValue::Nil))
+                .collect(),
+        });
+        RuntimeClassSpec {
+            name: name_text,
+            superclass,
+            kind: ClassKind::Value,
+            shape: InstanceShape::Normal,
+            instance_variables: fields,
+            equality_key: key,
+            constraints,
+            class_variables: Vec::new(),
+            class_instance_variables: Vec::new(),
+            category: None,
+            package: None,
+            comment: None,
+            escape_schema: None,
+            export_projection,
+            seal: true,
+        }
+    };
+    define_class(heap, roots, values, &spec)
+}
+
+/// What [`define_class`] reads of the image before it validates and allocates.
+struct DefinitionContext {
+    metaclass_class: ClassIndex,
+    string_class: ClassIndex,
+    super_index: ClassIndex,
+    super_meta: Oop,
+    super_meta_index: ClassIndex,
+    super_kind: i64,
+    super_has_domain: bool,
+    /// The instance variables of the superclass chain, root first.
+    chain_fields: Vec<String>,
+    /// The class variables of the chain.
+    chain_class_variables: Vec<String>,
+    /// The class-side instance variables of the chain.
+    chain_class_instance_variables: Vec<String>,
+    is_exception: bool,
+    class_side_len: usize,
+    metaclass_slots: usize,
+    schema: Option<(ClassIndex, EscapeSchemaSlots)>,
+    projection_class: Option<ClassIndex>,
+}
+
+/// Creates a class of any kind and its metaclass in a loaded image (ADR-021 C.3, slice A11.1;
+/// `classDefine` through `manytalk`'s host, `valueClassDeclare` through
+/// [`define_value_class`]), validating the whole definition before anything is created:
+///
+/// - the superclass is a class object of the kind the definition needs — an identity class for
+///   `#kind : #identity`, a value or abstract value class for `#kind : #value` and `#abstract`
+///   — and belongs to no privileged equality domain (§1.8); the primitive has refused `Object`
+///   itself (§1, F.7) and a bound name before the call;
+/// - the shape is `#normal`/`#variable`/`#bytes`/`#words` for an identity class, `#normal` for
+///   a value class; a byte or word class declares no instance variables;
+/// - instance variables (or fields) are names, distinct and not shadowing the chain's; an
+///   abstract value class declares none (C.3);
+/// - class variables and class-side instance variables are names, distinct across both lists
+///   and not shadowing the chain's, each with a known form marker or none (F.1);
+/// - an escape schema belongs to an `Exception` subclass and follows the boot plan's rules
+///   ([`crate::plan::escape_schema_problems`], §19.11.1, §19.11.4); an export projection
+///   follows ADR-016 §3's ([`crate::projection::validate_projection_parts`]).
+///
+/// Then it allocates: the two class-table records; the metaclass and the class object with the
+/// sixteen slots of `mt_core::layout::class_object` — METHOD_DICTIONARY empty, FORMAT from the
+/// shape and the whole layout, NAME, INSTANCE_VARIABLE_NAMES the own names, CLASS_VARIABLES one
+/// fresh **unsealed** binding (`IMAGE_SHARED_TAG`, `nil`, `Unlocked(0)`) per class variable,
+/// CATEGORY, COMMENT, CLASS_INDEX, KIND, PACKAGE, DOMAIN `nil`, SUBCLASSES an empty Array (the
+/// link is the publisher's), the metaclass's INSTANCE_VARIABLE_NAMES the class-side instance
+/// variables and its declarations record one `{ name. form }` pair per declaration with a form
+/// (F.1; runtime layout version 8) —; for a value class the `ValueDescriptor` through
+/// `mt_values::Values::declare_value_class` (the chain's fields followed by the own ones, a fresh
+/// nominal domain, §1.7.1–1.7.2), for an exception class with a schema the
+/// `ExceptionEscapeSchema` instance exactly as the boot lowers a header's, and the declared
+/// `ExportProjection`. The class side is sealed when `spec.seal` says so, left unsealed
+/// otherwise. Every class-side binding holds `nil`: the forms' facilities are the primitive's
+/// (C.8). The class is **unpublished** — no `SUBCLASSES` link, no class-table entry, no global —
+/// and the class objects are runtime-protected (`Tag::RUNTIME`, §28.2). Answers the class
+/// object. A rejection by `mt-values` after the records exist leaves them unreferenced, as
+/// `valueClassDeclare` always has (the class table keeps the records, nothing points at them).
+pub fn define_class(
+    heap: &mut Heap,
+    roots: &mut dyn Roots,
+    values: &Values,
+    spec: &RuntimeClassSpec,
+) -> Result<Oop, LiveError> {
+    let invalid = |message: String| LiveError::Invalid(message);
+    let context = {
+        let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
+        let class_index = |name: &str, what: &str| -> Result<ClassIndex, LiveError> {
+            view.class_named(name)
+                .and_then(|c| class_index_of(&view, c))
+                .ok_or_else(|| LiveError::Layout(format!("the image has no class {what}")))
+        };
+        let superclass = spec.superclass;
         let super_index = class_index_of(&view, superclass)
             .ok_or_else(|| LiveError::Layout("the superclass is not a class object".into()))?;
         let super_meta = view
@@ -1028,289 +1206,698 @@ pub fn define_value_class(
             .ok_or_else(|| LiveError::Layout("the superclass has no metaclass".into()))?;
         let super_meta_index = class_index_of(&view, super_meta)
             .ok_or_else(|| LiveError::Layout("the metaclass has no class index".into()))?;
-        let chain_fields: Vec<Oop> = view
-            .superclass_chain(superclass)
-            .into_iter()
-            .filter_map(|c| view.slot(c, class_object::INSTANCE_VARIABLE_NAMES))
-            .flat_map(|names| view.slots(names))
+        let chain = view.superclass_chain(superclass);
+        let chain_fields: Vec<String> = chain
+            .iter()
+            .flat_map(|&c| view.instance_variable_names(c))
             .collect();
-        let name_text = view
-            .text(name)
-            .ok_or_else(|| LiveError::Layout("the class name is not a Symbol".into()))?;
-        (
-            metaclass_class,
+        let chain_class_variables: Vec<String> = chain
+            .iter()
+            .flat_map(|&c| view.class_variable_bindings(c))
+            .filter_map(|b| view.slot(b, global_binding::KEY).and_then(|k| view.text(k)))
+            .collect();
+        let chain_class_instance_variables: Vec<String> = view
+            .superclass_chain(super_meta)
+            .iter()
+            .flat_map(|&m| view.instance_variable_names(m))
+            .collect();
+        let is_exception = chain
+            .iter()
+            .any(|&c| view.class_name(c).as_deref() == Some("Exception"));
+        let integer_slot = |slot: usize| view.slot(superclass, slot).and_then(|v| view.integer(v));
+        let super_kind = integer_slot(class_object::KIND).unwrap_or(class_object::KIND_IDENTITY);
+        let super_has_domain = view
+            .slot(superclass, class_object::DOMAIN)
+            .is_some_and(|d| d != view.nil());
+        let schema = match &spec.escape_schema {
+            None => None,
+            Some(_) => {
+                let class = view.class_named("ExceptionEscapeSchema").ok_or_else(|| {
+                    LiveError::Layout("the image has no class ExceptionEscapeSchema".into())
+                })?;
+                let layout: Vec<String> = view
+                    .superclass_chain(class)
+                    .iter()
+                    .flat_map(|&c| view.instance_variable_names(c))
+                    .collect();
+                let slots = EscapeSchemaSlots::from_layout(&layout).map_err(|slot| {
+                    LiveError::Layout(format!("ExceptionEscapeSchema lacks the slot {slot}"))
+                })?;
+                Some((
+                    class_index("ExceptionEscapeSchema", "ExceptionEscapeSchema")?,
+                    slots,
+                ))
+            }
+        };
+        let projection_class = match &spec.export_projection {
+            None => None,
+            Some(_) => Some(class_index("ExportProjection", "ExportProjection")?),
+        };
+        DefinitionContext {
+            metaclass_class: class_index("Metaclass", "Metaclass")?,
+            string_class: class_index("String", "String")?,
             super_index,
             super_meta,
             super_meta_index,
+            super_kind,
+            super_has_domain,
             chain_fields,
-            name_text,
-        )
-    };
-    // ADR-016 §3: a projection declared with the class is validated completely before
-    // anything is created, against the class's whole field list.
-    let projection_class = match projection {
-        None => None,
-        Some(projection) => {
-            let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
-            let text = |oop: Oop| view.text(oop).unwrap_or_default();
-            let layout: Vec<String> = chain_fields
-                .iter()
-                .chain(own_fields)
-                .map(|&field| text(field))
-                .collect();
-            let fields: Vec<(String, String)> = projection
-                .fields
-                .iter()
-                .map(|&(field, kind)| (text(field), text(kind)))
-                .collect();
-            let limits: Vec<(String, i64)> = projection
-                .limits
-                .iter()
-                .map(|&(limit, value)| (text(limit), value))
-                .collect();
-            let unknown: Vec<&str> = projection.unknown.iter().map(String::as_str).collect();
-            let problems = crate::projection::validate_projection_parts(
-                &name_text, &layout, &fields, &limits, &unknown,
-            );
-            if !problems.is_empty() {
-                return Err(LiveError::Projection(problems.join("; ")));
-            }
-            let class = view
-                .class_named("ExportProjection")
-                .and_then(|c| class_index_of(&view, c))
-                .ok_or_else(|| {
-                    LiveError::Layout("the image has no class ExportProjection".into())
-                })?;
-            // The limit slots by name, the values as declared (validated above).
-            let limit_slots: Vec<(usize, i64)> = limits
-                .iter()
-                .filter_map(|(name, value)| {
-                    use mt_core::layout::export_projection as ep;
-                    let slot = match name.as_str() {
-                        "depth" => ep::DEPTH_LIMIT,
-                        "nodes" => ep::NODE_LIMIT,
-                        "bytes" => ep::BYTE_LIMIT,
-                        "sequenceLength" => ep::SEQUENCE_LIMIT,
-                        _ => return None,
-                    };
-                    Some((slot, *value))
-                })
-                .collect();
-            Some((class, limit_slots))
+            chain_class_variables,
+            chain_class_instance_variables,
+            is_exception,
+            class_side_len: heap.len(superclass),
+            metaclass_slots: heap.len(super_meta),
+            schema,
+            projection_class,
         }
     };
-    // Validate the declaration before anything is created: a dry run of mt-values' checks
-    // against a record that does not exist is impossible, so check the cheap structural
-    // facts here and let `declare` reject the rest after the records exist (see below).
-    let mut live = LiveHeap::new(heap, roots, values).map_err(|e| LiveError::Lower(e.into()))?;
-    // The projection's Symbols, rooted before the first allocation.
-    let projection_fields: Vec<(Handle, Handle)> = projection.map_or_else(Vec::new, |p| {
-        p.fields
-            .iter()
-            .map(|&(field, kind)| (live.handle(field), live.handle(kind)))
-            .collect()
-    });
-    let name_h = live.handle(name);
-    let super_h = live.handle(superclass);
-    let super_meta_h = live.handle(super_meta);
-    let mut all_fields: Vec<Handle> = chain_fields.iter().map(|f| live.handle(*f)).collect();
-    let own: Vec<Handle> = own_fields.iter().map(|f| live.handle(*f)).collect();
-    all_fields.extend(own.iter().copied());
-    let key: Option<Vec<Handle>> =
-        equality_key.map(|k| k.iter().map(|f| live.handle(*f)).collect());
-    let constraint_handles: Vec<(Handle, Handle)> = constraints
-        .iter()
-        .map(|(f, c)| (live.handle(*f), live.handle(*c)))
-        .collect();
-    let class_side_len = live
-        .len_of(super_h)
-        .map_err(|e| LiveError::Lower(e.into()))?;
-    let metaclass_slots = live
-        .len_of(super_meta_h)
-        .map_err(|e| LiveError::Lower(e.into()))?;
 
+    // ---- Validation, before anything is created (C.3: "validates it completely"). ----
+    let name = spec.name.as_str();
+    if !is_name(name) {
+        return Err(invalid(format!("{name:?} is not a class name")));
+    }
+    if context.super_has_domain {
+        return Err(invalid(format!(
+            "the superclass of {name} belongs to a privileged equality domain, which a class defined at run time cannot join (§1.8)"
+        )));
+    }
+    let super_is_value = context.super_kind != class_object::KIND_IDENTITY;
+    match spec.kind {
+        ClassKind::Identity if super_is_value => {
+            return Err(invalid(format!(
+                "{name} is an identity class, but its superclass is a value class (§1)"
+            )));
+        }
+        ClassKind::Value | ClassKind::Abstract if !super_is_value => {
+            return Err(invalid(format!(
+                "{name} is a value class, but its superclass is an identity class (§1.7.1: a value class has a value superclass)"
+            )));
+        }
+        _ => {}
+    }
+    let format = match (spec.kind, spec.shape) {
+        (ClassKind::Value | ClassKind::Abstract, InstanceShape::Normal) => Format::Pointers,
+        (ClassKind::Value | ClassKind::Abstract, shape) => {
+            return Err(invalid(format!(
+                "{name}: a value class defined at run time has the pointers shape, not {shape:?}"
+            )));
+        }
+        (ClassKind::Identity, InstanceShape::Normal | InstanceShape::Variable) => Format::Pointers,
+        (ClassKind::Identity, InstanceShape::Bytes) => Format::Bytes,
+        (ClassKind::Identity, InstanceShape::Words) => Format::Words,
+        (ClassKind::Identity, shape) => {
+            return Err(invalid(format!(
+                "{name}: the shape {shape:?} cannot be defined at run time"
+            )));
+        }
+    };
+    if format != Format::Pointers
+        && (!spec.instance_variables.is_empty() || !context.chain_fields.is_empty())
+    {
+        return Err(invalid(format!(
+            "{name}: an indexed byte or word class has no named instance variables"
+        )));
+    }
+    if spec.kind == ClassKind::Abstract && !spec.instance_variables.is_empty() {
+        return Err(invalid(format!(
+            "{name}: an abstract value class defined at run time declares no fields (ADR-021 C.3)"
+        )));
+    }
+    let what = if spec.kind == ClassKind::Identity {
+        "instance variable"
+    } else {
+        "field"
+    };
+    for (i, variable) in spec.instance_variables.iter().enumerate() {
+        if !is_name(variable) {
+            return Err(invalid(format!(
+                "{name}: {variable:?} is not a {what} name"
+            )));
+        }
+        if spec.instance_variables[..i].contains(variable) {
+            return Err(invalid(format!(
+                "{name}: the {what} {variable} is declared twice"
+            )));
+        }
+        if context.chain_fields.contains(variable) {
+            return Err(invalid(format!(
+                "{name}: the {what} {variable} shadows one of a superclass"
+            )));
+        }
+    }
+    let mut class_side_names: Vec<&str> = Vec::new();
+    for (list, declarations) in [
+        ("class variable", &spec.class_variables),
+        (
+            "class-side instance variable",
+            &spec.class_instance_variables,
+        ),
+    ] {
+        for (variable, form) in declarations {
+            if !is_name(variable) {
+                return Err(invalid(format!(
+                    "{name}: {variable:?} is not a {list} name"
+                )));
+            }
+            if class_side_names.contains(&variable.as_str()) {
+                return Err(invalid(format!(
+                    "{name}: the class-side variable {variable} is declared twice"
+                )));
+            }
+            if context.chain_class_variables.contains(variable)
+                || context.chain_class_instance_variables.contains(variable)
+            {
+                return Err(invalid(format!(
+                    "{name}: the {list} {variable} shadows one of a superclass"
+                )));
+            }
+            if let Some(form) = form
+                && !matches!(form.as_str(), "var" | "local" | "dynamic" | "once")
+            {
+                return Err(invalid(format!(
+                    "{name}: {form:?} is not a form of a class-side variable (var, local, dynamic or once; §4.9.1)"
+                )));
+            }
+            class_side_names.push(variable);
+        }
+    }
+    let layout: Vec<String> = context
+        .chain_fields
+        .iter()
+        .chain(&spec.instance_variables)
+        .cloned()
+        .collect();
+    if let Some(schema) = &spec.escape_schema {
+        if !context.is_exception {
+            return Err(invalid(format!(
+                "{name}: an escape schema belongs to an Exception subclass (§19.11.1)"
+            )));
+        }
+        let problems = crate::plan::escape_schema_problems(name, &layout, schema);
+        if !problems.is_empty() {
+            return Err(invalid(problems.join("; ")));
+        }
+    }
+    if let Some(projection) = &spec.export_projection {
+        let extra: Vec<&str> = projection.extra.iter().map(|(k, _)| k.as_str()).collect();
+        let problems = crate::projection::validate_projection_parts(
+            name,
+            &layout,
+            &projection.fields,
+            &projection.limits,
+            &extra,
+        );
+        if !problems.is_empty() {
+            return Err(LiveError::Projection(problems.join("; ")));
+        }
+    }
+    for (what, text) in [("category", &spec.category), ("package", &spec.package)] {
+        if text.as_ref().is_some_and(|t| t.is_empty()) {
+            return Err(invalid(format!("{name}: the {what} is empty")));
+        }
+    }
+
+    // ---- Allocation. ----
+    let mut live = LiveHeap::new(heap, roots, values).map_err(|e| LiveError::Lower(e.into()))?;
     let lower = |e: HeapBuildError| LiveError::Lower(e.into());
+    let named_slots = if format == Format::Pointers {
+        layout.len()
+    } else {
+        0
+    };
+    let class_slots = context.class_side_len + spec.class_instance_variables.len();
+    let super_h = live.handle(spec.superclass);
+    let super_meta_h = live.handle(context.super_meta);
+    let nil_h = {
+        let nil = live.heap().nil();
+        live.handle(nil)
+    };
+    let name_h = live.intern_symbol(name).map_err(lower)?;
+    let meta_name_h = live
+        .intern_symbol(&format!("{name} class"))
+        .map_err(lower)?;
     // Records.
     let class_index = live
         .define_record(ClassRecord {
-            name_symbol: name,
+            name_symbol: Oop::NULL,
             class_object: Oop::NULL,
-            format: Format::Pointers,
-            branch: Branch::Value,
-            instance_size: all_fields.len() as u32,
-            superclass: Some(super_index),
+            format,
+            branch: match spec.kind {
+                ClassKind::Identity => Branch::Identity,
+                ClassKind::Value | ClassKind::Abstract => Branch::Value,
+            },
+            instance_size: named_slots as u32,
+            superclass: Some(context.super_index),
             descriptor: None,
         })
         .map_err(lower)?;
-    let meta_name_h = live
-        .intern_symbol(&format!("{name_text} class"))
-        .map_err(lower)?;
-    let meta_name = live.object(meta_name_h).map_err(lower)?;
     let meta_index = live
         .define_record(ClassRecord {
-            name_symbol: meta_name,
+            name_symbol: Oop::NULL,
             class_object: Oop::NULL,
             format: Format::Pointers,
             branch: Branch::Identity,
-            instance_size: class_side_len as u32,
-            superclass: Some(super_meta_index),
+            instance_size: class_slots as u32,
+            superclass: Some(context.super_meta_index),
             descriptor: None,
         })
         .map_err(lower)?;
     // Objects.
     let metaclass = live
         .allocate(
-            metaclass_class,
+            context.metaclass_class,
             Format::Pointers,
-            metaclass_slots,
+            context.metaclass_slots,
             Tag::RUNTIME,
         )
         .map_err(lower)?;
     let class = live
-        .allocate(meta_index, Format::Pointers, class_side_len, Tag::RUNTIME)
+        .allocate(meta_index, Format::Pointers, class_slots, Tag::RUNTIME)
         .map_err(lower)?;
-    let nil_h = {
-        let nil = live.heap().nil();
-        live.handle(nil)
+    let symbols_array = |live: &mut LiveHeap<'_>, names: &[String]| -> Result<Handle, LiveError> {
+        let array = live
+            .allocate(
+                live.array_class,
+                Format::Pointers,
+                names.len(),
+                Tag::RUNTIME,
+            )
+            .map_err(lower)?;
+        for (i, text) in names.iter().enumerate() {
+            let symbol = live.intern_symbol(text).map_err(lower)?;
+            live.set_slot(array, i, symbol).map_err(lower)?;
+        }
+        Ok(array)
     };
-    let fill = |live: &mut LiveHeap<'_>,
-                object: Handle,
-                superclass: Handle,
-                dictionary: Handle,
-                format: i64,
-                name: Handle,
-                names: Handle,
-                class_variables: Handle,
-                this_class: Handle,
-                index: ClassIndex,
-                kind: i64|
-     -> Result<(), HeapBuildError> {
-        live.set_slot(object, class_object::SUPERCLASS, superclass)?;
-        live.set_slot(object, class_object::METHOD_DICTIONARY, dictionary)?;
-        let value = live.small_integer(format)?;
-        live.set_slot(object, class_object::FORMAT, value)?;
-        live.set_slot(object, class_object::NAME, name)?;
-        live.set_slot(object, class_object::INSTANCE_VARIABLE_NAMES, names)?;
-        live.set_slot(object, class_object::CLASS_VARIABLES, class_variables)?;
-        live.set_slot(object, class_object::THIS_CLASS, this_class)?;
-        let value = live.small_integer(i64::from(index.get()))?;
-        live.set_slot(object, class_object::CLASS_INDEX, value)?;
-        let value = live.small_integer(kind)?;
-        live.set_slot(object, class_object::KIND, value)?;
-        let empty = live.allocate(live.array_class, Format::Pointers, 0, Tag::RUNTIME)?;
-        live.set_slot(object, class_object::SUBCLASSES, empty)?;
-        Ok(())
-    };
+    let optional_symbol =
+        |live: &mut LiveHeap<'_>, text: &Option<String>| -> Result<Handle, LiveError> {
+            match text {
+                Some(text) => live.intern_symbol(text).map_err(lower),
+                None => Ok(nil_h),
+            }
+        };
+    // The class object.
     let dictionary = live.empty_method_dictionary().map_err(lower)?;
-    let names = live
-        .allocate(live.array_class, Format::Pointers, own.len(), Tag::RUNTIME)
+    live.set_slot(class, class_object::SUPERCLASS, super_h)
         .map_err(lower)?;
-    for (i, field) in own.iter().enumerate() {
-        live.set_slot(names, i, *field).map_err(lower)?;
+    live.set_slot(class, class_object::METHOD_DICTIONARY, dictionary)
+        .map_err(lower)?;
+    let value = live
+        .small_integer(class_object::encode(format, named_slots as u32))
+        .map_err(lower)?;
+    live.set_slot(class, class_object::FORMAT, value)
+        .map_err(lower)?;
+    live.set_slot(class, class_object::NAME, name_h)
+        .map_err(lower)?;
+    let names = symbols_array(&mut live, &spec.instance_variables)?;
+    live.set_slot(class, class_object::INSTANCE_VARIABLE_NAMES, names)
+        .map_err(lower)?;
+    // One fresh binding per class variable: `[KEY, nil, Unlocked(0)]` in the image-shared region,
+    // unsealed until `classSeal` (or sealed below for `valueClassDeclare`).
+    let bindings = live
+        .allocate(
+            live.array_class,
+            Format::Pointers,
+            spec.class_variables.len(),
+            Tag::RUNTIME,
+        )
+        .map_err(lower)?;
+    for (i, (variable, _)) in spec.class_variables.iter().enumerate() {
+        let binding = live
+            .allocate(
+                live.array_class,
+                Format::Pointers,
+                global_binding::SLOT_COUNT,
+                Tag(IMAGE_SHARED_TAG),
+            )
+            .map_err(lower)?;
+        let key = live.intern_symbol(variable).map_err(lower)?;
+        live.set_slot(binding, global_binding::KEY, key)
+            .map_err(lower)?;
+        live.set_slot(binding, global_binding::VALUE, nil_h)
+            .map_err(lower)?;
+        let orec = live
+            .small_integer(global_binding::OREC_UNLOCKED_ZERO)
+            .map_err(lower)?;
+        live.set_slot(binding, global_binding::OREC, orec)
+            .map_err(lower)?;
+        live.set_slot(bindings, i, binding).map_err(lower)?;
     }
-    let class_variables = live
+    live.set_slot(class, class_object::CLASS_VARIABLES, bindings)
+        .map_err(lower)?;
+    let category = optional_symbol(&mut live, &spec.category)?;
+    live.set_slot(class, class_object::CATEGORY, category)
+        .map_err(lower)?;
+    let comment = match &spec.comment {
+        Some(text) => live
+            .value_bytes(context.string_class, text.as_bytes())
+            .map_err(lower)?,
+        None => nil_h,
+    };
+    live.set_slot(class, class_object::COMMENT, comment)
+        .map_err(lower)?;
+    live.set_slot(class, class_object::THIS_CLASS, nil_h)
+        .map_err(lower)?;
+    let value = live
+        .small_integer(i64::from(class_index.get()))
+        .map_err(lower)?;
+    live.set_slot(class, class_object::CLASS_INDEX, value)
+        .map_err(lower)?;
+    let kind = match spec.kind {
+        ClassKind::Identity => class_object::KIND_IDENTITY,
+        ClassKind::Value => class_object::KIND_VALUE,
+        ClassKind::Abstract => class_object::KIND_ABSTRACT,
+    };
+    let value = live.small_integer(kind).map_err(lower)?;
+    live.set_slot(class, class_object::KIND, value)
+        .map_err(lower)?;
+    let empty = live
         .allocate(live.array_class, Format::Pointers, 0, Tag::RUNTIME)
         .map_err(lower)?;
-    fill(
-        &mut live,
-        class,
-        super_h,
-        dictionary,
-        class_object::encode(Format::Pointers, all_fields.len() as u32),
-        name_h,
-        names,
-        class_variables,
-        nil_h,
-        class_index,
-        class_object::KIND_VALUE,
-    )
-    .map_err(lower)?;
+    live.set_slot(class, class_object::SUBCLASSES, empty)
+        .map_err(lower)?;
+    let package = optional_symbol(&mut live, &spec.package)?;
+    live.set_slot(class, class_object::PACKAGE, package)
+        .map_err(lower)?;
+    live.set_slot(class, class_object::DOMAIN, nil_h)
+        .map_err(lower)?;
+    live.set_slot(class, class_object::EXPORT_PROJECTION, nil_h)
+        .map_err(lower)?;
+    // The metaclass object.
     let meta_dictionary = live.empty_method_dictionary().map_err(lower)?;
-    let no_names = live
-        .allocate(live.array_class, Format::Pointers, 0, Tag::RUNTIME)
+    live.set_slot(metaclass, class_object::SUPERCLASS, super_meta_h)
         .map_err(lower)?;
-    // The class side's declarations record (ADR-014): no `var` declarations; sealed below,
-    // when the definition is complete.
+    live.set_slot(metaclass, class_object::METHOD_DICTIONARY, meta_dictionary)
+        .map_err(lower)?;
+    let value = live
+        .small_integer(class_object::encode(Format::Pointers, class_slots as u32))
+        .map_err(lower)?;
+    live.set_slot(metaclass, class_object::FORMAT, value)
+        .map_err(lower)?;
+    live.set_slot(metaclass, class_object::NAME, nil_h)
+        .map_err(lower)?;
+    let class_instance_variables: Vec<String> = spec
+        .class_instance_variables
+        .iter()
+        .map(|(variable, _)| variable.clone())
+        .collect();
+    let names = symbols_array(&mut live, &class_instance_variables)?;
+    live.set_slot(metaclass, class_object::INSTANCE_VARIABLE_NAMES, names)
+        .map_err(lower)?;
+    // The declarations record (ADR-014; ADR-021 F.1, runtime layout version 8): one read-only
+    // `{ name. form }` pair per declaration with a form; the record itself runtime-protected
+    // until the class side is sealed.
+    let declared: Vec<(&String, &String)> = spec
+        .class_variables
+        .iter()
+        .chain(&spec.class_instance_variables)
+        .filter_map(|(variable, form)| form.as_ref().map(|form| (variable, form)))
+        .collect();
     let declarations = live
-        .allocate(live.array_class, Format::Pointers, 0, Tag::RUNTIME)
+        .allocate(
+            live.array_class,
+            Format::Pointers,
+            declared.len(),
+            Tag::RUNTIME,
+        )
         .map_err(lower)?;
-    fill(
-        &mut live,
+    for (i, (variable, form)) in declared.iter().enumerate() {
+        let pair = live
+            .allocate(live.array_class, Format::Pointers, 2, Tag::RUNTIME)
+            .map_err(lower)?;
+        let variable = live.intern_symbol(variable).map_err(lower)?;
+        let form = live.intern_symbol(form).map_err(lower)?;
+        live.set_slot(pair, 0, variable).map_err(lower)?;
+        live.set_slot(pair, 1, form).map_err(lower)?;
+        live.freeze(pair).map_err(lower)?;
+        live.set_slot(declarations, i, pair).map_err(lower)?;
+    }
+    live.set_slot(
         metaclass,
-        super_meta_h,
-        meta_dictionary,
-        class_object::encode(Format::Pointers, class_side_len as u32),
-        nil_h,
-        no_names,
+        class_object::CLASS_SIDE_DECLARATIONS,
         declarations,
-        class,
-        meta_index,
-        class_object::KIND_IDENTITY,
     )
     .map_err(lower)?;
+    live.set_slot(metaclass, class_object::CATEGORY, nil_h)
+        .map_err(lower)?;
+    live.set_slot(metaclass, class_object::COMMENT, nil_h)
+        .map_err(lower)?;
+    live.set_slot(metaclass, class_object::THIS_CLASS, class)
+        .map_err(lower)?;
+    let value = live
+        .small_integer(i64::from(meta_index.get()))
+        .map_err(lower)?;
+    live.set_slot(metaclass, class_object::CLASS_INDEX, value)
+        .map_err(lower)?;
+    let value = live
+        .small_integer(class_object::KIND_IDENTITY)
+        .map_err(lower)?;
+    live.set_slot(metaclass, class_object::KIND, value)
+        .map_err(lower)?;
+    live.set_slot(metaclass, class_object::DESCRIPTOR, nil_h)
+        .map_err(lower)?;
+    let empty = live
+        .allocate(live.array_class, Format::Pointers, 0, Tag::RUNTIME)
+        .map_err(lower)?;
+    live.set_slot(metaclass, class_object::SUBCLASSES, empty)
+        .map_err(lower)?;
+    live.set_slot(metaclass, class_object::PACKAGE, package)
+        .map_err(lower)?;
+    live.set_slot(metaclass, class_object::DOMAIN, nil_h)
+        .map_err(lower)?;
+    live.set_slot(metaclass, class_object::EXPORT_PROJECTION, nil_h)
+        .map_err(lower)?;
     live.set_record_objects(class_index, name_h, class)
         .map_err(lower)?;
     live.set_record_objects(meta_index, meta_name_h, metaclass)
         .map_err(lower)?;
-    // The descriptor (mt-values validates the whole declaration first; on rejection the two
-    // records and objects stay unreferenced — the class table keeps the records, nothing
-    // points at them and `Smalltalk` never learns the name).
-    let descriptor = live.declare(
-        class_index,
-        &all_fields,
-        key.as_deref(),
-        &constraint_handles,
-    )?;
+    // The descriptor: a value class's `ValueDescriptor` (mt-values validates the whole
+    // declaration first; on rejection the two records and objects stay unreferenced), an
+    // exception class's escape schema, or `nil`.
+    let descriptor = match spec.kind {
+        ClassKind::Value => {
+            let mut all_fields = Vec::with_capacity(layout.len());
+            for field in &layout {
+                all_fields.push(live.intern_symbol(field).map_err(lower)?);
+            }
+            let key = match &spec.equality_key {
+                Some(key) => {
+                    let mut handles = Vec::with_capacity(key.len());
+                    for field in key {
+                        handles.push(live.intern_symbol(field).map_err(lower)?);
+                    }
+                    Some(handles)
+                }
+                None => None,
+            };
+            let mut constraints = Vec::with_capacity(spec.constraints.len());
+            for (field, constraint) in &spec.constraints {
+                let field = live.intern_symbol(field).map_err(lower)?;
+                let constraint = live.intern_symbol(constraint).map_err(lower)?;
+                constraints.push((field, constraint));
+            }
+            live.declare(class_index, &all_fields, key.as_deref(), &constraints)?
+        }
+        ClassKind::Identity | ClassKind::Abstract => match (&spec.escape_schema, context.schema) {
+            (Some(schema), Some((schema_class, slots))) => {
+                lower_escape_schema(&mut live, schema_class, slots, class, schema, &context)?
+            }
+            _ => nil_h,
+        },
+    };
     live.set_slot(class, class_object::DESCRIPTOR, descriptor)
         .map_err(lower)?;
     // ADR-016 §3: the projection, established with the class as the boot lowers a header's.
-    if let Some((projection_class, limit_slots)) = projection_class {
-        use mt_core::layout::export_projection as ep;
-        let object = live
-            .allocate(
-                projection_class,
-                Format::Pointers,
-                ep::SLOT_COUNT,
-                Tag::RUNTIME,
-            )
-            .map_err(lower)?;
-        live.set_slot(object, ep::PROJECTED_CLASS, class)
-            .map_err(lower)?;
-        let version = live
-            .small_integer(crate::projection::EXPORT_PROJECTION_VERSION)
-            .map_err(lower)?;
-        live.set_slot(object, ep::VERSION, version).map_err(lower)?;
-        let pairs = live
-            .allocate(
-                live.array_class,
-                Format::Pointers,
-                projection_fields.len(),
-                Tag::RUNTIME,
-            )
-            .map_err(lower)?;
-        for (i, &(field, kind)) in projection_fields.iter().enumerate() {
-            let pair = live
-                .allocate(live.array_class, Format::Pointers, 2, Tag::RUNTIME)
-                .map_err(lower)?;
-            live.set_slot(pair, 0, field).map_err(lower)?;
-            live.set_slot(pair, 1, kind).map_err(lower)?;
-            live.freeze(pair).map_err(lower)?;
-            live.set_slot(pairs, i, pair).map_err(lower)?;
-        }
-        live.freeze(pairs).map_err(lower)?;
-        live.set_slot(object, ep::FIELDS, pairs).map_err(lower)?;
-        for (slot, value) in limit_slots {
-            let value = live.small_integer(value).map_err(lower)?;
-            live.set_slot(object, slot, value).map_err(lower)?;
-        }
-        live.freeze(object).map_err(lower)?;
+    if let (Some(projection), Some(projection_class)) =
+        (&spec.export_projection, context.projection_class)
+    {
+        let object = lower_export_projection(&mut live, projection_class, class, projection)?;
         live.set_slot(class, class_object::EXPORT_PROJECTION, object)
             .map_err(lower)?;
     }
-    // ADR-014 §1: a class defined at run time is sealed when its definition completes. A value
-    // class has neither a class-side `initialize` nor class-side variables of its own, so the
-    // definition is complete here: the inherited class-side instance variables (`nil`) become
-    // constants, and only a superclass's `var` declaration stays writable.
-    live.freeze(declarations).map_err(lower)?;
+    // ADR-014 §1: `valueClassDeclare`'s class is sealed when its definition completes — the
+    // bindings not declared `var`, then the record; `classDefine`'s stays unsealed for the
+    // class-side `initialize` and `classSeal` (ADR-021 C.3).
+    if spec.seal {
+        for (i, (_, form)) in spec.class_variables.iter().enumerate() {
+            if form.as_deref() != Some("var") {
+                let binding = live.slot(bindings, i).map_err(lower)?;
+                live.freeze(binding).map_err(lower)?;
+            }
+        }
+        live.freeze(declarations).map_err(lower)?;
+    }
     live.oop(class).map_err(lower)
+}
+
+/// The `ExceptionEscapeSchema` instance of a class defined at run time (§19.11; ADR-011 F.2):
+/// exactly what the boot's `Lowerer::escape_schema` builds for a header's `#escapeSchema` —
+/// the exception class, the tag, the schema version, the delivery, the fields and the omissions
+/// as read-only pairs, the causal limit —, frozen.
+fn lower_escape_schema(
+    live: &mut LiveHeap<'_>,
+    schema_class: ClassIndex,
+    slots: EscapeSchemaSlots,
+    class: Handle,
+    schema: &EscapeSchema,
+    context: &DefinitionContext,
+) -> Result<Handle, LiveError> {
+    let lower = |e: HeapBuildError| LiveError::Lower(e.into());
+    let nil = {
+        let nil = live.heap().nil();
+        live.handle(nil)
+    };
+    let object = live
+        .allocate(schema_class, Format::Pointers, slots.len, Tag::RUNTIME)
+        .map_err(lower)?;
+    live.set_slot(object, slots.exception_class, class)
+        .map_err(lower)?;
+    let value = live.intern_symbol(&schema.tag).map_err(lower)?;
+    live.set_slot(object, slots.tag_name, value)
+        .map_err(lower)?;
+    let value = live
+        .small_integer(crate::lower::ESCAPE_SCHEMA_VERSION)
+        .map_err(lower)?;
+    live.set_slot(object, slots.version, value).map_err(lower)?;
+    let value = match &schema.delivery {
+        Some(delivery) => live.intern_symbol(delivery).map_err(lower)?,
+        None => nil,
+    };
+    live.set_slot(object, slots.delivery, value)
+        .map_err(lower)?;
+    let frozen_pair =
+        |live: &mut LiveHeap<'_>, a: Handle, b: Handle| -> Result<Handle, LiveError> {
+            let pair = live
+                .allocate(live.array_class, Format::Pointers, 2, Tag::RUNTIME)
+                .map_err(lower)?;
+            live.set_slot(pair, 0, a).map_err(lower)?;
+            live.set_slot(pair, 1, b).map_err(lower)?;
+            live.freeze(pair).map_err(lower)?;
+            Ok(pair)
+        };
+    let fields = live
+        .allocate(
+            live.array_class,
+            Format::Pointers,
+            schema.fields.len(),
+            Tag::RUNTIME,
+        )
+        .map_err(lower)?;
+    for (i, (field, kind)) in schema.fields.iter().enumerate() {
+        let field = live.intern_symbol(field).map_err(lower)?;
+        let kind = live.intern_symbol(kind).map_err(lower)?;
+        let pair = frozen_pair(live, field, kind)?;
+        live.set_slot(fields, i, pair).map_err(lower)?;
+    }
+    live.freeze(fields).map_err(lower)?;
+    live.set_slot(object, slots.fields, fields).map_err(lower)?;
+    let omissions = live
+        .allocate(
+            live.array_class,
+            Format::Pointers,
+            schema.omitting.len(),
+            Tag::RUNTIME,
+        )
+        .map_err(lower)?;
+    for (i, (field, default)) in schema.omitting.iter().enumerate() {
+        let field = live.intern_symbol(field).map_err(lower)?;
+        let default = match default {
+            StonValue::Nil => nil,
+            StonValue::True | StonValue::False => {
+                let root = live.heap().image_root();
+                let index = if matches!(default, StonValue::True) {
+                    special_objects::TRUE
+                } else {
+                    special_objects::FALSE
+                };
+                let boolean = live.heap().slot(root, index);
+                live.handle(boolean)
+            }
+            StonValue::Integer(value) => live.small_integer(*value).map_err(lower)?,
+            StonValue::String(text) => live
+                .value_bytes(context.string_class, text.as_bytes())
+                .map_err(lower)?,
+            StonValue::Symbol(text) => live.intern_symbol(text).map_err(lower)?,
+            StonValue::Array(_) | StonValue::Dictionary(_) => {
+                return Err(LiveError::Invalid(format!(
+                    "the reconstruction default of the omitted field {field:?} is not a literal"
+                )));
+            }
+        };
+        let pair = frozen_pair(live, field, default)?;
+        live.set_slot(omissions, i, pair).map_err(lower)?;
+    }
+    live.freeze(omissions).map_err(lower)?;
+    live.set_slot(object, slots.omissions, omissions)
+        .map_err(lower)?;
+    let value = match schema.causal_limit {
+        Some(limit) => live.small_integer(i64::from(limit)).map_err(lower)?,
+        None => nil,
+    };
+    live.set_slot(object, slots.causal_limit, value)
+        .map_err(lower)?;
+    live.freeze(object).map_err(lower)?;
+    Ok(object)
+}
+
+/// The `ExportProjection` of a class defined at run time (ADR-016 §3), validated by the caller:
+/// a fresh read-only descriptor exactly as the boot lowers a header's `#exportProjection`.
+fn lower_export_projection(
+    live: &mut LiveHeap<'_>,
+    projection_class: ClassIndex,
+    class: Handle,
+    projection: &ExportProjectionDecl,
+) -> Result<Handle, LiveError> {
+    use mt_core::layout::export_projection as ep;
+    let lower = |e: HeapBuildError| LiveError::Lower(e.into());
+    let object = live
+        .allocate(
+            projection_class,
+            Format::Pointers,
+            ep::SLOT_COUNT,
+            Tag::RUNTIME,
+        )
+        .map_err(lower)?;
+    live.set_slot(object, ep::PROJECTED_CLASS, class)
+        .map_err(lower)?;
+    let version = live
+        .small_integer(crate::projection::EXPORT_PROJECTION_VERSION)
+        .map_err(lower)?;
+    live.set_slot(object, ep::VERSION, version).map_err(lower)?;
+    let pairs = live
+        .allocate(
+            live.array_class,
+            Format::Pointers,
+            projection.fields.len(),
+            Tag::RUNTIME,
+        )
+        .map_err(lower)?;
+    for (i, (field, kind)) in projection.fields.iter().enumerate() {
+        let field = live.intern_symbol(field).map_err(lower)?;
+        let kind = live.intern_symbol(kind).map_err(lower)?;
+        let pair = live
+            .allocate(live.array_class, Format::Pointers, 2, Tag::RUNTIME)
+            .map_err(lower)?;
+        live.set_slot(pair, 0, field).map_err(lower)?;
+        live.set_slot(pair, 1, kind).map_err(lower)?;
+        live.freeze(pair).map_err(lower)?;
+        live.set_slot(pairs, i, pair).map_err(lower)?;
+    }
+    live.freeze(pairs).map_err(lower)?;
+    live.set_slot(object, ep::FIELDS, pairs).map_err(lower)?;
+    // The limit slots by name, the values as declared (validated by the caller).
+    for (limit, value) in &projection.limits {
+        let slot = match limit.as_str() {
+            "depth" => ep::DEPTH_LIMIT,
+            "nodes" => ep::NODE_LIMIT,
+            "bytes" => ep::BYTE_LIMIT,
+            "sequenceLength" => ep::SEQUENCE_LIMIT,
+            _ => continue,
+        };
+        let value = live.small_integer(*value).map_err(lower)?;
+        live.set_slot(object, slot, value).map_err(lower)?;
+    }
+    live.freeze(object).map_err(lower)?;
+    Ok(object)
 }

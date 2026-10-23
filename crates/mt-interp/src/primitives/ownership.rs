@@ -592,30 +592,67 @@ fn registrations(heap: &Heap, control: Oop) -> Result<Vec<Oop>, VmError> {
     (0..count).map(|i| rt_slot(heap, list, i)).collect()
 }
 
-/// Whether a valid registered range of `target` overlaps `first..first + len`.
+/// The descriptor registered in `control`'s region under the footprint `id`, if any: a binary
+/// search over the control's registration list, whose footprint ids increase in registration
+/// order (every registration appends the descriptor of the id it has just been issued, and
+/// nothing is ever removed from the list — an unregistered descriptor stays, invalid).
+fn registration_with_id(
+    interp: &Interpreter,
+    heap: &Heap,
+    control: Oop,
+    id: FootprintId,
+) -> Option<Oop> {
+    let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS).ok()?;
+    let count = rt_int(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT).ok()? as usize;
+    let (mut low, mut high) = (0usize, count);
+    while low < high {
+        let mid = (low + high) / 2;
+        let d = rt_slot(heap, list, mid).ok()?;
+        let found = footprint_of(interp, heap, d)?;
+        match found.0.cmp(&id.0) {
+            std::cmp::Ordering::Less => low = mid + 1,
+            std::cmp::Ordering::Greater => high = mid,
+            std::cmp::Ordering::Equal => return Some(d),
+        }
+    }
+    None
+}
+
+/// Whether a valid registered range of `target` (a member of `region`) overlaps `first..first +
+/// len` (`first` 1-based): §4.13.4's disjointness test in O(log n) (ADR-021 E.4 (e), slice
+/// A11.1) over the tables' sorted index of the region's valid ranges, keyed by the target's
+/// identity hash, where M4 walked every registration of the region on the heap (3.5 s for 2 000
+/// footprints, over 80 s for 10 000). Two live objects may share an identity hash, so each
+/// candidate the index names is confirmed against its descriptor's target
+/// ([`registration_with_id`], O(log n) in the control's list) before it counts: the answer is
+/// exactly the one the walk gave.
 fn overlaps_registration(
     interp: &Interpreter,
     heap: &Heap,
     control: Oop,
+    region: RegionId,
     target: Oop,
     first: i64,
     len: i64,
 ) -> Result<bool, VmError> {
-    for d in registrations(heap, control)? {
-        let Some(id) = footprint_of(interp, heap, d) else {
-            continue;
-        };
-        if !interp.authority.footprint_is_valid(id) {
-            continue;
-        }
-        if let Some((t, f, l)) = range_of(heap, d)?
-            && t == target
-            && ranges_overlap(first, len, f, l)
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    let (Ok(first0), Ok(len)) = (u32::try_from(first - 1), u32::try_from(len)) else {
+        return Ok(false);
+    };
+    let mut same_object = |id: FootprintId| -> bool {
+        registration_with_id(interp, heap, control, id)
+            .and_then(|d| range_of(heap, d).ok().flatten())
+            .is_some_and(|(t, _, _)| t == target)
+    };
+    Ok(interp
+        .authority
+        .range_conflict(
+            region,
+            heap.ident_hash(target),
+            first0,
+            len,
+            &mut same_object,
+        )
+        .is_some())
 }
 
 /// What a new descriptor describes.
@@ -774,7 +811,7 @@ pub fn region_register_range(
         return Ok(PrimResult::Fail);
     };
     if !range_spec_ok(interp, heap, region, target, first, len)
-        || overlaps_registration(interp, heap, control, target, first, len)?
+        || overlaps_registration(interp, heap, control, region, target, first, len)?
     {
         return Ok(PrimResult::Fail);
     }
@@ -854,7 +891,7 @@ pub fn region_register_disjoint_ranges(
             return Ok(PrimResult::Fail);
         };
         if !range_spec_ok(interp, heap, region, target, first, len)
-            || overlaps_registration(interp, heap, control, target, first, len)?
+            || overlaps_registration(interp, heap, control, region, target, first, len)?
             || parsed
                 .iter()
                 .any(|&(t, f, l)| t == target && ranges_overlap(first, len, f, l))
@@ -1344,14 +1381,19 @@ pub fn basic_resize(
     if let Some(region) = interp.authority.region_of_tag(tag) {
         let control = interp.authority.region_control(region);
         if !control.is_null() {
-            for d in registrations(heap, control)? {
-                let Some(id) = footprint_of(interp, heap, d) else {
+            // The registered ranges of the receiver that reach past the new size are invalid
+            // from now on (§4.13.4): found through the tables' sorted index by the receiver's
+            // identity hash (ADR-021 E.4 (e)), each confirmed against its descriptor's target,
+            // since another live object may share the hash.
+            let hash = heap.ident_hash(receiver);
+            for (id, first0, len) in interp.authority.ranges_of_object(region, hash) {
+                if i64::from(first0) + i64::from(len) <= n {
                     continue;
-                };
-                if let Some((t, f, l)) = range_of(heap, d)?
-                    && t == receiver
-                    && f - 1 + l > n
-                {
+                }
+                let names_receiver = registration_with_id(interp, heap, control, id)
+                    .and_then(|d| range_of(heap, d).ok().flatten())
+                    .is_some_and(|(t, _, _)| t == receiver);
+                if names_receiver {
                     interp.authority.invalidate(id);
                 }
             }
@@ -2867,7 +2909,7 @@ pub fn shared_storage_footprint(
 
 /// A read-only Array (tag 1) of `values` (immediates and Symbols), allocated in the process's
 /// domain: the records of the diagnostics below.
-fn read_only_record(
+pub(super) fn read_only_record(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,

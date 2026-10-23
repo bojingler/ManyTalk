@@ -42,6 +42,12 @@
 //! canonical root, so `..` does not escape); without a root every read fails, and the corpus
 //! signals an `Error`.
 //!
+//! `define_class` (`classDefine`, ADR-021 C.3; slice A11.1) creates a class of any kind through
+//! `mt_boot::define_class` from the `ClassDefinitionSpec` the primitive validated: the host
+//! only translates the spec's vocabulary into the Tonel reader's (`ClassKind`, `InstanceShape`,
+//! `EscapeSchema`, `ExportProjectionDecl`) and hands a rejection back as its text
+//! (`HostError::Compilation`), which the primitive signals as `InvalidDeclaration`.
+//!
 //! `define_value_class` (`valueClassDeclare`) creates the class through
 //! `mt_boot::define_value_class`: `fields` and `equality_key` are Arrays of Symbols
 //! (`equality_key` `nil` = every field), `constraints` `nil`, a corpus `Dictionary` (its
@@ -78,15 +84,18 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use mt_boot::{
-    ImageView, class_index_of, compile_doit_into_image, compile_method_into_image,
-    define_value_class, doit_warnings_in_image,
+    ImageView, RuntimeClassSpec, class_index_of, compile_doit_into_image,
+    compile_method_into_image, define_class, define_value_class, doit_warnings_in_image,
 };
 use mt_bytecode::EffectCategory;
 use mt_core::{Branch, ClassIndex, Format, Oop, ServiceId};
 use mt_heap::{AllocRequest, Heap, Roots};
-use mt_interp::{CompileRequest, Host, HostError};
+use mt_interp::{
+    ClassDefinitionSpec, CompileRequest, DefinedKind, DefinedShape, Host, HostError, SchemaDefault,
+};
 use mt_net::{Handle, Operation, OperationId, Outcome, SyncNet};
 use mt_sched::Scheduler;
+use mt_syntax::tonel::{ClassKind, EscapeSchema, ExportProjectionDecl, InstanceShape, StonValue};
 use mt_values::Values;
 
 /// Threads of the blocking-service pool the CLI creates on first use. Every wait of the web
@@ -575,6 +584,96 @@ impl Host for CliHost {
             projection.as_ref(),
         )
         .map_err(|e| HostError::Compilation(e.to_string()))
+    }
+
+    fn define_class(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        spec: &ClassDefinitionSpec,
+    ) -> Result<Oop, HostError> {
+        let forms =
+            |declarations: &[mt_interp::ClassSideBinding]| -> Vec<(String, Option<String>)> {
+                declarations
+                    .iter()
+                    .map(|d| (d.name.clone(), d.form.marker().map(str::to_string)))
+                    .collect()
+            };
+        let escape_schema = match &spec.escape_schema {
+            None => None,
+            Some(schema) => {
+                let causal_limit = match schema.causal_limit {
+                    None => None,
+                    Some(limit) => Some(u32::try_from(limit).map_err(|_| {
+                        HostError::Compilation(format!(
+                            "invalid class definition: the causal limit {limit} is out of range"
+                        ))
+                    })?),
+                };
+                Some(EscapeSchema {
+                    tag: schema.tag.clone(),
+                    delivery: schema.delivery.clone(),
+                    fields: schema.fields.clone(),
+                    omitting: schema
+                        .omitting
+                        .iter()
+                        .map(|(field, default)| {
+                            let default = match default {
+                                SchemaDefault::Nil => StonValue::Nil,
+                                SchemaDefault::Boolean(true) => StonValue::True,
+                                SchemaDefault::Boolean(false) => StonValue::False,
+                                SchemaDefault::Integer(value) => StonValue::Integer(*value),
+                                SchemaDefault::Text(text) => StonValue::String(text.clone()),
+                                SchemaDefault::Symbol(text) => StonValue::Symbol(text.clone()),
+                            };
+                            (field.clone(), default)
+                        })
+                        .collect(),
+                    causal_limit,
+                    extra: Vec::new(),
+                })
+            }
+        };
+        let export_projection = spec
+            .export_projection
+            .as_ref()
+            .map(|p| ExportProjectionDecl {
+                fields: p.fields.clone(),
+                limits: p.limits.clone(),
+                extra: p
+                    .unknown
+                    .iter()
+                    .map(|key| (key.clone(), StonValue::Nil))
+                    .collect(),
+            });
+        let spec = RuntimeClassSpec {
+            name: spec.name.clone(),
+            superclass: spec.superclass,
+            kind: match spec.kind {
+                DefinedKind::Identity => ClassKind::Identity,
+                DefinedKind::Value => ClassKind::Value,
+                DefinedKind::Abstract => ClassKind::Abstract,
+            },
+            shape: match spec.shape {
+                DefinedShape::Pointers => InstanceShape::Normal,
+                DefinedShape::Variable => InstanceShape::Variable,
+                DefinedShape::Bytes => InstanceShape::Bytes,
+                DefinedShape::Words => InstanceShape::Words,
+            },
+            instance_variables: spec.instance_variables.clone(),
+            equality_key: spec.equality_key.clone(),
+            constraints: spec.constraints.clone(),
+            class_variables: forms(&spec.class_variables),
+            class_instance_variables: forms(&spec.class_instance_variables),
+            category: spec.category.clone(),
+            package: spec.package.clone(),
+            comment: spec.comment.clone(),
+            escape_schema,
+            export_projection,
+            seal: false,
+        };
+        define_class(heap, roots, &self.values, &spec)
+            .map_err(|e| HostError::Compilation(e.to_string()))
     }
 
     fn net_operation(

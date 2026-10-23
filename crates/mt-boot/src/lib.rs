@@ -77,8 +77,9 @@ pub use inspect::{
     persisted_values_state, read_header, restore_values,
 };
 pub use live::{
-    LiveBindings, LiveError, LiveHeap, LiveProjection, LiveWarning, boundary_table,
-    compile_doit_into_image, compile_method_into_image, define_value_class, doit_warnings_in_image,
+    LiveBindings, LiveError, LiveHeap, LiveProjection, LiveWarning, RuntimeClassSpec,
+    boundary_table, compile_doit_into_image, compile_method_into_image, define_class,
+    define_value_class, doit_warnings_in_image,
 };
 pub use lower::{
     Bindings, CodeClasses, CodeLowerer, ESCAPE_SCHEMA_SLOTS, ESCAPE_SCHEMA_VERSION,
@@ -86,7 +87,7 @@ pub use lower::{
 };
 pub use plan::{
     BootError, BootErrorKind, BootOptions, BootPlan, BootSummary, CLASS_OBJECT_SLOT_NAMES,
-    ClassLayout, PlannedClass, PlannedMethod, plan_corpus,
+    ClassLayout, PlannedClass, PlannedMethod, escape_schema_problems, plan_corpus,
 };
 pub use projection::{
     EXPORT_PROJECTION_SLOTS, EXPORT_PROJECTION_VERSION, KERNEL_PROJECTIONS, PROJECTION_LIMITS,
