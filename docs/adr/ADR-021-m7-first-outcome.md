@@ -2399,7 +2399,7 @@ failed as J.1 intends (the version line matches, `CHANGELOG.md has no ## [0.1.0]
 ## Implementation notes of slice B6.1 (the in-image compiler's front end, 2026-10-24)
 
 Slice WS-B6.1 (K "WS-B6"; B.1, B.6; the brief `plans/m7/ws-b6.1-brief.md`) on main 86f2c41, with
-main 270a85f (slice C8.0) merged before the final verification. What landed, in
+main 270a85f (slice C8.0) and then main 66cce20 (slice D7.1) merged before the final verification. What landed, in
 `corpus/Kernel-Compiler` (44 classes, 542 methods) and `corpus/Kernel-Compiler-Tests` (6 classes,
 101 methods, 74 tests):
 
@@ -2552,24 +2552,32 @@ generation, as `check_bindings` does, so undeclared, duplicate and the policy er
 the suite under either executor (below), so the fixpoint's `parallelCollect:` (B.5) gains nothing
 from concurrency under the present collector — B6.3 should expect the sequential cost.
 
-**Verification** (on the merged tree, main 270a85f; the slice's own binaries): `scripts/check.sh`
-green (rustfmt, build, `cargo test --workspace` — 72 test binaries, `mt-boot`'s corpus build and
-`corpus_syntax.rs` among them —, clippy, rustdoc, `manytalk lint corpus` with 0 findings over 4937
-methods, the matrix, the tools' tests). **1349 SUnit tests, 1304 passing and 45 skipped, under each
-executor** — the base's 1275 (1230, 45) plus exactly the 74 tests of `Kernel-Compiler-Tests` (`ScannerTest` 13, `ParserTest` 20,
+**Verification** (on the merged tree, main 66cce20 with slices C8.0 and D7.1; the slice's own
+binaries): `scripts/check.sh` green (rustfmt, build, `cargo test --workspace` — `mt-boot`'s corpus
+build and `corpus_syntax.rs` among the test binaries —, clippy, rustdoc, `manytalk lint corpus` with
+0 findings over 4969 methods, the matrix, the tools' tests, `tools/docs_check.py` and `web/embed.py
+--check`). **1359 SUnit tests, 1314 passing and 45 skipped, under each executor** — main's 1285
+(1240, 45) plus exactly the 74 tests of `Kernel-Compiler-Tests` (`ScannerTest` 13, `ParserTest` 20,
 `PolicyRulesTest` 9, `MethodModelTest` 5, `ClassDefinitionReaderTest` 9, `CorpusParseTest` 18), all
-passing; the results files compared per test with the base's show no other outcome changed. The
-fault-injection build (`--features fault-injection`, `target/fi`) passes **1348 with the one skip
-of `ObjectBranchesTest` under each executor** — the base's 1274 plus the 74 —, no other outcome
-changed. `manytalk inspect` on the rebuilt image: layout version 8, 492 classes
-(442), 4937 methods (4294), 495 globals (445), 228 primitives in use, 492 of 492 class sides sealed,
-76 of 76 well-known classes, 3 idle actors; `manytalk verify` green. **The whole-corpus parse costs
+passing; the results files compared per test with the runs before each merge show no other outcome
+changed. The fault-injection build (`--features fault-injection`, `target/fi`) passes **1358 with
+the one skip of `ObjectBranchesTest` under each executor** — main's 1284 plus the 74 —, no other
+outcome changed. `manytalk inspect` on the rebuilt image: layout version 8, 497 classes (main's
+447), 4969 methods (4326), 500 globals (450), 228 primitives in use, 497 of 497 class sides and 20 of
+29 class variables sealed, 76 of 76 well-known classes, 3 idle actors; `manytalk verify` green. The
+headers of D7.1's `Conformance-Statement` (a `#delivery : #descriptive` schema with a `#described`
+field, an export projection) and `StagedConformance` (eleven fields, a class variable) read back
+through the headers test like every other; `#exportDescriber` — which A.2 says is read and kept as
+data, and which D7.1 found the Rust Tonel reader refusing as unknown (WS-B7.1 is asked to keep it) —
+lands in `ClassDefinition extra` as data in the image already, to be checked against the Rust reader
+once B7.1 lands. **The whole-corpus parse costs
 about 11 s** in release: `CorpusParseTest`'s eighteen tests (the sixteen groups, the partition check
 and the headers test) take 11.2 s under the reference executor and 10.6 s under the parallel one
 (the groups do not overlap, above; the readings were taken while other slices kept the machine 20–80 %
 busy), the headers test alone 0.3 s; per group of about 300 methods and 180 KB, scanning takes about
 0.3 s, tree building 0.3 s and the policy walk 0.13 s — about 2.2 ms per method of 420 bytes —, so
-the suite grows from 2.8 s to about 14 s under each executor (13.9 s reference). **Collector stress —
+the suite grows by about 11 s under each executor (main's 1285 tests took about 2.8 s before D7.1;
+the merged tree's 1359 take 15–18 s). **Collector stress —
 a departure from the brief's verification, recorded:** under `MANYTALK_GC_STRESS=17` in a debug build
 with the parallel executor, one group of the sixteen (`testParsesClassGroup5`, about 300 methods)
 passes in **535 s** and the headers test in **323 s**, a collection costing about 31 ms there
