@@ -1791,6 +1791,10 @@ once 0.1.0 is cut at milestone M7.
 
 ### Changed
 
+- ADR-020 is accepted as built, with the departures in its implementation notes and the amendments
+  made at the merges, after the acceptance review of 2026-10-23 (roadmap decision D36). WS-A10.2's
+  two open departures stay as built until a measurement or a row asks; F-34.3-194's broken reference
+  ("§3.1 item 3") waits for the next revision of the Foundation; M6's stream worktrees are removed.
 - Slice WS-F4.2 (2026-10-22): the default speculation window is 16, so members inside a
   transaction run ahead of their turn; tests that asserted serial readiness read the window
   (`FamilyDiagnosticsTest`, the family leg of `ToolSessionTest`, `TransactionalCollectionTest`'s

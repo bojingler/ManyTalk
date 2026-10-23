@@ -1,8 +1,10 @@
 # ADR-020: M6 runtime interfaces — closed child transactions: child attempts and families, ordered establishment and witnesses, recovery, failure across child boundaries, `atomicNested:`, transaction-compatible structured operations, transaction-local grants for families
 
-Status: Proposed, built; its ten questions decided by the owner (D35, 2026-10-21), question 7's
-scaling target set on 2026-10-23; built by M6's streams and closed with M6 on 2026-10-23
-("Verification at M6's close"); the acceptance review is the owner's. Written as the design
+Status: Accepted (owner approval 2026-10-23 after the acceptance review, roadmap D36: accepted as
+built, with the departures in its implementation notes and the amendments made at the merges); its
+ten questions decided by the owner (D35, 2026-10-21), question 7's scaling target set on
+2026-10-23; built by M6's streams and closed with M6 on 2026-10-23 ("Verification at M6's close").
+Written as the design
 round of milestone M6 (2026-10-21), as ADR-019 was M5's, ADR-018 M4's, ADR-017 M3's and ADR-011
 M2's. It completes the design that ADR-006 left Proposed under "Closed children (§20)", answers that
 record's open question 2 (whole-outer-attempt retry, decided by D35), and takes up every item
@@ -4491,10 +4493,11 @@ M6's exit (R.6) is met:
   (D35, question 7, 2026-10-23; Q.2): G.5's 100 µs bodies inside one transaction at least 7× on 15
   workers under the default window, met at 7.95×.
 
-The owner's questions at the close; defaults apply until they are decided:
+The owner's questions at the close (2026-10-23, D36):
 
 1. **This record's acceptance**: as built, with the departures in its implementation notes and the
-   amendments made at the merges (default), as for ADR-017, ADR-018 and ADR-019.
+   amendments made at the merges (default), as for ADR-017, ADR-018 and ADR-019. *Decided
+   2026-10-23: accepted as built (D36).*
 2. **WS-A10.2's two open departures** (its notes; F-34.3-083's plan entry, "Open"). Departure 1: a
    sequential regrant that waits parks the materialised member at its start, where I.5 leaves the
    position unmaterialised — equivalent under the serial readiness a chained operation keeps (H.5).
@@ -4502,11 +4505,13 @@ The owner's questions at the close; defaults apply until they are decided:
    delegated sub-borrow beneath the transaction's own grant included, so a nested plan over a
    footprint an ordinary waiter waits for dooms the transaction, which retries; an exemption for
    establishments beneath a grant the transaction holds would spare that retry. Default: both stay
-   as built and recorded, taken up when a measurement or a row asks.
+   as built and recorded, taken up when a measurement or a row asks. *Decided 2026-10-23: the
+   default, both kept as built (D36).*
 3. **F-34.3-194's broken reference** (question 6): the row's "§3.1 item 3" is noted for a correction
    of the specification, which is the owner's. Default: the note stays until the next revision of
-   the Foundation.
-4. **The streams' worktrees**: removed at the close (default), as at M5's.
+   the Foundation. *Decided 2026-10-23: the default (D36).*
+4. **The streams' worktrees**: removed at the close (default), as at M5's. *Decided 2026-10-23:
+   removed (D36).*
 
 Follow-ups recorded in the notes, none needed for stage 6:
 - M7's §34.4 baseline (D35, 2026-10-23): Q.2's levers and the bottlenecks WS-F4.3 measured, M4's

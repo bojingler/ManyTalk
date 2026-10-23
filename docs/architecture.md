@@ -1040,8 +1040,8 @@ establishment (D35) instead of the authority-plan epoch below. Where this sectio
 the closed-children paragraph below; the paragraph above's `Granted(lease)` for transaction-local
 grants, which ADR-020 I.3 drops for shared storage, follows it since WS-A10.1 — ADR-020 is the
 newer proposal. M6's streams built it, and M6 closed on 2026-10-23 with every stage-6 row passing
-under both executors (ADR-020 "Verification at M6's close"); the record awaits the owner's
-acceptance review.
+under both executors (ADR-020 "Verification at M6's close"); ADR-020 was accepted as built the same
+day (roadmap D36).
 
 *Slice M6.0 (2026-10-22)* put ADR-020 A's vocabulary in the tree, and nothing behaves differently:
 the attempt record's layers, member link, operation, root and witness log (`mt_process::attempt`);
