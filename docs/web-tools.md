@@ -927,14 +927,17 @@ Since M6 a family leg follows (ADR-020 N.2, `attempts.families`): the view rende
 — a family with a head and a candidate member, both complete and provisional, a nested family under
 a member, a re-executing member and one whose parent is not listed — and checks the rows' order,
 depths, badges and the family rows (`attempts.families_rendering`); then the first tab runs a
-transaction whose collection lends each of its three members a fresh `SharedStorage` and is held
-after the first member's establishment, and the second tab finds the owner's row, the family's row
-(three positions, one established, one not started) and the second member's row indented under it —
-the head, complete with a candidate success marked *provisional*, waiting on `turn`, its
-transaction-local grant counted —, the member marked in the processes table, the grant in
-`diag.grants` with its transaction's age, nothing under `lifecycle.*` (`build/attempts-family.png`),
-releases the hold from its workspace (`'committed 60'`) and finds the family gone. Members are all
-heads until M6b, so a live candidate's marking is left to M6's final browser checks.
+transaction whose collection lends each of its three members a fresh `SharedStorage`, the third
+admitting a nested collection of its own, and is held after the first member's establishment. Under
+the server's speculation window (ADR-020 J.2; 16 by default) the later members have run ahead as
+candidates by then, and the second tab finds the owner's row, the family's row (three positions, one
+established, the window, none left unstarted) and the members' rows indented under it — the second a
+*candidate*, complete with a candidate success marked *provisional* and waiting on `turn`, the third
+a *candidate* awaiting its turn at its nested admission, each one's transaction-local grant counted
+—, the members marked in the processes table, their grants in `diag.grants` with their transaction's
+age, nothing under `lifecycle.*` (`build/attempts-family.png`), releases the hold from its workspace
+(`'committed 60'`) and finds the family gone. Under `--speculation-window 0` (M6a's serial
+readiness) the leg expects the second member as the head and the third not started.
 `attempts.ok` summarises the checks, `attempts.complete` says whether the access leg could be set
 up. A doit that holds something open in a served image waits on the
 monotonic clock with yields (`[ SystemClock monotonicMillis < until ] whileTrue: [ Processor

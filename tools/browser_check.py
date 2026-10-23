@@ -120,21 +120,25 @@ to the holder, the chain a cycle, highlighted with both processes (a second scre
 retry point and answers '#cancelled, cell 0', and the observer finds the chain and the attempt gone.
 Each doit gives up after a minute and releases its hold itself. `attempts.ok` summarises the
 checks; `attempts.complete` is false when the access leg could not be set up (its reason recorded).
-(4) Families (ADR-020 N.2, `attempts.families`; slice WS-E7.1): the owner starts a doit whose
-future, named `family <suffix>`, lends three fresh SharedStorages, one to each member, inside a
-transaction whose `parallelCollect:` has three members (`member <suffix> <i>`), and a
+(4) Families (ADR-020 N.2, `attempts.families`; slice WS-E7.1, and the window since M6's round 3):
+the owner starts a doit whose future, named `family <suffix>`, lends three fresh SharedStorages,
+one to each member, inside a transaction whose `parallelCollect:` has three members (`member
+<suffix> <i>`), the third admitting a nested `parallelCollect:` of its own before it answers, and a
 ScheduleScript holds the transaction's owner after the first member's establishment
-(`#childEstablished`, its first), so the second completes and waits on `#turn` for its turn while
-the third has not started. The observer refreshes until the family is listed under *Provisional
-attempts* as a tree: the owner's row, the family's row (three positions, one established, a
-success, one not started, the window 0), the waiting member's row indented under it — the head,
-complete with a candidate success marked *provisional*, its transaction-local grant counted —, the
-member's process marked in the processes table, diag.grants listing that grant as
-`transactionLocal` with its transaction's age under `transaction`, and lifecycle.self and
-lifecycle.regions answering nothing of it; then a screenshot (<name>-family.png), the release from
-the observer's workspace, the owner's doit answering 'committed 60' and the family gone. Every
-member is the head until WS-F4.2 (M6b): a live candidate's marking is left to round 3's browser
-checks (`attempts.families.candidate` says so), and the synthetic family rendering
+(`#childEstablished`, its first). Under the server's speculation window (ADR-020 J.2; the family
+entry's `window`, 16 by default) the later members have run ahead as candidates by then: the second
+has completed and waits on `#turn` for its establishment, the third waits for its turn at its
+nested admission (`#awaitingTurn`, J.3). Under a window of 0 (M6a's serial readiness) the second
+runs as the head after the first's establishment and the third has not started. The observer
+refreshes until the family is listed under *Provisional attempts* as a tree: the owner's row, the
+family's row (three positions, one established, a success, the window, the positions not started),
+the waiting members' rows indented under it in position order — each marked head or candidate as
+the window decides, the second complete with a candidate success marked *provisional*, the third
+awaiting its turn, each one's transaction-local grant counted —, the members' processes marked in
+the processes table, diag.grants listing their grants as `transactionLocal` with their
+transaction's age under `transaction`, and lifecycle.self and lifecycle.regions answering nothing
+of it; then a screenshot (<name>-family.png), the release from the observer's workspace, the
+owner's doit answering 'committed 60' and the family gone. The synthetic family rendering
 (`attempts.families_rendering`: a family with a head and a candidate member, both complete and
 provisional, a nested family under a member, a re-executing member and one whose parent is not
 listed) checks the page's marks with stubbed answers.
@@ -1416,16 +1420,18 @@ def synthetic_attempts_rendering(cdp):
 # The family leg (ADR-020 N.2; WS-E7.1) --------------------------------------------------------
 
 def family_doit(suffix):
-    """A transaction held with members waiting for their turn (ADR-020 N.2's browser leg): a
-    future named `family <suffix>` creates three SharedStorages — it manages them — and, inside
-    Transaction atomic:, lends one to each of the three members of a parallelCollect: (`BorrowRequest
-    exclusiveEach:`, a per-position transaction-local grant), each naming itself
-    `member <suffix> <i>` and answering i * 10. A ScheduleScript holds the owner after the first
+    """A transaction held with members waiting for their turn (ADR-020 N.2's browser leg, J.2–J.3):
+    a future named `family <suffix>` creates three SharedStorages — it manages them — and, inside
+    Transaction atomic:, lends one to each of the three members of a parallelCollect:
+    (`BorrowRequest exclusiveEach:`, a per-position transaction-local grant), each naming itself
+    `member <suffix> <i>` and answering i * 10, the third after a nested parallelCollect: of its
+    own, which a candidate admits only at its turn. A ScheduleScript holds the owner after the first
     member's establishment (`#childEstablished`, its first arrival) until `#familyReleased<suffix>`
-    has been arrived at (the observer's workspace): the second member completes meanwhile and waits
-    on #turn, the third does not start (M6a's serial readiness). The doit waits for the future on
-    the monotonic clock and, after a minute, uninstalls the script, which releases the hold; it
-    answers 'committed ' and the members' sum, 60."""
+    has been arrived at (the observer's workspace). Meanwhile the second member has completed and
+    waits on #turn; the third, under a window above 0 a candidate too, waits for its turn at its
+    nested admission, and under a window of 0 has not started (M6a's serial readiness). The doit
+    waits for the future on the monotonic clock and, after a minute, uninstalls the script, which
+    releases the hold; it answers 'committed ' and the members' sum, 60."""
     return ("| script task until waited | "
             f"script := ScheduleScript named: #familyHeld{suffix}. "
             f"script checkpoint: #childEstablished for: 'family {suffix}' occurrence: 1. "
@@ -1439,6 +1445,7 @@ def family_doit(suffix):
             "Transaction atomic: [ "
             "(#(1 2 3) parallelCollect: [ :i | "
             f"Processor activeProcess name: 'member {suffix} ' , i printString. "
+            "i = 3 ifTrue: [ #(1 2) parallelCollect: [ :j | j ] ]. "
             "i * 10 ] under: plan) inject: 0 into: [ :sum :each | sum + each ] ] ] future. "
             "until := SystemClock monotonicMillis + 60000. "
             "waited := [ [ task isPending and: [ SystemClock monotonicMillis < until ] ] "
@@ -1446,51 +1453,85 @@ def family_doit(suffix):
             "ensure: [ script uninstall ]. "
             "(waited ifTrue: [ 'timed out, ' ] ifFalse: [ '' ]), 'committed ', task value printString")
 
-def family_seen(view, owner_name, member_name):
-    """Whether the processes view lists the family leg's state: the owner's attempt with its family
-    at a frontier of 1 and the member named member_name complete, waiting on turn."""
+def family_seen(view, owner_name, member_name, next_name):
+    """Whether the processes view lists the family leg's held state: the owner's attempt with its
+    family at a frontier of 1, the member named member_name complete and waiting on turn, and,
+    under a window above 0, the member named next_name awaiting its turn at its nested admission
+    (ADR-020 J.3); under a window of 0 that member has not started."""
     owner = named(view["attempts"], owner_name)
     member = named(view["attempts"], member_name)
-    return bool(owner and isinstance(owner.get("family"), dict) and owner["family"].get("frontier") == 1
-                and member and member.get("member") == "complete" and member.get("waitKind") == "turn")
+    family = owner.get("family") if owner and isinstance(owner.get("family"), dict) else None
+    if not (family and family.get("frontier") == 1 and member and member.get("member") == "complete"
+            and member.get("waitKind") == "turn"):
+        return False
+    if family.get("window") == 0:
+        return True
+    following = named(view["attempts"], next_name)
+    return bool(following and following.get("member") == "awaitingTurn" and following.get("waitKind") == "turn")
 
-def assess_family(view, owner_name, member_name, local_leases):
-    """The family leg's checks over one processes view (ADR-020 N.1, N.2): the owner's record and
-    its family entry, the waiting member's record, the rows the page drew — the owner's, the
-    family's and the member's, in that order, the member indented, marked head and provisional,
-    its grant counted —, the member's process marked, and its transaction-local lease in
-    diag.grants (`local_leases`: the records of class transactionLocal). Answers (ok, details)."""
+def assess_family(view, owner_name, member_name, next_name, local_leases):
+    """The family leg's checks over one processes view (ADR-020 N.1, N.2, J.2–J.3): the owner's
+    record and its family entry, the waiting members' records, the rows the page drew — the
+    owner's, the family's and the members', in that order, the members indented, each marked head
+    or candidate as the family's window decides, the second complete and marked provisional, each
+    one's grant counted —, the members' processes marked, and their transaction-local leases in
+    diag.grants (`local_leases`: the records of class transactionLocal). Under a window of 0 (M6a)
+    the second member is the head and the third has not started; under a wider one both have run
+    ahead as candidates, the third awaiting its turn at its nested admission. Answers (ok,
+    details)."""
     owner = named(view["attempts"], owner_name) or {}
     member = named(view["attempts"], member_name) or {}
+    following = named(view["attempts"], next_name) or {}
     family = owner.get("family") if isinstance(owner.get("family"), dict) else {}
-    owner_pid, member_pid = owner.get("pid"), member.get("pid")
-    row = next((r for r in view.get("memberRows", []) if r.get("name") == member_name), {})
+    window = family.get("window")
+    ahead = isinstance(window, int) and window > 0
+    mode = "candidate" if ahead else "head"
+    owner_pid, member_pid, next_pid = owner.get("pid"), member.get("pid"), following.get("pid")
+    rows = {r.get("name"): r for r in view.get("memberRows", [])}
+    row, next_row = rows.get(member_name, {}), rows.get(next_name, {})
     family_row = next((r for r in view.get("familyRows", []) if r.get("owner") == str(owner_pid)), {})
-    process = next((r for r in view.get("processes", []) if r.get("name") == member_name), {})
+    family_text = family_row.get("text") or ""
+    processes = {r.get("name"): r for r in view.get("processes", [])}
     order = view.get("rowOrder", [])
     at = lambda entry: order.index(entry) if entry in order else -1
-    leases = [lease for lease in local_leases if lease.get("holderPid") == member_pid]
+    waiting = [(member_name, member_pid), (next_name, next_pid)] if ahead else [(member_name, member_pid)]
+    leases = lambda pid: [lease for lease in local_leases if lease.get("holderPid") == pid]
     checks = {
-        "family": {key: family.get(key) for key in ("positions", "frontier", "succeeded", "failed", "cancelled",
-                                                     "invalidations", "reexecutions", "window", "unstarted", "doomed")}
+        "family": isinstance(window, int) and window >= 0
+                  and {key: family.get(key) for key in ("positions", "frontier", "succeeded", "failed", "cancelled",
+                                                         "invalidations", "reexecutions", "unstarted", "doomed")}
                   == {"positions": 3, "frontier": 1, "succeeded": 1, "failed": 0, "cancelled": 0,
-                      "invalidations": 0, "reexecutions": 0, "window": 0, "unstarted": 1, "doomed": False},
-        "family_members": family.get("members") == [member_pid] and family.get("owner") == owner_pid,
+                      "invalidations": 0, "reexecutions": 0, "unstarted": 0 if ahead else 1, "doomed": False},
+        "family_members": family.get("members") == [pid for _, pid in waiting] and family.get("owner") == owner_pid,
         "owner": owner.get("depth") == 0 and owner.get("member") is None and owner.get("state") == "parked",
-        "member": (member.get("parent") == owner_pid and member.get("position") == 1 and member.get("mode") == "head"
+        "member": (member.get("parent") == owner_pid and member.get("position") == 1 and member.get("mode") == mode
                    and member.get("member") == "complete" and member.get("outcome") == "succeeded"
                    and member.get("state") == "parked" and member.get("waitKind") == "turn"
                    and member.get("grants") == 1 and member.get("depth") == 1 and member.get("reexecutions") == 0),
+        "next_member": (not following) if not ahead else (
+                   following.get("parent") == owner_pid and following.get("position") == 2
+                   and following.get("mode") == "candidate" and following.get("member") == "awaitingTurn"
+                   and following.get("outcome") is None and following.get("state") == "parked"
+                   and following.get("waitKind") == "turn" and following.get("grants") == 1
+                   and following.get("depth") == 1 and following.get("reexecutions") == 0),
         "tree_rows": (owner_pid is not None and at(f"pid {owner_pid}") >= 0
                       and at(f"family {owner_pid}") == at(f"pid {owner_pid}") + 1
-                      and at(f"pid {member_pid}") == at(f"family {owner_pid}") + 1),
-        "family_row": family_row.get("depth") == "1" and "Family of 3 positions, 1 established" in (family_row.get("text") or "")
-                      and "1 not started" in (family_row.get("text") or ""),
-        "member_row": (row.get("depth") == "1" and row.get("mode") == "head" and row.get("provisional") == "true"
-                       and "provisional" in row.get("badges", []) and "head" in row.get("badges", [])
+                      and at(f"pid {member_pid}") == at(f"family {owner_pid}") + 1
+                      and (not ahead or at(f"pid {next_pid}") == at(f"pid {member_pid}") + 1)),
+        "family_row": (family_row.get("depth") == "1" and "Family of 3 positions, 1 established" in family_text
+                       and (f"window {window}: candidates may run ahead of the frontier" if ahead
+                            else "window 0: one member after another") in family_text
+                       and ("0 not started" if ahead else "1 not started") in family_text),
+        "member_row": (row.get("depth") == "1" and row.get("mode") == mode and row.get("provisional") == "true"
+                       and "provisional" in row.get("badges", []) and mode in row.get("badges", [])
                        and row.get("grants") == "1" and "complete: succeeded" in (row.get("memberText") or "")),
-        "marked": process.get("inTransaction") is True,
-        "local_grant": len(leases) == 1 and isinstance(leases[0].get("transaction"), int),
+        "next_row": (not next_row) if not ahead else (
+                       next_row.get("depth") == "1" and next_row.get("mode") == "candidate"
+                       and "candidate" in next_row.get("badges", []) and "provisional" not in next_row.get("badges", [])
+                       and next_row.get("grants") == "1" and "awaiting its turn" in (next_row.get("memberText") or "")),
+        "marked": all(processes.get(name, {}).get("inTransaction") is True for name, _ in waiting),
+        "local_grant": all(len(leases(pid)) == 1 and isinstance(leases(pid)[0].get("transaction"), int)
+                           for _, pid in waiting),
     }
     return all(checks.values()), checks
 
@@ -1506,20 +1547,26 @@ def family_leg(owner, observer, suffix, shot_path):
     """(4) The family leg (ADR-020 N.2): see the module documentation. Answers its result."""
     stem, ext = os.path.splitext(shot_path)
     family_shot = f"{stem}-family{ext or '.png'}"
-    owner_name, member_name = f"family {suffix}", f"member {suffix} 2"
-    leg = {"owner": owner_name, "member": member_name,
-           "candidate": "left to round 3's browser checks: every member is the head until WS-F4.2 (M6b)"}
+    owner_name, member_name, next_name = f"family {suffix}", f"member {suffix} 2", f"member {suffix} 3"
+    leg = {"owner": owner_name, "member": member_name, "next": next_name}
     show_workspace(owner)
     start_doit(owner, family_doit(suffix))
     released = False
     try:
         refresh_processes(observer)
-        view, seen = poll_processes(observer, lambda v: family_seen(v, owner_name, member_name)
+        view, seen = poll_processes(observer, lambda v: family_seen(v, owner_name, member_name, next_name)
                                     or workspace_status(owner)["kind"] != "busy", 20.0)
-        seen = family_seen(view, owner_name, member_name)
+        seen = family_seen(view, owner_name, member_name, next_name)
         leg["seen"] = seen
         leg["owner_record"] = named(view["attempts"], owner_name)
         leg["member_record"] = named(view["attempts"], member_name)
+        leg["next_record"] = named(view["attempts"], next_name)
+        family = (leg["owner_record"] or {}).get("family") or {}
+        leg["window"] = family.get("window")
+        # ADR-020 J.2–J.3, round 3: a live candidate's marking under the server's window.
+        leg["candidate"] = {"window": leg["window"],
+                            "modes": [(r or {}).get("mode") for r in (leg["member_record"], leg["next_record"])],
+                            "states": [(r or {}).get("member") for r in (leg["member_record"], leg["next_record"])]}
         leg["family_rows"] = view["familyRows"]
         leg["member_rows"] = [r for r in view["memberRows"] if r.get("name", "").startswith(f"member {suffix}")]
         leg["row_order"] = view["rowOrder"]
@@ -1528,7 +1575,7 @@ def family_leg(owner, observer, suffix, shot_path):
         leg["local_grants"] = local
         leg["lifecycle_keys"] = lifecycle_keys(observer)
         leg["lifecycle_text"] = view["lifecycle"]
-        ok, checks = assess_family(view, owner_name, member_name, local) if seen else (False, {})
+        ok, checks = assess_family(view, owner_name, member_name, next_name, local) if seen else (False, {})
         leg["checks"] = checks
         observer.evaluate("document.querySelector('mt-processes .mt-attempts').scrollIntoView({block: 'start'})")
         screenshot(observer, family_shot)
@@ -1543,7 +1590,8 @@ def family_leg(owner, observer, suffix, shot_path):
         keys = leg["lifecycle_keys"]
         leg["ok"] = bool(ok and keys["self"] == ["name", "priority"] and keys["regions"] == ["kept", "limit", "regions"]
                          and keys["regionCount"] == 0 and "member" not in (leg["lifecycle_text"] or "")
-                         and "1 family, 1 member: 1 complete" in (leg["note"] or "")
+                         and ("1 family, 2 members: 1 awaitingTurn, 1 complete" if (leg["window"] or 0) > 0
+                              else "1 family, 1 member: 1 complete") in (leg["note"] or "")
                          and leg["release"]["kind"] == "result" and leg["release"]["result"] == "'released'"
                          and leg["doIt"]["kind"] == "result" and leg["doIt"]["result"] == "'committed 60'"
                          and gone)
