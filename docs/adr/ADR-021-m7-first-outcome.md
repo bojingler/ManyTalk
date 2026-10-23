@@ -2315,6 +2315,23 @@ sides and 20 of 29 class variables sealed, 76 of 76 well-known classes, 3 idle a
 `test_docs_check.py`, `test_release_gate.py` and `test_spec_matrix.py`). The release gate's dry run
 lists the ten steps; its rehearsal is below.
 
+**After the merge of C8.0** (main 270a85f merged into the branch, 2026-10-24; release binaries
+rebuilt): the whole suite is **1285 tests, 1240 passing and 45 skipped** under each executor —
+main's 1275 (1230, 45) plus the ten statement tests, every outcome identical between the executors
+—; the fault-injection build passes 1284 with the one skip, `ObjectBranchesTest`'s second leg
+(WS-A11.1's). `manytalk verify` matches the corpus; `inspect`: 447 classes, 4326 methods, 450
+globals, 228 primitives used, 447 of 447 class sides and 20 of 29 class variables sealed, 76 of 76
+well-known classes. `cargo test -p manytalk --test statement`: 3 passed (10.6 s).
+`spec_matrix.py --check`: 307 requirements consistent, the statement's lists consistent;
+`conformance_sync.py --check`: matrix and corpus agree (286 of 307 rows linked); the tools' 146
+tests pass; `docs_check.py`: 92 links in 77 files, the one allowed failure. The final verification
+before the commit (2026-10-24, the machine loaded by another slice's GC-stress run, so no times are
+recorded): `scripts/check.sh` green once more; the suites again 1285 (1240, 45) under each executor
+with identical outcomes and 1284 with the one skip in the fault-injection build; `manytalk verify`
+matching; and, as J.3 asks of every slice, the statement's ten tests under `MANYTALK_GC_STRESS=7` in
+both executors and `MANYTALK_GC_STRESS=3` under the parallel executor, over 100 parallel seeds
+(`--parallel --seeds 1..100`) and in the fault-injection build under both executors, all passing.
+
 **The rehearsal of the release gate** (`scripts/release-gate.sh --seeds 1 --no-browser --no-build`,
 on a quiet machine with the measuring lock taken, the output under the session's scratch directory;
 base 86f2c41 with the slice, before the merge of C8.0): 551 s in all, exit status 1 as the frame
@@ -2332,6 +2349,24 @@ step 2 `fixpoint` not built yet; step 3 `statement-reference` passed (0 s, 30 MB
 test --workspace`'s exit tests); step 8 `version` failed as J.1 intends (`version line matches 0.1.0
 with the three format versions`, `CHANGELOG.md has no ## [0.1.0] heading`); step 9 `package` not
 built yet. The post-merge run is recorded below.
+
+**The rehearsal after the merge of C8.0** (the same command, 2026-10-24, on a quiet machine with the
+measuring lock taken; main 270a85f merged, the release binaries unchanged by the merge, which
+brought no Rust source): 533 s in all, exit status 1 as before. Step 0 `image` passed (1 s, 95 MB;
+447 classes, 4326 methods); step 1 `stage6-gate` **failed** after 168 s (66.5 GB peak, the exit
+tests') at its two ingestion gates alone — `stage gate 5 FAILED: 235 of 236 row(s) passing` and
+`stage gate 6 FAILED: 285 of 286`, the one row `R-1-01`, now `planned`, its second leg the one skip
+the soak gates report ("1 skipped with a message") —, every other step of the stage-6 gate green:
+image 0 s, reference 3 s, reference-fi 0 s, rust-rows 47 s (16.8 GB), soak 1 s, soak-fi 1 s,
+soak-rust 24 s (16.7 GB), exit-tests 25 s (66.5 GB), model-check 20 s (2.5 GB), interleavings 47 s,
+the five plans, the sync, `mode gate passed` and `soak gate passed` at both gates; step 2 `fixpoint`
+not built yet; step 3 `statement-reference` passed (0 s, 30 MB; 10 tests), `statement-parallel`
+passed (0 s, 31 MB; 10 tests, 15 workers), `statement-matrix` passed (0 s; 307 requirements
+consistent); step 4 skipped (`--no-browser`); steps 5 and 6 not built yet; step 7 `check` passed
+(364 s, 66.9 GB; `docs_check`: 92 links in 77 files, the one allowed failure); step 8 `version`
+failed as J.1 intends (the version line matches, `CHANGELOG.md has no ## [0.1.0] heading`); step 9
+`package` not built yet. The two ingestion gates turn green when WS-A11.1's `classDefine` lets
+`R-1-01`'s second leg run; the stubs and the guards go as D7.2, B6.3 and H1.1 land.
 
 **For D7.2, E8, H1, C8.1 and the others:**
 

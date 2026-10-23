@@ -2687,10 +2687,14 @@ the smoke test), that the browser flags follow D37, that every step has a limit,
 report "not built yet", and that the statement's filter selects the statement's tests, which the
 corpus defines.
 
-**Slice D7.1's rehearsal** (2026-10-23; base main 86f2c41 with the slice): `scripts/release-gate.sh
---seeds 1 --no-browser --out <scratch>` ran steps 0, 1, 3, 7 and 8 and reported steps 2, 4, 5, 6
-and 9 "not built yet" — exit status 1, as expected until the slices land; the numbers are in
-ADR-021's "Implementation notes of slice D7.1".
+**Slice D7.1's rehearsal** (2026-10-23; base main 86f2c41 with the slice, on a quiet machine):
+`scripts/release-gate.sh --seeds 1 --no-browser --no-build --out <scratch>` took 551 s and exited 1,
+as the frame intends until the slices land: steps 0, 3 and 7 passed (`check.sh` in 374 s), step 1
+— the stage-6 gate, 176 s — passed every step but its two ingestion gates, which met the one
+unfinished stage-1 row `R-1-01` (`missing` before the merge of C8.0, `planned` after it until
+WS-A11.1 builds its second leg), step 8 failed on the CHANGELOG's missing `## [0.1.0]` heading, step
+4 was skipped and steps 2, 5, 6 and 9 reported "not built yet"; the numbers are in ADR-021's
+"Implementation notes of slice D7.1", with the run after the merge of C8.0.
 
 ## Adding a requirement test
 
