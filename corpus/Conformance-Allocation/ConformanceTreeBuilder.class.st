@@ -17,7 +17,7 @@ shared writes: a failed builder's, and those its established descendants merged 
 with its discarded contribution (§20.4, §4.22.9)."
 Class {
 	#name : #ConformanceTreeBuilder,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#category : 'Conformance-Allocation'
 }
 

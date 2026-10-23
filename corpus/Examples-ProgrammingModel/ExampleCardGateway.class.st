@@ -5,7 +5,8 @@ Pure computation — a real processor is external I/O, which a transaction refus
 (§16.6) and which belongs after the commit (Transaction afterCommit:). Class-side methods only."
 Class {
 	#name : #ExampleCardGateway,
-	#superclass : #Object,
+	#superclass : #ValueObject,
+	#kind : #abstract,
 	#category : 'Examples-ProgrammingModel'
 }
 

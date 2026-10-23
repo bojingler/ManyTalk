@@ -52,5 +52,13 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   language conventions of `docs/development.md`: immutable temporaries with `var` for cells
   (ADR-012), one `under:` plan per operation (ADR-013), sealed class-side state and system
   services (ADR-014).
+- A class is a subclass of `IdentityObject` or `ValueObject`, never of `Object` (Foundation §1:
+  the two roots; ADR-021 F.7). A class with mutable state, or a class-side-only class whose
+  protocol is external effects or mutation of its arguments, is an identity class; a class whose
+  instances are immutable and compared by content is a value class (`#kind : #value` with
+  `#fields`, factories over `basicNew` and `complete`, no `=`, `hash` or `new` of its own); a
+  class-side-only helper with a pure protocol is an abstract value class (`#superclass :
+  #ValueObject, #kind : #abstract`). Row `R-1-01` (`Conformance-Execution.ObjectBranchesTest`)
+  asserts in the image that `Object subclasses` is exactly the two roots.
 - Commit messages: imperative subject line, body explaining the why, references to spec sections
   (`§4.16.3`) and conformance IDs (`F-34.3-017`) where relevant.

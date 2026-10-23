@@ -5,7 +5,7 @@ I am also the default reporter of actor failures (§15.4; ADR-017 open question 
 TranscriptStream class >> initialize spawns me in the boot phase with a bounded mailbox that admits by waiting (mailboxCapacity, Companion §3.2), so a writer that outpaces the device waits for room instead of piling up accepted messages in the admission ledger; the build runs my init turn before it saves the image, which therefore carries me idle (ADR-017 H). My own failures cannot report to me: I have no reporter, and the runtime's fallback writes such a line to the device directly. I never write to Transcript myself (TranscriptStream writes to the device directly from my turns, since a write: from my own turn would queue behind it)."
 Class {
 	#name : #TranscriptService,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'recent', 'recentSize', 'subscribers', 'written' ],
 	#category : 'System'
 }

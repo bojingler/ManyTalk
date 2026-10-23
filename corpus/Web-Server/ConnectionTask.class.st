@@ -3,7 +3,7 @@
 Nothing of the server reaches me: the handler is mine, built from the token text; the socket is mine, built from the handle; the listener is reached only through its reference, by messages. For the tests I am also built over a MemorySocket and a ready handler (onSocket:handler:controlReference:), which exercises everything but the spawn; headTimeoutMillis: shortens the head wait there."
 Class {
 	#name : #ConnectionTask,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'handle', 'socket', 'handler', 'controlReference', 'listener', 'headTimeoutMillis' ],
 	#category : 'Web-Server'
 }

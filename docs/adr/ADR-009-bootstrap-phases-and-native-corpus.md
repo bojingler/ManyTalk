@@ -141,6 +141,17 @@ written so that the later stages — Level 0 ordered speculation above all — c
   whenever a work stream meets a compatibility question it appends a row (classic behaviour,
   ManyTalk behaviour, bridge idea, status) and moves on.
 
+*Amended 2026-10-23 (ADR-021 F.7, slice C8.0):* the review items of this decision gain **the two
+roots of `Object`** (Foundation §1): a class is a subclass of `IdentityObject` or `ValueObject`,
+never of `Object`; a class-side-only helper with a pure protocol is an abstract value class
+(`#superclass : #ValueObject, #kind : #abstract`), one whose protocol is external effects or
+mutation of its arguments an identity class, and an immutable object compared by content a value
+class (`#kind : #value`, `#fields`, factories over `basicNew` and `complete`). Slice C8.0
+re-parented the 42 direct subclasses of `Object` the owner found on 2026-10-23 to the homes of
+ADR-021 Appendix A (34 identity, 6 abstract value, `SessionToken` and `WebSocketFrame` as values)
+and added row `R-1-01` (`Conformance-Execution.ObjectBranchesTest`); the boot planner's refusal of
+a third root is WS-B7.1's.
+
 ## Amendment (ADR-014, 2026-10-17)
 
 The boot phase ends by sealing class-side state: `Smalltalk bootstrap` runs `bootstrapGlobals`,
@@ -196,9 +207,9 @@ uses until WS-B6.3 switches `Compiler compile:in:classified:` to the in-image `M
   ADR-005 amendment).
 - Decision D2 (self-contained bootstrap, sources are the truth) stands; this record changes how the
   image is *finished*, not where it comes from.
-- Corpus reviews check Level 0-friendliness (P8) and the familiar-names rule (P10) the way they
-  check class comments; compatibility questions are logged in `docs/compatibility-plan.md`, not
-  solved in the kernel.
+- Corpus reviews check Level 0-friendliness (P8), the familiar-names rule (P10) and, since ADR-021
+  F.7 (2026-10-23), the two roots of `Object` the way they check class comments; compatibility
+  questions are logged in `docs/compatibility-plan.md`, not solved in the kernel.
 
 ## Migration from the current state (M1)
 
