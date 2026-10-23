@@ -1,0 +1,49 @@
+"I am the abstract root of the compound code modifications the tools ask PackageManager to apply
+(ADR-021 C.1; §28.3): a value hierarchy whose instances describe one change completely — what
+to change, with what, and what the requester knew — so that a change crosses into the manager's
+turn as data and is applied there, by the one writer, in one non-reentrant turn. My concrete
+subclasses are MethodSave and MethodRemoval (C.2, applied since slice WS-C8.1), PackageDefinition
+and PackageRemoval (C.6, the manager's registry, WS-C8.1), and ClassDefinition, ClassUpdate and
+ClassRemoval (C.3-C.6, declared by WS-C8.1 and applied by WS-C8.2; until then the manager answers
+them with the refusal unavailable).
+
+A change is immutable and holds Symbols, Strings, Integers, Booleans and read-only Arrays of
+them only, so it crosses every boundary as data (the method changes without an Array are
+reference-free, ADR-016 §2). PackageManager apply:
+aCodeChange answers a CodeChangeResult or signals CodeChangeRefused; apply:ifRefused: answers the
+CodeChangeRefusal value instead of signalling. applyIn: is the double dispatch the manager's turn
+uses: each subclass sends the manager its own applyXxx: message. kind names the kind of change as
+a Symbol (#methodSave, #methodRemoval, #classDefinition, #classUpdate, #classRemoval,
+#packageDefinition, #packageRemoval), which is not the SystemChange kind the change publishes
+(#methodAdded, #methodChanged, #methodRemoved, #packageDefined, #packageRemoved; ADR-021 C.7)."
+Class {
+	#name : #CodeChange,
+	#superclass : #ValueObject,
+	#kind : #abstract,
+	#category : 'System'
+}
+
+{ #category : #accessing }
+CodeChange >> kind [
+	"The kind of change, as a Symbol: #methodSave, #methodRemoval, #classDefinition,
+	#classUpdate, #classRemoval, #packageDefinition or #packageRemoval."
+	^ self subclassResponsibility
+]
+
+{ #category : #applying }
+CodeChange >> applyIn: aPackageManager [
+	"Apply the receiver in aPackageManager's turn (PackageManager >> apply:, the double
+	dispatch): answers a CodeChangeResult, or a CodeChangeRefusal when nothing was changed."
+	^ self subclassResponsibility
+]
+
+{ #category : #testing }
+CodeChange >> isMethodChange [
+	"Whether the receiver changes one method (a save or a removal)."
+	^ false
+]
+
+{ #category : #printing }
+CodeChange >> printOn: aStream [
+	aStream nextPutAll: self class name; nextPut: $(; print: self kind; nextPut: $)
+]

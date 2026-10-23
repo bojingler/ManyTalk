@@ -16,7 +16,12 @@ OwnershipError. basicResize: is the one structural mutation of an indexed object
 (§4.13.4) and passes the same barrier.
 
 The copy protocol is consistent with the two branches: IdentityObject copies are shallow copies
-followed by postCopy; a ValueObject is its own copy."
+followed by postCopy; a ValueObject is its own copy.
+
+Public become: (§28.5) is an optional facility ManyTalk 0.1 does not provide: Object >> become:
+is defined and refuses before effect with shouldNotImplement, an Error, so no identity is ever
+swapped behind the ownership and synchronization rules (ADR-021 A.2, the staged-conformance
+statement's row R-21.1-03; compatibility row 6); a parcel may provide it under its own ADR."
 Class {
 	#name : #Object,
 	#superclass : nil,

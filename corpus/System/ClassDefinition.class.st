@@ -1,0 +1,90 @@
+"I describe the definition of a class at run time, or a new version of one, for PackageManager
+(ADR-021 C.3, C.5; the browser's code.defineClass, D.1): the package it is created into, the
+Tonel header text of the definition (what ClassDefinitionReader of Kernel-Compiler parses), the
+class comment, whether the definition is a new version of an existing class (newVersion, §28.6.2)
+and the sources of its methods (methods: a read-only Array of { side. source. category } triples,
+each side #instance or #class), all compiled before anything is installed. Declared by slice
+WS-C8.1 so the value hierarchy of CodeChange is complete; slice WS-C8.2 applies me in the
+manager's turn over WS-A11.1's primitives classDefine, classSeal and classBind — until then
+PackageManager answers me with the refusal unavailable and changes nothing. I am a value of
+Symbols, Strings, a Boolean and read-only Arrays of them, which crosses every boundary as data
+(the Arrays keep me from the reference-free mark of ADR-016 §2)."
+Class {
+	#name : #ClassDefinition,
+	#superclass : #CodeChange,
+	#kind : #value,
+	#fields : [ #package, #definition, #comment, #newVersion, #methods ],
+	#category : 'System'
+}
+
+{ #category : #'instance creation' }
+ClassDefinition class >> package: aPackageName definition: aHeaderString comment: aStringOrNil newVersion: aBoolean methods: aCollectionOfTriples [
+	"The definition aHeaderString describes, in the package aPackageName names, with aStringOrNil
+	as the class comment, as a new version when aBoolean, with the methods aCollectionOfTriples
+	gives as { side. source. category } Arrays."
+	(aPackageName isSymbol or: [ aPackageName isString ]) ifFalse: [ ^ InvalidArgument signal: 'a class is defined into a package named by a Symbol' ].
+	aHeaderString isString ifFalse: [ ^ InvalidArgument signal: 'a class definition is its Tonel header text, a String' ].
+	(aBoolean == true or: [ aBoolean == false ]) ifFalse: [ ^ InvalidArgument signal: 'newVersion is a Boolean' ].
+	^ self basicNew
+		setPackage: aPackageName asSymbol
+		definition: aHeaderString
+		comment: aStringOrNil
+		newVersion: aBoolean
+		methods: (aCollectionOfTriples asArray collect: [ :each | each asArray asReadOnlyCopy ]) asReadOnlyCopy;
+		complete
+]
+
+{ #category : #'instance creation' }
+ClassDefinition class >> package: aPackageName definition: aHeaderString comment: aStringOrNil [
+	"A definition without methods, not a new version."
+	^ self package: aPackageName definition: aHeaderString comment: aStringOrNil newVersion: false methods: #()
+]
+
+{ #category : #initialization }
+ClassDefinition >> setPackage: aPackageName definition: aHeaderString comment: aStringOrNil newVersion: aBoolean methods: anArray [
+	package := aPackageName.
+	definition := aHeaderString.
+	comment := aStringOrNil.
+	newVersion := aBoolean.
+	methods := anArray
+]
+
+{ #category : #accessing }
+ClassDefinition >> kind [
+	^ #classDefinition
+]
+
+{ #category : #accessing }
+ClassDefinition >> package [
+	"The name of the package the class is created into."
+	^ package
+]
+
+{ #category : #accessing }
+ClassDefinition >> definition [
+	"The Tonel header text of the class."
+	^ definition
+]
+
+{ #category : #accessing }
+ClassDefinition >> comment [
+	"The class comment, or nil."
+	^ comment
+]
+
+{ #category : #accessing }
+ClassDefinition >> newVersion [
+	"Whether the definition is a new version of an existing class (§28.6.2)."
+	^ newVersion
+]
+
+{ #category : #accessing }
+ClassDefinition >> methods [
+	"The methods to install with the class: a read-only Array of { side. source. category }."
+	^ methods
+]
+
+{ #category : #applying }
+ClassDefinition >> applyIn: aPackageManager [
+	^ aPackageManager applyClassDefinition: self
+]
