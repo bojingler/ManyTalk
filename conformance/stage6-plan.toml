@@ -7,8 +7,16 @@
 # merged; the stream that merges the last of them removes the one line. The examples' tests are
 # WS-C7's. The rows, their forms, packages, streams and assertions follow ADR-020 R.1, the stances
 # R.2; departures and gaps are in the rows' ambiguity fields, which also record the owner's
-# decisions 6 and 8 to 10 of D35 at the rows they touch. tools/stage_plan.py --stage 6 --check
-# keeps this file and the matrix in step (gate through tools/tests).
+# decisions 6 and 8 to 10 of D35 and the owner's decision on F-34.3-084 and F-34.3-105 at the rows
+# they touch. Every slice of rounds 1 and 2 has merged and every test runs, an M6b row's under a
+# speculation window wide enough for its order. WS-D6's round 2 (WS-D6.2) ran every row under both
+# executors, under MANYTALK_GC_STRESS and over reference seeds 1..300, wrote the stage-6 gate
+# (scripts/stage6-gate.sh) and reviewed every entry against what the slices built and their
+# departures: blocked_by names the facilities a row's tests rest on and no slice any more, the
+# orders and checkpoints are the tests', and each ambiguity begins "Settled" — the stance the code
+# takes, with the notes that say so, and where a test asserts less than its assertion, what and
+# why — or "Open" — the question it leaves and who answers it. tools/stage_plan.py --stage 6
+# --check keeps this file and the matrix in step (gate through tools/tests).
 #
 # Fields (as in stage5-plan.toml; the stage-6 vocabulary is tools/stage_plan.py STAGES[6])
 #   id          matrix row (stage = 6)
@@ -21,7 +29,8 @@
 #               fault-injection  Governor script over the seven InjectionPoints
 #   package     Conformance-ClosedChildren | Conformance-TransactionLocal | Conformance-Allocation |
 #               Examples-ProgrammingModel | mt-conformance
-#   blocked_by  the ADR-020 facilities the tests need, by facility (never a primitive name)
+#   blocked_by  the ADR-020 facilities the tests need, by facility (never a primitive name); the
+#               slices that built them are in the streams and the ambiguity's notes
 #   streams     the stream whose code makes the row pass first (WS-T3, WS-T4, WS-F4, WS-A10,
 #               WS-X2, WS-C7), then the streams it also waits for, then WS-D6 (the tests); WS-E7
 #               where it contributes
@@ -51,20 +60,20 @@ id = "F-34.3-219"
 facility = "nested-transactions"
 form = "sunit"
 package = "Conformance-ClosedChildren"
-blocked_by = ["atomicNested: layers: the layer's marks, label, entry checkpoint and the undo filter cleared at entry (ADR-020 B.2, G.2)", "a layer's discard: the undo segment replayed, the shadowing redo truncated, its quota charges refunded, its entry checkpoint restored (B.2, G.4)", "the reconstruction of a layer's failure signalled at the atomicNested: send (G.4; WS-T3.1's interim placement suffices)", "allocation leases with a quota held by a task-scope fork (ADR-018 C.6)"]
+blocked_by = ["atomicNested: layers: the layer's marks, label, entry checkpoint and the undo filter cleared at entry (ADR-020 B.2, G.2)", "a layer's discard: the undo segment replayed, the shadowing redo truncated, its quota charges refunded, its entry checkpoint restored (B.2, G.4)", "the reconstruction of a layer's failure signalled at the atomicNested: send (G.4)", "allocation leases with a quota held by a task-scope fork (ADR-018 C.6)"]
 streams = ["WS-T3", "WS-D6"]
 assertion = "ConformanceNestedTransactionTest: in a fork holding an allocation lease with a quota of 1000 words, inside Transaction atomic:, [ Transaction atomicNested: [ ... ] ] on: ConformanceLayerFailure do: [ ... ] whose block writes a shared cell, an owned Array and an Array the outer attempt allocated before the layer, binds a DynamicBinding, sets a ProcessLocal, selects the lease as its allocation domain and allocates 600 words, then signals: after the layer the cell, both Arrays, the binding, the process-local value and the domain are at their values before the layer and the allocation unreachable; the outer block's later allocation of 600 words stays within the quota; the handler's recovery write and the outer block's earlier writes are committed."
-ambiguity = "The layer binds with DynamicBinding >> privateBind: and selects with AllocationDomain privateSelect:, as TransactionTest does, so that only the layer's checkpoint can restore them — value:during: and allocateDuring: would restore through their own ensure: blocks. 'At their values before the layer' is checked against values the outer block set first (#outer), not the transaction's entry values. 'Stays within the quota' is the arithmetic of two 600-word allocations against 1000 words: within it only when the layer's charge was refunded (B.2's quota marks). The test asserts nothing of where the reconstruction is allocated, so it runs at WS-T3.1, whose layer reconstructs outside the attempt until WS-X2.1 (S)."
+ambiguity = "Settled (ADR-020 notes 'WS-T3.1', 'WS-X2.1'): the layer binds with DynamicBinding >> privateBind: and selects with AllocationDomain privateSelect:, as TransactionTest does, so that only the layer's checkpoint can restore them — value:during: and allocateDuring: would restore through their own ensure: blocks. 'At their values before the layer' is checked against values the outer block set first (#outer), not the transaction's entry values. 'Stays within the quota' is the arithmetic of two 600-word allocations against 1000 words: within it only when the layer's charge was refunded (B.2's quota marks, as WS-T3.1 built them). The test asserts nothing of where the reconstruction is allocated: it ran on WS-T3.1's interim placement outside the attempt and runs on WS-X2.1's, the enclosing layer's chunks (F.5), which F-34.3-222's placement leg asserts."
 
 [[row]]
 id = "F-34.3-220"
 facility = "nested-transactions"
 form = "sunit"
 package = "Conformance-ClosedChildren"
-blocked_by = ["flattened nesting of Transaction atomic: inside an attempt (ADR-019 B.2; §18.1)", "the row's verification beside F-34.3-219 at WS-T3.1 (ADR-020 S)"]
+blocked_by = ["flattened nesting of Transaction atomic: inside an attempt (ADR-019 B.2; §18.1)"]
 streams = ["WS-T3", "WS-D6"]
 assertion = "ConformanceNestedTransactionTest: F-34.3-219's body with a flattened Transaction atomic: in the layer's place: the handled inner block's preceding writes, binding, process-local value, domain selection and allocation stay and commit with the outer transaction, and the handler received the very exception object the inner block signalled, still resumable."
-ambiguity = "The test needs nothing of WS-T3.1 — flattening is M5's (ADR-019 B.2) — and would run today; it skips beside F-34.3-219, whose contrast it is, until the slice ADR-020 S's table verifies both with, so that the pair turns green together. 'Resumable' is observable on an Error because ConformanceLayerFailure answers isResumable true."
+ambiguity = "Settled (ADR-020 notes 'WS-D6.1', 'WS-T3.1'): the test needed nothing of WS-T3.1 — flattening is M5's (ADR-019 B.2) — and skipped beside F-34.3-219, whose contrast it is, until WS-T3.1, which S's table verifies both with, removed both lines, so that the pair turned green together. 'Resumable' is observable on an Error because ConformanceLayerFailure answers isResumable true."
 
 [[row]]
 id = "F-34.3-221"
@@ -76,17 +85,17 @@ streams = ["WS-T3", "WS-D6"]
 orders = ["nestedUnpublishedUntilCommit", "nestedDiscardedByOuterAbort"]
 checkpoints = ["nestedMerged", "atomicBeforeCommit", "atomicRolledBack"]
 assertion = "ConformanceNestedTransactionTest (2): a task's layer writes a shared cell and merges (#nestedMerged); held at #atomicBeforeCommit, an ordinary reader still reads the value from before the transaction, and after the release the merged write is visible. Order 2: held after the merge, the reader again sees nothing; then an Error aborts the outer attempt (#atomicRolledBack) and the merged layer's write with it."
-ambiguity = "Order 2 holds the outer attempt at a checkpoint of its own after the merge (#afterMerge221), where the reader looks, and then aborts; the merge itself is proven by the script's declared #nestedMerged."
+ambiguity = "Settled (ADR-020 notes 'WS-T3.1'): order 2 holds the outer attempt at a checkpoint of its own after the merge (#afterMerge221), where the reader looks, and then aborts; the merge itself is proven by the script's declared #nestedMerged, which the layer's merge passes after the fold, before the transfer continues (P)."
 
 [[row]]
 id = "F-34.3-222"
 facility = "nested-transactions"
 form = "sunit"
 package = "Conformance-ClosedChildren"
-blocked_by = ["the export at a layer's boundary and the reconstruction signalled in the enclosing attempt, non-resumable (ADR-020 G.4; ADR-019 L.5)", "the reconstruction allocated in the enclosing layer's chunks and the layer's recipient its own label (F.2, F.5; WS-X2.1)"]
+blocked_by = ["the export at a layer's boundary and the reconstruction signalled in the enclosing attempt, non-resumable (ADR-020 G.4; ADR-019 L.5)", "the reconstruction allocated in the enclosing layer's chunks and the layer's recipient its own label (F.2, F.5)"]
 streams = ["WS-T3", "WS-X2", "WS-D6"]
 assertion = "ConformanceNestedTransactionTest (2): the enclosing attempt's handler receives a fresh reconstruction of the layer's ConformanceLayerFailure — class and message text kept, another object (identity hashes noted) — and resume: on it signals TransactionBoundaryError; the placement leg: the enclosing attempt then aborts with a ConformanceChildFailure carrying the reconstruction as #survivingReference, and the outer boundary refuses it, discarded with the attempt (descriptive TransactionFailure, field omitted)."
-ambiguity = "Two legs as two tests, per S's table ('222's placement with X2.1'): class, text and TransactionBoundaryError at WS-T3.1; the placement in the enclosing attempt (§19.9: 'after a child abort, they belong to the parent transaction') at WS-T3.1 with WS-X2.1. Placement is observable only through a later boundary: a reconstruction allocated outside the attempt, as WS-T3.1's interim hooks place it, would survive the outer abort with its identity and the delivery would be typed."
+ambiguity = "Settled (ADR-020 notes 'WS-T3.1', 'WS-X2.1'): two legs as two tests, per S's table ('222's placement with X2.1'): class, text and TransactionBoundaryError since WS-T3.1; the placement in the enclosing attempt (§19.9: 'after a child abort, they belong to the parent transaction') since WS-X2.1, which builds the reconstruction after the discard in the enclosing label's chunks (F.5) — on WS-T3.1's interim hooks the placement leg failed, as WS-X2.1's notes record. Placement is observable only through a later boundary: a reconstruction allocated outside the attempt would survive the outer abort with its identity and the delivery would be typed."
 
 [[row]]
 id = "F-34.3-223"
@@ -96,7 +105,7 @@ package = "Conformance-ClosedChildren"
 blocked_by = ["atomicNested: outside a transaction performing atomic:'s entry (ADR-020 G.2)"]
 streams = ["WS-T3", "WS-D6"]
 assertion = "ConformanceNestedTransactionTest: outside a transaction Transaction atomicNested: commits its write and runs its block with Transaction isActive true; an exception escaping it aborts it, the write undone, and reaches the handler outside as a reconstruction whose resume: signals TransactionBoundaryError, as atomic:'s does; afterwards no transaction is active."
-ambiguity = "The behaviour exists since slice M6.0, whose privateAtomicNested: answers self atomic: aBlock outside a transaction from the primitive's fallback body; the test skips until WS-T3.1, which builds the primitive's own entry (G.2) and verifies the row (S)."
+ambiguity = "Settled (ADR-020 notes 'M6.0', 'WS-T3.1'): the behaviour existed since slice M6.0, whose privateAtomicNested: answered self atomic: aBlock outside a transaction from the primitive's fallback body; the test skipped until WS-T3.1, whose primitive gives it through atomicRun's own entry (G.2) and verifies the row with F-34.3-219."
 
 # --- §34.3 closed children: structured outcomes, recovery, witnesses: Conformance-ClosedChildren ---
 
@@ -108,7 +117,7 @@ package = "Conformance-ClosedChildren"
 blocked_by = ["transaction-compatible parallelCollect: with members, ordered establishment in the owner (ADR-020 D.1, D.4, H.1–H.4)", "the derived decision after an established failure (E.4)", "the aggregate delivered in the parent's valid transactional execution, recoverable (E.6, H.4)"]
 streams = ["WS-F4", "WS-D6"]
 assertion = "ConformanceChildOutcomeTest: a transactional parallelCollect: over four positions — 0 writes a cell and succeeds, 1 writes a cell and fails, 2 and 3 are cancelled by the derived decision —, the parent's on: CollectionFailure do: writing a recovery cell: after the outer commit position 0's write and the recovery are committed, 1's write and anything of 2 and 3 are absent, and the failure names input position 2 (position 1, 0-based) with the cancellation retained, non-resumable."
-ambiguity = "R.1 numbers positions from 0; ManyTalk's CollectionFailure >> positions are 1-based input positions, so 'names position 1' is #(2). Positions 2 and 3 never start in M6a; with members run ahead (M6b) they wait for the derived decision after writing, so that neither can complete first and be established as a success (E.4: a completed member keeps its own outcome) — the outcome is the same in both halves."
+ambiguity = "Settled (ADR-020 notes 'WS-F4.1', 'WS-F4.2'): R.1 numbers positions from 0; ManyTalk's CollectionFailure >> positions are 1-based input positions, so 'names position 1' is #(2). Under serial readiness (a speculation window of 0) positions 2 and 3 never start, the derived decision settling them cancelled without running; under the default window they may start ahead, and then they wait for the derived decision after writing, so that neither can complete first and be established as a success (E.4; D35, stream default 13) — the outcome is the same under every window."
 
 [[row]]
 id = "F-34.3-194"
@@ -118,7 +127,7 @@ package = "Conformance-ClosedChildren"
 blocked_by = ["nested transaction-compatible operations: a member as the parent of a family of its own (ADR-020 H.6)", "establishment, failure discard and the outer abort through every level (D.4, E.3)"]
 streams = ["WS-F4", "WS-D6"]
 assertion = "ConformanceChildOutcomeTest (2): inside a transaction three callbacks each run a parallelCollect: of their own over three grandchildren: every member's and grandchild's write commits with the outer transaction but the failing grandchild's — handled by its member, its failure discards that grandchild's write only —; and when the outer block then signals an Error, the abort discards everything."
-ambiguity = "Tested unconditionally (D35, question 6; ADR-020 Context, R.2): the row's condition 'once §3.1 item 3 is resolved' refers to nothing the specification contains, and the broken reference is noted for a correction of the specification. The failing grandchild is the last position of its member's operation, so that no derived cancellation of a sibling blurs which writes its failure discards."
+ambiguity = "Settled (D35, question 6; ADR-020 Context, R.2): tested unconditionally — the row's condition 'once §3.1 item 3 is resolved' refers to nothing the specification contains —; the broken reference stays noted for a correction of the specification, the owner's. The failing grandchild is the last position of its member's operation, so that no derived cancellation of a sibling blurs which writes its failure discards, under every speculation window."
 
 [[row]]
 id = "F-34.3-043"
@@ -130,37 +139,37 @@ streams = ["WS-F4", "WS-D6"]
 orders = ["retryDiscardsImportedEnvironments", "reexecutionRestoresPrivateCells"]
 checkpoints = ["atomicBeforeCommit", "atomicRetrying", "atomicEntered", "childInvalidated"]
 assertion = "ConformanceChildRecoveryTest (2): each callback increments the private copy of a var cell its plan imports (under: #(count)) and notes it: after a forced outer retry (the commit held at #atomicBeforeCommit while the test writes a cell the parent read) all four executions noted 11 — the retried members started again from the template —; after a member's re-execution (its base read made stale between its read and its establishment, #childInvalidated) the re-executed callback noted 11 too; the parent's own count stays 10."
-ambiguity = "The plan under: #(count) is ManyTalk's one-plan form (ADR-013) of the specification's snapshotting: #(count). The notes are counted, not ordered, so that the assertions hold whether members run serially (M6a) or ahead (M6b)."
+ambiguity = "Settled (ADR-020 notes 'WS-F4.1', 'WS-F4.2'): the plan under: #(count) is ManyTalk's one-plan form (ADR-013) of the specification's snapshotting: #(count). The notes are counted, not ordered, so that the assertions hold whether members run serially (M6a) or ahead (M6b)."
 
 [[row]]
 id = "F-34.3-059"
 facility = "witnesses"
 form = "interleaving"
 package = "Conformance-ClosedChildren"
-blocked_by = ["the family's view: the head reading the established members' delta, the retained reads (ADR-020 C.1–C.3)", "a member's read-version extension revalidating the retained reads and dooming the transaction (C.4, C.5, E.3)", "members of transaction-compatible collections (H; WS-F4.1)", "the runtime-internal checkpoints of families (P)"]
+blocked_by = ["the family's view: the head reading the established members' delta, the retained reads (ADR-020 C.1–C.3)", "a member's read-version extension revalidating the retained reads and dooming the transaction (C.4, C.5, E.3)", "members of transaction-compatible collections (H)", "the runtime-internal checkpoints of families (P)"]
 streams = ["WS-T4", "WS-F4", "WS-D6"]
 orders = ["mixedVersionsRejected"]
 checkpoints = ["childEstablished", "familyDoomed"]
 companions = ["mt-conformance::tx_rows::members_never_see_mixed_versions"]
 assertion = "ConformanceWitnessTest: C0 reads x and is established; C1 is held at its start while another transaction commits x and y together; released, C1 reads C0's x from the delta and y, whose version exceeds its read version: its extension revalidates the retained reads, fails and dooms the transaction (#familyDoomed, by C1); no member observes the old x with the new y (a ConformanceZombieObserved would cross); the retried transaction commits consistent values. Companion mt-conformance::tx_rows::members_never_see_mixed_versions: ConformanceMixedVersionProbe's unscripted workload, a writer moving the pair while members read it, under both executors over 64 seeds, counts no torn pair."
-ambiguity = "The test waits for C0's establishment before it commits, so that the order holds with members run ahead too: a candidate C1 is promoted at its turn (J.3) before it reads; a candidate's own reads — the delta not yet in its view — are not the head's pair the row is about, so the test asserts that no pair (0, 1) was noted rather than that a single pair was. The companion lives in tx_rows.rs, as R.1 names it (S lists it among WS-T4's files), and records itself skipped until WS-T4.1 and WS-F4.1 have merged."
+ambiguity = "Settled (ADR-020 notes 'WS-T4.1', 'WS-F4.1', 'WS-F4.2'): the test waits for C0's establishment before it commits, so that the order holds with members run ahead too: a candidate C1 is promoted at its turn (J.3) before it reads; a candidate's own reads — the delta not yet in its view — are not the head's pair the row is about, so the test asserts that no pair (0, 1) was noted rather than that a single pair was. The companion lives in tx_rows.rs, as R.1 names it (S lists it among WS-T4's files); it recorded itself skipped until WS-T4.1 and WS-F4.1 had merged, and runs ConformanceMixedVersionProbe's workload since, its writer moving the pair at most 16 times a round (WS-F4.1's departure 12: a writer that commits at each of its turns starves a family, which ADR-019 B.9 and §36 allow)."
 
 [[row]]
 id = "F-34.3-060"
 facility = "witnesses"
 form = "sunit"
 package = "Conformance-ClosedChildren"
-blocked_by = ["a member's read answered by its own redo, recorded neither in its read set nor in its witness (ADR-020 C.3 step 1, D.3)", "a failed member's contribution discarded, its failure delivered as a description with its value payload (D.4, F.1, F.2)", "members of transaction-compatible collections (H; WS-F4.1)"]
+blocked_by = ["a member's read answered by its own redo, recorded neither in its read set nor in its witness (ADR-020 C.3 step 1, D.3)", "a failed member's contribution discarded, its failure delivered as a description with its value payload (D.4, F.1, F.2)", "members of transaction-compatible collections (H)"]
 streams = ["WS-T4", "WS-F4", "WS-D6"]
 assertion = "ConformanceWitnessTest: §16.7.9's example as a member — read limit (7), write scratch := 8, read scratch -> 8 from its own redo, fail with payload 8 —; the parent handles it and commits: the payload is 8, the scratch cell keeps its value from before the member (0), the member ran once and nothing was invalidated, and the transaction committed in its first attempt."
-ambiguity = "'The transaction committed in its first attempt (one #atomicEntered)' is asserted through the parent's note at each attempt's start (#attempt060): members are not atomic: attempts and do not arrive at #atomicEntered (P), but the note does not depend on that."
+ambiguity = "Settled (ADR-020 notes 'WS-F4.1'): 'the transaction committed in its first attempt (one #atomicEntered)' is asserted through the parent's note at each attempt's start (#attempt060): members are not atomic: attempts and arrive at no #atomicEntered (P), but the note does not depend on that."
 
 [[row]]
 id = "F-34.3-061"
 facility = "witnesses"
 form = "interleaving"
 package = "Conformance-ClosedChildren"
-blocked_by = ["a failed member's reads retained with its failure witness and validated by the outer commit (ADR-020 C.6, D.6, F.1)", "members of transaction-compatible collections (H; WS-F4.1)", "the runtime-internal checkpoints of attempts (ADR-019 P)"]
+blocked_by = ["a failed member's reads retained with its failure witness and validated by the outer commit (ADR-020 C.6, D.6, F.1)", "members of transaction-compatible collections (H)", "the runtime-internal checkpoints of attempts (ADR-019 P)"]
 streams = ["WS-T4", "WS-F4", "WS-D6"]
 orders = ["failurePayloadDependency"]
 checkpoints = ["atomicBeforeCommit", "atomicRetrying"]
@@ -187,6 +196,7 @@ streams = ["WS-F4", "WS-D6"]
 orders = ["laterOutcomeInvalidated"]
 checkpoints = ["atomicBeforeCommit", "atomicRetrying"]
 assertion = "ConformanceChildRecoveryTest: C0 reads y (1) and writes x := y + 1; C1 reads x from the delta and writes z := x * 10; while the commit is held at #atomicBeforeCommit an ordinary reader sees neither write and y changes to 5: the transaction retries and the committed x and z both follow the new y (6, 60)."
+ambiguity = "Settled (ADR-020 notes 'WS-F4.2'): with members run ahead C1 may first run as a candidate, reading x from the base before C0's establishment; its datum then contradicts the delta at its turn and it re-executes as the head, reading C0's x from the delta (D.2 item 2, E.1) — the committed x and z are the same under every speculation window."
 
 [[row]]
 id = "F-34.3-065"
@@ -197,14 +207,15 @@ blocked_by = ["the derived decision as ledger state of the operation, discarded 
 streams = ["WS-F4", "WS-D6"]
 orders = ["derivedCancellationDiscardedOnRetry", "externalRequestSurvivesRetry"]
 checkpoints = ["atomicBeforeCommit", "atomicRetrying"]
-assertion = "ConformanceChildRecoveryTest (2): C0's established failure (a closed gate) cancels C1 and C2 and the parent recovers; the commit is held at #atomicBeforeCommit while the test opens the gate, so C0's read is stale and the transaction retries: in the retried attempt C1 and C2 run uncancelled and the transaction answers #allRan. Order 2: a cancellation request recorded against the transaction's process while it holds at #atomicBeforeCommit is delivered at the retry point after the failed commit, and no further attempt starts."
+assertion = "ConformanceChildRecoveryTest (2): C0's established failure (a closed gate) cancels C1 and C2, which wait for that derived cancellation, and the parent's handler receives the aggregate with the cancellation retained and recovers; the commit is held at #atomicBeforeCommit while the test opens the gate, so C0's read is stale and the transaction retries: the derived cancellation went with the first attempt, and in the retried attempt C1 and C2 run uncancelled, no handler runs and the transaction answers #allRan. Order 2: a cancellation request recorded against the transaction's process while it holds at #atomicBeforeCommit is delivered at the retry point after the failed commit, and no further attempt starts."
+ambiguity = "Settled (ADR-020 notes 'WS-D6.2'): with members run ahead C1 and C2 could complete before C0's failure was established and keep their own outcomes (E.4; D35, stream default 13), so that the first attempt's derived decision cancelled nothing and order 1 showed nothing of its discard — under the reference executor's seed 2 both ran before C0. Since WS-D6.2 they read the gate and, while it is closed, wait for the derived cancellation, noting it as they accept it, and the handler notes that the aggregate retained it ('handled065 true'), which both orders assert; under a window of 0 they never start and are settled cancelled, which retains it too."
 
 [[row]]
 id = "F-34.3-066"
 facility = "witnesses"
 form = "interleaving"
 package = "Conformance-ClosedChildren"
-blocked_by = ["the outer commit validating every retained read — the parent's own, every established member's, failed ones included (ADR-020 C.6, F.1; §16.7.13's joint witness)", "members of transaction-compatible collections (H; WS-F4.1)", "the runtime-internal checkpoints of attempts (ADR-019 P)"]
+blocked_by = ["the outer commit validating every retained read — the parent's own, every established member's, failed ones included (ADR-020 C.6, F.1; §16.7.13's joint witness)", "members of transaction-compatible collections (H)", "the runtime-internal checkpoints of attempts (ADR-019 P)"]
 streams = ["WS-T4", "WS-F4", "WS-D6"]
 orders = ["jointValidationSuccess", "jointValidationFailure", "jointValidationRecovery"]
 checkpoints = ["atomicBeforeCommit", "atomicRetrying"]
@@ -220,7 +231,7 @@ streams = ["WS-F4", "WS-D6"]
 orders = ["identityAcrossChildRetry", "identityAcrossParentRetry"]
 checkpoints = ["childInvalidated", "atomicBeforeCommit", "atomicRetrying"]
 assertion = "ConformanceCallbackIdentityTest (2): a member notes its Process's identity hash and pid; re-executed after a stale read it notes the same; after a forced outer retry the new members' identities differ from, and never equal, the discarded ones — no (hash, pid) pair and no pid recurs."
-ambiguity = "A Process answers no pid of its own: a member reads it from RuntimeDiagnostics processes, diagnostics an attempt may read and never rolls back. 'Never equal' is checked on pids, which are never reused; the identity hashes are noted with them."
+ambiguity = "Settled (ADR-020 notes 'WS-F4.1'): a Process answers no pid of its own: a member reads it from RuntimeDiagnostics processes, diagnostics an attempt may read and never rolls back. 'Never equal' is checked on pids, which are never reused; the identity hashes are noted with them."
 
 [[row]]
 id = "C-6-006"
@@ -238,87 +249,91 @@ id = "F-34.3-003"
 facility = "ordered-establishment"
 form = "interleaving"
 package = "Conformance-ClosedChildren"
-blocked_by = ["the window: members run ahead as candidates (ADR-020 J.2)", "a candidate's view without the delta and its witness of datums, validated against the delta at its turn (C.3, D.2, D.3; WS-T4.2)", "an invalid candidate discarded and re-executed as the head, its candidate failure never delivered (E.1, F.1, F.4)", "the runtime-internal checkpoints of families (P)"]
+blocked_by = ["the window: members run ahead as candidates (ADR-020 J.2)", "a candidate's view without the delta and its witness of datums, validated against the delta at its turn (C.3, D.2, D.3)", "an invalid candidate discarded and re-executed as the head, its candidate failure never delivered (E.1, F.1, F.4)", "the runtime-internal checkpoints of families (P)"]
 streams = ["WS-F4", "WS-T4", "WS-D6"]
 orders = ["staleCandidateFailure"]
 checkpoints = ["childCompleted", "childInvalidated"]
 m6b = true
 assertion = "ConformanceOrderedEstablishmentTest: C1 runs ahead of a held C0, reads a flag that C0 then sets, and fails on its stale value (#childCompleted); C0 is established, C1's candidate failure is discarded and C1 re-executes as the head (#childInvalidated) and succeeds; no failure is delivered (the parent's handler never runs)."
+ambiguity = "Settled (ADR-020 notes 'WS-F4.2'): the order needs one member run ahead of C0's establishment, so the test skips under a speculation window of 0 (skipUnlessAhead: 1) and runs under the default window, 16, the gate's."
 
 [[row]]
 id = "F-34.3-058"
 facility = "witnesses"
 form = "interleaving"
 package = "Conformance-ClosedChildren"
-blocked_by = ["the implicit summary of a candidate, fixed at its start (ADR-020 C.3, D.5)", "a candidate's witness of datums validated against the delta at its turn (D.2, D.3; WS-T4.2)", "re-execution as the head (E.1)", "the window (J.2; WS-F4.2)"]
+blocked_by = ["the implicit summary of a candidate, fixed at its start (ADR-020 C.3, D.5)", "a candidate's witness of datums validated against the delta at its turn (D.2, D.3)", "re-execution as the head (E.1)", "the window (J.2)"]
 streams = ["WS-F4", "WS-T4", "WS-D6"]
 orders = ["summaryContradicted"]
 checkpoints = ["childCompleted", "childInvalidated"]
 m6b = true
 assertion = "ConformanceWitnessTest: C1's start fixes the implicit summary of C0 — its notes record that it started and read x (0) before C0 wrote anything —; C0 then writes x := 5 and is established; at C1's turn its witness fails and C1 re-executes (#childInvalidated), reads 5 and is established; the result follows C0's x, and the first execution left nothing but its notes (its write of 0 never committed)."
-ambiguity = "'A note records its frontier': no frontier is observable but through ADR-020 N.1's diagnostics, whose new fields are corpus choices not yet built; the notes record what the frontier means for C1 — that it started and read before C0 wrote — and the trace orders them before C0's write, the invalidation and C1's second read."
+ambiguity = "Settled (ADR-020 notes 'WS-E7.1', 'WS-F4.2'): 'a note records its frontier' is asserted as the notes' account of what the frontier means for C1 — that it started and read x (0) before C0 wrote anything —, which the trace orders before C0's write, the invalidation and C1's second read. N.1's frontier field exists since WS-E7.1 (RuntimeDiagnostics attempts' family entry) and the test does not read it: while C0 is held unestablished the frontier is 0 by construction, so the field would add a snapshot and no ordering the notes miss. The test skips under a speculation window of 0 (skipUnlessAhead: 1)."
 
 [[row]]
 id = "F-34.3-064"
 facility = "ordered-establishment"
 form = "interleaving"
 package = "Conformance-ClosedChildren"
-blocked_by = ["the window: members run ahead as candidates (ADR-020 J.2)", "candidate validation and re-execution (D.2, E.1; WS-T4.2)", "no aggregate entry and no derived decision from a candidate (E.4, F.1)"]
+blocked_by = ["the window: members run ahead as candidates (ADR-020 J.2)", "candidate validation and re-execution (D.2, E.1)", "no aggregate entry and no derived decision from a candidate (E.4, F.1)"]
 streams = ["WS-F4", "WS-T4", "WS-D6"]
 orders = ["staleCandidateDisappears"]
 checkpoints = ["childCompleted", "childInvalidated"]
 m6b = true
 assertion = "ConformanceOrderedEstablishmentTest: F-34.3-003's order with C2 running ahead and completing while C0 is held: C1's stale candidate failure disappears at its turn, C2 is never cancelled — it ran once and completed —, the aggregate stays empty and no CollectionFailure is signalled."
+ambiguity = "Settled (ADR-020 notes 'WS-F4.2'): the order needs C1 and C2 run ahead of C0's establishment: the test skips under a speculation window below 2 (skipUnlessAhead: 2)."
 
 [[row]]
 id = "F-34.3-078"
 facility = "derived-cancellation"
 form = "interleaving"
 package = "Conformance-ClosedChildren"
-blocked_by = ["the window: members run ahead as candidates (ADR-020 J.2)", "the derived decision taken only after an establishment, a completed member keeping its own outcome (E.4)", "a member's grants returned at its establishment, never at its completion (I.6; WS-A10.2)", "candidate validation (D.2; WS-T4.2)"]
+blocked_by = ["the window: members run ahead as candidates (ADR-020 J.2)", "the derived decision taken only after an establishment, a completed member keeping its own outcome (E.4)", "a member's grants returned at its establishment, never at its completion (I.6)", "candidate validation (D.2)"]
 streams = ["WS-F4", "WS-T4", "WS-A10", "WS-D6"]
 orders = ["candidateCancellationDeterminesNothing"]
 checkpoints = ["childCompleted", "collectionAdmitted", "childEstablished", "leaseReturned"]
 m6b = true
-assertion = "ConformanceOrderedEstablishmentTest: each member holds its own cell under an exclusive transaction-local grant of a complete disjoint plan; C0 held; C1 a candidate that fails validly; C2 runs ahead and an ordinary writer waits on its cell; C3 completes ahead. After C0's and C1's establishments the derived decision reaches C2 while it still runs — a provisional cancellation —: its cleanup finds the writer still waiting (the grant held), C3's completed success is established, not cancelled (its write committed), and only after C2's cancellation is established (the third #childEstablished) does its grant return and the writer write — the third #leaseReturned, which the owner passes as C2's grant returns, before the write (WS-F4.2: the arrival at #childEstablished, the establishment's last effect, may follow the woken writer's write under the parallel executor); the aggregate names C1 alone, the cancellation retained. Skips under a speculation window below 3."
-ambiguity = "R.2's stance: a ManyTalk callback is cancelled only through its operation's word, set by the owner's accepted request or by a decision derived from an established outcome (E.4), so no member reaches a cancellation of its own on a stale view; the provisional cancellation the row can observe is a member's acceptance of such a decision before its own establishment, and the test checks that it determines nothing — no grant return, no further cancellation, no outcome — until then (§8.10's last paragraph, §20.10). C2 is the frontier when the decision arrives, but its cancellation stays a candidate outcome until the owner establishes it. D35 question 10: no member's verdict here is decided by a preceding position's grant, the disjoint plan giving each its own cell, so every verdict entry holds by construction (D.3)."
+assertion = "ConformanceOrderedEstablishmentTest: each member holds its own cell under an exclusive transaction-local grant of a complete disjoint plan; C0 held; C1 a candidate that fails validly; C2 runs ahead and an ordinary writer waits on its cell; C3 completes ahead. After C0's and C1's establishments the derived decision reaches C2 while it still runs — a provisional cancellation —: its cleanup finds the writer still waiting (the grant held) and passes before the third #childEstablished; C3's completed success is established, not cancelled (its write committed); and C2's grant returns with its cancellation's establishment — the third #leaseReturned, which the owner passes as C2's grant returns — before the writer writes; the aggregate names C1 alone, the cancellation retained. Skips under a speculation window below 3."
+ambiguity = "Settled (ADR-020 R.2; notes 'WS-A10.2', 'WS-F4.2'): R.2's stance: a ManyTalk callback is cancelled only through its operation's word, set by the owner's accepted request or by a decision derived from an established outcome (E.4), so no member reaches a cancellation of its own on a stale view; the provisional cancellation the row can observe is a member's acceptance of such a decision before its own establishment, and the test checks that it determines nothing — no grant return, no further cancellation, no outcome — until then (§8.10's last paragraph, §20.10). C2 is the frontier when the decision arrives, but its cancellation stays a candidate outcome until the owner establishes it. What the test asserts less than R.1 (WS-F4.2's departure 10): the owner returns a member's grants inside its establishment's step, after the discard, and wakes the writer there, before the step's last effect, its arrival at #childEstablished (I.6, P); under the parallel executor the woken writer may write before that arrival, so the test orders the write after the third #leaseReturned — the owner's pass as C2's grant returns — instead of after the third #childEstablished, and C2's provisional cancellation, noted by its cleanup with the writer still parked, before the third #childEstablished. D35 question 10: no member's verdict here is decided by a preceding position's grant, the disjoint plan giving each its own cell, so every verdict entry holds by construction (D.3). The order runs three members ahead: the test skips under a speculation window below 3 (skipUnlessAhead: 3)."
 
 [[row]]
 id = "F-34.3-138"
 facility = "ordered-establishment"
 form = "interleaving"
 package = "Conformance-ClosedChildren"
-blocked_by = ["the window: members run ahead as candidates (ADR-020 J.2)", "no derived decision from a candidate failure (E.4, F.1, F.7)", "candidate validation (D.2; WS-T4.2)"]
+blocked_by = ["the window: members run ahead as candidates (ADR-020 J.2)", "no derived decision from a candidate failure (E.4, F.1, F.7)", "candidate validation (D.2)"]
 streams = ["WS-F4", "WS-T4", "WS-D6"]
 orders = ["noEarlySiblingCancellation"]
 checkpoints = ["childCompleted", "childEstablished"]
 m6b = true
 assertion = "ConformanceOrderedEstablishmentTest: C0 is held, C1 reaches a candidate failure at once (#childCompleted), C2 keeps running and completes: no cancellation reaches C0 or C2 before C0's establishment (neither ifCurtailed: block runs; C2's write is committed) and C1's failure is established after C0's completion: the aggregate names C1 alone."
+ambiguity = "Settled (ADR-020 notes 'WS-F4.2'): the order needs C1 and C2 run ahead of C0's establishment: the test skips under a speculation window below 2 (skipUnlessAhead: 2). It asserts more than R.1's 'before C0's establishment': no ifCurtailed: block of C0 or C2 runs at all."
 
 [[row]]
 id = "F-34.3-139"
 facility = "structured-outcomes"
 form = "interleaving"
 package = "Conformance-ClosedChildren"
-blocked_by = ["the window: members run ahead as candidates (ADR-020 J.2)", "a completed member established with its own outcome under a later derived decision (E.4)", "the aggregate ordered by position (H.4; ADR-018 D.5)", "candidate validation (D.2; WS-T4.2)"]
+blocked_by = ["the window: members run ahead as candidates (ADR-020 J.2)", "a completed member established with its own outcome under a later derived decision (E.4)", "the aggregate ordered by position (H.4; ADR-018 D.5)", "candidate validation (D.2)"]
 streams = ["WS-F4", "WS-T4", "WS-D6"]
 orders = ["membershipWithLateFailure", "membershipWithCancelledFailure"]
-checkpoints = ["childCompleted", "childEstablished"]
+checkpoints = ["childCompleted"]
 m6b = true
-assertion = "ConformanceOrderedEstablishmentTest (2): C1 and C3 both fail validly: in one order C3 completes before C1's establishment (C0 held until three members completed) and both failures are established — entries 1 and 3, input positions 2 and 4 —; in the other C3 starts ahead (C0 held until C3 has passed its note #c3Started139, WS-F4.2) and is held until C1's failure is established, the derived decision reaches it first and it is cancelled — entry 1 alone, the cancellation retained —: position order in both. Each order skips under a speculation window below 3."
-ambiguity = "R.1's entries are 0-based; CollectionFailure >> positions are 1-based input positions (#(2 4) and #(2))."
+assertion = "ConformanceOrderedEstablishmentTest (2): C1 and C3 both fail validly: in one order C3 completes before C1's establishment (C0 held until three members completed) and both failures are established — entries 1 and 3, input positions 2 and 4 —; in the other C3 starts ahead (C0 held until C3 has passed its note #c3Started139) and works on until a cancellation reaches it: the decision derived from C1's established failure reaches it first and it is cancelled — entry 1 alone, the cancellation retained —: position order in both. Each order skips under a speculation window below 3."
+ambiguity = "Settled (ADR-020 notes 'WS-F4.2', 'WS-D6.2'): R.1's entries are 0-based; CollectionFailure >> positions are 1-based input positions (#(2 4) and #(2)). The second order holds C0 until C3 has passed a start note of its own (#c3Started139), so that C3 has started ahead whatever the seed or the executor (WS-F4.2's departure 10), and C3 then works on until a cancellation reaches it. WS-F4.2's order held C3 at a second checkpoint (#c3Named139) until the owner's second #childEstablished, which raced the derived decision under the parallel executor as R-20.11-01's contrasting order did — C3 could be cancelled before it arrived there —, so WS-D6.2 replaced the hold, and the scripts bind #childCompleted alone. Both orders run three members ahead: each test skips under a speculation window below 3 (skipUnlessAhead: 3)."
 
 [[row]]
 id = "R-20.11-01"
 facility = "ordered-establishment"
 form = "interleaving"
 package = "Conformance-ClosedChildren"
-blocked_by = ["the window: members run ahead as candidates under the implicit summary (ADR-020 C.3, J.2)", "candidate validation by datum and re-execution as the head (D.2, E.1; WS-T4.2)", "candidate failures neither aggregated nor deriving cancellation; a valid one established after validation (E.4, F.1, F.4)"]
+blocked_by = ["the window: members run ahead as candidates under the implicit summary (ADR-020 C.3, J.2)", "candidate validation by datum and re-execution as the head (D.2, E.1)", "candidate failures neither aggregated nor deriving cancellation; a valid one established after validation (E.4, F.1, F.4)"]
 streams = ["WS-F4", "WS-T4", "WS-D6"]
 orders = ["staleFailureExample", "contrastingValidFailure"]
 checkpoints = ["childCompleted", "childInvalidated", "childEstablished"]
 m6b = true
-assertion = "ConformanceOrderedEstablishmentTest (2): §20.11 with C1 forced before C0: no ConditionFailure in any aggregate, no handler run, no cancellation of C2 attributed to it, C1 re-executed reads true, C2 completes; in the contrasting order C0 leaves the condition alone, C1's failure is established after validation — C1 ran once —, and C2, started ahead (C0 held until C2 has passed its note #c2Started2011, WS-F4.2) and held until then, is cancelled only after C1's turn came — after the first #childEstablished: the derived decision is taken in the second establishment's step, whose last effect is the owner's arrival, which C2's cleanup may precede under the parallel executor. The contrasting order skips under a speculation window below 2."
+assertion = "ConformanceOrderedEstablishmentTest (2): §20.11 with C1 forced before C0: no ConditionFailure in any aggregate, no handler run, no cancellation of C2 attributed to it, C1 re-executed reads true, C2 completes; in the contrasting order C0 leaves the condition alone, C1's failure is established after validation — C1 ran once —, and C2, started ahead (C0 held until C2 has passed its note #c2Started2011) and working on until a cancellation reaches it, is cancelled after C1's turn came — its cleanup after the first #childEstablished. The contrasting order skips under a speculation window below 2, the stale-failure order under a window of 0."
+ambiguity = "Settled (ADR-020 notes 'WS-F4.2', 'WS-D6.2'): in the contrasting order C0 is held until C2 has passed its start note (#c2Started2011), so that C2 runs ahead whatever the seed (WS-F4.2's departure 10), and C2 then works on until a cancellation reaches it, its ifCurtailed: block covering its start note. WS-F4.2's order held C2 at a second checkpoint (#c2Named2011) until the owner's second #childEstablished; under the parallel executor the derived decision could reach C2 between its start note and that checkpoint — C0's and C1's establishments follow C0's release at once —, and the script failed as incomplete at one of 1000 parallel seeds (WS-D6.2): a race in the test, the runtime's cancellation correct. What the test asserts less than R.1's 'C2 is cancelled only then': C2's cancellation note is ordered after the first #childEstablished (C0's, at which C1's turn came), not after the second — the derived decision is taken in the second establishment's step, which wakes C2 before that step's last effect, the owner's arrival, and under the parallel executor C2's cleanup may pass before it. The stale-failure order needs one member ahead, the contrasting order two: each test skips under a smaller speculation window (skipUnlessAhead:)."
 
 # --- §34.3 transaction-local grants, re-staged from 5 (D32): Conformance-TransactionLocal -----------
 
@@ -327,76 +342,76 @@ id = "F-34.3-080"
 facility = "transaction-local-grants"
 form = "interleaving"
 package = "Conformance-TransactionLocal"
-blocked_by = ["a plan's grants inside an attempt: transaction-local grants of the transaction's age held by the invocations or the operation (ADR-020 H.2, I.1; WS-A10.2)", "an external ordinary access coordinated — waiting, no OwnershipError — while only a transaction-local grant refuses it (I.4; ADR-019 F.3)", "a member's grants returned at its establishment, the operation's at its end (I.6)", "transaction-compatible collections (H; WS-F4.1)"]
+blocked_by = ["a plan's grants inside an attempt: transaction-local grants of the transaction's age held by the invocations or the operation (ADR-020 H.2, I.1)", "an external ordinary access coordinated — waiting, no OwnershipError — while only a transaction-local grant refuses it (I.4; ADR-019 F.3)", "a member's grants returned at its establishment, the operation's at its end (I.6)", "transaction-compatible collections (H)"]
 streams = ["WS-A10", "WS-F4", "WS-D6"]
 orders = ["readOnlyBorrowDelaysWrite"]
 checkpoints = ["childEstablished", "leaseReturned", "awaitBeforeAccess"]
 assertion = "ConformanceLocalGrantTest: a member holds a read-only transaction-local grant of a SharedStorage; an ordinary at:put: waits (wait kind #access) without OwnershipError — the member, which waited for that park, still reads the value from before —, and lands after the member's establishment (#childEstablished and #leaseReturned before the writer's performing #awaitBeforeAccess, the transparent wait's arrival before its write)."
-ambiguity = "The test process is the transaction's parent and the storage's manager, the only execution that may lend it (§4.15.2). The member waits for the writer's park inside its attempt through RuntimeDiagnostics processes and Processor yield, both of which an attempt runs and neither rolls back. A read-only footprint lent to every invocation is one grant the operation holds (ADR-018 B.7), returned when the operation ends — with one member, right after its establishment. A queued SharedStorage access passes #awaitParked and #awaitBeforeAccess, not #sharedWriteBeforeAcceptance (ADR-019's notes of WS-A9.2), so the performing arrival is the writer's last #awaitBeforeAccess before its note (WS-A10.2). D35 question 9: had the member returned its lease explicitly, the return would be deferred to its establishment (ADR-020 H.7), and the write would still land only then."
+ambiguity = "Settled (ADR-020 notes 'WS-A10.2'; D35 question 9): the test process is the transaction's parent and the storage's manager, the only execution that may lend it (§4.15.2). The member waits for the writer's park inside its attempt through RuntimeDiagnostics processes and Processor yield, both of which an attempt runs and neither rolls back. A read-only footprint lent to every invocation is one grant the operation holds (ADR-018 B.7), returned when the operation ends — with one member, right after its establishment. A queued SharedStorage access passes #awaitParked and #awaitBeforeAccess, not #sharedWriteBeforeAcceptance (ADR-019's notes of WS-A9.2), so the performing arrival is the writer's last #awaitBeforeAccess before its note (WS-A10.2's departure 6). Had the member returned its lease explicitly, the return would be deferred to its establishment (H.7, D35 question 9), and the write would still land only then."
 
 [[row]]
 id = "F-34.3-081"
 facility = "transaction-local-grants"
 form = "interleaving"
 package = "Conformance-TransactionLocal"
-blocked_by = ["a plan's grants inside an attempt (ADR-020 H.2, I.1; WS-A10.2)", "a doom while the family lives: the members stopped, the operation's grants returned, the outermost attempt retried (E.3, I.6)", "the pending count an ordinary waiter registers, which the retried establishment waits out (I.5; WS-A10.1)", "transaction-compatible collections (H; WS-F4.1)"]
+blocked_by = ["a plan's grants inside an attempt (ADR-020 H.2, I.1)", "a doom while the family lives: the members stopped, the operation's grants returned, the outermost attempt retried (E.3, I.6)", "the pending count an ordinary waiter registers, which the retried establishment waits out (I.5)", "transaction-compatible collections (H)"]
 streams = ["WS-A10", "WS-F4", "WS-D6"]
 orders = ["delayedWriteAcrossRetry"]
 checkpoints = ["familyDoomed", "leaseReturned", "collectionAdmitted", "awaitBeforeAccess"]
 assertion = "ConformanceLocalGrantTest: the same, the transaction forced to retry while the writer waits (R.5's trigger: the member reads the trigger the driver wrote, #familyDoomed): the member is stopped, the grant returned (#leaseReturned), the write — its performing #awaitBeforeAccess — lands before the retried operation's grant (its second #collectionAdmitted) — the retried member reads the written value —, and the writer met no OwnershipError."
-ambiguity = "'The write lands before the retried operation's grant' holds because of I.5 (D35, question 5): the woken writer is registered in the footprint's pending count, which the retried admission waits out (RetryWait::Pending) before it re-grants; without it the retried transaction could re-grant first. The trigger is written by a driver task, the test process being inside its transaction."
+ambiguity = "Settled (D35, question 5; ADR-020 notes 'WS-A10.1', 'WS-A10.2'): 'the write lands before the retried operation's grant' holds because of I.5: the woken writer is registered in the footprint's pending count, which the retried admission waits out (RetryWait::Pending) before it re-grants; without it the retried transaction could re-grant first. The trigger is written by a driver task, the test process being inside its transaction."
 
 [[row]]
 id = "F-34.3-082"
 facility = "transaction-local-grants"
 form = "interleaving"
 package = "Conformance-TransactionLocal"
-blocked_by = ["a plan's grants inside an attempt (ADR-020 H.2; WS-A10.2)", "a failed member's grants returned after its discard, at its establishment (I.6; §4.16.5)", "the operation's failure aborting the transaction (H.4, ADR-019 L)", "transaction-compatible collections (H; WS-F4.1)"]
+blocked_by = ["a plan's grants inside an attempt (ADR-020 H.2)", "a failed member's grants returned after its discard, at its establishment (I.6; §4.16.5)", "the operation's failure aborting the transaction (H.4, ADR-019 L)", "transaction-compatible collections (H)"]
 streams = ["WS-A10", "WS-F4", "WS-D6"]
 orders = ["delayedWriteAcrossAbort"]
 checkpoints = ["childEstablished", "leaseReturned", "atomicRolledBack"]
 assertion = "ConformanceLocalGrantTest: the same, the transaction aborting with an Error: the member fails while the writer waits, the failure, unhandled, aborts the transaction (#atomicRolledBack), and the write lands after the abort settled the member — its failure established and its grant returned —, with no OwnershipError."
-ambiguity = "The abort that settles the member while it holds the grant is its own failure: the parent is parked in the operation's join while the member runs and can do nothing else, so the operation's failure, unhandled, is what aborts the transaction."
+ambiguity = "Settled (ADR-020 notes 'WS-A10.2'): the abort that settles the member while it holds the grant is its own failure: the parent is parked in the operation's join while the member runs and can do nothing else, so the operation's failure, unhandled, is what aborts the transaction; the owner returns the member's grant at the failure's establishment, after its discard (I.6)."
 
 [[row]]
 id = "F-34.3-083"
 facility = "transaction-local-grants"
 form = "interleaving"
 package = "Conformance-TransactionLocal"
-blocked_by = ["a plan's grants inside an attempt with read-only delegation to a member's nested members (ADR-020 H.2, H.6; WS-A10.2)", "nested families settling inside their member before it completes (H.6, D.4 condition 4)", "grants returned at establishment (I.6)", "transaction-compatible collections (H; WS-F4.1)"]
+blocked_by = ["a plan's grants inside an attempt with read-only delegation to a member's nested members (ADR-020 H.2, H.6)", "nested families settling inside their member before it completes (H.6, D.4 condition 4)", "grants returned at establishment (I.6)", "transaction-compatible collections (H)"]
 streams = ["WS-A10", "WS-F4", "WS-D6"]
 orders = ["writeAfterDescendantsSettle"]
 checkpoints = ["collectionAdmitted", "childCompleted", "childEstablished", "leaseReturned", "awaitBeforeAccess"]
 assertion = "ConformanceLocalGrantTest: the member holds an exclusive transaction-local grant with read-only delegation and lends the footprint to two nested members of its own, which read while the writer waits — the writer begins after the member's nested operation is admitted (#collectionAdmitted in the member's name) —: the writer proceeds only after the nested members and the member have settled (the nested members' two #childEstablished, the member's completion — the third #childCompleted — and #leaseReturned before the writer's performing #awaitBeforeAccess; three #childEstablished in all)."
-ambiguity = "The member's grant is exclusive with read-only delegation (§4.15.2: 'An exclusive lease may delegate ... read-only access'), so that its nested members' read-only sub-borrows are its delegates; the plan gives it with assignment #each (BorrowRequest mode:footprint:delegation:assignment:), the footprint for the one invocation, so that the lease is the member's own and not the operation's, as a footprint lent to every invocation is (ADR-018 B.7). The writer begins once the nested operation is admitted: a transaction-local establishment over a footprint an ordinary waiter waits for is an internal conflict that dooms the member's transaction (ADR-020 I.5). The performing arrival is the writer's last #awaitBeforeAccess before its note (a queued SharedStorage access passes #awaitParked and #awaitBeforeAccess, ADR-019's notes of WS-A9.2). The member's own #childEstablished — the owner's arrival after it returned the member's grant, the step's last effect (ADR-020 P) — may follow the woken writer's write under the parallel executor, so the test orders the return, not that arrival, before the write. D35 question 9: an explicit return by the member would complete only at its establishment."
+ambiguity = "Open (ADR-020 notes 'WS-A10.2', departure 7, and 'WS-F4.2', departure 9): the writer begins only once the member's nested operation is admitted (#collectionAdmitted in the member's name), because a transaction-local establishment over a footprint an ordinary waiter waits for — the nested plan's delegated sub-borrow beneath the transaction's own grant included — dooms the member's transaction (I.5's count, WS-A10.1); an exemption for establishments beneath a grant the transaction already holds would let the writer begin earlier without that retry, and stays open for the integrator and the owner. Settled as built: the member's grant is exclusive with read-only delegation (§4.15.2: 'An exclusive lease may delegate ... read-only access'), so that its nested members' read-only sub-borrows are its delegates; the plan gives it with assignment #each (BorrowRequest mode:footprint:delegation:assignment:), the footprint for the one invocation, so that the lease is the member's own and not the operation's, as a footprint lent to every invocation is (ADR-018 B.7). The performing arrival is the writer's last #awaitBeforeAccess before its note (WS-A10.2's departure 6). The member's own #childEstablished — the owner's arrival after it returned the member's grant, the step's last effect (P) — may follow the woken writer's write under the parallel executor, so the test orders the return, not that arrival, before the write: it asserts less than R.1's '#childEstablished ... before the write' for the member's establishment, the nested members' two #childEstablished preceding it. D35 question 9: an explicit return by the member would complete only at its establishment."
 
 [[row]]
 id = "F-34.3-084"
 facility = "transaction-local-grants"
 form = "interleaving"
 package = "Conformance-TransactionLocal"
-blocked_by = ["a plan's grants inside an attempt, an AllocationRequest into: a shared region refused at the admission as an ineligible destination (ADR-020 H.2, H.5; §4.21.2; WS-A10.2)", "a borrow issued only by an owner, a lease holder or a shared storage's manager, refused for any other issuer whatever is lent (§4.15.2; ADR-018 B.3)", "transaction-compatible collections (H; WS-F4.1)"]
+blocked_by = ["a plan's grants inside an attempt, an AllocationRequest into: a shared region refused at the admission as an ineligible destination (ADR-020 H.2, H.5; §4.21.2)", "a borrow issued only by an owner, a lease holder or a shared storage's manager, refused for any other issuer whatever is lent (§4.15.2; ADR-018 B.3)", "transaction-compatible collections (H)"]
 streams = ["WS-A10", "WS-F4", "WS-D6"]
 orders = ["externalBorrowCoordinates"]
 assertion = "ConformanceLocalGrantTest: each of the row's two constructions results in the refusal the specification gives at its first unauthorized step, at once and before effect — never a wait or a coordination —, its reason the independent one, the transaction and its members unaffected. (1) WS-D6.1's: inside the transaction of a task that holds a shared region but does not manage it, a member's AllocationRequest into: the region is refused at the operation's admission with OwnershipError naming §4.21.2; no member starts, nothing is allocated, the transaction handles it and commits; the manager's read-only whole-region borrow for a fork of its own is then accepted at once while that transaction is still open. (2) R.1's: while a member of the test process's transaction holds an exclusive transaction-local grant of a SharedStorage the test process manages, an ordinary task outside the transaction, holding a read-write SharedReference to the storage and its footprint, asks for a TaskScope fork under BorrowRequest exclusive: of the footprint: OwnershipError at once, its reason the issuer's authority (§4.15.2), no transaction-local grant named; the fork never runs, the member reads the storage and the transaction commits."
-ambiguity = "Neither construction R.1 and WS-D6.1 give is authorized: only an owner, a lease holder or a shared storage's manager may issue a borrow (§4.15.2), and the owner of a footprint a transaction lends is the transaction's own process, so an ordinary fork outside the transaction cannot borrow the lent footprint; WS-D6.1's construction rests on a member's allocation lease into a shared region, which §4.21.2 makes ineligible ('Shared regions, transfer escrow, and runtime-protected regions are not eligible under this protocol'), as F-34.3-105's does. The owner decided (2026-10-22): 'resume with F-34.3-084 and 105 unchanged, but conduct on the assertation that they must result in an error' (ADR-020 R.2). The row stays as it is (the specification, the matrix and R.1's text unchanged); its test keeps both constructions and asserts that each results in an error, its class and its independent reason. The orders' name is the row's; the scripts bind only the test's own checkpoints."
+ambiguity = "Settled by the owner's decision of 2026-10-22 (ADR-020 R.2; notes 'WS-A10.2', departure 8): neither construction R.1 and WS-D6.1 give is authorized: only an owner, a lease holder or a shared storage's manager may issue a borrow (§4.15.2), and the owner of a footprint a transaction lends is the transaction's own process, so an ordinary fork outside the transaction cannot borrow the lent footprint; WS-D6.1's construction rests on a member's allocation lease into a shared region, which §4.21.2 makes ineligible ('Shared regions, transfer escrow, and runtime-protected regions are not eligible under this protocol'), as F-34.3-105's does. The owner decided: 'resume with F-34.3-084 and 105 unchanged, but conduct on the assertation that they must result in an error'. The row stays as it is (the specification, the matrix and R.1's text unchanged); its test keeps both constructions and asserts that each results in an error, its class and its independent reason: OwnershipError naming §4.21.2 at the admission, and OwnershipError for the issuer's authority. The order's name is the row's; the scripts bind only the test's own checkpoints."
 
 [[row]]
 id = "F-34.3-085"
 facility = "transaction-local-grants"
 form = "sunit"
 package = "Conformance-TransactionLocal"
-blocked_by = ["a plan's grants inside an attempt, issued by a holder of an ordinary lease with delegation (ADR-020 H.2, I.1; WS-A10.2)", "independent reasons decided before coordination: AccessSuspended for an ordinary grant, BorrowConflict for an incompatible ordinary lease (I.1, I.4; ADR-019 I.1)", "transaction-compatible collections (H; WS-F4.1)"]
+blocked_by = ["a plan's grants inside an attempt, issued by a holder of an ordinary lease with delegation (ADR-020 H.2, I.1)", "independent reasons decided before coordination: AccessSuspended for an ordinary grant, BorrowConflict for an incompatible ordinary lease (I.1, I.4; ADR-019 I.1)", "transaction-compatible collections (H)"]
 streams = ["WS-A10", "WS-F4", "WS-D6"]
 assertion = "ConformanceLocalGrantTest: the manager lends its storage read-only, with read-only delegation, to an ordinary fork whose transaction's member holds a transaction-local read-only grant of the same footprint; meanwhile the manager's ordinary write is AccessSuspended at once and its conflicting ordinary borrow — exclusive, for another fork — BorrowConflict at once: the independent reasons win over coordination."
-ambiguity = "An ordinary grant beside a transaction-local one of the same footprint, both refusing one external operation, exists only when the transaction's issuer holds the ordinary lease: the manager lends to an ordinary fork, which lends onward inside its transaction. D35 question 10's clarification applies: a verdict that external authority decides — the fork's ordinary grant — holds as recorded; no establishment of the family re-checks it."
+ambiguity = "Settled (D35 question 10's clarification; ADR-020 notes 'WS-A10.2', departure 9): an ordinary grant beside a transaction-local one of the same footprint, both refusing one external operation, exists only when the transaction's issuer holds the ordinary lease: the manager lends to an ordinary fork, which lends onward inside its transaction. A verdict that external authority decides — the fork's ordinary grant — holds as recorded; no establishment of the family re-checks it. The manager's conflicting borrow is a fork of its own scope, so the test handles the BorrowConflict inside the scope body, where it is signalled (a fork's failure otherwise)."
 
 [[row]]
 id = "F-34.3-086"
 facility = "transaction-local-grants"
 form = "sunit"
 package = "Conformance-TransactionLocal"
-blocked_by = ["a plan's grants inside an attempt (ADR-020 H.2; WS-A10.2)", "the capability check before any grant: a read-only SharedReference refused whatever is lent (I.1; §4.14.2)", "transaction-compatible collections (H; WS-F4.1)"]
+blocked_by = ["a plan's grants inside an attempt (ADR-020 H.2)", "the capability check before any grant: a read-only SharedReference refused whatever is lent (I.1; §4.14.2)", "transaction-compatible collections (H)"]
 streams = ["WS-A10", "WS-F4", "WS-D6"]
 assertion = "ConformanceLocalGrantTest: a write through a read-only SharedReference while a member holds a transaction-local grant of the storage is OwnershipError at once — the member waits for the writer's note before it goes on, so nothing waited for the grant — and the cell is unchanged."
 
@@ -405,50 +420,50 @@ id = "F-34.3-087"
 facility = "transaction-local-grants"
 form = "interleaving"
 package = "Conformance-TransactionLocal"
-blocked_by = ["a plan's grants inside an attempt (ADR-020 H.2; WS-A10.2)", "a waiting external access as a cancellation point, cancelled unperformed without touching the grant (I.4; ADR-019 F.3)", "transaction-compatible collections (H; WS-F4.1)"]
+blocked_by = ["a plan's grants inside an attempt (ADR-020 H.2)", "a waiting external access as a cancellation point, cancelled unperformed without touching the grant (I.4; ADR-019 F.3)", "transaction-compatible collections (H)"]
 streams = ["WS-A10", "WS-F4", "WS-D6"]
 orders = ["cancelSuspendedWrite"]
 assertion = "ConformanceLocalGrantTest: the waiting writer is cancelled at its park by a canceller holding its CancellationCapability: it ends cancelled without writing; the member reads the value from before, the transaction commits unaffected, and the slot never received the writer's value."
-ambiguity = "The cancellation comes from a canceller task, since a cancellation request is refused inside a transaction (§16.6) and the test process is inside its own; the writer's CancellationCapability, which the test process issues, delegates exactly that permission (E-33.6-22). The script binds no runtime-internal checkpoint."
+ambiguity = "Settled (ADR-020 notes 'WS-A10.2'): the cancellation comes from a canceller task, since a cancellation request is refused inside a transaction (§16.6) and the test process is inside its own; the writer's CancellationCapability, which the test process issues, delegates exactly that permission (E-33.6-22). The script binds no runtime-internal checkpoint."
 
 [[row]]
 id = "F-34.3-088"
 facility = "transaction-local-grants"
 form = "interleaving"
 package = "Conformance-TransactionLocal"
-blocked_by = ["a plan's grants inside an attempt (ADR-020 H.2; WS-A10.2)", "a waiting access revalidated from its start after the grant's return (I.4; ADR-019 F.3, P: #awaitBeforeAccess precedes the woken access's verdict)", "transaction-compatible collections (H; WS-F4.1)"]
+blocked_by = ["a plan's grants inside an attempt (ADR-020 H.2)", "a waiting access revalidated from its start after the grant's return (I.4; ADR-019 F.3, P: #awaitBeforeAccess precedes the woken access's verdict)", "transaction-compatible collections (H)"]
 streams = ["WS-A10", "WS-F4", "WS-D6"]
 orders = ["revalidationAfterSuspension"]
 checkpoints = ["awaitBeforeAccess"]
 assertion = "ConformanceLocalGrantTest: the waiting writer is held at its first #awaitBeforeAccess, the woken access's arrival after the grant's return; meanwhile the storage's manager, after its transaction, lends the storage exclusively to a fork through an ordinary grant: the writer's revalidated write is AccessSuspended, the independent reason, and the cell keeps its value."
-ambiguity = "The manager's ordinary exclusive establishment is not held back by the writer's pending registration: I.5 makes a registration constrain transaction-local establishments, and this one is ordinary, outside any transaction. A queued SharedStorage access passes #awaitParked and #awaitBeforeAccess, not #sharedWriteBeforeAcceptance (ADR-019's notes of WS-A9.2), so the hold is at the woken access's first #awaitBeforeAccess; the manager awaits that arrival before it lends (WS-A10.2)."
+ambiguity = "Settled (ADR-020 notes 'WS-A10.2', departures 6 and 9): the manager's ordinary exclusive establishment is not held back by the writer's pending registration: I.5 makes a registration constrain transaction-local establishments, and this one is ordinary, outside any transaction. A queued SharedStorage access passes #awaitParked and #awaitBeforeAccess, not #sharedWriteBeforeAcceptance (ADR-019's notes of WS-A9.2), so the hold is at the woken access's first #awaitBeforeAccess, where R.1 names the second #sharedWriteBeforeAcceptance; the manager awaits that arrival before it lends."
 
 [[row]]
 id = "F-34.3-089"
 facility = "transaction-local-grants"
 form = "sunit"
 package = "Conformance-TransactionLocal"
-blocked_by = ["the per-footprint pending count of an ordinary waiter, released by its re-executed access, which a re-grant waits out (ADR-020 I.5; D35 question 5; WS-A10.1)", "a plan's grants inside an attempt (H.2; WS-A10.2)", "transaction-compatible collections (H; WS-F4.1)"]
+blocked_by = ["the per-footprint pending count of an ordinary waiter, released by its re-executed access, which a re-grant waits out (ADR-020 I.5; D35 question 5)", "a plan's grants inside an attempt (H.2)", "transaction-compatible collections (H)"]
 streams = ["WS-A10", "WS-F4", "WS-D6"]
 assertion = "ConformanceLocalGrantTest: a loop of ten transactions, each lending the storage read-only to two lingering members, against one ordinary writer that starts while a member runs: the writer performs within two of the loop's transactions (the round it read before its write and after it differ by at most 2), under both executors."
-ambiguity = "R.2: starvation is bounded by a count of the loop's transactions, not by time."
+ambiguity = "Settled (ADR-020 R.2; notes 'WS-A10.1', 'WS-A10.2'): starvation is bounded by a count of the loop's transactions, not by time; the writer's registration in the footprint's pending count holds back the next transaction's grant (I.5)."
 
 [[row]]
 id = "F-34.3-091"
 facility = "transaction-local-grants"
 form = "sunit"
 package = "Conformance-TransactionLocal"
-blocked_by = ["transaction-local grants listed by RuntimeDiagnostics leases with the class #transactionLocal, absent from ordinary inspection (ADR-020 I.8; WS-A10.2)", "a plan's grants inside an attempt, issued by a holder of an ordinary lease with delegation (H.2)", "transaction-compatible collections (H; WS-F4.1)"]
+blocked_by = ["transaction-local grants listed by RuntimeDiagnostics leases with the class #transactionLocal, absent from ordinary inspection (ADR-020 I.8)", "a plan's grants inside an attempt, issued by a holder of an ordinary lease with delegation (H.2)", "transaction-compatible collections (H)"]
 streams = ["WS-A10", "WS-F4", "WS-E7", "WS-D6"]
-assertion = "ConformanceLocalGrantTest: the manager of a shared region lends it, with read-only delegation, to an ordinary fork whose transaction lends the fork's footprint read-only to its member; while the member holds it, RuntimeDiagnostics leases lists that grant with class #transactionLocal beside the fork's #ordinary lease, and SharedRegion >> grants (regionGrants) lists the fork's ordinary grant alone, held by the fork; the browser's leg is WS-E7's (browser_check.py --attempts)."
-ambiguity = "SharedRegion >> grants answers its manager only and is refused inside a transaction (regionGrants is forbidden there, ADR-019 H.2), so the manager cannot inspect a grant its own transaction's member holds; the manager therefore lends to an ordinary fork, whose transaction lends onward, and inspects from outside. The fork passes its own lease's footprint (BorrowLease >> footprint), since a descriptor the manager registered for a shared region is process-owned and cannot be captured by the fork."
+assertion = "ConformanceLocalGrantTest: the manager of a shared region lends it, with read-only delegation, to an ordinary fork whose transaction lends the fork's footprint read-only to its member; while the member holds it, RuntimeDiagnostics leases lists that grant with class #transactionLocal beside the fork's #ordinary lease, and SharedRegion >> grants (regionGrants) lists the fork's ordinary grant alone, held by the fork; the browser's leg is browser_check.py --attempts' family leg (WS-E7.1), outside the row's test."
+ambiguity = "Settled (ADR-020 notes 'WS-A10.2', 'WS-E7.1'): SharedRegion >> grants answers its manager only and is refused inside a transaction (regionGrants is forbidden there, ADR-019 H.2), so the manager cannot inspect a grant its own transaction's member holds; the manager therefore lends to an ordinary fork, whose transaction lends onward, and inspects from outside. The fork passes its own lease's footprint (BorrowLease >> footprint), since a descriptor the manager registered for a shared region is process-owned and cannot be captured by the fork. RuntimeDiagnostics leases records carry the transaction's age as their seventh field since WS-A10.2 (I.8). The browser's leg is outside the row's test and the gate: WS-E7.1 built browser_check.py --attempts' family leg, which round 3's browser checks run."
 
 [[row]]
 id = "R-34.3-01"
 facility = "transaction-local-grants"
 form = "interleaving"
 package = "Conformance-TransactionLocal"
-blocked_by = ["a plan's grants inside an attempt (ADR-020 H.2; WS-A10.2)", "external coordination of an ordinary write (I.4)", "a doom while the family lives and its retry, the grants returned first (E.3, I.6), or an abort settling the member first", "transaction-compatible collections (H; WS-F4.1)"]
+blocked_by = ["a plan's grants inside an attempt (ADR-020 H.2)", "external coordination of an ordinary write (I.4)", "a doom while the family lives and its retry, the grants returned first (E.3, I.6), or an abort settling the member first", "transaction-compatible collections (H)"]
 streams = ["WS-A10", "WS-F4", "WS-D6"]
 orders = ["illustrativeOutcomeRetry", "illustrativeOutcomeAbort"]
 checkpoints = ["familyDoomed", "leaseReturned", "childEstablished"]
@@ -459,17 +474,17 @@ id = "R-20.13.2-01"
 facility = "transaction-local-grants"
 form = "sunit"
 package = "Conformance-TransactionLocal"
-blocked_by = ["a complete disjoint plan's grants accepted at the collection's admission, before any callback begins (ADR-020 H.2; §4.16.3; WS-A10.2)", "a sibling's access to a footprint lent to another member answering OwnershipError (I.1)", "transaction-compatible collections in enumeration order (H; WS-F4.1)"]
+blocked_by = ["a complete disjoint plan's grants accepted at the collection's admission, before any callback begins (ADR-020 H.2; §4.16.3)", "a sibling's access to a footprint lent to another member answering OwnershipError (I.1)", "transaction-compatible collections in enumeration order (H)"]
 streams = ["WS-A10", "WS-F4", "WS-D6"]
 assertion = "ConformanceAuthorityPlanTest: I.2's fixture and body, verbatim but for the plan's under: — answers = #(#denied #updated) and (storage at: 2) = 99 —, over ConformanceAuthorityPlanFixture's storage, singleton footprints and disjoint plan, created outside the transaction; under both executors."
-ambiguity = "Departure from I.2's fixture: the specification's 'read-write shared reference' is ManyTalk's SharedReference to a SharedStorage, which lends only its whole footprint (SharedStorageControl >> footprint; ADR-018 B.5, question 7 closed 'whole storage only'), and no slice of ADR-020 S registers a cell of one; the fixture's two shared reference slots are therefore slots 1 and 2 of a shared region's Array, read and written with at: and at:put: as a storage's cells are (§4.14.5), with registered singleton ranges and BorrowRequest exclusiveEach: over them. Should SharedStorage gain cell footprints, only the fixture's constructor changes; reported. D35 question 10: C0's denial is decided by C1's grant, active in C0's entry state (all grants accepted at admission, C1's returned only at C1's establishment), so C0's verdict entry holds at its establishment (D.3). R.2: under both executors — the answer does not depend on the physical order — and the reference executor runs C0 first."
+ambiguity = "Settled (ADR-020 R.2, D35 question 10; notes 'WS-A10.2'): departure from I.2's fixture: the specification's 'read-write shared reference' is ManyTalk's SharedReference to a SharedStorage, which lends only its whole footprint (SharedStorageControl >> footprint; ADR-018 B.5, question 7 closed 'whole storage only'), and no slice of ADR-020 S registers a cell of one; the fixture's two shared reference slots are therefore slots 1 and 2 of a shared region's Array, read and written with at: and at:put: as a storage's cells are (§4.14.5), with registered singleton ranges and BorrowRequest exclusiveEach: over them. Should SharedStorage gain cell footprints, only the fixture's constructor changes. C0's denial is decided by C1's grant, active in C0's entry state (all grants accepted at admission, C1's returned only at C1's establishment), so C0's verdict entry holds at its establishment (D.3). The answer does not depend on the physical order, so the test runs under both executors: the reference executor claims C0 first, and since WS-F4.2's window a seed's preemption may run C1's write before C0's denied one, with the same answer."
 
 [[row]]
 id = "F-34.3-025"
 facility = "transaction-local-grants"
 form = "interleaving"
 package = "Conformance-TransactionLocal"
-blocked_by = ["a doom while the family lives: the members stopped and discarded, the grants returned, then the outermost attempt retried (ADR-020 E.3, I.6)", "the pending count the retried establishment waits out (I.5; WS-A10.1)", "a plan's grants inside an attempt (H.2; WS-A10.2)", "transaction-compatible collections (H; WS-F4.1)"]
+blocked_by = ["a doom while the family lives: the members stopped and discarded, the grants returned, then the outermost attempt retried (ADR-020 E.3, I.6)", "the pending count the retried establishment waits out (I.5)", "a plan's grants inside an attempt (H.2)", "transaction-compatible collections (H)"]
 streams = ["WS-A10", "WS-F4", "WS-D6"]
 orders = ["retrySettlesChildrenFirst"]
 checkpoints = ["familyDoomed", "leaseReturned", "collectionAdmitted", "awaitBeforeAccess"]
@@ -482,65 +497,65 @@ id = "F-34.3-102"
 facility = "transactional-allocation"
 form = "sunit"
 package = "Conformance-Allocation"
-blocked_by = ["members allocating into their own chunks under their allocation leases, relabelled at a success and discarded at a failure (ADR-020 B.1, D.4, H.5)", "a plan's grants and explicit allocation leases inside an attempt (H.2, H.5; WS-A10.2)", "transaction-compatible collections (H; WS-F4.1)"]
+blocked_by = ["members allocating into their own chunks under their allocation leases, relabelled at a success and discarded at a failure (ADR-020 B.1, D.4, H.5)", "a plan's grants and explicit allocation leases inside an attempt (H.2, H.5)", "transaction-compatible collections (H)"]
 streams = ["WS-F4", "WS-A10", "WS-D6"]
 assertion = "ConformanceTransactionalAllocationTest: under AllocationRequest into: region named: #growth inside a transaction, two members each install a fresh node with two children into a lent slot of the parent's graph; the second then fails: its slot holds its earlier node again, a walk of the graph finds no node of it, the sibling's installed node survives, and the parent's handler commits."
-ambiguity = "Departure from S's slice table, which lists the row under WS-F4.1 alone: its plan lends the slots and requests an explicit allocation lease inside the transaction, which are WS-A10.2's (H.2, H.5: 'plans' grants inside attempts ... allocation leases and temporary footprints in transactions'), so the test names WS-F4.1 and WS-A10.2."
+ambiguity = "Settled (ADR-020 notes 'WS-D6.1', 'WS-A10.2'): S's slice table lists the row under WS-F4.1 alone; its plan lends the slots and requests an explicit allocation lease inside the transaction, which are WS-A10.2's (H.2, H.5), so the test named WS-F4.1 and WS-A10.2 (a departure from S) and runs since WS-A10.2. The failing member is the last position, so that no derived cancellation reaches the sibling whose node survives."
 
 [[row]]
 id = "F-34.3-103"
 facility = "transactional-allocation"
 form = "sunit"
 package = "Conformance-Allocation"
-blocked_by = ["a member's export with the abort-boundary recipient of its own label, refusing a reference into its own chunks (ADR-020 F.2; WS-X2.1)", "members allocating under their default allocation leases into their own chunks (H.5; WS-F4.1)"]
+blocked_by = ["a member's export with the abort-boundary recipient of its own label, refusing a reference into its own chunks (ADR-020 F.2)", "members allocating under their default allocation leases into their own chunks (H.5)"]
 streams = ["WS-X2", "WS-F4", "WS-D6"]
 assertion = "ConformanceTransactionalAllocationTest: the failing member's ConformanceAllocationFailure carries one of its delegated allocations as #survivingReference beside the payload 7: the aggregate's description omits it and keeps its other fields (the payload, the message text)."
-ambiguity = "The delegated allocation is made under the member's default allocation lease (§4.21.2's implicit request), which needs no plan; an explicit lease would add WS-A10.2 to the slices without changing what the boundary refuses."
+ambiguity = "Settled (ADR-020 notes 'WS-X2.1'): the delegated allocation is made under the member's default allocation lease (§4.21.2's implicit request), which needs no plan; an explicit lease would have added WS-A10.2 to the slices without changing what the boundary refuses. The test passed on WS-F4.1's interim export already and runs on WS-X2.1's, whose recipient is the member's own label (F.2)."
 
 [[row]]
 id = "F-34.3-105"
 facility = "transactional-allocation"
 form = "interleaving"
 package = "Conformance-Allocation"
-blocked_by = ["a plan's grants inside an attempt, an AllocationRequest into: a shared region refused at the admission as an ineligible destination (ADR-020 H.2, H.5; §4.21.2; WS-A10.2)", "transaction-compatible collections (H; WS-F4.1)"]
+blocked_by = ["a plan's grants inside an attempt, an AllocationRequest into: a shared region refused at the admission as an ineligible destination (ADR-020 H.2, H.5; §4.21.2)", "transaction-compatible collections (H)"]
 streams = ["WS-A10", "WS-F4", "WS-D6"]
 orders = ["allocationExclusionCoordinates"]
 assertion = "ConformanceTransactionalAllocationTest: the row's construction results in the refusal the specification gives at its first unauthorized step: inside the transaction of a task that holds a shared region but does not manage it, a member's AllocationRequest into: the region is refused at the operation's admission with OwnershipError naming §4.21.2 — at once and before effect, never a wait or a coordination, its reason the destination's ineligibility and not a transaction-local grant —; no member starts, nothing is allocated, the transaction handles the refusal and commits; nothing then excludes the region's manager outside the transaction, whose whole-region exclusive borrow for a fork of its own is accepted at once while that transaction is still open, and the fork runs."
-ambiguity = "R.1's construction needs an allocation lease into a shared region, which §4.21.2 makes ineligible ('Shared regions, transfer escrow, and runtime-protected regions are not eligible under this protocol'; the corpus's SharedRegion also gives a structured child started under its selection a default lease in its invoker's own domain). The owner decided (2026-10-22): 'resume with F-34.3-084 and 105 unchanged, but conduct on the assertation that they must result in an error' (ADR-020 R.2). The row stays as it is (the specification, the matrix and R.1's text unchanged); its test keeps the construction, AllocationRequest into: of the shared region's descriptor, and asserts the error, its class and its independent reason (mt-authority's fresh.rs answers OwnershipError for an ineligible destination). The order's name is the row's; the script binds only the test's own checkpoints."
+ambiguity = "Settled by the owner's decision of 2026-10-22 (ADR-020 R.2; notes 'WS-A10.2', departure 8): R.1's construction needs an allocation lease into a shared region, which §4.21.2 makes ineligible ('Shared regions, transfer escrow, and runtime-protected regions are not eligible under this protocol'; the corpus's SharedRegion also gives a structured child started under its selection a default lease in its invoker's own domain). The owner decided: 'resume with F-34.3-084 and 105 unchanged, but conduct on the assertation that they must result in an error'. The row stays as it is (the specification, the matrix and R.1's text unchanged); its test keeps the construction, AllocationRequest into: of the shared region's descriptor, and asserts the error, its class and its independent reason (mt-authority's fresh.rs answers OwnershipError for an ineligible destination). The order's name is the row's; the script binds only the test's own checkpoints."
 
 [[row]]
 id = "F-34.3-135"
 facility = "transactional-allocation"
 form = "interleaving"
 package = "Conformance-Allocation"
-blocked_by = ["temporary footprints inside a transaction over the transaction's own allocation lease, invalidated at the lease's return and at the discard that created them (ADR-020 H.5; D35 question 8; WS-A10.2)", "a doom while the family lives (E.3)", "transaction-compatible collections and nested operations (H, H.6; WS-F4.1)"]
+blocked_by = ["temporary footprints inside a transaction over the transaction's own allocation lease, invalidated at the lease's return and at the discard that created them (ADR-020 H.5; D35 question 8)", "a doom while the family lives (E.3)", "transaction-compatible collections and nested operations (H, H.6)"]
 streams = ["WS-A10", "WS-F4", "WS-D6"]
 orders = ["temporaryFootprintsAcrossRetry"]
 checkpoints = ["familyDoomed"]
 assertion = "ConformanceTransactionalAllocationTest: a member creates temporary footprints over its fresh Array and lends them to its nested members: after its establishment returns its lease they answer invalid; after a forced retry (R.5's trigger, #familyDoomed) the first attempt's descriptors are gone — the second attempt's member starts with as many live temporary footprints as before the transaction, both attempts having had two more while they lent."
-ambiguity = "D35 question 8: leaseTemporaryFootprints inside a transaction only over the transaction's own leases — here the member's lease of the plan —; over an ordinary lease it signals TransactionEffectError, which R.4's suites test. A retry discards every reference into the first attempt, so 'the first attempt's descriptors answer invalid in the second' is observed through RuntimeDiagnostics ledgerCounts' live temporary footprints (element 15), not by asking the descriptors."
+ambiguity = "Settled (D35 question 8; ADR-020 notes 'WS-A10.2'): leaseTemporaryFootprints inside a transaction only over the transaction's own leases — here the member's lease of the plan —; over an ordinary lease it signals TransactionEffectError, which TransactionLocalGrantTest tests. A retry discards every reference into the first attempt, so 'the first attempt's descriptors answer invalid in the second' is observed through RuntimeDiagnostics ledgerCounts' live temporary footprints (element 15), not by asking the descriptors."
 
 [[row]]
 id = "F-34.3-168"
 facility = "transactional-allocation"
 form = "sunit"
 package = "Conformance-Allocation"
-blocked_by = ["nested families: a member as the parent of its own collection's members, their contributions merged into it and discarded with it (ADR-020 H.6, D.4)", "members allocating under default allocation leases, relabelled or discarded with their outcome (H.5)", "transaction-compatible collections (H; WS-F4.1)"]
+blocked_by = ["nested families: a member as the parent of its own collection's members, their contributions merged into it and discarded with it (ADR-020 H.6, D.4)", "members allocating under default allocation leases, relabelled or discarded with their outcome (H.5)", "transaction-compatible collections (H)"]
 streams = ["WS-F4", "WS-D6"]
 assertion = "ConformanceTransactionalAllocationTest: ConformanceTreeBuilder inside a transaction: the grandchild #g, whose own children succeeded and were merged into it, fails, and its member handles the nested failure: the failed subtree's nodes, its merged descendants' included, are absent from the committed tree and their counts from the shared counter, its sibling #b1 and the other subtrees are present, and the transaction commits."
-ambiguity = "ConformanceTreeBuilder is §4.22.11's construction with two departures from TreeBuilder, for observation: each child is built by a parallelCollect: of its own, so that a builder handling one child's failure keeps its other children's results (a failed parallelCollect: delivers no partial result, §11.6), and every builder counts its node in a shared counter, whose increments leave with a discarded contribution. The test names WS-F4.1 as S's table does; E-33.6-15's skeleton (slice M6.0) names WS-A10.2 for the same construction, whose default leases' transaction-local exclusion is A10.2's (H.2, H.5) — should F4.1's members not run it, F4.1 adds WS-A10.2 to the skip."
+ambiguity = "Settled (ADR-020 notes 'WS-F4.1'): ConformanceTreeBuilder is §4.22.11's construction with two departures from TreeBuilder, for observation: each child is built by a parallelCollect: of its own, so that a builder handling one child's failure keeps its other children's results (a failed parallelCollect: delivers no partial result, §11.6), and every builder counts its node in a shared counter, whose increments leave with a discarded contribution. The test named WS-F4.1 as S's table does and runs since WS-F4.1, whose members ran the construction under their default leases (H.5) — E-33.6-15's skeleton had named WS-A10.2 too for the same construction."
 
 [[row]]
 id = "F-34.3-169"
 facility = "transactional-allocation"
 form = "interleaving"
 package = "Conformance-Allocation"
-blocked_by = ["whole-transaction retry discarding the operation's tentative allocation graph (ADR-020 E.3, H.5)", "nested families and members allocating under default leases (H.5, H.6; WS-F4.1)", "the runtime-internal checkpoints of attempts (ADR-019 P)"]
+blocked_by = ["whole-transaction retry discarding the operation's tentative allocation graph (ADR-020 E.3, H.5)", "nested families and members allocating under default leases (H.5, H.6)", "the runtime-internal checkpoints of attempts (ADR-019 P)"]
 streams = ["WS-F4", "WS-D6"]
 orders = ["retryDiscardsRecursiveGraph"]
 checkpoints = ["atomicBeforeCommit", "atomicRetrying"]
 assertion = "ConformanceTransactionalAllocationTest: ConformanceTreeBuilder inside a task's transaction held at #atomicBeforeCommit while a conflicting write lands: the retried transaction builds the tree again, and the committed tree's nodes are all the second attempt's (their noted hashes), none the first's."
-ambiguity = "As F-34.3-168: the test names WS-F4.1 as S's table does, E-33.6-15's skeleton naming WS-A10.2 too for the same construction."
+ambiguity = "Settled (ADR-020 notes 'WS-F4.1'): as F-34.3-168, the test named WS-F4.1 as S's table does and runs since WS-F4.1; the committed tree's nodes are told from the first attempt's by their noted identity hashes, notes no retry removes."
 
 # --- §33.6 examples 4, 15, 24–26 and the recursive pattern: Examples-ProgrammingModel (WS-C7) ------
 
@@ -549,66 +564,66 @@ id = "E-33.6-04"
 facility = "transactional-allocation"
 form = "sunit"
 package = "Examples-ProgrammingModel"
-blocked_by = ["transaction-compatible collections whose failed member's allocations and installed references are discarded at its establishment, a success merged (ADR-020 D.4, H.5; WS-F4.1)", "a plan's borrows and explicit allocation leases granted transaction-locally at the admission and returned at each member's establishment (H.2, I.6; WS-A10.2)", "an aggregate failure crossing the abort boundary descriptively (ADR-019 L; §19.8)"]
+blocked_by = ["transaction-compatible collections whose failed member's allocations and installed references are discarded at its establishment, a success merged (ADR-020 D.4, H.5)", "a plan's borrows and explicit allocation leases granted transaction-locally at the admission and returned at each member's establishment (H.2, I.6)", "an aggregate failure crossing the abort boundary descriptively (ADR-019 L; §19.8)"]
 streams = ["WS-C7", "WS-F4", "WS-A10"]
 assertion = "Example04TransactionDiscardsInsertedNode (WS-C7.1; docs/programming-model/04-transaction-discards-inserted-node.md): example 3's insertion inside Transaction atomic: and a parallelCollect: of three callbacks, each holding one slot of the owner's node and an allocation lease into its region (BorrowRequest exclusiveEach: , AllocationRequest into:named:); the third inserts its node, logs and fails, its ensure: block logging its cleanup. Unhandled (testTheAbortTakesTheInsertedNodeWithIt): the transaction aborts — no inserted node, the successful siblings' neither, no log entry — and a TransactionFailure tagged #CollectionFailure reaches the handler outside. Handled in the parent transaction (testAHandledFailureDiscardsOnlyTheFailedChild): the handler receives input position 3 and already finds slot 3 empty, and the commit publishes the siblings' nodes only. In both the cleanup ran (its checkpoint note) and its writes went. The contrast with example 3's ordinary partial progress is stated in the class comment and the narrative."
-ambiguity = "R.1 names one failing child; the example shows both outcomes the brief asks for — the abort, and the parent's recovery with the successful siblings' work committed —, so it has three callbacks, the failing one the last: an established failure cancels the unfinished siblings (§20.7), and with the failing callback last there is none, so the outcome is the same in every schedule. The cleanup's run is observed through a checkpoint arrival, a note no rollback removes, as examples 5 and 21 observe theirs."
+ambiguity = "Settled (ADR-020 notes 'WS-C7.1'): R.1 names one failing child; the example shows both outcomes the brief asks for — the abort, and the parent's recovery with the successful siblings' work committed —, so it has three callbacks, the failing one the last: an established failure cancels the unfinished siblings (§20.7), and with the failing callback last there is none, so the outcome is the same in every schedule. The cleanup's run is observed through a checkpoint arrival, a note no rollback removes, as examples 5 and 21 observe theirs."
 
 [[row]]
 id = "E-33.6-15"
 facility = "transactional-allocation"
 form = "sunit"
 package = "Examples-ProgrammingModel"
-blocked_by = ["transaction-compatible collections with nested operations: every level's callbacks members of their invoker's family, a failed member's contribution — its allocations and the successes merged into it — discarded at its establishment (ADR-020 D.4, H.5, H.6; WS-F4.1)", "members' default allocation leases and a plan's explicit leases, root and descendant, granted transaction-locally (H.2, H.5; WS-A10.2)"]
+blocked_by = ["transaction-compatible collections with nested operations: every level's callbacks members of their invoker's family, a failed member's contribution — its allocations and the successes merged into it — discarded at its establishment (ADR-020 D.4, H.5, H.6)", "members' default allocation leases and a plan's explicit leases, root and descendant, granted transaction-locally (H.2, H.5)"]
 streams = ["WS-C7", "WS-F4", "WS-A10"]
 assertion = "Example15TransactionalRollback (WS-C7.1 filling slice M6.0's skeleton; docs/programming-model/15-transactional-rollback.md): TreeBuilder's construction inside Transaction atomic: over #root (#a (#a1 #a2), #b (#b1, #b2 (#b21 #b22))), #b2's builder failing after its subtree was built and merged into it, no level handling it — so #b2's own allocations go with its failure, the successes merged into #b2 and #b go with theirs, and the abort takes #a's subtree. Under default leases in the owner's region (testAFailedDescendantAbortsTheTransactionAndItsGraph): a TransactionFailure tagged #CollectionFailure reaches the handler outside, the notes show that the seven builders whose collections did not fail built their nodes, the holder node the region held before is as it was, also after a collection of the heap, and no transaction-local grant is left. Into another region through an explicit root lease (a one-position parallelCollect:'s AllocationRequest into:named:) and explicit descendant requests (testAFailedDescendantAbortsTheConstructionIntoAnotherRegion): the same, and every explicit lease returned."
-ambiguity = "build: and build:allocating: are TreeBuilder's two constructions with two statements added for the example — every builder notes its node (a checkpoint arrival, which no rollback removes) and #b2's builder then fails —, since TreeBuilder itself never fails; the failing builder and its parent are the last of their collections, so no derived cancellation (§20.7) varies the outcome. The construction into another region (R-4.22.11-02's second leg) runs inside a transaction since WS-A10.2, its root lease granted by a one-position parallelCollect:'s plan (a task scope is refused there, §10.6): it is the example's second test, linked to R-4.22.11-02 too. 'The region holds nothing new' is observed as nothing reachable from the owner's holder, the notes' seven built nodes, no transaction-local grant and the explicit lease count back where it was: the corpus has no census of a region's objects, and the chunks' discard is the runtime's (ADR-020 H.5), which the debug builds' heap assertions check under a collection."
+ambiguity = "Settled (ADR-020 notes 'WS-C7.1'): build: and build:allocating: are TreeBuilder's two constructions with two statements added for the example — every builder notes its node (a checkpoint arrival, which no rollback removes) and #b2's builder then fails —, since TreeBuilder itself never fails; the failing builder and its parent are the last of their collections, so no derived cancellation (§20.7) varies the outcome. The construction into another region (R-4.22.11-02's second leg) runs inside a transaction since WS-A10.2, its root lease granted by a one-position parallelCollect:'s plan (a task scope is refused there, §10.6): it is the example's second test, linked to R-4.22.11-02 too. 'The region holds nothing new' is observed as nothing reachable from the owner's holder, the notes' seven built nodes, no transaction-local grant and the explicit lease count back where it was: the corpus has no census of a region's objects, and the chunks' discard is the runtime's (ADR-020 H.5), which the debug builds' heap assertions check under a collection."
 
 [[row]]
 id = "E-33.6-24"
 facility = "ordered-establishment"
 form = "interleaving"
 package = "Examples-ProgrammingModel"
-blocked_by = ["members run ahead as candidates, a later candidate failure established only after its predecessors' outcomes and answered only then — the unfinished siblings cancelled, the aggregate delivered (ADR-020 J.2, D.1, E.4, F.7; WS-F4.2, WS-T4.2)", "RuntimeDiagnostics attempts listing a family's members with their mode, state and candidate outcome, and the family's frontier and established counts (N.1; WS-E7.1)", "an ordinary structured operation establishing a child's failure when it settles and cancelling the unfinished siblings at once (§20.12.2; ADR-018 E.4)"]
+blocked_by = ["members run ahead as candidates, a later candidate failure established only after its predecessors' outcomes and answered only then — the unfinished siblings cancelled, the aggregate delivered (ADR-020 J.2, D.1, E.4, F.7)", "RuntimeDiagnostics attempts listing a family's members with their mode, state and candidate outcome, and the family's frontier and established counts (N.1)", "an ordinary structured operation establishing a child's failure when it settles and cancelling the unfinished siblings at once (§20.12.2; ADR-018 E.4)"]
 streams = ["WS-C7", "WS-F4", "WS-T4", "WS-E7"]
 orders = ["laterFailureAwaitsPredecessor", "ordinaryFailureRespondsAtOnce"]
 checkpoints = ["childEstablished"]
 m6b = true
 assertion = "Example24FailureAwaitsPredecessor (WS-C7.2; docs/programming-model/24-failure-awaits-predecessor.md): §20.12.2's long C0 and immediately failing C1, with C2 at work, a parallelCollect: of three invocations whose CollectionFailure the handler answers. Order laterFailureAwaitsPredecessor (testTheLaterFailureWaitsForTheEarlierInvocation), inside Transaction atomic:: C0 is held halfway until a watcher task outside the transaction has read RuntimeDiagnostics attempts — C1 a #candidate, #complete with the candidate outcome #failed, C0 #running, the family's frontier 0 and no established failure: provisional detection —, and C2 is held at work until C1's failure is established (the owner's second #childEstablished). C0 is not cancelled and finishes after C1's failure note; C2's cancellation comes after C0's establishment (the first #childEstablished) and the delivery after it; the handler receives input position 2 with the cancellation retained and recovers, and the commit publishes C0's sum and nothing of C1 or C2. Skips under a speculation window below 2. Order ordinaryFailureRespondsAtOnce (testOutsideATransactionTheFailureRespondsAtOnce): the same invocations outside a transaction, C1 failing once C0 is halfway and C2 at work, which only the failure's cancellation releases: both are cancelled before the delivery of the same aggregate, and nothing is recorded. The class comment and the narrative state the latency consequence of §20.12.3 with the remedies Collection's class comment names."
-ambiguity = "R.1 names no order for the example: the plan's laterFailureAwaitsPredecessor is kept, and WS-C7.2 adds ordinaryFailureRespondsAtOnce, the contrast of §20.12.2's first paragraph and the first remedy of Collection's class comment (work outside the transaction), which needs no window and runs under every one. Provisional detection is observed through RuntimeDiagnostics attempts (§20.12.1: 'the corpus and diagnostic interfaces must distinguish'; ADR-020 F.7, N.1) by a watcher task, the transaction's owner being parked in the operation's join; it looks once C0 and C2 are held, C1 waits on #turn and the owner on #scope, so that its snapshot lists them under either executor. The orders compare a woken member's note with the owner's first #childEstablished, not its second: the derived decision is taken in the second establishment's step, which wakes C2 before that step's last effect, the arrival (WS-F4.2's departure 10)."
+ambiguity = "Settled (ADR-020 notes 'WS-C7.2'): R.1 names no order for the example: the plan's laterFailureAwaitsPredecessor is kept, and WS-C7.2 adds ordinaryFailureRespondsAtOnce, the contrast of §20.12.2's first paragraph and the first remedy of Collection's class comment (work outside the transaction), which needs no window and runs under every one. Provisional detection is observed through RuntimeDiagnostics attempts (§20.12.1: 'the corpus and diagnostic interfaces must distinguish'; ADR-020 F.7, N.1) by a watcher task, the transaction's owner being parked in the operation's join; it looks once C0 and C2 are held, C1 waits on #turn and the owner on #scope, so that its snapshot lists them under either executor. The orders compare a woken member's note with the owner's first #childEstablished, not its second: the derived decision is taken in the second establishment's step, which wakes C2 before that step's last effect, the arrival (WS-F4.2's departure 10)."
 
 [[row]]
 id = "E-33.6-25"
 facility = "structured-outcomes"
 form = "interleaving"
 package = "Examples-ProgrammingModel"
-blocked_by = ["members run ahead as candidates, a completed member established with its own outcome under a later derived decision and an unfinished one cancelled by it (ADR-020 E.4, J.2; WS-F4.2, WS-T4.2)", "the aggregate ordered by position (H.4; ADR-018 D.5)"]
+blocked_by = ["members run ahead as candidates, a completed member established with its own outcome under a later derived decision and an unfinished one cancelled by it (ADR-020 E.4, J.2)", "the aggregate ordered by position (H.4; ADR-018 D.5)"]
 streams = ["WS-C7", "WS-F4", "WS-T4"]
 orders = ["laterFailureFinishesFirst", "laterFailureCancelledFirst"]
 checkpoints = ["childCompleted", "childEstablished"]
 m6b = true
-assertion = "Example25ScheduleDependentFailures (WS-C7.2; docs/programming-model/25-schedule-dependent-failures.md): a batch of four records, 2 and 4 invalid, checked by a parallelCollect: inside Transaction atomic: whose handler answers the CollectionFailure's positions, messages and whether a cancellation was retained. Order laterFailureFinishesFirst (testRecord4FinishesFirstAndBothFailuresAreReported): record 2's check is held until three #childCompleted, so record 4's failure is detected first — its note before record 2's — and both are established: #(2 4), both messages in position order, no cancellation. Order laterFailureCancelledFirst (testTheResponseReachesRecord4First): record 2's check is held until record 4's has started, which is held at work until record 2's failure is established (the owner's second #childEstablished) and accepts the derived cancellation before reaching its failure — its cancellation note after the first #childEstablished —: #(2), one message, the cancellation retained. Both skip under a speculation window below 2. The class comment and the narrative say why sorted aggregation does not imply a deterministic set of failures (§20.12.4)."
-ambiguity = "WS-C7.2 names the orders laterFailureFinishesFirst and laterFailureCancelledFirst in place of the plan's provisional failureMembershipFirstSchedule and failureMembershipSecondSchedule. F-34.3-139's orders hold C0, so that C1's establishment waits for the later members; the example holds record 2's check (C1) instead, which lets record 4's failure be detected before record 2's — the report's order is then visibly the aggregate's, not the detection's — and needs a window of 2 rather than 3. CollectionFailure >> positions are 1-based input positions. No third schedule: §20.12.4's other cases — an established success, a candidate failure later discarded — are named in the class comment and the narrative, the second shown by R-20.11-01."
+assertion = "Example25ScheduleDependentFailures (WS-C7.2; docs/programming-model/25-schedule-dependent-failures.md): a batch of four records, 2 and 4 invalid, checked by a parallelCollect: inside Transaction atomic: whose handler answers the CollectionFailure's positions, messages and whether a cancellation was retained. Order laterFailureFinishesFirst (testRecord4FinishesFirstAndBothFailuresAreReported): record 2's check is held until three #childCompleted, so record 4's failure is detected first — its note before record 2's — and both are established: #(2 4), both messages in position order, no cancellation. Order laterFailureCancelledFirst (testTheResponseReachesRecord4First): record 2's check is held until record 4's has started and is held at work — a watcher task sees it waiting there —, where it stays until record 2's failure is established (the owner's second #childEstablished) and accepts the derived cancellation before reaching its failure — its cancellation note after the first #childEstablished —: #(2), one message, the cancellation retained. Both skip under a speculation window below 2. The class comment and the narrative say why sorted aggregation does not imply a deterministic set of failures (§20.12.4)."
+ambiguity = "Settled (ADR-020 notes 'WS-C7.2'): WS-C7.2 names the orders laterFailureFinishesFirst and laterFailureCancelledFirst in place of the plan's provisional failureMembershipFirstSchedule and failureMembershipSecondSchedule. F-34.3-139's orders hold C0, so that C1's establishment waits for the later members; the example holds record 2's check (C1) instead, which lets record 4's failure be detected before record 2's — the report's order is then visibly the aggregate's, not the detection's — and needs a window of 2 rather than 3. CollectionFailure >> positions are 1-based input positions. No third schedule: §20.12.4's other cases — an established success, a candidate failure later discarded — are named in the class comment and the narrative, the second shown by R-20.11-01. WS-D6.2 made the second order release record 2's check only once record 4's is held at #example25Record4Checking, which a watcher task outside the transaction sees through RuntimeDiagnostics processes (#example25Record4Held), as example 24's watcher does: released as soon as record 4's check had started, record 2's failure could be established, and its cancellation reach record 4's check, before that check arrived at its hold — the race R-20.11-01's contrasting order met at one of 1000 parallel seeds; the narrative's sentence on the schedules says so."
 
 [[row]]
 id = "E-33.6-26"
 facility = "transaction-local-grants"
 form = "sunit"
 package = "Examples-ProgrammingModel"
-blocked_by = ["a complete disjoint plan's grants accepted at admission inside a transaction and returned at each member's establishment (ADR-020 H.2, I.1, I.2, I.6; WS-A10.2)", "transaction-compatible collections running their members in enumeration order (H, J.1; WS-F4.1)", "sequential lending inside a transaction, position i + 1 granted once position i is established (H.5; WS-A10.2)"]
+blocked_by = ["a complete disjoint plan's grants accepted at admission inside a transaction and returned at each member's establishment (ADR-020 H.2, I.1, I.2, I.6)", "transaction-compatible collections running their members in enumeration order (H, J.1)", "sequential lending inside a transaction, position i + 1 granted once position i is established (H.5)"]
 streams = ["WS-C7", "WS-A10", "WS-F4"]
 assertion = "Example26TransactionOrderIsNotAuthority (WS-C7.1; docs/programming-model/26-transaction-order-is-not-authority.md), over the fixture ExampleTwoSlotStorage, created outside the transaction, beside the row's conformance test R-20.13.2-01: the §20.13.2 counterexample verbatim but for the plan's one under: — answers = #(#denied #updated), (storage at: 2) = 99, both grants accepted at the admission and not withheld (testTheLaterChildsGrantDeniesTheEarlierChild) —; §20.13.3's qualification inside the transaction — C0 writes slot 1 under its grant, which returns at C0's establishment, and C1 then reads 7 from it (testAReturnedGrantNoLongerExcludes) —; and the remedy, explicit sequential lending of slot 2 (the fixture's sequentialPlan): C0 reads the slot, C1 then writes it, answers = #(1 #updated) (testSequentialLendingGivesEachChildTheSlotInTurn)."
-ambiguity = "Decided by WS-C7.1: the example provides its own fixture, ExampleTwoSlotStorage — new, storage, slotFootprints, disjointPlan, and sequentialPlan for §20.13.3's remedy —, rather than sharing ConformanceAuthorityPlanFixture, so that the example depends on no conformance package and its fixture is part of what it documents. It is built as the conformance fixture is: two slots of a shared region's Array, since a SharedStorage lends only its whole footprint (R-20.13.2-01's stance on the storage)."
+ambiguity = "Settled (ADR-020 notes 'WS-C7.1'): decided by WS-C7.1: the example provides its own fixture, ExampleTwoSlotStorage — new, storage, slotFootprints, disjointPlan, and sequentialPlan for §20.13.3's remedy —, rather than sharing ConformanceAuthorityPlanFixture, so that the example depends on no conformance package and its fixture is part of what it documents. It is built as the conformance fixture is: two slots of a shared region's Array, since a SharedStorage lends only its whole footprint (R-20.13.2-01's stance on the storage)."
 
 [[row]]
 id = "R-4.22.11-02"
 facility = "transactional-allocation"
 form = "sunit"
 package = "Examples-ProgrammingModel"
-blocked_by = ["recursive construction under default leases and into another region through explicit leases (ADR-018 C.1, C.4, A9.1)", "an ordinary failure keeping the construction's partial progress (§4.22.8; ADR-018 C.4, C.7)", "the transactional rollback of the same construction: nested families discarding a failed member's allocation graph (ADR-020 D.4, H.5, H.6; WS-F4.1, WS-A10.2, WS-C7.1)"]
+blocked_by = ["recursive construction under default leases and into another region through explicit leases (ADR-018 C.1, C.4, A9.1)", "an ordinary failure keeping the construction's partial progress (§4.22.8; ADR-018 C.4, C.7)", "the transactional rollback of the same construction: nested families discarding a failed member's allocation graph (ADR-020 D.4, H.5, H.6)"]
 streams = ["WS-C7", "WS-F4", "WS-A10"]
 assertion = "Its five tests: Example12RecursiveConstruction's two constructions (default leases; another region through explicit leases), Example14PartialProgress's ordinary partial progress after failure — the failed builder's installed nodes stay in the owner's graph after the returns —, and Example15TransactionalRollback's transactional rollback of both constructions — a descendant's unhandled failure aborts the transaction and nothing of the tree survives."
-ambiguity = "ADR-020 R.2 (D35, stream default 15): the row stayed planned while E-33.6-15's skeleton skipped, and passes since WS-C7.1 filled it; no re-staging. The row's text — 'ordinary partial progress; transactional rollback' — is met by what the tests assert: Example14 that a failure keeps what was installed, Example15 that a failure inside a transaction leaves nothing of the tree, for the construction under default leases and for the one through explicit leases. Example15's second test, the explicit-lease construction inside a transaction, is WS-C7.1's addition (S: 'if it runs inside a transaction now'), so the row lists five tests where slice M6.0 linked four."
+ambiguity = "Settled (ADR-020 notes 'WS-C7.1'): ADR-020 R.2 (D35, stream default 15): the row stayed planned while E-33.6-15's skeleton skipped, and passes since WS-C7.1 filled it; no re-staging. The row's text — 'ordinary partial progress; transactional rollback' — is met by what the tests assert: Example14 that a failure keeps what was installed, Example15 that a failure inside a transaction leaves nothing of the tree, for the construction under default leases and for the one through explicit leases. Example15's second test, the explicit-lease construction inside a transaction, is WS-C7.1's addition (S: 'if it runs inside a transaction now'), so the row lists five tests where slice M6.0 linked four."
 
 [[row]]
 id = "R-4.22.11-01"

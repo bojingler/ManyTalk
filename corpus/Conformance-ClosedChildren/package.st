@@ -42,5 +42,11 @@ members (WS-T4.1 too for the witness rows of WS-T4, WS-X2.1 for the member's exp
 WS-T4.2 and WS-F4.2 for M6b's members run ahead (WS-A10.2 too for F-34.3-078's grant) — and the
 stream that merges the last of them removes the one line. WS-T3.1 removed the six lines naming it
 alone, and WS-X2.1 those naming it last: ConformanceNestedTransactionTest runs, F-34.3-222's
-placement leg included, and so does C-6-006."
+placement leg included, and so does C-6-006. WS-F4.1 removed the lines of M6a's members and
+WS-F4.2 the M6b rows' (ConformanceOrderedEstablishmentTest, F-34.3-058; F-34.3-078's waited for
+WS-A10.2's grants too, merged before): every test runs, an M6b row's under a speculation window
+wide enough for its order — the default,
+16 — and skipping, naming the window it needs, under a smaller one (skipUnlessAhead:). WS-D6's
+round 2 ran them all under both executors, under MANYTALK_GC_STRESS and over reference seeds
+1..300, and the stage-6 gate (scripts/stage6-gate.sh) soaks them."
 Package { #name : #'Conformance-ClosedChildren', #requires : [ #SUnit, #'Kernel-Transactions', #'Kernel-Structured', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Processes' ] }

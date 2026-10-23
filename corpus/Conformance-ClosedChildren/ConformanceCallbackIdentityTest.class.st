@@ -7,10 +7,10 @@ note — its Process's identity hash and its pid, read from RuntimeDiagnostics p
 Process answers no pid of its own — which survives every discard; the transactions run in tasks
 named after their roles, so that the test can write while a member or the parent is held.
 
-Written by WS-D6's round 1; C-6-005's tests skip until WS-F4.1 (members, re-execution with the
-same Process, the members' Process objects allocated in the parent attempt at admission) has
+Written by WS-D6's round 1; C-6-005's tests skipped until WS-F4.1 (members, re-execution with the
+same Process, the members' Process objects allocated in the parent attempt at admission) had
 merged, C-6-006's until WS-X2.1 too (a member's export with the abort-boundary recipient of its
-own label, under its report label); both run since."
+own label, under its report label); both run since, under every speculation window."
 Class {
 	#name : #ConformanceCallbackIdentityTest,
 	#superclass : #ConformanceClosedChildCase,

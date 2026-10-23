@@ -12,9 +12,10 @@ The recursive rows build with ConformanceTreeBuilder; the failures carry
 ConformanceAllocationFailure.
 
 Written by WS-D6's round 1 for the slices of ADR-020 S they name: WS-F4.1 (transaction-compatible
-collections and their members' allocations, H.5, H.6), with WS-A10.2 where a plan's grants or an
-explicit allocation lease are inside the transaction (F-34.3-102, F-34.3-105, F-34.3-135, running
-since WS-A10.2) and WS-X2.1 for the member's export (F-34.3-103, running since WS-X2.1)."
+collections and their members' allocations, H.5, H.6; F-34.3-168 and F-34.3-169, running since
+WS-F4.1), with WS-A10.2 where a plan's grants or an explicit allocation lease are inside the
+transaction (F-34.3-102, F-34.3-105, F-34.3-135, running since WS-A10.2) and WS-X2.1 for the
+member's export (F-34.3-103, running since WS-X2.1)."
 Class {
 	#name : #ConformanceTransactionalAllocationTest,
 	#superclass : #ConformanceAllocationCase,

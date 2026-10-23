@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import unittest
 from collections import Counter
 
@@ -140,6 +141,30 @@ class CommittedStage6PlanTests(unittest.TestCase):
         stage5 = entry("F-34.3-090", form="interleaving", package="Conformance-Transactions",
                        facility="shared-memory", streams=["WS-T2", "WS-D5"], m6b=True)
         self.assertIn("F-34.3-090: unknown field 'm6b'", stage_plan.check_row(stage5, stage_plan.vocabulary(5)))
+
+    def test_every_ambiguity_is_settled_or_left_open_and_no_blocker_names_a_slice(self):
+        # WS-D6's round 2 (WS-D6.2): every slice of rounds 1 and 2 has merged, so no blocked_by
+        # names one; each ambiguity entry states the stance the code takes ("Settled", with the
+        # notes that say so) or the question it leaves ("Open"): F-34.3-083's exemption of
+        # establishments beneath the transaction's own grant (WS-A10.2's departure 7, which
+        # WS-F4.2 left open). Every M6b row's entry names the window its order needs.
+        rows = stage_plan.load_plan(REPO / "conformance" / "stage6-plan.toml")
+        ambiguous = {r["id"]: r["ambiguity"] for r in rows if "ambiguity" in r}
+        self.assertEqual(len(ambiguous), 43)
+        for rid, text in ambiguous.items():
+            self.assertRegex(text, r"^(Settled|Open)", rid)
+        self.assertEqual(sorted(rid for rid, text in ambiguous.items() if text.startswith("Open")),
+                         ["F-34.3-083"])
+        self.assertEqual([(r["id"], b) for r in rows for b in r["blocked_by"] if re.search(r"WS-[A-Z]\d", b)], [])
+        for row in rows:
+            if row.get("m6b"):
+                with self.subTest(row=row["id"]):
+                    self.assertRegex(row["ambiguity"] + row["assertion"], r"window")
+        for rid in ("F-34.3-084", "F-34.3-105"):
+            self.assertIn("they must result in an error", ambiguous[rid])
+        # WS-F4.2's departure 10: the orders whose test asserts less than R.1 say what and why.
+        for rid in ("F-34.3-078", "R-20.11-01", "F-34.3-083"):
+            self.assertIn("asserts less", ambiguous[rid])
 
     def test_r_4_22_11_02_passes_with_its_legs(self):
         # ADR-020 R.2 (D35, stream default 15): the required recursive pattern lists its two

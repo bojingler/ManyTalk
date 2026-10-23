@@ -16,7 +16,8 @@ R.3): exhaustion at an atomicNested: layer's boundary delivering the layer's own
 enclosing attempt, a member's exhausted encoding leaving a minimal aggregate entry with its
 contribution discarded and its grant returned, and a layer's entry refused before effect without
 its reservation (#nestedEntry); WS-D6 wrote them in M6's round 1, skipping until the slices of
-ADR-020 S they name have merged. Each test installs a counting governor through RuntimeFaultInjection
+ADR-020 S they named had merged — the layer legs run since WS-X2.1, the member's since WS-A10.2.
+Each test installs a counting governor through RuntimeFaultInjection
 failAt:class:operation:nth:during: for its scenario's extent and asserts both the required result
 and that the governor fired, so that no injection passes vacuously; footprints are compared
 through RuntimeDiagnostics ledgerCounts. The rows pass only in an image built with the cargo

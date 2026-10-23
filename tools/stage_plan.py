@@ -31,7 +31,8 @@ The stage-4 plan was committed empty by slice M4.0 (ADR-018 N); WS-D4 planned ev
 1, with the test skeletons of the conformance packages. The stage-5 plan was committed empty by
 slice M5.0 (ADR-019 A.7, Q.5), for WS-D5 to fill in M5's round 1; the stage-6 plan by slice M6.0
 (ADR-020 A.7, R.5), and WS-D6 planned its 51 rows in M6's round 1, with every row's test written
-to skip until the slices of ADR-020 S it names have merged.
+to skip until the slices of ADR-020 S it names had merged — all of them run since WS-F4.2, and
+WS-D6's round 2 reviewed every ambiguity entry, each now "Settled" or "Open".
 
 ``--matrix`` and ``--plan`` override the repository paths (the plan defaults to
 ``conformance/stage<N>-plan.toml``). ``tools/stage2_plan.py`` is this tool with ``--stage 2``.

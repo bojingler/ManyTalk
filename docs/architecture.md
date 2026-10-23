@@ -1197,6 +1197,13 @@ after the first invocation's establishment, where the same invocations outside a
 cancelled at once. Example 25 runs one batch under two schedules that establish two different
 sets of failures, reported in one position order. No runtime change was needed.
 
+*WS-D6's round 2 (WS-D6.2, 2026-10-23)* changed no runtime file: every stage-6 row passes under
+both executors, under `MANYTALK_GC_STRESS` and over reference seeds 1..300, the stage-6 gate is
+one command, `scripts/stage6-gate.sh` (ADR-020 R.6; docs/conformance.md "The stage-6 gate"), and
+`FamilyLitmusTest` holds the family's opacity in the image (R.4): a member, head or candidate, that
+read `x` before a commit moved `x` and `y` re-executes at its next read of `y`, before it could act
+on the pair. The gate over 100 seeds recorded all 277 rows of stages 1 to 6 passing.
+
 Closed children (§20) are nested attempts sharing the family's entry cut. A parent-local acceptor
 loop establishes outcomes in logical order by validating each child's reads against accepted
 predecessors; invalid candidates are discarded and re-executed with the same `Process`; failures

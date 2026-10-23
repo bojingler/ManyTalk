@@ -130,9 +130,10 @@ No invocation fails, so none is cancelled, and the verdicts are the same under e
 The tests force the two orders with `ScheduleScript`s — the device a test uses to make happen what
 a program meets by chance, when one check happens to be faster or slower than another. In the
 first, record 2's check is held at `#example25Record2Checking` until three `#childCompleted`
-arrivals; in the second, until record 4's check has started, which is then held at
-`#example25Record4Checking` until the owner's second `#childEstablished`, record 2's
-establishment. A program meets either order with no script. Both orders need record 4's check run
+arrivals; in the second, until record 4's check has started and is held at
+`#example25Record4Checking` — a watcher task waits until it sees the check waiting there —, where
+it stays until the owner's second `#childEstablished`, record 2's establishment. A program meets
+either order with no script. Both orders need record 4's check run
 ahead of record 2's establishment, two positions past it, so the tests skip under
 `--speculation-window` below 2 and say so, naming the window they need and the session's
 (`ExampleCandidateCase >> skipUnlessAhead:`).

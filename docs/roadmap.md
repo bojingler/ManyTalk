@@ -54,7 +54,7 @@ and the production VM must agree on every row.
 | [M3 Actors](#m3-actors) | 3 | M | done (2026-10-18) |
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
-| [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | in progress: design decided (ADR-020, D35); slice M6.0 and the model check WS-T4.0 built (2026-10-22); every slice of round 1 built (WS-C7.1 the last, 2026-10-22); round 2: WS-E7.1, WS-T4.2, WS-F4.2 (the window, candidates and promotion), WS-C7.2 (examples 24 and 25) and WS-F4.3 (the relabel's cost, ADR-020 Q's measurements for the owner's scaling target) built (2026-10-22) |
+| [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | in progress: design decided (ADR-020, D35); slice M6.0 and the model check WS-T4.0 built (2026-10-22); every slice of round 1 built (WS-C7.1 the last, 2026-10-22); round 2: WS-E7.1, WS-T4.2, WS-F4.2 (the window, candidates and promotion), WS-C7.2 (examples 24 and 25) and WS-F4.3 (the relabel's cost, ADR-020 Q's measurements for the owner's scaling target) built (2026-10-22); WS-D6.2 closed round 2 (2026-10-23): every stage-6 row passing, the stage-6 gate as one command (`scripts/stage6-gate.sh`), all 277 rows of stages 1 to 6 over 100 seeds; round 3 (the 1000-seed gate, the browser checks, M6's close) remains |
 | [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | M | planned |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
@@ -1150,7 +1150,17 @@ G.5's program inside one transaction reaches 0.58× the inline loop with 1 µs b
 readiness never beats the loop, and under full conflict the window is no faster than serial. The
 bound is the operation's owner establishing in order, slowed past 4 workers by locks its members
 take too. The owner sets M6's scaling target from these numbers (D35, question 7); Q.2's levers
-wait for it. WS-D6.2's gate remains for round 2.
+wait for it.
+WS-D6's round 2 (WS-D6.2, 2026-10-23; ADR-020 R.6) closed round 2: every stage-6 row passes under
+both executors, under `MANYTALK_GC_STRESS` and over reference seeds 1..300, and the gate is one
+command, `scripts/stage6-gate.sh`, whose run over 100 seeds recorded the 44 stage-6 rows still
+`planned` as `passing` — all 277 rows of stages 1 to 6 under both executors, the stage-5 gate's 227
+unchanged. The plan's ambiguities are reviewed against the slices' notes (one stays open:
+F-34.3-083's exemption of establishments beneath the transaction's own grant, WS-A10.2's departure
+7), R.4's `FamilyLitmusTest` — the family's opacity in the image, which no slice had written — is
+in the soak, and F-34.3-065's test waits for the derived cancellation that members run ahead could
+otherwise outrun. Round 3 runs the gate over 1000 seeds (`scripts/stage6-gate.sh --seeds 1000`;
+docs/conformance.md "The stage-6 gate"), the browser checks and M6's close.
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 

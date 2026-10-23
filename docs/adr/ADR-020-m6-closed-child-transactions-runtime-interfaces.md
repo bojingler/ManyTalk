@@ -4241,3 +4241,188 @@ skipped), the parallel run with `--timeout 120`. In release, `tx_families` (also
 `MANYTALK_GC_STRESS=7`), `tx_rows`, `tx_stress`, `tx_grants`, `family_model`, the unit tests of
 `tm`, `barrier`, `scopes` and `families`, and `mt-heap`'s tests (also under `MANYTALK_GC_STRESS=7`)
 pass.
+
+## Implementation notes (WS-D6.2: every stage-6 row green, the gate as one command, 2026-10-23)
+
+WS-D6's round 2 (S, "Round 2") makes sure every stage-6 row is green under both executors, under
+`MANYTALK_GC_STRESS` and over many seeds, ahead of round 3's 1000-seed gate, on main f62c655, where
+every slice of rounds 1 and 2 has merged and every row's tests run. It changes no runtime file: it
+writes R.6 as one command, `scripts/stage6-gate.sh`, with `tools/tests/test_stage6_gate.py` checking
+its selections; reviews the plan against what the slices built and their departures; writes R.4's
+`FamilyLitmusTest`, which no slice had; makes F-34.3-065's test assert what its row claims under
+every window; fixes four races in tests that 1000 parallel seeds found or showed by their pattern;
+and records the rows' statuses from the gate's run over 100 seeds. The machine was quiet (below 5 %
+CPU) before the gate's runs, and nothing else ran beside the slice.
+
+**The rows.** Both executors run 1266 SUnit tests, 1222 passing and 44 skipped (`needs feature
+fault-injection`), test by test alike — main's 1263 with `FamilyLitmusTest`'s three —, and under
+`--speculation-window 0` 1198 passing and 68 skipped (main's 1196 and 67 with the candidate leg of
+`FamilyLitmusTest` skipping and its two other tests passing); the fault-injection build passes all
+1266 under each executor. A per-test diff against main shows the three new tests and nothing else.
+
+**The gate over 100 seeds** passed every step and wrote the matrix, in six minutes with the
+binaries built: the reference runs (1266 tests, 3 s; the fault-injection rows' 27), the Rust rows
+(48 s, 16.8 GB peak), the soak (878 tests over 100 parallel seeds, 834 passing and the 44 injection
+tests skipped, 137 s, 167 MB), the fault-injection soak (234 tests, 23 s), the Rust rows' soak (77
+s), the exit tests (70 tests, 24 s, a 64.4 GB peak), the model check at its full bound (18 s, 2.4
+GB), the interleavings (152 tests over reference seeds 1..300, 46 s), the plans and the matrix
+(docs/conformance.md "The stage-6 gate" has the table). It answered
+`stage gate 6 passed: all 277 row(s) passing` and `soak gate passed` at `--require-mode
+reference,parallel --require-soak 100`, and the stage-5 count all 227 rows; the 44 stage-6 rows
+still `planned` became `passing`, and no other row changed. The rehearsal over 5 seeds as a dry run
+passed every step too.
+
+**Stress and seeds.** Under `MANYTALK_GC_STRESS=17` in debug builds the stage-6 tests and M6's
+runtime suites — `Conformance-ClosedChildren`, `Conformance-TransactionLocal`,
+`ConformanceTransactionalAllocationTest`, F-34.3-090's and F-34.3-181's legs,
+`ConformanceTransactionExhaustionTest`, the examples 4, 12, 14, 15, 24, 25 and 26,
+`NestedTransactionTest`, `TransactionalCollectionTest`, `FamilyLitmusTest`,
+`ChildFailureExportTest`, `FamilyDiagnosticsTest` and `TransactionLocalGrantTest`, 153 tests — pass
+under both executors (142 passing, the 11 injection tests skipped; 187 s and 203 s, the parallel run
+with `--timeout 120`), and the 55 tests of the suites that inject
+(`ConformanceTransactionExhaustionTest`, the two `NestedTransactionTest` classes,
+`ChildFailureExportTest`, `TransactionLocalGrantTest`) all pass in a debug fault-injection build
+under both executors (18 s each). The interleaving rows of stages 5
+and 6 — their six packages and examples 24 and 25 — pass over reference seeds 1..300 (the gate's
+step), and with `FamilyLitmusTest` (155 tests in 49 s) before it. Beyond the brief, to find what
+round 3's 1000-seed gate would meet first, the same selection in release — without
+`ConformanceTransactionExhaustionTest`, whose tests only inject, and with `ToolSessionTest`'s two
+family legs: 148 tests — ran over 1000 parallel seeds: two failed once each, races in tests
+(below). With the races fixed they pass
+over 2000 parallel seeds (709 s, the 4 injection tests skipped) and over reference seeds 1..1000
+(323 s), and the 55 tests of the injecting suites pass over 1000 parallel seeds of the
+fault-injection build (51 s). The classes of the race fixes pass over 300 seeds of each executor
+under the default window and over 50 seeds under windows 0 to 3 (0 and 2 parallel, 1 and 3
+reference), skipping where an order needs a wider window.
+
+**`FamilyLitmusTest`** (departure: R.4 and S give it to WS-T4; T4.1 and T4.2 verified the family's
+opacity at the tm level in `tx_families.rs` and left the image's suite unwritten, so the soak R.6
+names would have selected nothing). Three tests in `Kernel-Tests`: a family's one member, the head,
+reads `x` and is held while a commit moves `x` and `y`; released, it reads `y`, whose version
+exceeds its read version, and its extension finds its own read stale, so it re-executes before
+it could observe `x + y ≠ 0` (`testNoMemberRunsOnAnInconsistentView`, R.4's name; two arrivals at
+the read's note, one at the sum's, the transaction in its first attempt); the same for a candidate
+run ahead of a held C0 (`testNoCandidateRunsOnAnInconsistentView`, skipped under a window of 0);
+and, unscripted for the soak, two writers moving the pair 20 times each by transactions while two
+readers run five transactions of four members that check the sum between reads a yield apart
+(`testMembersNeverSeeAnInconsistentView`). A member that sees another sum notes `#familyZombie`, an
+arrival recorded even when its execution is discarded later — a candidate's view is never
+otherwise observable after its discard — and signals an Error that would cross as the operation's
+failure; the run passes about 550 checkpoints, and a note passed first proves the trace (its last
+4 096 passes) holds the whole run.
+
+**F-34.3-065, a test fixed** (its order `derivedCancellationDiscardedOnRetry` was vacuous in some
+schedules). Under the default window C1 and C2 ran ahead of C0 and could complete before C0's
+failure was established, keeping their own outcomes (D35, stream default 13); the decision derived
+from C0's failure then cancelled nothing, and the retried attempt's uncancelled members showed
+nothing of a derived cancellation's discard. Under the reference executor's seed 2 both ran first,
+and the first attempt's aggregate retained no cancellation (a `manytalk run` of the same
+operation). C1 and C2 now read the gate and, while it is closed, wait for the derived cancellation,
+noting it as they accept it, and the parent's handler notes whether the aggregate retained the
+cancellation; both orders assert that it did, in the first attempt only. The test passes over
+reference and parallel seeds 1..300 under the default window, and over 100 seeds of each executor
+under windows 0, 1 and 2 (under 0 the members never start and are settled cancelled, which retains
+it too).
+
+**Races in tests, fixed** (found running the stage-6 tests and M6's suites over 1000 parallel
+seeds, beyond the brief; in each the runtime did what ADR-020 says, and the test assumed an order
+the parallel executor does not promise):
+- **R-20.11-01's contrasting order** failed at one seed of 1000 ("schedule incomplete:
+  #(#c2Named2011)"). C0 was released once C2 had passed its start note, and C2 was then to hold at
+  a second checkpoint until the owner's second `#childEstablished`; but C0's establishment and C1's
+  follow C0's release at once, and the derived decision reached C2 between its two checkpoints, so
+  it was cancelled without arriving at the second (the trace: `#c2Started2011`, C0's and C1's
+  `#childEstablished`, C2's `#childCompleted`, no `#c2Named2011`). C2 now works on until the
+  cancellation reaches it, its `ifCurtailed:` block covering its start note; the script binds no
+  second checkpoint. **F-34.3-139's second order** had the same pattern (C3 held at `#c3Named139`
+  after `#c3Started139`) and is changed the same way; its scripts no longer bind
+  `#childEstablished`, which the plan's checkpoints follow.
+- **E-33.6-25's second order** (WS-C7.2's) had it too, with a longer window — record 2's check
+  had to fail and be established after its release —: it now releases record 2's check only once
+  record 4's is held at `#example25Record4Checking`, which a watcher task sees through
+  `RuntimeDiagnostics processes` (as example 24's watcher does); the narrative's sentence on the
+  schedules says so. The example's callback is unchanged.
+- **`TransactionalCollectionTest`'s promotion legs** (WS-F4.2's
+  `testAValidCandidateIsPromotedAndContinuesAsTheHead`, failed at one seed of 1000 with "Expected 1
+  but was 2", and `testAnInvalidCandidateReexecutesAsTheHeadAtItsTurn`, which shares its callback):
+  C1 reached its hold only after C0's establishment, passed it without holding — no wake, so no
+  quantum's poll — and read and completed as a candidate in the same quantum, and the owner
+  invalidated and re-executed it (the trace: `#c1HeldTCP` after the first `#childEstablished`, then
+  C1's `#childCompleted` and `#childInvalidated`, a second `started C1`). C1 now yields after the
+  hold, so its next quantum's poll promotes it, or discards it at its turn, before it reads.
+  WS-F4.2's departure 2 holds: a candidate meets its turn at a quantum's start.
+
+**The plan** (S: "the ambiguities reviewed against the slices' notes"). Every entry with an
+`ambiguity`, a `blocked_by` or an assertion that named a slice was checked against what the slices
+built and their departures:
+- **`blocked_by`** names the facilities a row's tests rest on and no slice any more (departure from
+  the brief's "emptied": `stage_plan.py --check` requires a non-empty list, and stages 2 to 5 keep
+  their facility lists after their rows pass; the slices that built them are in `streams` and the
+  ambiguities' notes). F-34.3-220's entry naming only its verifying slice is gone.
+- **The orders and checkpoints** are the tests' — every interleaving row's script names and the
+  runtime checkpoints its scripts bind or its assertions read from the trace (a scan of the tests
+  found no difference) —; the plan's comment says so.
+- **Each `ambiguity` (43, six added) begins "Settled"**, with the notes that say so, **or "Open"**:
+  F-34.3-083's exemption of establishments beneath a grant the transaction already holds, which
+  WS-A10.2's departure 7 left and WS-F4.2's departure 9 kept, stays open for the integrator and the
+  owner; A10.2's departure 1 touches no row. D35's decisions 6 and 8 to 10 and the owner's decision
+  on F-34.3-084 and 105 stand where they apply (F-34.3-194, 135, 080 and 083, R-20.13.2-01, 085,
+  078; 084, 105).
+- **Where a test asserts less than R.1, the entry says what and why.** An establishment's step
+  wakes the processes it releases — a returned grant's waiters, a member a derived decision cancels
+  — before its last effect, the owner's arrival at `#childEstablished`, which they may precede
+  under the parallel executor (WS-F4.2's departure 10): F-34.3-078 orders the write after the third
+  `#leaseReturned` instead of the third `#childEstablished`, R-20.11-01's contrasting order C2's
+  cancellation after the first `#childEstablished` instead of the second, F-34.3-083 the member's
+  `#leaseReturned`, not its own `#childEstablished`, before the write (E-33.6-24's entry, WS-C7.2's,
+  said so already). F-34.3-058's 'note of its frontier' stays the notes' order of C1's start and
+  read before C0's write: N.1's frontier field exists since WS-E7.1, and while C0 is held
+  unestablished it is 0 by construction. F-34.3-088 holds the writer at its first
+  `#awaitBeforeAccess` where R.1 names the second `#sharedWriteBeforeAcceptance` (WS-A10.2's
+  departure 6).
+- **R-20.13.2-01**'s "the reference executor runs C0 first" no longer holds under the default
+  window: the reference executor claims C0 first, and a seed's preemption may run C1's write first
+  (the answer is the same, R.2). The M6b rows' entries name the window their orders need.
+- The four stage-5 entries of the M6 legs (F-34.3-090, 181, 184, X-27.6.10-03) and the class and
+  package comments of the stage-6 packages say the tests run; `tools/tests/test_stage_plan.py` pins
+  the "Settled"/"Open" form, the one open entry, the slice-free `blocked_by` and the entries that
+  say a test asserts less.
+
+**The gate** (R.6, departures marked). Stage 5's script with `--stage 6` after the stage-5 count as
+a dry run, F-34.3-059's companion in `tx_rows`, and every stage's plan checked:
+- **The soak selection** is stage 5's with R.4's suites and the others M6 added:
+  `NestedTransactionTest`, `TransactionalCollectionTest`, `FamilyLitmusTest`,
+  `ChildFailureExportTest`, `TransactionLocalGrantTest` (departure: R.6 does not name it; WS-A10.2's
+  runtime suite),
+  `FamilyDiagnosticsTest` and `ToolSessionTest`'s two family legs (departure: WS-E7.1 added them to
+  the web tools' suite; the class's other 38 tests, which stage 5's soak did not select either, cost
+  34 s over 100 parallel seeds alone, the two legs 2.8 s; `test_stage6_gate.py` checks that every
+  leg whose selector names a family is selected).
+- **The fault-injection soak** is stage 5's — `NestedTransactionTest` and `ChildFailureExportTest`
+  were already in it — with `TransactionalCollectionTest`, which injects nothing (R.6 names it: its
+  members run with the build's hooks).
+- **Step 5 is two steps** (departure): the exit tests (`tx_stress`, `shared_cells`, `tx_grants`,
+  `tx_families`) and the model check at its full bound (`family_model -- --include-ignored`), so
+  that the summary gives the full bound's time and size apart; no other binary has an ignored test.
+- **The interleavings step** selects R.6's six packages and examples 24 and 25 (departure: the M6b
+  examples' rows are interleavings outside those packages).
+- **The limits**: the soak 1800 s + 12 s a seed, the fault-injection soak 1800 s + 3 s, the Rust
+  rows' soak 1800 s + 6 s, every other step stage 5's.
+- `test_stage6_gate.py` also checks that every filter selects a test the corpus defines (a missing
+  suite would pass the soak unrun, as `FamilyLitmusTest` would have) and that the fault-injection
+  reference run selects every row test of a class with an injection test.
+
+For round 3:
+- **The 1000-seed gate**: `scripts/stage6-gate.sh --seeds 1000`, under an hour by the 100-seed
+  run's numbers — about 25 minutes of soak (more for the shared regions it accumulates), 4 of
+  fault-injection soak, 13 of Rust rows' soak, the rest fixed; the steps' limits leave five to
+  twenty times that.
+- The exit tests' peak resident size is 64.4 GB: the machine must have it free; the Rust rows'
+  steps peak at about 17 GB.
+- **Open**: F-34.3-083's exemption (above) and WS-A10.2's departure 1 (a sequential regrant that
+  waits parks the materialised member) — neither blocks a row.
+- **`FamilyLitmusTest`** is WS-D6.2's in WS-T4's place: a reviewer of WS-T4's may want it, and its
+  unscripted shape is the one the soak runs at 1000 seeds.
+- The browser checks: `--attempts`' family leg and a candidate's marking (WS-F4.2's and WS-C7.2's
+  notes: example 24's held state is a live candidate).
+- M6's close in README, roadmap, architecture and CHANGELOG; ADR-020's Evidence.
