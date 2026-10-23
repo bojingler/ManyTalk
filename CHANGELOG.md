@@ -8,6 +8,27 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-H1.1 (2026-10-24), the release's first leg (ADR-021 G.1, G.5, H, J.1 step 9):
+  `scripts/package.sh [--out DIR] [--no-build]` builds the release binary, reads the version from
+  `manytalk --version`, builds a fresh image with sources and packs
+  `manytalk-0.1.0-macos-arm64.tar.gz` — `manytalk`, `kernel.mtimage`, `corpus/`, `README.md`,
+  `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/` under one directory, the checkout's tracked
+  files and nothing else, without macOS metadata or the packer's ownership, its SHA-256 beside
+  it — and smoke-tests it in a scratch directory (unpack, `./manytalk --version`, `./manytalk run
+  --eval '3 + 4'` with the image found next to the executable, `./manytalk verify corpus
+  kernel.mtimage`), with `tools/tests/test_package.py` over a stub repository; the image lookup
+  order of G.1 in `manytalk run`, `test` and `serve`: `--image`, then **`$MANYTALK_IMAGE`** (new; a
+  value naming no file is an error), then `build/kernel.mtimage` in the working directory, then
+  **`kernel.mtimage` next to the executable** (new; the archive's layout), the default image built
+  from `corpus/` in the working directory or next to the executable when none exists
+  (`crates/manytalk/tests/lookup.rs`); the README's `## Quickstart` as one `sh` block the
+  quickstart check of G.5 extracts and runs line by line, with each line's expected effect beside
+  it, and a section for the archive's user with the Gatekeeper note (D37, question 15);
+  `CONTRIBUTING.md`'s release process (the gate, the documents, `package.sh`, the tag);
+  `SECURITY.md`'s "Supported versions: 0.1.x on `main`" and the trust statement of the lookup
+  order; `docs/development.md`'s `package.sh` row, lookup order, M7 stream ownership and
+  repository-map entries; the plan of every release document for H1.2 in ADR-021's
+  "Implementation notes of slice H1.1".
 - WS-D7, round 1 (WS-D7.1, 2026-10-23): the staged-conformance statement of ManyTalk 0.1 (ADR-021
   A.2) made real — the section "The staged-conformance statement of ManyTalk 0.1" in
   `docs/conformance.md` (the table of what 0.1 leaves out with each rejection before effect and its
