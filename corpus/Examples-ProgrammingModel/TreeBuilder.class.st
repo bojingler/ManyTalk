@@ -30,7 +30,7 @@ form was parallelCollect:allocatingFrom:named:, which manytalk lint rewrites, co
 the parent's lease passed as data: a lease is holder-bound."
 Class {
 	#name : #TreeBuilder,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#category : 'Examples-ProgrammingModel'
 }
 

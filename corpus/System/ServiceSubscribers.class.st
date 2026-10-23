@@ -6,7 +6,7 @@
 add: and remove: take either kind; adding a subscriber twice keeps one entry, and anything else signals InvalidArgument. dropped counts the values a subscriber missed (full queue or mailbox, or a failed delivery), size the subscribers. Published values must be admissible for the subscribers (values, shared references, protocol objects): the services publish Strings and SystemChange values."
 Class {
 	#name : #ServiceSubscribers,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'selector', 'actors', 'queues', 'dropped' ],
 	#category : 'System'
 }

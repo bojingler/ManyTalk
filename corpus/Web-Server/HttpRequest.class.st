@@ -1,7 +1,7 @@
 "An HTTP/1.1 request (RFC 9112): method, request target, version, headers and body. parseHead: builds one from the bytes before the empty line; the server then adds the body named by Content-Length. Header names are kept lowercase; repeated headers are joined with a comma. The accessors the server needs are path, queryAt: and the WebSocket upgrade test of RFC 6455 section 4.2.1."
 Class {
 	#name : #HttpRequest,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'method', 'target', 'version', 'headers', 'body' ],
 	#category : 'Web-Server'
 }

@@ -1,7 +1,7 @@
 "The entry point of the browser tools: an HttpServer on 127.0.0.1 whose authenticated WebSocket connections each run a ToolSession in their own Task (ADR-011 H.5; HttpServer class comment), served by the listener actor of ADR-017 J. manytalk serve evaluates spawnListenerOn:assetsDir:, which binds the port in the evaluating process, spawns the listener actor and answers its reference with the URL; the CLI prints the URL once and sends the reference #stop for a clean stop (a stop line or the end of its standard input; ADR-008). serveOn: does the same from Smalltalk — from the workspace of a running server, for a second server on another port — and announces the URL on the Transcript instead. Several tabs are served concurrently; an evaluation that does not return blocks its own connection only."
 Class {
 	#name : #WebTools,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#category : 'Web-Tools'
 }
 

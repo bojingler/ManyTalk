@@ -3,7 +3,7 @@
 I hold the token, the assets directory and the session class only — a value, a String or nil, and a class, each admissible at a task boundary — so a ConnectionTask builds its own handler from what crossed into its task, and the acceptor never shares an object with a connection."
 Class {
 	#name : #HttpRequestHandler,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'token', 'assetsDir', 'sessionClass' ],
 	#category : 'Web-Server'
 }

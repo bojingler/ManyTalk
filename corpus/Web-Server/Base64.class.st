@@ -1,7 +1,8 @@
 "Base64 of RFC 4648 section 4: the standard alphabet with = padding, no line breaks. encode: turns a ByteArray into a String; decode: turns a String back into a ByteArray and signals an Error for text that is not canonical Base64. The WebSocket handshake and nothing else in the image depends on it."
 Class {
 	#name : #Base64,
-	#superclass : #Object,
+	#superclass : #ValueObject,
+	#kind : #abstract,
 	#category : 'Web-Server'
 }
 

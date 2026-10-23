@@ -8,7 +8,7 @@ loop's reads of the binding are read-set entries, so the release itself retries 
 attempt (ADR-019 D.3, D.7)."
 Class {
 	#name : #TransactionCodeChangeFixture,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#classVars : [ 'var Released' ],
 	#category : 'Kernel-Tests'
 }

@@ -52,6 +52,10 @@ COMPANION = ROOT / "spec" / "companion.md"
 # Normative examples and scenarios that are tests in their own right but are not bullets.
 # (id, group, text, regex locating the heading line in the Foundation)
 SEEDED = [
+    ("R-1-01", "object-model",
+     "`Object`'s only direct subclasses are `ValueObject` and `IdentityObject`; ordinary subclass "
+     "creation and reflective modification preserve the division",
+     r"^## 1\. Object model"),
     ("R-17.2-01", "normative-examples",
      "Normative example: transactional assignment to an outer lexical variable — each retry restarts "
      "from 0, success leaves 1, final abort leaves 0",

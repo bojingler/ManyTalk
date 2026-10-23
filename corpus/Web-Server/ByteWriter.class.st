@@ -1,7 +1,7 @@
 "A growable accumulator of bytes. It relies only on the fixed-size protocol of ByteBuffer (new:, at:, at:put:, size, asByteArray) and freezes what it holds into a ByteArray value on request. Web-Server builds every HTTP response, WebSocket frame, digest and JSON text with it."
 Class {
 	#name : #ByteWriter,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'buffer', 'count' ],
 	#category : 'Web-Server'
 }
