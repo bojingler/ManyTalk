@@ -123,6 +123,24 @@ FamilyDiagnosticsTest >> rowNamed: aString in: rows [
 ]
 
 { #category : #support }
+FamilyDiagnosticsTest >> snapshot: aBlock listing: names [
+	"aBlock's answer, a snapshot of RuntimeDiagnostics attempts, once every process named in names
+	is listed in it. A process another worker runs at the moment of a snapshot is not listed (spec
+	section 31; ADR-020 N.1), and a parked process may be woken for nothing and run for a moment:
+	an operation's last member settles after its owner's last establishment and wakes the owner at
+	the zero of its unsettled count, though the owner waits at a checkpoint by then. So the snapshot
+	is taken again, yielding in between, until each named process is listed, at most 100 000 times,
+	then answered as it is (M6's round 3: testCountsAnEstablishmentAFailureAndAReexecution failed
+	so at one of the stage-6 gate's 1000 soak seeds)."
+	| var rows |
+	1 to: 100000 do: [ :i |
+		rows := aBlock value.
+		(names allSatisfy: [ :name | (self rowNamed: name in: rows) notNil ]) ifTrue: [ ^ rows ].
+		Processor yield ].
+	^ rows
+]
+
+{ #category : #support }
 FamilyDiagnosticsTest >> waitUntil: aString waitsOn: aKind [
 	"Yield until the process named aString is parked on a wait of aKind: in its slot, so that a
 	snapshot lists it under either executor."
@@ -166,8 +184,10 @@ FamilyDiagnosticsTest >> testListsAHeldMemberUnderItsParentsFamily [
 		self waitUntil: 'FD1 C0' waitsOn: #checkpoint.
 		1 to: ahead do: [ :k | self waitUntil: 'FD1 C' , k printString waitsOn: #turn ].
 		self waitUntil: 'ownerFD1' waitsOn: #scope.
-		rows := RuntimeDiagnostics attempts.
-		limited := RuntimeDiagnostics attempts: 1.
+		rows := self
+			snapshot: [ RuntimeDiagnostics attempts ]
+			listing: #('ownerFD1' 'FD1 C0') , ((1 to: ahead) collect: [ :k | 'FD1 C' , k printString ]).
+		limited := self snapshot: [ RuntimeDiagnostics attempts: 1 ] listing: #('ownerFD1').
 		marks := (RuntimeDiagnostics processes select: [ :each | (each at: 8) == true ]) collect: [ :each | each at: 2 ].
 		Checkpoint reach: #lookedFD1.
 		self assert: task observation value ].
@@ -244,10 +264,10 @@ FamilyDiagnosticsTest >> testCountsAnEstablishmentAFailureAndAReexecution [
 			Checkpoint await: #c3SpinsFD2.
 			self waitUntil: 'FD2 C2' waitsOn: #turn ].
 		self waitUntil: 'ownerFD2' waitsOn: #scope.
-		again := RuntimeDiagnostics attempts.
+		again := self snapshot: [ RuntimeDiagnostics attempts ] listing: #('ownerFD2' 'FD2 C1').
 		Checkpoint reach: #lookedAgainFD2.
 		self waitUntil: 'ownerFD2' waitsOn: #checkpoint.
-		counts := RuntimeDiagnostics attempts.
+		counts := self snapshot: [ RuntimeDiagnostics attempts ] listing: #('ownerFD2').
 		Checkpoint reach: #lookedFD2.
 		self assert: #failed equals: task observation value ].
 	held := self rowNamed: 'ownerFD2' in: again.
@@ -298,7 +318,9 @@ FamilyDiagnosticsTest >> testAFailedMemberWaitsForItsTurnProvisionally [
 		self waitUntil: 'FD3 C1' waitsOn: #turn.
 		window > 0 ifTrue: [ self waitUntil: 'FD3 C2' waitsOn: #turn ].
 		self waitUntil: 'ownerFD3' waitsOn: #checkpoint.
-		rows := RuntimeDiagnostics attempts.
+		rows := self
+			snapshot: [ RuntimeDiagnostics attempts ]
+			listing: (window > 0 ifTrue: [ #('ownerFD3' 'FD3 C1' 'FD3 C2') ] ifFalse: [ #('ownerFD3' 'FD3 C1') ]).
 		leases := RuntimeDiagnostics leases.
 		processRows := RuntimeDiagnostics processes.
 		Checkpoint reach: #lookedFD3.
