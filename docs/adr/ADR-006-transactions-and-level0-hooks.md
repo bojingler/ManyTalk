@@ -393,6 +393,14 @@ list per label with the relabel stamp and the nested first chunk (ADR-020 A.5). 
 cancellation moves to the scope record (`ScopeRecord.derived`). Nothing of it runs before WS-T4.1,
 WS-T3.1 and WS-F4.1.
 
+## Note (2026-10-23): ADR-021 and the Level 0 hooks
+
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+2026-10-23, D37) lists this record among those it amends, with none in substance: 0.1 changes no
+Level 0 hook — Level 0 (stages 7–8, §21–26) stays deferred past the first outcome (D3) — and the
+staged-conformance statement of ADR-021 A.2 names it as disabled, hook 9's effect categories being
+the native surface the statement lists. Slice M7.0 (2026-10-23) changed nothing here.
+
 ## Open questions (decision queue items 6–8, plus the commit clock)
 
 *Assigned to M5's design round (acceptance review, 2026-10-18); the defaults below apply until

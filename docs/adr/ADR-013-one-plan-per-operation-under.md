@@ -467,6 +467,23 @@ validity or a region's state), which `install_grants` and the interpreter's `val
 on unread. Every structured operation still refuses inside an attempt, so no plan is admitted there
 before WS-F4.1 and WS-A10.2.
 
+## Amendment (ADR-021: `Recompiler`'s plain `parallelCollect:`, the warning over the re-parented classes, 2026-10-23)
+
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+2026-10-23, D37) amends this record: `Recompiler` compiles the methods of a package as the
+callbacks of one **plain** `parallelCollect:` (ADR-021 B.5, the row ADR-018 F.7 moved to M7) — each
+callback reads values (the source String, the policy Symbol) and the class object (shared,
+immutable reads) and answers a `MethodModel` value, captures nothing owned, lends nothing and
+allocates under its default allocation lease, so the operation takes no plan: one `under:` plan is
+the rule for anything beyond the immutable bindings, and here there is nothing beyond them;
+assembly and installation stay serial with the one writer. The boundary-capture warning of slice
+A13 reaches the classes F.7 re-parents under `IdentityObject` (WS-C8.0), whose receiver kind
+`ReceiverKind::of_chain` answered `Unknown` while their chain never met `IdentityObject`; the slice
+reviews each finding (a latent defect fixed with `ExampleWorkOverAReceiver`'s idioms, or a
+conservative report recorded).
+
+*Declared in slice M7.0 (2026-10-23):* nothing changed here.
+
 ## Open questions
 
 - The read-only borrow constructor's name and the allocation limits' names (M4's record).

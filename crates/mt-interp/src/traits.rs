@@ -253,6 +253,25 @@ pub trait Host {
         source: &str,
         request: CompileRequest,
     ) -> Result<Oop, HostError>;
+    /// `compilerCompile` (ADR-021 B.1, slice M7.0): compiles `source` as a method of the class
+    /// or metaclass object `class` — in its scope, with `category` as the method's protocol
+    /// Symbol and the source kept — into a `CompiledMethod` heap object and answers it,
+    /// installing nothing: the method twin of
+    /// [`compile_and_install`](Self::compile_and_install). The implementation allocates through
+    /// `heap` with `roots` kept alive; a syntax, scope or policy error is
+    /// [`HostError::Compilation`] with the compiler's message. A host without a compiler
+    /// declines, and the primitive fails into its body.
+    fn compile_method(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        source: &str,
+        class: Oop,
+        category: Option<&str>,
+    ) -> Result<Oop, HostError> {
+        let _ = (heap, roots, source, class, category);
+        Err(HostError::Unsupported)
+    }
     /// `compilerWarnings`: the boundary-capture warnings of compiling `source` as the doit of
     /// `request` (slice A13; `mt_compiler::boundaries`), each as `line L:C: message`; a source
     /// that does not compile has none. Reads the heap only. A host without a compiler answers

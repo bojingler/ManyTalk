@@ -3378,6 +3378,30 @@ reconstruction; the reference executor's seeded decisions order members as any p
 `waitChains` reads as no edge until WS-F4.1; P's checkpoint names in the stage-6 vocabulary of
 `tools/stage_plan.py`, no runtime site reaching them before T3.1, F4.1 and F4.2.
 
+## Amendment (ADR-021: the structured-op lock, the snapshot primitives, the collection baseline, E.3, 2026-10-23)
+
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+2026-10-23, D37) amends this record: the **structured-op lock** of the implementation notes ("a
+change made of several primitives, such as a class definition: the structured-op lock of the
+editing tools (M7) groups those") is the `PackageManager` actor's turn (ADR-021 C.1) — one writer,
+non-reentrant turns, for every compound code modification of the tools, the primitives themselves
+staying individually atomic —; F-34.3-186's layout-change leg of the class-rebinding test is
+appended (I; WS-D7.2 with WS-C8.2); the collection baseline is measured (E.4 g, `gc_costs`: pauses
+against live heap, root set and worker count) and a root that follows a peak (the note's actor
+table, regions map, `by_lease` and slot shards) is fixed by rule in A11.2; the reflective snapshot
+primitives `behaviorMethodDictionary` and `behaviorSubclasses` take the published object's
+reference once, before their first allocation, and read only it, with a parallel test (A11.1,
+L.12); and **E.3 is unchanged in its rule** — the objects it admits into class-side bindings gain
+those the declaration path allocates into region 0 for a run-time class's forms (C.8, alternative
+(a′); the owner's decision D37, question 16); under alternative (a) the rule itself would have been
+amended to let the manager's turn run `initialize` with the boot process's allocation privilege,
+which the owner did not choose, so a hand-written class-side `initialize` of a run-time class
+stays under E.3 exactly as today.
+
+*Declared in slice M7.0 (2026-10-23; ADR-021 "Implementation notes (M7.0)"):* nothing of the
+runtime's rules changed; the placeholders of C.3 (`classDefine`, `classSeal`, `classBind`,
+`classUpdate`, `globalBinding`, `globalRemove`) are registered for WS-A11.1 (`corpus/PRIMITIVES.md`).
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

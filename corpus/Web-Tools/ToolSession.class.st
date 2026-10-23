@@ -8,7 +8,9 @@ The region and lease inspector (ADR-018 K, ADR-019 J.9; two kinds, labelled apar
 
 Provisional attempts (ADR-019 N, ADR-020 N; section 31, section 4.16.7, section 20.12.1). A transaction in progress is provisional state, shown only as diagnostics: diag.attempts { limit } answers RuntimeDiagnostics attempts — every live transaction of a process the scheduler holds and every member of a closed-child family, up to that snapshot's own bound — as { total, byState, retries, families, members, byMember, attempts: [{ pid, name, retries, state, waitKind, reads, redo, undo, grants, layers, parent, position, mode, member, outcome, reexecutions, family, depth }] }: the process's pid and name, the attempts the transaction discarded so far, its state (running, parked, committing, retrying: at its retry point, between two attempts), the wait kind of a parked one (turn: a member waiting for its establishment), the sizes of its read set, redo buffer and undo log, the transaction-local grants it holds and the depth of its open atomicNested: layers; for a member of a family (ADR-020 N.1: the invocations of a parallel collection or reduction inside a transaction) its parent's pid, its position (0 for the first), its mode (head or candidate), its state as a member (running, complete, awaitingTurn, reexecuting, abandoning) and a complete member's candidate outcome (succeeded, failed, cancelled, exhausted) — provisional until the owner establishes it in logical order, when the member settles and is listed no more — and its re-executions, all null for an outer attempt; and for the parent of a family the family { owner, positions, frontier, succeeded, failed, cancelled, invalidations, reexecutions, window, unstarted, doomed, members }: the established successes, failures and cancellations so far, the invalid contributions discarded, the members' re-executions, the window, the positions not started, whether the transaction is doomed and the pids of its listed members. The records come as a tree (treeOf:): each record whose parent is not listed, followed by its family's members in position order, depth first, each with its depth. Counts and pids, never contents, locations or versions. At most limit records (50 by default, 1 to 1000), in that order; total, byState (the records by state), retries (summed), families, members and byMember (the members by state) count them all. The records are read generically, like diag.grants', so an element a later runtime appends appears as field18. No lifecycle operation shows an attempt, a member or a transaction-local grant — lifecycle.self answers only the session's own name and priority, lifecycle.regions the ordinary authority state (section 4.16.7's second treatment: a region's ordinary grants only) — and diag.processes only marks the processes inside one (inTransaction); the transaction-local grants appear under diag.grants (class transactionLocal, with the transaction's age) and as each record's grants.
 
-Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:), an unknown package, class or selector notFound, server.stop without a listener unavailable."
+M7's operations (ADR-021 D; declared by slice M7.0, built by WS-E8). The names of the editing half of the browser — code.save, code.removeMethod, code.classify, code.defineClass, code.removeClass, code.definePackage, code.removePackage, code.export, code.subscribe and code.unsubscribe with the event code.changed (D.1, C.7; WS-E8.1 and E8.2) —, of the inspector — inspect.object, inspect.fields, inspect.elements, inspect.id, inspect.release and diag.owner (D.3; WS-E8.3) —, of the collection diagnostics diag.collections (D.7) and of the server control server.cancelConnection (D.5; both WS-E8.4) are known to the dispatch (unavailableOperations) and answer the error tag unavailable until their slice lands, so a page or a test that calls one early gets unavailable rather than unknownOperation. diag.workers, lifecycle.actors and lifecycle.closeActor are not declared: the owner cut them from 0.1 to a 0.1.x release (D37, question 6).
+
+Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:), an unknown package, class or selector notFound, server.stop without a listener unavailable, and M7's operations unavailable until their slices (above)."
 Class {
 	#name : #ToolSession,
 	#superclass : #Object,
@@ -79,6 +81,12 @@ ToolSession class >> scopeFieldNames [
 ToolSession class >> structuredLedgerCounts [
 	"The elements of RuntimeDiagnostics ledgerCounts that diag.grants answers, with their names: the live regions (9) and ADR-018 J's five — the live leases, the lease capacity, the live structured operations, the aggregate capacity, the temporary footprints (11 to 15)."
 	^ #(#(9 'regions') #(11 'leases') #(12 'leasesCapacity') #(13 'scopes') #(14 'aggregatesCapacity') #(15 'temporaryFootprints'))
+]
+
+{ #category : #constants }
+ToolSession class >> unavailableOperations [
+	"The operation names of M7's slices (ADR-021 D.1, D.3, D.5, D.7) that answer the error tag unavailable until their slice lands — declared by slice M7.0 so that the dispatch knows them; each of WS-E8.1 to E8.4 removes the names it builds. Not among them: diag.workers, lifecycle.actors and lifecycle.closeActor, cut from 0.1 (D37, question 6)."
+	^ #('code.save' 'code.removeMethod' 'code.classify' 'code.defineClass' 'code.removeClass' 'code.definePackage' 'code.removePackage' 'code.export' 'code.subscribe' 'code.unsubscribe' 'inspect.object' 'inspect.fields' 'inspect.elements' 'inspect.id' 'inspect.release' 'diag.owner' 'diag.collections' 'server.cancelConnection')
 ]
 
 { #category : #constants }
@@ -208,6 +216,8 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'diag.grants' ifTrue: [ ^ self grants: args id: id ].
 	op = 'diag.attempts' ifTrue: [ ^ self attempts: args id: id ].
 	op = 'server.stop' ifTrue: [ ^ self stopServer: id ].
+	(self class unavailableOperations includes: op) ifTrue: [
+		^ self replyError: id tag: 'unavailable' text: op, ' arrives with its M7 slice (ADR-021 D)' ].
 	^ self replyError: id tag: 'unknownOperation' text: 'unknown operation ', op
 ]
 

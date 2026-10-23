@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | design round done: ADR-021 (Proposed) decided by the owner (D37, 2026-10-23); slice M7.0 next |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 next |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1253,6 +1253,33 @@ for 10 µs bodies inside one transaction (ADR-020 Q.2's structural levers come i
 least-loss cuts (`diag.workers` and `lifecycle.actors` to a 0.1.x, `inspect.elements` paging, the
 `--cancel` leg), the repository private past 0.1, `--sources-dir` built, and `docs/history.md` added
 by the owner. Appendix A's homes are accepted as tabled. Next: slice M7.0, then round 1.
+
+Slice M7.0 (2026-10-23) put ADR-021's vocabulary in the tree, with nothing that behaves
+differently: the workspace at version `0.1.0`, `manytalk version` printing the image format,
+bytecode and runtime layout versions beside it (G.2); runtime layout version 8, the metaclass's
+declarations record as `{ name. form }` pairs, every entry `{ name. #var }`, read by the class-side
+store path and by `bindingsSeal` as before (F.1); the sixteen placeholder primitives of B.2, C.3,
+D.3, E.1 and E.4 (h) registered as always-failing rows for WS-B6 and WS-A11, marked in
+`corpus/PRIMITIVES.md`; one primitive built, `compilerCompile` — `Compiler compile: aString in:
+aBehavior classified: aSymbol`, the method twin of `evaluate:` over
+`mt_boot::compile_method_into_image`, which compiles a method's source in a class's or
+metaclass's scope through the boot's own lowering and installs nothing, equal slot by slot to the
+method `build` installed (`crates/manytalk/tests/compile.rs`), so that WS-E8.1 starts here —;
+`SystemChange`'s six new kinds (C.7), published by nothing yet; `ToolSession`'s eighteen new
+operation names answering `unavailable` until their slices (D.1, D.3, D.5, D.7; `diag.workers`,
+`lifecycle.actors` and `lifecycle.closeActor` cut, D37 question 6); the amendments of ADR-001,
+-002, -004, -005, -008, -009, -011, -012, -013, -014, -015, -016, -017, -018, -019 and -020 and a
+note in ADR-006. 1271 SUnit tests (1227 passing, 44 skipped) under each executor — the base's 1266
+plus `CompilerTest`'s four and `ToolSessionTest`'s one —, every other outcome unchanged, and all
+1271 passing in the fault-injection build; the interleaving packages over reference seeds 1..100
+unchanged under both executors; `manytalk inspect` showing layout 8 with one more class, nine more
+methods, one more global and one more primitive in use; the `Plain` loop within noise (medians
+3161–3200 ms base against 3206–3224 ms slice over three passes), `tx_costs`' class-side `var`
+slot read within noise and its store about 19 ns (+4.5 %) dearer — the record's pairs make the
+store path's scan a chain of dependent loads; no kernel class has such a slot — (ADR-021
+"Implementation notes (M7.0)"). Round 1 — WS-C8.0 first, then WS-B6.1,
+WS-B7.1's compiler half, WS-A11.1, WS-C8.1, WS-E8.1, WS-P1.1, WS-D7.1 and WS-H1.1 — starts from
+here.
 
 ### After the first outcome
 

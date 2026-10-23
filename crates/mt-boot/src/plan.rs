@@ -131,7 +131,8 @@ pub struct PlannedClass {
     /// mutable bindings that sealing leaves alone. Under the package policy
     /// `#classVariables : #classic` every class-side variable of the class (ADR-014 §6). The
     /// image keeps them as the class side's declarations record
-    /// (`mt_core::layout::class_object::CLASS_SIDE_DECLARATIONS` of the metaclass).
+    /// (`mt_core::layout::class_object::CLASS_SIDE_DECLARATIONS` of the metaclass), one
+    /// `{ name. #var }` pair each since runtime layout version 8 (ADR-021 F.1).
     pub var_declarations: Vec<String>,
     /// Value descriptor data (§1.7.1): fields, equality key and constraints.
     pub fields: Vec<String>,

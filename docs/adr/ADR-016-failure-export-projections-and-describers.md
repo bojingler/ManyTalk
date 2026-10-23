@@ -429,6 +429,17 @@ takes the site (`ReservationSite::Entry`, or `NestedEntry`, whose fault operatio
 takes the reservation it spends. `Contribution.report` names a member's report label. The export
 itself is unchanged; WS-X2.1 builds F.2, F.5's placement and arming, and F.6.
 
+## Amendment (ADR-021: describers in the statement, `#exportDescriber` as data, 2026-10-23)
+
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+2026-10-23, D37) amends this record: describers (§4) are listed in the staged-conformance statement
+of ADR-021 A.2 as an extension outside the baseline that 0.1 leaves out, with a test that the
+surface refuses before effect (`Conformance-Statement`, WS-D7.1); `#exportDescriber` in a class
+header is read and kept as data by the in-image header reader `ClassDefinitionReader` (B.1), as the
+Tonel reader keeps it. Nothing of §2–3 changes.
+
+*Declared in slice M7.0 (2026-10-23):* nothing changed here.
+
 ## Open questions
 
 - ~~The exact set of kernel projections (which streams, which views) is decided with the

@@ -431,3 +431,39 @@ transactional rules:
 `OREC` slot of layout version 7, `Unlocked(0)` at creation — a sealed binding's is never read —,
 and `Transaction afterCommit:` exists in the corpus over a primitive that fails into its body until
 WS-T1.3. `var` bindings come under their orec with WS-T2.2.
+
+## Amendment (ADR-021: the D19 forms built, the record's shape, `PackageManager`, the privilege read as the unsealed window, 2026-10-23)
+
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+2026-10-23, D37) amends this record: the D19 amendment above is built as ADR-021 F.1–F.2 — the
+markers `local`, `dynamic` and `once` with their standard forms and the desugaring (`Cache :=
+ProcessLocal fresh: [ ... ]`, `Current := DynamicBinding default: nil`, `Default := WriteOnce rule:
+[ self new ]` in the class-side `initialize`; a read followed by `value`, a store by `value:`, a
+`dynamic` store refused; WS-B7.1 the compiler side, WS-B6.3 the mirror), `once` as the
+**`WriteOnce` facility** (`Kernel-Shared`, WS-C8.1) realising ADR-019 K.1's rules — one
+`SharedStorage` cell, the rule evaluated in the reading process and inside the attempt when there
+is one, one compare-and-swap, the first store published with the transaction; a bound read one
+shared read rather than K.1's untracked load, the `writeOnceValue` optimisation deferred —,
+`SharedCache` (F.2, ADR-019 K.2), and the synthesised class-side `initializeDeclaredBindings`
+generated with its source text by the lowering and by `classDefine` alike. The **declarations
+record** of the metaclass changes shape from the Array of `var` Symbols to an Array of `{ name.
+form }` pairs (`form` ∈ `#var #local #dynamic #once`; the rules live in the facilities, not here),
+still read-only after sealing and still carrying the sealed state in its H1 tag — **runtime layout
+version 8** (ADR-005). `PackageManager` is built as §5's third service (C.1), one writer for every
+compound code modification of the tools. The implementation note's "boot process's privilege" for
+the code-modification path that installs a changed class is read as the **unsealed window before
+`classSeal`** — a new class or version runs its class-side `initialize` while unbound and unsealed,
+so no published binding is ever unsealed — and as the declaration path's allocation of the forms'
+facilities into region 0 (C.8, alternative (a′); the owner's decision D37, question 16), **not as
+privileged execution of `initialize`**, which stays under ADR-011 E.3 (a run-time class keeps only
+shareable data in its other class-side bindings, the asymmetry with boot stated in the
+staged-conformance statement); an existing class is never unsealed (`classUnsealDuring:` is not a
+primitive). This amendment's status becomes Accepted as built at M7's close.
+
+*Built in slice M7.0 (2026-10-23; ADR-021 "Implementation notes (M7.0)"):* the record's new shape
+— every entry `{ name. #var }`, a read-only pair, read by the interpreter's class-side store path
+and by `bindingsSeal` as the `var` names (`runtime::declares_var`) and by
+`ImageView::var_declarations`, so nothing behaves differently (ADR-005 "runtime layout version 8")
+—; the placeholders `classDefine`, `classSeal`, `classBind`, `classUpdate`, `globalBinding` and
+`globalRemove` (C.3) registered for WS-A11.1 with their rows in `corpus/PRIMITIVES.md`;
+`SystemChange`'s six new kinds for §5's notifier (C.7).

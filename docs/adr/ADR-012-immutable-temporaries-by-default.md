@@ -313,6 +313,25 @@ without it is sealed after its class's initialisation. The package policy gains
 `#classVariables : #classic`, and `manytalk convert` marks `var` on class-side variables assigned
 outside the class-side `initialize`.
 
+## Amendment (ADR-021: the rule in both compilers, `#classic` in the image, the converter, 2026-10-23)
+
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+2026-10-23, D37) amends this record: the bootstrap fixpoint (ADR-021 B.4) covers the assign-once
+rule in both compilers, as §2 and §8 ask — `BindingRules` (`Kernel-Compiler`, WS-B6.2) implements
+the three rules with the six error kinds and the package policies, and every corpus method
+recompiled in the image equals the installed one, bytecode, temps and manifests included —; the
+`#classic` temporaries policy is implemented in the image (one branch: every plain temporary a
+cell), although the corpus has no `#classic` package; the converter of §7 stays `manytalk convert`
+(`mt_compiler::convert`), Rust-hosted — nothing in-image is asked (B.6); and the open-questions
+item below on `CompilationError`'s message is closed: the merge note built it, `compilerEvaluate`
+signals the compiler's own message, and so does slice M7.0's `compilerCompile`.
+
+*Declared in slice M7.0 (2026-10-23; ADR-021 "Implementation notes (M7.0)"):*
+`mt_boot::compile_method_into_image` compiles under `#immutable`, the only policy the corpus uses;
+the image carries no package policy until WS-B7.1 lowers the package records, so a `#classic`
+package's methods would recompile differently until then — the corpus has none, and the round-trip
+test holds for every method it compiles.
+
 ## Open questions
 
 - Flow-based definite assignment (an inlined conditional assigning in both branches) — deferred

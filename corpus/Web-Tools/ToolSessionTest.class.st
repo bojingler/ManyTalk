@@ -266,6 +266,23 @@ ToolSessionTest >> testStopsTheListener [
 ]
 
 { #category : #tests }
+ToolSessionTest >> testM7OperationsAreUnavailableUntilTheirSlices [
+	"ADR-021 D.1, D.3, D.5, D.7 (slice M7.0): every operation name M7's slices build answers
+	unavailable, not unknownOperation, until its slice lands; the names the owner cut from 0.1
+	(D37, question 6) stay unknown."
+	ToolSession unavailableOperations doWithIndex: [ :op :i |
+		| reply |
+		reply := self replyTo: '{"id": ', i printString, ', "op": "', op, '", "args": {}}'.
+		self assert: (reply at: 'id') equals: i.
+		self assert: ((reply at: 'error') at: 'tag') equals: 'unavailable'.
+		self assert: (((reply at: 'error') at: 'text') includesSubstring: op) ].
+	#('diag.workers' 'lifecycle.actors' 'lifecycle.closeActor') do: [ :op |
+		| reply |
+		reply := self replyTo: '{"id": 1, "op": "', op, '", "args": {}}'.
+		self assert: ((reply at: 'error') at: 'tag') equals: 'unknownOperation' ]
+]
+
+{ #category : #tests }
 ToolSessionTest >> testStopWithoutAListenerIsUnavailable [
 	| reply |
 	reply := self replyTo: '{"id": 7, "op": "server.stop", "args": {}}'.

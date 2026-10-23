@@ -4520,3 +4520,20 @@ Follow-ups recorded in the notes, none needed for stage 6:
   `benches/RESULTS.md`).
 - The default window stays 16: WS-F4.3 measured it at least as fast as serial readiness for every
   body but under full conflict, where every candidate re-executes.
+
+## Amendment (ADR-021: Q.2's levers, `family_costs` in the baseline, A10.2's departures, 2026-10-23)
+
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+2026-10-23, D37) amends this record: Q.2's structural levers and WS-F4.3's bottlenecks are disposed
+of by ADR-021 E.4 (d) — three local, unobservable bottlenecks fixed in slice A11.2 (the pass trace's
+clock read at every unscripted checkpoint in parallel mode, the verdict filter's SipHash, the
+member's first chunk size), each kept when `family_costs` shows no row slower — and, since the owner
+set a target of M4 parity for 10 µs bodies inside one transaction (D37, question 3: at least 8× on
+15 workers, against the 1.78× Q.2 measured), the structural levers come into 0.1 in A11.2 after
+P1.2's measurements, and P1.3's baseline carries the target as a regression check; `family_costs`
+is M6's part of the §34.4 baseline (E.5), its G.5 program the "explicit scheduling overhead" rows
+outside a transaction and the "speculative bookkeeping" and "conflict recovery" rows inside;
+WS-A10.2's departures 1 and 7 are kept (I; D36), a measurement recorded if `family_costs` shows
+departure 1.
+
+*Declared in slice M7.0 (2026-10-23):* nothing changed here.

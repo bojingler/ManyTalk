@@ -45,7 +45,8 @@ Commands:
   serve [--image <image>] [--port <n>] [--assets-dir <dir>]
                                   serve the browser tools on 127.0.0.1 and print their URL
   pack                            build a parcel                              (from M10)
-  version                         print the version
+  version                         print the version and the image format, bytecode and runtime
+                                  layout versions this build expects (also --version, -V)
   help [command]                  print this text, or the help of one command
 
 Runtime options (before or after the command; ADR-011 A):
@@ -639,7 +640,15 @@ pub fn run(command: Command) -> ExitCode {
             }
         },
         Command::Version => {
-            println!("manytalk {}", env!("CARGO_PKG_VERSION"));
+            // ADR-021 G.2 (slice M7.0): the three format versions beside the release version,
+            // since a user who reports an image mismatch needs them.
+            println!(
+                "manytalk {} (image format {}, bytecode {}, runtime layout {})",
+                env!("CARGO_PKG_VERSION"),
+                mt_heap::FORMAT_VERSION,
+                mt_bytecode::BYTECODE_VERSION,
+                RUNTIME_LAYOUT_VERSION
+            );
             ExitCode::SUCCESS
         }
         Command::Build(args) => build(&args),

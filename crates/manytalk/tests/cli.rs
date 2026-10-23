@@ -79,12 +79,13 @@ fn build_inspect_verify_the_corpus() {
     assert!(out.contains("corpus hash:"), "{out}");
     assert!(out.contains("with sources"), "{out}");
     assert!(out.contains("boot:             done"), "{out}");
-    // Layout version 7 (ADR-019 A.2): TransactionFailure, AccessSuspended and SharedRegion.
+    // Layout version 7 (ADR-019 A.2): TransactionFailure, AccessSuspended and SharedRegion;
+    // version 8 (ADR-021 F.1, slice M7.0): the declarations record's `{ name. form }` pairs.
     assert!(
         out.contains("well-known classes: 76 of 76 present"),
         "{out}"
     );
-    assert!(out.contains("layout version:   7"), "{out}");
+    assert!(out.contains("layout version:   8"), "{out}");
     assert!(out.contains("segment 2 (heap)"), "{out}");
     assert!(out.contains("descriptors:      "), "{out}");
     assert!(out.contains("value domains:    next nominal id"), "{out}");
@@ -190,9 +191,17 @@ fn usage_and_unimplemented_commands() {
     let build_help = manytalk(&["help", "build"]);
     assert!(build_help.status.success());
     assert!(stdout(&build_help).contains("--no-sources"));
+    // ADR-021 G.2 (slice M7.0): the release version with the image format, bytecode and runtime
+    // layout versions beside it, from `version` and from `--version` alike.
     let version = manytalk(&["version"]);
     assert!(version.status.success());
-    assert!(stdout(&version).starts_with("manytalk "));
+    assert_eq!(
+        stdout(&version),
+        "manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 8)\n"
+    );
+    let flag = manytalk(&["--version"]);
+    assert!(flag.status.success());
+    assert_eq!(stdout(&flag), stdout(&version));
 
     let none = manytalk(&[]);
     assert_eq!(none.status.code(), Some(2));

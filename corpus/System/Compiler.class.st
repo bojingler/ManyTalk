@@ -9,8 +9,22 @@ it, the warnings evaluate: would have: a block literal sent to a boundary operat
 Task execute:, fork:, parallelCollect: and the other methods declaring <boundaryBlock:kind:>)
 that captures a var cell its plan does not snapshot, or self of an identity object — each a
 String naming the line, the column and the fix (slice A13); the web workspace shows them beside
-the result. The in-image compiler of a later milestone replaces the primitives behind the same
-messages."
+the result.
+
+Compiler compile: aString in: aBehavior classified: aSymbol (ADR-021 B.1, slice M7.0) is the
+method twin of evaluate:: it compiles the String as a method in the scope of aBehavior — a class
+or a metaclass, whose instance variables, class variables and globals the source may name — and
+answers the verified CompiledMethod with aSymbol (or nil) as its protocol and its source kept,
+installed nowhere: Behavior >> addSelector:withMethod: installs it (§28.3), which is how the
+browser's save (WS-E8.1) and PackageManager (WS-C8.1) change code. The method has exactly the
+layout manytalk build gives a method of the corpus (the same lowering, the image's own binding
+objects as literals); syntax, scope and policy errors signal CompilationError with the compiler's
+message, and inside a transaction the send is refused before effect with TransactionEffectError
+(code modification, §28.3). The primitive behind it, compilerCompile, is the Rust compiler
+(mt-compiler); slice WS-B6.3 switches this one method body to the in-image MethodCompiler once
+the bootstrap fixpoint holds (ADR-021 B.4), while evaluate: keeps the Rust path for doits (the
+owner's decision D37, question 13). modelFor:in:, the effect-free model of a method, arrives with
+Kernel-Compiler (WS-B6)."
 Class {
 	#name : #Compiler,
 	#superclass : #IdentityObject,
@@ -34,6 +48,17 @@ Compiler class >> evaluate: aString for: anObject [
 	"Compile aString as a doit with anObject as self, in the scope of its class."
 	<primitive: #compilerEvaluate>
 	^ CompilationError signal: 'cannot compile: ', aString
+]
+
+{ #category : #compiling }
+Compiler class >> compile: aString in: aBehavior classified: aSymbol [
+	"Compile aString as a method of aBehavior (a class or a metaclass), in its scope, and answer
+	the verified CompiledMethod with aSymbol (or nil) as its category and its source kept —
+	installed nowhere (Behavior >> addSelector:withMethod: installs it, §28.3; ADR-021 B.1).
+	Syntax, scope and policy errors signal CompilationError with the compiler's message; refused
+	before effect inside a transaction (code modification, §28.3)."
+	<primitive: #compilerCompile>
+	^ CompilationError signal: 'cannot compile: ', aString printString
 ]
 
 { #category : #checking }

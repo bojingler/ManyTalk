@@ -1281,7 +1281,10 @@ plain loads and need no versioned-cell protocol; a `var` class variable (`'var A
 shared versioned cell. The sealed state is an H1 tag: a sealed binding is tag 1, which the access
 barrier already refuses to write (`ImmutableError`), and a class side is sealed when its
 metaclass's declarations record is, which the class-side store path checks before the ADR-011 E.3
-validation. Every rebinding is code modification (§28.3): `Smalltalk at:put:` today (it advances
+validation; since runtime layout version 8 (slice M7.0, ADR-021 F.1) that record holds `{ name.
+form }` pairs — every form `#var` until WS-B7.1 lowers `local`, `dynamic` and `once` — and a
+class-side variable is a cell exactly when a pair names it `var`. Every rebinding is code
+modification (§28.3): `Smalltalk at:put:` today (it advances
 the code-modification epoch and is refused inside a transaction), class redefinition and
 re-initialisation after a change with M7. Mutable system state lives behind services, which are
 actors from M3 (`Transcript` and `SystemChangeNotifier` since WS-E4, later `PackageManager`),
@@ -1331,6 +1334,21 @@ decisions it makes by rule; the class-side forms of §4.9.1 (runtime layout vers
 staged-conformance statement; packaging and the release gate. Where this document and ADR-021
 differ, ADR-021 is the newer proposal; it is folded in here as its slices land. The owner decided
 its sixteen questions the same day (roadmap decision D37).
+
+*Slice M7.0 (2026-10-23)* put ADR-021's vocabulary in the tree, with nothing that behaves
+differently: the workspace is version 0.1.0 and `manytalk version` prints the image format,
+bytecode and runtime layout versions beside it (G.2); runtime layout version 8, the metaclass's
+declarations record as `{ name. form }` pairs, every entry `{ name. #var }` (F.1; `mt-core`'s
+constant and shape, `mt-boot`'s lowering, `mt-interp`'s class-side store and `bindingsSeal` paths
+reading the pair); the sixteen placeholder primitives of B.2, C.3, D.3, E.1 and E.4 (h) registered as
+always-failing rows for WS-B6 and WS-A11 (`corpus/PRIMITIVES.md` marks them); the one built
+primitive, `compilerCompile` — `Compiler compile: aString in: aBehavior classified: aSymbol`, the
+method twin of `compilerEvaluate` over `mt_boot::compile_method_into_image`, which compiles a method
+in a class's scope through the boot's own lowering and installs nothing, equal slot by slot to what
+`build` installed (`crates/manytalk/tests/compile.rs`) — so that the browser's save (WS-E8.1) starts
+from here; `SystemChange`'s six new kinds (C.7), published by nothing yet; and `ToolSession`'s
+eighteen new operation names answering `unavailable` until their slices (D.1, D.3, D.5, D.7;
+`diag.workers` and `lifecycle.actors` cut, D37). Round 1 builds the rest (ADR-021 K).
 
 The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols
 adopt shared storage, values, safe callables, structured concurrency, actors and transactions as the

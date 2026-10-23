@@ -4157,3 +4157,21 @@ where it carried whatever an earlier export had armed. `descriptive` takes the o
 `Export::Exhausted`, F.6's path, instead of a retry. **L.1**'s refusal of `outer` and `pass` below
 the boundary applies at the innermost open abort boundary, an `atomicNested:` layer's included
 (ADR-020 G.4; §20.14).
+
+## Amendment (ADR-021: D.9 in the baseline, K.1 as the `WriteOnce` facility, K.2, inlining, 2026-10-23)
+
+ADR-021 (M7, the first outcome, Proposed; its sixteen questions decided by the owner on
+2026-10-23, D37) amends this record: D.9's measurements are taken over by the §34.4 baseline
+(ADR-021 E.1: `tx_costs`, `tm_costs` and `commit_clock` rerun as M5's part beside `family_costs`,
+`sched_costs` and `gc_costs`, under E.2's method; D34); K.1's rules for `once` bindings are realised
+by the **`WriteOnce` facility** (ADR-021 F.1; D37 question 4) rather than by the binding itself —
+the unbound marker a private region-0 object, the rule evaluated in the reading process inside the
+attempt when there is one, one compare-and-swap, a first store inside a transaction published with
+the transaction — while K.1's untracked acquire load of a bound binding is deferred as an
+optimisation (`writeOnceValue`), a bound read costing one shared read; K.2's `SharedCache` is built
+as F.2 (WS-C8.1) with the deferred fill; the inlining question of the Evidence ("Inlining", D34) is
+decided by E.4 (c)'s rule — `#[inline]` on the heap accessors against thin LTO, the release profile
+written out in `Cargo.toml` (P1.2; D37 question 5).
+
+*Declared in slice M7.0 (2026-10-23):* nothing of the protocol changed; `collectionStats` and
+`tagBudget` are always-failing placeholders (`corpus/PRIMITIVES.md`), built by WS-A11.1.
