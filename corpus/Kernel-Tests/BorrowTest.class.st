@@ -165,3 +165,48 @@ BorrowTest >> testLeaseHandlesAreMadeByAcceptanceOnly [
 	self should: [ BorrowLease new ] raise: Error.
 	self should: [ AllocationLease new ] raise: Error
 ]
+
+{ #category : #tests }
+BorrowTest >> testTenThousandRangeRegistrationsAreQuick [
+	"ADR-021 E.4 (e), slice WS-A11.1: registering a range costs O(log n) over the region's sorted
+	index of valid ranges — M4 walked every registration of the region (3.5 s for 2 000 and over
+	80 s for 10 000 registrations) —, so 10 000 registrations of one object in one region take
+	well under this generous bound, the collections' pauses apart (RuntimeDiagnostics collections,
+	E.1: a GC-stress run collects inside the loop), and §4.13.4's disjointness test still refuses
+	an overlap."
+	| region array started pausesBefore elapsed |
+	region := OwnedRegion create.
+	array := region allocateDuring: [ Array new: 10000 ].
+	started := SystemClock monotonicMillis.
+	pausesBefore := RuntimeDiagnostics collections at: 2.
+	1 to: 10000 do: [ :i | region registerRangeOf: array from: i length: 1 ].
+	elapsed := SystemClock monotonicMillis - started - (RuntimeDiagnostics collections at: 2) + pausesBefore.
+	self assert: 10000 equals: region registeredFootprints size.
+	self assert: elapsed < 2000 description: '10 000 range registrations took ' , elapsed printString , ' ms'.
+	self should: [ region registerRangeOf: array from: 5000 length: 2 ] raise: InvalidFootprint.
+	self should: [ region registerRangeOf: array from: 1 length: 10000 ] raise: InvalidFootprint.
+	self assert: 10000 equals: region registeredFootprints size
+]
+
+{ #category : #tests }
+BorrowTest >> testLeaseDiagnosticsNameTheLeasesRegionByKindAndDiagnosticId [
+	"ADR-021 D.7, slice WS-A11.1: a lease record names its region's kind and diagnostic id — the
+	number RegionDescriptor >> regionId answers, never an address — in its eighth and ninth
+	elements; a child's read-only borrow of a range of this process's region is a lease over a
+	#process region."
+	| region array footprint rows mine |
+	region := OwnedRegion create.
+	array := region allocateDuring: [ Array new: 4 ].
+	footprint := region registerRangeOf: array from: 1 length: 2.
+	rows := TaskScope run: [ :scope | | result |
+		result := scope fork: [ RuntimeDiagnostics leases ] under: (BorrowRequest readOnly: footprint).
+		scope join.
+		result value ].
+	mine := rows select: [ :each | (each at: 9) = region descriptor regionId ].
+	self assert: 1 equals: mine size.
+	self assert: 9 equals: mine first size.
+	self assert: #readOnly equals: (mine first at: 1).
+	self assert: #range equals: (mine first at: 6).
+	self assert: #process equals: (mine first at: 8).
+	self assert: (mine first at: 9) isInteger
+]

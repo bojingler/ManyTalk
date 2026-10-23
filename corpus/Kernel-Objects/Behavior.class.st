@@ -7,7 +7,15 @@ transaction, and an attempt to install =, ==, hash or identityHash on a value cl
 change a layout that existing values depend on, is rejected with ProtectedSemanticsError before
 effect. The primitives are primAddSelector:withMethod: and primRemoveSelector:; the public
 selectors are System's extensions, which announce every change that succeeded to
-SystemChangeNotifier (ADR-014 §5, ADR-017 J)."
+SystemChangeNotifier (ADR-014 §5, ADR-017 J). A class of any kind is defined at run time by
+Behavior primDefine: aClassDefinition (ADR-021 C.3, C.8; slice WS-A11.1): an Array of key -> value
+pairs with the keys of the Tonel header, validated completely before effect, answering the class
+unbound and unsealed — its class-side initialize stores into the fresh bindings, Class >>
+privateSealDefined seals them and Class >> primBind publishes the subclasses links and the name
+last, so Smalltalk allClasses lists the class only then; the forms' facilities (ProcessLocal,
+DynamicBinding) are allocated into the image-shared region by the primitive itself (the owner's
+decision D37, question 16). methodDictionary and subclasses answer copies of one published version
+(ADR-021 L.12): a snapshot taken while another process installs or defines is consistent."
 Class {
 	#name : #Behavior,
 	#superclass : #IdentityObject,

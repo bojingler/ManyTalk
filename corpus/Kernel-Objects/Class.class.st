@@ -11,7 +11,19 @@ transaction, part of the transaction's coherent view inside one — a class vari
 carries its own version word, a class-side instance variable's slot one of the session's stripes
 (ADR-019 D.1, D.2). A compound update — a read and a store, or several variables kept consistent
 with each other — is atomic only inside a transaction, which publishes its writes together or
-none and retries when another writer intervened: 'Transaction atomic: [Hits := Hits + 1]'."
+none and retries when another writer intervened: 'Transaction atomic: [Hits := Hits + 1]'.
+
+A class defined at run time (ADR-021 C.3, C.5; slice WS-A11.1) goes through Behavior primDefine:,
+which answers it unbound and unsealed; its class-side initialize may bind the class variables;
+privateSealDefined seals them (classSeal, the mechanism of bootstrapSeal); primBind (classBind)
+links it into its superclass's subclasses and binds — or, for a new version, rebinds — its name
+in Smalltalk in one publication under the world stop, the last step. primUpdate: (classUpdate)
+applies the ordinary header changes in place — the comment, the category, the package, class
+variables added with their forms and initial values — and nothing else: a layout change, a value
+class's fields or key, the superclass or the kind are a new version, whose old class stays
+reachable, retired and unbound (§28.6.6). classVariableBindingAt: answers the binding object of a
+class variable the class or a superclass declares, the literal a compiled method holds. An
+existing class is never unsealed. WS-C8.2's PackageManager runs the sequence for the tools."
 Class {
 	#name : #Class,
 	#superclass : #ClassDescription,

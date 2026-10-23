@@ -74,7 +74,15 @@ tree under their parents' attempts. Counts and pids only, never contents, locati
 family is read under its own lock or from its atomics. Here and in processes a process's String name
 is answered as a copy: a name set inside an attempt or a member lives in its provisional storage. No
 lifecycle operation shows a member or a transaction-local grant (section 4.16.7; the web tools'
-diag.attempts and diag.grants show them as diagnostics)."
+diag.attempts and diag.grants show them as diagnostics).
+
+M7 (ADR-021 D.3, D.7, E.1, E.4 h; slice WS-A11.1): ownerOf: answers an object's owning domain as
+{ domain. pid. actor. referenceFree } — #process, #actor, #shared, #image, #value, #runtime,
+#readOnly, #escrow, #discarded or #retired, never a tag, an address or a worker (the inspector's
+diag.owner); collections the collector's counters { count. totalMillis. maxMillis. lastLiveWords.
+lastRootsVisited }; tagBudget the tag budget { issued. retired. credits. remaining }, counting
+only; and each record of leases goes on { ... regionKind. regionId }, the lease's region by its
+domain's kind and its diagnostic id (RegionDescriptor >> regionId), nil for shared storage."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -212,13 +220,19 @@ RuntimeDiagnostics class >> checkpointTrace [
 { #category : #structured }
 RuntimeDiagnostics class >> leases [
 	"Diagnostics of the live leases (spec §31, §4.16.7; ADR-018 K): an Array of read-only
-	records { kind. class. state. holderPid. depth. coverage. transaction }, one per live lease —
+	records { kind. class. state. holderPid. depth. coverage. transaction. regionKind. regionId },
+	one per live lease —
 	kind #exclusive, #readOnly or #allocation; class #ordinary, or #transactionLocal for a grant of
 	a plan admitted inside a transaction (ADR-020 I.8); state #active, #returning or #returned (a
 	sequential lending's record between grants); depth the lease's distance from the root of its
 	lease tree; coverage #subtree, #range, #union, #fresh, #sharedStorage, or #none without a live
 	grant; transaction the age of a transaction-local lease's transaction (the id of its first
-	attempt), nil for an ordinary one. Counts, pids and ids only, never contents or another
+	attempt), nil for an ordinary one; regionKind and regionId (ADR-021 D.7, slice WS-A11.1) the
+	lease's region — a borrow's footprint's, an allocation lease's destination — by its domain's
+	kind (#process, #actor, #shared, #image for region 0, #escrow, #discarded, #runtime, or
+	#retired once it is gone) and its diagnostic id, the number RegionDescriptor >> regionId
+	answers, both nil for a borrow of shared storage, which has no region. Counts, pids and ids
+	only, never contents, addresses or another
 	process's storage; being diagnostics, it reports grants of every class (§4.16.7), which the
 	ordinary inspection (OwnedRegion >> grants, SharedRegion >> grants) never does. A structured
 	child's default allocation lease has no lease record and is not listed (ADR-018 A9.1)."

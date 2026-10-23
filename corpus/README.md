@@ -123,7 +123,8 @@ into an image and `manytalk verify` proves the image matches them.
   name is documented in `PRIMITIVES.md`, which the test `crates/mt-syntax/tests/corpus_syntax.rs`
   cross-checks together with the syntax of every method. A row marked **Placeholder** (slice
   M7.0, ADR-021) is registered as the always-failing primitive and has no corpus method yet: the
-  stream that builds it adds the method and removes the mark.
+  stream that builds it adds the method and removes the mark (slice WS-A11.1 built the ten system
+  rows; the six compiled-code rows are WS-B6.2's).
 - Conformance tests are SUnit `test*` methods carrying `<conforms: 'F-34.3-047'>` pragmas
   (docs/conformance.md).
 - The corpus is not an import of a standard library (ADR-009 Decision 3): class concepts are

@@ -116,7 +116,18 @@ read x, are held while the pair moves and re-execute before they could see x + y
 families of four members checking the sum against two writers, unscripted, for the soak).
 Slice M7.0 adds CompilerTest: Compiler compile:in:classified: (ADR-021 B.1) answers a method
 installed nowhere, compiles class-side methods in the metaclass's scope, signals
-CompilationError and is refused inside a transaction.
+CompilationError and is refused inside a transaction. Slice WS-A11.1 adds ClassDefinitionTest
+(ADR-021 C.3, C.5, C.8: Behavior primDefine: for an identity, a value and an abstract value
+class, the class-side initialize storing into unsealed bindings, privateSealDefined, primBind
+last, the refusals before effect — Object and a privileged-domain superclass, a bound name, inside a
+transaction —, the forms' facilities allocated into region 0, a hand-written initialize under
+ADR-011 E.3, an abandoned definition, primRemoveKey:, classVariableBindingAt:, primUpdate:, a new
+version rebinding the name), BehaviorSnapshotTest (L.12: methodDictionary and subclasses read one
+published version while a writer installs, removes, defines and binds — a parallel consistency
+test the soak takes), InspectorPrimitivesTest (D.3, E.1, E.4 h: objectId lazy and stable across a
+collection and refused on a value, ownerOf: naming a domain, collections and tagBudget counting)
+and, to BorrowTest, the 10 000-registration bound of E.4 (e) and the lease record's region kind
+and id of D.7.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

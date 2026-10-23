@@ -1203,16 +1203,11 @@ mod tests {
         assert!(registry.is_implemented("checkpointReach"));
         assert!(!registry.is_implemented("handlerMarker"));
         assert!(!registry.is_implemented("nope"));
-        // ADR-021's rows (slice M7.0): the one built, and the placeholders of B.2, C.3, D.3,
-        // E.1 and E.4 (h), registered so that a method declaring one compiles and falls through.
-        assert!(registry.is_implemented("compilerCompile"));
-        for placeholder in [
-            "compiledMethodAssemble",
-            "methodBytecodes",
-            "methodLiterals",
-            "methodHeader",
-            "methodTemps",
-            "methodDisassemble",
+        // ADR-021's rows: slice M7.0's `compilerCompile`, slice WS-A11.1's ten system rows
+        // (C.3, D.3, E.1, E.4 h) built, and the placeholders of B.2 registered so that a method
+        // declaring one compiles and falls through until WS-B6.2 builds them.
+        for built in [
+            "compilerCompile",
             "globalBinding",
             "globalRemove",
             "classDefine",
@@ -1223,6 +1218,19 @@ mod tests {
             "ownerOf",
             "collectionStats",
             "tagBudget",
+        ] {
+            assert!(
+                registry.is_implemented(built),
+                "{built} is built (slice A11.1)"
+            );
+        }
+        for placeholder in [
+            "compiledMethodAssemble",
+            "methodBytecodes",
+            "methodLiterals",
+            "methodHeader",
+            "methodTemps",
+            "methodDisassemble",
         ] {
             assert!(
                 registry.lookup(placeholder.as_bytes()).is_some(),

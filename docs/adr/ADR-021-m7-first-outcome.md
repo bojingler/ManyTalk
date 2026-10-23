@@ -2395,3 +2395,195 @@ failed as J.1 intends (the version line matches, `CHANGELOG.md has no ## [0.1.0]
   (ADR-016's amendment) lets D7 add the header leg to `R-21.1-05`'s test.
 - *A11*: a primitive answering the binary's version and format versions would let the record compute
   `version` (departure 2); not needed for 0.1.
+
+## Implementation notes of slice A11.1 (WS-A11, round 1, 2026-10-24)
+
+Slice WS-A11.1 (K "WS-A11"; C.3, C.8, E.4 (e), L.12, D.3, D.7, E.1, E.4 (h)) on main 86f2c41, with
+main 270a85f (slice C8.0) and 66cce20 (slice D7.1) merged before its final verification. What
+landed, and where:
+
+- **The registration fix (E.4 e), `mt-authority`.** `AuthorityTables` keeps a sorted index of each
+  region's **valid range registrations** — `ranges: IdMap<BTreeMap<(identity hash of the target,
+  first slot, footprint id), length>>` (`tables.rs`) —, filled by `add_footprint`, emptied by
+  `invalidate`, `free_footprint`, `unregister` and `retire_region` (`unindex_range`).
+  `range_conflict(region, hash, first, len, same_object)` answers §4.13.4's disjointness test in
+  O(log n): the two neighbours of `(hash, first)` are read, the walk goes on only past collisions
+  (two live objects may share an identity hash, so every candidate is confirmed by the caller
+  against its descriptor's target before it counts), overlap being `RegionControl >>
+  registerRangeOf:from:length:`'s rule `a < b + lb && b < a + la` (a zero-length range strictly
+  inside another overlaps it). `ranges_of_object` serves `basicResize:`'s invalidation. The shared
+  tables (`shared_tables.rs`) wrap both under the read lock. `mt-interp/src/primitives/ownership.rs`:
+  `overlaps_registration` calls `range_conflict` with the target's identity hash, confirming a
+  candidate through `registration_with_id` — a binary search over the control's registration list,
+  whose footprint ids increase in registration order —, and `basic_resize` invalidates the receiver's
+  ranges past the new size through `ranges_of_object`. `family_costs`' `parks` section measures
+  10 000 members again (the size M4's cost had held at 2 000; the rows of `RESULTS.md` measured before
+  this slice are of 2 000 members). Numbers: @@REGISTRATION_NUMBERS@@.
+- **The class-definition primitives (C.3, C.8), `mt-boot` and `mt-interp`.** `mt_boot::define_class`
+  (`live.rs`) generalises `define_value_class`, which now builds a `RuntimeClassSpec` with `seal:
+  true` and calls it: the whole definition is validated before anything is created (the superclass's
+  kind against the class's, no privileged domain, the shape, distinct non-shadowing instance
+  variables or fields and class-side variables with known forms, an abstract value class without
+  fields, the escape schema under the boot plan's rules — `plan::escape_schema_problems`, extracted
+  from the planner so both apply the same rules — on an `Exception` subclass only, the export
+  projection under ADR-016's), then the two class-table records, the metaclass and the class object
+  with their sixteen slots (`Tag::RUNTIME`; CLASS_VARIABLES one fresh unsealed `IMAGE_SHARED_TAG`
+  binding `[KEY, nil, Unlocked(0)]` per class variable; the metaclass's declarations record with one
+  read-only `{ name. form }` pair per declaration with a form; SUBCLASSES an empty Array), the
+  `ValueDescriptor` through `Values::declare_value_class` for a value class (a fresh nominal domain),
+  the `ExceptionEscapeSchema` instance exactly as the boot lowers a header's (`lower_escape_schema`)
+  or `nil` as the DESCRIPTOR, the `ExportProjection`, and the seal only when `seal` says so. The
+  `classDefine` primitive (`system.rs`) parses its argument (`parse_definition`: the shape below),
+  refuses `Object` as the superclass (§1, F.7), a superclass of a privileged domain (§1.8), a name
+  bound to anything but a class, an unknown key, `#domain`, the `once` form (below), checks every
+  facility rule with `shared_store_check` (ADR-011 E.3), authorizes the reads of the argument's graph
+  skipping class objects (`authorize_definition_reads`: a `#superclass` entry may be the class
+  object, runtime-protected metadata the walk would otherwise refuse), calls `Host::define_class`
+  (`manytalk`'s host translates the spec's vocabulary into the Tonel reader's), publishes the two
+  class-table entries under the world stop with the table grown first outside it
+  (`publish_class_table_entries`), allocates the forms' facilities into region 0 and stores them
+  (`install_facility`), advances the epoch and answers the class unbound and unsealed. `classSeal`
+  re-uses `seal_class_side` under the stop for a class that is neither bound to its name nor
+  listed by its superclass (`is_published`); `classBind` prepares the longer SUBCLASSES Arrays and
+  the binding outside the stop (as `globalAtPut` does), re-reads under it, redoes a stale
+  preparation, links the class and its metaclass, binds or rebinds the name (the binding sealed)
+  and advances the epoch in one publication; `classUpdate` parses `{ #comment. #category. #package.
+  #classVars }`, validates the added names against the chain and the values with
+  `shared_store_check`, creates the bindings sealed unless `var` with their values or region-0
+  facilities, and installs the longer CLASS_VARIABLES Array and declarations record under the stop
+  (the record's sealed state kept), the comment, the category and the package with it;
+  `globalBinding` answers the binding of a global (the receiver `Smalltalk`) or of a class variable
+  along the receiver class's chain; `globalRemove` shifts the globals table's entries down under the
+  stop and leaves the binding object alone. `LiveBindings` (`live.rs`) gained a compile scope: a
+  class variable is resolved along the scope's superclass chain **by object** before the global name
+  is tried, since a class under definition is unbound and a new version shares its name with the
+  class it replaces — `compile_method_into_image` and `compile_doit_into_image` pass the owner. The
+  corpus façades: `Behavior class >> primDefine:`, `Class >> primBind`, `privateSealDefined`,
+  `primUpdate:`, `classVariableBindingAt:`, `SystemDictionary >> bindingAt:`, `primRemoveKey:`
+  (`Kernel-Objects`, `System`), each a thin method with the fallback the row names.
+- **The snapshot primitives (L.12), `mt-interp` and `mt-process`.** `behavior_method_dictionary`
+  copies the published selectors and methods pairwise into one runtime Array before its first send
+  (`snapshot_method_dictionary`: sized from the dictionary, re-read after the allocation — a GC
+  point, where an installer's world stop may have run — until the dictionary, its arrays and its
+  size are the ones the copy was sized for, then copied in one stretch without a safepoint), and the
+  continuation `NativeKind::BuildDictionary` carries `snapshot` and `count` and reads the copy only
+  (`unwind.rs`, `frame.rs`: the frame traces the snapshot). `behavior_subclasses` was already
+  taking the Array's reference once, before its allocation, which suffices because every publisher
+  installs a fresh Array under the stop and never writes one in place; its documentation says so.
+- **The inspectors' primitives (D.3, D.7).** `object_id` calls `Heap::object_id` (ADR-001's lazy
+  side table) and fails into the body for a value before any reservation; `owner_of` answers `{
+  domain. pid. actor. referenceFree }` from the object's branch and tag and the region's `Domain`
+  (the actor's reference hash read under the ledger's lock after the tables' is released). The
+  lease record already carried its region id (`LeaseRecord::destination`: the footprint's region
+  for a borrow, `u32::MAX` for shared storage), so D.7's "the lease record gains the region id" is
+  a documentation change in `mt-ledger`; `leasesSnapshot` appends `regionKind` and `regionId` to
+  every record — the region's domain kind (`#image` for region 0, `#retired` once it is gone) and
+  `RegionId.0`, the number `RegionDescriptor >> regionId` answers and `lifecycle.regions` shows as
+  `id` —, which `ToolSession`'s generic record reader passes on as `field8` and `field9` until
+  WS-E8.4 names them (`docs/web-tools.md` says so at `diag.grants`).
+- **The baseline's counters (E.1, E.4 h), `mt-heap` and `mt-authority`.** `GcStats` gained
+  `max_pause`, `last_live_words` and `last_roots` (the root slots visited: the two fixed roots, the
+  class table, the leader's holders and the lent roots, counted as `collect` visits them);
+  `collection_stats` answers `{ count. totalMillis. maxMillis. lastLiveWords. lastRootsVisited }`
+  with the pauses as Floats of milliseconds; `tag_budget` answers `{ issued. retired. credits.
+  remaining }` from `TagBudget` and `subdivision_count` (`retired` is derived: the issued tags beyond
+  the live subdivisions).
+- **The corpus.** `RuntimeDiagnostics ownerOf:`, `collections`, `tagBudget`; `IdentityObject >>
+  objectId`; the façades above; `ClassDefinitionTest` (13 tests: an identity, a value and an
+  abstract value class defined, initialised, sealed and bound last; `Object` and a privileged-domain
+  superclass refused before effect with the shape errors; the `local` and `dynamic` facilities in
+  region 0, `once` and a non-shareable rule refused; a hand-written `initialize` under E.3; an
+  abandoned definition; everything refused inside a transaction; `primRemoveKey:`;
+  `classVariableBindingAt:`; `primUpdate:`; `primBind`'s preconditions; a new version),
+  `BehaviorSnapshotTest` (2: a writer churning methods, or defining subclasses, against three
+  readers), `InspectorPrimitivesTest` (4: `objectId`, `ownerOf:`, `collections`, `tagBudget`), two
+  tests in `BorrowTest` (10 000 registrations under a generous bound with the collections' pauses
+  subtracted; the lease record's region fields), `ObjectBranchesTest`'s second leg completed
+  (`R-1-01` flipped to `passing` by the run under both executors), `crates/manytalk/tests/
+  object_id.rs` (the ID across a save and a restore). The ten `PRIMITIVES.md` rows completed from
+  their placeholders, the snapshot and `leasesSnapshot` rows updated; the class comments of
+  `Behavior`, `Class`, `SystemDictionary`, `IdentityObject` and `RuntimeDiagnostics`; the package
+  comments of `Kernel-Tests` and `Conformance-Execution`.
+
+**The argument shapes** (`corpus/PRIMITIVES.md` has them in full). `classDefine` takes an Array of
+`key -> value` Associations or `{ key. value }` pairs with the Tonel header's keys: `#name`,
+`#superclass` (a class or its Symbol), `#kind` (`#identity` default, `#value`, `#abstract`), `#type`
+(`#pointers`/`#normal`, `#variable`, `#variableByte`/`#bytes`, `#variableWord`/`#words`), `#instVars`
+or `#fields` (Arrays of Symbols), `#equalityKey`, `#constraints` (pairs), `#classVars` and
+`#classInstVars` (each a name, `'form name'`, `{ name. form }` or `{ name. form. rule }` with the
+form `#var #local #dynamic #once`, `#constant` or `nil` and the rule the facility's **literal
+value**), `#category`, `#package`, `#comment`, `#escapeSchema` (`{ #tag. #delivery. #fields.
+#omitting. #causalLimit }` pairs), `#exportProjection` (`{ #fields. #limits }` pairs); `nil` is
+"absent", `#domain` other than `nil` and every other key are refused. `classUpdate` takes the same
+pairs restricted to `#comment`, `#category`, `#package` and `#classVars` (a third element is the
+binding's initial value or the facility's rule). `classSeal` and `classBind` take the receiver;
+`globalBinding` and `globalRemove` a Symbol.
+
+**Decided conservatively, where C.3, C.8, E.4 (e), D.3 and D.7 left room or disagreed with the
+code:**
+
+1. *The name rule (C.3 against C.5).* C.3 says the name is "a Symbol not bound in `Smalltalk`";
+   C.5 defines the new version while the old class holds the name and rebinds through `classBind`
+   last. Built as: a name bound to a **class** is admitted (`ClassDefinitionTest >>
+   testANewVersionRebindsTheNameAndRetiresTheOldClass`), a name bound to anything else is refused;
+   `classBind` refuses a name bound to a non-class too.
+2. *A class-side instance variable added in place (C.3's `classUpdate`).* Refused: the class object's
+   layout cannot grow in place without a new class object, and a hand-rolled relayout would be a
+   new version by another name (C.5). `classUpdate` adds class variables only; `#classInstVars` and
+   every other key signal `InvalidDeclaration` before effect.
+3. *The forms' rules (C.8, F.1).* The rule in the argument is the literal value the facility is built
+   from (`ProcessLocal default: rule`, `DynamicBinding default: rule`) and must be admissible for
+   repeated sharing — a block (`fresh:`) or an owned object is `BoundaryViolation` before effect:
+   the asymmetry C.8 states, now at the primitive. A rule on a constant or `var` binding is refused
+   in a definition (those are bound by the class-side `initialize`) and accepted in an update as the
+   new binding's initial value (C.3's "optional re-initialisation").
+4. *`once` (C.8's seam).* Refused before effect with a message naming WS-C8.1's `WriteOnce`
+   (`declarations_of`, `install_facility`'s `BindingForm::Once` arm): when the facility exists, the
+   arm allocates `WriteOnce rule: rule` into region 0 like the other two.
+5. *`classSeal` and `classBind`'s preconditions.* `classSeal` is idempotent and refuses a published
+   class (bound to its name or linked); `classBind` refuses an unsealed class side (ADR-014 §1:
+   every published class side is sealed) and a class already linked.
+6. *`ownerOf`'s vocabulary (D.3).* D.3 names five domains; the record also answers `#runtime`
+   (classes, methods), `#readOnly` (a literal Array, a descriptor), `#escrow`, `#discarded` and
+   `#retired`, each a domain of the object and still never a tag, an address or a worker.
+7. *D.7.* The lease record needed no new field (`destination` holds the region id); the diagnostics'
+   record grew by two elements at its end so that every existing index keeps its meaning.
+8. *`collections`' names.* E.1's `{ count. totalMillis. maxMillis. lastLiveWords. lastRootsVisited }`
+   (the brief's paraphrase named them differently); the pauses are Floats, since a pause is a
+   fraction of a millisecond.
+9. *The argument's authorization.* A definition's graph is authorized with the process's authority
+   skipping class objects (their identity is all the primitive reads); the generic
+   `authorize_reads` would refuse a class object as `#superclass`.
+10. *The corpus test's bound (E.4 e).* 2 000 ms for 10 000 registrations with the collections'
+    pauses subtracted (E.1's counters), so that the GC-stress runs, which collect inside the loop,
+    measure the registrations and not the collector.
+
+**Verification** @@VERIFICATION@@
+
+**For C8.2, E8.3, B6.2 and A11.2:**
+
+- *WS-C8.2 (`PackageManager`'s class definition, the classifier, new versions):* build the
+  `classDefine` argument from B6.1's `ClassDefinition` value as pairs — `instanceVariables` →
+  `#instVars` (identity) or `fields` → `#fields` (value), `classVariables`/`classInstanceVariables`
+  → `{ name. form. rule }` with `VariableDeclaration`'s `rule` **evaluated to its literal value
+  first** (`Compiler evaluate: rule for: aClass`; a block rule cannot be stored at run time, E.3),
+  `type` in the reader's spellings (accepted as listed above), `extra` keys dropped (an unknown key
+  is refused; `#package` is a key of its own). The sequence is C.3's: `primDefine:` → the methods
+  through `addSelector:withMethod:` → the class-side `initialize` → `privateSealDefined` → `primBind`
+  → `#classDefined`; a new version defines under the bound name and `primBind` rebinds. `primUpdate:`
+  takes `{ #comment. #category. #package. #classVars }` and nothing else — the classifier's
+  "ordinary" set minus a class-side instance variable, which it must classify as a new version.
+  `primRemoveKey:` is `removeKey:`'s primitive; the announcement is yours.
+- *WS-E8.3 (the inspector):* `inspect.id` is `anObject objectId` (an `IdentityObject` only: a value
+  answers `doesNotUnderstand:`, which the operation turns into `refused`); `diag.owner` is
+  `RuntimeDiagnostics ownerOf:`, whose record is `{ domain. pid. actor. referenceFree }` with the
+  vocabulary of note 6; `diag.grants`' records carry `regionKind` and `regionId` at indices 8 and 9
+  (`ToolSession >> leaseRecordNames` may name them).
+- *WS-B6.2 (`compiledMethodAssemble`):* `globalBinding` answers the binding objects the literal frame
+  needs, by global name and by class variable along a class's chain; `LiveBindings { scope }`
+  resolves a class variable of an unbound class by object, which the assembly needs for a method of
+  a class under definition.
+- *WS-A11.2:* the range index is where E.4 (f)'s worker-local batches would meet the tables'
+  write lock (`add_footprint` under it); `tagBudget` and `collections` are the counters P1.1's
+  horizon and `gc_costs` read; `GcStats::last_roots` counts root slots, not the peak-following roots
+  of E.4 (g), which stay to be measured.

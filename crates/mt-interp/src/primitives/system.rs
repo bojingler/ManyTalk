@@ -1152,17 +1152,16 @@ fn declaration_of(
     Ok((name, form, rule))
 }
 
-/// The declarations of `#classVars` or `#classInstVars`, with the facilities the forms need:
-/// `once` is refused until its facility exists (WS-C8.1's `WriteOnce`; the seam of ADR-021 C.8),
-/// and a rule on a constant or `var` binding is refused in a definition (those are bound by the
-/// class-side `initialize`).
+/// The declarations of a definition's `#classVars` or `#classInstVars`, with the facilities the
+/// forms need: `once` is refused until its facility exists (WS-C8.1's `WriteOnce`; the seam of
+/// ADR-021 C.8), and a rule on a constant or `var` binding is refused in a definition (those are
+/// bound by the class-side `initialize`; an update gives an added binding its value, `parse_update`).
 fn declarations_of(
     interp: &Interpreter,
     heap: &Heap,
     oop: Oop,
     what: &str,
     target: impl Fn(&str, usize) -> FacilityTarget,
-    rules_for_constants: bool,
 ) -> Result<(Vec<ClassSideBinding>, Vec<Facility>), String> {
     let mut declared = Vec::new();
     let mut facilities = Vec::new();
@@ -1172,34 +1171,30 @@ fn declarations_of(
     for (i, entry) in elements(interp, heap, oop, what)?.into_iter().enumerate() {
         let (name, form, rule) = declaration_of(interp, heap, entry, what)?;
         match form {
-            BindingForm::Once => {
-                return Err(format!(
-                    "{what}: the once form of {name} needs the WriteOnce facility of Kernel-Shared (WS-C8.1), which this image does not define yet; declare it local, dynamic, var or as a constant"
-                ));
-            }
+            BindingForm::Once => return Err(once_refused(what, &name)),
             BindingForm::Local | BindingForm::Dynamic => facilities.push(Facility {
                 target: target(&name, i),
                 form,
                 rule,
             }),
             BindingForm::Constant | BindingForm::Var if rule != interp.nil => {
-                if rules_for_constants {
-                    facilities.push(Facility {
-                        target: target(&name, i),
-                        form,
-                        rule,
-                    });
-                } else {
-                    return Err(format!(
-                        "{what}: {name} is bound by the class-side initialize, not by a rule in the definition"
-                    ));
-                }
+                return Err(format!(
+                    "{what}: {name} is bound by the class-side initialize, not by a rule in the definition"
+                ));
             }
             BindingForm::Constant | BindingForm::Var => {}
         }
         declared.push(ClassSideBinding { name, form });
     }
     Ok((declared, facilities))
+}
+
+/// The refusal of the `once` form until WS-C8.1's `WriteOnce` exists (ADR-021 C.8's seam): when
+/// it does, `facility_object` gains a `WriteOnce rule: rule` arm and this refusal goes.
+fn once_refused(what: &str, name: &str) -> String {
+    format!(
+        "{what}: the once form of {name} needs the WriteOnce facility of Kernel-Shared (WS-C8.1), which this image does not define yet; declare it local, dynamic, var or as a constant"
+    )
 }
 
 /// A literal reconstruction default of an escape schema's omission.
@@ -1427,26 +1422,18 @@ fn parse_definition(
             }
             "constraints" => spec.constraints = symbol_pairs(interp, heap, value, "constraints")?,
             "classVars" => {
-                let (declared, mut found) = declarations_of(
-                    interp,
-                    heap,
-                    value,
-                    "classVars",
-                    |name, _| FacilityTarget::ClassVariable(name.to_string()),
-                    false,
-                )?;
+                let (declared, mut found) =
+                    declarations_of(interp, heap, value, "classVars", |name, _| {
+                        FacilityTarget::ClassVariable(name.to_string())
+                    })?;
                 spec.class_variables = declared;
                 facilities.append(&mut found);
             }
             "classInstVars" => {
-                let (declared, mut found) = declarations_of(
-                    interp,
-                    heap,
-                    value,
-                    "classInstVars",
-                    |_, index| FacilityTarget::ClassSideSlot(index),
-                    false,
-                )?;
+                let (declared, mut found) =
+                    declarations_of(interp, heap, value, "classInstVars", |_, index| {
+                        FacilityTarget::ClassSideSlot(index)
+                    })?;
                 spec.class_instance_variables = declared;
                 facilities.append(&mut found);
             }
@@ -1591,7 +1578,7 @@ fn instance_variable_index(
 /// the class object's slot of a class-side instance variable. The rule lives in scratch slot
 /// `rule_slot` (every allocation is a GC point). For a constant or `var` binding (an update's
 /// initial value) the rule itself is stored. The rule has passed the boundary check for
-/// repeated sharing (E.3) before. The facility's slots are found by name in its class's layout.
+/// repeated sharing (E.3) before. The facility is built by [`facility_object`].
 fn install_facility(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1603,45 +1590,7 @@ fn install_facility(
 ) -> Result<(), VmError> {
     let value = match form {
         BindingForm::Local | BindingForm::Dynamic => {
-            let (facility_name, slots): (&'static str, &[(&str, bool)]) = match form {
-                BindingForm::Local => ("ProcessLocal", &[("rule", false), ("initializer", true)]),
-                _ => ("DynamicBinding", &[("default", true)]),
-            };
-            let Some(index) = interp.global_class(heap, facility_name) else {
-                return Err(VmError::MissingClass(facility_name));
-            };
-            let facility_class = interp.class_object(heap, index)?;
-            let named = rt_int(heap, facility_class, class_object::FORMAT)
-                .ok()
-                .and_then(class_object::decode)
-                .map_or(0, |(_, named)| named as usize);
-            let mut positions = Vec::with_capacity(slots.len());
-            for (slot, _) in slots {
-                let Some(position) = instance_variable_index(interp, heap, facility_class, slot)?
-                else {
-                    return Err(VmError::MissingClass(facility_name));
-                };
-                positions.push(position);
-            }
-            // The `#default` rule Symbol first (an allocation), then the facility itself.
-            let default = interp.intern(heap, process, b"default")?;
-            let mark = interp.scratch.len();
-            interp.scratch.push(default);
-            let facility = interp.alloc(
-                heap,
-                process,
-                AllocRequest::pointers(index, named)
-                    .with_tag(Tag(IMAGE_SHARED_TAG))
-                    .for_runtime(),
-            )?;
-            let default = interp.scratch[mark];
-            interp.scratch.truncate(mark);
-            let rule = interp.scratch[rule_slot];
-            for ((_, takes_rule), position) in slots.iter().zip(positions) {
-                let value = if *takes_rule { rule } else { default };
-                rt_set_slot(heap, facility, position, value)?;
-            }
-            facility
+            facility_object(interp, heap, process, form, rule_slot)?
         }
         BindingForm::Constant | BindingForm::Var => interp.scratch[rule_slot],
         BindingForm::Once => return Err(VmError::MissingClass("WriteOnce")),
@@ -2119,32 +2068,25 @@ fn parse_update(interp: &Interpreter, heap: &Heap, update: Oop) -> Result<Parsed
                 }
             }
             "classVars" => {
-                let (_, mut facilities) = declarations_of(
-                    interp,
-                    heap,
-                    value,
-                    "classVars",
-                    |name, _| FacilityTarget::ClassVariable(name.to_string()),
-                    true,
-                )?;
-                // Every addition gets a binding, a plain constant without a value included.
-                let declared = elements(interp, heap, value, "classVars")?
-                    .into_iter()
-                    .map(|entry| declaration_of(interp, heap, entry, "classVars"))
-                    .collect::<Result<Vec<_>, _>>()?;
-                for (name, form, rule) in declared {
-                    let known = facilities.iter().any(
+                // Every addition gets a binding — a plain constant without a value included —
+                // with its form and its initial value or facility rule; a name once.
+                for entry in elements(interp, heap, value, "classVars")? {
+                    let (name, form, rule) = declaration_of(interp, heap, entry, "classVars")?;
+                    if form == BindingForm::Once {
+                        return Err(once_refused("classVars", &name));
+                    }
+                    let repeated = parsed.additions.iter().any(
                         |f| matches!(&f.target, FacilityTarget::ClassVariable(n) if *n == name),
                     );
-                    if !known {
-                        facilities.push(Facility {
-                            target: FacilityTarget::ClassVariable(name),
-                            form,
-                            rule,
-                        });
+                    if repeated {
+                        return Err(format!("classVars: {name} is added twice"));
                     }
+                    parsed.additions.push(Facility {
+                        target: FacilityTarget::ClassVariable(name),
+                        form,
+                        rule,
+                    });
                 }
-                parsed.additions.append(&mut facilities);
             }
             "classInstVars" => {
                 return Err(
@@ -2236,34 +2178,26 @@ pub fn class_update(
             );
         }
     };
-    let Some(declarations) = class_side_declarations(interp, heap, class)? else {
+    if class_side_declarations(interp, heap, class)?.is_none() {
         return Ok(PrimResult::Fail);
-    };
-    // Validation before effect: the added names and the values.
-    let mut added: Vec<&str> = Vec::new();
+    }
+    // Validation before effect: the added names (a repetition is `parse_update`'s refusal) and
+    // the values.
     for facility in &parsed.additions {
         let FacilityTarget::ClassVariable(name) = &facility.target else {
             continue;
         };
-        let problem = if added.contains(&name.as_str()) {
-            Some(format!("classVars: {name} is added twice"))
-        } else if class_side_name_visible(interp, heap, class, name)? {
-            Some(format!(
-                "classVars: {name} is a class-side variable of the class or a superclass already"
-            ))
-        } else {
-            None
-        };
-        if let Some(message) = problem {
+        if class_side_name_visible(interp, heap, class, name)? {
             return interp.signal_from_primitive(
                 heap,
                 process,
                 call,
                 global_names::INVALID_DECLARATION,
-                &message,
+                &format!(
+                    "classVars: {name} is a class-side variable of the class or a superclass already"
+                ),
             );
         }
-        added.push(name);
         if let Err(f) = mt_authority::shared_store_check(&interp.authority, heap, facility.rule) {
             return Ok(fault(interp, heap, process, call, f));
         }
@@ -2322,17 +2256,9 @@ pub fn class_update(
                 small(global_binding::OREC_UNLOCKED_ZERO),
             )?;
             interp.scratch.push(binding);
-            // A one-binding holder for `install_facility`: a class object whose CLASS_VARIABLES
-            // is the binding alone is what the helper searches; it searches the class in a
-            // scratch slot, so the binding's value is set here instead.
+            // The facility, built as `classDefine` builds it, or the binding's initial value.
             let value = match facility.form {
                 BindingForm::Local | BindingForm::Dynamic => {
-                    let holder = interp.alloc(
-                        heap,
-                        process,
-                        AllocRequest::pointers(array_class, 1).with_tag(Tag::RUNTIME),
-                    )?;
-                    interp.scratch.push(holder);
                     facility_object(interp, heap, process, facility.form, rules + i)?
                 }
                 _ => interp.scratch[rules + i],
@@ -2344,7 +2270,6 @@ pub fn class_update(
             }
             interp.scratch.truncate(bindings_at + i + 1);
         }
-        let _ = symbols;
         // The larger CLASS_VARIABLES Array and declarations record, filled under the stop.
         let class = interp.scratch[base];
         let old_bindings = rt_slot(heap, class, class_object::CLASS_VARIABLES)?;
@@ -2478,7 +2403,6 @@ pub fn class_update(
         Ok(None)
     })();
     interp.scratch.truncate(base);
-    let _ = declarations;
     match result? {
         Some(outcome) => Ok(outcome),
         None => Ok(PrimResult::Return(call.receiver(process))),
@@ -2486,8 +2410,16 @@ pub fn class_update(
 }
 
 /// A `ProcessLocal` or `DynamicBinding` facility built from the rule in scratch slot
-/// `rule_slot` into region 0 (ADR-021 C.8), the object alone — [`install_facility`]'s allocation
-/// without the store; `classUpdate` stores it into a binding it prepares.
+/// `rule_slot` **into region 0** (`IMAGE_SHARED_TAG`; ADR-021 C.8, alternative (a′), the owner's
+/// decision D37 question 16): a `ProcessLocal` with the rule `#default` and the declared literal
+/// as its initializer (`ProcessLocal default: rule`) for `local`, a `DynamicBinding` with the
+/// literal as its default (`DynamicBinding default: rule`) for `dynamic` — the facilities of
+/// F.1's standard forms, built by the declaration path rather than by the class-side
+/// `initialize`, which runs under ADR-011 E.3 and could not allocate them. The facility's slots
+/// are found by name in its class's layout; the `#default` Symbol is interned first (an
+/// allocation), the rule re-read from its scratch slot after. [`install_facility`] stores the
+/// object for `classDefine`; `classUpdate` stores it into a binding it prepares. For any other
+/// form the rule itself is answered.
 fn facility_object(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2495,8 +2427,6 @@ fn facility_object(
     form: BindingForm,
     rule_slot: usize,
 ) -> Result<Oop, VmError> {
-    // A throw-away holder class is not needed: the shared helper stores through a target, so
-    // the facility is built here with the same recipe.
     let (facility_name, slots): (&'static str, &[(&str, bool)]) = match form {
         BindingForm::Local => ("ProcessLocal", &[("rule", false), ("initializer", true)]),
         BindingForm::Dynamic => ("DynamicBinding", &[("default", true)]),

@@ -341,6 +341,9 @@ ClassDefinitionTest >> testClassUpdateChangesTheHeaderInPlaceAndAddsClassVariabl
 	self assert: 5 equals: class new added.
 	self should: [ class primUpdate: { #classVars -> #(#Added) } ] raise: InvalidDeclaration.
 	self should: [ class primUpdate: { #classVars -> #(#Limit) } ] raise: InvalidDeclaration.
+	self should: [ class primUpdate: { #classVars -> #(#Twice #Twice) } ] raise: InvalidDeclaration.
+	self should: [ class primUpdate: { #classVars -> #('once Later') } ] raise: InvalidDeclaration.
+	self deny: (class classVariableNames anySatisfy: [ :each | each asSymbol == #Twice ]).
 	self should: [ class primUpdate: { #classInstVars -> #(#extra) } ] raise: InvalidDeclaration.
 	self should: [ class primUpdate: { #instVars -> #(#gamma) } ] raise: InvalidDeclaration.
 	self should: [ class primUpdate: { #classVars -> { { #Owned. nil. OrderedCollection new } } } ] raise: BoundaryViolation.

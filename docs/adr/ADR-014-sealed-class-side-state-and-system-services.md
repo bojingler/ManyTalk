@@ -467,3 +467,20 @@ and by `bindingsSeal` as the `var` names (`runtime::declares_var`) and by
 —; the placeholders `classDefine`, `classSeal`, `classBind`, `classUpdate`, `globalBinding` and
 `globalRemove` (C.3) registered for WS-A11.1 with their rows in `corpus/PRIMITIVES.md`;
 `SystemChange`'s six new kinds for §5's notifier (C.7).
+
+*Built in slice WS-A11.1 (2026-10-24; ADR-021 "Implementation notes of slice A11.1"):* the six
+primitives behind `Behavior class >> primDefine:`, `Class >> privateSealDefined`, `Class >>
+primBind`, `Class >> primUpdate:`, `SystemDictionary >> bindingAt:` / `Class >>
+classVariableBindingAt:` and `SystemDictionary >> primRemoveKey:`. The unsealed window is exactly
+as read above: `classDefine` answers the class unbound and unsealed with fresh region-0 bindings
+(`[KEY, nil, Unlocked(0)]`, `IMAGE_SHARED_TAG`), the class-side `initialize` may store into them
+(the compiled store path reaches them: `LiveBindings` resolves a class variable along the compile
+scope's superclass chain by object, since the class is not bound yet), `classSeal` seals them with
+`bindingsSeal`'s `seal_class_side` and is refused for a published class, and `classBind` refuses an
+unsealed class side (§1: every published class side is sealed) — no published binding is ever
+unsealed, and there is no `classUnsealDuring:`. `classUpdate` creates an added binding sealed
+(unless `var`) with its initial value, the optional re-initialisation, and extends the declarations
+record keeping its sealed state. The declarations record's pairs name the forms `var`, `local` and
+`dynamic` for a run-time class (`once` refused until WS-C8.1's `WriteOnce`); the facilities are the
+declaration path's region-0 objects, as the note above reads the privilege. `PackageManager`'s use
+of the sequence is WS-C8.2's.

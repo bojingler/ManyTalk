@@ -3403,6 +3403,29 @@ runtime's rules changed; the placeholders of C.3 (`classDefine`, `classSeal`, `c
 `classUpdate`, `globalBinding`, `globalRemove`) are registered for WS-A11.1
 (`corpus/PRIMITIVES.md`).
 
+*Built in slice WS-A11.1 (2026-10-24; ADR-021 "Implementation notes of slice A11.1"):* the six
+primitives of C.3 are built in `mt-interp/src/primitives/system.rs` over `mt_boot::define_class`
+(the generalisation of `define_value_class`, which now calls it), each a reflective modification
+the effect gate refuses inside a transaction; **E.3 is unchanged in its rule** — `classDefine`
+validates every facility rule with `shared_store_check` before anything is created and allocates
+the forms' facilities into region 0 itself, so the objects E.3 admits into class-side bindings gain
+exactly those, and a hand-written class-side `initialize` of a run-time class that stores a fresh
+identity object still fails with `BoundaryViolation` (`ClassDefinitionTest >>
+testAHandWrittenInitializeStoringAFreshIdentityObjectIsRefused`). The **reflective snapshot
+primitives** read one published version: `behaviorMethodDictionary` copies the published
+selectors and methods pairwise into one runtime Array before its first `at:put:` send — in one
+stretch of Rust without a safepoint, re-read after the Array's allocation until the dictionary,
+its arrays and its size are the ones the copy was sized for — and its continuation frame
+(`NativeKind::BuildDictionary`, which now carries the snapshot and the count) reads the copy
+only; `behaviorSubclasses` takes the published `SUBCLASSES` Array's reference once, before its
+allocation, which suffices because every publisher (`publish_new_class`, `classBind`) installs a
+fresh, longer Array under the stop and never writes one in place. `BehaviorSnapshotTest`
+(`Kernel-Tests`) races one writer installing and removing methods, or defining and binding
+subclasses, against three readers under both executors — every snapshot internally consistent —
+and the soak takes it. The collection baseline's counters of E.1 (`Heap::collect`: the longest
+pause, the live words and the roots visited by the last collection) serve `RuntimeDiagnostics
+collections`; the peak-following roots stay A11.2's.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

@@ -7,7 +7,11 @@ the synchronised binding-modification protocol of §1.10 and §28.3 and the one 
 name: it binds a new global or rebinds an existing one without altering the objects bound
 before, validates the value for repeated sharing (BoundaryViolation, ADR-011 E.3), advances the
 code-modification epoch and is forbidden inside a transaction (TransactionEffectError). Mutable
-system state is therefore a var class variable or lives behind a service, never in a global."
+system state is therefore a var class variable or lives behind a service, never in a global.
+bindingAt: answers the binding object of a global — what a compiled method's literal frame holds
+(ADR-021 B.2) — and primRemoveKey: removes a name's entry under at:put:'s publication protocol with
+the epoch advanced, leaving the binding object its value for the code that holds it (§28.6.6;
+ADR-021 C.3, slice WS-A11.1; the public removeKey: with its announcement is WS-C8.2's)."
 Class {
 	#name : #SystemDictionary,
 	#superclass : #IdentityObject,

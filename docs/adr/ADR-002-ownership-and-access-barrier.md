@@ -625,6 +625,30 @@ hand-written class-side `initialize` stays under ADR-011 E.3.
 always-failing placeholder with its row in `corpus/PRIMITIVES.md`, built by WS-A11.1. The barrier
 is unchanged.
 
+*Built in slice WS-A11.1 (2026-10-24; ADR-021 "Implementation notes of slice A11.1"):* the
+**registration of ranges in O(log n)** (E.4 e) — `AuthorityTables` keeps, per region, a sorted
+index of its valid range registrations (`BTreeMap<(identity hash of the target, first slot,
+footprint id), length>`, `tables.rs`), which `add_footprint` fills, `invalidate`, `free_footprint`,
+`unregister` and `retire_region` empty, and `range_conflict` answers §4.13.4's disjointness test
+over the two neighbours of the new range, each candidate confirmed against its descriptor's target
+by the caller since two live objects may share a hash (`primitives/ownership.rs`'s
+`overlaps_registration`, with a binary search over the control's registration list by footprint
+id); `ranges_of_object` serves `basicResize:`'s invalidation the same way; the shared tables wrap
+both under the read lock. The table-level test registers 10 000 ranges well under 100 ms, the
+corpus test (`BorrowTest`) bounds the same loop through the primitive —; **`ownerOf`**
+(`RuntimeDiagnostics ownerOf:`, D.3) answers `{ domain. pid. actor. referenceFree }` from the
+object's branch and tag and, for a subdivision tag, the region's `Domain` (`#process` with the
+pid, `#actor` with the actor reference's identity hash, `#shared`, `#escrow`, `#discarded`,
+`#runtime`; `#image` for `IMAGE_SHARED_TAG`, `#readOnly` for tag 1, `#retired` for a tag whose
+region is gone), never the tag itself, an address or a worker; and the **declaration path's
+region-0 allocation** (C.8, alternative a′): `classDefine` allocates one `ProcessLocal default:
+rule` or `DynamicBinding default: rule` per declared `local` or `dynamic` binding with
+`AllocRequest::with_tag(Tag(IMAGE_SHARED_TAG))` (`system.rs`'s `install_facility`), after
+`shared_store_check` has admitted the rule for repeated sharing, and stores it into the fresh
+binding or class-side slot; `classUpdate` does the same for an added binding; the `once` form waits
+for WS-C8.1's `WriteOnce` and is refused before effect. The barrier itself is unchanged; the tag
+budget's counting (`tagBudget`, E.4 h) reads `TagBudget` and the live subdivision count.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):
