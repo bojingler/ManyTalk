@@ -1,0 +1,179 @@
+"I am the staged-conformance statement of this image as data (ADR-021 A.2; spec §21.1, §21.4,
+§21.6, §34.1, §34.2): the read-only record StagedConformance current, a value built at boot and
+sealed with the class side (ADR-014), so that a program — and StagedConformanceTest, the tests of
+Conformance-Statement — can ask the image what it is. The normative text is the section 'The
+staged-conformance statement of ManyTalk 0.1' of docs/conformance.md; README.md carries a pointer.
+
+ManyTalk 0.1 is a conforming implementation of the reference language: ManyTalk with Level 0
+disabled (§21.1), which retains explicit concurrency, transactions, ownership, cancellation,
+logical reflection and external-effect semantics; every execution is a reference execution, so
+§21.4's refinement obligation holds by construction. My fields, each a Symbol, an Array of
+Symbols or Integers, or a String, name what 0.1 provides and what it leaves out, each refusal
+tested by the row named (rows R-21.1-01 to R-21.1-08 of the conformance matrix):
+
+- version: the release version, '0.1.0' (ADR-021 G.2) — the version manytalk --version prints;
+  no primitive answers the binary's version in the image, so the record states it and
+  crates/manytalk/tests/statement.rs checks the two agree;
+- stages: the §34 stages the image implements under both executors, #(1 2 3 4 5 6);
+- levelZero: #disabled (R-21.1-01) — no entry point exists: no CLI option, no primitive, no class;
+  the stage-7 and stage-8 rows of the matrix stay missing (M8, M9);
+- replay: #absent (R-21.1-02; §32) — no manifest, no recording; manytalk run --replay and
+  --record are usage errors (M10);
+- become: #refused (R-21.1-03; §28.5) — Object >> become: is defined and refuses before effect
+  with shouldNotImplement (M10, if ever);
+- nativeIntegration: #primitiveTable (R-21.1-04; §30.1–30.3, §33.4) — the native surface is the
+  primitive table alone (the rows of corpus/PRIMITIVES.md, each with an effect category); the
+  external-effect primitives are mt-net's (loopback sockets, the clock, entropy, fileRead under
+  --assets-dir only and fileWrite under --sources-dir only); no foreign-function call exists, and
+  a method declaring an unknown <primitive:> runs its fallback body (M10);
+- describers: #notRun (R-21.1-05; ADR-016 §4, §19.11) — a field declared #described is exported
+  through its class's projection and a describer method is never sent; the header key
+  #exportDescriber is refused by the Tonel reader as unknown, so no class declares one (when
+  projections prove insufficient, ADR-016 §4);
+- persistedImages: #quiescentOnly (R-21.1-06; §29, ADR-005) — the only image save is manytalk
+  build's at the end of the boot phase, which fails while an actor is not idle or a shared region
+  is live; no run-time save protocol exists (M10);
+- parcels: #absent (R-21.1-07; §4.17–4.20 as a load mechanism, decision D9) — manytalk pack is
+  refused with exit status 2, and nothing loads a parcel (M10);
+- debugger: #absent (R-21.1-08; §31) — no debug authority, no context inspection or mutation of
+  another process (§28.2); the tools' inspect.* and server.cancelConnection reach no other
+  process's context (M10);
+- platforms: #(#'macos-arm64') — macOS on Apple Silicon; mt-net refuses every address but loopback
+  (M10: Linux; remote access when requested, ADR-008).
+
+Three things the statement also says: of §27.6.10's exhaustion scenarios, row 6 (X-27.6.10-06) is
+Level 0's, so F-34.3-142 stays at stage 8; the withdrawn rows are listed in docs/conformance.md by
+identifier with the revision that withdrew them; and a class defined in the image gets its local,
+dynamic and once bindings from facilities the declaration path allocates, while a class-side
+initialize that stores a fresh identity object at run time is refused with BoundaryViolation
+(ADR-021 C.3, C.8; ADR-011 E.3)."
+Class {
+	#name : #StagedConformance,
+	#superclass : #ValueObject,
+	#kind : #value,
+	#fields : [ #version, #stages, #levelZero, #replay, #become, #nativeIntegration, #describers, #persistedImages, #parcels, #debugger, #platforms ],
+	#classVars : [ 'Current' ],
+	#category : 'System'
+}
+
+{ #category : #'class initialization' }
+StagedConformance class >> initialize [
+	"Boot phase (ADR-014 §1): the statement of this image, a constant the boot phase seals. The
+	facts are stated, not computed: no primitive answers the binary's version or its stages in
+	the image (ADR-021 A.2, slice D7.1), and crates/manytalk/tests/statement.rs checks the record
+	against manytalk --version."
+	Current := self basicNew
+		setVersion: '0.1.0'
+		stages: #(1 2 3 4 5 6)
+		levelZero: #disabled
+		replay: #absent
+		become: #refused
+		nativeIntegration: #primitiveTable
+		describers: #notRun
+		persistedImages: #quiescentOnly
+		parcels: #absent
+		debugger: #absent
+		platforms: #(#'macos-arm64');
+		complete
+]
+
+{ #category : #accessing }
+StagedConformance class >> current [
+	"The staged-conformance statement of this image (ADR-021 A.2), a read-only value."
+	^ Current
+]
+
+{ #category : #initialization }
+StagedConformance >> setVersion: aString stages: anArray levelZero: levelZeroSymbol replay: replaySymbol become: becomeSymbol nativeIntegration: nativeSymbol describers: describersSymbol persistedImages: imagesSymbol parcels: parcelsSymbol debugger: debuggerSymbol platforms: platformArray [
+	version := aString.
+	stages := anArray.
+	levelZero := levelZeroSymbol.
+	replay := replaySymbol.
+	become := becomeSymbol.
+	nativeIntegration := nativeSymbol.
+	describers := describersSymbol.
+	persistedImages := imagesSymbol.
+	parcels := parcelsSymbol.
+	debugger := debuggerSymbol.
+	platforms := platformArray
+]
+
+{ #category : #accessing }
+StagedConformance >> version [
+	"The release version, the one manytalk --version prints (ADR-021 G.2)."
+	^ version
+]
+
+{ #category : #accessing }
+StagedConformance >> stages [
+	"The §34 stages implemented under both executors."
+	^ stages
+]
+
+{ #category : #accessing }
+StagedConformance >> levelZero [
+	"#disabled: no Level 0 entry point exists (§21.1; R-21.1-01)."
+	^ levelZero
+]
+
+{ #category : #accessing }
+StagedConformance >> replay [
+	"#absent: no manifest, no recording (§32; R-21.1-02)."
+	^ replay
+]
+
+{ #category : #accessing }
+StagedConformance >> become [
+	"#refused: Object >> become: refuses before effect (§28.5; R-21.1-03)."
+	^ become
+]
+
+{ #category : #accessing }
+StagedConformance >> nativeIntegration [
+	"#primitiveTable: the native surface is the primitive table alone (§30.1–30.3; R-21.1-04)."
+	^ nativeIntegration
+]
+
+{ #category : #accessing }
+StagedConformance >> describers [
+	"#notRun: a #described field is exported through its class's projection (ADR-016 §4; R-21.1-05)."
+	^ describers
+]
+
+{ #category : #accessing }
+StagedConformance >> persistedImages [
+	"#quiescentOnly: images are saved by manytalk build at the end of the boot phase, never at run time (§29; R-21.1-06)."
+	^ persistedImages
+]
+
+{ #category : #accessing }
+StagedConformance >> parcels [
+	"#absent: manytalk pack is refused and nothing loads a parcel (R-21.1-07)."
+	^ parcels
+]
+
+{ #category : #accessing }
+StagedConformance >> debugger [
+	"#absent: no debug authority, no context inspection or mutation of another process (§31, §28.2; R-21.1-08)."
+	^ debugger
+]
+
+{ #category : #accessing }
+StagedConformance >> platforms [
+	"The platforms the release is built for, #(#'macos-arm64')."
+	^ platforms
+]
+
+{ #category : #printing }
+StagedConformance >> printOn: aStream [
+	aStream
+		nextPutAll: 'ManyTalk ';
+		nextPutAll: version;
+		nextPutAll: ' (the reference language, stages ';
+		print: stages first;
+		nextPutAll: ' to ';
+		print: stages last;
+		nextPutAll: ', Level 0 ';
+		nextPutAll: levelZero;
+		nextPut: $)
+]
