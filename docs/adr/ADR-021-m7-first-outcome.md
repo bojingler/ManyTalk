@@ -2164,3 +2164,187 @@ marking under the window — rather than as a settled disagreement.
   #abstract` for the six helpers and the two value headers.
 - The four value homes noted for later stay identity for 0.1 (`HttpRequest`, `HttpResponse`,
   `HttpRequestHandler`, `Json`).
+
+## Implementation notes of slice B6.1 (the in-image compiler's front end, 2026-10-24)
+
+Slice WS-B6.1 (K "WS-B6"; B.1, B.6; the brief `plans/m7/ws-b6.1-brief.md`) on main 86f2c41, with
+main 270a85f (slice C8.0) merged before the final verification. What landed, in
+`corpus/Kernel-Compiler` (44 classes, 542 methods) and `corpus/Kernel-Compiler-Tests` (6 classes,
+101 methods, 74 tests):
+
+- **`Scanner`** (`mt_syntax::lexer`): the token classes `#identifier #keyword #binary #integer
+  #float #scaledDecimal #string #symbol #character #assign #caret #period #semicolon #colon
+  #leftParen #rightParen #leftBracket #rightBracket #leftBrace #rightBrace #literalArrayOpen
+  #byteArrayOpen #eof`, scanned over the UTF-8 bytes of the source (`asByteArray`), so that every
+  position is a Rust `Span` offset — 0-based, half-open, in bytes — and the line and column of a
+  position are counted on demand exactly as `Span::line_column` counts them (`Scanner
+  lineAndColumnOf:in:`). The scanner streams: `next` leaves the token's kind and span in its state
+  and the `Parser` allocates nothing per token; `Token` values exist for `tokensOf:` and the tests.
+  A lexical error is the token kind `#error` with the lexer's message, which the parser signals as a
+  `ParseError` when it reaches that token — the Rust parser's `peek: Result<Token, ParseError>`.
+  `NumberParts` mirrors `lexer::NumberParts` (text, sign, radix, digits, exponent, scale; `kind`,
+  `integerValue`, `floatValue`): a decimal float is converted exactly with Integers (mantissa × 10^e,
+  a 55-bit quotient with a sticky bit, one `asFloat` rounding, an exact power-of-two scale), so the
+  value equals Rust's `str::parse::<f64>` bit for bit — `ScannerTest >>
+  testDecimalFloatsAreCorrectlyRounded` checks it against the Floats the Rust compiler put into the
+  test's own literal frame —; a radix float reproduces `NumberParts::float_value`'s floating
+  accumulation operation by operation, `powi` included.
+- **`Parser`** (`mt_syntax::parser`): the grammar of the crate documentation, method by method, the
+  errors with the Rust parser's messages and spans; one token of lookahead as plain state. The tree:
+  `ProgramNode` (span), `MethodNode` (selector, arguments, pragmas, body, comments, **source** — the
+  source String is kept on the root so that `PolicyRules` and the back end can compute lines and
+  columns), `DoItNode`, `SequenceNode` (temporaries and statements, the node B.1 names where the
+  Rust AST keeps both lists on the enclosing node), `ReturnNode`, `AssignmentNode`, `SendNode`
+  (receiver, selector, arguments, kind `#unary #binary #keyword`), `CascadeNode` (its messages are
+  `SendNode`s without a receiver — no `MessageNode`), `BlockNode`, `LiteralNode` (kind, value,
+  text), `LiteralArrayNode` (elements as nodes; `literalValue` the read-only Array), `BraceArrayNode`,
+  `VariableNode` (name, a Symbol), `TemporaryNode` (form `#binding #initialised #cell`, initialiser),
+  `PragmaNode`. A parenthesised expression's span is widened to the parentheses after the node exists
+  (`Parser::set_span`), which decided the node representation.
+- **The node representation: identity objects**, built once and never changed (the reason in
+  `ProgramNode`'s comment): the tree never crosses a boundary — B.5's callbacks answer `MethodModel`s
+  —; a value's equality would compare the Arrays of children by identity (§1.4), so structural
+  equality would not hold and the tests compare rendered trees anyway (`printOn:` renders the
+  compact prefix form of the Rust parser's tests); and the span widening above is a mutation. The
+  back end reads the tree and keeps its analysis beside it, keyed by spans, as `mt_compiler` does.
+- **`PolicyRules`**, with **`CompileError`**, **`ParseError`** and **`PolicyError`**
+  (`mt_compiler::error`, not in B.1's table): the seven rules of ADR-004 on the permissive grammar —
+  `#statementAfterReturn #returnInBraceArray #reservedWordSelector #cannotStoreIntoArgument
+  #cannotStoreIntoReservedWord #numberedPrimitive #superAsValue` — with `mt_compiler::codegen`'s
+  messages word for word, walked in the order the code generator meets them (pragmas, declarations,
+  initialisers, a sequence's returns before its statements, a send's selector before its receiver,
+  a binding block's arguments before its body). `CompileError` carries `kind` (`#syntax #policy`,
+  and `#undeclaredVariable #duplicateVariable #invalidPragma #limit #verifier` for B6.2), `problem`,
+  `start`, `end`, `line`, `column`; its `messageText` is `line:column: problem`, what `Compiler
+  compile:in:classified:` signals as a `CompilationError` today, so B6.3's `MethodCompiler`
+  translates one into the other without changing the text.
+- **The models as values** (`mt_bytecode::model`, field by field; the interface B6.2 builds
+  against): `MethodModel` (`selector`, `className` — `#Foo` or `#'Foo class'` —, `numArgs`,
+  `numTemps`, `maxStack`, `temps`, `literals`, `bytecodes` (a ByteArray), `primitive`, `pragmas`,
+  `sourceStart`, `sourceEnd`), `BlockModel` (`numArgs`, `numTemps`, `maxStack`, `temps`,
+  `literals`, `bytecodes`, `manifest`, `hasNonLocalReturn` (`contains_lexical_nlr`), `homeDepth`,
+  `sourceStart`, `sourceEnd`), `ManifestModel` (`entries` — read-only `{ name. kind. level.
+  index }` Arrays with kind `#immutableBinding #mutableCell #self`, sorted as
+  `CaptureManifest::entries` is, self last — and the `HomeDescriptor` flattened: `homeClassName`,
+  `homeSelector`, `homeDepth`, `hasNonLocalReturn`; `immutableBindings`, `mutableCells` and
+  `referencesSelf` answer the heap manifest's parts, the nested dependencies come from the block
+  literals and are not repeated), `TempDecl` (`name`, `kind` — the layout's `#argument #temporary
+  #binding`; B.2's "`#cell`" is the same slot kind under the TEMPS slot's own word), `PragmaModel`
+  (`selector`, `arguments` as values), and two the table does not name: **`PrimitiveModel`**
+  (`name`, `module`, `effect`, `errorVariable`; `PrimitiveDecl`) and **`BindingReference`**
+  (`className` or nil, `name`; `Literal::Global` and `Literal::ClassVariable` — a literal frame must
+  tell a binding reference from a Symbol). Every Array field is a read-only copy; construction is a
+  class-side factory over `basicNew`, one setter and `complete`; no `=` or `hash` of their own. The
+  **printer** (`MethodModel printOn:`) is `mt_bytecode::disassemble_method`'s format character for
+  character (`MethodModelTest` reproduces the Rust disassembler's two fixtures), decoding through
+  **`Bytecodes`** — the opcode table, operand layouts, `ext` prefix, special selectors and
+  `Instruction::decode` as `decode:at:`, added beyond B.1's table because the printer needs it now
+  and `CodeGenerator` and `BytecodeVerifier` need it next. Where the Rust disassembler prints a
+  numeric literal's source text (`16rFF`) the printer prints the value (`255`): a model carries
+  values, as a heap method does.
+- **`ClassDefinitionReader`** (`mt_syntax::tonel`'s header reader) into **`ClassDefinition`**
+  (`headerKind` `#class`/`#extension`, `name`, `superclassName`, `kind`, `type` normalised to the
+  corpus's spelling — `#bytes` reads as `#variableByte`, `#words` as `#variableWord` —,
+  `instanceVariables`, `classVariables` and `classInstanceVariables` as **`VariableDeclaration`**s
+  (`name`, `form`, `rule`), `category` (a String, as the header writes it), `comment`, `fields`,
+  `equalityKey`, `constraints` (field → constraint Associations), `domain`, `escapeSchema` (an
+  **`EscapeSchemaDefinition`**), `exportProjection` (an **`ExportProjectionDefinition`**), `extra`
+  (key → datum Associations; a dictionary datum is a read-only Array of Associations)), with the Rust
+  reader's checks and messages (the 27 header errors of `tonel.rs`'s test, the STON subset's), the
+  errors `ParseError`s at the dictionary's line and column. Two rules beyond the Rust reader, as the
+  brief asks: headers only — text after the dictionary but whitespace and comments is "unexpected
+  text after the class header (… B.6)", and a `Package` header is refused ("'Class' or 'Extension'
+  expected") —, and the form markers of F.1 read ahead of WS-B7.1: `'local Cache := [ Dictionary
+  new ]'`, `'dynamic Current := nil'`, `'once Default := [ self new ]'` give the form Symbol and the
+  rule's text (a plain name is `#constant`, `'var Armed'` is `#var`); a rule on `var` or a constant
+  is refused. The Rust reader today rejects any first word but `var`; B6.3 aligns the two once B7.1's
+  reader exists.
+- **Skeletons** with comments naming their slice: `ScopeAnalyser`, `BindingRules`, `ManifestBuilder`,
+  `BoundaryRules`, `CodeGenerator`, `BytecodeVerifier`, `MethodCompiler` (B6.2) and `Recompiler`
+  (B6.3); no methods.
+- **Documentation**: `docs/development.md` (the `corpus/Kernel-Compiler` row of the repository map,
+  one line, WS-H1's file), `docs/architecture.md` (§6, the in-image compiler's first paragraph),
+  `CHANGELOG.md`, `corpus/README.md` (two package rows, WS-C8's file), this section.
+
+**Departures from B.1's table and the brief, recorded:** the error classes, `Token`, `NumberParts`,
+`PrimitiveModel`, `BindingReference`, `Bytecodes`, `VariableDeclaration`, `EscapeSchemaDefinition`
+and `ExportProjectionDefinition` are classes the table does not name (above); `SequenceNode` holds
+what the Rust AST keeps on the enclosing node and cascade messages are receiver-less `SendNode`s;
+`TempDecl` uses the layout's `#temporary` where B.2 writes `#cell`; the printer prints literal
+values, not texts; a scaled-decimal literal has no value in the image (no `ScaledDecimal` class:
+`LiteralNode` keeps the text and `scale`, and the lowering refuses it as the Rust lowering does);
+the scanner's letters beyond ASCII are an approximation of `char::is_alphabetic` (Latin-1's letters
+and every code point from U+0100 on), which only touches sources the Rust compiler rejects (`→` as
+an identifier character is accepted in the image, refused by the Rust lexer; the no-break space is
+refused by both); `PolicyRules` names a stored parameter "argument" or "binding" by the inline forms
+without the loop-capture exclusion (`body_captures`), which changes that word only and is
+`CodeGenerator`'s; and **the whole-corpus parse test is sixteen tests**, `CorpusParseTest >>
+testParsesClassGroup1` to `16` over the image's classes sorted by name and cut into sixteen shares
+(`testGroupsPartitionEveryClass` checks the shares cover every class once), because one test over
+the whole corpus could not meet the brief's verification under collector stress (below), beside
+`testEveryClassHeaderReadsBack`, the headers leg of B.4 over every class. One file outside the
+stream's ownership changed: **`ToolSession >> definitionOf:`** (WS-E8) rendered `#instVars` for a
+value class beside `#fields`, a header `mt_syntax::tonel` and the in-image reader both refuse ("a
+value class declares `#fields`, not `#instVars`"); it renders `#instVars` for identity classes only
+now (one line; the integrator and WS-E8.1 should know).
+
+**Rust behaviour found undocumented, mirrored:** `#a:1` is one symbol (`scan_name` continues over
+digits after a colon); the unterminated-string error of a quoted symbol spans from the quote, not the
+hash; `3sqrt` is `3 sqrt` while `3s` is a scaled decimal; adjacent keyword parts and a trailing
+identifier inside `#( )` fuse into one symbol; `1e` and `1d` are an integer and an identifier;
+`is_literal_word` makes `x nil foo` a send chain the policy rejects; the lookahead's lexical error
+surfaces on the advance that reaches it. **Runtime points for B6.2 and C8.2:** `ClassDescription >>
+category` answers a **Symbol** (its comment says String; the header carries a String, so the
+headers test compares `asString`s); `Behavior >> instanceVariableNames` of a value class answers its
+fields; `manytalk run`'s step budget ends a doit after about five seconds, so a whole-corpus walk runs
+only under `manytalk test`; `String class >> with:with:` does not exist and `Array with:` stops at
+three arguments — brace arrays are the standard form —; the parallel executor does not overlap
+allocation-heavy tests (the sixteen groups take as long on fifteen workers as in sequence: every
+collection stops the world).
+
+**For B6.2** (what the front end fixes and the back end must know): the model factories and field
+order above (`MethodModel class >> selector:className:…sourceEnd:`, `BlockModel class >>
+numArgs:…sourceEnd:`, `ManifestModel class >> entries:homeClassName:homeSelector:homeDepth:
+hasNonLocalReturn:` with `entryNamed:kind:level:index:` and `selfEntry`, `TempDecl name:kind:`,
+`PragmaModel selector:arguments:`, `PrimitiveModel name:module:effect:errorVariable:`,
+`BindingReference global:` and `classVariable:of:`); `sourceStart`/`sourceEnd` are byte offsets
+into the method source as the Rust spans are, the pair the block's SOURCE slot takes; literal arrays
+in a literal frame are read-only Arrays (`LiteralArrayNode literalValue`); a scaled decimal is
+refused at code generation with the lowering's words ("unsupported literal"); `Bytecodes decode:at:`
+answers `{ mnemonic. a. b. next }` and `{ #error. message. nil. nil }`; `CompileError kind:problem:
+start:end:in:` computes the position from the source, `PolicyError rule:…` names the rule;
+`PolicyRules checkInlinedSend:` is `inline_form`'s predicate without the loop-capture exclusion —
+`CodeGenerator` implements the exclusion (`body_captures`, `binding_block`) and may reuse the
+predicate's shape; `BindingRules` reports the first binding violation in source order **after** code
+generation, as `check_bindings` does, so undeclared, duplicate and the policy errors come first;
+`MethodNode source` is the text the spans index; the parse of the whole corpus costs about 12 s in
+the suite under either executor (below), so the fixpoint's `parallelCollect:` (B.5) gains nothing
+from concurrency under the present collector — B6.3 should expect the sequential cost.
+
+**Verification** (on the merged tree, main 270a85f; the slice's own binaries): `scripts/check.sh`
+green (rustfmt, build, `cargo test --workspace` — 72 test binaries, `mt-boot`'s corpus build and
+`corpus_syntax.rs` among them —, clippy, rustdoc, `manytalk lint corpus` with 0 findings over 4937
+methods, the matrix, the tools' tests). **1349 SUnit tests, 1304 passing and 45 skipped, under each
+executor** — the base's 1275 (1230, 45) plus exactly the 74 tests of `Kernel-Compiler-Tests` (`ScannerTest` 13, `ParserTest` 20,
+`PolicyRulesTest` 9, `MethodModelTest` 5, `ClassDefinitionReaderTest` 9, `CorpusParseTest` 18), all
+passing; the results files compared per test with the base's show no other outcome changed. The
+fault-injection build (`--features fault-injection`, `target/fi`) passes **1348 with the one skip
+of `ObjectBranchesTest` under each executor** — the base's 1274 plus the 74 —, no other outcome
+changed. `manytalk inspect` on the rebuilt image: layout version 8, 492 classes
+(442), 4937 methods (4294), 495 globals (445), 228 primitives in use, 492 of 492 class sides sealed,
+76 of 76 well-known classes, 3 idle actors; `manytalk verify` green. **The whole-corpus parse costs
+about 11 s** in release: `CorpusParseTest`'s eighteen tests (the sixteen groups, the partition check
+and the headers test) take 11.2 s under the reference executor and 10.6 s under the parallel one
+(the groups do not overlap, above; the readings were taken while other slices kept the machine 20–80 %
+busy), the headers test alone 0.3 s; per group of about 300 methods and 180 KB, scanning takes about
+0.3 s, tree building 0.3 s and the policy walk 0.13 s — about 2.2 ms per method of 420 bytes —, so
+the suite grows from 2.8 s to about 14 s under each executor (13.9 s reference). **Collector stress —
+a departure from the brief's verification, recorded:** under `MANYTALK_GC_STRESS=17` in a debug build
+with the parallel executor, one group of the sixteen (`testParsesClassGroup5`, about 300 methods)
+passes in **535 s** and the headers test in **323 s**, a collection costing about 31 ms there
+(measured: 1000 collections in 31 s) and a parsed method allocating some 150 objects; the brief's
+`--timeout 120` would need the corpus cut into about seventy tests, and a single test over the whole
+corpus about 2.5 hours, so the collector-stress leg was run as those two tests with `--timeout 600`
+and `--timeout 2400`, and the 56 unit tests of the five other classes with the brief's `--timeout
+120` (all pass, 139 s together). The parse's correctness under a moving collector is what the leg
+proves, and the group and the headers test prove it.

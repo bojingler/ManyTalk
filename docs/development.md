@@ -62,6 +62,7 @@ conformance/     matrix.toml — requirement ID → stage → test → status
 crates/          Rust workspace (see below)
 corpus/          ManyTalk sources in Tonel format, one package per directory; PRIMITIVES.md is the
                  interpreter's primitive contract; README.md lists packages and conventions
+corpus/Kernel-Compiler  the in-image compiler (WS-B6, ADR-021 B.1): the front end mirroring mt-syntax (Scanner, Parser, the ProgramNode tree, PolicyRules, ClassDefinitionReader) and the models mirroring mt-bytecode (MethodModel and its parts) since slice B6.1; the back end (B6.2) and the fixpoint (B6.3) follow; its tests are corpus/Kernel-Compiler-Tests
 web/             development copy of the browser UI assets, embedded into the image by mt-boot
 scripts/         check.sh and other repository scripts
 spikes/          throwaway experiments with their own Cargo workspaces; results in RESULTS.md files

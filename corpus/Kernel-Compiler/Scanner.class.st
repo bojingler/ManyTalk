@@ -378,19 +378,6 @@ Scanner >> skipSeparatorsAndComments [
 ]
 
 { #category : #private }
-Scanner >> isNameByteAt: anOffset [
-	"Whether an identifier continues at the offset: a letter, a digit or _."
-	| byte |
-	anOffset >= size ifTrue: [ ^ false ].
-	byte := bytes at: anOffset + 1.
-	byte < 128 ifTrue: [
-		^ (byte >= 97 and: [ byte <= 122 ])
-			or: [ (byte >= 65 and: [ byte <= 90 ])
-			or: [ (byte >= 48 and: [ byte <= 57 ]) or: [ byte = 95 ] ] ] ].
-	^ self class isLetterCodePoint: (self codePointAt: anOffset)
-]
-
-{ #category : #private }
 Scanner >> scanName [
 	"Advance over letters, digits and _ (Lexer::scan_name); the ASCII path is inlined, this
 	being the scanner's hottest loop."
