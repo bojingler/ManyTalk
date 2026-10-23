@@ -1300,6 +1300,28 @@ version, hash salt, corpus content hash), a protected-metadata segment (class ta
 region/subdivision tables, `IdTable` and generator state, value descriptors, equality domains,
 escape-schema descriptors, code-modification epoch), the heap and the symbol table.
 
+**The in-image compiler (ADR-021 B.1; `corpus/Kernel-Compiler`, WS-B6).** Since slice B6.1 the
+image carries the compiler's front end as kernel code mirroring the Rust crates class by class:
+`Scanner` (the token classes of `mt_syntax::lexer` over the UTF-8 bytes of the source, with
+`NumberParts` converting numeric literals exactly — a decimal float to the same binary64 the Rust
+parser gives it), `Parser` (the permissive grammar of `mt_syntax::parser` into a `ProgramNode`
+tree — `MethodNode`, `DoItNode`, `SequenceNode`, `ReturnNode`, `AssignmentNode`, `SendNode`,
+`CascadeNode`, `BlockNode`, `LiteralNode`, `LiteralArrayNode`, `BraceArrayNode`, `VariableNode`,
+`TemporaryNode` with its ADR-012 form, `PragmaNode` — whose nodes carry Rust-style byte spans and
+are identity objects built once and only read), `PolicyRules` (ADR-004's seven rejections with
+`mt_compiler`'s messages, signalled as `PolicyError`; `ParseError` and `CompileError` beside it),
+the models that are the interface between the front end and the back end — `MethodModel`,
+`BlockModel`, `ManifestModel`, `TempDecl`, `PragmaModel`, `PrimitiveModel`, `BindingReference`,
+values mirroring `mt_bytecode::model` field by field, naming classes and bindings instead of
+holding heap objects, printed in the disassembler's format over the opcode table `Bytecodes` —
+and `ClassDefinitionReader`, which reads a Tonel class header (never a file, B.6) into a
+`ClassDefinition` value with its `VariableDeclaration`s, `EscapeSchemaDefinition` and
+`ExportProjectionDefinition`. Every method of every class in the image parses and passes the policy
+in the image, and every header the browser renders reads back (the headers leg of B.4). Slice B6.2
+adds the back end (`ScopeAnalyser`, `BindingRules`, `ManifestBuilder`, `BoundaryRules`,
+`CodeGenerator`, `BytecodeVerifier`, `MethodCompiler`, the assembly primitive), slice B6.3 the
+fixpoint over the whole corpus (`Recompiler`, `manytalk verify --fixpoint`).
+
 ## 7. Level 0 (deferred)
 
 Restricted Level 0 (stage 7) is planned as speculative pure prefetch: a send whose checked

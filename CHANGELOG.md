@@ -8,6 +8,31 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-B6.1 (2026-10-24), the in-image compiler's front end (ADR-021 B.1, B.6, K): the package
+  `Kernel-Compiler`, mirroring `mt-syntax`, `mt-compiler`'s policy and `mt-bytecode`'s model class
+  by class — `Scanner` (the lexer's token classes over the UTF-8 bytes of the source, `NumberParts`
+  converting a decimal literal to the binary64 the Rust parser gives it, `Token`), `Parser` (the
+  permissive grammar of ADR-004 into the `ProgramNode` tree: `MethodNode`, `DoItNode`,
+  `SequenceNode`, `ReturnNode`, `AssignmentNode`, `SendNode`, `CascadeNode`, `BlockNode`,
+  `LiteralNode`, `LiteralArrayNode`, `BraceArrayNode`, `VariableNode`, `TemporaryNode` with its
+  ADR-012 form, `PragmaNode`; identity objects with Rust-style byte spans, built once and only
+  read), `PolicyRules` with `CompileError`, `ParseError` and `PolicyError` (the seven rules of
+  ADR-004 the parser does not enforce, each with `mt-compiler`'s message, rule and span), the
+  models of the back end's interface as values (`MethodModel`, `BlockModel`, `ManifestModel`,
+  `TempDecl`, `PragmaModel`, `PrimitiveModel`, `BindingReference`, naming classes and bindings;
+  the model's own printer in the Rust disassembler's format over the opcode table `Bytecodes`) and
+  `ClassDefinitionReader` (a Tonel class header — never a file, B.6 — into a `ClassDefinition`
+  value with `VariableDeclaration`, `EscapeSchemaDefinition`, `ExportProjectionDefinition`, the
+  unknown keys kept as data; the form markers `local`, `dynamic` and `once` of F.1 read ahead of
+  WS-B7.1); the back end's classes (`ScopeAnalyser`, `BindingRules`, `ManifestBuilder`,
+  `BoundaryRules`, `CodeGenerator`, `BytecodeVerifier`, `MethodCompiler`, `Recompiler`) as
+  commented skeletons for B6.2 and B6.3. `Kernel-Compiler-Tests` mirrors the Rust tests
+  (`ScannerTest`, `ParserTest`, `PolicyRulesTest`, `MethodModelTest`, `ClassDefinitionReaderTest`)
+  and adds `CorpusParseTest`: every method of every class in the image parses and passes the policy
+  (in sixteen class groups) and every header `ToolSession definitionOf:` renders reads back into a
+  matching `ClassDefinition`. `ToolSession >> definitionOf:` no longer renders `#instVars` for a
+  value class (whose header declares `#fields`; the Rust reader refuses both).
+
 - Slice WS-H1.1 (2026-10-24), the release's first leg (ADR-021 G.1, G.5, H, J.1 step 9):
   `scripts/package.sh [--out DIR] [--no-build]` builds the release binary, reads the version from
   `manytalk --version`, builds a fresh image with sources and packs
