@@ -1301,6 +1301,28 @@ the slice's runs on the base's image too and passed twice at the merge — inter
 WS-E8 (ADR-021 "Implementation notes of slice C8.0"). Next in round 1: WS-B7.1's planner refusal of
 a third root on the now conforming corpus.
 
+Slice WS-H1.1 (2026-10-24), the release's first leg (ADR-021 G.1, G.5, H, J.1 step 9):
+`scripts/package.sh` builds the release binary, reads the version from `manytalk --version`,
+builds a fresh image with sources and packs `manytalk-0.1.0-macos-arm64.tar.gz` — `manytalk`,
+`kernel.mtimage`, `corpus/`, `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/` under
+one directory, the checkout's tracked files and nothing else (5.8 MiB, 564 files), its SHA-256
+beside it — and smoke-tests it in a scratch directory (unpack, `./manytalk --version`, `./manytalk
+run --eval '3 + 4'` with the image found next to the executable, `./manytalk verify corpus
+kernel.mtimage`), with `tools/tests/test_package.py` over a stub repository; `manytalk run`, `test`
+and `serve` find their image in G.1's order — `--image`, `$MANYTALK_IMAGE`, `build/kernel.mtimage`
+in the working directory, `kernel.mtimage` next to the executable — and build it from `corpus/` in
+the working directory or next to the executable when none exists (`crates/manytalk/tests/lookup.rs`
+over scratch layouts, in debug and release); the README's `## Quickstart` is one `sh` block the
+quickstart check of G.5 will extract and run line by line, each line's expected effect beside it,
+with a section for the archive's user and the Gatekeeper note (D37, question 15);
+`CONTRIBUTING.md` states the release process (the gate, the documents, `package.sh`, the tag in the
+private repository, D37 question 7), `SECURITY.md` its supported versions (0.1.x on `main`) and the
+trust statement of the lookup order; `docs/development.md` carries the `package.sh` row, the lookup
+order and M7's stream ownership; the plan of every release document of H, with D37's consequences
+and the CHANGELOG 0.1.0 section's structure (G.6), is ADR-021's "Implementation notes of slice
+H1.1" for WS-H1.2 to execute in round 2. Suite counts unchanged (1275 SUnit tests, 1230 passing,
+45 skipped, under each executor).
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: speculative pure prefetch with

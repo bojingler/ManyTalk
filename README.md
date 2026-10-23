@@ -46,22 +46,62 @@ Level 0 (ordered speculation, spec stages 7–8) is deferred past the first outc
 
 ## Quickstart
 
+From a checkout, on macOS with the stable Rust toolchain `rust-toolchain.toml` names (`rustup`
+installs it) and Python 3. Every line's expected effect stands beside it; the block is what
+`scripts/quickstart-check.sh` runs line by line on a fresh clone (ADR-021 G.5), so it is kept
+true.
+
 ```sh
-cargo build --release
-target/release/manytalk build corpus -o build/kernel.mtimage   # compile the corpus into an image (≈ 20 ms)
-target/release/manytalk run --eval '100 factorial'             # evaluate an expression in that image
-target/release/manytalk run --eval '([ 3 + 4 ] future) value'  # spawn an independent child, await its result (seeded reference scheduler)
-target/release/manytalk inspect build/kernel.mtimage           # describe the image
-target/release/manytalk verify corpus build/kernel.mtimage     # prove the image matches the sources
-target/release/manytalk test --coverage -o build/results.json  # run the image's SUnit suite, write the results
-target/release/manytalk test --parallel                        # the same suite on cores − 1 worker threads over one shared heap
-target/release/manytalk serve                                  # serve the browser tools on 127.0.0.1, prints the URL; type stop to stop
+cargo build --release                                           # the VM, target/release/manytalk: no dependency is downloaded or built (cargo reads the crates.io index once, for a test-only dependency); seconds to minutes
+target/release/manytalk build corpus -o build/kernel.mtimage    # compile the corpus into an image: "… 0 errors, 0 warnings", "boot: Smalltalk bootstrap done", under a second
+target/release/manytalk run --eval '3 + 4'                      # evaluate an expression in that image: prints 7
+target/release/manytalk run --eval '([ 3 + 4 ] future) value'   # spawn an independent child and await its result (the seeded reference scheduler): prints 7
+target/release/manytalk inspect build/kernel.mtimage            # describe the image: versions, segments, classes, primitives, the idle actors it carries
+target/release/manytalk verify corpus build/kernel.mtimage      # prove the image matches the sources: "ok: build/kernel.mtimage matches corpus"
+target/release/manytalk test                                    # the image's SUnit suite, one process per test under the reference executor: every test passes or is skipped, none fails; seconds
+target/release/manytalk test --parallel                         # the same suite on cores − 1 worker threads over one shared heap: the same counts
+target/release/manytalk serve                                   # serve the browser tools on 127.0.0.1 and print their URL; type stop to stop
 ```
 
 Open the printed URL (it carries the per-launch session token): the page opens on a view-only
 system browser (packages, classes, protocols, method sources of the live image), with the
 workspace and the transcript behind the next menu items.
 `scripts/check.sh` runs the build, test, lint and documentation gates.
+
+## The release archive
+
+ManyTalk 0.1 for macOS on Apple Silicon also comes as `manytalk-0.1.0-macos-arm64.tar.gz`, built
+by `scripts/package.sh` with its SHA-256 beside it (ADR-021 G.1): the `manytalk` binary, a
+`kernel.mtimage` built from the `corpus/` it also carries, and this documentation — no installer,
+nothing to build.
+
+```sh
+shasum -a 256 -c manytalk-0.1.0-macos-arm64.tar.gz.sha256   # "manytalk-0.1.0-macos-arm64.tar.gz: OK"
+tar xzf manytalk-0.1.0-macos-arm64.tar.gz                   # unpacks into manytalk-0.1.0-macos-arm64/
+cd manytalk-0.1.0-macos-arm64
+xattr -dr com.apple.quarantine .                            # only if a browser downloaded the archive: see the Gatekeeper note
+./manytalk --version                                        # manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 8)
+./manytalk run --eval '3 + 4'                               # 7 — the image is found next to the executable, no --image needed
+./manytalk verify corpus kernel.mtimage                     # "ok: kernel.mtimage matches corpus": the image was built from these sources
+./manytalk serve                                            # the browser tools, as above
+```
+
+**Gatekeeper.** The archive is unsigned and not notarised (the owner's decision D37, question 15).
+A copy that a browser downloaded carries macOS's quarantine attribute, and Gatekeeper then refuses
+to run `manytalk` ("cannot be opened because the developer cannot be verified" or "Apple could not
+verify …"). Either remove the attribute from the unpacked directory after checking the digest —
+`xattr -dr com.apple.quarantine manytalk-0.1.0-macos-arm64`, the line above — or, after the first
+refusal, allow it under System Settings › Privacy & Security ("Open Anyway") and run the command
+again. A copy fetched with `curl` or `git`, or built from source as above, carries no quarantine
+attribute.
+
+`manytalk run`, `test` and `serve` find the image in this order: `--image`, `$MANYTALK_IMAGE`,
+`build/kernel.mtimage` in the working directory, then `kernel.mtimage` next to the executable;
+with none of them they build one into `build/kernel.mtimage` from `corpus/` in the working
+directory or next to the executable. So `./manytalk` works from the unpacked directory and through
+a symlink into your `PATH`, and a checkout's `build/kernel.mtimage` still wins inside the
+repository. An image is code — see [SECURITY.md](SECURITY.md) before running `manytalk` in a
+directory you do not trust.
 
 ## Documentation
 

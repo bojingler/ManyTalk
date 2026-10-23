@@ -2164,3 +2164,277 @@ marking under the window — rather than as a settled disagreement.
   #abstract` for the six helpers and the two value headers.
 - The four value homes noted for later stay identity for 0.1 (`HttpRequest`, `HttpResponse`,
   `HttpRequestHandler`, `Json`).
+
+## Implementation notes of slice H1.1 (the documents' plan, `scripts/package.sh`, the image lookup order, 2026-10-24)
+
+Slice WS-H1.1 (K "WS-H1"; G.1, G.2, G.4–G.6, H, J.1 step 9) on main 270a85f (slice C8.0 merged on
+M7.0), the round-1 slice of the documentation-and-release stream. What landed, and where:
+
+- **`scripts/package.sh [--out DIR] [--no-build]`** (G.1; J.1's step 9 as one command). The
+  release binary (`cargo build --release -p manytalk`); the version from `manytalk --version`,
+  which names the archive `manytalk-<version>-<os>-<arch>.tar.gz` — `manytalk-0.1.0-macos-arm64.tar.gz`
+  here, the suffix derived from `uname`; `python3 web/embed.py --check`, since the archive
+  carries no `web/` and a stale `WebAssets` would ship stale tools; a fresh image with sources
+  (`manytalk build corpus -o kernel.mtimage`); the contents staged under one directory of the
+  archive's name — `manytalk`, `kernel.mtimage`, `corpus/`, `README.md`, `CHANGELOG.md`,
+  `SECURITY.md`, `LICENSE`, `docs/`, the sources and documents taken as the checkout's **tracked
+  files** (`git ls-files`), the staged top level checked against exactly that list —; the tar.gz
+  written without macOS metadata, extended attributes or the packer's ownership (`--uid 0 --gid 0
+  --uname root --gname root`, `COPYFILE_DISABLE`), its SHA-256 beside it (`<archive>.sha256`);
+  then the smoke test in a scratch directory under `--out`: unpack, `./manytalk --version` equal
+  to the line above, `./manytalk run --eval '3 + 4'` with no `--image`, `$MANYTALK_IMAGE` unset
+  and no `build/` — from the unpacked directory and from an unrelated working directory, with
+  nothing written to standard error and no `build/` created, which is what proves the image was
+  found next to the executable —, `./manytalk verify corpus kernel.mtimage`; every `manytalk`
+  run under a wall-clock limit; the first failure ends the script with status 1 and its reason;
+  on success only the archive and its digest remain in `--out` (default `build/release`), and the
+  summary names the commit, a dirty working tree, the size, the digest and the top-level
+  listing. **Measured on this slice's tree**: 6 081 763 bytes (5.8 MiB), 564 files — `manytalk`
+  4 933 664 bytes (the release binary, not stripped), `kernel.mtimage` 7 683 960 bytes (442
+  classes, 4294 methods, with sources, built in 0.15 s), `corpus/` 540 files, `docs/` 62 files,
+  `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`; the smoke test's three commands answered
+  `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 8)`, `7` (twice) and `ok:
+  kernel.mtimage matches corpus`.
+- **`tools/tests/test_package.py`** (seven tests; `scripts/check.sh` runs it with the other tool
+  tests): the script parses, its `--help`, its steps in their order in the body; and the script
+  run end to end with `--no-build` over a stub repository — the script copied beside a
+  `target/release/manytalk` that is a shell script answering `--version`, `build`, `run` (7 only
+  when `kernel.mtimage` lies next to it, never with `--image` or `$MANYTALK_IMAGE` set) and
+  `verify`, a corpus, documents, `web/`, `target/`, `git init && git add -A`, and an untracked
+  `docs/history.md` draft written afterwards — asserting the archive's name, one top-level
+  directory holding exactly G.1's eight entries, nothing of `web/` or `target/`, no untracked
+  draft, no `.DS_Store` or AppleDouble file, every member owned by `root:root`, the binary
+  executable, the digest file's format, the smoke test's three answers in the output, the
+  dirty-tree warning; and the failures: `3 + 4` answered 8 (status 1, the message), an unreadable
+  version (status 1, nothing staged), a stale `WebAssets` (status 1), a missing release binary.
+- **The image and corpus lookup order** (G.1), `crates/manytalk/src/session.rs`: `ensure_image`
+  resolves `--image` (which must exist), then `$MANYTALK_IMAGE` (`IMAGE_ENV`; a value naming no
+  file is an error — `$MANYTALK_IMAGE names …, which does not exist` —, an empty value is as good
+  as none), then `build/kernel.mtimage` in the working directory (`DEFAULT_IMAGE`), then
+  `kernel.mtimage` next to the executable (`BUNDLED_IMAGE` in `executable_dir()`: the directory
+  of `std::env::current_exe`, canonicalised so that a symlink into `PATH` resolves to the
+  directory the binary lives in); when none exists the default image is built into the working
+  directory's `build/kernel.mtimage` from `corpus/` in the working directory, else from `corpus/`
+  next to the executable, and the note on standard error names the corpus used; with no corpus
+  either, the error names every place and `--image`. `run`, `test` and `serve` share the
+  function. `crates/manytalk/tests/lookup.rs` (two tests over scratch layouts, the binary copied
+  beside a freshly built image so that "next to the executable" never means `target/`): the four
+  places in their order — the executable's image found from an unrelated directory and from its
+  own, nothing built, `test --filter` sharing the lookup; a garbage `build/kernel.mtimage` in the
+  working directory opened (and failed on) before the executable's; the variable winning over
+  the working directory and a bad value refused; `--image` winning over all —, and the corpus
+  leg: a binary with `corpus/` beside it and no image anywhere builds `build/kernel.mtimage`
+  into the working directory and finds it on the second run, a working directory's own
+  `corpus/` taken before the executable's, and nothing anywhere reported with the way out.
+  Passing in debug (1.7 s) and release (0.5 s).
+- **`README.md`** (G.5; H's row in part). `## Quickstart` is one `sh` block of nine lines — `cargo
+  build --release`, `manytalk build`, `run --eval '3 + 4'`, the future, `inspect`, `verify`,
+  `test`, `test --parallel`, `serve` last — each line's expected effect in its trailing comment,
+  with a sentence saying the block is `scripts/quickstart-check.sh`'s input; the status table is
+  untouched (the integrator's). A new section `## The release archive` follows with its own `sh`
+  block (the digest check, `tar xzf`, `cd`, the quarantine line, `--version`, `run --eval '3 +
+  4'`, `verify`, `serve`), the **Gatekeeper note** (D37, question 15: the unsigned archive, the
+  quarantine attribute a browser's download carries, `xattr -dr com.apple.quarantine` after
+  checking the digest or System Settings › Privacy & Security "Open Anyway", and that `curl`,
+  `git` and a source build carry no quarantine), and the lookup order as the archive's user meets
+  it. The `docs/history.md` line is untouched (D37, question 11).
+- **`docs/development.md`**: the `package.sh` row; the lookup order in the `run` row, with the
+  `test` and `serve` rows pointing at it; the repository map's `corpus/`, `web/` and `scripts/`
+  lines (M7's packages named as "adds … as their slices merge", the release scripts); the
+  work-stream table's "Owns" column extended with K's M7 streams and files, and K's shared-file
+  rule for `cli.rs` after the table. **`CONTRIBUTING.md`**: a section "The release" (the gate,
+  the documents, `package.sh`, the tag in the private repository — D37, question 7). The two-root
+  sentence was C8.0's and stands. **`SECURITY.md`**: a section "The image, the archive and what
+  runs" (an image is code: the working directory's `build/kernel.mtimage` comes before the
+  executable's own, so `--image` or a trusted directory; replacing the archive's image or corpus
+  is the trust of replacing the binary; the unsigned archive and its digest), "Supported
+  versions" as a table — 0.1.x on `main`, the milestone states before 0.1 unsupported —, the
+  contact unchanged with D37's wording (private past 0.1, the address named when public).
+  **`CHANGELOG.md`** (one entry under Unreleased, Added), **`docs/roadmap.md`** (M7's progress
+  paragraph).
+- **Checked by hand, beyond the smoke test**: the unpacked archive serves the browser tools from
+  the embedded assets alone — `manytalk serve --port 0` with a pipe as standard input from the
+  unpacked directory, the page (with `<mt-browser>`), `/web/app.js`, `/web/mt-browser.js` and
+  `/web/style.css` answered 200 with the token, `/` 403 without it, a line `stop` ending the
+  server with status 0 — so G.1's contents are complete at run time and no asset outside the
+  image is needed (the brief's departure clause is not exercised).
+
+### The release documentation of 0.1 — the plan WS-H1.2 executes (H, read with D37)
+
+One row per row of H's table: what H1.2 changes, which slice's report feeds it (H1.2 waits for a
+report before writing about its facility, so that no document describes what is not built), and
+the gate (H's). Where H1.1 already did the work the row says so.
+
+| File | What changes for 0.1 | Fed by | Gate |
+|---|---|---|---|
+| `README.md` | the status table with M0–M7 done is the integrator's at the close (H1.2 leaves the M7 row); the staged-conformance pointer (A.2) — one sentence under the status table linking `docs/conformance.md`'s statement and naming `StagedConformance current`; the quickstart extended by two sentences **in the prose after the block, not as block lines** (G.5: every block line must run unattended on a fresh clone): `manytalk serve --open` (D37, question 9) and the browser's editing (E8.1's save, E8.2's class definition); the baseline pointer (E.3) to `crates/mt-conformance/benches/RESULTS.md`'s baseline section; the `docs/history.md` line stays verbatim, typo included (D37, question 11: the owner adds the document); "ManyTalk 0.1" is the archive section's name (done); nothing of `diag.workers`, `lifecycle.actors`, `inspect.elements` paging or `--cancel` (D37, question 6) | D7.1 (the statement), E8.1 (`--open`, the save), E8.2 (editing complete), P1.3 (the baseline), the owner (`docs/history.md`) | `scripts/quickstart-check.sh` (D7.2); `tools/docs_check.py` (D7.1 — fails on the `docs/history.md` link until the owner adds the file, as H accepts) |
+| `CHANGELOG.md` | G.6 — the structure below; drafted by H1.2 from `[Unreleased]`, finalised in round 3 by the integrator (K), the toolchain line added at the release build (G.3) | every slice's entry under `[Unreleased]` | the gate's step 8 (`## [0.1.0]`) |
+| `CONTRIBUTING.md` | the release process is written (H1.1); H1.2 adjusts step 1 to `release-gate.sh`'s final flags (D7.2) and adds `lint`'s comment checks (F.6) to "Gates" when the check exists | D7.2 (the gate), the slice that builds F.6's `missing-class-comment` check (J.2) | — |
+| `SECURITY.md` | one paragraph "Code modification through the tools": the editing half changes nothing about remote code execution (evaluation already grants everything); edits are ephemeral unless `--sources-dir <dir>` is given, the opt-in grant of writes into one directory (D37, question 9; E8.4's `fileWrite`, paths canonicalised under it as `--assets-dir`'s reads are); `--open`'s sentence in the "token is shown once" bullet — the URL, token included, is `/usr/bin/open`'s argument, visible to local `ps` for a moment, the terminal's trust domain (G.4) —; `inspect.*` and `diag.owner` among the diagnostics listed (E8.3: class, fields, hash, the numeric ID on request, never another process's objects — `OwnershipError`), `server.cancelConnection` as a server control (E8.4); no `diag.workers`/`lifecycle.actors` (question 6); "Supported versions" done; the contact unchanged (question 7) | E8.1 (`--open`, the save), E8.3 (the inspector), E8.4 (`--sources-dir`, `cancelConnection`) | — |
+| `docs/development.md` | the command rows every report sends: `verify --fixpoint [--package P] [--parallel]` (B6.2, B6.3), `scripts/release-gate.sh` (D7.1, D7.2), `scripts/quickstart-check.sh [--warm]`, `tools/docs_check.py`, `tools/baseline_check.py` (D7.2), the benches `sched_costs` and `gc_costs` (P1.1), `lint`'s comment checks, `serve --open` and `--sources-dir` (E8.1, E8.4), `inspect corpus`'s listing of forms (B7.1); `package.sh` and the lookup order done; the repository map's "M7 adds …" wording turned into plain entries as `Kernel-Compiler`, `Conformance-Statement`, `SharedCache` and `WriteOnce` land; the crates table: `mt-boot`'s `compile_method_into_image` and the assembly, `mt-interp`'s new primitive rows, `mt-net`'s `fileWrite`; the work-stream table done | every round-1 and round-2 report | — |
+| `docs/architecture.md` | §6 gains the in-image compiler (B: the mirrored pipeline, `MethodModel`, the fixpoint as the proof), the assembly (`compiledMethodAssemble` over the Rust verifier) and the one-writer path (C: `PackageManager`'s turn, the epoch, the change records); §8's phase 3 "reached as mechanism and fixpoint" with D37's question 14 stated (`manytalk build` keeps the Rust lowering); a §9 "The web tools and the code-modification path" (C, D: operations, events, the classifier, new versions, the inspector); the class-side forms and the declarations record's pairs (F.1, B7.1), layout version 8; the baseline pointer (P1.3); the ADR index's statuses are round 3's | B6.2/B6.3, B7.1, C8.1/C8.2, E8.1–E8.3, P1.3 | `RUSTDOCFLAGS=-D warnings cargo doc` for the crates; a review item for the prose |
+| `docs/roadmap.md` | M7's row done at the close (the integrator); each slice appends its progress paragraph (H1.1's is in); the decision table's M7 entries as the owner decides (D37 is there); decision queue items 11 (the editor: the textarea, D37 question 1) and 12 (the public repository: private past 0.1, question 7) marked decided — H1.2 | the owner's decisions | — |
+| `docs/conformance.md` | D7's file ("The staged-conformance statement of ManyTalk 0.1", "The release gate", the ambiguity lists of I); H1.2 only cross-links to it from the README and getting-started | D7.1, D7.2 | `tools/spec_matrix.py --check` |
+| `docs/web-tools.md` | E8's file (the editing browser, the inspector, the operations and events, `--sources-dir`, `--open`, the browser-check flags; "Planned for milestone M7" empty at the close); H1.2 cross-links and checks the pointer in the README's documentation list | E8.1–E8.4 | `tools/tests/test_browser_check.py` |
+| `docs/getting-started.md` | the opening sentence ("after first light") → 0.1; §1 names the archive as the second way in (a pointer to the README's section); §3 states the lookup order and `$MANYTALK_IMAGE` in one sentence; a section "Edit in the browser" — save, classify, new version, export; the textarea (question 1); the error-report viewer where a debugger would be (question 2); edits ephemeral unless `--sources-dir` (question 9) —; the class-side forms `local`, `dynamic`, `once`, each shown as standard Smalltalk first and the shortcut after (D6; B7.1, C8.2); the inspector (E8.3, no paging — question 6); §6's "editing arrives with milestone M7" rewritten; §10 "Not yet available" → a pointer to the statement | E8.1–E8.3, B7.1, C8.2, D7.1 | `quickstart-check.sh` for the commands it shares with the README |
+| `docs/glossary.md` | the terms H lists, each with its section: staged-conformance statement (A.2, §21.1), reference execution, bootstrap fixpoint (B.4, ADR-009 phase 3), one writer (`PackageManager`, C.1), edit classification (§28.6.1), new version (§28.6.2), retired class, retired descriptor (§1.10), the process-local, dynamic and write-once binding forms (F.1, §4.9.1), baseline (E.3, §34.4), the tag budget's horizon (E.4 h) | D7.1, B6.x, C8.1/C8.2, B7.1, P1.1, P1.3 | — |
+| `docs/programming-model/README.md` | C8's file (26 live examples executable, #20 Level 0's, 13/27/28 withdrawn); H1.2 checks its counts against the matrix | C8.x | — |
+| `docs/compatibility-plan.md` | C8's (F.5's rows); H1.2 cross-links only | C8.2 | — |
+| `corpus/README.md`, `corpus/PRIMITIVES.md` | the slices that add packages and primitives write their rows (B6.1 `Kernel-Compiler`, D7.1 `Conformance-Statement`, C8.1 `SharedCache` and `WriteOnce`, A11.1's primitives, the placeholder marks removed); H1.2 checks every package of `corpus/` against the README's table | the slices | `crates/mt-syntax/tests/corpus_syntax.rs` |
+| crate docs | every crate's `//!` naming its sections; `manytalk`'s `main.rs` table gains `verify --fixpoint`, `serve --open`, `--sources-dir`; `session.rs`'s rustdoc has the lookup order (done) | the slices | `cargo doc` warnings as errors |
+| corpus comments | every class and package commented (F.6): C8 writes them, `lint`'s check keeps them | C8.x | `manytalk lint` |
+| `spec/` | unchanged by this record; F-34.3-194's reference is the owner's revision (I) | — | — |
+| `docs/adr/README.md` | the statuses at the close — ADR-021 Accepted, ADR-006 "Accepted (its transaction design completed by ADR-019 and ADR-020)", ADR-014's D19 amendment accepted as built — are round 3's, the integrator's (K); H1.2 drafts the three lines in its report | the integrator | — |
+
+**The CHANGELOG 0.1.0 section (G.6), planned and not yet cut.** `## [Unreleased]` stays as a
+heading with nothing under it; below it `## [0.1.0] - <date>` opens with one line — ManyTalk 0.1,
+the first outcome, macOS on Apple Silicon, the toolchain of the release build (`rustc --version`,
+G.3) — and has these subsections:
+
+- *Added*: M0 to M7 condensed, one paragraph per milestone in the voice of the README's status
+  rows (what the milestone brought, its suite counts, its stage gate, its runtime layout version),
+  M7's paragraph by stream; the slice-level detail is not carried over — the ADRs' implementation
+  notes and the git history keep it.
+- *Changed*: what changed behaviour that an earlier state had — the Foundation revisions consumed
+  (D21 scoped results, D22 the cancelled producer, D26 no parallel sequential fold, D27 the
+  boundary-capture warnings, D30 default-bounded mailboxes, D31 the ledger walks, §18.1's rule for
+  warnings), the two roots of `Object` (C8.0), the layout versions 3 to 8 (images rebuild), the
+  image lookup order (H1.1).
+- *Removed*: `parallelFold:` (D26), examples 13, 27 and 28 withdrawn, the keyword-per-facet plan
+  selectors (ADR-013), and what 0.1 never shipped by decision (`diag.workers`,
+  `lifecycle.actors`, D37 question 6).
+- *Fixed*: the defects the slices named as such (the `serve` test race, the export recipient, the
+  quadratic footprint registration of E.4 (e), …).
+- *Specification*: the revisions proposed to the owner and consumed, F-34.3-194's pending
+  correction (I).
+- *Known limits*: the statement's table in one paragraph — Level 0, replay, public `become:`,
+  unrestricted native integration, describers, persisted non-quiescent images, parcels, a
+  debugger, other platforms, each refused before effect with its row `R-21.1-01` to `-08` —; the
+  tag budget's horizon (P1.1's number; the reissue in M8, question 10); browser edits ephemeral
+  unless `--sources-dir` (question 9); the three cuts to a 0.1.x (question 6); a new version of a
+  class with subclasses refused (question 12); `manytalk build` keeps the Rust lowering, the
+  in-image compiler proven by the fixpoint and used by the browser (question 14); the unsigned
+  archive (question 15); `SECURITY.md`'s known limits.
+
+**D37's consequences for the documents**, folded into the rows above: question 1 — the editor is
+a textarea (getting-started, web-tools); question 2 — an error-report viewer where a debugger
+would be, and no debugger in 0.1 (getting-started, the statement's "debugger" row); question 6 —
+no document describes `diag.workers`, `lifecycle.actors`, `inspect.elements` paging or the
+`--cancel` leg except as Known limits; question 7 — `SECURITY.md` keeps "report privately to the
+repository owner", `CONTRIBUTING.md`'s release ends with the tag and the archive in the private
+repository, no publication step; question 8 — `0.1.0`, "ManyTalk 0.1", no code name; question 9
+— `--open` and `--sources-dir` are mentioned when E8.1 and E8.4 land, not before; question 11 —
+the README's `docs/history.md` line stays as the owner wrote it; question 14 — the documents say
+`manytalk build` keeps the Rust lowering and the fixpoint proves the in-image compiler; question
+15 — the Gatekeeper note (written).
+
+**Decided conservatively, where G, H or the brief left room (the departures):**
+
+1. **One top-level directory.** G.1 lists the archive's contents flat; the archive wraps them in
+   `manytalk-0.1.0-macos-arm64/`, since a tar that unpacks eight entries into whatever directory
+   the user stands in is a nuisance; J.1 step 9's `./manytalk` runs inside that directory, which
+   the script's smoke test and the README's archive section both do.
+2. **`$MANYTALK_IMAGE` did not exist.** G.1 and the brief name it as part of today's lookup; no
+   code read it (the lookup was `--image`, then `build/kernel.mtimage`, built from `corpus/` when
+   missing). It is built now, with the rule that a value naming no file is an error. So the
+   "two-line change" is `ensure_image` rewritten — about forty lines — with three constants and
+   `executable_dir`; nothing else in `manytalk` changed, and `cli.rs` (the integrator's) is
+   untouched: its three help texts still say "default build/kernel.mtimage, built from corpus/
+   when it does not exist" (the sentence to replace is in the list below).
+3. **Tracked files only.** G.1 says `corpus/` and `docs/`; the script takes `git ls-files` of
+   those paths and of the four documents, so that an untracked file — the owner's `docs/history.md`
+   draft in the main checkout, a `.DS_Store`, a local note — never travels; the archive therefore
+   needs a git checkout, and a dirty tree is warned about, not refused (the gate packages a clean
+   checkout at the tag; a slice's verification run is allowed to be dirty).
+4. **"A clean release build"** is read as cargo's build of the checkout's sources — up to date, in
+   the ordinary `target/release` the gate's step 0 and `check.sh` use — not `cargo clean` first;
+   the commit and the tree's state are in the summary. `--no-build` (not in G.1) packages
+   `target/release/manytalk` as it is, for the gate after its step 0 and for the stub test.
+5. **`web/embed.py --check`** runs in the script although G.1 does not list it (J.2 puts it in
+   `check.sh`, D7.1): the archive's only copy of the browser tools is the image's, so a stale
+   `WebAssets` must fail the packaging, not surface in a browser.
+6. **The `.sha256` beside the archive** (not in G.1), in `shasum -a 256` format, so the tag can
+   carry both and the README's archive section can start with the digest check.
+7. **The quickstart's `test` line is the whole suite**, not a subset: 1275 tests take 2.7 s under
+   the reference executor and 3.4 s under the parallel one in release, far under G.5's 60 s per
+   line; `--coverage -o build/results.json` left the block (getting-started keeps it) so that the
+   line's effect is the suite's verdict alone. The future line stays beside `3 + 4`, `inspect`
+   stays; `100 factorial` went.
+8. **The archive's `manytalk` is not stripped** (4.9 MB with symbols): the smoke test runs the
+   binary the tests ran; stripping is a round-3 choice if size matters.
+9. **The plan lives in this record**, not in a `docs/` file H1.2 would delete after executing it.
+10. **`SECURITY.md`'s "Supported versions" says 0.1.x on `main` before 0.1.0 is cut**, worded as
+    "from which ManyTalk 0.1 is cut", since the brief asks for it now and `manytalk --version`
+    already answers 0.1.0.
+11. **The platform suffix is derived**, not fixed: `uname -s`/`uname -m` give `macos-arm64` here;
+    another host would name its archive truthfully, and the gate expects `macos-arm64`.
+12. **G.5's offline clean build does not hold as written** (a finding for WS-D7.2 and the
+    integrator, not a change this slice makes). G.5 (3) has the quickstart check run `cargo build
+    --release` with a fresh `CARGO_HOME` under `CARGO_NET_OFFLINE=true`, arguing that the runtime
+    has no dependencies and `stateright` — a dev-dependency of `mt-conformance` — is not built. It
+    is not built, but it is **resolved**: cargo resolves the whole workspace graph, dev-dependencies
+    included, before building anything, and with a fresh home there is no registry index to
+    resolve against — the first line fails with `no matching package named stateright found …
+    location searched: crates.io index` (measured on a fresh clone of this branch). Two conditions
+    do hold, and this slice verified the block under both: the developer's own `CARGO_HOME` with
+    `CARGO_NET_OFFLINE=true` and a cold `target/` (the cached index answers the resolution, nothing
+    is downloaded, the build takes 6.8 s on the owner's machine), and a fresh `CARGO_HOME` online —
+    what a clean machine does — where cargo's only network activity is `Updating crates.io index`
+    (3.4 MB of sparse-index metadata, no `.crate` file downloaded or built; 1m 06s, half of it one
+    stalled fetch attempt). The README's build line says so now ("no dependency is downloaded or
+    built; cargo reads the crates.io index once, for a test-only dependency"). D7.2's choices:
+    keep the developer's `CARGO_HOME` read-only with `CARGO_NET_OFFLINE=true` and a fresh
+    `CARGO_TARGET_DIR` (proves no download and no reuse of an earlier build — the recommendation,
+    since it needs no network and no change), or allow the network for the index with a fresh home
+    (the literal clean machine), or — the owner's — move the model check out of the workspace's
+    dependency graph (its own excluded crate with its own lockfile) so that the workspace has no
+    registry dependency at all and G.5 holds literally. G.5's text is the integrator's to amend.
+
+**Verification** (on 270a85f, `main` unmoved while the slice was built): `scripts/check.sh`
+green; both executors' suite counts unchanged against the base — **1275 SUnit tests, 1230 passing
+and 45 skipped under each executor** (2.7 s reference, 3.4 s parallel on 15 workers, the
+slice's release binary on a fresh image) —; the fault-injection build (`target/fi`) passing 1274
+with the one skip under each executor; `tests/lookup.rs` passing in debug and release;
+`test_package.py`'s seven tests; `scripts/package.sh --out <scratch>` producing the archive above
+and its smoke test passing; the README's quickstart block run line by line from a fresh clone of
+the branch in a scratch directory with a throw-away script (the build under a 10-minute limit, 60
+s per other line, `serve` started with `--port 0` and a pipe as standard input, the page fetched
+with the token and refused without it, stopped by a line `stop` with status 0): every line's
+status 0 under the two conditions of departure 12 — the build 6.8 s offline from the developer's
+cargo home on a cold `target/`, `manytalk build` 0.2 s, `test` 2.9 s, `test --parallel` 3.3 s,
+`serve` 0.3 s —, and the first line failing under G.5's fresh-home-offline condition as described
+there.
+
+**For WS-H1.2, WS-D7.2 and the integrator:**
+
+- *WS-D7.2 (`scripts/quickstart-check.sh`, G.5)*: the block to extract is the one fenced `sh`
+  block between `## Quickstart` and the next `## ` heading of `README.md` (the archive section's
+  block lives under `## The release archive` and is not the check's input); every line is one
+  command with a trailing `#` comment; the `serve` line is the last line and the only one whose
+  command word is `serve` — replace its interaction (start it with `--port 0` and a pipe, the
+  round trips, `stop`); `cargo build --release` builds every crate's library and binary and no
+  dev-dependency, but **resolves** `stateright`, so G.5's fresh `CARGO_HOME` cannot be offline
+  (departure 12: the developer's cargo home offline with a fresh `CARGO_TARGET_DIR`, or a fresh home
+  online); the `test` lines take seconds in release. *Step 9 of `release-gate.sh`*:
+  `scripts/package.sh --out DIR/package --no-build` after step 0 built `target/release` — the
+  smoke test is inside the script, so the gate need not repeat it; the gate records the archive's
+  size and digest from the summary. *`tools/docs_check.py`*: the README's `docs/history.md` link
+  has no target until the owner adds the file (D37, question 11; H accepts the failure until
+  then). *`tools/tests/test_package.py`* is the one file H1 added under `tools/tests/` (D7's
+  directory).
+- *The integrator (`cli.rs`)*: in `RUN_USAGE`, `TEST_USAGE` and `SERVE_USAGE` the sentence "Loads
+  the image (default build/kernel.mtimage, built from corpus/ when it does not exist)" becomes
+  "Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
+  directory, else kernel.mtimage next to the executable (the release archive's layout); built into
+  build/kernel.mtimage from corpus/ — in the working directory or next to the executable — when
+  none exists" (ADR-021 G.1, slice H1.1); the README's status table was not touched; `docs/
+  roadmap.md`'s M7 progress paragraphs are appended by every slice at the same place, so the
+  merges conflict there trivially; `.gitignore`'s `/build/` covers `package.sh`'s default `--out`.
+- *WS-H1.2*: the table above is the work list; write about a facility only after its slice's
+  report (E8.1's `--open` sentences for `SECURITY.md` and the README, E8.4's `--sources-dir`,
+  D7.1's statement pointer, P1.3's baseline pointer, B6.3's fixpoint); draft the CHANGELOG 0.1.0
+  section with the structure above and leave the date and toolchain line to round 3.
+- *WS-E8.1*: `SECURITY.md`'s "The token is shown once" bullet is where `--open`'s trust-domain
+  sentence (G.4) goes; send it in the report or write it in the merge, the file is H1's.
+- *WS-A11*: K pairs `session.rs`'s lookup with WS-A11; A11.1 touches `ensure_image` nowhere, so
+  nothing is owed; a later change to the lookup amends this section.

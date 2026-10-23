@@ -80,11 +80,32 @@ not a privilege escalation, as evaluation already is.
 Do not expose the server to a network. If remote access is needed, tunnel it (for example over
 SSH) and treat the tunnel as granting shell-equivalent access.
 
+## The image, the archive and what runs
+
+- **An image is code.** `manytalk run`, `test` and `serve` load the image named by `--image`, else
+  by `$MANYTALK_IMAGE`, else `build/kernel.mtimage` **in the working directory**, else
+  `kernel.mtimage` next to the executable (ADR-021 G.1; `docs/development.md`). The working
+  directory comes before the executable's own image, as it always did: do not run these commands
+  in a directory you do not trust, or name the image with `--image`. Whoever can replace
+  `kernel.mtimage` or `corpus/` next to `manytalk` runs code in your image — the same trust as
+  replacing the binary itself —, so keep the unpacked archive where only you can write.
+- **The release archive** `manytalk-<version>-macos-arm64.tar.gz` (`scripts/package.sh`) is
+  unsigned and not notarised (the owner's decision D37, question 15); its SHA-256 is published
+  beside it (`<archive>.sha256`). Check the digest before you remove the quarantine attribute the
+  README's Gatekeeper note describes. The archive carries the tracked files of the release commit
+  and nothing else; `manytalk verify corpus kernel.mtimage` proves that the image in it was built
+  from the sources in it.
+
 ## Supported versions
 
-There is no release yet. Security fixes land on `main`.
+| Version | Supported |
+|---|---|
+| 0.1.x — `main`, from which ManyTalk 0.1 is cut (version `0.1.0` since slice M7.0, ADR-021 G.2) | yes: security fixes land on `main` and ship in the next 0.1.x archive |
+| the milestone states before 0.1 (M0–M6) | no |
 
 ## Reporting a vulnerability
 
-Security contact: deferred until the repository becomes public (it is private today). Until
-then, report issues privately to the repository owner rather than in an issue.
+Security contact: deferred until the repository becomes public — it is private today and stays
+private past 0.1 (the owner's decision D37, question 7); the contact address is named at that
+moment (ADR-021 G.7). Until then, report issues privately to the repository owner rather than in
+an issue.

@@ -40,6 +40,37 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
 - `tools/spec_matrix.py --check` (no orphaned or missing conformance IDs)
 - `python3 -B -m unittest discover -s tools/tests` (the Python tools' tests)
 
+## The release
+
+A release is a milestone's close turned into a tag and an archive (ADR-021 G and J; the first is
+ManyTalk 0.1, version `0.1.0`, decided by the owner, D37):
+
+1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7; ADR-021 J.1) passes on the
+   release candidate with every step green: the stage-6 conformance gate over both executors, the
+   bootstrap fixpoint, the staged-conformance statement, the browser checks, the §34.4 baseline
+   measured on that candidate, the README quickstart from a fresh clone, `scripts/check.sh`, the
+   version and the archive. Until the gate exists in full, `scripts/check.sh` and the stage-6 gate
+   are what every merge keeps green.
+2. **The documents.** `CHANGELOG.md` cuts `## [x.y.z] - <date>` from `[Unreleased]` — Added,
+   Changed, Removed, Fixed, Specification, a *Known limits* subsection, and an empty
+   `[Unreleased]` above it (ADR-021 G.6) —, `SECURITY.md`'s "Supported versions" names the
+   series, `README.md`'s status table and `docs/roadmap.md` close the milestone, and the toolchain
+   of the release build (`rustc --version`) is recorded in the CHANGELOG section and the baseline
+   (G.3). `[workspace.package] version` is the version `manytalk --version` prints with the image
+   format, bytecode and runtime layout versions beside it (G.2).
+3. **The archive.** `scripts/package.sh` builds the release binary, a fresh image with sources
+   and the archive `manytalk-<version>-macos-arm64.tar.gz` — `manytalk`, `kernel.mtimage`,
+   `corpus/`, `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/`, the tracked files of
+   a clean checkout and nothing else — with its SHA-256 beside it, and smoke-tests it in a
+   scratch directory (unpack, `./manytalk --version`, `./manytalk run --eval '3 + 4'` with the
+   image found next to the executable, `./manytalk verify corpus kernel.mtimage`; G.1, J.1 step
+   9; `docs/development.md`). The archive is unsigned and not notarised (D37, question 15): the
+   README's Gatekeeper note tells its user what to do.
+4. **The tag.** After the owner accepts the milestone's record as built, the integrator tags the
+   release commit `v<version>` and attaches the archive and its `.sha256` to it in the repository,
+   which stays private past 0.1 (D37, question 7): the release is the tag and the archive, with no
+   publication step. The security contact is named when the repository goes public (G.7).
+
 ## Conventions
 
 - Rust edition 2024; `unsafe` only in `mt-core`, `mt-heap` and header access, each block with a
