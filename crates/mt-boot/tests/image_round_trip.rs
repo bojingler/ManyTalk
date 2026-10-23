@@ -337,17 +337,25 @@ fn builds_and_reloads_a_small_kernel() {
         let entries = view.slots(declarations);
         assert_eq!(
             entries.len(),
-            class.var_declarations.len(),
+            class.declarations.len(),
             "{}",
             class.name
         );
-        for (entry, declared) in entries.iter().zip(&class.var_declarations) {
+        for (entry, declared) in entries.iter().zip(&class.declarations) {
             assert_eq!(heap.tag(*entry), Tag::IMMUTABLE, "{}", class.name);
             let pair = view.slots(*entry);
             assert_eq!(pair.len(), 2, "{}", class.name);
-            assert_eq!(view.text(pair[0]).as_deref(), Some(declared.as_str()));
-            assert_eq!(view.text(pair[1]).as_deref(), Some(class_object::FORM_VAR));
+            assert_eq!(view.text(pair[0]).as_deref(), Some(declared.name.as_str()));
+            assert_eq!(view.text(pair[1]).as_deref(), Some(declared.form.symbol()));
         }
+        assert_eq!(
+            view.declarations(class_object),
+            class
+                .declarations
+                .iter()
+                .map(|d| (d.name.clone(), d.form.symbol().to_string()))
+                .collect::<Vec<_>>()
+        );
         assert!(!view.class_side_sealed(class_object));
     }
 

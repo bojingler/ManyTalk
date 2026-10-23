@@ -71,13 +71,18 @@ use mt_syntax::ast::{
     Variable,
 };
 use mt_syntax::lexer::is_reserved_word;
-use mt_syntax::{Span, TemporariesPolicy};
+use mt_syntax::{ClassSideForm, Span, TemporariesPolicy};
 
+use crate::DECLARED_BINDINGS_SELECTOR;
 use crate::bindings::{BindingAnalysis, Verdict, analyse_doit, analyse_method};
 use crate::error::{CompileError, CompileErrorKind, PolicyRule};
 use crate::scope::{ClassContext, GlobalScope};
 
 type Result<T> = std::result::Result<T, CompileError>;
+
+/// The one message a class-side name declared `dynamic` receives as the facility rather than
+/// as its value (ADR-021 F.1): `Current value: x during: [ ... ]` binds an extent.
+const DYNAMIC_EXTENT_SELECTOR: &str = "value:during:";
 
 /// Slots and literals are addressed with `u16` operands.
 const MAX_SLOTS: usize = u16::MAX as usize;
@@ -245,6 +250,10 @@ pub(crate) struct Compiler<'a> {
     /// Whether to collect [`Findings`] (the converter asks; compiling does not need them).
     pub(crate) record_findings: bool,
     pub(crate) findings: Findings,
+    /// Whether a class-side name declared `local`, `dynamic` or `once` compiles as the plain
+    /// binding instead of the facility's `value`/`value:` (ADR-021 F.1): true only for the
+    /// class-side [`DECLARED_BINDINGS_SELECTOR`], which binds the facilities themselves.
+    binds_facilities: bool,
 }
 
 fn literal_block(expression: &Expression, params: usize) -> Option<&BlockNode> {
@@ -304,6 +313,7 @@ impl<'a> Compiler<'a> {
             analysis: BindingAnalysis::default(),
             record_findings: false,
             findings: Findings::default(),
+            binds_facilities: class.is_meta && selector == DECLARED_BINDINGS_SELECTOR,
         }
     }
 
@@ -800,8 +810,51 @@ impl<'a> Compiler<'a> {
         ))
     }
 
+    /// The facility form of a resolved class-side name (ADR-021 F.1): `local`, `dynamic` or
+    /// `once` when the name is a class variable or, on the class side, a class-side instance
+    /// variable declared so — and the method is not the generated `initializeDeclaredBindings`,
+    /// which binds the facilities themselves. `None` for everything else.
+    fn facility_form(&self, binding: &Binding) -> Option<ClassSideForm> {
+        if self.binds_facilities {
+            return None;
+        }
+        let form = match binding {
+            Binding::Global(Literal::ClassVariable { name, .. }) => self.class.class_side_form(name),
+            Binding::InstanceVariable(index) if self.class.is_meta => self
+                .class
+                .instance_variables
+                .get(usize::from(*index))
+                .and_then(|name| self.class.class_side_form(name)),
+            _ => None,
+        };
+        form.filter(|form| form.has_facility())
+    }
+
+    /// Pushes the binding or slot a facility lives in (`Cache` itself, the receiver of its
+    /// `value` and `value:`).
+    fn push_facility(&mut self, binding: &Binding, span: Span) -> Result<()> {
+        match binding {
+            Binding::Global(literal) => {
+                let index = self.literal_index(literal.clone(), span)?;
+                self.emit(Instruction::PushGlobal(index));
+            }
+            Binding::InstanceVariable(index) => {
+                self.mark_self_use();
+                self.emit(Instruction::PushReceiverVariable(*index));
+            }
+            _ => unreachable!("a facility is a class variable or a class-side slot"),
+        }
+        Ok(())
+    }
+
     fn push_variable(&mut self, variable: &Variable) -> Result<()> {
-        match self.resolve(variable)? {
+        let binding = self.resolve(variable)?;
+        if self.facility_form(&binding).is_some() {
+            // The shortcut's read: `Cache` is `Cache value` (ADR-021 F.1).
+            self.push_facility(&binding, variable.span)?;
+            return self.emit_send("value", 0, false, variable.span);
+        }
+        match binding {
             Binding::Temp { level: 0, slot, .. } => self.emit(Instruction::PushTemporary(slot)),
             Binding::Temp { level, slot, .. } => {
                 self.emit(Instruction::PushOuterTemporary { level, index: slot })
@@ -847,6 +900,31 @@ impl<'a> Compiler<'a> {
             ));
         }
         let binding = self.resolve(target)?;
+        if let Some(form) = self.facility_form(&binding) {
+            if form == ClassSideForm::Dynamic {
+                return Err(CompileError::policy(
+                    PolicyRule::StoreIntoDynamicBinding,
+                    format!(
+                        "cannot store into {name}: it is a dynamic binding (ADR-021 F.1, §6.3), bound for an extent with `{name} value: x during: [ ... ]`, never stored into",
+                        name = target.name
+                    ),
+                    target.span,
+                ));
+            }
+            // The shortcut's store: `Cache := e` is `Cache value: e` (ADR-021 F.1), the
+            // facility's answer being the value of the expression.
+            let depth = self.depth();
+            self.push_facility(&binding, target.span)?;
+            if self.expression(value)? == Flow::Diverges {
+                self.set_depth(depth);
+                return Ok(Flow::Diverges);
+            }
+            self.emit_send("value:", 1, false, target.span)?;
+            if for_effect {
+                self.emit(Instruction::Pop);
+            }
+            return Ok(Flow::Value);
+        }
         if let Binding::Temp {
             level: 0,
             slot,
@@ -1170,7 +1248,9 @@ impl<'a> Compiler<'a> {
         if is_super {
             self.mark_self_use();
             self.emit(Instruction::PushSelf);
-        } else if self.expression(receiver)? == Flow::Diverges {
+        } else if self.receiver(receiver, |_| selector == DYNAMIC_EXTENT_SELECTOR)?
+            == Flow::Diverges
+        {
             return Ok(Flow::Diverges);
         }
         for argument in arguments {
@@ -1183,13 +1263,40 @@ impl<'a> Compiler<'a> {
         Ok(Flow::Value)
     }
 
+    /// Pushes the receiver of a send. A class-side name declared `dynamic` is the facility
+    /// itself, not its value, when `binds_extent` holds for the message: `Current value: x
+    /// during: [ ... ]` binds an extent of the dynamic binding (ADR-021 F.1: "unchanged"),
+    /// everything else sent to `Current` is sent to `Current value`.
+    fn receiver(
+        &mut self,
+        receiver: &Expression,
+        binds_extent: impl Fn(&Expression) -> bool,
+    ) -> Result<Flow> {
+        if let Expression::Variable(variable) = receiver
+            && binds_extent(receiver)
+            && !is_reserved_word(&variable.name)
+        {
+            let binding = self.resolve(variable)?;
+            if self.facility_form(&binding) == Some(ClassSideForm::Dynamic) {
+                self.push_facility(&binding, variable.span)?;
+                return Ok(Flow::Value);
+            }
+        }
+        self.expression(receiver)
+    }
+
     fn cascade(&mut self, receiver: &Expression, messages: &[ast::Message]) -> Result<Flow> {
         let depth = self.depth();
         let is_super = is_super(receiver);
         if is_super {
             self.mark_self_use();
             self.emit(Instruction::PushSelf);
-        } else if self.expression(receiver)? == Flow::Diverges {
+        } else if self.receiver(receiver, |_| {
+            messages
+                .iter()
+                .all(|message| message.selector == DYNAMIC_EXTENT_SELECTOR)
+        })? == Flow::Diverges
+        {
             return Ok(Flow::Diverges);
         }
         for (i, message) in messages.iter().enumerate() {

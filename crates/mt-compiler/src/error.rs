@@ -44,6 +44,10 @@ pub enum PolicyRule {
     CaptureBeforeAssignment,
     /// A plain temporary that is never assigned (ADR-012 §2 rule 3).
     UnassignedBinding,
+    /// A store into a class-side binding declared `dynamic` (ADR-021 F.1, §6.3): the binding is
+    /// a constant holding a `DynamicBinding`, bound for an extent with `value:during:`, never
+    /// stored into.
+    StoreIntoDynamicBinding,
 }
 
 impl PolicyRule {
@@ -78,6 +82,7 @@ impl PolicyRule {
             PolicyRule::UseBeforeAssignment => "use before assignment",
             PolicyRule::CaptureBeforeAssignment => "capture before assignment",
             PolicyRule::UnassignedBinding => "unassigned binding",
+            PolicyRule::StoreIntoDynamicBinding => "store into dynamic binding",
         }
     }
 }

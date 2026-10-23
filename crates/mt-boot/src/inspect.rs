@@ -14,6 +14,7 @@ use mt_core::layout::{
 };
 use mt_core::{ClassIndex, Format, Oop, Tag};
 use mt_heap::{Heap, HeapConfig, ImageError, ImageMeta, LoadedImage, MAGIC};
+use mt_syntax::TemporariesPolicy;
 use mt_values::{KnownClasses, StateError, Values, ValuesState};
 
 use crate::image::image_flags;
@@ -376,6 +377,84 @@ impl<'h> ImageView<'h> {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// Every class-side declaration of a class with its form, as text (ADR-014 §2; ADR-021 F.1,
+    /// runtime layout version 8): `(name, form)` for every `{ name. form }` pair of the record —
+    /// `var`, `local`, `dynamic` or `once`; a constant has no entry —, in record order. An entry
+    /// that is not a pair of two Symbols is skipped.
+    pub fn declarations(&self, class: Oop) -> Vec<(String, String)> {
+        self.class_side_declarations(class)
+            .map(|record| {
+                self.slots(record)
+                    .into_iter()
+                    .filter_map(|pair| {
+                        let pair = self.slots(pair);
+                        let [name, form] = pair.as_slice() else {
+                            return None;
+                        };
+                        Some((self.text(*name)?, self.text(*form)?))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The package records the image carries (ADR-021 C.1): `(name, temporaries,
+    /// classVariables)` per `Package` value of `Smalltalk packages` — the VALUE of the class
+    /// variable `Packages` of `SystemDictionary` —, in load order; empty when the image has no
+    /// records (a corpus without the class `Package`, or an image of an earlier slice).
+    pub fn packages(&self) -> Vec<(String, String, String)> {
+        let Some(dictionary) = self.class_named("SystemDictionary") else {
+            return Vec::new();
+        };
+        let Some(package_class) = self.class_named("Package") else {
+            return Vec::new();
+        };
+        let fields: Vec<String> = self
+            .superclass_chain(package_class)
+            .into_iter()
+            .flat_map(|c| self.instance_variable_names(c))
+            .collect();
+        let field = |name: &str| fields.iter().position(|f| f == name);
+        let (Some(name), Some(temporaries), Some(class_variables)) =
+            (field("name"), field("temporaries"), field("classVariables"))
+        else {
+            return Vec::new();
+        };
+        let Some(binding) = self.class_variable_bindings(dictionary).into_iter().find(|b| {
+            self.slot(*b, global_binding::KEY)
+                .and_then(|k| self.text(k))
+                .as_deref()
+                == Some("Packages")
+        }) else {
+            return Vec::new();
+        };
+        let Some(records) = self.slot(binding, global_binding::VALUE) else {
+            return Vec::new();
+        };
+        if records == self.nil() || !self.has_slots(records) {
+            return Vec::new();
+        }
+        self.slots(records)
+            .into_iter()
+            .filter_map(|record| {
+                Some((
+                    self.text(self.slot(record, name)?)?,
+                    self.text(self.slot(record, temporaries)?)?,
+                    self.text(self.slot(record, class_variables)?)?,
+                ))
+            })
+            .collect()
+    }
+
+    /// The temporaries policy of the package `name` (ADR-012 §6) from the image's package
+    /// records (ADR-021 C.1), `None` when the image has no record for it.
+    pub fn package_temporaries(&self, name: &str) -> Option<TemporariesPolicy> {
+        self.packages()
+            .into_iter()
+            .find(|(package, _, _)| package == name)
+            .and_then(|(_, temporaries, _)| TemporariesPolicy::from_symbol(&temporaries))
     }
 
     /// Whether the class side of a class is sealed (ADR-014 §1): its declarations record is
@@ -745,6 +824,9 @@ pub struct ImageReport {
     pub has_smalltalk: bool,
     /// The distinct primitive names the image's methods declare, sorted.
     pub primitive_names: Vec<String>,
+    /// The package records `Smalltalk packages` carries (ADR-021 C.1): name, temporaries policy
+    /// and class-variables policy, in load order.
+    pub packages: Vec<(String, String, String)>,
 }
 
 impl fmt::Display for ImageReport {
@@ -815,6 +897,22 @@ impl fmt::Display for ImageReport {
             self.globals
         )?;
         writeln!(f, "primitives used:  {}", self.primitive_names.len())?;
+        let classic: Vec<&str> = self
+            .packages
+            .iter()
+            .filter(|(_, temporaries, class_variables)| {
+                temporaries != "immutable" || class_variables != "immutable"
+            })
+            .map(|(name, _, _)| name.as_str())
+            .collect();
+        writeln!(
+            f,
+            "packages:         {} ({} under a #classic policy{}{}; ADR-021 C.1)",
+            self.packages.len(),
+            classic.len(),
+            if classic.is_empty() { "" } else { ": " },
+            classic.join(", ")
+        )?;
         writeln!(
             f,
             "Smalltalk:        {}",
@@ -911,6 +1009,7 @@ pub fn inspect_image(bytes: &[u8]) -> Result<ImageReport, InspectError> {
         well_known,
         has_smalltalk: view.special(special_objects::SMALLTALK) != view.nil(),
         primitive_names: view.primitive_names().into_iter().collect(),
+        packages: view.packages(),
         header,
     })
 }

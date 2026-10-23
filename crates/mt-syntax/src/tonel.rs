@@ -45,9 +45,9 @@
 //!   shape: `#normal`, `#variable`, `#bytes` (also written `#variableByte`), `#words` (also
 //!   `#variableWord`), `#weak`, `#immediate`, `#ephemeron` or `#compiledMethod`; default
 //!   `#normal`), `#instVars`, `#classVars`, `#classInstVars`
-//!   (identity classes; an entry of the two class-side lists is a name or the contextual
-//!   marker `var` and a name, `'var Armed'`, ADR-014 §2, read into [`ClassDef::class_side`]
-//!   with its file position), `#fields`, `#equalityKey` (default: all fields), `#constraints`
+//!   (identity classes; an entry of the two class-side lists is a class-side declaration, see
+//!   below, read into [`ClassDef::class_side`] with its file position), `#fields`,
+//!   `#equalityKey` (default: all fields), `#constraints`
 //!   (a dictionary field → constraint symbol; the corpus vocabulary is `#number`,
 //!   `#integer`, `#text`, `#value`, `#identity`), `#domain` (a privileged equality domain
 //!   whose descriptor comes from the runtime: `#numeric`, `#text`, `#symbol`, `#bytes` or
@@ -70,6 +70,40 @@
 //! - Files are read in file-name order; packages are ordered by their `#requires`
 //!   dependencies (alphabetically among independent packages). Cycles and unknown
 //!   requirements are errors.
+//!
+//! # Class-side declarations (ADR-014 §2; ADR-021 F.1, §4.9.1)
+//!
+//! An entry of `#classVars` or `#classInstVars` — a string or a symbol — and each declaration
+//! of the classic definition string (`classVariableNames: 'Count local Cache := [ Dictionary
+//! new ]'`, [`parse_variable_names`]) follow one grammar, the form word before the name as in a
+//! temporaries bar (`| var y |`, ADR-012) and the rule after it:
+//!
+//! ```text
+//! declaration = [ form ] name [ ':=' rule ]
+//! form        = 'var' | 'local' | 'dynamic' | 'once'
+//! rule        = block | literal | '(' expression ')'
+//! ```
+//!
+//! A form word is a marker only when a name follows it: `'var'` alone declares a variable named
+//! `var`, `'local'` one named `local`, `'var local'` a `var` cell named `local`. Without a form
+//! the variable is a constant (bound by the class-side `initialize`, sealed afterwards, unless
+//! the package declares `#classVariables : #classic`); `var` declares a shared cell; `local`,
+//! `dynamic` and `once` declare a constant binding holding a facility — a `ProcessLocal`, a
+//! `DynamicBinding`, a `WriteOnce` — which the compiler reads `value` and stores `value:`
+//! behind the plain name (the shortcut's standard form, ADR-021 F.1). The rule is the
+//! facility's initialisation, kept as source text ([`DeclaredRule`]): a block, a literal, or a
+//! parenthesised expression when it is a message — a bare variable is refused, because in the
+//! classic string `local Cache := Transcript foo` cannot be told from the rule `Transcript`
+//! followed by the declaration `foo`. The forms read the rule differently: `local Cache := [
+//! Dictionary new ]` is a fresh value per process (`ProcessLocal fresh:`) and `local Count := 0`
+//! a default (`ProcessLocal default:`, as is `local Count` with `nil`); `dynamic Current := nil`
+//! is the default of the dynamic binding (`DynamicBinding default:`), so a block rule is refused
+//! there (a block would be the default itself, not evaluated); `once Default := [ self new ]` is
+//! the rule a `WriteOnce` evaluates in the reading process, so `once` requires a block rule. A
+//! rule without a form, a rule on `var` (bind a cell in the class-side `initialize`, as ADR-012
+//! refuses `| var x := 1 |`), a form or a rule on an instance variable (`#instVars`), a name
+//! declared twice and a malformed rule (one that is not one expression) are errors with the
+//! entry's file position. Conservative refusals, recorded in ADR-021's notes of slice WS-B7.1.
 //!
 //! # Invariants
 //!
@@ -272,20 +306,111 @@ impl ClassSideList {
     }
 }
 
-/// One entry of `#classVars` or `#classInstVars` (ADR-014 §2): a name, optionally preceded by
-/// the contextual marker `var` exactly as in a temporaries bar (`| var y |`, ADR-012):
-/// `#classVars : [ 'Count', 'var Armed' ]`. A name cannot contain a space, so the entry is
-/// unambiguous; `'var'` alone declares a variable named `var`. Without the marker the variable
-/// is a constant: bound by the class-side `initialize` and sealed afterwards (unless the package
-/// declares `#classVariables : #classic`).
+/// The form of a class-side declaration (ADR-014 §2; ADR-021 F.1, §4.9.1): the word before the
+/// name in `#classVars`, `#classInstVars` and the classic definition string, or none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ClassSideForm {
+    /// No form word: a constant binding, bound by the class-side `initialize` and sealed
+    /// afterwards (ADR-014 §1); every declaration under `#classVariables : #classic` is a cell.
+    #[default]
+    Constant,
+    /// `var`: a mutable class-side binding, a shared cell that sealing leaves alone (ADR-014
+    /// §2).
+    Var,
+    /// `local`: a constant binding holding a `ProcessLocal` (§4.9.1's process-local form, §6.4),
+    /// read `value` and stored `value:` behind the name.
+    Local,
+    /// `dynamic`: a constant binding holding a `DynamicBinding` (§4.9.1's dynamic form, §6.3),
+    /// read `value` behind the name; a store is refused (`value:during:` binds an extent).
+    Dynamic,
+    /// `once`: a constant binding holding a `WriteOnce` (§4.9.1's write-once form; ADR-019
+    /// K.1), read `value` and stored `value:` behind the name.
+    Once,
+}
+
+impl ClassSideForm {
+    /// The form words, in the order of §4.9.1's table.
+    pub const MARKERS: [&str; 4] = ["var", "local", "dynamic", "once"];
+
+    /// The form a marker word declares; `None` for any other word.
+    pub fn from_marker(word: &str) -> Option<Self> {
+        match word {
+            "var" => Some(ClassSideForm::Var),
+            "local" => Some(ClassSideForm::Local),
+            "dynamic" => Some(ClassSideForm::Dynamic),
+            "once" => Some(ClassSideForm::Once),
+            _ => None,
+        }
+    }
+
+    /// The marker word, `None` for a constant.
+    pub fn marker(self) -> Option<&'static str> {
+        match self {
+            ClassSideForm::Constant => None,
+            ClassSideForm::Var => Some("var"),
+            ClassSideForm::Local => Some("local"),
+            ClassSideForm::Dynamic => Some("dynamic"),
+            ClassSideForm::Once => Some("once"),
+        }
+    }
+
+    /// The form Symbol of the metaclass's declarations record (`{ name. form }` pairs, runtime
+    /// layout version 8): `var`, `local`, `dynamic` or `once`; a constant has no entry there and
+    /// answers `constant`.
+    pub fn symbol(self) -> &'static str {
+        self.marker().unwrap_or("constant")
+    }
+
+    /// Whether the form is `var`.
+    pub fn is_var(self) -> bool {
+        self == ClassSideForm::Var
+    }
+
+    /// Whether the binding holds a facility the compiler reads `value` and stores `value:` behind
+    /// the name (`local`, `dynamic`, `once`; ADR-021 F.1).
+    pub fn has_facility(self) -> bool {
+        self.facility_class().is_some()
+    }
+
+    /// The class of the facility a declaration of this form binds (`ProcessLocal`,
+    /// `DynamicBinding`, `WriteOnce`), or `None`.
+    pub fn facility_class(self) -> Option<&'static str> {
+        match self {
+            ClassSideForm::Constant | ClassSideForm::Var => None,
+            ClassSideForm::Local => Some("ProcessLocal"),
+            ClassSideForm::Dynamic => Some("DynamicBinding"),
+            ClassSideForm::Once => Some("WriteOnce"),
+        }
+    }
+}
+
+/// The initialisation rule of a `local`, `dynamic` or `once` declaration, as written after
+/// `:=` (ADR-021 F.1): the text the boot and `classDefine` put into the generated
+/// `initializeDeclaredBindings`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeclaredRule {
+    /// The rule's source text, exactly as written between `:=` and the end of the rule, trimmed:
+    /// `[ Dictionary new ]`, `nil`, `(Transcript)`.
+    pub source: String,
+    /// Whether the rule is a block literal — a deferred rule (`ProcessLocal fresh:`, `WriteOnce
+    /// rule:`) rather than a value (`ProcessLocal default:`, `DynamicBinding default:`).
+    pub is_block: bool,
+}
+
+/// One entry of `#classVars` or `#classInstVars` (ADR-014 §2; ADR-021 F.1): `[ form ] name [ ':='
+/// rule ]`, see the module documentation. `#classVars : [ 'Count', 'var Armed', 'local Cache :=
+/// [ Dictionary new ]' ]`. A name cannot contain a space, so the entry is unambiguous; `'var'`
+/// alone declares a variable named `var`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClassSideDeclaration {
     /// The list the entry belongs to.
     pub list: ClassSideList,
     /// The declared name.
     pub name: String,
-    /// Whether the entry carries the marker `var`: a mutable class-side binding, never sealed.
-    pub var: bool,
+    /// The form word before the name, or [`ClassSideForm::Constant`].
+    pub form: ClassSideForm,
+    /// The rule after `:=`, when the entry has one (`local`, `dynamic` and `once` only).
+    pub rule: Option<DeclaredRule>,
     /// The entry in the file, quotes and `#` included: `'var Armed'`, `#Count`, `#'var x'`.
     pub span: Span,
     /// The entry's text between its quotes (after the `#` of an unquoted symbol), in file
@@ -293,13 +418,20 @@ pub struct ClassSideDeclaration {
     pub content: Span,
     /// The name inside the entry, in file offsets.
     pub name_span: Span,
+    /// The rule's source inside the entry, in file offsets, when the entry has one.
+    pub rule_span: Option<Span>,
 }
 
 impl ClassSideDeclaration {
-    /// The marker and the whitespace after it (`var ` in `'var Armed'`), in file offsets, when
-    /// the entry has one.
+    /// Whether the entry carries the marker `var`: a mutable class-side binding, never sealed.
+    pub fn is_var(&self) -> bool {
+        self.form.is_var()
+    }
+
+    /// The form word and the whitespace after it (`var ` in `'var Armed'`, `local ` in `'local
+    /// Cache := [ 1 ]'`), in file offsets, when the entry has one.
     pub fn marker_span(&self) -> Option<Span> {
-        self.var
+        (self.form != ClassSideForm::Constant)
             .then(|| Span::new(self.content.start, self.name_span.start))
     }
 
@@ -322,50 +454,319 @@ fn is_variable_name(text: &str) -> bool {
         )
 }
 
-/// Reads one class-side declaration entry (ADR-014 §2): `name` or `var name`, with any
-/// whitespace around and between the two words. Answers the name, whether the marker is
-/// present and the byte offset of the name in `text`; `None` for anything else (two names, a
-/// word that is not a variable name, an empty entry).
-pub fn parse_class_side_entry(text: &str) -> Option<(String, bool, usize)> {
-    let words: Vec<(usize, &str)> = text
-        .split_whitespace()
-        .map(|word| (word.as_ptr() as usize - text.as_ptr() as usize, word))
-        .collect();
-    match words.as_slice() {
-        [(offset, name)] if is_variable_name(name) => Some((name.to_string(), false, *offset)),
-        [(_, "var"), (offset, name)] if is_variable_name(name) => {
-            Some((name.to_string(), true, *offset))
+/// One declaration read from a declaration text ([`parse_class_side_entry`],
+/// [`parse_variable_names`]): the name with its form and rule, and where they start in the text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedDeclaration {
+    /// The declared name.
+    pub name: String,
+    /// The form word before it, or [`ClassSideForm::Constant`].
+    pub form: ClassSideForm,
+    /// The rule after `:=`, when there is one.
+    pub rule: Option<DeclaredRule>,
+    /// The byte offset of the name in the text.
+    pub name_offset: usize,
+    /// The byte offset of the rule's source in the text, when there is one.
+    pub rule_offset: Option<usize>,
+}
+
+/// A problem in a declaration text: what is wrong and the byte offset it refers to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeclarationError {
+    /// The byte offset in the text.
+    pub offset: usize,
+    /// What went wrong.
+    pub message: String,
+}
+
+impl fmt::Display for DeclarationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+/// The whitespace-delimited word of `text` around `offset`, for messages.
+fn word_at(text: &str, offset: usize) -> &str {
+    let offset = offset.min(text.len());
+    let start = text[..offset]
+        .rfind(char::is_whitespace)
+        .map_or(0, |i| i + 1);
+    let end = text[offset..]
+        .find(char::is_whitespace)
+        .map_or(text.len(), |i| offset + i);
+    &text[start..end]
+}
+
+/// Reads the declarations of `text` by the grammar of the module documentation: `[ form ] name
+/// [ ':=' rule ]`, repeated, separated by whitespace (the lexer's tokens, so a rule's brackets,
+/// strings and comments nest as in a method body).
+fn scan_declarations(text: &str) -> std::result::Result<Vec<ParsedDeclaration>, DeclarationError> {
+    use crate::lexer::{Lexer, TokenKind as K};
+    let (tokens, _) = Lexer::tokenize(text).map_err(|error| DeclarationError {
+        offset: error.span.start,
+        message: format!("malformed declaration: {}", error.message),
+    })?;
+    let fail = |offset: usize, message: String| Err(DeclarationError { offset, message });
+    let mut declarations = Vec::new();
+    let mut i = 0;
+    while tokens[i].kind != K::Eof {
+        let first = tokens[i];
+        if first.kind != K::Identifier {
+            return fail(
+                first.span.start,
+                format!("{:?} is not a variable name", word_at(text, first.span.start)),
+            );
         }
-        _ => None,
+        let (form, name_token) = match ClassSideForm::from_marker(first.text(text)) {
+            Some(form) if tokens[i + 1].kind == K::Identifier => {
+                i += 2;
+                (form, tokens[i - 1])
+            }
+            _ => {
+                i += 1;
+                (ClassSideForm::Constant, first)
+            }
+        };
+        let name = name_token.text(text);
+        if !is_variable_name(name) {
+            return fail(
+                name_token.span.start,
+                format!("{name:?} is not a variable name"),
+            );
+        }
+        let mut rule = None;
+        let mut rule_offset = None;
+        if tokens[i].kind == K::Assign {
+            let start = tokens[i + 1];
+            let end = match start.kind {
+                K::LBracket => matching(&tokens, i + 1, &[K::LBracket], K::RBracket),
+                K::LParen => matching(&tokens, i + 1, &[K::LParen, K::LiteralArrayOpen], K::RParen),
+                K::LiteralArrayOpen => {
+                    matching(&tokens, i + 1, &[K::LParen, K::LiteralArrayOpen], K::RParen)
+                }
+                K::ByteArrayOpen => {
+                    matching(&tokens, i + 1, &[K::LBracket, K::ByteArrayOpen], K::RBracket)
+                }
+                K::Integer | K::Float | K::ScaledDecimal | K::String | K::Symbol | K::Character => {
+                    Some(i + 1)
+                }
+                K::Identifier if matches!(start.text(text), "nil" | "true" | "false") => {
+                    Some(i + 1)
+                }
+                K::Binary
+                    if start.text(text) == "-"
+                        && matches!(
+                            tokens[i + 2].kind,
+                            K::Integer | K::Float | K::ScaledDecimal
+                        )
+                        && tokens[i + 2].span.start == start.span.end =>
+                {
+                    Some(i + 2)
+                }
+                K::Eof => {
+                    return fail(
+                        start.span.start,
+                        format!("a rule is expected after `{name} :=`"),
+                    );
+                }
+                _ => {
+                    return fail(
+                        start.span.start,
+                        format!(
+                            "the rule of {name} must be a block, a literal or a parenthesised expression, found {:?} (write `({})` around a message or a variable)",
+                            word_at(text, start.span.start),
+                            text[start.span.start..].trim_end()
+                        ),
+                    );
+                }
+            };
+            let Some(end) = end else {
+                return fail(
+                    start.span.start,
+                    format!(
+                        "the rule of {name} is not closed: {:?}",
+                        text[start.span.start..].trim_end()
+                    ),
+                );
+            };
+            let span = Span::new(start.span.start, tokens[end].span.end);
+            let source = span.slice(text);
+            match crate::parse_expressions(source) {
+                Ok(statements) if statements.len() == 1 => {
+                    if let crate::ast::Statement::Return { span: at, .. } = statements[0] {
+                        return fail(
+                            span.start + at.start,
+                            format!("the rule of {name} cannot be a return"),
+                        );
+                    }
+                }
+                Ok(_) => {
+                    return fail(
+                        span.start,
+                        format!("the rule of {name} must be one expression: {source:?}"),
+                    );
+                }
+                Err(error) => {
+                    return fail(
+                        span.start + error.span.start,
+                        format!("malformed rule of {name}: {}", error.message),
+                    );
+                }
+            }
+            rule = Some(DeclaredRule {
+                source: source.to_string(),
+                is_block: start.kind == K::LBracket,
+            });
+            rule_offset = Some(span.start);
+            i = end + 1;
+        }
+        // The forms read their rules differently (the module documentation): refuse what has
+        // no reading.
+        match (form, &rule) {
+            (ClassSideForm::Constant, Some(_)) => {
+                return fail(
+                    rule_offset.unwrap_or(name_token.span.start),
+                    format!(
+                        "a rule needs a form: declare `local {name} := ...`, `dynamic {name} := ...` or `once {name} := ...` (ADR-021 F.1)"
+                    ),
+                );
+            }
+            (ClassSideForm::Var, Some(_)) => {
+                return fail(
+                    rule_offset.unwrap_or(name_token.span.start),
+                    format!(
+                        "a var cell takes no rule: bind {name} in the class-side initialize (ADR-014 §2; ADR-012 refuses `| var x := 1 |` alike)"
+                    ),
+                );
+            }
+            (ClassSideForm::Dynamic, Some(rule)) if rule.is_block => {
+                return fail(
+                    rule_offset.unwrap_or(name_token.span.start),
+                    format!(
+                        "the rule of the dynamic binding {name} is its default value, not a block: write a literal or a parenthesised expression (ADR-021 F.1)"
+                    ),
+                );
+            }
+            (ClassSideForm::Once, None) => {
+                return fail(
+                    name_token.span.start,
+                    format!(
+                        "a once binding declares its rule: `once {name} := [ ... ]` (ADR-021 F.1)"
+                    ),
+                );
+            }
+            (ClassSideForm::Once, Some(rule)) if !rule.is_block => {
+                return fail(
+                    rule_offset.unwrap_or(name_token.span.start),
+                    format!(
+                        "the rule of the once binding {name} must be a block, evaluated in the reading process (ADR-021 F.1)"
+                    ),
+                );
+            }
+            _ => {}
+        }
+        declarations.push(ParsedDeclaration {
+            name: name.to_string(),
+            form,
+            rule,
+            name_offset: name_token.span.start,
+            rule_offset,
+        });
+    }
+    Ok(declarations)
+}
+
+/// The index of the token closing the bracket opened at `open`, counting the `opens` kinds
+/// against `close`; `None` when the text ends first.
+fn matching(
+    tokens: &[crate::lexer::Token],
+    open: usize,
+    opens: &[crate::lexer::TokenKind],
+    close: crate::lexer::TokenKind,
+) -> Option<usize> {
+    let mut depth = 0usize;
+    for (index, token) in tokens.iter().enumerate().skip(open) {
+        if token.kind == crate::lexer::TokenKind::Eof {
+            return None;
+        }
+        if opens.contains(&token.kind) {
+            depth += 1;
+        } else if token.kind == close {
+            depth -= 1;
+            if depth == 0 {
+                return Some(index);
+            }
+        }
+    }
+    None
+}
+
+/// Reads one class-side declaration entry (ADR-014 §2; ADR-021 F.1): `[ form ] name [ ':='
+/// rule ]`, with any whitespace around and between the words — the grammar of the module
+/// documentation, exactly one declaration. Answers the name with its form, its rule and the byte
+/// offsets of the name and the rule in `text`; an error names what is wrong (two names, a word
+/// that is not a variable name, an empty entry, a rule without a form, a malformed rule).
+pub fn parse_class_side_entry(
+    text: &str,
+) -> std::result::Result<ParsedDeclaration, DeclarationError> {
+    let mut declarations = scan_declarations(text)?;
+    match declarations.len() {
+        0 => Err(DeclarationError {
+            offset: 0,
+            message: "the entry is empty".to_string(),
+        }),
+        1 => Ok(declarations.remove(0)),
+        _ => Err(DeclarationError {
+            offset: declarations[1].name_offset,
+            message: format!(
+                "the entry declares more than one variable ({} and {}): one entry per variable",
+                declarations[0].name, declarations[1].name
+            ),
+        }),
+    }
+}
+
+/// A declaration of the classic class-definition string ([`parse_variable_names`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeclaredVariable {
+    /// The declared name.
+    pub name: String,
+    /// Its form, [`ClassSideForm::Constant`] without a marker.
+    pub form: ClassSideForm,
+    /// Its rule, when it has one.
+    pub rule: Option<DeclaredRule>,
+}
+
+impl DeclaredVariable {
+    /// Whether the declaration carries the marker `var`.
+    pub fn is_var(&self) -> bool {
+        self.form.is_var()
     }
 }
 
 /// Reads the variable-name string of the classic class-definition message
-/// (`instanceVariableNames:`, `classVariableNames: 'Count var Armed'`, ADR-014 §2): names
-/// separated by whitespace, each optionally preceded by the marker `var`, as in a temporaries
-/// bar — `var` followed by a name marks that name, `var` at the end of the string is a name.
-/// Answers the names in order with their markers, or the word that is not a variable name.
+/// (`instanceVariableNames:`, `classVariableNames: 'Count local Cache := [ Dictionary new ] var
+/// Armed'`, ADR-014 §2, ADR-021 F.1): declarations separated by whitespace, each `[ form ] name
+/// [ ':=' rule ]` by the grammar of the module documentation — a form word followed by a name
+/// marks that name, a form word at the end of the string is a name. Answers the declarations in
+/// order, or the first problem as text (`"2b" is not a variable name`).
 ///
 /// The corpus has no class-definition message: classes are Tonel headers, read by
 /// [`parse_class`]. This reader is the contract for the protocol that arrives with in-image
-/// class definition (M7) and for definitions imported from chunk files.
-pub fn parse_variable_names(text: &str) -> std::result::Result<Vec<(String, bool)>, String> {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let mut names = Vec::new();
-    let mut i = 0;
-    while i < words.len() {
-        let (name, var) = if words[i] == "var" && i + 1 < words.len() {
-            (words[i + 1], true)
-        } else {
-            (words[i], false)
-        };
-        if !is_variable_name(name) {
-            return Err(format!("{name:?} is not a variable name"));
-        }
-        names.push((name.to_string(), var));
-        i += if var { 2 } else { 1 };
-    }
-    Ok(names)
+/// class definition (ADR-021 C.3) and for definitions imported from chunk files.
+pub fn parse_variable_names(text: &str) -> std::result::Result<Vec<DeclaredVariable>, String> {
+    scan_declarations(text)
+        .map(|declarations| {
+            declarations
+                .into_iter()
+                .map(|d| DeclaredVariable {
+                    name: d.name,
+                    form: d.form,
+                    rule: d.rule,
+                })
+                .collect()
+        })
+        .map_err(|error| error.message)
 }
 
 /// The header of `package.st`.
@@ -542,7 +943,16 @@ impl ClassDef {
     /// Whether the class declares the class-side variable `name` with the marker `var`
     /// (ADR-014 §2).
     pub fn declares_var(&self, name: &str) -> bool {
-        self.class_side.iter().any(|d| d.var && d.name == name)
+        self.form_of(name) == Some(ClassSideForm::Var)
+    }
+
+    /// The form the class declares the class-side variable `name` with (ADR-014 §2; ADR-021
+    /// F.1), `None` when it declares no such variable.
+    pub fn form_of(&self, name: &str) -> Option<ClassSideForm> {
+        self.class_side
+            .iter()
+            .find(|d| d.name == name)
+            .map(|d| d.form)
     }
 
     /// The names that make up an instance's own slots: instance variables for identity
@@ -1197,8 +1607,8 @@ impl<'a> Header<'a> {
         }
     }
 
-    /// The class-side declarations of one list (ADR-014 §2): every entry is a name or `var`
-    /// and a name; empty when the key is absent.
+    /// The class-side declarations of one list (ADR-014 §2; ADR-021 F.1): every entry is
+    /// `[ form ] name [ ':=' rule ]` ([`parse_class_side_entry`]); empty when the key is absent.
     fn declarations(&self, list: ClassSideList) -> Result<Vec<ClassSideDeclaration>> {
         let key = list.key();
         let items = match self.get(key) {
@@ -1236,28 +1646,39 @@ impl<'a> Header<'a> {
                 (Some(b'\''), _) => Span::new(span.start + 1, span.end - 1),
                 _ => span,
             };
-            let Some((name, var, offset)) = parse_class_side_entry(text) else {
-                return Err(error_at(
-                    self.path,
-                    self.text,
-                    if span.end > span.start {
-                        span.start
+            let parsed = match parse_class_side_entry(text) {
+                Ok(parsed) => parsed,
+                Err(problem) => {
+                    // The position of the problem inside the entry when the entry's text is in
+                    // the file (a string or a quoted symbol); the header otherwise.
+                    let position = if span.end > span.start && content.end > content.start {
+                        (content.start + problem.offset).min(content.end)
                     } else {
                         self.pos
-                    },
-                    format!(
-                        "#{key} entry {text:?} must be a variable name, or `var` and a variable name (ADR-014 §2)"
-                    ),
-                ));
+                    };
+                    return Err(error_at(
+                        self.path,
+                        self.text,
+                        position,
+                        format!(
+                            "#{key} entry {text:?} must be a variable name, optionally with a form (`var`, `local`, `dynamic`, `once`) before it and `:= rule` after it: {problem} (ADR-014 §2, ADR-021 F.1)"
+                        ),
+                    ));
+                }
             };
-            let name_start = content.start + offset;
+            let name_start = content.start + parsed.name_offset;
+            let rule_span = parsed.rule.as_ref().zip(parsed.rule_offset).map(|(rule, offset)| {
+                Span::new(content.start + offset, content.start + offset + rule.source.len())
+            });
             declarations.push(ClassSideDeclaration {
                 list,
-                name_span: Span::new(name_start, name_start + name.len()),
-                name,
-                var,
+                name_span: Span::new(name_start, name_start + parsed.name.len()),
+                name: parsed.name,
+                form: parsed.form,
+                rule: parsed.rule,
                 span,
                 content,
+                rule_span,
             });
         }
         Ok(declarations)
@@ -1459,7 +1880,7 @@ fn class_header(
         .find(|n| n.chars().any(char::is_whitespace))
     {
         return header.error(format!(
-            "#instVars entry {name:?} is not a variable name (an instance variable is always mutable; `var` marks temporaries and class-side variables, ADR-012, ADR-014)"
+            "#instVars entry {name:?} is not a variable name (an instance variable is always mutable and takes no rule; `var` marks temporaries and class-side variables, `local`, `dynamic` and `once` class-side variables only: ADR-012, ADR-014, ADR-021 F.1)"
         ));
     }
     let mut class_side = header.declarations(ClassSideList::ClassVars)?;
@@ -2198,7 +2619,7 @@ Registry >> count [ ^ count ]
                 (
                     d.list,
                     d.name.as_str(),
-                    d.var,
+                    d.is_var(),
                     d.span.slice(text),
                     d.name_span.slice(text),
                 )
@@ -2240,11 +2661,14 @@ Registry >> count [ ^ count ]
                 ),
             ]
         );
+        assert!(class.class_side.iter().all(|d| d.rule.is_none()));
         let armed = &class.class_side[1];
         assert_eq!(armed.content.slice(text), "var Armed");
         assert_eq!(armed.marker_span().unwrap().slice(text), "var ");
+        assert_eq!(armed.form, ClassSideForm::Var);
         assert!(!armed.is_plain_symbol());
         assert_eq!(class.class_side[0].marker_span(), None);
+        assert_eq!(class.class_side[0].form, ClassSideForm::Constant);
         assert!(class.class_side[2].is_plain_symbol());
         assert_eq!(
             class.class_side[3].marker_span().unwrap().slice(text),
@@ -2252,22 +2676,23 @@ Registry >> count [ ^ count ]
         );
         assert!(class.declares_var("Armed") && class.declares_var("cache"));
         assert!(!class.declares_var("Count") && !class.declares_var("limit"));
+        assert_eq!(class.form_of("Count"), Some(ClassSideForm::Constant));
+        assert_eq!(class.form_of("Armed"), Some(ClassSideForm::Var));
+        assert_eq!(class.form_of("Missing"), None);
         assert_eq!(ClassSideList::ClassInstVars.key(), "classInstVars");
 
         for (entry, problem) in [
-            (
-                "'a b'",
-                "must be a variable name, or `var` and a variable name",
-            ),
-            ("'var a b'", "must be a variable name"),
-            ("'1x'", "must be a variable name"),
-            ("'self'", "must be a variable name"),
-            ("''", "must be a variable name"),
+            ("'a b'", "declares more than one variable (a and b)"),
+            ("'var a b'", "declares more than one variable (a and b)"),
+            ("'1x'", "\"1x\" is not a variable name"),
+            ("'self'", "\"self\" is not a variable name"),
+            ("''", "the entry is empty"),
         ] {
             let error = class_error(&format!(
                 "Class {{ #name : #A, #superclass : nil, #classVars : [ {entry} ] }}"
             ));
             assert!(error.message.contains(problem), "{entry}: {error}");
+            assert!(error.message.contains("must be a variable name"), "{entry}: {error}");
             assert!(error.message.contains("ADR-014"), "{entry}: {error}");
         }
         let twice =
@@ -2300,43 +2725,235 @@ Registry >> count [ ^ count ]
     }
 
     #[test]
+    fn reads_the_forms_and_their_rules_in_class_side_declarations() {
+        // ADR-021 F.1 (D37 question 4): the form word before the name, an optional `:= rule`
+        // after it — a block, a literal or a parenthesised expression —, in both lists.
+        let text = r#"Class {
+	#name : #Fixture,
+	#superclass : #IdentityObject,
+	#classVars : [
+		'local Cache := [ Dictionary new ]',
+		'dynamic Current := nil',
+		'once Default := [ self new ]',
+		'local Count',
+		'local Zero := 0',
+		'dynamic Mode := #strict',
+		'local Table := (Dictionary new: 4)',
+		'local Negative := -1',
+		'local Shape := #(1 $] ''x'' (2 3))',
+		'local Bytes := #[1 2 3]',
+		'local Text := ''a ] b''',
+		#'once  Lazy := [ "a ] comment" self name ]' ],
+	#classInstVars : [ 'local tally := [ 0 ]', 'dynamic mode', 'var hits', 'origin' ]
+}
+"#;
+        let class = class(text);
+        assert_eq!(
+            class.class_vars,
+            [
+                "Cache", "Current", "Default", "Count", "Zero", "Mode", "Table", "Negative",
+                "Shape", "Bytes", "Text", "Lazy"
+            ]
+        );
+        assert_eq!(class.class_inst_vars, ["tally", "mode", "hits", "origin"]);
+        let summary: Vec<(&str, ClassSideForm, Option<(&str, bool)>)> = class
+            .class_side
+            .iter()
+            .map(|d| {
+                (
+                    d.name.as_str(),
+                    d.form,
+                    d.rule.as_ref().map(|r| (r.source.as_str(), r.is_block)),
+                )
+            })
+            .collect();
+        use ClassSideForm::*;
+        assert_eq!(
+            summary,
+            [
+                ("Cache", Local, Some(("[ Dictionary new ]", true))),
+                ("Current", Dynamic, Some(("nil", false))),
+                ("Default", Once, Some(("[ self new ]", true))),
+                ("Count", Local, None),
+                ("Zero", Local, Some(("0", false))),
+                ("Mode", Dynamic, Some(("#strict", false))),
+                ("Table", Local, Some(("(Dictionary new: 4)", false))),
+                ("Negative", Local, Some(("-1", false))),
+                ("Shape", Local, Some(("#(1 $] 'x' (2 3))", false))),
+                ("Bytes", Local, Some(("#[1 2 3]", false))),
+                ("Text", Local, Some(("'a ] b'", false))),
+                ("Lazy", Once, Some(("[ \"a ] comment\" self name ]", true))),
+                ("tally", Local, Some(("[ 0 ]", true))),
+                ("mode", Dynamic, None),
+                ("hits", Var, None),
+                ("origin", Constant, None),
+            ]
+        );
+        // Spans: the marker, the name and the rule, in file offsets.
+        let cache = &class.class_side[0];
+        assert_eq!(cache.marker_span().unwrap().slice(text), "local ");
+        assert_eq!(cache.name_span.slice(text), "Cache");
+        assert_eq!(
+            cache.rule_span.unwrap().slice(text),
+            "[ Dictionary new ]"
+        );
+        assert_eq!(cache.content.slice(text), "local Cache := [ Dictionary new ]");
+        let lazy = &class.class_side[11];
+        assert_eq!(lazy.marker_span().unwrap().slice(text), "once  ");
+        assert_eq!(
+            lazy.rule_span.unwrap().slice(text),
+            "[ \"a ] comment\" self name ]"
+        );
+        assert!(class.class_side[3].rule_span.is_none());
+        assert_eq!(class.form_of("tally"), Some(Local));
+        assert_eq!(class.form_of("origin"), Some(Constant));
+        assert!(!class.declares_var("Cache") && class.declares_var("hits"));
+        assert!(Local.has_facility() && Dynamic.has_facility() && Once.has_facility());
+        assert!(!Var.has_facility() && !Constant.has_facility());
+        assert_eq!(Local.facility_class(), Some("ProcessLocal"));
+        assert_eq!(Dynamic.facility_class(), Some("DynamicBinding"));
+        assert_eq!(Once.facility_class(), Some("WriteOnce"));
+        assert_eq!(Once.symbol(), "once");
+        assert_eq!(Constant.symbol(), "constant");
+        assert_eq!(ClassSideForm::MARKERS, ["var", "local", "dynamic", "once"]);
+
+        // What is refused, with the reader's position inside the entry.
+        for (entry, problem) in [
+            ("'Cache := [ 1 ]'", "a rule needs a form"),
+            ("'var Hits := 0'", "a var cell takes no rule"),
+            ("'dynamic Current := [ nil ]'", "is its default value, not a block"),
+            ("'once Default'", "a once binding declares its rule"),
+            ("'once Default := 3'", "must be a block, evaluated in the reading process"),
+            ("'local Cache := Transcript'", "parenthesised expression, found \"Transcript\""),
+            ("'local Cache := Transcript foo'", "write `(Transcript foo)`"),
+            ("'local Cache := [ 1'", "is not closed"),
+            ("'local Cache := ( 1'", "is not closed"),
+            ("'local Cache := #(1 2'", "is not closed"),
+            ("'local Cache := [ 1 ] extra'", "declares more than one variable (Cache and extra)"),
+            ("'local Cache := 1 2'", "\"2\" is not a variable name"),
+            ("'local Cache := ^ 1'", "must be a block, a literal or a parenthesised expression"),
+            ("'local Cache := ( 1. 2 )'", "malformed rule of Cache"),
+            ("'local Cache := ''unterminated'", "malformed declaration"),
+            ("'local Cache :='", "a rule is expected after `Cache :=`"),
+            ("'local nil := 1'", "\"nil\" is not a variable name"),
+        ] {
+            let error = class_error(&format!(
+                "Class {{ #name : #A, #superclass : nil, #classVars : [ {entry} ] }}"
+            ));
+            assert!(error.message.contains(problem), "{entry}: {error}");
+            assert!(error.message.contains("ADR-021 F.1"), "{entry}: {error}");
+        }
+        // The position points at the problem inside the entry: the rule of `Cache` here.
+        let source = "Class {\n\t#name : #A,\n\t#superclass : nil,\n\t#classVars : [ 'Cache := [ 1 ]' ]\n}";
+        let error = class_error(source);
+        assert_eq!(error.line, 4, "{error}");
+        assert_eq!(
+            error.column,
+            source.lines().nth(3).unwrap().find("[ 1 ]").unwrap() + 1,
+            "{error}"
+        );
+        let form_on_an_instance_variable =
+            class_error("Class { #name : #A, #superclass : nil, #instVars : [ 'local x' ] }");
+        assert!(
+            form_on_an_instance_variable
+                .message
+                .contains("an instance variable is always mutable and takes no rule"),
+            "{form_on_an_instance_variable}"
+        );
+        let twice = class_error(
+            "Class { #name : #A, #superclass : nil, #classVars : [ 'local X := [ 1 ]', 'once X := [ 2 ]' ] }",
+        );
+        assert!(twice.message.contains("#classVars names #X twice"), "{twice}");
+    }
+
+    #[test]
     fn reads_the_classic_variable_name_string() {
-        // ADR-014 §2: the classic definition message carries the marker inside the string.
+        // ADR-014 §2, ADR-021 F.1: the classic definition message carries the markers and the
+        // rules inside the string.
+        let plain = |name: &str, form: ClassSideForm| DeclaredVariable {
+            name: name.to_string(),
+            form,
+            rule: None,
+        };
+        let ruled = |name: &str, form: ClassSideForm, source: &str, is_block: bool| {
+            DeclaredVariable {
+                name: name.to_string(),
+                form,
+                rule: Some(DeclaredRule {
+                    source: source.to_string(),
+                    is_block,
+                }),
+            }
+        };
         assert_eq!(
             parse_variable_names("Count var Armed").unwrap(),
-            [("Count".to_string(), false), ("Armed".to_string(), true)]
+            [
+                plain("Count", ClassSideForm::Constant),
+                plain("Armed", ClassSideForm::Var)
+            ]
         );
         assert_eq!(
             parse_variable_names("  var a\n\tvar  b c var").unwrap(),
             [
-                ("a".to_string(), true),
-                ("b".to_string(), true),
-                ("c".to_string(), false),
-                ("var".to_string(), false)
+                plain("a", ClassSideForm::Var),
+                plain("b", ClassSideForm::Var),
+                plain("c", ClassSideForm::Constant),
+                plain("var", ClassSideForm::Constant)
             ]
         );
         assert_eq!(
             parse_variable_names("var var").unwrap(),
-            [("var".to_string(), true)]
+            [plain("var", ClassSideForm::Var)]
         );
+        assert_eq!(
+            parse_variable_names("local once").unwrap(),
+            [plain("once", ClassSideForm::Local)]
+        );
+        assert_eq!(
+            parse_variable_names(
+                "Count local Cache := [ Dictionary new ] var Armed dynamic Current := nil once Default := [ self new ] local Zero := 0"
+            )
+            .unwrap(),
+            [
+                plain("Count", ClassSideForm::Constant),
+                ruled("Cache", ClassSideForm::Local, "[ Dictionary new ]", true),
+                plain("Armed", ClassSideForm::Var),
+                ruled("Current", ClassSideForm::Dynamic, "nil", false),
+                ruled("Default", ClassSideForm::Once, "[ self new ]", true),
+                ruled("Zero", ClassSideForm::Local, "0", false),
+            ]
+        );
+        assert!(parse_variable_names("var Armed").unwrap()[0].is_var());
         assert!(parse_variable_names("").unwrap().is_empty());
         assert_eq!(
             parse_variable_names("a 2b").unwrap_err(),
             "\"2b\" is not a variable name"
         );
         assert!(parse_variable_names("var nil").is_err());
-        assert_eq!(
-            parse_class_side_entry(" var  x "),
-            Some(("x".to_string(), true, 6))
+        // A bare variable as a rule would be ambiguous here: `Transcript` the rule and `foo` the
+        // next declaration, or the message `Transcript foo`? Refused; parenthesise it.
+        let ambiguous = parse_variable_names("local Cache := Transcript foo").unwrap_err();
+        assert!(ambiguous.contains("write `(Transcript foo)`"), "{ambiguous}");
+        assert!(
+            parse_variable_names("Cache := [ 1 ]")
+                .unwrap_err()
+                .contains("a rule needs a form")
         );
+        let entry = parse_class_side_entry(" var  x ").unwrap();
         assert_eq!(
-            parse_class_side_entry("x"),
-            Some(("x".to_string(), false, 0))
+            (entry.name.as_str(), entry.form, entry.name_offset, entry.rule_offset),
+            ("x", ClassSideForm::Var, 6, None)
         );
-        assert_eq!(parse_class_side_entry("var x y"), None);
+        let entry = parse_class_side_entry("x").unwrap();
+        assert_eq!((entry.name.as_str(), entry.form), ("x", ClassSideForm::Constant));
+        let entry = parse_class_side_entry("local x := [ 1 ]").unwrap();
+        assert_eq!(entry.rule_offset, Some(11));
+        assert_eq!(entry.rule.unwrap().source, "[ 1 ]");
+        assert!(parse_class_side_entry("var x y").is_err());
+        assert_eq!(parse_class_side_entry("über").unwrap().name, "über");
         assert_eq!(
-            parse_class_side_entry("über"),
-            Some(("über".to_string(), false, 0))
+            parse_class_side_entry("").unwrap_err().message,
+            "the entry is empty"
         );
     }
 

@@ -76,13 +76,13 @@
 //! INSTANCE_VARIABLE_NAMES the Symbols of the class-instance variables this class declares;
 //! CLASS_VARIABLES (`class_object::CLASS_SIDE_DECLARATIONS`) the class side's declarations
 //! record: an Array (possibly empty) of read-only `{ name. form }` pairs, one per class
-//! variable or class-instance variable the class declares `var`
-//! ([`crate::PlannedClass::var_declarations`]; every one under `#classVariables : #classic`),
-//! its name Symbol first and the form Symbol `#var` second (runtime layout version 8, ADR-021
-//! F.1: the forms `local`, `dynamic` and `once` of §4.9.1 are WS-B7.1's), runtime-protected
-//! until `Smalltalk bootstrapSeal` seals the class side (ADR-014; class variables themselves
-//! are reached through binding literals, never by lookup); CATEGORY and COMMENT `nil`;
-//! THIS_CLASS the class object;
+//! variable or class-instance variable the class declares with a form
+//! ([`crate::PlannedClass::declarations`]: `var`, `local`, `dynamic` or `once`; every constant
+//! as `var` under `#classVariables : #classic`), its name Symbol first and the form Symbol
+//! second (runtime layout version 8, ADR-021 F.1; a form's initialisation rule lives in the
+//! facility the binding holds, not here), runtime-protected until `Smalltalk bootstrapSeal`
+//! seals the class side (ADR-014; class variables themselves are reached through binding
+//! literals, never by lookup); CATEGORY and COMMENT `nil`; THIS_CLASS the class object;
 //! CLASS_INDEX the metaclass index; KIND `KIND_IDENTITY`; DESCRIPTOR `nil`; SUBCLASSES the direct
 //! subclasses' metaclass objects; PACKAGE the package Symbol; DOMAIN `nil`; EXPORT_PROJECTION
 //! `nil`.
@@ -180,6 +180,26 @@
 //! `nil`. KEYS and BINDINGS are parallel Arrays sorted by name (byte order) with capacity
 //! `(SIZE + 1).next_power_of_two()`.
 //!
+//! # The declared bindings and the package records (ADR-021 F.1, C.1; slice WS-B7.1)
+//!
+//! The class-side forms need no lowering of their own beyond the record's pairs: the planner
+//! compiles the generated class-side `initializeDeclaredBindings` of every class that declares a
+//! `local`, `dynamic` or `once` binding ([`crate::plan::declared_bindings_source`]) as an
+//! ordinary method of the plan — category `class initialization`, its source kept like any
+//! method's —, and `Smalltalk bootstrapClasses` runs it before the class-side `initialize`, in
+//! the boot process, so the facilities (`ProcessLocal`, `DynamicBinding`, `WriteOnce`) are
+//! region-0 objects and the bindings holding them are sealed with every other constant.
+//!
+//! The package manifests become `Package` values when the corpus has the class `Package`
+//! (`System`, `#kind : #value` with the fields `name`, `requires`, `temporaries`,
+//! `classVariables` and `comment`; [`PACKAGE_SLOTS`]): one completed value per manifest in load
+//! order — the name Symbol, a read-only Array of the required names as Symbols, the two policy
+//! Symbols (`#immutable` or `#classic`) and the comment String or `nil` —, gathered into a
+//! read-only Array bound as the VALUE of the class variable `Packages` of `SystemDictionary`
+//! (`Smalltalk packages` answers it; `bootstrapSeal` seals the binding). A corpus with
+//! `Package` but no such class variable is a [`LowerError::UnknownClassVariable`]; one without
+//! the class (the small corpora of the tests) carries no records.
+//!
 //! # Special objects (`mt_core::layout::special_objects`)
 //!
 //! NIL/TRUE/FALSE; SMALLTALK the instance bound to the global `Smalltalk` (or `nil`);
@@ -217,7 +237,7 @@ use crate::bigint::BigInt;
 use crate::image::{
     ClassHandles, ClassSpec, CoreClasses, ImageBuilder, WellKnownObjects, heap_format,
 };
-use crate::plan::{BootOptions, BootPlan, PlannedClass};
+use crate::plan::{BootOptions, BootPlan, PlannedClass, PlannedDeclaration};
 use crate::values::ValueClassDecl;
 
 /// The ownership tag of the identity objects the boot creates for application code: the
@@ -248,6 +268,14 @@ pub const ESCAPE_SCHEMA_SLOTS: [&str; 7] = [
 
 /// The schema version written into every lowered escape schema (§19.11.2).
 pub const ESCAPE_SCHEMA_VERSION: i64 = 1;
+
+/// The fields of the corpus value class `Package` (`System`; ADR-021 C.1) a lowered manifest
+/// fills, by name: the lowering finds each in the class's layout.
+pub const PACKAGE_SLOTS: [&str; 5] = ["name", "requires", "temporaries", "classVariables", "comment"];
+
+/// The class variable of `SystemDictionary` that holds the read-only Array of `Package` values
+/// (`Smalltalk packages`, ADR-021 C.1).
+pub const PACKAGES_CLASS_VARIABLE: &str = "Packages";
 
 /// Slot indices of an `ExceptionEscapeSchema` instance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -857,6 +885,7 @@ impl<B: ImageBuilder> Lowering<'_, B> {
         self.create_global_bindings()?;
         self.lower_methods()?;
         self.bind_globals()?;
+        self.bind_packages()?;
         let special = self.special_objects()?;
         self.b.set_image_root(special)?;
         self.stats.classes = self.plan.classes.len();
@@ -925,17 +954,18 @@ impl<B: ImageBuilder> Lowering<'_, B> {
         Ok(array)
     }
 
-    /// The class side's declarations record of a class that declares `var_names` `var`
-    /// (ADR-014 §2; ADR-021 F.1, runtime layout version 8): an Array of `{ name. form }` pairs,
-    /// each a read-only two-slot Array of the name Symbol and the form Symbol
-    /// [`class_object::FORM_VAR`] — the only form the corpus declares until WS-B7.1 lowers
-    /// `local`, `dynamic` and `once` —, in record order. The record itself is runtime-protected
-    /// (tag 0) until `Smalltalk bootstrapSeal` retags it with the class side's sealed state.
-    fn declarations_record(&mut self, var_names: &[String]) -> Res<B::Handle, B> {
-        let mut pairs = Vec::with_capacity(var_names.len());
-        for name in var_names {
-            let name = self.sym(name)?;
-            let form = self.sym(class_object::FORM_VAR)?;
+    /// The class side's declarations record of a class (ADR-014 §2; ADR-021 F.1, runtime layout
+    /// version 8): an Array of `{ name. form }` pairs, each a read-only two-slot Array of the name
+    /// Symbol and the form Symbol — `#var` ([`class_object::FORM_VAR`], the one form the runtime
+    /// reads: a cell sealing leaves alone), `#local`, `#dynamic` or `#once` (constant bindings
+    /// holding a facility; the rules live in the facilities) —, in record order. The record
+    /// itself is runtime-protected (tag 0) until `Smalltalk bootstrapSeal` retags it with the
+    /// class side's sealed state.
+    fn declarations_record(&mut self, declarations: &[PlannedDeclaration]) -> Res<B::Handle, B> {
+        let mut pairs = Vec::with_capacity(declarations.len());
+        for declaration in declarations {
+            let name = self.sym(&declaration.name)?;
+            let form = self.sym(declaration.form.symbol())?;
             let pair = self.array_of(&[name, form], Tag::RUNTIME)?;
             self.b.freeze(pair)?;
             pairs.push(pair);
@@ -1145,9 +1175,9 @@ impl<B: ImageBuilder> Lowering<'_, B> {
             let value = self.symbols_array(&class.class_inst_vars, Tag::RUNTIME)?;
             self.set(h.metaclass, class_object::INSTANCE_VARIABLE_NAMES, value)?;
             // The class side's declarations record (ADR-014; ADR-021 F.1, runtime layout
-            // version 8): one `{ name. #var }` pair per `var` name; runtime-protected until the
-            // boot phase seals the class side (`Smalltalk bootstrapSeal`).
-            let value = self.declarations_record(&class.var_declarations)?;
+            // version 8): one `{ name. form }` pair per declared form; runtime-protected until
+            // the boot phase seals the class side (`Smalltalk bootstrapSeal`).
+            let value = self.declarations_record(&class.declarations)?;
             self.set(h.metaclass, class_object::CLASS_SIDE_DECLARATIONS, value)?;
             self.set(h.metaclass, class_object::THIS_CLASS, h.class)?;
             let value = self.int(i64::from(h.meta_index.get()))?;
@@ -1398,6 +1428,65 @@ impl<B: ImageBuilder> Lowering<'_, B> {
                 self.smalltalk = Some(instance);
             }
         }
+        Ok(())
+    }
+
+    /// Binds the package records (ADR-021 C.1; see the module documentation): one `Package`
+    /// value per manifest of [`BootPlan::package_records`], in load order, in a read-only Array
+    /// stored as the VALUE of `SystemDictionary`'s class variable `Packages`. Nothing when the
+    /// corpus has no class `Package`.
+    fn bind_packages(&mut self) -> Res<(), B> {
+        let plan = self.plan;
+        let Some(package_class) = plan.class("Package") else {
+            return Ok(());
+        };
+        let layout = &package_class.layout.instance;
+        let mut slots = [0usize; PACKAGE_SLOTS.len()];
+        for (slot, field) in slots.iter_mut().zip(PACKAGE_SLOTS) {
+            *slot = layout
+                .iter()
+                .position(|name| name == field)
+                .ok_or_else(|| LowerError::MissingSlot {
+                    class: package_class.name.clone(),
+                    slot: field.to_string(),
+                })?;
+        }
+        let binding = self
+            .class_variable_bindings
+            .get("SystemDictionary")
+            .and_then(|variables| variables.get(PACKAGES_CLASS_VARIABLE))
+            .copied()
+            .ok_or_else(|| LowerError::UnknownClassVariable {
+                method: "Smalltalk packages".to_string(),
+                class: "SystemDictionary".to_string(),
+                name: PACKAGES_CLASS_VARIABLE.to_string(),
+            })?;
+        let h = self.handles(&package_class.name);
+        let mut records = Vec::with_capacity(plan.package_records.len());
+        for package in &plan.package_records {
+            let record = self.b.allocate_value(h.index, layout.len())?;
+            let value = self.sym(&package.name)?;
+            self.set(record, slots[0], value)?;
+            let mut requires = Vec::with_capacity(package.requires.len());
+            for required in &package.requires {
+                requires.push(self.sym(required)?);
+            }
+            let value = self.frozen_array_of(&requires)?;
+            self.set(record, slots[1], value)?;
+            let value = self.sym(package.temporaries.symbol())?;
+            self.set(record, slots[2], value)?;
+            let value = self.sym(package.class_variables.symbol())?;
+            self.set(record, slots[3], value)?;
+            let value = match &package.comment {
+                Some(comment) => self.string(comment, "package comments")?,
+                None => self.nil(),
+            };
+            self.set(record, slots[4], value)?;
+            self.b.complete_pointer_value(record)?;
+            records.push(record);
+        }
+        let value = self.frozen_array_of(&records)?;
+        self.set(binding, global_binding::VALUE, value)?;
         Ok(())
     }
 
