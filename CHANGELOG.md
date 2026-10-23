@@ -8,6 +8,25 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- **Milestone M6 complete (2026-10-23)**: spec stage 6 under both executors — `Transaction
+  atomicNested:`; `parallelCollect:`, `parallelDo:` and the reductions inside a transaction as
+  families of closed child transactions established in logical order, each member's witness holding
+  the reads and authority verdicts its evaluation depends on; members run ahead of their turn as
+  candidates within the speculation window and promoted or re-executed at their turn; derived
+  sibling cancellation only after an established failure; whole-outer-attempt retry; failures across
+  child boundaries; plans' grants and allocation leases inside transactions; families in the
+  provisional-attempts view; the §33.6 examples 4, 15 and 24–26; the family protocol model-checked;
+  M6's costs measured and the owner's scaling target met; every stage-1 to stage-6 conformance row
+  passing in reference mode and over a 1000-seed parallel soak (ADR-020, "Verification at M6's
+  close").
+- M6's round 3 (2026-10-23): `tools/browser_check.py --attempts`' family leg follows the server's
+  speculation window and checks a live candidate's marking — the held family's second member a
+  complete candidate with a provisional success, the third a candidate awaiting its turn at a nested
+  admission (ADR-020 N.2, J.2–J.3); under `--speculation-window 0` it keeps M6a's expectations.
+  `tools/tests/test_browser_check.py` covers both. `FamilyDiagnosticsTest`'s snapshots wait, within
+  a bound, for the rows they assert on: a member settling after its owner's last establishment wakes
+  the held owner for a moment in which a snapshot does not list it, which failed the first 1000-seed
+  run once.
 - WS-D6, round 2 (WS-D6.2, 2026-10-23): every stage-6 row green and the stage-6 gate as one command
   (ADR-020 R.6, S; docs/conformance.md "The stage-6 gate").
   - **`scripts/stage6-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build]`**, derived from

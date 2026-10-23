@@ -2520,6 +2520,22 @@ injection-only class) passes over 2000 parallel seeds (709 s) and over reference
 The first run over 1000 parallel seeds found two races in tests, fixed with two more of the same
 pattern ("Rows ambiguous or only partly testable as written").
 
+**At M6's close** (integrator, 2026-10-23; main 653e49e). `scripts/stage6-gate.sh --seeds 1000`
+passed every step in 53 minutes: the reference runs (1266 tests, 1222 passing, the 44 injection
+tests skipped; the fault-injection rows' 27), the Rust rows, the soak (878 tests over 1000 parallel
+seeds in 2017 s, 371 MB peak), the fault-injection soak (234 tests in 244 s), the Rust rows' soak
+(754 s), the exit tests (60 GB peak), the model check at its full bound, the interleavings (152
+tests over reference seeds 1..300), the stage plans of stages 2 to 6 and the matrix against the
+corpus. The gate passed with all 227 rows of stages 1 to 5 and all 277 of stages 1 to 6, every test
+over 1000 seeds; the ingest changed no row, WS-D6.2's run over 100 seeds having recorded them all. A
+first run had failed its soak once, a race in `FamilyDiagnosticsTest` (a member's settlement waking
+its held owner for a moment in which a snapshot does not list it), whose snapshots now wait for the
+rows they assert on. `manytalk test --parallel --timeout 120` gives the counts of `manytalk test`.
+`tools/browser_check.py` passes against a server of its own on a throw-away port: single,
+`--two-tabs`, `--actor-cycle`, `--regions` and `--attempts`, whose family leg checks a live
+candidate's marking under the default window (and M6a's expectations under `--speculation-window
+0`).
+
 ## Adding a requirement test
 
 1. Find the identifier in `conformance/matrix.toml` (or run the generator if the bullet is new).

@@ -1,6 +1,8 @@
 # ADR-020: M6 runtime interfaces — closed child transactions: child attempts and families, ordered establishment and witnesses, recovery, failure across child boundaries, `atomicNested:`, transaction-compatible structured operations, transaction-local grants for families
 
-Status: Proposed; its ten questions decided by the owner (D35, 2026-10-21). Written as the design
+Status: Proposed, built; its ten questions decided by the owner (D35, 2026-10-21), question 7's
+scaling target set on 2026-10-23; built by M6's streams and closed with M6 on 2026-10-23
+("Verification at M6's close"); the acceptance review is the owner's. Written as the design
 round of milestone M6 (2026-10-21), as ADR-019 was M5's, ADR-018 M4's, ADR-017 M3's and ADR-011
 M2's. It completes the design that ADR-006 left Proposed under "Closed children (§20)", answers that
 record's open question 2 (whole-outer-attempt retry, decided by D35), and takes up every item
@@ -4448,3 +4450,68 @@ passing, 44 skipped) and under `--speculation-window 0` (1198 passing, 68 skippe
 `MANYTALK_GC_STRESS=17` in a debug build the classes this slice changed or added pass under both
 executors (92 tests, 85 passing, 7 skipped). With this merge the owner's decision of 2026-10-23 on
 M6's scaling target is recorded in Q.2 and in the owner's decisions (question 7).
+
+## Verification at M6's close (integrator, 2026-10-23)
+
+Main 653e49e on the 16-core Apple Silicon machine, no agent running (total CPU usage 11.1 % at the
+gate's start). It holds the merges of:
+- slice M6.0 and WS-T4.0's model check;
+- round 1 (M6a): WS-T4.1's two parts, WS-A10.1, WS-D6.1, WS-T3.1, WS-F4.1, WS-X2.1, WS-A10.2 and
+  WS-C7.1, with the serve-test race fix and the export-recipient fix;
+- round 2 (M6b): WS-E7.1, WS-T4.2, WS-F4.2, WS-C7.2, WS-F4.3 and WS-D6.2;
+- round 3: the browser check's family leg under the speculation window (d354e33), and
+  `FamilyDiagnosticsTest`'s snapshots waiting for the rows they assert on (653e49e).
+
+M6's exit (R.6) is met:
+- **The gate.** `scripts/stage6-gate.sh --seeds 1000` passed every step in 53 minutes: the reference
+  runs (1266 tests, 1222 passing, 44 skipped; the fault-injection rows' 27), the Rust rows, the soak
+  (878 tests over 1000 parallel seeds in 2017 s, 371 MB peak), the fault-injection soak (234 tests
+  over 1000 seeds in 244 s), the Rust rows' soak (754 s), the exit tests (60 GB peak), the model
+  check at its full bound (16 354 478 states), the interleavings (152 tests over reference seeds
+  1..300), the plans of stages 6 to 2 and the matrix. All 277 rows of stages 1 to 6 passed, every
+  test over 1000 seeds, with stage 5's 227 checked first; the ingest changed no row, WS-D6.2's run
+  over 100 seeds having recorded them all. The first run over 1000 seeds failed its soak once,
+  `FamilyDiagnosticsTest >> testCountsAnEstablishmentAFailureAndAReexecution` at parallel seed 680,
+  a race in the test: an operation's last member settles after its owner's last establishment and
+  wakes the owner, held at its checkpoint, for a moment in which a snapshot does not list it (§31,
+  N.1). The test's snapshots now wait, within a bound, for the rows they assert on (653e49e), and
+  the second run is the one recorded here.
+- **The suite under the parallel executor.** `manytalk test --parallel --timeout 120` gives the
+  counts of `manytalk test`: 1266 tests, 1222 passing, 44 skipped (under `--speculation-window 0`
+  1198 passing and 68 skipped, both executors alike); the fault-injection build passes all 1266
+  under each executor, and `scripts/check.sh` is green.
+- **The browser checks**, against a server of their own on a throw-away port: single, `--two-tabs`,
+  `--actor-cycle`, `--regions` and `--attempts`. The family leg of `--attempts` follows the server's
+  speculation window since round 3 and shows a live candidate's marking: under the default window
+  the held family's second member is a *candidate*, complete with a provisional success, and the
+  third a *candidate* awaiting its turn at its nested admission; under `--speculation-window 0` the
+  leg finds the head and a position not started, as M6a. Every `ok` was true and nothing reached
+  standard error.
+- **Q's measurements** are in Evidence (WS-F4.3), and the owner set M6's scaling target from them
+  (D35, question 7, 2026-10-23; Q.2): G.5's 100 µs bodies inside one transaction at least 7× on 15
+  workers under the default window, met at 7.95×.
+
+The owner's questions at the close; defaults apply until they are decided:
+
+1. **This record's acceptance**: as built, with the departures in its implementation notes and the
+   amendments made at the merges (default), as for ADR-017, ADR-018 and ADR-019.
+2. **WS-A10.2's two open departures** (its notes; F-34.3-083's plan entry, "Open"). Departure 1: a
+   sequential regrant that waits parks the materialised member at its start, where I.5 leaves the
+   position unmaterialised — equivalent under the serial readiness a chained operation keeps (H.5).
+   Departure 7: I.5's count holds back every overlapping transaction-local establishment, a
+   delegated sub-borrow beneath the transaction's own grant included, so a nested plan over a
+   footprint an ordinary waiter waits for dooms the transaction, which retries; an exemption for
+   establishments beneath a grant the transaction holds would spare that retry. Default: both stay
+   as built and recorded, taken up when a measurement or a row asks.
+3. **F-34.3-194's broken reference** (question 6): the row's "§3.1 item 3" is noted for a correction
+   of the specification, which is the owner's. Default: the note stays until the next revision of
+   the Foundation.
+4. **The streams' worktrees**: removed at the close (default), as at M5's.
+
+Follow-ups recorded in the notes, none needed for stage 6:
+- M7's §34.4 baseline (D35, 2026-10-23): Q.2's levers and the bottlenecks WS-F4.3 measured, M4's
+  quadratic footprint registration, round 1's in-attempt access cost ("Round 1's costs"), and the
+  `SharedStorage` read row's sensitivity to the environment's size (WS-F4.2's notes,
+  `benches/RESULTS.md`).
+- The default window stays 16: WS-F4.3 measured it at least as fast as serial readiness for every
+  body but under full conflict, where every candidate re-executes.

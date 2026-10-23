@@ -54,7 +54,7 @@ and the production VM must agree on every row.
 | [M3 Actors](#m3-actors) | 3 | M | done (2026-10-18) |
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
-| [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | in progress: design decided (ADR-020, D35); slice M6.0 and the model check WS-T4.0 built (2026-10-22); every slice of round 1 built (WS-C7.1 the last, 2026-10-22); round 2: WS-E7.1, WS-T4.2, WS-F4.2 (the window, candidates and promotion), WS-C7.2 (examples 24 and 25) and WS-F4.3 (the relabel's cost, ADR-020 Q's measurements for the owner's scaling target) built (2026-10-22); WS-D6.2 closed round 2 (2026-10-23): every stage-6 row passing, the stage-6 gate as one command (`scripts/stage6-gate.sh`), all 277 rows of stages 1 to 6 over 100 seeds; round 3 (the 1000-seed gate, the browser checks, M6's close) remains |
+| [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
 | [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | M | planned |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
@@ -1161,6 +1161,15 @@ F-34.3-083's exemption of establishments beneath the transaction's own grant, WS
 in the soak, and F-34.3-065's test waits for the derived cancellation that members run ahead could
 otherwise outrun. Round 3 runs the gate over 1000 seeds (`scripts/stage6-gate.sh --seeds 1000`;
 docs/conformance.md "The stage-6 gate"), the browser checks and M6's close.
+Round 3 (the integrator, 2026-10-23) closed M6. The owner set its scaling target from WS-F4.3's
+numbers (D35, question 7): G.5's 100 µs bodies inside one transaction at least 7× on 15 workers, met
+at 7.95×, with Q.2's levers, WS-F4.3's bottlenecks and M4's quadratic footprint registration moved
+to M7's §34.4 baseline. `tools/browser_check.py --attempts`' family leg now follows the server's
+speculation window and checks a live candidate's marking — a complete candidate with its provisional
+success, another awaiting its turn at its nested admission. On main 653e49e the gate passed over
+1000 seeds in 53 minutes, every row of stages 1 to 6 under both executors; `manytalk test --parallel
+--timeout 120` gives the counts of `manytalk test`; every browser check passes (ADR-020
+"Verification at M6's close"). ADR-020 awaits the owner's acceptance review.
 
 ### M7 First outcome: ManyTalk 0.1 for macOS
 
