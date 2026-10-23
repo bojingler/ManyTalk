@@ -1322,6 +1322,15 @@ The image is built from the Tonel sources in three phases, each handing a heap t
 3. **Self-hosting boot** (milestone M7): the in-image compiler recompiles the corpus; the bootstrap
    fixpoint (byte-identical bytecode) is its acceptance test.
 
+*M7's design round (2026-10-23):* ADR-021 (Proposed) proposes how ManyTalk 0.1 reaches phase 3 and
+what else the first outcome adds — the in-image compiler (`Kernel-Compiler`) proven at the fixpoint
+by `manytalk verify --fixpoint` while `manytalk build` keeps Rust lowering as phase 1; code
+modification by tools through one writer, the `PackageManager` actor, with class definition at run
+time and the §28.6.1 classifier; the editing web tools and an inspector; the §34.4 baseline and the
+decisions it makes by rule; the class-side forms of §4.9.1 (runtime layout version 8); the
+staged-conformance statement; packaging and the release gate. Where this document and ADR-021
+differ, ADR-021 is the newer proposal; it is folded in here as its slices land.
+
 The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols
 adopt shared storage, values, safe callables, structured concurrency, actors and transactions as the
 milestones deliver them (the per-milestone table is in `docs/roadmap.md`); methods are written to be
