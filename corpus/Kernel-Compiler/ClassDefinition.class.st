@@ -1,0 +1,260 @@
+"I am a Tonel class header read into a value (ADR-021 B.1; ADR-004; the mirror of
+mt_syntax::tonel::ClassDef without its methods): what ClassDefinitionReader answers for Class { ... }
+and Extension { ... }, and what the classifier of §28.6.1 (ADR-021 C.4) and the definition
+primitives (classDefine, C.3) take as their input from slice WS-C8.2 on.
+
+headerKind is #class or #extension; an extension has only its name. name and superclassName are
+Symbols (superclassName nil for the root). kind is #identity (the default), #value or #abstract.
+type is the instance shape, normalised to the corpus's spelling: #normal, #variable, #variableByte
+(also written #bytes), #variableWord (#words), #weak, #immediate, #ephemeron or #compiledMethod.
+instanceVariables is a read-only Array of Symbols; classVariables and classInstanceVariables are
+read-only Arrays of VariableDeclarations, each with its form — #constant, #var, or #local, #dynamic
+and #once once slice WS-B7.1's syntax lands (F.1) — and its rule. category is the String of the
+header (or nil), comment the leading comment or #comment. For a value class: fields (Symbols),
+equalityKey (Symbols, every field by default), constraints (field -> constraint Associations: the
+vocabulary #number #integer #text #value #identity) and domain (the privileged domain Symbol of
+§1.8, or nil). escapeSchema is an EscapeSchemaDefinition or nil, exportProjection an
+ExportProjectionDefinition or nil, and extra keeps every header key the reader does not interpret
+as key -> datum Associations (#package, #exportDescriber, ...), where a STON datum is nil, true,
+false, an Integer, a String, a Symbol, a read-only Array of data, or a dictionary as a read-only
+Array of key -> datum Associations. The structural rules of §1.7.1 the reader checks before I exist:
+distinct names, equality keys and constraints naming declared fields, no value keys on an identity
+class, no #instVars on a value class."
+Class {
+	#name : #ClassDefinition,
+	#superclass : #ValueObject,
+	#kind : #value,
+	#fields : [ #headerKind, #name, #superclassName, #kind, #type, #instanceVariables, #classVariables, #classInstanceVariables, #category, #comment, #fields, #equalityKey, #constraints, #domain, #escapeSchema, #exportProjection, #extra ],
+	#category : 'Kernel-Compiler'
+}
+
+{ #category : #'instance creation' }
+ClassDefinition class >> extensionNamed: aSymbol [
+	"The definition an Extension { #name : ... } header reads into."
+	^ self basicNew
+		setHeaderKind: #extension
+			name: aSymbol
+			superclassName: nil
+			kind: #identity
+			type: #normal
+			instanceVariables: #()
+			classVariables: #()
+			classInstanceVariables: #()
+			category: nil
+			comment: nil
+			fields: #()
+			equalityKey: #()
+			constraints: #()
+			domain: nil
+			escapeSchema: nil
+			exportProjection: nil
+			extra: #();
+		complete
+]
+
+{ #category : #'instance creation' }
+ClassDefinition class >> name: aSymbol superclassName: aSuperclassName kind: aKind type: aType instanceVariables: instanceVariableNames classVariables: classVariableDeclarations classInstanceVariables: classInstanceVariableDeclarations category: aCategory comment: aComment fields: fieldNames equalityKey: keyNames constraints: constraintPairs domain: aDomain escapeSchema: aSchemaOrNil exportProjection: aProjectionOrNil extra: extraPairs [
+	"The definition a Class { ... } header reads into; every collection is copied read-only."
+	^ self basicNew
+		setHeaderKind: #class
+			name: aSymbol
+			superclassName: aSuperclassName
+			kind: aKind
+			type: aType
+			instanceVariables: instanceVariableNames asArray asReadOnlyCopy
+			classVariables: classVariableDeclarations asArray asReadOnlyCopy
+			classInstanceVariables: classInstanceVariableDeclarations asArray asReadOnlyCopy
+			category: aCategory
+			comment: aComment
+			fields: fieldNames asArray asReadOnlyCopy
+			equalityKey: keyNames asArray asReadOnlyCopy
+			constraints: constraintPairs asArray asReadOnlyCopy
+			domain: aDomain
+			escapeSchema: aSchemaOrNil
+			exportProjection: aProjectionOrNil
+			extra: extraPairs asArray asReadOnlyCopy;
+		complete
+]
+
+{ #category : #initialization }
+ClassDefinition >> setHeaderKind: aHeaderKind name: aSymbol superclassName: aSuperclassName kind: aKind type: aType instanceVariables: instanceVariableNames classVariables: classVariableDeclarations classInstanceVariables: classInstanceVariableDeclarations category: aCategory comment: aComment fields: fieldNames equalityKey: keyNames constraints: constraintPairs domain: aDomain escapeSchema: aSchemaOrNil exportProjection: aProjectionOrNil extra: extraPairs [
+	headerKind := aHeaderKind.
+	name := aSymbol.
+	superclassName := aSuperclassName.
+	kind := aKind.
+	type := aType.
+	instanceVariables := instanceVariableNames.
+	classVariables := classVariableDeclarations.
+	classInstanceVariables := classInstanceVariableDeclarations.
+	category := aCategory.
+	comment := aComment.
+	fields := fieldNames.
+	equalityKey := keyNames.
+	constraints := constraintPairs.
+	domain := aDomain.
+	escapeSchema := aSchemaOrNil.
+	exportProjection := aProjectionOrNil.
+	extra := extraPairs
+]
+
+{ #category : #accessing }
+ClassDefinition >> headerKind [
+	"#class or #extension."
+	^ headerKind
+]
+
+{ #category : #accessing }
+ClassDefinition >> name [
+	^ name
+]
+
+{ #category : #accessing }
+ClassDefinition >> superclassName [
+	"The superclass's name, nil for the root."
+	^ superclassName
+]
+
+{ #category : #accessing }
+ClassDefinition >> kind [
+	"#identity, #value or #abstract."
+	^ kind
+]
+
+{ #category : #accessing }
+ClassDefinition >> type [
+	"The instance shape: #normal, #variable, #variableByte, #variableWord, #weak, #immediate,
+	#ephemeron or #compiledMethod."
+	^ type
+]
+
+{ #category : #accessing }
+ClassDefinition >> instanceVariables [
+	"The instance variable names, Symbols in a read-only Array."
+	^ instanceVariables
+]
+
+{ #category : #accessing }
+ClassDefinition >> classVariables [
+	"The #classVars declarations, VariableDeclarations in a read-only Array."
+	^ classVariables
+]
+
+{ #category : #accessing }
+ClassDefinition >> classInstanceVariables [
+	"The #classInstVars declarations, VariableDeclarations in a read-only Array."
+	^ classInstanceVariables
+]
+
+{ #category : #accessing }
+ClassDefinition >> classVariableNames [
+	"The class variable names without their forms, a fresh Array of Symbols."
+	^ classVariables collect: [ :each | each name ]
+]
+
+{ #category : #accessing }
+ClassDefinition >> classInstanceVariableNames [
+	"The class-side instance variable names without their forms, a fresh Array of Symbols."
+	^ classInstanceVariables collect: [ :each | each name ]
+]
+
+{ #category : #accessing }
+ClassDefinition >> category [
+	^ category
+]
+
+{ #category : #accessing }
+ClassDefinition >> comment [
+	^ comment
+]
+
+{ #category : #accessing }
+ClassDefinition >> fields [
+	"A value class's fields, Symbols in a read-only Array."
+	^ fields
+]
+
+{ #category : #accessing }
+ClassDefinition >> equalityKey [
+	"A value class's equality key, Symbols in a read-only Array (every field by default)."
+	^ equalityKey
+]
+
+{ #category : #accessing }
+ClassDefinition >> constraints [
+	"field -> constraint Associations in header order, a read-only Array."
+	^ constraints
+]
+
+{ #category : #accessing }
+ClassDefinition >> constraintFor: aFieldName [
+	"The constraint Symbol declared for a field, or nil."
+	| pair |
+	pair := constraints detect: [ :each | each key == aFieldName ] ifNone: [ nil ].
+	^ pair isNil ifTrue: [ nil ] ifFalse: [ pair value ]
+]
+
+{ #category : #accessing }
+ClassDefinition >> domain [
+	"The privileged equality domain (#numeric, #text, #symbol, #bytes, #character), or nil."
+	^ domain
+]
+
+{ #category : #accessing }
+ClassDefinition >> escapeSchema [
+	"An EscapeSchemaDefinition, or nil."
+	^ escapeSchema
+]
+
+{ #category : #accessing }
+ClassDefinition >> exportProjection [
+	"An ExportProjectionDefinition, or nil."
+	^ exportProjection
+]
+
+{ #category : #accessing }
+ClassDefinition >> extra [
+	"The uninterpreted header keys as key -> datum Associations, a read-only Array."
+	^ extra
+]
+
+{ #category : #accessing }
+ClassDefinition >> extraAt: aKey [
+	"The datum of an uninterpreted key, or nil."
+	| pair |
+	pair := extra detect: [ :each | each key == aKey ] ifNone: [ nil ].
+	^ pair isNil ifTrue: [ nil ] ifFalse: [ pair value ]
+]
+
+{ #category : #accessing }
+ClassDefinition >> slotNames [
+	"The names of an instance's own slots: the fields of a value class, the instance variables
+	otherwise (ClassDef::slot_names)."
+	^ self isValueClass ifTrue: [ fields ] ifFalse: [ instanceVariables ]
+]
+
+{ #category : #testing }
+ClassDefinition >> isExtension [
+	^ headerKind == #extension
+]
+
+{ #category : #testing }
+ClassDefinition >> isValueClass [
+	"Whether the class is a value or abstract value class (ClassDef::is_value_class)."
+	^ kind == #value or: [ kind == #abstract ]
+]
+
+{ #category : #testing }
+ClassDefinition >> declaresVar: aSymbol [
+	"Whether a class-side variable is declared with the marker var (ClassDef::declares_var)."
+	^ (classVariables anySatisfy: [ :each | each isVar and: [ each name == aSymbol ] ])
+		or: [ classInstanceVariables anySatisfy: [ :each | each isVar and: [ each name == aSymbol ] ] ]
+]
+
+{ #category : #printing }
+ClassDefinition >> printOn: aStream [
+	aStream nextPutAll: 'ClassDefinition('; nextPutAll: name asString.
+	self isExtension
+		ifTrue: [ aStream nextPutAll: ' extension' ]
+		ifFalse: [ aStream nextPutAll: ' < '; nextPutAll: (superclassName isNil ifTrue: [ 'nil' ] ifFalse: [ superclassName asString ]); space; print: kind ].
+	aStream nextPut: $)
+]
