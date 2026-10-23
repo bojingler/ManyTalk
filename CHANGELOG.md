@@ -20,7 +20,7 @@ once 0.1.0 is cut at milestone M7.
   clean-machine quickstart and `scripts/release-gate.sh` as M7's exit; the 42 direct subclasses of
   `Object` beside §1's two roots re-parented with their homes tabled and the rule enforced from then
   on; every hand-over to M7 settled (38 items, 6 deferred with their reason); slice M7.0 and the
-  streams WS-B6, WS-B7, WS-A11, WS-C8, WS-E8, WS-P1, WS-D7 and WS-H1 in three rounds; fifteen
+  streams WS-B6, WS-B7, WS-A11, WS-C8, WS-E8, WS-P1, WS-D7 and WS-H1 in three rounds; sixteen
   questions for the owner, with defaults.
 - **Milestone M6 complete (2026-10-23)**: spec stage 6 under both executors — `Transaction
   atomicNested:`; `parallelCollect:`, `parallelDo:` and the reductions inside a transaction as

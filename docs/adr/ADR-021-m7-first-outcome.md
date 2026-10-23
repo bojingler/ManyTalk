@@ -238,10 +238,14 @@ of the sections named, which `tools/spec_matrix.py` keeps as `R-` rows):
 | A debugger (edit and restart) | §31 ("Debugger mutation requires its own authority and synchronization protocol") | no `<mt-debugger>`, no `DebugAuthority`; 0.1 ships the error-report viewer of D.5 and the cancellation of a connection's evaluation (D.4), which grant no context inspection or mutation (§28.2) | `R-21.1-08`: `inspect.*` and `server.cancelConnection` reach no other process's context | M10 |
 | Linux and every other platform; remote access (TLS, non-loopback binding) | mission statement ("More Virtual Machines" later); ADR-008 | `mt-net` refuses every address but loopback unconditionally; the release archive is arm64 macOS only | the existing `mt-net` tests, SECURITY.md | M10 (Linux); when remote development is requested (ADR-008) |
 
-Two things the statement also says: (1) **Of §27.6.10's exhaustion scenarios**, row 6 ("After an
-ordinary Level 0 effect is published", X-27.6.10-06) is Level 0's; rows 1 to 5 and 7 pass at
+Three things the statement also says: (1) **Of §27.6.10's exhaustion scenarios**, row 6 ("After
+an ordinary Level 0 effect is published", X-27.6.10-06) is Level 0's; rows 1 to 5 and 7 pass at
 their stages, and F-34.3-142 ("every exhaustion scenario") therefore stays at stage 8 and
-`missing`. (2) **The withdrawn rows** are listed by identifier with the revision that withdrew them.
+`missing`. (2) **The withdrawn rows** are listed by identifier with the revision that withdrew
+them. (3) **Classes defined in the image** (C.3, C.8): their `local`, `dynamic` and `once`
+bindings are served by facilities the declaration path allocates; their other class-side bindings
+hold only shareable data, and a class-side `initialize` that stores a fresh identity object — which
+passes at boot, in region 0 — is refused at run time with `BoundaryViolation` (ADR-011 E.3).
 
 **Where the statement lives.** The normative text is a section "The staged-conformance statement of
 ManyTalk 0.1" in `docs/conformance.md`, with the table above, the list of the 11 stage-7 to stage-9
@@ -460,7 +464,9 @@ runtime's: `behaviorInstallMethod` advances it whatever calls it, while the noti
 `Behavior >> addSelector:withMethod:`'s (`System`'s extension, `Behavior.extension.st`), so a
 method that declared `<primitive: #behaviorInstallMethod>` itself would install without a change
 record — the manager never does, the corpus has no such method, and `manytalk lint` refuses a
-primitive declaration of the code-modification primitives outside `Kernel-Objects` and `System`
+primitive declaration of the code-modification primitives outside `Behavior` and `Class`
+(`Kernel-Objects`), `ValueClass` (`Kernel-Values`, whose `primNamed:…` declares
+`valueClassDeclare`) and `SystemDictionary` (`System`) — the classes that declare them today
 (a stream default). Method
 removal is `code.removeMethod` → `MethodRemoval` → `removeSelector:` → `#methodRemoved`.
 
@@ -487,7 +493,9 @@ inside a transaction, documented in `corpus/PRIMITIVES.md`):
   the stop, the entry published under it so that the class-side `initialize` may instantiate),
   CLASS_VARIABLES fresh unsealed bindings, the metaclass's declarations record with the forms,
   PACKAGE, KIND, for a value class the `ValueDescriptor` established in the same privileged step
-  with a fresh nominal domain (§1.7.1–1.7.2; `define_value_class`'s completer reused), DESCRIPTOR
+  with a fresh nominal domain (§1.7.1–1.7.2; `define_value_class`'s validator and descriptor
+  completer reused, not its sealing at completion, `live.rs` ~925 — sealing is `classSeal`'s),
+  DESCRIPTOR
   the descriptor or the schema or nil, EXPORT_PROJECTION, and **SUBCLASSES untouched** (the
   link is `classBind`'s) —, advances the epoch, and answers the class **unbound and unsealed**.
   `valueClassDeclare` stays as it is behind `ValueClass named:…` (the workspace façade of
@@ -528,7 +536,16 @@ class-side `initialize` made (`anInstance class` answers it), but not from `Smal
 — `Object withAllSubclasses` through the SUBCLASSES links — nor from a global; `code.packages`
 and `code.classes` therefore never list a class under definition, and `code.classes` lists a
 retired class (C.5) because it stays linked. The review's finding 2 stands against the earlier
-text, which published the link at definition.
+text, which published the link at definition. **An abandoned definition** — the class-side
+`initialize` fails, a method does not compile after `classDefine` ran (C.5 compiles everything
+first, so only `initialize` can fail there) — leaves an unbound, unlinked class in the class
+table, like a retired one and never listed, its methods unreachable; the manager answers the
+failure (`refused`, with the exception's text) and nothing else changed. **Where the objects
+live:** `classDefine`'s class and metaclass objects, their method dictionaries and
+`compiledMethodAssemble`'s methods are runtime-protected objects (`Tag::RUNTIME`, §28.2), as
+`valueClassDeclare`'s and `compilerEvaluate`'s are today (`mt-boot/src/live.rs`'s builder
+allocates them so) — no process's, outside ADR-011 E.3; the forms' facility objects are ordinary
+identity objects and need a domain, which C.8 decides.
 
 **C.4 The classifier** (§28.6.1, §1.10, §19.11.12, ADR-004's consequence "a header edit that
 changes `#fields`, `#equalityKey`, `#kind` or `#escapeSchema` is descriptor-changing"). A proposed
@@ -555,7 +572,10 @@ checks):
 | `#domain` (a privileged domain, §1.8) | refused | refused | refused |
 | the name (a rename) | refused (define the new class, remove the old) | refused | refused |
 
-"Ordinary" edits apply in place through `classUpdate` (and the methods, through C.2). A
+A class-side `initialize` of a run-time class that allocates a fresh identity object is not a
+header property: it fails under ADR-011 E.3 when it runs, and `code.defineClass` answers
+`refused` with the text C.8 gives. "Ordinary" edits apply in place through `classUpdate` (and the
+methods, through C.2). A
 "descriptor-changing" edit is never applied as a modification of the existing class (§28.6.1 "must
 not be presented or applied as an ordinary method replacement"; an unsuccessful edit leaves no
 partially changed descriptor, because nothing is changed until the whole new version exists, C.5):
@@ -615,11 +635,48 @@ into `code.changed` events `{ kind, className, side, selector, epoch }`; `<mt-br
 exactly what changed (the list, the source pane when the shown method changed under it, with a
 "changed elsewhere" mark). Every subscriber keeps receiving the five existing kinds unchanged.
 
-**C.8 Where M7 installs a changed class**, as ADR-014's note asks ("that code-modification path
-receives the boot process's privilege for the class — unseal its bindings for the duration of
-`initialize`, re-seal them"): in C.3's sequence, the class-side `initialize` of a *new* class or
-version runs before `classSeal` while the class is unbound, so no unsealing of a published binding
-ever happens; the forms' synthesised initialisation (F.1) runs the same way.
+**C.8 Where M7 installs a changed class, and with what privilege** (ADR-014's implementation
+note: "that code-modification path receives the boot process's privilege for the class — unseal
+its bindings for the duration of `initialize`, re-seal them"; the owner's question 16). Two
+halves. *Unsealing* needs no privilege: in C.3's sequence the class-side `initialize` of a new
+class or version runs before `classSeal` while the class is unbound, so no published binding is
+ever unsealed. *Allocation* does: ADR-011 E.3, built, validates every class-side and global store
+for repeated sharing (`exec.rs`'s class-side store path, `globalAtPut`) — values, handles,
+shared-storage objects and region-0 objects pass (`boundary.rs`: `IMAGE_SHARED_TAG` "passes and
+stops"), a process- or actor-owned identity object is `BoundaryViolation`. `ProcessLocal fresh:`
+and `default:`, `DynamicBinding default:` and `WriteOnce rule:` are `self new` on identity classes
+(`corpus/Kernel-Processes`, `Kernel-Shared`): at boot they pass because the boot process allocates
+into region 0 (ADR-009); in the manager's turn they would be actor-owned, so the generated
+`initializeDeclaredBindings` of a class defined or re-versioned at run time would fail with
+`BoundaryViolation` for every `local`, `dynamic` or `once` binding, and so would any hand-written
+`initialize` that stores a fresh identity object. **Default (a′), recommended:** `classDefine`
+allocates the forms' facility objects itself — one `ProcessLocal`, `DynamicBinding` or
+`WriteOnce` per declared binding, built from the declaration's rule, into **region 0**
+(`IMAGE_SHARED_TAG`), the only path that allocates there beside the boot process and reachable
+only through the one writer, as the primitive's class objects are runtime-protected today — and
+stores them into the fresh bindings before answering, so the generated
+`initializeDeclaredBindings` of a run-time class finds its facilities in place and binds nothing
+new (at boot the lowering does the same, as ADR-009's boot does); a hand-written class-side
+`initialize` stays under E.3 exactly as today. **The asymmetry, stated plainly:** a `:= rule` or
+an `initialize` that allocates a fresh identity object passes at boot (region 0) and is refused at
+run time; a class defined or re-versioned in the image therefore keeps only **shareable data** in
+its other class-side bindings — values, read-only literals, handles, shared-storage objects,
+classes, actor references —, which the staged-conformance statement says (A.2) and the
+`code.defineClass` refusal text explains when E.3 fires (`refused`, the violation's text and
+"a class defined at run time may hold only shareable data in its class-side bindings; allocate
+shared state in `SharedStorage` or behind a service"). Costs: one allocation path in
+`classDefine` (A11.1, within its M), no change to E.3's rule, no privileged execution of
+application code. *Alternative (a):* the manager's turn runs `initializeDeclaredBindings` and
+`initialize` with the boot process's allocation privilege for their duration (region 0; an
+ADR-002 and ADR-011 E.3 amendment) — symmetric with boot, but arbitrary `initialize` code then
+runs privileged in a served image, every object it allocates lands in region 0 for the image's
+lifetime, and a defect in it is a shared-storage defect; size S beyond (a′), risk higher.
+*Alternative (b):* the forms refused on run-time classes in 0.1 — `classDefine` and the
+classifier refuse `local`, `dynamic` and `once` declarations on a class defined in the image, the
+statement lists it — the smallest change, at the cost of a browser-defined class being unable to
+use D19's forms until a later release. Whichever the owner picks, the class and method objects
+stay `Tag::RUNTIME` as above, and the amendments to ADR-002, ADR-011 E.3 and ADR-014's note are
+listed below.
 
 ### D. The web core tools complete (D4; ADR-008)
 
@@ -954,9 +1011,15 @@ are ADR-019 K.1's rules (D32), realised in a facility instead of the binding, so
 true shortcut (D6) like `local`'s. One cost K.1 named is not taken in 0.1: a bound read is one
 shared read (9–19 ns, a read-set entry inside an attempt, harmless since a bound cell never
 changes), not K.1's untracked acquire load; a `writeOnceValue` primitive that answers a bound cell
-without tracking is the later optimisation, a stream default. No runtime change, no new well-known
-object. The **declarations record** of the metaclass (`CLASS_SIDE_DECLARATIONS`) therefore changes
-shape: from an Array of the `var` Symbols to an Array of `{ name. form }` pairs (`form` ∈ `#var
+without tracking is the later optimisation, a stream default. No runtime change. The unbound marker
+is a private object, `WriteOnce unbound` — a class-side constant allocated at boot in region 0,
+which E.3 admits into a cell and which the facility never answers to a caller —, so `nil` is
+bindable like any value. At boot the facilities are the boot process's region-0 objects; for a class
+defined in the image the declaration path allocates them (C.8, the owner's question 16), and a `:=
+rule` or a hand-written `initialize` that allocates a fresh identity object passes at boot and is
+refused at run time (ADR-011 E.3). The **declarations record** of the metaclass
+(`CLASS_SIDE_DECLARATIONS`) therefore changes shape: from an Array of the `var` Symbols to an Array
+of `{ name. form }` pairs (`form` ∈ `#var
 #local #dynamic #once`; the rules live in the facilities, not here), still read-only after sealing
 and still carrying the sealed state in its H1 tag — a layout change recorded as **runtime layout
 version 8** (ADR-005 amendment; images rebuild), which the in-image compiler and reflection read for
@@ -1321,10 +1384,11 @@ to the bytecode `build` gives it; the `Plain` benchmark within noise.
   planner's refusal of a third direct subclass of `Object` (`BootErrorKind::Branch`, F.7; merged
   right after C8.0, with its unit test and `lint` surfacing it), F.1's compiler half with golden
   tests (the shortcut and the standard form compile to the same bytecode for the three forms, every
-  one a `value`/`value:` send on the facility), the package records — verified by
-  `ClassSideStateTest`'s new legs with C8.1's `WriteOnce` under both executors and inside
-  transactions, by `Smalltalk packages` listing the manifests, and by B6.2's per-package fixpoint
-  still holding (the corpus declares no form until C8.2).
+  one a `value`/`value:` send on the facility), the package records — verified by the golden tests
+  at once (they need only the bytecode), by `ClassSideStateTest`'s new legs with C8.1's `WriteOnce`
+  under both executors and inside transactions once C8.1 has merged (the behavioural legs skip until
+  then, named after their slice as ADR-020 S's did), by `Smalltalk packages` listing the manifests,
+  and by B6.2's per-package fixpoint still holding (the corpus declares no form until C8.2).
 - **WS-A11, the runtime.** Owns `mt-interp/src/primitives/system.rs` (`classDefine`, `classSeal`,
   `classBind`, `classUpdate`, `globalBinding`, `globalRemove`, `objectId`, `ownerOf`,
   `collectionStats`, `tagBudget`), `objects.rs`'s `behaviorMethodDictionary` and
@@ -1337,11 +1401,12 @@ to the bytecode `build` gives it; the `Plain` benchmark within noise.
   primitives of every kind — `classDefine`'s identity, value and abstract branches, the value branch
   reusing `define_value_class`'s validator and completer —, `classSeal`, `classBind`,
   `globalRemove`, with `ClassDefinitionTest`'s runtime legs (`Object` as a superclass refused, F.7:
-  `R-1-01`'s second leg; a value and an abstract value defined, sealed and bound last), the snapshot
-  primitives reading one published version with their parallel test (L.12), `objectId`, `ownerOf`,
-  the collection counters and `tagBudget`, the lease record's region id; **A11.2** (round 2) what
-  E.4's rules decide (b, d, f, g, and h if the owner asks), each with its measurement before and
-  after.
+  `R-1-01`'s second leg; a value and an abstract value defined, sealed and bound last; the forms'
+  facilities allocated into region 0 by `classDefine` and found by `initializeDeclaredBindings`,
+  C.8), the snapshot primitives reading one published version with their parallel test (L.12),
+  `objectId`, `ownerOf`, the collection counters and `tagBudget`, the lease record's region id;
+  **A11.2** (round 2) what E.4's rules decide (b, d, f, g, and h if the owner asks), each with its
+  measurement before and after.
 - **WS-C8, the corpus.** Owns `corpus/System/PackageManager.class.st` and its `CodeChange` values,
   `SystemChange`'s kinds (with M7.0), `corpus/Kernel-Shared/SharedCache*.class.st`, the class
   comments every package still lacks (F.6's lint findings), `Class`'s and `Object`'s comments
@@ -1418,13 +1483,13 @@ A11's; `StagedConformance.class.st` D7's; `PackageManager.class.st` C8's, reache
 `scripts/check.sh` is D7's; `Cargo.toml`'s profiles P1's (P1.2); `docs/development.md` H1's, every
 stream sending its rows. `Transaction.class.st` is untouched.
 
-**The critical path is WS-B6**: M7.0 → B6.1 → B6.2 → B6.3 → the gate's fixpoint step (D7.2) →
-round 3. The other chains, derived from real dependencies: M7.0 → A11.1 → C8.2 → E8.2 (class
-definition, the classifier, new versions); M7.0 → E8.1 → E8.2, with C8.1 joining E8.1 when it
-lands; C8.0 → B7.1 (the planner's check needs a conforming corpus) → B6.3 (the forms' mirror);
-P1.1 → P1.2 → A11.2 → P1.3. Round 1 is wide — B6.1, B7.1's compiler half, A11.1, C8.0, C8.1,
-E8.1, P1.1, D7.1 and H1.1 all start with M7.0, C8.0 gating only B7.1's planner check —, round 2
-narrower.
+**The critical path is WS-B6**: M7.0 → B6.1 → B6.2 → B6.3 → the gate's fixpoint step (D7.2) → round
+3. The other chains, derived from real dependencies: M7.0 → A11.1 → C8.2 → E8.2 (class definition,
+the classifier, new versions); M7.0 → E8.1 → E8.2, with C8.1 joining E8.1 when it lands; C8.0 → B7.1
+(the planner's check needs a conforming corpus) → B6.3 (the forms' mirror); C8.1 → B7.1's
+behavioural legs (`WriteOnce`; the golden tests before); P1.1 → P1.2 → A11.2 → P1.3. The critical
+path is unchanged by these. Round 1 is wide — B6.1, B7.1's compiler half, A11.1, C8.0, C8.1, E8.1,
+P1.1, D7.1 and H1.1 all start with M7.0, C8.0 gating only B7.1's planner check —, round 2 narrower.
 
 **What each slice verifies**, beside its unit tests and `scripts/check.sh`:
 
@@ -1484,7 +1549,7 @@ the reason):
 | 16 | the `PackageManager` actor | ADR-014 §5 | slices C8.1, C8.2, C.1 |
 | 17 | the `local`/`dynamic`/`once` markers and `SharedCache` | ADR-014 amendment items 1–3, D19 | slices B7.1, B6.3, C8.1 (F.1, F.2) |
 | 18 | shared allocation for class-side objects only after a measurement | ADR-014 amendment item 4, §4.9.2 | slice P1.2 measures (F.4); adoption **deferred** unless a kernel use pays |
-| 19 | what hooks in where M7 installs a changed class (re-running class-side `initialize`) | ADR-014 implementation notes | C.3, C.8: in a new class or version before sealing; an existing class is never unsealed (the owner may ask later) |
+| 19 | what hooks in where M7 installs a changed class (re-running class-side `initialize`, "the boot process's privilege") | ADR-014 implementation notes | C.3, C.8: in a new class or version before sealing, no published binding unsealed; the privilege read as the declaration path's allocation of the forms' facilities into region 0 (default a′, the owner's question 16), a hand-written `initialize` staying under ADR-011 E.3; an existing class is never unsealed |
 | 20 | M7's debug authority (stopping a process) | ADR-015 §5 | not shipped in 0.1: no tool reads another process's objects after stopping it, and the inspector answers `OwnershipError` (D.3); `server.cancelConnection` (slice E8.4, D.5) is a server control over the listener's own capabilities, not that authority |
 | 21 | describers listed in the staged-conformance statement | ADR-016 §4 | slice D7.1, A.2 |
 | 22 | an item sent to the baseline, the class growth accepted | ADR-017 ~1691 | the item is 7; the growth stays accepted (I) |
@@ -1558,7 +1623,8 @@ names the experiments; P1.2 reports them, P1.3 the baseline.
   in 0.1, built in M8). `objectId` observes the lazy ID (§2.5: observing reserves it).
 - **ADR-002.** The cache placement and the home-tag flag decided by E.4 (a)'s rules (P1.2); the
   registration of ranges in O(log n) (A11.1); worker-local batches of subdivision records if E.4 (f)
-  adopts them (A11.2); `ownerOf` answers an owner's kind and pid, never a tag.
+  adopts them (A11.2); `ownerOf` answers an owner's kind and pid, never a tag; the declaration path
+  allocates a run-time class's form facilities into region 0 (C.8, default a′; question 16).
 - **ADR-004.** The class-side forms `local`, `dynamic` and `once` as markers in declaration strings
   with an optional `:= rule` (F.1), the standard form stated; `ClassDefinitionReader` as the
   in-image header reader; `#exportDescriber` read and kept as data; the boot planner refuses a third
@@ -1583,7 +1649,9 @@ names the experiments; P1.2 reports them, P1.3 the baseline.
 - **ADR-011.** The structured-op lock is `PackageManager`'s turn (C.1); F-34.3-186's layout-change
   leg appended (I); the collection baseline measured (E.4 g) and the peak-following roots fixed by
   rule; the reflective snapshot primitives `behaviorMethodDictionary` and `behaviorSubclasses` read
-  one published version (A11.1, L.12).
+  one published version (A11.1, L.12); E.3 is unchanged in its rule, and the objects it admits
+  gain those the declaration path allocates into region 0 for a run-time class's forms (C.8) —
+  under alternative (a) of question 16 the rule itself would be amended instead.
 - **ADR-012.** The fixpoint covers the assign-once rule in both compilers (B.4), as §2 and §8 ask;
   the `#classic` policy implemented in the image; the converter stays `manytalk convert` (B.6); the
   open-questions item on `CompilationError`'s message is closed — the merge note built it.
@@ -1592,9 +1660,11 @@ names the experiments; P1.2 reports them, P1.3 the baseline.
   under `IdentityObject`, whose receiver kind `of_chain` answered `Unknown` before.
 - **ADR-014.** The D19 amendment built as F.1–F.2 with the standard forms and the desugaring, `once`
   as the `WriteOnce` facility realising ADR-019 K.1's rules, the declarations record's new shape (`{
-  name. form }` pairs); `PackageManager` built (C.1); the class-side `initialize` of a new class or
-  version runs before sealing (C.8), and an existing class is never unsealed; the amendment's status
-  becomes Accepted as built at M7's close.
+  name. form }` pairs); `PackageManager` built (C.1); the implementation note's "boot process's
+  privilege" is read as the unsealed window before `classSeal` and the declaration path's
+  allocation of the forms' facilities into region 0, not as privileged execution of `initialize`
+  (C.8; question 16); an existing class is never unsealed; the amendment's status becomes
+  Accepted as built at M7's close.
 - **ADR-015.** §5's debug authority (item 4) is not shipped in 0.1: no tool reads another process's
   objects after stopping it, the inspector answers `OwnershipError`, and `server.cancelConnection`
   is a server control (D.5); §5.1 holds for the ASCII mark (set at completion only).
@@ -1662,6 +1732,12 @@ The owner's:
 15. **Signing and notarisation of the archive** (G.1): default, an unsigned archive with the
     Gatekeeper note in the README; signing with the owner's Apple ID if they want it, which no
     gate can test.
+16. **A run-time class's class-side allocations** (C.8, F.1; ADR-011 E.3, ADR-014's note): default
+    and recommendation (a′), the declaration path allocates the forms' facilities into region 0
+    and a hand-written `initialize` stays under E.3 — shareable data only at run time, the
+    asymmetry with boot stated; alternatives (a) the manager's turn running `initialize` with the
+    boot process's allocation privilege (symmetric, but application code runs privileged), or (b)
+    the forms refused on classes defined in the image in 0.1.
 
 The homes of Appendix A are C8.0's defaults: the owner adjusts individual homes in the table (the
 re-parenting itself is decided, 2026-10-23), and a value refactor that runs long falls back to
