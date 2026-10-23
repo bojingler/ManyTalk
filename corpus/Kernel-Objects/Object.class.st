@@ -320,6 +320,16 @@ Object >> basicResize: anInteger [
 	^ self error: self class name, ' cannot be resized to ', anInteger printString, ' indexed slots'
 ]
 
+{ #category : #'system primitives' }
+Object >> become: anObject [
+	"Refused before effect (spec §28.5; ADR-021 A.2, row R-21.1-03): a public become: is an
+	optional facility — reference substitution whose identity, hashing, ownership, native-handle
+	and container behaviour must be defined separately — that ManyTalk 0.1 does not provide. The
+	receiver, the argument and every reference to them are as they were; StagedConformance
+	current become answers #refused. A parcel may provide the facility under its own ADR (M10)."
+	^ self shouldNotImplement
+]
+
 { #category : #copying }
 Object >> copy [
 	self subclassResponsibility

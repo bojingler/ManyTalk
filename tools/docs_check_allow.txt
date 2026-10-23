@@ -1,0 +1,8 @@
+# Links tools/docs_check.py allows to fail: the owner's, whose targets are not in the repository
+# yet. One per line, "<markdown file> <destination as written>", both relative to the root.
+# The check reports an allowed link as a known failure while it does not resolve, and asks for
+# the entry's removal once it does.
+#
+# ADR-021 H and D37 (question 11): the owner adds docs/history.md before 0.1; the README's link
+# stays. Remove this entry when the document is in the tree.
+README.md docs/history.md
