@@ -20,3 +20,16 @@ IdentityObject >> isValue [
 IdentityObject >> copy [
 	^ self shallowCopy postCopy
 ]
+
+{ #category : #accessing }
+IdentityObject >> objectId [
+	"My stable numeric object ID (spec §2.1; ADR-001; ADR-021 D.3): a 48-bit Integer unique
+	within the image's identity domain, assigned by the runtime's side table when first observed —
+	observing reserves it (§2.5), so the inspector asks only on request — and unchanged ever
+	after, across collections and across a save and restore of the image; never an address, never
+	the identity hash. A value has no allocation identity and no ID (§2.1): this method is an
+	identity object's, and the primitive refuses a value before any reservation.
+	ResourceExhausted when the identity domain is spent."
+	<primitive: #objectId>
+	^ self error: 'only an identity object has an object ID (§2.1)'
+]

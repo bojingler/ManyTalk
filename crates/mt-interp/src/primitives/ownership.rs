@@ -2941,15 +2941,20 @@ fn coverage_name(interp: &Interpreter, coverage: Option<&Coverage>) -> &'static 
 
 /// `RuntimeDiagnostics class >> leases` (`leasesSnapshot`, ADR-018 K; §31, §4.16.7: diagnostics,
 /// not ordinary inspection): an Array of read-only records `{ kind. class. state. holderPid.
-/// depth. coverage. transaction }`, one per live lease in slot order — `kind` `#exclusive`,
+/// depth. coverage. transaction. regionKind. regionId }`, one per live lease in slot order — `kind` `#exclusive`,
 /// `#readOnly` or `#allocation`; `class` `#ordinary` or `#transactionLocal` (ADR-020 I.8; slice
 /// WS-A10.2: a grant of a plan admitted inside a transaction, or the grant API's); `state`
 /// `#active`, `#returning` or `#returned` (a sequential lending's record between grants); `depth`
 /// the lease's distance from the root of its lease tree; `coverage` `#subtree`, `#range`,
 /// `#union`, `#fresh`, `#sharedStorage`, or `#none` without a live grant; `transaction` the age of
 /// a transaction-local lease's transaction — the id of its outermost attempt's first attempt
-/// (ADR-020 A.1) —, `nil` for an ordinary one. Counts, pids and ids only, never contents or
-/// another process's storage.
+/// (ADR-020 A.1) —, `nil` for an ordinary one; `regionKind` and `regionId` (ADR-021 D.7, slice
+/// A11.1) the lease's region — the footprint's for a borrow, the destination's for an allocation
+/// lease — as its domain's kind (`#process`, `#actor`, `#shared`, `#image` for region 0,
+/// `#escrow`, `#discarded`, `#runtime`, or `#retired` when the region is gone) and its
+/// diagnostic id, the number `RegionDescriptor >> regionId` answers and `lifecycle.regions` shows
+/// as `id`, both `nil` for a borrow of shared storage, which has no region. Counts, pids and ids
+/// only, never contents, addresses or another process's storage.
 pub fn leases_snapshot(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2957,8 +2962,12 @@ pub fn leases_snapshot(
     _: &PrimCall,
 ) -> Out {
     let leases = interp.ledger.live_leases();
-    let mut rows: Vec<[Vec<u8>; 3]> = Vec::with_capacity(leases.len());
+    let mut rows: Vec<[Vec<u8>; 4]> = Vec::with_capacity(leases.len());
     let mut numbers: Vec<(i64, i64)> = Vec::with_capacity(leases.len());
+    // ADR-021 D.7: the lease's region as its diagnostic id (`RegionDescriptor >> regionId`, what
+    // `lifecycle.regions` shows as `id`) and its kind; `None` for a lease over shared storage,
+    // which has no region.
+    let mut regions: Vec<Option<i64>> = Vec::with_capacity(leases.len());
     // ADR-020 I.8: a transaction-local lease's class and transaction.
     let classes: Vec<Option<i64>> = leases
         .iter()
@@ -2981,7 +2990,32 @@ pub fn leases_snapshot(
                 mt_ledger::LeaseState::Returned | mt_ledger::LeaseState::Reserved => b"returned",
             };
             let coverage = coverage_name(interp, tables.grant(*idx).map(|g| &g.coverage));
-            rows.push([kind.to_vec(), state.to_vec(), coverage.to_vec()]);
+            let (region_kind, region_id): (&[u8], Option<i64>) = if info.destination == u32::MAX {
+                (b"", None)
+            } else {
+                let region = RegionId(info.destination);
+                let kind: &[u8] = if region == RegionId(0) {
+                    b"image"
+                } else {
+                    match tables.region(region).map(|r| r.domain) {
+                        Some(mt_authority::Domain::Process(_)) => b"process",
+                        Some(mt_authority::Domain::Actor(_)) => b"actor",
+                        Some(mt_authority::Domain::Shared) => b"shared",
+                        Some(mt_authority::Domain::Escrow) => b"escrow",
+                        Some(mt_authority::Domain::Discarded) => b"discarded",
+                        Some(mt_authority::Domain::Runtime) => b"runtime",
+                        None => b"retired",
+                    }
+                };
+                (kind, Some(i64::from(info.destination)))
+            };
+            rows.push([
+                kind.to_vec(),
+                state.to_vec(),
+                coverage.to_vec(),
+                region_kind.to_vec(),
+            ]);
+            regions.push(region_id);
         }
     }
     // One lock at a time: the depths under the ledger's lock, after the tables' is released.
@@ -2992,8 +3026,12 @@ pub fn leases_snapshot(
     let outer = interp.new_array(heap, process, rows.len())?;
     let mark = interp.scratch.len();
     interp.scratch.push(outer);
-    for (i, ((names, (holder, depth)), transaction)) in
-        rows.iter().zip(numbers).zip(classes).enumerate()
+    for (i, (((names, (holder, depth)), transaction), region_id)) in rows
+        .iter()
+        .zip(numbers)
+        .zip(classes)
+        .zip(regions)
+        .enumerate()
     {
         let kind = interp.intern(heap, process, &names[0])?;
         interp.scratch.push(kind);
@@ -3007,14 +3045,22 @@ pub fn leases_snapshot(
         let state = interp.intern(heap, process, &names[1])?;
         interp.scratch.push(state);
         let coverage = interp.intern(heap, process, &names[2])?;
+        interp.scratch.push(coverage);
+        let region_kind = if names[3].is_empty() {
+            interp.nil
+        } else {
+            interp.intern(heap, process, &names[3])?
+        };
         let values = [
             interp.scratch[mark + 1],
             interp.scratch[mark + 2],
             interp.scratch[mark + 3],
             small(holder),
             small(depth),
-            coverage,
+            interp.scratch[mark + 4],
             transaction.map_or(interp.nil, small),
+            region_kind,
+            region_id.map_or(interp.nil, small),
         ];
         interp.scratch.truncate(mark + 1);
         let record = read_only_record(interp, heap, process, &values)?;

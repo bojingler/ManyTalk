@@ -268,3 +268,43 @@ RuntimeDiagnostics class >> attempts: aLimit [
 		ifFalse: [ ^ InvalidArgument signal: 'RuntimeDiagnostics attempts: takes an Integer from 1 to 1024' ].
 	^ self error: 'RuntimeDiagnostics attempts: is not available in this runtime (primitive #attemptsSnapshot, ADR-019 N)'
 ]
+
+{ #category : #ownership }
+RuntimeDiagnostics class >> ownerOf: anObject [
+	"The owning domain of anObject as a read-only record { domain. pid. actor. referenceFree }
+	(ADR-021 D.3; §31: a diagnostic, never a lifecycle fact): domain is #value for an immediate or a
+	completed value (no owner, §4.3), #process with the owning process's pid, #actor with the
+	identity hash of the owning actor's reference (what actors shows as referenceHash), #image for
+	the boot's shared storage (region 0: the sealed bindings, the forms' facilities), #shared for
+	a shared region of ordinary objects (§4.14.5), #runtime for runtime-protected metadata (a
+	class, a method), #readOnly for a read-only identity object (a literal Array, a descriptor),
+	#escrow or #discarded for a unit in escrow or discarded, #retired for an object whose region
+	went with its owner; never a tag, an address, a record index or a worker. referenceFree is
+	isReferenceFree:. Reading the domain reads none of the object's contents. The inspector's
+	diag.owner shows it."
+	<primitive: #ownerOf>
+	self primitiveFailed
+]
+
+{ #category : #memory }
+RuntimeDiagnostics class >> collections [
+	"The collection counters the collector keeps always, as a read-only record { count.
+	totalMillis. maxMillis. lastLiveWords. lastRootsVisited } (ADR-021 E.1, D.7; §29.1, §31): the
+	collections so far, the wall-clock time of all of them and of the longest one in milliseconds
+	(Floats: a pause is a fraction of a millisecond), the words the survivors of the last one
+	occupy — the live heap it left — and the root slots it visited. gc_costs and the web tools'
+	diag.collections read the same numbers."
+	<primitive: #collectionStats>
+	self primitiveFailed
+]
+
+{ #category : #ownership }
+RuntimeDiagnostics class >> tagBudget [
+	"The tag budget as a read-only record { issued. retired. credits. remaining } (ADR-021 E.4 h;
+	ADR-018 A.7, D.2, G.3): the subdivision tags this image lineage has issued, the issued tags
+	whose subdivision retired with its region, the tag credits admissions hold, and the tags still
+	available to new credits and creations. Counting only: the baseline computes a workload's
+	horizon from it (D37, question 10: the census and the reissue of retired tags are M8's)."
+	<primitive: #tagBudget>
+	self primitiveFailed
+]

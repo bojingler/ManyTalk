@@ -254,3 +254,27 @@ Behavior >> isAbstract [
 Behavior >> printOn: aStream [
 	aStream nextPutAll: self name
 ]
+
+{ #category : #'class definition' }
+Behavior class >> primDefine: aClassDefinition [
+	"Define a class of any kind from a whole ClassDefinition (ADR-021 C.3, C.8; spec §28.3,
+	§1.7.1, §1.8, §4.9.1): an Array of key -> value Associations (or { key. value } pairs) with the
+	keys of the Tonel header — #name (a Symbol; bound in Smalltalk only to a class whose new
+	version this is, C.5), #superclass (a class or its name; never Object itself, §1's two roots),
+	#kind (#identity, the default, #value or #abstract), #type, #instVars or #fields, #equalityKey,
+	#constraints, #classVars and #classInstVars (each entry a name, 'form name' or { name. form.
+	rule }, the forms var, local, dynamic and once of §4.9.1; once waits for Kernel-Shared's
+	WriteOnce), #category, #package, #comment, #escapeSchema (an Exception subclass only),
+	#exportProjection. Validated completely before effect, here and in the image builder; the
+	refusal is InvalidDeclaration naming the problem (BoundaryViolation for a rule that may not be
+	shared). Answers the new class unbound and unsealed: its class-side initialize may bind its
+	class variables, privateSealDefined seals them and primBind publishes the subclasses links and
+	the name last (C.3's sequence, run by WS-C8.2's PackageManager); until then Smalltalk
+	allClasses does not list it. The forms' facilities — a ProcessLocal default: rule, a
+	DynamicBinding default: rule — are allocated into the image-shared region by the primitive and
+	stored into the fresh bindings (C.8, the owner's decision D37 question 16), so a hand-written
+	initialize stays under ADR-011 E.3 and keeps only shareable data. The receiver plays no part
+	(Behavior primDefine: ...). TransactionEffectError inside a transaction."
+	<primitive: #classDefine>
+	^ InvalidDeclaration signal: 'invalid class definition: ', aClassDefinition printString
+]

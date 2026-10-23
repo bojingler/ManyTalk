@@ -993,6 +993,39 @@ struct ParsedUpdate {
     additions: Vec<Facility>,
 }
 
+/// Authorizes the reads of a `ClassDefinition` or `ClassUpdate` argument's graph with the
+/// process's authority (ADR-002, §4.2; [`super::authorize_reads`]) down to [`DEFINITION_DEPTH`],
+/// **skipping class objects**: a `#superclass` entry may be the class object itself —
+/// runtime-protected metadata (§28.2) that every execution reads through its primitives and that
+/// the graph walk would otherwise refuse with `OwnershipError` — and nothing of a class object is
+/// read here but its identity, which `parse_definition` checks. Every other node is authorized
+/// before its slots are walked; a graph beyond [`super::GRAPH_READ_NODES`] fails the primitive.
+fn authorize_definition_reads(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    argument: Oop,
+) -> Option<PrimResult> {
+    let mut seen = std::collections::HashSet::new();
+    let mut queue = std::collections::VecDeque::from([(argument, 0usize)]);
+    while let Some((oop, step)) = queue.pop_front() {
+        if !oop.is_reference() || !seen.insert(oop) || interp.is_class_object(heap, oop) {
+            continue;
+        }
+        if seen.len() > super::GRAPH_READ_NODES {
+            return Some(PrimResult::Fail);
+        }
+        if let Some(refused) = super::authorize_reads(interp, heap, process, call, &[oop], 0) {
+            return Some(refused);
+        }
+        if step < DEFINITION_DEPTH && heap.format(oop).holds_oops() {
+            queue.extend((0..heap.len(oop)).map(|i| (heap.slot(oop, i), step + 1)));
+        }
+    }
+    None
+}
+
 /// The text of a Symbol or String argument element.
 fn text_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<String> {
     (is_symbol(interp, heap, oop)
@@ -1483,19 +1516,22 @@ fn parse_definition(
             "superclass: a class of a privileged equality domain cannot be subclassed at run time (§1.8)".into(),
         );
     }
-    if global_index(
-        interp,
-        heap,
-        interp.symbol_named(heap, &spec.name).unwrap_or(Oop::NULL),
-    )
-    .ok()
-    .flatten()
-    .is_some()
-    {
-        return Err(format!(
-            "name: #{} is bound in Smalltalk already (a new version rebinds through classBind, ADR-021 C.5)",
-            spec.name
-        ));
+    // C.3's "a Symbol not bound in Smalltalk", read with C.5: the name of a new version is bound
+    // to the class it replaces when the version is defined, and `classBind` rebinds it last;
+    // a name bound to anything but a class is refused here.
+    let name_symbol = interp.symbol_named(heap, &spec.name).unwrap_or(Oop::NULL);
+    if let Some(i) = global_index(interp, heap, name_symbol).ok().flatten() {
+        let layout = |e: VmError| e.to_string();
+        let globals = special(heap, interp, special_objects::GLOBALS).map_err(layout)?;
+        let bindings = rt_slot(heap, globals, globals_table::BINDINGS).map_err(layout)?;
+        let binding = rt_slot(heap, bindings, i).map_err(layout)?;
+        let bound = heap.slot(binding, global_binding::VALUE);
+        if !interp.is_class_object(heap, bound) {
+            return Err(format!(
+                "name: #{} is bound in Smalltalk to something that is not a class (a new version of a class rebinds its name through classBind, ADR-021 C.5)",
+                spec.name
+            ));
+        }
     }
     match spec.kind {
         DefinedKind::Identity => {
@@ -1768,9 +1804,7 @@ pub fn class_define(
     if process.txn.is_some() || !is_array(interp, heap, definition) {
         return Ok(PrimResult::Fail);
     }
-    if let Some(refused) =
-        super::authorize_reads(interp, heap, process, call, &[definition], DEFINITION_DEPTH)
-    {
+    if let Some(refused) = authorize_definition_reads(interp, heap, process, call, definition) {
         return Ok(refused);
     }
     let parsed = match parse_definition(interp, heap, definition) {
@@ -2187,9 +2221,7 @@ pub fn class_update(
     {
         return Ok(PrimResult::Fail);
     }
-    if let Some(refused) =
-        super::authorize_reads(interp, heap, process, call, &[update], DEFINITION_DEPTH)
-    {
+    if let Some(refused) = authorize_definition_reads(interp, heap, process, call, update) {
         return Ok(refused);
     }
     let parsed = match parse_update(interp, heap, update) {

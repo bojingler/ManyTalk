@@ -153,3 +153,25 @@ SystemDictionary >> bootstrapCheck [
 	(self at: #Smalltalk) == self ifFalse: [ self error: 'Smalltalk is not bound to the system dictionary' ].
 	((self at: #Transcript) respondsTo: #show:) ifFalse: [ self error: 'Transcript cannot show:' ]
 ]
+
+{ #category : #accessing }
+SystemDictionary >> bindingAt: aSymbol [
+	"The binding object of the global aSymbol (ADR-021 C.3, B.2: the object a compiled method's
+	literal frame holds for the global, which at:put: rebinds in place and primRemoveKey: leaves
+	alone, §28.6.6) — a read-only { key. value } Array. KeyNotFound for an unbound name."
+	<primitive: #globalBinding>
+	^ KeyNotFound signalFor: aSymbol
+]
+
+{ #category : #private }
+SystemDictionary >> primRemoveKey: aSymbol [
+	"Remove the binding of aSymbol from the table under the publication protocol of at:put:
+	(ADR-021 C.3, C.6; §28.3): the entry goes, the code-modification epoch advances, and the
+	binding object keeps its value for the compiled code that holds it as a literal (§28.6.6) — a
+	removed class stays reachable through its instances and the methods that name it. Answers the
+	value that was bound. KeyNotFound for an unbound name; TransactionEffectError inside a
+	transaction. The public removeKey: with its #classRemoved announcement is WS-C8.2's
+	(PackageManager)."
+	<primitive: #globalRemove>
+	^ KeyNotFound signalFor: aSymbol
+]

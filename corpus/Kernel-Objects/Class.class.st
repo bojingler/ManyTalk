@@ -52,3 +52,60 @@ Class >> privateSealClassSide [
 	<primitive: #bindingsSeal>
 	^ self error: 'class-side state is sealed by the boot phase and code modification only (ADR-014)'
 ]
+
+{ #category : #accessing }
+Class >> classVariableBindingAt: aSymbol [
+	"The binding object of the class variable aSymbol that the receiver or a superclass declares
+	(ADR-021 C.3, B.2: the object a compiled method's literal frame holds for the variable; spec
+	§28.1) — a read-only { key. value } Array once sealed, a shared cell while unsealed or var.
+	KeyNotFound when none is declared."
+	<primitive: #globalBinding>
+	^ KeyNotFound signalFor: aSymbol
+]
+
+{ #category : #'class definition' }
+Class >> primBind [
+	"Publish the receiver, a class Behavior primDefine: answered, as the last step of its
+	definition (ADR-021 C.3, C.5; spec §1.10, §28.3): under the world stop and in one publication,
+	link it into its superclass's subclasses (and its metaclass into the superclass's metaclass's)
+	and bind its name in Smalltalk as at:put: does — or rebind the name a class of a former
+	version holds, which stays reachable and linked, retired (§28.6.6) —, the binding sealed and
+	the code-modification epoch advanced. Only then do Smalltalk allClasses and Object
+	withAllSubclasses list the class. The class side must be sealed first (privateSealDefined;
+	ADR-014 §1: every published class side is sealed); a class already linked, or whose name is
+	bound to something that is not a class, is refused. The caller announces the change
+	(#globalBound, #classDefined: WS-C8.2's PackageManager). TransactionEffectError inside a
+	transaction."
+	<primitive: #classBind>
+	^ self error: 'cannot bind ', self name, ': a class is bound once, after privateSealDefined, under a name that is free or names a class (ADR-021 C.3)'
+]
+
+{ #category : #'class definition' }
+Class >> privateSealDefined [
+	"Seal the class side of the receiver, a class Behavior primDefine: answered and primBind has
+	not published yet (ADR-021 C.3; ADR-014 §1): the class variables not declared var become
+	constants, as bootstrapSeal makes the corpus's — the same mechanism. Refused for a published
+	class: an existing class is never unsealed and never resealed (there is no classUnsealDuring:,
+	C.3; a header change that needs re-initialisation is a new version, C.5).
+	TransactionEffectError inside a transaction."
+	<primitive: #classSeal>
+	^ self error: 'only a class defined and not yet bound is sealed here (ADR-021 C.3)'
+]
+
+{ #category : #'class definition' }
+Class >> primUpdate: aClassUpdate [
+	"Apply the ordinary header changes of ADR-021 C.4 in place, under the world stop with the
+	code-modification epoch advanced (C.3): an Array of key -> value pairs with #comment (a String
+	or nil), #category and #package (a Symbol or nil), and #classVars — class variables to add,
+	each a name, 'form name', { name. form } or { name. form. value }, the value the new binding's
+	initial value (the optional re-initialisation C.3 names, since an existing class's initialize
+	never re-runs) or, for a local or dynamic binding, the facility's rule, allocated into the
+	image-shared region as primDefine: allocates it (C.8). The new bindings are sealed unless var.
+	Nothing else: a class-side instance variable (the class object's layout), an instance
+	variable, a value class's fields or key, the superclass or the kind are a new version (C.5).
+	InvalidDeclaration before effect for another key or a name already visible to the class;
+	BoundaryViolation for a value that may not be shared. TransactionEffectError inside a
+	transaction."
+	<primitive: #classUpdate>
+	^ InvalidDeclaration signal: 'invalid class update for ', self name, ': ', aClassUpdate printString
+]

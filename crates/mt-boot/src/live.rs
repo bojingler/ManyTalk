@@ -305,6 +305,39 @@ impl<'h> LiveHeap<'h> {
         Ok(binding.map(|b| self.handle(b)))
     }
 
+    /// The binding of the class variable `name` declared by the class named `class_name` along
+    /// the superclass chain of the compile scope `scope` (a class or metaclass object), found by
+    /// object rather than by the declaring class's global name (ADR-021 C.3, C.5; WS-A11.1): a
+    /// class under definition is unbound, and a new version shares its name with the class it
+    /// replaces. `None` when no class of the chain is so named or declares the variable.
+    pub fn find_class_variable_binding_in_chain(
+        &mut self,
+        scope: Handle,
+        class_name: &str,
+        name: &str,
+    ) -> Result<Option<Handle>, HeapBuildError> {
+        let scope = self.object(scope)?;
+        let binding = {
+            let view =
+                ImageView::new(self.heap).map_err(|_| HeapBuildError::Layout("image root"))?;
+            let this_class = view.slot(scope, class_object::THIS_CLASS);
+            let instance_side = match this_class {
+                Some(c) if c != view.nil() && c.is_reference() => c,
+                _ => scope,
+            };
+            view.superclass_chain(instance_side)
+                .into_iter()
+                .filter(|&c| view.class_name(c).as_deref() == Some(class_name))
+                .flat_map(|c| view.class_variable_bindings(c))
+                .find(|&b| {
+                    view.slot(b, global_binding::KEY)
+                        .and_then(|k| view.text(k))
+                        .is_some_and(|k| k == name)
+                })
+        };
+        Ok(binding.map(|b| self.handle(b)))
+    }
+
     fn not_at_run_time<T>(what: &'static str) -> Result<T, HeapBuildError> {
         Err(HeapBuildError::NotAtRunTime(what))
     }
@@ -523,9 +556,16 @@ impl ImageBuilder for LiveHeap<'_> {
     }
 }
 
-/// Binding literals resolved against the image behind a [`LiveHeap`].
+/// Binding literals resolved against the image behind a [`LiveHeap`]: a global by its name in
+/// the globals table; a class variable by its declaring class **along the compile scope's
+/// superclass chain, by object**, when the scope is given — a class under definition is not bound
+/// yet, and a new version's name still names the class it replaces (ADR-021 C.3, C.5; slice
+/// WS-A11.1) — and by the declaring class's global name otherwise.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct LiveBindings;
+pub struct LiveBindings {
+    /// The compile scope: the class or metaclass object the code is compiled in, if any.
+    pub scope: Option<Handle>,
+}
 
 impl<'h> Bindings<LiveHeap<'h>> for LiveBindings {
     fn global_binding(
@@ -542,6 +582,12 @@ impl<'h> Bindings<LiveHeap<'h>> for LiveBindings {
         class_name: &str,
         name: &str,
     ) -> Result<Option<Handle>, HeapBuildError> {
+        if let Some(scope) = self.scope
+            && let Some(binding) =
+                b.find_class_variable_binding_in_chain(scope, class_name, name)?
+        {
+            return Ok(Some(binding));
+        }
         b.find_class_variable_binding(class_name, name)
     }
 }
@@ -770,7 +816,7 @@ pub fn compile_doit_into_image(
         false_object: live.handle(known_oops.2),
     };
     let owner = live.handle(owner);
-    let mut bindings = LiveBindings;
+    let mut bindings = LiveBindings { scope: Some(owner) };
     let handle = {
         let mut code = CodeLowerer::new(&mut live, &mut bindings, classes, known);
         code.lower_method(&method, owner, keep_source.then_some(source), None)?
@@ -850,7 +896,7 @@ pub fn compile_method_into_image(
         false_object: live.handle(known_oops.2),
     };
     let owner = live.handle(class);
-    let mut bindings = LiveBindings;
+    let mut bindings = LiveBindings { scope: Some(owner) };
     let handle = {
         let mut code = CodeLowerer::new(&mut live, &mut bindings, classes, known);
         code.lower_method(&method, owner, keep_source.then_some(source), category)?

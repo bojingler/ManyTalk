@@ -147,7 +147,10 @@ pub struct LeaseRecord {
     pub issuer: Issuer,
     /// The `FootprintId` of a borrow; the fresh `SubdivisionId` of an allocation lease.
     pub footprint: u32,
-    /// The `RegionId` of an allocation lease's destination.
+    /// The `RegionId` of an allocation lease's destination, or of a borrow's footprint
+    /// (`u32::MAX` for a borrow of shared storage, which has no region): the lease's region,
+    /// which `RuntimeDiagnostics leases` names by its kind and diagnostic id (ADR-021 D.7, slice
+    /// A11.1), never by an address.
     pub destination: u32,
     /// Whether the allocation lease may be redelegated (§4.22.2; ADR-018 A9.3): `false` for one
     /// its owner restricted as nondelegable.
@@ -243,7 +246,8 @@ pub struct LeaseInfo {
     pub issuer: Issuer,
     /// The footprint (or fresh subdivision) id.
     pub footprint: u32,
-    /// The destination region id.
+    /// The lease's region id — an allocation lease's destination, a borrow's footprint's region
+    /// — or `u32::MAX` for a borrow of shared storage (ADR-021 D.7: the diagnostics name it).
     pub destination: u32,
     /// Whether the allocation lease may be redelegated.
     pub delegable: bool,
