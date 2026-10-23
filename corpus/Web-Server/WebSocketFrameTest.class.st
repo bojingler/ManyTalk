@@ -148,3 +148,30 @@ WebSocketFrameTest >> testTruncatedFramesEndTheConnection [
 	self should: [ self decode: #[129 5 72] ] raise: NetError.
 	self should: [ self decode: #[129 133 55 250] ] raise: NetError
 ]
+
+{ #category : #tests }
+WebSocketFrameTest >> testFramesAreValuesThatCrossBoundariesAsData [
+	"A frame is a reference-free value of four fields (spec §1.2, §1.7; ADR-021 F.7, slice C8.0):
+	frames with the same fields are equal, identical in representation and hash alike; masking
+	answers a new frame rather than mutating the receiver; a frame crosses a boundary as data,
+	decoded in a child and answered from its future."
+	| frame twin masked decoded |
+	frame := WebSocketFrame text: 'Hello'.
+	twin := WebSocketFrame fin: true opcode: 1 payload: 'Hello' utf8Encoded maskingKey: nil.
+	masked := frame maskedWith: #[55 250 33 61].
+	self assert: frame isValue.
+	self assert: frame isCompleted.
+	self assert: frame equals: twin.
+	self assert: frame == twin.
+	self assert: frame hash equals: twin hash.
+	self deny: frame = masked.
+	self deny: frame isMasked.
+	self assert: masked isMasked.
+	self assert: masked payload equals: frame payload.
+	self assert: masked text equals: 'Hello'.
+	self assert: (RuntimeDiagnostics isReferenceFree: frame).
+	self assert: (RuntimeDiagnostics isReferenceFree: masked).
+	decoded := [ WebSocketFrame readFrom: (MemorySocket on: masked encode) timeout: nil ] future value.
+	self assert: decoded equals: masked.
+	self assert: ([ frame text ] future value) equals: 'Hello'
+]

@@ -1821,6 +1821,28 @@ once 0.1.0 is cut at milestone M7.
 
 ### Changed
 
+- Slice WS-C8.0 (2026-10-23), the two roots of `Object` (ADR-021 F.7 and Appendix A; Foundation
+  §1): the 42 corpus classes that were direct subclasses of `Object` beside `ValueObject` and
+  `IdentityObject` re-parented to the homes the owner accepted (D37) — 34 under `IdentityObject` by
+  a header change (the web server's connections, sockets, handlers and builders, `ToolSession`, the
+  three system services, the fixtures, and the class-side-only classes whose protocol is external
+  effects or mutation of its arguments), 6 class-side-only pure helpers as abstract value classes
+  under `ValueObject` (`Base64`, `Hex`, `WebText`, `ExampleCardGateway`, `ExampleFault` and the
+  generated `WebAssets`, whose header `web/embed.py`'s template now writes), and 2 as value classes
+  by a small refactor: `SessionToken` (`#fields : [ #text ]`, built by `withText:` over `basicNew`,
+  `setText:` and `complete`, compared by content, `matches:` and the text-hiding `printOn:`
+  unchanged) and `WebSocketFrame` (`#fields : [ #fin, #opcode, #payload, #maskingKey ]`, one
+  factory `fin:opcode:payload:maskingKey:` that `readFrom:timeout:`, the constructors and
+  `maskedWith:` go through; reference-free, so a frame crosses boundaries as data; no caller
+  changed). `Object subclasses` answers exactly the two roots; row `R-1-01` with
+  `Conformance-Execution.ObjectBranchesTest` (the first leg passing, the second — a run-time class
+  definition under `Object` refused before effect — skipping until WS-A11.1, so the row stays
+  `planned`); the rule stated in `CONTRIBUTING.md`, `docs/development.md`, `corpus/README.md` and
+  as a dated note on ADR-009's Decision 3; the D27 boundary-capture warning of `manytalk lint` now
+  applies to the moved identity classes — no finding on the corpus (the only boundary send on an
+  instance side of a moved class, `HttpServer`'s connection task, passes bindings), the warning
+  shown live on scratch probes; `SessionTokenTest` and `WebSocketFrameTest` gain one test of the
+  value form each.
 - ADR-021's sixteen questions decided by the owner on 2026-10-23 (roadmap decision D37), the record
   staying Proposed: the textarea editor; an error-report viewer, no debugger; a §34.4 target of M4
   parity for 10 µs bodies inside one transaction (at least 8× on 15 workers), which brings ADR-020

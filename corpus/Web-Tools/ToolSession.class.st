@@ -13,7 +13,7 @@ M7's operations (ADR-021 D; declared by slice M7.0, built by WS-E8). The names o
 Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:), an unknown package, class or selector notFound, server.stop without a listener unavailable, and M7's operations unavailable until their slices (above)."
 Class {
 	#name : #ToolSession,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions' ],
 	#category : 'Web-Tools'
 }

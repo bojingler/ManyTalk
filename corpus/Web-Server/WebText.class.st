@@ -1,7 +1,8 @@
 "String helpers the HTTP classes need, written against the smallest String protocol (size, at:, copyFrom:to:, concatenation, asLowercase) so they do not depend on any particular kernel extension. All methods are class-side."
 Class {
 	#name : #WebText,
-	#superclass : #Object,
+	#superclass : #ValueObject,
+	#kind : #abstract,
 	#category : 'Web-Server'
 }
 

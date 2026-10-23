@@ -1,7 +1,7 @@
 "A minimal JSON reader and writer (RFC 8259) for the tool protocol of ADR-008. Reading maps objects to Dictionary with String keys, arrays to Array, strings to String, integers to Integer, other numbers to Float, and true, false and null to true, false and nil. Writing maps those classes back, Symbols as strings, any other Collection as an array, and any other object as the JSON string of its printString. Malformed text signals an Error. Characters are compared by code so the reader is independent of character literal syntax."
 Class {
 	#name : #Json,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'text', 'position' ],
 	#category : 'Web-Server'
 }

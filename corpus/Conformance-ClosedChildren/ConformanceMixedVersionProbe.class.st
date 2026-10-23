@@ -24,7 +24,7 @@ Written by WS-D6's round 1 against slice M6.0's vocabulary: until WS-T4.1 and WS
 the Rust test recorded itself skipped before it booted anything; WS-F4.1 bounded the writer."
 Class {
 	#name : #ConformanceMixedVersionProbe,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#category : 'Conformance-ClosedChildren'
 }
 

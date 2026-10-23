@@ -3,7 +3,7 @@
 subscribe: and unsubscribe: (an ActorReference or the SharedReference of a SharedQueue) are one-way messages, ordered with the subscriber's own modifications; flush is a request that answers — the number of changes published so far — once every message accepted before it has been handled, so a test notifies, flushes, and reads its queue. My class-side initialize spawns the service in the boot phase with a bounded mailbox that admits by waiting (Companion §3.2); nothing is notified before it exists (the early boot phase, a pre-boot image) or from its own turns. The image carries it idle (ADR-017 H). The web class browser of M7 is the first planned subscriber (ADR-014 §5)."
 Class {
 	#name : #SystemChangeNotifier,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'subscribers', 'published' ],
 	#classVars : [ 'Service' ],
 	#category : 'System'

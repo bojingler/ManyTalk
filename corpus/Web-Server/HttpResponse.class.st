@@ -1,7 +1,7 @@
 "An HTTP/1.1 response: status, reason, ordered headers and a ByteArray body, serialised by asBytes. Every ordinary response carries the tool-page security headers of ADR-008 (Content-Security-Policy default-src self, no caching, nosniff, no referrer) and closes the connection; the 101 answer of a WebSocket handshake carries only the headers RFC 6455 requires."
 Class {
 	#name : #HttpResponse,
-	#superclass : #Object,
+	#superclass : #IdentityObject,
 	#instVars : [ 'status', 'reason', 'headerNames', 'headerValues', 'body' ],
 	#category : 'Web-Server'
 }
