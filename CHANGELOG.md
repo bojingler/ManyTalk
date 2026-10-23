@@ -8,6 +8,20 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- ADR-021, M7's design round (Proposed, 2026-10-23): what ManyTalk 0.1 for macOS contains and leaves
+  out — the reference language (stages 1–6, Level 0 disabled) with a staged-conformance statement
+  whose refusals are tested; the in-image compiler at the bootstrap fixpoint (`manytalk verify
+  --fixpoint`), the Rust compiler staying the boot's phase 1; code modification with one writer
+  (`PackageManager`), class definition at run time, the §28.6.1 classifier and the new-version
+  workflow; the editing browser, an object inspector and the inspectors completed; the §34.4
+  baseline with the decisions it makes by rule (ADR-002's cache placement, D18's string indexing,
+  D34's inlining and the release profile, A9.6, D31's collection roots); the class-side forms
+  `local`, `dynamic` and `once` with `SharedCache` (D19); packaging for macOS arm64, the
+  clean-machine quickstart and `scripts/release-gate.sh` as M7's exit; the 42 direct subclasses of
+  `Object` beside §1's two roots re-parented with their homes tabled and the rule enforced from then
+  on; every hand-over to M7 settled (38 items, 6 deferred with their reason); slice M7.0 and the
+  streams WS-B6, WS-B7, WS-A11, WS-C8, WS-E8, WS-P1, WS-D7 and WS-H1 in three rounds; sixteen
+  questions for the owner, with defaults.
 - **Milestone M6 complete (2026-10-23)**: spec stage 6 under both executors — `Transaction
   atomicNested:`; `parallelCollect:`, `parallelDo:` and the reductions inside a transaction as
   families of closed child transactions established in logical order, each member's witness holding

@@ -1,0 +1,1812 @@
+# ADR-021: M7 — the first outcome, ManyTalk 0.1 for macOS: the staged-conformance statement, the in-image compiler at the bootstrap fixpoint, the code-modification path and the editing web tools, the §34.4 baseline, the class-side forms, packaging and the release
+
+Status: Proposed (2026-10-23), M7's design round; defaults apply until the owner decides the
+questions listed at the end. Written as the design round of milestone M7, as ADR-020 was M6's,
+ADR-019 M5's, ADR-018 M4's, ADR-017 M3's and ADR-011 M2's. M7 is not one specification stage: it is
+the release named by the mission statement's first outcome ("A Smalltalk image corpus and a VM for
+MacOS"), **ManyTalk 0.1 for macOS**, over the six stages M1 to M6 built. This record fixes what 0.1
+contains and what it leaves out, the interfaces, layouts, protocols, tests and work streams of what
+it adds, and settles every item the earlier records and documents handed to M7 (section L, the
+inventory). It leaves M8 (restricted Level 0, stage 7), M9 (broader Level 0, stage 8) and M10
+(extensions, stage 9) open. An independent review follows; the record expects a revision. Date:
+2026-10-23 Spec: §21.1, §21.4, §21.6 (the reference language, what a staged-conformance statement
+must say), §28 entirely (§28.1 logical reflection, §28.2 protected runtime objects, §28.3 code
+modification and its epoch, §28.4, §28.5 public `become:`, §28.6 interactive value evolution with
+§28.6.1's classifier and §28.6.6's retained descriptors), §1.7, §1.10 and §19.11.12 (descriptors,
+their immutability and schema evolution, which the classifier respects), §4.9.1–4.9.2 (the forms of
+class-side bindings), §6.3–6.4 (dynamic bindings and process-local initialization), §4.16.7 and §31
+(what an inspector may show), §29.1 and §34.4 (the performance baseline, collection measured apart),
+§30 (native effects), §32 (replay), §33.1–33.6 (the corpus and the examples), §34 (the sequence,
+§34.1 restricted stages, §34.2 the reference interpreter, §34.3's rows of stages 7–9), §35–36;
+Companion §5 (shareability queries) and §6; ADR-001 to ADR-020 with their amendments, roadmap
+decisions D1–D36.
+
+## Context
+
+**The state of main (f448f22, 2026-10-23), verified in the code.** M6 is closed (4d6aee0) and
+ADR-020 accepted as built (D36). The conformance matrix (`conformance/matrix.toml`) has 298 rows:
+277 `passing` — every row of stages 1 to 6 under both executors, the stage-6 gate over 1000 seeds
+—, 10 `withdrawn` by the Foundation revision of 2026-10-19 (E-33.6-13, E-33.6-27, E-33.6-28,
+F-34.3-095, F-34.3-140, F-34.3-141, F-34.3-158, F-34.3-159, R-4.22.11-01, R-4.22.12.5-01), and 11
+`missing`, all of later stages: stage 7 F-34.3-191 and F-34.3-192; stage 8 F-34.3-127 to
+F-34.3-130, F-34.3-142, X-27.6.10-06, E-33.6-20 and R-23.7.5-01; stage 9 F-34.3-199. The suite is
+1266 SUnit tests, 1222 passing and 44 skipped without the cargo feature `fault-injection`, the
+same counts under `manytalk test --parallel`. ADR-001 to ADR-020 are accepted (ADR-006 in part,
+its transaction design completed by ADR-019 and ADR-020; ADR-014's D19 amendment Proposed);
+specification revisions up to D33 (2026-10-20) are consumed.
+
+**What exists and is reused**, crate by crate and package by package (`docs/development.md`'s
+map; the Rust workspace is 17 crates at `version = "0.0.0"`, edition 2024, `rust-version = "1.99"`,
+std-only in the runtime crates (ADR-007), with no `[profile.release]` section — the release profile
+is Cargo's default):
+
+- *The compiler side.* `mt-syntax` (lexer, parser, AST with ADR-012's temporary forms, the Tonel
+  reader with the package policies `#temporaries` and `#classVariables` and the class-side `var`
+  marker — `tonel::parse_variable_names` is the contract for the classic definition string —, the
+  chunk reader; 7 011 lines), `mt-compiler` (`scope` — `ClassContext`, `GlobalNames`, `GlobalScope`
+  —, `bindings` — the assign-once rule with its six error kinds and the `#classic` policy —, capture
+  manifests and non-local-return analysis in `codegen`, `boundaries` — the `<boundaryBlock:kind:>`
+  warnings of slice A13 —, `plans` — `manytalk lint`'s capture-plan checks —, `convert` and
+  `class_side` — ADR-012 §7's and ADR-014 §6's converter —, `error` with the ADR-004 policy rules;
+  the entry points `compile_method[_with]`, `compile_doit[_with]`, `compile_method_source[_with]`,
+  `compile_doit_source[_with]`; 7 648 lines), `mt-bytecode` (the opcode table of `BYTECODE_VERSION =
+  2`, the `CompiledMethod`/`CompiledBlock`/`CaptureManifest` model, `verify_method[_with]`,
+  `disassemble_method` and `disassemble_code`; the golden disassembly test), `mt-boot` (`plan` with
+  `BootPlan::corpus_hash`, SHA-256 over package, class and extension names and file texts in load
+  order; `lower`; `live` with `compile_doit_into_image`, which compiles a doit with `mt-compiler`
+  and lowers it into a running image; `inspect`; `image` with the header's reading; 8 704 lines).
+  `mt_heap::image::FORMAT_VERSION` is 1 and `mt_core::layout::RUNTIME_LAYOUT_VERSION` is 7.
+- *The CLI* (`crates/manytalk`): `build` (lower, `Smalltalk bootstrap` in the shared boot process,
+  save; `--no-sources`, `--no-boot`, `--salt`, `--id-key`, `--extra-global`), `inspect` (an image:
+  header with format, bytecode and layout versions, salt, corpus hash, flags, segments, counts, what
+  the boot sealed, the idle actors, the primitives this binary implements; a corpus directory:
+  packages with their policies), `verify` (recompiles the corpus and compares its **content hash**,
+  the bytecode version and the layout version with the image header — it compares no bytecode),
+  `run`, `test`, `serve`, `convert`, `lint`, `version`/`--version` (prints `manytalk
+  {CARGO_PKG_VERSION}`, today `manytalk 0.0.0`), `help`; `pack` is known and answers "not
+  implemented yet; see docs/roadmap.md" with exit status 2 (`Command::NotImplemented`). The default
+  image is `build/kernel.mtimage` and the default corpus `corpus`, both relative to the working
+  directory (`session::DEFAULT_IMAGE`, `DEFAULT_CORPUS`); `run`, `test` and `serve` build the image
+  from the corpus when it is missing. The runtime options are those of ADR-011 A, ADR-017 A.2,
+  ADR-018 A.5, ADR-019 D.1 and ADR-020 J.2.
+- *The corpus* (`corpus/`, 40 packages): the kernel packages of `corpus/README.md`; `System` with
+  the doit `Compiler` (`evaluate:`, `evaluate:for:`, `warningsFor:`, `warningsFor:for:` over the
+  primitives `compilerEvaluate` and `compilerWarnings`: the Rust compiler compiles a doit into the
+  image and installs nothing — ADR-018 F.7; `compilerEvaluate` signals `CompilationError` with the
+  compiler's own message since ADR-012's merge, so the fallback body's `cannot compile:` is never
+  seen), `CompilationError`, `SystemDictionary` (`at:put:` as code modification over `globalAtPut`,
+  `bootstrap`, `bootstrapSeal`), `SystemChangeNotifier` (an actor; `subscribe:`, `unsubscribe:`,
+  `notify:`, `flush`) with the value `SystemChange` (kinds `#methodAdded`, `#methodChanged`,
+  `#methodRemoved`, `#classDeclared`, `#globalBound`; `className`, `side`, `selector`, `epoch`), the
+  extensions `Behavior >> addSelector:withMethod:` and `removeSelector:` over
+  `behaviorInstallMethod` and `behaviorRemoveSelector` (each bumps the code-modification epoch,
+  refuses a protected semantic selector of a value class with `ProtectedSemanticsError` and every
+  change inside a transaction with `TransactionEffectError`, before effect) and `ValueClass class >>
+  named:fields:equalityKey: constraints:[exportProjection:]` over `valueClassDeclare` (a fresh
+  descriptor, domain and class, sealed, published under a world stop with the epoch advanced; the
+  class is answered, not bound), `Class >> classVarNamed:[put:]` (compiled in the class's scope),
+  `RuntimeDiagnostics` (`processes`, `actors`, `actorCounts`, `waitChains`, `speculationWindow`,
+  `ledgerCounts`, `classTableIncludes:`, `isReferenceFree:`, `collectGarbage`,
+  `codeModificationEpoch`, `isSealed:`, `checkpointTrace`, `leases`, `scopes`, `attempts`,
+  `attempts:`). There is **no run-time definition protocol for identity classes** (no `subclass:`,
+  no `instanceVariableNames:` anywhere in the corpus; only `ValueClass named:…`), no `become:`
+  (compatibility row 6), and no package object: a class's package is the Symbol in its class
+  object's `PACKAGE` slot (`behaviorPackage`). `Object` answers `identityHash` (the definitive hash,
+  §2.2) and `hash`; nothing answers a numeric object ID (§2.1, §2.5). `ValueDescriptor` answers
+  `version`. `ProcessLocal` has `default:`, `copying:` and `fresh:`, `DynamicBinding` `default:`
+  (§6.3–6.4). `Kernel-Shared` has `SharedStorage`, `SharedReference`, `SharedStorageControl`,
+  `SharedDictionary`, `SharedQueue`, `AtomicSharedQueue`, `SharedRegion` — no `SharedCache`. `String
+  >> at:` (`stringAt`) reads the UTF-8 bytes in place and is O(index) — the ASCII prefix checked a
+  word at a time, non-ASCII decoded — since WS-K2.
+- *The two roots of `Object`* (a hand-over the owner added on 2026-10-23, verified on f448f22): spec
+  §1 says "`Object` is abstract. Its only direct subclasses are `ValueObject` and `IdentityObject`.
+  Ordinary subclass creation and reflective modification must preserve this division", and
+  `Object`'s class comment says the same; yet 44 classes declare `#superclass : #Object` — the two
+  roots and **42 others**, none with a `#kind` in its header: 22 in `Web-Server`, 4 in `Web-Tools`
+  (`ToolSession` among them), `WebAssets`, the services `ServiceSubscribers`, `SystemChangeNotifier`
+  and `TranscriptService`, 5 `Kernel-Tests` fixtures, 5 example classes (`TreeBuilder`,
+  `ExampleFault`, `ExampleCardGateway`, `ExampleImporter`, `ExampleStockroom`),
+  `ConformanceTreeBuilder` and `ConformanceMixedVersionProbe`; 17 of them are class-side-only, 25
+  have an instance side. They work because `mt_syntax::tonel` defaults a missing `#kind` to
+  `Identity` and `mt_boot::lower::branch_of` gives `Identity` the identity branch, so the runtime
+  treats their instances as `IdentityObject`'s; what they lack is `IdentityObject`'s protocol
+  (`Object >> isValue` and `copy` are `subclassResponsibility`) and the D27 self-capture warning,
+  since `mt_compiler::boundaries::ReceiverKind::of_chain` answers `Unknown` for a superclass chain
+  that never meets `IdentityObject`. Nothing enforces §1's sentence: no check in the boot planner
+  (`mt-boot/src/plan.rs`), no `manytalk lint` rule, no conformance row, nothing in `CONTRIBUTING.md`
+  or `docs/development.md`. Only the Tonel corpus can create such a class today (26 came with the
+  web stream of 2026-10-17 — 1d20232, 6c39d85, b93d822 —, the services with WS-E4, the rest with
+  later fixtures and examples): identity classes cannot be defined at run time, and the value-class
+  path requires a value superclass. F.7 settles it.
+- *The runtime's code-modification machinery.* `mt-interp`'s `World.code_epoch` (`code_epoch()`,
+  `bump_code_epoch()`), compared by the method cache (`send::MethodCache`) and by every attempt's
+  commit and export (ADR-019 B.10); `valueClassDeclare` publishes class-table growth under a world
+  stop; the class object has 16 slots (`mt_core::layout::class_object`: SUPERCLASS,
+  METHOD_DICTIONARY, FORMAT, NAME, INSTANCE_VARIABLE_NAMES, CLASS_VARIABLES — for a metaclass the
+  class side's declarations record, an Array of the `var` Symbols carrying the sealed state in its
+  H1 tag —, CATEGORY, COMMENT, THIS_CLASS, CLASS_INDEX, KIND, DESCRIPTOR, SUBCLASSES, PACKAGE,
+  DOMAIN, EXPORT_PROJECTION); a `global_binding` has KEY, VALUE and OREC. The header's FORMAT bits
+  8–15 are all taken (8–13 the kind, 14 `REFERENCE_FREE`, 15 `OVERFLOW_LENGTH`). The primitives
+  documented in `corpus/PRIMITIVES.md` (215 table rows) are the interpreter's contract; a method
+  declaring an unknown primitive compiles against the always-failing placeholder.
+- *The web tools* (`corpus/Web-Server`, `corpus/Web-Tools`, `web/`): `ToolSession` dispatches 17
+  operations — `session.ping`; `eval.evaluate`; `transcript.subscribe`, `transcript.unsubscribe`
+  (the event `transcript.output`); the read-only `code.packages`, `code.classes`, `code.class`,
+  `code.protocols`, `code.source`; `lifecycle.self`, `lifecycle.regions`; `diag.processes`,
+  `diag.attempts`, `diag.actors`, `diag.waitChains`, `diag.grants`; `server.stop` — with the error
+  tags `badRequest`, `unknownOperation`, `evaluationFailed`, `notFound`, `unavailable`. The page is
+  `web/index.html` with `app.js` and the five modules `mt-browser.js` (view-only: four lists and a
+  read-only source pane), `mt-workspace.js` (a textarea), `mt-transcript.js`, `mt-processes.js`
+  (processes, provisional attempts with families, actors and wait chains, **Stop server…**),
+  `mt-regions.js`, embedded by `web/embed.py` into `corpus/Web-Assets` (`--check` verifies; it is
+  not run by `scripts/check.sh`). `tools/browser_check.py` has one default run and the flags
+  `--two-tabs`, `--actor-cycle`, `--regions`, `--attempts`; `tools/tests/test_browser_check.py`
+  tests its pure parts without Chrome; `crates/manytalk/tests/serve.rs` (1 201 lines) exercises the
+  protocol over real sockets. ADR-008's decision names `<mt-inspector>` and `<mt-debugger>` among
+  the elements and says "Method saves go through the ordinary synchronised code-modification
+  protocol; class-header edits are classified per §28.6.1"; neither exists. `SECURITY.md` says
+  "There is no release yet" and defers the security contact until the repository is public.
+- *The benches and gates.* `crates/mt-conformance/benches/`: `tx_costs` (ADR-019 D.9 on the kernel
+  image through `manytalk run`, with the dispatch-bound `Plain` loop of C.1), `tm_costs` (the
+  protocol's per-access costs on the real heap), `commit_clock` (D.8), `family_costs` (ADR-020 Q,
+  G.5's program inside `Transaction atomic:` on 1 to 15 workers, with M4's operation outside a
+  transaction for comparison), each bracketing its sections with CPU readings and `RESULTS.md`
+  holding every table, the method and "Threats to validity" (the environment-size trap: a
+  `SharedStorage` read row that moves with the process environment's size). ADR-011's futures demo
+  and ADR-018 G.5's program are doits in those records. `MANYTALK_GC_STRESS=N` collects every N-th
+  allocation; `Heap::collect` keeps `collections()` but no pause timing. `scripts/check.sh`
+  (rustfmt, build, test, clippy, rustdoc, `manytalk lint corpus`, `spec_matrix.py --check`, the
+  tools' tests), `scripts/stage5-gate.sh`, `scripts/stage6-gate.sh` (the conformance gate: 277 rows
+  over N seeds, both executors, the exit tests, the model check, the interleavings); the tools
+  `spec_matrix.py`, `conformance_sync.py`, `conformance_results.py`, `stage_plan.py`,
+  `stage2_plan.py`, `matrixlib.py`, `browser_check.py` with their tests.
+- *The examples.* Of §33.6's 30 numbered items, 3 are withdrawn (13, 27, 28) and 1 belongs to Level
+  0 (20, stage 8). The other 26 exist as classes in `corpus/Examples-ProgrammingModel/` with
+  narratives in `docs/programming-model/` (26 numbered files and `work-over-a-receiver.md`), every
+  one `passing`. Nothing but #20 is missing.
+- *The documentation.* `README.md` (its status table ends in "M7 … planned"; its quickstart is nine
+  commands; its second paragraph links `docs/history.md`, **which does not exist**), `CHANGELOG.md`
+  (`[Unreleased]` with "versions follow semantic versioning once 0.1.0 is cut at milestone M7"),
+  `CONTRIBUTING.md`, `SECURITY.md`, `docs/development.md`, `docs/architecture.md` (§8 names the
+  self-hosting boot as milestone M7), `docs/roadmap.md` (M7's section and "After the first
+  outcome"), `docs/conformance.md` (the matrix, the stage plans and gates, stage 5's "Rows ambiguous
+  or only partly testable as written" with one item still open for M7: F-34.3-187's declaration
+  route), `docs/web-tools.md` (what is "Planned for milestone M7"), `docs/getting-started.md` (§10
+  "Not yet available": editing, the inspector and the debugger arrive with M7),
+  `docs/compatibility-plan.md` (33 rows), `docs/glossary.md`.
+
+**The hand-overs to M7**, collected by the integrator from the records and documents, are listed
+and settled one by one in section L; sections A to K decide them.
+
+**What M7 is not.** No new specification stage opens: the stage-6 gate stays the conformance gate
+(J). Level 0 (stages 7–8, §21–26) stays deferred past the first outcome (D3), and 0.1 says so in a
+staged-conformance statement (A). The sizes: the roadmap sizes M7 as M; with what the hand-overs
+add, this record sizes it L and proposes what 0.1 defers (K, the owner's question 6).
+
+## Decision
+
+### A. What 0.1 is, and the staged-conformance statement
+
+**A.1 The contents of ManyTalk 0.1.** The first outcome of the mission statement — a Smalltalk
+image corpus and a VM for macOS — is:
+
+- the `manytalk` binary for macOS on Apple Silicon (A3: arm64 only), with the commands `build`,
+  `inspect`, `verify` (gaining `--fixpoint`, B.4), `run`, `test`, `serve` (gaining `--open` and,
+  if the owner accepts it, `--sources-dir`, D.6), `convert`, `lint` (gaining the comment checks,
+  F.6), `version` and `help`; `pack` stays known and refused with exit status 2 (M10);
+- the kernel image `kernel.mtimage` built from `corpus/` with sources, and `corpus/` itself, the
+  truth the image is a build artefact of (D2), so that `manytalk verify` proves the pair;
+- the web tools embedded in the image: the system browser with its editing half (D), the
+  workspace, the transcript, the processes tool with the provisional attempts, the actors and the
+  wait chains, the region and lease inspector, and the new object inspector (D.3);
+- stages 1 to 6 of the specification's sequence under both executors — the reference executor
+  (§34.2, ADR-011 A.1) and the parallel executor (ADR-011 A.2) — with every row of the matrix at
+  those stages `passing` and the stage-6 gate over 1000 seeds;
+- the 26 live §33.6 examples with their narratives, and the corpus patterns of §4.22.11 and
+  §4.23.9;
+- the in-image compiler at the bootstrap fixpoint (B), the code-modification path with one writer
+  (C), the class-side forms of §4.9.1 (F.1–F.3);
+- the §34.4 performance baseline, published (E.6);
+- the release documentation set (H) and the staged-conformance statement (A.2).
+
+**A.2 The staged-conformance statement** (§21.1, §21.4, §21.6, §34.1, §34.2). ManyTalk 0.1 is a
+conforming implementation of the **reference language**: ManyTalk with Level 0 disabled (§21.1),
+which retains explicit concurrency, transactions, ownership, cancellation, logical reflection and
+external-effect semantics. Every execution of 0.1 is a reference execution, so §21.4's refinement
+obligation is met by construction: the committed projection of an execution is the execution.
+The speculation 0.1 does perform — members of a closed-child family running ahead of their turn
+as candidates within the speculation window (ADR-020 J) — is §16.7's and §20's, inside
+transactions, and is not Level 0 (§21–26). Diagnostics (`RuntimeDiagnostics`, the `diag.*`
+operations) are implementation observations outside the lifecycle APIs (§21.6, §31), and an
+application that depends on them is outside the whole-execution guarantee, which 0.1 states.
+
+The statement lists every facility 0.1 leaves out, how it is **rejected before effect**, and the
+test that proves the rejection (`Conformance-Statement`, a new package of WS-D7 with the class
+`StagedConformanceTest`, every test under both executors; the rows it carries are the new
+`R-21.1-01` to `R-21.1-08`, hand-selected normative statements of §21.1 — "Level 0 disabled" — and
+of the sections named, which `tools/spec_matrix.py` keeps as `R-` rows):
+
+| Left out of 0.1 | Specification | Rejected before effect | Test | Expected in |
+|---|---|---|---|---|
+| Level 0 (restricted and broader): deferred references, segments, conditional views, the irrevocable prefix, fallback | §21–26, §16.7.14, §22–26 | no entry point exists: no CLI option, no primitive, no class; `StagedConformance current levelZero` answers `#disabled`; the stage-7 and stage-8 rows stay `missing` in the matrix | `R-21.1-01`: the statement record, no `--level0` option (`manytalk run --level0` is a usage error, exit 2) | M8 (stage 7), M9 (stage 8) |
+| Replay (§32) | §32.1–32.7, F-34.3-199 | no manifest, no recording: `manytalk run --replay` and `--record` are usage errors (exit 2); `StagedConformance current replay` answers `#absent` | `R-21.1-02` | M10 |
+| Public `become:` | §28.5, compatibility row 6 | `Object >> become:` is defined and refuses before effect — `shouldNotImplement`, an `Error` —, its comment citing §28.5 (an optional facility 0.1 does not provide; a parcel may, under its own ADR) | `R-21.1-03` | M10 (if ever) |
+| Unrestricted native integration | §30.1–30.3, §33.4 | the native surface is the primitive table alone (the rows of `corpus/PRIMITIVES.md`, each with an effect category); the external-effect primitives are `mt-net`'s (loopback sockets, the clock, entropy, `fileRead` under `--assets-dir` only, and `fileWrite` under `--sources-dir` only if D.6 is accepted); no foreign-function call exists, and a method declaring an unknown `<primitive:>` runs its fallback body | `R-21.1-04`: an unknown primitive falls into its body; `manytalk inspect` reports every primitive the image uses as implemented | M10 (broader native integration) |
+| Describers (ADR-016 §4) | §19.11, ADR-016 §4 | the header key `#exportDescriber` is read and kept as data, never run; an export uses the projection, and the statement lists describers as an extension outside the baseline | `R-21.1-05`: a class declaring `#exportDescriber` is exported through its projection, the describer method never sent | when projections prove insufficient (ADR-016 §4) |
+| Persisted non-quiescent images (A7) | §29, ADR-005 "Images are saved only at quiescence through stage 6" | the only image save is `manytalk build`'s at the end of the boot phase; it fails when an actor is not idle or holds a region an image cannot carry; no run-time save protocol exists (`Smalltalk snapshot` is not defined) | `R-21.1-06`: `mt-boot`'s existing refusal, cited as the row's test; the absence of a save protocol | M10 |
+| Parcels | §4.17–4.20 as a load mechanism, decision D9 | `manytalk pack` is refused with exit status 2 and the message "not implemented yet"; `PackageManager` loads no parcel (C.1) | `R-21.1-07`: `crates/manytalk/tests/cli.rs`'s existing test, linked | M10 |
+| A debugger (edit and restart) | §31 ("Debugger mutation requires its own authority and synchronization protocol") | no `<mt-debugger>`, no `DebugAuthority`; 0.1 ships the error-report viewer of D.5 and the cancellation of a connection's evaluation (D.4), which grant no context inspection or mutation (§28.2) | `R-21.1-08`: `inspect.*` and `server.cancelConnection` reach no other process's context | M10 |
+| Linux and every other platform; remote access (TLS, non-loopback binding) | mission statement ("More Virtual Machines" later); ADR-008 | `mt-net` refuses every address but loopback unconditionally; the release archive is arm64 macOS only | the existing `mt-net` tests, SECURITY.md | M10 (Linux); when remote development is requested (ADR-008) |
+
+Three things the statement also says: (1) **Of §27.6.10's exhaustion scenarios**, row 6 ("After
+an ordinary Level 0 effect is published", X-27.6.10-06) is Level 0's; rows 1 to 5 and 7 pass at
+their stages, and F-34.3-142 ("every exhaustion scenario") therefore stays at stage 8 and
+`missing`. (2) **The withdrawn rows** are listed by identifier with the revision that withdrew
+them. (3) **Classes defined in the image** (C.3, C.8): their `local`, `dynamic` and `once`
+bindings are served by facilities the declaration path allocates; their other class-side bindings
+hold only shareable data, and a class-side `initialize` that stores a fresh identity object — which
+passes at boot, in region 0 — is refused at run time with `BoundaryViolation` (ADR-011 E.3).
+
+**Where the statement lives.** The normative text is a section "The staged-conformance statement of
+ManyTalk 0.1" in `docs/conformance.md`, with the table above, the list of the 11 stage-7 to stage-9
+rows by identifier and the 10 withdrawn rows; `README.md` carries a two-sentence pointer ("ManyTalk
+0.1 implements the reference language, stages 1–6 …; it leaves out …, see docs/conformance.md"); the
+image carries its own copy as data, the read-only record `StagedConformance current`
+(`StagedConformance` a value class of `System`, WS-D7's; `{ version. stages. levelZero. replay.
+become. nativeIntegration. describers. persistedImages. parcels. debugger. platforms }`; the names
+are corpus choices), so that a program — and `StagedConformanceTest` — can ask the image what it is.
+`tools/spec_matrix.py --check` gains one check: the statement's section names exactly the
+identifiers of every row of stage 7 or higher, and none that is `passing`, so a row moving in or out
+of the statement fails `scripts/check.sh`.
+
+**A.3 The matrix's rows of stages 7 to 9** keep their stage and the status `missing`; nothing is
+re-staged, withdrawn or marked by hand. `tools/conformance_results.py --stage 6` is the gate (J).
+`docs/coverage.md` is regenerated as always.
+
+**A.4 Earlier open items 0.1 ships without, and why.** Each is decided in its section and in L;
+in short: Level 0 (D3, the owner's standing decision); a self-hosting *build* — `manytalk build`
+keeps Rust lowering as the boot's phase 1 and the in-image compiler is proven at the fixpoint
+rather than used to build the image (B.3); an in-image Tonel *file* reader and the in-image
+converter of ADR-012 §7 (B.6: the image has no file access by design, and parcels bring the
+reader in M10); the debugger (D.5); a vendored CodeMirror (D.4's editor, the owner's question 1);
+shared allocation for class-side objects (F.4: measured, adopted only where a corpus use pays);
+Q.2's structural levers of ADR-020 (E.4: the owner set no target for finer bodies, D35); reissuing
+retired tags (E.4, the owner's question 10: measured, deferred by default with the budget's
+horizon published); the new-version workflow for a class with subclasses (C.5: refused in 0.1);
+the parallel copying collector (D31: after M7, only if the baseline shows collection limiting
+speedup); in-image waits on a shared cell's *value* for `SharedQueue` and `Generator`, which keep
+their yield-polling (F.5: no such wait is in the minimum protocol; D23's `awaitAt:` waits on a
+suspending grant, not on a value).
+
+### B. The in-image compiler and the bootstrap fixpoint (D2, ADR-009 phase 3, ADR-012 §2, §7–8)
+
+**B.1 The package `Kernel-Compiler`** (WS-B6; every class name a corpus choice) mirrors
+`mt-syntax`, `mt-compiler` and `mt-bytecode`, written as ManyTalk-native kernel code (ADR-009
+P8: pure or immutable-read methods, values for everything that crosses a callback boundary):
+
+| Class | Mirrors | Does |
+|---|---|---|
+| `Scanner` | `mt_syntax::lexer` | tokens of Smalltalk-80 with the Pharo-era conventions ADR-004 lists, positions as line and column |
+| `Parser` | `mt_syntax::parser` | methods and doits into a `ProgramNode` tree: `MethodNode`, `DoItNode`, `SequenceNode`, `ReturnNode`, `AssignmentNode`, `SendNode`, `CascadeNode`, `BlockNode`, `LiteralNode`, `LiteralArrayNode`, `BraceArrayNode`, `VariableNode`, `TemporaryNode` with its form (`#binding`, `#initialised`, `#cell`, ADR-012 §1), `PragmaNode`; the permissive grammar, the ManyTalk policy applied by `PolicyRules` (statements after `^`, `^` in a brace array, reserved words as selectors, stores into arguments or reserved words, numbered primitives, `super` as a value: ADR-004) |
+| `ScopeAnalyser` | `mt_compiler::scope` | arguments, temporaries, instance variables (`allInstanceVariableNames`), class variables with their forms (F.1), globals, the special names; the class context of a `Behavior` |
+| `BindingRules` | `mt_compiler::bindings` | ADR-012 §2's three rules with the six error kinds, under the package's `#temporaries` policy (`#immutable` or `#classic`), the inlining exclusions of ADR-004's reader notes (a captured `to:do:` variable, a binding block in a loop) |
+| `ManifestBuilder` | `codegen`'s manifests | capture manifests: immutable bindings by copy, mutable cells, `self`, the home descriptor, nested dependencies, `hasNonLocalReturn` (§6.8.3, §6.8.8) |
+| `BoundaryRules` | `mt_compiler::boundaries` | the `<boundaryBlock:kind:>` warnings of slice A13 over the image's declared boundary operations |
+| `CodeGenerator` | `mt_compiler::codegen` | bytecode version 2: push, store, pop-store and `popBindTemporary`, `send`/`superSend`/`sendSpecial` with the 14 special selectors, jumps with `ext`, returns, `createBlock`, `pop`/`dup`; the inlining of `ifTrue:`-family, `whileTrue:`-family, `to:do:`, `and:`/`or:`, binding blocks; the literal frame with `Literal::Global` and `Literal::ClassVariable` as binding objects (B.2); the forms' desugaring (F.1) |
+| `BytecodeVerifier` | `mt_bytecode::verifier` | stack depth, literal indices, scope levels, jump targets, no store into an Argument or Binding slot, manifest exactness — the same verdicts as the Rust verifier, which re-verifies at assembly (B.2) |
+| `MethodModel`, `BlockModel`, `ManifestModel`, `TempDecl`, `PragmaModel` | `mt_bytecode::model` | **values** (`#kind : #value`): header fields, a `ByteArray` of bytecodes, literals as values, Symbols, classes and binding references by name, nested `BlockModel`s; a model crosses a callback boundary as any value does (B.5) |
+| `MethodCompiler` | `mt_compiler::lib` | the façade: `compile: aString in: aBehavior` → a verified `CompiledMethod` object (B.2), `modelFor: aString in: aBehavior policy: aSymbol` → a `MethodModel` without any effect, `warningsFor:in:` |
+| `ClassDefinitionReader` | `mt_syntax::tonel`'s header reader | the Tonel class header (`Class { #name : … }`, `Extension { … }`) as a `ClassDefinition` value: name, superclass, kind, instance variables, class variables and class-side instance variables each with its form (F.1), category, type, fields, equality key, constraints, domain, escape schema, export projection, the unknown keys kept as data (ADR-004). It reads headers, not whole files (B.6) |
+| `Recompiler` | — | the fixpoint (B.4) over `parallelCollect:` (B.5) |
+
+The doit `Compiler` of `System` keeps its protocol and its primitives: `Compiler evaluate:` and
+`warningsFor:` stay on `compilerEvaluate` and `compilerWarnings`, the Rust compiler — the fast
+path for `run --eval`, the workspace, the tests and `classVarNamed:` —, which already signal
+`CompilationError` with the compiler's own message (ADR-012's merge note; its open-questions
+list is stale on this point). `Compiler` gains `compile: aString in: aBehavior classified:
+aSymbol`, answering a verified `CompiledMethod` that nothing installs, and `modelFor:in:`. From
+slice M7.0 `compile:in:classified:` runs on a new Rust primitive, `compilerCompile` — the
+method twin of `compilerEvaluate`: `mt-boot`'s `live` gains `compile_method_into_image` beside
+`compile_doit_into_image`, compiling the source in the class's scope and lowering the method
+with its category, installing nothing — so that the browser's save (E8.1) depends on M7.0 alone;
+slice B6.3 switches the method's body to `MethodCompiler`, the in-image path, once the fixpoint
+holds (one method body, the logic of the owner's question 13), so that at 0.1's release the
+save compiles in the image. `modelFor:in:` is in-image only. Whether `evaluate:` switches too
+is the owner's question 13; the default keeps the Rust path, and the fixpoint (B.4) proves the
+two compile alike.
+
+**B.2 Assembling and installing compiled code.** A `MethodModel` becomes a `CompiledMethod` heap
+object through one new privileged primitive, `compiledMethodAssemble` (`MethodModel >>
+privateAssembleIn: aBehavior`; reflective modification): the runtime (`mt-boot`'s `live`
+lowering, which `compile_doit_into_image` already uses for doits) lowers the model into the
+eleven header slots of bytecode version 2 (NUM_ARGS, NUM_TEMPS, MAX_STACK, SELECTOR, CLASS,
+PRIMITIVE, BYTECODES, TEMPS, PRAGMAS, SOURCE, CATEGORY) and the literal frame — interning Symbols
+under the heap's symbol lock as `stringAsSymbol` does, resolving `Literal::Global` and
+`Literal::ClassVariable` to the existing `global_binding` objects by name (a name that is bound
+nowhere is `CompilationError`: undeclared), lowering nested `BlockModel`s to `CompiledBlock`s with
+their `CaptureManifest`s —, **re-verifies the result with `mt_bytecode::verify_method`** (the
+verifier of record: the image never installs code the Rust verifier has not accepted; a rejection
+is `CompilationError` with the verifier's message), and answers the method object, installing
+nothing. Installation stays `Behavior >> addSelector:withMethod:` (§28.3's path, C.2). The
+assembled method's SOURCE is the source compiled, its CATEGORY the Symbol given.
+
+Compiled code stays runtime-protected (§28.2), read through immutable-read primitives; the
+fixpoint's comparison (B.4) needs four more: `methodBytecodes` (a `ByteArray` copy),
+`methodLiterals` (an `Array` copy of the literal frame: immediates, values, binding objects,
+classes, `CompiledBlock`s, read-only literal Arrays), `methodHeader` (`{ numArgs. numTemps.
+maxStack. primitiveName. category }`), `methodTemps` (the kinds `#argument`, `#binding`, `#cell`
+per slot), and `methodDisassemble` (the Rust disassembler's text of a method, for the report),
+each on `CompiledMethod` and `CompiledBlock` (`CompiledBlock` also answers `homeDepth` and the
+manifest it already answers). None of them exposes an address (§31).
+
+**B.3 The Rust compiler stays the boot's phase 1 — a departure from ADR-009's phase 3 as
+written, the owner's question 14.** ADR-009's table says of phase 3 "packages compiled and
+installed by the in-image compiler, in parallel" and its text "once the corpus contains the
+ManyTalk compiler (M7 fixpoint), `bootstrap` compiles and installs packages itself"; the
+roadmap's ManyTalk-native M7 row says "`Smalltalk bootstrap` compiles the corpus with the
+in-image compiler (fixpoint)". This record proposes less for 0.1: `manytalk build` lowers the
+corpus with `mt-compiler` as today (phase 1), runs the boot phase, saves; `verify` keeps its
+content hash and versions; phase 3 is reached as a **mechanism** (the compiler of B.1, the
+assembly of B.2, the install path of C.2 through `PackageManager`, which the browser's save and
+the new-version workflow use) and as an **acceptance test** (the fixpoint, B.4), not as the way
+the shipped image is built. Reasons: building through the interpreter would cost seconds where
+the Rust build costs about 20 ms; ADR-009 itself keeps the Rust compiler "the stage-0 compiler
+for the kernel and the oracle of the fixpoint test"; and D2 ("in-image recompilation yields
+byte-identical bytecode, checked by `manytalk verify`") is met either way. The alternative — a
+`build --self-hosted` that recompiles and reinstalls the corpus in the image before saving,
+producing the same image by construction once the fixpoint holds — is a round-2 slice of WS-B6
+(size S over B6.3) if the owner wants ADR-009's wording kept; the default defers it, and the
+ADR-009 amendment below records the departure. Parcels (M10) are the first build-time user of
+the in-image path either way.
+
+**B.4 The fixpoint as the acceptance test** (D2: "in-image recompilation yields byte-identical
+bytecode, checked by `manytalk verify`"). `manytalk verify <corpus-dir> <image> --fixpoint`
+performs `verify`'s checks, then loads the image, and runs `Recompiler fixpointReport` in a process
+as `run --eval` does (under the parallel executor when `--parallel` is given). The report is
+exit status 1 when any difference is found, 0 otherwise. The diff is defined precisely:
+
+- *Scope.* Every class of the image on both sides, every method whose `sourceCode` is not nil (an
+  image built with `--no-sources` fails `--fixpoint` at once: "no sources"). The package policy of
+  each class (`#temporaries`, `#classVariables`) comes from the package record the image now
+  carries (C.1: `Package` values lowered from the manifests).
+- *Compile.* `MethodCompiler modelFor: method sourceCode in: class policy: package temporaries`.
+- *Compare*, in this order, stopping at the first difference per method: the header (`numArgs`,
+  `numTemps`, `maxStack`, the primitive name, the category Symbol); the bytecodes byte for byte;
+  the temps' kinds slot by slot; the literal frame entry by entry — SmallIntegers, Characters and
+  Booleans by `=`, `LargeInteger`s by `=`, Floats by IEEE bit pattern (`Float >> ieeeEquals:` with
+  the sign of zero; a `floatBits` immutable-read primitive if the corpus lacks one), Strings,
+  Symbols and ByteArrays by `=`, read-only literal Arrays structurally and recursively, classes and
+  `global_binding` objects by identity, `CompiledBlock`s recursively (header, bytecodes, temps,
+  literals, and the manifest: every entry's name, level, index and kind, the nested dependencies,
+  `referencesSelf`, `hasNonLocalReturn`, the home descriptor's fields) —; the pragmas (selector and
+  argument array, structurally).
+- *Also compared:* the verifier's verdict (the in-image `BytecodeVerifier` must accept every model
+  the Rust verifier accepted at assembly, and reject the fixtures the Rust one rejects); the
+  boundary warnings (`BoundaryRules` finds none over the corpus, as `manytalk build` finds none,
+  and the same `line:column` warnings over the fixture sources of `manytalk lint`'s tests); and the
+  **headers leg**: for every class, `ClassDefinitionReader` parses the Tonel header
+  `ToolSession >> definitionOf:` renders (the header the browser shows) and the resulting
+  `ClassDefinition` equals what the class answers reflectively (names, forms, kind, fields,
+  equality key, constraints, domain, schema, projection), so that saving an unchanged header is
+  classified "no change" (C.5).
+- *Report.* One line per difference, `Class>>selector: <what>: image <x>, recompiled <y>`, then
+  both disassemblies (`methodDisassemble` for the installed method, the model's own printer for
+  the recompiled one); a summary `fixpoint: N methods, M blocks, 0 differences`.
+
+The fixpoint runs in `scripts/release-gate.sh` (J.1) over the whole corpus in release under the
+parallel executor, budget 60 s on the 16-core machine, and in `scripts/check.sh` as a `cargo
+test` of `crates/manytalk/tests/fixpoint.rs` over one package (`--fixpoint --package
+Kernel-Objects`; the flag selects classes by package) with the debug binary, budget 60 s.
+
+**B.5 Compiling packages with `parallelCollect:`** (ADR-018 F.7, D18). `Recompiler` compiles the
+methods of a package as the callbacks of one `parallelCollect:` over the `{ class. selector.
+source }` triples: each callback reads values (the source String, the policy Symbol) and the
+class object (shared, immutable reads) and answers a `MethodModel`, a value; the callbacks capture
+nothing owned, lend nothing and allocate under their default allocation leases (D20), so the
+operation takes no plan — the plain `parallelCollect:`, one `under:` plan being the rule for
+anything beyond the immutable bindings (ADR-013), and here there is nothing beyond them. The
+invoker (the fixpoint's process, or `PackageManager`'s turn for an install, C.2) then compares or
+assembles and installs the models **serially**: assembly and installation are code modification,
+which stays with the one writer and outside the callbacks. `parallelCollect:` inside a transaction
+is not involved (code modification is refused there, §28.3). This is the corpus row the roadmap's
+M4 table moved to M7 ("the in-image compiler compiles packages with `parallelCollect:`").
+
+**B.6 Not in 0.1.** An in-image Tonel *file* reader (whole files, packages from a directory):
+the image reaches no file by design (`SECURITY.md`; D.6's `--sources-dir` writes the files of
+classes it already holds), and parcels (M10) are the first in-image loader of sources it did not
+compile at build time — `ClassDefinitionReader` (headers) and `MethodCompiler` (method sources)
+are the parts they will reuse. ADR-012 §7's converter is `manytalk convert`
+(`mt_compiler::convert`, `crates/manytalk/tests/convert.rs`), built and Rust-hosted; ADR-012
+asks only that the self-hosting compiler implement the assign-once rule identically and that the
+fixpoint prove it (its §2 and §8), which B.4 does — no in-image converter is asked for. The
+`#classic` temporaries policy *is* implemented in `BindingRules` (one branch: every plain
+temporary a cell), so a `#classic` package's methods reach the fixpoint; the corpus has none.
+
+### C. The code-modification path: one writer, the epoch, `PackageManager`, class definition and the classifier (§28.3, §28.6, §1.10, §19.11.12; ADR-014 §3, §5)
+
+**C.1 `PackageManager`** (ADR-014 §5's third service; `System`; WS-C8) is an actor spawned in the
+boot phase like `SystemChangeNotifier` (a bounded mailbox that admits by waiting, Companion
+§3.2), bound to the sealed class variable `Service`, idle in the saved image (ADR-017 H). It owns
+the **package registry**: the `Package` values the image carries from boot — `name`, `requires`,
+`temporaries` and `classVariables` policies, `comment`, lowered by `mt-boot` from the manifests
+(WS-B7; a read-only Array bound at boot to `Smalltalk packages`, which the manager copies into its
+own dictionary at its first turn) — and the packages defined at run time (C.6). Every compound
+code modification the tools make goes through it as a request: `PackageManager apply:
+aCodeChange`, answering the change's result or signalling its refusal, where `CodeChange` is a
+value hierarchy (corpus choices): `MethodSave`, `MethodRemoval`, `ClassDefinition` (with the
+sources of its methods, for a new version), `ClassUpdate`, `ClassRemoval`, `PackageDefinition`,
+`PackageRemoval`. The manager's turn is the **structured-op lock** of ADR-011 (its implementation
+notes: "a change made of several primitives, such as a class definition: the structured-op lock of
+the editing tools (M7) groups those"): one writer, non-reentrant turns (§13.1), so two tools'
+compound changes never interleave. The primitives themselves stay individually atomic
+synchronization boundaries (§28.3: each advances the epoch under its own publication), so a direct
+`Behavior >> addSelector:withMethod:` from application code — the tests' fixtures use it — stays
+legal and safe; the manager serialises *compound* changes and is the writer every `code.*`
+operation uses. Inside a transaction every step is refused before effect (`TransactionEffectError`,
+as today); a request to the manager from inside one is a service request, refused before effect
+(ADR-019 H.4).
+
+**C.2 One method change, end to end** (the browser's save, D.1): `code.save` → the session's
+task sends `PackageManager apply: (MethodSave class: C side: s source: text category: cat
+epoch: e)` → in the manager's turn: (1) `MethodCompiler compile: text in: C` (or `C class`)
+produces a verified method or fails with `CompilationError` (position, message) → the request
+answers `compileFailed` and nothing changed; (2) the staleness check (`e`, the epoch the page saw
+when it loaded the source, against the method's current installation: refused as `stale` when the
+selector's method changed since — a cheap optimistic check, a stream default); (3) the protected
+selectors of a value class refuse in `behaviorInstallMethod` as today (`ProtectedSemanticsError`,
+§28.3, §1.10); (4) `C addSelector: selector withMethod: method` installs — the primitive publishes
+the method dictionary's new version under its publication protocol (ADR-015 H7), bumps the
+code-modification epoch, which every method cache and every live attempt compares (ADR-019 B.10:
+an attempt whose code changed dooms itself), and `SystemChangeNotifier notify:` announces
+`#methodAdded` or `#methodChanged` with the epoch read after the change; (5) the reply `{
+selector, category, epoch, warnings }`. Every path of the manager notifies, and the epoch is the
+runtime's: `behaviorInstallMethod` advances it whatever calls it, while the notification is
+`Behavior >> addSelector:withMethod:`'s (`System`'s extension, `Behavior.extension.st`), so a
+method that declared `<primitive: #behaviorInstallMethod>` itself would install without a change
+record — the manager never does, the corpus has no such method, and `manytalk lint` refuses a
+primitive declaration of the code-modification primitives outside `Behavior` and `Class`
+(`Kernel-Objects`), `ValueClass` (`Kernel-Values`, whose `primNamed:…` declares
+`valueClassDeclare`) and `SystemDictionary` (`System`) — the classes that declare them today
+(a stream default). Method
+removal is `code.removeMethod` → `MethodRemoval` → `removeSelector:` → `#methodRemoved`.
+
+**C.3 Class definition at run time** needs primitives the runtime lacks for identity classes
+(WS-A11; the names are corpus-facing but fixed here; every one `reflective modification`, refused
+inside a transaction, documented in `corpus/PRIMITIVES.md`):
+
+- `classDefine` (`Behavior class >> primDefine: aClassDefinition`): takes a whole
+  `ClassDefinition` of **any kind** and validates it completely — the superclass is a class the
+  definer may read, not a privileged-domain class (§1.8: `#domain` is refused at run time) and
+  not `Object` itself (§1's two roots, F.7: a third direct subclass is refused before effect);
+  the name is a Symbol not bound in `Smalltalk` (a new version rebinds through `classBind`, C.5,
+  never here); for an identity class, instance variable names distinct and not shadowing
+  inherited ones and the type (`#pointers`, `#variable`, `#variableByte`); for a value class
+  (`#kind : #value`), a value superclass, `#fields`, `#equalityKey` and `#constraints` under
+  `valueClassDeclare`'s validator, and for an abstract value class (`#kind : #abstract`) a value
+  superclass and no fields; for every kind, class variables and class-side instance variables
+  with their forms (F.1), category, package, comment, an escape schema validated by the boot
+  plan's validator (`BootErrorKind::Schema`'s rules: every stored instance variable a field or an
+  explicit omission, the field kinds of §19.11.4; refused on a class that is not an `Exception`
+  subclass, so on every value), an export projection by ADR-016's validator —; then allocates
+  the class and metaclass objects with the sixteen slots — METHOD_DICTIONARY empty, FORMAT from
+  the type and the instance size, CLASS_INDEX fresh from the class table (grown first, outside
+  the stop, the entry published under it so that the class-side `initialize` may instantiate),
+  CLASS_VARIABLES fresh unsealed bindings, the metaclass's declarations record with the forms,
+  PACKAGE, KIND, for a value class the `ValueDescriptor` established in the same privileged step
+  with a fresh nominal domain (§1.7.1–1.7.2; `define_value_class`'s validator and descriptor
+  completer reused, not its sealing at completion, `live.rs` ~925 — sealing is `classSeal`'s),
+  DESCRIPTOR
+  the descriptor or the schema or nil, EXPORT_PROJECTION, and **SUBCLASSES untouched** (the
+  link is `classBind`'s) —, advances the epoch, and answers the class **unbound and unsealed**.
+  `valueClassDeclare` stays as it is behind `ValueClass named:…` (the workspace façade of
+  ADR-004: superclass `ValueObject`, sealed at once); the manager never calls it. This is the
+  review's finding 1: the two-form value primitive cannot define a value class from a Tonel
+  header, an abstract value class, or a class whose class side initialises before sealing.
+- `classBind` (`Class >> primBind`): under the world stop and in one publication, links the
+  class into its superclass's and metaclass's SUBCLASSES and binds — or, for a new version,
+  rebinds — its name in `Smalltalk` as `globalAtPut` does (the binding sealed, the epoch
+  advanced, `#globalBound` announced); the last step of every definition and version (C.5).
+- `classSeal` (`Class >> privateSealDefined`): seals the class side of a class `classBind` has not
+  yet published (the defining turn holds the only reference), re-using `bindingsSeal`'s
+  mechanism; the boot process keeps `bindingsSeal` for the corpus. Any other receiver is refused.
+- `classUpdate` (`Class >> primUpdate: aClassUpdate`): the ordinary header changes of C.5 in
+  place — comment, category, package, an added class variable or class-side instance variable
+  (a fresh binding, unsealed until the optional re-initialisation, then sealed) — under the world
+  stop with the epoch advanced; nothing else.
+- `classUnsealDuring:` is **not** a primitive: a re-run of the class-side `initialize` after a
+  header change (ADR-014 §3) happens only in a new version (C.5), whose class is unsealed until
+  `classSeal`; an existing class's sealed bindings are never unsealed. The owner may ask for a
+  re-initialisation of an existing class later; 0.1 does not offer it (a re-run would re-execute
+  side effects such as spawning a service's actor).
+- `globalBinding` (`SystemDictionary >> bindingAt: aSymbol`, `Class >> classVariableBindingAt:`;
+  immutable read): the `global_binding` object of a bound name, for B.2's literal frames.
+- `globalRemove` (`SystemDictionary >> primRemoveKey: aSymbol`; the façade `removeKey:`, C.6):
+  removes the table's entry under the publication protocol of `globalAtPut` with the epoch
+  advanced; the `global_binding` object keeps its value for the compiled code that holds it as a
+  literal (§28.6.6). No such primitive exists today (the review's finding 11).
+
+The sequence of a class definition in the manager's turn: `classDefine` → the methods installed
+through `addSelector:withMethod:` (compiled first, all of them, by B.5's `parallelCollect:` when
+there are many: nothing is installed until every method compiled) → the class-side `initialize`
+sent as an ordinary message (its stores hit unsealed bindings; the forms' synthesised
+initialisation runs first, F.1) → `classSeal` → `classBind` (the SUBCLASSES link and the sealed
+name in one publication, `#globalBound`) → `#classDefined` announced. Until `classBind`, the
+class is reachable from the manager's turn, from the class table and from any instance the
+class-side `initialize` made (`anInstance class` answers it), but not from `Smalltalk allClasses`
+— `Object withAllSubclasses` through the SUBCLASSES links — nor from a global; `code.packages`
+and `code.classes` therefore never list a class under definition, and `code.classes` lists a
+retired class (C.5) because it stays linked. The review's finding 2 stands against the earlier
+text, which published the link at definition. **An abandoned definition** — the class-side
+`initialize` fails, a method does not compile after `classDefine` ran (C.5 compiles everything
+first, so only `initialize` can fail there) — leaves an unbound, unlinked class in the class
+table, like a retired one and never listed, its methods unreachable; the manager answers the
+failure (`refused`, with the exception's text) and nothing else changed. **Where the objects
+live:** `classDefine`'s class and metaclass objects, their method dictionaries and
+`compiledMethodAssemble`'s methods are runtime-protected objects (`Tag::RUNTIME`, §28.2), as
+`valueClassDeclare`'s and `compilerEvaluate`'s are today (`mt-boot/src/live.rs`'s builder
+allocates them so) — no process's, outside ADR-011 E.3; the forms' facility objects are ordinary
+identity objects and need a domain, which C.8 decides.
+
+**C.4 The classifier** (§28.6.1, §1.10, §19.11.12, ADR-004's consequence "a header edit that
+changes `#fields`, `#equalityKey`, `#kind` or `#escapeSchema` is descriptor-changing"). A proposed
+header edit is a `ClassDefinition` parsed from the header text the browser sends (B.1's
+`ClassDefinitionReader`); `PackageManager classify: definition against: existingClass` answers a
+`Classification` value with `kind` ∈ `#noChange`, `#ordinary`, `#descriptorChanging`,
+`#refused`, the `properties` that decide it, and `newVersionPossible`. The rules, applied in the
+image to the existing class's reflective state (the same comparison the headers leg of B.4
+checks):
+
+| Property changed | Identity class | Value class (concrete) | Exception class |
+|---|---|---|---|
+| comment, category | ordinary | ordinary | ordinary |
+| package | ordinary when the new package's `#temporaries` and `#classVariables` policies equal the old one's; descriptor-changing otherwise (the methods were compiled under the old policies, and a new version recompiles them) | the same | the same |
+| a class variable or class-side instance variable **added** (with its form) | ordinary | ordinary | ordinary |
+| a class variable **removed** or its form changed | descriptor-changing (methods compiled against it; a new version recompiles them) | the same | the same |
+| instance variables added, removed or reordered; the type | **descriptor-changing** (a layout change, §28.3 "active storage safety": existing instances keep the old layout and its methods) | instance variables — (a value declares `#fields`); `#type` **descriptor-changing** (a representation change, §1.10; `String` is `#type : #variableByte`) | descriptor-changing, and the schema must still account for every field (§19.11.1) |
+| `#fields`, `#equalityKey`, `#constraints` | — | **descriptor-changing** (§1.10: a new descriptor, a fresh domain, a new concrete class) | — |
+| `#kind` (identity ↔ value ↔ abstract), the superclass | descriptor-changing | descriptor-changing | descriptor-changing |
+| the superclass `Object` itself (a third direct subclass, §1; F.7) | refused | refused | refused |
+| anything beyond comment and category on a class of `Kernel-*`, `System` or `SUnit` | refused in 0.1 (as C.6 refuses their removal) | refused | refused |
+| `#escapeSchema` (fields, kinds, omissions, delivery, tag) | — | — | **descriptor-changing** (§19.11.12: a schema is immutable once established; F-34.3-186) |
+| `#exportProjection` | descriptor-changing (the established projection is immutable, ADR-016 §3) | the same | the same |
+| `#domain` (a privileged domain, §1.8) | refused | refused | refused |
+| the name (a rename) | refused (define the new class, remove the old) | refused | refused |
+
+A class-side `initialize` of a run-time class that allocates a fresh identity object is not a
+header property: it fails under ADR-011 E.3 when it runs, and `code.defineClass` answers
+`refused` with the text C.8 gives. "Ordinary" edits apply in place through `classUpdate` (and the
+methods, through C.2). A
+"descriptor-changing" edit is never applied as a modification of the existing class (§28.6.1 "must
+not be presented or applied as an ordinary method replacement"; an unsuccessful edit leaves no
+partially changed descriptor, because nothing is changed until the whole new version exists, C.5):
+the classifier names the protected property, and the browser either refuses or offers the
+**new-version workflow**. The kind is named after §28.6.1's term for value classes; for an identity
+class it covers the layout modifications of §28.3, which the same workflow handles (a fresh class
+with the new layout, the old class keeping its instances and methods). The dry run `code.classify`
+answers the classification with no effect, so the page shows what a save would do before it is sent.
+
+**C.5 The new-version workflow** (§28.6.2–28.6.6, §1.10; F-34.3-186's layout-change leg,
+F-34.3-119 to -126 as they stand). `PackageManager apply: (ClassDefinition … newVersion: true)`
+in one turn: (1) compile every method of the existing class and metaclass from its `sourceCode`
+against the **new** definition (B.5; an image built with `--no-sources` has none and refuses the
+workflow; a method that no longer compiles — it names a removed
+instance variable — fails the whole workflow before effect with the list of failures: §28.6.2
+step 3's "permitted ordinary behavior", installed only when all of it compiles); (2) `classDefine`
+the new class of its kind — a **fresh descriptor and nominal domain** for a value
+(§1.7.2, §28.6.7: an incompatible equality revision is a new domain; joining an exceptional
+domain stays §1.8's privileged validation and is refused here), a fresh `ClassIndex` for an
+identity class, a fresh schema for an exception —; (3) install the methods, run the class-side
+`initialize`, `classSeal`; (4) **rebind the name** through `classBind`, which also links the new
+class into its superclass's subclasses (§28.6.2 step 4: "the ordinary synchronized
+binding-modification protocol", `globalAtPut`'s; ADR-014 §3; ADR-011's M2 test already shows
+that rebinding leaves existing descriptions and tags unchanged); (5) announce `#classVersioned`
+(C.7). What stays: the old class object, its descriptor, its domain, its schema, its methods and
+its instances (§28.6.6: "the runtime retains an established descriptor for as long as it is needed
+to interpret reachable values …; rebinding a class name does not make the old descriptor
+unavailable"); old values keep their class, equality domain, representation and hash (§1.10);
+no migration of application state happens (§28.6.2 step 5; §28.6.3–28.6.4 are the application's,
+as `Example07ValueVersions` shows). The old class is **retired**: reachable, unbound (`(Smalltalk
+at: aClass name ifAbsent: [ nil ]) ~~ aClass`), listed by `code.classes` with a `retired` mark and
+its descriptor version, which `code.class` shows (`version`, `retired: true`), so that tools
+"display explicit version or origin information rather than presenting distinct descriptors as one
+mutable representation" (§28.6.6); the inspector shows a value's descriptor version (D.3).
+**Refused in 0.1** (the owner's question 12): a new version of a class that has subclasses — the
+subclasses would stay on the retired class, and a recursive new-version of a subtree is M10's —;
+the browser says so and names the subclasses.
+
+**C.6 Packages at run time.** `code.definePackage` → `PackageDefinition` (`name`, `requires`,
+`comment`; the policies are `#immutable`: code written in the image is ADR-012's and ADR-014's) →
+the manager's registry → `#packageDefined`; a class is created into an existing package (its
+`PACKAGE` slot); `code.removePackage` refuses a package with classes; `code.removeClass`
+(`ClassRemoval`) refuses a class with subclasses or with instances of its metaclass in use by the
+image's services (the kernel's and `System`'s classes are refused by package), otherwise unbinds
+the name (`Smalltalk removeKey:` over the new primitive `globalRemove`, C.3: the table's entry
+goes, the binding object keeps its value for the compiled code that holds it, the epoch advances,
+`#classRemoved`) and leaves the class object to reachability
+(§28.6.6). Nothing of this touches Tonel files unless D.6's `--sources-dir` is accepted.
+
+**C.7 The change records.** `SystemChange` gains the kinds `#classDefined`, `#classChanged` (an
+ordinary header change), `#classVersioned` (a new version: `className` the name, the record's
+`epoch` after the rebind), `#classRemoved`, `#packageDefined`, `#packageRemoved`, each a
+reference-free value as today. The web browser subscribes (ADR-014 §5's "first planned
+subscriber"): the session owns a second `SharedQueue` (`changeQueue`, capacity 256) which
+`code.subscribe` registers with `SystemChangeNotifier subscribe:`; the session's pump drains it
+into `code.changed` events `{ kind, className, side, selector, epoch }`; `<mt-browser>` refreshes
+exactly what changed (the list, the source pane when the shown method changed under it, with a
+"changed elsewhere" mark). Every subscriber keeps receiving the five existing kinds unchanged.
+
+**C.8 Where M7 installs a changed class, and with what privilege** (ADR-014's implementation
+note: "that code-modification path receives the boot process's privilege for the class — unseal
+its bindings for the duration of `initialize`, re-seal them"; the owner's question 16). Two
+halves. *Unsealing* needs no privilege: in C.3's sequence the class-side `initialize` of a new
+class or version runs before `classSeal` while the class is unbound, so no published binding is
+ever unsealed. *Allocation* does: ADR-011 E.3, built, validates every class-side and global store
+for repeated sharing (`exec.rs`'s class-side store path, `globalAtPut`) — values, handles,
+shared-storage objects and region-0 objects pass (`boundary.rs`: `IMAGE_SHARED_TAG` "passes and
+stops"), a process- or actor-owned identity object is `BoundaryViolation`. `ProcessLocal fresh:`
+and `default:`, `DynamicBinding default:` and `WriteOnce rule:` are `self new` on identity classes
+(`corpus/Kernel-Processes`, `Kernel-Shared`): at boot they pass because the boot process allocates
+into region 0 (ADR-009); in the manager's turn they would be actor-owned, so the generated
+`initializeDeclaredBindings` of a class defined or re-versioned at run time would fail with
+`BoundaryViolation` for every `local`, `dynamic` or `once` binding, and so would any hand-written
+`initialize` that stores a fresh identity object. **Default (a′), recommended:** `classDefine`
+allocates the forms' facility objects itself — one `ProcessLocal`, `DynamicBinding` or
+`WriteOnce` per declared binding, built from the declaration's rule, into **region 0**
+(`IMAGE_SHARED_TAG`), the only path that allocates there beside the boot process and reachable
+only through the one writer, as the primitive's class objects are runtime-protected today — and
+stores them into the fresh bindings before answering, so the generated
+`initializeDeclaredBindings` of a run-time class finds its facilities in place and binds nothing
+new (at boot the lowering does the same, as ADR-009's boot does); a hand-written class-side
+`initialize` stays under E.3 exactly as today. **The asymmetry, stated plainly:** a `:= rule` or
+an `initialize` that allocates a fresh identity object passes at boot (region 0) and is refused at
+run time; a class defined or re-versioned in the image therefore keeps only **shareable data** in
+its other class-side bindings — values, read-only literals, handles, shared-storage objects,
+classes, actor references —, which the staged-conformance statement says (A.2) and the
+`code.defineClass` refusal text explains when E.3 fires (`refused`, the violation's text and
+"a class defined at run time may hold only shareable data in its class-side bindings; allocate
+shared state in `SharedStorage` or behind a service"). Costs: one allocation path in
+`classDefine` (A11.1, within its M), no change to E.3's rule, no privileged execution of
+application code. *Alternative (a):* the manager's turn runs `initializeDeclaredBindings` and
+`initialize` with the boot process's allocation privilege for their duration (region 0; an
+ADR-002 and ADR-011 E.3 amendment) — symmetric with boot, but arbitrary `initialize` code then
+runs privileged in a served image, every object it allocates lands in region 0 for the image's
+lifetime, and a defect in it is a shared-storage defect; size S beyond (a′), risk higher.
+*Alternative (b):* the forms refused on run-time classes in 0.1 — `classDefine` and the
+classifier refuse `local`, `dynamic` and `once` declarations on a class defined in the image, the
+statement lists it — the smallest change, at the cost of a browser-defined class being unable to
+use D19's forms until a later release. Whichever the owner picks, the class and method objects
+stay `Tag::RUNTIME` as above, and the amendments to ADR-002, ADR-011 E.3 and ADR-014's note are
+listed below.
+
+### D. The web core tools complete (D4; ADR-008)
+
+**D.1 The browser's editing half** (`<mt-browser>`, `web/mt-browser.js`; the `code.*` operations
+in `ToolSession`, every one through `PackageManager`, C.1; WS-E8). New operations and shapes
+(error tags: `compileFailed { line, column, text }`, `refused { reason, properties }`, `stale {
+epoch }`, beside the existing ones):
+
+| Operation | Arguments | Answers | Effect |
+|---|---|---|---|
+| `code.save` | `{ class, side, source, category, epoch? }` | `{ selector, category, epoch, warnings }` | C.2 |
+| `code.removeMethod` | `{ class, side, selector }` | `{ epoch }` | C.2 |
+| `code.classify` | `{ definition }` (Tonel header text), `{ package }` | `{ kind, properties, newVersionPossible, subclasses }` | none |
+| `code.defineClass` | `{ package, definition, comment, newVersion?, methods? }` | `{ name, kind, version, epoch }` | C.3, C.5; `methods` are `[{ side, source, category }]` for a class created with methods |
+| `code.removeClass` | `{ name }` | `{ epoch }` | C.6 |
+| `code.definePackage`, `code.removePackage` | `{ name, requires, comment }`, `{ name }` | `{ name }` | C.6 |
+| `code.export` | `{ name }` or `{ package }` | `{ tonel }`: the Tonel text of a class (header, comment, every method with its category) or of every class of a package | none; the user pastes it into `corpus/` — the sources stay the truth (D2) |
+| `code.subscribe`, `code.unsubscribe` | `{}` | `true` | C.7; the event `code.changed` |
+
+The page: the source pane becomes editable when a class or a method is selected (a `<textarea>`,
+D.4), with **Save** (Ctrl/Cmd-S), **Revert**, the compile error shown at its line, the warnings
+listed as the workspace lists them; the class pane shows the header and comment editable, **Save**
+classifies first (`code.classify`) and, for a descriptor-changing edit, shows the property and
+offers **Create new version** (or says why it is refused); **New class…**, **New package…**,
+**Remove…** and **Export as Tonel** in the lists' tool bars; retired classes marked. Nothing
+inline, no new asset kind, the CSP unchanged (D.7).
+
+**D.2 Refusals before effect.** Every `code.*` operation validates everything before it applies
+anything — the compile before the install, every method of a class before the first install, the
+classification before any header change —, through the manager's one turn; a refusal answers an
+error tag and the image is as it was (§28.6.1's "without effect"). `code.save` on a protected
+selector of a value class is `refused` with `ProtectedSemanticsError`'s text (§28.3, §1.10).
+
+**D.3 The inspector** (`<mt-inspector>`, `web/mt-inspector.js`, a sixth menu item **Inspector**;
+§28.1, §28.2, §4.16.7, §31). An object reaches it from the workspace: `eval.evaluate` answers,
+beside `printString` and `className`, an `object` handle — the index of the result in the
+session's **inspected objects** table (bounded, 64 entries, the oldest released; `keptRegions`'
+pattern) — when the result is not an immediate; **Inspect it** (Ctrl/Cmd-I) opens it. Operations
+(the `inspect.*` namespace is *lifecycle*: the session's own task reads what it holds through the
+ordinary logical reflection of §28.1 — `class`, `instVarAt:`, `basicSize`, `basicAt:`, `hash`,
+`identityHash`, `valueDescriptor` —; every read runs under the task's authority, so an object the
+task may not read answers `OwnershipError`, which the inspector shows as "not readable from this
+session", never bypassing it, §28.2):
+
+| Operation | Answers |
+|---|---|
+| `inspect.object { ref }` | `{ className, printString, kind (identity, value, class, protocol object), identityHash, hash, isValue, descriptor: { version, fields, equalityKey, domain }?, retired? }` — the definitive identity hash (§2.2), the descriptor's `version` for a value and whether its class is a retired version (§28.6.6) |
+| `inspect.fields { ref }` | `[{ name, printString, className, ref? }]` for the named instance variables (through `instVarAt:`) |
+| `inspect.elements { ref, from, limit }` | the indexed elements (`basicAt:`), at most 256 per request |
+| `inspect.id { ref }` | `{ id }`: the numeric object ID (§2.1), through the new primitive `objectId` (`IdentityObject >> objectId`, a corpus choice; ADR-001's lazy side-table assignment) — **on request only**, since observing an ID reserves it (§2.5): the page shows "Observe ID" instead of the number; `refused` for a value, which has no allocation identity (§2.1 gives IDs to identity objects; the primitive refuses before any reservation) |
+| `inspect.release { ref }` | releases the handle |
+| `diag.owner { ref }` | `{ domain: #process \| #actor \| #shared \| #image \| #value, pid?, actor?, referenceFree }`: the owning domain through the new diagnostic primitive `ownerOf` (`RuntimeDiagnostics ownerOf:`), never a worker, a tag or a record index, and the reference-free header bit (`RuntimeDiagnostics isReferenceFree:` today) — a diagnostic, not a lifecycle fact (§31) |
+
+What it never shows: provisional transactional state (the session's reads are ordinary reads; an
+attempt's tentative writes are invisible by TL2's construction, and the inspector reads nothing
+inside an attempt — an evaluation that returns from inside `Transaction atomic:` has committed or
+aborted), transaction-local grants and their lifecycle (§4.16.7), addresses, worker identity,
+record indices, another process's owned contents (`OwnershipError`), actor-owned storage (§31,
+§34.1). The table of inspected objects is roots of the session's task (the handles keep the
+objects alive until released, as kept regions do).
+
+**D.4 The editor** (decision queue item 11, the owner's question 1). Default: the `<textarea>`
+with a monospace font, Tab inserting a tab, Ctrl/Cmd-S to save, Ctrl/Cmd-D/P/I as the workspace,
+the compile error's line highlighted by a marker under the textarea — no syntax highlighting. The
+alternative, a vendored single-file CodeMirror 5 (about 400 KB, MIT; served by the image as an
+asset, no CDN), is the owner's: it would be the first third-party file in `web/` and the image.
+Recommendation: the textarea for 0.1; CodeMirror in a later release if the owner wants it.
+
+**D.5 The debugger's place** (the owner's question 2; ADR-018's "a look at the report a callback's
+unhandled error prints, with the debugger"; ADR-015 §5's "M7's debug authority (stopping a
+process)"). Options: none; an **error-report viewer**; a minimal debugger. Recommendation and
+default: the error-report viewer, as two small things, and no debugger in 0.1 (M10's "debugger
+edit/restart with `DebugAuthority`"). (1) `eval.evaluate`'s `evaluationFailed` error gains `stack`,
+the **logical stack** of the failing process at the signal (§31 "a debugger distinguishes logical
+stacks …"): `[{ className, selector, isBlock }]` from the exception's `signalerContext` through
+`Context >> sender`, `method`, `receiver class` (logical reflection, §28.1 — the session's own
+process, no values, no addresses, no physical stack); the workspace shows it under the status line.
+(2) **A callback's unhandled error in a served image** (ADR-018's report) is reported to the
+`Transcript` service instead of standard error when the host is `manytalk serve` (the host's
+`report_unhandled` writes to the transcript, as `mt-interp`'s default does; `run` and `test` keep
+standard error), so the report is visible in the Transcript tool, where the user who started the
+work is. Stopping an evaluation: `server.cancelConnection { pid }` cancels the connection task of
+another tab (the listener actor holds every connection's cancellation capability in its table,
+ADR-017 J); the cancelled tab's evaluation ends with its cancellation and the tab reconnects. It
+is a **control operation of the server** (ADR-008's `server.*`), not ADR-015 §5's debug authority
+— reading another process's owned objects after stopping it, which 0.1 does **not** ship: the
+inspector answers `OwnershipError` for another process's objects (D.3), and no tool reaches
+another process's context (§28.2).
+
+**D.6 The sources and the browser** (the owner's question 9). Edits made in the browser live in
+the running image and vanish with it (A7: no run-time save), so by default they are experiments
+and the fixpoint's material, exported by hand through `code.export`. The owner may accept
+`manytalk serve --sources-dir <corpus-dir>`: like `--assets-dir`, an explicit grant of file
+access, under which the image may **write** (a new `fileWrite` primitive in `mt-net`, external
+effect, canonicalised paths that must stay under the directory, exactly the `<Package>/<Class>.
+class.st` and `package.st` files of the packages it loaded or defined) so that `code.save`,
+`code.defineClass`, `code.removeMethod`, the package operations and the new-version workflow also
+rewrite the Tonel files — then `manytalk verify` and `build` see the change, and "sources are the
+truth" holds live. Recommendation: accept it; it is the only way the editing half completes the
+development loop, and the surface is one flag and one primitive confined to one directory, stated
+in `SECURITY.md`. Default until decided: not built; `code.export` only.
+
+**D.7 Completeness of the process, actor and region inspectors**, against their documents
+(`docs/web-tools.md`, ADR-017 F, ADR-018 K, ADR-019 N, ADR-020 N): "complete" means the
+documents' "Planned for milestone M7" paragraph is empty. Concretely: `lifecycle.actors` — the
+actors the session's own evaluations spawned and kept, as their `ActorControl` holders see them
+(name, state; **Close** through `lifecycle.closeActor { ref }`), the logical lifecycle API, beside
+the diagnostic `diag.actors`; `diag.workers` — the executor (`reference` or `parallel`), the
+pools with their worker counts, how many workers are busy, spinning or sleeping at the snapshot,
+the secondary pool's — counts only, never which process runs where (`SECURITY.md`'s "no worker
+identity" stands); `diag.collections` — `RuntimeDiagnostics collections` (E.1): count, total and
+maximum pause, live words after the last; a lease record naming its region's kind and its
+region's diagnostic id (not an address) in `diag.grants` (WS-E6.2's follow-up: a ledger lease
+record gains the region id, `mt-ledger`, WS-A11); `server.cancelConnection` (D.5). ADR-008's
+security model is unchanged (D.8).
+
+**D.8 Security** (ADR-008, `SECURITY.md`). Editing is what evaluation already grants: whoever
+holds the token has full control of the image (RCE by design), so `code.*` adds no privilege; the
+CSP, the headers, the token flow, the loopback binding, the one task per connection are unchanged;
+the editor is a textarea (no inline script or style, no shadow DOM); `--sources-dir` (D.6) and
+`--open` (G.4) are the only new surfaces and are opt-in flags, stated in `SECURITY.md`'s threat
+model and in the staged-conformance statement's native row.
+
+**D.9 The browser checks** (`tools/browser_check.py`; WS-E8). New flags, each a throw-away server:
+`--edit` — define a package and a class from the browser, save a method, see the `code.changed`
+event refresh the list, re-read the source through `code.source`, remove the method; then edit the
+class header to add a field (a value class) and check the classifier's refusal and the new-version
+offer, create the version, and check the old class is listed retired and `inspect.object` shows two
+descriptor versions (`edit.ok`); `--inspect` — evaluate a value and an identity object, open each
+in the Inspector, check the fields, the hash and the kind, observe an ID on request, and check a
+`SharedRegion`'s object is readable while another process's owned object is "not readable"
+(`inspect.ok`); `--cancel` — a long evaluation in tab 1 cancelled from tab 2's Processes view
+through `server.cancelConnection`, tab 1 reconnected (`cancel.ok`). Without Chrome: the pure parts
+(the classifier's rendering of every `kind`, the `code.changed` refresh logic, the inspector's
+rendering of synthetic answers) are tested in `tools/tests/test_browser_check.py` as the family leg
+is; the protocol itself in `ToolSessionTest` over `RecordingConnection` (every new operation,
+happy path and every refusal) and in `crates/manytalk/tests/serve.rs` over real sockets (a save
+round trip, a stale save refused, a cancel); the Chrome legs run in the release gate on the owner's
+machine, never in `scripts/check.sh`.
+
+### E. The §34.4 performance baseline (D31, D34, D18; ADR-002, ADR-011, ADR-018 A9.6, ADR-019 D.9, ADR-020 Q)
+
+**E.1 The categories and their programs.** §34.4 asks implementations to measure nine things
+separately; 0.1 measures each on the kernel image or in `mt-conformance` benches, reusing what
+exists and adding two benches (WS-P1, `crates/mt-conformance/benches/`, `harness = false`,
+compiled by `scripts/check.sh` and never run by it):
+
+| §34.4 category | Program (existing in **bold**) | Reports |
+|---|---|---|
+| explicit scheduling overhead | **ADR-011's futures demo** (`sched_costs --only futures`: K futures of about 10, 100 and 1 000 µs from one producer, reference and 1/2/4/8/15 workers) and **ADR-018 G.5's program** (**`family_costs --only scaling`**'s M4 rows, outside a transaction, 1/10/100 µs bodies), an actor request round trip and `Task execute:`/`TaskScope fork:`+`join` loops (`sched_costs`) | µs of overhead per future, per invocation, per request, per fork; speed-up over the inline loop |
+| context establishment | `sched_costs --only contexts`: a future with 0, 1 and 8 snapshot entries, `asSafeCallable` construction, a turn's start (an actor receiving an empty message), a `fork:under:` with a read-only borrow (grant establishment and return), `TransferResult build:` and its claim | µs per establishment, the capture and boundary work apart (`childCreate`'s share) |
+| ownership checks | **`tx_costs`'s `Plain` loop** (C.1, dispatch-bound) and a tight loop of owned reads and writes; the **miss rate** of the barrier's per-process caches (E.4 a) | ns per protected access by regime; misses per access per workload |
+| transaction tracking: rollback coverage of owner-only storage; conflict detection on shared storage (§3.4.1) | **`tx_costs`**, **`tm_costs`** (ADR-019 D.9), rerun | as `RESULTS.md` has them |
+| speculative bookkeeping | **`family_costs`** (ADR-020 Q.1: layers, members, the acceptor, the witness, candidates) | as `RESULTS.md` has them |
+| conflict recovery | **`tx_costs`**' retry, **`commit_clock`**'s contended mixes, **`family_costs --only recovery`** | as `RESULTS.md` has them |
+| fallback progress | not applicable: Level 0 is disabled (A.2); the statement says so | — |
+| result and failure publication | **`tx_costs`**' failure publication; `sched_costs --only publication`: a future's result and `awaitOutcome`, a transfer claim, a failed future's typed reconstruction | µs per publication and per export |
+| garbage collection (§29.1): pause against live heap, root set and worker count; frequency against the aggregate allocation rate | `gc_costs`: pauses over live heaps of 10 MB to 1 GB (synthetic graphs of small objects, held by the invoker) at 1, 4 and 15 workers; pauses against the root set — live ledger records (children, leases, endpoints), grants, actors and regions, each grown to a burst's peak and released, so the roots that follow a peak (ADR-011's note: the actor table's high-water mark, `AuthorityTables::trace`'s regions map, the grant table's `by_lease`, the scheduler's slot shards) are measured apart —; collections per second against allocating futures and callbacks on 1 to 15 workers | ms of pause per MB live and per 10⁴ roots; collections per second per MB/s allocated; the serial fraction the pauses make of G.5's run |
+
+`RuntimeDiagnostics collections` (new, diagnostics; primitive `collectionStats`): `{ count.
+totalMillis. maxMillis. lastLiveWords. lastRootsVisited }` from counters `Heap::collect` keeps
+always (two words per collection), so `gc_costs` and a served image read the same numbers.
+
+**E.2 The method** (the owner's session rules; `RESULTS.md`'s "Method"): a quiet machine before
+every section — total CPU usage (user plus system in the second sample of `top -l 2 -n 0 -s 2`)
+below 5 %, read by the bench and marked for a repeat when not —; medians of 5 (scaling rows
+medians of 3, as ADR-018 G.5 has them); **alternating builds run by run** when two builds are
+compared; every section brackets itself with CPU readings; a row that moves between builds whose
+code on its path is identical is measured over several process-environment sizes before it is
+believed (the trap WS-F4.2 found: `cargo bench`'s own environment can land a build on a slow stack
+offset — WS-F4.2's one-off ran `tx_costs`' read loop over 64 environment sizes, and
+`family_costs`' `reads` section measures over eight; `tx_costs` itself pads nothing); every
+table names the
+commit, the binary, the command and the conditions, in `RESULTS.md`'s form. No fixed `sleep`
+anywhere in the benches; a long run is in the foreground under a time limit.
+
+**E.3 Where the numbers go.** `crates/mt-conformance/benches/RESULTS.md` gains the section
+"ManyTalk 0.1: the §34.4 baseline" — one table per category of E.1 with its program and
+conditions, the decisions of E.4 with their experiments, "Threats to validity" extended —,
+measured on the release candidate (round 3, P1.3) and naming its commit; `docs/architecture.md`
+and `README.md` point at it. §34.4 asks for a baseline, not targets: **0.1 publishes no new
+targets**, and keeps the two the owner already ratified as **regression checks** of the release
+gate (J.1): ADR-018 G.5's 10 µs bodies at least 8× on 15 workers (measured 10.2×) and ADR-020
+Q.2's 100 µs bodies inside one transaction at least 7× (measured 7.95×). Whether any category gets
+a target for 0.1 is the owner's question 3; the recommendation is none.
+
+**E.4 The decisions the baseline makes**, each with its experiment and its rule (the rule decides;
+the owner is told; a rule's outcome that changes a layout goes through the amendment it names):
+
+- (a) **The barrier's cache placement and the per-method home-tag flag** (ADR-002's open questions,
+  assigned to M7). *Experiment:* the cargo feature `barrier-stats` (a measuring build, never
+  shipped, since its counters cost every protected access a few nanoseconds) counts slow-path
+  entries by cause (a cold cache, a tag collision in the direct-mapped `tag & 15` slot, a verdict
+  change) and protected accesses, over the whole suite, G.5's program, the stage-6 soak's selection
+  over 20 seeds and a browser session (`browser_check.py --edit`). *Rule* (ADR-002's): more than 0.5
+  % misses from collisions in any of them → hash the tag into the slot (`(tag * K) >> 28`) or go
+  2-way, measured against the direct-mapped cache on `Plain` and G.5, adopting the cheaper of the
+  two that brings collisions under 0.5 %; otherwise the placement stays. *The flag:* a prototype on
+  a branch — the compiler marks a method whose every protected access is to `self`'s slots
+  (`mt-compiler`'s scope knows it), the interpreter checks the receiver's tag against the process's
+  home tag once at activation and skips the barrier for those accesses — measured on `Plain`, the
+  tight owned loop and G.5's bodies. *Rule:* adopt when it gains at least 2 % on dispatch-bound code
+  or 10 % on the tight loop without a loss elsewhere; else record and drop. Adoption is an ADR-002
+  amendment and, for the flag, an ADR-005 method-header note.
+- (b) **Constant-time indexing of long strings** (D18; WS-K2's finding). *Experiment:* `String >>
+  at:` and `size` over 16, 1 024 and 16 384 characters, ASCII and non-ASCII, in a character loop
+  (`sched_costs --only strings`); today ASCII costs O(index/8) (the word-at-a-time prefix check),
+  non-ASCII O(index). *The remedy:* a mark set **at completion only** (ADR-015 §5.1: never on a
+  reader's first use) that a `String`, `Symbol` or `ByteArray` value's bytes are all ASCII, so `at:`
+  and `size` are O(1) for them; FORMAT bits 8–15 are taken, so the mark is a distinct **format
+  kind** among bits 8–13 — five kinds use the six bits today — (`variableByteAscii`, an ADR-001
+  amendment under the same runtime layout version; old images rebuild, as every layout change has
+  had them). Non-ASCII strings keep O(index) `at:`; the alternative, a 32-bit code-point
+  representation chosen at completion for non-ASCII strings (O(1) always, four bytes per character),
+  is recorded for the day a corpus hot path loops over non-ASCII text. *Rule:* adopt the mark when
+  the prefix check costs more than 10 % of the ASCII loop at 16 K (expected); skip it otherwise.
+- (c) **`#[inline]` on the heap accessors against thin LTO, and the release profile** (D34).
+  *Experiment:* `tm_costs` and `tx_costs` under three builds — the current profile; `#[inline]` on
+  the `mt-heap` slot accessors and `Oop` helpers that shared reads cross crates for (D.9
+  "Inlining"); `CARGO_PROFILE_RELEASE_LTO=thin` —, alternating run by run; the build times recorded.
+  *Rule:* adopt `#[inline]` when it recovers at least 80 % of thin LTO's gain on the shared-read
+  rows; adopt thin LTO in the release profile only when `#[inline]` recovers less than 50 % and the
+  release build stays under twice its time (the owner confirms a thin-LTO profile, question 5). The
+  release profile 0.1 ships is written out in `Cargo.toml`: `[profile.release] opt-level = 3, lto =
+  <the outcome>, codegen-units = 16, debug = false` (Cargo's defaults made explicit, the LTO line
+  the rule's), and a `[profile.profiling]` inheriting it with `debug = "line-tables-only"` for the
+  baseline's sample profiles — line tables cost binary size, not run time, and stay out of the
+  shipped binary. *Round 1's in-attempt access cost* (+2–3 %, ADR-020 "Round 1's costs", the
+  code-generation hypothesis) is measured on the same rows under the same builds: if `#[inline]`
+  does not recover it, the slice bisects the merges of M6's round 1 on the `rollback` rows and
+  records the cause; a fix is a stream default when it is local.
+- (d) **Q.2's levers and WS-F4.3's bottlenecks** (ADR-020; D35 question 7: "levers to M7", no target
+  for finer bodies). *Experiment:* `family_costs --only scaling,conflict` rerun on the M7.0 base.
+  *Decision:* the owner set no target for 1 and 10 µs bodies, so the structural levers (a head
+  establishing itself, a delta published as an immutable snapshot, a family chunk for members' small
+  allocations, a larger window) stay out of 0.1 unless the owner sets such a target (question 3);
+  three local, unobservable bottlenecks are fixed in a slice (WS-A11.2) because they cost every
+  member and risk nothing: the pass trace's clock read at every unscripted checkpoint in parallel
+  mode when no script is installed (`Scheduler::pass_unscripted`), the verdict filter's SipHash
+  (`WitnessLog::way`, a cheap mix instead), and the member's first chunk size (128 words, 102 unused
+  per member: measured at 32 and 64 words; the smaller that costs no refill on G.5's bodies).
+  *Rule:* each kept when `family_costs` shows no row slower.
+- (e) **The quadratic footprint registration** (ADR-020 Q.2, WS-F4.3's finding: `RegionControl >>
+  registerRangeOf:from:length:`, 3.5 s for 2 000 footprints, over 80 s for 10 000). This is a
+  **defect**, not a measurement: `AuthorityTables::register_range` (`mt-authority/src/tables.rs`)
+  and the shared tables' twin check each new range against every registered footprint of the region
+  for §4.13.4's disjointness, O(n) per registration. *Fix* (WS-A11.1, round 1, before the baseline):
+  the region's registrations kept sorted per indexed object by start index (a sorted `Vec` with
+  binary search, or a `BTreeMap<(object, start), end>`), so a registration costs O(log n), with the
+  disjointness test over the two neighbours; the test: 10 000 footprints in one region in under 100
+  ms on the reference executor, and `parks`' size in `family_costs` raised to what the bench needs.
+- (f) **Fresh subdivisions without the authority tables' global write lock** (ADR-018 A9.6; D20).
+  *Experiment:* G.5's program with allocating callbacks (each callback allocating one small object
+  into its default lease) against compute-only callbacks, 1 to 15 workers, before and after the
+  change: a worker-local batch of reserved subdivision records and tag credits (the tag budget
+  already reserves credits at admission, ADR-018 D.2), so a child's first allocation takes a record
+  from its worker's batch under no global lock, the tables' write lock taken once per batch. *Rule:*
+  adopt (WS-A11.2) when allocating callbacks reach at least 90 % of compute-only callbacks' speed-up
+  on 15 workers and no row of `tx_costs` or `family_costs` is slower; the change is an ADR-002
+  amendment (the tables' storage, G.3).
+- (g) **Collection's pause against live heap and roots** (D31, §29.1). *Experiment:* `gc_costs`
+  (E.1). *Rule:* a root that follows a peak (ADR-011's note) is fixed in WS-A11.2 — a live bitmap
+  like the ledger's (slices A15–A16) or shrinking a sparse map at retirement — when its share of a
+  typical pause after a burst exceeds 5 %; otherwise recorded. The pause's serial fraction of G.5's
+  run and of the soak is published; a parallel copying collector is considered after M7 only if it
+  bounds speed-up (D31, ADR-011's note), which the number says.
+- (h) **Reissuing retired tags** (ADR-018 G.3, open question 6; D18; ADR-001's amendment). *What the
+  baseline measures:* the tags consumed per second by G.5's program, by the futures demo, by the
+  stage-6 soak's selection over 100 seeds and by a 10-minute browser session (`RuntimeDiagnostics
+  tagBudget`, new, diagnostics: `{ issued. retired. credits. remaining }`), from which the budget's
+  **horizon** — hours of that workload before `ResourceExhausted` at admission — is published in the
+  statement's known limits. *The remedy as ADR-018 fixed it:* a census of the tags live objects
+  carry, taken while the full collection visits them (a bitmap over the issued range in
+  `Heap::collect`), after which the tables reissue the retired tags the census proves absent with
+  fresh records, at the stop, with every per-worker cache flushed (ADR-002); never before such a
+  proof (a retained alias would gain its new owner's authority). *Decision* (the owner's question
+  10): default, **measure and publish, build in M8** — the horizon is hours of sustained bulk
+  allocation (one to twelve at 10⁶ to 10⁵ allocating children per second, ADR-018), a release limit
+  a 0.1 user can live with when it is stated, and the census touches the collector and the authority
+  tables at once, which M7 is already changing in (f) and (g); the owner may instead ask for it in
+  0.1 (a round-2 slice of WS-A11, size M, with `tx_grants`' alias tests extended to a reissued tag).
+
+**E.5 `family_costs` is M6's part of the baseline**, `tx_costs`, `tm_costs` and `commit_clock`
+M5's, as their records say; `sched_costs` and `gc_costs` are M7's. Every bench keeps its CPU
+bracketing and its `--only` sections.
+
+**E.6 What 0.1 publishes.** The baseline section (E.3) with every category of E.1 filled, the
+decisions of E.4 with their numbers, the two regression numbers, the budget's horizon (h), and
+the machine (the 16-core Apple Silicon M4 Max of ADR-011's Evidence, macOS, the Rust toolchain),
+so that a reader knows what the numbers are of. `tools/baseline_check.py` (J.1) parses the section
+and fails the gate when a category row is empty or the section's commit is not the release
+candidate.
+
+### F. The corpus work (D19, ADR-014's amendment; ADR-009's table; §33.6; §33.2)
+
+**F.1 The class-side forms `local`, `dynamic` and `once`** (§4.9.1; the owner's question 4 on the
+syntax). Standard Smalltalk first (D6): each form is a constant binding holding a facility,
+initialised in the class-side `initialize`, read and written through the facility's protocol; the
+marker in the Tonel header is a shortcut the compiler desugars to that form. The marker precedes
+the name inside the declaration string, as `var` does (ADR-014 §2), and an initialisation rule
+follows `:=` as a block or a literal, parenthesised when it is a message:
+
+```text
+"declared (the shortcut, inside #classVars : [ ... ])"   "standard form (what the compiler emits)"
+'local Cache := [ Dictionary new ]'      Cache := ProcessLocal fresh: [ Dictionary new ]  "at boot"
+    Cache at: key                            Cache value at: key
+    Cache := aDictionary                     Cache value: aDictionary
+'local Count'                            Count := ProcessLocal default: nil
+'dynamic Current := nil'                 Current := DynamicBinding default: nil
+    Current                                  Current value
+    Current value: x during: [ ... ]         (unchanged; a store `Current := x` is a compile error)
+'once Default := [ self new ]'           Default := WriteOnce rule: [ self new ]  "at boot"
+    Default                                  Default value  "the rule once, in the reading process"
+    Default := x                             Default value: x  "ImmutableError once bound"
+```
+
+The forms apply to `#classVars` and `#classInstVars` alike, and to the classic definition string
+(`classVariableNames: 'Count local Cache var Armed'`, `tonel::parse_variable_names`'s contract).
+`var` stays as ADR-014 §2 has it. The compiler (`mt-compiler`, WS-B7; mirrored by `Kernel-Compiler`,
+WS-B6) reads each class-side name's form from the header and emits: for `local` and `dynamic`, the
+binding's read followed by `value` (a store followed by `value:`; a `dynamic` store refused) — and
+for `once` exactly the same, over the facility **`WriteOnce`** (`Kernel-Shared`, WS-C8.1; a corpus
+choice): a constant binding holding a `WriteOnce` built from the declared rule (a `SafeCallable`,
+§6.9: `self` is the class), one `SharedStorage` cell behind it. `WriteOnce >> value` reads the cell;
+a value answers; the unbound marker takes the slow path — the rule evaluated **in the reading
+process**, inside the attempt when there is one (the rule's effects are the attempt's, its failure
+leaves the cell unbound), then one compare-and-swap, a `Transaction atomic:` of read-check-store
+that a flattened `atomic:` publishes with an enclosing transaction, so the first store wins and
+later readers answer it. `WriteOnce >> value:` publishes the same way and fails with
+`ImmutableError` before effect when the cell is bound; `isBound` answers the marker's absence. These
+are ADR-019 K.1's rules (D32), realised in a facility instead of the binding, so the marker is a
+true shortcut (D6) like `local`'s. One cost K.1 named is not taken in 0.1: a bound read is one
+shared read (9–19 ns, a read-set entry inside an attempt, harmless since a bound cell never
+changes), not K.1's untracked acquire load; a `writeOnceValue` primitive that answers a bound cell
+without tracking is the later optimisation, a stream default. No runtime change. The unbound marker
+is a private object, `WriteOnce unbound` — a class-side constant allocated at boot in region 0,
+which E.3 admits into a cell and which the facility never answers to a caller —, so `nil` is
+bindable like any value. At boot the facilities are the boot process's region-0 objects; for a class
+defined in the image the declaration path allocates them (C.8, the owner's question 16), and a `:=
+rule` or a hand-written `initialize` that allocates a fresh identity object passes at boot and is
+refused at run time (ADR-011 E.3). The **declarations record** of the metaclass
+(`CLASS_SIDE_DECLARATIONS`) therefore changes shape: from an Array of the `var` Symbols to an Array
+of `{ name. form }` pairs (`form` ∈ `#var
+#local #dynamic #once`; the rules live in the facilities, not here), still read-only after sealing
+and still carrying the sealed state in its H1 tag — a layout change recorded as **runtime layout
+version 8** (ADR-005 amendment; images rebuild), which the in-image compiler and reflection read for
+a name's form. The synthesised initialisation of `local`, `dynamic` and `once` bindings is a
+class-side method `initializeDeclaredBindings` (category `class initialization`), generated **with
+its source text** by the lowering and by `classDefine` alike — deterministic, so `sourceCode` is
+never nil, the fixpoint recompiles it like any method, and the browser shows it as derived —, which
+`bootstrapClasses` and C.3's sequence run before `initialize`; a declared rule's block is compiled
+in the class's scope. Reflection respects the forms: `classVarNamed:` on a `local` answers the
+process's value, on a `once` evaluates the rule as a read does, and `classVarNamed:put:` meets the
+same barrier a store meets (ADR-014 §1). `manytalk convert` gains nothing: no classic form maps onto
+these markers (compatibility row 32's process-local default for classic packages is the parcel's,
+M10). Inside transactions the rules are ADR-019 K.1's (above) and §17.3's for `local` stores.
+
+**F.2 `SharedCache`** (`Kernel-Shared`; ADR-014's amendment item 3, ADR-019 K.2): a cache of values
+over `SharedStorage` buckets of immutable `SharedCacheEntry` chains, any number of writers, where a
+fill may be lost under contention but a bucket is never inconsistent — one linearizable write per
+bucket (`at:put:` publishes a new chain in one `SharedReference at:put:`, without a transaction,
+so a concurrent fill of the same bucket may be overwritten and recomputed later, which the contract
+allows). Protocol (corpus choices): `SharedCache new: nBuckets`, `on: aSharedReference` (the
+facade, process-owned; only the reference crosses, as `SharedDictionary`), `at:ifAbsentPut:` (the
+block runs outside any bucket write, at most once per caller), `at:ifAbsent:`, `includesKey:`,
+`removeKey:`, `flush`. Inside an attempt (K.2): a lookup is a transactional read of its bucket; a
+fill is **deferred** — recorded in the facade's pending map for the attempt, consulted by the
+attempt's later lookups, published after the commit through `Transaction afterCommit:` as an
+ordinary fill, dropped by a retry or an abort —; values must be admissible for repeated sharing
+(`BoundaryViolation` otherwise). `SharedCacheTest` in `Kernel-Tests` covers the lost fill, the
+consistency under writers, and the deferred fill (the stage-6 soak's selection takes it).
+
+**F.3 Where the corpus uses the forms.** The kernel declares none today and needs none for 0.1:
+its class-side state is constants and services (ADR-014). The forms land with their tests
+(`ClassSideStateTest` gains a leg per form: the standard form and the shortcut compile to the same
+bytecode — a fixpoint-style assertion over `MethodModel`s —, the process-local isolation, the
+dynamic extent, the once cell's single publication under writers and inside a transaction), with
+`Class`'s class comment (the five forms of §4.9.1 and when to use each), with a narrative paragraph
+in `docs/getting-started.md`'s class-side section, and with compatibility row 32 updated.
+
+**F.4 Shared allocation for class-side objects** (§4.9.2; ADR-014's amendment item 4; D25 makes it
+a use of shared regions). Measured, not adopted: `tm_costs`' shared reads against a `SharedCache`
+lookup and a `SharedDictionary` read for the same data (`sched_costs --only classSide`); the corpus
+adopts a shared-region class-side object only where a kernel class has such state and the
+measurement shows at least a 2× gain over items 1–3. No kernel class asks today (F.3), so 0.1
+records the measurement and adopts nothing.
+
+**F.5 The §33.6 examples and the kernel protocols.** Nothing but #20 is missing (Context); 0.1's
+corpus work on the examples is the narratives' status table and the `README` of
+`docs/programming-model/` saying so, and `Example07ValueVersions`' narrative gaining the browser's
+new-version workflow as the interactive form of §28.6.2 (C.5). The ManyTalk-native table's M7 row
+(ADR-009) is delivered by B and C; `PackageManager` is F's third service (C.1); the browser's
+subscription is C.7. `SharedQueue` and `Generator` keep their yield-polling waits: the minimum
+protocol has no wait on a cell's value (A.4). Compatibility rows added: class redefinition
+(classic: redefining a class mutates its instances in place; ManyTalk: a new version, old instances
+keep their class and layout, §28.3, §28.6; a parcel may add instance migration under its own ADR)
+and the browser's ephemeral edits without `--sources-dir` (D.6).
+
+**F.6 Class comments and `manytalk lint`.** Every class has a class comment and every package a
+package comment (CONTRIBUTING.md); `manytalk lint` gains the checks `missing-class-comment` and
+`missing-package-comment` (`file:line: …`, exit 1), so `scripts/check.sh` is the gate the battle
+plan asks for ("`manytalk verify` flags missing comments" becomes `lint`'s, where the other corpus
+checks are). §33.2's collection contract (enumeration, mutation, callbacks, ownership, result
+ownership, failure, transactions) stays a method-comment rule reviewed by WS-C8 for the parallel
+protocol's methods; no lint check reads prose.
+
+**F.7 The two roots of `Object`** (§1: "`Object` is abstract. Its only direct subclasses are
+`ValueObject` and `IdentityObject`. Ordinary subclass creation and reflective modification must
+preserve this division. Every application-visible object belongs to exactly one branch."; the
+Context's finding). The owner decided on 2026-10-23 that 0.1 re-parents the 42 classes; what this
+record settles is where each goes, how the rule is enforced from then on, and the slice.
+
+*The criterion for a class's home*, from §1: a class whose instances are immutable, identity-free
+and compared by content — an encoder's output, a token, a parsed frame — belongs under
+`ValueObject` as a **value class**: `#kind : #value` with `#fields` (and `#equalityKey` when not
+every field compares), factories over `basicNew` and `complete` (§1.3, §1.9), no `new`, no `=` or
+`hash` of its own (§1.7.4: protected), a `printOn:` and the rest of its protocol ordinary methods.
+A class with no instances whose protocol is pure computation — `Hex`, `Base64`, `WebText` —
+belongs under `ValueObject` with `#kind : #abstract` (§1.7.2: "an abstract value superclass may
+provide ordinary behavior without defining an instantiable representation"). A class with mutable
+state — a connection, a socket, a session, a service's behaviour, a builder, a reader with a cursor,
+a fixture that mutates — belongs under `IdentityObject`, as does a class-side-only class whose
+protocol is external effects or mutation of its arguments, so that "under `ValueObject`" keeps
+meaning "pure". Identity is always behaviour-preserving: the boot treats these classes as identity
+today, and the move adds only `IdentityObject >> isValue` (false) and `copy` (`shallowCopy
+postCopy`) to their protocol, which none of them defines. A move under `ValueObject` as a value
+class is a refactor (fields, factories, completion, callers, tests); as `#kind : #abstract` it is
+a header change.
+
+*The homes* are Appendix A: 34 classes under `IdentityObject` and 6 class-side-only classes under
+`ValueObject` `#kind : #abstract` by a header change, and 2 under `ValueObject` as value classes by
+a small refactor — `SessionToken` (one field, `text`; it already builds with `basicNew` and a
+setter, defines no `=` or `hash`, and keeps `matches:` and the `printOn:` that never shows the text)
+and `WebSocketFrame` (four value fields — `fin`, `opcode`, `payload`, `maskingKey` or nil —, built
+with `basicNew` and one setter, no `=` or `hash`; as a reference-free value a frame crosses
+boundaries as data; its callers are `WebSocketConnection`, `RecordingConnection`, `TestCase` and
+three tests). Twelve homes are flagged debatable in the table; the owner adjusts them there. Four
+value homes are **noted for later**, identity for 0.1: `HttpRequest` (its `headers` is an owned
+`Dictionary` and its body is added after the head is parsed: a value needs value headers and
+one-step construction), `HttpResponse` (built header by header), `HttpRequestHandler` (an immutable
+configuration whose protocol is socket I/O; a value would be shareable across connection tasks, a
+benefit no 0.1 use asks for) and `Json` (a reader with a cursor; its class-side `parse:` and
+`render:` stay pure façades). `WebAssets`' header is written by `web/embed.py`, so its move changes
+the generator's template (WS-E8 reviews).
+
+*Enforcement, in the same slice and the ones it feeds:* (1) the **boot planner** refuses a third
+direct subclass of `Object` — `BootErrorKind::Branch`, "`Foo` is a direct subclass of `Object`; §1
+allows only `ValueObject` and `IdentityObject`" — so `manytalk build`, `cargo test -p mt-boot --test
+corpus` and `manytalk lint` (which compiles as `build` does) fail on it; the Tonel reader's default
+of a missing `#kind` to `Identity` stays (it is right for every class under `IdentityObject`); (2) a
+**conformance row**, `R-1-01` ("`Object`'s only direct subclasses are `ValueObject` and
+`IdentityObject`; ordinary subclass creation and reflective modification preserve the division";
+stage 1, a hand-selected `R-` row): `Conformance-Execution.ObjectBranchesTest` asserts in the image
+that `Object subclasses` is exactly the two roots, and — a second leg, skipping until WS-A11.1 —
+that `classDefine` with `Object` as the superclass is refused before effect (C.3); the planner's
+refusal has its unit test in `mt-boot`; (3) **the classifier** of C.4 refuses a header edit that
+names `Object` as the superclass, and `classDefine` refuses it at run time (C.3), so M7's
+class-header editing cannot recreate the state; (4) the **conventions**: `CONTRIBUTING.md`'s and
+`docs/development.md`'s conventions and `corpus/README.md` state the rule ("a class is a subclass of
+`IdentityObject` or `ValueObject`, never of `Object`; a class-side-only helper with a pure protocol
+is an abstract value class") and ADR-009 Decision 3's review items gain it (the amendments). (5)
+**The D27 warning** (slice A13; `ReceiverKind::of_chain`) starts to apply to the re-parented
+identity classes — several of them send boundary operations (`Task execute:`, `future`,
+`parallelCollect:`; the coordinator counted 32 sends in 8 classes) — and may surface findings, which
+`scripts/check.sh` treats as failures (`manytalk lint corpus` requires none): the slice reviews
+each; a block that captures `self` of one of these classes into a boundary send would already fail
+at run time with `BoundaryViolation`, so a finding is either a latent defect, fixed with the idioms
+of `ExampleWorkOverAReceiver` (bind the values first, ask the actor, lend the storage), or a
+conservative report, recorded in the slice's notes.
+
+*The slice* is **WS-C8.0** (K; size M: 42 headers, two small refactors, the planner's check with its
+test, the row, the conventions, the review of the warnings), merged first in round 1 so that
+B7.1's planner refusal follows an already conforming corpus. It verifies with `scripts/check.sh`
+(the build, `lint`'s capture-plan and boundary checks with the new findings reviewed), both
+executors' suite counts equal, `cargo test -p mt-boot --test corpus`, the `serve.rs` tests and the
+browser checks (single, `--two-tabs`, `--regions`, `--attempts`) against a throw-away server, and
+`ObjectBranchesTest`'s first leg; the headers' round trip through `code.class` (`definition`) is
+unchanged in shape. Should a value refactor run long, its class goes under `IdentityObject` for 0.1
+with the value home noted (the table says which).
+
+### G. Packaging and the release (A3; the owner's questions 7, 8, 9)
+
+**G.1 What is shipped.** Two artefacts under the git tag `v0.1.0`: the source archive (the tag
+itself; the repository becomes public at the owner's time, question 7), and the binary archive
+`manytalk-0.1.0-macos-arm64.tar.gz` built by `scripts/package.sh` (WS-H1) from a clean release
+build on macOS arm64: `manytalk` (the release binary), `kernel.mtimage` (built from `corpus/` with
+sources), `corpus/` (the sources, so `verify` and the fixpoint can run and `run`/`test`/`serve` can
+rebuild), `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/`. `web/` is embedded in
+the image (`corpus/Web-Assets`) and travels in `corpus/`; nothing else. The image is located by
+`manytalk` in this order: `--image`, `$MANYTALK_IMAGE`, `build/kernel.mtimage` in the working
+directory, then `kernel.mtimage` **next to the executable** (the archive's layout); the corpus
+likewise (`--corpus` is not added: `corpus` in the working directory, then next to the executable).
+No installer. Signing and notarisation are the owner's question 15: the default is an unsigned
+archive with the Gatekeeper note in the README; signing with the owner's Apple ID if they want
+it, which no gate can test.
+
+**G.2 Versions.** `[workspace.package] version = "0.1.0"` (M7.0), so `manytalk --version` prints
+`manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 8)` — the three format versions beside
+the release version, since a user who reports an image mismatch needs them —; the image format
+stays 1 and the bytecode version 2; the runtime layout version becomes 8 with F.1's declarations
+record; E.4 (b)'s format kind, if adopted, lands under the same version, since `build` rebuilds the
+image the binary ships with. The
+name is **ManyTalk 0.1** (the mission's first outcome, no code name; the owner's question 8).
+`SECURITY.md`'s "Supported versions" becomes "0.1.x on `main`"; CHANGELOG cuts `[0.1.0]`.
+
+**G.3 The release profile** is E.4 (c)'s outcome, written out in `Cargo.toml` beside the
+`profiling` profile of the baseline. `rust-toolchain.toml` names the `stable` channel, not a
+version: the exact toolchain of the release build (`rustc --version`) is recorded in the
+baseline section of `RESULTS.md` and in CHANGELOG 0.1.0, so the numbers and the archive name
+the compiler that made them.
+
+**G.4 How `manytalk serve` opens the UI.** `manytalk serve --open` launches the default browser
+with the printed URL through `/usr/bin/open` (the host, Rust; macOS is the only platform) after the
+`serving …` line; default off, because the URL carries the token and `open`'s argument is visible
+to local `ps` for a moment (the same trust domain as the terminal, stated in `SECURITY.md`); the
+owner may make it the default (question 9). Without `--open`, the user opens the printed URL as
+today.
+
+**G.5 The README quickstart verified on a clean machine**, defined operationally
+(`scripts/quickstart-check.sh`, WS-D7): in a fresh scratch directory, (1) `git clone <the
+repository, path or URL> ManyTalk && cd ManyTalk` at the release commit; (2) only the documented
+prerequisites — macOS on Apple Silicon, the stable Rust toolchain `rust-toolchain.toml` names
+(installed by `rustup`; the script asserts `rustup` and `cargo` exist, records `rustc --version`,
+uses a fresh `CARGO_HOME` and a fresh `CARGO_TARGET_DIR` so that no registry cache and no earlier
+build help, and refuses a `target/` that already exists), Python 3 —; (3) `CARGO_NET_OFFLINE=true`
+(the runtime has no dependencies, ADR-007, so a clean build must not need the network; `stateright`
+is a dev-dependency of `mt-conformance` alone and is not built by `cargo build --release`); (4) the
+script **extracts the `sh` block under `## Quickstart` from `README.md`** and runs it line by line
+under a time limit (10 minutes for the build, 60 s per other line), replacing nothing but the
+`serve` line's interaction: it starts `serve --port 0` with a pipe as standard input, reads the URL,
+performs one `code.source` round trip and one `eval.evaluate` over the WebSocket (as `serve.rs`
+does), writes `stop` to the pipe and expects exit status 0; (5) every other line's exit status must
+be 0. The README is therefore the test's input: a quickstart that drifts fails the gate. The script
+runs in `scripts/release-gate.sh` (J.1) and, in a mode that reuses the current checkout's `target/`
+(`--warm`), in round 3's rehearsals.
+
+**G.6 CHANGELOG 0.1.0.** `## [0.1.0] - <date>` with the milestones M0 to M7 condensed under
+Added, Changed, Removed, Fixed and Specification (the existing `[Unreleased]` text, condensed by
+WS-H1, the milestone summaries kept, the slice-level detail left to the ADRs), a **Known limits**
+subsection (the statement's table in one paragraph, the tag budget's horizon, the browser's edits
+without `--sources-dir`), and an empty `[Unreleased]` above it.
+
+**G.7 The public repository and the security contact** (decision queue item 12; the owner's
+question 7). Default: the repository goes public with the `v0.1.0` tag, and `SECURITY.md` names
+the owner's contact address for reports at that moment; until then it keeps "report privately to
+the repository owner". Nothing in the record depends on the timing.
+
+### H. The release documentation set (the battle plan's §9 as mirrored in the roadmap; WS-H1)
+
+| File | What 0.1 requires of it | Gate |
+|---|---|---|
+| `README.md` | the status table with M0–M7 done; the staged-conformance pointer (A.2); the quickstart that G.5 executes, extended by `manytalk serve --open` and the browser's editing in two sentences; the baseline pointer (E.3); the link to `docs/history.md` resolved (the owner's question 11: the link has no target in the repository; the owner adds the document or the line goes before 0.1, the typo "intrested" with it) | `scripts/quickstart-check.sh`; `tools/docs_check.py` (every relative link in `*.md` resolves; in `scripts/check.sh`) |
+| `CHANGELOG.md` | G.6 | the release gate's step 8 (J.1) checks the `## [0.1.0]` heading; `scripts/check.sh` does not, since the version is 0.1.0 from M7.0 on while the section is cut in round 3 |
+| `CONTRIBUTING.md` | the release process (tag, `scripts/package.sh`, the gate); the comment checks of `lint` | — |
+| `SECURITY.md` | the editing half (RCE unchanged), `--sources-dir`, `--open`, `inspect.*` and `diag.owner` among the diagnostics listed, "Supported versions: 0.1.x", the contact (G.7) | — |
+| `docs/development.md` | the new commands (`verify --fixpoint`, `release-gate.sh`, `quickstart-check.sh`, `package.sh`, the benches `sched_costs` and `gc_costs`, `lint`'s checks), the repository map (`Kernel-Compiler`, `Conformance-Statement`), the work-stream table with M7's streams, the image lookup order (G.1) | — |
+| `docs/architecture.md` | consistent with ADR-001–021: §6 gains the in-image compiler, the assembly and the one-writer path (B, C), §8's phase 3 marked reached as mechanism and fixpoint, a §9 "The web tools and the code-modification path" (C, D), the class-side forms and the declarations record (F.1), the layout version 8, the baseline pointer; the ADR index's statuses: ADR-021 Accepted at M7's close, ADR-006 "Accepted (its transaction design completed by ADR-019 and ADR-020)", ADR-014's D19 amendment accepted as built | `RUSTDOCFLAGS=-D warnings cargo doc` for the crates; a review item for the prose |
+| `docs/roadmap.md` | M0–M7 done, M7's progress paragraph per round, the decision table's M7 entries, the decision queue's items 11 and 12 decided | — |
+| `docs/conformance.md` | "The staged-conformance statement of ManyTalk 0.1" (A.2), "The release gate" (J.1), F-34.3-186's and F-34.3-187's new legs in the stage plans' ambiguity lists (I) | `tools/spec_matrix.py --check` (the statement's rows) |
+| `docs/web-tools.md` | the editing browser, the inspector, the new operations and events with their shapes, `--sources-dir`, `--open`, the new browser-check flags; "Planned for milestone M7" empty | `tools/tests/test_browser_check.py` |
+| `docs/getting-started.md` | a section "Edit in the browser" (save, classify, new version, export), the class-side forms, the inspector; §10 "Not yet available" becomes a pointer to the statement | `quickstart-check.sh` for the commands it shares with the README |
+| `docs/glossary.md` | staged-conformance statement, reference execution, bootstrap fixpoint, one writer (`PackageManager`), edit classification, new version, retired class, retired descriptor, process-local / dynamic / write-once binding forms, baseline, tag budget's horizon | — |
+| `docs/programming-model/README.md` | the status table: 26 live examples executable, #20 Level 0's, 13/27/28 withdrawn | — |
+| `docs/compatibility-plan.md` | F.5's rows | — |
+| `corpus/README.md`, `corpus/PRIMITIVES.md` | the new packages and primitives | `crates/mt-syntax/tests/corpus_syntax.rs` cross-checks the primitives |
+| crate docs | every crate's `//!` naming its sections; the new modules | `cargo doc` warnings as errors (exists) |
+| corpus comments | every class and package commented (F.6) | `manytalk lint` (new checks) |
+| `spec/` | unchanged by this record; F-34.3-194's reference is the owner's revision (I) | — |
+
+### I. Open rows and ambiguities (ADR-011, ADR-019, WS-D5's round 2, D36)
+
+- **F-34.3-187, the declaration route for an exception class** (ADR-019; the one of WS-D5's five
+  ambiguities still open — the other four were settled by M6's slices, `docs/conformance.md`):
+  with `classDefine` (C.3) an exception class with its `#escapeSchema` is declarable at run time;
+  the row gains the leg "a run-time declared exception class's schema is validated completely
+  before the class exists, is immutable afterwards, and the declaration is refused inside a
+  transaction" (`ConformanceTransactionExportTest`, WS-D7 with WS-A11.1); the row's existing
+  refusals stay. The row stays at stage 5.
+- **F-34.3-186's layout-change leg** (ADR-011 F.2, "appended in M7"): C.5's new-version workflow
+  for a value class whose `#fields` or `#equalityKey` change — the old values keep their class,
+  domain and hash, the new class has a fresh descriptor, the name rebound (`ConformanceSchemasTest`
+  and `ValueEvolutionTest`, WS-D7 after WS-A11.1 and WS-C8.1). F-34.3-119 to F-34.3-126 gain no
+  leg: they pass over the run-time `ValueClass named:` route, which the workflow reuses.
+- **F-34.3-194's broken reference** ("§3.1 item 3"): recorded only; the correction is the owner's
+  revision of the Foundation (D35, D36), after which the row's note is updated.
+- **WS-A10.2's departures 1 and 7** (D36: kept until a measurement or a row asks): no row asks;
+  the baseline's `family_costs` sequential-lending rows show departure 1's parking cost if it is
+  measurable, and the number is recorded; nothing changes by default.
+- **F-34.3-083's exemption** (WS-D6.2's open ambiguity, the same departure 7): kept.
+- **ADR-017's class growth in the soak** (accepted at D18): unchanged; the soak's selection is the
+  stage-6 gate's.
+
+### J. Tests and the release gate
+
+**J.1 One command, `scripts/release-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build]
+[--no-browser] [--with-benches]`** (WS-D7; `build/release-gate` by default), each step under a
+wall-clock limit in its own process group, its log, wall time and peak resident size in the
+summary, exit status 1 when any step failed:
+
+```sh
+# 0. the release binaries (plain, and fault-injection in target/fi), a fresh image from corpus/
+# 1. the conformance gate: scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build
+#    (every row of stages 1 to 6 over N seeds under both executors, the exit tests, the model check)
+# 2. the fixpoint (B.4): manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel
+#    (0 differences)
+# 3. the statement (A.2): manytalk test --filter Conformance-Statement, reference and parallel,
+#    and python3 tools/spec_matrix.py --check (the statement's rows)
+# 4. the browser checks (D.9) against a throw-away server on a free port, every flag: (none),
+#    --two-tabs, --actor-cycle, --regions, --attempts, --edit, --inspect, --cancel
+#    (--no-browser skips the step and reports it "skipped")
+# 5. the baseline present: python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md
+#    (every §34.4 category of E.1 has a row; the section names a commit that is an ancestor of
+#    HEAD with no change to *.rs, Cargo.* files, corpus/ or web/ since — RESULTS.md itself lies
+#    under crates/, so Markdown is excluded — otherwise "re-measure");
+#    --with-benches reruns the two regression rows (family_costs --only scaling --runs 3) on a
+#    quiet machine
+# 6. the clean-machine quickstart (G.5): scripts/quickstart-check.sh
+# 7. scripts/check.sh (fmt, build, test, clippy, doc, lint with the comment checks, the matrix,
+#    the tools' tests, docs_check.py, web/embed.py --check)
+# 8. the version: manytalk --version prints 0.1.0 and the format versions; CHANGELOG has ## [0.1.0]
+# 9. the archive: scripts/package.sh, then in a scratch directory: unpack, ./manytalk --version,
+#    ./manytalk run --eval '3 + 4' (the image found next to the executable, G.1) and
+#    ./manytalk verify corpus kernel.mtimage
+```
+
+The gate is M7's exit: it passed on the release candidate, at 1000 seeds, with every step green
+— the roadmap's exit names packaging, which step 9 covers —
+(the browser step on the owner's machine with Chrome), and the baseline section measured on that
+candidate. `tools/tests/test_release_gate.py` checks the script's steps, filters and limits as
+`test_stage6_gate.py` does for the stage-6 gate.
+
+**J.2 What runs in `scripts/check.sh`** (every slice, every merge): what runs today, plus `manytalk
+lint corpus` with the comment checks (F.6), `python3 tools/docs_check.py` (H), `python3
+web/embed.py --check` (a stale `WebAssets` fails here instead of in a browser), and — as cargo
+tests of `crates/manytalk/tests` — `fixpoint.rs` (one package in debug, B.4), the new `serve.rs`
+round trips (D.9) and the statement's CLI refusals (A.2). The fixpoint over the whole corpus, the
+soaks, the browser checks and the benches stay in the gates.
+
+**J.3 Tests per facility**, beside the rows: `Kernel-Compiler`'s unit tests (`ScannerTest`,
+`ParserTest` with ADR-004's policy cases, `BindingRulesTest` with the six error kinds under both
+policies, `ManifestBuilderTest`, `CodeGeneratorTest` over `MethodModel`s against literal
+expectations, `BytecodeVerifierTest` with the verifier's rejections, `ClassDefinitionReaderTest`,
+`RecompilerTest` over one class); `PackageManagerTest` (one writer: two tasks' compound changes
+never interleave — scripted —, every `CodeChange` kind, every refusal before effect, the epoch
+and the change records); `ClassDefinitionTest` (identity, value and exception classes defined at
+run time, sealed, bound last; the classifier's table row by row; the new-version workflow with its
+retained class, descriptor and values, F-34.3-186's leg; the refusals: subclasses, domains,
+renames); `ToolSessionTest` (every new operation); `SharedCacheTest`, `ClassSideStateTest`'s
+forms legs (F); `StagedConformanceTest` (A.2); `tx_grants` unchanged unless E.4 (h) is built. Every
+slice keeps `scripts/check.sh` green and both executors' suite counts equal, runs its new tests
+under `MANYTALK_GC_STRESS` in both executors and over at least 100 parallel seeds before it
+merges, and carries its documentation.
+
+### K. Streams, rounds and slices
+
+M7 is **size L** with the deferrals of A.4 (the roadmap's M did not count the hand-overs; the
+owner's question 6 asks whether to cut further). After the review: slice M7.0 shrinks to a
+vocabulary slice with one built primitive, A11.1 grows from S to M with `classDefine`'s value
+branch, WS-B6 stays L and is the critical path; M7's size does not change. The streams, their file
+ownership and integration points (the stream letters follow `docs/development.md`'s table; the
+numbers continue each stream's slice count):
+
+**Slice M7.0, the vocabulary** (integrator): `version = "0.1.0"` and `manytalk version`'s format
+line (G.2); `RUNTIME_LAYOUT_VERSION = 8` with the declarations record's new shape, every entry
+`{ name. #var }` so nothing behaves differently (F.1; `mt-core`, `mt-boot`'s lowering,
+`mt-interp`'s store path reading the pair, the `bindingsSeal` path); the new primitives
+registered as always-failing placeholders with their `PRIMITIVES.md` rows (B.2, C.3, D.3, E.1,
+E.4 h: `compiledMethodAssemble`, `methodBytecodes`, `methodLiterals`, `methodHeader`,
+`methodTemps`, `methodDisassemble`, `globalBinding`, `globalRemove`, `classDefine`, `classSeal`,
+`classBind`, `classUpdate`, `objectId`, `ownerOf`, `collectionStats`, `tagBudget`, `floatBits` if
+needed) — and **one built**: `compilerCompile`, the method twin of `compilerEvaluate` (B.1,
+about fifty lines over `live.rs`'s doit form, with a round-trip test in `crates/manytalk/tests`),
+so that WS-E8 starts with M7.0; the `SystemChange` kinds (C.7); `ToolSession`'s new operation
+names answering `unavailable`; the amendments below; the pointers, stream P's row in
+`docs/development.md`'s table among them. Nothing else: `Smalltalk packages` is B7.1's, the
+`Kernel-Compiler` skeletons B6.1's, `PackageManager` C8.1's, `Conformance-Statement` and
+`StagedConformance` D7.1's, the gate script's skeleton D7.1's, `RESULTS.md`'s baseline section
+P1.1's. *Verifies*: `scripts/check.sh` green; both suites' counts unchanged; `manytalk inspect`
+showing layout 8 on the rebuilt image; `compilerCompile` compiling a method in a class's scope
+to the bytecode `build` gives it; the `Plain` benchmark within noise.
+
+**Round 1** (parallel after M7.0):
+
+- **WS-B6, the in-image compiler** — the critical path. Owns `corpus/Kernel-Compiler/*`, the
+  compiled-code reflection primitives and `compiledMethodAssemble` (new rows of
+  `mt-interp/src/primitives/objects.rs` over `mt-boot/src/live.rs`'s lowering), `Compiler`'s
+  façades, `crates/manytalk/tests/fixpoint.rs`, the `--fixpoint` flag (sent to the integrator for
+  `cli.rs`). One stream, not two: a front-end and a back-end stream with `MethodModel` as their
+  interface would still wait on the AST that the front end fixes — both halves transcribe the same
+  Rust modules, and the AST is the first thing B6.1 lands —; the interface is fixed in B6.1 all the
+  same so a reviewer can follow the halves, and E8 no longer waits for B6 (M7.0's
+  `compilerCompile`). Slices: **B6.1** (round 1) the `Kernel-Compiler` package with its class
+  skeletons and comments, `Scanner`, `Parser`, `PolicyRules`, the AST, the models' value classes and
+  `ClassDefinitionReader`, verified by parsing every method and header of the corpus in the image
+  without error and by the unit tests; **B6.2** (round 1) `ScopeAnalyser`, `BindingRules`,
+  `ManifestBuilder`, `BoundaryRules`, `CodeGenerator`, `BytecodeVerifier`, `compiledMethodAssemble`
+  and the reflection primitives, `MethodCompiler` — verified by the **per-package fixpoint** over
+  `Kernel-Objects`, `Kernel-Collections` and `System` (`verify --fixpoint --package`, serially, in
+  release; the whole corpus is round 2's) and by `check.sh`'s one-package test.
+- **WS-B7, the compiler side of the forms and the package records.** Owns `mt-syntax/src/tonel.rs`
+  (the form markers and rules in declaration strings), `mt-compiler` (the desugaring; `class_side`
+  and `convert` untouched in behaviour), `mt-boot/src/plan.rs` (the planner's branch check) and
+  `lower.rs` (the declarations record's pairs, `initializeDeclaredBindings` with its source text,
+  `Smalltalk packages`), `manytalk inspect corpus`'s listing of forms. Slice **B7.1**: the boot
+  planner's refusal of a third direct subclass of `Object` (`BootErrorKind::Branch`, F.7; merged
+  right after C8.0, with its unit test and `lint` surfacing it), F.1's compiler half with golden
+  tests (the shortcut and the standard form compile to the same bytecode for the three forms, every
+  one a `value`/`value:` send on the facility), the package records — verified by the golden tests
+  at once (they need only the bytecode), by `ClassSideStateTest`'s new legs with C8.1's `WriteOnce`
+  under both executors and inside transactions once C8.1 has merged (the behavioural legs skip until
+  then, named after their slice as ADR-020 S's did), by `Smalltalk packages` listing the manifests,
+  and by B6.2's per-package fixpoint still holding (the corpus declares no form until C8.2).
+- **WS-A11, the runtime.** Owns `mt-interp/src/primitives/system.rs` (`classDefine`, `classSeal`,
+  `classBind`, `classUpdate`, `globalBinding`, `globalRemove`, `objectId`, `ownerOf`,
+  `collectionStats`, `tagBudget`), `objects.rs`'s `behaviorMethodDictionary` and
+  `behaviorSubclasses` (L.12), `corpus/System/RuntimeDiagnostics.class.st` (its new selectors are
+  façades of A11's primitives), `mt-authority/src/tables.rs` and `shared_tables.rs` (the
+  registration fix, E.4 e; the batches of E.4 f), `mt-heap/src/lib.rs` (collection counters; the
+  census if E.4 h is built), `mt-ledger` (the lease record's region id, D.7), `mt-core` (the format
+  kind of E.4 b), `mt-sched` (`pass_unscripted`, E.4 d) and `mt-authority`'s `WitnessLog::way` (E.4
+  d). Slices: **A11.1** (round 1, size M) the registration fix with its test, the class-definition
+  primitives of every kind — `classDefine`'s identity, value and abstract branches, the value branch
+  reusing `define_value_class`'s validator and completer —, `classSeal`, `classBind`,
+  `globalRemove`, with `ClassDefinitionTest`'s runtime legs (`Object` as a superclass refused, F.7:
+  `R-1-01`'s second leg; a value and an abstract value defined, sealed and bound last; the forms'
+  facilities allocated into region 0 by `classDefine` and found by `initializeDeclaredBindings`,
+  C.8), the snapshot primitives reading one published version with their parallel test (L.12),
+  `objectId`, `ownerOf`, the collection counters and `tagBudget`, the lease record's region id;
+  **A11.2** (round 2) what E.4's rules decide (b, d, f, g, and h if the owner asks), each with its
+  measurement before and after.
+- **WS-C8, the corpus.** Owns `corpus/System/PackageManager.class.st` and its `CodeChange` values,
+  `SystemChange`'s kinds (with M7.0), `corpus/Kernel-Shared/SharedCache*.class.st`, the class
+  comments every package still lacks (F.6's lint findings), `Class`'s and `Object`'s comments
+  (`become:`, A.2), `Examples-ProgrammingModel`'s narrative updates, `docs/programming-model/`,
+  `docs/compatibility-plan.md`, `corpus/README.md`; for C8.0 also the 42 class headers of F.7 (the
+  `WebAssets` template in `web/embed.py` with WS-E8's review), `Conformance-Execution`'s
+  `ObjectBranchesTest` (with WS-D7) and the rule's sentence in `CONTRIBUTING.md` and
+  `docs/development.md` (with WS-H1). Slices: **C8.0** (round 1, first) the two roots of `Object` —
+  Appendix A's homes, the two value refactors, `R-1-01`'s first leg, the conventions, the D27
+  findings reviewed (F.7) —; **C8.1** `PackageManager` — spawned at boot from this slice, no M7.0
+  skeleton — over the existing primitives (method saves and removals, value classes) with
+  `PackageManagerTest`, `SharedCache` and `WriteOnce` with their tests, `Object >> become:`;
+  **C8.2** (round 2, after A11.1) class definition, the classifier and the new-version workflow in
+  the manager with `ClassDefinitionTest`'s corpus legs, the forms' adoption notes (F.3), the
+  comments.
+- **WS-E8, the web tools.** Owns `corpus/Web-Tools/*`, `corpus/Web-Server/HttpServer.class.st`
+  (`server.cancelConnection`, `--sources-dir`'s file writes if accepted), `web/*`, `web/embed.py`,
+  `tools/browser_check.py` and `tools/tests/test_browser_check.py`, `docs/web-tools.md`, ADR-008's
+  notes, `crates/manytalk/src/serve.rs` (`--open`, `--sources-dir`) and `mt-net`'s `fileWrite`.
+  Slices: **E8.1** (round 1, after M7.0 alone: it compiles through `Compiler compile:in:classified:`
+  on M7.0's `compilerCompile`, installs through `addSelector:withMethod:` directly, and switches to
+  `PackageManager apply:` when C8.1 lands — one method) `code.save`, `code.removeMethod`,
+  `code.subscribe` and the `code.changed` event, the editor, `code.export`, `--open`, the `--edit`
+  leg's method half; **E8.2** (round 2, after C8.2) `code.classify`, `code.defineClass`, the package
+  operations, `code.removeClass`, the new-version UI, the `--edit` leg complete; **E8.3** (round 2)
+  the inspector and `--inspect`; **E8.4** (round 2) `diag.workers`, `diag.collections`,
+  `lifecycle.actors`, `server.cancelConnection`, the error-report viewer (D.5), `--cancel`,
+  `--sources-dir` if accepted.
+- **WS-P1, the baseline.** Owns `crates/mt-conformance/benches/*` (`sched_costs`, `gc_costs`,
+  `RESULTS.md`, the `barrier-stats` feature's counters in `mt-authority/src/barrier.rs` behind
+  `#[cfg(feature)]`, the experiment branches of E.4 a and c). Slices: **P1.1** (round 1) the
+  method's reruns on the M7.0 base, `sched_costs`, `gc_costs`, E.4 (h)'s horizon; **P1.2** (round 2)
+  the experiments of E.4 (a), (b), (c), (f), (g) with their rules decided and reported to the owner,
+  the release profile; **P1.3** (round 3) the baseline section on the release candidate.
+- **WS-D7, conformance and gates.** Owns `corpus/Conformance-Statement` and
+  `corpus/System/StagedConformance.class.st`, the new legs in `Conformance-Schemas` and
+  `Conformance-ValueEvolution`, `scripts/release-gate.sh`, `scripts/quickstart-check.sh`,
+  `tools/docs_check.py`, `tools/baseline_check.py`, the statement's check in `tools/spec_matrix.py`,
+  `tools/tests/*` but `test_browser_check.py` (E8's), `docs/conformance.md`. Slices: **D7.1** (round
+  1) `StagedConformance` and the statement's tests, `R-1-01` in the matrix with C8.0's test linked
+  (F.7), `docs_check.py` and `embed.py --check` in `check.sh`, the gate script with its steps 0–3
+  and 7–9; **D7.2** (round 2) F-34.3-186's and F-34.3-187's legs, steps 4–6, `quickstart-check.sh`,
+  `baseline_check.py`, `test_release_gate.py`.
+- **WS-H1, documentation and the release.** Owns `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`,
+  `SECURITY.md`, `docs/development.md`, `docs/architecture.md`, `docs/getting-started.md`,
+  `docs/glossary.md`, `docs/roadmap.md`, `docs/adr/README.md`, `scripts/package.sh`, the
+  `docs/history.md` question. Slices: **H1.1** (round 1) the documents' plan, the owner's questions
+  raised, `package.sh` with its smoke test (J.1's step 9), the image lookup order's documentation
+  (with WS-A11 for `session.rs`'s lookup, a two-line change owned by H1); **H1.2** (round 2) every
+  file of H rewritten for 0.1, the CHANGELOG's 0.1.0 section drafted; the ADR index's statuses at
+  the close.
+
+**Round 2**: B6.3 (the fixpoint over the whole corpus with `parallelCollect:`, the headers leg,
+the forms' desugaring mirrored from B7.1, the warnings parity, `compile:in:classified:` switched
+to `MethodCompiler`; a `build --self-hosted` only if the owner asks, question 14), A11.2, C8.2,
+E8.2–E8.4, P1.2, D7.2, H1.2.
+
+**Round 3** (integrator): the merges, `scripts/release-gate.sh --seeds 1000` on the release
+candidate, P1.3's baseline on it, the browser checks, the CHANGELOG's 0.1.0 section finalised,
+`scripts/package.sh`, the tag `v0.1.0` after the owner's acceptance of this record as built, the
+public repository and the security contact at the owner's time.
+
+**Shared files and the order of integration**, one line each. `crates/manytalk/src/cli.rs` is the
+integrator's: each stream sends its flag's parsing and help text as a small change, merged in this
+order — M7.0 the version line, B6.2 `--fixpoint --package`, E8.1 `--open`, B6.3 the whole-corpus
+`--fixpoint`, E8.4 `--sources-dir`. `mt-interp/src/primitives/objects.rs` is split by row: B6's
+assembly and reflection rows, A11's snapshot-primitive rows; `system.rs` is A11's.
+`mt-boot/src/live.rs` is M7.0's for `compile_method_into_image`, B6's for the assembly and B7's for
+the declarations record and `initializeDeclaredBindings` (different functions);
+`mt-boot/src/plan.rs` is B7's (B7.1 after C8.0). `corpus/System/RuntimeDiagnostics.class.st` is
+A11's; `StagedConformance.class.st` D7's; `PackageManager.class.st` C8's, reached only through
+`apply:`; `Behavior.extension.st` and `ValueClass.extension.st` stay as they are. `ToolSession` and
+`web/*` are E8's; `tools/tests/test_browser_check.py` E8's, the other `tools/tests/*` D7's.
+`scripts/check.sh` is D7's; `Cargo.toml`'s profiles P1's (P1.2); `docs/development.md` H1's, every
+stream sending its rows. `Transaction.class.st` is untouched.
+
+**The critical path is WS-B6**: M7.0 → B6.1 → B6.2 → B6.3 → the gate's fixpoint step (D7.2) → round
+3. The other chains, derived from real dependencies: M7.0 → A11.1 → C8.2 → E8.2 (class definition,
+the classifier, new versions); M7.0 → E8.1 → E8.2, with C8.1 joining E8.1 when it lands; C8.0 → B7.1
+(the planner's check needs a conforming corpus) → B6.3 (the forms' mirror); C8.1 → B7.1's
+behavioural legs (`WriteOnce`; the golden tests before); P1.1 → P1.2 → A11.2 → P1.3. The critical
+path is unchanged by these. Round 1 is wide — B6.1, B7.1's compiler half, A11.1, C8.0, C8.1, E8.1,
+P1.1, D7.1 and H1.1 all start with M7.0, C8.0 gating only B7.1's planner check —, round 2 narrower.
+
+**What each slice verifies**, beside its unit tests and `scripts/check.sh`:
+
+| Slice | Verifies |
+|---|---|
+| M7.0 | suite counts unchanged; layout 8; `compilerCompile` compiling a method to `build`'s bytecode; the `Plain` loop within noise; `inspect` |
+| B6.1 | every corpus method and header parses in the image; the policy cases rejected as `mt-compiler` rejects them; the `Kernel-Compiler` package with its comments |
+| B6.2 | the fixpoint over `Kernel-Objects`, `Kernel-Collections` and `System`: 0 differences, serially, in release; the one-package test in `check.sh`; the verifier's and the warnings' parity on the fixtures |
+| B6.3 | the fixpoint over the whole corpus with `parallelCollect:`, 0 differences under 60 s on 15 workers; the headers leg over every class; the forms' fixtures; `compile:in:classified:` on `MethodCompiler` with the `--edit` leg green; `verify --fixpoint` in the gate |
+| B7.1 | the planner refuses a third root (unit test) and `lint` reports it; the shortcut and the standard form compile alike (golden); `ClassSideStateTest`'s forms legs with `WriteOnce` under both executors, inside transactions, over 100 parallel seeds; `Smalltalk packages` lists the manifests |
+| A11.1 | 10 000 footprints under 100 ms; `ClassDefinitionTest`'s runtime legs for an identity, a value and an abstract value class, `classBind` last, `globalRemove`; the snapshot primitives' parallel test; `objectId` lazy, stable across a collection, refused on a value; `ownerOf` never names a worker; `tagBudget` and `collections` counting |
+| A11.2 | each E.4 rule's before/after measurement; no row of `tx_costs`, `tm_costs`, `family_costs` slower; `tx_grants` on a reissued tag if (h) is built |
+| C8.0 | `Object subclasses` exactly the two roots (`R-1-01`'s first leg); `check.sh` with the D27 findings reviewed; both suites' counts equal; `cargo test -p mt-boot --test corpus`; `serve.rs` and the browser checks against a throw-away server; `SessionToken`'s and `WebSocketFrame`'s tests over their value form |
+| C8.1 | `PackageManagerTest`'s one-writer interleavings (scripted) and refusals; `SharedCacheTest` over 100 parallel seeds; `R-21.1-03` |
+| C8.2 | the classifier's table row by row; the new-version workflow's retained class, descriptor, values and schema; F-34.3-186's leg with WS-D7 |
+| E8.1 | `ToolSessionTest`'s save, remove, stale, compile error, events; `serve.rs`'s save round trip; `--edit`'s method half |
+| E8.2 | `--edit` complete; `ToolSessionTest`'s classify, define, package operations and every refusal |
+| E8.3 | `--inspect`; `ToolSessionTest`'s inspector legs, an unreadable object, the ID on request |
+| E8.4 | `--cancel`; `serve.rs`'s cancel; `diag.workers` with counts only; the unhandled report in the Transcript under `serve` |
+| P1.1 | every category of E.1 has a number on the M7.0 base; the horizon of (h) |
+| P1.2 | every rule of E.4 (a)–(g) decided with its table; the profile written out |
+| P1.3 | the baseline section on the release candidate; `baseline_check.py` green |
+| D7.1 | `StagedConformanceTest` under both executors; the statement's rows check; `docs_check.py`; the gate's steps 0–3, 7–8 |
+| D7.2 | the gate complete over 100 seeds as a rehearsal; `quickstart-check.sh` on a fresh clone; the two legs |
+| H1.1 | `package.sh` produces the archive and `manytalk` finds its image next to the executable |
+| H1.2 | `docs_check.py` green; the quickstart block runs under `quickstart-check.sh --warm` |
+
+The owner's session rules apply to every slice (the local `CLAUDE.md`): no fixed `sleep` waits —
+a long command runs in the foreground under a time limit or in the background until its completion
+is notified —, and a machine is quiet for a measurement when total CPU usage (user plus system in
+the second sample of `top -l 2 -n 0 -s 2`) is below 5 %, not by its load average; the owner's
+server on port 8790 is never touched; a throw-away server uses another port and is stopped by its
+exact pid.
+
+### L. The hand-over inventory
+
+Every item the integrator collected, where this record decides it (**slice** or **deferred**, with
+the reason):
+
+| # | Hand-over | Source | Decision |
+|---|---|---|---|
+| 1 | the barrier's cache placement, measured miss rate | ADR-002 open questions | slice P1.2, E.4 (a) |
+| 2 | a per-method home-tag flag | ADR-002 | slice P1.2, E.4 (a): a prototype, adopted by rule |
+| 3 | reissuing retired tags a full collection proves absent | ADR-001 amendment, ADR-018 G.3 / open question 6, D18 | measured (P1.1, E.4 h), horizon published; **deferred to M8 by default** — the owner's question 10 |
+| 4 | the in-image compiler compiling packages with `parallelCollect:` | ADR-018 F.7, D18, the roadmap's M4 row | slice B6.3, B.5 |
+| 5 | the default remedy for the tag space's exhaustion | ADR-018 ~1880 | the same as 3 |
+| 6 | the report a callback's unhandled error prints, with the debugger | ADR-018 ~4038, D18 | slice E8.4, D.5: the report to the Transcript under `serve`; the debugger deferred to M10 (the owner's question 2) |
+| 7 | constant-time indexing of long strings | ADR-017 ~1691, D18 | slice P1.2 → A11.2, E.4 (b) |
+| 8 | blocks reachable after their creator ends | ADR-018 ~4221 | no action: their environments are guarded at evaluation (as built, slice A9); recorded |
+| 9 | a structural remedy for an ownership cost (fresh subdivisions without the global write lock) | ADR-018 ~4338, A9.6, D20 | slice P1.2 → A11.2, E.4 (f) |
+| 10 | the class browser's editing half: saves through §28.3, header edits classified per §28.6.1, the rest of `code.*` | ADR-008 ~162, docs/web-tools.md | slices E8.1, E8.2, C8.1, C8.2, A11.1 (C, D.1) |
+| 11 | the layout-change leg of the class-rebinding test | ADR-011 ~821–848 | slice D7.2 with C8.2 (I, F-34.3-186) |
+| 12 | the structured-op lock and the reflective snapshot primitives | ADR-011 ~2254, ~2411 | the lock is `PackageManager`'s turn (C.1); the snapshot primitives are `behaviorMethodDictionary` and `behaviorSubclasses` (each reads a dictionary or an array and allocates a fresh copy): slice A11.1 makes each take the published object's reference once, before its first allocation, and read only it afterwards, with a parallel test — a writer installing and removing a method while readers snapshot, every snapshot internally consistent (every selector's method answers that selector, the size the count) |
+| 13 | collection in the baseline: pause against live heap and roots, roots that follow a peak, parallel copying only after M7 | ADR-011 ~2995–3007, D31 | slices P1.1, P1.2 → A11.2, E.4 (g); the parallel collector deferred past M7 unless the number asks |
+| 14 | the self-hosting boot: the fixpoint (D2), the immutable-temporaries rule implemented identically, the converter of ADR-012 §7 | ADR-009 phase 3 (~55, ~100), ADR-012 (~72, ~157) | slices B6.1–B6.3: the rule in both compilers, proven by the fixpoint (B.4); the converter of §7 is `manytalk convert`, built and Rust-hosted, and nothing in-image is asked (B.6); a self-hosted `build` is the owner's question 14 (B.3) |
+| 15 | `SystemChangeNotifier` subscriptions by the browser | ADR-014 §5 | slice E8.1, C.7 |
+| 16 | the `PackageManager` actor | ADR-014 §5 | slices C8.1, C8.2, C.1 |
+| 17 | the `local`/`dynamic`/`once` markers and `SharedCache` | ADR-014 amendment items 1–3, D19 | slices B7.1, B6.3, C8.1 (F.1, F.2) |
+| 18 | shared allocation for class-side objects only after a measurement | ADR-014 amendment item 4, §4.9.2 | slice P1.2 measures (F.4); adoption **deferred** unless a kernel use pays |
+| 19 | what hooks in where M7 installs a changed class (re-running class-side `initialize`, "the boot process's privilege") | ADR-014 implementation notes | C.3, C.8: in a new class or version before sealing, no published binding unsealed; the privilege read as the declaration path's allocation of the forms' facilities into region 0 (default a′, the owner's question 16), a hand-written `initialize` staying under ADR-011 E.3; an existing class is never unsealed |
+| 20 | M7's debug authority (stopping a process) | ADR-015 §5 | not shipped in 0.1: no tool reads another process's objects after stopping it, and the inspector answers `OwnershipError` (D.3); `server.cancelConnection` (slice E8.4, D.5) is a server control over the listener's own capabilities, not that authority |
+| 21 | describers listed in the staged-conformance statement | ADR-016 §4 | slice D7.1, A.2 |
+| 22 | an item sent to the baseline, the class growth accepted | ADR-017 ~1691 | the item is 7; the growth stays accepted (I) |
+| 23 | §34.4's transaction costs taken over by the baseline | ADR-019 D.9, D34 | slices P1.1, P1.3, E.1 |
+| 24 | `#[inline]` on the heap accessors against thin LTO, before either is adopted | ADR-019 Evidence, D34 | slice P1.2, E.4 (c) |
+| 25 | F-34.3-187 and the declaration route for an exception class | ADR-019 ~2772, ~3926; WS-D5's open ambiguity | slices A11.1, D7.2 (I) |
+| 26 | WS-D5's five open ambiguities | ADR-019, docs/conformance.md | four settled by M6; the fifth is 25 |
+| 27 | Q.2's scaling levers and WS-F4.3's bottlenecks | ADR-020 Q, D35 | slice A11.2 fixes three local bottlenecks (E.4 d); the structural levers **deferred** — no target for finer bodies (the owner's question 3) |
+| 28 | M4's quadratic footprint registration | ADR-020 Q.2, WS-F4.3 | slice A11.1, E.4 (e): a defect, fixed |
+| 29 | round 1's in-attempt access cost (+2–3 %) | ADR-020 "Round 1's costs" | slice P1.2, E.4 (c) |
+| 30 | the `SharedStorage` read row's sensitivity to the environment's size | RESULTS.md "Threats to validity", WS-F4.2 | the method (E.2): rows measured over several environment sizes |
+| 31 | `family_costs` as M6's part of the baseline | ADR-020 WS-F4.3 notes | E.5 |
+| 32 | F-34.3-194's broken reference | D35, D36 | recorded only (I); the owner's revision |
+| 33 | WS-A10.2's departures 1 and 7 | D36 | kept (I); a measurement recorded if `family_costs` shows departure 1 |
+| 34 | the browser editor: textarea vs vendored CodeMirror 5 | decision queue item 11 | D.4, the owner's question 1 (default: the textarea) |
+| 35 | the public repository's timing and the security contact | decision queue item 12 | G.7, the owner's question 7 |
+| 36 | `Smalltalk bootstrap` compiles the corpus with the in-image compiler (fixpoint); tools classify header edits through §28.6 | the roadmap's ManyTalk-native table, ADR-009 P7 | B.3–B.4 (the fixpoint, not the build), C.4–C.5 |
+| 37 | `CompilationError`'s generic message from `compilerEvaluate` | ADR-012 open questions | **already built**: ADR-012's merge note records `compilerEvaluate` signalling the compiler's message (`mt-interp/src/primitives/system.rs`); the open-questions list is stale — no action, ADR-012 amended (B.1) |
+| 38 | the 42 direct subclasses of `Object` beside the two roots (§1), found by the owner on f448f22; the owner decided their re-parenting is in 0.1 (2026-10-23) | spec §1, `Object`'s class comment | slice C8.0 with B7.1, A11.1 and D7.1 (F.7, Appendix A: the homes; the planner's refusal, `R-1-01`, the classifier, the conventions) |
+
+Thirty-eight items: 31 in a slice (some shared), 1 already built (37), 6 deferred with their
+reason — 3 (reissue, the owner's), 18's adoption (no use pays), 27's structural levers (no
+target), 13's parallel collector (D31's condition), 6's debugger (M10, the owner's) and 20's
+debug authority (M10) —; 14 is in a slice with its converter half already built; none dropped.
+
+## Consequences
+
+- ManyTalk 0.1 is a conforming implementation of the reference language with a statement of what
+  it leaves out; conformance is the stage-6 gate, and the release gate adds the fixpoint, the
+  statement, the browser checks, the baseline and the quickstart around it.
+- The corpus contains the compiler. The Rust compiler stays the stage-0 compiler and the oracle;
+  the two are proven equal by the fixpoint on every release, and at 0.1's release the browser's
+  save compiles in the image (B6.3; until then on the Rust twin `compilerCompile`). A difference
+  between them is a release defect, not a tolerated drift. `manytalk build` does not self-host
+  (the owner's question 14).
+- Code modification by tools has one writer. A method or class never reaches the image without the
+  epoch advancing and a change record published; a descriptor-changing edit never changes an
+  existing class; an old class, descriptor, domain and schema stay for their values and instances.
+- The §34.4 baseline is published with the machine, the method and the conditions; decisions that
+  were waiting on measurements are made by rules the owner can read, and the layouts they change
+  go through amendments.
+- Two layout changes: the runtime layout version 8 (the declarations record's pairs) and, by
+  rule, a format kind for ASCII-only byte values (ADR-001). Images rebuild; the image format stays
+  1.
+- The corpus has two roots again (§1): every class is under `IdentityObject` or `ValueObject`, the
+  boot planner, the run-time definition path and the classifier refuse a third, and the D27
+  self-capture warning reaches the web server's and the services' classes.
+- Browser edits are ephemeral unless the owner accepts `--sources-dir`; either way `corpus/` stays
+  the truth and `code.export` hands the text back.
+- M8, M9 and M10 stay open: no Level 0 hook is spent, the statement names what they bring, parcels
+  find the in-image compiler and the manager waiting, and the debugger finds the error-report
+  viewer and the cancellation of a connection as its first two pieces.
+
+## Evidence
+
+No spike precedes this record: no layout decision waits for a measurement before a slice starts
+(the registration fix is a defect with a complexity argument; the declarations record's shape is a
+vocabulary change). The costs it relies on are recorded: ADR-002's barrier budget (≤ 5 % in
+dispatch-bound code, measured 2.2–2.4 %; a 1 % miss rate costing +0.3–1 ns per access), ADR-018
+G.5's 10.2× and 0.60 µs per invocation, ADR-019 D.9's transaction costs (an empty transaction
+1.0 µs, a shared read 9–19 ns), ADR-020 Q's 7.95× and the member overhead of 1.5 to 4.1 µs,
+WS-K2's string indexing (0.2 µs at 21 characters, 4.6 µs at 16 384 before the in-place read),
+WS-F4.3's 3.5 s for 2 000 footprints, ADR-011's note on peak-following roots (4.5 µs per
+collection for the regions map after 60 000 futures, 250 µs for a million-slot actor table). E.4
+names the experiments; P1.2 reports them, P1.3 the baseline.
+
+## Amendments to earlier ADRs (for the integrator, with slice M7.0)
+
+- **ADR-001.** A format kind for ASCII-only byte values, set at completion only, if E.4 (b)'s rule
+  adopts it (A11.2); the tag space's reissue decided per the owner's question 10 (default: measured
+  in 0.1, built in M8). `objectId` observes the lazy ID (§2.5: observing reserves it).
+- **ADR-002.** The cache placement and the home-tag flag decided by E.4 (a)'s rules (P1.2); the
+  registration of ranges in O(log n) (A11.1); worker-local batches of subdivision records if E.4 (f)
+  adopts them (A11.2); `ownerOf` answers an owner's kind and pid, never a tag; the declaration path
+  allocates a run-time class's form facilities into region 0 (C.8, default a′; question 16).
+- **ADR-004.** The class-side forms `local`, `dynamic` and `once` as markers in declaration strings
+  with an optional `:= rule` (F.1), the standard form stated; `ClassDefinitionReader` as the
+  in-image header reader; `#exportDescriber` read and kept as data; the boot planner refuses a third
+  direct subclass of `Object` (F.7), the reader's default kind `Identity` unchanged.
+- **ADR-005.** Runtime layout version 8: the metaclass's declarations record holds `{ name. form }`
+  pairs; the compiled-code reflection primitives, `compilerCompile` and `compiledMethodAssemble`
+  over the eleven header slots of bytecode version 2; `manytalk version` prints the format versions.
+  The bytecode and image format versions are unchanged.
+- **ADR-006.** None: no Level 0 hook changes; the statement names Level 0 as disabled (hook 9's
+  effect categories are the native surface the statement lists).
+- **ADR-008.** The editing half built: the `code.*` operations and the `code.changed` event (D.1,
+  C.7), `<mt-inspector>` with `inspect.*` and `diag.owner` (D.3), `lifecycle.actors`,
+  `diag.workers`, `diag.collections`, `server.cancelConnection` (D.5, D.7); the editor a textarea
+  (the owner's question 1); no `<mt-debugger>` in 0.1; `--open` and, if accepted, `--sources-dir`
+  with `fileWrite` (D.6, G.4); the security model unchanged (D.8).
+- **ADR-009.** A departure, recorded: phase 3's "bootstrap compiles and installs packages itself" is
+  not how 0.1 builds its image — the in-image compiler is proven at the fixpoint and used by the
+  browser's save and the new-version workflow, while `manytalk build` keeps Rust lowering (B.3; the
+  owner's question 14 decides whether a self-hosted `build` joins 0.1); the ManyTalk-native table's
+  M7 row is read the same way; P7 by C.4–C.5; Decision 3's review items gain the two roots of
+  `Object` (F.7).
+- **ADR-011.** The structured-op lock is `PackageManager`'s turn (C.1); F-34.3-186's layout-change
+  leg appended (I); the collection baseline measured (E.4 g) and the peak-following roots fixed by
+  rule; the reflective snapshot primitives `behaviorMethodDictionary` and `behaviorSubclasses` read
+  one published version (A11.1, L.12); E.3 is unchanged in its rule, and the objects it admits
+  gain those the declaration path allocates into region 0 for a run-time class's forms (C.8) —
+  under alternative (a) of question 16 the rule itself would be amended instead.
+- **ADR-012.** The fixpoint covers the assign-once rule in both compilers (B.4), as §2 and §8 ask;
+  the `#classic` policy implemented in the image; the converter stays `manytalk convert` (B.6); the
+  open-questions item on `CompilationError`'s message is closed — the merge note built it.
+- **ADR-013.** `Recompiler`'s `parallelCollect:` takes no plan: nothing but immutable bindings and
+  values crosses (B.5); the boundary-capture warning of slice A13 reaches the classes F.7 re-parents
+  under `IdentityObject`, whose receiver kind `of_chain` answered `Unknown` before.
+- **ADR-014.** The D19 amendment built as F.1–F.2 with the standard forms and the desugaring, `once`
+  as the `WriteOnce` facility realising ADR-019 K.1's rules, the declarations record's new shape (`{
+  name. form }` pairs); `PackageManager` built (C.1); the implementation note's "boot process's
+  privilege" is read as the unsealed window before `classSeal` and the declaration path's
+  allocation of the forms' facilities into region 0, not as privileged execution of `initialize`
+  (C.8; question 16); an existing class is never unsealed; the amendment's status becomes
+  Accepted as built at M7's close.
+- **ADR-015.** §5's debug authority (item 4) is not shipped in 0.1: no tool reads another process's
+  objects after stopping it, the inspector answers `OwnershipError`, and `server.cancelConnection`
+  is a server control (D.5); §5.1 holds for the ASCII mark (set at completion only).
+- **ADR-016.** Describers listed in the statement as an extension outside the baseline (A.2);
+  `#exportDescriber` read as data.
+- **ADR-017.** `SystemChange`'s new kinds (C.7); `PackageManager` the third service actor; the
+  string indexing decided by E.4 (b).
+- **ADR-018.** F.7 built in `Recompiler` (B.5); G.3's open question 6 decided per the owner's
+  question 10; a callback's unhandled error reported to the Transcript under `serve` (D.5); A9.6's
+  remedy decided by E.4 (f).
+- **ADR-019.** D.9 taken over by the baseline (E.1); K.1's rules realised by the `WriteOnce`
+  facility (its untracked bound read deferred as an optimisation) and K.2 built (F.1, F.2); the
+  inlining question decided by E.4 (c).
+- **ADR-020.** Q.2's levers' disposition (E.4 d); `family_costs` part of the baseline (E.5);
+  WS-A10.2's departures kept (I).
+
+## Open questions (defaults apply until the owner decides)
+
+The owner's:
+
+1. **The editor** (D.4; decision queue item 11): the textarea (default, recommended) or a vendored
+   single-file CodeMirror 5 — the first third-party file in `web/` and the image.
+2. **The debugger's place** (D.5): none, the **error-report viewer** (default, recommended: the
+   logical stack with an evaluation's failure, callbacks' unhandled reports in the Transcript under
+   `serve`, the cancellation of a connection's evaluation), or a minimal debugger (M10's edit and
+   restart pulled forward: not recommended for 0.1).
+3. **§34.4 targets or a baseline only** (E.3): default and recommendation, a baseline with the two
+   ratified numbers as regression checks and no new target; a target for finer closed-child bodies
+   would bring Q.2's structural levers into 0.1 (E.4 d).
+4. **The markers' syntax** (F.1): the form word before the name inside the declaration string with
+   an optional `:= rule` (default, recommended: it is `var`'s place and the classic definition
+   string's), or a separate header key (`#classVarForms : { #Cache : #local }`), which keeps the
+   strings plain names; and, for `once`, the `WriteOnce` facility (F.1, default) against the
+   runtime-realised binding of ADR-019 K.1, whose untracked bound read costs a runtime change.
+5. **The release profile** (E.4 c, G.3): decided by the rule — `#[inline]` first, thin LTO only
+   when it recovers less than half of the gain and the build time allows —; the owner confirms a
+   thin-LTO profile should the rule choose it.
+6. **What 0.1 defers, and the size** (A.4, K): M7 is L with the deferrals listed; the owner may cut
+   further — the candidates in order of least loss: `diag.workers`/`lifecycle.actors` (D.7) to a
+   0.1.x, the inspector's `inspect.elements` paging, the `--cancel` leg; the forms (F.1) are D19's
+   "with the main corpus work" and the in-image compiler is D2's, so neither is a candidate.
+7. **The public repository's timing and the security contact** (G.7; decision queue item 12):
+   default, public with the `v0.1.0` tag and the owner's address in `SECURITY.md` then.
+8. **The version and its name** (G.2): `0.1.0`, "ManyTalk 0.1" (default); `manytalk --version`
+   printing the format versions beside it.
+9. **`--sources-dir` and `--open`** (D.6, G.4): default, `--open` built (off by default) and
+   `--sources-dir` **not** built — browser edits ephemeral, `code.export` for the text —;
+   recommendation: build `--sources-dir` as the opt-in grant of one directory, the only way the
+   editing half completes the development loop.
+10. **Reissuing retired tags in 0.1** (E.4 h; ADR-018's open question 6): default and
+    recommendation, measure the budget's horizon and publish it as a known limit, build the census
+    and the reissue in M8; alternatively a round-2 slice of WS-A11 (size M) in 0.1.
+11. **`docs/history.md`** (H): the README's link has no target in the repository; the owner adds
+    the document or the line goes before 0.1 (the link check fails until then).
+12. **A new version of a class with subclasses** (C.5): refused in 0.1 (default, recommended); the
+    recursive workflow is M10's.
+13. **`Compiler evaluate:` on the in-image compiler** (B.1): default no — the Rust path stays for
+    doits, the in-image compiler compiles methods, and the fixpoint proves them equal; switching is
+    one method body later.
+14. **A self-hosted `manytalk build`** (B.3; ADR-009 phase 3 as written, the roadmap's
+    ManyTalk-native M7 row): default and recommendation, the fixpoint only in 0.1 — the in-image
+    compiler proven on every release and used by the browser —, a `build --self-hosted` that
+    recompiles and reinstalls the corpus before saving deferred (a round-2 slice of WS-B6, size S,
+    if the owner wants ADR-009's wording kept).
+15. **Signing and notarisation of the archive** (G.1): default, an unsigned archive with the
+    Gatekeeper note in the README; signing with the owner's Apple ID if they want it, which no
+    gate can test.
+16. **A run-time class's class-side allocations** (C.8, F.1; ADR-011 E.3, ADR-014's note): default
+    and recommendation (a′), the declaration path allocates the forms' facilities into region 0
+    and a hand-written `initialize` stays under E.3 — shareable data only at run time, the
+    asymmetry with boot stated; alternatives (a) the manager's turn running `initialize` with the
+    boot process's allocation privilege (symmetric, but application code runs privileged), or (b)
+    the forms refused on classes defined in the image in 0.1.
+
+The homes of Appendix A are C8.0's defaults: the owner adjusts individual homes in the table (the
+re-parenting itself is decided, 2026-10-23), and a value refactor that runs long falls back to
+`IdentityObject` for 0.1 with the value home noted.
+
+Stream defaults, standing unless a slice's measurement or test says otherwise: the operation and
+event names and shapes of D.1 and D.3, the error tags, the `CodeChange` and `Classification`
+values, the staleness check's `epoch` argument, the inspected-objects table's bound (64) and
+`inspect.elements`' page (256), `StagedConformance current`'s, `collections`' and
+`tagBudget`'s fields, the bench names and sections, the fixpoint's budgets (60 s), the quickstart
+script's limits, E.4's rules' thresholds, the first-chunk sizes tried (32, 64), the
+`missing-class-comment` check's wording. Corpus choices, marked where they appear and open to the
+owner's taste without changing the design: `Kernel-Compiler`'s class names, `MethodCompiler
+compile:in:`, `Recompiler`, `PackageManager apply:` and the `CodeChange` names, `SharedCache`'s
+protocol, `Object >> objectId`, `Object >> become:`'s refusal, the `SystemChange` kinds, the
+`R-21.1-nn` identifiers (hand-selected rows, as every `R-` row is).
+
+## Appendix A: the homes of the 42 direct subclasses of `Object` (F.7)
+
+Verified on f448f22. *Move*: **header** — a header change only (`#superclass : #IdentityObject`,
+or `#superclass : #ValueObject, #kind : #abstract` for a class-side-only class with a pure
+protocol); **value** — a refactor into a value class (fields, factories over `basicNew` and
+`complete`, callers, tests). *Debatable* homes are marked; the owner adjusts them here.
+
+| Class | Package | New home | Reason | Move |
+|---|---|---|---|---|
+| `Base64` | Web-Server | `ValueObject`, abstract | class-side only; a pure encoder (RFC 4648) | header |
+| `ByteWriter` | Web-Server | `IdentityObject` | a growable byte accumulator, mutated as it is written | header |
+| `ConnectionTask` | Web-Server | `IdentityObject` | the body of a connection's task: socket, handler, state | header |
+| `EchoSession` | Web-Server | `IdentityObject` | a test session recording what it received | header |
+| `Hex` | Web-Server | `ValueObject`, abstract | class-side only; a pure hex encoder | header |
+| `HttpRequest` | Web-Server | `IdentityObject` (value home later) | a parsed request whose `headers` is an owned `Dictionary` and whose body is added after the head; a value needs value headers and one-step construction (refactor M, not for 0.1) | header — *debatable* |
+| `HttpRequestHandler` | Web-Server | `IdentityObject` (value home later) | an immutable configuration (token, assets directory, session class) whose protocol is socket I/O; as a value it would be shareable across connection tasks | header — *debatable* |
+| `HttpResponse` | Web-Server | `IdentityObject` | built header by header, then serialised: a builder | header |
+| `HttpServer` | Web-Server | `IdentityObject` | the listener actor's behaviour: connections, running state | header |
+| `Json` | Web-Server | `IdentityObject` | a reader with a cursor (`text`, `position`); the class-side `parse:` and `render:` stay pure façades | header |
+| `MemorySocket` | Web-Server | `IdentityObject` | an in-memory socket recording its writes | header |
+| `NetListener` | Web-Server | `IdentityObject` | a listening socket handle | header |
+| `NetSocket` | Web-Server | `IdentityObject` | a connection with its read buffer | header |
+| `ServerConnection` | Web-Server | `IdentityObject` | the server's table record holding an owner-bound task observation and a cancellation capability | header |
+| `SessionToken` | Web-Server | `ValueObject`, `#kind : #value`, `#fields : [ #text ]` | an immutable secret compared by content; built with `basicNew` and `setText:` today, no `=` or `hash` of its own; `matches:` (constant time) and `printOn:` (never the text) stay ordinary methods; `complete` ends `withText:` | value (S) — *debatable*: identity if the slice runs long |
+| `Sha1` | Web-Server | `IdentityObject` | a hasher with five mutable words of state | header |
+| `SystemClock` | Web-Server | `IdentityObject` | class-side only; external effects (§30.1) — either home preserves behaviour, identity keeps "under `ValueObject`" meaning pure | header — *debatable* |
+| `SystemEntropy` | Web-Server | `IdentityObject` | class-side only; external entropy (§30.4) | header — *debatable* |
+| `SystemFile` | Web-Server | `IdentityObject` | class-side only; file reads (§30.1) | header — *debatable* |
+| `WebSocketConnection` | Web-Server | `IdentityObject` | a socket with its open state | header |
+| `WebSocketFrame` | Web-Server | `ValueObject`, `#kind : #value`, `#fields : [ #fin, #opcode, #payload, #maskingKey ]` | a parsed frame: four value fields (Boolean, Integer, ByteArray, ByteArray or nil), built with `basicNew` and one setter, no `=` or `hash`; reference-free, so it crosses boundaries as data; callers `WebSocketConnection`, `RecordingConnection`, `TestCase`, `WebSocketFrameTest`, `WebSocketConnectionTest`, `HttpServerTest` | value (S–M) — *debatable*: identity if the slice runs long |
+| `WebText` | Web-Server | `ValueObject`, abstract | class-side only; pure String helpers | header |
+| `RecordingConnection` | Web-Tools | `IdentityObject` | a test double recording the texts sent | header |
+| `ToolSession` | Web-Tools | `IdentityObject` | a browser tab's session: connection, queues, kept regions | header |
+| `ToolSessionActorFixture` | Web-Tools | `IdentityObject` | an actor behaviour logging into a `SharedReference` | header |
+| `WebTools` | Web-Tools | `IdentityObject` | class-side only; spawns the listener (an effect) | header — *debatable* |
+| `WebAssets` | Web-Assets | `ValueObject`, abstract | class-side only (generated); answers `ByteArray` values, pure | header, in `web/embed.py`'s template |
+| `ServiceSubscribers` | System | `IdentityObject` | a mutable subscriber list owned by a service's turns | header |
+| `SystemChangeNotifier` | System | `IdentityObject` | a service actor's behaviour | header |
+| `TranscriptService` | System | `IdentityObject` | a service actor's behaviour | header |
+| `ServiceSubscriberFixture` | Kernel-Tests | `IdentityObject` | an actor behaviour with a log | header |
+| `StructuredTestFixture` | Kernel-Tests | `IdentityObject` | class-side only; a boot-time `DynamicBinding` constant, a fixture | header — *debatable* |
+| `SystemChangeFixture` | Kernel-Tests | `IdentityObject` | a class whose method dictionary a test changes | header |
+| `TransactionalBoxFixture` | Kernel-Tests | `IdentityObject` | a mutable box read and written by bytecodes | header |
+| `TransactionCodeChangeFixture` | Kernel-Tests | `IdentityObject` | class-side only; code modification and a `var` class variable | header |
+| `ExampleCardGateway` | Examples-ProgrammingModel | `ValueObject`, abstract | class-side only; "pure computation" by its own comment | header |
+| `ExampleFault` | Examples-ProgrammingModel | `ValueObject`, abstract | class-side only; classifies a block's refusal, no state of its own (the block's effects are the block's) | header — *debatable* |
+| `ExampleImporter` | Examples-ProgrammingModel | `IdentityObject` | class-side only; mutates the owned table it is given | header — *debatable* |
+| `ExampleStockroom` | Examples-ProgrammingModel | `IdentityObject` | class-side only; mutates the bins it is given | header — *debatable* |
+| `TreeBuilder` | Examples-ProgrammingModel | `IdentityObject` | class-side only; allocates nodes into regions (the §4.22.11 pattern) | header |
+| `ConformanceTreeBuilder` | Conformance-Allocation | `IdentityObject` | class-side only; allocates under leases | header |
+| `ConformanceMixedVersionProbe` | Conformance-ClosedChildren | `IdentityObject` | class-side only; runs writer tasks and transactions | header |
+
+Totals: 34 under `IdentityObject` and 6 under `ValueObject` as abstract classes by a header change,
+2 under `ValueObject` as value classes by a refactor; 12 homes debatable; 4 value homes noted for
+after 0.1 (`HttpRequest`, `HttpRequestHandler`, `HttpResponse`, `Json`).

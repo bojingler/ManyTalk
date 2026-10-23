@@ -56,7 +56,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | M | planned |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | M (ADR-021 proposes L) | design round (ADR-021, Proposed) |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1196,6 +1196,56 @@ the pass trace's clock read at every unscripted checkpoint, the verdict filter's
 mostly empty first chunks, window 0's cross-worker hand-offs —, and M4's quadratic footprint
 registration (`RegionControl >> registerRangeOf:from:length:`, 3.5 s for 2 000 footprints).
 
+Progress (2026-10-23): started with a design round. ADR-021 (Proposed; defaults apply until the
+owner decides its sixteen questions) fixes what ManyTalk 0.1 contains and leaves out, and settles
+every hand-over of the earlier records (its section L: 38 items, 31 in a slice, 1 already built, 6
+deferred with their reason), the last one the owner's finding of 2026-10-23 that 42 corpus classes
+are direct subclasses of `Object` beside §1's two roots: slice C8.0 re-parents them (Appendix A
+gives each class's home, two of them value classes), the boot planner, the run-time class definition
+and the classifier refuse a third root, and the row `R-1-01` keeps it. What 0.1 is: the reference
+language — stages 1 to 6 under both executors, Level 0 disabled (§21.1) — with a staged-conformance
+statement in `docs/conformance.md`, in `README.md` and in the image (`StagedConformance current`)
+that names every facility left out (Level 0, replay, public `become:`, unrestricted native
+integration, describers, persisted non-quiescent images, parcels, a debugger, other platforms), each
+rejected before effect with a test (`Conformance-Statement`, rows R-21.1-01 to -08); the 11 rows of
+stages 7 to 9 stay `missing`. The in-image compiler (`Kernel-Compiler`, mirroring `mt-syntax`,
+`mt-compiler` and `mt-bytecode`) reaches the bootstrap fixpoint as `manytalk verify --fixpoint`:
+every method recompiled in the image — the methods of a package as the callbacks of one plain
+`parallelCollect:` (ADR-018 F.7) — and compared slot by slot with the installed one (header,
+bytecodes, temps, literals, manifests, pragmas), the headers round tripping through the in-image
+Tonel header reader; the Rust compiler stays the boot's phase 1 (a self-hosted build is the owner's
+question 14) and assembles nothing the Rust verifier has not accepted. Code modification by tools
+has one writer, the `PackageManager` actor (ADR-014 §5), whose turn is ADR-011's structured-op lock:
+method saves through `addSelector:withMethod:` (the epoch, `SystemChangeNotifier`), class definition
+at run time through new primitives (`classDefine`, `classSeal`, `classUpdate`), the §28.6.1
+classifier over the header's properties, and the new-version workflow — a fresh class, descriptor
+and domain, the name rebound, the old class retired and its values untouched (§28.6.2, §28.6.6,
+§1.10). The web tools complete: the browser's editing half over the rest of `code.*` with
+`code.changed` events, an object inspector (`inspect.*`: class, fields, definitive hash, the numeric
+ID on request, the descriptor version; `diag.owner`), `lifecycle.actors`, `diag.workers`,
+`diag.collections`, the cancellation of a connection's evaluation as a server control (0.1 ships no
+debug authority), an error-report viewer instead of a debugger, a textarea editor, three new
+browser-check legs; `manytalk serve --open`, and `--sources-dir` as the owner's question. The §34.4
+baseline measures every category with `tx_costs`, `tm_costs`, `commit_clock`, `family_costs` and the
+new `sched_costs` and `gc_costs`, under the method of `RESULTS.md`, and decides by rules the
+barrier's cache placement and home-tag flag (ADR-002), constant-time ASCII string indexing (D18),
+`#[inline]` against thin LTO and the release profile (D34), fresh subdivisions without the global
+write lock (A9.6), the peak-following collection roots (D31), three of WS-F4.3's local bottlenecks;
+the quadratic footprint registration is fixed as a defect; the tag budget's horizon is measured and
+the reissue of retired tags deferred by default (the owner's). The class-side forms `local`,
+`dynamic` and `once` land as markers desugaring to constants holding `ProcessLocal`,
+`DynamicBinding` and a `WriteOnce` facility realising ADR-019 K.1 (runtime layout version 8: the
+declarations record's pairs), with `SharedCache` (K.2). Packaging: `manytalk` 0.1.0,
+`kernel.mtimage` and `corpus/` for macOS arm64, the README quickstart executed by
+`scripts/quickstart-check.sh` on a fresh clone, CHANGELOG 0.1.0, and `scripts/release-gate.sh` as
+M7's exit around the stage-6 gate (the fixpoint, the statement, the browser checks, the baseline
+present, the quickstart). Streams: slice M7.0 (the vocabulary, layout version 8), then round 1 —
+WS-B6 (the in-image compiler), WS-B7 (the forms' compiler side), WS-A11 (the runtime's primitives
+and fixes), WS-C8 (`PackageManager`, `SharedCache`, comments), WS-E8 (the editing browser), WS-P1
+(the baseline), WS-D7 (the statement and the gates), WS-H1 (the documents and the release) —, round
+2 (the fixpoint complete, the classifier and new versions, the inspector, the experiments decided),
+and round 3, the release gate over 1000 seeds on the release candidate and the tag `v0.1.0`.
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: speculative pure prefetch with
@@ -1250,8 +1300,10 @@ parcel — `docs/compatibility-plan.md` is the running list.
    VisualWorks flavour for packaging and parcels — decided 2026-10-18 (ADR-004 accepted).
 10. Rust dependency policy: std-only in the runtime crates — decided 2026-10-18 (ADR-007
     accepted).
-11. Browser editor: textarea first (default) vs vendored CodeMirror 5.
+11. Browser editor: textarea first (default) vs vendored CodeMirror 5. ADR-021 D.4 proposes the
+    textarea for 0.1 (Proposed, its open question 1).
 12. License: MIT (decided 2026-10-17; LICENSE confirmed by the owner). Repository: private on GitHub
     (2026-10-17); the timing of going public is open, and the security contact in `SECURITY.md` is
-    deferred until the repository becomes public.
+    deferred until the repository becomes public. ADR-021 G.7 proposes going public with the
+    `v0.1.0` tag and naming the contact in `SECURITY.md` then (Proposed, its open question 7).
 13. Quiescent-only image saves through stage 6 — decided 2026-10-18 (ADR-005 accepted).
