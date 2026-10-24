@@ -53,10 +53,11 @@ ClassDefinitionTest >> compile: aString in: aBehavior [
 { #category : #tests }
 ClassDefinitionTest >> testAnIdentityClassIsDefinedInitialisedSealedAndBoundLast [
 	"C.3's sequence: the class answered unbound and unsealed, stores into its bindings, the seal,
-	the publication last; visible to Smalltalk allClasses only then."
-	| name class instance before |
+	the publication last; visible to Smalltalk allClasses only then. Smalltalk allClasses is
+	walked once on each side of the publication: a walk allocates for every class of the image,
+	which a GC-stress run of a debug build pays for at every 17th allocation."
+	| name class instance unbound bound |
 	name := self freshName: 'A11Identity'.
-	before := Smalltalk allClasses size.
 	class := self defineIdentityClassNamed: name.
 	self assert: class isClass.
 	self assert: name equals: class name.
@@ -68,8 +69,8 @@ ClassDefinitionTest >> testAnIdentityClassIsDefinedInitialisedSealedAndBoundLast
 	self deny: (RuntimeDiagnostics isSealed: class).
 	self deny: (Smalltalk includesKey: name).
 	self deny: (IdentityObject subclasses includes: class).
-	self deny: (Smalltalk allClasses includes: class).
-	self assert: before equals: Smalltalk allClasses size.
+	unbound := Smalltalk allClasses.
+	self deny: (unbound includes: class).
 	"The class-side initialize's stores: a compiled store in the class's scope reaches the
 	unsealed binding."
 	class classVarNamed: 'Limit' put: 10.
@@ -85,8 +86,9 @@ ClassDefinitionTest >> testAnIdentityClassIsDefinedInitialisedSealedAndBoundLast
 	self assert: (RuntimeDiagnostics isSealed: name).
 	self assert: (IdentityObject subclasses includes: class).
 	self assert: (IdentityObject class subclasses includes: class class).
-	self assert: (Smalltalk allClasses includes: class).
-	self assert: before + 1 equals: Smalltalk allClasses size.
+	bound := Smalltalk allClasses.
+	self assert: (bound includes: class).
+	self assert: unbound size + 1 equals: bound size.
 	"Instances and methods, as of any class."
 	instance := class new.
 	self assert: instance class == class.
