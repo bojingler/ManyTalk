@@ -1,17 +1,88 @@
-"I will be the façade of the in-image compiler (ADR-021 B.1, B.2), the mirror of mt_compiler's
-entry points: compile: aString in: aBehavior — parse (Parser), apply the policy (PolicyRules),
-analyse (ScopeAnalyser, BindingRules), generate (CodeGenerator, ManifestBuilder), verify
-(BytecodeVerifier) and assemble (MethodModel privateAssembleIn:, the primitive
-compiledMethodAssemble) into a verified CompiledMethod that nothing installs (Behavior >>
-addSelector:withMethod: installs, §28.3); modelFor: aString in: aBehavior policy: aSymbol — the
-MethodModel without any effect, under the package's #temporaries policy, what the fixpoint compares
-(B.4); warningsFor:in: — BoundaryRules' warnings. A CompileError of the front end or the back end
-becomes a CompilationError with its line:column: message, the class Compiler compile:in:classified:
-signals today. A skeleton in slice WS-B6.1; slice WS-B6.2 builds me, slice WS-B6.3 switches Compiler
-compile:in:classified: to me once the fixpoint holds (D37 question 13: Compiler evaluate: stays on
-the Rust path)."
+"I am the façade of the in-image compiler (ADR-021 B.1, B.2), the mirror of mt_compiler's entry
+points. modelFor: aString in: aBehavior policy: aSymbol parses the method source (Parser), resolves
+its names in the class context (ScopeAnalyser), analyses its temporaries (BindingRules), generates the
+code with its manifests (CodeGenerator, ManifestBuilder) under the temporaries policy #immutable or
+#classic, verifies it (BytecodeVerifier) and answers the MethodModel — a value, without any effect
+on the image: what the bootstrap fixpoint compares with the installed method (Recompiler, B.4).
+modelFor:in: takes the policy of the class's package (ScopeAnalyser temporariesPolicyOf:, #immutable
+until WS-B7.1's records). compile: aString in: aBehavior classified: aSymbol assembles the model into
+a verified CompiledMethod through compiledMethodAssemble (MethodModel privateAssembleIn:source:
+category:, the Rust verifier re-verifying, B.2) with the source and the category, installed
+nowhere — Behavior >> addSelector:withMethod: installs (§28.3). warningsFor:in: answers
+BoundaryRules' warnings as `line:column: message` Strings over the image's declared boundary
+operations. doitModelFor:in:policy: compiles a doit as the Rust compile_doit does (a #DoIt method
+answering its last statement), for the golden tests; doits themselves stay on the Rust path (D37,
+question 13).
+
+Errors: modelFor: signals the front end's and the back end's CompileErrors as they are (ParseError,
+PolicyError, and the generator's #undeclaredVariable, #duplicateVariable, #invalidPragma, #limit,
+#unsupportedLiteral and #verifier), each with its line:column: problem; compile:in:classified:
+translates them into the CompilationError the class Compiler signals today, keeping the text, and
+lets the assembly's CompilationError (an undeclared binding, the verifier of record) and its
+TransactionEffectError (code modification inside a transaction) through. Built by slice WS-B6.2;
+slice WS-B6.3 switches Compiler compile:in:classified: to me once the whole-corpus fixpoint holds."
 Class {
 	#name : #MethodCompiler,
 	#superclass : #IdentityObject,
 	#category : 'Kernel-Compiler'
 }
+
+{ #category : #compiling }
+MethodCompiler class >> nodeAndModelFor: aString in: aBehavior policy: aSymbol [
+	"{ the MethodNode. the MethodModel } of a method source in the scope of aBehavior under the
+	temporaries policy; CompileErrors as the compiler reports them."
+	| node |
+	node := Parser parseMethod: aString.
+	^ Array with: node with: (CodeGenerator compile: node in: aBehavior policy: aSymbol)
+]
+
+{ #category : #compiling }
+MethodCompiler class >> modelFor: aString in: aBehavior policy: aSymbol [
+	"The MethodModel of a method source in the scope of aBehavior (a class or a metaclass) under
+	the temporaries policy #immutable or #classic — parsed, analysed, generated and verified in the
+	image, with no effect on it (mt_compiler::compile_method_source_with)."
+	^ (self nodeAndModelFor: aString in: aBehavior policy: aSymbol) at: 2
+]
+
+{ #category : #compiling }
+MethodCompiler class >> modelFor: aString in: aBehavior [
+	"The model under the policy of aBehavior's package (ADR-012 §6)."
+	^ self modelFor: aString in: aBehavior policy: (ScopeAnalyser temporariesPolicyOf: aBehavior)
+]
+
+{ #category : #compiling }
+MethodCompiler class >> doitModelFor: aString in: aBehavior policy: aSymbol [
+	"The MethodModel (selector #DoIt) of an expression sequence compiled in the scope of
+	aBehavior, answering the value of its last statement (mt_compiler::compile_doit_source_with)."
+	^ CodeGenerator compileDoIt: (Parser parseDoIt: aString) in: aBehavior policy: aSymbol
+]
+
+{ #category : #compiling }
+MethodCompiler class >> compile: aString in: aBehavior classified: aSymbolOrNil [
+	"A verified CompiledMethod of aBehavior compiled from aString in the image and assembled
+	through compiledMethodAssemble (ADR-021 B.2) with aString as its source and aSymbolOrNil as its
+	category, installed nowhere. Syntax, scope and policy errors signal CompilationError with the
+	compiler's line:column: message; code modification, refused inside a transaction."
+	| model |
+	model := [ self modelFor: aString in: aBehavior ] on: CompileError do: [ :error |
+		^ CompilationError signal: error messageText ].
+	^ model privateAssembleIn: aBehavior source: aString category: aSymbolOrNil
+]
+
+{ #category : #compiling }
+MethodCompiler class >> compile: aString in: aBehavior [
+	"compile:in:classified: with no category (nil)."
+	^ self compile: aString in: aBehavior classified: nil
+]
+
+{ #category : #checking }
+MethodCompiler class >> warningsFor: aString in: aBehavior [
+	"The boundary-capture warnings of the method aString compiled in the scope of aBehavior, as
+	Strings `line:column: message` (BoundaryRules over the image's declared operations); empty
+	when there are none or the source does not compile."
+	| policy nodeAndModel |
+	policy := ScopeAnalyser temporariesPolicyOf: aBehavior.
+	nodeAndModel := [ self nodeAndModelFor: aString in: aBehavior policy: policy ] on: CompileError do: [ :error | ^ #() ].
+	^ (BoundaryRules warningsOf: (nodeAndModel at: 1) model: (nodeAndModel at: 2) scope: (ScopeAnalyser for: aBehavior) table: BoundaryRules tableFromImage)
+		collect: [ :each | each textIn: aString ]
+]

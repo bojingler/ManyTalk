@@ -59,10 +59,17 @@ PragmaModel >> printOn: aStream [
 { #category : #printing }
 PragmaModel >> keywordParts [
 	"The selector split after every colon (at:put: -> at: put:), an Array of Strings."
+	^ self class keywordPartsOf: selector
+]
+
+{ #category : #printing }
+PragmaModel class >> keywordPartsOf: aSelector [
+	"A selector (a Symbol or String) split after every colon, as Rust's split_inclusive(':')
+	splits it: at:put: -> #('at:' 'put:'), foo -> #('foo'), + -> #('+')."
 	| parts builder |
 	parts := OrderedCollection new.
 	builder := StringBuilder new.
-	selector asString do: [ :each |
+	aSelector asString do: [ :each |
 		builder nextPut: each.
 		each = $: ifTrue: [ parts add: builder contents. builder reset ] ].
 	builder size > 0 ifTrue: [ parts add: builder contents ].

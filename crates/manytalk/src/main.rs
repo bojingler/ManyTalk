@@ -32,6 +32,7 @@
 mod build;
 mod cli;
 mod convert;
+mod fixpoint;
 mod host;
 mod lint;
 mod packages;

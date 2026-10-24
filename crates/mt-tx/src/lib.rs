@@ -239,12 +239,13 @@ mod tests {
         // ADR-021 (slice M7.0): seventeen rows join the kernel table in their categories' classes
         // — `compilerCompile` built, and the placeholders of B.2, C.3, D.3, E.1 and E.4 (h):
         // seven reflective modifications (forbidden), seven immutable reads (transactional) and
-        // three diagnostics.
+        // three diagnostics; slice WS-B6.2 built B.2's six in their classes and added
+        // `primitiveEffect`, pure (transactional).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 244);
+        assert_eq!(entries.len(), 245);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -254,7 +255,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 24),
                 ("forbidden", 73),
-                ("transactional", 147),
+                ("transactional", 148),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries

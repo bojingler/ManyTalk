@@ -1,0 +1,1161 @@
+//! The compiled-code reflection of ADR-021 B.2 (slice WS-B6.2): the conversions between the
+//! heap's `CompiledMethod` and `CompiledBlock` objects, the in-image compiler's `MethodModel`
+//! values (`corpus/Kernel-Compiler`) and `mt_bytecode`'s model.
+//!
+//! Two directions, both pure reads of the heap:
+//!
+//! - **Heap → model** ([`method_from_heap`], [`block_from_heap`]): an installed method read back
+//!   into a [`CompiledMethod`], the inverse of `mt-boot`'s lowering, for `methodDisassemble` (the
+//!   Rust disassembler's text of a method of the image). The heap keeps no literal texts, so a
+//!   numeric literal's text is its value (`255`, never `16rFF`), and a literal frame entry is a
+//!   binding when a `pushGlobal`, `storeGlobal` or `popStoreGlobal` names its index — the
+//!   compiler emits no unreferenced literal — resolved to `Literal::Global` through the globals
+//!   table and to `Literal::ClassVariable` through the declaring class's `CLASS_VARIABLES`.
+//! - **Model → `mt_bytecode`** ([`method_from_model`]): a `MethodModel` value — selector, class
+//!   name, header counts, `TempDecl`s, the literal frame with `BindingReference`s and nested
+//!   `BlockModel`s, the bytecodes, the `PrimitiveModel` and `PragmaModel`s, the source span — as
+//!   the [`CompiledMethod`] the Rust compiler would have produced, for `compiledMethodAssemble`,
+//!   which verifies it with `mt_bytecode::verify_method` and lowers it through the host. The
+//!   model and everything it holds are values (completed, `Tag::VALUE`) or immediates: the walk
+//!   refuses anything else before it reads a slot, so no authority question arises (§4.1: a
+//!   value is readable by every execution).
+//!
+//! Neither direction exposes an address (§31): the texts carry names and values only.
+
+use std::collections::BTreeSet;
+
+use mt_bytecode::layout::{block, method};
+use mt_bytecode::{
+    CaptureEntry, CaptureKind, CaptureManifest, CompiledBlock, CompiledMethod, EffectCategory,
+    HomeDescriptor, Instruction, Literal, PragmaDecl, PrimitiveDecl, SourceSpan, TempDecl,
+    TempKind,
+};
+use mt_core::layout::{class_object, global_binding, special_objects, well_known_classes};
+use mt_core::{Format, Oop, Tag};
+use mt_heap::Heap;
+
+use crate::placeholders::{
+    capture_manifest_object, manifest_entry, pragma_object, primitive_declaration,
+};
+use crate::runtime::{rt_bytes, rt_int, rt_slot};
+use crate::{Interpreter, VmError};
+
+/// A conversion's failure, worded for a `CompilationError`.
+pub type Converted<T> = Result<T, String>;
+
+fn layout(e: VmError) -> String {
+    format!("unexpected compiled-code layout: {e}")
+}
+
+fn slot(heap: &Heap, oop: Oop, index: usize) -> Converted<Oop> {
+    rt_slot(heap, oop, index).map_err(layout)
+}
+
+fn int(heap: &Heap, oop: Oop, index: usize) -> Converted<i64> {
+    rt_int(heap, oop, index).map_err(layout)
+}
+
+fn u16_of(value: i64, what: &str) -> Converted<u16> {
+    u16::try_from(value).map_err(|_| format!("{what} {value} does not fit a 16-bit operand"))
+}
+
+fn is_nil(interp: &Interpreter, oop: Oop) -> bool {
+    oop.is_null() || oop == interp.nil
+}
+
+/// The text of a Symbol or String.
+fn text(interp: &Interpreter, heap: &Heap, oop: Oop, what: &str) -> Converted<String> {
+    if !(interp.is_instance_of_well_known(heap, oop, well_known_classes::SYMBOL)
+        || interp.is_instance_of_well_known(heap, oop, well_known_classes::STRING))
+    {
+        return Err(format!("{what} is not a Symbol"));
+    }
+    Ok(String::from_utf8_lossy(rt_bytes(heap, oop).map_err(layout)?).into_owned())
+}
+
+/// The elements of a pointer object.
+fn elements(heap: &Heap, oop: Oop, what: &str) -> Converted<Vec<Oop>> {
+    if !oop.is_reference() || !heap.format(oop).holds_oops() {
+        return Err(format!("{what} is not an Array"));
+    }
+    Ok((0..heap.len(oop)).map(|i| heap.slot(oop, i)).collect())
+}
+
+/// `Foo` or `Foo class`: the method class name of a class or metaclass object.
+pub(crate) fn behavior_name(interp: &Interpreter, heap: &Heap, class: Oop) -> Converted<String> {
+    if !class.is_reference() || heap.len(class) < class_object::SLOT_COUNT {
+        return Err("the scope is not a class or metaclass object".to_string());
+    }
+    let name = slot(heap, class, class_object::NAME)?;
+    if !is_nil(interp, name) {
+        return text(interp, heap, name, "the class name");
+    }
+    let this_class = slot(heap, class, class_object::THIS_CLASS)?;
+    if is_nil(interp, this_class) {
+        return Err("the scope is neither a class nor a metaclass".to_string());
+    }
+    let base = slot(heap, this_class, class_object::NAME)?;
+    Ok(format!(
+        "{} class",
+        text(interp, heap, base, "the class name")?
+    ))
+}
+
+/// The decimal text of a `LargeInteger`'s two's-complement little-endian bytes, and its value
+/// when it fits an `i64`.
+fn large_integer_text(bytes: &[u8]) -> (String, Option<i64>) {
+    let negative = bytes.last().is_some_and(|b| b & 0x80 != 0);
+    let mut magnitude: Vec<u8> = bytes.to_vec();
+    if negative {
+        let mut carry = 1u16;
+        for byte in &mut magnitude {
+            let value = u16::from(!*byte) + carry;
+            *byte = value as u8;
+            carry = value >> 8;
+        }
+        if carry != 0 {
+            magnitude.push(carry as u8);
+        }
+    }
+    let mut digits = Vec::new();
+    while magnitude.iter().any(|&b| b != 0) {
+        let mut remainder = 0u32;
+        for byte in magnitude.iter_mut().rev() {
+            let current = (remainder << 8) | u32::from(*byte);
+            *byte = (current / 10) as u8;
+            remainder = current % 10;
+        }
+        digits.push(b'0' + remainder as u8);
+    }
+    if digits.is_empty() {
+        digits.push(b'0');
+    }
+    digits.reverse();
+    let mut text = String::new();
+    if negative {
+        text.push('-');
+    }
+    text.push_str(&String::from_utf8_lossy(&digits));
+    let value = text.parse::<i64>().ok();
+    (text, value)
+}
+
+fn temp_kind(name: &str) -> Converted<TempKind> {
+    match name {
+        "argument" => Ok(TempKind::Argument),
+        "temporary" => Ok(TempKind::Temporary),
+        "binding" => Ok(TempKind::Binding),
+        other => Err(format!("unknown temporary kind #{other}")),
+    }
+}
+
+fn capture_kind(name: &str) -> Converted<CaptureKind> {
+    match name {
+        "immutableBinding" => Ok(CaptureKind::ImmutableBinding),
+        "mutableCell" => Ok(CaptureKind::MutableCell),
+        "self" => Ok(CaptureKind::SelfReference),
+        other => Err(format!("unknown capture kind #{other}")),
+    }
+}
+
+/// Sorts entries as the compiler's manifests are sorted: by `(scope_level, index, kind)`, the
+/// `self` entry last.
+fn sort_entries(entries: &mut [CaptureEntry]) {
+    entries.sort_by_key(|e| {
+        (
+            e.kind == CaptureKind::SelfReference,
+            e.scope_level,
+            e.index,
+            e.kind,
+        )
+    });
+}
+
+// ----- heap → model ---------------------------------------------------------------------
+
+/// The literal indices the code reads or writes as bindings.
+fn binding_literal_indices(bytecodes: &[u8]) -> BTreeSet<u16> {
+    let mut indices = BTreeSet::new();
+    let mut pc = 0;
+    while pc < bytecodes.len() {
+        match Instruction::decode(bytecodes, pc) {
+            Ok((instruction, next)) => {
+                if let Instruction::PushGlobal(i)
+                | Instruction::StoreGlobal(i)
+                | Instruction::PopStoreGlobal(i) = instruction
+                {
+                    indices.insert(i);
+                }
+                pc = next;
+            }
+            Err(_) => break,
+        }
+    }
+    indices
+}
+
+/// An installed `CompiledMethod` object as the model it was lowered from (texts of numeric
+/// literals are their values; the source span is empty).
+pub(crate) fn method_from_heap(
+    interp: &Interpreter,
+    heap: &Heap,
+    m: Oop,
+) -> Converted<CompiledMethod> {
+    if !interp.is_instance_of_well_known(heap, m, well_known_classes::COMPILED_METHOD) {
+        return Err("not a CompiledMethod".to_string());
+    }
+    let selector = text(
+        interp,
+        heap,
+        slot(heap, m, method::SELECTOR)?,
+        "the selector",
+    )?;
+    let class_name = behavior_name(interp, heap, slot(heap, m, method::CLASS)?)?;
+    let num_args = u16_of(int(heap, m, method::NUM_ARGS)?, "numArgs")?;
+    let num_temps = u16_of(int(heap, m, method::NUM_TEMPS)?, "numTemps")?;
+    let max_stack = u16_of(int(heap, m, method::MAX_STACK)?, "maxStack")?;
+    let temps = temps_from_heap(interp, heap, slot(heap, m, method::TEMPS)?)?;
+    let bytecodes = rt_bytes(heap, slot(heap, m, method::BYTECODES)?)
+        .map_err(layout)?
+        .to_vec();
+    let bindings = binding_literal_indices(&bytecodes);
+    let mut literals = Vec::new();
+    for (i, entry) in (method::LITERALS_START..heap.len(m)).enumerate() {
+        let is_binding = u16::try_from(i).is_ok_and(|i| bindings.contains(&i));
+        literals.push(literal_from_heap(
+            interp,
+            heap,
+            heap.slot(m, entry),
+            is_binding,
+        )?);
+    }
+    let declaration = slot(heap, m, method::PRIMITIVE)?;
+    let primitive = if is_nil(interp, declaration) {
+        None
+    } else {
+        Some(primitive_from_heap(interp, heap, declaration, &temps)?)
+    };
+    let pragmas = slot(heap, m, method::PRAGMAS)?;
+    let pragmas = if is_nil(interp, pragmas) {
+        Vec::new()
+    } else {
+        pragmas_from_heap(interp, heap, pragmas)?
+    };
+    Ok(CompiledMethod {
+        selector,
+        class_name,
+        num_args,
+        num_temps,
+        max_stack,
+        temps,
+        literals,
+        bytecodes,
+        primitive,
+        pragmas,
+        source_span: SourceSpan::default(),
+    })
+}
+
+/// An installed `CompiledBlock` object as the model it was lowered from.
+pub(crate) fn block_from_heap(
+    interp: &Interpreter,
+    heap: &Heap,
+    b: Oop,
+) -> Converted<CompiledBlock> {
+    if !interp.is_instance_of_well_known(heap, b, well_known_classes::COMPILED_BLOCK) {
+        return Err("not a CompiledBlock".to_string());
+    }
+    let num_args = u16_of(int(heap, b, block::NUM_ARGS)?, "numArgs")?;
+    let num_temps = u16_of(int(heap, b, block::NUM_TEMPS)?, "numTemps")?;
+    let max_stack = u16_of(int(heap, b, block::MAX_STACK)?, "maxStack")?;
+    let home_depth = u16_of(int(heap, b, block::HOME_DEPTH)?, "homeDepth")?;
+    let contains_lexical_nlr = slot(heap, b, block::CONTAINS_NLR)? == interp.true_object;
+    let temps = temps_from_heap(interp, heap, slot(heap, b, block::TEMPS)?)?;
+    let bytecodes = rt_bytes(heap, slot(heap, b, block::BYTECODES)?)
+        .map_err(layout)?
+        .to_vec();
+    let bindings = binding_literal_indices(&bytecodes);
+    let mut literals = Vec::new();
+    for (i, entry) in (block::LITERALS_START..heap.len(b)).enumerate() {
+        let is_binding = u16::try_from(i).is_ok_and(|i| bindings.contains(&i));
+        literals.push(literal_from_heap(
+            interp,
+            heap,
+            heap.slot(b, entry),
+            is_binding,
+        )?);
+    }
+    let manifest = manifest_from_heap(interp, heap, slot(heap, b, block::MANIFEST)?)?;
+    let source = slot(heap, b, block::SOURCE)?;
+    let source_span = if is_nil(interp, source) {
+        SourceSpan::default()
+    } else {
+        let start = int(heap, source, 0)?;
+        let end = int(heap, source, 1)?;
+        SourceSpan::new(
+            usize::try_from(start).unwrap_or_default(),
+            usize::try_from(end).unwrap_or_default(),
+        )
+    };
+    Ok(CompiledBlock {
+        num_args,
+        num_temps,
+        max_stack,
+        temps,
+        literals,
+        bytecodes,
+        manifest,
+        contains_lexical_nlr,
+        home_depth,
+        source_span,
+    })
+}
+
+fn temps_from_heap(interp: &Interpreter, heap: &Heap, temps: Oop) -> Converted<Vec<TempDecl>> {
+    let mut out = Vec::new();
+    for pair in elements(heap, temps, "the TEMPS slot")? {
+        let name = text(interp, heap, slot(heap, pair, 0)?, "a temporary's name")?;
+        let kind = text(interp, heap, slot(heap, pair, 1)?, "a temporary's kind")?;
+        out.push(TempDecl::new(name, temp_kind(&kind)?));
+    }
+    Ok(out)
+}
+
+fn primitive_from_heap(
+    interp: &Interpreter,
+    heap: &Heap,
+    declaration: Oop,
+    temps: &[TempDecl],
+) -> Converted<PrimitiveDecl> {
+    let name = text(
+        interp,
+        heap,
+        slot(heap, declaration, primitive_declaration::PLACEHOLDER_NAME)?,
+        "the primitive name",
+    )?;
+    let module = slot(heap, declaration, primitive_declaration::PLACEHOLDER_MODULE)?;
+    let module = if is_nil(interp, module) {
+        None
+    } else {
+        Some(text(interp, heap, module, "the primitive module")?)
+    };
+    let effect = text(
+        interp,
+        heap,
+        slot(heap, declaration, primitive_declaration::PLACEHOLDER_EFFECT)?,
+        "the effect category",
+    )?;
+    let error = slot(
+        heap,
+        declaration,
+        primitive_declaration::PLACEHOLDER_ERROR_VARIABLE,
+    )?;
+    let error_variable = error
+        .small_integer_value()
+        .and_then(|i| usize::try_from(i).ok())
+        .and_then(|i| temps.get(i))
+        .map(|t| t.name.clone());
+    Ok(PrimitiveDecl {
+        name,
+        module,
+        effect: EffectCategory::from_symbol(&effect).unwrap_or(EffectCategory::Unclassified),
+        error_variable,
+    })
+}
+
+fn pragmas_from_heap(
+    interp: &Interpreter,
+    heap: &Heap,
+    pragmas: Oop,
+) -> Converted<Vec<PragmaDecl>> {
+    let mut out = Vec::new();
+    for pragma in elements(heap, pragmas, "the PRAGMAS slot")? {
+        let selector = text(
+            interp,
+            heap,
+            slot(heap, pragma, pragma_object::PLACEHOLDER_SELECTOR)?,
+            "a pragma selector",
+        )?;
+        let arguments = elements(
+            heap,
+            slot(heap, pragma, pragma_object::PLACEHOLDER_ARGUMENTS)?,
+            "a pragma's arguments",
+        )?
+        .into_iter()
+        .map(|a| literal_from_heap(interp, heap, a, false))
+        .collect::<Converted<Vec<Literal>>>()?;
+        out.push(PragmaDecl {
+            selector,
+            arguments,
+        });
+    }
+    Ok(out)
+}
+
+fn manifest_from_heap(
+    interp: &Interpreter,
+    heap: &Heap,
+    manifest: Oop,
+) -> Converted<CaptureManifest> {
+    let mut entries = Vec::new();
+    for (slot_index, kind) in [
+        (
+            capture_manifest_object::PLACEHOLDER_IMMUTABLE_BINDINGS,
+            CaptureKind::ImmutableBinding,
+        ),
+        (
+            capture_manifest_object::PLACEHOLDER_MUTABLE_CELLS,
+            CaptureKind::MutableCell,
+        ),
+    ] {
+        for triple in elements(heap, slot(heap, manifest, slot_index)?, "manifest entries")? {
+            entries.push(CaptureEntry {
+                name: text(
+                    interp,
+                    heap,
+                    slot(heap, triple, manifest_entry::PLACEHOLDER_NAME)?,
+                    "a capture's name",
+                )?,
+                kind,
+                scope_level: u16_of(
+                    int(heap, triple, manifest_entry::PLACEHOLDER_LEVEL)?,
+                    "a capture's level",
+                )?,
+                index: u16_of(
+                    int(heap, triple, manifest_entry::PLACEHOLDER_INDEX)?,
+                    "a capture's index",
+                )?,
+            });
+        }
+    }
+    sort_entries(&mut entries);
+    if slot(
+        heap,
+        manifest,
+        capture_manifest_object::PLACEHOLDER_REFERENCES_SELF,
+    )? == interp.true_object
+    {
+        entries.push(CaptureEntry::self_reference());
+    }
+    let home = slot(
+        heap,
+        manifest,
+        capture_manifest_object::PLACEHOLDER_HOME_DESCRIPTOR,
+    )?;
+    let home_descriptor = HomeDescriptor {
+        class_name: text(interp, heap, slot(heap, home, 0)?, "the home class")?,
+        selector: text(interp, heap, slot(heap, home, 1)?, "the home selector")?,
+        depth: u16_of(int(heap, home, 2)?, "the home depth")?,
+        has_non_local_return: slot(heap, home, 3)? == interp.true_object,
+    };
+    Ok(CaptureManifest {
+        entries,
+        home_descriptor,
+    })
+}
+
+/// A binding object of the literal frame as `Literal::Global` or `Literal::ClassVariable`: the
+/// globals table's binding of its KEY, else the binding of the class whose `CLASS_VARIABLES`
+/// holds it.
+fn binding_from_heap(interp: &Interpreter, heap: &Heap, binding: Oop) -> Converted<Literal> {
+    if !binding.is_reference() || heap.len(binding) < global_binding::SLOT_COUNT {
+        return Err("a binding literal is not a binding object".to_string());
+    }
+    let name = text(
+        interp,
+        heap,
+        slot(heap, binding, global_binding::KEY)?,
+        "a binding's key",
+    )?;
+    if interp.global_binding(heap, &name) == Some(binding) {
+        return Ok(Literal::Global(name));
+    }
+    let table = heap.slot(heap.image_root(), special_objects::CLASS_TABLE);
+    if table.is_reference() {
+        for i in 0..heap.len(table) {
+            let class = heap.slot(table, i);
+            if !class.is_reference() || heap.len(class) < class_object::SLOT_COUNT {
+                continue;
+            }
+            let variables = heap.slot(class, class_object::CLASS_VARIABLES);
+            if !variables.is_reference() || !heap.format(variables).holds_oops() {
+                continue;
+            }
+            if (0..heap.len(variables)).any(|k| heap.slot(variables, k) == binding) {
+                let class_name = behavior_name(interp, heap, class)?;
+                return Ok(Literal::ClassVariable { class_name, name });
+            }
+        }
+    }
+    Ok(Literal::Global(name))
+}
+
+/// A literal frame entry of an installed method or block as a model literal.
+fn literal_from_heap(
+    interp: &Interpreter,
+    heap: &Heap,
+    oop: Oop,
+    is_binding: bool,
+) -> Converted<Literal> {
+    if let Some(value) = oop.small_integer_value() {
+        return Ok(Literal::Integer {
+            text: value.to_string(),
+            value: Some(value),
+        });
+    }
+    if let Some(c) = oop.character_value().and_then(char::from_u32) {
+        return Ok(Literal::Character(c));
+    }
+    if is_nil(interp, oop) {
+        return Ok(Literal::Nil);
+    }
+    if oop == interp.true_object {
+        return Ok(Literal::True);
+    }
+    if oop == interp.false_object {
+        return Ok(Literal::False);
+    }
+    if !oop.is_reference() {
+        return Err("an unexpected immediate literal".to_string());
+    }
+    if is_binding {
+        return binding_from_heap(interp, heap, oop);
+    }
+    let known = |position: usize| interp.is_instance_of_well_known(heap, oop, position);
+    if known(well_known_classes::SYMBOL) {
+        return Ok(Literal::Symbol(text(interp, heap, oop, "a symbol")?));
+    }
+    if known(well_known_classes::STRING) {
+        return Ok(Literal::String(text(interp, heap, oop, "a string")?));
+    }
+    if known(well_known_classes::BYTE_ARRAY) {
+        return Ok(Literal::ByteArray(
+            rt_bytes(heap, oop).map_err(layout)?.to_vec(),
+        ));
+    }
+    if known(well_known_classes::FLOAT) && heap.format(oop) == Format::Words && heap.len(oop) > 0 {
+        let value = f64::from_bits(heap.word(oop, 0));
+        return Ok(Literal::Float {
+            text: format!("{value:?}"),
+            value,
+        });
+    }
+    if known(well_known_classes::LARGE_INTEGER) && heap.format(oop) == Format::Bytes {
+        let (text, value) = large_integer_text(rt_bytes(heap, oop).map_err(layout)?);
+        return Ok(Literal::Integer { text, value });
+    }
+    if known(well_known_classes::COMPILED_BLOCK) {
+        return Ok(Literal::Block(Box::new(block_from_heap(
+            interp, heap, oop,
+        )?)));
+    }
+    if known(well_known_classes::ARRAY) {
+        let items = elements(heap, oop, "a literal array")?
+            .into_iter()
+            .map(|item| literal_from_heap(interp, heap, item, false))
+            .collect::<Converted<Vec<Literal>>>()?;
+        return Ok(Literal::Array(items));
+    }
+    Err(format!(
+        "an unexpected literal: a {}",
+        interp.class_name_of(heap, oop)
+    ))
+}
+
+// ----- model → mt_bytecode --------------------------------------------------------------
+
+/// The instance variable names of a class, whole chain, root first.
+fn field_names(interp: &Interpreter, heap: &Heap, class: Oop) -> Vec<String> {
+    let mut chain = Vec::new();
+    let mut current = class;
+    while current.is_reference()
+        && !is_nil(interp, current)
+        && heap.len(current) >= class_object::SLOT_COUNT
+        && !chain.contains(&current)
+    {
+        chain.push(current);
+        current = heap.slot(current, class_object::SUPERCLASS);
+    }
+    let mut names = Vec::new();
+    for c in chain.iter().rev() {
+        let array = heap.slot(*c, class_object::INSTANCE_VARIABLE_NAMES);
+        if array.is_reference() && heap.format(array).holds_oops() {
+            for i in 0..heap.len(array) {
+                let name = heap.slot(array, i);
+                if let Ok(name) = rt_bytes(heap, name) {
+                    names.push(String::from_utf8_lossy(name).into_owned());
+                }
+            }
+        }
+    }
+    names
+}
+
+/// One model class of `Kernel-Compiler`: its class object and the slot of each field.
+struct ModelClass {
+    class: Oop,
+    fields: Vec<String>,
+}
+
+impl ModelClass {
+    fn resolve(interp: &Interpreter, heap: &Heap, name: &str) -> Converted<ModelClass> {
+        let class = interp
+            .global(heap, name)
+            .filter(|c| interp.is_class_object(heap, *c))
+            .ok_or_else(|| format!("the image has no class {name}"))?;
+        Ok(ModelClass {
+            class,
+            fields: field_names(interp, heap, class),
+        })
+    }
+
+    fn is(&self, interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
+        oop.is_reference() && interp.class_of(heap, oop).is_ok_and(|c| c == self.class)
+    }
+
+    /// The field `name` of `object`, an instance of the class.
+    fn field(&self, heap: &Heap, object: Oop, name: &str) -> Converted<Oop> {
+        let index = self
+            .fields
+            .iter()
+            .position(|f| f == name)
+            .ok_or_else(|| format!("the model class has no field {name}"))?;
+        if index >= heap.len(object) {
+            return Err(format!("the model has no slot for {name}"));
+        }
+        Ok(heap.slot(object, index))
+    }
+}
+
+/// The seven model classes.
+struct ModelClasses {
+    method: ModelClass,
+    block: ModelClass,
+    manifest: ModelClass,
+    temp: ModelClass,
+    pragma: ModelClass,
+    primitive: ModelClass,
+    binding: ModelClass,
+}
+
+impl ModelClasses {
+    fn resolve(interp: &Interpreter, heap: &Heap) -> Converted<ModelClasses> {
+        Ok(ModelClasses {
+            method: ModelClass::resolve(interp, heap, "MethodModel")?,
+            block: ModelClass::resolve(interp, heap, "BlockModel")?,
+            manifest: ModelClass::resolve(interp, heap, "ManifestModel")?,
+            temp: ModelClass::resolve(interp, heap, "TempDecl")?,
+            pragma: ModelClass::resolve(interp, heap, "PragmaModel")?,
+            primitive: ModelClass::resolve(interp, heap, "PrimitiveModel")?,
+            binding: ModelClass::resolve(interp, heap, "BindingReference")?,
+        })
+    }
+}
+
+/// Refuses a pointer object that is not a completed value: the model is a value and holds
+/// values (B.5), so nothing but immediates, `nil`, `true`, `false` and `Tag::VALUE` objects is
+/// read.
+fn value(interp: &Interpreter, heap: &Heap, oop: Oop, what: &str) -> Converted<Oop> {
+    if oop.is_reference()
+        && !is_nil(interp, oop)
+        && oop != interp.true_object
+        && oop != interp.false_object
+        && heap.tag(oop) != Tag::VALUE
+    {
+        return Err(format!("{what} of the model is not a value"));
+    }
+    Ok(oop)
+}
+
+fn small(interp: &Interpreter, heap: &Heap, oop: Oop, what: &str) -> Converted<u16> {
+    let _ = (interp, heap);
+    let value = oop
+        .small_integer_value()
+        .ok_or_else(|| format!("{what} is not a SmallInteger"))?;
+    u16_of(value, what)
+}
+
+fn symbol(interp: &Interpreter, heap: &Heap, oop: Oop, what: &str) -> Converted<String> {
+    if !interp.is_instance_of_well_known(heap, oop, well_known_classes::SYMBOL) {
+        return Err(format!("{what} is not a Symbol"));
+    }
+    Ok(String::from_utf8_lossy(rt_bytes(heap, oop).map_err(layout)?).into_owned())
+}
+
+fn value_elements(interp: &Interpreter, heap: &Heap, oop: Oop, what: &str) -> Converted<Vec<Oop>> {
+    value(interp, heap, oop, what)?;
+    if !interp.is_instance_of_well_known(heap, oop, well_known_classes::ARRAY) {
+        return Err(format!("{what} is not an Array"));
+    }
+    elements(heap, oop, what)
+}
+
+/// A `MethodModel` value as the `CompiledMethod` the Rust compiler would have produced.
+pub(crate) fn method_from_model(
+    interp: &Interpreter,
+    heap: &Heap,
+    model: Oop,
+) -> Converted<CompiledMethod> {
+    let classes = ModelClasses::resolve(interp, heap)?;
+    if !classes.method.is(interp, heap, model) {
+        return Err("the receiver is not a MethodModel".to_string());
+    }
+    value(interp, heap, model, "the method model")?;
+    let m = &classes.method;
+    let selector = symbol(
+        interp,
+        heap,
+        m.field(heap, model, "selector")?,
+        "the selector",
+    )?;
+    let class_name = symbol(
+        interp,
+        heap,
+        m.field(heap, model, "className")?,
+        "the class name",
+    )?;
+    let num_args = small(interp, heap, m.field(heap, model, "numArgs")?, "numArgs")?;
+    let num_temps = small(interp, heap, m.field(heap, model, "numTemps")?, "numTemps")?;
+    let max_stack = small(interp, heap, m.field(heap, model, "maxStack")?, "maxStack")?;
+    let temps = temps_from_model(interp, heap, &classes, m.field(heap, model, "temps")?)?;
+    let literals = value_elements(
+        interp,
+        heap,
+        m.field(heap, model, "literals")?,
+        "the literals",
+    )?
+    .into_iter()
+    .map(|l| literal_from_model(interp, heap, &classes, l))
+    .collect::<Converted<Vec<Literal>>>()?;
+    let bytecodes = bytes_from_model(interp, heap, m.field(heap, model, "bytecodes")?)?;
+    let primitive = m.field(heap, model, "primitive")?;
+    let primitive = if is_nil(interp, primitive) {
+        None
+    } else {
+        Some(primitive_from_model(interp, heap, &classes, primitive)?)
+    };
+    let pragmas = value_elements(
+        interp,
+        heap,
+        m.field(heap, model, "pragmas")?,
+        "the pragmas",
+    )?
+    .into_iter()
+    .map(|p| pragma_from_model(interp, heap, &classes, p))
+    .collect::<Converted<Vec<PragmaDecl>>>()?;
+    let source_span = span_from_model(
+        m.field(heap, model, "sourceStart")?,
+        m.field(heap, model, "sourceEnd")?,
+    );
+    Ok(CompiledMethod {
+        selector,
+        class_name,
+        num_args,
+        num_temps,
+        max_stack,
+        temps,
+        literals,
+        bytecodes,
+        primitive,
+        pragmas,
+        source_span,
+    })
+}
+
+fn span_from_model(start: Oop, end: Oop) -> SourceSpan {
+    let position = |oop: Oop| {
+        oop.small_integer_value()
+            .and_then(|v| usize::try_from(v).ok())
+            .unwrap_or_default()
+    };
+    SourceSpan::new(position(start), position(end))
+}
+
+fn bytes_from_model(interp: &Interpreter, heap: &Heap, oop: Oop) -> Converted<Vec<u8>> {
+    value(interp, heap, oop, "the bytecodes")?;
+    if !interp.is_instance_of_well_known(heap, oop, well_known_classes::BYTE_ARRAY) {
+        return Err("the bytecodes are not a ByteArray".to_string());
+    }
+    Ok(rt_bytes(heap, oop).map_err(layout)?.to_vec())
+}
+
+fn temps_from_model(
+    interp: &Interpreter,
+    heap: &Heap,
+    classes: &ModelClasses,
+    temps: Oop,
+) -> Converted<Vec<TempDecl>> {
+    let mut out = Vec::new();
+    for decl in value_elements(interp, heap, temps, "the temps")? {
+        if !classes.temp.is(interp, heap, decl) {
+            return Err("a temps entry is not a TempDecl".to_string());
+        }
+        value(interp, heap, decl, "a TempDecl")?;
+        let name = symbol(
+            interp,
+            heap,
+            classes.temp.field(heap, decl, "name")?,
+            "a temporary's name",
+        )?;
+        let kind = symbol(
+            interp,
+            heap,
+            classes.temp.field(heap, decl, "kind")?,
+            "a temporary's kind",
+        )?;
+        out.push(TempDecl::new(name, temp_kind(&kind)?));
+    }
+    Ok(out)
+}
+
+fn primitive_from_model(
+    interp: &Interpreter,
+    heap: &Heap,
+    classes: &ModelClasses,
+    model: Oop,
+) -> Converted<PrimitiveDecl> {
+    let p = &classes.primitive;
+    if !p.is(interp, heap, model) {
+        return Err("the primitive is not a PrimitiveModel".to_string());
+    }
+    value(interp, heap, model, "the primitive model")?;
+    let name = symbol(
+        interp,
+        heap,
+        p.field(heap, model, "name")?,
+        "the primitive name",
+    )?;
+    let module = p.field(heap, model, "module")?;
+    let module = if is_nil(interp, module) {
+        None
+    } else {
+        Some(symbol(interp, heap, module, "the primitive module")?)
+    };
+    let effect = symbol(
+        interp,
+        heap,
+        p.field(heap, model, "effect")?,
+        "the effect category",
+    )?;
+    let effect = EffectCategory::from_symbol(&effect)
+        .ok_or_else(|| format!("unknown effect category #{effect}"))?;
+    let error = p.field(heap, model, "errorVariable")?;
+    let error_variable = if is_nil(interp, error) {
+        None
+    } else {
+        Some(symbol(interp, heap, error, "the error variable")?)
+    };
+    Ok(PrimitiveDecl {
+        name,
+        module,
+        effect,
+        error_variable,
+    })
+}
+
+fn pragma_from_model(
+    interp: &Interpreter,
+    heap: &Heap,
+    classes: &ModelClasses,
+    model: Oop,
+) -> Converted<PragmaDecl> {
+    let p = &classes.pragma;
+    if !p.is(interp, heap, model) {
+        return Err("a pragma is not a PragmaModel".to_string());
+    }
+    value(interp, heap, model, "a pragma model")?;
+    let selector = symbol(
+        interp,
+        heap,
+        p.field(heap, model, "selector")?,
+        "a pragma selector",
+    )?;
+    let arguments = value_elements(
+        interp,
+        heap,
+        p.field(heap, model, "arguments")?,
+        "a pragma's arguments",
+    )?
+    .into_iter()
+    .map(|a| literal_from_model(interp, heap, classes, a))
+    .collect::<Converted<Vec<Literal>>>()?;
+    Ok(PragmaDecl {
+        selector,
+        arguments,
+    })
+}
+
+fn block_from_model(
+    interp: &Interpreter,
+    heap: &Heap,
+    classes: &ModelClasses,
+    model: Oop,
+) -> Converted<CompiledBlock> {
+    let b = &classes.block;
+    value(interp, heap, model, "a block model")?;
+    let num_args = small(
+        interp,
+        heap,
+        b.field(heap, model, "numArgs")?,
+        "a block's numArgs",
+    )?;
+    let num_temps = small(
+        interp,
+        heap,
+        b.field(heap, model, "numTemps")?,
+        "a block's numTemps",
+    )?;
+    let max_stack = small(
+        interp,
+        heap,
+        b.field(heap, model, "maxStack")?,
+        "a block's maxStack",
+    )?;
+    let temps = temps_from_model(interp, heap, classes, b.field(heap, model, "temps")?)?;
+    let literals = value_elements(
+        interp,
+        heap,
+        b.field(heap, model, "literals")?,
+        "a block's literals",
+    )?
+    .into_iter()
+    .map(|l| literal_from_model(interp, heap, classes, l))
+    .collect::<Converted<Vec<Literal>>>()?;
+    let bytecodes = bytes_from_model(interp, heap, b.field(heap, model, "bytecodes")?)?;
+    let manifest = manifest_from_model(interp, heap, classes, b.field(heap, model, "manifest")?)?;
+    let contains_lexical_nlr = b.field(heap, model, "hasNonLocalReturn")? == interp.true_object;
+    let home_depth = small(
+        interp,
+        heap,
+        b.field(heap, model, "homeDepth")?,
+        "a block's homeDepth",
+    )?;
+    let source_span = span_from_model(
+        b.field(heap, model, "sourceStart")?,
+        b.field(heap, model, "sourceEnd")?,
+    );
+    Ok(CompiledBlock {
+        num_args,
+        num_temps,
+        max_stack,
+        temps,
+        literals,
+        bytecodes,
+        manifest,
+        contains_lexical_nlr,
+        home_depth,
+        source_span,
+    })
+}
+
+fn manifest_from_model(
+    interp: &Interpreter,
+    heap: &Heap,
+    classes: &ModelClasses,
+    model: Oop,
+) -> Converted<CaptureManifest> {
+    let m = &classes.manifest;
+    if !m.is(interp, heap, model) {
+        return Err("a block's manifest is not a ManifestModel".to_string());
+    }
+    value(interp, heap, model, "a manifest model")?;
+    let mut entries = Vec::new();
+    for entry in value_elements(
+        interp,
+        heap,
+        m.field(heap, model, "entries")?,
+        "the manifest entries",
+    )? {
+        let parts = value_elements(interp, heap, entry, "a manifest entry")?;
+        if parts.len() != 4 {
+            return Err("a manifest entry is not { name. kind. level. index }".to_string());
+        }
+        let name = symbol(interp, heap, parts[0], "a capture's name")?;
+        let kind = capture_kind(&symbol(interp, heap, parts[1], "a capture's kind")?)?;
+        let scope_level = small(interp, heap, parts[2], "a capture's level")?;
+        let index = small(interp, heap, parts[3], "a capture's index")?;
+        entries.push(CaptureEntry {
+            name,
+            kind,
+            scope_level,
+            index,
+        });
+    }
+    let home_descriptor = HomeDescriptor {
+        class_name: symbol(
+            interp,
+            heap,
+            m.field(heap, model, "homeClassName")?,
+            "the home class",
+        )?,
+        selector: symbol(
+            interp,
+            heap,
+            m.field(heap, model, "homeSelector")?,
+            "the home selector",
+        )?,
+        depth: small(
+            interp,
+            heap,
+            m.field(heap, model, "homeDepth")?,
+            "the home depth",
+        )?,
+        has_non_local_return: m.field(heap, model, "hasNonLocalReturn")? == interp.true_object,
+    };
+    Ok(CaptureManifest {
+        entries,
+        home_descriptor,
+    })
+}
+
+/// A literal of a model's frame as a model literal: immediates and the well-known values as
+/// themselves, a read-only Array recursively, a `BindingReference` as a binding, a `BlockModel`
+/// as a nested block.
+fn literal_from_model(
+    interp: &Interpreter,
+    heap: &Heap,
+    classes: &ModelClasses,
+    oop: Oop,
+) -> Converted<Literal> {
+    if let Some(v) = oop.small_integer_value() {
+        return Ok(Literal::Integer {
+            text: v.to_string(),
+            value: Some(v),
+        });
+    }
+    if let Some(c) = oop.character_value().and_then(char::from_u32) {
+        return Ok(Literal::Character(c));
+    }
+    if is_nil(interp, oop) {
+        return Ok(Literal::Nil);
+    }
+    if oop == interp.true_object {
+        return Ok(Literal::True);
+    }
+    if oop == interp.false_object {
+        return Ok(Literal::False);
+    }
+    if !oop.is_reference() {
+        return Err("an unexpected immediate literal".to_string());
+    }
+    value(interp, heap, oop, "a literal")?;
+    if classes.binding.is(interp, heap, oop) {
+        let b = &classes.binding;
+        let name = symbol(
+            interp,
+            heap,
+            b.field(heap, oop, "name")?,
+            "a binding's name",
+        )?;
+        let class_name = b.field(heap, oop, "className")?;
+        return Ok(if is_nil(interp, class_name) {
+            Literal::Global(name)
+        } else {
+            Literal::ClassVariable {
+                class_name: symbol(interp, heap, class_name, "a binding's class")?,
+                name,
+            }
+        });
+    }
+    if classes.block.is(interp, heap, oop) {
+        return Ok(Literal::Block(Box::new(block_from_model(
+            interp, heap, classes, oop,
+        )?)));
+    }
+    let known = |position: usize| interp.is_instance_of_well_known(heap, oop, position);
+    if known(well_known_classes::SYMBOL) {
+        return Ok(Literal::Symbol(symbol(interp, heap, oop, "a symbol")?));
+    }
+    if known(well_known_classes::STRING) {
+        return Ok(Literal::String(
+            String::from_utf8_lossy(rt_bytes(heap, oop).map_err(layout)?).into_owned(),
+        ));
+    }
+    if known(well_known_classes::BYTE_ARRAY) {
+        return Ok(Literal::ByteArray(
+            rt_bytes(heap, oop).map_err(layout)?.to_vec(),
+        ));
+    }
+    if known(well_known_classes::FLOAT) && heap.format(oop) == Format::Words && heap.len(oop) > 0 {
+        let value = f64::from_bits(heap.word(oop, 0));
+        return Ok(Literal::Float {
+            text: format!("{value:?}"),
+            value,
+        });
+    }
+    if known(well_known_classes::LARGE_INTEGER) && heap.format(oop) == Format::Bytes {
+        let (text, value) = large_integer_text(rt_bytes(heap, oop).map_err(layout)?);
+        return Ok(Literal::Integer { text, value });
+    }
+    if known(well_known_classes::ARRAY) {
+        let items = elements(heap, oop, "a literal array")?
+            .into_iter()
+            .map(|item| literal_from_model(interp, heap, classes, item))
+            .collect::<Converted<Vec<Literal>>>()?;
+        return Ok(Literal::Array(items));
+    }
+    Err(format!(
+        "an unexpected literal in the model: a {}",
+        interp.class_name_of(heap, oop)
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_integers_print_in_decimal() {
+        // 2^64 = 18446744073709551616: little-endian bytes with a zero sign byte.
+        let mut bytes = vec![0u8; 8];
+        bytes.push(1);
+        bytes.push(0);
+        assert_eq!(
+            large_integer_text(&bytes),
+            ("18446744073709551616".to_string(), None)
+        );
+        // -2^63 - 1 in two's complement.
+        let bytes = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F, 0xFF];
+        assert_eq!(
+            large_integer_text(&bytes),
+            ("-9223372036854775809".to_string(), None)
+        );
+        assert_eq!(large_integer_text(&[0x7B]), ("123".to_string(), Some(123)));
+        assert_eq!(large_integer_text(&[]), ("0".to_string(), Some(0)));
+    }
+
+    #[test]
+    fn binding_indices_come_from_the_global_instructions() {
+        let mut code = Vec::new();
+        Instruction::PushGlobal(2).encode(&mut code);
+        Instruction::PushLiteral(1).encode(&mut code);
+        Instruction::PopStoreGlobal(300).encode(&mut code);
+        Instruction::ReturnMethod.encode(&mut code);
+        assert_eq!(
+            binding_literal_indices(&code),
+            BTreeSet::from([2u16, 300u16])
+        );
+        assert_eq!(temp_kind("binding"), Ok(TempKind::Binding));
+        assert!(temp_kind("cell").is_err());
+        assert_eq!(capture_kind("self"), Ok(CaptureKind::SelfReference));
+        assert!(capture_kind("outer").is_err());
+        let mut entries = vec![
+            CaptureEntry::self_reference(),
+            CaptureEntry {
+                name: "b".into(),
+                kind: CaptureKind::MutableCell,
+                scope_level: 2,
+                index: 0,
+            },
+            CaptureEntry {
+                name: "a".into(),
+                kind: CaptureKind::ImmutableBinding,
+                scope_level: 1,
+                index: 3,
+            },
+        ];
+        sort_entries(&mut entries);
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["a", "b", "self"]);
+    }
+}
