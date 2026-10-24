@@ -565,7 +565,7 @@ fn parse_verify(args: &[&String], runtime: RuntimeOptions) -> Result<Command, St
     Ok(Command::Verify {
         corpus,
         image,
-        fixpoint: fixpoint.then(|| FixpointArgs { package, runtime }),
+        fixpoint: fixpoint.then_some(FixpointArgs { package, runtime }),
     })
 }
 
