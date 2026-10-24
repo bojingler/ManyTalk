@@ -8,6 +8,37 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-B6.3 (2026-10-24), the bootstrap fixpoint over the whole corpus and the browser's save
+  compiled in the image (ADR-021 B.1, B.4, B.5, F.1; D2): `Recompiler fixpointReport` recompiles
+  every method of every class of the image in the image, package by package in load order, each
+  package's methods as the callbacks of one plain `parallelCollect:` over `{ class. selector. source
+  }` triples that answer values (a `MethodModel` with its boundary warnings' texts, or the compile
+  error's text), compared serially in B.4's order; `manytalk verify <corpus> <image> --fixpoint
+  [--parallel]` without `--package` runs it (the release gate's step 2). The whole corpus — 5906
+  methods, 6569 blocks — reaches the fixpoint with 0 differences, in about 20 s under the parallel
+  executor on 15 workers and 80 s under the reference executor (release). The class-side forms
+  `local`, `dynamic` and `once` are desugared in the image as `mt-compiler` desugars them:
+  `ScopeAnalyser` reads every class-side name's form from its class's declarations record through
+  the new immutable-read primitive `classSideDeclarations` (`Class >> classSideDeclarations`, the
+  metaclass's `{ name. form }` pairs), `CodeGenerator` emits the facilities' `value` and `value:`
+  sends, refuses a store into a `dynamic` name with the Rust message, lets `value:during:` reach a
+  `dynamic` facility and compiles the generated `initializeDeclaredBindings` plainly; the four F.1
+  golden cases reproduce character for character (56 of `golden.rs`'s 57 cases) and
+  `mt-compiler`'s `tests/forms.rs` is ported to `CodeGeneratorTest`. `ClassDefinitionReader` reads
+  WS-B7.1's declaration grammar with `tonel.rs`'s refusals, messages and positions inside the
+  entry, and validates `#exportDescriber` (kept as data, `ClassDefinition >> exportDescriber`).
+  `ToolSession >> definitionOf:` renders each class-side declaration's form and rule and the class's
+  own export projection, and the headers leg (`CorpusParseTest >> testEveryClassHeaderReadsBack`)
+  compares every class's header read back with the class — names, forms, kind, fields, equality
+  key, constraints, domain, escape schema, export projection, category. `Compiler
+  compile:in:classified:` (the browser's save) runs on `MethodCompiler`; `Compiler
+  primCompile:in:classified:` keeps the Rust primitive `compilerCompile` for the tests that compare
+  the two; `evaluate:` and `warningsFor:` stay on the Rust path (D37 question 13). The browser page
+  no longer loses the saved method's selection when its own `code.changed` event arrives right after
+  the save's reply (`web/mt-browser.js`'s `#reloadProtocols`, a race the in-image save made certain;
+  for WS-E8.2). 15 tests added
+  to `Kernel-Compiler-Tests`; `crates/manytalk/tests/fixpoint.rs` gains the ignored whole-corpus
+  test (`cargo test --release -p manytalk --test fixpoint -- --ignored`).
 - Slice WS-C8.1 (2026-10-24): the one writer of compound code modification (ADR-021 C.1, C.2,
   C.6, C.7; ADR-014 §5; §28.3) — `PackageManager` (`System`), the third service actor, spawned in
   the boot phase and carried idle by the image (`manytalk inspect`: 4 actors), its turn ADR-011's

@@ -39,12 +39,23 @@ literal without a heap representation (#unsupportedLiteral: a scaled decimal, wh
 refuses with the same words), and the verifier's rejection of the generated code (#verifier, a defect
 of mine). After a method compiled, the first binding violation of ADR-012 §2 is reported (BindingRules
 firstViolation), as Compiler::compile_method reports it, so the earlier errors come first. PolicyRules
-remains the standalone oracle of the same rules for the front end's tests. Built by slice WS-B6.2;
-the forms' desugaring of F.1 is WS-B6.3's."
+remains the standalone oracle of the same rules for the front end's tests.
+
+The class-side forms of ADR-021 F.1 are desugared as mt_compiler::codegen desugars them (slice
+WS-B6.3): a class variable — or, on the class side, a class-side instance variable — whose form
+holds a facility (ScopeAnalyser classSideFormOf: answers #local, #dynamic or #once) is read as the
+binding or slot followed by a value send (Cache is Cache value) and stored as the binding or slot,
+the value and a value: send (Cache := e is Cache value: e, popped in statement position); a store
+into a dynamic name is the policy error #storeIntoDynamicBinding with the Rust compiler's message;
+value:during: sent to a dynamic name — alone, or as every message of a cascade — reaches the facility
+itself (Current value: x during: [ ... ] binds an extent, F.1's table: unchanged); and the class-side
+method initializeDeclaredBindings, which the boot and classDefine generate to bind the facilities,
+compiles its names as plain bindings (recognised by its selector, as the Rust compiler recognises
+it). Built by slice WS-B6.2; the forms' desugaring by WS-B6.3."
 Class {
 	#name : #CodeGenerator,
 	#superclass : #IdentityObject,
-	#instVars : [ 'context', 'className', 'selector', 'policy', 'analysis', 'scopes', 'source' ],
+	#instVars : [ 'context', 'className', 'selector', 'policy', 'analysis', 'scopes', 'source', 'bindsFacilities' ],
 	#category : 'Kernel-Compiler'
 }
 
@@ -78,7 +89,23 @@ CodeGenerator >> setContext: aScopeAnalyser policy: aSymbol [
 	context := aScopeAnalyser.
 	className := aScopeAnalyser methodClassName.
 	policy := aSymbol.
-	scopes := OrderedCollection new
+	scopes := OrderedCollection new.
+	bindsFacilities := false
+]
+
+{ #category : #constants }
+CodeGenerator class >> declaredBindingsSelector [
+	"The class-side method the boot and classDefine generate from a class header to bind the
+	facilities of its local, dynamic and once names (mt_compiler::DECLARED_BINDINGS_SELECTOR;
+	ADR-021 F.1): compiled without the desugaring."
+	^ #initializeDeclaredBindings
+]
+
+{ #category : #constants }
+CodeGenerator class >> dynamicExtentSelector [
+	"The one message a class-side name declared dynamic receives as the facility rather than as
+	its value (codegen's DYNAMIC_EXTENT_SELECTOR; ADR-021 F.1)."
+	^ #value:during:
 ]
 
 { #category : #accessing }
@@ -99,6 +126,7 @@ CodeGenerator >> compileMethod: aMethodNode [
 	| model |
 	selector := aMethodNode selector.
 	source := aMethodNode source.
+	bindsFacilities := context isMeta and: [ selector == self class declaredBindingsSelector ].
 	analysis := BindingRules analyse: aMethodNode policy: policy.
 	model := self method: aMethodNode.
 	self checkBindings.
@@ -112,6 +140,7 @@ CodeGenerator >> compileDoIt: aDoItNode [
 	| model |
 	selector := #DoIt.
 	source := aDoItNode source.
+	bindsFacilities := false.
 	analysis := BindingRules analyse: aDoItNode policy: policy.
 	model := self doit: aDoItNode.
 	self checkBindings.
@@ -615,10 +644,57 @@ CodeGenerator >> resolve: aVariableNode [
 	^ self compileError: #undeclaredVariable problem: 'undeclared variable ' , name asString at: aVariableNode
 ]
 
+{ #category : #forms }
+CodeGenerator >> facilityFormOf: aBinding [
+	"The facility form of a resolved name (Compiler::facility_form; ADR-021 F.1): #local, #dynamic
+	or #once when the name is a class variable or, on the class side, a class-side instance
+	variable declared so — and the method is not the generated initializeDeclaredBindings, which
+	binds the facilities themselves; nil for everything else."
+	| kind form |
+	bindsFacilities ifTrue: [ ^ nil ].
+	kind := aBinding at: 1.
+	form := (kind == #global and: [ (aBinding at: 2) isClassVariable ])
+		ifTrue: [ context classSideFormOf: (aBinding at: 2) name ]
+		ifFalse: [
+			(kind == #instVar and: [ context isMeta ])
+				ifTrue: [ context classSideFormOf: (context instanceVariables at: (aBinding at: 2) + 1) ]
+				ifFalse: [ nil ] ].
+	^ (ScopeAnalyser facilityForms includes: form) ifTrue: [ form ] ifFalse: [ nil ]
+]
+
+{ #category : #forms }
+CodeGenerator >> pushFacility: aBinding at: aNode [
+	"Push the binding or the slot a facility lives in (Compiler::push_facility): Cache itself, the
+	receiver of its value and value:."
+	(aBinding at: 1) == #global ifTrue: [
+		^ self emit: #pushGlobal a: (self literalIndexOf: (aBinding at: 2) key: (self keyOfBinding: (aBinding at: 2)) at: aNode) ].
+	self markSelfUse.
+	^ self emit: #pushReceiverVariable a: (aBinding at: 2)
+]
+
+{ #category : #forms }
+CodeGenerator >> receiver: aNode bindsExtent: aBoolean [
+	"Push the receiver of a send (Compiler::receiver): a class-side name declared dynamic is the
+	facility itself, not its value, when the message binds an extent — Current value: x during:
+	[ ... ] (ADR-021 F.1's table: unchanged) —; everything else sent to Current is sent to Current
+	value. Answers the receiver's flow."
+	(aBoolean and: [ aNode isVariableNode and: [ aNode isReservedWord not ] ]) ifTrue: [
+		| binding |
+		binding := self resolve: aNode.
+		(self facilityFormOf: binding) == #dynamic ifTrue: [
+			self pushFacility: binding at: aNode.
+			^ #value ] ].
+	^ self expression: aNode
+]
+
 { #category : #variables }
 CodeGenerator >> pushVariable: aVariableNode [
 	| binding kind |
 	binding := self resolve: aVariableNode.
+	(self facilityFormOf: binding) notNil ifTrue: [
+		"The shortcut's read: Cache is Cache value (ADR-021 F.1)."
+		self pushFacility: binding at: aVariableNode.
+		^ self emitSend: #value arity: 0 super: false at: aVariableNode ].
 	kind := binding at: 1.
 	kind == #temp ifTrue: [
 		^ (binding at: 2) = 0
@@ -642,11 +718,28 @@ CodeGenerator >> pushVariable: aVariableNode [
 CodeGenerator >> assignment: aTargetNode value: aValueNode forEffect: aBoolean [
 	"target := value, leaving the value on the stack unless aBoolean (Compiler::assignment):
 	the binding statement of an assign-once temporary is a popBindTemporary (ADR-012 §3), a
-	store into an argument or a binding a policy error, everything else a store."
-	| binding kind depth |
+	store into an argument or a binding a policy error, a store into a local or once class-side
+	name the facility's value: (ADR-021 F.1) and into a dynamic one a policy error, everything else
+	a store."
+	| binding kind depth form |
 	aTargetNode isReservedWord ifTrue: [
 		^ self policy: #cannotStoreIntoReservedWord problem: 'cannot store into ' , aTargetNode name asString at: aTargetNode ].
 	binding := self resolve: aTargetNode.
+	form := self facilityFormOf: binding.
+	form notNil ifTrue: [
+		| start |
+		form == #dynamic ifTrue: [
+			^ self policy: #storeIntoDynamicBinding
+				problem: 'cannot store into ' , aTargetNode name asString , ': it is a dynamic binding (ADR-021 F.1, §6.3), bound for an extent with `' , aTargetNode name asString , ' value: x during: [ ... ]`, never stored into'
+				at: aTargetNode ].
+		"The shortcut's store: Cache := e is Cache value: e (ADR-021 F.1), the facility's answer
+		being the value of the expression."
+		start := self depth.
+		self pushFacility: binding at: aTargetNode.
+		(self expression: aValueNode) == #diverges ifTrue: [ self setDepth: start. ^ #diverges ].
+		self emitSend: #value: arity: 1 super: false at: aTargetNode.
+		aBoolean ifTrue: [ self emit: #pop ].
+		^ #value ].
 	kind := binding at: 1.
 	(kind == #temp and: [ (binding at: 2) = 0 and: [ (binding at: 4) == #binding and: [ self scope assignOnce includes: (binding at: 3) ] ] ])
 		ifTrue: [
@@ -828,7 +921,7 @@ CodeGenerator >> send: aSendNode [
 		ifTrue: [
 			self markSelfUse.
 			self emit: #pushSelf ]
-		ifFalse: [ (self expression: aSendNode receiver) == #diverges ifTrue: [ ^ #diverges ] ].
+		ifFalse: [ (self receiver: aSendNode receiver bindsExtent: aSendNode selector == self class dynamicExtentSelector) == #diverges ifTrue: [ ^ #diverges ] ].
 	aSendNode arguments do: [ :each |
 		(self expression: each) == #diverges ifTrue: [
 			self setDepth: depth.
@@ -842,12 +935,14 @@ CodeGenerator >> cascade: aCascadeNode [
 	| depth isSuper messages |
 	depth := self depth.
 	isSuper := aCascadeNode isSuperSend.
+	messages := aCascadeNode messages.
 	isSuper
 		ifTrue: [
 			self markSelfUse.
 			self emit: #pushSelf ]
-		ifFalse: [ (self expression: aCascadeNode receiver) == #diverges ifTrue: [ ^ #diverges ] ].
-	messages := aCascadeNode messages.
+		ifFalse: [
+			(self receiver: aCascadeNode receiver bindsExtent: (messages allSatisfy: [ :each | each selector == self class dynamicExtentSelector ])) == #diverges
+				ifTrue: [ ^ #diverges ] ].
 	messages doWithIndex: [ :message :index |
 		| last |
 		last := index = messages size.

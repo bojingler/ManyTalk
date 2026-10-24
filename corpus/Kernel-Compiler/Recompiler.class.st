@@ -1,7 +1,7 @@
-"I run the bootstrap fixpoint (ADR-021 B.4, B.5; D2): every method of a package whose sourceCode is
-not nil is recompiled in the image (MethodCompiler modelFor:in:policy: under the package's
-temporaries policy) and the model compared with the installed method, in B.4's order and stopping
-at the first difference per method — the header (numArgs, numTemps, maxStack, the primitive name;
+"I run the bootstrap fixpoint (ADR-021 B.4, B.5; D2): every method of the image whose sourceCode is
+not nil is recompiled in the image (MethodCompiler under its class's package's temporaries policy)
+and the model compared with the installed method, in B.4's order and stopping at the first
+difference per method — the header (numArgs, numTemps, maxStack, the primitive name;
 the model carries no category, the assembly gives it), the bytecodes byte for byte, the temps'
 kinds and names slot by slot, the literal frame entry by entry (SmallIntegers, LargeIntegers,
 Characters and Booleans by =, Floats by IEEE bit pattern with the sign of zero, Strings, Symbols
@@ -14,19 +14,40 @@ fails when the in-image BytecodeVerifier rejects what the Rust verifier accepted
 and the boundary warnings (BoundaryRules finds none over the corpus, as the build finds none;
 a warning counts as a difference).
 
-fixpointReportFor: aPackageName answers the report (B.4): one line per difference —
-`Class>>selector: <what>: image <x>, recompiled <y>` — followed by both disassemblies (the
-installed method's disassembly, the model's printString), and the summary `fixpoint: N methods, M
-blocks, D differences`. The per-package form of slice WS-B6.2 compiles serially; slice WS-B6.3 adds
-the whole-corpus form over parallelCollect: (B.5), the headers leg and the forms. manytalk verify
-<corpus> <image> --fixpoint --package P runs fixpointReportFor: in a process and exits 1 on a
-difference."
+The compile runs in parallel (B.5; slice WS-B6.3): the methods of one package are the
+{ class. selector. source } triples — read-only Arrays of shareable values — of one plain
+parallelCollect:, whose callbacks (compiled:policy:table:, a class-side method, so the block
+captures the class, the policy Symbol and the boundary table's shareable form, nothing owned)
+parse, compile, verify and check each source and answer values — { the MethodModel. the boundary
+warnings' texts }, or the CompileError's text when the in-image compiler refuses the source, a
+difference —; they lend nothing and allocate under their default leases. The invoker then compares
+the answers with the installed methods serially, in B.4's order: the classes by name, the instance
+side before the class side, the selectors by name.
+
+fixpointReport answers the whole corpus's report (manytalk verify <corpus> <image> --fixpoint): every
+class of the image, package by package — the packages of Smalltalk packages in load order, then
+any package the image has no record of by name, then the classes of no package —, one
+parallelCollect: per package under that package's policy. fixpointReportFor: aPackageName answers
+one package's (--fixpoint --package P), the classes whose package is P under P's policy. The
+report (B.4): one line per difference — `Class>>selector: <what>: image <x>, recompiled <y>` —
+followed by both disassemblies (the installed method's disassembly, the model's printString), and
+the summary `fixpoint: N methods, M blocks, D differences`; manytalk verify runs it in a process and
+exits 1 on a difference. recompile:in:source: compares one installed method with the model of a
+source (the same or another: a planted difference). The headers leg of B.4 is
+Kernel-Compiler-Tests' CorpusParseTest >> testEveryClassHeaderReadsBack. Built by slices WS-B6.2
+(the per-package form, serially) and WS-B6.3 (the whole corpus over parallelCollect:)."
 Class {
 	#name : #Recompiler,
 	#superclass : #IdentityObject,
-	#instVars : [ 'package', 'policy', 'table', 'lines', 'methods', 'blocks', 'differences', 'warnings' ],
+	#instVars : [ 'package', 'policy', 'sharedTable', 'lines', 'methods', 'blocks', 'differences', 'warnings' ],
 	#category : 'Kernel-Compiler'
 }
+
+{ #category : #reporting }
+Recompiler class >> fixpointReport [
+	"The fixpoint report over every class of the image (B.4, B.5), as a String."
+	^ self forImage report
+]
 
 { #category : #reporting }
 Recompiler class >> fixpointReportFor: aPackageName [
@@ -42,11 +63,71 @@ Recompiler class >> forPackage: aPackageName [
 	^ self new setPackage: aPackageName
 ]
 
+{ #category : #'instance creation' }
+Recompiler class >> forImage [
+	"A recompiler over every class of the image that has compared nothing yet: recompileImage
+	walks the packages, each under its own policy."
+	^ self new setPackage: nil
+]
+
+{ #category : #recompiling }
+Recompiler class >> compiledAll: triples policy: aSymbol table: aSharedTable [
+	"The parallel compile of B.5: one plain parallelCollect: over the { class. selector. source }
+	triples, each callback answering the value compiled:policy:table: makes of its triple, in input
+	order. The block captures the receiver — this class, shared — and the two arguments, values;
+	it takes no plan (ADR-013: nothing beyond the immutable bindings crosses)."
+	^ triples parallelCollect: [ :triple | self compiled: triple policy: aSymbol table: aSharedTable ]
+]
+
+{ #category : #recompiling }
+Recompiler class >> compiled: aTriple policy: aSymbol table: aSharedTable [
+	"One callback of the parallel compile (B.5): the source of aTriple — { behavior. selector.
+	source } — parsed, compiled and verified in the image under the temporaries policy aSymbol, and
+	its boundary warnings checked against the shareable table (BoundaryRules shareableTable:),
+	answered as values: { the MethodModel. the warnings' texts } as a read-only Array, or the
+	CompileError's text when the in-image compiler refuses the source. Reads the class and the
+	image's metadata, installs nothing."
+	| behavior source nodeAndModel warnings |
+	behavior := aTriple at: 1.
+	source := aTriple at: 3.
+	nodeAndModel := [ MethodCompiler nodeAndModelFor: source in: behavior policy: aSymbol ]
+		on: CompileError do: [ :error | ^ error messageText ].
+	warnings := (BoundaryRules warningsOf: (nodeAndModel at: 1) model: (nodeAndModel at: 2) scope: (ScopeAnalyser for: behavior) table: aSharedTable)
+		collect: [ :each | each textIn: source ].
+	^ (Array with: (nodeAndModel at: 2) with: warnings asArray asReadOnlyCopy) asReadOnlyCopy
+]
+
+{ #category : #reporting }
+Recompiler class >> packageGroupsOfImage [
+	"The classes of the image grouped by package, each group { package name or nil. its classes in
+	name order }: the packages of Smalltalk packages in load order, then the packages the image has
+	no record of in name order, then the classes of no package (defined at run time)."
+	| byPackage unpackaged groups unrecorded |
+	byPackage := Dictionary new.
+	unpackaged := OrderedCollection new.
+	Smalltalk allClasses do: [ :each |
+		each package isNil
+			ifTrue: [ unpackaged add: each ]
+			ifFalse: [ (byPackage at: each package ifAbsentPut: [ OrderedCollection new ]) add: each ] ].
+	groups := OrderedCollection new.
+	Smalltalk packages do: [ :record |
+		(byPackage includesKey: record name) ifTrue: [
+			groups add: (Array with: record name with: (self sortedByName: (byPackage removeKey: record name))) ] ].
+	unrecorded := byPackage keys asArray sorted: [ :a :b | a asString <= b asString ].
+	unrecorded do: [ :name | groups add: (Array with: name with: (self sortedByName: (byPackage at: name))) ].
+	unpackaged isEmpty ifFalse: [ groups add: (Array with: nil with: (self sortedByName: unpackaged)) ].
+	^ groups asArray
+]
+
+{ #category : #reporting }
+Recompiler class >> sortedByName: classes [
+	^ classes asArray sorted: [ :a :b | a name asString <= b name asString ]
+]
+
 { #category : #reporting }
 Recompiler class >> classesOf: aPackageName [
 	"The classes of the image loaded from the package, in name order."
-	^ (Smalltalk allClasses select: [ :each | each package == aPackageName asSymbol ]) asArray
-		sorted: [ :a :b | a name asString <= b name asString ]
+	^ self sortedByName: (Smalltalk allClasses select: [ :each | each package == aPackageName asSymbol ])
 ]
 
 { #category : #comparing }
@@ -57,15 +138,17 @@ Recompiler class >> compare: aCompiledMethod with: aMethodModel [
 ]
 
 { #category : #initialization }
-Recompiler >> setPackage: aPackageName [
-	package := aPackageName asSymbol.
+Recompiler >> setPackage: aPackageNameOrNil [
+	"nil: the whole image, each package under its own policy."
+	package := aPackageNameOrNil isNil ifTrue: [ nil ] ifFalse: [ aPackageNameOrNil asSymbol ].
 	policy := ScopeAnalyser temporariesPolicyOfPackage: package.
 	lines := OrderedCollection new.
 	methods := 0.
 	blocks := 0.
 	differences := 0.
 	warnings := 0.
-	table := BoundaryRules tableFromImage
+	"The image's boundary operations, once per recompiler, in the form the callbacks capture."
+	sharedTable := BoundaryRules shareableTable: BoundaryRules tableFromImage
 ]
 
 { #category : #accessing }
@@ -90,21 +173,60 @@ Recompiler >> policy [
 
 { #category : #reporting }
 Recompiler >> report [
-	"Recompile every method of the package and answer the report."
-	self recompilePackage.
+	"Recompile every method of the package — of the image for a recompiler forImage — and answer
+	the report."
+	package isNil
+		ifTrue: [ self recompileImage ]
+		ifFalse: [ self recompilePackage ].
 	^ self reportText
 ]
 
 { #category : #recompiling }
 Recompiler >> recompilePackage [
 	"Every method with a source of every class of the package, instance side then class side,
-	the classes and the selectors in name order."
+	the classes and the selectors in name order, compiled by one parallelCollect: (B.5)."
 	| classes |
 	classes := self class classesOf: package.
 	classes isEmpty ifTrue: [ lines add: 'no class of the image belongs to the package ' , package asString ].
+	self recompileClasses: classes policy: policy
+]
+
+{ #category : #recompiling }
+Recompiler >> recompileImage [
+	"Every method with a source of every class of the image, package by package
+	(packageGroupsOfImage), each package's methods compiled by one parallelCollect: under the
+	package's temporaries policy (B.4's scope, B.5)."
+	self class packageGroupsOfImage do: [ :group |
+		self recompileClasses: (group at: 2) policy: (ScopeAnalyser temporariesPolicyOfPackage: (group at: 1)) ]
+]
+
+{ #category : #recompiling }
+Recompiler >> recompileClasses: classes policy: aSymbol [
+	"The methods with a source of the classes — each class's instance side, then its class side,
+	the selectors in name order — compiled in parallel by the callbacks of one plain
+	parallelCollect: under the temporaries policy aSymbol (B.5), then compared with the installed
+	methods serially in that order (B.4)."
+	| installed triples results |
+	installed := OrderedCollection new.
 	classes do: [ :each |
-		self recompileBehavior: each.
-		self recompileBehavior: each class ]
+		self methodsOf: each into: installed.
+		self methodsOf: each class into: installed ].
+	triples := (installed collect: [ :each | (Array with: (each at: 1) with: (each at: 2) selector with: (each at: 3)) asReadOnlyCopy ]) asArray.
+	results := self class compiledAll: triples policy: aSymbol table: sharedTable.
+	installed doWithIndex: [ :each :index |
+		self compare: (each at: 2) in: (each at: 1) source: (each at: 3) result: (results at: index) ]
+]
+
+{ #category : #recompiling }
+Recompiler >> methodsOf: aBehavior into: aCollection [
+	"Add { aBehavior. the method. its source } for every method of aBehavior that has a source,
+	the selectors in name order."
+	| dictionary |
+	dictionary := aBehavior methodDictionary.
+	(dictionary keys asArray sorted: [ :a :b | a asString <= b asString ]) do: [ :selector |
+		| method |
+		method := dictionary at: selector.
+		method sourceCode ifNotNil: [ :source | aCollection add: (Array with: aBehavior with: method with: source) ] ]
 ]
 
 { #category : #reporting }
@@ -125,30 +247,43 @@ Recompiler >> summary [
 
 { #category : #recompiling }
 Recompiler >> recompileBehavior: aBehavior [
-	| dictionary |
-	dictionary := aBehavior methodDictionary.
-	(dictionary keys asArray sorted: [ :a :b | a asString <= b asString ]) do: [ :selector |
-		| method |
-		method := dictionary at: selector.
-		method sourceCode ifNotNil: [ :source | self recompile: method in: aBehavior source: source ] ]
+	"Every method with a source of one class or metaclass, in selector order, serially."
+	| installed |
+	installed := OrderedCollection new.
+	self methodsOf: aBehavior into: installed.
+	installed do: [ :each | self recompile: (each at: 2) in: aBehavior source: (each at: 3) ]
 ]
 
 { #category : #recompiling }
 Recompiler >> recompile: aCompiledMethod in: aBehavior source: aString [
-	| prefix nodeAndModel model difference |
+	"Compare one installed method with the model of aString compiled in aBehavior under the
+	recompiler's policy — the method's own source, or another (a planted difference) —, serially
+	through the callback's own compile."
+	self
+		compare: aCompiledMethod
+		in: aBehavior
+		source: aString
+		result: (self class compiled: (Array with: aBehavior with: aCompiledMethod selector with: aString) asReadOnlyCopy policy: policy table: sharedTable)
+]
+
+{ #category : #recompiling }
+Recompiler >> compare: aCompiledMethod in: aBehavior source: aString result: aResult [
+	"Count the method and report what differs between it and the callback's answer aResult
+	(compiled:policy:table:): the compile error, the first difference in B.4's order with both
+	disassemblies, then every boundary warning."
+	| prefix model difference |
 	methods := methods + 1.
 	prefix := aBehavior name asString , '>>' , aCompiledMethod selector asString , ': '.
-	nodeAndModel := [ MethodCompiler nodeAndModelFor: aString in: aBehavior policy: policy ] on: CompileError do: [ :error |
-		self difference: prefix , 'compile error: image compiled, recompiled ' , error messageText disassemblies: (Array with: aCompiledMethod disassembly).
-		^ self ].
-	model := nodeAndModel at: 2.
+	aResult isString ifTrue: [
+		^ self difference: prefix , 'compile error: image compiled, recompiled ' , aResult disassemblies: (Array with: aCompiledMethod disassembly) ].
+	model := aResult at: 1.
 	blocks := blocks + model blocks size.
 	difference := self compareMethod: aCompiledMethod with: model.
 	difference isNil ifFalse: [
 		self difference: prefix , difference disassemblies: (Array with: aCompiledMethod disassembly with: model printString) ].
-	(BoundaryRules warningsOf: (nodeAndModel at: 1) model: model scope: (ScopeAnalyser for: aBehavior) table: table) do: [ :warning |
+	(aResult at: 2) do: [ :text |
 		warnings := warnings + 1.
-		self difference: prefix , 'boundary warning: image none, recompiled ' , (warning textIn: aString) disassemblies: #() ]
+		self difference: prefix , 'boundary warning: image none, recompiled ' , text disassemblies: #() ]
 ]
 
 { #category : #recompiling }

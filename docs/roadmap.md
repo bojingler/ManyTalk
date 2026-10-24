@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2 and WS-C8.1 (2026-10-24) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2 and WS-C8.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1430,6 +1430,22 @@ every other outcome unchanged, the new suites green over 100 seeds under each ex
 "Implementation notes of slice C8.1"). The class-definition
 change is named `ClassSave`, B6.1's `Kernel-Compiler` having taken `ClassDefinition` for the header
 model.
+
+Slice WS-B6.3 (2026-10-24), the in-image compiler complete (ADR-021 B.1, B.4, B.5, F.1): the
+bootstrap fixpoint over the whole corpus — every method of every class, each package's methods
+compiled in the image as the callbacks of one `parallelCollect:` and compared serially — with 0
+differences, about 20 s under the parallel executor on 15 workers against B.4's 60 s budget and 80 s
+under the reference executor in release (`manytalk verify <corpus> <image> --fixpoint [--parallel]`,
+so the release gate's step 2 runs); the class-side forms `local`, `dynamic` and `once` desugared in
+the image (the forms read from the declarations record through the new immutable read
+`classSideDeclarations`; the four F.1 golden cases reproduced, `tests/forms.rs` ported);
+`ClassDefinitionReader` on WS-B7.1's declaration grammar with `tonel.rs`'s refusals; the headers leg
+over every class with forms, rules and export projections in the browser's header; `Compiler
+compile:in:classified:` — the browser's save — compiled in the image, its Rust twin kept as
+`primCompile:in:classified:`. 1499 SUnit tests (1454 passing, 45 skipped) under each executor —
+main's 1484, with C8.1, plus 15 in `Kernel-Compiler-Tests` — (ADR-021's "Implementation notes of
+slice B6.3"). Next on the critical path: the gate's fixpoint step without its guard (WS-D7.2) and
+round 3.
 
 ### After the first outcome
 

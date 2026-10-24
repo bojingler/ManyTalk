@@ -1,17 +1,17 @@
-//! `manytalk verify <corpus> <image> --fixpoint --package <name>`: the bootstrap fixpoint over one
-//! package (ADR-021 B.4, slice WS-B6.2; D2). After `verify`'s checks ([`crate::cli`]) the image is
-//! loaded and `Recompiler fixpointReportFor: 'P'` runs in a fresh process as `run --eval` runs an
-//! expression — under the reference executor, or under the parallel executor with `--parallel`,
-//! which the per-package report accepts while it compares serially (the parallel compile is slice
-//! WS-B6.3's, B.5) —, with no step budget: the report over one of the kernel packages takes about a
-//! second in release and some ten seconds in a debug binary. The report is printed as the image
-//! produced it — one line
-//! per difference, `Class>>selector: <what>: image <x>, recompiled <y>`, with both disassemblies,
-//! then the summary `fixpoint: N methods, M blocks, D differences` — followed by the wall time;
-//! the exit status is 1 when the summary counts a difference, when no method was compared (no
-//! class of the image belongs to the package), when the report could not run, or when the image
-//! carries no sources (`--no-sources`: "no sources", before anything runs). The whole-corpus form
-//! without `--package` is slice WS-B6.3's and exits 2 with "not built yet".
+//! `manytalk verify <corpus> <image> --fixpoint [--package <name>]`: the bootstrap fixpoint
+//! (ADR-021 B.4, B.5; D2) over the whole corpus (slice WS-B6.3) or over one package (slice
+//! WS-B6.2). After `verify`'s checks ([`crate::cli`]) the image is loaded and `Recompiler
+//! fixpointReport` — `Recompiler fixpointReportFor: 'P'` with `--package P` — runs in a fresh
+//! process as `run --eval` runs an expression, under the reference executor or, with
+//! `--parallel` (or `--workers N`), under the parallel executor, with no step budget. The image
+//! compiles the methods of each package as the callbacks of one `parallelCollect:` (B.5), which
+//! the parallel executor spreads over its workers, and compares them serially. The report is
+//! printed as the image produced it — one line per difference, `Class>>selector: <what>: image
+//! <x>, recompiled <y>`, with both disassemblies, then the summary `fixpoint: N methods, M
+//! blocks, D differences` — followed by the wall time; the exit status is 1 when the summary
+//! counts a difference, when no method was compared (no class of the image belongs to the
+//! package), when the report could not run, or when the image carries no sources
+//! (`--no-sources`: "no sources", before anything runs).
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -22,13 +22,13 @@ use mt_interp::Step;
 use mt_process::Termination;
 use mt_sched::Clock;
 
-use crate::session::{Outcome, RuntimeOptions, Session};
+use crate::session::{ExecutorMode, Outcome, RuntimeOptions, Session};
 
 /// The fixpoint's arguments (`--fixpoint [--package <name>]` and the runtime flags).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FixpointArgs {
     /// `--package <name>`: the package whose classes are recompiled; `None` is the whole corpus
-    /// (not built yet, WS-B6.3).
+    /// (every class of the image, package by package; slice WS-B6.3).
     pub package: Option<String>,
     /// The runtime flags (`--parallel`, `--workers N`, `--seed N`, ...).
     pub runtime: RuntimeOptions,
@@ -52,14 +52,36 @@ fn string_literal(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
-/// Runs the per-package fixpoint on `image`; `verify`'s checks have passed.
+/// The expression that answers the report and what the timing line names: the whole corpus,
+/// or one package.
+fn report_expression(package: Option<&str>) -> (String, String) {
+    match package {
+        Some(package) => (
+            format!("Recompiler fixpointReportFor: {}", string_literal(package)),
+            package.to_string(),
+        ),
+        None => (
+            "Recompiler fixpointReport".to_string(),
+            "the whole corpus".to_string(),
+        ),
+    }
+}
+
+/// The executor the report ran under, for the timing line: `reference`, or `parallel` with its
+/// worker count.
+fn executor_description(runtime: &RuntimeOptions) -> String {
+    match runtime.executor {
+        ExecutorMode::Parallel { workers } => {
+            format!("parallel executor ({} workers)", workers.max(1))
+        }
+        ExecutorMode::Reference => "reference executor".to_string(),
+    }
+}
+
+/// Runs the fixpoint on `image` — over the whole corpus, or over one package with `--package`;
+/// `verify`'s checks have passed.
 pub fn run(image: &Path, args: &FixpointArgs) -> ExitCode {
-    let Some(package) = &args.package else {
-        eprintln!(
-            "manytalk verify --fixpoint: the whole-corpus fixpoint is not built yet (WS-B6.3, ADR-021 B.4); give --package <name>"
-        );
-        return ExitCode::from(2);
-    };
+    let (expression, scope) = report_expression(args.package.as_deref());
     match std::fs::read(image)
         .map_err(|e| e.to_string())
         .and_then(|bytes| read_header(&bytes).map_err(|e| e.to_string()))
@@ -90,7 +112,6 @@ pub fn run(image: &Path, args: &FixpointArgs) -> ExitCode {
         }
     };
     session.warn_if_pre_boot("verify --fixpoint");
-    let expression = format!("Recompiler fixpointReportFor: {}", string_literal(package));
     let method = match session.compile(&expression) {
         Ok(method) => method,
         Err(error) => {
@@ -121,16 +142,21 @@ pub fn run(image: &Path, args: &FixpointArgs) -> ExitCode {
                 println!();
             }
             println!(
-                "fixpoint over {package}: {:.3} s under the {} executor",
+                "fixpoint over {scope}: {:.3} s under the {}",
                 elapsed.as_secs_f64(),
-                args.runtime.mode_name()
+                executor_description(&args.runtime)
             );
             match summary_counts(&report) {
                 Some((methods, _, 0)) if methods > 0 => ExitCode::SUCCESS,
                 Some((0, _, _)) => {
-                    eprintln!(
-                        "manytalk verify --fixpoint: no method of the image belongs to the package {package}"
-                    );
+                    match &args.package {
+                        Some(package) => eprintln!(
+                            "manytalk verify --fixpoint: no method of the image belongs to the package {package}"
+                        ),
+                        None => eprintln!(
+                            "manytalk verify --fixpoint: no method of the image has a source to recompile"
+                        ),
+                    }
                     ExitCode::from(1)
                 }
                 Some(_) => ExitCode::from(1),
@@ -193,5 +219,35 @@ mod tests {
         assert_eq!(summary_counts("nothing"), None);
         assert_eq!(string_literal("Kernel-Objects"), "'Kernel-Objects'");
         assert_eq!(string_literal("it's"), "'it''s'");
+    }
+
+    #[test]
+    fn the_report_is_the_whole_corpus_without_a_package() {
+        assert_eq!(
+            report_expression(None),
+            (
+                "Recompiler fixpointReport".to_string(),
+                "the whole corpus".to_string()
+            )
+        );
+        assert_eq!(
+            report_expression(Some("Kernel-Objects")),
+            (
+                "Recompiler fixpointReportFor: 'Kernel-Objects'".to_string(),
+                "Kernel-Objects".to_string()
+            )
+        );
+        assert_eq!(
+            executor_description(&RuntimeOptions::default()),
+            "reference executor"
+        );
+        let parallel = RuntimeOptions {
+            executor: ExecutorMode::Parallel { workers: 15 },
+            ..RuntimeOptions::default()
+        };
+        assert_eq!(
+            executor_description(&parallel),
+            "parallel executor (15 workers)"
+        );
     }
 }

@@ -2,18 +2,19 @@
 """Regenerate the golden cases of the in-image compiler's CodeGeneratorTest from this suite.
 
 corpus/Kernel-Compiler-Tests/CodeGeneratorTest.class.st reproduces mt-compiler's golden methods in
-the image (ADR-021 B.1, slice WS-B6.2): each case of tests/golden.rs, with its temporaries policy
-and side and its expected disassembly from tests/golden/methods.txt, becomes a method goldenN of
-the category 'golden cases' answering { name. policy. side. source. expected }, and goldenCaseCount
-answers how many there are; the rest of the class is written by hand and kept as it is. Two
-adaptations where the image's model differs from the Rust compiler's by construction: a numeric
-literal prints its value, as a heap method holds it (16rFF is 255, 1e3 is 1000, 1.5e-3 is 0.0015,
-2r1.1e2 is 6.0), and a case with a scaled decimal, which has no heap representation, is left out
-(golden.rs carries "literals of every kind without the scaled decimals" for it). A case whose class
-context declares the class-side forms of ADR-021 F.1 and that names a variable declared local,
-dynamic or once — outside initializeDeclaredBindings, which the Rust compiler compiles without the
-rewriting — is left out too: the in-image compiler does not desugar the forms yet (slice WS-B6.3);
-their standard forms, compiled against the same names as constants, are reproduced.
+the image (ADR-021 B.1, slices WS-B6.2 and WS-B6.3): each case of tests/golden.rs, with its
+temporaries policy and side, its expected disassembly from tests/golden/methods.txt and whether its
+class context declares the class-side forms of ADR-021 F.1 (golden.rs's `forms`: the shortcut cases
+compile against LocalCache, DynamicCurrent, OnceDefault and localTally declared local, dynamic, once
+and local, the standard-form cases against the same names as constants), becomes a method goldenN of
+the category 'golden cases' answering { name. policy. side. source. expected. forms }, and
+goldenCaseCount answers how many there are; the rest of the class is written by hand and kept as it
+is. Two adaptations where the image's model differs from the Rust compiler's by construction: a
+numeric literal prints its value, as a heap method holds it (16rFF is 255, 1e3 is 1000, 1.5e-3 is
+0.0015, 2r1.1e2 is 6.0), and a case with a scaled decimal, which has no heap representation, is left
+out (golden.rs carries "literals of every kind without the scaled decimals" for it). Since slice
+WS-B6.3 the in-image compiler desugars the forms, so the shortcut cases are reproduced beside their
+standard forms.
 
 Run it after MANYTALK_UPDATE_GOLDEN=1 rewrote the golden file:
 
@@ -58,6 +59,10 @@ def form_names():
     return set(FORM_RE.findall(context))
 
 
+# The names CodeGeneratorTest's goldenContext:forms: declares with a form (its hand-written harness).
+HARNESS_FORMS = {'LocalCache', 'DynamicCurrent', 'OnceDefault', 'localTally'}
+
+
 def cases():
     text = GOLDEN_RS.read_text()
     body = text[text.index('const CASES: &[Case] = &['):text.index('\n];', text.index('const CASES'))]
@@ -70,12 +75,6 @@ def cases():
         found.append({'name': name, 'policy': policy, 'side': side, 'source': source, 'forms': forms})
     return found
 
-
-def rewritten(case, forms):
-    """Whether the Rust compiler rewrites a class-side form in the case (ADR-021 F.1)."""
-    if not case['forms'] or case['source'].split()[:1] == ['initializeDeclaredBindings']:
-        return False
-    return any(re.search(r'(?<![\w#])' + name + r'(?!\w)', case['source']) for name in forms)
 
 
 def disassemblies():
@@ -131,15 +130,16 @@ def st_string(text):
 def golden_methods():
     texts = disassemblies()
     forms = form_names()
-    if not forms:
-        sys.exit('to_smalltalk.py: no class-side form found in golden.rs\'s class context')
+    if forms != HARNESS_FORMS:
+        sys.exit(f"to_smalltalk.py: golden.rs's class context declares the forms of {sorted(forms)}, "
+                 f"CodeGeneratorTest's goldenContext:forms: those of {sorted(HARNESS_FORMS)}: align the harness")
     chunks = []
     selected = []
     for case in cases():
         source, disassembly = texts[case['name']]
         if source != case['source']:
             sys.exit(f"to_smalltalk.py: {case['name']}: golden.rs and methods.txt disagree; run the golden test")
-        if SCALED_RE.search(case['source']) or rewritten(case, forms):
+        if SCALED_RE.search(case['source']):
             continue
         selected.append((case, adapt(disassembly)))
     chunks.append(f"""
@@ -156,7 +156,8 @@ CodeGeneratorTest >> goldenCaseCount [
 CodeGeneratorTest >> golden{index} [
 	^ {{ {st_string(case['name'])}. #{case['policy']}. #{case['side']}.
 		{st_string(case['source'])}.
-		{st_string(expected)} }}
+		{st_string(expected)}.
+		{'true' if case['forms'] else 'false'} }}
 ]
 """)
     return ''.join(chunks)

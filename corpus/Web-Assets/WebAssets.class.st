@@ -781,7 +781,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 45144 bytes."
+	"web/mt-browser.js, 45877 bytes."
 	^ '// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half for methods (ADR-021 D.1, D.4; §28.3): four lists (packages, classes, protocols
 // with an instance/class side switch, selectors) and a source pane that shows the class
@@ -1336,6 +1336,17 @@ class MtBrowser extends HTMLElement {
       const protocols = await client.request(''code.protocols'', { class: klass, side });
       if (this.#selection.klass !== klass || this.#selection.side !== side) {
         return;
+      }
+      // What was selected while the protocols were requested wins over what the caller saw
+      // before: a save''s own reload may have selected the saved method meanwhile, and its own
+      // code.changed event must not clear that selection (a selector no longer listed is dropped
+      // below all the same). Found by the --edit leg once the save compiled in the image (slice
+      // WS-B6.3), where the event reaches the page right after the save''s reply.
+      if (this.#selection.protocol !== null && this.#selection.protocol !== protocol) {
+        protocol = this.#selection.protocol;
+        selector = this.#selection.selector;
+      } else if (selector === null) {
+        selector = this.#selection.selector;
       }
       this.#fillProtocols(protocols);
       const found = protocols.find((entry) => entry.name === protocol);
