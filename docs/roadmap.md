@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2 and WS-C8.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1 and WS-P1.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1446,6 +1446,19 @@ compile:in:classified:` — the browser's save — compiled in the image, its Ru
 main's 1484, with C8.1, plus 15 in `Kernel-Compiler-Tests` — (ADR-021's "Implementation notes of
 slice B6.3"). Next on the critical path: the gate's fixpoint step without its guard (WS-D7.2) and
 round 3.
+
+Slice WS-P1.1 (2026-10-24), the §34.4 baseline's first pass (ADR-021 E.1–E.5, E.4 h): every
+category of E.1 has a number on the M7.0 base, in `crates/mt-conformance/benches/RESULTS.md`'s
+section "The §34.4 baseline, pass 1". The benches of M5 and M6 rerun against their records — the
+`Plain` loop 9.4 % slower than e4b4bfb's, which the same binary over C8.0's smaller corpus recovers
+(the image's growth, M7.0's method-cache finding), a transactional read 2–3 ns dearer since M6, an
+exported failure 2–3 µs, the rest within noise and D.8's rule unchanged —; two new benches,
+`sched_costs` (a future's overhead 4.1 µs, `childCreate` 1.7 µs, an `under:` plan 14–265 µs to build
+in Smalltalk at every establishment) and `gc_costs` (0.35 ms of pause per MB live, nearly flat in the
+workers; live obligations and the roots that follow a peak small against it). The two ratified
+checks hold (10.17× and 7.86×); the owner's target of 8× for 10 µs bodies inside one transaction
+stands at 1.79×, the gap A11.2 closes. HORIZON-ROADMAP Nothing decided: E.4's experiments and rules
+are slice P1.2's (round 2).
 
 ### After the first outcome
 
