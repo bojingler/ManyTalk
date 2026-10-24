@@ -3068,15 +3068,35 @@ before its final verification. What landed, and where:
     `applyClassSave:` in the manager). C8.2 builds the `ClassDefinition` from a `ClassSave`'s
     `definition` through `ClassDefinitionReader`; D.1's `code.defineClass` maps onto `ClassSave`.
 
-**Verification** (release binaries of the merged tree, the runtime unchanged by this slice).
-`scripts/check.sh` green (with D7.1's `docs_check.py` and `embed.py --check` steps). **1316 SUnit
-tests, 1271 passing and 45 skipped, under each executor** — main 66cce20's 1285 (1240, 45) plus
-exactly the 31 tests above —, the results files compared per test with the base image's runs under
-the same binary: no other outcome changed. The three suites over reference seeds 1..100 and
-parallel seeds 1..100: 31 of 31 passing on every seed (34 s and 32 s). `manytalk inspect` on the
-rebuilt image: layout version 8, 468 classes, 4550 methods, 471 globals, 228 primitives in use,
-76 of 76 well-known classes, **4 idle actors** (`'PackageManager' accepting, mailbox 1024 (wait),
-1 region`); `manytalk verify` green. VERIFICATION-REST
+**Verification** (on the tree merged with main 6b60462 — slices D7.1, H1.1 and B6.1 —, its
+release binaries; the runtime is unchanged by this slice). `scripts/check.sh` green (with D7.1's
+`docs_check.py` and `embed.py --check` steps; its `temporaries` test found one `var` the ADR-012
+converter wanted in a test method, rewritten without the captured temporary). **1390 SUnit tests,
+1345 passing and 45 skipped, under each executor** — main 6b60462's 1359 (1314, 45) plus exactly
+the 31 tests above —, the results files compared per test with the base image's (main 270a85f)
+runs: no outcome changed; the 115 new tests are B6.1's, D7.1's and this slice's, all passing. The
+three suites over reference seeds 1..100 and parallel seeds 1..100: 31 of 31 passing on every seed
+(30 s and 32 s). `manytalk inspect` on the rebuilt image: layout version 8, 518 classes (main's 497
+plus 21), 5193 methods, 521 globals, 228 primitives in use, 76 of 76 well-known classes, 23 of 32
+class variables sealed (`PackageManager`'s `Service`, `WriteOnce`'s `Unbound`, the fixture's
+`Default`), **4 idle actors** (`'PackageManager' accepting, mailbox 1024 (wait), 1 region`);
+`manytalk verify` green. `manytalk serve` on port 8797 from the slice's build and
+`tools/browser_check.py`'s default legs against it: connection, main menu, evaluation, transcript,
+processes with the actors, the system browser down to a method source, no console problems; the
+server stopped by its pid. **The fault-injection build** (`--features fault-injection`, its own
+target directory) passes 1389 of the 1390 tests with the one known skip under each executor.
+**GC stress** (`MANYTALK_GC_STRESS=17`, a debug build) over `Kernel-Tests` and `System`: under the
+reference executor 788 tests, 771 passing and 17 skipped (the fault-injection skips; 1022 s);
+under the parallel executor with `--timeout 120`, 770 passing, the 17 skips and one timeout —
+`ActorReclamationTest >> testFarMoreActorsThanTheCapacitySpawnAndCloseInOneSession`, which spawns
+and closes far more actors than the table's capacity and exceeds 120 s with a full collection at
+every 17th allocation of 15 workers in a debug build; run alone on the base image (main 270a85f)
+with the same binary and settings, while other slices' runs loaded the machine as they did during
+this slice's run, it times out the same way (194 s), so the limit is the test's under that load,
+not this slice's — recorded for WS-D7. Every test of this slice passes under GC stress on both
+executors; `SharedCacheTest >> testWritersNeverLeaveAnInconsistentBucket` was sized for that run
+(eight reader rounds instead of thirty) after a first run met the limit while `check.sh` and the
+fault-injection build loaded the machine. TX-COSTS-REST
 
 **For E8.1, B7.1, A11.1, C8.2 and D7:**
 

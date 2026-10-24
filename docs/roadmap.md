@@ -1361,9 +1361,11 @@ bindable) and `SharedCache` with `SharedCacheEntry` (K.2: one linearizable write
 fill allowed, never an inconsistent bucket, the deferred fill through `afterCommit:`). `Object`'s
 class comment states §28.5's refusal of public `become:` (the method itself is WS-D7.1's, merged
 first). `PackageManagerTest` (12 tests, the scripted one-writer interleaving among them),
-`WriteOnceTest` (10) and `SharedCacheTest` (9) in `Kernel-Tests`; 1316 SUnit tests (1271 passing,
-45 skipped) under each executor on the merge with D7.1, every other outcome unchanged (ADR-021
-"Implementation notes of slice C8.1").
+`WriteOnceTest` (10) and `SharedCacheTest` (9) in `Kernel-Tests`; 1390 SUnit tests (1345 passing,
+45 skipped) under each executor on the tree merged with D7.1, H1.1 and B6.1 (main 6b60462), every
+other outcome unchanged, the three suites green over 100 seeds under each executor (ADR-021
+"Implementation notes of slice C8.1"). The class-definition change is named `ClassSave`, B6.1's
+`Kernel-Compiler` having taken `ClassDefinition` for the header model.
 
 ### After the first outcome
 
