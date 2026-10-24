@@ -17,7 +17,7 @@ WS-B6.2 added the back end's tests: ScopeAnalyserTest (scope.rs's contexts and t
 BindingRulesTest (every case of bindings.rs's tests under #immutable and #classic),
 ManifestBuilderTest (semantics.rs's manifests, self references, non-local returns and slot kinds),
 BoundaryRulesTest (boundaries.rs's cases and manytalk lint's fixture, the same texts at the same
-places), CodeGeneratorTest (the 47 golden methods of golden.rs character for character, the
+places), CodeGeneratorTest (52 of golden.rs's 57 cases character for character, the
 semantics suite's generator cases, and CodeGeneratorFixture's methods — the golden methods as the
 corpus holds them, on CodeGeneratorFixtureBase — recompiled and compared with the installed ones
 through the reflection primitives), BytecodeVerifierTest (mt_bytecode's verifier fixtures, each

@@ -1390,13 +1390,14 @@ the assembly primitive `compiledMethodAssemble` — a model re-verified by the R
 lowered through the boot's live lowering, installed nowhere — and five immutable reads of compiled
 code; the per-package fixpoint `Recompiler fixpointReportFor:` behind `manytalk verify --fixpoint
 --package P`, run by `scripts/check.sh` over `Kernel-Objects` with the debug binary.
-`Kernel-Objects`, `Kernel-Collections` and `System` reach the fixpoint with 0 differences (629
-methods and 123 blocks, 2.8 s in release); the 47 golden methods of `mt-compiler`, the Rust
-verifier's fixtures and the lint's boundary fixture agree in the image. 1440 SUnit tests (1395
-passing, 45 skipped) under each executor — main's 1369 plus 71 in `Kernel-Compiler-Tests` —, the
-fault-injection build passing 1439 with its one skip (ADR-021's "Implementation notes of slice
-B6.2"). Next for the compiler: WS-B6.3, the whole-corpus fixpoint over `parallelCollect:` and the
-switch of `Compiler compile:in:classified:` to the in-image compiler.
+`Kernel-Objects`, `Kernel-Collections` and `System` reach the fixpoint with 0 differences (642
+methods and 125 blocks, 2.8 s in release), each package under the temporaries policy of its
+WS-B7.1 record; 52 of `mt-compiler`'s 57 golden cases, the Rust verifier's fixtures and the lint's
+boundary fixture agree in the image. 1452 SUnit tests (1404 passing, 48 skipped) under each
+executor — main's 1381 plus 71 in `Kernel-Compiler-Tests` —, the fault-injection build passing 1448
+with its four skips (ADR-021's "Implementation notes of slice B6.2"). Next for the compiler: WS-B6.3,
+the whole-corpus fixpoint over `parallelCollect:`, the class-side forms' desugaring and the switch of
+`Compiler compile:in:classified:` to the in-image compiler.
 
 ### After the first outcome
 
