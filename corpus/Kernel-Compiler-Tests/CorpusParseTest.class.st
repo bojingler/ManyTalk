@@ -2,8 +2,11 @@
 image whose sourceCode is not nil parses (Parser parseMethod:) and satisfies the ManyTalk policy
 (PolicyRules check:) — the Rust compiler accepted every one of them, so the in-image front end must
 —, and the Tonel header ToolSession definitionOf: renders for every class (the header the browser
-shows) reads back through ClassDefinitionReader into a ClassDefinition whose names, kind and
-category match what the class answers reflectively (the headers leg of B.4).
+shows) reads back through ClassDefinitionReader into a ClassDefinition equal to what the class
+answers reflectively (the headers leg of B.4): since slice WS-B6.3 the names, the class-side forms
+(Class >> classSideDeclarations, the header rendering each declaration's form and rule), the kind,
+the fields, the equality key, the constraints, the domain, the escape schema, the export
+projection and the category.
 
 The parse runs in class groups rather than one test: Smalltalk allClasses, sorted by name, is cut
 into groupCount contiguous shares (classGroup:), one test per share, so that every test stays well

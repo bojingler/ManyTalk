@@ -11,7 +11,9 @@ transaction, part of the transaction's coherent view inside one — a class vari
 carries its own version word, a class-side instance variable's slot one of the session's stripes
 (ADR-019 D.1, D.2). A compound update — a read and a store, or several variables kept consistent
 with each other — is atomic only inside a transaction, which publishes its writes together or
-none and retries when another writer intervened: 'Transaction atomic: [Hits := Hits + 1]'."
+none and retries when another writer intervened: 'Transaction atomic: [Hits := Hits + 1]'.
+classSideDeclarations answers the forms the header gives the class-side variables (var, and the
+local, dynamic and once of ADR-021 F.1), the record the in-image compiler and the browser read."
 Class {
 	#name : #Class,
 	#superclass : #ClassDescription,

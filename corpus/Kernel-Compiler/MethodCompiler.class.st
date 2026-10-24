@@ -20,7 +20,10 @@ PolicyError, and the generator's #undeclaredVariable, #duplicateVariable, #inval
 translates them into the CompilationError the class Compiler signals today, keeping the text, and
 lets the assembly's CompilationError (an undeclared binding, the verifier of record) and its
 TransactionEffectError (code modification inside a transaction) through. Built by slice WS-B6.2;
-slice WS-B6.3 switches Compiler compile:in:classified: to me once the whole-corpus fixpoint holds."
+since slice WS-B6.3, the whole-corpus fixpoint holding, Compiler compile:in:classified: — the
+browser's save — is compile:in:classified: (its Rust twin is Compiler primCompile:in:classified:),
+and the class-side forms of ADR-021 F.1 compile through their facilities as mt-compiler compiles
+them."
 Class {
 	#name : #MethodCompiler,
 	#superclass : #IdentityObject,
