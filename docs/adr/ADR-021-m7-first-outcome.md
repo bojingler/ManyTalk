@@ -4013,13 +4013,13 @@ main 9826a9f (slice B6.2 merged on top of B7.1, E8.1 and the earlier slices), me
   `--open`, ADR-021 K's order); `objects.rs` gains one row of B6's (`class_side_declarations`, next to
   `class_variable_names`), `mod.rs` one registry entry after `classVariableNames` (its table test
   counts `132 + 19 + 12 + 12`), `mt-tx`'s count 246/149; `Class.class.st` one method after
-  `classVariableNames` and a sentence at the end of its comment (A11.1 extends the same comment and
-  appends its façades to the same file: a textual conflict to keep both); `web/mt-browser.js` and
-  `WebAssets` (commit 8e09f48, departure 10). A preview merge with A11.1's branch (e3cca5b)
-  conflicts in `README.md`, `corpus/PRIMITIVES.md`, `mt-tx`'s count, ADR-021 and the roadmap — all
-  additive —, with C8.1's (9a6d779) in `CHANGELOG.md`, ADR-021 and the roadmap; C8.1's
-  `ClassSideFormsFixture` gains `once Default := [ self new ]`, which the headers leg and the
-  fixpoint then cover.
+  `classVariableNames` and a sentence at the end of its comment; `web/mt-browser.js` and
+  `WebAssets` (commit 8e09f48, departure 10). C8.1's conflicts (`CHANGELOG.md`, ADR-021, the
+  roadmap) were resolved in this branch's merge of main 4ff745d (4232d82). A preview merge (`git
+  merge-tree`) with A11.1's branch at aa90198 conflicts in `README.md`, `Class.class.st`'s comment
+  (both extend it: keep both; the methods merge cleanly), `corpus/PRIMITIVES.md`, `mt-tx`'s count
+  comment (the counts agree: A11.1 fills M7.0's placeholders and adds no row, so `132 + 19 + 12 +
+  12` and 246/149 stand), ADR-021 and the roadmap — all additive; with P1.1's (07033a2) none.
 
 **Verification** (on the branch merged with main 4ff745d — slice C8.1 — before the final runs, the
 slice's own binaries, 2026-10-24; the pre-merge runs on main 9826a9f's base are named as such).
