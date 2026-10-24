@@ -36,7 +36,11 @@
 //!    `Compiler evaluate:` and `manytalk run --eval` produce methods of the image's layouts;
 //!    [`doit_warnings_in_image`] gives the boundary-capture warnings of such a doit against the
 //!    image's own `<boundaryBlock:kind:>` declarations ([`boundary_table`]; slice A13), as the
-//!    planner records them for the corpus in [`BootPlan::warnings`].
+//!    planner records them for the corpus in [`BootPlan::warnings`]; [`define_class`] creates a
+//!    class at run time (`classDefine`, ADR-021 C.3; slice WS-A11.1) and [`declared`] gives it,
+//!    and `classUpdate`'s added class variables ([`update_declared_bindings`]), the boot's
+//!    generated `initializeDeclaredBindings` and the region-0 facilities it would bind (F.1,
+//!    C.8 (a′)).
 //!
 //! # Invariants
 //!

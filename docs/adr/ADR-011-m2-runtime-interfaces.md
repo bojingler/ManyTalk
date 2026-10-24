@@ -3407,8 +3407,10 @@ runtime's rules changed; the placeholders of C.3 (`classDefine`, `classSeal`, `c
 primitives of C.3 are built in `mt-interp/src/primitives/system.rs` over `mt_boot::define_class`
 (the generalisation of `define_value_class`, which now calls it), each a reflective modification
 the effect gate refuses inside a transaction; **E.3 is unchanged in its rule** — `classDefine`
-validates every facility rule with `shared_store_check` before anything is created and allocates
-the forms' facilities into region 0 itself, so the objects E.3 admits into class-side bindings gain
+builds the forms' facilities into region 0 itself (`mt_boot::declared`: what the class's generated
+`initializeDeclaredBindings`, installed with the class and never run at run time, would bind, from
+rules that are literals — read-only — or blocks — runtime-protected safe callables with the class
+as `self`; an expression rule is refused), so the objects E.3 admits into class-side bindings gain
 exactly those, and a hand-written class-side `initialize` of a run-time class that stores a fresh
 identity object still fails with `BoundaryViolation` (`ClassDefinitionTest >>
 testAHandWrittenInitializeStoringAFreshIdentityObjectIsRefused`). The **reflective snapshot

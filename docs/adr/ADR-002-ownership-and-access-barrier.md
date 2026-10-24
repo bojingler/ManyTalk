@@ -641,11 +641,15 @@ object's branch and tag and, for a subdivision tag, the region's `Domain` (`#pro
 pid, `#actor` with the actor reference's identity hash, `#shared`, `#escrow`, `#discarded`,
 `#runtime`; `#image` for `IMAGE_SHARED_TAG`, `#readOnly` for tag 1, `#retired` for a tag whose
 region is gone), never the tag itself, an address or a worker; and the **declaration path's
-region-0 allocation** (C.8, alternative a′): `classDefine` allocates one `ProcessLocal default:
-rule` or `DynamicBinding default: rule` per declared `local` or `dynamic` binding with
-`AllocRequest::with_tag(Tag(IMAGE_SHARED_TAG))` (`system.rs`'s `install_facility`), after
-`shared_store_check` has admitted the rule for repeated sharing, and stores it into the fresh
-binding or class-side slot; `classUpdate` does the same for an added binding; the `once` form waits
+region-0 allocation** (C.8, alternative a′): `classDefine` builds, for every `local` or
+`dynamic` binding its class's generated `initializeDeclaredBindings` would bind (ADR-021 F.1, the
+boot's text; a subclass's inherited class-side slots included), one `ProcessLocal` or
+`DynamicBinding` in region 0 (`IMAGE_SHARED_TAG`, through the image builder's allocation,
+`mt_boot::declared`) from the declaration's rule — a literal (read-only, shareable) or a block,
+which becomes the runtime-protected `SafeCallable` `asSafeCallable` would build with the class as
+`self` —, and stores it into the fresh binding or class-side slot, so the method itself never runs
+in the definer's turn, where ADR-011 E.3 would refuse what it allocates; an expression rule is
+refused before effect, and `classUpdate` does the same for an added binding; the `once` form waits
 for WS-C8.1's `WriteOnce` and is refused before effect. The barrier itself is unchanged; the tag
 budget's counting (`tagBudget`, E.4 h) reads `TagBudget` and the live subdivision count.
 

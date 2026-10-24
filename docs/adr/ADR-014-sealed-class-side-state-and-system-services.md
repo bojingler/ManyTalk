@@ -498,7 +498,13 @@ scope's superclass chain by object, since the class is not bound yet), `classSea
 unsealed class side (§1: every published class side is sealed) — no published binding is ever
 unsealed, and there is no `classUnsealDuring:`. `classUpdate` creates an added binding sealed
 (unless `var`) with its initial value, the optional re-initialisation, and extends the declarations
-record keeping its sealed state. The declarations record's pairs name the forms `var`, `local` and
-`dynamic` for a run-time class (`once` refused until WS-C8.1's `WriteOnce`); the facilities are the
-declaration path's region-0 objects, as the note above reads the privilege. `PackageManager`'s use
-of the sequence is WS-C8.2's.
+record keeping its sealed state. A run-time class's declarations record carries the real forms as
+B7.1 lowers them for the corpus, and its class side gets the generated `initializeDeclaredBindings`
+B7.1's planner would generate from the same header, character for character
+(`mt_boot::plan::declared_bindings_source`; a subclass's for its inherited slots with forms too;
+`classUpdate` regenerates it for an added `local` or `dynamic` class variable) — installed and
+never run: the facilities it would bind are the declaration path's region-0 objects, built from
+the rules (a literal, or a block as the safe callable `asSafeCallable` makes; an expression rule
+refused), as the note above reads the privilege (`once` refused until WS-C8.1's `WriteOnce`).
+`PackageManager`'s use of the sequence is WS-C8.2's; it does not send `initializeDeclaredBindings`
+to a run-time class.

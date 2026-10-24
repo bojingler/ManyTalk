@@ -19,7 +19,9 @@ privateSealDefined seals them (classSeal, the mechanism of bootstrapSeal); primB
 links it into its superclass's subclasses and binds — or, for a new version, rebinds — its name
 in Smalltalk in one publication under the world stop, the last step. primUpdate: (classUpdate)
 applies the ordinary header changes in place — the comment, the category, the package, class
-variables added with their forms and initial values — and nothing else: a layout change, a value
+variables added with their forms and initial values or rules, a local, dynamic or once one served
+by a facility in the image-shared region with the class's generated initializeDeclaredBindings
+regenerated — and nothing else: a layout change, a value
 class's fields or key, the superclass or the kind are a new version, whose old class stays
 reachable, retired and unbound (§28.6.6). classVariableBindingAt: answers the binding object of a
 class variable the class or a superclass declares, the literal a compiled method holds. An
@@ -109,15 +111,17 @@ Class >> primUpdate: aClassUpdate [
 	"Apply the ordinary header changes of ADR-021 C.4 in place, under the world stop with the
 	code-modification epoch advanced (C.3): an Array of key -> value pairs with #comment (a String
 	or nil), #category and #package (a Symbol or nil), and #classVars — class variables to add,
-	each a name, 'form name', { name. form } or { name. form. value }, the value the new binding's
-	initial value (the optional re-initialisation C.3 names, since an existing class's initialize
-	never re-runs) or, for a local or dynamic binding, the facility's rule, allocated into the
-	image-shared region as primDefine: allocates it (C.8). The new bindings are sealed unless var.
+	each a declaration as primDefine: takes it; { name. form. value } gives a constant or var
+	binding its initial value (the optional re-initialisation C.3 names, since an existing class's
+	initialize never re-runs), and a local, dynamic or once one takes its rule's source text: its
+	facility is built into the image-shared region as primDefine: builds it and the class's
+	generated initializeDeclaredBindings is regenerated with it (C.8, F.1). The new bindings are
+	sealed unless var.
 	Nothing else: a class-side instance variable (the class object's layout), an instance
 	variable, a value class's fields or key, the superclass or the kind are a new version (C.5).
-	InvalidDeclaration before effect for another key or a name already visible to the class;
-	BoundaryViolation for a value that may not be shared. TransactionEffectError inside a
-	transaction."
+	InvalidDeclaration before effect for another key, a name already visible to the class or a rule
+	that is not a literal or a block; BoundaryViolation for a value that may not be shared.
+	TransactionEffectError inside a transaction."
 	<primitive: #classUpdate>
 	^ InvalidDeclaration signal: 'invalid class update for ', self name, ': ', aClassUpdate printString
 ]

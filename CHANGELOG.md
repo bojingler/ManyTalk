@@ -46,21 +46,27 @@ once 0.1.0 is cut at milestone M7.
   completely before effect (`Object` as the superclass refused, row `R-1-01`'s second leg, the row
   `passing`; a privileged-domain superclass; a name bound to anything but a class; shadowing or
   repeated names; the escape schema and the export projection under the boot's validators), the
-  class and metaclass objects runtime-protected with fresh unsealed region-0 bindings, the forms'
-  `ProcessLocal` and `DynamicBinding` facilities allocated **into region 0 by the primitive** from
-  the declarations' literal rules (C.8, alternative a′, D37 question 16; `once` waits for
-  WS-C8.1's `WriteOnce`), the class answered unbound and unsealed; `Class >> privateSealDefined`
+  class and metaclass objects runtime-protected with fresh unsealed region-0 bindings, the class
+  side given the generated `initializeDeclaredBindings` **the boot would generate from the same
+  header, character for character** (slice WS-B7.1's `declared_bindings_source`; a subclass's for
+  its inherited class-side slots with forms too) and the `ProcessLocal` and `DynamicBinding`
+  facilities that method would bind built **into region 0 by the declaration path** from the
+  rules' source text — a literal, or a block as the safe callable `asSafeCallable` makes with the
+  class as `self`; an expression rule refused — so the method never runs at run time (C.8,
+  alternative a′, D37 question 16; `mt_boot::declared`; `once` waits for WS-C8.1's `WriteOnce`),
+  the class answered unbound and unsealed; `Class >> privateSealDefined`
   (`classSeal`), `primBind` (`classBind`: the subclasses links and the sealed name in one
   publication under the world stop, a new version rebinding the name and retiring the old class,
   §28.6.6), `primUpdate:` (`classUpdate`: the comment, the category, the package and added class
-  variables in place), `classVariableBindingAt:` and `SystemDictionary >> bindingAt:`
+  variables in place, an added `local` or `dynamic` one with the generated method regenerated), `classVariableBindingAt:` and `SystemDictionary >> bindingAt:`
   (`globalBinding`), `primRemoveKey:` (`globalRemove`: the entry goes, the binding keeps its value
   for compiled code); M4's **quadratic footprint registration fixed as a defect** — a sorted index
   of each region's valid ranges in `AuthorityTables`, §4.13.4's disjointness test over the two
   neighbours in O(log n), `basicResize:`'s invalidation through it; 10 000 registrations of one
   object take 1.7 ms at the tables (`range_index_tests`, release) and about 260 ms through the
   primitive on the reference executor (26 µs per registration, linear; `BorrowTest` bounds the
-  loop), where the base took @@BASE2000@@ for 2 000 and @@BASE10000@@ for 10 000, and `family_costs`' `parks` section runs 10 000 members again —;
+  loop), where the base took 3.6 s for 2 000 and 90.1 s for 10 000, and `family_costs`' `parks`
+  section runs 10 000 members again —;
   `Behavior >> methodDictionary` and `subclasses` read **one published version** (L.12: the method
   dictionary copied pairwise before the first send, the continuation reading the copy), proved by
   `BehaviorSnapshotTest`'s writer-against-readers races under both executors; `IdentityObject >>
@@ -70,12 +76,12 @@ once 0.1.0 is cut at milestone M7.
   maxMillis. lastLiveWords. lastRootsVisited }` from counters `Heap::collect` keeps always) and
   `tagBudget` (`{ issued. retired. credits. remaining }`, counting only); the records of
   `RuntimeDiagnostics leases` name their region's kind and diagnostic id (D.7). Tests:
-  `ClassDefinitionTest` (14), `BehaviorSnapshotTest` (2), `InspectorPrimitivesTest` (4), two in
+  `ClassDefinitionTest` (16), `BehaviorSnapshotTest` (2), `InspectorPrimitivesTest` (4), two in
   `BorrowTest`, `ObjectBranchesTest`'s second leg completed, `crates/manytalk/tests/object_id.rs`,
-  the range index's five unit tests; the ten `PRIMITIVES.md` rows completed from their
-  placeholders. 1391 SUnit tests (1347 passing, 44 skipped) under each executor — main 6ab4dfa's
-  1369 plus the 22 new tests and the one skip turned passing —; the fault-injection build passes
-  all 1391 under each executor.
+  the range index's five unit tests, `mt_boot::declared`'s two; the ten `PRIMITIVES.md` rows
+  completed from their placeholders. 1405 SUnit tests (1358 passing, 47 skipped) under each
+  executor — main 2f262c8's 1381 plus the 24 new tests and the one skip turned passing —; the
+  fault-injection build passes 1402 with WS-B7.1's three `once` skips under each executor.
 - Slice WS-E8.1 (2026-10-24), the browser's method editing (ADR-021 D.1, D.4, D.6, D.9): the
   `code.*` operations `code.save`, `code.removeMethod`, `code.export`, `code.subscribe` and
   `code.unsubscribe` with the `code.changed` event, built on M7.0's `compilerCompile` and the §28.3

@@ -1279,7 +1279,13 @@ struct DefinitionContext {
 /// - instance variables (or fields) are names, distinct and not shadowing the chain's; an
 ///   abstract value class declares none (C.3);
 /// - class variables and class-side instance variables are names, distinct across both lists
-///   and not shadowing the chain's, each with a known form marker or none (F.1);
+///   and not shadowing the chain's, each read with its form and rule by the Tonel reader's
+///   grammar ([`crate::declared::runtime_declaration`], F.1), a rule only on a form that binds
+///   a facility;
+/// - the generated class-side `initializeDeclaredBindings` ([`crate::plan::declared_bindings_source`],
+///   the boot's text) compiles in the class side's scope, its rules literals or blocks without a
+///   non-local return, no `once` before WS-C8.1's `WriteOnce`, an inherited class-side slot's
+///   rule readable from the superclass's generated method ([`crate::declared`]);
 /// - an escape schema belongs to an `Exception` subclass and follows the boot plan's rules
 ///   ([`crate::plan::escape_schema_problems`], §19.11.1, §19.11.4); an export projection
 ///   follows ADR-016 §3's ([`crate::projection::validate_projection_parts`]).
@@ -1295,9 +1301,13 @@ struct DefinitionContext {
 /// `mt_values::Values::declare_value_class` (the chain's fields followed by the own ones, a fresh
 /// nominal domain, §1.7.1–1.7.2), for an exception class with a schema the
 /// `ExceptionEscapeSchema` instance exactly as the boot lowers a header's, and the declared
-/// `ExportProjection`. The class side is sealed when `spec.seal` says so, left unsealed
-/// otherwise. Every class-side binding holds `nil`: the forms' facilities are the primitive's
-/// (C.8). The class is **unpublished** — no `SUBCLASSES` link, no class-table entry, no global —
+/// `ExportProjection`; the generated `initializeDeclaredBindings` installed in the metaclass's
+/// dictionary (source kept, category `class initialization`) and the facilities it would bind —
+/// one `ProcessLocal` or `DynamicBinding` per binding, a subclass's inherited slots included —
+/// built into region 0 and stored into the bindings and slots (C.8 (a′)): the method itself is
+/// never run at run time. Every other class-side binding holds `nil`. The class side is sealed
+/// when `spec.seal` says so, left unsealed otherwise. The class is **unpublished** — no
+/// `SUBCLASSES` link, no class-table entry, no global —
 /// and the class objects are runtime-protected (`Tag::RUNTIME`, §28.2). Answers the class
 /// object. A rejection by `mt-values` after the records exist leaves them unreferenced, as
 /// `valueClassDeclare` always has (the class table keeps the records, nothing points at them).

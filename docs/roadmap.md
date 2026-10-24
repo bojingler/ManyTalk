@@ -1388,19 +1388,26 @@ and the diagnostics (ADR-021 C.3, C.8, E.4 e, L.12, D.3, D.7, E.1, E.4 h): `Beha
 defines a class of any kind from an Array of header pairs, validated completely before effect —
 `Object` as the superclass refused (row `R-1-01` complete and `passing`), a privileged-domain
 superclass, a bound non-class name, shadowing names, the schema and the projection under the boot's
-validators —, allocates the class objects runtime-protected with fresh unsealed region-0 bindings
-and the forms' facilities into region 0 (C.8, a′), and answers the class unbound and unsealed;
+validators —, allocates the class objects runtime-protected with fresh unsealed region-0 bindings,
+gives the class side the generated `initializeDeclaredBindings` the boot would generate from the
+same header, character for character (B7.1's text; a subclass's for its inherited slots too),
+builds the facilities that method would bind into region 0 from the rules — a literal, or a block
+as the safe callable `asSafeCallable` makes; an expression rule refused — so the method never runs
+at run time (C.8, a′), and answers the class unbound and unsealed;
 `privateSealDefined`, `primBind` (the subclasses links and the sealed name in one publication, a
-new version rebinding), `primUpdate:`, `bindingAt:`/`classVariableBindingAt:` and `primRemoveKey:`
+new version rebinding), `primUpdate:` (an added `local` or `dynamic` class variable regenerating
+the method), `bindingAt:`/`classVariableBindingAt:` and `primRemoveKey:`
 complete C.3's set, every one refused inside a transaction; M4's quadratic footprint registration is
 fixed as a defect (a sorted range index per region, O(log n): 10 000 registrations in about 260 ms
-through the primitive, 1.7 ms at the tables, where the base took @@BASE10000@@; `family_costs`' `parks` back at 10 000
-members); `methodDictionary` and `subclasses` read one published version (L.12), proved by a
+through the primitive, 1.7 ms at the tables, where the base took 90.1 s; `family_costs`' `parks`
+back at 10 000 members); `methodDictionary` and `subclasses` read one published version (L.12), proved by a
 writer-against-readers test under both executors; `objectId`, `ownerOf:`, `collections` and
 `tagBudget` serve the inspector and the baseline, and the lease records name their region (D.7).
-1391 SUnit tests (1347 passing, 44 skipped) under each executor — main's 1369 plus the 22 new
-tests and the one skip turned passing —, all 1391 passing in the fault-injection build; `ClassDefinitionTest`, `BehaviorSnapshotTest` and `InspectorPrimitivesTest`
-over parallel seeds 1..100; `Kernel-Tests` under GC stress 17 in a debug build under both
+1405 SUnit tests (1358 passing, 47 skipped) under each executor — main's 1381 plus the 24 new
+tests and the one skip turned passing —, 1402 passing with B7.1's three `once` skips in the
+fault-injection build;
+`ClassDefinitionTest`, `BehaviorSnapshotTest` and `InspectorPrimitivesTest` over parallel seeds
+1..100; `Kernel-Tests` under GC stress 17 in a debug build under both
 executors; the interleaving packages over reference seeds 1..100 unchanged; `family_costs --only
 scaling` within noise (ADR-021 "Implementation notes of slice A11.1"). Next: WS-C8.2 builds
 `PackageManager`'s class definition, the classifier and the new-version workflow on these
