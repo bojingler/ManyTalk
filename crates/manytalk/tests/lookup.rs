@@ -1,0 +1,266 @@
+//! The image and corpus lookup order of `manytalk run`, `test` and `serve` (ADR-021 G.1; slice
+//! WS-H1.1) on the built binary over scratch layouts: `--image`, then `$MANYTALK_IMAGE`, then
+//! `build/kernel.mtimage` in the working directory, then `kernel.mtimage` **next to the
+//! executable** — the release archive's layout, `manytalk` and `kernel.mtimage` side by side —;
+//! and, when no image exists anywhere, the default image built into the working directory from
+//! `corpus/` there or next to the executable. The binary is copied into the layouts so that "next
+//! to the executable" means the copy's directory, never `target/`.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn corpus_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus")
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("manytalk-lookup-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// A copy of the built binary at `dir/manytalk`, the directory created.
+fn install_binary(dir: &Path) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let exe = dir.join("manytalk");
+    std::fs::copy(env!("CARGO_BIN_EXE_manytalk"), &exe).unwrap();
+    exe
+}
+
+/// Runs `args` with the binary at `exe` from the working directory `cwd`; `MANYTALK_IMAGE` is
+/// removed from the environment unless `image_env` sets it.
+fn run_in(exe: &Path, cwd: &Path, image_env: Option<&Path>, args: &[&str]) -> Output {
+    let mut command = Command::new(exe);
+    command
+        .args(args)
+        .current_dir(cwd)
+        .env_remove("MANYTALK_IMAGE");
+    if let Some(path) = image_env {
+        command.env("MANYTALK_IMAGE", path);
+    }
+    let output = command.output().expect("the manytalk binary runs");
+    assert!(
+        !stderr(&output).contains("panicked"),
+        "{args:?}: {}",
+        stderr(&output)
+    );
+    output
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn the_image_is_found_by_flag_then_environment_then_working_directory_then_next_to_the_executable()
+{
+    let corpus = corpus_dir();
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let root = scratch("order");
+    // The archive's layout (ADR-021 G.1): `manytalk` and `kernel.mtimage` side by side.
+    let archive = root.join("archive");
+    let exe = install_binary(&archive);
+    let image = archive.join("kernel.mtimage");
+    let built = Command::new(env!("CARGO_BIN_EXE_manytalk"))
+        .args([
+            "build",
+            corpus.to_str().unwrap(),
+            "-o",
+            image.to_str().unwrap(),
+        ])
+        .output()
+        .expect("the manytalk binary runs");
+    assert!(built.status.success(), "{}", stderr(&built));
+    // An unrelated working directory: no `build/`, no `corpus/`.
+    let elsewhere = root.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+
+    // 4. Next to the executable, last: no `--image`, no `$MANYTALK_IMAGE`, no
+    //    `build/kernel.mtimage` in the working directory — from an unrelated directory and from
+    //    the archive's own (which has `kernel.mtimage` but no `build/`); nothing is built.
+    for cwd in [&elsewhere, &archive] {
+        let output = run_in(&exe, cwd, None, &["run", "--eval", "3 + 4"]);
+        assert_eq!(stdout(&output), "7\n", "{}", stderr(&output));
+        assert_eq!(stderr(&output), "", "nothing built, nothing warned about");
+        assert!(
+            !cwd.join("build").exists(),
+            "the lookup must not build an image while one is next to the executable"
+        );
+    }
+    // `test` and `serve` share the lookup (`ensure_image`): `test` with a filter, from elsewhere.
+    let output = run_in(
+        &exe,
+        &elsewhere,
+        None,
+        &["test", "--filter", "Example07ValueVersions"],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("1 passed"), "{}", stdout(&output));
+    assert!(!stderr(&output).contains("building"), "{}", stderr(&output));
+
+    // 3. `build/kernel.mtimage` in the working directory comes before the executable's: a file
+    //    there that is no image is what the command opens, and fails on.
+    let with_build = root.join("with-build");
+    std::fs::create_dir_all(with_build.join("build")).unwrap();
+    std::fs::write(
+        with_build.join("build/kernel.mtimage"),
+        b"this is not an image at all, not even close",
+    )
+    .unwrap();
+    let output = run_in(&exe, &with_build, None, &["run", "--eval", "3 + 4"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains("build/kernel.mtimage"),
+        "{}",
+        stderr(&output)
+    );
+
+    // 2. `$MANYTALK_IMAGE` comes before the working directory: a binary alone in its directory,
+    //    the working directory's `build/kernel.mtimage` garbage, the variable naming the real
+    //    image.
+    let alone = install_binary(&root.join("alone"));
+    let output = run_in(
+        &alone,
+        &with_build,
+        Some(&image),
+        &["run", "--eval", "3 + 4"],
+    );
+    assert_eq!(stdout(&output), "7\n", "{}", stderr(&output));
+    assert_eq!(stderr(&output), "");
+    //    A value that names no file is an error, not a fall-through to the next place.
+    let output = run_in(
+        &exe,
+        &elsewhere,
+        Some(Path::new("/nonexistent/k.mtimage")),
+        &["run", "--eval", "3 + 4"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    let err = stderr(&output);
+    assert!(err.contains("MANYTALK_IMAGE"), "{err}");
+    assert!(err.contains("/nonexistent/k.mtimage"), "{err}");
+    assert!(err.contains("does not exist"), "{err}");
+    //    An empty value is as good as none.
+    let output = run_in(
+        &exe,
+        &elsewhere,
+        Some(Path::new("")),
+        &["run", "--eval", "3 + 4"],
+    );
+    assert_eq!(stdout(&output), "7\n", "{}", stderr(&output));
+
+    // 1. `--image` comes first: a nonexistent `--image` fails although the variable names an
+    //    image, the working directory has a `build/kernel.mtimage` and the executable has one
+    //    beside it.
+    let output = run_in(
+        &exe,
+        &with_build,
+        Some(&image),
+        &[
+            "run",
+            "--eval",
+            "3 + 4",
+            "--image",
+            "/nonexistent/k.mtimage",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains("/nonexistent/k.mtimage does not exist"),
+        "{}",
+        stderr(&output)
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_corpus_next_to_the_executable_builds_the_default_image_into_the_working_directory() {
+    let corpus = corpus_dir();
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let root = scratch("corpus");
+    // A binary with `corpus/` beside it and no image anywhere: the archive after its
+    // `kernel.mtimage` was deleted.
+    let bundle = root.join("bundle");
+    let exe = install_binary(&bundle);
+    copy_dir(&corpus, &bundle.join("corpus"));
+    let cwd = root.join("cwd");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let output = run_in(&exe, &cwd, None, &["run", "--eval", "3 + 4"]);
+    assert_eq!(stdout(&output), "7\n", "{}", stderr(&output));
+    let err = stderr(&output);
+    assert!(
+        err.contains("build/kernel.mtimage does not exist; building it from"),
+        "{err}"
+    );
+    assert!(
+        err.contains("bundle/corpus/"),
+        "the corpus next to the executable: {err}"
+    );
+    assert!(
+        cwd.join("build/kernel.mtimage").is_file(),
+        "the default image is built into the working directory, which is the user's"
+    );
+    assert!(!bundle.join("build").exists());
+    // The second run finds it in the working directory and builds nothing.
+    let output = run_in(&exe, &cwd, None, &["run", "--eval", "3 + 4"]);
+    assert_eq!(stdout(&output), "7\n", "{}", stderr(&output));
+    assert_eq!(stderr(&output), "");
+    // `corpus/` in the working directory comes before the executable's: a working directory
+    // whose `corpus/` does not compile fails the build instead of falling through to the bundle.
+    let bad = root.join("bad-corpus");
+    std::fs::create_dir_all(bad.join("corpus/Kernel-Objects")).unwrap();
+    std::fs::write(
+        bad.join("corpus/Kernel-Objects/package.st"),
+        "Package { #name : #'Kernel-Objects' }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        bad.join("corpus/Kernel-Objects/Object.class.st"),
+        "Class {\n\t#name : #Object,\n\t#superclass : #nil,\n\t#category : 'Kernel-Objects'\n}\n\nObject >> broken [ ^ zork ]\n",
+    )
+    .unwrap();
+    let output = run_in(&exe, &bad, None, &["run", "--eval", "3 + 4"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains("building it from corpus/"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!bad.join("build/kernel.mtimage").exists());
+    // Nothing anywhere: a binary alone and an empty working directory; the error names every
+    // place and the way out.
+    let alone = install_binary(&root.join("alone"));
+    let empty = root.join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let output = run_in(&alone, &empty, None, &["run", "--eval", "3 + 4"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    let err = stderr(&output);
+    assert!(err.contains("no image"), "{err}");
+    assert!(err.contains("MANYTALK_IMAGE"), "{err}");
+    assert!(err.contains("next to the executable"), "{err}");
+    assert!(err.contains("--image"), "{err}");
+    let _ = std::fs::remove_dir_all(&root);
+}

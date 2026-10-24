@@ -418,13 +418,13 @@ ToolSession >> describeSchema: aSchema [
 
 { #category : #'operations - browsing' }
 ToolSession >> definitionOf: aClass [
-	"A Tonel-style class header for display. The #type key (indexed layouts) is not reconstructed: the corpus does not read the instance format."
+	"A Tonel-style class header for display. The #type key (indexed layouts) is not reconstructed: the corpus does not read the instance format. A value class declares #fields, not #instVars (its slots are its fields), so the header reads back through ClassDefinitionReader (ADR-021 B.4's headers leg)."
 	| out |
 	out := StringBuilder new.
 	out nextPutAll: 'Class {'; lf; tab; nextPutAll: '#name : #'; nextPutAll: aClass name asString; nextPut: $,; lf.
 	out tab; nextPutAll: '#superclass : '.
 	out nextPutAll: (aClass superclass ifNil: [ 'nil' ] ifNotNil: [ :superclass | '#', superclass name asString ]).
-	self listKey: '#instVars' values: aClass instanceVariableNames quoted: true on: out.
+	aClass isValueClass ifFalse: [ self listKey: '#instVars' values: aClass instanceVariableNames quoted: true on: out ].
 	self listKey: '#classVars' values: aClass classVariableNames quoted: true on: out.
 	self listKey: '#classInstVars' values: aClass class instanceVariableNames quoted: true on: out.
 	aClass isValueClass ifTrue: [ self valueKeysOf: aClass on: out ].
