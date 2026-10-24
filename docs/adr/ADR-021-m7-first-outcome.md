@@ -3451,21 +3451,24 @@ code:**
    (`mt_boot::declared::once_refused`, from `generate` for a binding to build): when the facility
    exists, `declared::lower` gains the `WriteOnce rule: callable` arm beside `ProcessLocal fresh:`,
    and the refusal goes; the generator already writes the statement.
-5. *The generated method at run time (F.1 read with C.8 (a′)).* C.8 says the generated method of a
-   run-time class "finds its facilities in place and binds nothing new"; B7.1's text binds
-   unconditionally (`Cache := ProcessLocal fresh: [ … ] asSafeCallable`). Built as B7.1's hand-over
-   allows: the method is installed — the boot's text, for the source's, the browser's and the
-   fixpoint's sake — and **never run** at run time; the declaration path builds what it would bind.
-   Sent in the definer's turn it would fail (`BoundaryViolation` storing a facility the definer
-   allocated, `ImmutableError` once sealed): C.3's sequence for a run-time class therefore runs
-   only the hand-written class-side `initialize`.
+5. *The generated method at run time (F.1 read with C.8 (a′)).* F.1 has C.3's sequence run the
+   generated method before `initialize`, and C.8 says it then "finds its facilities in place and
+   binds nothing new"; B7.1's text binds unconditionally (`Cache := ProcessLocal fresh: [ … ]
+   asSafeCallable`). Built as B7.1's hand-over allows: the method is installed — the boot's text,
+   for the source's, the browser's and the fixpoint's sake — and **never run** at run time; the
+   declaration path builds what it would bind. Sent in the definer's turn it would fail
+   (`BoundaryViolation` storing a facility the definer allocated, `ImmutableError` once sealed):
+   C.3's sequence for a run-time class therefore runs only the hand-written class-side
+   `initialize`.
 6. *An inherited slot's rule.* A class-side instance variable with a form gives every subclass a
    slot and a facility of its own; its rule is in the declaring class's header, which a run-time
    subclass does not have. Built as: the rule is read back from the superclass's generated method's
    source, each statement accepted only when it regenerates to itself; an image built without
-   sources keeps none, so there a subclass of such a class, and an update that must regenerate the
-   method, are refused before effect (C.5 refuses a new version in such an image for the same
-   reason).
+   sources keeps none — B7.1's lowering drops the generated method's source with every other under
+   `--no-sources`, where F.1 says its `sourceCode` is never nil —, so there a subclass of such a
+   class, and an update that must regenerate the method, are refused before effect (C.5 refuses a
+   new version in such an image for the same reason). A run-time class keeps its generated
+   method's source in every image.
 7. *`classUpdate` and the generated method.* An added `local` or `dynamic` class variable is an
    ordinary change (C.4); the class's generated method is regenerated with it — the text the boot
    would generate from the updated header — and replaces the old one under the update's world
@@ -3503,9 +3506,11 @@ its three skips B7.1's `once` legs. At each earlier merge the same held: 1 391 (
 6ab4dfa's 1 369 (1 324, 45), 1 381 (1 337, 44) over 6b60462's 1 359 (1 314, 45), 1 306 (1 262,
 44, before the concurrent-bind test) over 66cce20's 1 285 (1 240, 45). `ClassDefinitionTest`,
 `BehaviorSnapshotTest`, `InspectorPrimitivesTest`, `ObjectBranchesTest` and the two `BorrowTest`
-tests over parallel seeds 1..100: ⟦SEEDSPAR⟧; over reference seeds 1..20: ⟦SEEDSREF⟧.
+tests over parallel seeds 1..100: 26 tests, every seed passing (682 s, the machine busy with other
+slices' runs); over reference seeds 1..20 the same (44 s).
 `Kernel-Tests` under `MANYTALK_GC_STRESS=17` in a debug build: ⟦GC⟧. The interleaving packages of
-the stage-6 gate over reference seeds 1..100: ⟦INTER⟧. The registration fix's numbers are above.
+the stage-6 gate over reference seeds 1..100 under both executors: 152 of 152 (15 s and 18 s), as
+before the slice. The registration fix's numbers are above.
 ⟦BENCH⟧ `objectId` is stable across `RuntimeDiagnostics collectGarbage` (`InspectorPrimitivesTest`)
 and across a save and a restore of the image (`crates/manytalk/tests/object_id.rs`). The matrix:
 `R-1-01` flipped to `passing` by the ingestion of both executors' results
