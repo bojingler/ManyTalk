@@ -367,14 +367,21 @@ fn roots(args: &Args) {
         let _ = session.eval_on(pin, &burst.release);
         let _ = session.eval(FLUSH);
         let after = root_state(&mut session, args.runs, collections);
-        println!("\n**{}** ({} records at the peak)\n", burst.name, burst.records);
+        println!(
+            "\n**{}** ({} records at the peak)\n",
+            burst.name, burst.records
+        );
         println!(
             "| state | roots: {} | µs per trace: {} | pause, ms | live after, MB |",
             SOURCES.join(" / "),
             SOURCES.join(" / ")
         );
         println!("|---|---|---|---:|---:|");
-        for (state, r) in [("base", &base), ("peak", &peak), ("after the release", &after)] {
+        for (state, r) in [
+            ("base", &base),
+            ("peak", &peak),
+            ("after the release", &after),
+        ] {
             println!(
                 "| {state} | {} | {} | {} | {} |",
                 r.roots.map(|x| x.to_string()).join(" / "),
@@ -601,7 +608,11 @@ fn main() {
             "- binary {}; image {}; `RuntimeDiagnostics collections` {}",
             cli.manytalk.display(),
             cli.image.display(),
-            if has { "present" } else { "absent (slice WS-A11.1)" }
+            if has {
+                "present"
+            } else {
+                "absent (slice WS-A11.1)"
+            }
         );
         if !args.quick {
             // The image, if the bench has just built it, is a fresh file the system looks at.

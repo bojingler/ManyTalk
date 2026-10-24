@@ -656,7 +656,10 @@ fn horizon(cli: &Cli, args: &Args) {
         ];
         let t = rounds(cli, args.runs, &doits);
         for (name, r) in [
-            ("G.5's program, 10 µs bodies (compute-only callbacks)", &t[0]),
+            (
+                "G.5's program, 10 µs bodies (compute-only callbacks)",
+                &t[0],
+            ),
             (
                 "G.5's program, 10 µs bodies, each callback allocating one small object (E.4 f)",
                 &t[1],
@@ -713,7 +716,10 @@ fn horizon(cli: &Cli, args: &Args) {
             f1(per_pass),
             f1(retired / repeats as f64)
         );
-        if let Some(seconds) = args.option("soak-seconds-per-seed").and_then(|v| v.parse::<f64>().ok()) {
+        if let Some(seconds) = args
+            .option("soak-seconds-per-seed")
+            .and_then(|v| v.parse::<f64>().ok())
+        {
             let rate = per_pass / seconds;
             println!(
                 "At the soak's own {} s per seed (`--soak-seconds-per-seed`), {} tags per second: a horizon of {} hours.",
@@ -728,8 +734,7 @@ fn horizon(cli: &Cli, args: &Args) {
     }
     println!(
         "\nMedians of {}, the three workloads alternating run by run; `RuntimeDiagnostics tagBudget` read around the operation: `{{ issued. retired. credits. remaining }}`; the horizon is `remaining` ({}) over the rate, in hours.",
-        args.runs,
-        remaining
+        args.runs, remaining
     );
     s.end();
 }
