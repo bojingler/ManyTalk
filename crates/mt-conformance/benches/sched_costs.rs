@@ -615,17 +615,21 @@ fn selection_statements(filters: &[String]) -> String {
 
 /// One `manytalk run` per test class of the selection (`index` among them): every selected test of
 /// the class, `repeats` times, each as a `Task` of its own whose outcome is awaited as data (as
-/// `manytalk test` runs a test in a process of its own), the tag budget read around them; answers
-/// `{ issued. retired. tests. classes }`.
+/// `manytalk test` runs a test in a process of its own, one after the other; the task answers
+/// `true`, the test case being process-owned), the tag budget read around them; answers `{ issued.
+/// retired. tests. classes. not succeeded. ms }`.
 fn soak_class_doit(filters: &[String], index: usize, repeats: u64) -> String {
     format!(
-        "| filters selection pair cls b0 b1 var runs | {} \
-         pair := selection at: {index}. cls := pair at: 1. runs := 0. \
-         b0 := RuntimeDiagnostics tagBudget. \
+        "| filters selection pair cls b0 b1 t0 var runs var bad | {} \
+         pair := selection at: {index}. cls := pair at: 1. runs := 0. bad := 0. \
+         b0 := RuntimeDiagnostics tagBudget. t0 := SystemClock monotonicMillis. \
          1 to: {repeats} do: [ :r | (pair at: 2) do: [ :s | \
-             (Task execute: [ (cls selector: s) runCase ]) awaitOutcome. runs := runs + 1 ] ]. \
+             ((Task execute: [ (cls selector: s) runCase. true ]) awaitOutcome) isSucceeded \
+                 ifFalse: [ bad := bad + 1 ]. \
+             runs := runs + 1 ] ]. \
          b1 := RuntimeDiagnostics tagBudget. \
-         {{ (b1 at: 1) - (b0 at: 1). (b1 at: 2) - (b0 at: 2). runs. selection size }}",
+         {{ (b1 at: 1) - (b0 at: 1). (b1 at: 2) - (b0 at: 2). runs. selection size. bad. \
+             SystemClock monotonicMillis - t0 }}",
         selection_statements(filters)
     )
 }
@@ -693,7 +697,7 @@ fn horizon(cli: &Cli, args: &Args) {
                 selection_statements(&filters)
             ),
         )[0] as usize;
-        let (mut issued, mut retired, mut tests) = (0.0, 0.0, 0.0);
+        let (mut issued, mut retired, mut tests, mut bad, mut ms) = (0.0, 0.0, 0.0, 0.0, 0.0);
         let mut failed = Vec::new();
         for index in 1..=classes {
             match cli.try_run(&fl, &soak_class_doit(&filters, index, repeats)) {
@@ -701,6 +705,8 @@ fn horizon(cli: &Cli, args: &Args) {
                     issued += v[0];
                     retired += v[1];
                     tests += v[2];
+                    bad += v[4];
+                    ms += v[5];
                 }
                 Err(report) => failed.push(format!(
                     "class {index}: {}",
@@ -709,12 +715,17 @@ fn horizon(cli: &Cli, args: &Args) {
             }
         }
         let per_pass = issued / repeats as f64;
+        let rate = issued / (ms / 1e3);
         println!(
-            "\nThe stage-6 soak's selection ({} filters of scripts/stage6-gate.sh, {classes} test classes, {} tests per pass), {repeats} passes on 15 workers, one `manytalk run` per class: {} tags issued and {} retired per pass of the selection, that is per seed of the soak.",
+            "\nThe stage-6 soak's selection ({} filters of scripts/stage6-gate.sh, {classes} test classes, {} tests per pass, {} of them not succeeding here: skips and the plain build's injection tests), {repeats} passes on 15 workers, one `manytalk run` per class: {} tags issued and {} retired per pass of the selection, that is per seed of the soak; the passes took {} s, {} tags per second (a horizon of {} hours at that rate).",
             filters.len(),
             tests / repeats as f64,
+            bad / repeats as f64,
             f1(per_pass),
-            f1(retired / repeats as f64)
+            f1(retired / repeats as f64),
+            f1(ms / 1e3),
+            f1(rate),
+            hours(remaining, rate)
         );
         if let Some(seconds) = args
             .option("soak-seconds-per-seed")
