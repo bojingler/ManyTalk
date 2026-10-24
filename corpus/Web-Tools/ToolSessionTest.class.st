@@ -294,12 +294,12 @@ ToolSessionTest >> testStopWithoutAListenerIsUnavailable [
 
 { #category : #tests }
 ToolSessionTest >> testListsProcessesAsDiagnostics [
-	"diag.processes answers what RuntimeDiagnostics answers, as the page expects it: one row per process with the eight keys, the running one being this test's process in the default pool and outside any transaction (inTransaction, ADR-019 N), and the ten ledger counts under their names (section 31; ADR-011 H.10)."
+	"diag.processes answers what RuntimeDiagnostics answers, as the page expects it: one row per process with the eight keys, a running process outside any transaction in the default pool (this test's own; inTransaction, ADR-019 N), and the ten ledger counts under their names (section 31; ADR-011 H.10). Under the parallel executor diag.processes lists every worker's processes, so a running process in a transaction may belong to another test running at once (a save or an attempt test); the test selects a running process that is not in one — its own is such — rather than the first running row, which the transactional case of testListsProvisionalAttemptsAsDiagnostics covers."
 	| result rows mine ledger |
 	result := (self replyTo: '{"id": 1, "op": "diag.processes", "args": {}}') at: 'result'.
 	rows := result at: 'processes'.
 	self assert: rows size >= 1.
-	mine := rows detect: [ :each | (each at: 'state') = 'running' ] ifNone: [ nil ].
+	mine := rows detect: [ :each | (each at: 'state') = 'running' and: [ (each at: 'inTransaction') not ] ] ifNone: [ nil ].
 	self assert: mine notNil.
 	self assert: (mine at: 'pid') > 0.
 	self assert: (mine at: 'steps') > 0.
@@ -1344,8 +1344,8 @@ ToolSessionTest >> testPushesCodeChangesToSubscribedSessions [
 
 { #category : #tests }
 ToolSessionTest >> testExportsAClassAndAPackageAsTonel [
-	"code.export { name } and { package } → { tonel, files } (D.1): a class's file in the corpus's form — the comment, the header, every own method under its category, the class side first — which the Rust Tonel reader reads back as the corpus file (crates/manytalk/tests/export.rs); a package's files for every class, sorted by name, the whole as tonel joined; notFound and badRequest. The small package Kernel-Transfer keeps the render light under GC stress; export.rs covers a large class and a cross-package extension file (<Class>.extension.st) headless."
-	| result file text package paths |
+	"code.export { name } → { tonel, files } (D.1): a class's file in the corpus's form — the comment, the header, every own method under its category, the class side first — read back by the Rust Tonel reader as the corpus file; notFound and badRequest. The one tiny fixture class keeps the render light under GC stress (rendering is allocation-heavy); crates/manytalk/tests/export.rs covers a large class, a package's { tonel, files } and a cross-package extension file headless, where no GC stress applies."
+	| result file text |
 	result := (self replyTo: '{"id": 1, "op": "code.export", "args": {"name": "ToolSessionEditFixture"}}') at: 'result'.
 	self assert: #('files' 'tonel') equals: (self keysOf: result).
 	self assert: 1 equals: (result at: 'files') size.
@@ -1371,14 +1371,6 @@ ToolSessionEditFixture >> original [
 	^ #original
 ]
 ').
-	package := (self replyTo: '{"id": 2, "op": "code.export", "args": {"package": "Kernel-Transfer"}}') at: 'result'.
-	self assert: #('files' 'tonel') equals: (self keysOf: package).
-	paths := (package at: 'files') collect: [ :each | each at: 'path' ].
-	self assert: #('Kernel-Transfer/TransferAbandoned.class.st' 'Kernel-Transfer/TransferReceiver.class.st' 'Kernel-Transfer/TransferResult.class.st' 'Kernel-Transfer/TransferUnit.class.st') equals: paths asArray.
-	self assert: paths asArray equals: paths sorted asArray.
-	self assert: ((package at: 'tonel') beginsWith: ((package at: 'files') first at: 'tonel')).
-	self assert: ((package at: 'tonel') includesSubstring: ((package at: 'files') last at: 'tonel')).
-	self assert: ((package at: 'files') allSatisfy: [ :each | (each at: 'tonel') includesSubstring: ('#name : #', ((each at: 'path') copyFrom: 'Kernel-Transfer/' size + 1 to: (each at: 'path') size - '.class.st' size)) ]).
 	self assert: 'notFound' equals: (((self replyTo: '{"id": 4, "op": "code.export", "args": {"name": "NoSuchClassAnywhere"}}') at: 'error') at: 'tag').
 	self assert: 'notFound' equals: (((self replyTo: '{"id": 5, "op": "code.export", "args": {"package": "Nope-Nothing"}}') at: 'error') at: 'tag').
 	self assert: 'badRequest' equals: (((self replyTo: '{"id": 6, "op": "code.export", "args": {}}') at: 'error') at: 'tag')

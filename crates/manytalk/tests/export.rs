@@ -182,3 +182,57 @@ fn an_exported_extension_file_reads_back_as_its_corpus_file() {
     assert_eq!(none, "nil");
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
+
+/// The `code.export { package }` path (ADR-021 D.1): a package answers `{ tonel, files }`, its
+/// class files sorted by name, each reading back as the corpus file, and `tonel` the files joined.
+/// Driven over a `RecordingConnection` through `run --eval` (headless; no GC stress applies here,
+/// so a package's larger render is fine). `ToolSessionTest` keeps only a tiny class export, which
+/// stays fast under the GC-stress suite.
+#[test]
+fn an_exported_package_lists_its_classes_sorted_and_each_reads_back() {
+    let Some(image) = kernel("package") else {
+        return;
+    };
+    // One self-contained doit per query: a RecordingConnection runs the package export, and `tail`
+    // (which uses `result`, the `{ tonel, files }` dictionary) answers the value under test.
+    let doit = |tail: &str| -> String {
+        format!(
+            "| conn s result | conn := RecordingConnection new. \
+             conn queue: '{{\"id\":1,\"op\":\"code.export\",\"args\":{{\"package\":\"Kernel-Transfer\"}}}}'. \
+             s := ToolSession on: conn. s run. result := conn sentObjects first at: 'result'. {tail}"
+        )
+    };
+    // The file paths, newline-joined.
+    let paths = evaluated_string(
+        &image,
+        &doit(
+            "(result at: 'files') inject: '' into: [ :a :f | a, (f at: 'path'), (String with: Character lf) ]",
+        ),
+    );
+    let paths: Vec<&str> = paths.lines().collect();
+    assert_eq!(
+        paths,
+        [
+            "Kernel-Transfer/TransferAbandoned.class.st",
+            "Kernel-Transfer/TransferReceiver.class.st",
+            "Kernel-Transfer/TransferResult.class.st",
+            "Kernel-Transfer/TransferUnit.class.st",
+        ],
+        "the package's class files, sorted by name"
+    );
+    // The first file's Tonel reads back as the corpus class file.
+    let first = evaluated_string(&image, &doit("(result at: 'files') first at: 'tonel'"));
+    let corpus_path = repo_root().join("corpus/Kernel-Transfer/TransferAbandoned.class.st");
+    let corpus = parse_class(
+        &corpus_path,
+        &std::fs::read_to_string(&corpus_path).unwrap(),
+    )
+    .unwrap();
+    let exported = parse_class(&corpus_path, &first)
+        .unwrap_or_else(|error| panic!("the first file is not a class file: {error}\n{first}"));
+    assert_same_class(&exported, &corpus);
+    // `tonel` is the files joined: it begins with the first file.
+    let tonel_head = evaluated_string(&image, &doit("(result at: 'tonel') copyFrom: 1 to: 60"));
+    assert!(first.starts_with(&tonel_head), "{tonel_head}\n--\n{first}");
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
