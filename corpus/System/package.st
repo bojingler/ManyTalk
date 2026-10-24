@@ -19,5 +19,10 @@ ADR-011's structured-op lock, it owns the package registry, and every change it 
 published to SystemChangeNotifier as the direct path publishes it; the notifier remembers each
 method's last change (lastChangeEpochOf:side:selector:), which is the manager's staleness check.
 The web browser's code.save and code.removeMethod are one apply: each. StagedConformance (WS-D7.1) is
-the image's copy of the staged-conformance statement."
+the image's copy of the staged-conformance statement. Since slice
+WS-B7.1 (ADR-021 C.1) the package records live here too: Package, a value with a manifest's name,
+requirements, policies and comment, one per manifest in load order, bound by the image builder to
+Smalltalk packages (SystemDictionary's sealed class variable Packages) — what PackageManager
+(WS-C8.1) starts its registry from and what the in-image compiler reads a class's temporaries
+policy from."
 Package { #name : #System, #requires : [ #'Kernel-Exceptions' ], #globals : { #Smalltalk : #SystemDictionary, #Transcript : #TranscriptStream } }

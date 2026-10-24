@@ -33,12 +33,15 @@ use mt_bytecode::EffectCategory;
 use mt_compiler::boundaries::{
     BoundaryContext, BoundaryKind, BoundarySpec, BoundaryTable, ReceiverKind, doit_warnings,
 };
-use mt_compiler::{ClassContext, ClassVariable, GlobalNames, compile_doit, compile_method};
+use mt_compiler::{
+    ClassContext, ClassVariable, CompileOptions, GlobalNames, compile_doit, compile_method_with,
+};
 use mt_core::layout::{
     class_object, global_binding, method_dictionary, special_objects, symbol_table,
 };
 use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag};
 use mt_heap::{AllocRequest, ClassRecord, Heap, ImageMeta, Roots};
+use mt_syntax::ClassSideForm;
 use mt_values::{Declaration, DeclarationError, DeclaredDomain, Values};
 
 use crate::heap_builder::{Handle, HeapBuildError};
@@ -484,6 +487,15 @@ impl ImageBuilder for LiveHeap<'_> {
         Ok(self.handle(oop))
     }
 
+    fn allocate_value(&mut self, class: ClassIndex, len: usize) -> Result<Handle, HeapBuildError> {
+        let oop = self.alloc(
+            AllocRequest::pointers(class, len)
+                .in_branch(mt_core::Branch::Value)
+                .in_class(AllocationClass::Application),
+        )?;
+        Ok(self.handle(oop))
+    }
+
     fn set_slot(
         &mut self,
         object: Handle,
@@ -613,8 +625,13 @@ impl From<DeclarationError> for LiveError {
 }
 
 /// The compiler's view of a class of the image: its name, the instance variables of the whole
-/// chain (with the runtime slots first for class-like receivers, as the boot lays them out)
-/// and the class variables of the chain with their declaring classes.
+/// chain (with the runtime slots first for class-like receivers, as the boot lays them out),
+/// the class variables of the chain with their declaring classes and their forms, and on the
+/// class side the forms of the class-side instance variables — read from the metaclasses'
+/// declarations records (ADR-021 F.1), so that code compiled in the class's scope at run time
+/// (`Compiler evaluate:for:`, `classVarNamed:` and `classVarNamed:put:`, `compilerCompile`)
+/// desugars a `local`, `dynamic` or `once` name exactly as the boot did: reflection respects
+/// the forms.
 pub fn class_context(view: &ImageView<'_>, class: Oop) -> Result<ClassContext, LiveError> {
     let nil = view.nil();
     let this_class = view
@@ -645,17 +662,36 @@ pub fn class_context(view: &ImageView<'_>, class: Oop) -> Result<ClassContext, L
         instance_variables.extend(view.instance_variable_names(*c));
     }
     let mut class_variables = Vec::new();
+    let mut slot_forms = BTreeMap::new();
     for c in view.superclass_chain(instance_side) {
         let declaring_class = view.class_name(c).unwrap_or_default();
+        let declarations = view.declarations(c);
+        let form_of = |name: &str| {
+            declarations
+                .iter()
+                .find(|(declared, _)| declared == name)
+                .and_then(|(_, form)| ClassSideForm::from_marker(form))
+                .unwrap_or_default()
+        };
         for binding in view.class_variable_bindings(c) {
             if let Some(name) = view
                 .slot(binding, global_binding::KEY)
                 .and_then(|k| view.text(k))
             {
+                let form = form_of(&name);
                 class_variables.push(ClassVariable {
                     name,
                     declaring_class: declaring_class.clone(),
+                    form,
                 });
+            }
+        }
+        if is_meta && let Some(metaclass) = view.class_of(c) {
+            for name in view.instance_variable_names(metaclass) {
+                let form = form_of(&name);
+                if form.has_facility() {
+                    slot_forms.insert(name, form);
+                }
             }
         }
     }
@@ -664,6 +700,7 @@ pub fn class_context(view: &ImageView<'_>, class: Oop) -> Result<ClassContext, L
         instance_variables,
         class_variables,
         is_meta,
+        slot_forms,
     })
 }
 
@@ -786,11 +823,12 @@ pub fn compile_doit_into_image(
 ///
 /// The source is parsed as a method (`pattern body`) and compiled in the class's scope
 /// ([`class_context`]: the instance variables of the chain, the class variables with their
-/// declaring classes, the class side for a metaclass) under the default temporaries policy,
-/// `#immutable` (ADR-012 §6): the image carries no package policy until WS-B7.1 lowers the
-/// package records, and the corpus has no `#classic` package, so this is the policy `build`
-/// compiled every installed method under. Globals are the image's globals table;
-/// `primitive_effects` is the runtime's primitive table (for `<primitive:>` pragmas).
+/// declaring classes and forms, the class side for a metaclass) under the temporaries policy of
+/// the class's package (ADR-012 §6), read from the `Package` record `Smalltalk packages` carries
+/// for the class object's PACKAGE Symbol ([`ImageView::package_temporaries`]; ADR-021 C.1) —
+/// `#immutable` when the image has no record for it, the policy of every corpus package today —
+/// so the method compiles as `build` compiled the installed one. Globals are the image's globals
+/// table; `primitive_effects` is the runtime's primitive table (for `<primitive:>` pragmas).
 /// `category` is interned into `CATEGORY` (`None` stores `nil`, as a doit's); the source is
 /// kept in `SOURCE` when `keep_source` is set. A parse or compile error is
 /// [`LiveError::Compile`] with the compiler's own message and position; a `class` that is not
@@ -806,7 +844,7 @@ pub fn compile_method_into_image(
     primitive_effects: &BTreeMap<String, EffectCategory>,
     keep_source: bool,
 ) -> Result<Oop, LiveError> {
-    let (context, classes, known_oops, globals) = {
+    let (context, classes, known_oops, globals, policy) = {
         let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
         // `class_context` refuses anything but a class or metaclass object (`LiveError::Layout`).
         let context = class_context(&view, class)?;
@@ -816,7 +854,21 @@ pub fn compile_method_into_image(
             view.special(special_objects::TRUE),
             view.special(special_objects::FALSE),
         );
-        (context, classes, known, view.global_names())
+        // The class's package policy (ADR-012 §6) from the package records (ADR-021 C.1).
+        let this_class = view
+            .slot(class, class_object::THIS_CLASS)
+            .unwrap_or(view.nil());
+        let instance_side = if this_class == view.nil() {
+            class
+        } else {
+            this_class
+        };
+        let policy = view
+            .slot(instance_side, class_object::PACKAGE)
+            .and_then(|package| view.text(package))
+            .and_then(|package| view.package_temporaries(&package))
+            .unwrap_or_default();
+        (context, classes, known, view.global_names(), policy)
     };
     let mut scope = GlobalNames::new(globals);
     for (name, effect) in primitive_effects {
@@ -831,7 +883,8 @@ pub fn compile_method_into_image(
             column,
         }
     })?;
-    let method = compile_method(&node, &context, &scope).map_err(|e| {
+    let options = CompileOptions::with_temporaries(policy);
+    let method = compile_method_with(&node, &context, &scope, options).map_err(|e| {
         let (line, column) = position(e.span);
         LiveError::Compile {
             message: e.message,

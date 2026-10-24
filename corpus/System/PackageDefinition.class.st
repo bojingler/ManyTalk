@@ -3,13 +3,12 @@ browser's code.definePackage): its name (a Symbol), the names of the packages it
 read-only Array of Symbols, every one a package the manager's registry knows) and its comment (a
 String or nil). The policies of a package defined in the image are #immutable for its temporaries
 (ADR-012) and for its class variables (ADR-014): code written in the image is ManyTalk's. In the
-manager's turn the definition joins the registry and #packageDefined is published; a name the
-registry already holds, or a requirement it does not, answers the refusal refused and changes
-nothing. Until WS-B7.1 lowers the manifests' Package values to Smalltalk packages, the manager's
-registry also records the packages the image was built from as instances of mine (their
-requirements and comments unknown: an empty Array and nil); PackageManager packageNamed: answers
-the record either way. I am a value of Symbols, Strings and a read-only Array of Symbols, which
-crosses every boundary as data (the Array keeps me from the reference-free mark of ADR-016 §2)."
+manager's turn the definition joins the registry as a Package record (the value Smalltalk
+packages holds for the packages the image was built from, WS-B7.1) and #packageDefined is
+published; a name the registry already holds, or a requirement it does not, answers the refusal
+refused and changes nothing. I am a value of Symbols, Strings and a read-only Array of Symbols,
+which crosses every boundary as data (the Array keeps me from the reference-free mark of ADR-016
+§2)."
 Class {
 	#name : #PackageDefinition,
 	#superclass : #CodeChange,

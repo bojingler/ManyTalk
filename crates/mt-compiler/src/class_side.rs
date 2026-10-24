@@ -314,7 +314,12 @@ pub fn convert_class_side(packages: &[TonelPackage], mode: ConvertMode) -> Class
             for declaration in &class.class_side {
                 match mode {
                     ConvertMode::ToClassic => {
-                        if let Some(marker) = declaration.marker_span() {
+                        // Only `var` has a classic form (the plain cell); a `local`, `dynamic`
+                        // or `once` declaration maps onto no classic form (ADR-021 F.1:
+                        // `manytalk convert` gains nothing) and is left as written.
+                        if declaration.is_var()
+                            && let Some(marker) = declaration.marker_span()
+                        {
                             conversion.edits.push((
                                 class.path.clone(),
                                 TextEdit {
@@ -326,7 +331,9 @@ pub fn convert_class_side(packages: &[TonelPackage], mode: ConvertMode) -> Class
                         }
                     }
                     ConvertMode::ToImmutable { .. } => {
-                        if declaration.var {
+                        // A declaration with a form is decided: `var` is a cell, the facility
+                        // forms are constants holding their facility.
+                        if declaration.form != mt_syntax::ClassSideForm::Constant {
                             continue;
                         }
                         let Some((writer_class, method, target)) =

@@ -116,7 +116,14 @@ read x, are held while the pair moves and re-execute before they could see x + y
 families of four members checking the sum against two writers, unscripted, for the soak).
 Slice M7.0 adds CompilerTest: Compiler compile:in:classified: (ADR-021 B.1) answers a method
 installed nowhere, compiles class-side methods in the metaclass's scope, signals
-CompilationError and is refused inside a transaction. Slice WS-C8.1 adds PackageManagerTest
+CompilationError and is refused inside a transaction. Slice WS-B7.1 adds to ClassSideStateTest
+the legs of the class-side forms of §4.9.1 (ADR-021 F.1) over the fixtures ClassSideFormsFixture
+and ClassSideFormsFixtureChild — a local class variable per process, its store tentative inside a
+transaction, a dynamic class variable's extent and refused store, a local class-side instance
+variable per class of the hierarchy, the generated initializeDeclaredBindings running before
+initialize, reflection respecting the forms; the once legs, which run since WS-C8.1's WriteOnce — and
+PackageTest: Smalltalk packages, the read-only Array of Package values the image was built from
+(ADR-021 C.1). Slice WS-C8.1 adds PackageManagerTest
 (ADR-021 C.1, C.2, C.6, C.7: the one writer of compound code modification — a save, a class-side
 save, a compile failure, a stale save — after a change through the manager or behind its back —,
 a protected selector, a removal, a request inside a

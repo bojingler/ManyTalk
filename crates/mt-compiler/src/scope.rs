@@ -4,15 +4,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mt_bytecode::EffectCategory;
+use mt_syntax::ClassSideForm;
 
 /// A class variable visible to a method, with the class that declares it (so that the
-/// image builder can find the binding).
+/// image builder can find the binding) and its form (ADR-014 §2; ADR-021 F.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClassVariable {
     /// The variable name.
     pub name: String,
     /// The declaring class.
     pub declaring_class: String,
+    /// The form the declaring class gives it: a constant or `var` compiles as a plain binding;
+    /// `local`, `dynamic` and `once` are constants holding a facility, which a read reaches with
+    /// `value` and a store with `value:` behind the name (the desugaring of ADR-021 F.1).
+    pub form: ClassSideForm,
 }
 
 /// The class a method is compiled for.
@@ -27,10 +32,17 @@ pub struct ClassContext {
     pub class_variables: Vec<ClassVariable>,
     /// Whether the method is a class-side method.
     pub is_meta: bool,
+    /// The forms of the class-side instance variables among `instance_variables` of a
+    /// class-side method (`#classInstVars : [ 'local tally := [ 0 ]' ]`, ADR-021 F.1), by name:
+    /// a slot named here with `local`, `dynamic` or `once` holds a facility read `value` and
+    /// stored `value:` behind the name; a slot not named here is a plain slot. Empty for an
+    /// instance-side method.
+    pub slot_forms: BTreeMap<String, ClassSideForm>,
 }
 
 impl ClassContext {
-    /// A context with the given variables; `class_variables` are declared by `class_name`.
+    /// A context with the given variables; `class_variables` are declared by `class_name` as
+    /// constants, and no slot has a form.
     pub fn new(
         class_name: impl Into<String>,
         instance_variables: &[&str],
@@ -45,11 +57,27 @@ impl ClassContext {
                 .map(|name| ClassVariable {
                     name: name.to_string(),
                     declaring_class: class_name.clone(),
+                    form: ClassSideForm::Constant,
                 })
                 .collect(),
             class_name,
             is_meta,
+            slot_forms: BTreeMap::new(),
         }
+    }
+
+    /// The form of the class-side name `name` as this context sees it: a class variable's
+    /// declared form, a class-side instance variable's form from `slot_forms`, `None` for a
+    /// name that is neither.
+    pub fn class_side_form(&self, name: &str) -> Option<ClassSideForm> {
+        self.class_variables
+            .iter()
+            .find(|v| v.name == name)
+            .map(|v| v.form)
+            .or_else(|| {
+                (self.is_meta && self.instance_variables.iter().any(|v| v == name))
+                    .then(|| self.slot_forms.get(name).copied().unwrap_or_default())
+            })
     }
 
     /// A context without any variables.
@@ -143,12 +171,30 @@ mod tests {
 
     #[test]
     fn class_context_names() {
-        let class = ClassContext::new("Point", &["x", "y"], &["Registry"], false);
+        let mut class = ClassContext::new("Point", &["x", "y"], &["Registry"], false);
         assert_eq!(class.method_class_name(), "Point");
         assert_eq!(class.class_variables[0].declaring_class, "Point");
-        let meta = ClassContext::empty("Point", true);
+        assert_eq!(class.class_variables[0].form, ClassSideForm::Constant);
+        assert_eq!(
+            class.class_side_form("Registry"),
+            Some(ClassSideForm::Constant)
+        );
+        assert_eq!(class.class_side_form("x"), None);
+        class.class_variables[0].form = ClassSideForm::Local;
+        assert_eq!(
+            class.class_side_form("Registry"),
+            Some(ClassSideForm::Local)
+        );
+        let mut meta = ClassContext::new("Point", &["tally", "limit"], &[], true);
         assert_eq!(meta.method_class_name(), "Point class");
-        assert!(meta.instance_variables.is_empty());
+        assert_eq!(meta.class_side_form("tally"), Some(ClassSideForm::Constant));
+        meta.slot_forms
+            .insert("tally".to_string(), ClassSideForm::Dynamic);
+        assert_eq!(meta.class_side_form("tally"), Some(ClassSideForm::Dynamic));
+        assert_eq!(meta.class_side_form("limit"), Some(ClassSideForm::Constant));
+        assert_eq!(meta.class_side_form("other"), None);
+        let empty = ClassContext::empty("Point", true);
+        assert!(empty.instance_variables.is_empty());
     }
 
     #[test]

@@ -45,14 +45,13 @@ TransactionEffectError (ADR-019 H.4): the send itself is refused, so nothing is 
 A request from one of my own turns cannot complete (§15.9.1) and is refused with an Error before
 it is sent.
 
-The package registry (C.1, C.6): the packages the image was built from — from Smalltalk packages,
-the Package values WS-B7.1 lowers from the manifests, when the image answers them, else one
-PackageDefinition record per package name the classes answer (ClassDescription >> package),
-copied into my own dictionary in my init turn at boot — and the packages defined at run time (the
-policies of code written in the image are #immutable, ADR-012, ADR-014). packageNames,
-packageNamed: and includesPackage: are requests that answer values (a read-only Array of Symbols,
-the record, a Boolean), appliedCount how many changes I have applied. I load no parcel (the
-staged-conformance statement, ADR-021 A.2: parcels are M10's).
+The package registry (C.1, C.6): Package records by name — the packages the image was built
+from, Smalltalk packages (the values the image builder lowers from the manifests, WS-B7.1),
+copied into my own dictionary in my init turn at boot, and the packages defined at run time as
+Package records of their own (the policies of code written in the image are #immutable, ADR-012,
+ADR-014). packageNames, packageNamed: and includesPackage: are requests that answer values (a
+read-only Array of Symbols, the Package, a Boolean), appliedCount how many changes I have
+applied. I load no parcel (the staged-conformance statement, ADR-021 A.2: parcels are M10's).
 
 My turns pass two checkpoints a test may constrain (ADR-011 A.1): #packageManagerApplying at the
 start of every apply: turn and #packageManagerCompiled between a save's compile and its install,
@@ -123,8 +122,8 @@ PackageManager class >> packageNames [
 
 { #category : #'accessing packages' }
 PackageManager class >> packageNamed: aSymbol [
-	"The registry's record of the package aSymbol names — a Package value lowered from its
-	manifest, or the PackageDefinition it was defined or recorded with — or nil (a request)."
+	"The registry's Package record of the package aSymbol names — lowered from its manifest, or
+	made when it was defined at run time — or nil (a request)."
 	^ self request: #packageNamed: with: aSymbol asSymbol
 ]
 
@@ -173,14 +172,9 @@ PackageManager >> initialize [
 
 { #category : #private }
 PackageManager >> bootPackageRecords [
-	"The packages the image was built from (ADR-021 C.1): the Package values WS-B7.1 lowers from
-	the manifests to Smalltalk packages when the image answers them, else one PackageDefinition
-	per package name the classes answer (ClassDescription >> package)."
-	| names |
-	(Smalltalk respondsTo: #packages) ifTrue: [ ^ Smalltalk packages ].
-	names := Set new.
-	Smalltalk allClasses do: [ :each | each package ifNotNil: [ :name | names add: name ] ].
-	^ names collect: [ :each | PackageDefinition name: each ]
+	"The packages the image was built from (ADR-021 C.1): the Package values the image builder
+	lowered from the manifests (WS-B7.1), Smalltalk packages, in load order."
+	^ Smalltalk packages
 ]
 
 { #category : #applying }
@@ -249,8 +243,9 @@ PackageManager >> applyMethodRemoval: aMethodRemoval [
 
 { #category : #applying }
 PackageManager >> applyPackageDefinition: aPackageDefinition [
-	"ADR-021 C.6: the definition joins the registry and #packageDefined is published; a name
-	already defined or a requirement the registry does not know is refused."
+	"ADR-021 C.6: the definition joins the registry as a Package record — its policies #immutable,
+	code written in the image being ADR-012's and ADR-014's — and #packageDefined is published; a
+	name already defined or a requirement the registry does not know is refused."
 	| name |
 	name := aPackageDefinition name.
 	(packages includesKey: name)
@@ -258,7 +253,12 @@ PackageManager >> applyPackageDefinition: aPackageDefinition [
 	aPackageDefinition requires do: [ :each |
 		(packages includesKey: each)
 			ifFalse: [ ^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' requires the unknown package ', each printString ] ].
-	packages at: name put: aPackageDefinition.
+	packages at: name put: (Package
+		name: name
+		requires: aPackageDefinition requires
+		temporaries: aPackageDefinition temporaries
+		classVariables: aPackageDefinition classVariables
+		comment: aPackageDefinition comment).
 	applied := applied + 1.
 	^ self publish: #packageDefined for: name
 ]

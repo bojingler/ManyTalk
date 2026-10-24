@@ -299,6 +299,12 @@ PackageManagerTest >> testPackagesAreDefinedAndRemovedThroughTheManager [
 	self assert: (PackageManager includesPackage: #'Kernel-Shared').
 	self deny: (PackageManager includesPackage: name).
 	self assert: #System equals: (PackageManager packageNamed: #System) name.
+	"The registry starts from the packages the image was built from (Smalltalk packages, WS-B7.1)."
+	self assert: (Smalltalk packages allSatisfy: [ :each |
+		| record |
+		record := PackageManager packageNamed: each name.
+		(record isKindOf: Package) and: [ record requires asArray = each requires asArray and: [ record temporaries == each temporaries ] ] ]).
+	self assert: ((Smalltalk packages collect: [ :each | each name ]) allSatisfy: [ :each | PackageManager packageNames includes: each ]).
 	self assert: (PackageManager packageNamed: name) isNil.
 	changes := self changesDuring: [
 		result := PackageManager apply: (PackageDefinition name: name requires: #(#System #'Kernel-Tests') comment: 'A scratch package of PackageManagerTest.') ].
@@ -309,6 +315,7 @@ PackageManagerTest >> testPackagesAreDefinedAndRemovedThroughTheManager [
 	self assert: (PackageManager includesPackage: name).
 	self assert: (PackageManager packageNames includes: name).
 	record := PackageManager packageNamed: name.
+	self assert: (record isKindOf: Package).
 	self assert: name equals: record name.
 	self assert: #(#System #'Kernel-Tests') equals: record requires.
 	self assert: 'A scratch package of PackageManagerTest.' equals: record comment.
