@@ -1674,6 +1674,10 @@ pub fn define_class(
         let nil = live.heap().nil();
         live.handle(nil)
     };
+    // Rooted before the first allocation (the collector moves objects): the generated method's
+    // lowering needs `true` and `false`.
+    let true_h = live.handle(context.known.1);
+    let false_h = live.handle(context.known.2);
     let name_h = live.intern_symbol(name).map_err(lower)?;
     let meta_name_h = live
         .intern_symbol(&format!("{name} class"))
@@ -1965,8 +1969,8 @@ pub fn define_class(
     if let Some(generated) = &generated {
         let known = WellKnownObjects {
             nil: nil_h,
-            true_object: live.handle(context.known.1),
-            false_object: live.handle(context.known.2),
+            true_object: true_h,
+            false_object: false_h,
         };
         let mut scope = LiveBindings {
             scope: Some(metaclass),
