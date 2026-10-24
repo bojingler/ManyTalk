@@ -3868,81 +3868,83 @@ merge of 4ff745d, and `classDefine` built the `once` facility then. What landed,
   (`live.rs`) generalises `define_value_class`, which now builds a `RuntimeClassSpec` with `seal:
   true` and calls it: the whole definition is validated before anything is created (the superclass's
   kind against the class's, no privileged domain, the shape, distinct non-shadowing instance
-  variables or fields and class-side variables read with their forms and rules by the Tonel
-  reader's grammar, an abstract value class without fields, the escape schema under the boot plan's
-  rules — `plan::escape_schema_problems`, extracted from the planner so both apply the same rules —
-  on an `Exception` subclass only, the export projection under ADR-016's, and the generated
+  variables or fields and class-side variables read with their forms and rules by the Tonel reader's
+  grammar, an abstract value class without fields, the escape schema under the boot plan's rules —
+  `plan::escape_schema_problems`, extracted from the planner so both apply the same rules — on an
+  `Exception` subclass only, the export projection under ADR-016's, and the generated
   `initializeDeclaredBindings` compiled and checked, below), then the two class-table records, the
-  metaclass and the class object
-  with their sixteen slots (`Tag::RUNTIME`; CLASS_VARIABLES one fresh unsealed `IMAGE_SHARED_TAG`
-  binding `[KEY, nil, Unlocked(0)]` per class variable; the metaclass's declarations record with one
-  read-only `{ name. form }` pair per declaration with a form; SUBCLASSES an empty Array), the
-  `ValueDescriptor` through `Values::declare_value_class` for a value class (a fresh nominal domain),
-  the `ExceptionEscapeSchema` instance exactly as the boot lowers a header's (`lower_escape_schema`)
-  or `nil` as the DESCRIPTOR, the `ExportProjection`, the generated method and its facilities
-  (next bullet), and the seal only when `seal` says so. The `classDefine` primitive (`system.rs`)
-  parses its argument (`parse_definition`: the shape below), refuses `Object` as the superclass
-  (§1, F.7), a superclass of a privileged domain (§1.8), a name bound to anything but a class, an
-  unknown key, `#domain`, a value given to a constant or `var` binding, authorizes the reads of the
-  argument's graph skipping class objects (`authorize_definition_reads`: a `#superclass` entry may
-  be the class object, runtime-protected metadata the walk would otherwise refuse), calls
-  `Host::define_class` (`manytalk`'s host translates the spec's vocabulary into the Tonel reader's,
-  each declaration read by `mt_boot::runtime_declaration`), publishes the two class-table entries
-  under the world stop with the table grown first outside it (`publish_class_table_entries`),
-  advances the epoch and answers the class unbound and unsealed. `classSeal`
-  re-uses `seal_class_side` under the stop for a class that is neither bound to its name nor
-  listed by its superclass (`is_published`); `classBind` prepares the longer SUBCLASSES Arrays and
-  the binding outside the stop (as `globalAtPut` does), re-reads under it, redoes a stale
-  preparation, **re-checks under the stop what it checked outside** — the class not linked yet,
-  the name unbound or bound to a class: without the re-check, two processes binding one class at
-  once both linked it, which a negative control showed under the parallel executor (`seed 2:
-  Expected 1 but was 2`) and `ClassDefinitionTest >> testConcurrentBindsLinkAClassOnce` now
-  guards —, links the class and its metaclass, binds or rebinds the name (the binding sealed) and
-  advances the epoch in one publication; `classUpdate` parses `{ #comment. #category. #package.
-  #classVars }`, validates the added names against the chain and the initial values with
-  `shared_store_check`, has the host build the bindings of the added `local`, `dynamic` and `once` class
-  variables with their facilities and regenerate the class's `initializeDeclaredBindings`
-  (`Host::update_declared_bindings`, `mt_boot::update_declared_bindings`), creates the other
-  bindings sealed unless `var` with their values, and installs the longer CLASS_VARIABLES Array and
-  declarations record under the stop (the record's sealed state kept), the regenerated method
-  (copy-on-write arrays for the metaclass's dictionary, prepared outside the stop and prepared again
-  when a method was installed meanwhile), the comment, the category and the package with it;
-  `globalBinding` answers the binding of a global (the receiver `Smalltalk`) or of a class variable
-  along the receiver class's chain; `globalRemove` shifts the globals table's entries down under the
-  stop and leaves the binding object alone. `LiveBindings` (`live.rs`) gained a compile scope: a
-  class variable is resolved along the scope's superclass chain **by object** before the global name
-  is tried, since a class under definition is unbound and a new version shares its name with the
-  class it replaces — `compile_method_into_image`, `compile_doit_into_image` and, since the merge of B6.2, `assemble_method_into_image` pass the owner. The
-  corpus façades: `Behavior class >> primDefine:`, `Class >> primBind`, `privateSealDefined`,
-  `primUpdate:`, `classVariableBindingAt:`, `SystemDictionary >> bindingAt:`, `primRemoveKey:`
-  (`Kernel-Objects`, `System`), each a thin method with the fallback the row names.
+  metaclass and the class object with their sixteen slots (`Tag::RUNTIME`; CLASS_VARIABLES one fresh
+  unsealed `IMAGE_SHARED_TAG` binding `[KEY, nil, Unlocked(0)]` per class variable; the metaclass's
+  declarations record with one read-only `{ name. form }` pair per declaration with a form;
+  SUBCLASSES an empty Array), the `ValueDescriptor` through `Values::declare_value_class` for a
+  value class (a fresh nominal domain), the `ExceptionEscapeSchema` instance exactly as the boot
+  lowers a header's (`lower_escape_schema`) or `nil` as the DESCRIPTOR, the `ExportProjection`, the
+  generated method and its facilities (next bullet), and the seal only when `seal` says so. The
+  `classDefine` primitive (`system.rs`) parses its argument (`parse_definition`: the shape below),
+  refuses `Object` as the superclass (§1, F.7), a superclass of a privileged domain (§1.8), a name
+  bound to anything but a class, an unknown key, `#domain`, a value given to a constant or `var`
+  binding, authorizes the reads of the argument's graph skipping class objects
+  (`authorize_definition_reads`: a `#superclass` entry may be the class object, runtime-protected
+  metadata the walk would otherwise refuse), calls `Host::define_class` (`manytalk`'s host
+  translates the spec's vocabulary into the Tonel reader's, each declaration read by
+  `mt_boot::runtime_declaration`), publishes the two class-table entries under the world stop with
+  the table grown first outside it (`publish_class_table_entries`), advances the epoch and answers
+  the class unbound and unsealed. `classSeal` re-uses `seal_class_side` under the stop for a class
+  that is neither bound to its name nor listed by its superclass (`is_published`); `classBind`
+  prepares the longer SUBCLASSES Arrays and the binding outside the stop (as `globalAtPut` does),
+  re-reads under it, redoes a stale preparation, **re-checks under the stop what it checked
+  outside** — the class not linked yet, the name unbound or bound to a class: without the re-check,
+  two processes binding one class at once both linked it, which a negative control showed under the
+  parallel executor (`seed 2: Expected 1 but was 2`) and `ClassDefinitionTest >>
+  testConcurrentBindsLinkAClassOnce` now guards —, links the class and its metaclass, binds or
+  rebinds the name (the binding sealed) and advances the epoch in one publication; `classUpdate`
+  parses `{ #comment. #category. #package. #classVars }`, validates the added names against the
+  chain and the initial values with `shared_store_check`, has the host build the bindings of the
+  added `local`, `dynamic` and `once` class variables with their facilities and regenerate the
+  class's `initializeDeclaredBindings` (`Host::update_declared_bindings`,
+  `mt_boot::update_declared_bindings`), creates the other bindings sealed unless `var` with their
+  values, and installs the longer CLASS_VARIABLES Array and declarations record under the stop (the
+  record's sealed state kept), the regenerated method (copy-on-write arrays for the metaclass's
+  dictionary, prepared outside the stop and prepared again when a method was installed meanwhile),
+  the comment, the category and the package with it; `globalBinding` answers the binding of a global
+  (the receiver `Smalltalk`) or of a class variable along the receiver class's chain; `globalRemove`
+  shifts the globals table's entries down under the stop and leaves the binding object alone.
+  `LiveBindings` (`live.rs`) gained a compile scope: a class variable is resolved along the scope's
+  superclass chain **by object** before the global name is tried, since a class under definition is
+  unbound and a new version shares its name with the class it replaces —
+  `compile_method_into_image`, `compile_doit_into_image` and, since the merge of B6.2,
+  `assemble_method_into_image` pass the owner. The corpus façades: `Behavior class >> primDefine:`,
+  `Class >> primBind`, `privateSealDefined`, `primUpdate:`, `classVariableBindingAt:`,
+  `SystemDictionary >> bindingAt:`, `primRemoveKey:` (`Kernel-Objects`, `System`), each a thin
+  method with the fallback the row names.
 - **The forms at run time (F.1, C.8 (a′)), `mt-boot`'s new module `declared`.** B7.1's boot gives a
-  class with `local`, `dynamic` or `once` bindings a generated class-side `initializeDeclaredBindings`
-  which `Smalltalk bootstrapClasses` runs in the boot process, region 0. A class `classDefine`
-  creates gets **the same method, character for character** — `plan::declared_bindings_source`
-  given `(name, form, rule, None)` in the boot's order: the class's own class variables with a
-  facility form in header order, then the class-side instance variables with one along the chain,
-  root first —, compiled before anything is allocated in the class side's scope (the superclass's
-  metaclass context extended by the new declarations) under the package's policy, lowered with
-  the class, source always kept, category `class initialization`, installed in the metaclass's fresh
-  dictionary (`declared::generate`, `lower`, `install_in_fresh_dictionary`). It is **never run** at
-  run time: the facilities it would bind are built by the declaration path into region 0 instead
-  (C.8 (a′)), one per binding, and stored into the bindings and slots — a `ProcessLocal` with the
-  rule `#default` and the literal (the very object the method's literal frame holds; `nil`, `true`
-  and `false` by their instructions; a scaled decimal refused, no image can hold one) or `nil`, or
-  with `#fresh` and, for a block rule, the `SafeCallable` that `[ … ] asSafeCallable` builds when the
-  method runs with the class as `self` (the method's compiled block, found by its source position, an
-  empty read-only template and capture names — the method has no temporaries a block could capture
-  —, the class as the receiver when the block refers to `self`, its arity; a lexical non-local
-  return refused as §6.9.6 refuses it); a `DynamicBinding` with the literal or `nil` as its default;
-  a `WriteOnce` exactly as C8.1's `WriteOnce rule:` builds it — its `cell` a read-write
-  `SharedReference` to a fresh one-cell `SharedStorage` (runtime-protected, `Unlocked(0)`, no
-  managing principal since no control exists) holding the private marker `WriteOnce unbound` (the
-  class variable `Unbound` the boot bound), its `rule` the block's safe callable, a rule taking an
-  argument refused as `rule:` refuses it. A **subclass** binds a facility of its own for every inherited class-side slot with a form, its rule
-  read back from the superclass's generated method (`generated_rules`: the source cut at the
-  statements the parser finds, each statement read back and accepted only when it regenerates to
-  itself). `ClassDefinitionTest` compares the sources with the boot's: a class declaring
+  class with `local`, `dynamic` or `once` bindings a generated class-side
+  `initializeDeclaredBindings` which `Smalltalk bootstrapClasses` runs in the boot process, region
+  0. A class `classDefine` creates gets **the same method, character for character** —
+  `plan::declared_bindings_source` given `(name, form, rule, None)` in the boot's order: the class's
+  own class variables with a facility form in header order, then the class-side instance variables
+  with one along the chain, root first —, compiled before anything is allocated in the class side's
+  scope (the superclass's metaclass context extended by the new declarations) under the package's
+  policy, lowered with the class, source always kept, category `class initialization`, installed in
+  the metaclass's fresh dictionary (`declared::generate`, `lower`, `install_in_fresh_dictionary`).
+  It is **never run** at run time: the facilities it would bind are built by the declaration path
+  into region 0 instead (C.8 (a′)), one per binding, and stored into the bindings and slots — a
+  `ProcessLocal` with the rule `#default` and the literal (the very object the method's literal
+  frame holds; `nil`, `true` and `false` by their instructions; a scaled decimal refused, no image
+  can hold one) or `nil`, or with `#fresh` and, for a block rule, the `SafeCallable` that `[ … ]
+  asSafeCallable` builds when the method runs with the class as `self` (the method's compiled block,
+  found by its source position, an empty read-only template and capture names — the method has no
+  temporaries a block could capture —, the class as the receiver when the block refers to `self`,
+  its arity; a lexical non-local return refused as §6.9.6 refuses it); a `DynamicBinding` with the
+  literal or `nil` as its default; a `WriteOnce` exactly as C8.1's `WriteOnce rule:` builds it — its
+  `cell` a read-write `SharedReference` to a fresh one-cell `SharedStorage` (runtime-protected,
+  `Unlocked(0)`, no managing principal since no control exists) holding the private marker
+  `WriteOnce unbound` (the class variable `Unbound` the boot bound), its `rule` the block's safe
+  callable, a rule taking an argument refused as `rule:` refuses it. A **subclass** binds a facility
+  of its own for every inherited class-side slot with a form, its rule read back from the
+  superclass's generated method (`generated_rules`: the source cut at the statements the parser
+  finds, each statement read back and accepted only when it regenerates to itself).
+  `ClassDefinitionTest` compares the sources with the boot's: a class declaring
   `ClassSideFormsFixture`'s header gets that fixture's method, a class defined under the fixture
   `ClassSideFormsFixtureChild`'s.
 - **The snapshot primitives (L.12), `mt-interp` and `mt-process`.** `behavior_method_dictionary`
@@ -3979,38 +3981,38 @@ merge of 4ff745d, and `classDefine` built the `once` facility then. What landed,
   region 0 behind the plain names; `once` bindings served by `WriteOnce` facilities in region 0
   (`testOnceBindingsAreServedByWriteOnceInRegionZero`: the rule once in the first reading process,
   the cell bound for every process, a later store `ImmutableError`); the generated method equal to
-  the boot's
-  (`testTheGeneratedMethodIsTheBootsCharacterForCharacter`, a subclass's for its inherited slot
-  included); the rules (`testRulesAreLiteralsOrBlocks`: literals and blocks, `self` in a block the
-  class; an expression, a non-local return, a `once` rule with an argument, a rule that is not
-  text and the reader's own refusals refused); a hand-written `initialize` under E.3; an abandoned definition; everything
-  refused inside a transaction; `primRemoveKey:`; `classVariableBindingAt:`; `primUpdate:` with the
-  method regenerated; `primBind`'s preconditions; a new version; four concurrent binds of one class
-  linking it once),
-  `BehaviorSnapshotTest` (2: a writer churning methods, or defining subclasses, against three
-  readers), `InspectorPrimitivesTest` (4: `objectId`, `ownerOf:`, `collections`, `tagBudget`), two
-  tests in `BorrowTest` (10 000 registrations under a generous bound with the collections' pauses
-  subtracted; the lease record's region fields), `ObjectBranchesTest`'s second leg completed
-  (`R-1-01` flipped to `passing` by the run under both executors), `crates/manytalk/tests/
-  object_id.rs` (the ID across a save and a restore). The ten `PRIMITIVES.md` rows completed from
-  their placeholders, the snapshot and `leasesSnapshot` rows updated; the class comments of
-  `Behavior`, `Class`, `SystemDictionary`, `IdentityObject` and `RuntimeDiagnostics`; the package
-  comments of `Kernel-Tests` and `Conformance-Execution`; `mt-boot`'s unit tests of the
-  declarations' grammar and the read-back of a generated method (`declared::tests`).
+  the boot's (`testTheGeneratedMethodIsTheBootsCharacterForCharacter`, a subclass's for its
+  inherited slot included); the rules (`testRulesAreLiteralsOrBlocks`: literals and blocks, `self`
+  in a block the class; an expression, a non-local return, a `once` rule with an argument, a rule
+  that is not text and the reader's own refusals refused); a hand-written `initialize` under E.3; an
+  abandoned definition; everything refused inside a transaction; `primRemoveKey:`;
+  `classVariableBindingAt:`; `primUpdate:` with the method regenerated; `primBind`'s preconditions;
+  a new version; four concurrent binds of one class linking it once), `BehaviorSnapshotTest` (2: a
+  writer churning methods, or defining subclasses, against three readers), `InspectorPrimitivesTest`
+  (4: `objectId`, `ownerOf:`, `collections`, `tagBudget`), two tests in `BorrowTest` (10 000
+  registrations under a generous bound with the collections' pauses subtracted; the lease record's
+  region fields), `ObjectBranchesTest`'s second leg completed (`R-1-01` flipped to `passing` by the
+  run under both executors), `crates/manytalk/tests/ object_id.rs` (the ID across a save and a
+  restore). The ten `PRIMITIVES.md` rows completed from their placeholders, the snapshot and
+  `leasesSnapshot` rows updated; the class comments of `Behavior`, `Class`, `SystemDictionary`,
+  `IdentityObject` and `RuntimeDiagnostics`; the package comments of `Kernel-Tests` and
+  `Conformance-Execution`; `mt-boot`'s unit tests of the declarations' grammar and the read-back of
+  a generated method (`declared::tests`).
 
 **The argument shapes** (`corpus/PRIMITIVES.md` has them in full). `classDefine` takes an Array of
 `key -> value` Associations or `{ key. value }` pairs with the Tonel header's keys: `#name`,
 `#superclass` (a class or its Symbol), `#kind` (`#identity` default, `#value`, `#abstract`), `#type`
-(`#pointers`/`#normal`, `#variable`, `#variableByte`/`#bytes`, `#variableWord`/`#words`), `#instVars`
-or `#fields` (Arrays of Symbols), `#equalityKey`, `#constraints` (pairs), `#classVars` and
-`#classInstVars` (each a declaration in the header's own grammar — `#Limit`, `'var Hits'`,
+(`#pointers`/`#normal`, `#variable`, `#variableByte`/`#bytes`, `#variableWord`/`#words`),
+`#instVars` or `#fields` (Arrays of Symbols), `#equalityKey`, `#constraints` (pairs), `#classVars`
+and `#classInstVars` (each a declaration in the header's own grammar — `#Limit`, `'var Hits'`,
 `'local Cache := [ Dictionary new ]'` — or `{ name. form }` / `{ name. form. rule }`, B6.1's
-`VariableDeclaration`, with the form `#var #local #dynamic #once`, `#constant` or `nil` and the
-rule its **source text**, a String, as the header writes it after `:=`), `#category`, `#package`, `#comment`, `#escapeSchema` (`{ #tag. #delivery. #fields.
-#omitting. #causalLimit }` pairs), `#exportProjection` (`{ #fields. #limits }` pairs); `nil` is
-"absent", `#domain` other than `nil` and every other key are refused. `classUpdate` takes the same
-pairs restricted to `#comment`, `#category`, `#package` and `#classVars` (a third element is a
-constant's or `var` binding's initial value, a facility's rule's source text). `classSeal` and `classBind` take the receiver;
+`VariableDeclaration`, with the form `#var #local #dynamic #once`, `#constant` or `nil` and the rule
+its **source text**, a String, as the header writes it after `:=`), `#category`, `#package`,
+`#comment`, `#escapeSchema` (`{ #tag. #delivery. #fields. #omitting. #causalLimit }` pairs),
+`#exportProjection` (`{ #fields. #limits }` pairs); `nil` is "absent", `#domain` other than `nil`
+and every other key are refused. `classUpdate` takes the same pairs restricted to `#comment`,
+`#category`, `#package` and `#classVars` (a third element is a constant's or `var` binding's initial
+value, a facility's rule's source text). `classSeal` and `classBind` take the receiver;
 `globalBinding` and `globalRemove` a Symbol.
 
 **Decided conservatively, where C.3, C.8, E.4 (e), D.3 and D.7 left room or disagreed with the
@@ -4063,10 +4065,10 @@ code:**
    class, and an update that must regenerate the method, are refused before effect (C.5 refuses a
    new version in such an image for the same reason). A run-time class keeps its generated
    method's source in every image.
-7. *`classUpdate` and the generated method.* An added `local`, `dynamic` or `once` class variable
-   is an ordinary change (C.4); the class's generated method is regenerated with it — the text the boot
-   would generate from the updated header — and replaces the old one under the update's world
-   stop, the bindings the class already holds keeping their facilities.
+7. *`classUpdate` and the generated method.* An added `local`, `dynamic` or `once` class variable is
+   an ordinary change (C.4); the class's generated method is regenerated with it — the text the boot
+   would generate from the updated header — and replaces the old one under the update's world stop,
+   the bindings the class already holds keeping their facilities.
 8. *`classSeal` and `classBind`'s preconditions.* `classSeal` is idempotent and refuses a published
    class (bound to its name or linked); `classBind` refuses an unsealed class side (ADR-014 §1:
    every published class side is sealed) and a class already linked — checked again under the
@@ -4101,7 +4103,7 @@ runs; one run on the tree merged with 9826a9f failed in `mt-conformance`'s `shar
 write, expected 3984 against 3985: a test-isolation race of that file under load, which
 `mt-authority`'s own unit tests avoid with `clock_lock` and this slice does not touch; five runs of
 the file and one with `--test-threads 1` pass, as did every later `check.sh`). **1 509 SUnit
-tests, 1 465 passing and 44 skipped, under each executor** (23.8 s and 24.0 s) — main 4ff745d's
+tests, 1 465 passing and 44 skipped, under each executor** (23.8 s and 24.1 s) — main 4ff745d's
 1 484 (1 439, 45) plus exactly the 25 tests above (17, 2, 4 and 2) and `ObjectBranchesTest`'s
 second leg turned from skipped to passing —; **the fault-injection build passes all 1 509** under
 each executor. At each earlier merge the same held: 1 476 (1 429, 47) over 9826a9f's 1 452 (1 404,
@@ -4112,9 +4114,25 @@ literals by identity now that `bindingAt:` and `classVariableBindingAt:` exist: 
 --fixpoint --package` over `Kernel-Objects`, `Kernel-Collections` and `System` still finds 0
 differences (177, 290 and 323 methods). `ClassDefinitionTest`, `BehaviorSnapshotTest`,
 `InspectorPrimitivesTest`, `ObjectBranchesTest` and the two `BorrowTest` tests over parallel
-seeds 1..100: 27 tests, every seed passing (692 s); over reference seeds 1..20 the same (44 s). `Kernel-Tests` under
-`MANYTALK_GC_STRESS=17` in a debug build: ⟦GC⟧. The interleaving packages of the stage-6 gate over
-reference seeds 1..100 under both executors: 152 of 152 (16 s and 19 s), as before the slice. The registration fix's numbers are above.
+seeds 1..100: 27 tests, every seed passing (692 s); over reference seeds 1..20 the same (44 s);
+and `ClassDefinitionTest` again after the GC-stress trim below, 17 tests every seed over parallel
+seeds 1..100 (68 s) and reference seeds 1..20 (8 s). `Kernel-Tests` under
+`MANYTALK_GC_STRESS=17` in a debug build: under the reference executor 826 tests, 809 passing
+and 17 skipped (1 516 s) — the 793 of the tree merged with 9826a9f plus C8.1's 32 and this
+slice's `once` test —; under the parallel
+executor with `--timeout 120` the first run timed two tests out at 120 s inside the whole-package
+run: `ActorReclamationTest >> testFarMoreActorsThanTheCapacitySpawnAndCloseInOneSession`, the
+slow test B7.1 recorded (one of its processes still alive when cancelled), and
+`ClassDefinitionTest >> testAnIdentityClassIsDefinedInitialisedSealedAndBoundLast`, which takes
+114 s alone under the same stress — no hang: it walked `Smalltalk allClasses` five times, each walk
+allocating for every class of the image, a collection at every 17th allocation; trimmed to one walk
+on each side of the publication, which checks the same, it takes 46 s alone, and the parallel
+run over the package gives 826 tests, 808 passing and 17 skipped (1 584 s), the one error the
+actor test above, timing out at 120 s again (alone under the same stress with `--timeout 600` it
+passes, 243 s). The class objects, bindings, generated methods and facilities
+of the run-time classes survive collections. The interleaving packages of the stage-6 gate over
+reference seeds 1..100 under both executors: 152 of 152 (16 s and 19 s), as before the slice. The
+registration fix's numbers are above.
 **Costs** (the `mt-conformance` benches, each against main 9826a9f's release binary and image,
 alternating). `tm_costs` twice each,
 base and slice alternating: 99 values per round, median change −0.3 % and −0.6 %, single rows
@@ -4156,21 +4174,22 @@ green; `docs/coverage.md` current.
   → `{ name. form. rule }` with `VariableDeclaration`'s `name`, `form` and `rule` **as they are** —
   the rule's source text, never evaluated (`classDefine` reads it with the Tonel reader's grammar
   and builds the facility; an expression rule is refused, note 3) —, `type` in the reader's
-  spellings (`#normal`, `#variable`, `#variableByte`/`#bytes`, `#variableWord`/`#words` are accepted; `#weak`, `#immediate`, `#ephemeron` and `#compiledMethod`
-  are refused, no class of those shapes being definable at run time), `superclassName` as
-  `#superclass`, `escapeSchema` and `exportProjection` converted from B6.1's definition values to
-  the pairs above, `#package` taken out of `extra` and every other `extra` key dropped (an unknown
-  key is refused). The sequence is C.3's: `primDefine:` → the methods
-  through `addSelector:withMethod:` → the class-side `initialize` → `privateSealDefined` → `primBind`
-  → `#classDefined`; a new version defines under the bound name and `primBind` rebinds. **Do not
-  send `initializeDeclaredBindings`** to a run-time class (note 5): `classDefine` installed it and
-  built what it binds; sent, it fails. The methods compiled for the class include no
-  `initializeDeclaredBindings` of the header's: a hand-written method of that selector is refused at
-  boot (B7.1's `Duplicate`), and a new version's recompilation of the old class's methods (C.5) must
-  skip the generated one, which `classDefine` generates for the new version itself. `primUpdate:`
-  takes `{ #comment. #category. #package. #classVars }` and nothing else — the classifier's
-  "ordinary" set minus a class-side instance variable, which it must classify as a new version.
-  `primRemoveKey:` is `removeKey:`'s primitive; the announcement is yours.
+  spellings (`#normal`, `#variable`, `#variableByte`/`#bytes`, `#variableWord`/`#words` are
+  accepted; `#weak`, `#immediate`, `#ephemeron` and `#compiledMethod` are refused, no class of those
+  shapes being definable at run time), `superclassName` as `#superclass`, `escapeSchema` and
+  `exportProjection` converted from B6.1's definition values to the pairs above, `#package` taken
+  out of `extra` and every other `extra` key dropped (an unknown key is refused). The sequence is
+  C.3's: `primDefine:` → the methods through `addSelector:withMethod:` → the class-side `initialize`
+  → `privateSealDefined` → `primBind` → `#classDefined`; a new version defines under the bound name
+  and `primBind` rebinds. **Do not send `initializeDeclaredBindings`** to a run-time class (note 5):
+  `classDefine` installed it and built what it binds; sent, it fails. The methods compiled for the
+  class include no `initializeDeclaredBindings` of the header's: a hand-written method of that
+  selector is refused at boot (B7.1's `Duplicate`), and a new version's recompilation of the old
+  class's methods (C.5) must skip the generated one, which `classDefine` generates for the new
+  version itself. `primUpdate:` takes `{ #comment. #category. #package. #classVars }` and nothing
+  else — the classifier's "ordinary" set minus a class-side instance variable, which it must
+  classify as a new version. `primRemoveKey:` is `removeKey:`'s primitive; the announcement is
+  yours.
 - *WS-C8.1 (merged before this slice's last merge):* the `once` arm is built in
   `mt_boot::declared::lower` over `WriteOnce`'s layout (`cell`, `rule`); `ClassSideFormsFixture`'s
   four `once` bindings are part of the header `testTheGeneratedMethodIsTheBootsCharacterForCharacter`
