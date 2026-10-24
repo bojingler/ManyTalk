@@ -1,0 +1,11 @@
+    Finished `release` profile [optimized] target(s) in 0.01s
+   Compiling mt-conformance v0.1.0 (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/crates/mt-conformance)
+    Finished `bench` profile [optimized] target(s) in 0.66s
+  Executable benches src/lib.rs (target/release/deps/mt_conformance-936fbf4661ada8c8)
+  Executable benches/commit_clock.rs (target/release/deps/commit_clock-c9578e9f340de5b9)
+  Executable benches/family_costs.rs (target/release/deps/family_costs-1358c33bf1bca812)
+  Executable benches/gc_costs.rs (target/release/deps/gc_costs-f4c85891b9fcaec5)
+  Executable benches/sched_costs.rs (target/release/deps/sched_costs-076f1bd0cdf58bf6)
+  Executable benches/tm_costs.rs (target/release/deps/tm_costs-913b7b5ca5ff5c6c)
+  Executable benches/tx_costs.rs (target/release/deps/tx_costs-5d6a7a7c3878698c)
+    Finished `release` profile [optimized] target(s) in 0.01s

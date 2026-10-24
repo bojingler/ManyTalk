@@ -1,0 +1,33 @@
+/private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/verify-kernel.mtimage:
+format version:   1
+bytecode version: 2
+layout version:   8
+hash salt:        0x4d5453616c743031
+corpus hash:      d146529c0776a7a526b913fc0ff6d384c0e0133335d246747d34cd0ec4f473d4
+flags:            0x30008 (with sources)
+boot:             done
+file size:        10004488 bytes
+segment 1 (protected metadata): offset 152, 60384 bytes
+segment 2 (heap): offset 60536, 9943944 bytes
+segment 3 (symbol table): offset 10004480, 8 bytes
+classes:          538 (1076 class-table records)
+methods:          5830
+symbols:          8385
+globals:          541
+objects:          128340 in 1310720 heap words
+persisted roots:  3 (value-domain state 16 bytes)
+value domains:    next nominal id 71
+actors:           4
+  'PackageManager' accepting, mailbox 1024 (wait), 1 region
+  'SystemChangeNotifier' accepting, mailbox 1024 (wait), 1 region
+  'Transcript' accepting, mailbox 1024 (wait), 1 region
+  'persisted' accepting, mailbox 1024 (reject), 1 region
+descriptors:      63
+sealed:           538 of 538 class sides, 32 of 44 class variables, 541 of 541 globals (ADR-014)
+primitives used:  235
+packages:         43 (0 under a #classic policy; ADR-021 C.1)
+Smalltalk:        bound
+well-known classes: 76 of 76 present
+  present: Object UndefinedObject True False SmallInteger LargeInteger Float Fraction Character String Symbol ByteArray Array BlockClosure Context CompiledMethod CompiledBlock Process Message Metaclass Class SafeCallable CaptureManifest ValueDescriptor OwnedRegion Exception MessageNotUnderstood CannotReturn ZeroDivide OwnershipError ImmutableError SubscriptOutOfBounds Future Task CancellationCapability Outcome FailureDescription CancellationDescription SharedStorage SharedReference SharedStorageControl TransferUnit TransferResult TransferReceiver BoundaryViolation IndependentFailure ResourceExhausted TransferStateError AlreadyClaimed InvalidCapture ExportProjection ProjectedDescription ActorReference ActorControl ActorMessage ActorFailureReport MailboxFull ActorUnavailable ActorTerminated ActorSpec TaskScope ScopedResult ChildAuthority BorrowRequest AllocationRequest BorrowLease AllocationLease StructuredFailure ScopeFailure CollectionFailure ReductionFailure NoResult ScopeStateError TransactionFailure AccessSuspended SharedRegion
+primitives:       235 used by the image, 233 implemented by this binary
+  not implemented: handlerMarker unwindMarker

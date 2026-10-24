@@ -1,0 +1,41 @@
+# build-others
+# quiet reading after the lock was held: CPU usage: 14.61% user, 2.54% sys, 82.83% idle 
+# started 2026-10-24 18:06:02; commit 7138c49 (with uncommitted changes)
+# command: /private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/build_others.sh
+   Compiling mt-core v0.1.0 (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/crates/mt-core)
+   Compiling mt-syntax v0.1.0 (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/crates/mt-syntax)
+   Compiling mt-heap v0.1.0 (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/crates/mt-heap)
+   Compiling mt-ledger v0.1.0 (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/crates/mt-ledger)
+   Compiling mt-bytecode v0.1.0 (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/crates/mt-bytecode)
+   Compiling mt-net v0.1.0 (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/crates/mt-net)
+   Compiling mt-values v0.1.0 (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/crates/mt-values)
+   Compiling mt-compiler v0.1.0 (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/crates/mt-compiler)
+   Compiling mt-authority v0.1.0 (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/crates/mt-authority)
+   Compiling mt-boot v0.1.0 (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/crates/mt-boot)
+   Compiling mt-process v0.1.0 (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/crates/mt-process)
+   Compiling mt-sched v0.1.0 (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/crates/mt-sched)
+   Compiling mt-interp v0.1.0 (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/crates/mt-interp)
+   Compiling mt-facilities v0.1.0 (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/crates/mt-facilities)
+   Compiling mt-tx v0.1.0 (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/crates/mt-tx)
+   Compiling manytalk v0.1.0 (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/crates/manytalk)
+    Finished `release` profile [optimized] target(s) in 7.09s
+manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 8)
+   Compiling mt-core v0.0.0 (/private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb/crates/mt-core)
+   Compiling mt-syntax v0.0.0 (/private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb/crates/mt-syntax)
+   Compiling mt-heap v0.0.0 (/private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb/crates/mt-heap)
+   Compiling mt-ledger v0.0.0 (/private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb/crates/mt-ledger)
+   Compiling mt-bytecode v0.0.0 (/private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb/crates/mt-bytecode)
+   Compiling mt-net v0.0.0 (/private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb/crates/mt-net)
+   Compiling mt-compiler v0.0.0 (/private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb/crates/mt-compiler)
+   Compiling mt-values v0.0.0 (/private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb/crates/mt-values)
+   Compiling mt-authority v0.0.0 (/private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb/crates/mt-authority)
+   Compiling mt-process v0.0.0 (/private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb/crates/mt-process)
+   Compiling mt-sched v0.0.0 (/private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb/crates/mt-sched)
+   Compiling mt-boot v0.0.0 (/private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb/crates/mt-boot)
+   Compiling mt-interp v0.0.0 (/private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb/crates/mt-interp)
+   Compiling mt-facilities v0.0.0 (/private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb/crates/mt-facilities)
+   Compiling mt-tx v0.0.0 (/private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb/crates/mt-tx)
+   Compiling manytalk v0.0.0 (/private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb/crates/manytalk)
+    Finished `release` profile [optimized] target(s) in 5.56s
+-rw-r--r--  1 thiloschmid  wheel  5047312 24 Okt. 18:06 /private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb.mtimage
+# ended 2026-10-24 18:06:15 with status 0; after: CPU usage: 14.53% user, 5.7% sys, 80.39% idle 

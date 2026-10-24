@@ -1,0 +1,52 @@
+# fam-b2
+# quiet reading after the lock was held: CPU usage: 1.92% user, 1.59% sys, 96.47% idle 
+# started 2026-10-24 19:22:53; commit 07033a2
+# command: cargo bench -p mt-conformance --bench family_costs -- --runs 5 --only recovery,witness
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/family_costs.rs (target/release/deps/family_costs-1358c33bf1bca812)
+# ADR-020 Q: what closed child transactions cost (mt-conformance bench `family_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 5 timed runs
+- load average at the start: 1.36 1.58 2.14
+
+- binary /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/manytalk; image /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/family-costs-kernel.mtimage
+
+
+## conflict recovery (Q.1, ADR-020 E): re-executions in-process on the booted kernel image (one parallel worker), a doom through `manytalk run`
+
+| redo entries per execution | window | elapsed, ms (20000 members of about 10 µs) | member executions | re-executions | µs per re-execution beyond window 0 |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 0 | 285.5 | 20000 | 0 | - |
+| 0 | 16 | 558.2 | 39999 | 19999 | 13.64 |
+| 16 | 0 | 422.8 | 20000 | 0 | - |
+| 16 | 16 | 832.6 | 39999 | 19999 | 20.49 |
+| 256 | 0 | 2311.3 | 20000 | 0 | - |
+| 256 | 16 | 4583.9 | 39999 | 19999 | 113.64 |
+
+| members' redo entries | the write, ms after the start | members established at the write | elapsed without a doom, ms | elapsed with the doom, ms | retries | the doom's cost beyond the work it discards, ms |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 69 | 5197 | 270.0 | 338.0 | 1 | -1.0 |
+| 0 | 137 | 9898 | 273.0 | 401.0 | 1 | -9.0 |
+| 0 | 205 | 15092 | 270.0 | 483.0 | 1 | 8.0 |
+| 64 | 197 | 5096 | 778.0 | 981.0 | 1 | 6.0 |
+| 64 | 392 | 10018 | 782.0 | 1160.0 | 1 | -14.0 |
+| 64 | 587 | 15030 | 783.0 | 1368.0 | 1 | -2.0 |
+
+A doom discards the established members' work, which the retry does again: the last column is the elapsed time with the doom less the write's time (the work done before it, as the task read the clock) and the elapsed time without a doom (the retry), so it holds the doom's own cost — the next member's read meeting the write, the abandonment, the outer rollback and re-entry —, within the millisecond clock's resolution; one parallel worker, members of about 10 µs, medians of 5.
+
+_conflict recovery (Q.1, ADR-020 E): re-executions in-process on the booted kernel image (one parallel worker), a doom through `manytalk run`: CPU usage (user + sys) 2.9 % before, 3.4 % after; load 1.36 before, 1.42 after; 97.1 s_
+
+## the authority witness (Q.1, ADR-020 D.2–D.3; D35 question 10): recording verdict entries and datums, D.2's items 2 and 3; in-process, tm level
+
+| witness operation (50000 per run) | ns per entry |
+|---|---:|
+| a verdict entry recorded (the slow path's record, its filter missed) | 15.62 |
+| a verdict entry the filter drops (a duplicate) | 13.78 |
+| a candidate's datum recorded | 3.36 |
+| a datum the filter drops (a re-read of the same word) | 2.47 |
+| D.2's item 3, per verdict entry (`verdicts_hold`) | 0.55 |
+| D.2's item 2, per datum, D holding 50000 entries (`witness_holds`) | 3.49 |
+
+_the authority witness (Q.1, ADR-020 D.2–D.3; D35 question 10): recording verdict entries and datums, D.2's items 2 and 3; in-process, tm level: CPU usage (user + sys) 3.4 % before, 3.5 % after; load 1.42 before, 1.39 after; 0.2 s_
+# ended 2026-10-24 19:24:40 with status 0; after: CPU usage: 1.70% user, 1.64% sys, 96.65% idle 

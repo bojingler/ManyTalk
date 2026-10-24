@@ -1,0 +1,53 @@
+# sched-b
+# quiet reading after the lock was held: CPU usage: 2.16% user, 2.7% sys, 95.75% idle 
+# started 2026-10-24 18:46:59; commit c61b78f
+# command: cargo bench -p mt-conformance --bench sched_costs -- --runs 5 --only contexts,publication
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/sched_costs.rs (target/release/deps/sched_costs-076f1bd0cdf58bf6)
+# ADR-021 E.1: scheduling, context establishment, publication and the tag budget (mt-conformance bench `sched_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 5 timed runs
+- load average at the start: 2.28 2.33 2.60
+
+- binary /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/manytalk; image /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/sched-costs-kernel.mtimage
+
+
+## context establishment (§34.4): what the creator pays per child, its loop timed while the children run on the other workers, through `manytalk run` (4 workers)
+
+| establishment | iterations | ms | µs per establishment |
+|---|---:|---:|---:|
+| a future with no capture, `[ 7 ] future` | 20000 | 39.0 | 1.95 |
+| the primitive alone, `privateSpawnUnder: #() transferTo: nil on: nil controlled: false` (`childCreate`) | 20000 | 33.0 | 1.65 |
+| an empty plan, `[ 7 ] futureUnder: #()` | 20000 | 318.0 | 15.90 |
+| 1 snapshot entry, `[ a1 ] futureUnder: #(a1)` | 20000 | 572.0 | 28.60 |
+| 8 snapshot entries, `[ a1 + … + a8 ] futureUnder: #(a1 … a8)` | 20000 | 4516.0 | 225.80 |
+| 8 captured immutable bindings, `[ x1 + … + x8 ] future` | 20000 | 67.0 | 3.35 |
+| `asSafeCallable` construction, `[ :x | x + i ] asSafeCallable` (one captured binding) | 20000 | 24.0 | 1.20 |
+| a turn's start: `ref send: #yourself` and the actor's turn, pipelined, the last request awaited (per message) | 20000 | 66.0 | 3.30 |
+| the forks of one scope, `scope fork: [ i ]`, joined (per fork) | 10000 | 39.0 | 3.90 |
+| the same `under: (BorrowRequest readOnly: …)`, one read-only grant per fork, established and returned (per fork) | 10000 | 497.0 | 49.70 |
+| `TransferResult build: [ Array with: i ]`: a region, its allocation domain, a unit | 20000 | 259.0 | 12.95 |
+
+Apart, µs: the wrapper around `childCreate` (`future`'s send and its `#childAccepted` checkpoint) 0.30; an empty plan's resolution 13.95; the first snapshot entry 12.70, each further one 28.17; a captured immutable binding validated and copied 0.18; a read-only grant established and returned 45.80.
+
+Medians of 5, the rows alternating run by run, 4 workers: the creator's loop is timed, the children run on the other three meanwhile and are awaited afterwards (the scope's rows time the forks with their join).
+
+_context establishment (§34.4): what the creator pays per child, its loop timed while the children run on the other workers, through `manytalk run` (4 workers): CPU usage (user + sys) 10.2 % before, 4.5 % after; load 2.17 before, 2.96 after; 39.8 s — **marked: CPU usage 5 % or more, repeat**_
+
+## result and failure publication (§34.4): a child's result or failure observed, round trips through `manytalk run` (one worker)
+
+| publication (20000 round trips) | ms | µs per round trip | added over the plain future's, µs |
+|---|---:|---:|---:|
+| a SmallInteger result through `value`, `([ i ] future) value` | 47.0 | 2.35 | 0.00 |
+| the same through `awaitOutcome` (an Outcome as data) | 47.0 | 2.35 | 0.00 |
+| a value result validated for repeated sharing, `([ i -> 2 ] future) value` | 72.0 | 3.60 | 1.25 |
+| a transfer result and its claim (`TransferResult build:`, escrow, `claim`) | 348.0 | 17.40 | 15.05 |
+| a failed future's typed reconstruction, `Error signal:` handled around `value` | 206.0 | 10.30 | 7.95 |
+| the same failure as data, `awaitOutcome` | 170.0 | 8.50 | 6.15 |
+| `ConformancePayloadFailure` with a bounded sequence of 64 elements, typed | 294.0 | 14.70 | 12.35 |
+
+Medians of 5, the rows alternating run by run, one parallel worker: each round trip creates the child, runs it, settles it — its result published, its failure encoded at its boundary — and observes the outcome.
+
+_result and failure publication (§34.4): a child's result or failure observed, round trips through `manytalk run` (one worker): CPU usage (user + sys) 4.7 % before, 4.3 % after; load 2.72 before, 2.45 after; 7.6 s_
+# ended 2026-10-24 18:47:56 with status 0; after: CPU usage: 1.87% user, 1.96% sys, 96.16% idle 

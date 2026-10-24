@@ -1,0 +1,85 @@
+# tx
+# quiet reading after the lock was held: CPU usage: 2.16% user, 1.41% sys, 96.42% idle 
+# started 2026-10-24 18:19:38; commit c61b78f
+# command: cargo bench -p mt-conformance --bench tx_costs -- --fi-manytalk /private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/fi-target/release/manytalk --base-manytalk /private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb-target/release/manytalk --base-image /private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb.mtimage
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/tx_costs.rs (target/release/deps/tx_costs-5d6a7a7c3878698c)
+# ADR-019 D.9: what a transaction costs a Smalltalk program (mt-conformance bench `tx_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 7 timed runs
+- load average at the start: 7.99 5.90 5.00
+
+- binary /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/manytalk; image /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/tx-costs-kernel.mtimage
+
+
+## rollback coverage of owner-only storage (C.2–C.4), through `manytalk run`
+
+| measurement | attempts × operations | outside, ms | inside, ms | outside, ns per operation | added inside, ns per operation |
+|---|---:|---:|---:|---:|---:|
+| an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt) | 400000 × 1 | 55.0 | 451.0 | 137.50 | 990.00 |
+| owned write, first in the attempt (undo-logged; 1 000 slots of an older Array) | 3000 × 1000 | 1065.0 | 1108.0 | 355.00 | 13.34 |
+| owned write, repeated (the undo filter's hit; one slot 1 000 times) | 3000 × 1000 | 1035.0 | 1069.0 | 345.00 | 10.34 |
+| owned read (no instrumentation) | 3000 × 1000 | 923.0 | 954.0 | 307.67 | 9.34 |
+
+The added cost of a write subtracts the empty transaction's 990.0 ns per attempt.
+
+_rollback coverage of owner-only storage (C.2–C.4), through `manytalk run`: CPU usage (user + sys) 3.8 % before, 4.0 % after; load 7.99 before, 3.64 after; 54.0 s_
+
+## conflict detection on shared storage (D.2–D.5) at the image level, through `manytalk run`
+
+| measurement | attempts × operations | outside, ms | inside, ms | outside, ns per operation | added inside, ns per operation |
+|---|---:|---:|---:|---:|---:|
+| `SharedStorage` read (`sharedAt`): with its read-set entry against the ordinary read | 2000 × 1000 | 461.0 | 645.0 | 230.50 | 91.01 |
+| `SharedStorage` write (`sharedAtPut`): buffered, its share of the commit (1 000 locations), against the ordinary write | 2000 × 1000 | 724.0 | 767.0 | 362.00 | 20.51 |
+| `var` class variable read (`pushGlobal` in a class method) | 2000 × 1000 | 672.0 | 707.0 | 336.00 | 16.51 |
+| `var` class variable write (`storeGlobal`; one location rewritten, one committed) | 2000 × 1000 | 718.0 | 740.0 | 359.00 | 10.01 |
+| class-side `var` slot read (a stripe) | 2000 × 1000 | 673.0 | 713.0 | 336.50 | 19.01 |
+| class-side `var` slot write (a stripe; one location rewritten, one committed) | 2000 × 1000 | 863.0 | 874.0 | 431.50 | 4.51 |
+
+The added cost subtracts the empty transaction's 990.0 ns per attempt.
+
+_conflict detection on shared storage (D.2–D.5) at the image level, through `manytalk run`: CPU usage (user + sys) 3.6 % before, 8.9 % after; load 3.64 before, 2.94 after; 69.8 s — **marked: CPU usage 5 % or more, repeat**_
+
+## failure publication (L.3–L.7): an exception crossing the abort boundary, through `manytalk run`
+
+| failure | failures | outside, µs per failure | inside, µs per failure | added: encoding, rollback, reconstruction, µs |
+|---|---:|---:|---:|---:|
+| `Error signal: 'boundary'` (typed: `messageText`) | 20000 | 1.85 | 18.35 | 15.51 |
+| `ConformancePayloadFailure`: a value and a bounded sequence of 0 elements (typed) | 20000 | 3.20 | 22.80 | 18.61 |
+| `ConformancePayloadFailure`: a value and a bounded sequence of 64 elements (typed) | 20000 | 3.20 | 24.20 | 20.01 |
+| `ConformancePayloadFailure`: a value and a bounded sequence of 1024 elements (typed) | 20000 | 3.20 | 40.20 | 36.01 |
+| the reserved failure (L.7: the encoding's first allocation fails), against the same abort under a governor that never fires | 20000 | 19.80 | 17.60 | -2.20 |
+
+The added cost subtracts the empty transaction's 990.0 ns per attempt; the outside column is the same exception signalled and handled outside an attempt.
+
+_failure publication (L.3–L.7): an exception crossing the abort boundary, through `manytalk run`: CPU usage (user + sys) 14.5 % before, 3.4 % after; load 2.94 before, 3.14 after; 25.6 s — **marked: CPU usage 5 % or more, repeat**_
+
+## conflict recovery (B.6): an internal retry, in-process on the booted kernel image, µs
+
+| attempt's logs | rollback (`retry_attempt`: frames, undo replay, logs, chunks), µs | re-entry (retry point, backoff, entry), µs | backoff yields |
+|---|---:|---:|---:|
+| 1 undo entry | 0.12 | 0.83 | 64 |
+| 101 undo entries | 0.46 | 0.88 | 64 |
+| 1 001 undo entries | 3.21 | 0.83 | 64 |
+| 10 001 undo entries | 30.83 | 0.88 | 64 |
+| 1 undo entry, 8 KiB allocated | 0.12 | 0.83 | 64 |
+| 1 undo entry, 128 KiB allocated | 0.12 | 0.88 | 64 |
+| 1 undo entry, 1 MiB allocated | 0.12 | 0.88 | 64 |
+| 1 undo entry, 1 000 cells read and written | 0.21 | 0.88 | 64 |
+
+Every attempt also writes one marker slot, its last undo entry. The k-th consecutive retry backs off min(2^k, 64) yields (B.9), so the later samples' re-entry includes 64.
+
+_conflict recovery (B.6): an internal retry, in-process on the booted kernel image, µs: CPU usage (user + sys) 3.2 % before, 3.2 % after; load 3.14 before, 2.88 after; 0.3 s_
+
+## the `Plain` path (C.1): the dispatch-bound loop, ms per million iterations
+
+| build | runs (ms) | median, ms |
+|---|---|---:|
+| this build (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/manytalk) | 3793, 3808, 3819, 3826, 3798, 3832, 3797 | 3808 |
+| base (/private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/e4b4bfb-target/release/manytalk) | 3480, 3456, 3464, 3463, 3483, 3455, 3479 | 3464 |
+
+This build against the base: +9.9 %.
+
+_the `Plain` path (C.1): the dispatch-bound loop, ms per million iterations: CPU usage (user + sys) 5.6 % before, 3.1 % after; load 2.88 before, 1.91 after; 58.4 s — **marked: CPU usage 5 % or more, repeat**_
+# ended 2026-10-24 18:23:30 with status 0; after: CPU usage: 2.14% user, 1.85% sys, 95.99% idle 

@@ -1,0 +1,42 @@
+# sched-ctx3
+# quiet reading after the lock was held: CPU usage: 2.4% user, 1.80% sys, 96.15% idle 
+# started 2026-10-24 20:18:54; commit 861a476
+# command: cargo bench -p mt-conformance --bench sched_costs -- --runs 5 --only contexts --image /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/sched-costs-kernel.mtimage
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/sched_costs.rs (target/release/deps/sched_costs-076f1bd0cdf58bf6)
+# ADR-021 E.1: scheduling, context establishment, publication and the tag budget (mt-conformance bench `sched_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 5 timed runs
+- load average at the start: 1.53 1.89 3.14
+- the start's settling: CPU usage 3.6 % after 2 s
+
+- binary /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/manytalk; image /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/sched-costs-kernel.mtimage
+- settled after the image: CPU usage 3.9 % after 2 s
+
+
+## context establishment (§34.4): what the creator pays per child, its loop timed while the children run on the other workers, through `manytalk run` (4 workers)
+
+| establishment | iterations | ms | µs per establishment |
+|---|---:|---:|---:|
+| a future with no capture, `[ 7 ] future` | 20000 | 39.0 | 1.95 |
+| the primitive alone, `privateSpawnUnder: #() transferTo: nil on: nil controlled: false` (`childCreate`) | 20000 | 33.0 | 1.65 |
+| an empty plan, `[ 7 ] futureUnder: #()` | 20000 | 319.0 | 15.95 |
+| 1 snapshot entry, `[ a1 ] futureUnder: #(a1)` | 20000 | 563.0 | 28.15 |
+| 8 snapshot entries, `[ a1 + … + a8 ] futureUnder: #(a1 … a8)` | 20000 | 4538.0 | 226.90 |
+| 8 captured immutable bindings, `[ x1 + … + x8 ] future` | 20000 | 68.0 | 3.40 |
+| `asSafeCallable` construction, `[ :x | x + i ] asSafeCallable` (one captured binding) | 20000 | 24.0 | 1.20 |
+| a turn's start: `ref send: #yourself` and the actor's turn, pipelined, the last request awaited (per message) | 20000 | 65.0 | 3.25 |
+| the forks of one scope, `scope fork: [ i ]`, joined (per fork) | 10000 | 39.0 | 3.90 |
+| the same `under: (BorrowRequest readOnly: …)`, one read-only grant per fork, established and returned (per fork) | 10000 | 488.0 | 48.80 |
+| `TransferResult build: [ Array with: i ]`: a region, its allocation domain, a unit | 20000 | 262.0 | 13.10 |
+| the plan alone, no child: `#(a1) asCapturePlan asIndependentPlan` (what `futureUnder: #(a1)` builds) | 20000 | 443.0 | 22.15 |
+| the plan alone, eight names: `#(a1 … a8) asCapturePlan asIndependentPlan` | 20000 | 5307.0 | 265.35 |
+| a read-only borrow's plan alone, `TaskScope plan: (BorrowRequest readOnly: …) for: #fork` (what `fork:under:` builds) | 10000 | 366.0 | 36.60 |
+
+Apart, µs: the wrapper around `childCreate` (`future`'s send and its `#childAccepted` checkpoint) 0.30; an empty plan's resolution 14.00; the first snapshot entry 12.20, each further one 28.39; a captured immutable binding validated and copied 0.18; a read-only grant established and returned 44.90. The plans alone, built in Smalltalk at every establishment: one name 22.15, eight names 265.35, a read-only borrow's 36.60 — of a future with one entry, 6.00 beyond its plan; of a fork under the borrow, 8.30 beyond its plan and the plain fork.
+
+Medians of 5, the rows alternating run by run, 4 workers: the creator's loop is timed, the children run on the other three meanwhile and are awaited afterwards (the scope's rows time the forks with their join).
+
+_context establishment (§34.4): what the creator pays per child, its loop timed while the children run on the other workers, through `manytalk run` (4 workers): CPU usage (user + sys) 4.9 % before, 5.6 % after; load 1.46 before, 1.68 after; 76.8 s — **marked: CPU usage 5 % or more, repeat**_
+# ended 2026-10-24 20:20:20 with status 0; after: CPU usage: 1.86% user, 1.78% sys, 96.35% idle 

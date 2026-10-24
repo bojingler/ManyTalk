@@ -867,6 +867,7 @@ after the lock was held) and the bench's own readings before and after each sect
 | 21:06 | `sched_costs --runs 5 --only contexts --image …` | 4.5 | 3.0 / **25.6** | agreement |
 | 21:12 | `tm_costs --runs 5 --only ordinary,transactional` over eight sizes, again | 4.6 | 8 of 16 sections quiet | agreement |
 | 21:17 | `sched_costs --runs 5 --only contexts --image …`, the plans alone included | 4.2 | 3.8 / 4.0 | `contexts` |
+| 22:02 | `gc_costs --runs 5 --only heap`, on 1c7dbcf (B6.3 merged) | 4.8 | 3.2 / 3.7 | `heap` |
 AFTER-A11-ROWS
 
 ### The categories at a glance
@@ -884,7 +885,7 @@ the comparisons.
 | conflict recovery | `tx_costs`' retry, `commit_clock`, `family_costs` | a retry 0.12 µs + 3.1 ns per undo entry; 0.357 aborts and extensions per commit on 1 024 locations at 15 workers; a re-execution 13.6 µs | unchanged (78b3f1b, WS-F4.3) |
 | fallback progress | — | not applicable: Level 0 disabled (A.2) | — |
 | result and failure publication | `tx_costs`' failures; `sched_costs --only publication` | a failure across a transaction's boundary 15.7 µs; a future's result 2.35 µs a round trip, its typed failure 7.95 µs more, a transfer claim 15 µs more | 13.6 µs (78b3f1b); new |
-| garbage collection | `gc_costs` | 0.35 ms of pause per MB live (1 GB: 354 ms), +2–3 % from 1 to 15 workers; 10 000 live obligations 0.04–2.6 ms; peak-following roots ≤ 1.7 µs; collections per MB allocated 0.023–0.064; SERIAL-GLANCE | new |
+| garbage collection | `gc_costs` | 0.35 ms of pause per MB live (1 GB: 352 ms), +2–3 % from 1 to 15 workers; 10 000 live obligations 0.04–2.6 ms; peak-following roots ≤ 1.7 µs; collections per MB allocated 0.023–0.064; SERIAL-GLANCE | new |
 
 ### Explicit scheduling overhead (ADR-011's futures demo, ADR-018 G.5's program; `sched_costs`, `family_costs`)
 
@@ -1235,17 +1236,19 @@ rollback and the boundary's own work); a transfer result costs its region, unit 
 
 ### Garbage collection (§29.1, D31: `gc_costs`, new)
 
-**Pauses over live heaps** (`gc_costs --only heap`, HEAP-RUNS): a graph of small objects held by
-the invoking process — pages of 1 000 Arrays of 16 slots (144 bytes) — built, one collection forced
-to settle it, then R collections forced and timed by the doit's clock; the workers other than the
-invoker's idle, their roots lent. The live heap is the graph and the image's own (about 10 MB, the
-`roots` section's base).
+**Pauses over live heaps** (`gc_costs --runs 5 --only heap`, 22:02 on 1c7dbcf — B6.3 merged —,
+CPU 3.2 / 3.7; the three runs on the M7.0 base, 19:37, 19:49 and 20:47, each marked at one bracket,
+agree within 1 %): a graph of small objects held by the invoking process — pages of 1 000 Arrays of
+16 slots (144 bytes) — built, one collection forced to settle it, then R collections forced and
+timed by the doit's clock; the workers other than the invoker's idle, their roots lent; medians of
+5, the worker counts alternating. The live heap is the graph and the image's own (about 10 MB, the
+`roots` section's base). HEAP-COUNTERS
 
-| graph | objects | 1 worker, ms | 4 workers, ms | 15 workers, ms | ms per MB (1 worker) |
+| graph | objects | 1 worker, ms | 4 workers, ms | 15 workers, ms | ms per MB live (1 worker) |
 |---:|---:|---:|---:|---:|---:|
-| 10 MB | 73 000 | 6.30 | 6.40 | 6.50 | 0.63 (0.31 of the 20 MB live) |
-| 100 MB | 729 000 | 38.0 | 38.7 | 38.7 | 0.38 (0.35 of 110) |
-| 1 GB | 7 282 000 | 353.4 | 361.2 | 361.4 | 0.35 (0.35 of 1 010) |
+| 10 MB | 73 000 | 6.40 | 6.35 | 6.55 | 0.32 (20 MB live) |
+| 100 MB | 729 000 | 37.9 | 38.7 | 38.7 | 0.34 (110 MB) |
+| 1 GB | 7 282 000 | 352.4 | 360.6 | 360.2 | 0.35 (1 010 MB) |
 
 A pause grows with the live heap — 0.35 ms per MB, about 2.8 GB/s, 48 ns per object of 144 bytes,
 the single collector's copy (ADR-011: 80 MB, 2.0 M objects in 65 ms, 1.2 GB/s, 32 ns per object

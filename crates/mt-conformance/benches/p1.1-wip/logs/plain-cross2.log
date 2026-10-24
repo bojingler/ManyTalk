@@ -1,0 +1,27 @@
+# plain-cross2
+# quiet reading after the lock was held: CPU usage: 1.79% user, 1.70% sys, 96.50% idle 
+# started 2026-10-24 20:49:43; commit 861a476
+# command: cargo bench -p mt-conformance --bench tx_costs -- --only plain --image /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/tx-costs-kernel.mtimage --base-manytalk /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/manytalk --base-image /private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/c80.mtimage
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/tx_costs.rs (target/release/deps/tx_costs-5d6a7a7c3878698c)
+# ADR-019 D.9: what a transaction costs a Smalltalk program (mt-conformance bench `tx_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 7 timed runs
+- load average at the start: 4.28 10.38 11.54
+- the start's settling: CPU usage 3.7 % after 2 s
+
+- binary /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/manytalk; image /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/tx-costs-kernel.mtimage
+
+
+## the `Plain` path (C.1): the dispatch-bound loop, ms per million iterations
+
+| build | runs (ms) | median, ms |
+|---|---|---:|
+| this build (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/manytalk) | 3798, 3825, 3790, 3812, 3831, 3779, 3780 | 3798 |
+| base (/Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/manytalk) | 3509, 3504, 3493, 3504, 3489, 3476, 3509 | 3504 |
+
+This build against the base: +8.4 %.
+
+_the `Plain` path (C.1): the dispatch-bound loop, ms per million iterations: CPU usage (user + sys) 3.4 % before, 4.6 % after; load 3.94 before, 2.18 after; 58.5 s_
+# ended 2026-10-24 20:50:49 with status 0; after: CPU usage: 1.96% user, 1.87% sys, 96.16% idle 

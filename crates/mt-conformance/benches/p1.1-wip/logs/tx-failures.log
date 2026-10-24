@@ -1,0 +1,43 @@
+# tx-failures
+# quiet reading after the lock was held: CPU usage: 2.56% user, 2.17% sys, 95.26% idle 
+# started 2026-10-24 21:05:12; commit 861a476
+# command: cargo bench -p mt-conformance --bench tx_costs -- --only failures --image /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/tx-costs-kernel.mtimage --fi-manytalk /private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/fi-target/release/manytalk --fi-image /private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/fi-target/release/tx-costs-kernel.mtimage
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/tx_costs.rs (target/release/deps/tx_costs-5d6a7a7c3878698c)
+# ADR-019 D.9: what a transaction costs a Smalltalk program (mt-conformance bench `tx_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 7 timed runs
+- load average at the start: 15.45 15.58 14.40
+- the start's settling: CPU usage 4.9 % after 4 s
+
+- binary /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/manytalk; image /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/tx-costs-kernel.mtimage
+
+
+## rollback coverage of owner-only storage (C.2–C.4), through `manytalk run`
+
+| measurement | attempts × operations | outside, ms | inside, ms | outside, ns per operation | added inside, ns per operation |
+|---|---:|---:|---:|---:|---:|
+| an empty transaction: entry checkpoint, mode switches, read-only commit (per attempt) | 400000 × 1 | 56.0 | 451.0 | 140.00 | 987.50 |
+| owned write, first in the attempt (undo-logged; 1 000 slots of an older Array) | 3000 × 1000 | 1070.0 | 1114.0 | 356.67 | 13.68 |
+| owned write, repeated (the undo filter's hit; one slot 1 000 times) | 3000 × 1000 | 1034.0 | 1070.0 | 344.67 | 11.01 |
+| owned read (no instrumentation) | 3000 × 1000 | 920.0 | 965.0 | 306.67 | 14.01 |
+
+The added cost of a write subtracts the empty transaction's 987.5 ns per attempt.
+
+_rollback coverage of owner-only storage (C.2–C.4), through `manytalk run`: CPU usage (user + sys) 5.3 % before, 3.6 % after; load 13.16 before, 5.93 after; 54.2 s — **marked: CPU usage 5 % or more, repeat**_
+
+## failure publication (L.3–L.7): an exception crossing the abort boundary, through `manytalk run`
+
+| failure | failures | outside, µs per failure | inside, µs per failure | added: encoding, rollback, reconstruction, µs |
+|---|---:|---:|---:|---:|
+| `Error signal: 'boundary'` (typed: `messageText`) | 20000 | 1.85 | 18.55 | 15.71 |
+| `ConformancePayloadFailure`: a value and a bounded sequence of 0 elements (typed) | 20000 | 3.25 | 23.00 | 18.76 |
+| `ConformancePayloadFailure`: a value and a bounded sequence of 64 elements (typed) | 20000 | 3.20 | 24.20 | 20.01 |
+| `ConformancePayloadFailure`: a value and a bounded sequence of 1024 elements (typed) | 20000 | 3.20 | 40.40 | 36.21 |
+| the reserved failure (L.7: the encoding's first allocation fails), against the same abort under a governor that never fires | 20000 | 19.80 | 17.85 | -1.95 |
+
+The added cost subtracts the empty transaction's 987.5 ns per attempt; the outside column is the same exception signalled and handled outside an attempt.
+
+_failure publication (L.3–L.7): an exception crossing the abort boundary, through `manytalk run`: CPU usage (user + sys) 4.3 % before, 3.4 % after; load 5.54 before, 3.99 after; 25.6 s_
+# ended 2026-10-24 21:06:46 with status 0; after: CPU usage: 1.84% user, 1.63% sys, 96.52% idle 

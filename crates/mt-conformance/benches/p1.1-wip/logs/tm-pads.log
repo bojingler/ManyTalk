@@ -1,0 +1,349 @@
+# tm-pads
+# quiet reading after the lock was held: CPU usage: 2.56% user, 1.85% sys, 95.57% idle 
+# started 2026-10-24 19:00:41; commit 07033a2
+# command: /private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/pads.sh cargo bench -p mt-conformance --bench tm_costs -- --runs 5 --only ordinary,transactional
+=== P11_PAD 0 bytes
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/tm_costs.rs (target/release/deps/tm_costs-913b7b5ca5ff5c6c)
+# ADR-019 D.9: the shared-memory protocol per access (mt-conformance bench `tm_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 5 timed runs
+- load average at the start: 4.72 5.10 4.24
+
+
+## ordinary accesses (D.2), single-threaded, 1 024 L1-resident locations
+
+| access | read, ns | write, ns |
+|---|---:|---:|
+| the loop alone (index generation) | 2.30 | 2.30 |
+| heap accessor, relaxed (`slot`, `set_slot`): an owned slot's access | 3.80 | 3.86 |
+| heap accessor, SeqCst (`slot_seqcst`, `set_slot_seqcst`): round 1's region-0 access | 3.76 | 3.85 |
+| `var` binding (inline `OREC`) (`plain_read`, `plain_write`) | 9.93 | 9.32 |
+| `SharedStorage` cell (inline orec) (`plain_read`, `plain_write`) | 19.39 | 25.31 |
+| region-0 slot (stripe, 2^18) (`plain_read`, `plain_write`) | 9.52 | 9.22 |
+
+_ordinary accesses (D.2), single-threaded, 1 024 L1-resident locations: CPU usage (user + sys) 4.1 % before, 5.4 % after; load 4.42 before, 4.14 after; 2.5 s — **marked: CPU usage 5 % or more, repeat**_
+
+## transactional accesses (D.3–D.5), single-threaded, ns
+
+| cost | cell | binding | stripe |
+|---|---:|---:|---:|
+| an attempt's begin and read-only commit | 4.42 | 4.34 | 4.34 |
+| read with its read-set entry (8 per attempt) | 26.42 | 14.98 | 15.38 |
+| read with its read-set entry (64 per attempt) | 24.42 | 14.93 | 15.02 |
+| re-read of a recorded location (the dedup filter) | 24.53 | 11.61 | 12.32 |
+| redo write (8 per attempt) | 15.59 | 8.98 | 9.14 |
+| redo write (64 per attempt: the index beyond 8) | 16.77 | 14.64 | 15.34 |
+| rewrite of a buffered location | 12.06 | 6.05 | 5.94 |
+| commit of 1 written location (lock, tick, validate, write back, release) | 20.64 | 16.47 | 14.02 |
+| commit, per further written location (4 to 16) | 17.38 | 12.91 | 11.27 |
+| commit of 1 written location without the tick (`NoTick`, D.8) | 18.46 | 14.73 | 12.80 |
+| commit, per read location validated (0 to 64) | 4.46 | 4.30 | 1.86 |
+| read-version extension at a read set of 1 | 9.26 | 10.64 | 4.34 |
+| read-version extension at a read set of 8 | 32.18 | 40.84 | 17.44 |
+| read-version extension at a read set of 64 | 258.31 | 266.57 | 114.12 |
+
+_transactional accesses (D.3–D.5), single-threaded, ns: CPU usage (user + sys) 3.9 % before, 4.9 % after; load 4.14 before, 3.45 after; 13.1 s_
+=== P11_PAD 512 bytes
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/tm_costs.rs (target/release/deps/tm_costs-913b7b5ca5ff5c6c)
+# ADR-019 D.9: the shared-memory protocol per access (mt-conformance bench `tm_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 5 timed runs
+- load average at the start: 3.45 4.77 4.14
+
+
+## ordinary accesses (D.2), single-threaded, 1 024 L1-resident locations
+
+| access | read, ns | write, ns |
+|---|---:|---:|
+| the loop alone (index generation) | 2.23 | 2.23 |
+| heap accessor, relaxed (`slot`, `set_slot`): an owned slot's access | 3.78 | 3.84 |
+| heap accessor, SeqCst (`slot_seqcst`, `set_slot_seqcst`): round 1's region-0 access | 3.78 | 3.85 |
+| `var` binding (inline `OREC`) (`plain_read`, `plain_write`) | 9.63 | 9.24 |
+| `SharedStorage` cell (inline orec) (`plain_read`, `plain_write`) | 19.34 | 25.41 |
+| region-0 slot (stripe, 2^18) (`plain_read`, `plain_write`) | 9.38 | 9.12 |
+
+_ordinary accesses (D.2), single-threaded, 1 024 L1-resident locations: CPU usage (user + sys) 4.3 % before, 4.3 % after; load 3.33 before, 3.14 after; 2.5 s_
+
+## transactional accesses (D.3–D.5), single-threaded, ns
+
+| cost | cell | binding | stripe |
+|---|---:|---:|---:|
+| an attempt's begin and read-only commit | 4.53 | 4.31 | 4.26 |
+| read with its read-set entry (8 per attempt) | 25.31 | 15.03 | 15.27 |
+| read with its read-set entry (64 per attempt) | 24.31 | 14.87 | 14.99 |
+| re-read of a recorded location (the dedup filter) | 24.58 | 11.40 | 11.98 |
+| redo write (8 per attempt) | 15.75 | 9.46 | 9.78 |
+| redo write (64 per attempt: the index beyond 8) | 16.21 | 14.55 | 15.46 |
+| rewrite of a buffered location | 12.23 | 6.04 | 6.06 |
+| commit of 1 written location (lock, tick, validate, write back, release) | 20.60 | 16.38 | 14.25 |
+| commit, per further written location (4 to 16) | 16.90 | 13.52 | 11.85 |
+| commit of 1 written location without the tick (`NoTick`, D.8) | 18.63 | 14.87 | 11.00 |
+| commit, per read location validated (0 to 64) | 4.56 | 4.25 | 1.81 |
+| read-version extension at a read set of 1 | 9.17 | 10.62 | 4.51 |
+| read-version extension at a read set of 8 | 36.08 | 40.51 | 17.47 |
+| read-version extension at a read set of 64 | 287.39 | 259.58 | 99.69 |
+
+_transactional accesses (D.3–D.5), single-threaded, ns: CPU usage (user + sys) 4.8 % before, 6.7 % after; load 3.14 before, 2.67 after; 13.1 s — **marked: CPU usage 5 % or more, repeat**_
+=== P11_PAD 1024 bytes
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/tm_costs.rs (target/release/deps/tm_costs-913b7b5ca5ff5c6c)
+# ADR-019 D.9: the shared-memory protocol per access (mt-conformance bench `tm_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 5 timed runs
+- load average at the start: 2.67 4.48 4.06
+
+
+## ordinary accesses (D.2), single-threaded, 1 024 L1-resident locations
+
+| access | read, ns | write, ns |
+|---|---:|---:|
+| the loop alone (index generation) | 2.31 | 2.31 |
+| heap accessor, relaxed (`slot`, `set_slot`): an owned slot's access | 3.84 | 3.84 |
+| heap accessor, SeqCst (`slot_seqcst`, `set_slot_seqcst`): round 1's region-0 access | 3.76 | 3.85 |
+| `var` binding (inline `OREC`) (`plain_read`, `plain_write`) | 8.98 | 9.90 |
+| `SharedStorage` cell (inline orec) (`plain_read`, `plain_write`) | 19.25 | 25.27 |
+| region-0 slot (stripe, 2^18) (`plain_read`, `plain_write`) | 9.71 | 9.14 |
+
+_ordinary accesses (D.2), single-threaded, 1 024 L1-resident locations: CPU usage (user + sys) 3.5 % before, 4.0 % after; load 2.53 before, 2.41 after; 2.5 s_
+
+## transactional accesses (D.3–D.5), single-threaded, ns
+
+| cost | cell | binding | stripe |
+|---|---:|---:|---:|
+| an attempt's begin and read-only commit | 4.38 | 4.33 | 4.28 |
+| read with its read-set entry (8 per attempt) | 25.16 | 14.88 | 15.07 |
+| read with its read-set entry (64 per attempt) | 24.33 | 14.84 | 15.13 |
+| re-read of a recorded location (the dedup filter) | 24.60 | 11.38 | 12.26 |
+| redo write (8 per attempt) | 16.52 | 9.61 | 10.06 |
+| redo write (64 per attempt: the index beyond 8) | 16.43 | 14.21 | 15.56 |
+| rewrite of a buffered location | 12.21 | 6.04 | 6.12 |
+| commit of 1 written location (lock, tick, validate, write back, release) | 20.39 | 17.37 | 14.28 |
+| commit, per further written location (4 to 16) | 17.52 | 12.71 | 11.23 |
+| commit of 1 written location without the tick (`NoTick`, D.8) | 18.39 | 14.61 | 12.04 |
+| commit, per read location validated (0 to 64) | 4.09 | 4.29 | 1.57 |
+| read-version extension at a read set of 1 | 9.51 | 10.40 | 4.40 |
+| read-version extension at a read set of 8 | 35.79 | 25.80 | 18.19 |
+| read-version extension at a read set of 64 | 258.12 | 259.18 | 108.84 |
+
+_transactional accesses (D.3–D.5), single-threaded, ns: CPU usage (user + sys) 4.0 % before, 3.9 % after; load 2.41 before, 2.10 after; 13.1 s_
+=== P11_PAD 1536 bytes
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/tm_costs.rs (target/release/deps/tm_costs-913b7b5ca5ff5c6c)
+# ADR-019 D.9: the shared-memory protocol per access (mt-conformance bench `tm_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 5 timed runs
+- load average at the start: 2.10 4.20 3.97
+
+
+## ordinary accesses (D.2), single-threaded, 1 024 L1-resident locations
+
+| access | read, ns | write, ns |
+|---|---:|---:|
+| the loop alone (index generation) | 2.35 | 2.35 |
+| heap accessor, relaxed (`slot`, `set_slot`): an owned slot's access | 3.80 | 3.84 |
+| heap accessor, SeqCst (`slot_seqcst`, `set_slot_seqcst`): round 1's region-0 access | 3.75 | 3.84 |
+| `var` binding (inline `OREC`) (`plain_read`, `plain_write`) | 8.92 | 9.66 |
+| `SharedStorage` cell (inline orec) (`plain_read`, `plain_write`) | 19.47 | 25.57 |
+| region-0 slot (stripe, 2^18) (`plain_read`, `plain_write`) | 9.40 | 9.14 |
+
+_ordinary accesses (D.2), single-threaded, 1 024 L1-resident locations: CPU usage (user + sys) 4.5 % before, 5.0 % after; load 2.01 before, 2.01 after; 2.5 s — **marked: CPU usage 5 % or more, repeat**_
+
+## transactional accesses (D.3–D.5), single-threaded, ns
+
+| cost | cell | binding | stripe |
+|---|---:|---:|---:|
+| an attempt's begin and read-only commit | 4.45 | 4.29 | 4.30 |
+| read with its read-set entry (8 per attempt) | 25.29 | 14.98 | 15.36 |
+| read with its read-set entry (64 per attempt) | 24.59 | 14.89 | 15.05 |
+| re-read of a recorded location (the dedup filter) | 24.56 | 11.33 | 11.94 |
+| redo write (8 per attempt) | 15.10 | 9.44 | 9.13 |
+| redo write (64 per attempt: the index beyond 8) | 16.23 | 14.06 | 15.83 |
+| rewrite of a buffered location | 11.97 | 6.59 | 6.08 |
+| commit of 1 written location (lock, tick, validate, write back, release) | 20.57 | 17.83 | 14.12 |
+| commit, per further written location (4 to 16) | 17.28 | 14.08 | 11.39 |
+| commit of 1 written location without the tick (`NoTick`, D.8) | 18.60 | 14.01 | 12.58 |
+| commit, per read location validated (0 to 64) | 4.38 | 4.39 | 2.05 |
+| read-version extension at a read set of 1 | 9.29 | 10.59 | 4.22 |
+| read-version extension at a read set of 8 | 36.11 | 36.71 | 22.45 |
+| read-version extension at a read set of 64 | 220.29 | 263.02 | 110.81 |
+
+_transactional accesses (D.3–D.5), single-threaded, ns: CPU usage (user + sys) 4.4 % before, 5.0 % after; load 2.01 before, 2.55 after; 13.1 s — **marked: CPU usage 5 % or more, repeat**_
+=== P11_PAD 2048 bytes
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/tm_costs.rs (target/release/deps/tm_costs-913b7b5ca5ff5c6c)
+# ADR-019 D.9: the shared-memory protocol per access (mt-conformance bench `tm_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 5 timed runs
+- load average at the start: 2.55 4.12 3.94
+
+
+## ordinary accesses (D.2), single-threaded, 1 024 L1-resident locations
+
+| access | read, ns | write, ns |
+|---|---:|---:|
+| the loop alone (index generation) | 2.27 | 2.27 |
+| heap accessor, relaxed (`slot`, `set_slot`): an owned slot's access | 3.78 | 3.84 |
+| heap accessor, SeqCst (`slot_seqcst`, `set_slot_seqcst`): round 1's region-0 access | 3.75 | 3.83 |
+| `var` binding (inline `OREC`) (`plain_read`, `plain_write`) | 9.30 | 9.54 |
+| `SharedStorage` cell (inline orec) (`plain_read`, `plain_write`) | 19.78 | 25.37 |
+| region-0 slot (stripe, 2^18) (`plain_read`, `plain_write`) | 9.23 | 9.15 |
+
+_ordinary accesses (D.2), single-threaded, 1 024 L1-resident locations: CPU usage (user + sys) 11.5 % before, 7.9 % after; load 2.35 before, 2.32 after; 2.5 s — **marked: CPU usage 5 % or more, repeat**_
+
+## transactional accesses (D.3–D.5), single-threaded, ns
+
+| cost | cell | binding | stripe |
+|---|---:|---:|---:|
+| an attempt's begin and read-only commit | 4.28 | 4.40 | 4.28 |
+| read with its read-set entry (8 per attempt) | 25.20 | 15.32 | 15.65 |
+| read with its read-set entry (64 per attempt) | 24.68 | 14.72 | 15.26 |
+| re-read of a recorded location (the dedup filter) | 24.59 | 11.44 | 12.14 |
+| redo write (8 per attempt) | 15.19 | 8.98 | 9.06 |
+| redo write (64 per attempt: the index beyond 8) | 16.28 | 14.13 | 15.86 |
+| rewrite of a buffered location | 12.43 | 6.22 | 6.09 |
+| commit of 1 written location (lock, tick, validate, write back, release) | 20.95 | 17.61 | 14.30 |
+| commit, per further written location (4 to 16) | 16.28 | 13.53 | 11.74 |
+| commit of 1 written location without the tick (`NoTick`, D.8) | 18.70 | 14.91 | 12.79 |
+| commit, per read location validated (0 to 64) | 4.31 | 4.36 | 1.65 |
+| read-version extension at a read set of 1 | 9.04 | 11.19 | 3.23 |
+| read-version extension at a read set of 8 | 38.35 | 37.04 | 21.48 |
+| read-version extension at a read set of 64 | 228.17 | 266.60 | 124.20 |
+
+_transactional accesses (D.3–D.5), single-threaded, ns: CPU usage (user + sys) 4.0 % before, 10.5 % after; load 2.32 before, 2.33 after; 13.1 s — **marked: CPU usage 5 % or more, repeat**_
+=== P11_PAD 2560 bytes
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/tm_costs.rs (target/release/deps/tm_costs-913b7b5ca5ff5c6c)
+# ADR-019 D.9: the shared-memory protocol per access (mt-conformance bench `tm_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 5 timed runs
+- load average at the start: 2.33 3.94 3.88
+
+
+## ordinary accesses (D.2), single-threaded, 1 024 L1-resident locations
+
+| access | read, ns | write, ns |
+|---|---:|---:|
+| the loop alone (index generation) | 2.21 | 2.21 |
+| heap accessor, relaxed (`slot`, `set_slot`): an owned slot's access | 3.78 | 3.84 |
+| heap accessor, SeqCst (`slot_seqcst`, `set_slot_seqcst`): round 1's region-0 access | 3.75 | 3.83 |
+| `var` binding (inline `OREC`) (`plain_read`, `plain_write`) | 8.83 | 9.32 |
+| `SharedStorage` cell (inline orec) (`plain_read`, `plain_write`) | 19.57 | 25.55 |
+| region-0 slot (stripe, 2^18) (`plain_read`, `plain_write`) | 10.01 | 9.11 |
+
+_ordinary accesses (D.2), single-threaded, 1 024 L1-resident locations: CPU usage (user + sys) 11.4 % before, 9.1 % after; load 2.46 before, 2.51 after; 2.5 s — **marked: CPU usage 5 % or more, repeat**_
+
+## transactional accesses (D.3–D.5), single-threaded, ns
+
+| cost | cell | binding | stripe |
+|---|---:|---:|---:|
+| an attempt's begin and read-only commit | 4.45 | 4.34 | 4.28 |
+| read with its read-set entry (8 per attempt) | 25.22 | 14.97 | 15.31 |
+| read with its read-set entry (64 per attempt) | 24.74 | 14.73 | 15.00 |
+| re-read of a recorded location (the dedup filter) | 24.55 | 11.44 | 11.91 |
+| redo write (8 per attempt) | 14.99 | 9.46 | 9.11 |
+| redo write (64 per attempt: the index beyond 8) | 16.26 | 14.03 | 15.58 |
+| rewrite of a buffered location | 12.01 | 6.02 | 6.07 |
+| commit of 1 written location (lock, tick, validate, write back, release) | 20.94 | 17.76 | 14.36 |
+| commit, per further written location (4 to 16) | 17.36 | 12.62 | 10.88 |
+| commit of 1 written location without the tick (`NoTick`, D.8) | 18.96 | 14.92 | 12.61 |
+| commit, per read location validated (0 to 64) | 4.36 | 4.35 | 2.02 |
+| read-version extension at a read set of 1 | 8.31 | 10.09 | 4.36 |
+| read-version extension at a read set of 8 | 39.68 | 36.78 | 22.00 |
+| read-version extension at a read set of 64 | 253.68 | 265.65 | 112.37 |
+
+_transactional accesses (D.3–D.5), single-threaded, ns: CPU usage (user + sys) 11.7 % before, 9.8 % after; load 2.51 before, 2.61 after; 13.0 s — **marked: CPU usage 5 % or more, repeat**_
+=== P11_PAD 3072 bytes
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/tm_costs.rs (target/release/deps/tm_costs-913b7b5ca5ff5c6c)
+# ADR-019 D.9: the shared-memory protocol per access (mt-conformance bench `tm_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 5 timed runs
+- load average at the start: 2.61 3.88 3.86
+
+
+## ordinary accesses (D.2), single-threaded, 1 024 L1-resident locations
+
+| access | read, ns | write, ns |
+|---|---:|---:|
+| the loop alone (index generation) | 2.18 | 2.18 |
+| heap accessor, relaxed (`slot`, `set_slot`): an owned slot's access | 3.78 | 3.84 |
+| heap accessor, SeqCst (`slot_seqcst`, `set_slot_seqcst`): round 1's region-0 access | 3.75 | 3.91 |
+| `var` binding (inline `OREC`) (`plain_read`, `plain_write`) | 9.22 | 9.29 |
+| `SharedStorage` cell (inline orec) (`plain_read`, `plain_write`) | 19.30 | 25.34 |
+| region-0 slot (stripe, 2^18) (`plain_read`, `plain_write`) | 9.11 | 9.20 |
+
+_ordinary accesses (D.2), single-threaded, 1 024 L1-resident locations: CPU usage (user + sys) 10.2 % before, 11.6 % after; load 2.56 before, 2.44 after; 2.5 s — **marked: CPU usage 5 % or more, repeat**_
+
+## transactional accesses (D.3–D.5), single-threaded, ns
+
+| cost | cell | binding | stripe |
+|---|---:|---:|---:|
+| an attempt's begin and read-only commit | 4.34 | 4.42 | 4.28 |
+| read with its read-set entry (8 per attempt) | 25.61 | 14.97 | 15.30 |
+| read with its read-set entry (64 per attempt) | 24.76 | 14.76 | 15.08 |
+| re-read of a recorded location (the dedup filter) | 24.56 | 11.39 | 12.05 |
+| redo write (8 per attempt) | 15.00 | 9.06 | 9.18 |
+| redo write (64 per attempt: the index beyond 8) | 16.26 | 14.14 | 15.26 |
+| rewrite of a buffered location | 12.00 | 6.02 | 6.08 |
+| commit of 1 written location (lock, tick, validate, write back, release) | 20.55 | 17.18 | 14.13 |
+| commit, per further written location (4 to 16) | 17.09 | 14.43 | 11.71 |
+| commit of 1 written location without the tick (`NoTick`, D.8) | 18.51 | 14.35 | 12.64 |
+| commit, per read location validated (0 to 64) | 4.36 | 4.35 | 1.96 |
+| read-version extension at a read set of 1 | 10.87 | 2.98 | 2.15 |
+| read-version extension at a read set of 8 | 36.36 | 36.55 | 19.41 |
+| read-version extension at a read set of 64 | 220.28 | 274.99 | 105.76 |
+
+_transactional accesses (D.3–D.5), single-threaded, ns: CPU usage (user + sys) 10.0 % before, 4.2 % after; load 2.44 before, 2.72 after; 13.1 s — **marked: CPU usage 5 % or more, repeat**_
+=== P11_PAD 3584 bytes
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/tm_costs.rs (target/release/deps/tm_costs-913b7b5ca5ff5c6c)
+# ADR-019 D.9: the shared-memory protocol per access (mt-conformance bench `tm_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 5 timed runs
+- load average at the start: 2.72 3.79 3.83
+
+
+## ordinary accesses (D.2), single-threaded, 1 024 L1-resident locations
+
+| access | read, ns | write, ns |
+|---|---:|---:|
+| the loop alone (index generation) | 2.19 | 2.19 |
+| heap accessor, relaxed (`slot`, `set_slot`): an owned slot's access | 3.81 | 3.85 |
+| heap accessor, SeqCst (`slot_seqcst`, `set_slot_seqcst`): round 1's region-0 access | 3.76 | 3.85 |
+| `var` binding (inline `OREC`) (`plain_read`, `plain_write`) | 9.30 | 9.20 |
+| `SharedStorage` cell (inline orec) (`plain_read`, `plain_write`) | 19.64 | 25.53 |
+| region-0 slot (stripe, 2^18) (`plain_read`, `plain_write`) | 9.33 | 9.12 |
+
+_ordinary accesses (D.2), single-threaded, 1 024 L1-resident locations: CPU usage (user + sys) 4.0 % before, 5.1 % after; load 2.66 before, 2.61 after; 2.5 s — **marked: CPU usage 5 % or more, repeat**_
+
+## transactional accesses (D.3–D.5), single-threaded, ns
+
+| cost | cell | binding | stripe |
+|---|---:|---:|---:|
+| an attempt's begin and read-only commit | 4.32 | 4.26 | 4.43 |
+| read with its read-set entry (8 per attempt) | 25.39 | 16.47 | 15.25 |
+| read with its read-set entry (64 per attempt) | 24.81 | 14.72 | 15.00 |
+| re-read of a recorded location (the dedup filter) | 25.03 | 11.55 | 11.90 |
+| redo write (8 per attempt) | 14.65 | 8.97 | 9.26 |
+| redo write (64 per attempt: the index beyond 8) | 16.46 | 13.93 | 15.54 |
+| rewrite of a buffered location | 11.92 | 6.09 | 6.06 |
+| commit of 1 written location (lock, tick, validate, write back, release) | 20.75 | 16.64 | 14.23 |
+| commit, per further written location (4 to 16) | 16.29 | 13.18 | 13.56 |
+| commit of 1 written location without the tick (`NoTick`, D.8) | 17.62 | 14.79 | 12.47 |
+| commit, per read location validated (0 to 64) | 4.33 | 4.60 | 1.93 |
+| read-version extension at a read set of 1 | 1.72 | 11.00 | 4.57 |
+| read-version extension at a read set of 8 | 70.76 | 37.00 | 17.42 |
+| read-version extension at a read set of 64 | 249.08 | 239.07 | 134.23 |
+
+_transactional accesses (D.3–D.5), single-threaded, ns: CPU usage (user + sys) 5.3 % before, 7.3 % after; load 2.61 before, 2.47 after; 13.1 s — **marked: CPU usage 5 % or more, repeat**_
+# ended 2026-10-24 19:04:03 with status 0; after: CPU usage: 4.21% user, 2.61% sys, 93.17% idle 

@@ -1,0 +1,42 @@
+# sched-demo
+# quiet reading after the lock was held: CPU usage: 1.52% user, 1.46% sys, 97.1% idle 
+# started 2026-10-24 19:34:16; commit 07033a2
+# command: cargo bench -p mt-conformance --bench sched_costs -- --runs 5 --only futures-demo
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/sched_costs.rs (target/release/deps/sched_costs-076f1bd0cdf58bf6)
+# ADR-021 E.1: scheduling, context establishment, publication and the tag budget (mt-conformance bench `sched_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 5 timed runs
+- load average at the start: 1.65 1.72 1.90
+
+- binary /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/manytalk; image /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/sched-costs-kernel.mtimage
+
+
+## explicit scheduling overhead (§34.4): ADR-011's futures demo, K futures from one producer, through `manytalk run`
+
+| body | futures (batch) | executor | inline loop, ms | futures, ms | speed-up over the inline loop | µs of overhead per future, (futures − inline) / K |
+|---|---:|---|---:|---:|---:|---:|
+| 10 µs | 100000 (10000) | reference | 1028.0 | 1472.0 | 0.70× | 4.44 |
+| 10 µs | 100000 (10000) | 1 worker | 1018.0 | 1437.0 | 0.71× | 4.19 |
+| 10 µs | 100000 (10000) | 2 workers | 1030.0 | 772.0 | 1.33× | - |
+| 10 µs | 100000 (10000) | 4 workers | 1036.0 | 439.0 | 2.36× | - |
+| 10 µs | 100000 (10000) | 8 workers | 1032.0 | 511.0 | 2.02× | - |
+| 10 µs | 100000 (10000) | 15 workers | 1023.0 | 520.0 | 1.97× | - |
+| 100 µs | 10000 (10000) | reference | 1022.0 | 1086.0 | 0.94× | 6.40 |
+| 100 µs | 10000 (10000) | 1 worker | 1006.0 | 1057.0 | 0.95× | 5.10 |
+| 100 µs | 10000 (10000) | 2 workers | 1020.0 | 542.0 | 1.88× | - |
+| 100 µs | 10000 (10000) | 4 workers | 1015.0 | 276.0 | 3.68× | - |
+| 100 µs | 10000 (10000) | 8 workers | 1014.0 | 148.0 | 6.85× | - |
+| 100 µs | 10000 (10000) | 15 workers | 1021.0 | 100.0 | 10.21× | - |
+| 1 ms | 1000 (1000) | reference | 1029.0 | 1034.0 | 1.00× | 5.00 |
+| 1 ms | 1000 (1000) | 1 worker | 1022.0 | 1015.0 | 1.01× | -7.00 |
+| 1 ms | 1000 (1000) | 2 workers | 1032.0 | 516.0 | 2.00× | - |
+| 1 ms | 1000 (1000) | 4 workers | 1045.0 | 261.0 | 4.00× | - |
+| 1 ms | 1000 (1000) | 8 workers | 1023.0 | 135.0 | 7.58× | - |
+| 1 ms | 1000 (1000) | 15 workers | 1029.0 | 85.0 | 12.11× | - |
+
+Medians of 3, the executors alternating run by run; L = 50, 500 and 5 000 iterations per body (about 0.2 µs each), the program of ADR-011's M2 exit measurements.
+
+_explicit scheduling overhead (§34.4): ADR-011's futures demo, K futures from one producer, through `manytalk run`: CPU usage (user + sys) 6.4 % before, 3.5 % after; load 1.65 before, 2.39 after; 120.2 s — **marked: CPU usage 5 % or more, repeat**_
+# ended 2026-10-24 19:36:22 with status 0; after: CPU usage: 1.61% user, 1.64% sys, 96.74% idle 

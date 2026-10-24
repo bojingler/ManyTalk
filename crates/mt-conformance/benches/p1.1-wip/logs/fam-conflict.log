@@ -1,0 +1,34 @@
+# fam-conflict
+# quiet reading after the lock was held: CPU usage: 2.68% user, 1.96% sys, 95.35% idle 
+# started 2026-10-24 18:43:11; commit c61b78f
+# command: cargo bench -p mt-conformance --bench family_costs -- --runs 5 --only conflict
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/family_costs.rs (target/release/deps/family_costs-1358c33bf1bca812)
+# ADR-020 Q: what closed child transactions cost (mt-conformance bench `family_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 5 timed runs
+- load average at the start: 2.02 2.29 2.67
+
+- binary /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/manytalk; image /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/family-costs-kernel.mtimage
+
+
+## scaling (Q.1, Q.2): G.5's 10 µs bodies inside `Transaction atomic:`, each incrementing one shared counter (full conflict), through `manytalk run`
+
+| body | workers | operation | inline loop, ms | elapsed, ms | speed-up over the inline loop | µs per invocation, (elapsed − inline) / K |
+|---|---:|---|---:|---:|---:|---:|
+| 10 µs | 1 | inside, window 0 | 515.0 | 684.0 | 0.75× | 3.38 |
+| 10 µs | 1 | inside, window 16 | 513.0 | 1335.0 | 0.38× | 16.44 |
+| 10 µs | 2 | inside, window 0 | 515.0 | 817.0 | 0.63× | - |
+| 10 µs | 2 | inside, window 16 | 517.0 | 814.0 | 0.64× | - |
+| 10 µs | 4 | inside, window 0 | 513.0 | 887.0 | 0.58× | - |
+| 10 µs | 4 | inside, window 16 | 515.0 | 996.0 | 0.52× | - |
+| 10 µs | 8 | inside, window 0 | 524.0 | 908.0 | 0.58× | - |
+| 10 µs | 8 | inside, window 16 | 518.0 | 1116.0 | 0.46× | - |
+| 10 µs | 15 | inside, window 0 | 513.0 | 968.0 | 0.53× | - |
+| 10 µs | 15 | inside, window 16 | 515.0 | 1132.0 | 0.45× | - |
+
+Medians of 3, the operations alternating run by run; L = 5, 50 and 500 iterations per body, K = 200 000, 100 000 and 10 000 bodies (G.5; the full conflict 50 000 of 10 µs).
+
+_scaling (Q.1, Q.2): G.5's 10 µs bodies inside `Transaction atomic:`, each incrementing one shared counter (full conflict), through `manytalk run`: CPU usage (user + sys) 3.8 % before, 3.5 % after; load 2.02 before, 2.71 after; 61.1 s_
+# ended 2026-10-24 18:44:17 with status 0; after: CPU usage: 1.88% user, 3.31% sys, 94.80% idle 

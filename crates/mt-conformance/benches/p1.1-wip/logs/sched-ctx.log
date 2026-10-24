@@ -1,0 +1,37 @@
+# sched-ctx
+# quiet reading after the lock was held: CPU usage: 1.69% user, 1.60% sys, 96.69% idle 
+# started 2026-10-24 19:36:26; commit 07033a2
+# command: cargo bench -p mt-conformance --bench sched_costs -- --runs 5 --only contexts
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/sched_costs.rs (target/release/deps/sched_costs-076f1bd0cdf58bf6)
+# ADR-021 E.1: scheduling, context establishment, publication and the tag budget (mt-conformance bench `sched_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 5 timed runs
+- load average at the start: 2.28 1.96 1.96
+
+- binary /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/manytalk; image /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/sched-costs-kernel.mtimage
+
+
+## context establishment (§34.4): what the creator pays per child, its loop timed while the children run on the other workers, through `manytalk run` (4 workers)
+
+| establishment | iterations | ms | µs per establishment |
+|---|---:|---:|---:|
+| a future with no capture, `[ 7 ] future` | 20000 | 38.0 | 1.90 |
+| the primitive alone, `privateSpawnUnder: #() transferTo: nil on: nil controlled: false` (`childCreate`) | 20000 | 34.0 | 1.70 |
+| an empty plan, `[ 7 ] futureUnder: #()` | 20000 | 319.0 | 15.95 |
+| 1 snapshot entry, `[ a1 ] futureUnder: #(a1)` | 20000 | 566.0 | 28.30 |
+| 8 snapshot entries, `[ a1 + … + a8 ] futureUnder: #(a1 … a8)` | 20000 | 4500.0 | 225.00 |
+| 8 captured immutable bindings, `[ x1 + … + x8 ] future` | 20000 | 68.0 | 3.40 |
+| `asSafeCallable` construction, `[ :x | x + i ] asSafeCallable` (one captured binding) | 20000 | 24.0 | 1.20 |
+| a turn's start: `ref send: #yourself` and the actor's turn, pipelined, the last request awaited (per message) | 20000 | 66.0 | 3.30 |
+| the forks of one scope, `scope fork: [ i ]`, joined (per fork) | 10000 | 39.0 | 3.90 |
+| the same `under: (BorrowRequest readOnly: …)`, one read-only grant per fork, established and returned (per fork) | 10000 | 489.0 | 48.90 |
+| `TransferResult build: [ Array with: i ]`: a region, its allocation domain, a unit | 20000 | 261.0 | 13.05 |
+
+Apart, µs: the wrapper around `childCreate` (`future`'s send and its `#childAccepted` checkpoint) 0.20; an empty plan's resolution 14.05; the first snapshot entry 12.35, each further one 28.10; a captured immutable binding validated and copied 0.19; a read-only grant established and returned 45.00.
+
+Medians of 5, the rows alternating run by run, 4 workers: the creator's loop is timed, the children run on the other three meanwhile and are awaited afterwards (the scope's rows time the forks with their join).
+
+_context establishment (§34.4): what the creator pays per child, its loop timed while the children run on the other workers, through `manytalk run` (4 workers): CPU usage (user + sys) 5.5 % before, 3.5 % after; load 2.28 before, 6.81 after; 39.8 s — **marked: CPU usage 5 % or more, repeat**_
+# ended 2026-10-24 19:37:11 with status 0; after: CPU usage: 3.9% user, 2.80% sys, 94.9% idle 

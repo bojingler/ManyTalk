@@ -1,0 +1,113 @@
+# smoke-sched
+# quiet reading after the lock was held: CPU usage: 12.97% user, 2.29% sys, 84.72% idle 
+# started 2026-10-24 18:03:21; commit 7138c49 (with uncommitted changes)
+# command: cargo bench -p mt-conformance --bench sched_costs -- --quick
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/sched_costs.rs (target/release/deps/sched_costs-076f1bd0cdf58bf6)
+# ADR-021 E.1: scheduling, context establishment, publication and the tag budget (mt-conformance bench `sched_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 3 timed runs; --quick (a smoke run: workloads a sixteenth as long, not a measurement)
+- load average at the start: 4.38 3.67 4.41
+
+- binary /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/manytalk; image /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/sched-costs-kernel.mtimage
+
+
+## explicit scheduling overhead (§34.4): ADR-011's futures demo, K futures from one producer, through `manytalk run`
+
+| body | futures (batch) | executor | inline loop, ms | futures, ms | speed-up over the inline loop | µs of overhead per future, (futures − inline) / K |
+|---|---:|---|---:|---:|---:|---:|
+| 10 µs | 6250 (625) | reference | 63.0 | 91.0 | 0.69× | 4.48 |
+| 10 µs | 6250 (625) | 1 worker | 64.0 | 87.0 | 0.74× | 3.68 |
+| 10 µs | 6250 (625) | 2 workers | 64.0 | 48.0 | 1.33× | - |
+| 10 µs | 6250 (625) | 4 workers | 63.0 | 27.0 | 2.33× | - |
+| 10 µs | 6250 (625) | 8 workers | 63.0 | 31.0 | 2.03× | - |
+| 10 µs | 6250 (625) | 15 workers | 64.0 | 33.0 | 1.94× | - |
+| 100 µs | 625 (625) | reference | 63.0 | 73.0 | 0.86× | 16.00 |
+| 100 µs | 625 (625) | 1 worker | 68.0 | 66.0 | 1.03× | -3.20 |
+| 100 µs | 625 (625) | 2 workers | 61.0 | 33.0 | 1.85× | - |
+| 100 µs | 625 (625) | 4 workers | 63.0 | 17.0 | 3.71× | - |
+| 100 µs | 625 (625) | 8 workers | 62.0 | 9.0 | 6.89× | - |
+| 100 µs | 625 (625) | 15 workers | 62.0 | 6.0 | 10.33× | - |
+| 1 ms | 62 (62) | reference | 61.0 | 64.0 | 0.95× | 48.39 |
+| 1 ms | 62 (62) | 1 worker | 63.0 | 63.0 | 1.00× | 0.00 |
+| 1 ms | 62 (62) | 2 workers | 62.0 | 31.0 | 2.00× | - |
+| 1 ms | 62 (62) | 4 workers | 62.0 | 16.0 | 3.88× | - |
+| 1 ms | 62 (62) | 8 workers | 67.0 | 9.0 | 7.44× | - |
+| 1 ms | 62 (62) | 15 workers | 67.0 | 6.0 | 11.17× | - |
+
+Medians of 1, the executors alternating run by run; L = 50, 500 and 5 000 iterations per body (about 0.2 µs each), the program of ADR-011's M2 exit measurements.
+
+_explicit scheduling overhead (§34.4): ADR-011's futures demo, K futures from one producer, through `manytalk run`: CPU usage (user + sys) 8.6 % before, 6.8 % after; load 4.03 before, 3.94 after; 4.1 s — **marked: CPU usage 5 % or more, repeat**_
+
+## explicit scheduling overhead (§34.4): request, task, future and fork round trips one at a time, through `manytalk run`
+
+| round trip | executor | iterations | ms | µs per iteration | added over the bare block, µs |
+|---|---|---:|---:|---:|---:|
+| the bare block, `[ i ] value` | reference | 3125 | 0.0 | 0.00 | 0.00 |
+| an actor request round trip, `(ref request: #yourself) value` | reference | 3125 | 13.0 | 4.16 | 4.16 |
+| `(Task execute: [ i ]) value` | reference | 3125 | 8.0 | 2.56 | 2.56 |
+| `([ i ] future) value` | reference | 3125 | 7.0 | 2.24 | 2.24 |
+| `TaskScope run:` with one `fork: [ i ]` and its `join` | reference | 3125 | 18.0 | 5.76 | 5.76 |
+| the forks of one scope, `scope fork: [ i ]`, and one `join` (per fork) | reference | 1250 | 4.0 | 3.20 | 3.20 |
+| the bare block, `[ i ] value` | 1 worker | 3125 | 0.0 | 0.00 | 0.00 |
+| an actor request round trip, `(ref request: #yourself) value` | 1 worker | 3125 | 11.0 | 3.52 | 3.52 |
+| `(Task execute: [ i ]) value` | 1 worker | 3125 | 8.0 | 2.56 | 2.56 |
+| `([ i ] future) value` | 1 worker | 3125 | 7.0 | 2.24 | 2.24 |
+| `TaskScope run:` with one `fork: [ i ]` and its `join` | 1 worker | 3125 | 18.0 | 5.76 | 5.76 |
+| the forks of one scope, `scope fork: [ i ]`, and one `join` (per fork) | 1 worker | 1250 | 4.0 | 3.20 | 3.20 |
+| the bare block, `[ i ] value` | 15 workers | 3125 | 0.0 | 0.00 | 0.00 |
+| an actor request round trip, `(ref request: #yourself) value` | 15 workers | 3125 | 19.0 | 6.08 | 6.08 |
+| `(Task execute: [ i ]) value` | 15 workers | 3125 | 14.0 | 4.48 | 4.48 |
+| `([ i ] future) value` | 15 workers | 3125 | 16.0 | 5.12 | 5.12 |
+| `TaskScope run:` with one `fork: [ i ]` and its `join` | 15 workers | 3125 | 34.0 | 10.88 | 10.88 |
+| the forks of one scope, `scope fork: [ i ]`, and one `join` (per fork) | 15 workers | 1250 | 5.0 | 4.00 | 4.00 |
+
+Medians of 3, the rows alternating run by run; the actor is Kernel-Tests' `ActorTestRecorder` without a log (its `yourself` reply is its reference), spawned and warmed outside the timed loop.
+
+_explicit scheduling overhead (§34.4): request, task, future and fork round trips one at a time, through `manytalk run`: CPU usage (user + sys) 4.1 % before, 3.4 % after; load 3.71 before, 3.71 after; 1.6 s_
+
+## context establishment (§34.4): what the creator pays per child, its loop timed while the children run on the other workers, through `manytalk run` (4 workers)
+
+| establishment | iterations | ms | µs per establishment |
+|---|---:|---:|---:|
+| a future with no capture, `[ 7 ] future` | 1250 | 2.0 | 1.60 |
+| the primitive alone, `privateSpawnUnder: #() transferTo: nil on: nil controlled: false` (`childCreate`) | 1250 | 2.0 | 1.60 |
+| an empty plan, `[ 7 ] futureUnder: #()` | 1250 | 19.0 | 15.20 |
+| 1 snapshot entry, `[ a1 ] futureUnder: #(a1)` | 1250 | 35.0 | 28.00 |
+| 8 snapshot entries, `[ a1 + … + a8 ] futureUnder: #(a1 … a8)` | 1250 | 280.0 | 224.00 |
+| 8 captured immutable bindings, `[ x1 + … + x8 ] future` | 1250 | 4.0 | 3.20 |
+| `asSafeCallable` construction, `[ :x | x + i ] asSafeCallable` (one captured binding) | 1250 | 1.0 | 0.80 |
+| a turn's start: `ref send: #yourself` and the actor's turn, pipelined, the last request awaited (per message) | 1250 | 4.0 | 3.20 |
+| the forks of one scope, `scope fork: [ i ]`, joined (per fork) | 625 | 2.0 | 3.20 |
+| the same `under: (BorrowRequest readOnly: …)`, one read-only grant per fork, established and returned (per fork) | 625 | 30.0 | 48.00 |
+| `TransferResult build: [ Array with: i ]`: a region, its allocation domain, a unit | 1250 | 15.0 | 12.00 |
+
+Apart, µs: the wrapper around `childCreate` (`future`'s send and its `#childAccepted` checkpoint) 0.00; an empty plan's resolution 13.60; the first snapshot entry 12.80, each further one 28.00; a captured immutable binding validated and copied 0.20; a read-only grant established and returned 44.80.
+
+Medians of 3, the rows alternating run by run, 4 workers: the creator's loop is timed, the children run on the other three meanwhile and are awaited afterwards (the scope's rows time the forks with their join).
+
+_context establishment (§34.4): what the creator pays per child, its loop timed while the children run on the other workers, through `manytalk run` (4 workers): CPU usage (user + sys) 3.8 % before, 4.3 % after; load 3.49 before, 3.29 after; 2.2 s_
+
+## result and failure publication (§34.4): a child's result or failure observed, round trips through `manytalk run` (one worker)
+
+| publication (1250 round trips) | ms | µs per round trip | added over the plain future's, µs |
+|---|---:|---:|---:|
+| a SmallInteger result through `value`, `([ i ] future) value` | 3.0 | 2.40 | 0.00 |
+| the same through `awaitOutcome` (an Outcome as data) | 3.0 | 2.40 | 0.00 |
+| a value result validated for repeated sharing, `([ i -> 2 ] future) value` | 4.0 | 3.20 | 0.80 |
+| a transfer result and its claim (`TransferResult build:`, escrow, `claim`) | 21.0 | 16.80 | 14.40 |
+| a failed future's typed reconstruction, `Error signal:` handled around `value` | 13.0 | 10.40 | 8.00 |
+| the same failure as data, `awaitOutcome` | 10.0 | 8.00 | 5.60 |
+| `ConformancePayloadFailure` with a bounded sequence of 64 elements, typed | 18.0 | 14.40 | 12.00 |
+
+Medians of 3, the rows alternating run by run, one parallel worker: each round trip creates the child, runs it, settles it — its result published, its failure encoded at its boundary — and observes the outcome.
+
+_result and failure publication (§34.4): a child's result or failure observed, round trips through `manytalk run` (one worker): CPU usage (user + sys) 4.1 % before, 4.5 % after; load 3.29 before, 3.11 after; 0.6 s_
+
+## the tag budget's horizon (E.4 h): tags issued per second by G.5's program, the futures demo and the stage-6 soak's selection, through `manytalk run`
+
+_`RuntimeDiagnostics tagBudget` is not in this image (slice WS-A11.1 builds it): nothing measured._
+
+_the tag budget's horizon (E.4 h): tags issued per second by G.5's program, the futures demo and the stage-6 soak's selection, through `manytalk run`: CPU usage (user + sys) 4.1 % before, 3.3 % after; load 3.11 before, 2.94 after; 0.0 s_
+# ended 2026-10-24 18:03:53 with status 0; after: CPU usage: 3.6% user, 2.23% sys, 94.69% idle 

@@ -1,0 +1,72 @@
+# fam-a
+# quiet reading after the lock was held: CPU usage: 2.0% user, 1.73% sys, 96.26% idle 
+# started 2026-10-24 18:23:35; commit c61b78f
+# command: cargo bench -p mt-conformance --bench family_costs -- --runs 5 --only layers,members,reads,parks
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/family_costs.rs (target/release/deps/family_costs-1358c33bf1bca812)
+# ADR-020 Q: what closed child transactions cost (mt-conformance bench `family_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 5 timed runs
+- load average at the start: 1.92 3.76 4.26
+
+- binary /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/manytalk; image /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/family-costs-kernel.mtimage
+
+
+## closed-child bookkeeping (Q.1): `atomicNested:` layers inside an attempt, through `manytalk run` (reference executor)
+
+| operation inside an attempt | attempts × operations | ms | ns per operation | added over the block, ns |
+|---|---:|---:|---:|---:|
+| an empty `atomicNested:` (entry, checkpoint, label, reservation, merge) | 2000 × 100 | 215.0 | 1075.0 | 925.0 |
+| a flattened `atomic:` inside the attempt | 2000 × 100 | 153.0 | 765.0 | 615.0 |
+| the block alone (`[ k ] value`) | 2000 × 100 | 30.0 | 150.0 | 0.0 |
+
+| per entry (200 attempts × 100 layers or blocks × 100 slots) | writes, ms | reads, ms | ns per entry |
+|---|---:|---:|---:|
+| a layer's write, undo-logged (the filter cleared at its entry), its merge included | 808.0 | 696.0 | 56.00 |
+| the attempt's write without a layer (logged once per attempt, the filter's hit after) | 746.0 | 637.0 | 54.50 |
+| a discarded layer's write and its replay | 1177.0 | 1062.0 | 57.50 |
+
+A layer's discard replays an entry in 1.50 ns (the discarded layer's write and replay less the merged layer's write); the reads' loops take each layer's or block's fixed costs out, the discard's failure export and reconstruction included.
+
+_closed-child bookkeeping (Q.1): `atomicNested:` layers inside an attempt, through `manytalk run` (reference executor): CPU usage (user + sys) 3.8 % before, 3.3 % after; load 1.84 before, 1.59 after; 33.7 s_
+
+## closed-child bookkeeping (Q.1): a member's overhead for an empty body against M4's invocation, through `manytalk run`
+
+| executor | operation (K = 200000, empty body) | inline loop, ms | elapsed, ms | µs per invocation, (elapsed − inline) / K | added over M4's, µs |
+|---|---|---:|---:|---:|---:|
+| one parallel worker | M4: `parallelCollect:` outside a transaction | 24.0 | 134.0 | 0.55 | 0.00 |
+| one parallel worker | members inside `Transaction atomic:`, window 0 | 25.0 | 406.0 | 1.91 | 1.35 |
+| one parallel worker | members inside `Transaction atomic:`, window 16 | 24.0 | 325.0 | 1.50 | 0.95 |
+| the reference executor | M4: `parallelCollect:` outside a transaction | 25.0 | 186.0 | 0.81 | 0.00 |
+| the reference executor | members inside `Transaction atomic:`, window 0 | 25.0 | 421.0 | 1.98 | 1.17 |
+| the reference executor | members inside `Transaction atomic:`, window 16 | 25.0 | 370.0 | 1.73 | 0.92 |
+
+_closed-child bookkeeping (Q.1): a member's overhead for an empty body against M4's invocation, through `manytalk run`: CPU usage (user + sys) 3.3 % before, 4.1 % after; load 1.59 before, 1.46 after; 12.4 s_
+
+## the read path inside a member (Q.1, ADR-020 C.3): reads of one `SharedStorage` cell by where they are answered, through `manytalk run` (one parallel worker, window 0)
+
+| read (2000000 reads; median over 8 paddings × 3 runs) | ms (range) | ns per read | added over the ordinary read, ns |
+|---|---:|---:|---:|
+| an ordinary read (no transaction) | 485.0 (476.0–521.0) | 242.50 | 0.00 |
+| an outer attempt's read (its read set; ADR-019 D.3) | 497.0 (491.0–552.0) | 248.50 | 6.00 |
+| a member's read answered by its own redo | 468.0 (462.0–523.0) | 234.00 | -8.50 |
+| a head's read answered by D (its predecessor's write, under the delta lock) | 482.0 (475.0–536.0) | 241.00 | -1.50 |
+| a member's read answered by the frozen view P (the parent's write) | 481.0 (475.0–535.0) | 240.50 | -2.00 |
+| a member's base read (own redo, D, P missed; the read set's filter after the first) | 524.0 (518.0–539.0) | 262.00 | 19.50 |
+
+Each loop runs inside one operation of one or two members (window 0: the second is the head and reads D); the member's own overhead, about 2 µs, is within the noise of 2000000 reads. The environment padded by 0 to 3 584 bytes in steps of 512 (`MT_PAD`).
+
+_the read path inside a member (Q.1, ADR-020 C.3): reads of one `SharedStorage` cell by where they are answered, through `manytalk run` (one parallel worker, window 0): CPU usage (user + sys) 4.1 % before, 3.5 % after; load 1.42 before, 1.47 after; 97.1 s_
+
+## the authority witness (Q.1, ADR-020 J.3; D35 question 10): candidates parked at a preceding position's grant, through `manytalk run`
+
+| workers | predecessor's slot, window 0, ms | predecessor's slot, window 16, ms | successor's slot, window 0, ms | successor's slot, window 16, ms | the parks, µs per member |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 45.0 | 75.0 | 68.0 | 67.0 | 15.50 |
+| 15 | 56.0 | 82.0 | 80.0 | 65.0 | 20.50 |
+
+2000 members, the four operations alternating run by run. Under window 0 every member is the head and nobody parks; under window 16 a candidate reading its predecessor's slot parks there for its turn (J.3: under a `ReExecute` frame, woken at the turn, promoted, the access run again), one reading its successor's is denied at once. Both reads end in `OwnershipError`, by different paths, so the last column compares what the window does to each: (predecessor's, window 16 − window 0) − (successor's, window 16 − window 0), per member.
+
+_the authority witness (Q.1, ADR-020 J.3; D35 question 10): candidates parked at a preceding position's grant, through `manytalk run`: CPU usage (user + sys) 5.7 % before, 3.9 % after; load 1.47 before, 1.90 after; 578.8 s — **marked: CPU usage 5 % or more, repeat**_
+# ended 2026-10-24 18:35:56 with status 0; after: CPU usage: 1.94% user, 1.82% sys, 96.22% idle 

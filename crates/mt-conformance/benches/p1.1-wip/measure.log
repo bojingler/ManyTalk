@@ -1,0 +1,168 @@
+18:03:18 smoke-sched: lock taken by 8683
+18:03:21 smoke-sched: quiet (15.26 %), running
+18:03:56 smoke-sched: done, status 0
+18:03:56 smoke-sched: lock released
+18:04:10 smoke-gc: lock taken by 9609
+18:04:12 smoke-gc: quiet (15.02 %), running
+18:04:17 smoke-gc: done, status 101
+18:04:17 smoke-gc: lock released
+18:04:48 smoke-gc: lock taken by 9972
+18:04:51 smoke-gc: quiet (4.56 %), running
+18:05:26 smoke-gc: done, status 0
+18:05:26 smoke-gc: lock released
+18:06:00 build-others: lock taken by 10776
+18:06:02 build-others: quiet (17.15 %), running
+18:06:17 build-others: done, status 0
+18:06:17 build-others: lock released
+18:07:06 tm: lock taken by 12104
+18:16:29 tm: quiet (3.32 %), running
+18:17:49 tm: done, status 0
+18:17:49 tm: lock released
+18:17:49 clock: lock taken by 19012
+18:17:51 clock: quiet (3.97 %), running
+18:19:35 clock: done, status 0
+18:19:35 clock: lock released
+18:19:35 tx: lock taken by 20222
+18:19:38 tx: quiet (3.57 %), running
+18:23:33 tx: done, status 0
+18:23:33 tx: lock released
+18:23:33 fam-a: lock taken by 22808
+18:23:35 fam-a: quiet (3.73 %), running
+18:35:59 fam-a: done, status 0
+18:35:59 fam-a: lock released
+18:35:59 fam-b: lock taken by 30397
+18:36:01 fam-b: quiet (4.42 %), running
+18:38:00 fam-b: done, status 0
+18:38:00 fam-b: lock released
+18:38:00 fam-scaling: lock taken by 32036
+18:38:05 fam-scaling: quiet (4.19 %), running
+18:43:06 fam-scaling: done, status 0
+18:43:06 fam-scaling: lock released
+18:43:06 fam-conflict: lock taken by 35307
+18:43:11 fam-conflict: quiet (4.64 %), running
+18:44:19 fam-conflict: done, status 0
+18:44:19 fam-conflict: lock released
+18:44:19 sched-a: lock taken by 36248
+18:44:24 sched-a: quiet (3.9 %), running
+18:46:57 sched-a: done, status 0
+18:46:57 sched-a: lock released
+18:46:57 sched-b: lock taken by 38180
+18:46:59 sched-b: quiet (4.86 %), running
+18:47:59 sched-b: done, status 0
+18:47:59 sched-b: lock released
+18:47:59 gc: lock taken by 39142
+18:48:06 gc: quiet (4.51 %), running
+18:48:46 gc: done, status 101
+18:48:46 gc: lock released
+18:49:40 smoke-gc-1g: lock taken by 40449
+18:49:43 smoke-gc-1g: quiet (18.91 %), running
+18:49:54 smoke-gc-1g: done, status 101
+18:49:54 smoke-gc-1g: lock released
+18:51:20 smoke-gc-1g: lock taken by 41412
+18:51:22 smoke-gc-1g: quiet (21.94 %), running
+18:51:35 smoke-gc-1g: done, status 101
+18:51:35 smoke-gc-1g: lock released
+18:51:46 smoke-gc-1g: lock taken by 41901
+18:51:48 smoke-gc-1g: quiet (15.2 %), running
+18:52:32 smoke-gc-1g: done, status 0
+18:52:32 smoke-gc-1g: lock released
+18:52:47 tm-readers: lock taken by 42552
+19:00:24 tm-readers: quiet (4.13 %), running
+19:00:39 tm-readers: done, status 0
+19:00:39 tm-readers: lock released
+19:00:39 tm-pads: lock taken by 48115
+19:00:41 tm-pads: quiet (4.41 %), running
+19:04:05 tm-pads: done, status 0
+19:04:05 tm-pads: lock released
+19:04:05 tx-pads: lock taken by 51946
+19:04:10 tx-pads: quiet (4.2 %), running
+19:22:48 tx-pads: done, status 0
+19:22:48 tx-pads: lock released
+19:22:48 fam-b2: lock taken by 65189
+19:22:53 fam-b2: quiet (3.51 %), running
+19:24:42 fam-b2: done, status 0
+19:24:42 fam-b2: lock released
+19:24:42 scaling-pads: lock taken by 66450
+19:24:45 scaling-pads: quiet (4.14 %), running
+19:34:12 scaling-pads: done, status 0
+19:34:12 scaling-pads: lock released
+19:34:12 sched-demo: lock taken by 72420
+19:34:16 sched-demo: quiet (2.98 %), running
+19:36:24 sched-demo: done, status 0
+19:36:24 sched-demo: lock released
+19:36:24 sched-ctx: lock taken by 73773
+19:36:26 sched-ctx: quiet (3.29 %), running
+19:37:14 sched-ctx: done, status 0
+19:37:14 sched-ctx: lock released
+19:37:14 gc: lock taken by 74386
+19:37:16 gc: quiet (4.48 %), running
+19:40:07 gc: done, status 0
+19:40:07 gc: lock released
+19:41:04 tm-readers2: lock taken by 76986
+19:46:25 tm-readers2: quiet (3.02 %), running
+19:46:50 tm-readers2: done, status 0
+19:46:50 tm-readers2: lock released
+19:46:50 sched-demo2: lock taken by 80677
+19:46:59 sched-demo2: quiet (4.83 %), running
+19:49:07 sched-demo2: done, status 0
+19:49:07 sched-demo2: lock released
+19:49:07 sched-ctx2: lock taken by 81965
+19:49:09 sched-ctx2: quiet (4.22 %), running
+19:49:56 sched-ctx2: done, status 0
+19:49:56 sched-ctx2: lock released
+19:49:56 gc-heap2: lock taken by 82574
+19:49:59 gc-heap2: quiet (3.28 %), running
+19:52:06 gc-heap2: done, status 0
+19:52:06 gc-heap2: lock released
+19:52:06 plain-cross: lock taken by 83957
+19:52:08 plain-cross: quiet (4.68 %), running
+19:53:14 plain-cross: done, status 0
+19:53:14 plain-cross: lock released
+19:55:08 build-benches: lock taken by 85559
+19:55:10 build-benches: quiet (93.97 %), running
+19:55:14 build-benches: done, status 0
+19:55:14 build-benches: lock released
+19:56:13 sched-ctx3: lock taken by 86564
+20:18:54 sched-ctx3: quiet (4.2 %), running
+20:20:23 sched-ctx3: done, status 0
+20:20:23 sched-ctx3: lock released
+20:20:23 gc-heap3: lock taken by 4301
+20:47:29 gc-heap3: quiet (3.85 %), running
+20:49:41 gc-heap3: done, status 0
+20:49:41 gc-heap3: lock released
+20:49:41 plain-cross2: lock taken by 28696
+20:49:43 plain-cross2: quiet (3.49 %), running
+20:50:51 plain-cross2: done, status 0
+20:50:51 plain-cross2: lock released
+20:51:24 sched-ctx4: lock taken by 29932
+20:55:13 sched-ctx4: quiet (4.48 %), running
+20:56:42 sched-ctx4: done, status 0
+20:56:42 sched-ctx4: lock released
+20:58:11 tx-failures: lock taken by 33323
+21:05:12 tx-failures: quiet (4.73 %), running
+21:06:48 tx-failures: done, status 0
+21:06:48 tx-failures: lock released
+21:06:48 sched-ctx5: lock taken by 38457
+21:06:51 sched-ctx5: quiet (4.54 %), running
+21:08:19 sched-ctx5: done, status 0
+21:08:19 sched-ctx5: lock released
+21:08:19 tm-pads2: lock taken by 39415
+21:12:23 tm-pads2: quiet (4.6 %), running
+21:16:11 tm-pads2: done, status 0
+21:16:11 tm-pads2: lock released
+21:16:33 sched-ctx6: lock taken by 46356
+21:17:04 sched-ctx6: quiet (4.2 %), running
+21:18:33 sched-ctx6: done, status 0
+21:18:33 sched-ctx6: lock released
+21:23:17 verify-pre: lock taken by 49789
+21:23:19 verify-pre: quiet (95.73 %), running
+21:35:17 verify-pre: done, status 0
+21:35:17 verify-pre: lock released
+21:49:57 verify-b63: lock taken by 64819
+21:49:59 verify-b63: quiet (16.3 %), running
+22:01:54 verify-b63: done, status 0
+22:01:54 verify-b63: lock released
+22:02:13 gc-heap4: lock taken by 71941
+22:02:20 gc-heap4: quiet (4.84 %), running
+22:04:33 gc-heap4: done, status 0
+22:04:33 gc-heap4: lock released
