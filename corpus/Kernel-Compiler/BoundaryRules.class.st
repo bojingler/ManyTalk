@@ -14,7 +14,9 @@ lint; compilation never fails for them.
 
 tableFromImage collects the declarations of every method of the image (instance and class side,
 a later declaration of a selector replacing an earlier one), as mt_boot::live::boundary_table does
-for compilerWarnings; declare:position:kind:in: builds a table by hand for tests. warningsOf:model:
+for compilerWarnings; declare:position:kind:in: builds a table by hand for tests; shareableTable:
+turns a table into the read-only form the callbacks of the parallel fixpoint capture (B.5), which
+every checking method takes in place of the Dictionary. warningsOf:model:
 … takes the parsed method and the MethodModel the CodeGenerator made from it — the manifests are
 read from the model's BlockModels by source span, exactly what the runtime resolves. The fixpoint
 (B.4) finds none over the corpus, as the build finds none, and BoundaryRulesTest the same warnings
@@ -72,6 +74,18 @@ BoundaryRules class >> tableFromImage [
 		class methodDictionary do: [ :method | self tableFromPragmas: method into: table ].
 		class class methodDictionary do: [ :method | self tableFromPragmas: method into: table ] ].
 	^ table
+]
+
+{ #category : #tables }
+BoundaryRules class >> shareableTable: aDictionary [
+	"The table as a value the callbacks of a parallel operation may capture (ADR-021 B.5; slice
+	WS-B6.3): a read-only Array of read-only { selector. { position. kind } } pairs, which
+	warningsOf: takes wherever it takes the Dictionary."
+	| pairs |
+	pairs := OrderedCollection new.
+	aDictionary keysAndValuesDo: [ :selector :spec |
+		pairs add: (Array with: selector with: spec asArray asReadOnlyCopy) asReadOnlyCopy ].
+	^ pairs asArray asReadOnlyCopy
 ]
 
 { #category : #checking }
@@ -205,7 +219,8 @@ BoundaryRules >> site: aReceiverNode selector: aSelector arguments: argumentNode
 	"One message: when its selector is a boundary operation, the operand in the declared
 	position is checked (a block literal, or each block literal of a brace array)."
 	| spec operand keywords plan |
-	spec := table at: aSelector ifAbsent: [ ^ self ].
+	spec := self specOf: aSelector.
+	spec isNil ifTrue: [ ^ self ].
 	operand := (spec at: 1) = 0
 		ifTrue: [ aReceiverNode ]
 		ifFalse: [ (spec at: 1) > argumentNodes size ifTrue: [ ^ self ] ifFalse: [ argumentNodes at: (spec at: 1) ] ].
@@ -217,6 +232,15 @@ BoundaryRules >> site: aReceiverNode selector: aSelector arguments: argumentNode
 	operand isBraceArrayNode ifTrue: [
 		operand elements do: [ :each |
 			(self valueOf: each) isBlockNode ifTrue: [ self block: (self valueOf: each) selector: aSelector kind: (spec at: 2) plan: plan ] ] ]
+]
+
+{ #category : #walking }
+BoundaryRules >> specOf: aSelector [
+	"The { position. kind } the table declares for aSelector, or nil: the table is a Dictionary
+	(tableFromImage, declare:position:kind:in:) or its shareable form (shareableTable:)."
+	(table isKindOf: Dictionary) ifTrue: [ ^ table at: aSelector ifAbsent: [ nil ] ].
+	table do: [ :pair | (pair at: 1) == aSelector ifTrue: [ ^ pair at: 2 ] ].
+	^ nil
 ]
 
 { #category : #walking }
