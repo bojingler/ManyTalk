@@ -3844,9 +3844,10 @@ merge of 4ff745d, and `classDefine` built the `once` facility then. What landed,
   whose footprint ids increase in registration order, with the `FootprintDescriptor` class looked
   up **once per search** (`descriptor_footprint`): `Interpreter::global_class` scans the globals
   table by name, and a scan per probe was most of what a registration still cost, as below —, and
-  `basic_resize` invalidates the receiver's ranges past the new size through `ranges_of_object`. `family_costs`' `parks` section measures
-  10 000 members again (the size M4's cost had held at 2 000; the rows of `RESULTS.md` measured before
-  this slice are of 2 000 members). Numbers (release builds, a quiet machine under the measuring lock): at the tables
+  `basic_resize` invalidates the receiver's ranges past the new size through `ranges_of_object`.
+  `family_costs`' `parks` section measures 10 000 members again (the size M4's cost had held at
+  2 000; the rows of `RESULTS.md` measured before this slice are of 2 000 members). Numbers (release
+  builds, a quiet machine under the measuring lock): at the tables
   (`range_index_tests::ten_thousand_registrations…`, which prints its time) 10 000 registrations
   with their disjointness tests take 1.7 ms (20.7 ms in a debug build); through the primitive on the
   reference executor (`manytalk run --eval`, a doit timing its loop) the base (86f2c41) takes
@@ -3856,7 +3857,13 @@ merge of 4ff745d, and `classDefine` built the `once` facility then. What landed,
   growing with log n: 21.5 µs at 2 000, 25.8 µs at 10 000), 10 × 1 000 registrations of ten objects
   of the region costing the same as 10 000 of one (279–289 ms) and the loop alone 2 ms, which
   located the rest in the binary search's probes — each looked the descriptor class up by name —;
-  with the class looked up once per search, @@FINALREG@@.
+  with the class looked up once per search — measured on the tree merged with 9826a9f, whose
+  registration path the later merge and the `once` arm leave unchanged — 2 000 registrations of one
+  object take 16 ms, 5 000 take 40 ms and 10 000 take 81–82 ms (three runs each: about 8.1 µs per
+  registration, flat from 2 000 to 10 000), 10 × 1 000 registrations of ten objects 81 ms and the
+  loop alone 2 ms, where main 9826a9f itself — M4's walk — takes 4 011 ms for 2 000 and 101 572 ms
+  for 10 000: **under 100 ms through the primitive on the reference executor**, the brief's bound,
+  and about 1 250 times faster at 10 000.
 - **The class-definition primitives (C.3, C.8), `mt-boot` and `mt-interp`.** `mt_boot::define_class`
   (`live.rs`) generalises `define_value_class`, which now builds a `RuntimeClassSpec` with `seal:
   true` and calls it: the whole definition is validated before anything is created (the superclass's
@@ -4083,42 +4090,63 @@ code:**
     9 s without them, measures the registrations and not the collector; an absolute bound fit for
     a release build fails there, which the first GC-stress run showed.
 
-**Verification** (on the tree merged with main 9826a9f — 86f2c41's base plus the slices C8.0,
-D7.1, H1.1, B6.1, E8.1, B7.1 and B6.2 —, the slice's own release binaries, the measurements on a
-quiet machine under the measuring lock). `scripts/check.sh` green (589 s on a machine busy with
-other slices' runs; one run before it failed in `mt-conformance`'s `shared_cells` test
+**Verification** (on the tree merged with main 4ff745d — 86f2c41's base plus the slices C8.0,
+D7.1, H1.1, B6.1, E8.1, B7.1, B6.2 and C8.1 — with the `once` arm, the slice's own release
+binaries; the measurements on a quiet machine under the measuring lock, on the tree merged with
+9826a9f against main 9826a9f's own binaries and image, C8.1's merge and the `once` arm touching
+none of the measured paths). `scripts/check.sh` green (592 s on a machine shared with other slices'
+runs; one run on the tree merged with 9826a9f failed in `mt-conformance`'s `shared_cells` test
 `contended_writers_get_unique_increasing_versions_and_never_tick_the_clock` — the process-wide
 `GVC` ticked by a test running beside it between the test's read of the clock and its first
-write, expected 3984 against 3985: a test-isolation race of that file under load, which this slice
-does not touch; five runs of the file and one with `--test-threads 1` pass). **1 476 SUnit tests,
-1 429 passing and 47 skipped, under each executor** (23.6 s each) — main 9826a9f's 1 452 (1 404,
-48) plus exactly the 24 tests above (16, 2, 4 and 2) and `ObjectBranchesTest`'s second leg
-turned from skipped to passing —; the fault-injection build passes 1 473 under each executor, its
-three skips B7.1's `once` legs. At each earlier merge the same held: 1 405 (1 358, 47) over
-2f262c8's 1 381 (1 333, 48), 1 391 (1 347, 44) over 6ab4dfa's 1 369 (1 324, 45), 1 381 (1 337, 44)
-over 6b60462's 1 359 (1 314, 45), 1 306 (1 262, 44, before the concurrent-bind test) over
-66cce20's 1 285 (1 240, 45). B6.2's `Recompiler` compares binding literals by identity now that
-`bindingAt:` and `classVariableBindingAt:` exist: `manytalk verify --fixpoint --package` over
-`Kernel-Objects`, `Kernel-Collections` and `System` still finds 0 differences (177, 290 and 186
-methods). `ClassDefinitionTest`,
-`BehaviorSnapshotTest`, `InspectorPrimitivesTest`, `ObjectBranchesTest` and the two `BorrowTest`
-tests over parallel seeds 1..100: 26 tests, every seed passing (703 s, the machine busy with other
-slices' runs); over reference seeds 1..20 the same (45 s).
-`Kernel-Tests` under `MANYTALK_GC_STRESS=17` in a debug build: under the reference executor
-793 tests, 773 passing and 20 skipped (1 304 s) — B7.1's 769 plus exactly this slice's 24 —;
-under the parallel executor with `--timeout 120` 772 passing and one error,
-`ActorReclamationTest >> testFarMoreActorsThanTheCapacitySpawnAndCloseInOneSession` timing out at
-120 s inside the whole-package run (1 380 s), which passes alone under the same stress with
-`--timeout 600` in 243 s — the slow test B7.1 recorded (215 s alone there), not a defect: the class
-objects, bindings, generated methods and facilities of the run-time classes survive collections. The interleaving packages of
-the stage-6 gate over reference seeds 1..100 under both executors: 152 of 152 (16 s and 21 s), as
-before the slice. The registration fix's numbers are above.
-⟦BENCH⟧ `objectId` is stable across `RuntimeDiagnostics collectGarbage` (`InspectorPrimitivesTest`)
-and across a save and a restore of the image (`crates/manytalk/tests/object_id.rs`). The matrix:
-`R-1-01` flipped to `passing` by the ingestion of both executors' results
-(`tools/conformance_results.py`, `--require-mode reference,parallel`), held by the final runs' (0
-rows changed), 286 of 307 rows passing; `spec_matrix.py --check`, `conformance_sync.py --check` and
-`stage_plan.py --stage 6 --check` green; `docs/coverage.md` current.
+write, expected 3984 against 3985: a test-isolation race of that file under load, which
+`mt-authority`'s own unit tests avoid with `clock_lock` and this slice does not touch; five runs of
+the file and one with `--test-threads 1` pass, as did every later `check.sh`). **1 509 SUnit
+tests, 1 465 passing and 44 skipped, under each executor** (23.8 s and 24.0 s) — main 4ff745d's
+1 484 (1 439, 45) plus exactly the 25 tests above (17, 2, 4 and 2) and `ObjectBranchesTest`'s
+second leg turned from skipped to passing —; **the fault-injection build passes all 1 509** under
+each executor. At each earlier merge the same held: 1 476 (1 429, 47) over 9826a9f's 1 452 (1 404,
+48), 1 405 (1 358, 47) over 2f262c8's 1 381 (1 333, 48), 1 391 (1 347, 44) over 6ab4dfa's 1 369
+(1 324, 45), 1 381 (1 337, 44) over 6b60462's 1 359 (1 314, 45), 1 306 (1 262, 44, before the
+concurrent-bind test) over 66cce20's 1 285 (1 240, 45). B6.2's `Recompiler` compares binding
+literals by identity now that `bindingAt:` and `classVariableBindingAt:` exist: `manytalk verify
+--fixpoint --package` over `Kernel-Objects`, `Kernel-Collections` and `System` still finds 0
+differences (177, 290 and 186 methods). `ClassDefinitionTest`, `BehaviorSnapshotTest`,
+`InspectorPrimitivesTest`, `ObjectBranchesTest` and the two `BorrowTest` tests over parallel
+seeds 1..100: ⟦SEEDSPAR⟧; over reference seeds 1..20: ⟦SEEDSREF⟧. `Kernel-Tests` under
+`MANYTALK_GC_STRESS=17` in a debug build: ⟦GC⟧. The interleaving packages of the stage-6 gate over
+reference seeds 1..100 under both executors: ⟦INTER⟧. The registration fix's numbers are above.
+**Costs** (the `mt-conformance` benches, each against main 9826a9f's release binary and image,
+alternating). `tm_costs` twice each,
+base and slice alternating: 99 values per round, median change −0.3 % and −0.6 %, single rows
+moving ±10–25 % with signs that flip between the rounds (the largest, a read-version extension at
+8 reads, 7.2 against 17.8 ns in round 2, its base having read 32.6 ns in round 1) — noise; the
+protocol's code (`mt-authority`'s orecs and `shared`, `mt-heap`'s accessors) is untouched by the
+slice. `family_costs --only scaling --runs 3`, base then slice: **both ratified regression checks
+hold** — G.5's 10 µs bodies on 15 workers 10.35× (base 10.15×) and Q.2's 100 µs bodies inside one
+transaction 7.97× (base 7.79×) — and every speed-up is the base's or better, while the absolute
+times are higher (elapsed median +5.3 %, the inline loop +6.6 %). A cross run — the slice's binary
+over the base's image — gives the same ratios (inline +6.7 %, elapsed +4.0 %), so the difference is
+the binary's, not the image's; the inline loop, SmallInteger arithmetic in two inlined `to:do:`
+loops, runs none of the slice's code (its interpreter-side changes are primitives, `unwind.rs`'s
+dictionary snapshot and exports; `NativeKind` keeps its size, `Resend` being 24 bytes already), so
+the difference is read as code placement, the effect M6.0 and M7.0 met (M7.0 on the heap's side)
+— for A11.2's E.4 to pin down (aligned functions or one codegen unit), not for this slice to
+mask.
+`tx_costs` (the slice; the base's binary and image for the `Plain` row; the fault-injection build
+for the reserved path): the `Plain` dispatch-bound loop 3 533 ms against main's 3 487 ms (+1.3 %);
+the empty attempt 1 010 ns, an owned write first in the attempt +19.3 ns, a repeated one +19.7 ns,
+an owned read +20.0 ns; a `SharedStorage` read +22.0 ns and write +27.0 ns; a `var` class variable
+read 341.5 ns outside and +23.5 ns inside, its write 374.5 and +10.5 ns; a class-side `var` slot
+read 348.0 and +17.5 ns, its write 437.5 and +14.5 ns; failure publication 17.7, 18.7, 19.7 and
+36.1 µs added for the four shapes, the reserved path −2.1 µs; the retry rows as before (0.12–31.04
+µs of rollback) — each within a few ns or µs of the slice's earlier record and of M7.0's (one
+timing per row, 1 ms over 2 million operations being 0.5 ns). `objectId` is stable across
+`RuntimeDiagnostics collectGarbage` (`InspectorPrimitivesTest`) and across a save and a restore of
+the image (`crates/manytalk/tests/object_id.rs`). The matrix: `R-1-01` flipped to `passing` by the
+ingestion of both executors' results (`tools/conformance_results.py`, `--require-mode
+reference,parallel`), held by the final runs' (0 rows changed), 286 of 307 rows passing;
+`spec_matrix.py --check`, `conformance_sync.py --check` and `stage_plan.py --stage 6 --check`
+green; `docs/coverage.md` current.
 
 **For C8.1, C8.2, E8, B6.2, B6.3 and A11.2:**
 
@@ -4175,4 +4203,8 @@ rows changed), 286 of 307 rows passing; `spec_matrix.py --check`, `conformance_s
   primitive, most of it two class lookups by name that M4's region primitives make per call
   (`control_region`'s `RegionControl`, `new_descriptor`'s `FootprintDescriptor`:
   `Interpreter::global_class` scans the globals table, now about 500 entries); a cached class index
-  would take most of it, should a workload register at that rate.
+  would take most of it, should a workload register at that rate. And a placement finding for the
+  baseline: `family_costs`' inline loop — code this slice does not touch — runs 6–7 % slower with
+  the slice's binary over either image (the Verification above), the `Plain` loop +1.3 %; the
+  baseline's numbers should be taken with function alignment or one codegen unit pinned, or each
+  slice will move them by its size alone.

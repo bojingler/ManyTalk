@@ -1446,17 +1446,19 @@ at run time (C.8, a′), and answers the class unbound and unsealed;
 new version rebinding), `primUpdate:` (an added `local`, `dynamic` or `once` class variable
 regenerating the method), `bindingAt:`/`classVariableBindingAt:` and `primRemoveKey:`
 complete C.3's set, every one refused inside a transaction; M4's quadratic footprint registration is
-fixed as a defect (a sorted range index per region, O(log n): 10 000 registrations in about 260 ms
-through the primitive, 1.7 ms at the tables, where the base took 90.1 s; `family_costs`' `parks`
+fixed as a defect (a sorted range index per region, O(log n): 10 000 registrations in 81–82 ms
+through the primitive, 1.7 ms at the tables, where main took 101.6 s; `family_costs`' `parks`
 back at 10 000 members); `methodDictionary` and `subclasses` read one published version (L.12), proved by a
 writer-against-readers test under both executors; `objectId`, `ownerOf:`, `collections` and
 `tagBudget` serve the inspector and the baseline, and the lease records name their region (D.7).
-1476 SUnit tests (1429 passing, 47 skipped) under each executor — main's 1452 plus the 24 new
-tests and the one skip turned passing —, 1473 passing with B7.1's three `once` skips in the
-fault-injection build; `ClassDefinitionTest`, `BehaviorSnapshotTest` and `InspectorPrimitivesTest` over
+1509 SUnit tests (1465 passing, 44 skipped) under each executor — main's 1484 plus the 25 new
+tests and the one skip turned passing —, all 1509 passing in the fault-injection build; `ClassDefinitionTest`, `BehaviorSnapshotTest` and `InspectorPrimitivesTest` over
 parallel seeds 1..100; `Kernel-Tests` under GC stress 17 in a debug build under both
 executors; the interleaving packages over reference seeds 1..100 unchanged; `family_costs --only
-scaling` within noise (ADR-021 "Implementation notes of slice A11.1"). Next: WS-C8.2 builds
+scaling` with both ratified regression checks holding (10.35× and 7.97×) and its absolute times
+about 5 % above main's with the slice's binary over either image — code placement, the inline loop
+running none of the slice's code —, the `Plain` loop +1.3 %, `tm_costs` and `tx_costs` within
+noise (ADR-021 "Implementation notes of slice A11.1"). Next: WS-C8.2 builds
 `PackageManager`'s class definition, the classifier and the new-version workflow on these
 primitives.
 

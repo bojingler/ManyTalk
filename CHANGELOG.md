@@ -129,10 +129,10 @@ once 0.1.0 is cut at milestone M7.
   for compiled code); M4's **quadratic footprint registration fixed as a defect** — a sorted index
   of each region's valid ranges in `AuthorityTables`, §4.13.4's disjointness test over the two
   neighbours in O(log n), `basicResize:`'s invalidation through it; 10 000 registrations of one
-  object take 1.7 ms at the tables (`range_index_tests`, release) and about 260 ms through the
-  primitive on the reference executor (26 µs per registration, linear; `BorrowTest` bounds the
-  loop), where the base took 3.6 s for 2 000 and 90.1 s for 10 000, and `family_costs`' `parks`
-  section runs 10 000 members again —;
+  object take 1.7 ms at the tables (`range_index_tests`, release) and 81–82 ms through the
+  primitive on the reference executor (8.1 µs per registration, flat from 2 000 to 10 000;
+  `BorrowTest` bounds the loop), where main took 4.0 s for 2 000 and 101.6 s for 10 000, and
+  `family_costs`' `parks` section runs 10 000 members again —;
   `Behavior >> methodDictionary` and `subclasses` read **one published version** (L.12: the method
   dictionary copied pairwise before the first send, the continuation reading the copy), proved by
   `BehaviorSnapshotTest`'s writer-against-readers races under both executors; `IdentityObject >>
@@ -142,12 +142,12 @@ once 0.1.0 is cut at milestone M7.
   maxMillis. lastLiveWords. lastRootsVisited }` from counters `Heap::collect` keeps always) and
   `tagBudget` (`{ issued. retired. credits. remaining }`, counting only); the records of
   `RuntimeDiagnostics leases` name their region's kind and diagnostic id (D.7). Tests:
-  `ClassDefinitionTest` (16), `BehaviorSnapshotTest` (2), `InspectorPrimitivesTest` (4), two in
+  `ClassDefinitionTest` (17), `BehaviorSnapshotTest` (2), `InspectorPrimitivesTest` (4), two in
   `BorrowTest`, `ObjectBranchesTest`'s second leg completed, `crates/manytalk/tests/object_id.rs`,
   the range index's five unit tests, `mt_boot::declared`'s two; the ten `PRIMITIVES.md` rows
-  completed from their placeholders. 1476 SUnit tests (1429 passing, 47 skipped) under each
-  executor — main 9826a9f's 1452 plus the 24 new tests and the one skip turned passing —; the
-  fault-injection build passes 1473 with WS-B7.1's three `once` skips under each executor.
+  completed from their placeholders. 1509 SUnit tests (1465 passing, 44 skipped) under each
+  executor — main 4ff745d's 1484 plus the 25 new tests and the one skip turned passing —; the
+  fault-injection build passes all 1509 under each executor.
 - Slice WS-E8.1 (2026-10-24), the browser's method editing (ADR-021 D.1, D.4, D.6, D.9): the
   `code.*` operations `code.save`, `code.removeMethod`, `code.export`, `code.subscribe` and
   `code.unsubscribe` with the `code.changed` event, built on M7.0's `compilerCompile` and the §28.3
