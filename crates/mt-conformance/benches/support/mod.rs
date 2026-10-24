@@ -1,5 +1,7 @@
 //! What the benches of ADR-019 D.8 and D.9 share (slice WS-T2.3; §34.4): the command line, the
-//! timing method, the machine and its load, seeded indices.
+//! timing method, the machine and its load, seeded indices; and, since slice WS-P1.1 (ADR-021
+//! E.1), the image runner of the benches that drive Smalltalk programs through `manytalk run`
+//! ([`image`]).
 //!
 //! **The timing method is the spike's** (`spikes/versioned-cell`, `RESULTS.md` (6), "Harness
 //! change"), as WS-T2.0 fixed it: the origin is taken before the threads are spawned, the threads
@@ -15,6 +17,8 @@
 //! machine and counts the bench's own threads), and is marked when the CPU usage before or after it
 //! was 5 % or more: such a run is repeated or reported as marked.
 #![allow(dead_code)]
+
+pub mod image;
 
 use std::process::Command;
 use std::sync::Barrier;
