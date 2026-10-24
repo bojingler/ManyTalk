@@ -5,7 +5,15 @@ browsers group selectors by) and, in an image built with sources, my source text
 I am runtime-protected; the accessors are primitives and every one of them is an immutable read
 (§28.1 logical reflection). pragmas answers an Array of Associations from pragma selector to
 argument Array, for instance #conforms: -> #('F-34.3-047'), which is how the conformance runner
-finds its rows; the primitive: declaration is not among them and is answered by primitiveName."
+finds its rows; the primitive: declaration is not among them and is answered by primitiveName.
+
+The reflection of ADR-021 B.2 (slice WS-B6.2) reads my compiled form for the bootstrap
+fixpoint's comparison (Recompiler, B.4) and the compiler's tests: bytecodes (a ByteArray copy),
+literals (an Array copy of the literal frame — immediates, values, the image's binding objects,
+my CompiledBlocks, read-only literal Arrays), header ({ numArgs. numTemps. maxStack.
+primitiveName. category }), temps (one { name. kind } per temporary slot, the kind #argument,
+#temporary or #binding) and disassembly (the Rust disassembler's text, with every block). Every
+one is a fresh copy; none exposes an address (§31)."
 Class {
 	#name : #CompiledMethod,
 	#superclass : #IdentityObject,
@@ -77,6 +85,60 @@ CompiledMethod >> sourceCode [
 { #category : #testing }
 CompiledMethod >> hasPragma: aSymbol [
 	^ (self pragmaAt: aSymbol) notNil
+]
+
+{ #category : #'accessing compiled form' }
+CompiledMethod >> bytecodes [
+	"A fresh ByteArray copy of my bytecodes (ADR-021 B.2)."
+	<primitive: #methodBytecodes>
+	self primitiveFailed
+]
+
+{ #category : #'accessing compiled form' }
+CompiledMethod >> literals [
+	"A fresh Array copy of my literal frame in literal order: immediates, values, the image's
+	binding objects (compare them by identity), my CompiledBlocks and read-only literal Arrays
+	(ADR-021 B.2)."
+	<primitive: #methodLiterals>
+	self primitiveFailed
+]
+
+{ #category : #'accessing compiled form' }
+CompiledMethod >> header [
+	"{ numArgs. numTemps. maxStack. primitiveName. category }: the arity, the number of
+	temporary slots (arguments included), the operand stack's deepest point, the primitive
+	declaration's name Symbol or nil, and the category Symbol or nil (ADR-021 B.2)."
+	<primitive: #methodHeader>
+	self primitiveFailed
+]
+
+{ #category : #'accessing compiled form' }
+CompiledMethod >> numTemps [
+	"The number of temporary slots, arguments included."
+	^ self header at: 2
+]
+
+{ #category : #'accessing compiled form' }
+CompiledMethod >> maxStack [
+	"The operand stack's deepest point."
+	^ self header at: 3
+]
+
+{ #category : #'accessing compiled form' }
+CompiledMethod >> temps [
+	"One fresh { name. kind } Array per temporary slot, in slot order: the name a Symbol
+	(a compiler-generated slot is #'limit#1'), the kind #argument, #temporary or #binding as the
+	TEMPS slot holds it (ADR-005, ADR-012 §5; ADR-021 B.2)."
+	<primitive: #methodTemps>
+	self primitiveFailed
+]
+
+{ #category : #'accessing compiled form' }
+CompiledMethod >> disassembly [
+	"The Rust disassembler's text of my compiled form with every block (mt_bytecode::disassemble_method),
+	for the fixpoint's report (ADR-021 B.4); a numeric literal prints its value."
+	<primitive: #methodDisassemble>
+	self primitiveFailed
 ]
 
 { #category : #printing }

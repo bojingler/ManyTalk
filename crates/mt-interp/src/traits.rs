@@ -272,6 +272,29 @@ pub trait Host {
         let _ = (heap, roots, source, class, category);
         Err(HostError::Unsupported)
     }
+    /// `compiledMethodAssemble` (ADR-021 B.2, slice WS-B6.2): lowers `method` — a model the
+    /// in-image compiler produced, read back into `mt_bytecode`'s form — into a `CompiledMethod`
+    /// heap object of the class or metaclass object `class`, with `source` as its SOURCE and
+    /// `category` as its CATEGORY, after re-verifying it with `mt_bytecode::verify_method`
+    /// against the class's instance size (the verifier of record): the same lowering as
+    /// [`compile_method`](Self::compile_method), Symbols interned under the symbol lock, the
+    /// image's binding objects for the model's binding references (a name bound nowhere is a
+    /// compilation error, "undeclared variable"), nested blocks with their manifests; installing
+    /// nothing. A verifier rejection, an undeclared name or a model compiled for another class
+    /// is [`HostError::Compilation`] with the message. A host without a compiler declines, and
+    /// the primitive fails into its body.
+    fn assemble_method(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        method: &mt_bytecode::CompiledMethod,
+        class: Oop,
+        source: Option<&str>,
+        category: Option<&str>,
+    ) -> Result<Oop, HostError> {
+        let _ = (heap, roots, method, class, source, category);
+        Err(HostError::Unsupported)
+    }
     /// `compilerWarnings`: the boundary-capture warnings of compiling `source` as the doit of
     /// `request` (slice A13; `mt_compiler::boundaries`), each as `line L:C: message`; a source
     /// that does not compile has none. Reads the heap only. A host without a compiler answers

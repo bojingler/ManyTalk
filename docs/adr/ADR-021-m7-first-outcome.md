@@ -3242,6 +3242,242 @@ within noise, the slice measuring slightly faster each time: the class-side read
 nothing measurable here, as M7.0 found — no kernel loop reads a class-side `var` slot, and a
 declared facility's binding is a sealed constant read like any other constant.
 
+## Implementation notes of slice B6.2 (the in-image compiler's back end, 2026-10-24)
+
+Slice WS-B6.2 (K "WS-B6"; B.1, B.2, B.4, B.5 in part; the brief `plans/m7/ws-b6.2-brief.md`) on
+main 6b60462, with main 6ab4dfa (slice E8.1 on top of the frame decoder's fix 4293e1b) and then
+main 2f262c8 (slice B7.1: the class-side forms' compiler half and the package records) merged before
+the final verification. What landed, and where:
+
+- **`corpus/Kernel-Compiler`** (48 classes, 858 methods; B6.1 left 44 and 542): **`ScopeAnalyser`**
+  (`mt_compiler::scope` with `mt_boot::live::class_context`: the instance variables of the chain
+  root first, behind the sixteen runtime slots of a class object — `classObjectSlotNames`,
+  `mt_boot::CLASS_OBJECT_SLOT_NAMES` — for a metaclass or a class whose chain holds `Behavior`,
+  `Class` or `Metaclass`; the class variables chain first with their declaring classes, every form a
+  constant binding until F.1's desugaring; `Smalltalk`'s globals; `receiverKind` for
+  `BoundaryRules`; `primitiveEffectOf:`, the VM's registry; `temporariesPolicyOf:`, the policy of
+  the class's `Package` record in `Smalltalk packages` (B7.1's records, read as
+  `compile_method_into_image` reads them), `#immutable` without one; and
+  `named:instanceVariables:classVariables:meta:` with `addClassVariable:declaredBy:`, `globals:`,
+  `bePermissive`, `declarePrimitive:effect:` and `receiverKind:` — the synthetic contexts of the
+  Rust fixtures, `ClassContext::new` with `GlobalNames` or `PermissiveGlobals`), **`BindingRules`**
+  with **`BindingReport`** (`mt_compiler::bindings`: the walk with shadowing, the events, the
+  verdicts `#cell #bound #initialised #violation`, the six rules' messages word for word, the first
+  violation reported after code generation as `check_bindings` does), **`CodeGenerator`** with
+  **`CodeScope`** and **`ManifestBuilder`** (`mt_compiler::codegen` method for method: real scopes
+  and inlined frames, the literal frame shared by kind and source text, `maxStack`, the special
+  selectors, super sends, the inlined forms and binding blocks with
+  `body_captures`/`binding_block`'s exclusions and ADR-012's re-executed blocks, cascades, brace
+  arrays, pragmas and primitives, the capture manifests), **`BytecodeVerifier`** with
+  **`VerifyError`** (`mt_bytecode::verifier` rule for rule; the error's text is the Rust error's
+  Display), **`BoundaryRules`** with **`BoundaryWarning`** (`mt_compiler::boundaries`;
+  `tableFromImage` as `live::boundary_table`), **`MethodCompiler`** (`modelFor:in:policy:`,
+  `modelFor:in:`, `nodeAndModelFor:in:policy:`, `doitModelFor:in:policy:`, `compile:in:classified:`,
+  `compile:in:`, `warningsFor:in:`) and **`Recompiler`** (`forPackage:`, `fixpointReportFor:`,
+  `recompilePackage`, `recompile:in:source:`, `reportText`, `classesOf:`, `compare:with:`); beside
+  them `Bytecodes`' encoder and stack effects, `PragmaModel keywordPartsOf:`, `PrimitiveModel
+  registeredEffectOf:` and `MethodModel privateAssembleIn:source:category:`. `Compiler class >>
+  modelFor:in:` (`System`) is the in-image-only façade; `compile:in:classified:` stays on
+  `compilerCompile` and `evaluate:` on the Rust path (D37, question 13).
+- **The primitives** (`mt-interp/src/primitives/objects.rs`, my rows only; `compiled_code.rs` new):
+  `compiledMethodAssemble` converts the model value into an `mt_bytecode::CompiledMethod` and hands
+  it through the new `Host::assemble_method` to `mt_boot::assemble_method_into_image`
+  (`crates/manytalk/src/host.rs`), which checks the model's class, re-verifies it with
+  `verify_method_with` and the class's instance-variable count, and lowers it with the boot's live
+  lowering — Symbols interned, `BindingReference`s resolved to the image's binding objects by name
+  (an unbound one is "undeclared variable X"), nested blocks with their manifests, SOURCE and
+  CATEGORY as given, installed nowhere; a rejection is a `CompilationError` with the verifier's
+  text. `methodBytecodes`, `methodLiterals`, `methodHeader`, `methodTemps` and `methodDisassemble`
+  read a method or a block back into fresh values (façades on `CompiledMethod` and `CompiledBlock`:
+  `bytecodes`, `literals`, `header`, `numTemps`, `maxStack`, `temps`, `disassembly`, and
+  `homeDepth` on a block). The registered effects stand: the assembly a reflective modification,
+  the reads immutable reads; `corpus/PRIMITIVES.md`'s rows complete, the **Placeholder** marks gone.
+- **`manytalk verify <corpus> <image> --fixpoint --package P`** (`crates/manytalk/src/fixpoint.rs`;
+  the parsing and help text in **commits 83ecae6 and 298c6b7**, the integrator's `cli.rs` alone):
+  `verify`'s checks, then `Recompiler fixpointReportFor: 'P'` in a process as `run --eval` runs one,
+  without a step budget, under the chosen executor (`--parallel` accepted, the comparison serial);
+  exit 1 on a difference, when no class belongs to P, or without sources; "not built yet" (exit 2)
+  without `--package`. **`crates/manytalk/tests/fixpoint.rs`** runs it over `Kernel-Objects` with
+  the debug binary (12.2 s on a fresh image) and checks the refusals.
+- **`corpus/Kernel-Compiler-Tests`** (16 classes, 305 methods, 145 tests; B6.1 left 6, 101 and 74):
+  `ScopeAnalyserTest` 8, `BindingRulesTest` 7, `ManifestBuilderTest` 5, `BoundaryRulesTest` 10,
+  `CodeGeneratorTest` 19, `BytecodeVerifierTest` 9, `MethodCompilerTest` 8, `RecompilerTest` 5, and
+  the fixtures `CodeGeneratorFixture` and `CodeGeneratorFixtureBase` (the golden methods as the
+  corpus can hold them). `CodeGeneratorTest`'s golden cases are generated by
+  **`crates/mt-compiler/tests/golden/to_smalltalk.py`** from `golden.rs` and `methods.txt`
+  (`--check` says whether the class is current); `golden.rs` gained the case "literals of every kind
+  without the scaled decimals".
+
+**Departures from B.1, B.2 and B.4, recorded.**
+
+1. *A seventh primitive, `primitiveEffect` (B.2 names six).* The generator records the effect
+   category the primitive table gives a named primitive, as `GlobalScope::primitive_effect` gives
+   it to the Rust compiler; without the registry the image cannot know it. A pure row, so `mt-tx`'s
+   registry test counts 245 entries, 148 transactional.
+2. *The assembly's selector is `privateAssembleIn: aBehavior source: aStringOrNil category:
+   aSymbolOrNil`* (B.2: `privateAssembleIn: aBehavior`): SOURCE and CATEGORY are the assembly's
+   slots. The model must name the class it is assembled in ("the model is compiled for Array, not
+   Object") and be a value throughout.
+3. *The reads' shapes, B.2 leaving them open:* `methodTemps` answers `{ name. kind }` pairs (the
+   report needs names, not only kinds); `methodHeader` is `{ numArgs. numTemps. maxStack.
+   primitiveName. category }` for a method and `{ numArgs. numTemps. maxStack. homeDepth.
+   containsNlr }` for a block; `methodDisassemble` of a block is its own code, as the method's text
+   prints nested blocks. Floats are compared with `ieeeEquals:` and `isNegativeZero`; `floatBits`
+   was not needed.
+4. *`CodeGenerator` enforces ADR-004's policy itself*, at the points and in the order
+   `mt_compiler::codegen` does, so the first error of a source is the Rust compiler's and the
+   loop-capture exclusion decides the word of a store into a parameter; `PolicyRules` stays B6.1's
+   standalone oracle and is not in the pipeline.
+5. *A CompileError kind `#unsupportedLiteral`* for a scaled decimal (B6.1 reserved five kinds): the
+   generator refuses it with the words of the lowering that refuses it after the Rust compiler, and
+   `compile:in:classified:` signals it as the Rust path does, `Object>>foo: the literal 1s2 has no
+   heap representation yet`; every other error text equals the Rust path's (`MethodCompilerTest`
+   compares eight sources). `compile:in:classified:` refuses a non-String source and a scope that is
+   not a class or metaclass with `Compiler`'s fallback text, and refuses inside a transaction
+   *before compiling* (`Transaction isActive`), as the Rust path's effect gate refuses even a source
+   that does not compile.
+6. *B.4's comparison:* the category is not compared (the model carries none; the assembly gives it);
+   a binding literal is compared by its key and declaring class (`Recompiler isBinding:of:`) — by
+   identity as soon as WS-A11.1's `bindingAt:` and `classVariableBindingAt:` exist, which the code
+   tests with `respondsTo:` —; the verifier's verdict is compared through `modelFor:` (an in-image
+   rejection is a `#verifier` CompileError, reported as `compile error: image compiled, recompiled
+   …`); a boundary warning is counted as a difference (`boundary warning: image none, recompiled
+   line:column: …`; the summary names how many); the first difference ends a method's comparison.
+   The report's order is the classes by name, the instance side before the class side, the selectors
+   by name.
+7. *A package's classes are the classes whose `package` is P*, and every method of such a class is
+   recompiled — extension methods other packages add to it included —, all under P's policy;
+   extension methods P adds to other classes are not. B7.1's `Package` records name a package's
+   policies, not its methods, and every package is `#immutable` today, so this decides nothing yet
+   (below, for B6.3).
+
+**Parity.** The verifier: every model of `mt_bytecode::verifier`'s eight tests built in the image,
+accepted and rejected alike with the same kind (`BytecodeVerifierTest`), and each verdict also the
+verifier of record's — the same model assembled through `compiledMethodAssemble` is refused with
+`generated code failed verification: ` and the in-image error's text, or accepted when the in-image
+verifier accepts. The warnings: `manytalk lint`'s fixture (`Savings`, `spawn:` independent at
+position 1) gives the lint's two texts word for word at the methods' 2:16 and 4:16 — the lint's
+`Savings.class.st:6:16` and `13:16` — and nothing for the bound and the silenced method; the three
+packages give none. The generator: 52 of `golden.rs`'s 57 cases print character for character as
+`tests/golden/methods.txt` under both policies, class side and doits included, numeric literals as
+their values — all but the one with scaled decimals and B7.1's four F.1 shortcuts, whose class-side
+forms the Rust compiler now rewrites into their facilities' `value` and `value:` sends (the
+desugaring is B6.3's); their standard forms and `initializeDeclaredBindings`, which the Rust
+compiler compiles without the rewriting, are reproduced over the harness's widened context;
+`semantics.rs`'s generator cases pass in the image; and the 37 methods of `CodeGeneratorFixture` and
+its class side recompile equal to the installed methods slot by slot (header, bytecodes, temps,
+literals entry by entry, blocks with their manifests) and in their disassemblies;
+`MethodCompilerTest` assembles methods equal to the installed ones, Symbols and binding objects
+identical.
+
+**The fixpoint** (release, reference executor, a fresh image, serially, `Recompiler` alone in the
+process). On the merged tree: `Kernel-Objects` 171 methods, 12 blocks, 0 differences, 0.54 s (0.71 s
+for the whole command); `Kernel-Collections` 290 methods, 80 blocks, 0 differences, 1.46 s (1.63 s);
+`System` — with B7.1's `Package` and `SystemDictionary` methods — 181 methods, 33 blocks, 0
+differences, 0.84 s (1.00 s); before B7.1's merge 171/12 in 0.55 s, 290/80 in 1.41 s and 168/31 in
+0.80 s. The machine was never quiet by CLAUDE.md's rule: a system daemon spins one core (about 9 %
+of the machine on its own), other agents' runs kept it 24–30 % busy at the first measurement and
+the slice's own stress runs fully busy at the second — the single-threaded report barely notices on
+16 cores. About 3 to 5 ms per method: the whole corpus's 5500 methods should take some 25 s
+serially. The parallel executor gives the same report (`Kernel-Objects` 0.54 s). With the debug
+binary `Kernel-Objects` takes 12.2 s in `check.sh`'s test. **A planted difference** at the command
+line, a scratch copy of the corpus with a package `Scratch-Classic` (`#temporaries : #classic`):
+before B7.1 its method `answer` (`| x | x := 41. ^ x + 1`), a cell to the build and an assign-once
+binding to an image that read no record, was reported in B.4's form, `ScratchPlanted>>answer:
+bytecodes: image #[3 0 25 0 1 0 3 1 34 0 64], recompiled #[3 0 28 0 1 0 3 1 34 0 64]`, both
+disassemblies, `fixpoint: 2 methods, 0 blocks, 1 differences`, exit 1; on the merged tree it
+compares equal (the policy comes from the record), and a class variable declared `local Cache :=
+[ 0 ]` read by `cached ^ Cache` is the difference — `ScratchForms>>cached: bytecodes: image #[4 0 32
+1 0 64], recompiled #[4 0 64]` (B7.1's `Cache value` against the in-image plain read), both
+disassemblies, `fixpoint: 4 methods, 1 blocks, 1 differences`, exit 1 — the desugaring B6.3 brings.
+`RecompilerTest` plants bytecodes, a literal, a temporary's name, a block and a source that does not
+compile in the image.
+
+**Verification** (on the merged tree, main 2f262c8; the slice's own binaries): `scripts/check.sh`
+green (rustfmt, build, `cargo test --workspace` — `crates/manytalk/tests/fixpoint.rs` and
+`mt-boot`'s ADR-012 corpus test among the test binaries —, clippy, rustdoc, `manytalk lint corpus`
+with no finding, the matrix, `docs_check.py`, `embed.py --check`, the tools' tests), and
+`to_smalltalk.py --check` current. **1452 SUnit tests, 1404 passing and 48 skipped, under each
+executor** — main 2f262c8's 1381 (1333, 48) plus exactly the 71 tests below, no failure and the same
+48 skips (before B7.1's merge: 1440, 1395, 45 over main 6ab4dfa's 1369) —; the fault-injection build
+(`target/fi`) passes 1448 with main's four skips under each executor; `Kernel-Compiler-Tests`' 145
+tests pass under both executors (18 s each in release). The tests added: `ScopeAnalyserTest` —
+`testInstanceSide`, `testInstanceVariablesAreLaidOutRootFirst`, `testClassSide`,
+`testClassObjectSlotNames`, `testClassLikeReceivers`, `testReceiverKinds`, `testTemporariesPolicy`,
+`testSyntheticContexts`; `BindingRulesTest` — `testPlainTemporariesFollowTheThreeRules`,
+`testChainedAssignmentsBindTheOuterTargetOnly`, `testBlockTemporariesAreScopesOfTheirOwn`,
+`testVarCellsAndInitialisedBindings`, `testClassicPolicyAndErrorVariablesMakeCells`,
+`testViolationsAreReportedInSourceOrderWithTheFix`, `testDoitsAreAnalysedLikeMethods`;
+`ManifestBuilderTest` — `testManifestsClassifyDependenciesAndPropagateFromNestedBlocks`,
+`testSelfReferenceComesFromReceiverInstanceVariablesAndSuper`, `testNonLocalReturnFlags`,
+`testTemporarySlotKinds`, `testEntriesAreSortedAsTheHeapManifest`; `BoundaryRulesTest` —
+`testSelfReachedThroughInstanceVariablesIsReportedForAFuture`,
+`testANestedUseOfSelfIsReportedAndAValueReceiverIsNot`,
+`testValuesBoundBeforeTheBlockAreNotReported`, `testAVarCellIsReportedUnlessALiteralPlanNamesIt`,
+`testAStructuredOperationReportsSelfOnlyWithoutAPlan`,
+`testAnArgumentPositionAndABraceArrayOfBlocksAreChecked`,
+`testABlockInAVariableAndASilencedMethodAreNotChecked`, `testADoitReportsItsVarCells`,
+`testPragmasDeclareTheTableAndChainsClassifyTheReceiver`,
+`testTheLintFixtureWarnsAsManytalkLintDoes`; `CodeGeneratorTest` — `testTheGoldenSuiteIsComplete`,
+`testGoldenMethodsUnderClassic`, `testGoldenClassSideMethods`, `testGoldenMethodsUnderImmutable`,
+`testGoldenDoIts`, `testScaledDecimalsAreRefused`, `testInstalledGoldenMethodsAgree`,
+`testInstalledGoldenClassSideMethodsAgree`, `testReflectionOfAnInstalledMethod`,
+`testSpecialSelectorsAndOrdinarySends`, `testInliningDecisions`,
+`testReexecutedInlinedBlocksWithCapturedBindingsAreRealSends`,
+`testInlinedCellsAreResetBeforeInitialisersRun`, `testTemporariesAreBindingsByDefault`,
+`testDoItsAndClassSideContexts`, `testPrimitivesAndPragmasAreRecorded`,
+`testLiteralsAreSharedAndArraysAreLiterals`, `testMaxStackIsTight`,
+`testOddButLegalInputsCompileAndVerify`; `BytecodeVerifierTest` — `testAcceptsASimpleMethod`,
+`testRejectsHeaderInconsistencies`, `testRejectsBadDecodingAndOperands`, `testRejectsStackMisuse`,
+`testRejectsStoresIntoImmutableBindings`, `testChecksBlocksOuterAccessAndManifests`,
+`testChecksBlockHeadersAndNonLocalReturnFlags`, `testPrimitiveMethodsStillNeedABody`,
+`testErrorsReadAsTheRustVerifierDisplaysThem`; `MethodCompilerTest` —
+`testCompilesAMethodWithoutInstallingIt`, `testAssembledMethodsEqualTheInstalledOnes`,
+`testCompilesAClassSideMethodInTheMetaclassScope`,
+`testCompileErrorsAreTheRustPathsCompilationErrors`, `testTheAssemblyRefusesWhatItCannotInstall`,
+`testCompileIsRefusedInsideATransaction`, `testModelForHasNoEffect`,
+`testWarningsForTheImagesBoundaryOperations`; `RecompilerTest` —
+`testKernelObjectsReachesTheFixpoint`, `testAPlantedDifferenceIsReportedInB4Form`,
+`testPlantedLiteralsBlocksAndErrorsAreReported`, `testTheComparisonOfOneMethod`,
+`testAPackageNoClassBelongsToComparesNothing`. **Collector stress** (`MANYTALK_GC_STRESS=17`, a
+debug build, the parallel executor): on the merged tree the 70 new tests but the `Kernel-Objects`
+fixpoint pass with `--timeout 1800` (3540 s in all, the four planted `RecompilerTest`s and
+`MethodCompilerTest >> testWarningsForTheImagesBoundaryOperations` the slowest — each walks every
+method of the image for the boundary table —), and `RecompilerTest >>
+testKernelObjectsReachesTheFixpoint` alone with `--timeout 7200` in 627 s (622 s before B7.1's
+merge). The first stress run found a defect of the slice's own: `methodHeader` read the primitive's
+name and the CATEGORY Symbol before allocating its answer, so a collection during the allocation
+left stale references for the stores (`mt-heap`'s store guard panicked); it allocates first now
+(commit 53069aa), and the reads, the disassembly, the effect lookup and the assembly were then also
+run under a collection at every allocation (`MANYTALK_GC_STRESS=1`) — a method with nested blocks
+assembled, reflected and compared equal.
+
+**For B6.3, B7.1 and the integrator.**
+
+- *B6.3*: `Recompiler forPackage:` with `recompile:in:source:` is the unit; `MethodCompiler
+  modelFor:in:policy:` answers the value B.5's callbacks need (`nodeAndModelFor:` also answers the
+  `MethodNode`, an identity object, for `BoundaryRules`). `BoundaryRules tableFromImage` walks every
+  method of the image once per `Recompiler`. The switch of `Compiler compile:in:classified:` to
+  `MethodCompiler compile:in:classified:` keeps the error texts and the transaction refusal (both
+  tested); `warningsFor:in:` can fill E8.1's `code.save` warnings. The class-object slot names are
+  written out in `ScopeAnalyser classObjectSlotNames`: a change of
+  `mt_boot::CLASS_OBJECT_SLOT_NAMES` must change them (`CodeGeneratorTest` and `ScopeAnalyserTest`
+  fail on a class side otherwise). Regenerate `CodeGeneratorTest` with `to_smalltalk.py` after
+  `MANYTALK_UPDATE_GOLDEN=1`.
+- *B6.3, after B7.1*: B7.1 merged first; `ScopeAnalyser temporariesPolicyOfPackage:` reads its
+  records (`Smalltalk packageNamed:ifAbsent:`), so a `#classic` package recompiles under `#classic`.
+  What B7.1 leaves to B6.3 in the image: the forms' desugaring — `ScopeAnalyser
+  formOfClassVariable:` answers `#constant` for every name, and the class side's slot forms are not
+  read; the Rust compiler's rewriting of `local`, `dynamic` and `once` names (`value`, `value:`, the
+  refused `dynamic` store, `value:during:` exempt, `initializeDeclaredBindings` compiled without it)
+  is what `CodeGeneratorTest` leaves out (four golden cases) and the scratch plant above shows —;
+  and an extension method recompiled under its own package's policy, not its class's (departure 7),
+  which wants a record of the package's methods the records do not carry yet.
+- *The integrator*: `cli.rs`'s commits are 83ecae6 (the parsing and help text; merged over E8.1's
+  `--open` without conflict) and 298c6b7 (a clippy fix to it, `then_some`);
+  `objects.rs` carries the six rows and `primitiveEffect`, nothing of WS-A11's; `mt-tx`'s registry
+  count is 245.
+
 ## Implementation notes of slice C8.1 (`PackageManager`, `WriteOnce`, `SharedCache`, `become:`'s refusal, 2026-10-24)
 
 Slice C8.1 (K "WS-C8", C8.1; C.1, C.2, C.6, C.7, F.1, F.2, A.2) on main 270a85f (slice C8.0 merged),

@@ -203,6 +203,63 @@ Bytecodes class >> jumpTargetOf: aMnemonic distance: anInteger next: nextPc [
 	^ nil
 ]
 
+{ #category : #encoding }
+Bytecodes class >> encode: aMnemonic a: anA b: aB into: anOrderedCollection [
+	"Append the encoding of the instruction to a collection of bytes (Instruction::encode): the
+	opcode alone, a little-endian 16-bit jump distance, or the byte operands behind an ext prefix
+	when one of them exceeds 255 (slice WS-B6.2, the CodeGenerator's encoder)."
+	| opcode layout |
+	opcode := self opcodeOf: aMnemonic.
+	opcode isNil ifTrue: [ ^ self error: 'unknown mnemonic ' , aMnemonic printString ].
+	layout := self layoutOf: opcode.
+	layout == #none ifTrue: [ anOrderedCollection add: opcode. ^ anOrderedCollection ].
+	layout == #jump ifTrue: [
+		anOrderedCollection add: opcode; add: (anA bitAnd: 255); add: ((anA bitShift: -8) bitAnd: 255).
+		^ anOrderedCollection ].
+	(anA > 255 or: [ aB > 255 ]) ifTrue: [
+		anOrderedCollection add: self extPrefix; add: ((anA bitShift: -8) bitAnd: 255); add: ((aB bitShift: -8) bitAnd: 255) ].
+	anOrderedCollection add: opcode; add: (anA bitAnd: 255).
+	layout == #twoBytes ifTrue: [ anOrderedCollection add: (aB bitAnd: 255) ].
+	^ anOrderedCollection
+]
+
+{ #category : #encoding }
+Bytecodes class >> encode: aMnemonic a: anA b: aB [
+	"The encoding of one instruction as a ByteArray."
+	^ ByteArray withAll: (self encode: aMnemonic a: anA b: aB into: OrderedCollection new)
+]
+
+{ #category : #encoding }
+Bytecodes class >> stackEffectOf: aMnemonic a: anA b: aB [
+	"{ pops. pushes } of the instruction with the operands (Instruction::stack_effect): a send
+	pops its receiver and arguments, createBlock its copied values, dup is { 1. 2 }, a store
+	{ 1. 1 }."
+	(#(#pushReceiverVariable #pushTemporary #pushOuterTemporary #pushLiteral #pushGlobal #pushSelf #pushNil #pushTrue #pushFalse #pushThisContext) includes: aMnemonic)
+		ifTrue: [ ^ #(0 1) ].
+	(#(#storeReceiverVariable #storeTemporary #storeOuterTemporary #storeGlobal) includes: aMnemonic)
+		ifTrue: [ ^ #(1 1) ].
+	(#(#popStoreReceiverVariable #popStoreTemporary #popStoreOuterTemporary #popStoreGlobal #popBindTemporary #pop #jumpIfTrue #jumpIfFalse #returnMethod #returnBlock #returnNonLocal) includes: aMnemonic)
+		ifTrue: [ ^ #(1 0) ].
+	(aMnemonic == #send or: [ aMnemonic == #superSend ]) ifTrue: [ ^ Array with: aB + 1 with: 1 ].
+	aMnemonic == #sendSpecial ifTrue: [ ^ #(2 1) ].
+	(aMnemonic == #jump or: [ aMnemonic == #jumpBackward ]) ifTrue: [ ^ #(0 0) ].
+	aMnemonic == #createBlock ifTrue: [ ^ Array with: aB with: 1 ].
+	aMnemonic == #dup ifTrue: [ ^ #(1 2) ].
+	^ self error: 'unknown mnemonic ' , aMnemonic printString
+]
+
+{ #category : #accessing }
+Bytecodes class >> isJump: aMnemonic [
+	"Whether the instruction is a jump of any kind (Instruction::is_jump)."
+	^ aMnemonic == #jump or: [ aMnemonic == #jumpIfTrue or: [ aMnemonic == #jumpIfFalse or: [ aMnemonic == #jumpBackward ] ] ]
+]
+
+{ #category : #accessing }
+Bytecodes class >> isTerminal: aMnemonic [
+	"Whether control never falls through to the next instruction (Instruction::is_terminal)."
+	^ aMnemonic == #jump or: [ aMnemonic == #jumpBackward or: [ aMnemonic == #returnMethod or: [ aMnemonic == #returnBlock or: [ aMnemonic == #returnNonLocal ] ] ] ]
+]
+
 { #category : #decoding }
 Bytecodes class >> instructionsOf: aByteArray do: aBlock [
 	"Evaluate aBlock with the offset and the decoded Array of every instruction in order; a

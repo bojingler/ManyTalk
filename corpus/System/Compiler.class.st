@@ -23,8 +23,11 @@ message, and inside a transaction the send is refused before effect with Transac
 (code modification, §28.3). The primitive behind it, compilerCompile, is the Rust compiler
 (mt-compiler); slice WS-B6.3 switches this one method body to the in-image MethodCompiler once
 the bootstrap fixpoint holds (ADR-021 B.4), while evaluate: keeps the Rust path for doits (the
-owner's decision D37, question 13). modelFor:in:, the effect-free model of a method, arrives with
-Kernel-Compiler (WS-B6)."
+owner's decision D37, question 13). modelFor: aString in: aBehavior (slice WS-B6.2) is the
+in-image-only façade: the MethodModel the in-image compiler (Kernel-Compiler's MethodCompiler)
+makes of a method source in the scope of aBehavior under its package's temporaries policy — a
+value, with no effect on the image —, what the bootstrap fixpoint compares with the installed
+methods (ADR-021 B.4); its errors are the in-image compiler's CompileErrors."
 Class {
 	#name : #Compiler,
 	#superclass : #IdentityObject,
@@ -59,6 +62,16 @@ Compiler class >> compile: aString in: aBehavior classified: aSymbol [
 	before effect inside a transaction (code modification, §28.3)."
 	<primitive: #compilerCompile>
 	^ CompilationError signal: 'cannot compile: ', aString printString
+]
+
+{ #category : #compiling }
+Compiler class >> modelFor: aString in: aBehavior [
+	"The MethodModel of the method aString compiled in the image in the scope of aBehavior (a
+	class or a metaclass) under its package's temporaries policy, without any effect on the image
+	(ADR-021 B.1; slice WS-B6.2): the in-image compiler's answer, which the bootstrap fixpoint
+	compares with the installed method (B.4). A syntax, scope or policy error is the compiler's
+	CompileError (ParseError, PolicyError) with its line:column: problem."
+	^ MethodCompiler modelFor: aString in: aBehavior
 ]
 
 { #category : #checking }

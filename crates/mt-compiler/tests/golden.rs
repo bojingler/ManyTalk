@@ -7,7 +7,9 @@
 //! bindings and the re-executed inlined blocks that become real sends (ADR-012 §3, §5).
 //!
 //! Run with `MANYTALK_UPDATE_GOLDEN=1` to rewrite the golden file after an intended change
-//! to the compiler or the disassembler, then review the diff.
+//! to the compiler or the disassembler, then review the diff, and regenerate the in-image
+//! compiler's copy of the cases (`python3 tests/golden/to_smalltalk.py`, which rewrites
+//! `corpus/Kernel-Compiler-Tests/CodeGeneratorTest.class.st`'s golden cases; `--check` compares).
 
 use std::path::PathBuf;
 
@@ -316,6 +318,13 @@ const CASES: &[Case] = &[
     class_side(
         "ADR-021 F.1 initializeDeclaredBindings binds the facilities themselves",
         "initializeDeclaredBindings LocalCache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable. DynamicCurrent := DynamicBinding default: nil. OnceDefault := WriteOnce rule: [ self new ] asSafeCallable. localTally := ProcessLocal default: nil",
+    ),
+    // The literals case as the in-image compiler compiles it (ADR-021 B.1, slice WS-B6.2): a
+    // scaled decimal has no heap representation, so Kernel-Compiler-Tests' CodeGeneratorTest
+    // reproduces this case instead of the one above (tests/golden/to_smalltalk.py).
+    case(
+        "literals of every kind without the scaled decimals",
+        "literals ^ { 42. -7. 16rFF. 1e3. 3.14. 1.5e-3. 2r1.1e2. 'str''ing'. #sym. #at:put:. #+. #'with space'. $a. $ . #(1 $b 'c' #d #(e f) #[1 2] nil true false foo:bar: +). #[1 2 255]. nil. true. false }",
     ),
 ];
 

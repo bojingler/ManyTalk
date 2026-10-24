@@ -1370,10 +1370,31 @@ holding heap objects, printed in the disassembler's format over the opcode table
 and `ClassDefinitionReader`, which reads a Tonel class header (never a file, B.6) into a
 `ClassDefinition` value with its `VariableDeclaration`s, `EscapeSchemaDefinition` and
 `ExportProjectionDefinition`. Every method of every class in the image parses and passes the policy
-in the image, and every header the browser renders reads back (the headers leg of B.4). Slice B6.2
-adds the back end (`ScopeAnalyser`, `BindingRules`, `ManifestBuilder`, `BoundaryRules`,
-`CodeGenerator`, `BytecodeVerifier`, `MethodCompiler`, the assembly primitive), slice B6.3 the
-fixpoint over the whole corpus (`Recompiler`, `manytalk verify --fixpoint`).
+in the image, and every header the browser renders reads back (the headers leg of B.4).
+
+Since slice B6.2 the back end follows, mirroring `mt_compiler` and `mt_bytecode::verifier`:
+`ScopeAnalyser` is the class context of a class or metaclass as `mt_boot::live::class_context`
+builds it — the instance variables of the chain root first, behind the sixteen runtime slots of a
+class object for a class side or a class-like receiver, the class variables with their declaring
+classes, Smalltalk's globals, the primitive table's effects —; `BindingRules` decides ADR-012 §2's
+verdicts under `#immutable` and `#classic`; `CodeGenerator` (with `CodeScope` and `ManifestBuilder`)
+emits bytecode version 2 exactly as `mt_compiler::codegen` does — the special selectors, the inlined
+control forms and binding blocks with their loop-capture exclusions, cascades, brace arrays, pragmas
+and primitives, `maxStack`, the capture manifests of §6.8.3 — and enforces ADR-004's policy at the
+generator's points; `BytecodeVerifier` applies the Rust verifier's rules with its messages;
+`BoundaryRules` gives slice A13's warnings. The façade `MethodCompiler` answers a `MethodModel` with
+no effect (`modelFor:in:policy:`), or assembles it into a `CompiledMethod` installed nowhere through
+the privileged primitive `compiledMethodAssemble`, which re-verifies the model with
+`mt_bytecode::verify_method` — the verifier of record — and lowers it through the boot's live
+lowering, Symbols interned and bindings resolved to the image's own binding objects; five immutable
+reads (`methodBytecodes`, `methodLiterals`, `methodHeader`, `methodTemps`, `methodDisassemble`)
+reflect an installed method. `Recompiler fixpointReportFor:` recompiles every method of a package in
+the image and compares each model with the installed method in B.4's order (`manytalk verify
+<corpus> <image> --fixpoint --package P`; `scripts/check.sh` runs it over `Kernel-Objects` with the
+debug binary): `Kernel-Objects`, `Kernel-Collections` and `System` reach the fixpoint with no
+difference. `Compiler compile:in:classified:` stays on the Rust compiler (`compilerCompile`) until
+slice B6.3 has the whole-corpus fixpoint and switches it; doits stay on the Rust path (D37, question
+13).
 
 ## 7. Level 0 (deferred)
 
