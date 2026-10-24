@@ -1374,12 +1374,12 @@ the class-side `initialize`; the record's pairs with the real forms; reflection 
 `manytalk inspect corpus` listing them; the boot planner's refusal of a third direct subclass of
 `Object` (`BootErrorKind::Branch`); and `Smalltalk packages`, a read-only Array of `Package` values
 lowered from the manifests and sealed with `SystemDictionary`'s class side, from which
-`compile:in:classified:` takes a class's temporaries policy. 1371 SUnit tests (1323 passing, 48
-skipped) under each executor — main's 1359 plus the twelve new tests, the three `once` legs skipping
-until WS-C8.1's `WriteOnce` —, the fault-injection build passing 1367 with four skips under each;
+`compile:in:classified:` takes a class's temporaries policy. 1381 SUnit tests (1333 passing, 48
+skipped) under each executor — main's 1369 plus the twelve new tests, the three `once` legs skipping
+until WS-C8.1's `WriteOnce` —, the fault-injection build passing 1377 with four skips under each;
 `ClassSideStateTest` and `PackageTest` over parallel seeds 1..100; `Kernel-Tests` under GC stress
 with both executors (one slow test exceeding the 120 s limit inside the whole-package parallel run,
-passing alone); `manytalk inspect` showing 501 classes, 5010 methods and `packages: 43`; the `Plain`
+passing alone); `manytalk inspect` showing 503 classes, 5064 methods and `packages: 43`; the `Plain`
 loop within noise (medians 3268–3305 ms base against 3248–3279 ms slice over four passes of five
 runs, the slice slightly faster each time) (ADR-021 "Implementation notes of slice B7.1").
 

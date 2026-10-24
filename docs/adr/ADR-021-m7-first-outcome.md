@@ -3177,12 +3177,15 @@ with the entry's position):
   is H1's); its Conventions bullet on class-side state still names `var` alone and may name the
   three forms and the planner's refusal of a third root in H1.2's rewrite.
 
-**Verification** (on the merge of main 6b60462 — slices H1.1 and B6.1 — into the slice's branch, the
-slice's own binaries, 2026-10-24). `scripts/check.sh` green (rustfmt, the build, `cargo test
---workspace`, clippy, rustdoc, `manytalk lint corpus` with no finding, `spec_matrix.py --check`,
-`conformance_sync.py --check`, the tools' tests, `docs_check.py`, `embed.py --check`). **1371 SUnit
-tests, 1323 passing and 48 skipped, under each executor** with the release binary (14.2 s and 14.4
-s) — main's 1359 (1314, 45) plus exactly the twelve tests of this slice: `ClassSideStateTest >>
+**Verification** (on the slice's branch merged with main 6ab4dfa — slices H1.1, B6.1 and E8.1 and
+the WebSocketFrame fix 4293e1b on top of the earlier bases —, the slice's own binaries, 2026-10-24;
+every step below was run again after the last merge unless it says otherwise). `scripts/check.sh`
+green (rustfmt, the build, `cargo test --workspace` — E8.1's `crates/manytalk/tests/export.rs`,
+which reads exported Tonel headers back with this reader, among them —, clippy, rustdoc, `manytalk
+lint corpus` with no finding, `spec_matrix.py --check`, `conformance_sync.py --check`, the tools'
+tests, `docs_check.py`, `embed.py --check`). **1381 SUnit tests, 1333 passing and 48 skipped, under
+each executor** with the release binary (17.3 s and 17.6 s) — main's 1369 (1324, 45) plus exactly
+the twelve tests of this slice: `ClassSideStateTest >>
 testDeclaredBindingsAreBoundBeforeInitialize`, `testLocalClassVariableIsProcessLocal`,
 `testLocalClassVariableStoreIsTentativeInsideATransaction`, `testDynamicClassVariableBindsAnExtent`,
 `testDynamicClassVariableInsideATransaction`,
@@ -3191,45 +3194,49 @@ testDeclaredBindingsAreBoundBeforeInitialize`, `testLocalClassVariableIsProcessL
 `testOnceClassVariableRefusesASecondStore`, `testOnceClassVariableInsideATransaction` (skipping with
 `needs WS-C8.1 (ADR-021 F.1): WriteOnce …`), `PackageTest >> testSmalltalkPackagesListsTheManifests`
 and `testThePackagesAreASealedReadOnlyArrayOfValues` (passing); no other outcome changed. **The
-fault-injection build (release) passes 1367 with the four skips under each executor** (the three
-`once` legs and `ObjectBranchesTest`'s A11.1 leg). In a debug build the parallel runs time B6.1's
-`CorpusParseTest` groups out at the 10 s limit — nine in the plain build, ten in the fault-injection
-build — (the whole-corpus parse in the image, about 11 s in release, is far slower unoptimised; the
-debug fault-injection build's reference run passes all 1367) — a debug-build matter, not this
-slice's: every one passes with the release binaries. The golden tests pass (`methods.txt`
-regenerated, nine cases appended, nothing earlier changed); `tests/forms.rs` passes; the planner's
-and reader's unit tests pass (`cargo test -p mt-syntax`, `-p mt-compiler`, `-p mt-boot`, all 33 of
-`plan`'s). `manytalk build` and `verify` green on the corpus; on a scratch copy of the corpus with a
-class `ThirdRoot` declaring `#superclass : #Object`, `manytalk lint` exits 1 ("the corpus does not
-compile (1 errors); nothing checked") and `manytalk build` writes no image ("1 error; no image
-written"), each printing the planner's message "`ThirdRoot` is a direct subclass of `Object`; §1
-allows only `ValueObject` and `IdentityObject` (…)"; and the base 270a85f's binary builds and lints
-a copy of its corpus whose `ClassSideStateFixture` declares `#exportDescriber : #describeForExport`
-(note 11); `manytalk inspect corpus` lists `var class-side: 13 (…)`, `local class-side: 3
-(ClassSideFormsFixture.Cache := [ Dictionary new ] ClassSideFormsFixture.Count
-ClassSideFormsFixture.tally := [ 0 ])`, `dynamic class-side: 1 (ClassSideFormsFixture.Current :=
-nil)`, `once class-side: 0`; `manytalk inspect` on the rebuilt image: layout version 8, 501 classes
-(main's 497 plus `Package`, `ClassSideFormsFixture`, `ClassSideFormsFixtureChild` and
-`PackageTest`), 5010 methods, 504 globals, 501 of 501 class sides and 25 of 34 class variables
-sealed (main's 20 of 29: the five new class variables — `Cache`, `Count`, `Current`, `Seen`,
-`Packages` — are constants, the facilities' bindings among them), 228 primitives in use, 76 of 76
-well-known classes, 3 idle actors, `packages: 43 (0 under a #classic policy)`; `Object subclasses`
-still the two roots (`Object subclasses size -> Smalltalk packages size` is `2 -> 43`). `Smalltalk
-packages` lists every manifest (`PackageTest`; 43, the corpus's packages). `ClassSideStateTest` and
-`PackageTest` over parallel seeds 1..100: 22 tests, 19 passing, the 3 `once` legs skipping, 269 s.
-`MANYTALK_GC_STRESS=17` in a debug build over `Kernel-Tests`: under the reference executor 769
-tests, 749 passing, 20 skipped (791 s); under the parallel executor with `--timeout 120` 748 passing
-and **one error**, `ActorReclamationTest >>
+fault-injection build (release) passes 1377 with the four skips under each executor** (the three
+`once` legs and `ObjectBranchesTest`'s A11.1 leg). On the base 6b60462, in a debug build, the
+parallel runs timed B6.1's `CorpusParseTest` groups out at the 10 s limit — nine in the plain build,
+ten in the fault-injection build — (the whole-corpus parse in the image, about 11 s in release, is
+far slower unoptimised; the debug fault-injection build's reference run passed all its tests) — a
+debug-build matter, not this slice's: every one passes with the release binaries, which the counts
+above therefore use. The golden tests pass (`methods.txt` regenerated, nine cases appended, nothing
+earlier changed); `tests/forms.rs` passes; the planner's and reader's unit tests pass (`cargo test
+-p mt-syntax`, `-p mt-compiler`, `-p mt-boot`, all 33 of `plan`'s). `manytalk build` and `verify`
+green on the corpus; on a scratch copy of the corpus with a class `ThirdRoot` declaring `#superclass
+: #Object`, `manytalk lint` exits 1 ("the corpus does not compile (1 errors); nothing checked") and
+`manytalk build` writes no image ("1 error; no image written"), each printing the planner's message
+"`ThirdRoot` is a direct subclass of `Object`; §1 allows only `ValueObject` and `IdentityObject`
+(…)"; and the base 270a85f's binary builds and lints a copy of its corpus whose
+`ClassSideStateFixture` declares `#exportDescriber : #describeForExport` (note 11); `manytalk
+inspect corpus` lists `var class-side: 13 (…)`, `local class-side: 3 (ClassSideFormsFixture.Cache :=
+[ Dictionary new ] ClassSideFormsFixture.Count ClassSideFormsFixture.tally := [ 0 ])`, `dynamic
+class-side: 1 (ClassSideFormsFixture.Current := nil)`, `once class-side: 0`; `manytalk inspect` on
+the rebuilt image: layout version 8, 503 classes (main's 499 plus `Package`,
+`ClassSideFormsFixture`, `ClassSideFormsFixtureChild` and `PackageTest`), 5064 methods, 506 globals,
+503 of 503 class sides and 25 of 34 class variables sealed (main's 20 of 29: the five new class
+variables — `Cache`, `Count`, `Current`, `Seen`, `Packages` — are constants, the facilities'
+bindings among them), 228 primitives in use, 76 of 76 well-known classes, 3 idle actors, `packages:
+43 (0 under a #classic policy)`; `Object subclasses` still the two roots (`Object subclasses size ->
+Smalltalk packages size` is `2 -> 43`). `Smalltalk packages` lists every manifest (`PackageTest`;
+43, the corpus's packages). `ClassSideStateTest` and `PackageTest` over parallel seeds 1..100: 22
+tests, 19 passing every seed, the 3 `once` legs skipping (14 s with the release binary; 269 s with
+the debug one on 6b60462). `MANYTALK_GC_STRESS=17` in a debug build over `Kernel-Tests`: under the
+reference executor 769 tests, 749 passing, 20 skipped (892 s); under the parallel executor with
+`--timeout 120` 748 passing and **one error**, `ActorReclamationTest >>
 testFarMoreActorsThanTheCapacitySpawnAndCloseInOneSession` timing out at 120 s inside the
-whole-package run — run alone under the same stress with `--timeout 600` it passes in 200 s, so it
-is a slow test under collection at every 17th allocation beside the rest of the package, not a
-defect (the same happened on the pre-merge tree; recorded for whoever tunes the GC-stress legs).
-**Costs** (a quiet machine — CPU below 5 % at the start of every pass, the reading after the last
-pass 7.7 % user, the run's own tail —; `plans/m5/bench/run.sh`, the base 270a85f's release binary
-over its own image against the slice's release binary over its image, alternating, 5 runs each,
-medians): the `Plain` loop measured 3268 and 3270 ms for the base against 3248 and 3251 ms for the
-slice over two passes with the slice's image of the pre-merge corpus (−0.6 %), and 3284 and 3305 ms
-against 3271 and 3279 ms over two passes with its image of the merged corpus (−0.4 %, −0.8 %) —
+whole-package run (926 s) — run alone under the same stress with `--timeout 600` it passes in 215 s,
+so it is a slow test under a collection at every 17th allocation beside the rest of the package, not
+a defect (the same on every base this slice met; recorded for whoever tunes the GC-stress legs).
+**Costs** (measured on the tree merged with 6b60462 and not repeated after the two later merges:
+they changed `Web-Server`'s frame decoder, `Web-Tools`, `web/` and `manytalk serve`'s `--open`,
+nothing the loop runs, and the machine was busy with other slices' runs — 96 % CPU — when this
+record was written; a quiet machine — CPU below 5 % at the start of every pass, the reading after
+the last pass 7.7 % user, the run's own tail —; `plans/m5/bench/run.sh`, the base 270a85f's release
+binary over its own image against the slice's release binary over its image, alternating, 5 runs
+each, medians): the `Plain` loop measured 3268 and 3270 ms for the base against 3248 and 3251 ms for
+the slice over two passes with the slice's image of the pre-merge corpus (−0.6 %), and 3284 and 3305
+ms against 3271 and 3279 ms over two passes with its image of the merged corpus (−0.4 %, −0.8 %) —
 within noise, the slice measuring slightly faster each time: the class-side read path's pair costs
 nothing measurable here, as M7.0 found — no kernel loop reads a class-side `var` slot, and a
 declared facility's binding is a sealed constant read like any other constant.
