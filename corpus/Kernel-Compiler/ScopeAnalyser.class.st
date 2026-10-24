@@ -12,12 +12,12 @@ temporary, an instance variable, a class variable, a global, else `undeclared va
 class context of a metaclass is the class side: className is the instance side's name,
 methodClassName #'Foo class'.
 
-Class variables carry their forms (F.1) as #constant until WS-B7.1's package records and
-WS-B6.3's desugaring give the compiler the local, dynamic and once facilities; to this slice every
-form is a binding literal (BindingReference), as the Rust compiler compiles it today. The
-temporaries policy of a class is its package's #temporaries (ADR-012 §6): #immutable, read from
-Smalltalk packages only when WS-B7.1's records exist (temporariesPolicyOfPackage:); the corpus has
-no #classic package. receiverKind answers what self is for BoundaryRules (ReceiverKind::of_chain):
+Class variables carry their forms (F.1) as #constant: to this slice every form is a binding
+literal (BindingReference), while the Rust compiler rewrites a name declared local, dynamic or once
+into its facility's value and value: sends since WS-B7.1 — WS-B6.3 mirrors that desugaring. The
+temporaries policy of a class is its package's #temporaries (ADR-012 §6), read from the Package
+record Smalltalk packages carries (temporariesPolicyOfPackage:, WS-B7.1's records), #immutable
+without one; the corpus has no #classic package. receiverKind answers what self is for BoundaryRules (ReceiverKind::of_chain):
 #shareable for a class side, a value or a class, #owned below IdentityObject, #unknown for a root.
 primitiveEffectOf: answers the primitive table's effect category of a named primitive
 (GlobalScope::primitive_effect: PrimitiveModel registeredEffectOf:, the registry of the running VM).
@@ -73,19 +73,17 @@ ScopeAnalyser class >> temporariesPolicyOf: aBehavior [
 
 { #category : #policies }
 ScopeAnalyser class >> temporariesPolicyOfPackage: aPackageNameOrNil [
-	"#immutable, or the policy the package record of WS-B7.1 declares once Smalltalk packages
-	exists (a record answering temporaries); a class of no package (declared at run time) and an
-	image without records compile under #immutable, as compilerCompile does."
+	"The #temporaries policy of the package's record in Smalltalk packages (ADR-012 §6; ADR-021
+	C.1, slice WS-B7.1's Package values), as compile_method_into_image reads it
+	(ImageView::package_temporaries): #immutable for a class of no package (declared at run time)
+	or a package the image has no record of."
+	| record |
 	aPackageNameOrNil isNil ifTrue: [ ^ #immutable ].
-	(Smalltalk includesKey: #packages) ifFalse: [ ^ #immutable ].
-	^ [ | records record |
-		records := Smalltalk at: #packages.
-		record := (records isCollection ifTrue: [ records ] ifFalse: [ #() ])
-			detect: [ :each | (each respondsTo: #name) and: [ each name asSymbol == aPackageNameOrNil asSymbol ] ]
-			ifNone: [ nil ].
-		(record notNil and: [ (record respondsTo: #temporaries) and: [ BindingRules policies includes: record temporaries ] ])
-			ifTrue: [ record temporaries ]
-			ifFalse: [ #immutable ] ] on: Error do: [ :error | error return: #immutable ]
+	record := Smalltalk packageNamed: aPackageNameOrNil asSymbol ifAbsent: [ nil ].
+	record isNil ifTrue: [ ^ #immutable ].
+	^ (BindingRules policies includes: record temporaries)
+		ifTrue: [ record temporaries ]
+		ifFalse: [ #immutable ]
 ]
 
 { #category : #initialization }

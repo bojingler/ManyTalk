@@ -114,8 +114,11 @@ ScopeAnalyserTest >> testReceiverKinds [
 
 { #category : #tests }
 ScopeAnalyserTest >> testTemporariesPolicy [
-	"#immutable for every corpus package (none is #classic), for a class of no package and before
-	WS-B7.1's records exist."
+	"The policy of the package's record in Smalltalk packages (WS-B7.1), as the Rust path reads it:
+	#immutable for every corpus package (none is #classic), for a class of no package and for a
+	package the image has no record of."
+	(Smalltalk packages collect: [ :each | each name ]) do: [ :name |
+		self assert: (ScopeAnalyser temporariesPolicyOfPackage: name) equals: (Smalltalk packageNamed: name) temporaries ].
 	self assert: (ScopeAnalyser temporariesPolicyOfPackage: nil) equals: #immutable.
 	self assert: (ScopeAnalyser temporariesPolicyOfPackage: #'Kernel-Objects') equals: #immutable.
 	self assert: (ScopeAnalyser temporariesPolicyOfPackage: #'No-Such-Package') equals: #immutable.
