@@ -19,9 +19,9 @@ once 0.1.0 is cut at milestone M7.
   staleness check against the method's last change — `SystemChangeNotifier
   lastChangeEpochOf:side:selector:`, a new request of the notifier, answered for every announced
   writer —, the protected selectors refused by the install primitive, `addSelector:withMethod:`
-  and its change record), `MethodRemoval`, `PackageDefinition` and `PackageRemoval` (the registry,
-  built from the manifests' names until `Smalltalk packages` lands; `#packageDefined`,
-  `#packageRemoved`), and `ClassSave` (ADR-021 C.1's `ClassDefinition`, renamed: `Kernel-Compiler`
+  and its change record), `MethodRemoval`, `PackageDefinition` and `PackageRemoval` (the registry
+  of `Package` records, starting from `Smalltalk packages`; `#packageDefined`, `#packageRemoved`),
+  and `ClassSave` (ADR-021 C.1's `ClassDefinition`, renamed: `Kernel-Compiler`
   has the header model of that name), `ClassUpdate`, `ClassRemoval` declared for WS-C8.2 and
   answered `unavailable`; a request inside a transaction refused before effect (ADR-019 H.4). The
   browser's `code.save` and `code.removeMethod` (WS-E8.1's seam in `ToolSession`) are switched to
@@ -39,8 +39,9 @@ once 0.1.0 is cut at milestone M7.
   WS-D7.1's). `PackageManagerTest` (12 tests, the one-writer interleaving scripted with
   `Checkpoint reach:`), `WriteOnceTest` (10) and `SharedCacheTest` (9) with the fixtures
   `PackageManagerFixture`, `PackageManagerValueFixture` and `WriteOnceFixture`, and one
-  `SystemChangeNotifierTest` test for the notifier's record; `cli.rs` expects the fourth idle
-  actor.
+  `SystemChangeNotifierTest` test for the notifier's record; `ClassSideStateTest`'s three `once`
+  legs (WS-B7.1's skips) run over four `once` bindings of `ClassSideFormsFixture`; `cli.rs` expects
+  the fourth idle actor.
 - WS-B7, round 1 (WS-B7.1, 2026-10-24): the compiler side of the class-side forms of §4.9.1
   (ADR-021 F.1; D37 question 4), the boot planner's refusal of a third direct subclass of `Object`
   (F.7) and the package records (C.1). The Tonel reader accepts `[ form ] name [ := rule ]` in

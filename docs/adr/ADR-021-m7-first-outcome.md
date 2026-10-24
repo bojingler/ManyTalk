@@ -3245,8 +3245,8 @@ declared facility's binding is a sealed constant read like any other constant.
 ## Implementation notes of slice C8.1 (`PackageManager`, `WriteOnce`, `SharedCache`, `become:`'s refusal, 2026-10-24)
 
 Slice C8.1 (K "WS-C8", C8.1; C.1, C.2, C.6, C.7, F.1, F.2, A.2) on main 270a85f (slice C8.0 merged),
-merged with main 66cce20 (slice D7.1), 6b60462 (slices H1.1 and B6.1) and 6ab4dfa (slice E8.1)
-while it ran, the last before its final verification. What landed, and where:
+merged with main 66cce20 (slice D7.1), 6b60462 (slices H1.1 and B6.1), 6ab4dfa (slice E8.1) and
+2f262c8 (slice B7.1) while it ran, the last before its final verification. What landed, and where:
 
 - **`PackageManager`** (`corpus/System/PackageManager.class.st`; C.1, C.2, C.6, C.7): ADR-014 §5's
   third service actor, spawned in the boot phase by its class-side `initialize` as
@@ -3276,12 +3276,12 @@ while it ran, the last before its final verification. What landed, and where:
   kind:className:side:selector:category:epoch:warnings:` with the installed method's category and
   `#()` as the warnings. *A removal* (`applyMethodRemoval:`): `notFound` when the side does not
   define the selector, else `removeSelector:` (`#methodRemoved`), the epoch, the reply. *Packages*
-  (C.6): the registry is a `Dictionary` in the behaviour from name to
-  record, filled in the init turn by `bootPackageRecords` — `Smalltalk packages` when the image
-  answers it (WS-B7.1's `Package` values), else one `PackageDefinition` per package name the classes
-  answer (`ClassDescription >> package`); `applyPackageDefinition:` refuses a name already defined
-  or a requirement the registry does not know, else records the definition and publishes
-  `#packageDefined` through `SystemChange kind:named:` and `SystemChangeNotifier notify:`;
+  (C.6): the registry is a `Dictionary` in the behaviour from name to a `Package` record (WS-B7.1's
+  value), filled in the init turn by `bootPackageRecords` from `Smalltalk packages` (the 43
+  manifests' records); `applyPackageDefinition:` refuses a name already defined or a requirement
+  the registry does not know, else records a `Package` of its own (`name:requires:temporaries:
+  classVariables:comment:`, the policies `#immutable`) and publishes `#packageDefined` through
+  `SystemChange kind:named:` and `SystemChangeNotifier notify:`;
   `applyPackageRemoval:` answers `notFound` for an unknown name, refuses a package with classes in
   the image or one another package requires, else removes the record and publishes
   `#packageRemoved`. `applyClassSave:`, `applyClassUpdate:` and `applyClassRemoval:` answer
@@ -3362,7 +3362,17 @@ while it ran, the last before its final verification. What landed, and where:
   in the form A.2 names (category *system primitives*, `^ self shouldNotImplement`); this slice's
   own copy was dropped at the merge and D7.1's kept untouched, with `StagedConformanceTest >>
   testBecomeRefusesBeforeEffect` asserting it.
-- **Tests** (`Kernel-Tests`, 32): `SystemChangeNotifierTest >>
+- **`ClassSideStateTest`'s `once` legs** (WS-B7.1's skips replaced; F.1, K.1):
+  `testOnceClassVariableEvaluatesItsRuleOnceInTheReadingProcess`,
+  `testOnceClassVariableRefusesASecondStore` and `testOnceClassVariableInsideATransaction` run over
+  four `once` bindings of `ClassSideFormsFixture` declared with the shortcut — the rule run once in
+  the first reading process (a future) and counted in a `var` cell, a second store refused from a
+  method, a future and reflection, a first store inside a transaction published with it and none
+  by an aborted one, the rule run inside the attempt that first reads (`Transaction isActive`) —,
+  each leg the only reader of its bindings, since a `once` binding binds for the whole session.
+  F.1's example `[ self new ]` is not used: on this identity class it is the `BoundaryViolation` of
+  departure 8.
+- **Tests** (`Kernel-Tests`, 32 new and 3 un-skipped): `SystemChangeNotifierTest >>
   testRemembersTheEpochOfEachMethodsLastChange` (the notifier's record: an addition, a replacement
   and a removal, per class, side and selector; nil for a method never changed); `PackageManagerTest`
   (12) — `testTheManagerIsAnActorTheImageCarries`,
@@ -3376,7 +3386,8 @@ while it ran, the last before its final verification. What landed, and where:
   second save of the same selector has been accepted into the mailbox — `RuntimeDiagnostics actors`'
   queued count —, then released: the changes publish in order, the method holds the second source,
   the second compile follows the release in the checkpoint trace),
-  `testPackagesAreDefinedAndRemovedThroughTheManager`, `testClassChangesAreUnavailableUntilTheirSlice`,
+  `testPackagesAreDefinedAndRemovedThroughTheManager` (the registry starting from every record of
+  `Smalltalk packages`), `testClassChangesAreUnavailableUntilTheirSlice`,
   `testChangesResultsAndRefusalsAreValues`; with `PackageManagerFixture` and the value class
   `PackageManagerValueFixture`. `WriteOnceTest` (10) — `testBindsOnceAndRefusesASecondStore`,
   `testNilIsBindable`, `testTheRuleRunsOnceInTheReadingProcess`, `testFirstStoreWinsUnderParallelReaders`,
@@ -3428,21 +3439,21 @@ while it ran, the last before its final verification. What landed, and where:
    requester's process by `apply:`, while `apply:ifRefused:` hands the value to a block — the reply
    stays a value across the actor boundary, and the web tools map the value onto their error tags
    without an exception.
-5. *`Package` is WS-B7.1's class*, so the registry holds `PackageDefinition` records for the boot
-   packages (name only: `requires` empty, `comment` nil) until `Smalltalk packages` exists, which
-   `bootPackageRecords` probes dynamically (`Smalltalk respondsTo: #packages`); a `Package` value
-   must then answer `name`, `requires`, `comment`, `temporaries` and `classVariables`, as
-   `PackageDefinition` does. The image built after B7.1's merge records the manifests' values in
-   its init turn without a code change; the integrator or C8.2 verifies the shape.
+5. *The registry holds `Package` records only* (WS-B7.1's value, merged while this slice ran): the
+   boot packages are `Smalltalk packages` as lowered, and a package defined at run time becomes a
+   `Package` of its own (its policies `#immutable`), so `packageNamed:` answers one kind of record;
+   the `PackageDefinition` is the change, not the record. Before B7.1 merged, the registry had
+   recorded the boot packages by the names the classes answer; that fallback is gone.
 6. *The compile error text* is the compiler's `line:column: message`; D.1's `compileFailed { line,
    column, text }` reads line and column from it (no fields of their own).
 7. *The unbound marker is `WriteOnce basicNew`*, an instance of the facility itself: `Object new`
    and `IdentityObject new` are abstract, and a fresh private identity object was wanted (a Symbol
    would be a bindable value). Allocated at boot in region 0, admitted into the cell by E.3 (the
    initial value of `SharedStorage size:initial:`).
-8. *`rule:` takes a block, a `SafeCallable` or nil* — not a literal: a literal rule in a
-   declaration (`once X := 3`) desugars to `WriteOnce rule: [ 3 ]`, a declaration without a rule
-   to `WriteOnce new` (the rule that binds nil), both WS-B7.1's. A rule whose result is not
+8. *`rule:` takes a block, a `SafeCallable` or nil* — not a literal. WS-B7.1's lowering, merged
+   while this slice ran, requires a block rule for `once` and generates `X := WriteOnce rule: [ … ]
+   asSafeCallable` in `initializeDeclaredBindings`, so the boot hands `rule:` a `SafeCallable`
+   (`asSafeCallable` answers it unchanged). A rule whose result is not
    admissible for repeated sharing — F.1's own `[ self new ]` on an identity class, evaluated in an
    application process — is `BoundaryViolation` and leaves the cell unbound; the class comment
    says so.
@@ -3511,7 +3522,7 @@ executors; `SharedCacheTest >> testWritersNeverLeaveAnInconsistentBucket` was si
 (eight reader rounds instead of thirty) after a first run met the limit while `check.sh` and the
 fault-injection build loaded the machine. TX-COSTS-REST
 
-**For E8.2, B7.1, A11.1, C8.2 and D7:**
+**For E8.2, B6.3, A11.1, C8.2 and D7:**
 
 - *E8.2*: `code.save` and `code.removeMethod` already go through the manager (departure 17);
   `reply:refusal:` maps any `CodeChangeRefusal` onto D.1's error tags (`compileFailed` from its
@@ -3524,21 +3535,22 @@ fault-injection build loaded the machine. TX-COSTS-REST
   keeps no per-method records any more, and `code.source`'s epoch is what a save sends back.
 - *E8 / WS-A*: the string-send GC defect E8.1 reported is untouched here; `serve.rs`'s ignored save
   round trip now exercises the manager when it runs.
-- *B7.1*: `once X := [ … ]` desugars to `X := WriteOnce rule: [ … ]` in the class-side initialize,
-  a read of `X` to `X value`, a store to `X value:`; a literal rule to `WriteOnce rule: [ literal ]`,
-  no rule to `WriteOnce new`. `ClassSideStateTest`'s `once` legs can run; the facility is bound once
-  per image (a boot-time constant), so a leg must be idempotent across seeds (as
-  `WriteOnceTest >> testABootBoundOnceConstantIsSharedByEveryProcess` is). `Smalltalk packages` is
-  consumed by `PackageManager >> bootPackageRecords` through `respondsTo: #packages`; a `Package`
-  value must answer `name`, `requires`, `comment`, `temporaries`, `classVariables`.
+- *B6.3* (the forms' mirror and the fixture): `ClassSideFormsFixture` now declares four `once`
+  bindings (`Default := [ self defaultRule ]`, `Chosen := [ #fromRule ]`, `Pending := [ #fromRule ]`,
+  `Inside := [ Transaction isActive ]`) and the `var` cell `DefaultRuns`, so its generated
+  `initializeDeclaredBindings` carries four `WriteOnce rule: [ … ] asSafeCallable` statements the
+  fixpoint recompiles; a `once` binding binds for the whole session, so each of
+  `ClassSideStateTest`'s three `once` legs (replacing B7.1's skips) owns its bindings and holds
+  whatever its seed and order.
 - *A11.1* (C.8, a′): a `WriteOnce` allocated by `classDefine` into region 0 has two slots — `cell`,
   a read-write `SharedReference` of one cell whose initial value is `WriteOnce`'s class variable
   `Unbound`, and `rule`, a `SafeCallable` of no argument built from the declared rule's block (or
   nil) — and no other state; `ProcessLocal` and `DynamicBinding` are unchanged.
 - *C8.2*: fill `applyClassSave:`, `applyClassUpdate:` and `applyClassRemoval:` (the shapes of
   `ClassSave`, `ClassUpdate`, `ClassRemoval` above; `publish:for:` for the class kinds);
-  `CodeChangeRefusal properties` for the classifier; the registry's `Package` switch (departure 5);
-  the lint rule (departure 14); `Smalltalk removeKey:` (departure 15); the class kinds' tests.
+  `CodeChangeRefusal properties` for the classifier; a run-time package's `Package` record
+  (departure 5) for a class created into it; the lint rule (departure 14); `Smalltalk removeKey:`
+  (departure 15); the class kinds' tests.
 - *D7*: `SharedCacheTest`, `WriteOnceTest` and `PackageManagerTest` for the stage-6 soak's selection
   (the first is K's row; all three pass 100 parallel seeds); `R-21.1-03`'s method is D7.1's own, kept
   as is; `cli.rs` expects 4 idle actors.

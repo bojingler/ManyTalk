@@ -1406,7 +1406,9 @@ fill allowed, never an inconsistent bucket, the deferred fill through `afterComm
 class comment states §28.5's refusal of public `become:` (the method itself is WS-D7.1's, merged
 first). `PackageManagerTest` (12 tests, the scripted one-writer interleaving among them),
 `WriteOnceTest` (10), `SharedCacheTest` (9) and one `SystemChangeNotifierTest` test in
-`Kernel-Tests`; SUITE-COUNTS (ADR-021 "Implementation notes of slice C8.1"). The class-definition
+`Kernel-Tests`, and `ClassSideStateTest`'s three `once` legs, which skipped since WS-B7.1, running
+over four `once` bindings of `ClassSideFormsFixture`; the registry starts from `Smalltalk
+packages`; SUITE-COUNTS (ADR-021 "Implementation notes of slice C8.1"). The class-definition
 change is named `ClassSave`, B6.1's `Kernel-Compiler` having taken `ClassDefinition` for the header
 model.
 

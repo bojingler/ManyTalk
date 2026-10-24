@@ -498,4 +498,7 @@ attempt when there is one, one `Transaction atomic:` of read-check-store so the 
 and a first store inside a transaction publishes with it, `ImmutableError` before effect on a
 later store, `nil` bindable; item 3 as **`SharedCache`** (ADR-021 F.2, ADR-019 K.2) with the
 deferred fill. The standard form `Default := WriteOnce rule: [ ... ]` in a class-side `initialize`
-is the fixture `WriteOnceFixture`'s; the `once` marker's desugaring to it is WS-B7.1's.
+is the fixture `WriteOnceFixture`'s; the `once` marker's desugaring to it is WS-B7.1's, and with
+`WriteOnce` in the corpus `ClassSideStateTest`'s `once` legs run over four `once` bindings of
+`ClassSideFormsFixture` declared with the shortcut. `PackageManager`'s registry starts from
+`Smalltalk packages` (WS-B7.1's `Package` records).
