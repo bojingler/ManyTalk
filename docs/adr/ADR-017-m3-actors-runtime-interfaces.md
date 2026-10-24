@@ -1825,7 +1825,12 @@ phase by its class-side `initialize` as `SystemChangeNotifier` is (a named actor
 init turn builds the package registry. `#packageDefined` and `#packageRemoved` are published by it
 through `SystemChange kind:named:` and `SystemChangeNotifier notify:`; the method kinds stay the
 direct path's (`Behavior >> addSelector:withMethod:`, `removeSelector:`), which the manager calls.
-The class kinds wait for WS-C8.2.
+The class kinds wait for WS-C8.2. `SystemChangeNotifier` (J) also remembers, in its behaviour, the
+epoch of each method's last published change and answers it as a request,
+`lastChangeEpochOf:side:selector:` — answered after every change notified before it, so it covers
+every announced writer — which is the manager's staleness check (ADR-021 C.2); the manager's turn
+asks the notifier, a request between two actors that never forms a cycle (the notifier asks
+nothing).
 
 ## Open questions (answered at the acceptance review, 2026-10-18)
 

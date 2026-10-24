@@ -1364,9 +1364,11 @@ image (`manytalk inspect`: 4 actors), whose turn is ADR-011's structured-op lock
 apply: aCodeChange` over the value hierarchy `CodeChange` (`MethodSave`, `MethodRemoval`,
 `PackageDefinition`, `PackageRemoval` applied; `ClassSave`, `ClassUpdate`, `ClassRemoval`
 declared and answered `unavailable` until WS-C8.2) — C.2's save end to end (compile through
-`Compiler compile:in:classified:`, the staleness check against the manager's own record of the
-selector's changes, the protected selectors refused by the install primitive, `addSelector:withMethod:`,
-the reply `CodeChangeResult` with selector, category, epoch and warnings), the removal, the package
+`Compiler compile:in:classified:`, the staleness check against the method's last change, which
+`SystemChangeNotifier` now remembers for every announced writer, the protected selectors refused by
+the install primitive, `addSelector:withMethod:`, the reply `CodeChangeResult` with selector,
+category, epoch and warnings), the removal — the browser's `code.save` and `code.removeMethod`
+switched to one `apply:` each, WS-E8.1's seam closed —, the package
 registry (the manifests' names until `Smalltalk packages` lands with WS-B7.1) publishing
 `#packageDefined` and `#packageRemoved`, every refusal a `CodeChangeRefusal` value (`compileFailed`,
 `stale`, `refused`, `unavailable`, `notFound`) signalled as `CodeChangeRefused` or handed to
@@ -1378,11 +1380,10 @@ bindable) and `SharedCache` with `SharedCacheEntry` (K.2: one linearizable write
 fill allowed, never an inconsistent bucket, the deferred fill through `afterCommit:`). `Object`'s
 class comment states §28.5's refusal of public `become:` (the method itself is WS-D7.1's, merged
 first). `PackageManagerTest` (12 tests, the scripted one-writer interleaving among them),
-`WriteOnceTest` (10) and `SharedCacheTest` (9) in `Kernel-Tests`; 1390 SUnit tests (1345 passing,
-45 skipped) under each executor on the tree merged with D7.1, H1.1 and B6.1 (main 6b60462), every
-other outcome unchanged, the three suites green over 100 seeds under each executor (ADR-021
-"Implementation notes of slice C8.1"). The class-definition change is named `ClassSave`, B6.1's
-`Kernel-Compiler` having taken `ClassDefinition` for the header model.
+`WriteOnceTest` (10), `SharedCacheTest` (9) and one `SystemChangeNotifierTest` test in
+`Kernel-Tests`; SUITE-COUNTS (ADR-021 "Implementation notes of slice C8.1"). The class-definition
+change is named `ClassSave`, B6.1's `Kernel-Compiler` having taken `ClassDefinition` for the header
+model.
 
 ### After the first outcome
 

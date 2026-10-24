@@ -1298,12 +1298,15 @@ image —: `PackageManager apply: aCodeChange`, where `CodeChange` is a value hi
 `ClassRemoval` declared, applied by WS-C8.2). The manager's turn is ADR-011's structured-op lock:
 one writer, non-reentrant turns in acceptance order, so two tools' changes never interleave — a
 method save compiles through `Compiler compile:in:classified:`, is refused as `stale` when the
-manager changed that selector after the epoch the requester read it at, installs through `Behavior
->> addSelector:withMethod:` (the protected selectors of a value class refused by the primitive) and
-answers a `CodeChangeResult` (`kind`, `className`, `side`, `selector`, `category`, `epoch`,
-`warnings`); a refusal is a `CodeChangeRefusal` value (`compileFailed`, `stale`, `refused`,
+method changed after the epoch the requester read it at (the epoch of its last change, which
+`SystemChangeNotifier lastChangeEpochOf:side:selector:` answers for every announced writer),
+installs through `Behavior >> addSelector:withMethod:` (the protected selectors of a value class
+refused by the primitive) and answers a `CodeChangeResult` (`kind`, `className`, `side`,
+`selector`, `category`, `epoch`, `warnings`); a refusal is a `CodeChangeRefusal` value
+(`compileFailed`, `stale`, `refused` with a `reason` and the `properties` it concerns,
 `unavailable`, `notFound`) signalled as `CodeChangeRefused` by `apply:` or handed to the block of
-`apply:ifRefused:`, and the image is as it was. The primitives stay individually atomic (§28.3), so
+`apply:ifRefused:`, and the image is as it was. The browser's `code.save` and `code.removeMethod`
+(`ToolSession`, WS-E8.1) are one `apply:` each. The primitives stay individually atomic (§28.3), so
 a direct `addSelector:withMethod:` outside the manager stays legal; every change the manager applies
 is published to `SystemChangeNotifier` as the direct path publishes it, the package operations as
 `#packageDefined` and `#packageRemoved` (C.7). Inside a transaction the request is refused before

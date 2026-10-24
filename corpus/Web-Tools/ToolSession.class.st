@@ -8,7 +8,7 @@ The region and lease inspector (ADR-018 K, ADR-019 J.9; two kinds, labelled apar
 
 Provisional attempts (ADR-019 N, ADR-020 N; section 31, section 4.16.7, section 20.12.1). A transaction in progress is provisional state, shown only as diagnostics: diag.attempts { limit } answers RuntimeDiagnostics attempts — every live transaction of a process the scheduler holds and every member of a closed-child family, up to that snapshot's own bound — as { total, byState, retries, families, members, byMember, attempts: [{ pid, name, retries, state, waitKind, reads, redo, undo, grants, layers, parent, position, mode, member, outcome, reexecutions, family, depth }] }: the process's pid and name, the attempts the transaction discarded so far, its state (running, parked, committing, retrying: at its retry point, between two attempts), the wait kind of a parked one (turn: a member waiting for its establishment), the sizes of its read set, redo buffer and undo log, the transaction-local grants it holds and the depth of its open atomicNested: layers; for a member of a family (ADR-020 N.1: the invocations of a parallel collection or reduction inside a transaction) its parent's pid, its position (0 for the first), its mode (head or candidate), its state as a member (running, complete, awaitingTurn, reexecuting, abandoning) and a complete member's candidate outcome (succeeded, failed, cancelled, exhausted) — provisional until the owner establishes it in logical order, when the member settles and is listed no more — and its re-executions, all null for an outer attempt; and for the parent of a family the family { owner, positions, frontier, succeeded, failed, cancelled, invalidations, reexecutions, window, unstarted, doomed, members }: the established successes, failures and cancellations so far, the invalid contributions discarded, the members' re-executions, the window, the positions not started, whether the transaction is doomed and the pids of its listed members. The records come as a tree (treeOf:): each record whose parent is not listed, followed by its family's members in position order, depth first, each with its depth. Counts and pids, never contents, locations or versions. At most limit records (50 by default, 1 to 1000), in that order; total, byState (the records by state), retries (summed), families, members and byMember (the members by state) count them all. The records are read generically, like diag.grants', so an element a later runtime appends appears as field18. No lifecycle operation shows an attempt, a member or a transaction-local grant — lifecycle.self answers only the session's own name and priority, lifecycle.regions the ordinary authority state (section 4.16.7's second treatment: a region's ordinary grants only) — and diag.processes only marks the processes inside one (inTransaction); the transaction-local grants appear under diag.grants (class transactionLocal, with the transaction's age) and as each record's grants.
 
-The editing half of the browser, methods (ADR-021 D.1, D.2, C.2, C.7; section 28.3; slice WS-E8.1). code.save { class, side, source, category, epoch? } compiles the source as a method of the class or metaclass (Compiler compile:in:classified:, M7.0's compilerCompile), checks the save against the method's current installation (isStale:for:selector:), installs it through Behavior >> addSelector:withMethod: — the primitive publishes the method dictionary's new version and advances the code-modification epoch, the extension announces #methodAdded or #methodChanged — and answers { selector, category, epoch, warnings } with the epoch read after the install (warnings is empty: the compiler's boundary-capture warnings have no method form until WS-B6 switches compile:in:classified: to MethodCompiler); every refusal comes before any effect: compileFailed { line, column, text } (the compiler's position and message), stale { epoch } (the method the page loaded at its epoch changed since; the epoch now, with which a second save overwrites deliberately), refused { reason, properties } (the refusing exception's class name and the selector: ProtectedSemanticsError for =, ==, hash or identityHash of a value class, section 1.10; TransactionEffectError inside a transaction), notFound for an unknown class, badRequest for a missing or mistyped argument. code.source answers epoch beside the source, the code-modification epoch at the read, which the page sends back with its save. code.removeMethod { class, side, selector } answers { epoch } after Behavior >> removeSelector: (#methodRemoved), notFound for a method the class does not define itself. code.subscribe creates this session's change queue (changeQueueCapacity changes) once and subscribes its reference with SystemChangeNotifier (ADR-014 section 5's first planned subscriber); run pushes every SystemChange the notifier offers it, between two polls, as a code.changed event { kind, class, side, selector, epoch } — the three method kinds, #classDeclared and #globalBound today, the class and package kinds once their slices publish them —, so every tab that subscribed sees another tab's save; code.unsubscribe and the end of the session withdraw it. code.export { name } or { package } answers { tonel, files: [{ path, tonel }] }: the Tonel text of one class in the corpus's file form (the comment, the header definitionOf: renders, every own method under its category, the class side first), or of every class of a package with the package's extension methods on other classes as <Class>.extension.st, tonel being the files joined by a blank line; the user pastes it into corpus/, the sources staying the truth (D2); unavailable in an image built without sources. Until PackageManager apply: (WS-C8.1) lands, a save and a removal take the direct path above — one method, the seam C.2 names; the primitives are individually atomic synchronization boundaries (section 28.3), so the path is safe, and the manager's turn adds the serialisation of compound changes.
+The editing half of the browser, methods (ADR-021 D.1, D.2, C.2, C.7; section 28.3; slice WS-E8.1). code.save { class, side, source, category, epoch? } is one PackageManager apply: of a MethodSave (ADR-021 C.1, C.2; slice WS-C8.1), whose turn compiles the source as a method of the class or metaclass (Compiler compile:in:classified:, M7.0's compilerCompile), checks the save against the method's last change (SystemChangeNotifier lastChangeEpochOf:side:selector:, every announced writer's), installs it through Behavior >> addSelector:withMethod: — the primitive publishes the method dictionary's new version and advances the code-modification epoch, the extension announces #methodAdded or #methodChanged — and answers { selector, category, epoch, warnings } with the epoch read after the install (warnings is empty: the compiler's boundary-capture warnings have no method form until WS-B6 switches compile:in:classified: to MethodCompiler); every refusal comes before any effect: compileFailed { line, column, text } (the compiler's position and message), stale { epoch } (the method the page loaded at its epoch changed since; the epoch of that change, with which a second save overwrites deliberately), refused { reason, properties } (the refusing exception's class name and the selector: ProtectedSemanticsError for =, ==, hash or identityHash of a value class, section 1.10; TransactionEffectError inside a transaction), notFound for an unknown class, badRequest for a missing or mistyped argument. code.source answers epoch beside the source, the code-modification epoch at the read, which the page sends back with its save. code.removeMethod { class, side, selector } — one PackageManager apply: of a MethodRemoval — answers { epoch } after Behavior >> removeSelector: (#methodRemoved), notFound for a method the class does not define itself. code.subscribe creates this session's change queue (changeQueueCapacity changes) once and subscribes its reference with SystemChangeNotifier (ADR-014 section 5's first planned subscriber); run pushes every SystemChange the notifier offers it, between two polls, as a code.changed event { kind, class, side, selector, epoch } — the three method kinds, #classDeclared and #globalBound today, the class and package kinds once their slices publish them —, so every tab that subscribed sees another tab's save; code.unsubscribe and the end of the session withdraw it. code.export { name } or { package } answers { tonel, files: [{ path, tonel }] }: the Tonel text of one class in the corpus's file form (the comment, the header definitionOf: renders, every own method under its category, the class side first), or of every class of a package with the package's extension methods on other classes as <Class>.extension.st, tonel being the files joined by a blank line; the user pastes it into corpus/, the sources staying the truth (D2); unavailable in an image built without sources. A save and a removal go through the manager, the one writer whose turn serialises compound code changes (ADR-021 C.1; WS-E8.1 built them on the direct path, WS-C8.1 switched them); the manager's CodeChangeRefusal maps onto D.1's error tags (reply:refusal:), and a request the manager cannot be asked — inside a transaction, TransactionEffectError — is refused { reason, properties } by the session itself.
 
 M7's other operations (ADR-021 D; declared by slice M7.0). The names of the editing half still to come — code.classify, code.defineClass, code.removeClass, code.definePackage, code.removePackage (D.1; WS-E8.2) —, of the inspector — inspect.object, inspect.fields, inspect.elements, inspect.id, inspect.release and diag.owner (D.3; WS-E8.3) —, of the collection diagnostics diag.collections (D.7) and of the server control server.cancelConnection (D.5; both WS-E8.4) are known to the dispatch (unavailableOperations) and answer the error tag unavailable until their slice lands, so a page or a test that calls one early gets unavailable rather than unknownOperation. diag.workers, lifecycle.actors and lifecycle.closeActor are not declared: the owner cut them from 0.1 to a 0.1.x release (D37, question 6).
 
@@ -16,7 +16,7 @@ Errors. Unknown operations get the error tag unknownOperation, unreadable reques
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'methodsRead', 'readOrder' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed' ],
 	#category : 'Web-Tools'
 }
 
@@ -98,12 +98,6 @@ ToolSession class >> changeQueueCapacity [
 ]
 
 { #category : #constants }
-ToolSession class >> methodRecordsLimit [
-	"How many methods a session remembers for the staleness check of code.save (noteMethod:of:selector:epoch:): the methods it answered through code.source or installed, the oldest record dropped beyond the limit, after which a save of that method with an old epoch is refused as stale whenever any code changed since."
-	^ 1024
-]
-
-{ #category : #constants }
 ToolSession class >> transcriptQueueCapacity [
 	"How many pieces of transcript output this session's queue holds before the Transcript service drops further pieces for it; a session drains its queue at every poll, so only an evaluation in progress lets it fill."
 	^ 256
@@ -114,9 +108,7 @@ ToolSession >> setConnection: aWebSocketConnection [
 	connection := aWebSocketConnection.
 	subscribed := false.
 	changesSubscribed := false.
-	regions := OrderedCollection new.
-	methodsRead := Dictionary new.
-	readOrder := OrderedCollection new
+	regions := OrderedCollection new
 ]
 
 { #category : #accessing }
@@ -550,7 +542,7 @@ ToolSession >> protocols: args id: id [
 
 { #category : #'operations - browsing' }
 ToolSession >> source: args id: id [
-	"code.source: the source, category, primitive name and pragmas of one method, and the code-modification epoch at the read (read before the method, so that a change between the two makes a later save stale rather than fresh), which code.save takes back as its epoch; the method is remembered for that check (noteMethod:of:selector:epoch:)."
+	"code.source: the source, category, primitive name and pragmas of one method, and the code-modification epoch at the read (read before the method, so that a change between the two makes a later save stale rather than fresh), which code.save takes back as its epoch for PackageManager's staleness check (ADR-021 C.2)."
 	| behavior selector epoch method |
 	behavior := self behaviorFor: args id: id.
 	behavior isNil ifTrue: [ ^ self ].
@@ -559,7 +551,6 @@ ToolSession >> source: args id: id [
 	epoch := RuntimeDiagnostics codeModificationEpoch.
 	method := behavior compiledMethodAt: selector asSymbol ifAbsent: [ nil ].
 	method isNil ifTrue: [ ^ self replyError: id tag: 'notFound' text: behavior name asString, ' does not define ', selector ].
-	self noteMethod: method of: behavior selector: selector asSymbol epoch: epoch.
 	self reply: id result: (Dictionary new
 		at: 'source' put: method sourceCode;
 		at: 'category' put: (method category ifNil: [ nil ] ifNotNil: [ :category | category asString ]);
@@ -1122,8 +1113,8 @@ ToolSession >> ledgerDiagnostics [
 
 { #category : #'operations - editing' }
 ToolSession >> save: args id: id [
-	"code.save { class, side, source, category, epoch? } (ADR-021 D.1, D.2, C.2; section 28.3): compile the source as a method of the class or metaclass — compileFailed { line, column, text } when it does not compile, nothing changed —, refuse a stale save (stale { epoch }, isStale:for:selector:), install the method through Behavior >> addSelector:withMethod: — which publishes the method dictionary's new version, advances the code-modification epoch and announces #methodAdded or #methodChanged — and answer { selector, category, epoch, warnings } with the epoch read after the install. An install refused before effect — a protected selector of a value class (ProtectedSemanticsError, section 1.10), a transaction (TransactionEffectError) — is refused { reason, properties }. warnings is empty: the compiler's boundary-capture warnings have no method form until compile:in:classified: runs on MethodCompiler (WS-B6). The direct path until PackageManager apply: (WS-C8.1) — the seam C.2 names."
-	| behavior source category epoch method selector installed |
+	"code.save { class, side, source, category, epoch? } (ADR-021 D.1, D.2, C.2; section 28.3): one PackageManager apply: of a MethodSave (WS-C8.1). In the manager's turn the source is compiled as a method of the class or metaclass, the save is refused as stale when the method changed since the epoch the page read it at (any announced writer's change), and the method is installed through Behavior >> addSelector:withMethod:, which publishes the method dictionary's new version, advances the code-modification epoch and announces #methodAdded or #methodChanged; the answer is { selector, category, epoch, warnings } with the epoch read after the install. Every refusal comes before any effect and maps onto D.1's error tags (reply:refusal:): compileFailed { line, column, text }, stale { epoch }, refused { reason, properties } (a protected selector of a value class: ProtectedSemanticsError, section 1.10), notFound. A request the manager cannot be asked — inside a transaction, TransactionEffectError — is refused { reason, properties } here. warnings is empty: the compiler's boundary-capture warnings have no method form until compile:in:classified: runs on MethodCompiler (WS-B6)."
+	| behavior source category epoch outcome |
 	behavior := self behaviorFor: args id: id.
 	behavior isNil ifTrue: [ ^ self ].
 	source := self stringArgument: 'source' of: args.
@@ -1132,23 +1123,17 @@ ToolSession >> save: args id: id [
 	(category isNil or: [ category isKindOf: String ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'category must be a string or null' ].
 	epoch := args at: 'epoch' ifAbsent: [ nil ].
 	(epoch isNil or: [ epoch isInteger ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'epoch must be an integer or null' ].
-	method := [ Compiler compile: source in: behavior classified: (self categorySymbol: category) ]
+	outcome := [ PackageManager
+			apply: (MethodSave behavior: behavior source: source category: (self categorySymbol: category) epoch: epoch)
+			ifRefused: [ :refusal | refusal ] ]
 		on: Error
-		do: [ :e |
-			(e isKindOf: CompilationError) ifTrue: [ ^ self replyCompileFailed: id error: e ].
-			^ self replyRefused: id error: e selector: nil ].
-	selector := method selector.
-	(self isStale: epoch for: behavior selector: selector) ifTrue: [ ^ self replyStale: id ].
-	[ behavior addSelector: selector withMethod: method ]
-		on: Error
-		do: [ :e | ^ self replyRefused: id error: e selector: selector ].
-	installed := RuntimeDiagnostics codeModificationEpoch.
-	self noteMethod: method of: behavior selector: selector epoch: installed.
+		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
+	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
 	self reply: id result: (Dictionary new
-		at: 'selector' put: selector asString;
-		at: 'category' put: (method category ifNil: [ nil ] ifNotNil: [ :each | each asString ]);
-		at: 'epoch' put: installed;
-		at: 'warnings' put: #();
+		at: 'selector' put: outcome selector asString;
+		at: 'category' put: (outcome category ifNil: [ nil ] ifNotNil: [ :each | each asString ]);
+		at: 'epoch' put: outcome epoch;
+		at: 'warnings' put: outcome warnings;
 		yourself)
 ]
 
@@ -1161,62 +1146,45 @@ ToolSession >> categorySymbol: aStringOrNil [
 
 { #category : #'operations - editing' }
 ToolSession >> removeMethod: args id: id [
-	"code.removeMethod { class, side, selector } → { epoch } (ADR-021 D.1, C.2; section 28.3): Behavior >> removeSelector: — the primitive removes the class's own method and advances the code-modification epoch, the extension announces #methodRemoved —; notFound when the class does not define the selector itself, refused { reason, properties } when the removal is refused before effect (inside a transaction, TransactionEffectError)."
-	| behavior selector |
+	"code.removeMethod { class, side, selector } → { epoch } (ADR-021 D.1, C.2; section 28.3): one PackageManager apply: of a MethodRemoval (WS-C8.1) — in the manager's turn Behavior >> removeSelector: removes the class's own method, the primitive advances the code-modification epoch and the extension announces #methodRemoved —; notFound when the class does not define the selector itself, refused { reason, properties } when the removal is refused before effect (inside a transaction, TransactionEffectError)."
+	| behavior selector outcome |
 	behavior := self behaviorFor: args id: id.
 	behavior isNil ifTrue: [ ^ self ].
 	selector := self stringArgument: 'selector' of: args.
 	selector isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.removeMethod needs a selector string' ].
-	(behavior includesSelector: selector asSymbol) ifFalse: [ ^ self replyError: id tag: 'notFound' text: behavior name asString, ' does not define ', selector ].
-	[ behavior removeSelector: selector asSymbol ]
+	outcome := [ PackageManager
+			apply: (MethodRemoval behavior: behavior selector: selector asSymbol)
+			ifRefused: [ :refusal | refusal ] ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: selector asSymbol ].
-	methodsRead removeKey: (self methodKey: behavior selector: selector asSymbol) ifAbsent: [ nil ].
-	self reply: id result: (Dictionary new at: 'epoch' put: RuntimeDiagnostics codeModificationEpoch; yourself)
+	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
+	self reply: id result: (Dictionary new at: 'epoch' put: outcome epoch; yourself)
 ]
 
 { #category : #'operations - editing' }
-ToolSession >> methodKey: aBehavior selector: aSelector [
-	"The key under which the session remembers aBehavior's method for aSelector: 'Class>>selector' or 'Class class>>selector'."
-	^ aBehavior instanceSide name asString, (aBehavior isMeta ifTrue: [ ' class>>' ] ifFalse: [ '>>' ]), aSelector asString
+ToolSession >> reply: id refusal: aCodeChangeRefusal [
+	"PackageManager's refusal (ADR-021 C.2, D.1, D.2) as D.1's error reply: compileFailed { line, column, text } (the compiler's position parsed from its message), stale { epoch } (the epoch of the method's last change, with which a second save overwrites deliberately), refused { reason, properties } (the refusing exception's class name and the selectors the refusal concerns), and the other tags — notFound, unavailable — with their text."
+	| tag |
+	tag := aCodeChangeRefusal tag.
+	tag == #compileFailed ifTrue: [ ^ self replyCompileFailed: id text: aCodeChangeRefusal text ].
+	tag == #stale ifTrue: [ ^ self replyStale: id epoch: aCodeChangeRefusal epoch ].
+	tag == #refused ifTrue: [
+		^ self replyError: id details: (Dictionary new
+			at: 'tag' put: 'refused';
+			at: 'text' put: aCodeChangeRefusal text;
+			at: 'reason' put: (aCodeChangeRefusal reason ifNil: [ nil ] ifNotNil: [ :each | each asString ]);
+			at: 'properties' put: (aCodeChangeRefusal properties isNil
+				ifTrue: [ #() ]
+				ifFalse: [ (aCodeChangeRefusal properties collect: [ :each | each asString ]) asArray ]);
+			yourself) ].
+	^ self replyError: id tag: tag asString text: aCodeChangeRefusal text
 ]
 
 { #category : #'operations - editing' }
-ToolSession >> noteMethod: aMethod of: aBehavior selector: aSelector epoch: anEpoch [
-	"Remember aMethod as the method of aBehavior >> aSelector this session last answered (code.source) or installed (code.save), with the code-modification epoch read beside it — what isStale:for:selector: compares a later save against —, keeping at most methodRecordsLimit records, the oldest dropped."
-	| key |
-	key := self methodKey: aBehavior selector: aSelector.
-	(methodsRead includesKey: key) ifFalse: [
-		(readOrder includes: key) ifFalse: [ readOrder addLast: key ].
-		readOrder size > self class methodRecordsLimit ifTrue: [ methodsRead removeKey: readOrder removeFirst ifAbsent: [ nil ] ] ].
-	methodsRead at: key put: { aMethod. anEpoch }
-]
-
-{ #category : #'operations - editing' }
-ToolSession >> methodRecordOf: aBehavior selector: aSelector [
-	"{ the method. the epoch } the session remembers for aBehavior >> aSelector, or nil."
-	^ methodsRead at: (self methodKey: aBehavior selector: aSelector) ifAbsent: [ nil ]
-]
-
-{ #category : #'operations - editing' }
-ToolSession >> isStale: anEpochOrNil for: aBehavior selector: aSelector [
-	"C.2's optimistic staleness check for code.save, by epoch against the method's current installation: no epoch, no check (a new method); an epoch at or past the code-modification epoch now, nothing changed anywhere since the page learned it; otherwise the save is stale when a method is installed under aSelector that is not the one this session last answered or installed for it (methodRecordOf:selector:) — or, without such a record, whenever one is installed at all, the session being unable to tell what changed. A stale method is remembered as the current one, so that a second save carrying the epoch the refusal answers overwrites it deliberately, whatever else changes meanwhile."
-	| current record |
-	anEpochOrNil isNil ifTrue: [ ^ false ].
-	anEpochOrNil >= RuntimeDiagnostics codeModificationEpoch ifTrue: [ ^ false ].
-	current := aBehavior compiledMethodAt: aSelector ifAbsent: [ nil ].
-	current isNil ifTrue: [ ^ false ].
-	record := self methodRecordOf: aBehavior selector: aSelector.
-	(record notNil and: [ (record at: 1) == current ]) ifTrue: [ ^ false ].
-	self noteMethod: current of: aBehavior selector: aSelector epoch: RuntimeDiagnostics codeModificationEpoch.
-	^ true
-]
-
-{ #category : #'operations - editing' }
-ToolSession >> replyCompileFailed: id error: aCompilationError [
+ToolSession >> replyCompileFailed: id text: aString [
 	"compileFailed { line, column, text } (D.1): the compiler's message names its position as line:column: (Compiler compile:in:classified:, mt-boot's LiveError::Compile); line and column are null when it does not, and text is then the whole message."
 	| parsed |
-	parsed := self parsePosition: aCompilationError messageText asString.
+	parsed := self parsePosition: aString asString.
 	self replyError: id details: (Dictionary new
 		at: 'tag' put: 'compileFailed';
 		at: 'text' put: (parsed at: 3);
@@ -1263,12 +1231,12 @@ ToolSession >> replyRefused: id error: anException selector: aSelectorOrNil [
 ]
 
 { #category : #'operations - editing' }
-ToolSession >> replyStale: id [
-	"stale { epoch } (D.1, C.2): the method changed since the page loaded its source; epoch is the code-modification epoch now, with which a second save overwrites deliberately."
+ToolSession >> replyStale: id epoch: anEpoch [
+	"stale { epoch } (D.1, C.2): the method changed since the page loaded its source; epoch is the epoch of that change (PackageManager's refusal), with which a second save overwrites deliberately."
 	self replyError: id details: (Dictionary new
 		at: 'tag' put: 'stale';
 		at: 'text' put: 'the method changed in the image since its source was loaded: revert to load it, or save again with the epoch answered here to overwrite it';
-		at: 'epoch' put: RuntimeDiagnostics codeModificationEpoch;
+		at: 'epoch' put: anEpoch;
 		yourself)
 ]
 

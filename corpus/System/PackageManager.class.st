@@ -23,14 +23,17 @@ and #packageRemoved from my registry, ADR-021 C.7).
 One method save, end to end (C.2): in my turn (1) Compiler compile: source in: C classified: cat
 answers the verified, uninstalled method or signals CompilationError — the reply is the refusal
 compileFailed and nothing changed; (2) the staleness check: a save that names the epoch its
-requester read the method at is refused as stale when I changed that selector since (I record the
-epoch of every method change I apply; changes made outside me are not recorded — a cheap
-optimistic check, ADR-021 C.2's stream default); (3) the protected selectors of a value class are
-refused by the install primitive before effect (ProtectedSemanticsError, §28.3, §1.10) and
-answered as refused with the error's text; (4) C addSelector: selector withMethod: method installs
-and publishes the change record with the epoch after the change; (5) the reply is a
-CodeChangeResult — kind, className, side, selector, category, epoch, warnings (empty until the
-in-image compiler answers them, WS-B6.3). A removal is removeSelector: and #methodRemoved; a
+requester read the method at is refused as stale when the method changed since — when
+SystemChangeNotifier lastChangeEpochOf:side:selector: answers a later epoch, which covers every
+change announced before my question, mine and the direct path's alike (a cheap optimistic check,
+ADR-021 C.2's stream default; the refusal carries that epoch, with which a second save overwrites
+deliberately); (3) the protected selectors of a value class are refused by the install primitive
+before effect (ProtectedSemanticsError, §28.3, §1.10) and answered as refused, with the error's
+class as the reason and the selector as the property; (4) C addSelector: selector withMethod:
+method installs and publishes the change record with the epoch after the change; (5) the reply is
+a CodeChangeResult — kind, className, side, selector, category, epoch, warnings (empty until the
+in-image compiler answers them, WS-B6.3). The browser's code.save and code.removeMethod (ToolSession,
+WS-E8.1) are one request each. A removal is removeSelector: and #methodRemoved; a
 package definition joins my registry and publishes #packageDefined (a name already defined or an
 unknown requirement is refused); a package removal refuses a package with classes or one another
 package requires, publishes #packageRemoved otherwise. Every refusal leaves the image as it was
@@ -57,7 +60,7 @@ under my actor's name as the role ('PackageManager')."
 Class {
 	#name : #PackageManager,
 	#superclass : #IdentityObject,
-	#instVars : [ 'packages', 'methodEpochs', 'applied' ],
+	#instVars : [ 'packages', 'applied' ],
 	#classVars : [ 'Service' ],
 	#category : 'System'
 }
@@ -162,9 +165,8 @@ PackageManager class >> request: aSymbol withArguments: anArray [
 { #category : #initialization }
 PackageManager >> initialize [
 	"The init turn (ADR-017 E.1): an empty registry filled with the packages the image was built
-	from, no recorded method changes, nothing applied."
+	from, nothing applied."
 	packages := Dictionary new.
-	methodEpochs := Dictionary new.
 	applied := 0.
 	self bootPackageRecords do: [ :each | packages at: each name put: each ]
 ]
@@ -186,11 +188,12 @@ PackageManager >> apply: aCodeChange [
 	"A turn of the service: apply aCodeChange and answer a CodeChangeResult, or a
 	CodeChangeRefusal when nothing changed — a CompilationError is compileFailed, a KeyNotFound
 	notFound, any other Error (ProtectedSemanticsError, BoundaryViolation, InvalidArgument, ...)
-	refused with its text. Each primitive is atomic, so a refusal leaves the image as it was."
+	refused with its class as the reason. Each primitive is atomic, so a refusal leaves the image
+	as it was."
 	Checkpoint reach: #packageManagerApplying.
 	^ [ aCodeChange applyIn: self ]
-		on: CompilationError do: [ :e | e return: (CodeChangeRefusal tag: #compileFailed text: e messageText) ]
-		on: Error do: [ :e | e return: (self refusalFor: e) ]
+		on: CompilationError do: [ :e | e return: (CodeChangeRefusal tag: #compileFailed text: e messageText asString) ]
+		on: Error do: [ :e | e return: (self refusalFor: e concerning: nil) ]
 ]
 
 { #category : #applying }
@@ -205,9 +208,10 @@ PackageManager >> applyMethodSave: aMethodSave [
 	selector := method selector.
 	(self staleRefusalFor: aMethodSave selector: selector) ifNotNil: [ :refusal | ^ refusal ].
 	kind := (behavior includesSelector: selector) ifTrue: [ #methodChanged ] ifFalse: [ #methodAdded ].
-	behavior addSelector: selector withMethod: method.
+	[ behavior addSelector: selector withMethod: method ]
+		on: Error
+		do: [ :e | ^ self refusalFor: e concerning: selector ].
 	epoch := RuntimeDiagnostics codeModificationEpoch.
-	self noteChangeOf: selector in: aMethodSave at: epoch.
 	applied := applied + 1.
 	^ CodeChangeResult
 		kind: kind
@@ -228,9 +232,10 @@ PackageManager >> applyMethodRemoval: aMethodRemoval [
 	behavior isNil ifTrue: [ ^ self noClassNamed: aMethodRemoval className ].
 	(behavior includesSelector: aMethodRemoval selector)
 		ifFalse: [ ^ CodeChangeRefusal tag: #notFound text: behavior name, ' does not define ', aMethodRemoval selector printString ].
-	behavior removeSelector: aMethodRemoval selector.
+	[ behavior removeSelector: aMethodRemoval selector ]
+		on: Error
+		do: [ :e | ^ self refusalFor: e concerning: aMethodRemoval selector ].
 	epoch := RuntimeDiagnostics codeModificationEpoch.
-	self noteChangeOf: aMethodRemoval selector in: aMethodRemoval at: epoch.
 	applied := applied + 1.
 	^ CodeChangeResult
 		kind: #methodRemoved
@@ -345,37 +350,35 @@ PackageManager >> unavailable: aString [
 ]
 
 { #category : #private }
-PackageManager >> refusalFor: anError [
-	"The refusal for an Error the application of a change signalled: notFound for a KeyNotFound,
-	refused with the error's class and text otherwise."
-	(anError isKindOf: KeyNotFound) ifTrue: [ ^ CodeChangeRefusal tag: #notFound text: anError messageText ].
-	^ CodeChangeRefusal tag: #refused text: anError class name asString, ': ', anError messageText
-]
-
-{ #category : #private }
-PackageManager >> methodKeyFor: aMethodChange selector: aSelector [
-	"The registry key of one method: its class name, side and selector."
-	^ { aMethodChange className. aMethodChange side. aSelector }
+PackageManager >> refusalFor: anError concerning: aSelectorOrNil [
+	"The refusal for an Error the application of a change signalled: notFound for a KeyNotFound;
+	otherwise refused, with the error's class name as the reason, its class and message as the
+	text, and aSelectorOrNil — the method whose install or removal was refused — as the property."
+	| message text |
+	message := anError messageText asString.
+	text := message = anError description asString
+		ifTrue: [ message ]
+		ifFalse: [ anError class name asString, ': ', message ].
+	(anError isKindOf: KeyNotFound) ifTrue: [ ^ CodeChangeRefusal tag: #notFound text: text ].
+	^ CodeChangeRefusal
+		tag: #refused
+		text: text
+		reason: anError class name asSymbol
+		properties: (aSelectorOrNil isNil ifTrue: [ nil ] ifFalse: [ { aSelectorOrNil } ])
 ]
 
 { #category : #private }
 PackageManager >> staleRefusalFor: aMethodSave selector: aSelector [
-	"The stale refusal when aMethodSave names an epoch and the manager changed aSelector of its
-	class and side after it; nil otherwise (ADR-021 C.2's optimistic check)."
-	| recorded |
+	"The stale refusal when aMethodSave names an epoch and the method changed after it — the epoch
+	of its last change, which SystemChangeNotifier answers for every change announced before the
+	question, is later; nil otherwise (ADR-021 C.2's optimistic check)."
+	| changed |
 	aMethodSave epoch isNil ifTrue: [ ^ nil ].
-	recorded := methodEpochs at: (self methodKeyFor: aMethodSave selector: aSelector) ifAbsent: [ nil ].
-	(recorded notNil and: [ recorded > aMethodSave epoch ])
-		ifFalse: [ ^ nil ].
+	changed := SystemChangeNotifier lastChangeEpochOf: aMethodSave className side: aMethodSave side selector: aSelector.
+	(changed notNil and: [ changed > aMethodSave epoch ]) ifFalse: [ ^ nil ].
 	^ CodeChangeRefusal
-		stale: aMethodSave className asString, (aMethodSave isClassSide ifTrue: [ ' class' ] ifFalse: [ '' ]), ' >> ', aSelector printString, ' changed at epoch ', recorded printString, ' after the epoch ', aMethodSave epoch printString, ' this save read it at'
-		epoch: recorded
-]
-
-{ #category : #private }
-PackageManager >> noteChangeOf: aSelector in: aMethodChange at: anEpoch [
-	"Record that the manager changed the method at anEpoch, for later staleness checks."
-	methodEpochs at: (self methodKeyFor: aMethodChange selector: aSelector) put: anEpoch
+		stale: aMethodSave className asString, (aMethodSave isClassSide ifTrue: [ ' class' ] ifFalse: [ '' ]), ' >> ', aSelector printString, ' changed at epoch ', changed printString, ', after the epoch ', aMethodSave epoch printString, ' this save read it at'
+		epoch: changed
 ]
 
 { #category : #private }

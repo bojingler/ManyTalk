@@ -2977,8 +2977,8 @@ half, all steps) and `--attempts` twice, its family check included.
 ## Implementation notes of slice C8.1 (`PackageManager`, `WriteOnce`, `SharedCache`, `become:`'s refusal, 2026-10-24)
 
 Slice C8.1 (K "WS-C8", C8.1; C.1, C.2, C.6, C.7, F.1, F.2, A.2) on main 270a85f (slice C8.0 merged),
-merged with main 66cce20 (slice D7.1) while it ran and with main 6b60462 (slices H1.1 and B6.1)
-before its final verification. What landed, and where:
+merged with main 66cce20 (slice D7.1), 6b60462 (slices H1.1 and B6.1) and 6ab4dfa (slice E8.1)
+while it ran, the last before its final verification. What landed, and where:
 
 - **`PackageManager`** (`corpus/System/PackageManager.class.st`; C.1, C.2, C.6, C.7): ADR-014 §5's
   third service actor, spawned in the boot phase by its class-side `initialize` as
@@ -2995,17 +2995,20 @@ before its final verification. What landed, and where:
   >> apply:`): `Checkpoint reach: #packageManagerApplying`, then the double dispatch `aCodeChange
   applyIn: self` under handlers that turn a `CompilationError` into the refusal `compileFailed`, a
   `KeyNotFound` into `notFound` and any other `Error` (`ProtectedSemanticsError`,
-  `BoundaryViolation`, `InvalidArgument`, …) into `refused` with the error's class name and text;
-  every primitive is atomic, so a refusal leaves the image as it was (D.2). *A save*
-  (`applyMethodSave:`, C.2): `Compiler compile: source in: C classified: cat` (the class or its
-  metaclass by `className` and `side`; `notFound` for an unknown class); `Checkpoint reach:
-  #packageManagerCompiled`; the staleness check against the manager's record; `includesSelector:`
-  for the kind; `C addSelector: selector withMethod: method`, which installs and publishes
-  `#methodAdded`/`#methodChanged`; the epoch read after the install; the record of the change; the
-  reply `CodeChangeResult kind:className:side:selector:category:epoch:warnings:` with the installed
-  method's category and `#()` as the warnings. *A removal* (`applyMethodRemoval:`): `notFound` when
-  the side does not define the selector, else `removeSelector:` (`#methodRemoved`), the epoch, the
-  record, the reply. *Packages* (C.6): the registry is a `Dictionary` in the behaviour from name to
+  `BoundaryViolation`, `InvalidArgument`, …) into `refused` with the error's class name as the
+  `reason` and its class and message as the text (`refusalFor:concerning:`); every primitive is
+  atomic, so a refusal leaves the image as it was (D.2). *A save* (`applyMethodSave:`, C.2):
+  `Compiler compile: source in: C classified: cat` (the class or its metaclass by `className` and
+  `side`; `notFound` for an unknown class); `Checkpoint reach: #packageManagerCompiled`; the
+  staleness check — `SystemChangeNotifier lastChangeEpochOf: className side: side selector:
+  selector` later than the save's `epoch` is `stale` with that epoch —; `includesSelector:` for the
+  kind; `C addSelector: selector withMethod: method`, which installs and publishes
+  `#methodAdded`/`#methodChanged` (a refusal of the install carries the selector as its property);
+  the epoch read after the install; the reply `CodeChangeResult
+  kind:className:side:selector:category:epoch:warnings:` with the installed method's category and
+  `#()` as the warnings. *A removal* (`applyMethodRemoval:`): `notFound` when the side does not
+  define the selector, else `removeSelector:` (`#methodRemoved`), the epoch, the reply. *Packages*
+  (C.6): the registry is a `Dictionary` in the behaviour from name to
   record, filled in the init turn by `bootPackageRecords` — `Smalltalk packages` when the image
   answers it (WS-B7.1's `Package` values), else one `PackageDefinition` per package name the classes
   answer (`ClassDescription >> package`); `applyPackageDefinition:` refuses a name already defined
@@ -3028,11 +3031,35 @@ before its final verification. What landed, and where:
   {`className`, `definition`, `comment`}, `ClassRemoval` {`className`}. The replies:
   `CodeChangeResult` {`kind` (the published `SystemChange` kind), `className`, `side`, `selector`,
   `category`, `epoch`, `warnings`; `isRefusal` false} and `CodeChangeRefusal` {`tag`, `text`,
-  `epoch` (for `stale`), `properties` (for WS-C8.2's classifier; nil); `tags`, `tag:text:`,
-  `tag:text:epoch:properties:`, `stale:epoch:`; `isRefusal` true}; the exception `CodeChangeRefused`
+  `reason` (the refusing exception's class name, a Symbol, or nil), `epoch` (for `stale`),
+  `properties` (what a `refused` concerns, a read-only Array of Symbols: the method's selector, or
+  WS-C8.2's header properties; nil); `tags`, `tag:text:`, `tag:text:reason:properties:`,
+  `tag:text:reason:epoch:properties:`, `stale:epoch:`; `isRefusal` true} — D.1's `refused { reason,
+  properties }` reads off it —; the exception `CodeChangeRefused`
   (an `Error` with `refusal`, `tag`, a typed escape schema carrying the refusal as a
   `#completedValue`). The method changes and the refusal are reference-free; the values holding a
   read-only Array cross boundaries as data without the mark (ADR-016 §2).
+- **`SystemChangeNotifier`** (C.2, C.7; ADR-017 J): its behaviour remembers, in `changed:`, the
+  epoch of each method change it publishes under `{ className. side. selector }`, and answers it as
+  the request `lastChangeOf:side:selector:` behind the façade `SystemChangeNotifier
+  lastChangeEpochOf: aClassName side: aSide selector: aSelector` (nil when the method never changed
+  or the service is not active). The request is answered after every change notified before it,
+  so it reflects every change announced before the question — the manager's and the direct
+  path's —; it is the manager's staleness check. The record grows with the methods changed in a
+  session; the saved image carries it empty.
+- **`ToolSession`** (WS-E8.1's seam, D.1, C.2): `save:id:` and `removeMethod:id:` are one
+  `PackageManager apply:` each — a `MethodSave` built from the request's class, side, source,
+  category (`categorySymbol:`) and epoch, a `MethodRemoval` from its selector —, the reply shapes and
+  error tags unchanged: the `CodeChangeResult` answers `{ selector, category, epoch, warnings }`
+  and `{ epoch }`, the `CodeChangeRefusal` maps onto D.1's tags in `reply:refusal:`
+  (`replyCompileFailed:text:` parses the compiler's position as before, `replyStale:epoch:` answers
+  the epoch of the method's last change, `refused` its `reason` and `properties`), and an `Error`
+  the request itself meets — `TransactionEffectError` inside a transaction — is `refused { reason,
+  properties }` through E8.1's `replyRefused:error:selector:`. The session's own staleness records
+  (`noteMethod:of:selector:epoch:`, `isStale:for:selector:`, `methodRecordOf:selector:`,
+  `methodKey:selector:`, `methodRecordsLimit`, the instance variables `methodsRead` and
+  `readOrder`) are removed with the check they served; `code.source` still answers the epoch the
+  page sends back. E8.1's eight editing tests pass unchanged under both executors.
 - **`WriteOnce`** (`corpus/Kernel-Shared/WriteOnce.class.st`; F.1, ADR-019 K.1): instance
   variables `cell` (a read-write `SharedReference` of one cell) and `rule` (a `SafeCallable` of no
   argument, or nil); the class variable `Unbound`, the private marker — `WriteOnce basicNew`, an
@@ -3067,9 +3094,13 @@ before its final verification. What landed, and where:
   in the form A.2 names (category *system primitives*, `^ self shouldNotImplement`); this slice's
   own copy was dropped at the merge and D7.1's kept untouched, with `StagedConformanceTest >>
   testBecomeRefusesBeforeEffect` asserting it.
-- **Tests** (`Kernel-Tests`, 31): `PackageManagerTest` (12) — `testTheManagerIsAnActorTheImageCarries`,
+- **Tests** (`Kernel-Tests`, 32): `SystemChangeNotifierTest >>
+  testRemembersTheEpochOfEachMethodsLastChange` (the notifier's record: an addition, a replacement
+  and a removal, per class, side and selector; nil for a method never changed); `PackageManagerTest`
+  (12) — `testTheManagerIsAnActorTheImageCarries`,
   `testASaveInstallsTheMethodAndPublishesTheChange`, `testAClassSideSaveCompilesInTheMetaclassScope`,
-  `testACompileFailureLeavesNothingChanged`, `testAStaleSaveIsRefusedAndTheMethodKept`,
+  `testACompileFailureLeavesNothingChanged`, `testAStaleSaveIsRefusedAndTheMethodKept` (after a
+  change through the manager and after one behind its back),
   `testAProtectedSelectorOfAValueClassIsRefused`, `testARemovalRemovesTheMethodAndPublishesTheChange`,
   `testARequestInsideATransactionIsRefusedBeforeEffect`,
   `testTwoProcessesCompoundChangesNeverInterleaveInTheManager` (the one-writer property: the
@@ -3095,23 +3126,30 @@ before its final verification. What landed, and where:
   `#sharedCacheFilling` between its read and its write while the second fills the same bucket),
   `testWritersNeverLeaveAnInconsistentBucket`, `testADeferredFillPublishesWithTheCommitAndAnAbortDropsIt`,
   `testARetriedAttemptPublishesItsFillOnce`.
-- **Documentation.** The class comments above; the package comments of `Kernel-Shared`, `System`
-  and `Kernel-Tests`; `corpus/README.md`'s three rows; `docs/architecture.md` §6 (the one-writer
-  path and the two facilities, one paragraph); dated notes in ADR-014, ADR-019, ADR-011 and ADR-017;
-  `CHANGELOG.md`; `docs/roadmap.md`. `docs/web-tools.md` names no manager yet and is unchanged (E8.1
-  writes the sentence when `code.save` switches). `crates/manytalk/tests/cli.rs` expects `actors: 4`
-  with the `'PackageManager' accepting, mailbox 1024 (wait), 1 region` line.
+- **Documentation.** The class comments above (and `ToolSession`'s, the editing paragraph and the
+  two methods'); the package comments of `Kernel-Shared`, `System` and `Kernel-Tests`;
+  `corpus/README.md`'s three rows; `docs/architecture.md` §6 (the one-writer path and the two
+  facilities, one paragraph); `docs/web-tools.md`'s shapes paragraph (the save and the removal
+  through the manager, `stale`'s epoch); dated notes in ADR-014, ADR-019, ADR-011, ADR-017 and
+  ADR-008 (the switch of E8.1's seam); `CHANGELOG.md`; `docs/roadmap.md`.
+  `crates/manytalk/tests/cli.rs` expects `actors: 4` with the `'PackageManager' accepting, mailbox
+  1024 (wait), 1 region` line.
 
 **Decided conservatively, where C.1, C.2, F.1 and F.2 left room (the departures):**
 
-1. *The staleness check records the manager's own changes.* No installation epoch per method
-   exists in the runtime, and comparing a save's epoch with the global epoch would refuse every
-   save after any unrelated change (two browser tabs, the tests' fixtures). The manager keeps a
-   `Dictionary` from `{ className. side. selector }` to the epoch of the last change it applied
-   there (saves and removals), and refuses as `stale` — with that epoch in the refusal — a save
-   whose `epoch` is older than the record; a save without an epoch is never stale. A change made
-   outside the manager (a direct `addSelector:withMethod:`) is not detected: C.2's "cheap optimistic
-   check, a stream default", stated in the class comment.
+1. *The staleness check asks `SystemChangeNotifier` for the method's last change.* No
+   installation epoch per method exists in the runtime, and comparing a save's epoch with the
+   global epoch would refuse every save after any unrelated change (two browser tabs, the tests'
+   fixtures). The notifier, which publishes every change record, remembers the epoch of each
+   method's last change and answers it as a request after every change notified before — so the
+   check covers every announced writer, the manager's changes and the direct path's alike (E8.1's
+   `testRefusesAStaleSave` installs behind the session's back); a save with an `epoch` older than
+   that is `stale`, the refusal carrying the change's epoch; a save without an epoch is never
+   stale. A method installed by a raw `<primitive: #behaviorInstallMethod>` declaration announces
+   nothing and is not seen (C.2's lint rule, departure 14). Adding state and a request to the
+   notifier is outside C.1's letter; it was the smallest way to make the manager's check exact (a
+   subscription of the manager would lag behind its own turn, and a per-method epoch would be a
+   runtime change).
 2. *The staleness check runs after the compile*: the selector is the compiled method's pattern,
    unknown before. Nothing is installed before the check, so the order is unobservable (C.2 lists
    the compile first too).
@@ -3168,6 +3206,12 @@ before its final verification. What landed, and where:
     method sources is `ClassSave`, the class-side twin of `MethodSave` (`kind` `#classSave`;
     `applyClassSave:` in the manager). C8.2 builds the `ClassDefinition` from a `ClassSave`'s
     `definition` through `ClassDefinitionReader`; D.1's `code.defineClass` maps onto `ClassSave`.
+17. *E8.1's seam is switched in this slice* (the coordinator's request, after E8.1 merged on the
+    direct path): `ToolSession >> save:id:` and `removeMethod:id:` call the manager, and the
+    session's per-method records go, since the staleness check moved into the manager's turn
+    (departure 1) — an edit of WS-E8's file beyond "one method each", recorded in ADR-008's note.
+    `CodeChangeRefusal` gained `reason` for D.1's `refused { reason, properties }`, and a refused
+    install or removal carries its selector as the property, as E8.1's replies did.
 
 **Verification** (on the tree merged with main 6b60462 — slices D7.1, H1.1 and B6.1 —, its
 release binaries; the runtime is unchanged by this slice). `scripts/check.sh` green (with D7.1's
@@ -3199,18 +3243,19 @@ executors; `SharedCacheTest >> testWritersNeverLeaveAnInconsistentBucket` was si
 (eight reader rounds instead of thirty) after a first run met the limit while `check.sh` and the
 fault-injection build loaded the machine. TX-COSTS-REST
 
-**For E8.1, B7.1, A11.1, C8.2 and D7:**
+**For E8.2, B7.1, A11.1, C8.2 and D7:**
 
-- *E8.1*: `code.save` → `PackageManager apply: (MethodSave className: name side: side source: text
-  category: category epoch: epochOrNil) ifRefused: [ :refusal | … ]`; the result's `selector`,
-  `category`, `epoch`, `warnings` are D.1's answer; the refusal's `tag` maps onto the error tags —
-  `compileFailed` (its `text` is `line:column: message`), `stale` (`epoch`), `refused` (`text`;
-  `properties` nil until C8.2), `notFound`, `unavailable`. `code.removeMethod` → `MethodRemoval
-  className:side:selector:`, the result's `epoch`. The change records `code.subscribe` receives are
-  the ones the direct path published (`#methodAdded`/`#methodChanged`/`#methodRemoved` with the
-  result's epoch). The staleness semantics are departure 1's: pass the epoch `code.source` answered.
-  E8.2's `code.definePackage`/`code.removePackage` → `PackageDefinition name:requires:comment:` /
-  `PackageRemoval name:`, the result's `className` the package's name.
+- *E8.2*: `code.save` and `code.removeMethod` already go through the manager (departure 17);
+  `reply:refusal:` maps any `CodeChangeRefusal` onto D.1's error tags (`compileFailed` from its
+  `line:column: message` text, `stale { epoch }`, `refused { reason, properties }`, `notFound`,
+  `unavailable`), so the new operations are one `apply:` each the same way: `code.definePackage` /
+  `code.removePackage` → `PackageDefinition name:requires:comment:` / `PackageRemoval name:` (the
+  result's `className` the package's name), `code.defineClass` → `ClassSave
+  package:definition:comment:newVersion:methods:`, `code.removeClass` → `ClassRemoval className:`
+  (both `unavailable` until C8.2). The staleness check is the manager's (departure 1); the session
+  keeps no per-method records any more, and `code.source`'s epoch is what a save sends back.
+- *E8 / WS-A*: the string-send GC defect E8.1 reported is untouched here; `serve.rs`'s ignored save
+  round trip now exercises the manager when it runs.
 - *B7.1*: `once X := [ … ]` desugars to `X := WriteOnce rule: [ … ]` in the class-side initialize,
   a read of `X` to `X value`, a store to `X value:`; a literal rule to `WriteOnce rule: [ literal ]`,
   no rule to `WriteOnce new`. `ClassSideStateTest`'s `once` legs can run; the facility is bound once

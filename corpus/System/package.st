@@ -16,6 +16,8 @@ MethodRemoval, PackageDefinition, PackageRemoval, and ClassSave, ClassUpdate and
 ClassRemoval, which WS-C8.2 applies — through PackageManager apply:, answered with a
 CodeChangeResult or refused with a CodeChangeRefusal (signalled as CodeChangeRefused); its turn is
 ADR-011's structured-op lock, it owns the package registry, and every change it applies is
-published to SystemChangeNotifier as the direct path publishes it. StagedConformance (WS-D7.1) is
+published to SystemChangeNotifier as the direct path publishes it; the notifier remembers each
+method's last change (lastChangeEpochOf:side:selector:), which is the manager's staleness check.
+The web browser's code.save and code.removeMethod are one apply: each. StagedConformance (WS-D7.1) is
 the image's copy of the staged-conformance statement."
 Package { #name : #System, #requires : [ #'Kernel-Exceptions' ], #globals : { #Smalltalk : #SystemDictionary, #Transcript : #TranscriptStream } }

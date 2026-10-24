@@ -162,8 +162,8 @@ PackageManagerTest >> testACompileFailureLeavesNothingChanged [
 
 { #category : #tests }
 PackageManagerTest >> testAStaleSaveIsRefusedAndTheMethodKept [
-	"ADR-021 C.2 (2): a save that names the epoch its requester read the method at is refused as stale when the manager changed that selector since; the refusal carries the epoch of that change, and the method is kept. A save without an epoch, or with the current one, goes through."
-	| first second third var refusal |
+	"ADR-021 C.2 (2): a save that names the epoch its requester read the method at is refused as stale when the method changed since — through the manager or behind its back, by a direct addSelector:withMethod: (SystemChangeNotifier's record of the method's last change) —; the refusal carries the epoch of that change, with which a second save overwrites, and the method is kept. A save without an epoch, or with the epoch of the method's last change, goes through; a change to another method is no staleness for this one."
+	| first second third fourth var refusal |
 	first := PackageManager apply: (self saveOf: 'probe ^ #first').
 	second := PackageManager apply: (MethodSave behavior: PackageManagerFixture source: 'probe ^ #second' category: #probing epoch: first epoch).
 	self assert: #methodChanged equals: second kind.
@@ -181,8 +181,16 @@ PackageManagerTest >> testAStaleSaveIsRefusedAndTheMethodKept [
 	refusal := PackageManager apply: (MethodSave behavior: PackageManagerFixture source: 'probe ^ #fourth' category: #probing epoch: third epoch) ifRefused: [ :each | each ].
 	self assert: #stale equals: refusal tag.
 	self deny: (PackageManagerFixture includesSelector: #probe).
-	PackageManager apply: (self saveOf: 'probe ^ #fourth').
-	self assert: #fourth equals: PackageManagerFixture new probe
+	fourth := PackageManager apply: (self saveOf: 'probe ^ #fourth').
+	self assert: #fourth equals: PackageManagerFixture new probe.
+	"A change behind the manager's back is staleness too."
+	PackageManagerFixture addSelector: #probe withMethod: (Compiler compile: 'probe ^ #direct' in: PackageManagerFixture classified: #probing).
+	refusal := PackageManager apply: (MethodSave behavior: PackageManagerFixture source: 'probe ^ #fifth' category: #probing epoch: fourth epoch) ifRefused: [ :each | each ].
+	self assert: #stale equals: refusal tag.
+	self assert: refusal epoch > fourth epoch.
+	self assert: #direct equals: PackageManagerFixture new probe.
+	self assert: #methodChanged equals: (PackageManager apply: (MethodSave behavior: PackageManagerFixture source: 'probe ^ #fifth' category: #probing epoch: refusal epoch)) kind.
+	self assert: #fifth equals: PackageManagerFixture new probe
 ]
 
 { #category : #tests }
@@ -192,6 +200,8 @@ PackageManagerTest >> testAProtectedSelectorOfAValueClassIsRefused [
 	changes := self changesDuring: [
 		refusal := PackageManager apply: (MethodSave behavior: PackageManagerValueFixture source: '= anObject ^ true' category: #comparing) ifRefused: [ :each | each ] ].
 	self assert: #refused equals: refusal tag.
+	self assert: #ProtectedSemanticsError equals: refusal reason.
+	self assert: #(#=) equals: refusal properties.
 	self assert: (refusal text includesSubstring: 'ProtectedSemanticsError').
 	self assert: changes isEmpty.
 	self deny: (PackageManagerValueFixture includesSelector: #=).
@@ -354,7 +364,7 @@ PackageManagerTest >> testClassChangesAreUnavailableUntilTheirSlice [
 { #category : #tests }
 PackageManagerTest >> testChangesResultsAndRefusalsAreValues [
 	"The CodeChange hierarchy, CodeChangeResult and CodeChangeRefusal are values that cross the manager's boundary as data (the method changes and the refusals reference-free, ADR-016 §2); their arguments are checked before anything is sent."
-	| save result refusal |
+	| save result refusal refused |
 	save := MethodSave behavior: PackageManagerFixture source: 'probe ^ 1' category: #probing epoch: 7.
 	self assert: save isValue.
 	self assert: (RuntimeDiagnostics isReferenceFree: save).
@@ -385,6 +395,11 @@ PackageManagerTest >> testChangesResultsAndRefusalsAreValues [
 	self assert: #stale equals: refusal tag.
 	self assert: 4 equals: refusal epoch.
 	self assert: refusal properties isNil.
+	self assert: refusal reason isNil.
+	refused := CodeChangeRefusal tag: #refused text: 'no' reason: #BoundaryViolation properties: #('probe').
+	self assert: #BoundaryViolation equals: refused reason.
+	self assert: #(#probe) equals: refused properties.
+	self assert: refused properties isReadOnly.
 	self assert: #(#compileFailed #stale #refused #unavailable #notFound) equals: CodeChangeRefusal tags.
 	self should: [ CodeChangeRefusal tag: #whatever text: 'x' ] raise: InvalidArgument.
 	self should: [ MethodSave className: #X side: #nowhere source: 'x' category: nil epoch: nil ] raise: InvalidArgument.

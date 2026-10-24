@@ -1,10 +1,12 @@
 "I am the system change notifier (ADR-014 §5; ADR-017 J): on my class side the façade and the sealed reference of the service actor, on my instance side its behaviour. The code-modification methods — Behavior >> addSelector:withMethod: and removeSelector:, ValueClass named:fields:..., SystemDictionary >> at:put: — hand me an immutable SystemChange after their primitive succeeded (notify:, a one-way #changed: message), and each of my turns offers it to my subscribers (ServiceSubscribers): actor references receive systemChanged: aSystemChange, SharedQueues receive the change while they have room — I never wait for a subscriber. Changes are offered in acceptance order (§15.3), so the changes one process makes arrive in the order it made them, with increasing epochs.
 
-subscribe: and unsubscribe: (an ActorReference or the SharedReference of a SharedQueue) are one-way messages, ordered with the subscriber's own modifications; flush is a request that answers — the number of changes published so far — once every message accepted before it has been handled, so a test notifies, flushes, and reads its queue. My class-side initialize spawns the service in the boot phase with a bounded mailbox that admits by waiting (Companion §3.2); nothing is notified before it exists (the early boot phase, a pre-boot image) or from its own turns. The image carries it idle (ADR-017 H). The web class browser of M7 is the first planned subscriber (ADR-014 §5)."
+subscribe: and unsubscribe: (an ActorReference or the SharedReference of a SharedQueue) are one-way messages, ordered with the subscriber's own modifications; flush is a request that answers — the number of changes published so far — once every message accepted before it has been handled, so a test notifies, flushes, and reads its queue. My class-side initialize spawns the service in the boot phase with a bounded mailbox that admits by waiting (Companion §3.2); nothing is notified before it exists (the early boot phase, a pre-boot image) or from its own turns. The image carries it idle (ADR-017 H). The web class browser of M7 is the first planned subscriber (ADR-014 §5).
+
+Since slice WS-C8.1 I also remember, for every method change I publish, the epoch of the method's last change under { className. side. selector }: lastChangeEpochOf:side:selector: is a request that answers it (or nil) once every change notified before it has been handled — so it reflects every change announced before the request, whoever made it, through PackageManager or the direct path. PackageManager's staleness check of a save is that question (ADR-021 C.2: the method changed since the epoch the requester read it at)."
 Class {
 	#name : #SystemChangeNotifier,
 	#superclass : #IdentityObject,
-	#instVars : [ 'subscribers', 'published' ],
+	#instVars : [ 'subscribers', 'published', 'methodChanges' ],
 	#classVars : [ 'Service' ],
 	#category : 'System'
 }
@@ -74,17 +76,40 @@ SystemChangeNotifier class >> flush [
 	^ (Service request: #flush) value
 ]
 
+{ #category : #querying }
+SystemChangeNotifier class >> lastChangeEpochOf: aClassName side: aSide selector: aSelector [
+	"The code-modification epoch of the last change the service published for the method
+	aSelector on the side aSide (#instance or #class) of the class aClassName names, or nil when
+	it published none — a request, answered once every change notified before it has been
+	handled, so it reflects every change announced before the question, whoever made it
+	(PackageManager's staleness check, ADR-021 C.2). nil while the service is not active."
+	self isActive ifFalse: [ ^ nil ].
+	^ (Service request: #lastChangeOf:side:selector: withArguments: (Array with: aClassName asSymbol with: aSide with: aSelector asSymbol)) value
+]
+
 { #category : #initialization }
 SystemChangeNotifier >> initialize [
 	subscribers := ServiceSubscribers sending: #systemChanged:.
-	published := 0
+	published := 0.
+	methodChanges := Dictionary new
 ]
 
 { #category : #notifying }
 SystemChangeNotifier >> changed: aSystemChange [
-	"A turn of the service: offer aSystemChange to every subscriber."
+	"A turn of the service: remember a method change's epoch under its method, then offer
+	aSystemChange to every subscriber."
 	published := published + 1.
+	aSystemChange isMethodChange ifTrue: [
+		methodChanges
+			at: { aSystemChange className. aSystemChange side. aSystemChange selector }
+			put: aSystemChange epoch ].
 	subscribers publish: aSystemChange
+]
+
+{ #category : #querying }
+SystemChangeNotifier >> lastChangeOf: aClassName side: aSide selector: aSelector [
+	"A request: the epoch of the last change published for the method, or nil."
+	^ methodChanges at: { aClassName. aSide. aSelector } ifAbsent: [ nil ]
 ]
 
 { #category : #notifying }
