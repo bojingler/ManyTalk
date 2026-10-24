@@ -1213,6 +1213,18 @@ be 0. The README is therefore the test's input: a quickstart that drifts fails t
 runs in `scripts/release-gate.sh` (J.1) and, in a mode that reuses the current checkout's `target/`
 (`--warm`), in round 3's rehearsals.
 
+*Amended at the merge of slice H1.1 (2026-10-24; its departure 12):* G.5 (3) does not hold as
+written. `cargo build --release` resolves the whole workspace graph, dev-dependencies included,
+before it builds anything, so a fresh `CARGO_HOME` under `CARGO_NET_OFFLINE=true` has no registry
+index to resolve `stateright` against and fails at resolution; nothing is downloaded or built for
+it, but the resolution needs the index. `scripts/quickstart-check.sh` (D7.2) therefore runs the
+block under one of two conditions H1.1 verified: the developer's `CARGO_HOME` read-only with
+`CARGO_NET_OFFLINE=true` and a fresh `CARGO_TARGET_DIR` — no download, no reuse of an earlier build;
+the recommended form, since it needs no network — or a fresh `CARGO_HOME` online, where cargo's only
+network activity is the sparse index's metadata (about 3.4 MB, no crate file). Moving the model
+check out of the workspace's dependency graph would make (3) hold literally; that is a later choice,
+not 0.1's. The README's build line says so.
+
 **G.6 CHANGELOG 0.1.0.** `## [0.1.0] - <date>` with the milestones M0 to M7 condensed under
 Added, Changed, Removed, Fixed and Specification (the existing `[Unreleased]` text, condensed by
 WS-H1, the milestone summaries kept, the slice-level detail left to the ADRs), a **Known limits**
@@ -2164,3 +2176,700 @@ marking under the window — rather than as a settled disagreement.
   #abstract` for the six helpers and the two value headers.
 - The four value homes noted for later stay identity for 0.1 (`HttpRequest`, `HttpResponse`,
   `HttpRequestHandler`, `Json`).
+
+## Implementation notes of slice D7.1 (WS-D7, round 1, 2026-10-23)
+
+Slice D7.1 (K "WS-D7", D7.1) on main 86f2c41, the merge of slice M7.0: the staged-conformance
+statement real in three places, the matrix's new rows, the documentation checks in
+`scripts/check.sh` and the release gate's frame. What landed, and where:
+
+- **The statement (A.2).** The section "The staged-conformance statement of ManyTalk 0.1" of
+  `docs/conformance.md`: A.2's table — every facility 0.1 leaves out, its rejection before effect as
+  the code performs it, the test, the milestone it is expected in —, the three things the statement
+  also says, the 11 rows of stages 7 to 9 by identifier ("The rows of stages 7 to 9") and the 10
+  withdrawn rows with the revision that withdrew them ("The withdrawn rows"). `README.md`'s pointer
+  is WS-H1's (two sentences sent through the slice's report); `docs/development.md` gained the rows
+  for `release-gate.sh`, `docs_check.py` and `check.sh`'s new steps and the repository map's line
+  for `Conformance-Statement`; `corpus/README.md` the package's row.
+- **`StagedConformance`** (`corpus/System/StagedConformance.class.st`): a value class with the
+  eleven fields A.2 lists — `version` `'0.1.0'`, `stages` `#(1 2 3 4 5 6)`, `levelZero` `#disabled`,
+  `replay` `#absent`, `become` `#refused`, `nativeIntegration` `#primitiveTable`, `describers`
+  `#notRun`, `persistedImages` `#quiescentOnly`, `parcels` `#absent`, `debugger` `#absent`,
+  `platforms` `#(#'macos-arm64')` — bound to the class variable `Current` in the class-side
+  `initialize` at boot and sealed with it (ADR-014; `manytalk inspect`: 20 of 29 class variables
+  sealed, one more than M7.0's 19 of 28); `StagedConformance current` answers it. The class comment
+  is the statement in the image's words.
+- **`Conformance-Statement`** (`corpus/Conformance-Statement/`): `StagedConformanceTest`, ten tests
+  carrying the rows `R-21.1-01` to `R-21.1-08` — `testTheImageCarriesTheStatement` and
+  `testLevelZeroHasNoEntryPoint` (01), `testReplayIsAbsent` (02), `testBecomeRefusesBeforeEffect`
+  (03), `testAnUnknownPrimitiveFallsIntoItsBody` and `testNoForeignFunctionSurfaceExists` (04),
+  `testADescribedFieldIsExportedThroughTheProjectionAndTheDescriberIsNeverSent` (05),
+  `testNoRunTimeImageSaveProtocolExists` (06), `testParcelsAreAbsent` (07) and
+  `testToolsReachNoOtherProcessContext` (08, over a `ToolSession` on a `RecordingConnection`) — with
+  the fixtures `StatementPrimitiveFixture` (an identity class into which the test installs, through
+  `Compiler compile:in:classified:` and `addSelector:withMethod:`, a method declaring the primitive
+  `#statementUnknownPrimitive`, which no table knows, sees it run its body and removes it),
+  `StatementDescribedReport` (an export projection over `source`, and `describeForExport` counting
+  its runs in a shared probe cell) and `StatementDescribedFailure` (an `Error` whose `#report` field
+  is `#described`). The package requires `SUnit`, `System`, `Kernel-Exceptions`, `Kernel-Shared`,
+  `Kernel-Concurrency`, `Web-Tools` and `Web-Assets`.
+- **`Object >> become:`** (`corpus/Kernel-Objects/Object.class.st`, category *system primitives*):
+  `^ self shouldNotImplement`, its comment citing §28.5 and the row — added here because WS-C8.1,
+  which owns `Object`'s comment and the method, had not merged; C8.1 keeps or adjusts it.
+- **The command line's refusals** (J.2): `crates/manytalk/tests/statement.rs` —
+  `level0_replay_and_record_have_no_option` (`--level0`, `--level-0`, `--replay` and `--record` are
+  usage errors with exit status 2 on `run`, `test`, `serve` and as global options, and no help text
+  offers them), `the_image_carries_the_statement_the_binary_prints` (the record's `version` equals
+  the version `manytalk --version` prints; `levelZero`, `stages`, `replay`, `isValue`) and
+  `every_primitive_the_image_uses_is_implemented` (every name `mt_boot::inspect_image` reports —
+  `manytalk inspect`'s `primitives used: 228` — is an implemented entry of the binary's registry,
+  `session::primitive_registry`'s three tables, not a placeholder; the two exception markers the
+  interpreter resolves itself excepted). `manytalk pack`'s refusal and the build's refusal to save
+  while a shared region is live stay in `cli.rs`, named in the rows' notes.
+- **The matrix.** `tools/spec_matrix.py` seeds the eight rows `R-21.1-01..08` (group
+  `staged-conformance`, sources §21.1, §32, §28.5, §30.3, §19.11, §29, §4.17, §31) at **stage 1**,
+  beside C8.0's `R-1-01` (F.7, group `object-model`, source §1, stage 1); `conformance_sync.py
+  --sync` linked the ten corpus tests; a run under both executors recorded the eight statement rows
+  `passing` (`conformance_results.py --require-mode reference,parallel`). The matrix has 307 rows:
+  285 `passing`, 1 `planned` (`R-1-01`, its second leg skipping until WS-A11.1), 11 `missing` (the
+  stage-7 to stage-9 rows), 10 `withdrawn`.
+  `docs/coverage.md` regenerated. `spec_matrix.py --check` gained `check_statement` (A.2's rule, in
+  `scripts/check.sh`): the statement's list of the rows of stages 7 to 9 names exactly the rows of
+  stage 7 or higher and none of them is `passing`, its list of the withdrawn rows exactly the
+  `withdrawn` rows, and its own rows exist and are named; `tools/tests/test_spec_matrix.py` covers
+  it, including the repository's own statement against its matrix.
+- **`tools/docs_check.py`** (H): every relative link in every `*.md` of the tree resolves — inline
+  links and images, reference definitions, angle-bracket and quoted forms, fragments and queries
+  dropped, URLs and links inside fenced code or code spans ignored, `.git`, `target`, `build`,
+  `.claude`, `plans` and their like skipped —; the allow-list `tools/docs_check_allow.txt` names the
+  links the owner owns whose targets are not in the tree yet, today `README.md`'s `docs/history.md`
+  (D37, question 11), reported as a known failure without failing the check and reported for removal
+  once it resolves. On the tree: 92 relative links in 77 files, 0 unresolved, 1 allowed failure.
+  `web/embed.py --check` already existed; both are steps of `scripts/check.sh` (J.2).
+  `tools/tests/test_docs_check.py` covers the forms, the skipped directories, the allow-list and the
+  repository.
+- **`scripts/release-gate.sh`** (J.1): the frame — `[--seeds N] [--out DIR] [--dry-run] [--no-build]
+  [--no-browser] [--with-benches]`, each step in its own process group under a wall-clock limit (the
+  stage-6 gate's limiter), its log `DIR/<step>-<name>.log`, wall time and peak resident size in the
+  summary, exit 1 when any step failed — with steps 0 (the binaries, a fresh image), 1 (the stage-6
+  gate with `--no-build` into `DIR/stage6`), 2 (the fixpoint; "not built yet" with a failure while
+  `manytalk help verify` offers no `--fixpoint`), 3 (`--filter Conformance-Statement` under both
+  executors, `spec_matrix.py --check`), 7 (`scripts/check.sh`), 8 (the version line against
+  `Cargo.toml`'s workspace version, `## [0.1.0]` in `CHANGELOG.md`) and 9 (`scripts/package.sh --out
+  DIR/package`, the archive unpacked and smoke-tested next to its executable; "not built yet" while
+  the script does not exist); steps 4, 5 and 6 are stubs that fail with "not built yet" until D7.2.
+  `--dry-run` lists the ten steps (fourteen lines: step 0 has three, step 3 three) with their
+  commands and limits and runs nothing. `tools/tests/test_release_gate.py` checks the script as
+  `test_stage6_gate.py` checks the stage-6 gate. `scripts/stage6-gate.sh`'s comments name the row
+  counts after M7's rows (286 of stages 1 to 6, 236 of stages 1 to 5).
+
+**Departures from A.2 and J.1, decided conservatively:**
+
+1. **`#exportDescriber` is refused, not kept as data.** A.2 says the header key is "read and kept as
+   data, never run", and ADR-016's amendment says the Tonel reader keeps it; the Tonel reader
+   (`mt-syntax`, `CLASS_KEYS`) refuses it as `unknown header key #exportDescriber`, so no class can
+   declare a describer — a rejection before any class exists, stronger than A.2's. The row's test
+   proves the substance: a field declared `#described` crosses a boundary as its class's projection
+   and the would-be describer is never sent (the probe counts its runs). The statement's table says
+   what the code does; the row is `passing`. When WS-B7.1's Tonel reader and WS-B6.1's
+   `ClassDefinitionReader` keep the key as data, the test gains the header leg (a fixture declaring
+   `#exportDescriber : #describeForExport`, exported through its projection).
+2. **The record's facts are stated, not computed.** The brief asked for the record "built as a
+   constant at boot from the image's own facts where they exist (`manytalk version`'s numbers)": no
+   primitive answers the binary's version, the image format, the bytecode or the layout version in
+   the image, and adding one is WS-A11's file (`system.rs`). The record states `'0.1.0'` and
+   `statement.rs` checks it against `manytalk --version` at test time; a mismatch fails the gate's
+   step 7.
+3. **The statement's rows are at stage 1**, not at a later stage: the reference language is §34.2's
+   reference core, Level 0 disabled from the first stage on, so every `--stage N` gate from 1 on
+   requires them (the stage-6 gate, step 1 of the release gate, among them); no plan file covers
+   stage 1, so M6's plan vocabulary is not widened for M7's rows.
+4. **`manytalk inspect` is unchanged.** A.2's "`manytalk inspect` reporting every primitive the
+   image uses as implemented": `inspect` reports the names it finds (`primitives used:`) and knows
+   no registry (`mt-boot` does not depend on `mt-interp`); the cross-check against the binary's
+   registry is `statement.rs`'s, over `mt_boot::inspect_image`'s report and
+   `session::primitive_registry`'s tables, rather than a new line of `inspect` in `cli.rs` (the
+   integrator's file).
+5. **`R-1-01` is C8.0's row.** Both slices seeded it — the brief asked D7.1 to add it with C8.0's
+   test linked, and C8.0 had not merged when D7.1 ingested (its row was `missing` with a note naming
+   C8.0). At the merge of C8.0 (main 270a85f, before this slice's final verification) C8.0's entry
+   was kept — `planned`, both legs of `Conformance-Execution.ObjectBranchesTest` linked, the second
+   (`classDefine` with `Object` as the superclass refused before effect) skipping until WS-A11.1
+   builds the primitive — and D7.1's duplicate seed and row were dropped. `conformance_results.py
+   --stage N` meets this one `planned` stage-1 row until A11.1 lands, which is what the stage-6
+   gate's two ingestion gates report inside the release gate.
+6. **The stage-6 gate writes the matrix only at 1000 seeds or more** inside the release gate; a
+   rehearsal with fewer seeds runs it with `--dry-run` (J.1 names no rule; a rehearsal must not
+   record rows over a handful of seeds).
+7. **`--dry-run` lists the steps and runs nothing** (the brief's definition), unlike the stage-6
+   gate's `--dry-run`, which runs and writes no matrix.
+8. **Step 9 assumes `scripts/package.sh --out DIR`** writing one `manytalk-*.tar.gz` into DIR, the
+   archive holding `manytalk`, `kernel.mtimage` and `corpus/` next to each other (G.1); WS-H1.1
+   decides the interface and D7.2 adjusts the step if it differs.
+9. **`Object >> become:`** was added by this slice in C8.1's form (the brief's instruction),
+   category *system primitives*.
+
+**The rows after the ingest:** `R-21.1-01` to `R-21.1-08` `passing` (stage 1; the tests above, the
+cargo tests in the notes); `R-1-01` `planned` (stage 1; C8.0's row, its first leg passing and its
+second skipping until WS-A11.1); the 11 rows of stages 7 to 9 `missing` as before; the 10 withdrawn
+rows unchanged. `spec_matrix.py --check`: 307 requirements
+consistent with the specification, the statement's two lists consistent with the matrix.
+
+**Verification** (base main 86f2c41 with the slice; release binaries): `scripts/check.sh` green with
+`docs_check.py` and `embed.py --check` in it. The whole suite is **1281 tests, 1237 passing and 44
+skipped** (`needs feature fault-injection`) under each executor — the base's 1271 (1227, 44) plus
+the ten tests of `StagedConformanceTest`, every outcome identical between the executors, test by
+test —; the fault-injection build passes all 1281 under each executor. `cargo test -p manytalk
+--test statement`: 3 passed (12.5 s, three image builds). `manytalk inspect` on the rebuilt image:
+runtime layout version 8, 446 classes (441), 4321 methods (4289), 449 globals (444), 228 primitives
+used (unchanged: the unknown primitive is compiled at run time, never a corpus method), 446 of 446
+class sides and 20 of 29 class variables sealed, 76 of 76 well-known classes, 3 idle actors.
+`python3 -B -m unittest discover -s tools/tests`: 146 tests (the base's 126 and the twenty of
+`test_docs_check.py`, `test_release_gate.py` and `test_spec_matrix.py`). The release gate's dry run
+lists the ten steps; its rehearsal is below.
+
+**After the merge of C8.0** (main 270a85f merged into the branch, 2026-10-24; release binaries
+rebuilt): the whole suite is **1285 tests, 1240 passing and 45 skipped** under each executor —
+main's 1275 (1230, 45) plus the ten statement tests, every outcome identical between the executors
+—; the fault-injection build passes 1284 with the one skip, `ObjectBranchesTest`'s second leg
+(WS-A11.1's). `manytalk verify` matches the corpus; `inspect`: 447 classes, 4326 methods, 450
+globals, 228 primitives used, 447 of 447 class sides and 20 of 29 class variables sealed, 76 of 76
+well-known classes. `cargo test -p manytalk --test statement`: 3 passed (10.6 s).
+`spec_matrix.py --check`: 307 requirements consistent, the statement's lists consistent;
+`conformance_sync.py --check`: matrix and corpus agree (286 of 307 rows linked); the tools' 146
+tests pass; `docs_check.py`: 92 links in 77 files, the one allowed failure. The final verification
+before the commit (2026-10-24, the machine loaded by another slice's GC-stress run, so no times are
+recorded): `scripts/check.sh` green once more; the suites again 1285 (1240, 45) under each executor
+with identical outcomes and 1284 with the one skip in the fault-injection build; `manytalk verify`
+matching; and, as J.3 asks of every slice, the statement's ten tests under `MANYTALK_GC_STRESS=7` in
+both executors and `MANYTALK_GC_STRESS=3` under the parallel executor, over 100 parallel seeds
+(`--parallel --seeds 1..100`) and in the fault-injection build under both executors, all passing.
+
+**The rehearsal of the release gate** (`scripts/release-gate.sh --seeds 1 --no-browser --no-build`,
+on a quiet machine with the measuring lock taken, the output under the session's scratch directory;
+base 86f2c41 with the slice, before the merge of C8.0): 551 s in all, exit status 1 as the frame
+intends until the slices land. Step 0 `image` passed (0 s, 94 MB); step 1 `stage6-gate` **failed**
+after 176 s (62.4 GB peak, the exit tests') at its two ingestion gates alone — `stage gate 5 FAILED:
+235 of 236 row(s) passing` and `stage gate 6 FAILED: 285 of 286`, the one row `R-1-01`, which this
+tree had `missing` and which the merge of C8.0 brings as `planned` (its second leg skips until
+WS-A11.1 builds `classDefine`), so the stage gates meet one unfinished stage-1 row until then —,
+every other step of the stage-6 gate green: reference 3 s, reference-fi 0 s, rust-rows 53 s (16.7
+GB), soak 1 s, soak-fi 1 s, soak-rust 25 s, exit-tests 27 s (62.4 GB), model-check 19 s (2.5 GB),
+interleavings 47 s, the plans, the sync, `mode gate passed` and `soak gate passed` at both gates;
+step 2 `fixpoint` not built yet; step 3 `statement-reference` passed (0 s, 30 MB),
+`statement-parallel` passed (0 s, 31 MB), `statement-matrix` passed (1 s); step 4 skipped
+(`--no-browser`); steps 5 and 6 not built yet; step 7 `check` passed (374 s, 66.8 GB peak — `cargo
+test --workspace`'s exit tests); step 8 `version` failed as J.1 intends (`version line matches 0.1.0
+with the three format versions`, `CHANGELOG.md has no ## [0.1.0] heading`); step 9 `package` not
+built yet. The post-merge run is recorded below.
+
+**The rehearsal after the merge of C8.0** (the same command, 2026-10-24, on a quiet machine with the
+measuring lock taken; main 270a85f merged, the release binaries unchanged by the merge, which
+brought no Rust source): 533 s in all, exit status 1 as before. Step 0 `image` passed (1 s, 95 MB;
+447 classes, 4326 methods); step 1 `stage6-gate` **failed** after 168 s (66.5 GB peak, the exit
+tests') at its two ingestion gates alone — `stage gate 5 FAILED: 235 of 236 row(s) passing` and
+`stage gate 6 FAILED: 285 of 286`, the one row `R-1-01`, now `planned`, its second leg the one skip
+the soak gates report ("1 skipped with a message") —, every other step of the stage-6 gate green:
+image 0 s, reference 3 s, reference-fi 0 s, rust-rows 47 s (16.8 GB), soak 1 s, soak-fi 1 s,
+soak-rust 24 s (16.7 GB), exit-tests 25 s (66.5 GB), model-check 20 s (2.5 GB), interleavings 47 s,
+the five plans, the sync, `mode gate passed` and `soak gate passed` at both gates; step 2 `fixpoint`
+not built yet; step 3 `statement-reference` passed (0 s, 30 MB; 10 tests), `statement-parallel`
+passed (0 s, 31 MB; 10 tests, 15 workers), `statement-matrix` passed (0 s; 307 requirements
+consistent); step 4 skipped (`--no-browser`); steps 5 and 6 not built yet; step 7 `check` passed
+(364 s, 66.9 GB; `docs_check`: 92 links in 77 files, the one allowed failure); step 8 `version`
+failed as J.1 intends (the version line matches, `CHANGELOG.md has no ## [0.1.0] heading`); step 9
+`package` not built yet. The two ingestion gates turn green when WS-A11.1's `classDefine` lets
+`R-1-01`'s second leg run; the stubs and the guards go as D7.2, B6.3 and H1.1 land.
+
+**For D7.2, E8, H1, C8.1 and the others:**
+
+- *D7.2*: steps 4, 5 and 6 replace the stubs `stub_step 4|5|6` (the browser legs are
+  `browser_flags`; `--with-benches` is read into `benches`); step 2 drops its `help verify` guard
+  when B6.3 has landed, step 9 its existence guard when H1.1 has; `test_release_gate.py` then
+  asserts the real commands; `docs_check_allow.txt`'s entry goes when `docs/history.md` is in the
+  tree; the F-34.3-186/187 legs as planned.
+- *E8*: `embed.py --check` is in `check.sh` as it exists (no flag was added); E8.3 and E8.4 complete
+  `testToolsReachNoOtherProcessContext`'s assertions (`inspect.*` over the session's own task,
+  another process's object `OwnershipError`; `server.cancelConnection` a server control) and keep
+  the row's note true; E8.4's `fileWrite` under `--sources-dir` is stated as a fact in the native
+  row.
+- *H1*: the README's two sentences (A.2) are in the report; `docs_check.py` allows the
+  `docs/history.md` link until the owner adds the file; `development.md`'s rows for `check.sh`,
+  `release-gate.sh` and `docs_check.py` and the repository map's `Conformance-Statement` line were
+  written by this slice; `package.sh`'s assumed interface is departure 8; the CHANGELOG's `##
+  [0.1.0]` heading fails step 8 until round 3, as J.1 intends.
+- *C8.0* (merged at 270a85f before this slice's final verification): `R-1-01`'s seed, row, tests
+  and note are C8.0's; D7.1's duplicate was dropped at the merge (departure 5).
+- *C8.1*: `Object >> become:` exists in the form A.2 names; keep it or adjust its comment;
+  `testParcelsAreAbsent` checks `PackageManager` understands no parcel-loading selector once the
+  class exists.
+- *B7.1, B6.1*: keeping `#exportDescriber` as data in the Tonel reader and `ClassDefinitionReader`
+  (ADR-016's amendment) lets D7 add the header leg to `R-21.1-05`'s test.
+- *A11*: a primitive answering the binary's version and format versions would let the record compute
+  `version` (departure 2); not needed for 0.1.
+
+## Implementation notes of slice H1.1 (the documents' plan, `scripts/package.sh`, the image lookup order, 2026-10-24)
+
+Slice WS-H1.1 (K "WS-H1"; G.1, G.2, G.4–G.6, H, J.1 step 9) on main 270a85f (slice C8.0 merged on
+M7.0), the round-1 slice of the documentation-and-release stream. What landed, and where:
+
+- **`scripts/package.sh [--out DIR] [--no-build]`** (G.1; J.1's step 9 as one command). The release
+  binary (`cargo build --release -p manytalk`); the version from `manytalk --version`, which names
+  the archive `manytalk-<version>-<os>-<arch>.tar.gz` — `manytalk-0.1.0-macos-arm64.tar.gz` here,
+  the suffix derived from `uname`; `python3 web/embed.py --check`, since the archive carries no
+  `web/` and a stale `WebAssets` would ship stale tools; a fresh image with sources (`manytalk build
+  corpus -o kernel.mtimage`); the contents staged under one directory of the archive's name —
+  `manytalk`, `kernel.mtimage`, `corpus/`, `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`,
+  `docs/`, the sources and documents taken as the checkout's **tracked files** (`git ls-files`), the
+  staged top level checked against exactly that list —; the tar.gz written without macOS metadata,
+  extended attributes or the packer's ownership (`--uid 0 --gid 0 --uname root --gname root`,
+  `COPYFILE_DISABLE`), its SHA-256 beside it (`<archive>.sha256`); then the smoke test in a scratch
+  directory under `--out`: unpack, `./manytalk --version` equal to the line above, `./manytalk run
+  --eval '3 + 4'` with no `--image`, `$MANYTALK_IMAGE` unset and no `build/` — from the unpacked
+  directory and from an unrelated working directory, with nothing written to standard error and no
+  `build/` created, which is what proves the image was found next to the executable —, `./manytalk
+  verify corpus kernel.mtimage`; every `manytalk` run under a wall-clock limit; the first failure
+  ends the script with status 1 and its reason; on success only the archive and its digest remain in
+  `--out` (default `build/release`), and the summary names the commit, a dirty working tree, the
+  size, the digest and the top-level listing. **Measured on this slice's tree**: 6 081 763 bytes
+  (5.8 MiB), 564 files — `manytalk` 4 933 664 bytes (the release binary, not stripped),
+  `kernel.mtimage` 7 683 960 bytes (442 classes, 4294 methods, with sources, built in 0.15 s),
+  `corpus/` 540 files, `docs/` 62 files, `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`; the
+  smoke test's three commands answered `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout
+  8)`, `7` (twice) and `ok: kernel.mtimage matches corpus`.
+- **`tools/tests/test_package.py`** (seven tests; `scripts/check.sh` runs it with the other tool
+  tests): the script parses, its `--help`, its steps in their order in the body; and the script
+  run end to end with `--no-build` over a stub repository — the script copied beside a
+  `target/release/manytalk` that is a shell script answering `--version`, `build`, `run` (7 only
+  when `kernel.mtimage` lies next to it, never with `--image` or `$MANYTALK_IMAGE` set) and
+  `verify`, a corpus, documents, `web/`, `target/`, `git init && git add -A`, and an untracked
+  `docs/history.md` draft written afterwards — asserting the archive's name, one top-level
+  directory holding exactly G.1's eight entries, nothing of `web/` or `target/`, no untracked
+  draft, no `.DS_Store` or AppleDouble file, every member owned by `root:root`, the binary
+  executable, the digest file's format, the smoke test's three answers in the output, the
+  dirty-tree warning; and the failures: `3 + 4` answered 8 (status 1, the message), an unreadable
+  version (status 1, nothing staged), a stale `WebAssets` (status 1), a missing release binary.
+- **The image and corpus lookup order** (G.1), `crates/manytalk/src/session.rs`: `ensure_image`
+  resolves `--image` (which must exist), then `$MANYTALK_IMAGE` (`IMAGE_ENV`; a value naming no
+  file is an error — `$MANYTALK_IMAGE names …, which does not exist` —, an empty value is as good
+  as none), then `build/kernel.mtimage` in the working directory (`DEFAULT_IMAGE`), then
+  `kernel.mtimage` next to the executable (`BUNDLED_IMAGE` in `executable_dir()`: the directory
+  of `std::env::current_exe`, canonicalised so that a symlink into `PATH` resolves to the
+  directory the binary lives in); when none exists the default image is built into the working
+  directory's `build/kernel.mtimage` from `corpus/` in the working directory, else from `corpus/`
+  next to the executable, and the note on standard error names the corpus used; with no corpus
+  either, the error names every place and `--image`. `run`, `test` and `serve` share the
+  function. `crates/manytalk/tests/lookup.rs` (two tests over scratch layouts, the binary copied
+  beside a freshly built image so that "next to the executable" never means `target/`): the four
+  places in their order — the executable's image found from an unrelated directory and from its
+  own, nothing built, `test --filter` sharing the lookup; a garbage `build/kernel.mtimage` in the
+  working directory opened (and failed on) before the executable's; the variable winning over
+  the working directory and a bad value refused; `--image` winning over all —, and the corpus
+  leg: a binary with `corpus/` beside it and no image anywhere builds `build/kernel.mtimage`
+  into the working directory and finds it on the second run, a working directory's own
+  `corpus/` taken before the executable's, and nothing anywhere reported with the way out.
+  Passing in debug (1.7 s) and release (0.5 s).
+- **`README.md`** (G.5; H's row in part). `## Quickstart` is one `sh` block of nine lines — `cargo
+  build --release`, `manytalk build`, `run --eval '3 + 4'`, the future, `inspect`, `verify`,
+  `test`, `test --parallel`, `serve` last — each line's expected effect in its trailing comment,
+  with a sentence saying the block is `scripts/quickstart-check.sh`'s input; the status table is
+  untouched (the integrator's). A new section `## The release archive` follows with its own `sh`
+  block (the digest check, `tar xzf`, `cd`, the quarantine line, `--version`, `run --eval '3 +
+  4'`, `verify`, `serve`), the **Gatekeeper note** (D37, question 15: the unsigned archive, the
+  quarantine attribute a browser's download carries, `xattr -dr com.apple.quarantine` after
+  checking the digest or System Settings › Privacy & Security "Open Anyway", and that `curl`,
+  `git` and a source build carry no quarantine), and the lookup order as the archive's user meets
+  it. The `docs/history.md` line is untouched (D37, question 11).
+- **`docs/development.md`**: the `package.sh` row; the lookup order in the `run` row, with the
+  `test` and `serve` rows pointing at it; the repository map's `corpus/`, `web/` and `scripts/`
+  lines (M7's packages named as "adds … as their slices merge", the release scripts); the
+  work-stream table's "Owns" column extended with K's M7 streams and files, and K's shared-file
+  rule for `cli.rs` after the table. **`CONTRIBUTING.md`**: a section "The release" (the gate,
+  the documents, `package.sh`, the tag in the private repository — D37, question 7). The two-root
+  sentence was C8.0's and stands. **`SECURITY.md`**: a section "The image, the archive and what
+  runs" (an image is code: the working directory's `build/kernel.mtimage` comes before the
+  executable's own, so `--image` or a trusted directory; replacing the archive's image or corpus
+  is the trust of replacing the binary; the unsigned archive and its digest), "Supported
+  versions" as a table — 0.1.x on `main`, the milestone states before 0.1 unsupported —, the
+  contact unchanged with D37's wording (private past 0.1, the address named when public).
+  **`CHANGELOG.md`** (one entry under Unreleased, Added), **`docs/roadmap.md`** (M7's progress
+  paragraph).
+- **Checked by hand, beyond the smoke test**: the unpacked archive serves the browser tools from
+  the embedded assets alone — `manytalk serve --port 0` with a pipe as standard input from the
+  unpacked directory, the page (with `<mt-browser>`), `/web/app.js`, `/web/mt-browser.js` and
+  `/web/style.css` answered 200 with the token, `/` 403 without it, a line `stop` ending the
+  server with status 0 — so G.1's contents are complete at run time and no asset outside the
+  image is needed (the brief's departure clause is not exercised).
+
+### The release documentation of 0.1 — the plan WS-H1.2 executes (H, read with D37)
+
+One row per row of H's table: what H1.2 changes, which slice's report feeds it (H1.2 waits for a
+report before writing about its facility, so that no document describes what is not built), and
+the gate (H's). Where H1.1 already did the work the row says so.
+
+| File | What changes for 0.1 | Fed by | Gate |
+|---|---|---|---|
+| `README.md` | the status table with M0–M7 done is the integrator's at the close (H1.2 leaves the M7 row); the staged-conformance pointer (A.2) — one sentence under the status table linking `docs/conformance.md`'s statement and naming `StagedConformance current`; the quickstart extended by two sentences **in the prose after the block, not as block lines** (G.5: every block line must run unattended on a fresh clone): `manytalk serve --open` (D37, question 9) and the browser's editing (E8.1's save, E8.2's class definition); the baseline pointer (E.3) to `crates/mt-conformance/benches/RESULTS.md`'s baseline section; the `docs/history.md` line stays verbatim, typo included (D37, question 11: the owner adds the document); "ManyTalk 0.1" is the archive section's name (done); nothing of `diag.workers`, `lifecycle.actors`, `inspect.elements` paging or `--cancel` (D37, question 6) | D7.1 (the statement), E8.1 (`--open`, the save), E8.2 (editing complete), P1.3 (the baseline), the owner (`docs/history.md`) | `scripts/quickstart-check.sh` (D7.2); `tools/docs_check.py` (D7.1 — fails on the `docs/history.md` link until the owner adds the file, as H accepts) |
+| `CHANGELOG.md` | G.6 — the structure below; drafted by H1.2 from `[Unreleased]`, finalised in round 3 by the integrator (K), the toolchain line added at the release build (G.3) | every slice's entry under `[Unreleased]` | the gate's step 8 (`## [0.1.0]`) |
+| `CONTRIBUTING.md` | the release process is written (H1.1); H1.2 adjusts step 1 to `release-gate.sh`'s final flags (D7.2) and adds `lint`'s comment checks (F.6) to "Gates" when the check exists | D7.2 (the gate), the slice that builds F.6's `missing-class-comment` check (J.2) | — |
+| `SECURITY.md` | one paragraph "Code modification through the tools": the editing half changes nothing about remote code execution (evaluation already grants everything); edits are ephemeral unless `--sources-dir <dir>` is given, the opt-in grant of writes into one directory (D37, question 9; E8.4's `fileWrite`, paths canonicalised under it as `--assets-dir`'s reads are); `--open`'s sentence in the "token is shown once" bullet — the URL, token included, is `/usr/bin/open`'s argument, visible to local `ps` for a moment, the terminal's trust domain (G.4) —; `inspect.*` and `diag.owner` among the diagnostics listed (E8.3: class, fields, hash, the numeric ID on request, never another process's objects — `OwnershipError`), `server.cancelConnection` as a server control (E8.4); no `diag.workers`/`lifecycle.actors` (question 6); "Supported versions" done; the contact unchanged (question 7) | E8.1 (`--open`, the save), E8.3 (the inspector), E8.4 (`--sources-dir`, `cancelConnection`) | — |
+| `docs/development.md` | the command rows every report sends: `verify --fixpoint [--package P] [--parallel]` (B6.2, B6.3), `scripts/release-gate.sh` (D7.1, D7.2), `scripts/quickstart-check.sh [--warm]`, `tools/docs_check.py`, `tools/baseline_check.py` (D7.2), the benches `sched_costs` and `gc_costs` (P1.1), `lint`'s comment checks, `serve --open` and `--sources-dir` (E8.1, E8.4), `inspect corpus`'s listing of forms (B7.1); `package.sh` and the lookup order done; the repository map's "M7 adds …" wording turned into plain entries as `Kernel-Compiler`, `Conformance-Statement`, `SharedCache` and `WriteOnce` land; the crates table: `mt-boot`'s `compile_method_into_image` and the assembly, `mt-interp`'s new primitive rows, `mt-net`'s `fileWrite`; the work-stream table done | every round-1 and round-2 report | — |
+| `docs/architecture.md` | §6 gains the in-image compiler (B: the mirrored pipeline, `MethodModel`, the fixpoint as the proof), the assembly (`compiledMethodAssemble` over the Rust verifier) and the one-writer path (C: `PackageManager`'s turn, the epoch, the change records); §8's phase 3 "reached as mechanism and fixpoint" with D37's question 14 stated (`manytalk build` keeps the Rust lowering); a §9 "The web tools and the code-modification path" (C, D: operations, events, the classifier, new versions, the inspector); the class-side forms and the declarations record's pairs (F.1, B7.1), layout version 8; the baseline pointer (P1.3); the ADR index's statuses are round 3's | B6.2/B6.3, B7.1, C8.1/C8.2, E8.1–E8.3, P1.3 | `RUSTDOCFLAGS=-D warnings cargo doc` for the crates; a review item for the prose |
+| `docs/roadmap.md` | M7's row done at the close (the integrator); each slice appends its progress paragraph (H1.1's is in); the decision table's M7 entries as the owner decides (D37 is there); decision queue items 11 (the editor: the textarea, D37 question 1) and 12 (the public repository: private past 0.1, question 7) marked decided — H1.2 | the owner's decisions | — |
+| `docs/conformance.md` | D7's file ("The staged-conformance statement of ManyTalk 0.1", "The release gate", the ambiguity lists of I); H1.2 only cross-links to it from the README and getting-started | D7.1, D7.2 | `tools/spec_matrix.py --check` |
+| `docs/web-tools.md` | E8's file (the editing browser, the inspector, the operations and events, `--sources-dir`, `--open`, the browser-check flags; "Planned for milestone M7" empty at the close); H1.2 cross-links and checks the pointer in the README's documentation list | E8.1–E8.4 | `tools/tests/test_browser_check.py` |
+| `docs/getting-started.md` | the opening sentence ("after first light") → 0.1; §1 names the archive as the second way in (a pointer to the README's section); §3 states the lookup order and `$MANYTALK_IMAGE` in one sentence; a section "Edit in the browser" — save, classify, new version, export; the textarea (question 1); the error-report viewer where a debugger would be (question 2); edits ephemeral unless `--sources-dir` (question 9) —; the class-side forms `local`, `dynamic`, `once`, each shown as standard Smalltalk first and the shortcut after (D6; B7.1, C8.2); the inspector (E8.3, no paging — question 6); §6's "editing arrives with milestone M7" rewritten; §10 "Not yet available" → a pointer to the statement | E8.1–E8.3, B7.1, C8.2, D7.1 | `quickstart-check.sh` for the commands it shares with the README |
+| `docs/glossary.md` | the terms H lists, each with its section: staged-conformance statement (A.2, §21.1), reference execution, bootstrap fixpoint (B.4, ADR-009 phase 3), one writer (`PackageManager`, C.1), edit classification (§28.6.1), new version (§28.6.2), retired class, retired descriptor (§1.10), the process-local, dynamic and write-once binding forms (F.1, §4.9.1), baseline (E.3, §34.4), the tag budget's horizon (E.4 h) | D7.1, B6.x, C8.1/C8.2, B7.1, P1.1, P1.3 | — |
+| `docs/programming-model/README.md` | C8's file (26 live examples executable, #20 Level 0's, 13/27/28 withdrawn); H1.2 checks its counts against the matrix | C8.x | — |
+| `docs/compatibility-plan.md` | C8's (F.5's rows); H1.2 cross-links only | C8.2 | — |
+| `corpus/README.md`, `corpus/PRIMITIVES.md` | the slices that add packages and primitives write their rows (B6.1 `Kernel-Compiler`, D7.1 `Conformance-Statement`, C8.1 `SharedCache` and `WriteOnce`, A11.1's primitives, the placeholder marks removed); H1.2 checks every package of `corpus/` against the README's table | the slices | `crates/mt-syntax/tests/corpus_syntax.rs` |
+| crate docs | every crate's `//!` naming its sections; `manytalk`'s `main.rs` table gains `verify --fixpoint`, `serve --open`, `--sources-dir`; `session.rs`'s rustdoc has the lookup order (done) | the slices | `cargo doc` warnings as errors |
+| corpus comments | every class and package commented (F.6): C8 writes them, `lint`'s check keeps them | C8.x | `manytalk lint` |
+| `spec/` | unchanged by this record; F-34.3-194's reference is the owner's revision (I) | — | — |
+| `docs/adr/README.md` | the statuses at the close — ADR-021 Accepted, ADR-006 "Accepted (its transaction design completed by ADR-019 and ADR-020)", ADR-014's D19 amendment accepted as built — are round 3's, the integrator's (K); H1.2 drafts the three lines in its report | the integrator | — |
+
+**The CHANGELOG 0.1.0 section (G.6), planned and not yet cut.** `## [Unreleased]` stays as a
+heading with nothing under it; below it `## [0.1.0] - <date>` opens with one line — ManyTalk 0.1,
+the first outcome, macOS on Apple Silicon, the toolchain of the release build (`rustc --version`,
+G.3) — and has these subsections:
+
+- *Added*: M0 to M7 condensed, one paragraph per milestone in the voice of the README's status
+  rows (what the milestone brought, its suite counts, its stage gate, its runtime layout version),
+  M7's paragraph by stream; the slice-level detail is not carried over — the ADRs' implementation
+  notes and the git history keep it.
+- *Changed*: what changed behaviour that an earlier state had — the Foundation revisions consumed
+  (D21 scoped results, D22 the cancelled producer, D26 no parallel sequential fold, D27 the
+  boundary-capture warnings, D30 default-bounded mailboxes, D31 the ledger walks, §18.1's rule for
+  warnings), the two roots of `Object` (C8.0), the layout versions 3 to 8 (images rebuild), the
+  image lookup order (H1.1).
+- *Removed*: `parallelFold:` (D26), examples 13, 27 and 28 withdrawn, the keyword-per-facet plan
+  selectors (ADR-013), and what 0.1 never shipped by decision (`diag.workers`,
+  `lifecycle.actors`, D37 question 6).
+- *Fixed*: the defects the slices named as such (the `serve` test race, the export recipient, the
+  quadratic footprint registration of E.4 (e), …).
+- *Specification*: the revisions proposed to the owner and consumed, F-34.3-194's pending
+  correction (I).
+- *Known limits*: the statement's table in one paragraph — Level 0, replay, public `become:`,
+  unrestricted native integration, describers, persisted non-quiescent images, parcels, a
+  debugger, other platforms, each refused before effect with its row `R-21.1-01` to `-08` —; the
+  tag budget's horizon (P1.1's number; the reissue in M8, question 10); browser edits ephemeral
+  unless `--sources-dir` (question 9); the three cuts to a 0.1.x (question 6); a new version of a
+  class with subclasses refused (question 12); `manytalk build` keeps the Rust lowering, the
+  in-image compiler proven by the fixpoint and used by the browser (question 14); the unsigned
+  archive (question 15); `SECURITY.md`'s known limits.
+
+**D37's consequences for the documents**, folded into the rows above: question 1 — the editor is
+a textarea (getting-started, web-tools); question 2 — an error-report viewer where a debugger
+would be, and no debugger in 0.1 (getting-started, the statement's "debugger" row); question 6 —
+no document describes `diag.workers`, `lifecycle.actors`, `inspect.elements` paging or the
+`--cancel` leg except as Known limits; question 7 — `SECURITY.md` keeps "report privately to the
+repository owner", `CONTRIBUTING.md`'s release ends with the tag and the archive in the private
+repository, no publication step; question 8 — `0.1.0`, "ManyTalk 0.1", no code name; question 9
+— `--open` and `--sources-dir` are mentioned when E8.1 and E8.4 land, not before; question 11 —
+the README's `docs/history.md` line stays as the owner wrote it; question 14 — the documents say
+`manytalk build` keeps the Rust lowering and the fixpoint proves the in-image compiler; question
+15 — the Gatekeeper note (written).
+
+**Decided conservatively, where G, H or the brief left room (the departures):**
+
+1. **One top-level directory.** G.1 lists the archive's contents flat; the archive wraps them in
+   `manytalk-0.1.0-macos-arm64/`, since a tar that unpacks eight entries into whatever directory
+   the user stands in is a nuisance; J.1 step 9's `./manytalk` runs inside that directory, which
+   the script's smoke test and the README's archive section both do.
+2. **`$MANYTALK_IMAGE` did not exist.** G.1 and the brief name it as part of today's lookup; no
+   code read it (the lookup was `--image`, then `build/kernel.mtimage`, built from `corpus/` when
+   missing). It is built now, with the rule that a value naming no file is an error. So the
+   "two-line change" is `ensure_image` rewritten — about forty lines — with three constants and
+   `executable_dir`; nothing else in `manytalk` changed, and `cli.rs` (the integrator's) is
+   untouched: its three help texts still say "default build/kernel.mtimage, built from corpus/
+   when it does not exist" (the sentence to replace is in the list below).
+3. **Tracked files only.** G.1 says `corpus/` and `docs/`; the script takes `git ls-files` of
+   those paths and of the four documents, so that an untracked file — the owner's `docs/history.md`
+   draft in the main checkout, a `.DS_Store`, a local note — never travels; the archive therefore
+   needs a git checkout, and a dirty tree is warned about, not refused (the gate packages a clean
+   checkout at the tag; a slice's verification run is allowed to be dirty).
+4. **"A clean release build"** is read as cargo's build of the checkout's sources — up to date, in
+   the ordinary `target/release` the gate's step 0 and `check.sh` use — not `cargo clean` first;
+   the commit and the tree's state are in the summary. `--no-build` (not in G.1) packages
+   `target/release/manytalk` as it is, for the gate after its step 0 and for the stub test.
+5. **`web/embed.py --check`** runs in the script although G.1 does not list it (J.2 puts it in
+   `check.sh`, D7.1): the archive's only copy of the browser tools is the image's, so a stale
+   `WebAssets` must fail the packaging, not surface in a browser.
+6. **The `.sha256` beside the archive** (not in G.1), in `shasum -a 256` format, so the tag can
+   carry both and the README's archive section can start with the digest check.
+7. **The quickstart's `test` line is the whole suite**, not a subset: 1275 tests take 2.7 s under
+   the reference executor and 3.4 s under the parallel one in release, far under G.5's 60 s per
+   line; `--coverage -o build/results.json` left the block (getting-started keeps it) so that the
+   line's effect is the suite's verdict alone. The future line stays beside `3 + 4`, `inspect`
+   stays; `100 factorial` went.
+8. **The archive's `manytalk` is not stripped** (4.9 MB with symbols): the smoke test runs the
+   binary the tests ran; stripping is a round-3 choice if size matters.
+9. **The plan lives in this record**, not in a `docs/` file H1.2 would delete after executing it.
+10. **`SECURITY.md`'s "Supported versions" says 0.1.x on `main` before 0.1.0 is cut**, worded as
+    "from which ManyTalk 0.1 is cut", since the brief asks for it now and `manytalk --version`
+    already answers 0.1.0.
+11. **The platform suffix is derived**, not fixed: `uname -s`/`uname -m` give `macos-arm64` here;
+    another host would name its archive truthfully, and the gate expects `macos-arm64`.
+12. **G.5's offline clean build does not hold as written** (a finding for WS-D7.2 and the
+    integrator, not a change this slice makes). G.5 (3) has the quickstart check run `cargo build
+    --release` with a fresh `CARGO_HOME` under `CARGO_NET_OFFLINE=true`, arguing that the runtime
+    has no dependencies and `stateright` — a dev-dependency of `mt-conformance` — is not built. It
+    is not built, but it is **resolved**: cargo resolves the whole workspace graph, dev-dependencies
+    included, before building anything, and with a fresh home there is no registry index to
+    resolve against — the first line fails with `no matching package named stateright found …
+    location searched: crates.io index` (measured on a fresh clone of this branch). Two conditions
+    do hold, and this slice verified the block under both: the developer's own `CARGO_HOME` with
+    `CARGO_NET_OFFLINE=true` and a cold `target/` (the cached index answers the resolution, nothing
+    is downloaded, the build takes 6.8 s on the owner's machine), and a fresh `CARGO_HOME` online —
+    what a clean machine does — where cargo's only network activity is `Updating crates.io index`
+    (3.4 MB of sparse-index metadata, no `.crate` file downloaded or built; 1m 06s, half of it one
+    stalled fetch attempt). The README's build line says so now ("no dependency is downloaded or
+    built; cargo reads the crates.io index once, for a test-only dependency"). D7.2's choices:
+    keep the developer's `CARGO_HOME` read-only with `CARGO_NET_OFFLINE=true` and a fresh
+    `CARGO_TARGET_DIR` (proves no download and no reuse of an earlier build — the recommendation,
+    since it needs no network and no change), or allow the network for the index with a fresh home
+    (the literal clean machine), or — the owner's — move the model check out of the workspace's
+    dependency graph (its own excluded crate with its own lockfile) so that the workspace has no
+    registry dependency at all and G.5 holds literally. G.5's text is the integrator's to amend.
+
+**Verification** (on 270a85f, `main` unmoved while the slice was built): `scripts/check.sh`
+green; both executors' suite counts unchanged against the base — **1275 SUnit tests, 1230 passing
+and 45 skipped under each executor** (2.7 s reference, 3.4 s parallel on 15 workers, the
+slice's release binary on a fresh image) —; the fault-injection build (`target/fi`) passing 1274
+with the one skip under each executor; `tests/lookup.rs` passing in debug and release;
+`test_package.py`'s seven tests; `scripts/package.sh --out <scratch>` producing the archive above
+and its smoke test passing; the README's quickstart block run line by line from a fresh clone of
+the branch in a scratch directory with a throw-away script (the build under a 10-minute limit, 60
+s per other line, `serve` started with `--port 0` and a pipe as standard input, the page fetched
+with the token and refused without it, stopped by a line `stop` with status 0): every line's
+status 0 under the two conditions of departure 12 — the build 6.8 s offline from the developer's
+cargo home on a cold `target/`, `manytalk build` 0.2 s, `test` 2.9 s, `test --parallel` 3.3 s,
+`serve` 0.3 s —, and the first line failing under G.5's fresh-home-offline condition as described
+there.
+
+**For WS-H1.2, WS-D7.2 and the integrator:**
+
+- *WS-D7.2 (`scripts/quickstart-check.sh`, G.5)*: the block to extract is the one fenced `sh`
+  block between `## Quickstart` and the next `## ` heading of `README.md` (the archive section's
+  block lives under `## The release archive` and is not the check's input); every line is one
+  command with a trailing `#` comment; the `serve` line is the last line and the only one whose
+  command word is `serve` — replace its interaction (start it with `--port 0` and a pipe, the
+  round trips, `stop`); `cargo build --release` builds every crate's library and binary and no
+  dev-dependency, but **resolves** `stateright`, so G.5's fresh `CARGO_HOME` cannot be offline
+  (departure 12: the developer's cargo home offline with a fresh `CARGO_TARGET_DIR`, or a fresh home
+  online); the `test` lines take seconds in release. *Step 9 of `release-gate.sh`*:
+  `scripts/package.sh --out DIR/package --no-build` after step 0 built `target/release` — the
+  smoke test is inside the script, so the gate need not repeat it; the gate records the archive's
+  size and digest from the summary. *`tools/docs_check.py`*: the README's `docs/history.md` link
+  has no target until the owner adds the file (D37, question 11; H accepts the failure until
+  then). *`tools/tests/test_package.py`* is the one file H1 added under `tools/tests/` (D7's
+  directory).
+- *The integrator (`cli.rs`)*: in `RUN_USAGE`, `TEST_USAGE` and `SERVE_USAGE` the sentence "Loads
+  the image (default build/kernel.mtimage, built from corpus/ when it does not exist)" becomes
+  "Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
+  directory, else kernel.mtimage next to the executable (the release archive's layout); built into
+  build/kernel.mtimage from corpus/ — in the working directory or next to the executable — when
+  none exists" (ADR-021 G.1, slice H1.1); the README's status table was not touched; `docs/
+  roadmap.md`'s M7 progress paragraphs are appended by every slice at the same place, so the
+  merges conflict there trivially; `.gitignore`'s `/build/` covers `package.sh`'s default `--out`.
+- *WS-H1.2*: the table above is the work list; write about a facility only after its slice's
+  report (E8.1's `--open` sentences for `SECURITY.md` and the README, E8.4's `--sources-dir`,
+  D7.1's statement pointer, P1.3's baseline pointer, B6.3's fixpoint); draft the CHANGELOG 0.1.0
+  section with the structure above and leave the date and toolchain line to round 3.
+- *WS-E8.1*: `SECURITY.md`'s "The token is shown once" bullet is where `--open`'s trust-domain
+  sentence (G.4) goes; send it in the report or write it in the merge, the file is H1's.
+- *WS-A11*: K pairs `session.rs`'s lookup with WS-A11; A11.1 touches `ensure_image` nowhere, so
+  nothing is owed; a later change to the lookup amends this section.
+
+## Implementation notes of slice B6.1 (the in-image compiler's front end, 2026-10-24)
+
+Slice WS-B6.1 (K "WS-B6"; B.1, B.6; the brief `plans/m7/ws-b6.1-brief.md`) on main 86f2c41, with
+main 270a85f (slice C8.0) and then main 66cce20 (slice D7.1) merged before the final verification.
+What landed, in `corpus/Kernel-Compiler` (44 classes, 542 methods) and
+`corpus/Kernel-Compiler-Tests` (6 classes, 101 methods, 74 tests):
+
+- **`Scanner`** (`mt_syntax::lexer`): the token classes `#identifier #keyword #binary #integer
+  #float #scaledDecimal #string #symbol #character #assign #caret #period #semicolon #colon
+  #leftParen #rightParen #leftBracket #rightBracket #leftBrace #rightBrace #literalArrayOpen
+  #byteArrayOpen #eof`, scanned over the UTF-8 bytes of the source (`asByteArray`), so that every
+  position is a Rust `Span` offset — 0-based, half-open, in bytes — and the line and column of a
+  position are counted on demand exactly as `Span::line_column` counts them (`Scanner
+  lineAndColumnOf:in:`). The scanner streams: `next` leaves the token's kind and span in its state
+  and the `Parser` allocates nothing per token; `Token` values exist for `tokensOf:` and the tests.
+  A lexical error is the token kind `#error` with the lexer's message, which the parser signals as a
+  `ParseError` when it reaches that token — the Rust parser's `peek: Result<Token, ParseError>`.
+  `NumberParts` mirrors `lexer::NumberParts` (text, sign, radix, digits, exponent, scale; `kind`,
+  `integerValue`, `floatValue`): a decimal float is converted exactly with Integers (mantissa ×
+  10^e, a 55-bit quotient with a sticky bit, one `asFloat` rounding, an exact power-of-two scale),
+  so the value equals Rust's `str::parse::<f64>` bit for bit — `ScannerTest >>
+  testDecimalFloatsAreCorrectlyRounded` checks it against the Floats the Rust compiler put into the
+  test's own literal frame —; a radix float reproduces `NumberParts::float_value`'s floating
+  accumulation operation by operation, `powi` included.
+- **`Parser`** (`mt_syntax::parser`): the grammar of the crate documentation, method by method, the
+  errors with the Rust parser's messages and spans; one token of lookahead as plain state. The tree:
+  `ProgramNode` (span), `MethodNode` (selector, arguments, pragmas, body, comments, **source** — the
+  source String is kept on the root so that `PolicyRules` and the back end can compute lines and
+  columns), `DoItNode`, `SequenceNode` (temporaries and statements, the node B.1 names where the
+  Rust AST keeps both lists on the enclosing node), `ReturnNode`, `AssignmentNode`, `SendNode`
+  (receiver, selector, arguments, kind `#unary #binary #keyword`), `CascadeNode` (its messages are
+  `SendNode`s without a receiver — no `MessageNode`), `BlockNode`, `LiteralNode` (kind, value,
+  text), `LiteralArrayNode` (elements as nodes; `literalValue` the read-only Array),
+  `BraceArrayNode`, `VariableNode` (name, a Symbol), `TemporaryNode` (form `#binding #initialised
+  #cell`, initialiser), `PragmaNode`. A parenthesised expression's span is widened to the
+  parentheses after the node exists (`Parser::set_span`), which decided the node representation.
+- **The node representation: identity objects**, built once and never changed (the reason in
+  `ProgramNode`'s comment): the tree never crosses a boundary — B.5's callbacks answer
+  `MethodModel`s —; a value's equality would compare the Arrays of children by identity (§1.4), so
+  structural equality would not hold and the tests compare rendered trees anyway (`printOn:` renders
+  the compact prefix form of the Rust parser's tests); and the span widening above is a mutation.
+  The back end reads the tree and keeps its analysis beside it, keyed by spans, as `mt_compiler`
+  does.
+- **`PolicyRules`**, with **`CompileError`**, **`ParseError`** and **`PolicyError`**
+  (`mt_compiler::error`, not in B.1's table): the seven rules of ADR-004 on the permissive grammar —
+  `#statementAfterReturn #returnInBraceArray #reservedWordSelector #cannotStoreIntoArgument
+  #cannotStoreIntoReservedWord #numberedPrimitive #superAsValue` — with `mt_compiler::codegen`'s
+  messages word for word, walked in the order the code generator meets them (pragmas, declarations,
+  initialisers, a sequence's returns before its statements, a send's selector before its receiver,
+  a binding block's arguments before its body). `CompileError` carries `kind` (`#syntax #policy`,
+  and `#undeclaredVariable #duplicateVariable #invalidPragma #limit #verifier` for B6.2), `problem`,
+  `start`, `end`, `line`, `column`; its `messageText` is `line:column: problem`, what `Compiler
+  compile:in:classified:` signals as a `CompilationError` today, so B6.3's `MethodCompiler`
+  translates one into the other without changing the text.
+- **The models as values** (`mt_bytecode::model`, field by field; the interface B6.2 builds
+  against): `MethodModel` (`selector`, `className` — `#Foo` or `#'Foo class'` —, `numArgs`,
+  `numTemps`, `maxStack`, `temps`, `literals`, `bytecodes` (a ByteArray), `primitive`, `pragmas`,
+  `sourceStart`, `sourceEnd`), `BlockModel` (`numArgs`, `numTemps`, `maxStack`, `temps`,
+  `literals`, `bytecodes`, `manifest`, `hasNonLocalReturn` (`contains_lexical_nlr`), `homeDepth`,
+  `sourceStart`, `sourceEnd`), `ManifestModel` (`entries` — read-only `{ name. kind. level.
+  index }` Arrays with kind `#immutableBinding #mutableCell #self`, sorted as
+  `CaptureManifest::entries` is, self last — and the `HomeDescriptor` flattened: `homeClassName`,
+  `homeSelector`, `homeDepth`, `hasNonLocalReturn`; `immutableBindings`, `mutableCells` and
+  `referencesSelf` answer the heap manifest's parts, the nested dependencies come from the block
+  literals and are not repeated), `TempDecl` (`name`, `kind` — the layout's `#argument #temporary
+  #binding`; B.2's "`#cell`" is the same slot kind under the TEMPS slot's own word), `PragmaModel`
+  (`selector`, `arguments` as values), and two the table does not name: **`PrimitiveModel`**
+  (`name`, `module`, `effect`, `errorVariable`; `PrimitiveDecl`) and **`BindingReference`**
+  (`className` or nil, `name`; `Literal::Global` and `Literal::ClassVariable` — a literal frame must
+  tell a binding reference from a Symbol). Every Array field is a read-only copy; construction is a
+  class-side factory over `basicNew`, one setter and `complete`; no `=` or `hash` of their own. The
+  **printer** (`MethodModel printOn:`) is `mt_bytecode::disassemble_method`'s format character for
+  character (`MethodModelTest` reproduces the Rust disassembler's two fixtures), decoding through
+  **`Bytecodes`** — the opcode table, operand layouts, `ext` prefix, special selectors and
+  `Instruction::decode` as `decode:at:`, added beyond B.1's table because the printer needs it now
+  and `CodeGenerator` and `BytecodeVerifier` need it next. Where the Rust disassembler prints a
+  numeric literal's source text (`16rFF`) the printer prints the value (`255`): a model carries
+  values, as a heap method does.
+- **`ClassDefinitionReader`** (`mt_syntax::tonel`'s header reader) into **`ClassDefinition`**
+  (`headerKind` `#class`/`#extension`, `name`, `superclassName`, `kind`, `type` normalised to the
+  corpus's spelling — `#bytes` reads as `#variableByte`, `#words` as `#variableWord` —,
+  `instanceVariables`, `classVariables` and `classInstanceVariables` as **`VariableDeclaration`**s
+  (`name`, `form`, `rule`), `category` (a String, as the header writes it), `comment`, `fields`,
+  `equalityKey`, `constraints` (field → constraint Associations), `domain`, `escapeSchema` (an
+  **`EscapeSchemaDefinition`**), `exportProjection` (an **`ExportProjectionDefinition`**), `extra`
+  (key → datum Associations; a dictionary datum is a read-only Array of Associations)), with the
+  Rust reader's checks and messages (the 27 header errors of `tonel.rs`'s test, the STON subset's),
+  the errors `ParseError`s at the dictionary's line and column. Two rules beyond the Rust reader, as
+  the brief asks: headers only — text after the dictionary but whitespace and comments is
+  "unexpected text after the class header (… B.6)", and a `Package` header is refused ("'Class' or
+  'Extension' expected") —, and the form markers of F.1 read ahead of WS-B7.1: `'local Cache := [
+  Dictionary new ]'`, `'dynamic Current := nil'`, `'once Default := [ self new ]'` give the form
+  Symbol and the rule's text (a plain name is `#constant`, `'var Armed'` is `#var`); a rule on `var`
+  or a constant is refused. The Rust reader today rejects any first word but `var`; B6.3 aligns the
+  two once B7.1's reader exists.
+- **Skeletons** with comments naming their slice: `ScopeAnalyser`, `BindingRules`,
+  `ManifestBuilder`, `BoundaryRules`, `CodeGenerator`, `BytecodeVerifier`, `MethodCompiler` (B6.2)
+  and `Recompiler` (B6.3); no methods.
+- **Documentation**: `docs/development.md` (the `corpus/Kernel-Compiler` row of the repository map,
+  one line, WS-H1's file), `docs/architecture.md` (§6, the in-image compiler's first paragraph),
+  `CHANGELOG.md`, `corpus/README.md` (two package rows, WS-C8's file), this section.
+
+**Departures from B.1's table and the brief, recorded:** the error classes, `Token`, `NumberParts`,
+`PrimitiveModel`, `BindingReference`, `Bytecodes`, `VariableDeclaration`, `EscapeSchemaDefinition`
+and `ExportProjectionDefinition` are classes the table does not name (above); `SequenceNode` holds
+what the Rust AST keeps on the enclosing node and cascade messages are receiver-less `SendNode`s;
+`TempDecl` uses the layout's `#temporary` where B.2 writes `#cell`; the printer prints literal
+values, not texts; a scaled-decimal literal has no value in the image (no `ScaledDecimal` class:
+`LiteralNode` keeps the text and `scale`, and the lowering refuses it as the Rust lowering does);
+the scanner's letters beyond ASCII are an approximation of `char::is_alphabetic` (Latin-1's letters
+and every code point from U+0100 on), which only touches sources the Rust compiler rejects (`→` as
+an identifier character is accepted in the image, refused by the Rust lexer; the no-break space is
+refused by both); `PolicyRules` names a stored parameter "argument" or "binding" by the inline forms
+without the loop-capture exclusion (`body_captures`), which changes that word only and is
+`CodeGenerator`'s; and **the whole-corpus parse test is sixteen tests**, `CorpusParseTest >>
+testParsesClassGroup1` to `16` over the image's classes sorted by name and cut into sixteen shares
+(`testGroupsPartitionEveryClass` checks the shares cover every class once), because one test over
+the whole corpus could not meet the brief's verification under collector stress (below), beside
+`testEveryClassHeaderReadsBack`, the headers leg of B.4 over every class. One file outside the
+stream's ownership changed: **`ToolSession >> definitionOf:`** (WS-E8) rendered `#instVars` for a
+value class beside `#fields`, a header `mt_syntax::tonel` and the in-image reader both refuse ("a
+value class declares `#fields`, not `#instVars`"); it renders `#instVars` for identity classes only
+now (one line; the integrator and WS-E8.1 should know).
+
+**Rust behaviour found undocumented, mirrored:** `#a:1` is one symbol (`scan_name` continues over
+digits after a colon); the unterminated-string error of a quoted symbol spans from the quote, not
+the hash; `3sqrt` is `3 sqrt` while `3s` is a scaled decimal; adjacent keyword parts and a trailing
+identifier inside `#( )` fuse into one symbol; `1e` and `1d` are an integer and an identifier;
+`is_literal_word` makes `x nil foo` a send chain the policy rejects; the lookahead's lexical error
+surfaces on the advance that reaches it. **Runtime points for B6.2 and C8.2:** `ClassDescription >>
+category` answers a **Symbol** (its comment says String; the header carries a String, so the headers
+test compares `asString`s); `Behavior >> instanceVariableNames` of a value class answers its fields;
+`manytalk run`'s step budget ends a doit after about five seconds, so a whole-corpus walk runs only
+under `manytalk test`; `String class >> with:with:` does not exist and `Array with:` stops at three
+arguments — brace arrays are the standard form —; the parallel executor does not overlap
+allocation-heavy tests (the sixteen groups take as long on fifteen workers as in sequence: every
+collection stops the world).
+
+**For B6.2** (what the front end fixes and the back end must know): the model factories and field
+order above (`MethodModel class >> selector:className:…sourceEnd:`, `BlockModel class >>
+numArgs:…sourceEnd:`, `ManifestModel class >> entries:homeClassName:homeSelector:homeDepth:
+hasNonLocalReturn:` with `entryNamed:kind:level:index:` and `selfEntry`, `TempDecl name:kind:`,
+`PragmaModel selector:arguments:`, `PrimitiveModel name:module:effect:errorVariable:`,
+`BindingReference global:` and `classVariable:of:`); `sourceStart`/`sourceEnd` are byte offsets
+into the method source as the Rust spans are, the pair the block's SOURCE slot takes; literal arrays
+in a literal frame are read-only Arrays (`LiteralArrayNode literalValue`); a scaled decimal is
+refused at code generation with the lowering's words ("unsupported literal"); `Bytecodes decode:at:`
+answers `{ mnemonic. a. b. next }` and `{ #error. message. nil. nil }`; `CompileError kind:problem:
+start:end:in:` computes the position from the source, `PolicyError rule:…` names the rule;
+`PolicyRules checkInlinedSend:` is `inline_form`'s predicate without the loop-capture exclusion —
+`CodeGenerator` implements the exclusion (`body_captures`, `binding_block`) and may reuse the
+predicate's shape; `BindingRules` reports the first binding violation in source order **after** code
+generation, as `check_bindings` does, so undeclared, duplicate and the policy errors come first;
+`MethodNode source` is the text the spans index; the parse of the whole corpus costs about 12 s in
+the suite under either executor (below), so the fixpoint's `parallelCollect:` (B.5) gains nothing
+from concurrency under the present collector — B6.3 should expect the sequential cost.
+
+**Verification** (on the merged tree, main 66cce20 with slices C8.0 and D7.1; the slice's own
+binaries): `scripts/check.sh` green (rustfmt, build, `cargo test --workspace` — `mt-boot`'s corpus
+build and `corpus_syntax.rs` among the test binaries —, clippy, rustdoc, `manytalk lint corpus` with
+0 findings over 4969 methods, the matrix, the tools' tests, `tools/docs_check.py` and `web/embed.py
+--check`). **1359 SUnit tests, 1314 passing and 45 skipped, under each executor** — main's 1285
+(1240, 45) plus exactly the 74 tests of `Kernel-Compiler-Tests` (`ScannerTest` 13, `ParserTest` 20,
+`PolicyRulesTest` 9, `MethodModelTest` 5, `ClassDefinitionReaderTest` 9, `CorpusParseTest` 18), all
+passing; the results files compared per test with the runs before each merge show no other outcome
+changed. The fault-injection build (`--features fault-injection`, `target/fi`) passes **1358 with
+the one skip of `ObjectBranchesTest` under each executor** — main's 1284 plus the 74 —, no other
+outcome changed. `manytalk inspect` on the rebuilt image: layout version 8, 497 classes (main's
+447), 4969 methods (4326), 500 globals (450), 228 primitives in use, 497 of 497 class sides and 20
+of 29 class variables sealed, 76 of 76 well-known classes, 3 idle actors; `manytalk verify` green.
+The headers of D7.1's `Conformance-Statement` (a `#delivery : #descriptive` schema with a
+`#described` field, an export projection) and `StagedConformance` (eleven fields, a class variable)
+read back through the headers test like every other; `#exportDescriber` — which A.2 says is read and
+kept as data, and which D7.1 found the Rust Tonel reader refusing as unknown (WS-B7.1 is asked to
+keep it) — lands in `ClassDefinition extra` as data in the image already, to be checked against the
+Rust reader once B7.1 lands. **The whole-corpus parse costs about 11 s** in release:
+`CorpusParseTest`'s eighteen tests (the sixteen groups, the partition check and the headers test)
+take 11.2 s under the reference executor and 10.6 s under the parallel one (the groups do not
+overlap, above; the readings were taken while other slices kept the machine 20–80 % busy), the
+headers test alone 0.3 s; per group of about 300 methods and 180 KB, scanning takes about 0.3 s,
+tree building 0.3 s and the policy walk 0.13 s — about 2.2 ms per method of 420 bytes —, so the
+suite grows by about 11 s under each executor (main's 1285 tests took about 2.8 s before D7.1; the
+merged tree's 1359 take 15–18 s). **Collector stress — a departure from the brief's verification,
+recorded:** under `MANYTALK_GC_STRESS=17` in a debug build with the parallel executor, one group of
+the sixteen (`testParsesClassGroup5`, about 300 methods) passes in **535 s** and the headers test in
+**323 s**, a collection costing about 31 ms there (measured: 1000 collections in 31 s) and a parsed
+method allocating some 150 objects; the brief's `--timeout 120` would need the corpus cut into about
+seventy tests, and a single test over the whole corpus about 2.5 hours, so the collector-stress leg
+was run as those two tests with `--timeout 600` and `--timeout 2400`, and the 56 unit tests of the
+five other classes with the brief's `--timeout 120` (all pass, 139 s together). The parse's
+correctness under a moving collector is what the leg proves, and the group and the headers test
+prove it.

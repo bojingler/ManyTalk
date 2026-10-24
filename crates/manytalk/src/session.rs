@@ -66,12 +66,33 @@ use mt_values::Values;
 use crate::host::{CliHost, HostSettings, NetPool, ReportSink};
 use crate::services::{BigIntegerAdapter, ValuesAdapter};
 
-/// The image `run` and `test` use when none is given; built from `corpus/` when it does not
-/// exist.
+/// The image `run`, `test` and `serve` use when none is given and the environment names none:
+/// `build/kernel.mtimage` in the working directory, where [`ensure_image`] also builds it from
+/// the corpus when no image is found anywhere (ADR-021 G.1).
 pub const DEFAULT_IMAGE: &str = "build/kernel.mtimage";
 
-/// The corpus the default image is built from.
+/// The environment variable that names the image when `--image` is absent (ADR-021 G.1,
+/// slice H1.1): consulted after `--image` and before the working directory; a value that names
+/// no file is an error, never silently skipped.
+pub const IMAGE_ENV: &str = "MANYTALK_IMAGE";
+
+/// The image's name beside the executable — the release archive's layout (ADR-021 G.1): the
+/// last place [`ensure_image`] looks, so `./manytalk run --eval '3 + 4'` works from the unpacked
+/// archive with no `--image` and no `build/`.
+pub const BUNDLED_IMAGE: &str = "kernel.mtimage";
+
+/// The corpus the default image is built from: `corpus/` in the working directory, then next
+/// to the executable (ADR-021 G.1; the archive carries `corpus/` beside `manytalk`).
 pub const DEFAULT_CORPUS: &str = "corpus";
+
+/// The directory of the running executable, canonicalised (a symlink into `PATH` resolves to
+/// the directory the binary really lives in, where the archive keeps `kernel.mtimage` and
+/// `corpus/`); `None` when the host cannot tell.
+pub fn executable_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let exe = exe.canonicalize().unwrap_or(exe);
+    exe.parent().map(Path::to_path_buf)
+}
 
 /// Interpreter steps one run may take before it is declared an endless loop.
 pub const STEP_BUDGET: u64 = 200_000_000;
@@ -286,26 +307,59 @@ impl From<Run> for Outcome {
     }
 }
 
-/// Resolves the image path: the given one (which must exist) or the default, built from the
-/// corpus when missing.
+/// Resolves the image path in the order ADR-021 G.1 fixes (slice H1.1): `--image` (which must
+/// exist), then `$MANYTALK_IMAGE` (which must exist), then [`DEFAULT_IMAGE`] in the working
+/// directory, then [`BUNDLED_IMAGE`] next to the executable — the archive's layout. When none is
+/// found, the default image is built into the working directory from the corpus, looked up the
+/// same way: `corpus/` in the working directory, then next to the executable.
 pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, String> {
-    let path = image.map_or_else(|| PathBuf::from(DEFAULT_IMAGE), Path::to_path_buf);
+    if let Some(path) = image {
+        return if path.is_file() {
+            Ok(path.to_path_buf())
+        } else {
+            Err(format!("{} does not exist", path.display()))
+        };
+    }
+    if let Some(value) = std::env::var_os(IMAGE_ENV).filter(|value| !value.is_empty()) {
+        let path = PathBuf::from(value);
+        return if path.is_file() {
+            Ok(path)
+        } else {
+            Err(format!(
+                "${IMAGE_ENV} names {}, which does not exist",
+                path.display()
+            ))
+        };
+    }
+    let path = PathBuf::from(DEFAULT_IMAGE);
     if path.is_file() {
         return Ok(path);
     }
-    if image.is_some() {
-        return Err(format!("{} does not exist", path.display()));
+    if let Some(bundled) = executable_dir().map(|dir| dir.join(BUNDLED_IMAGE))
+        && bundled.is_file()
+    {
+        return Ok(bundled);
     }
+    let corpus = [PathBuf::from(DEFAULT_CORPUS)]
+        .into_iter()
+        .chain(executable_dir().map(|dir| dir.join(DEFAULT_CORPUS)))
+        .find(|dir| dir.is_dir())
+        .ok_or_else(|| {
+            format!(
+                "no image: {} is not set, neither {} nor {} next to the executable exists, and no {}/ to build one from is in the working directory or next to the executable (give --image)",
+                IMAGE_ENV, DEFAULT_IMAGE, BUNDLED_IMAGE, DEFAULT_CORPUS
+            )
+        })?;
     eprintln!(
         "manytalk {command}: {} does not exist; building it from {}/",
         path.display(),
-        DEFAULT_CORPUS
+        corpus.display()
     );
     let options = BootOptions {
         primitive_effects: primitive_effects(),
         ..BootOptions::default()
     };
-    let plan = plan_corpus(Path::new(DEFAULT_CORPUS), &options).map_err(|e| e.to_string())?;
+    let plan = plan_corpus(&corpus, &options).map_err(|e| e.to_string())?;
     if !plan.is_ok() {
         for error in &plan.errors {
             eprintln!("{error}");
@@ -322,7 +376,7 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
     eprintln!(
         "manytalk {command}: built {} from {}/",
         path.display(),
-        DEFAULT_CORPUS
+        corpus.display()
     );
     Ok(path)
 }

@@ -136,7 +136,10 @@ pub const RUN_USAGE: &str = "\
 Usage: manytalk run --eval <expression> [--image <image>] [runtime options]
        manytalk run [--image <image>] [<image>]
 
-Loads the image (default build/kernel.mtimage, built from corpus/ when it does not exist),
+Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
+directory, else kernel.mtimage next to the executable (the release archive's layout; built
+into build/kernel.mtimage from corpus/ in the working directory or next to the executable
+when none exists, ADR-021 G.1),
 compiles <expression> as a doit on nil into the image, runs it in a fresh process under the
 reference executor and prints the result's printString. Without --eval the image's entry point
 runs (exit status 2 when it has none). An unhandled exception prints its report to standard
@@ -154,7 +157,10 @@ pub const TEST_USAGE: &str = "\
 Usage: manytalk test [--image <image>] [--filter <substring>] [--coverage -o <results.json>]
                      [--seed <n> | --seeds <a>..<b>] [--timeout <seconds>]
 
-Loads the image (default build/kernel.mtimage, built from corpus/ when it does not exist),
+Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
+directory, else kernel.mtimage next to the executable (the release archive's layout; built
+into build/kernel.mtimage from corpus/ in the working directory or next to the executable
+when none exists, ADR-021 G.1),
 enumerates every TestCase subclass of the image and runs each of its test* methods as
 `(Class selector: #sel) runCase` in a fresh process under the reference executor, once per
 seed. Prints one line per test (`Package.Class>>selector ... ok | FAIL: message | ERROR:
@@ -183,7 +189,10 @@ Options:
 pub const SERVE_USAGE: &str = "\
 Usage: manytalk serve [--image <image>] [--port <n>] [--assets-dir <dir>]
 
-Loads the image (default build/kernel.mtimage, built from corpus/ when it does not exist),
+Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
+directory, else kernel.mtimage next to the executable (the release archive's layout; built
+into build/kernel.mtimage from corpus/ in the working directory or next to the executable
+when none exists, ADR-021 G.1),
 starts the image's web server (WebTools, ADR-008) on 127.0.0.1 with a fresh session token,
 prints one line `serving http://127.0.0.1:<port>/?token=<token>` — the URL to open in a browser;
 the token is shown nowhere else — and serves the browser, workspace, transcript and processes tools

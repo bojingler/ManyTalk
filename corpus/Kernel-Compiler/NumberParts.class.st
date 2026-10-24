@@ -1,0 +1,350 @@
+"I am a numeric literal decomposed into its textual parts, the mirror of mt_syntax::lexer::NumberParts:
+the literal's text, whether it is negative (a leading - or a - after r), its radix (2 to 36, 10
+unless written with r), the integer digits, the digits after the point when there are any, the
+exponent when written (a power of the radix applied to the mantissa, 2r1.1e2 = 6.0, read after e, d
+or q) and the scale when an s suffix is present (its explicit digits, or the number of fraction
+digits when omitted: 1.5s2, 1.25s, 3s). end is the byte offset after the literal in the source the
+parts were scanned from.
+
+kind classifies the literal as NumberParts::kind does: #scaledDecimal when a scale is present,
+#float with a fraction or with a negative exponent that leaves a non-integral value (1e-3), and
+#integer otherwise — an integer mantissa with a negative exponent stays an Integer when its trailing
+zeros cover the exponent (100e-2 = 1), as in Pharo. integerValue is the exact Integer (a LargeInteger
+when it does not fit a SmallInteger; nil for a float or scaled decimal); floatValue the binary64 the
+Rust compiler gives the same text: in radix 10 the nearest double, computed exactly with Integers
+(what str::parse::<f64> answers), in another radix the digit-by-digit floating accumulation of
+NumberParts::float_value, reproduced operation by operation, powi included. The Scanner scans
+numbers through scanBytes:from:ifInvalid: with the lexer's errors ('digit expected', 'invalid radix
+'1' (2 to 36 allowed)', 'digit in base 16 expected after 'r'', 'exponent too large', 'scale too
+large'); parse: reads a whole text, as NumberParts::parse does, answering nil when the text is not
+exactly one literal. 3sqrt is 3 sqrt: an s followed by a letter is no scale. I am a value; the
+digit strings are Strings of ASCII digits and letters."
+Class {
+	#name : #NumberParts,
+	#superclass : #ValueObject,
+	#kind : #value,
+	#fields : [ #text, #negative, #radix, #integerDigits, #fractionDigits, #exponent, #scale, #end ],
+	#category : 'Kernel-Compiler'
+}
+
+{ #category : #'instance creation' }
+NumberParts class >> parse: aString [
+	"The parts of aString when it is exactly one numeric literal (an optional - then a digit), nil
+	otherwise (NumberParts::parse)."
+	| bytes parts |
+	bytes := aString asByteArray.
+	bytes isEmpty ifTrue: [ ^ nil ].
+	parts := self scanBytes: bytes from: 0 ifInvalid: [ :message :errorStart :errorEnd | ^ nil ].
+	^ parts end = bytes size ifTrue: [ parts ] ifFalse: [ nil ]
+]
+
+{ #category : #'instance creation' }
+NumberParts class >> scanBytes: aByteArray from: anOffset ifInvalid: aBlock [
+	"Scan the numeric literal that starts at the 0-based byte offset anOffset of aByteArray (an
+	optional - followed by a digit) as NumberParts::scan does, and answer the parts with the end
+	offset; on a malformed literal answer the value of aBlock with the lexer's message and the
+	error's start and end offsets."
+	| intStart var pos var negative var radix var integerDigits var fractionDigits var exponent var scale |
+	pos := anOffset.
+	negative := (self byte: pos of: aByteArray) = 45.
+	negative ifTrue: [ pos := pos + 1 ].
+	intStart := pos.
+	pos := self scanDigitsIn: aByteArray from: pos radix: 10.
+	pos = intStart ifTrue: [ ^ aBlock value: 'digit expected' value: anOffset value: pos ].
+	radix := 10.
+	integerDigits := aByteArray decodeUtf8From: intStart + 1 to: pos.
+	(self byte: pos of: aByteArray) = 114 ifTrue: [
+		| radixValue digitsStart |
+		radixValue := integerDigits asInteger.
+		(radixValue notNil and: [ radixValue between: 2 and: 36 ])
+			ifFalse: [ ^ aBlock value: 'invalid radix ''' , integerDigits , ''' (2 to 36 allowed)' value: anOffset value: pos + 1 ].
+		radix := radixValue.
+		pos := pos + 1.
+		(self byte: pos of: aByteArray) = 45 ifTrue: [ negative := negative not. pos := pos + 1 ].
+		digitsStart := pos.
+		pos := self scanDigitsIn: aByteArray from: digitsStart radix: radix.
+		pos = digitsStart ifTrue: [
+			^ aBlock value: 'digit in base ' , radix printString , ' expected after ''r''' value: anOffset value: pos ].
+		integerDigits := aByteArray decodeUtf8From: digitsStart + 1 to: pos ].
+	((self byte: pos of: aByteArray) = 46 and: [ self isDigitByte: (self byte: pos + 1 of: aByteArray) radix: radix ]) ifTrue: [
+		| fractionStart |
+		fractionStart := pos + 1.
+		pos := self scanDigitsIn: aByteArray from: fractionStart radix: radix.
+		fractionDigits := aByteArray decodeUtf8From: fractionStart + 1 to: pos ].
+	(self isExponentMarker: (self byte: pos of: aByteArray)) ifTrue: [
+		| exponentNegative digitsStart digitsEnd |
+		exponentNegative := (self byte: pos + 1 of: aByteArray) = 45.
+		digitsStart := exponentNegative ifTrue: [ pos + 2 ] ifFalse: [ pos + 1 ].
+		digitsEnd := self scanDigitsIn: aByteArray from: digitsStart radix: 10.
+		digitsEnd > digitsStart ifTrue: [
+			| magnitude |
+			magnitude := (aByteArray decodeUtf8From: digitsStart + 1 to: digitsEnd) asInteger.
+			magnitude > 2147483647 ifTrue: [ ^ aBlock value: 'exponent too large' value: anOffset value: digitsEnd ].
+			exponent := exponentNegative ifTrue: [ magnitude negated ] ifFalse: [ magnitude ].
+			pos := digitsEnd ] ].
+	(exponent isNil and: [ (self byte: pos of: aByteArray) = 115 ]) ifTrue: [
+		| digitsStart digitsEnd |
+		digitsStart := pos + 1.
+		digitsEnd := self scanDigitsIn: aByteArray from: digitsStart radix: 10.
+		digitsEnd > digitsStart
+			ifTrue: [
+				| explicit |
+				explicit := (aByteArray decodeUtf8From: digitsStart + 1 to: digitsEnd) asInteger.
+				explicit > 4294967295 ifTrue: [ ^ aBlock value: 'scale too large' value: anOffset value: digitsEnd ].
+				scale := explicit.
+				pos := digitsEnd ]
+			ifFalse: [
+				(Scanner isLetterAt: digitsStart inBytes: aByteArray) ifFalse: [
+					scale := fractionDigits isNil ifTrue: [ 0 ] ifFalse: [ fractionDigits size ].
+					pos := digitsStart ] ] ].
+	^ self basicNew
+		setText: (aByteArray decodeUtf8From: anOffset + 1 to: pos)
+			negative: negative
+			radix: radix
+			integerDigits: integerDigits
+			fractionDigits: fractionDigits
+			exponent: exponent
+			scale: scale
+			end: pos;
+		complete
+]
+
+{ #category : #scanning }
+NumberParts class >> byte: anOffset of: aByteArray [
+	"The byte at the 0-based offset, or -1 beyond the end."
+	^ anOffset < aByteArray size ifTrue: [ aByteArray at: anOffset + 1 ] ifFalse: [ -1 ]
+]
+
+{ #category : #scanning }
+NumberParts class >> digitValueOfByte: aByte [
+	"The value of the byte as a digit of a radix up to 36 — 0-9, then A-Z and a-z as 10 to 35 —
+	or nil (lexer::digit_value)."
+	(aByte between: 48 and: 57) ifTrue: [ ^ aByte - 48 ].
+	(aByte between: 65 and: 90) ifTrue: [ ^ aByte - 55 ].
+	(aByte between: 97 and: 122) ifTrue: [ ^ aByte - 87 ].
+	^ nil
+]
+
+{ #category : #scanning }
+NumberParts class >> isDigitByte: aByte radix: aRadix [
+	| value |
+	value := self digitValueOfByte: aByte.
+	^ value notNil and: [ value < aRadix ]
+]
+
+{ #category : #scanning }
+NumberParts class >> isExponentMarker: aByte [
+	"e, d or q introduce an exponent."
+	^ aByte = 101 or: [ aByte = 100 or: [ aByte = 113 ] ]
+]
+
+{ #category : #scanning }
+NumberParts class >> scanDigitsIn: aByteArray from: anOffset radix: aRadix [
+	"The offset after the run of digits of aRadix that starts at anOffset (lexer::scan_digits)."
+	| var pos |
+	pos := anOffset.
+	[ self isDigitByte: (self byte: pos of: aByteArray) radix: aRadix ] whileTrue: [ pos := pos + 1 ].
+	^ pos
+]
+
+{ #category : #'float conversion' }
+NumberParts class >> bitLengthOf: anInteger [
+	"The number of bits of a positive Integer."
+	| var bits var rest |
+	bits := 0.
+	rest := anInteger.
+	[ rest > 0 ] whileTrue: [
+		bits := bits + 1.
+		rest := rest bitShift: -1 ].
+	^ bits
+]
+
+{ #category : #'float conversion' }
+NumberParts class >> quotientFloatOf: aNumerator over: aDenominator [
+	"The binary64 nearest to aNumerator / aDenominator (two positive Integers), rounded to nearest
+	even: the quotient is taken with at least 55 bits, a non-zero remainder is kept as a sticky
+	bit below them, Integer >> asFloat rounds once, and the exact power of two scales the result."
+	| var shift var quotient numerator remainder |
+	aNumerator = 0 ifTrue: [ ^ 0.0 ].
+	shift := (55 + (self bitLengthOf: aDenominator) - (self bitLengthOf: aNumerator)) max: 0.
+	numerator := aNumerator bitShift: shift.
+	quotient := numerator // aDenominator.
+	remainder := numerator \\ aDenominator.
+	remainder = 0 ifFalse: [
+		quotient := (quotient bitShift: 1) bitOr: 1.
+		shift := shift + 1 ].
+	^ self scaleFloat: quotient asFloat downBy: shift
+]
+
+{ #category : #'float conversion' }
+NumberParts class >> scaleFloat: aFloat downBy: anExponent [
+	"aFloat / 2^anExponent, exactly: a division by a representable power of two never rounds while
+	the result is a normal number."
+	| var result var remaining |
+	result := aFloat.
+	remaining := anExponent.
+	[ remaining > 1000 ] whileTrue: [
+		result := result / (2 raisedTo: 1000) asFloat.
+		remaining := remaining - 1000 ].
+	^ result / (2 raisedTo: remaining) asFloat
+]
+
+{ #category : #'float conversion' }
+NumberParts class >> floatPower: aFloat to: anInteger [
+	"aFloat raised to the Integer anInteger by binary exponentiation in binary64 arithmetic, the
+	reciprocal taken last for a negative exponent — the operations of f64::powi (compiler-rt's
+	__powidf2), which NumberParts::float_value applies to a radix other than 10."
+	| var result var base var remaining |
+	result := 1.0.
+	base := aFloat.
+	remaining := anInteger abs.
+	[ (remaining bitAnd: 1) = 1 ifTrue: [ result := result * base ].
+	  remaining := remaining // 2.
+	  remaining = 0 ] whileFalse: [ base := base * base ].
+	^ anInteger < 0 ifTrue: [ 1.0 / result ] ifFalse: [ result ]
+]
+
+{ #category : #initialization }
+NumberParts >> setText: aString negative: aBoolean radix: aRadix integerDigits: anIntegerString fractionDigits: aFractionString exponent: anExponent scale: aScale end: anEnd [
+	text := aString.
+	negative := aBoolean.
+	radix := aRadix.
+	integerDigits := anIntegerString.
+	fractionDigits := aFractionString.
+	exponent := anExponent.
+	scale := aScale.
+	end := anEnd
+]
+
+{ #category : #accessing }
+NumberParts >> text [
+	"The complete literal text."
+	^ text
+]
+
+{ #category : #accessing }
+NumberParts >> isNegative [
+	^ negative
+]
+
+{ #category : #accessing }
+NumberParts >> radix [
+	^ radix
+]
+
+{ #category : #accessing }
+NumberParts >> integerDigits [
+	"The integer digits, a String in the radix."
+	^ integerDigits
+]
+
+{ #category : #accessing }
+NumberParts >> fractionDigits [
+	"The digits after the point, a String, or nil."
+	^ fractionDigits
+]
+
+{ #category : #accessing }
+NumberParts >> exponent [
+	"The exponent as written, an Integer, or nil."
+	^ exponent
+]
+
+{ #category : #accessing }
+NumberParts >> scale [
+	"The scale of a scaled decimal, or nil."
+	^ scale
+]
+
+{ #category : #accessing }
+NumberParts >> end [
+	"The byte offset after the literal in the bytes it was scanned from."
+	^ end
+]
+
+{ #category : #classifying }
+NumberParts >> kind [
+	"#integer, #float or #scaledDecimal (NumberParts::kind)."
+	scale notNil ifTrue: [ ^ #scaledDecimal ].
+	fractionDigits notNil ifTrue: [ ^ #float ].
+	(exponent notNil and: [ exponent < 0 ]) ifTrue: [
+		^ self trailingZeros >= exponent negated ifTrue: [ #integer ] ifFalse: [ #float ] ].
+	^ #integer
+]
+
+{ #category : #classifying }
+NumberParts >> trailingZeros [
+	"The number of trailing zero digits of the integer digits."
+	| var count var index |
+	count := 0.
+	index := integerDigits size.
+	[ index > 0 and: [ (integerDigits at: index) = $0 ] ] whileTrue: [
+		count := count + 1.
+		index := index - 1 ].
+	^ count
+]
+
+{ #category : #converting }
+NumberParts >> digitsValue [
+	"The integer digits as an Integer of the radix."
+	^ integerDigits inject: 0 into: [ :accumulator :each | accumulator * radix + each digitValue ]
+]
+
+{ #category : #converting }
+NumberParts >> integerValue [
+	"The exact Integer the literal denotes, or nil when it is not an integer."
+	| digits scaled |
+	self kind == #integer ifFalse: [ ^ nil ].
+	digits := self digitsValue.
+	scaled := exponent isNil
+		ifTrue: [ digits ]
+		ifFalse: [
+			exponent > 0
+				ifTrue: [ digits * (radix raisedTo: exponent) ]
+				ifFalse: [ digits // (radix raisedTo: exponent negated) ] ].
+	^ negative ifTrue: [ scaled negated ] ifFalse: [ scaled ]
+]
+
+{ #category : #converting }
+NumberParts >> floatValue [
+	"The binary64 the Rust compiler gives the literal: the nearest double in radix 10, the
+	digit-by-digit accumulation of NumberParts::float_value in another radix."
+	^ radix = 10 ifTrue: [ self decimalFloatValue ] ifFalse: [ self radixFloatValue ]
+]
+
+{ #category : #converting }
+NumberParts >> decimalFloatValue [
+	"mantissa × 10^e rounded once to nearest even: an Integer converted with asFloat when e is not
+	negative, otherwise the exactly rounded quotient over the power of ten."
+	| fraction mantissa e magnitude |
+	fraction := fractionDigits isNil ifTrue: [ '' ] ifFalse: [ fractionDigits ].
+	mantissa := (integerDigits , fraction) inject: 0 into: [ :accumulator :each | accumulator * 10 + each digitValue ].
+	e := (exponent isNil ifTrue: [ 0 ] ifFalse: [ exponent ]) - fraction size.
+	magnitude := e >= 0
+		ifTrue: [ (mantissa * (10 raisedTo: e)) asFloat ]
+		ifFalse: [ self class quotientFloatOf: mantissa over: (10 raisedTo: e negated) ].
+	^ negative ifTrue: [ magnitude negated ] ifFalse: [ magnitude ]
+]
+
+{ #category : #converting }
+NumberParts >> radixFloatValue [
+	"The floating accumulation of NumberParts::float_value for a radix other than 10, operation by
+	operation: value * radix + digit per integer digit, place / radix and value + place * digit per
+	fraction digit, then the powi of the radix."
+	| radixFloat var value var place |
+	radixFloat := radix asFloat.
+	value := 0.0.
+	integerDigits do: [ :each | value := value * radixFloat + each digitValue asFloat ].
+	place := 1.0.
+	fractionDigits isNil ifFalse: [
+		fractionDigits do: [ :each |
+			place := place / radixFloat.
+			value := value + (place * each digitValue asFloat) ] ].
+	value := value * (self class floatPower: radixFloat to: (exponent isNil ifTrue: [ 0 ] ifFalse: [ exponent ])).
+	^ negative ifTrue: [ value negated ] ifFalse: [ value ]
+]
+
+{ #category : #printing }
+NumberParts >> printOn: aStream [
+	aStream nextPutAll: 'NumberParts('; nextPutAll: text; nextPut: $)
+]

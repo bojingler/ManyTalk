@@ -8,6 +8,78 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-B6.1 (2026-10-24), the in-image compiler's front end (ADR-021 B.1, B.6, K): the package
+  `Kernel-Compiler`, mirroring `mt-syntax`, `mt-compiler`'s policy and `mt-bytecode`'s model class
+  by class — `Scanner` (the lexer's token classes over the UTF-8 bytes of the source, `NumberParts`
+  converting a decimal literal to the binary64 the Rust parser gives it, `Token`), `Parser` (the
+  permissive grammar of ADR-004 into the `ProgramNode` tree: `MethodNode`, `DoItNode`,
+  `SequenceNode`, `ReturnNode`, `AssignmentNode`, `SendNode`, `CascadeNode`, `BlockNode`,
+  `LiteralNode`, `LiteralArrayNode`, `BraceArrayNode`, `VariableNode`, `TemporaryNode` with its
+  ADR-012 form, `PragmaNode`; identity objects with Rust-style byte spans, built once and only
+  read), `PolicyRules` with `CompileError`, `ParseError` and `PolicyError` (the seven rules of
+  ADR-004 the parser does not enforce, each with `mt-compiler`'s message, rule and span), the
+  models of the back end's interface as values (`MethodModel`, `BlockModel`, `ManifestModel`,
+  `TempDecl`, `PragmaModel`, `PrimitiveModel`, `BindingReference`, naming classes and bindings;
+  the model's own printer in the Rust disassembler's format over the opcode table `Bytecodes`) and
+  `ClassDefinitionReader` (a Tonel class header — never a file, B.6 — into a `ClassDefinition`
+  value with `VariableDeclaration`, `EscapeSchemaDefinition`, `ExportProjectionDefinition`, the
+  unknown keys kept as data; the form markers `local`, `dynamic` and `once` of F.1 read ahead of
+  WS-B7.1); the back end's classes (`ScopeAnalyser`, `BindingRules`, `ManifestBuilder`,
+  `BoundaryRules`, `CodeGenerator`, `BytecodeVerifier`, `MethodCompiler`, `Recompiler`) as
+  commented skeletons for B6.2 and B6.3. `Kernel-Compiler-Tests` mirrors the Rust tests
+  (`ScannerTest`, `ParserTest`, `PolicyRulesTest`, `MethodModelTest`, `ClassDefinitionReaderTest`)
+  and adds `CorpusParseTest`: every method of every class in the image parses and passes the policy
+  (in sixteen class groups) and every header `ToolSession definitionOf:` renders reads back into a
+  matching `ClassDefinition`. `ToolSession >> definitionOf:` no longer renders `#instVars` for a
+  value class (whose header declares `#fields`; the Rust reader refuses both).
+
+- Slice WS-H1.1 (2026-10-24), the release's first leg (ADR-021 G.1, G.5, H, J.1 step 9):
+  `scripts/package.sh [--out DIR] [--no-build]` builds the release binary, reads the version from
+  `manytalk --version`, builds a fresh image with sources and packs
+  `manytalk-0.1.0-macos-arm64.tar.gz` — `manytalk`, `kernel.mtimage`, `corpus/`, `README.md`,
+  `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/` under one directory, the checkout's tracked
+  files and nothing else, without macOS metadata or the packer's ownership, its SHA-256 beside
+  it — and smoke-tests it in a scratch directory (unpack, `./manytalk --version`, `./manytalk run
+  --eval '3 + 4'` with the image found next to the executable, `./manytalk verify corpus
+  kernel.mtimage`), with `tools/tests/test_package.py` over a stub repository; the image lookup
+  order of G.1 in `manytalk run`, `test` and `serve`: `--image`, then **`$MANYTALK_IMAGE`** (new; a
+  value naming no file is an error), then `build/kernel.mtimage` in the working directory, then
+  **`kernel.mtimage` next to the executable** (new; the archive's layout), the default image built
+  from `corpus/` in the working directory or next to the executable when none exists
+  (`crates/manytalk/tests/lookup.rs`); the README's `## Quickstart` as one `sh` block the
+  quickstart check of G.5 extracts and runs line by line, with each line's expected effect beside
+  it, and a section for the archive's user with the Gatekeeper note (D37, question 15);
+  `CONTRIBUTING.md`'s release process (the gate, the documents, `package.sh`, the tag);
+  `SECURITY.md`'s "Supported versions: 0.1.x on `main`" and the trust statement of the lookup
+  order; `docs/development.md`'s `package.sh` row, lookup order, M7 stream ownership and
+  repository-map entries; the plan of every release document for H1.2 in ADR-021's
+  "Implementation notes of slice H1.1".
+- WS-D7, round 1 (WS-D7.1, 2026-10-23): the staged-conformance statement of ManyTalk 0.1 (ADR-021
+  A.2) made real — the section "The staged-conformance statement of ManyTalk 0.1" in
+  `docs/conformance.md` (the table of what 0.1 leaves out with each rejection before effect and its
+  test, the three things it also says, the 11 rows of stages 7 to 9 and the 10 withdrawn rows by
+  identifier), the image's own copy `StagedConformance current` (`System`, a value built at boot: `{
+  version. stages. levelZero. replay. become. nativeIntegration. describers. persistedImages.
+  parcels. debugger. platforms }`), and the package `Conformance-Statement` whose
+  `StagedConformanceTest` proves each refusal under both executors (ten tests) with the cargo tests
+  of `crates/manytalk/tests/statement.rs` for the command line (no `--level0`, `--replay` or
+  `--record`; the record against `manytalk --version`; every primitive the image uses implemented);
+  `Object >> become:` refusing with `shouldNotImplement` (§28.5, in WS-C8.1's form); the matrix's
+  hand-selected stage-1 rows `R-21.1-01` to `R-21.1-08` (all `passing`, beside WS-C8.0's `R-1-01`)
+  seeded by `tools/spec_matrix.py`, whose `--check` now compares the statement's two lists with the
+  matrix (the rows of stage 7 or higher exactly and none `passing`, the withdrawn rows exactly, the
+  statement's rows present); `tools/docs_check.py` (every relative link in `*.md` resolves, with the
+  allow-list `tools/docs_check_allow.txt` for the owner's `docs/history.md` link, D37 question 11)
+  and `web/embed.py --check` in `scripts/check.sh` (J.2); and `scripts/release-gate.sh`, the release
+  gate's frame of ADR-021 J.1 — `[--seeds N] [--out DIR] [--dry-run] [--no-build] [--no-browser]
+  [--with-benches]`, ten steps each in its own process group under a wall-clock limit with its log,
+  wall time and peak resident size, exit 1 when any failed — with steps 0 (the binaries and a fresh
+  image), 1 (the stage-6 gate), 2 (the fixpoint, "not built yet" until WS-B6.3), 3 (the statement
+  under both executors and `spec_matrix.py --check`), 7 (`scripts/check.sh`), 8 (the version line
+  and the CHANGELOG's `## [0.1.0]` heading) and 9 (`scripts/package.sh` and the archive's smoke
+  test, "not built yet" until WS-H1.1), and steps 4 to 6 as stubs that fail with "not built yet"
+  until slice D7.2; `tools/tests/test_release_gate.py`, `test_docs_check.py` and
+  `test_spec_matrix.py`.
 - Slice M7.0 (2026-10-23), M7's vocabulary (ADR-021 K "Slice M7.0"), with nothing that behaves
   differently: the workspace version `0.1.0`, `manytalk version` and `--version` printing
   `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 8)` (G.2); runtime layout version 8

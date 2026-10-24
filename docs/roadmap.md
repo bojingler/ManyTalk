@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0 built (2026-10-23) |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0 and WS-D7.1 built (2026-10-23) |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1300,6 +1300,46 @@ both executors; the browser checks green but the `--attempts` leg's family check
 the slice's runs on the base's image too and passed twice at the merge — intermittent, recorded for
 WS-E8 (ADR-021 "Implementation notes of slice C8.0"). Next in round 1: WS-B7.1's planner refusal of
 a third root on the now conforming corpus.
+
+Round 1, WS-D7.1 (2026-10-23): the staged-conformance statement is real in three places — the
+section "The staged-conformance statement of ManyTalk 0.1" of `docs/conformance.md` (A.2's table
+with each refusal before effect and its test, the three things it also says, the 11 rows of stages 7
+to 9 and the 10 withdrawn rows by identifier), the image's value `StagedConformance current`
+(`System`, built at boot and sealed), and the package `Conformance-Statement`, whose ten tests prove
+the refusals under both executors beside `crates/manytalk/tests/statement.rs` for the command line
+—; the rows `R-21.1-01..08` are `passing` at stage 1 (the reference language is §34.2's reference
+core), `R-1-01` is C8.0's (`planned`, both legs of `ObjectBranchesTest` linked, the second skipping
+until WS-A11.1 builds `classDefine`), `spec_matrix.py --check` compares the statement's lists with
+the matrix, `scripts/check.sh` runs `tools/docs_check.py` (every relative link in `*.md` resolves;
+the owner's `docs/history.md` link allowed, D37 question 11) and `web/embed.py --check`, and
+`scripts/release-gate.sh` lays down J.1's frame — steps 0 to 3 and 7 to 9 built, 4 to 6 stubs until
+D7.2, the fixpoint and the archive "not built yet" until WS-B6.3 and WS-H1.1. Two departures from
+A.2, recorded in ADR-021's "Implementation notes of slice D7.1": the Tonel reader refuses the header
+key `#exportDescriber` rather than keeping it as data (the row's test proves the `#described` field
+kind exports through the projection, the describer never sent), and no primitive answers the
+binary's version in the image, so the record states it and the cargo test checks it against
+`manytalk --version`.
+Slice WS-H1.1 (2026-10-24), the release's first leg (ADR-021 G.1, G.5, H, J.1 step 9):
+`scripts/package.sh` builds the release binary, reads the version from `manytalk --version`,
+builds a fresh image with sources and packs `manytalk-0.1.0-macos-arm64.tar.gz` — `manytalk`,
+`kernel.mtimage`, `corpus/`, `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/` under
+one directory, the checkout's tracked files and nothing else (5.8 MiB, 564 files), its SHA-256
+beside it — and smoke-tests it in a scratch directory (unpack, `./manytalk --version`, `./manytalk
+run --eval '3 + 4'` with the image found next to the executable, `./manytalk verify corpus
+kernel.mtimage`), with `tools/tests/test_package.py` over a stub repository; `manytalk run`, `test`
+and `serve` find their image in G.1's order — `--image`, `$MANYTALK_IMAGE`, `build/kernel.mtimage`
+in the working directory, `kernel.mtimage` next to the executable — and build it from `corpus/` in
+the working directory or next to the executable when none exists (`crates/manytalk/tests/lookup.rs`
+over scratch layouts, in debug and release); the README's `## Quickstart` is one `sh` block the
+quickstart check of G.5 will extract and run line by line, each line's expected effect beside it,
+with a section for the archive's user and the Gatekeeper note (D37, question 15);
+`CONTRIBUTING.md` states the release process (the gate, the documents, `package.sh`, the tag in the
+private repository, D37 question 7), `SECURITY.md` its supported versions (0.1.x on `main`) and the
+trust statement of the lookup order; `docs/development.md` carries the `package.sh` row, the lookup
+order and M7's stream ownership; the plan of every release document of H, with D37's consequences
+and the CHANGELOG 0.1.0 section's structure (G.6), is ADR-021's "Implementation notes of slice
+H1.1" for WS-H1.2 to execute in round 2. Suite counts unchanged (1275 SUnit tests, 1230 passing,
+45 skipped, under each executor).
 
 ### After the first outcome
 

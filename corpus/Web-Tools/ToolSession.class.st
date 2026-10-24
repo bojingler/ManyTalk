@@ -449,7 +449,7 @@ ToolSession >> describeSchema: aSchema [
 
 { #category : #'operations - browsing' }
 ToolSession >> definitionOf: aClass [
-	"A Tonel-style class header for display and for code.export (the corpus's file form, which mt-syntax's reader reads back): #instVars for an identity class only — a value class's instance variables are its #fields —, the class-side lists, the value keys, the escape schema, the category. The #type key (indexed layouts) is not reconstructed: the corpus does not read the instance format."
+	"A Tonel-style class header for display and for code.export (the corpus's file form, which mt-syntax's reader and the in-image ClassDefinitionReader read back, ADR-021 B.4's headers leg): #instVars for an identity class only — a value class declares #fields, not #instVars (its slots are its fields) —, the class-side lists, the value keys, the escape schema, the category. The #type key (indexed layouts) is not reconstructed: the corpus does not read the instance format."
 	| out |
 	out := StringBuilder new.
 	out nextPutAll: 'Class {'; lf; tab; nextPutAll: '#name : #'; nextPutAll: aClass name asString; nextPut: $,; lf.
