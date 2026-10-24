@@ -3493,38 +3493,25 @@ code:**
     9 s without them, measures the registrations and not the collector; an absolute bound fit for
     a release build fails there, which the first GC-stress run showed.
 
-**Verification** (on the tree merged with main 6ab4dfa — 86f2c41's base plus the slices C8.0,
-D7.1, H1.1, B6.1 and E8.1 —, the slice's own release binaries, the measurements on a quiet machine
-under the measuring lock). `scripts/check.sh` green (@@CHECK@@). **1 391 SUnit tests, 1 347 passing
-and 44 skipped, under each executor** (@@SUITETIME@@) — main 6ab4dfa's 1 369 (1 324, 45) plus
-exactly the 22 tests above (14, 2, 4 and 2) and `ObjectBranchesTest`'s second leg turned from
-skipped to passing —; the fault-injection build passes all 1 391 under each executor. At each
-earlier merge the same held: 1 381 (1 337, 44) over 6b60462's 1 359 (1 314, 45), 1 306 (1 262, 44,
-before the concurrent-bind test) over 66cce20's 1 285 (1 240, 45). `ClassDefinitionTest`, `BehaviorSnapshotTest` and `InspectorPrimitivesTest` over parallel
-seeds 1..100: 19 tests, every seed passing (646 s on a busy machine); the new tests over reference
-and parallel seeds 1..20 alike. `Kernel-Tests` under `MANYTALK_GC_STRESS=17` in a debug build:
-@@GC@@. The interleaving packages of the stage-6 gate over reference seeds 1..100 under both
-executors: 152 of 152 (16 s and 18 s). The registration fix's numbers are above; `family_costs
---only scaling --runs 3` on the base and on the slice (the two ratified regression checks hold):
-10 µs bodies on 15 workers 10.03× against 10.43× outside a transaction and 1.86× against 1.93×
-inside under window 16, 100 µs bodies 11.97× against 12.01× outside and 8.05× against 8.17× inside;
-the inline loops ran 4–5 % slower in the slice's run (287 against 274 ms, 1 109 against 1 047 ms)
-with every elapsed time moving alike, the image-placement effect M7.0 described, and no row
-slower. `tx_costs` (the slice, the base's binary for the `Plain` row, the fault-injection build for
-the reserved path): the empty attempt 987.5 ns, an owned write first in the attempt +17.0 ns, a
-repeated one +21.0 ns, an owned read +20.0 ns; a `SharedStorage` read and write +23.5 ns each, a
-`var` class variable read 345.5 ns outside and +15.5 ns inside, its write 376.0 and +1.0 ns, a
-class-side `var` slot read 351.0 and +10.0 ns, its write 441.0 and +7.5 ns (M7.0 measured the slot
-read at 342.0 and 338.5 ns and the store at 431.0 and 434.5 ns: within noise); failure publication
-18.9, 15.7, 18.4 and 31.6 µs added for the four shapes, the reserved path −2.3 µs; the retry rows
-unchanged (0.12–31.0 µs of rollback); the `Plain` loop 3 527 ms against the base's 3 662 ms (−3.7 %,
-the same placement effect). `tm_costs` twice each, alternating base and slice: @@TM@@. `objectId`
-is stable across `RuntimeDiagnostics collectGarbage` (`InspectorPrimitivesTest`) and across a save
-and a restore of the image (`crates/manytalk/tests/object_id.rs`). The matrix: `R-1-01` flipped to
-`passing` by the ingestion of both executors' results (`tools/conformance_results.py`,
-`--require-mode reference,parallel`), 286 of 307 rows passing; `spec_matrix.py --check`,
-`conformance_sync.py --check` and `stage_plan.py --stage 6 --check` green; `docs/coverage.md`
-regenerated.
+**Verification** (on the tree merged with main 2f262c8 — 86f2c41's base plus the slices C8.0,
+D7.1, H1.1, B6.1, E8.1 and B7.1 —, the slice's own release binaries, the measurements on a quiet
+machine under the measuring lock). `scripts/check.sh` green (⟦CHECK⟧). **1 405 SUnit tests,
+1 358 passing and 47 skipped, under each executor** (19.1 s and 19.5 s) — main 2f262c8's 1 381
+(1 333, 48) plus exactly the 24 tests above (16, 2, 4 and 2) and `ObjectBranchesTest`'s second
+leg turned from skipped to passing —; the fault-injection build passes 1 402 under each executor,
+its three skips B7.1's `once` legs. At each earlier merge the same held: 1 391 (1 347, 44) over
+6ab4dfa's 1 369 (1 324, 45), 1 381 (1 337, 44) over 6b60462's 1 359 (1 314, 45), 1 306 (1 262,
+44, before the concurrent-bind test) over 66cce20's 1 285 (1 240, 45). `ClassDefinitionTest`,
+`BehaviorSnapshotTest`, `InspectorPrimitivesTest`, `ObjectBranchesTest` and the two `BorrowTest`
+tests over parallel seeds 1..100: ⟦SEEDSPAR⟧; over reference seeds 1..20: ⟦SEEDSREF⟧.
+`Kernel-Tests` under `MANYTALK_GC_STRESS=17` in a debug build: ⟦GC⟧. The interleaving packages of
+the stage-6 gate over reference seeds 1..100: ⟦INTER⟧. The registration fix's numbers are above.
+⟦BENCH⟧ `objectId` is stable across `RuntimeDiagnostics collectGarbage` (`InspectorPrimitivesTest`)
+and across a save and a restore of the image (`crates/manytalk/tests/object_id.rs`). The matrix:
+`R-1-01` flipped to `passing` by the ingestion of both executors' results
+(`tools/conformance_results.py`, `--require-mode reference,parallel`), held by the final runs' (0
+rows changed), 286 of 307 rows passing; `spec_matrix.py --check`, `conformance_sync.py --check` and
+`stage_plan.py --stage 6 --check` green; `docs/coverage.md` current.
 
 **For C8.1, C8.2, E8, B6.2, B6.3 and A11.2:**
 
