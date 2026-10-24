@@ -6,7 +6,7 @@
 //! Sections (`--only` picks them by name):
 //!
 //! - `heap` (`manytalk run`, 1, 4 and 15 workers): pauses over live heaps of 10 MB to 1 GB
-//!   (`--sizes 10,100,1000`, MB) — a synthetic graph of small objects (Arrays of 8 slots, 80 bytes,
+//!   (`--sizes 10,100,1000`, MB) — a synthetic graph of small objects (Arrays of 16 slots, 144 bytes,
 //!   in pages of 1 000) built and held by the invoking process —, R collections forced with
 //!   `RuntimeDiagnostics collectGarbage` and timed by the doit's clock (the stop, the copy and the
 //!   restart a mutator sees), and the runtime's own pause, the live words after the last and the
@@ -26,7 +26,7 @@
 //!   follow a peak (ADR-011's note: the actor table's high-water mark, the regions map, the grant
 //!   table's `by_lease`, the scheduler's slot shards) cost after the release.
 //! - `rate` (`manytalk run`, 1 to 15 workers): collections per second against allocating callbacks
-//!   (G.5's 10 µs bodies, each allocating 16 Arrays of 8 slots) and allocating futures (the futures
+//!   (G.5's 10 µs bodies, each allocating 16 Arrays of 16 slots) and allocating futures (the futures
 //!   demo's 10 µs bodies, the same allocation): collections counted around the operation, MB/s
 //!   allocated by the bodies, collections per second per MB/s (that is, per MB), and the pauses'
 //!   share of the operation where `RuntimeDiagnostics collections` is in the image.
@@ -51,9 +51,14 @@ use support::image::{Cli, executor, flags, rounds, worker_counts};
 use support::{Args, Section, f1, f2, f3, median};
 use tm_support::{ExecSession, Executors};
 
-/// Bytes of one small object of the synthetic graphs: an Array of 8 slots, two header words and
-/// eight slots (`mt_heap::HEADER_WORDS`).
-const OBJECT_BYTES: u64 = (mt_heap::HEADER_WORDS as u64 + 8) * 8;
+/// The slots of one small object of the synthetic graphs and of the allocating bodies: an Array of
+/// 16 slots. Smaller ones would put 1 GB of them — 13 million of 8 slots — beyond `manytalk run`'s
+/// step budget on one worker (about 16 steps per object built).
+const LEAF_SLOTS: u64 = 16;
+
+/// Bytes of one small object of the synthetic graphs: an Array of [`LEAF_SLOTS`] slots and two
+/// header words (`mt_heap::HEADER_WORDS`), 144 bytes.
+const OBJECT_BYTES: u64 = (mt_heap::HEADER_WORDS as u64 + LEAF_SLOTS) * 8;
 
 /// The temporaries and expressions that read `RuntimeDiagnostics collections` into `c0` / `c1`
 /// around a measurement, and the Array elements they answer — `{ collections. pause µs.
@@ -78,18 +83,25 @@ fn counters(has: bool) -> (&'static str, &'static str, &'static str, &'static st
 
 /// A doit that builds `pages` pages of 1 000 small objects held by the invoking process, forces
 /// one collection to settle them, then `r` collections timed; answers `{ wall ms. objects.
-/// collections. pause µs. lastLiveWords. lastRootsVisited }`.
+/// collections. pause µs. lastLiveWords. lastRootsVisited }`. The page's loop is unrolled eight
+/// times and allocates with `basicNew:` (a primitive send, no method of its own), so that 1 GB of
+/// objects — 7.3 million of [`LEAF_SLOTS`] slots, about 16 steps each — stays within `manytalk
+/// run`'s step budget (200 million) on one worker.
 fn heap_doit(pages: u64, r: u64, has: bool) -> String {
     let (temps, before, after, answer) = counters(has);
+    let leaves: String = (1..=8)
+        .map(|k| format!("page at: b + {k} put: (Array basicNew: {LEAF_SLOTS})."))
+        .collect::<Vec<_>>()
+        .join(" ");
     format!(
         "| pages t0 wall {temps} | pages := Array new: {pages}. \
          1 to: {pages} do: [ :p | | page | page := Array new: 1000. \
-             1 to: 1000 do: [ :i | page at: i put: (Array new: 8) ]. pages at: p put: page ]. \
+             0 to: 124 do: [ :j | | b | b := j * 8. {leaves} ]. pages at: p put: page ]. \
          RuntimeDiagnostics collectGarbage. {before} \
          t0 := SystemClock monotonicMillis. \
          1 to: {r} do: [ :k | RuntimeDiagnostics collectGarbage ]. \
          wall := SystemClock monotonicMillis - t0. {after} \
-         ((pages at: {pages}) at: 1000) size = 8 ifFalse: [ Error signal: 'heap check' ]. \
+         ((pages at: {pages}) at: 1000) size = {LEAF_SLOTS} ifFalse: [ Error signal: 'heap check' ]. \
          {{ wall. {pages} * 1000. {answer} }}"
     )
 }
@@ -419,7 +431,7 @@ fn rate(cli: &Cli, args: &Args, has: bool) {
     let runs = if args.quick { 1 } else { 3 };
     let k = args.scaled(100_000);
     let b = args.scaled(10_000).min(k);
-    let allocate = format!("1 to: {ALLOCATIONS} do: [ :x | Array new: 8 ].");
+    let allocate = format!("1 to: {ALLOCATIONS} do: [ :x | Array basicNew: {LEAF_SLOTS} ].");
     let callbacks = counted(
         "k l results",
         &format!("k := {k}. l := 50."),
@@ -442,7 +454,7 @@ fn rate(cli: &Cli, args: &Args, has: bool) {
     );
     let mb = (k * ALLOCATIONS * OBJECT_BYTES) as f64 / f64::from(1 << 20);
     println!(
-        "| bodies (10 µs, {ALLOCATIONS} Arrays of 8 slots each) | workers | elapsed, ms | collections | collections per second | allocated, MB/s | collections per second per MB/s | pauses' share of the operation |"
+        "| bodies (10 µs, {ALLOCATIONS} Arrays of {LEAF_SLOTS} slots each) | workers | elapsed, ms | collections | collections per second | allocated, MB/s | collections per second per MB/s | pauses' share of the operation |"
     );
     println!("|---|---|---:|---:|---:|---:|---:|---:|");
     for w in worker_counts(args, &[1, 2, 4, 8, 15]) {
@@ -475,7 +487,7 @@ fn rate(cli: &Cli, args: &Args, has: bool) {
         }
     }
     println!(
-        "\nMedians of {runs}, the two operations alternating run by run; K = {k} bodies of L = 50 iterations, each allocating {ALLOCATIONS} Arrays of 8 slots ({} bytes; {} MB per operation, what the bodies allocate, not the runtime's own records); collections counted by a forced collection on either side (`collectGarbage` answers the count so far){}.",
+        "\nMedians of {runs}, the two operations alternating run by run; K = {k} bodies of L = 50 iterations, each allocating {ALLOCATIONS} Arrays of {LEAF_SLOTS} slots ({} bytes; {} MB per operation, what the bodies allocate, not the runtime's own records); collections counted by a forced collection on either side (`collectGarbage` answers the count so far){}.",
         ALLOCATIONS * OBJECT_BYTES,
         f1(mb),
         if has {
