@@ -3751,10 +3751,16 @@ over 6b60462's 1 359 (1 314, 45), 1 306 (1 262, 44, before the concurrent-bind t
 `Kernel-Objects`, `Kernel-Collections` and `System` still finds 0 differences (177, 290 and 186
 methods). `ClassDefinitionTest`,
 `BehaviorSnapshotTest`, `InspectorPrimitivesTest`, `ObjectBranchesTest` and the two `BorrowTest`
-tests over parallel seeds 1..100: 26 tests, every seed passing (682 s, the machine busy with other
-slices' runs); over reference seeds 1..20 the same (44 s).
-`Kernel-Tests` under `MANYTALK_GC_STRESS=17` in a debug build: ⟦GC⟧. The interleaving packages of
-the stage-6 gate over reference seeds 1..100 under both executors: 152 of 152 (15 s and 18 s), as
+tests over parallel seeds 1..100: 26 tests, every seed passing (703 s, the machine busy with other
+slices' runs); over reference seeds 1..20 the same (45 s).
+`Kernel-Tests` under `MANYTALK_GC_STRESS=17` in a debug build: under the reference executor
+793 tests, 773 passing and 20 skipped (1 304 s) — B7.1's 769 plus exactly this slice's 24 —;
+under the parallel executor with `--timeout 120` 772 passing and one error,
+`ActorReclamationTest >> testFarMoreActorsThanTheCapacitySpawnAndCloseInOneSession` timing out at
+120 s inside the whole-package run (1 380 s), which passes alone under the same stress with
+`--timeout 600` in 243 s — the slow test B7.1 recorded (215 s alone there), not a defect: the class
+objects, bindings, generated methods and facilities of the run-time classes survive collections. The interleaving packages of
+the stage-6 gate over reference seeds 1..100 under both executors: 152 of 152 (16 s and 21 s), as
 before the slice. The registration fix's numbers are above.
 ⟦BENCH⟧ `objectId` is stable across `RuntimeDiagnostics collectGarbage` (`InspectorPrimitivesTest`)
 and across a save and a restore of the image (`crates/manytalk/tests/object_id.rs`). The matrix:

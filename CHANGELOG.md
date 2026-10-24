@@ -87,8 +87,9 @@ once 0.1.0 is cut at milestone M7.
   (`classSeal`), `primBind` (`classBind`: the subclasses links and the sealed name in one
   publication under the world stop, a new version rebinding the name and retiring the old class,
   §28.6.6), `primUpdate:` (`classUpdate`: the comment, the category, the package and added class
-  variables in place, an added `local` or `dynamic` one with the generated method regenerated), `classVariableBindingAt:` and `SystemDictionary >> bindingAt:`
-  (`globalBinding`), `primRemoveKey:` (`globalRemove`: the entry goes, the binding keeps its value
+  variables in place, an added `local` or `dynamic` one with the generated method regenerated),
+  `classVariableBindingAt:` and `SystemDictionary >> bindingAt:` (`globalBinding`),
+  `primRemoveKey:` (`globalRemove`: the entry goes, the binding keeps its value
   for compiled code); M4's **quadratic footprint registration fixed as a defect** — a sorted index
   of each region's valid ranges in `AuthorityTables`, §4.13.4's disjointness test over the two
   neighbours in O(log n), `basicResize:`'s invalidation through it; 10 000 registrations of one
