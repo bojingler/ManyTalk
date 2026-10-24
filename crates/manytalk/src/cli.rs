@@ -38,10 +38,10 @@ Commands:
                                   ADR-012/ADR-014 defaults (or back)
   lint <corpus-dir> [--fix]       report redundant or unknown capture-plan names and
                                   keyword-per-facet plan selectors (ADR-012, ADR-013)
-  verify <corpus-dir> <image> [--fixpoint --package <name>]
+  verify <corpus-dir> <image> [--fixpoint [--package <name>]]
                                   recompile the corpus and compare with the image; with
                                   --fixpoint, run the in-image compiler's bootstrap fixpoint over
-                                  one package of the image (ADR-021 B.4)
+                                  the whole corpus, or over one package (ADR-021 B.4)
   run --eval <expression>         evaluate an expression against the kernel image
   run [--image <image>] [<image>] run an image's entry point
   test [--image <image>] [--filter <text>]... [--coverage -o <file>] [--seed <n> | --seeds <a>..<b>]
@@ -129,26 +129,28 @@ methods declare this binary implements.
 
 /// Help of `manytalk verify`.
 pub const VERIFY_USAGE: &str = "\
-Usage: manytalk verify <corpus-dir> <image> [--fixpoint --package <name>] [runtime options]
+Usage: manytalk verify <corpus-dir> <image> [--fixpoint [--package <name>]] [runtime options]
 
 Recompiles the corpus and compares its content hash, the bytecode version and the runtime
 layout version with the image header. Exit status 1 on any mismatch.
 
 With --fixpoint the bootstrap fixpoint follows (ADR-021 B.4): the image is loaded and the
-in-image compiler (Kernel-Compiler) recompiles every method of the package named by --package
-whose source the image carries, comparing each model slot by slot with the installed method —
-header, bytecodes, temporaries, literals (Floats by IEEE bit pattern, bindings and classes by
-identity, blocks with their manifests), pragmas — and reports one line per difference,
-`Class>>selector: <what>: image <x>, recompiled <y>`, with both disassemblies, then the summary
-`fixpoint: N methods, M blocks, D differences`. Exit status 1 on a difference, when no class of
-the image belongs to the package, or when the image was built with --no-sources. The report runs
-in a process as `run --eval` does: --parallel and --workers <n> run it under the parallel
-executor (the comparison stays serial). Without --package the whole-corpus fixpoint is not built
-yet (WS-B6.3): exit status 2.
+in-image compiler (Kernel-Compiler) recompiles every method whose source the image carries — of
+every class of the image, package by package, or of the classes of the package named by
+--package —, comparing each model slot by slot with the installed method — header, bytecodes,
+temporaries, literals (Floats by IEEE bit pattern, bindings and classes by identity, blocks with
+their manifests), pragmas — and reports one line per difference, `Class>>selector: <what>: image
+<x>, recompiled <y>`, with both disassemblies, then the summary `fixpoint: N methods, M blocks, D
+differences` and the wall time. Exit status 1 on a difference, when no class of the image
+belongs to the package, or when the image was built with --no-sources. The report runs in a
+process as `run --eval` does: the methods of each package are compiled by the callbacks of one
+parallelCollect: (ADR-021 B.5), which --parallel and --workers <n> spread over the parallel
+executor's workers; the comparison stays serial. The release gate runs
+`verify corpus <image> --fixpoint --parallel` (ADR-021 J.1, step 2).
 
 Options:
-  --fixpoint                 run the bootstrap fixpoint after the checks
-  --package <name>           the package to recompile (requires --fixpoint)
+  --fixpoint                 run the bootstrap fixpoint after the checks, over the whole corpus
+  --package <name>           recompile this package only (requires --fixpoint)
 ";
 
 /// Help of `manytalk run`.
@@ -262,13 +264,14 @@ pub enum Command {
     Build(BuildArgs),
     /// `inspect <image>`.
     Inspect(PathBuf),
-    /// `verify <corpus-dir> <image> [--fixpoint --package <name>]`.
+    /// `verify <corpus-dir> <image> [--fixpoint [--package <name>]]`.
     Verify {
         /// The corpus directory.
         corpus: PathBuf,
         /// The image.
         image: PathBuf,
-        /// `--fixpoint`: the bootstrap fixpoint after the checks (ADR-021 B.4, slice WS-B6.2).
+        /// `--fixpoint`: the bootstrap fixpoint after the checks (ADR-021 B.4), over the whole
+        /// corpus (slice WS-B6.3) or over one package with `--package` (slice WS-B6.2).
         fixpoint: Option<FixpointArgs>,
     },
     /// `run`.
@@ -533,7 +536,8 @@ fn parse_build(args: &[&String]) -> Result<Command, String> {
 }
 
 /// `verify <corpus-dir> <image> [--fixpoint] [--package <name>]` with the runtime flags of the
-/// fixpoint's process (ADR-021 B.4, slice WS-B6.2).
+/// fixpoint's process (ADR-021 B.4; slices WS-B6.2 and WS-B6.3: without `--package` the whole
+/// corpus).
 fn parse_verify(args: &[&String], runtime: RuntimeOptions) -> Result<Command, String> {
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut fixpoint = false;
@@ -1099,12 +1103,37 @@ mod tests {
                 }),
             }
         );
+        // Slice WS-B6.3: without `--package` the fixpoint covers the whole corpus, under the
+        // parallel executor as the release gate runs it (ADR-021 J.1, step 2).
         assert_eq!(
             parse(&args(&["verify", "corpus", "k.mtimage", "--fixpoint"])).unwrap(),
             Command::Verify {
                 corpus: PathBuf::from("corpus"),
                 image: PathBuf::from("k.mtimage"),
                 fixpoint: Some(FixpointArgs::default()),
+            }
+        );
+        assert_eq!(
+            parse(&args(&[
+                "verify",
+                "corpus",
+                "k.mtimage",
+                "--fixpoint",
+                "--parallel"
+            ]))
+            .unwrap(),
+            Command::Verify {
+                corpus: PathBuf::from("corpus"),
+                image: PathBuf::from("k.mtimage"),
+                fixpoint: Some(FixpointArgs {
+                    package: None,
+                    runtime: RuntimeOptions {
+                        executor: ExecutorMode::Parallel {
+                            workers: default_workers(),
+                        },
+                        ..RuntimeOptions::default()
+                    },
+                }),
             }
         );
         assert_eq!(
@@ -1116,6 +1145,7 @@ mod tests {
             "unknown verify option `--bogus`"
         );
         assert!(VERIFY_USAGE.contains("--fixpoint") && VERIFY_USAGE.contains("--package"));
+        assert!(!VERIFY_USAGE.contains("not built yet"));
         assert_eq!(
             parse(&args(&["--reference", "pack"])).unwrap(),
             Command::NotImplemented {
