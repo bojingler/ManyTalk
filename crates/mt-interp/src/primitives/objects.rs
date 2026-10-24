@@ -1721,6 +1721,12 @@ pub fn method_header(
     let Some(is_method) = compiled_code_kind(interp, heap, code) else {
         return Ok(PrimResult::Fail);
     };
+    // The Array first: its allocation may collect, and the primitive's name and the category
+    // are Symbols, heap objects a collection moves — so the fields are read from the receiver
+    // as it is after the allocation (filling allocates nothing).
+    let rule = interp.fill_rule(process);
+    let result = interp.new_array(heap, process, 5)?;
+    let code = call.receiver(process);
     let mut fields = [
         rt_slot(heap, code, method::NUM_ARGS)?,
         rt_slot(heap, code, method::NUM_TEMPS)?,
@@ -1742,10 +1748,6 @@ pub fn method_header(
         fields[3] = rt_slot(heap, code, block::HOME_DEPTH)?;
         fields[4] = rt_slot(heap, code, block::CONTAINS_NLR)?;
     }
-    // Immediates, Symbols, `nil` and Booleans only: nothing of them moves while the Array is
-    // allocated and filled.
-    let rule = interp.fill_rule(process);
-    let result = interp.new_array(heap, process, fields.len())?;
     for (i, field) in fields.iter().enumerate() {
         interp.fill_slot(heap, rule, result, i, *field)?;
     }

@@ -3,8 +3,9 @@
 //! loaded and `Recompiler fixpointReportFor: 'P'` runs in a fresh process as `run --eval` runs an
 //! expression — under the reference executor, or under the parallel executor with `--parallel`,
 //! which the per-package report accepts while it compares serially (the parallel compile is slice
-//! WS-B6.3's, B.5) —, with no step budget: the report over a package takes seconds in release and
-//! tens of seconds in a debug binary. The report is printed as the image produced it — one line
+//! WS-B6.3's, B.5) —, with no step budget: the report over one of the kernel packages takes about a
+//! second in release and some ten seconds in a debug binary. The report is printed as the image
+//! produced it — one line
 //! per difference, `Class>>selector: <what>: image <x>, recompiled <y>`, with both disassemblies,
 //! then the summary `fixpoint: N methods, M blocks, D differences` — followed by the wall time;
 //! the exit status is 1 when the summary counts a difference, when no method was compared (no
