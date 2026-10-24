@@ -55,18 +55,20 @@ use tm_support::{ExecSession, Executors};
 /// eight slots (`mt_heap::HEADER_WORDS`).
 const OBJECT_BYTES: u64 = (mt_heap::HEADER_WORDS as u64 + 8) * 8;
 
-/// The expressions that read `RuntimeDiagnostics collections` into `c0` / `c1` around a
-/// measurement, and the Array elements they answer — `{ collections. pause µs. lastLiveWords.
-/// lastRootsVisited }` — or −1 for each where the image lacks the counters.
-fn counters(has: bool) -> (&'static str, &'static str, &'static str) {
+/// The temporaries and expressions that read `RuntimeDiagnostics collections` into `c0` / `c1`
+/// around a measurement, and the Array elements they answer — `{ collections. pause µs.
+/// lastLiveWords. lastRootsVisited }` — or −1 for each where the image lacks the counters (no
+/// temporaries then: a plain temporary never assigned is a compile error, ADR-012 §2).
+fn counters(has: bool) -> (&'static str, &'static str, &'static str, &'static str) {
     if has {
         (
+            "c0 c1",
             "c0 := RuntimeDiagnostics collections.",
             "c1 := RuntimeDiagnostics collections.",
             "(c1 at: 1) - (c0 at: 1). (((c1 at: 2) - (c0 at: 2)) * 1000) rounded. c1 at: 4. c1 at: 5",
         )
     } else {
-        ("", "", "-1. -1. -1. -1")
+        ("", "", "", "-1. -1. -1. -1")
     }
 }
 
@@ -78,9 +80,9 @@ fn counters(has: bool) -> (&'static str, &'static str, &'static str) {
 /// one collection to settle them, then `r` collections timed; answers `{ wall ms. objects.
 /// collections. pause µs. lastLiveWords. lastRootsVisited }`.
 fn heap_doit(pages: u64, r: u64, has: bool) -> String {
-    let (before, after, answer) = counters(has);
+    let (temps, before, after, answer) = counters(has);
     format!(
-        "| pages t0 wall c0 c1 | pages := Array new: {pages}. \
+        "| pages t0 wall {temps} | pages := Array new: {pages}. \
          1 to: {pages} do: [ :p | | page | page := Array new: 1000. \
              1 to: 1000 do: [ :i | page at: i put: (Array new: 8) ]. pages at: p put: page ]. \
          RuntimeDiagnostics collectGarbage. {before} \
@@ -384,21 +386,23 @@ fn roots(args: &Args) {
 // rate: collections against the allocation rate
 // ------------------------------------------------------------------------------------------
 
-/// The statements that count collections around an operation into the answer's first elements:
-/// forced collections bracket it (`collectGarbage` answers the count so far), and A11.1's
-/// counters add the pauses where the image has them. Answers `{ elapsed. collections. pause µs }`.
-fn counted(op: &str, has: bool) -> String {
-    let (before, after, pause) = if has {
+/// A doit declaring `temps` that counts collections around an operation: forced collections
+/// bracket it (`collectGarbage` answers the count so far), and A11.1's counters add the pauses
+/// where the image has them. Answers `{ elapsed. collections. pause µs }`.
+fn counted(temps: &str, setup: &str, op: &str, has: bool) -> String {
+    let (counter_temps, before, after, pause) = if has {
         (
+            "c0 c1",
             "c0 := RuntimeDiagnostics collections.",
             "c1 := RuntimeDiagnostics collections.",
             "(((c1 at: 2) - (c0 at: 2)) * 1000) rounded",
         )
     } else {
-        ("", "", "-1")
+        ("", "", "", "-1")
     };
     format!(
-        "n0 := RuntimeDiagnostics collectGarbage. {before} t1 := SystemClock monotonicMillis. \
+        "| t1 elapsed n0 n1 {temps} {counter_temps} | {setup} \
+         n0 := RuntimeDiagnostics collectGarbage. {before} t1 := SystemClock monotonicMillis. \
          {op} \
          elapsed := SystemClock monotonicMillis - t1. {after} n1 := RuntimeDiagnostics collectGarbage. \
          {{ elapsed. n1 - n0 - 1. {pause} }}"
@@ -416,27 +420,25 @@ fn rate(cli: &Cli, args: &Args, has: bool) {
     let k = args.scaled(100_000);
     let b = args.scaled(10_000).min(k);
     let allocate = format!("1 to: {ALLOCATIONS} do: [ :x | Array new: 8 ].");
-    let callbacks = format!(
-        "| k l t1 elapsed results n0 n1 c0 c1 | k := {k}. l := 50. {}",
-        counted(
-            &format!(
-                "results := (1 to: k) parallelCollect: [ :j | | var acc | acc := 0. 1 to: l do: [ :i | acc := acc + (i * 2) ]. {allocate} acc ]. \
-                 results size = k ifFalse: [ Error signal: 'lost results' ]."
-            ),
-            has
-        )
+    let callbacks = counted(
+        "k l results",
+        &format!("k := {k}. l := 50."),
+        &format!(
+            "results := (1 to: k) parallelCollect: [ :j | | var acc | acc := 0. 1 to: l do: [ :i | acc := acc + (i * 2) ]. {allocate} acc ]. \
+             results size = k ifFalse: [ Error signal: 'lost results' ]."
+        ),
+        has,
     );
-    let futures = format!(
-        "| k b l t1 elapsed var fsum n0 n1 c0 c1 | k := {k}. b := {b}. l := 50. fsum := 0. {}",
-        counted(
-            &format!(
-                "1 to: k by: b do: [ :start | | batch | \
-                     batch := (1 to: b) collect: [ :j | [ | var acc | acc := 0. 1 to: l do: [ :i | acc := acc + (i * 2) ]. {allocate} acc ] future ]. \
-                     batch do: [ :f | fsum := fsum + f value ] ]. \
-                 fsum = 0 ifTrue: [ Error signal: 'no futures' ]."
-            ),
-            has
-        )
+    let futures = counted(
+        "k b l var fsum",
+        &format!("k := {k}. b := {b}. l := 50. fsum := 0."),
+        &format!(
+            "1 to: k by: b do: [ :start | | batch | \
+                 batch := (1 to: b) collect: [ :j | [ | var acc | acc := 0. 1 to: l do: [ :i | acc := acc + (i * 2) ]. {allocate} acc ] future ]. \
+                 batch do: [ :f | fsum := fsum + f value ] ]. \
+             fsum = 0 ifTrue: [ Error signal: 'no futures' ]."
+        ),
+        has,
     );
     let mb = (k * ALLOCATIONS * OBJECT_BYTES) as f64 / f64::from(1 << 20);
     println!(
