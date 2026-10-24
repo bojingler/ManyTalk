@@ -3482,9 +3482,9 @@ assembled, reflected and compared equal.
 
 Slice WS-A11.1 (K "WS-A11"; C.3, C.8, E.4 (e), L.12, D.3, D.7, E.1, E.4 (h)) on main 86f2c41, with
 main 270a85f (slice C8.0), 66cce20 (slice D7.1), 6b60462 (slices H1.1 and B6.1), 6ab4dfa (slice
-E8.1 and the frame decoder's fix) and 2f262c8 (slice B7.1) merged before its final verification;
-B7.1's forms (F.1) reached the slice with the last merge, and `classDefine` took up its generated
-method then (below). What landed, and where:
+E8.1 and the frame decoder's fix), 2f262c8 (slice B7.1) and 9826a9f (slice B6.2) merged before its
+final verification; B7.1's forms (F.1) reached the slice with the merge of 2f262c8, and
+`classDefine` took up its generated method then (below). What landed, and where:
 
 - **The registration fix (E.4 e), `mt-authority`.** `AuthorityTables` keeps a sorted index of each
   region's **valid range registrations** — `ranges: IdMap<BTreeMap<(identity hash of the target,
@@ -3563,7 +3563,7 @@ method then (below). What landed, and where:
   stop and leaves the binding object alone. `LiveBindings` (`live.rs`) gained a compile scope: a
   class variable is resolved along the scope's superclass chain **by object** before the global name
   is tried, since a class under definition is unbound and a new version shares its name with the
-  class it replaces — `compile_method_into_image` and `compile_doit_into_image` pass the owner. The
+  class it replaces — `compile_method_into_image`, `compile_doit_into_image` and, since the merge of B6.2, `assemble_method_into_image` pass the owner. The
   corpus façades: `Behavior class >> primDefine:`, `Class >> primBind`, `privateSealDefined`,
   `primUpdate:`, `classVariableBindingAt:`, `SystemDictionary >> bindingAt:`, `primRemoveKey:`
   (`Kernel-Objects`, `System`), each a thin method with the fallback the row names.
@@ -3732,15 +3732,24 @@ code:**
     9 s without them, measures the registrations and not the collector; an absolute bound fit for
     a release build fails there, which the first GC-stress run showed.
 
-**Verification** (on the tree merged with main 2f262c8 — 86f2c41's base plus the slices C8.0,
-D7.1, H1.1, B6.1, E8.1 and B7.1 —, the slice's own release binaries, the measurements on a quiet
-machine under the measuring lock). `scripts/check.sh` green (⟦CHECK⟧). **1 405 SUnit tests,
-1 358 passing and 47 skipped, under each executor** (19.1 s and 19.5 s) — main 2f262c8's 1 381
-(1 333, 48) plus exactly the 24 tests above (16, 2, 4 and 2) and `ObjectBranchesTest`'s second
-leg turned from skipped to passing —; the fault-injection build passes 1 402 under each executor,
-its three skips B7.1's `once` legs. At each earlier merge the same held: 1 391 (1 347, 44) over
-6ab4dfa's 1 369 (1 324, 45), 1 381 (1 337, 44) over 6b60462's 1 359 (1 314, 45), 1 306 (1 262,
-44, before the concurrent-bind test) over 66cce20's 1 285 (1 240, 45). `ClassDefinitionTest`,
+**Verification** (on the tree merged with main 9826a9f — 86f2c41's base plus the slices C8.0,
+D7.1, H1.1, B6.1, E8.1, B7.1 and B6.2 —, the slice's own release binaries, the measurements on a
+quiet machine under the measuring lock). `scripts/check.sh` green (589 s on a machine busy with
+other slices' runs; one run before it failed in `mt-conformance`'s `shared_cells` test
+`contended_writers_get_unique_increasing_versions_and_never_tick_the_clock` — the process-wide
+`GVC` ticked by a test running beside it between the test's read of the clock and its first
+write, expected 3984 against 3985: a test-isolation race of that file under load, which this slice
+does not touch; five runs of the file and one with `--test-threads 1` pass). **1 476 SUnit tests,
+1 429 passing and 47 skipped, under each executor** (23.6 s each) — main 9826a9f's 1 452 (1 404,
+48) plus exactly the 24 tests above (16, 2, 4 and 2) and `ObjectBranchesTest`'s second leg
+turned from skipped to passing —; the fault-injection build passes 1 473 under each executor, its
+three skips B7.1's `once` legs. At each earlier merge the same held: 1 405 (1 358, 47) over
+2f262c8's 1 381 (1 333, 48), 1 391 (1 347, 44) over 6ab4dfa's 1 369 (1 324, 45), 1 381 (1 337, 44)
+over 6b60462's 1 359 (1 314, 45), 1 306 (1 262, 44, before the concurrent-bind test) over
+66cce20's 1 285 (1 240, 45). B6.2's `Recompiler` compares binding literals by identity now that
+`bindingAt:` and `classVariableBindingAt:` exist: `manytalk verify --fixpoint --package` over
+`Kernel-Objects`, `Kernel-Collections` and `System` still finds 0 differences (177, 290 and 186
+methods). `ClassDefinitionTest`,
 `BehaviorSnapshotTest`, `InspectorPrimitivesTest`, `ObjectBranchesTest` and the two `BorrowTest`
 tests over parallel seeds 1..100: 26 tests, every seed passing (682 s, the machine busy with other
 slices' runs); over reference seeds 1..20 the same (44 s).
@@ -3794,10 +3803,12 @@ rows changed), 286 of 307 rows passing; `spec_matrix.py --check`, `conformance_s
   (`ToolSession >> leaseRecordNames` may name them).
 - *WS-B6.3 (the fixpoint):* a run-time class's generated method is the Rust compiler's, compiled from
   the text the boot generates; the in-image back end recompiles it from its source like any method.
-- *WS-B6.2 (`compiledMethodAssemble`):* `globalBinding` answers the binding objects the literal frame
-  needs, by global name and by class variable along a class's chain; `LiveBindings { scope }`
-  resolves a class variable of an unbound class by object, which the assembly needs for a method of
-  a class under definition.
+- *WS-B6.2 (merged before this slice's last merge):* `compiledMethodAssemble`'s lowering
+  (`live::assemble_method_into_image`) now resolves class variables through `LiveBindings`' compile
+  scope like the other two run-time paths, so a method assembled for a class under definition, or
+  for a new version sharing its predecessor's name, finds the class's own bindings by object; the
+  `Recompiler` compares binding literals by identity through `bindingAt:` and
+  `classVariableBindingAt:` (0 differences over the three packages above).
 - *WS-A11.2:* the range index is where E.4 (f)'s worker-local batches would meet the tables'
   write lock (`add_footprint` under it); `tagBudget` and `collections` are the counters P1.1's
   horizon and `gc_costs` read; `GcStats::last_roots` counts root slots, not the peak-following roots
