@@ -1458,11 +1458,11 @@ validated completely before anything is created, and the `classDefine` primitive
 privileged-domain superclass, publishes the class-table entries under the world stop and answers
 the class unbound and unsealed; the class side gets the generated `initializeDeclaredBindings` the
 boot would generate from the same header (`mt_boot::declared`, B7.1's text), and the
-`ProcessLocal` and `DynamicBinding` facilities that method would bind are built into region 0 from
-the rules — a literal, or a block as the safe callable `asSafeCallable` makes — so it never runs at
-run time; `classSeal` re-uses `bindingsSeal`'s mechanism, `classBind` links and binds in one
+`ProcessLocal`, `DynamicBinding` and `WriteOnce` facilities that method would bind are built into
+region 0 from the rules — a literal, or a block as the safe callable `asSafeCallable` makes — so it
+never runs at run time; `classSeal` re-uses `bindingsSeal`'s mechanism, `classBind` links and binds in one
 publication (a new version rebinds), `classUpdate` applies the ordinary header changes in place
-(regenerating the method for an added `local` or `dynamic` class variable),
+(regenerating the method for an added `local`, `dynamic` or `once` class variable),
 `globalBinding` answers the binding objects the literal frames hold and `globalRemove` removes a
 name under `globalAtPut`'s protocol. `AuthorityTables` keeps a sorted index of each region's valid
 range registrations, so §4.13.4's disjointness test costs O(log n) where M4 walked every

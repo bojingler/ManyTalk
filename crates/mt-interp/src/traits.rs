@@ -261,7 +261,7 @@ pub enum BindingForm {
     Local,
     /// A constant holding a `DynamicBinding` (`dynamic`).
     Dynamic,
-    /// A constant holding a `WriteOnce` (`once`; the facility is WS-C8.1's).
+    /// A constant holding a `WriteOnce` (`once`; slice WS-C8.1's facility).
     Once,
 }
 

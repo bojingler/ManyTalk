@@ -27,7 +27,10 @@
 //! - a parenthesised expression (`(Transcript)`): **refused** — the boot evaluates it once the
 //!   class's code exists, while a run-time class's facilities are built when it is defined, before
 //!   any of its code can run;
-//! - `once`: refused until WS-C8.1's `WriteOnce` exists (C.8's seam; [`once_refused`]).
+//! - `once` (always a block rule): a `WriteOnce` exactly as `WriteOnce rule:` builds it (slice
+//!   WS-C8.1, `Kernel-Shared`) — its `cell` a read-write `SharedReference` to a fresh one-cell
+//!   `SharedStorage` holding the private region-0 marker `WriteOnce unbound`, its `rule` the safe
+//!   callable of the block, which takes no argument (`InvalidArgument` there, refused here).
 //!
 //! The statements follow the boot's order: the class's own class variables with a facility form
 //! in header order, then the class-side instance variables with one along the superclass chain,
@@ -44,7 +47,7 @@ use mt_compiler::{
     compile_method_with,
 };
 use mt_core::layout::{IMAGE_SHARED_TAG, class_object, global_binding, method_dictionary};
-use mt_core::layout::{safe_callable, special_objects};
+use mt_core::layout::{safe_callable, shared_reference, shared_storage_object, special_objects};
 use mt_core::{ClassIndex, Format, Oop, Tag};
 use mt_heap::{Heap, Roots};
 use mt_syntax::ast::{self, Expression, Statement};
@@ -105,15 +108,6 @@ pub fn runtime_declaration(
         form: parsed.form,
         rule: parsed.rule,
     })
-}
-
-/// The refusal of the `once` form at run time until WS-C8.1's `WriteOnce` exists (ADR-021 C.8's
-/// seam): when it does, the facility builder (`lower`) gains a `WriteOnce rule: callable` arm beside `ProcessLocal
-/// fresh:` and this refusal goes.
-pub fn once_refused(name: &str) -> String {
-    format!(
-        "the once form of {name} needs the WriteOnce facility of Kernel-Shared (WS-C8.1), which this image does not define yet; declare it local, dynamic, var or as a constant"
-    )
 }
 
 /// Where a facility is stored: the `VALUE` of a class variable's binding, or a slot of the class
@@ -200,9 +194,9 @@ fn facility_argument(statement: &Statement) -> Option<&Expression> {
 /// forms only, in statement order) on the class side `context` describes: the text of
 /// [`declared_bindings_source`] given `(name, form, rule, None)` for each binding, compiled with
 /// `globals` under `policy` exactly as the boot compiles it; then, for every binding to build,
-/// where its rule's value is in the compiled method (see the module documentation), refusing a
-/// `once` binding, an expression rule, a block rule with a non-local return or a capture, and a
-/// scaled-decimal literal. Nothing is allocated. `None` when nothing is to be bound. Every
+/// where its rule's value is in the compiled method (see the module documentation), refusing an
+/// expression rule, a block rule with a non-local return or a capture, a `once` rule that takes
+/// arguments, and a scaled-decimal literal. Nothing is allocated. `None` when nothing is to be bound. Every
 /// refusal is [`LiveError::Invalid`] naming `class_name`.
 pub(crate) fn generate(
     class_name: &str,
@@ -212,12 +206,6 @@ pub(crate) fn generate(
     policy: TemporariesPolicy,
 ) -> Result<Option<GeneratedBindings>, LiveError> {
     let invalid = |message: String| LiveError::Invalid(format!("{class_name}: {message}"));
-    if let Some(once) = bindings
-        .iter()
-        .find(|b| b.build && b.form == ClassSideForm::Once)
-    {
-        return Err(invalid(once_refused(&once.name)));
-    }
     let tuples: Vec<_> = bindings
         .iter()
         .map(|b| (b.name.as_str(), b.form, b.rule.as_ref(), None))
@@ -279,6 +267,12 @@ pub(crate) fn generate(
                 {
                     return Err(invalid(format!(
                         "the rule of {} contains a non-local return (^): a rule block becomes a safe callable, which cannot hold one (§6.9.6)",
+                        binding.name
+                    )));
+                }
+                if binding.form == ClassSideForm::Once && compiled.num_args != 0 {
+                    return Err(invalid(format!(
+                        "the rule of {} takes arguments: a WriteOnce rule takes no argument",
                         binding.name
                     )));
                 }
@@ -469,6 +463,11 @@ pub(crate) struct FacilityLayouts {
     dynamic_binding: Option<(ClassIndex, usize, usize)>,
     /// `SafeCallable`.
     safe_callable: Option<ClassIndex>,
+    /// `WriteOnce`: its index, its named slots, the slots `cell` and `rule` (WS-C8.1).
+    write_once: Option<(ClassIndex, usize, usize, usize)>,
+    /// `SharedStorage` and `SharedReference`, a `WriteOnce`'s cell.
+    shared_storage: Option<ClassIndex>,
+    shared_reference: Option<ClassIndex>,
     /// `Array`.
     array: Option<ClassIndex>,
 }
@@ -499,6 +498,11 @@ impl FacilityLayouts {
             dynamic_binding: layout("DynamicBinding")
                 .and_then(|(index, names)| Some((index, names.len(), at(&names, "default")?))),
             safe_callable: layout("SafeCallable").map(|(index, _)| index),
+            write_once: layout("WriteOnce").and_then(|(index, names)| {
+                Some((index, names.len(), at(&names, "cell")?, at(&names, "rule")?))
+            }),
+            shared_storage: layout("SharedStorage").map(|(index, _)| index),
+            shared_reference: layout("SharedReference").map(|(index, _)| index),
             array: layout("Array").map(|(index, _)| index),
         }
     }
@@ -620,14 +624,97 @@ pub(crate) fn lower<'h>(
                     .map_err(lower)?;
                 facility
             }
-            // `generate` refused a `once` binding to build; constants and `var` never reach here.
-            _ => {
-                return Err(LiveError::Invalid(once_refused(&binding.name)));
+            ClassSideForm::Once => {
+                // What `WriteOnce rule:` builds: the cell a read-write reference to a fresh
+                // one-cell storage holding the unbound marker, `Unlocked(0)`, no managing
+                // principal (no control exists), and the rule's safe callable.
+                let (index, named, cell_slot, rule_slot) =
+                    layouts.write_once.ok_or_else(|| missing("WriteOnce"))?;
+                let storage_class = layouts
+                    .shared_storage
+                    .ok_or_else(|| missing("SharedStorage"))?;
+                let reference_class = layouts
+                    .shared_reference
+                    .ok_or_else(|| missing("SharedReference"))?;
+                let unbound = unbound_marker(live)?;
+                let storage = live
+                    .allocate(
+                        storage_class,
+                        Format::Pointers,
+                        shared_storage_object::slot_count(1),
+                        Tag::RUNTIME,
+                    )
+                    .map_err(lower)?;
+                let zero = live.small_integer(0).map_err(lower)?;
+                let one = live.small_integer(1).map_err(lower)?;
+                for (slot, value) in [
+                    (shared_storage_object::STATE, zero),
+                    (shared_storage_object::MANAGER, known.nil),
+                    (shared_storage_object::SIZE, one),
+                    (shared_storage_object::value_slot(0), unbound),
+                    // `Orec::Unlocked(0)`'s word.
+                    (shared_storage_object::orec_slot(0), zero),
+                ] {
+                    live.set_slot(storage, slot, value).map_err(lower)?;
+                }
+                let reference = live
+                    .allocate(
+                        reference_class,
+                        Format::Pointers,
+                        shared_reference::SLOT_COUNT,
+                        Tag::RUNTIME,
+                    )
+                    .map_err(lower)?;
+                let mode = live.intern_symbol("readWrite").map_err(lower)?;
+                live.set_slot(reference, shared_reference::STORAGE, storage)
+                    .map_err(lower)?;
+                live.set_slot(reference, shared_reference::MODE, mode)
+                    .map_err(lower)?;
+                let facility = live
+                    .allocate(index, Format::Pointers, named, Tag(IMAGE_SHARED_TAG))
+                    .map_err(lower)?;
+                live.set_slot(facility, cell_slot, reference)
+                    .map_err(lower)?;
+                live.set_slot(facility, rule_slot, value).map_err(lower)?;
+                facility
+            }
+            // Constants and `var` bindings bind no facility and never reach here.
+            ClassSideForm::Constant | ClassSideForm::Var => {
+                return Err(LiveError::Layout(format!(
+                    "{} binds no facility",
+                    binding.name
+                )));
             }
         };
         facilities.push(Some(facility));
     }
     Ok((method, facilities))
+}
+
+/// `WriteOnce unbound`, the private region-0 marker an unbound cell holds (the `Unbound` class
+/// variable `WriteOnce class >> initialize` bound at boot), read and rooted at once.
+fn unbound_marker(live: &mut LiveHeap<'_>) -> Result<Handle, LiveError> {
+    let marker = {
+        let view = ImageView::new(live.heap()).map_err(|e| LiveError::Layout(e.to_string()))?;
+        let nil = view.nil();
+        view.class_named("WriteOnce")
+            .into_iter()
+            .flat_map(|class| view.class_variable_bindings(class))
+            .find(|&binding| {
+                view.slot(binding, global_binding::KEY)
+                    .and_then(|key| view.text(key))
+                    .is_some_and(|key| key == "Unbound")
+            })
+            .and_then(|binding| view.slot(binding, global_binding::VALUE))
+            .filter(|&marker| marker != nil)
+    };
+    match marker {
+        Some(marker) => Ok(live.handle(marker)),
+        None => Err(LiveError::Layout(
+            "the image has no WriteOnce unbound marker (WriteOnce class >> initialize did not run)"
+                .into(),
+        )),
+    }
 }
 
 /// Installs `method` under `selector` into the fresh, empty method dictionary `dictionary` of a

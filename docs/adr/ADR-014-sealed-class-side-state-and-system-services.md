@@ -519,9 +519,10 @@ record keeping its sealed state. A run-time class's declarations record carries 
 B7.1 lowers them for the corpus, and its class side gets the generated `initializeDeclaredBindings`
 B7.1's planner would generate from the same header, character for character
 (`mt_boot::plan::declared_bindings_source`; a subclass's for its inherited slots with forms too;
-`classUpdate` regenerates it for an added `local` or `dynamic` class variable) — installed and
-never run: the facilities it would bind are the declaration path's region-0 objects, built from
-the rules (a literal, or a block as the safe callable `asSafeCallable` makes; an expression rule
-refused), as the note above reads the privilege (`once` refused until WS-C8.1's `WriteOnce`).
+`classUpdate` regenerates it for an added `local`, `dynamic` or `once` class variable) —
+installed and never run: the facilities it would bind are the declaration path's region-0
+objects, built from the rules (a literal, or a block as the safe callable `asSafeCallable` makes,
+a `WriteOnce` as `WriteOnce rule:` builds it; an expression rule refused), as the note above
+reads the privilege.
 `PackageManager`'s use of the sequence is WS-C8.2's; it does not send `initializeDeclaredBindings`
 to a run-time class.

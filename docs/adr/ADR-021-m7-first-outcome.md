@@ -3823,9 +3823,10 @@ marked pair stands as this slice's check, not as a baseline row (P1.3's).
 
 Slice WS-A11.1 (K "WS-A11"; C.3, C.8, E.4 (e), L.12, D.3, D.7, E.1, E.4 (h)) on main 86f2c41, with
 main 270a85f (slice C8.0), 66cce20 (slice D7.1), 6b60462 (slices H1.1 and B6.1), 6ab4dfa (slice
-E8.1 and the frame decoder's fix), 2f262c8 (slice B7.1) and 9826a9f (slice B6.2) merged before its
-final verification; B7.1's forms (F.1) reached the slice with the merge of 2f262c8, and
-`classDefine` took up its generated method then (below). What landed, and where:
+E8.1 and the frame decoder's fix), 2f262c8 (slice B7.1), 9826a9f (slice B6.2) and 4ff745d (slice
+C8.1) merged before its final verification; B7.1's forms (F.1) reached the slice with the merge of
+2f262c8, and `classDefine` took up its generated method then (below), C8.1's `WriteOnce` with the
+merge of 4ff745d, and `classDefine` built the `once` facility then. What landed, and where:
 
 - **The registration fix (E.4 e), `mt-authority`.** `AuthorityTables` keeps a sorted index of each
   region's **valid range registrations** — `ranges: IdMap<BTreeMap<(identity hash of the target,
@@ -3892,7 +3893,7 @@ final verification; B7.1's forms (F.1) reached the slice with the merge of 2f262
   guards —, links the class and its metaclass, binds or rebinds the name (the binding sealed) and
   advances the epoch in one publication; `classUpdate` parses `{ #comment. #category. #package.
   #classVars }`, validates the added names against the chain and the initial values with
-  `shared_store_check`, has the host build the bindings of the added `local` and `dynamic` class
+  `shared_store_check`, has the host build the bindings of the added `local`, `dynamic` and `once` class
   variables with their facilities and regenerate the class's `initializeDeclaredBindings`
   (`Host::update_declared_bindings`, `mt_boot::update_declared_bindings`), creates the other
   bindings sealed unless `var` with their values, and installs the longer CLASS_VARIABLES Array and
@@ -3926,8 +3927,12 @@ final verification; B7.1's forms (F.1) reached the slice with the merge of 2f262
   method runs with the class as `self` (the method's compiled block, found by its source position, an
   empty read-only template and capture names — the method has no temporaries a block could capture
   —, the class as the receiver when the block refers to `self`, its arity; a lexical non-local
-  return refused as §6.9.6 refuses it); a `DynamicBinding` with the literal or `nil` as its default.
-  A **subclass** binds a facility of its own for every inherited class-side slot with a form, its rule
+  return refused as §6.9.6 refuses it); a `DynamicBinding` with the literal or `nil` as its default;
+  a `WriteOnce` exactly as C8.1's `WriteOnce rule:` builds it — its `cell` a read-write
+  `SharedReference` to a fresh one-cell `SharedStorage` (runtime-protected, `Unlocked(0)`, no
+  managing principal since no control exists) holding the private marker `WriteOnce unbound` (the
+  class variable `Unbound` the boot bound), its `rule` the block's safe callable, a rule taking an
+  argument refused as `rule:` refuses it. A **subclass** binds a facility of its own for every inherited class-side slot with a form, its rule
   read back from the superclass's generated method (`generated_rules`: the source cut at the
   statements the parser finds, each statement read back and accepted only when it regenerates to
   itself). `ClassDefinitionTest` compares the sources with the boot's: a class declaring
@@ -3961,14 +3966,17 @@ final verification; B7.1's forms (F.1) reached the slice with the merge of 2f262
   remaining }` from `TagBudget` and `subdivision_count` (`retired` is derived: the issued tags beyond
   the live subdivisions).
 - **The corpus.** `RuntimeDiagnostics ownerOf:`, `collections`, `tagBudget`; `IdentityObject >>
-  objectId`; the façades above; `ClassDefinitionTest` (16 tests: an identity, a value and an
+  objectId`; the façades above; `ClassDefinitionTest` (17 tests: an identity, a value and an
   abstract value class defined, initialised, sealed and bound last; `Object` and a privileged-domain
   superclass refused before effect with the shape errors; the `local` and `dynamic` facilities in
-  region 0 behind the plain names; the generated method equal to the boot's
+  region 0 behind the plain names; `once` bindings served by `WriteOnce` facilities in region 0
+  (`testOnceBindingsAreServedByWriteOnceInRegionZero`: the rule once in the first reading process,
+  the cell bound for every process, a later store `ImmutableError`); the generated method equal to
+  the boot's
   (`testTheGeneratedMethodIsTheBootsCharacterForCharacter`, a subclass's for its inherited slot
   included); the rules (`testRulesAreLiteralsOrBlocks`: literals and blocks, `self` in a block the
-  class; an expression, a non-local return, `once`, a rule that is not text and the reader's own
-  refusals refused); a hand-written `initialize` under E.3; an abandoned definition; everything
+  class; an expression, a non-local return, a `once` rule with an argument, a rule that is not
+  text and the reader's own refusals refused); a hand-written `initialize` under E.3; an abandoned definition; everything
   refused inside a transaction; `primRemoveKey:`; `classVariableBindingAt:`; `primUpdate:` with the
   method regenerated; `primBind`'s preconditions; a new version; four concurrent binds of one class
   linking it once),
@@ -4024,10 +4032,12 @@ code:**
    or `var` binding is refused in a definition (the class-side `initialize` binds it) and accepted
    in an update as the new binding's initial value (C.3's "optional re-initialisation"), where it
    must be admissible for repeated sharing (E.3).
-4. *`once` (C.8's seam).* Refused before effect with a message naming WS-C8.1's `WriteOnce`
-   (`mt_boot::declared::once_refused`, from `generate` for a binding to build): when the facility
-   exists, `declared::lower` gains the `WriteOnce rule: callable` arm beside `ProcessLocal fresh:`,
-   and the refusal goes; the generator already writes the statement.
+4. *`once` (C.8's seam).* Refused before effect until WS-C8.1's `WriteOnce` reached the slice with
+   the merge of 4ff745d; built since as C.8 names it — the declaration path builds the `WriteOnce`
+   into region 0 as `WriteOnce rule:` would, natively: the cell's `SharedStorage` and
+   `SharedReference` are created as `sharedStorageCreate` and `readWrite` create them, without the
+   `SharedStorageControl` that `size:initial:` drops at once anyway, so the storage records no
+   managing principal (`MANAGER` `nil`, which nothing reads).
 5. *The generated method at run time (F.1 read with C.8 (a′)).* F.1 has C.3's sequence run the
    generated method before `initialize`, and C.8 says it then "finds its facilities in place and
    binds nothing new"; B7.1's text binds unconditionally (`Cache := ProcessLocal fresh: [ … ]
@@ -4046,8 +4056,8 @@ code:**
    class, and an update that must regenerate the method, are refused before effect (C.5 refuses a
    new version in such an image for the same reason). A run-time class keeps its generated
    method's source in every image.
-7. *`classUpdate` and the generated method.* An added `local` or `dynamic` class variable is an
-   ordinary change (C.4); the class's generated method is regenerated with it — the text the boot
+7. *`classUpdate` and the generated method.* An added `local`, `dynamic` or `once` class variable
+   is an ordinary change (C.4); the class's generated method is regenerated with it — the text the boot
    would generate from the updated header — and replaces the old one under the update's world
    stop, the bindings the class already holds keeping their facilities.
 8. *`classSeal` and `classBind`'s preconditions.* `classSeal` is idempotent and refuses a published
@@ -4133,10 +4143,12 @@ rows changed), 286 of 307 rows passing; `spec_matrix.py --check`, `conformance_s
   takes `{ #comment. #category. #package. #classVars }` and nothing else — the classifier's
   "ordinary" set minus a class-side instance variable, which it must classify as a new version.
   `primRemoveKey:` is `removeKey:`'s primitive; the announcement is yours.
-- *WS-C8.1 (`WriteOnce`):* add the `WriteOnce` arm to `mt_boot::declared::lower` — `WriteOnce rule:`
-  with the safe callable the block rule becomes, built as for `ProcessLocal fresh:` — and drop the
-  `once` refusal in `generate` (`once_refused`); `ClassDefinitionTest >> testRulesAreLiteralsOrBlocks`
-  lists `'once Default := [ self new ]'` among the refusals and then gains its passing leg.
+- *WS-C8.1 (merged before this slice's last merge):* the `once` arm is built in
+  `mt_boot::declared::lower` over `WriteOnce`'s layout (`cell`, `rule`); `ClassSideFormsFixture`'s
+  four `once` bindings are part of the header `testTheGeneratedMethodIsTheBootsCharacterForCharacter`
+  mirrors, and `testOnceBindingsAreServedByWriteOnceInRegionZero` runs the facility. The
+  `PackageManager` changes `ClassSave`, `ClassUpdate` and `ClassRemoval` stay C8.2's, and so does
+  `Smalltalk removeKey:`, the public façade over `primRemoveKey:` (C8.1's departure 15).
 - *WS-E8 (the browser):* a class's `initializeDeclaredBindings` is derived — B7.1's boot and
   `classDefine` generate it, `classUpdate` regenerates it —, so the browser shows it as such and
   `code.save` should not offer to edit it; E8.1's `code.export` writes it as an ordinary method,

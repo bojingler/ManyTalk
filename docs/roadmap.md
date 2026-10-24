@@ -1443,8 +1443,8 @@ builds the facilities that method would bind into region 0 from the rules — a 
 as the safe callable `asSafeCallable` makes; an expression rule refused — so the method never runs
 at run time (C.8, a′), and answers the class unbound and unsealed;
 `privateSealDefined`, `primBind` (the subclasses links and the sealed name in one publication, a
-new version rebinding), `primUpdate:` (an added `local` or `dynamic` class variable regenerating
-the method), `bindingAt:`/`classVariableBindingAt:` and `primRemoveKey:`
+new version rebinding), `primUpdate:` (an added `local`, `dynamic` or `once` class variable
+regenerating the method), `bindingAt:`/`classVariableBindingAt:` and `primRemoveKey:`
 complete C.3's set, every one refused inside a transaction; M4's quadratic footprint registration is
 fixed as a defect (a sorted range index per region, O(log n): 10 000 registrations in about 260 ms
 through the primitive, 1.7 ms at the tables, where the base took 90.1 s; `family_costs`' `parks`

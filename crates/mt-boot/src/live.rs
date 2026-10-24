@@ -1374,7 +1374,7 @@ struct DefinitionContext {
 ///   a facility;
 /// - the generated class-side `initializeDeclaredBindings` ([`crate::plan::declared_bindings_source`],
 ///   the boot's text) compiles in the class side's scope, its rules literals or blocks without a
-///   non-local return, no `once` before WS-C8.1's `WriteOnce`, an inherited class-side slot's
+///   non-local return (a `once` rule a block of no argument), an inherited class-side slot's
 ///   rule readable from the superclass's generated method ([`crate::declared`]);
 /// - an escape schema belongs to an `Exception` subclass and follows the boot plan's rules
 ///   ([`crate::plan::escape_schema_problems`], §19.11.1, §19.11.4); an export projection
@@ -1393,7 +1393,8 @@ struct DefinitionContext {
 /// `ExceptionEscapeSchema` instance exactly as the boot lowers a header's, and the declared
 /// `ExportProjection`; the generated `initializeDeclaredBindings` installed in the metaclass's
 /// dictionary (source kept, category `class initialization`) and the facilities it would bind —
-/// one `ProcessLocal` or `DynamicBinding` per binding, a subclass's inherited slots included —
+/// one `ProcessLocal`, `DynamicBinding` or `WriteOnce` per binding, a subclass's inherited slots
+/// included —
 /// built into region 0 and stored into the bindings and slots (C.8 (a′)): the method itself is
 /// never run at run time. Every other class-side binding holds `nil`. The class side is sealed
 /// when `spec.seal` says so, left unsealed otherwise. The class is **unpublished** — no

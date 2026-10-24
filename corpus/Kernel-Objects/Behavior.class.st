@@ -14,9 +14,9 @@ unbound and unsealed — its class-side initialize stores into the fresh binding
 privateSealDefined seals them and Class >> primBind publishes the subclasses links and the name
 last, so Smalltalk allClasses lists the class only then; the class gets the boot's generated
 initializeDeclaredBindings for its local, dynamic and once bindings (ADR-021 F.1), and the
-facilities that method would bind (ProcessLocal, DynamicBinding) are built into the image-shared
-region by the primitive itself from the declarations' rules (the owner's decision D37, question
-16), so the method never runs at run time. methodDictionary and subclasses answer copies of one
+facilities that method would bind (ProcessLocal, DynamicBinding, WriteOnce) are built into the
+image-shared region by the primitive itself from the declarations' rules (the owner's decision
+D37, question 16), so the method never runs at run time. methodDictionary and subclasses answer copies of one
 published version (ADR-021 L.12): a snapshot taken while another process installs or defines is
 consistent."
 Class {
@@ -276,7 +276,7 @@ Behavior class >> primDefine: aClassDefinition [
 	#constraints, #classVars and #classInstVars (each entry a declaration of the header's grammar —
 	'Limit', 'var Hits', 'local Cache := [ Dictionary new ]', 'dynamic Current := nil' — or
 	{ name. form. rule } with the rule's source text, the forms var, local, dynamic and once of
-	§4.9.1; once waits for Kernel-Shared's WriteOnce), #category, #package, #comment,
+	§4.9.1), #category, #package, #comment,
 	#escapeSchema (an Exception subclass only), #exportProjection. Validated completely before
 	effect, here and in the image builder; the refusal is InvalidDeclaration naming the problem.
 	Answers the new class unbound and unsealed: its class-side initialize may bind its class
@@ -284,9 +284,9 @@ Behavior class >> primDefine: aClassDefinition [
 	name last (C.3's sequence, run by WS-C8.2's PackageManager); until then Smalltalk allClasses
 	does not list it. The class side gets the generated initializeDeclaredBindings the boot would
 	generate from the same header (F.1), and the facilities it would bind — a ProcessLocal, a
-	DynamicBinding — are built into the image-shared region by the primitive from the rules, a
-	literal or a block (a block becomes the safe callable asSafeCallable makes with the class as
-	self), and stored into the fresh bindings and slots (C.8, the owner's decision D37 question
+	DynamicBinding, a WriteOnce — are built into the image-shared region by the primitive from the
+	rules, a literal or a block (a block becomes the safe callable asSafeCallable makes with the
+	class as self), and stored into the fresh bindings and slots (C.8, the owner's decision D37 question
 	16): the method is never run at run time, an expression rule is refused, and a hand-written
 	initialize stays under ADR-011 E.3 and keeps only shareable data. The receiver plays no part
 	(Behavior primDefine: ...). TransactionEffectError inside a transaction."

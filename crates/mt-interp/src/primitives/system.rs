@@ -1678,8 +1678,8 @@ fn publish_class_table_entries(
 /// value class's fields, key and constraints under `valueClassDeclare`'s validator, an abstract
 /// value class without fields, the escape schema under the boot plan's rules (an `Exception`
 /// subclass only), the export projection under ADR-016's, and the generated
-/// `initializeDeclaredBindings` compiled with every rule a literal or a block (`once` waits for
-/// WS-C8.1's `WriteOnce`). Every refusal signals `InvalidDeclaration` with the problem's text, and
+/// `initializeDeclaredBindings` compiled with every rule a literal or a block (a `once` rule a
+/// block of no argument). Every refusal signals `InvalidDeclaration` with the problem's text, and
 /// the image is as it was.
 ///
 /// Then the host allocates the class and metaclass objects — sixteen slots, `Tag::RUNTIME`, the

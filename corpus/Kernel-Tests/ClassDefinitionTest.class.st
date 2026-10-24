@@ -8,9 +8,10 @@ privileged-domain superclass (§1.8) are refused before effect; a local and a dy
 run-time class are served by facilities classDefine built into region 0 from the declarations'
 rules (C.8, the owner's decision D37 question 16), which the class's generated
 initializeDeclaredBindings — the boot's text character for character (F.1, slice WS-B7.1), on a
-subclass for the inherited local class-side instance variable too — would have bound; a rule is a
-literal or a block (a block becomes the safe callable asSafeCallable makes, the class as self),
-and an expression, a non-local return and the once form are refused; a hand-written initialize
+subclass for the inherited local class-side instance variable too — would have bound; a once
+binding is a WriteOnce as WriteOnce rule: builds it (slice WS-C8.1); a rule is a literal or a
+block (a block becomes the safe callable asSafeCallable makes, the class as self), and an
+expression, a non-local return and a once rule with an argument are refused; a hand-written initialize
 that stores a fresh identity object is refused with BoundaryViolation (ADR-011 E.3 unchanged); an
 abandoned definition leaves no listed class; every primitive is refused inside a transaction
 before effect; primRemoveKey: leaves compiled code's binding intact (§28.6.6); primUpdate:
@@ -209,16 +210,18 @@ ClassDefinitionTest >> testLocalAndDynamicBindingsAreServedByFacilitiesInRegionZ
 { #category : #tests }
 ClassDefinitionTest >> testTheGeneratedMethodIsTheBootsCharacterForCharacter [
 	"F.1, C.8 (a'): a class defined at run time with the class-side declarations of
-	ClassSideFormsFixture gets the initializeDeclaredBindings the boot generated for the fixture,
-	character for character, filed under class initialization and never run (its facilities are
-	in place); a class defined under the fixture gets ClassSideFormsFixtureChild's method and a
+	ClassSideFormsFixture — its local, dynamic and once bindings — gets the
+	initializeDeclaredBindings the boot generated for the fixture, character for character, filed
+	under class initialization and never run (its facilities are in place); a class defined under the fixture gets ClassSideFormsFixtureChild's method and a
 	facility of its own for the inherited local class-side instance variable tally; a class
 	without a local, dynamic or once binding gets no method."
 	| class cache sub plain |
 	class := Behavior primDefine: {
 		#name -> (self freshName: 'A11Generated').
 		#superclass -> #IdentityObject.
-		#classVars -> #('local Cache := [ Dictionary new ]' 'local Count' 'dynamic Current := nil' 'Seen').
+		#classVars -> #('local Cache := [ Dictionary new ]' 'local Count' 'dynamic Current := nil' 'Seen'
+			'once Default := [ self defaultRule ]' 'var DefaultRuns' 'once Chosen := [ #fromRule ]'
+			'once Pending := [ #fromRule ]' 'once Inside := [ Transaction isActive ]').
 		#classInstVars -> #('local tally := [ 0 ]') }.
 	self assert: (class class includesSelector: #initializeDeclaredBindings).
 	self
@@ -251,9 +254,9 @@ ClassDefinitionTest >> testRulesAreLiteralsOrBlocks [
 	"C.8 (a'): a run-time class's facilities are built when it is defined, before any of its code
 	can run, so its rules are literals or blocks — a block becomes the safe callable asSafeCallable
 	makes with the class as self, evaluated in each process on its first access —; an expression
-	rule, a block with a non-local return, the once form (WS-C8.1's WriteOnce), a rule that is not
-	source text and the Tonel reader's refusals (a rule without a form, on var, a block on
-	dynamic) are InvalidDeclaration before effect."
+	rule, a block with a non-local return, a once rule that takes an argument, a rule that is not
+	source text and the Tonel reader's refusals (a rule without a form, on var, a block on dynamic,
+	a once rule that is not a block) are InvalidDeclaration before effect."
 	| name class |
 	name := self freshName: 'A11Rules'.
 	class := Behavior primDefine: {
@@ -264,13 +267,40 @@ ClassDefinitionTest >> testRulesAreLiteralsOrBlocks [
 	self assert: name equals: [ Compiler evaluate: 'Label' for: class ] future value.
 	self assert: #(1 #two 'three') equals: (Compiler evaluate: 'Items' for: class).
 	self assert: (Compiler evaluate: 'Flag' for: class).
-	#( 'local Out := (Transcript)' 'local Early := [ ^ 1 ]' 'once Default := [ self new ]'
+	#( 'local Out := (Transcript)' 'local Early := [ ^ 1 ]' 'once Early := [ :x | x ]' 'once Default := 3'
 	   'dynamic Current := [ nil ]' 'Limit := 3' 'var Hits := 0' 'local Out := Transcript' ) do: [ :declaration |
 		| refused |
 		refused := self freshName: 'A11Refused'.
 		self should: [ Behavior primDefine: { #name -> refused. #superclass -> #IdentityObject. #classVars -> { declaration } } ] raise: InvalidDeclaration.
 		self deny: (Smalltalk includesKey: refused) ].
 	self should: [ Behavior primDefine: { #name -> (self freshName: 'A11Refused'). #superclass -> #IdentityObject. #classVars -> { { #Table. #local. 3 } } } ] raise: InvalidDeclaration
+]
+
+{ #category : #tests }
+ClassDefinitionTest >> testOnceBindingsAreServedByWriteOnceInRegionZero [
+	"F.1, C.8 (a'): a once binding of a run-time class is a WriteOnce classDefine built into the
+	image-shared region, exactly what WriteOnce rule: builds at boot — its cell a one-cell
+	SharedStorage holding WriteOnce's unbound marker, its rule the block's safe callable with the
+	class as self —: the rule runs once, in the first reading process, and binds the cell for
+	every process; a first store wins and a later one is ImmutableError (ADR-019 K.1)."
+	| name class chosen |
+	name := self freshName: 'A11Once'.
+	class := Behavior primDefine: {
+		#name -> name.
+		#superclass -> #IdentityObject.
+		#classVars -> #('once Chosen := [ self name ]' 'once Pending := [ #fromRule ]') }.
+	chosen := (class classVariableBindingAt: #Chosen) at: 2.
+	self assert: (chosen isKindOf: WriteOnce).
+	self assert: #image equals: ((RuntimeDiagnostics ownerOf: chosen) at: 1).
+	self deny: chosen isBound.
+	self assert: name equals: [ Compiler evaluate: 'Chosen' for: class ] future value.
+	self assert: chosen isBound.
+	self assert: name equals: (Compiler evaluate: 'Chosen' for: class).
+	self should: [ Compiler evaluate: 'Chosen := #other' for: class ] raise: ImmutableError.
+	self assert: name equals: (Compiler evaluate: 'Chosen' for: class).
+	Compiler evaluate: 'Pending := #stored' for: class.
+	self assert: #stored equals: [ Compiler evaluate: 'Pending' for: class ] future value.
+	self assert: ((class class >> #initializeDeclaredBindings) sourceCode includesSubstring: 'Chosen := WriteOnce rule: [ self name ] asSafeCallable')
 ]
 
 { #category : #tests }
@@ -422,7 +452,7 @@ ClassDefinitionTest >> testClassUpdateChangesTheHeaderInPlaceAndAddsClassVariabl
 	self should: [ class primUpdate: { #classVars -> { { #Owned. nil. OrderedCollection new } } } ] raise: BoundaryViolation.
 	self should: [ class primUpdate: { #classVars -> #('local Later := (Transcript)') } ] raise: InvalidDeclaration.
 	self assert: 'updated' equals: class comment.
-	"A class without a generated method gets one with its first local or dynamic class variable."
+	"A class without a generated method gets one with its first local, dynamic or once class variable."
 	plain := Behavior primDefine: { #name -> (self freshName: 'A11UpdatePlain'). #superclass -> #IdentityObject. #classVars -> #(#Limit) }.
 	self deny: (plain class includesSelector: #initializeDeclaredBindings).
 	plain primUpdate: { #classVars -> #('dynamic Mode := #off') }.

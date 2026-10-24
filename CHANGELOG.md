@@ -112,16 +112,18 @@ once 0.1.0 is cut at milestone M7.
   class and metaclass objects runtime-protected with fresh unsealed region-0 bindings, the class
   side given the generated `initializeDeclaredBindings` **the boot would generate from the same
   header, character for character** (slice WS-B7.1's `declared_bindings_source`; a subclass's for
-  its inherited class-side slots with forms too) and the `ProcessLocal` and `DynamicBinding`
-  facilities that method would bind built **into region 0 by the declaration path** from the
-  rules' source text — a literal, or a block as the safe callable `asSafeCallable` makes with the
-  class as `self`; an expression rule refused — so the method never runs at run time (C.8,
-  alternative a′, D37 question 16; `mt_boot::declared`; `once` waits for WS-C8.1's `WriteOnce`),
-  the class answered unbound and unsealed; `Class >> privateSealDefined`
+  its inherited class-side slots with forms too) and the `ProcessLocal`, `DynamicBinding` and
+  `WriteOnce` facilities that method would bind built **into region 0 by the declaration path**
+  from the rules' source text — a literal, or a block as the safe callable `asSafeCallable` makes
+  with the class as `self`, a `WriteOnce`'s cell a one-cell `SharedStorage` holding its unbound
+  marker as WS-C8.1's `WriteOnce rule:` builds it; an expression rule refused — so the method
+  never runs at run time (C.8, alternative a′, D37 question 16; `mt_boot::declared`), the class
+  answered unbound and unsealed; `Class >> privateSealDefined`
   (`classSeal`), `primBind` (`classBind`: the subclasses links and the sealed name in one
   publication under the world stop, a new version rebinding the name and retiring the old class,
   §28.6.6), `primUpdate:` (`classUpdate`: the comment, the category, the package and added class
-  variables in place, an added `local` or `dynamic` one with the generated method regenerated),
+  variables in place, an added `local`, `dynamic` or `once` one with the generated method
+  regenerated),
   `classVariableBindingAt:` and `SystemDictionary >> bindingAt:` (`globalBinding`),
   `primRemoveKey:` (`globalRemove`: the entry goes, the binding keeps its value
   for compiled code); M4's **quadratic footprint registration fixed as a defect** — a sorted index
