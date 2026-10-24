@@ -52,9 +52,33 @@
 //! | `\| x \| x foo. x := 1` | [`PolicyRule::UseBeforeAssignment`] |
 //! | `\| x \| b := [ x ]. x := 1` | [`PolicyRule::CaptureBeforeAssignment`] |
 //! | `\| x \| ^ 1` | [`PolicyRule::UnassignedBinding`] |
+//! | `Current := 3` for a class-side `dynamic` binding | [`PolicyRule::StoreIntoDynamicBinding`] |
 //!
 //! Undeclared variables ([`CompileErrorKind::UndeclaredVariable`]), duplicate declarations
 //! and malformed primitive pragmas are errors as well.
+//!
+//! # The class-side forms (ADR-021 F.1, §4.9.1; ADR-014 §2)
+//!
+//! A class variable or class-side instance variable declared `local`, `dynamic` or `once`
+//! ([`ClassSideForm`], carried by [`ClassVariable::form`] and [`ClassContext::slot_forms`]) is a
+//! constant binding holding a facility — a `ProcessLocal`, a `DynamicBinding`, a `WriteOnce` —
+//! and the plain name is a shortcut the compiler desugars to the facility's protocol, the
+//! standard form (D6):
+//!
+//! ```text
+//! Cache at: key          Cache value at: key         "a read is the binding, then `value`"
+//! Cache := aDictionary   Cache value: aDictionary    "a store is the binding, the value, `value:`"
+//! Current                Current value
+//! Current := x           (refused: StoreIntoDynamicBinding; `Current value: x during: [ ... ]`)
+//! Default                Default value
+//! Default := x           Default value: x
+//! ```
+//!
+//! The shortcut and the standard form compile to the same bytecode and literals
+//! (`tests/forms.rs`). The one method compiled without the desugaring is the class-side
+//! [`DECLARED_BINDINGS_SELECTOR`] (`initializeDeclaredBindings`), which the boot and `classDefine`
+//! generate to bind the facilities themselves (`Cache := ProcessLocal fresh: [ Dictionary new ]`):
+//! its stores reach the bindings. `var` cells and constants compile as before.
 //!
 //! # Code shape
 //!
@@ -78,7 +102,8 @@
 //!   plus `at:put:`; `#( )` is a read-only identity array literal (ADR-004).
 //! - Arithmetic and comparison selectors use `sendSpecial`; `super` sends use `superSend`.
 //! - Globals and class variables are binding literals read and written with the global
-//!   instructions.
+//!   instructions; a class-side name declared `local`, `dynamic` or `once` is followed by a
+//!   `value` send on a read and compiled as `value:` on a store (above).
 //! - Every closure carries a capture manifest listing the outer slots it or a nested block
 //!   uses, classified by slot kind, plus `self` when the receiver, an instance variable or
 //!   `super` is used; `contains_lexical_nlr` is set when a `^` occurs lexically inside.
@@ -102,8 +127,15 @@ pub mod plans;
 pub mod scope;
 
 pub use error::{CompileError, CompileErrorKind, PolicyRule};
-pub use mt_syntax::TemporariesPolicy;
+pub use mt_syntax::{ClassSideForm, TemporariesPolicy};
 pub use scope::{ClassContext, ClassVariable, GlobalNames, GlobalScope, PermissiveGlobals};
+
+/// The class-side method the boot and `classDefine` generate from a class's `local`, `dynamic`
+/// and `once` declarations (ADR-021 F.1): `initializeDeclaredBindings`, category `class
+/// initialization`, run before the class-side `initialize`. Compiled on the class side under
+/// this selector, a store into a declared name binds the facility itself instead of sending
+/// `value:` to it — the one place the forms' desugaring does not apply.
+pub const DECLARED_BINDINGS_SELECTOR: &str = "initializeDeclaredBindings";
 
 pub use mt_bytecode::{CompiledBlock, CompiledMethod, disassemble_method};
 

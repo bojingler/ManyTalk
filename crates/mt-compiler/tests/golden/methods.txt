@@ -1570,6 +1570,295 @@ method Point>>DoIt
        16 pushTemporary 1                     ; b
        18 returnMethod
 
+=== ADR-021 F.1 local class variable read and store (shortcut)
+fillAt: k put: v LocalCache at: k put: v. LocalCache := Dictionary new. ^ LocalCache
+---
+method Point>>fillAt:put:
+  arguments 2 temporaries 2 max-stack 3
+  temps k(argument) v(argument)
+  literals
+    0 Point.LocalCache (class variable)
+    1 #value
+    2 #at:put:
+    3 Dictionary (global)
+    4 #new
+    5 #value:
+  code
+        0 pushGlobal 0                        ; Point.LocalCache (class variable)
+        2 send 1 0                            ; #value
+        5 pushTemporary 0                     ; k
+        7 pushTemporary 1                     ; v
+        9 send 2 2                            ; #at:put:
+       12 pop
+       13 pushGlobal 0                        ; Point.LocalCache (class variable)
+       15 pushGlobal 3                        ; Dictionary (global)
+       17 send 4 0                            ; #new
+       20 send 5 1                            ; #value:
+       23 pop
+       24 pushGlobal 0                        ; Point.LocalCache (class variable)
+       26 send 1 0                            ; #value
+       29 returnMethod
+
+=== ADR-021 F.1 local class variable read and store (standard form)
+fillAt: k put: v LocalCache value at: k put: v. LocalCache value: Dictionary new. ^ LocalCache value
+---
+method Point>>fillAt:put:
+  arguments 2 temporaries 2 max-stack 3
+  temps k(argument) v(argument)
+  literals
+    0 Point.LocalCache (class variable)
+    1 #value
+    2 #at:put:
+    3 Dictionary (global)
+    4 #new
+    5 #value:
+  code
+        0 pushGlobal 0                        ; Point.LocalCache (class variable)
+        2 send 1 0                            ; #value
+        5 pushTemporary 0                     ; k
+        7 pushTemporary 1                     ; v
+        9 send 2 2                            ; #at:put:
+       12 pop
+       13 pushGlobal 0                        ; Point.LocalCache (class variable)
+       15 pushGlobal 3                        ; Dictionary (global)
+       17 send 4 0                            ; #new
+       20 send 5 1                            ; #value:
+       23 pop
+       24 pushGlobal 0                        ; Point.LocalCache (class variable)
+       26 send 1 0                            ; #value
+       29 returnMethod
+
+=== ADR-021 F.1 dynamic class variable read (shortcut)
+current ^ DynamicCurrent ifNil: [ 0 ]
+---
+method Point>>current
+  arguments 0 temporaries 0 max-stack 2
+  literals
+    0 Point.DynamicCurrent (class variable)
+    1 #value
+    2 <block>
+    3 #ifNil:
+  code
+        0 pushGlobal 0                        ; Point.DynamicCurrent (class variable)
+        2 send 1 0                            ; #value
+        5 createBlock 2 0                     ; block 2
+        8 send 3 1                            ; #ifNil:
+       11 returnMethod
+  block 2 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest (none)
+    literals
+      0 0
+    code
+          0 pushLiteral 0                       ; 0
+          2 returnBlock
+
+=== ADR-021 F.1 dynamic class variable read (standard form)
+current ^ DynamicCurrent value ifNil: [ 0 ]
+---
+method Point>>current
+  arguments 0 temporaries 0 max-stack 2
+  literals
+    0 Point.DynamicCurrent (class variable)
+    1 #value
+    2 <block>
+    3 #ifNil:
+  code
+        0 pushGlobal 0                        ; Point.DynamicCurrent (class variable)
+        2 send 1 0                            ; #value
+        5 createBlock 2 0                     ; block 2
+        8 send 3 1                            ; #ifNil:
+       11 returnMethod
+  block 2 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest (none)
+    literals
+      0 0
+    code
+          0 pushLiteral 0                       ; 0
+          2 returnBlock
+
+=== ADR-021 F.1 once class variable read and store in value position (shortcut)
+default ^ OnceDefault ifNil: [ OnceDefault := self ]
+---
+method Point>>default
+  arguments 0 temporaries 0 max-stack 2
+  literals
+    0 Point.OnceDefault (class variable)
+    1 #value
+    2 <block>
+    3 #ifNil:
+  code
+        0 pushGlobal 0                        ; Point.OnceDefault (class variable)
+        2 send 1 0                            ; #value
+        5 createBlock 2 0                     ; block 2
+        8 send 3 1                            ; #ifNil:
+       11 returnMethod
+  block 2 depth 1
+    arguments 0 temporaries 0 max-stack 2 nlr false
+    manifest self
+    literals
+      0 Point.OnceDefault (class variable)
+      1 #value:
+    code
+          0 pushGlobal 0                        ; Point.OnceDefault (class variable)
+          2 pushSelf
+          3 send 1 1                            ; #value:
+          6 returnBlock
+
+=== ADR-021 F.1 once class variable read and store in value position (standard form)
+default ^ OnceDefault value ifNil: [ OnceDefault value: self ]
+---
+method Point>>default
+  arguments 0 temporaries 0 max-stack 2
+  literals
+    0 Point.OnceDefault (class variable)
+    1 #value
+    2 <block>
+    3 #ifNil:
+  code
+        0 pushGlobal 0                        ; Point.OnceDefault (class variable)
+        2 send 1 0                            ; #value
+        5 createBlock 2 0                     ; block 2
+        8 send 3 1                            ; #ifNil:
+       11 returnMethod
+  block 2 depth 1
+    arguments 0 temporaries 0 max-stack 2 nlr false
+    manifest self
+    literals
+      0 Point.OnceDefault (class variable)
+      1 #value:
+    code
+          0 pushGlobal 0                        ; Point.OnceDefault (class variable)
+          2 pushSelf
+          3 send 1 1                            ; #value:
+          6 returnBlock
+
+=== ADR-021 F.1 local class-side instance variable (shortcut)
+bump localTally := (localTally ifNil: [ 0 ]) + 1. ^ localTally
+---
+method Point class>>bump
+  arguments 0 temporaries 0 max-stack 3
+  literals
+    0 #value
+    1 <block>
+    2 #ifNil:
+    3 1
+    4 #value:
+  code
+        0 pushReceiverVariable 1
+        2 pushReceiverVariable 1
+        4 send 0 0                            ; #value
+        7 createBlock 1 0                     ; block 1
+       10 send 2 1                            ; #ifNil:
+       13 pushLiteral 3                       ; 1
+       15 sendSpecial 0                       ; #+
+       17 send 4 1                            ; #value:
+       20 pop
+       21 pushReceiverVariable 1
+       23 send 0 0                            ; #value
+       26 returnMethod
+  block 1 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest (none)
+    literals
+      0 0
+    code
+          0 pushLiteral 0                       ; 0
+          2 returnBlock
+
+=== ADR-021 F.1 local class-side instance variable (standard form)
+bump localTally value: (localTally value ifNil: [ 0 ]) + 1. ^ localTally value
+---
+method Point class>>bump
+  arguments 0 temporaries 0 max-stack 3
+  literals
+    0 #value
+    1 <block>
+    2 #ifNil:
+    3 1
+    4 #value:
+  code
+        0 pushReceiverVariable 1
+        2 pushReceiverVariable 1
+        4 send 0 0                            ; #value
+        7 createBlock 1 0                     ; block 1
+       10 send 2 1                            ; #ifNil:
+       13 pushLiteral 3                       ; 1
+       15 sendSpecial 0                       ; #+
+       17 send 4 1                            ; #value:
+       20 pop
+       21 pushReceiverVariable 1
+       23 send 0 0                            ; #value
+       26 returnMethod
+  block 1 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest (none)
+    literals
+      0 0
+    code
+          0 pushLiteral 0                       ; 0
+          2 returnBlock
+
+=== ADR-021 F.1 initializeDeclaredBindings binds the facilities themselves
+initializeDeclaredBindings LocalCache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable. DynamicCurrent := DynamicBinding default: nil. OnceDefault := WriteOnce rule: [ self new ] asSafeCallable. localTally := ProcessLocal default: nil
+---
+method Point class>>initializeDeclaredBindings
+  arguments 0 temporaries 0 max-stack 2
+  literals
+    0 ProcessLocal (global)
+    1 <block>
+    2 #asSafeCallable
+    3 #fresh:
+    4 Point.LocalCache (class variable)
+    5 DynamicBinding (global)
+    6 #default:
+    7 Point.DynamicCurrent (class variable)
+    8 WriteOnce (global)
+    9 <block>
+    10 #rule:
+    11 Point.OnceDefault (class variable)
+  code
+        0 pushGlobal 0                        ; ProcessLocal (global)
+        2 createBlock 1 0                     ; block 1
+        5 send 2 0                            ; #asSafeCallable
+        8 send 3 1                            ; #fresh:
+       11 popStoreGlobal 4                    ; Point.LocalCache (class variable)
+       13 pushGlobal 5                        ; DynamicBinding (global)
+       15 pushNil
+       16 send 6 1                            ; #default:
+       19 popStoreGlobal 7                    ; Point.DynamicCurrent (class variable)
+       21 pushGlobal 8                        ; WriteOnce (global)
+       23 createBlock 9 0                     ; block 9
+       26 send 2 0                            ; #asSafeCallable
+       29 send 10 1                           ; #rule:
+       32 popStoreGlobal 11                   ; Point.OnceDefault (class variable)
+       34 pushGlobal 0                        ; ProcessLocal (global)
+       36 pushNil
+       37 send 6 1                            ; #default:
+       40 popStoreReceiverVariable 1
+       42 pushSelf
+       43 returnMethod
+  block 1 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest (none)
+    literals
+      0 Dictionary (global)
+      1 #new
+    code
+          0 pushGlobal 0                        ; Dictionary (global)
+          2 send 1 0                            ; #new
+          5 returnBlock
+  block 9 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest self
+    literals
+      0 #new
+    code
+          0 pushSelf
+          1 send 0 0                            ; #new
+          4 returnBlock
+
 === literals of every kind without the scaled decimals
 literals ^ { 42. -7. 16rFF. 1e3. 3.14. 1.5e-3. 2r1.1e2. 'str''ing'. #sym. #at:put:. #+. #'with space'. $a. $ . #(1 $b 'c' #d #(e f) #[1 2] nil true false foo:bar: +). #[1 2 255]. nil. true. false }
 ---
