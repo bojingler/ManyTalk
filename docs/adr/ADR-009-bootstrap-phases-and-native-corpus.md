@@ -199,7 +199,7 @@ uses until WS-B6.3 switches `Compiler compile:in:classified:` to the in-image `M
 *Reached in slice WS-B6.3 (2026-10-24; ADR-021 "Implementation notes of slice B6.3"):* phase 3 as
 the acceptance test — every method of every class of a fresh image, package by package, each
 package's methods compiled in the image as the callbacks of one `parallelCollect:`, equals the
-method the Rust build installed: 0 differences over the whole corpus (about 5 700 methods and 6 300
+method the Rust build installed: 0 differences over the whole corpus (about 5 900 methods and 6 600
 blocks), in about 20 s under the parallel executor on 15 workers and 80 s under the reference
 executor in release (`manytalk verify <corpus> <image> --fixpoint [--parallel]`). As the
 mechanism, `Compiler compile:in:classified:` — the browser's save — compiles in the image since this

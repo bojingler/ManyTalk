@@ -14,8 +14,8 @@ once 0.1.0 is cut at milestone M7.
   package's methods as the callbacks of one plain `parallelCollect:` over `{ class. selector. source
   }` triples that answer values (a `MethodModel` with its boundary warnings' texts, or the compile
   error's text), compared serially in B.4's order; `manytalk verify <corpus> <image> --fixpoint
-  [--parallel]` without `--package` runs it (the release gate's step 2). The whole corpus — 5675
-  methods, 6284 blocks — reaches the fixpoint with 0 differences, in about 20 s under the parallel
+  [--parallel]` without `--package` runs it (the release gate's step 2). The whole corpus — 5906
+  methods, 6569 blocks — reaches the fixpoint with 0 differences, in about 20 s under the parallel
   executor on 15 workers and 80 s under the reference executor (release). The class-side forms
   `local`, `dynamic` and `once` are desugared in the image as `mt-compiler` desugars them:
   `ScopeAnalyser` reads every class-side name's form from its class's declarations record through

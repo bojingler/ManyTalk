@@ -1442,8 +1442,8 @@ immutable read `classSideDeclarations`; the four F.1 golden cases reproduced, `t
 ported); `ClassDefinitionReader` on WS-B7.1's declaration grammar with `tonel.rs`'s refusals; the
 headers leg over every class with forms, rules and export projections in the browser's header;
 `Compiler compile:in:classified:` — the browser's save — compiled in the image, its Rust twin kept
-as `primCompile:in:classified:`. 1467 SUnit tests (1419 passing, 48 skipped) under each executor —
-main's 1452 plus 15 in `Kernel-Compiler-Tests` — (ADR-021's "Implementation notes of slice B6.3").
+as `primCompile:in:classified:`. 1499 SUnit tests (1454 passing, 45 skipped) under each executor —
+main's 1484, with C8.1, plus 15 in `Kernel-Compiler-Tests` — (ADR-021's "Implementation notes of slice B6.3").
 Next on the critical path: the gate's fixpoint step without its guard (WS-D7.2) and round 3.
 
 ### After the first outcome
