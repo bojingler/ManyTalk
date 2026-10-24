@@ -44,9 +44,14 @@
 //!
 //! `define_class` (`classDefine`, ADR-021 C.3; slice A11.1) creates a class of any kind through
 //! `mt_boot::define_class` from the `ClassDefinitionSpec` the primitive validated: the host
-//! only translates the spec's vocabulary into the Tonel reader's (`ClassKind`, `InstanceShape`,
-//! `EscapeSchema`, `ExportProjectionDecl`) and hands a rejection back as its text
-//! (`HostError::Compilation`), which the primitive signals as `InvalidDeclaration`.
+//! translates the spec's vocabulary into the Tonel reader's (`ClassKind`, `InstanceShape`,
+//! `EscapeSchema`, `ExportProjectionDecl`, the class-side declarations read by the header's
+//! grammar with `mt_boot::runtime_declaration`) and hands a rejection back as its text
+//! (`HostError::Compilation`), which the primitive signals as `InvalidDeclaration`;
+//! `update_declared_bindings` (`classUpdate`'s added `local`, `dynamic` and `once` class
+//! variables) regenerates the class's `initializeDeclaredBindings` and builds the additions'
+//! bindings with their region-0 facilities through `mt_boot::update_declared_bindings` (ADR-021
+//! F.1, C.8 (a′)).
 //!
 //! `define_value_class` (`valueClassDeclare`) creates the class through
 //! `mt_boot::define_value_class`: `fields` and `equality_key` are Arrays of Symbols
@@ -84,14 +89,16 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use mt_boot::{
-    ImageView, RuntimeClassSpec, class_index_of, compile_doit_into_image,
+    ImageView, RuntimeClassSpec, RuntimeDeclaration, class_index_of, compile_doit_into_image,
     compile_method_into_image, define_class, define_value_class, doit_warnings_in_image,
+    runtime_declaration, update_declared_bindings,
 };
 use mt_bytecode::EffectCategory;
 use mt_core::{Branch, ClassIndex, Format, Oop, ServiceId};
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_interp::{
-    ClassDefinitionSpec, CompileRequest, DefinedKind, DefinedShape, Host, HostError, SchemaDefault,
+    ClassDefinitionSpec, ClassSideBinding, CompileRequest, DeclaredBindingsUpdate, DefinedKind,
+    DefinedShape, Host, HostError, SchemaDefault,
 };
 use mt_net::{Handle, Operation, OperationId, Outcome, SyncNet};
 use mt_sched::Scheduler;
@@ -407,6 +414,16 @@ fn resolve_under(root: &Path, path: &Path) -> Result<PathBuf, HostError> {
     }
 }
 
+/// The class-side declarations of a `classDefine` or `classUpdate` argument read with the
+/// Tonel reader's grammar (`mt_boot::runtime_declaration`, ADR-021 F.1): the primitive passes
+/// each as a name, a form and a rule's text; the reader accepts and refuses what a header may
+/// declare.
+fn runtime_declarations(list: &[ClassSideBinding]) -> Result<Vec<RuntimeDeclaration>, String> {
+    list.iter()
+        .map(|d| runtime_declaration(d.form.marker(), &d.name, d.rule.as_deref()))
+        .collect()
+}
+
 impl Host for CliHost {
     fn transcript_write(&mut self, bytes: &[u8]) {
         if !self.settings.discard_transcript.get() {
@@ -592,13 +609,11 @@ impl Host for CliHost {
         roots: &mut dyn Roots,
         spec: &ClassDefinitionSpec,
     ) -> Result<Oop, HostError> {
-        let forms =
-            |declarations: &[mt_interp::ClassSideBinding]| -> Vec<(String, Option<String>)> {
-                declarations
-                    .iter()
-                    .map(|d| (d.name.clone(), d.form.marker().map(str::to_string)))
-                    .collect()
-            };
+        let declarations = |list: &[ClassSideBinding], key: &str| {
+            runtime_declarations(list).map_err(|e| {
+                HostError::Compilation(format!("invalid class definition: {key}: {e}"))
+            })
+        };
         let escape_schema = match &spec.escape_schema {
             None => None,
             Some(schema) => {
@@ -663,8 +678,11 @@ impl Host for CliHost {
             instance_variables: spec.instance_variables.clone(),
             equality_key: spec.equality_key.clone(),
             constraints: spec.constraints.clone(),
-            class_variables: forms(&spec.class_variables),
-            class_instance_variables: forms(&spec.class_instance_variables),
+            class_variables: declarations(&spec.class_variables, "classVars")?,
+            class_instance_variables: declarations(
+                &spec.class_instance_variables,
+                "classInstVars",
+            )?,
             category: spec.category.clone(),
             package: spec.package.clone(),
             comment: spec.comment.clone(),
@@ -674,6 +692,30 @@ impl Host for CliHost {
         };
         define_class(heap, roots, &self.values, &spec)
             .map_err(|e| HostError::Compilation(e.to_string()))
+    }
+
+    fn update_declared_bindings(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        class: Oop,
+        additions: &[ClassSideBinding],
+    ) -> Result<DeclaredBindingsUpdate, HostError> {
+        let additions = runtime_declarations(additions)
+            .map_err(|e| HostError::Compilation(format!("invalid class update: classVars: {e}")))?;
+        let updated = update_declared_bindings(heap, roots, &self.values, class, &additions)
+            .map_err(|e| {
+                HostError::Compilation(match e {
+                    mt_boot::LiveError::Invalid(problem) => {
+                        format!("invalid class update: {problem}")
+                    }
+                    other => other.to_string(),
+                })
+            })?;
+        Ok(DeclaredBindingsUpdate {
+            method: updated.method,
+            bindings: updated.bindings,
+        })
     }
 
     fn net_operation(

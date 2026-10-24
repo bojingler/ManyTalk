@@ -53,6 +53,7 @@
 //!   `gc_stress`).
 
 pub mod bigint;
+pub mod declared;
 pub mod heap_builder;
 pub mod image;
 pub mod inspect;
@@ -63,6 +64,10 @@ pub mod projection;
 pub mod sha256;
 pub mod values;
 
+pub use declared::{
+    DECLARED_BINDINGS_CATEGORY, RuntimeDeclaration, UpdatedBindings, runtime_declaration,
+    update_declared_bindings,
+};
 pub use heap_builder::{
     BuildError, BuildReport, Handle, HeapBuildError, HeapImageBuilder, build_image,
     build_image_bytes, save_heap,

@@ -43,10 +43,14 @@ use mt_core::layout::{
 };
 use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag};
 use mt_heap::{AllocRequest, ClassRecord, Heap, ImageMeta, Roots};
-use mt_syntax::ClassSideForm;
 use mt_syntax::tonel::{ClassKind, EscapeSchema, ExportProjectionDecl, InstanceShape, StonValue};
+use mt_syntax::{ClassSideForm, DeclaredRule, TemporariesPolicy};
 use mt_values::{Declaration, DeclarationError, DeclaredDomain, Values};
 
+use crate::declared::{
+    FacilityBinding, FacilityLayouts, FacilityTarget, RuntimeDeclaration, generate,
+    generated_rules, install_in_fresh_dictionary,
+};
 use crate::heap_builder::{Handle, HeapBuildError};
 use crate::image::{ClassSpec, CoreClasses, ImageBuilder, WellKnownObjects};
 use crate::inspect::{ImageView, class_index_of};
@@ -1099,11 +1103,11 @@ pub struct RuntimeClassSpec {
     pub equality_key: Option<Vec<String>>,
     /// A value class's `#constraints`: field → constraint.
     pub constraints: Vec<(String, String)>,
-    /// `#classVars`: each name with its form marker (`var`, `local`, `dynamic`, `once`; `None`
-    /// for a constant), ADR-021 F.1.
-    pub class_variables: Vec<(String, Option<String>)>,
+    /// `#classVars`: each name with its form and its rule (ADR-021 F.1), read by the Tonel
+    /// reader's grammar ([`crate::declared::runtime_declaration`]).
+    pub class_variables: Vec<RuntimeDeclaration>,
     /// `#classInstVars`, likewise.
-    pub class_instance_variables: Vec<(String, Option<String>)>,
+    pub class_instance_variables: Vec<RuntimeDeclaration>,
     /// `#category`.
     pub category: Option<String>,
     /// `#package`.
@@ -1246,6 +1250,20 @@ struct DefinitionContext {
     metaclass_slots: usize,
     schema: Option<(ClassIndex, EscapeSchemaSlots)>,
     projection_class: Option<ClassIndex>,
+    /// The superclass's class-side compile scope, which the class side's extends (ADR-021 F.1).
+    super_class_side: ClassContext,
+    /// The class-side instance variables with a facility form along the superclass chain, root
+    /// first: the new class side binds a facility of its own for each.
+    inherited_slots: Vec<(String, ClassSideForm)>,
+    /// Their rules, read back from the superclass's generated method (only when there are any).
+    inherited_rules: Result<BTreeMap<String, (ClassSideForm, Option<DeclaredRule>)>, String>,
+    /// The image's global names, the class's package policy, the code classes, `nil`, `true`,
+    /// `false` and the facilities' layouts: what the generated method needs.
+    globals: Vec<String>,
+    policy: TemporariesPolicy,
+    classes: CodeClasses,
+    known: (Oop, Oop, Oop),
+    layouts: FacilityLayouts,
 }
 
 /// Creates a class of any kind and its metaclass in a loaded image (ADR-021 C.3, slice A11.1;
@@ -1352,7 +1370,31 @@ pub fn define_class(
             None => None,
             Some(_) => Some(class_index("ExportProjection", "ExportProjection")?),
         };
+        let super_class_side = class_context(&view, super_meta)?;
+        let inherited_slots = crate::declared::chain_slot_facilities(&view, superclass);
+        let inherited_rules = if inherited_slots.is_empty() {
+            Ok(BTreeMap::new())
+        } else {
+            generated_rules(&view, superclass)
+        };
+        let policy = spec
+            .package
+            .as_deref()
+            .and_then(|package| view.package_temporaries(package))
+            .unwrap_or_default();
         DefinitionContext {
+            super_class_side,
+            inherited_slots,
+            inherited_rules,
+            globals: view.global_names(),
+            policy,
+            classes: code_classes(&view)?,
+            known: (
+                view.nil(),
+                view.special(special_objects::TRUE),
+                view.special(special_objects::FALSE),
+            ),
+            layouts: FacilityLayouts::read(&view),
             metaclass_class: class_index("Metaclass", "Metaclass")?,
             string_class: class_index("String", "String")?,
             super_index,
@@ -1453,7 +1495,8 @@ pub fn define_class(
             &spec.class_instance_variables,
         ),
     ] {
-        for (variable, form) in declarations {
+        for declaration in declarations {
+            let variable = &declaration.name;
             if !is_name(variable) {
                 return Err(invalid(format!(
                     "{name}: {variable:?} is not a {list} name"
@@ -1471,11 +1514,9 @@ pub fn define_class(
                     "{name}: the {list} {variable} shadows one of a superclass"
                 )));
             }
-            if let Some(form) = form
-                && !matches!(form.as_str(), "var" | "local" | "dynamic" | "once")
-            {
+            if declaration.rule.is_some() && !declaration.form.has_facility() {
                 return Err(invalid(format!(
-                    "{name}: {form:?} is not a form of a class-side variable (var, local, dynamic or once; §4.9.1)"
+                    "{name}: the {list} {variable} has a rule but no local, dynamic or once form (ADR-021 F.1)"
                 )));
             }
             class_side_names.push(variable);
@@ -1516,6 +1557,97 @@ pub fn define_class(
             return Err(invalid(format!("{name}: the {what} is empty")));
         }
     }
+    // The generated class-side `initializeDeclaredBindings` and its facilities (ADR-021 F.1,
+    // C.8 (a′)): planned, compiled and checked here, before anything exists — the class's own
+    // class variables with a facility form, then the class-side instance variables with one
+    // along the chain, root first, inherited ones with the rules the superclass's generated
+    // method binds.
+    if context.super_class_side.instance_variables.len() != context.class_side_len {
+        return Err(LiveError::Layout(format!(
+            "the class side of {name}'s superclass has {} slots for {} names",
+            context.class_side_len,
+            context.super_class_side.instance_variables.len()
+        )));
+    }
+    let mut class_side = context.super_class_side.clone();
+    class_side.class_name = name.to_string();
+    for declaration in &spec.class_instance_variables {
+        class_side.instance_variables.push(declaration.name.clone());
+        if declaration.form.has_facility() {
+            class_side
+                .slot_forms
+                .insert(declaration.name.clone(), declaration.form);
+        }
+    }
+    for declaration in &spec.class_variables {
+        class_side.class_variables.push(ClassVariable {
+            name: declaration.name.clone(),
+            declaring_class: name.to_string(),
+            form: declaration.form,
+        });
+    }
+    let slot_of = |variable: &str| {
+        class_side
+            .instance_variables
+            .iter()
+            .position(|n| n == variable)
+            .ok_or_else(|| LiveError::Layout(format!("no class-side slot {variable}")))
+    };
+    let mut facilities = Vec::new();
+    for declaration in spec
+        .class_variables
+        .iter()
+        .filter(|d| d.form.has_facility())
+    {
+        facilities.push(FacilityBinding {
+            name: declaration.name.clone(),
+            form: declaration.form,
+            rule: declaration.rule.clone(),
+            target: FacilityTarget::ClassVariable(declaration.name.clone()),
+            build: true,
+        });
+    }
+    if !context.inherited_slots.is_empty() {
+        let rules = context
+            .inherited_rules
+            .as_ref()
+            .map_err(|e| invalid(format!("{name}: {e}")))?;
+        for (variable, form) in &context.inherited_slots {
+            let rule = rules.get(variable).map(|(_, rule)| rule.clone()).ok_or_else(|| {
+                invalid(format!(
+                    "{name}: the facility of the inherited class-side instance variable {variable} is not bound by its superclass's generated {}",
+                    mt_compiler::DECLARED_BINDINGS_SELECTOR
+                ))
+            })?;
+            facilities.push(FacilityBinding {
+                name: variable.clone(),
+                form: *form,
+                rule,
+                target: FacilityTarget::ClassSideSlot(slot_of(variable)?),
+                build: true,
+            });
+        }
+    }
+    for declaration in spec
+        .class_instance_variables
+        .iter()
+        .filter(|d| d.form.has_facility())
+    {
+        facilities.push(FacilityBinding {
+            name: declaration.name.clone(),
+            form: declaration.form,
+            rule: declaration.rule.clone(),
+            target: FacilityTarget::ClassSideSlot(slot_of(&declaration.name)?),
+            build: true,
+        });
+    }
+    let generated = generate(
+        name,
+        facilities,
+        &class_side,
+        &GlobalNames::new(context.globals.clone()),
+        context.policy,
+    )?;
 
     // ---- Allocation. ----
     let mut live = LiveHeap::new(heap, roots, values).map_err(|e| LiveError::Lower(e.into()))?;
@@ -1622,7 +1754,8 @@ pub fn define_class(
             Tag::RUNTIME,
         )
         .map_err(lower)?;
-    for (i, (variable, _)) in spec.class_variables.iter().enumerate() {
+    for (i, declaration) in spec.class_variables.iter().enumerate() {
+        let variable = &declaration.name;
         let binding = live
             .allocate(
                 live.array_class,
@@ -1699,7 +1832,7 @@ pub fn define_class(
     let class_instance_variables: Vec<String> = spec
         .class_instance_variables
         .iter()
-        .map(|(variable, _)| variable.clone())
+        .map(|declaration| declaration.name.clone())
         .collect();
     let names = symbols_array(&mut live, &class_instance_variables)?;
     live.set_slot(metaclass, class_object::INSTANCE_VARIABLE_NAMES, names)
@@ -1707,11 +1840,12 @@ pub fn define_class(
     // The declarations record (ADR-014; ADR-021 F.1, runtime layout version 8): one read-only
     // `{ name. form }` pair per declaration with a form; the record itself runtime-protected
     // until the class side is sealed.
-    let declared: Vec<(&String, &String)> = spec
+    let declared: Vec<(&String, &str)> = spec
         .class_variables
         .iter()
         .chain(&spec.class_instance_variables)
-        .filter_map(|(variable, form)| form.as_ref().map(|form| (variable, form)))
+        .filter(|declaration| declaration.form != ClassSideForm::Constant)
+        .map(|declaration| (&declaration.name, declaration.form.symbol()))
         .collect();
     let declarations = live
         .allocate(
@@ -1815,12 +1949,61 @@ pub fn define_class(
         live.set_slot(class, class_object::EXPORT_PROJECTION, object)
             .map_err(lower)?;
     }
+    // The generated `initializeDeclaredBindings` in the metaclass's fresh dictionary, and the
+    // facilities it would have bound built into region 0 and stored into the class variables'
+    // bindings and the class side's slots (ADR-021 F.1, C.8 (a′); `crate::declared`).
+    if let Some(generated) = &generated {
+        let known = WellKnownObjects {
+            nil: nil_h,
+            true_object: live.handle(context.known.1),
+            false_object: live.handle(context.known.2),
+        };
+        let mut scope = LiveBindings {
+            scope: Some(metaclass),
+        };
+        let (method, built) = crate::declared::lower(
+            &mut live,
+            &mut scope,
+            generated,
+            class,
+            metaclass,
+            context.classes,
+            known,
+            &context.layouts,
+        )?;
+        let selector = live
+            .intern_symbol(mt_compiler::DECLARED_BINDINGS_SELECTOR)
+            .map_err(lower)?;
+        install_in_fresh_dictionary(&mut live, meta_dictionary, selector, method)?;
+        for (binding, facility) in generated.bindings().iter().zip(built) {
+            let Some(facility) = facility else {
+                continue;
+            };
+            match &binding.target {
+                FacilityTarget::ClassVariable(variable) => {
+                    let i = spec
+                        .class_variables
+                        .iter()
+                        .position(|d| d.name == *variable)
+                        .ok_or_else(|| {
+                            LiveError::Layout(format!("no class variable {variable}"))
+                        })?;
+                    let holder = live.slot(bindings, i).map_err(lower)?;
+                    live.set_slot(holder, global_binding::VALUE, facility)
+                        .map_err(lower)?;
+                }
+                FacilityTarget::ClassSideSlot(slot) => {
+                    live.set_slot(class, *slot, facility).map_err(lower)?;
+                }
+            }
+        }
+    }
     // ADR-014 §1: `valueClassDeclare`'s class is sealed when its definition completes — the
     // bindings not declared `var`, then the record; `classDefine`'s stays unsealed for the
     // class-side `initialize` and `classSeal` (ADR-021 C.3).
     if spec.seal {
-        for (i, (_, form)) in spec.class_variables.iter().enumerate() {
-            if form.as_deref() != Some("var") {
+        for (i, declaration) in spec.class_variables.iter().enumerate() {
+            if declaration.form != ClassSideForm::Var {
                 let binding = live.slot(bindings, i).map_err(lower)?;
                 live.freeze(binding).map_err(lower)?;
             }

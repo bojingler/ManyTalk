@@ -290,13 +290,31 @@ impl BindingForm {
     }
 }
 
-/// A class-side declaration of a class defined at run time: `{ name. form }`.
+/// A class-side declaration of a class defined or updated at run time: `{ name. form. rule }`
+/// (ADR-021 F.1; B6.1's `VariableDeclaration`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClassSideBinding {
     /// The variable's name.
     pub name: String,
     /// Its form.
     pub form: BindingForm,
+    /// The rule of a `local`, `dynamic` or `once` declaration as the header writes it after
+    /// `:=` — source text (`[ Dictionary new ]`, `nil`, `#none`) —, or `None`. The host reads the
+    /// declaration with the Tonel reader's grammar (`mt_boot::runtime_declaration`).
+    pub rule: Option<String>,
+}
+
+/// What the host prepares for `classUpdate`'s added `local`, `dynamic` and `once` class
+/// variables (ADR-021 C.3, C.8; [`Host::update_declared_bindings`]): the class's regenerated
+/// `initializeDeclaredBindings`, a `CompiledMethod` installed nowhere, and one fresh sealed
+/// class-variable binding per such addition, in order, each holding its facility in region 0.
+/// The oops are rooted nowhere: the primitive roots them before it allocates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeclaredBindingsUpdate {
+    /// The regenerated method.
+    pub method: Oop,
+    /// The additions' bindings.
+    pub bindings: Vec<Oop>,
 }
 
 /// A literal reconstruction default of an escape schema's omission (`#omitting : { #field :
@@ -346,8 +364,8 @@ pub struct ExportProjectionSpec {
 /// A whole class definition for `classDefine` (ADR-021 C.3; slice A11.1): what the primitive
 /// has validated of the argument's shape — every name as text, the superclass as its class
 /// object, which the host has been authorized to read — and what the image builder lowers into
-/// the class and metaclass objects ([`Host::define_class`]). The forms' facilities and their
-/// rules stay with the primitive (C.8): the builder leaves every class-side binding `nil`.
+/// the class and metaclass objects ([`Host::define_class`]), the forms' generated
+/// `initializeDeclaredBindings` and their facilities in region 0 included (F.1, C.8 (a′)).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClassDefinitionSpec {
     /// The class name (a Symbol not bound in `Smalltalk`, checked by the primitive).
@@ -365,9 +383,9 @@ pub struct ClassDefinitionSpec {
     pub equality_key: Option<Vec<String>>,
     /// A value class's `#constraints`: field → constraint.
     pub constraints: Vec<(String, String)>,
-    /// `#classVars`, each with its form.
+    /// `#classVars`, each with its form and rule.
     pub class_variables: Vec<ClassSideBinding>,
-    /// `#classInstVars`, each with its form.
+    /// `#classInstVars`, each with its form and rule.
     pub class_instance_variables: Vec<ClassSideBinding>,
     /// `#category`.
     pub category: Option<String>,
@@ -475,11 +493,29 @@ pub trait Host {
         );
         Err(HostError::Unsupported)
     }
+    /// `classUpdate`'s added `local`, `dynamic` and `once` class variables (ADR-021 C.3, C.8;
+    /// slice A11.1): regenerates the class's `initializeDeclaredBindings` with `additions` after
+    /// its own class variables — the text the boot would generate from the updated header — and
+    /// builds the additions' bindings with their facilities in region 0, publishing nothing
+    /// (`mt_boot::update_declared_bindings`); the primitive installs them under the world stop.
+    /// A problem is [`HostError::Compilation`] with its text. The default declines.
+    fn update_declared_bindings(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        class: Oop,
+        additions: &[ClassSideBinding],
+    ) -> Result<DeclaredBindingsUpdate, HostError> {
+        let _ = (heap, roots, class, additions);
+        Err(HostError::Unsupported)
+    }
     /// `classDefine` (ADR-021 C.3, slice A11.1): creates the class and metaclass objects of
     /// `spec` — a class of any kind with its sixteen slots, its class-variable bindings fresh
-    /// and unsealed, its metaclass's declarations record with the forms, for a value class the
-    /// `ValueDescriptor` established with a fresh nominal domain, the escape schema or export
-    /// projection declared — **unpublished** (no `SUBCLASSES` link, no class-table entry, no
+    /// and unsealed, its metaclass's declarations record with the forms, the generated
+    /// class-side `initializeDeclaredBindings` installed and the facilities it binds built into
+    /// region 0 (ADR-021 F.1, C.8 (a′)), for a value class the `ValueDescriptor` established with
+    /// a fresh nominal domain, the escape schema or export projection declared —
+    /// **unpublished** (no `SUBCLASSES` link, no class-table entry, no
     /// global: the primitive publishes the table entry, `classBind` the rest) and **unsealed**,
     /// validating everything before anything is created; a problem is
     /// [`HostError::Compilation`] with its text, and nothing reachable changed. Creating a class

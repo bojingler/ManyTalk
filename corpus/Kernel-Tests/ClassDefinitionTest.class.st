@@ -5,15 +5,19 @@ initialize stores into unsealed bindings, privateSealDefined seals them, primBin
 subclasses links and the name last, and only then Smalltalk allClasses lists the class. Object as
 the superclass (§1's two roots, F.7: the second leg of R-1-01 lives in ObjectBranchesTest) and a
 privileged-domain superclass (§1.8) are refused before effect; a local and a dynamic binding of a
-run-time class are served by facilities classDefine allocated into region 0 (C.8, the owner's
-decision D37 question 16; asserted directly until WS-B7.1's forms syntax exists); a hand-written
-initialize that stores a fresh identity object is refused with BoundaryViolation (ADR-011 E.3
-unchanged); an abandoned definition leaves no listed class; every primitive is refused inside a
-transaction before effect; primRemoveKey: leaves compiled code's binding intact (§28.6.6);
-primUpdate: changes the comment, the category and the package and adds class variables in place
-(C.4); a new version rebinds the name (C.5); concurrent binds of one class link it once. Every
-run defines fresh names (an identity hash in them), so a soak defines new classes at every seed;
-the corpus legs through PackageManager are WS-C8.2's."
+run-time class are served by facilities classDefine built into region 0 from the declarations'
+rules (C.8, the owner's decision D37 question 16), which the class's generated
+initializeDeclaredBindings — the boot's text character for character (F.1, slice WS-B7.1), on a
+subclass for the inherited local class-side instance variable too — would have bound; a rule is a
+literal or a block (a block becomes the safe callable asSafeCallable makes, the class as self),
+and an expression, a non-local return and the once form are refused; a hand-written initialize
+that stores a fresh identity object is refused with BoundaryViolation (ADR-011 E.3 unchanged); an
+abandoned definition leaves no listed class; every primitive is refused inside a transaction
+before effect; primRemoveKey: leaves compiled code's binding intact (§28.6.6); primUpdate:
+changes the comment, the category and the package and adds class variables in place, a local one
+with the generated method regenerated (C.4); a new version rebinds the name (C.5); concurrent
+binds of one class link it once. Every run defines fresh names (an identity hash in them), so a
+soak defines new classes at every seed; the corpus legs through PackageManager are WS-C8.2's."
 Class {
 	#name : #ClassDefinitionTest,
 	#superclass : #TestCase,
@@ -34,7 +38,7 @@ ClassDefinitionTest >> defineIdentityClassNamed: aSymbol [
 		#name -> aSymbol.
 		#superclass -> #IdentityObject.
 		#instVars -> #(#alpha #beta).
-		#classVars -> { #Limit. 'var Hits'. { #Cache. #local. 7 } }.
+		#classVars -> { #Limit. 'var Hits'. { #Cache. #local. '7' } }.
 		#category -> #'Kernel-Tests'.
 		#package -> #'Kernel-Tests'.
 		#comment -> 'a class defined at run time' }
@@ -166,41 +170,107 @@ ClassDefinitionTest >> testAPrivilegedDomainSuperclassIsRefusedBeforeEffect [
 
 { #category : #tests }
 ClassDefinitionTest >> testLocalAndDynamicBindingsAreServedByFacilitiesInRegionZero [
-	"C.8 (D37, question 16, alternative a'): classDefine allocates a ProcessLocal and a
-	DynamicBinding into the image-shared region from the declarations' literal rules and stores
-	them into the fresh bindings, so a run-time class's local and dynamic bindings work where its
-	class-side initialize could not allocate them (ADR-011 E.3). Asserted directly: the forms'
-	syntax and initializeDeclaredBindings are WS-B7.1's."
+	"C.8 (D37, question 16, alternative a'): classDefine builds the facilities the generated
+	initializeDeclaredBindings would bind — a ProcessLocal and a DynamicBinding — into the
+	image-shared region from the declarations' rules and stores them into the fresh bindings and
+	slots, so a run-time class's local and dynamic bindings work where its class-side initialize
+	could not allocate them (ADR-011 E.3); the plain names reach them through the shortcut (F.1)."
 	| name class cache current |
 	name := self freshName: 'A11Forms'.
 	class := Behavior primDefine: {
 		#name -> name.
 		#superclass -> #IdentityObject.
-		#classVars -> { { #Cache. #local. 7 }. { #Current. #dynamic. #none } }.
-		#classInstVars -> { { #perSide. #local. #side } } }.
-	cache := class classVarNamed: 'Cache'.
+		#classVars -> { { #Cache. #local. '7' }. 'dynamic Current := #none' }.
+		#classInstVars -> #('local perSide := [ self name ]') }.
+	cache := (class classVariableBindingAt: #Cache) at: 2.
 	self assert: (cache isKindOf: ProcessLocal).
 	self assert: #default equals: cache rule.
 	self assert: 7 equals: cache value.
+	self assert: 7 equals: (class classVarNamed: 'Cache').
 	self assert: #image equals: ((RuntimeDiagnostics ownerOf: cache) at: 1).
-	cache value: 8.
+	class classVarNamed: 'Cache' put: 8.
 	self assert: 8 equals: cache value.
-	self assert: 7 equals: [ cache value ] future value.
-	current := class classVarNamed: 'Current'.
+	self assert: 7 equals: [ class classVarNamed: 'Cache' ] future value.
+	current := (class classVariableBindingAt: #Current) at: 2.
 	self assert: (current isKindOf: DynamicBinding).
-	self assert: #none equals: current value.
-	self assert: #bound equals: (current value: #bound during: [ current value ]).
+	self assert: #none equals: (class classVarNamed: 'Current').
+	self assert: #bound equals: (current value: #bound during: [ class classVarNamed: 'Current' ]).
 	self assert: #none equals: current value.
 	self assert: #image equals: ((RuntimeDiagnostics ownerOf: current) at: 1).
-	self assert: ((Compiler evaluate: 'perSide' for: class) isKindOf: ProcessLocal).
-	self assert: #side equals: (Compiler evaluate: 'perSide' for: class) value.
+	self assert: name equals: (Compiler evaluate: 'perSide' for: class).
+	Compiler evaluate: 'perSide := #mine' for: class.
+	self assert: #mine equals: (Compiler evaluate: 'perSide' for: class).
+	self assert: name equals: [ Compiler evaluate: 'perSide' for: class ] future value.
 	class privateSealDefined.
-	self should: [ class classVarNamed: 'Cache' put: nil ] raise: ImmutableError.
-	self assert: cache == (class classVarNamed: 'Cache').
-	"The once form waits for Kernel-Shared's WriteOnce (WS-C8.1): refused before effect."
-	self should: [ Behavior primDefine: { #name -> (self freshName: 'A11Once'). #superclass -> #IdentityObject. #classVars -> #('once Default') } ] raise: InvalidDeclaration.
-	"A rule that may not be shared is refused before effect (ADR-011 E.3)."
-	self should: [ Behavior primDefine: { #name -> (self freshName: 'A11Owned'). #superclass -> #IdentityObject. #classVars -> { { #Table. #local. OrderedCollection new } } } ] raise: BoundaryViolation
+	self should: [ (class classVariableBindingAt: #Cache) at: 2 put: nil ] raise: Error.
+	self assert: cache == ((class classVariableBindingAt: #Cache) at: 2)
+]
+
+{ #category : #tests }
+ClassDefinitionTest >> testTheGeneratedMethodIsTheBootsCharacterForCharacter [
+	"F.1, C.8 (a'): a class defined at run time with the class-side declarations of
+	ClassSideFormsFixture gets the initializeDeclaredBindings the boot generated for the fixture,
+	character for character, filed under class initialization and never run (its facilities are
+	in place); a class defined under the fixture gets ClassSideFormsFixtureChild's method and a
+	facility of its own for the inherited local class-side instance variable tally; a class
+	without a local, dynamic or once binding gets no method."
+	| class cache sub plain |
+	class := Behavior primDefine: {
+		#name -> (self freshName: 'A11Generated').
+		#superclass -> #IdentityObject.
+		#classVars -> #('local Cache := [ Dictionary new ]' 'local Count' 'dynamic Current := nil' 'Seen').
+		#classInstVars -> #('local tally := [ 0 ]') }.
+	self assert: (class class includesSelector: #initializeDeclaredBindings).
+	self
+		assert: (class class >> #initializeDeclaredBindings) sourceCode
+		equals: (ClassSideFormsFixture class >> #initializeDeclaredBindings) sourceCode.
+	self assert: #'class initialization' equals: (class class >> #initializeDeclaredBindings) category.
+	cache := (class classVariableBindingAt: #Cache) at: 2.
+	self assert: #fresh equals: cache rule.
+	self assert: ((Compiler evaluate: 'Cache' for: class) isKindOf: Dictionary).
+	cache value at: #k put: 1.
+	self assert: 1 equals: ((Compiler evaluate: 'Cache' for: class) at: #k).
+	self assert: [ cache value at: #k ifAbsent: [ nil ] ] future value isNil.
+	self assert: (Compiler evaluate: 'Count' for: class) isNil.
+	self assert: 0 equals: (Compiler evaluate: 'tally' for: class).
+	sub := Behavior primDefine: { #name -> (self freshName: 'A11GeneratedChild'). #superclass -> ClassSideFormsFixture }.
+	self
+		assert: (sub class >> #initializeDeclaredBindings) sourceCode
+		equals: (ClassSideFormsFixtureChild class >> #initializeDeclaredBindings) sourceCode.
+	self assert: 0 equals: (Compiler evaluate: 'tally' for: sub).
+	Compiler evaluate: 'tally := 5' for: sub.
+	self assert: 5 equals: (Compiler evaluate: 'tally' for: sub).
+	self assert: 0 equals: ClassSideFormsFixture tally.
+	self assert: 0 equals: [ Compiler evaluate: 'tally' for: sub ] future value.
+	plain := Behavior primDefine: { #name -> (self freshName: 'A11Plain'). #superclass -> #IdentityObject. #classVars -> #('var Hits' 'Limit') }.
+	self deny: (plain class includesSelector: #initializeDeclaredBindings)
+]
+
+{ #category : #tests }
+ClassDefinitionTest >> testRulesAreLiteralsOrBlocks [
+	"C.8 (a'): a run-time class's facilities are built when it is defined, before any of its code
+	can run, so its rules are literals or blocks — a block becomes the safe callable asSafeCallable
+	makes with the class as self, evaluated in each process on its first access —; an expression
+	rule, a block with a non-local return, the once form (WS-C8.1's WriteOnce), a rule that is not
+	source text and the Tonel reader's refusals (a rule without a form, on var, a block on
+	dynamic) are InvalidDeclaration before effect."
+	| name class |
+	name := self freshName: 'A11Rules'.
+	class := Behavior primDefine: {
+		#name -> name.
+		#superclass -> #IdentityObject.
+		#classVars -> #('local Label := [ self name ]' 'local Items := #(1 #two ''three'')' 'dynamic Flag := true') }.
+	self assert: name equals: (Compiler evaluate: 'Label' for: class).
+	self assert: name equals: [ Compiler evaluate: 'Label' for: class ] future value.
+	self assert: #(1 #two 'three') equals: (Compiler evaluate: 'Items' for: class).
+	self assert: (Compiler evaluate: 'Flag' for: class).
+	#( 'local Out := (Transcript)' 'local Early := [ ^ 1 ]' 'once Default := [ self new ]'
+	   'dynamic Current := [ nil ]' 'Limit := 3' 'var Hits := 0' 'local Out := Transcript' ) do: [ :declaration |
+		| refused |
+		refused := self freshName: 'A11Refused'.
+		self should: [ Behavior primDefine: { #name -> refused. #superclass -> #IdentityObject. #classVars -> { declaration } } ] raise: InvalidDeclaration.
+		self deny: (Smalltalk includesKey: refused) ].
+	self should: [ Behavior primDefine: { #name -> (self freshName: 'A11Refused'). #superclass -> #IdentityObject. #classVars -> { { #Table. #local. 3 } } } ] raise: InvalidDeclaration
 ]
 
 { #category : #tests }
@@ -311,9 +381,10 @@ ClassDefinitionTest >> testClassVariableBindingsAreAnsweredByTheirDeclaringClass
 { #category : #tests }
 ClassDefinitionTest >> testClassUpdateChangesTheHeaderInPlaceAndAddsClassVariables [
 	"C.3, C.4: the ordinary header changes applied in place — comment, category, package, added
-	class variables with their forms and initial values (the optional re-initialisation) — under
-	the world stop with the epoch advanced; a class-side instance variable, a visible name and an
-	unknown key are refused before effect."
+	class variables with their forms and initial values (the optional re-initialisation), an added
+	local one served by a region-0 facility with the class's generated initializeDeclaredBindings
+	regenerated (F.1, C.8) — under the world stop with the epoch advanced; a class-side instance
+	variable, a visible name and an unknown key are refused before effect."
 	| name class before |
 	name := self freshName: 'A11Update'.
 	class := self defineIdentityClassNamed: name.
@@ -324,7 +395,7 @@ ClassDefinitionTest >> testClassUpdateChangesTheHeaderInPlaceAndAddsClassVariabl
 		#comment -> 'updated'.
 		#category -> #'Kernel-Tests-Updated'.
 		#package -> #'Kernel-Tests-Updated'.
-		#classVars -> { { #Added. nil. 5 }. 'var Counter'. { #Local2. #local. 1 } } }.
+		#classVars -> { { #Added. nil. 5 }. 'var Counter'. { #Local2. #local. '1' } } }.
 	self assert: before < RuntimeDiagnostics codeModificationEpoch.
 	self assert: 'updated' equals: class comment.
 	self assert: #'Kernel-Tests-Updated' equals: class category.
@@ -333,8 +404,10 @@ ClassDefinitionTest >> testClassUpdateChangesTheHeaderInPlaceAndAddsClassVariabl
 	self should: [ class classVarNamed: 'Added' put: 6 ] raise: ImmutableError.
 	class classVarNamed: 'Counter' put: 1.
 	self assert: 1 equals: (class classVarNamed: 'Counter').
-	self assert: ((class classVarNamed: 'Local2') isKindOf: ProcessLocal).
-	self assert: 1 equals: (class classVarNamed: 'Local2') value.
+	self assert: (((class classVariableBindingAt: #Local2) at: 2) isKindOf: ProcessLocal).
+	self assert: 1 equals: (class classVarNamed: 'Local2').
+	self assert: ((class class >> #initializeDeclaredBindings) sourceCode includesSubstring: 'Cache := ProcessLocal default: 7.').
+	self assert: ((class class >> #initializeDeclaredBindings) sourceCode endsWith: 'Local2 := ProcessLocal default: 1').
 	self assert: (class classVariableNames anySatisfy: [ :each | each asSymbol == #Added ]).
 	self assert: (RuntimeDiagnostics isSealed: class).
 	class addSelector: #added withMethod: (self compile: 'added ^ Added' in: class).
