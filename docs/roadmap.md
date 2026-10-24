@@ -1408,7 +1408,10 @@ first). `PackageManagerTest` (12 tests, the scripted one-writer interleaving amo
 `WriteOnceTest` (10), `SharedCacheTest` (9) and one `SystemChangeNotifierTest` test in
 `Kernel-Tests`, and `ClassSideStateTest`'s three `once` legs, which skipped since WS-B7.1, running
 over four `once` bindings of `ClassSideFormsFixture`; the registry starts from `Smalltalk
-packages`; SUITE-COUNTS (ADR-021 "Implementation notes of slice C8.1"). The class-definition
+packages`; 1413 SUnit tests (1368 passing, 45 skipped) under each executor on the tree merged with
+main 2f262c8 — main's 1381 (1333, 48) plus the 32 new tests and the three `once` legs passing —,
+every other outcome unchanged, the new suites green over 100 seeds under each executor (ADR-021
+"Implementation notes of slice C8.1"). The class-definition
 change is named `ClassSave`, B6.1's `Kernel-Compiler` having taken `ClassDefinition` for the header
 model.
 

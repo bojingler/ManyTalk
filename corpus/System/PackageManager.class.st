@@ -383,8 +383,8 @@ PackageManager >> staleRefusalFor: aMethodSave selector: aSelector [
 
 { #category : #private }
 PackageManager >> classesInPackage: aName [
-	"The classes of the image whose package is aName, as an owned Array."
-	^ Smalltalk allClasses select: [ :each | each package = aName ]
+	"The classes of the image whose package is aName (Object and its subclasses, unsorted)."
+	^ Object withAllSubclasses select: [ :each | each package = aName ]
 ]
 
 { #category : #private }

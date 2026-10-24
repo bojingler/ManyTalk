@@ -3492,35 +3492,41 @@ merged with main 66cce20 (slice D7.1), 6b60462 (slices H1.1 and B6.1), 6ab4dfa (
     `CodeChangeRefusal` gained `reason` for D.1's `refused { reason, properties }`, and a refused
     install or removal carries its selector as the property, as E8.1's replies did.
 
-**Verification** (on the tree merged with main 6b60462 — slices D7.1, H1.1 and B6.1 —, its
-release binaries; the runtime is unchanged by this slice). `scripts/check.sh` green (with D7.1's
-`docs_check.py` and `embed.py --check` steps; its `temporaries` test found one `var` the ADR-012
-converter wanted in a test method, rewritten without the captured temporary). **1390 SUnit tests,
-1345 passing and 45 skipped, under each executor** — main 6b60462's 1359 (1314, 45) plus exactly
-the 31 tests above —, the results files compared per test with the base image's (main 270a85f)
-runs: no outcome changed; the 115 new tests are B6.1's, D7.1's and this slice's, all passing. The
-three suites over reference seeds 1..100 and parallel seeds 1..100: 31 of 31 passing on every seed
-(30 s and 32 s). `manytalk inspect` on the rebuilt image: layout version 8, 518 classes (main's 497
-plus 21), 5193 methods, 521 globals, 228 primitives in use, 76 of 76 well-known classes, 23 of 32
-class variables sealed (`PackageManager`'s `Service`, `WriteOnce`'s `Unbound`, the fixture's
-`Default`), **4 idle actors** (`'PackageManager' accepting, mailbox 1024 (wait), 1 region`);
-`manytalk verify` green. `manytalk serve` on port 8797 from the slice's build and
-`tools/browser_check.py`'s default legs against it: connection, main menu, evaluation, transcript,
-processes with the actors, the system browser down to a method source, no console problems; the
-server stopped by its pid. **The fault-injection build** (`--features fault-injection`, its own
-target directory) passes 1389 of the 1390 tests with the one known skip under each executor.
-**GC stress** (`MANYTALK_GC_STRESS=17`, a debug build) over `Kernel-Tests` and `System`: under the
-reference executor 788 tests, 771 passing and 17 skipped (the fault-injection skips; 1022 s);
-under the parallel executor with `--timeout 120`, 770 passing, the 17 skips and one timeout —
-`ActorReclamationTest >> testFarMoreActorsThanTheCapacitySpawnAndCloseInOneSession`, which spawns
-and closes far more actors than the table's capacity and exceeds 120 s with a full collection at
-every 17th allocation of 15 workers in a debug build; run alone on the base image (main 270a85f)
-with the same binary and settings, while other slices' runs loaded the machine as they did during
-this slice's run, it times out the same way (194 s), so the limit is the test's under that load,
-not this slice's — recorded for WS-D7. Every test of this slice passes under GC stress on both
-executors; `SharedCacheTest >> testWritersNeverLeaveAnInconsistentBucket` was sized for that run
-(eight reader rounds instead of thirty) after a first run met the limit while `check.sh` and the
-fault-injection build loaded the machine. TX-COSTS-REST
+**Verification** (on the tree merged with main 2f262c8 — slices D7.1, H1.1, B6.1, E8.1 and B7.1 —,
+its release binaries; this slice changes no runtime file). `scripts/check.sh` green (with D7.1's
+`docs_check.py` and `embed.py --check` steps; its `temporaries` test once found a `var` the ADR-012
+converter wanted in a test method, rewritten without the captured temporary). **1413 SUnit tests,
+1368 passing and 45 skipped, under each executor** — main 2f262c8's 1381 (1333, 48) plus exactly the
+32 new tests, and `ClassSideStateTest`'s three `once` legs passing where they skipped —; the results
+files compared per test with main's image under the same binary: no other outcome changed, E8.1's
+eight editing tests among them. `PackageManagerTest`, `WriteOnceTest`, `SharedCacheTest` and
+`SystemChangeNotifierTest` over reference seeds 1..100 and parallel seeds 1..100: 40 of 40 passing
+on every seed (40 s each); `ClassSideStateTest` and `PackageTest` likewise, 22 of 22. `manytalk
+inspect` on the rebuilt image: layout version 8, 524 classes (main's 503 plus 21), 5295 methods
+(5064), 527 globals (506), 228 primitives in use, 76 of 76 well-known classes, 32 of 42 class
+variables sealed (25 of 34: `PackageManager`'s `Service`, `WriteOnce`'s `Unbound`,
+`WriteOnceFixture`'s `Default` and `ClassSideFormsFixture`'s four `once` bindings; its `var`
+`DefaultRuns` stays a cell), **4 idle actors** (3: `'PackageManager' accepting, mailbox 1024
+(wait), 1 region`); `manytalk verify` green. `manytalk serve` on port 8797 from the slice's build
+and `tools/browser_check.py`'s default legs against it: connection, main menu, evaluation,
+transcript, processes with the actors, the system browser down to a method source, no console
+problems; the server stopped by its pid. **The fault-injection build** (`--features
+fault-injection`, its own target directory) passes 1412 of the 1413 tests with the one known skip
+under each executor. **GC stress** (`MANYTALK_GC_STRESS=17`, a debug build) over `Kernel-Tests`,
+`System` and `ToolSessionTest`: under the reference executor 850 tests, 833 passing and 17 skipped
+(the fault-injection skips; 1447 s); under the parallel executor with `--timeout 120`, 831 passing,
+the 17 skips and two timeouts. One is `ActorReclamationTest >>
+testFarMoreActorsThanTheCapacitySpawnAndCloseInOneSession`, which spawns and closes far more actors
+than the table's capacity: run alone on the base image (main 270a85f) with the same binary and
+settings, while other slices' runs loaded the machine as they did during this slice's run, it
+times out the same way (194 s), so the limit is the test's under that load, not this slice's —
+recorded for WS-D7. The other was this slice's `PackageManagerTest >>
+testPackagesAreDefinedAndRemovedThroughTheManager`, whose registry leg then asked the manager 86
+times (a `packageNamed:` and a `packageNames` per manifest); trimmed to one `packageNames` request
+and one record, with `classesInPackage:` walking the classes unsorted, `PackageManagerTest` passes
+under GC stress on both executors (12 of 12, 84 s each), and every other test of the slice passed
+in the full runs. `SharedCacheTest >> testWritersNeverLeaveAnInconsistentBucket` had been sized for
+that run before (eight reader rounds instead of thirty). TX-COSTS-REST
 
 **For E8.2, B6.3, A11.1, C8.2 and D7:**
 

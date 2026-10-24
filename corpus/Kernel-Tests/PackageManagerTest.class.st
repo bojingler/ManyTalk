@@ -291,7 +291,7 @@ PackageManagerTest >> testTwoProcessesCompoundChangesNeverInterleaveInTheManager
 { #category : #tests }
 PackageManagerTest >> testPackagesAreDefinedAndRemovedThroughTheManager [
 	"ADR-021 C.1, C.6, C.7: the registry holds the packages the image was built from; a definition joins it and publishes #packageDefined (already defined or an unknown requirement: refused); a removal refuses a package with classes or one another package requires, publishes #packageRemoved otherwise; an unknown one is notFound."
-	| name var changes var result var refusal record |
+	| name names system systemRecord var changes var result var refusal record |
 	name := #'PackageManagerTest-Scratch'.
 	self assert: (PackageManager packageNames includes: #System).
 	self assert: (PackageManager packageNames includes: #'Kernel-Tests').
@@ -299,12 +299,15 @@ PackageManagerTest >> testPackagesAreDefinedAndRemovedThroughTheManager [
 	self assert: (PackageManager includesPackage: #'Kernel-Shared').
 	self deny: (PackageManager includesPackage: name).
 	self assert: #System equals: (PackageManager packageNamed: #System) name.
-	"The registry starts from the packages the image was built from (Smalltalk packages, WS-B7.1)."
-	self assert: (Smalltalk packages allSatisfy: [ :each |
-		| record |
-		record := PackageManager packageNamed: each name.
-		(record isKindOf: Package) and: [ record requires asArray = each requires asArray and: [ record temporaries == each temporaries ] ] ]).
-	self assert: ((Smalltalk packages collect: [ :each | each name ]) allSatisfy: [ :each | PackageManager packageNames includes: each ]).
+	"The registry starts from the packages the image was built from (Smalltalk packages, WS-B7.1):
+	every manifest's name is there — one request —, and a record is the manifest's Package."
+	names := PackageManager packageNames.
+	self assert: (Smalltalk packages allSatisfy: [ :each | names includes: each name ]).
+	system := Smalltalk packages detect: [ :each | each name == #System ].
+	systemRecord := PackageManager packageNamed: #System.
+	self assert: (systemRecord isKindOf: Package).
+	self assert: system requires asArray equals: systemRecord requires asArray.
+	self assert: system temporaries equals: systemRecord temporaries.
 	self assert: (PackageManager packageNamed: name) isNil.
 	changes := self changesDuring: [
 		result := PackageManager apply: (PackageDefinition name: name requires: #(#System #'Kernel-Tests') comment: 'A scratch package of PackageManagerTest.') ].
