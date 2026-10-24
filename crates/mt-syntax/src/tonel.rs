@@ -2805,7 +2805,9 @@ Registry >> count [ ^ count ]
             ]
         );
         assert_eq!(class.class_inst_vars, ["tally", "mode", "hits", "origin"]);
-        let summary: Vec<(&str, ClassSideForm, Option<(&str, bool)>)> = class
+        /// A declaration's name, form and rule (source, whether a block).
+        type Summary<'t> = (&'t str, ClassSideForm, Option<(&'t str, bool)>);
+        let summary: Vec<Summary<'_>> = class
             .class_side
             .iter()
             .map(|d| {

@@ -157,14 +157,6 @@ shared files are listed in K's "Shared files and the order of integration".
   code-modification epoch and is refused inside a transaction); mutable system state belongs to
   a service, an actor from M3, reached through a sealed reference. Unconverted classic code
   declares `#classVariables : #classic` in `package.st` or is converted with `manytalk convert`.
-  The other forms of §4.9.1 are markers before the name too (ADR-021 F.1, slice WS-B7.1):
-  `'local Cache := [ Dictionary new ]'` (a value per process, the block its rule), `'dynamic
-  Current := nil'` (an extent bound with `Current value: x during: [ ... ]`, never stored into)
-  and `'once Default := [ self new ]'` (WS-C8.1's `WriteOnce`) — each a constant binding holding
-  the facility, read `value` and stored `value:` behind the plain name by the compiler, bound by
-  the generated class-side `initializeDeclaredBindings` before `initialize` runs; `manytalk
-  inspect corpus` lists them, and the boot planner refuses a third direct subclass of `Object`
-  (`BootErrorKind::Branch`, F.7).
 - The two roots of `Object` (Foundation §1; ADR-021 F.7): a class is a subclass of
   `IdentityObject` or `ValueObject`, never of `Object`; a class-side-only helper with a pure
   protocol is an abstract value class (`#superclass : #ValueObject, #kind : #abstract`), one whose

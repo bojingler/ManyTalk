@@ -1215,14 +1215,15 @@ fn declared_binding_statement_parts(
 
 /// The generated `initializeDeclaredBindings` for the bindings `bindings` — `(name, form, rule,
 /// the rule's file span)` in statement order —, or `None` when nothing is to be bound. The text
-/// is deterministic: the pattern, a tab, the comment, then one tab-indented statement per
-/// binding, separated by `.` and newlines, the last without a period:
+/// is deterministic: the pattern, a newline, a tab and the comment, then one tab-indented
+/// statement per binding, separated by `.` and newlines, the last without a period (shown here
+/// with the tabs as four spaces):
 ///
 /// ```text
 /// initializeDeclaredBindings
-/// 	"Generated from the class header (ADR-021 F.1): …"
-/// 	Cache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable.
-/// 	Current := DynamicBinding default: nil
+///     "Generated from the class header (ADR-021 F.1): …"
+///     Cache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable.
+///     Current := DynamicBinding default: nil
 /// ```
 pub fn declared_bindings_source(
     bindings: &[(&str, ClassSideForm, Option<&DeclaredRule>, Option<Span>)],

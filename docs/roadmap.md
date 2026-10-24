@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0 and WS-D7.1 built (2026-10-23) |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0 and WS-D7.1 built (2026-10-23), WS-B7.1 built (2026-10-24) |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1340,6 +1340,31 @@ order and M7's stream ownership; the plan of every release document of H, with D
 and the CHANGELOG 0.1.0 section's structure (G.6), is ADR-021's "Implementation notes of slice
 H1.1" for WS-H1.2 to execute in round 2. Suite counts unchanged (1275 SUnit tests, 1230 passing,
 45 skipped, under each executor).
+
+Slice WS-B7.1 (2026-10-24), the compiler side of the class-side forms (ADR-021 F.1; D37 question 4),
+the planner's two-root check (F.7) and the package records (C.1): the Tonel reader's grammar `[ form
+] name [ := rule ]` for `#classVars`, `#classInstVars` and the classic definition string — a form
+word `var`, `local`, `dynamic` or `once`, the rule a block, a literal or a parenthesised expression,
+the ambiguous and the meaningless combinations refused with the entry's position —; the Rust
+compiler's desugaring of a declared name to its facility's protocol (a read followed by `value`, a
+store compiled as `value:`, a `dynamic` store a compile error, `value:during:` reaching the
+facility), so that the shortcut and the standard form compile to the same bytecode (the golden
+cases, `tests/forms.rs`); the generated class-side `initializeDeclaredBindings`, planned with its
+source text from the header (`Cache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable`, the
+block rules safe callables because they run in the accessing process — the one departure from F.1's
+table, found when the boot refused an ordinary block) and run by `Smalltalk bootstrapClasses` before
+the class-side `initialize`; the record's pairs with the real forms; reflection respecting them;
+`manytalk inspect corpus` listing them; the boot planner's refusal of a third direct subclass of
+`Object` (`BootErrorKind::Branch`); and `Smalltalk packages`, a read-only Array of `Package` values
+lowered from the manifests and sealed with `SystemDictionary`'s class side, from which
+`compile:in:classified:` takes a class's temporaries policy. 1371 SUnit tests (1323 passing, 48
+skipped) under each executor — main's 1359 plus the twelve new tests, the three `once` legs skipping
+until WS-C8.1's `WriteOnce` —, the fault-injection build passing 1367 with four skips under each;
+`ClassSideStateTest` and `PackageTest` over parallel seeds 1..100; `Kernel-Tests` under GC stress
+with both executors (one slow test exceeding the 120 s limit inside the whole-package parallel run,
+passing alone); `manytalk inspect` showing 501 classes, 5010 methods and `packages: 43`; the `Plain`
+loop within noise (medians 3268–3305 ms base against 3248–3279 ms slice over four passes of five
+runs, the slice slightly faster each time) (ADR-021 "Implementation notes of slice B7.1").
 
 ### After the first outcome
 
