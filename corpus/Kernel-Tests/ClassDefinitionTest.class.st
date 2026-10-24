@@ -11,9 +11,9 @@ initialize that stores a fresh identity object is refused with BoundaryViolation
 unchanged); an abandoned definition leaves no listed class; every primitive is refused inside a
 transaction before effect; primRemoveKey: leaves compiled code's binding intact (§28.6.6);
 primUpdate: changes the comment, the category and the package and adds class variables in place
-(C.4); a new version rebinds the name (C.5). Every run defines fresh names (an identity hash in
-them), so a soak defines new classes at every seed; the corpus legs through PackageManager are
-WS-C8.2's."
+(C.4); a new version rebinds the name (C.5); concurrent binds of one class link it once. Every
+run defines fresh names (an identity hash in them), so a soak defines new classes at every seed;
+the corpus legs through PackageManager are WS-C8.2's."
 Class {
 	#name : #ClassDefinitionTest,
 	#superclass : #TestCase,
@@ -390,4 +390,23 @@ ClassDefinitionTest >> testANewVersionRebindsTheNameAndRetiresTheOldClass [
 	self assert: (IdentityObject subclasses includes: second).
 	self assert: 2 equals: (second instanceVariableNames) size.
 	self assert: 1 equals: (first instanceVariableNames) size
+]
+
+{ #category : #tests }
+ClassDefinitionTest >> testConcurrentBindsLinkAClassOnce [
+	"C.3: primBind is one publication under the world stop and re-checks under it what it
+	prepared outside — so of four processes binding the same class at once exactly one binds it,
+	the others are refused, and the class is linked into its superclass's subclasses once."
+	| name class futures outcomes |
+	name := self freshName: 'A11Race'.
+	class := self defineIdentityClassNamed: name.
+	class privateSealDefined.
+	futures := (1 to: 4) collect: [ :k |
+		[ [ class primBind. #bound ] on: Error do: [ :e | e return: #refused ] ] future ].
+	outcomes := futures collect: [ :each | each value ].
+	self assert: 1 equals: (outcomes occurrencesOf: #bound).
+	self assert: 3 equals: (outcomes occurrencesOf: #refused).
+	self assert: 1 equals: (IdentityObject subclasses occurrencesOf: class).
+	self assert: 1 equals: (IdentityObject class subclasses occurrencesOf: class class).
+	self assert: (Smalltalk at: name) == class
 ]

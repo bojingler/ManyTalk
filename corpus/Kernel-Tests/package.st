@@ -122,7 +122,7 @@ class, the class-side initialize storing into unsealed bindings, privateSealDefi
 last, the refusals before effect — Object and a privileged-domain superclass, a bound name, inside a
 transaction —, the forms' facilities allocated into region 0, a hand-written initialize under
 ADR-011 E.3, an abandoned definition, primRemoveKey:, classVariableBindingAt:, primUpdate:, a new
-version rebinding the name), BehaviorSnapshotTest (L.12: methodDictionary and subclasses read one
+version rebinding the name, concurrent binds of one class linking it once), BehaviorSnapshotTest (L.12: methodDictionary and subclasses read one
 published version while a writer installs, removes, defines and binds — a parallel consistency
 test the soak takes), InspectorPrimitivesTest (D.3, E.1, E.4 h: objectId lazy and stable across a
 collection and refused on a value, ownerOf: naming a domain, collections and tagBudget counting)

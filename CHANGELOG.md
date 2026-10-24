@@ -29,9 +29,9 @@ once 0.1.0 is cut at milestone M7.
   for compiled code); M4's **quadratic footprint registration fixed as a defect** — a sorted index
   of each region's valid ranges in `AuthorityTables`, §4.13.4's disjointness test over the two
   neighbours in O(log n), `basicResize:`'s invalidation through it; 10 000 registrations of one
-  object take @@RUST_MS@@ at the tables (`range_index_tests`) and @@PRIM_MS@@ through the primitive
-  on the reference executor (`BorrowTest`), where the base took @@BASE2000@@ for 2 000 and
-  @@BASE10000@@ for 10 000, and `family_costs`' `parks` section runs 10 000 members again —;
+  object take 1.7 ms at the tables (`range_index_tests`, release) and about 260 ms through the
+  primitive on the reference executor (26 µs per registration, linear; `BorrowTest` bounds the
+  loop), where the base took @@BASE2000@@ for 2 000 and @@BASE10000@@ for 10 000, and `family_costs`' `parks` section runs 10 000 members again —;
   `Behavior >> methodDictionary` and `subclasses` read **one published version** (L.12: the method
   dictionary copied pairwise before the first send, the continuation reading the copy), proved by
   `BehaviorSnapshotTest`'s writer-against-readers races under both executors; `IdentityObject >>
@@ -41,12 +41,12 @@ once 0.1.0 is cut at milestone M7.
   maxMillis. lastLiveWords. lastRootsVisited }` from counters `Heap::collect` keeps always) and
   `tagBudget` (`{ issued. retired. credits. remaining }`, counting only); the records of
   `RuntimeDiagnostics leases` name their region's kind and diagnostic id (D.7). Tests:
-  `ClassDefinitionTest` (13), `BehaviorSnapshotTest` (2), `InspectorPrimitivesTest` (4), two in
+  `ClassDefinitionTest` (14), `BehaviorSnapshotTest` (2), `InspectorPrimitivesTest` (4), two in
   `BorrowTest`, `ObjectBranchesTest`'s second leg completed, `crates/manytalk/tests/object_id.rs`,
   the range index's five unit tests; the ten `PRIMITIVES.md` rows completed from their
-  placeholders. 1306 SUnit tests (1262 passing, 44 skipped) under each executor — the base's 1285
-  plus the 21 new tests and the one skip turned passing —; the fault-injection build passes all
-  1306 under each executor.
+  placeholders. 1381 SUnit tests (1337 passing, 44 skipped) under each executor — main 6b60462's
+  1359 plus the 22 new tests and the one skip turned passing —; the fault-injection build passes
+  all 1381 under each executor.
 - Slice WS-B6.1 (2026-10-24), the in-image compiler's front end (ADR-021 B.1, B.6, K): the package
   `Kernel-Compiler`, mirroring `mt-syntax`, `mt-compiler`'s policy and `mt-bytecode`'s model class
   by class — `Scanner` (the lexer's token classes over the UTF-8 bytes of the source, `NumberParts`

@@ -39,7 +39,8 @@ use mt_authority::{
 };
 use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes};
 use mt_core::{
-    AllocationClass, Branch, FaultOperation, InjectionPoint, LeaseIdx, NoAllocZone, Oop, Pid, Tag,
+    AllocationClass, Branch, ClassIndex, FaultOperation, InjectionPoint, LeaseIdx, NoAllocZone,
+    Oop, Pid, Tag,
 };
 use mt_heap::{AllocRequest, Heap, SharedHeap};
 use mt_ledger::{GrantClass, Holder, Issuer, LeaseInit, LeaseKind, Reservation, ReturnStep};
@@ -556,8 +557,24 @@ fn unsealed_or_signal(
 
 /// The footprint id a `FootprintDescriptor` carries, `None` for anything else.
 fn footprint_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<FootprintId> {
+    if !oop.is_reference() {
+        return None;
+    }
+    let class = interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)?;
+    descriptor_footprint(heap, oop, class)
+}
+
+/// [`footprint_of`] with the `FootprintDescriptor` class's index given: a caller that reads many
+/// descriptors looks the class up once, since `Interpreter::global_class` scans the globals
+/// table by name — a scan per descriptor was most of what a registration cost in a binary
+/// search over the control's list (ADR-021 E.4 (e), slice A11.1).
+fn descriptor_footprint(
+    heap: &Heap,
+    oop: Oop,
+    descriptor_class: ClassIndex,
+) -> Option<FootprintId> {
     if !oop.is_reference()
-        || interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR) != heap.class_index_of(oop)
+        || heap.class_index_of(oop) != Some(descriptor_class)
         || heap.len(oop) <= fd::PLACEHOLDER_FOOTPRINT_ID
     {
         return None;
@@ -596,11 +613,13 @@ fn registrations(heap: &Heap, control: Oop) -> Result<Vec<Oop>, VmError> {
 /// search over the control's registration list, whose footprint ids increase in registration
 /// order (every registration appends the descriptor of the id it has just been issued, and
 /// nothing is ever removed from the list — an unregistered descriptor stays, invalid).
+/// `descriptor_class` is the `FootprintDescriptor` class's index, looked up once by the caller
+/// ([`descriptor_footprint`]).
 fn registration_with_id(
-    interp: &Interpreter,
     heap: &Heap,
     control: Oop,
     id: FootprintId,
+    descriptor_class: ClassIndex,
 ) -> Option<Oop> {
     let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS).ok()?;
     let count = rt_int(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT).ok()? as usize;
@@ -608,7 +627,7 @@ fn registration_with_id(
     while low < high {
         let mid = (low + high) / 2;
         let d = rt_slot(heap, list, mid).ok()?;
-        let found = footprint_of(interp, heap, d)?;
+        let found = descriptor_footprint(heap, d, descriptor_class)?;
         match found.0.cmp(&id.0) {
             std::cmp::Ordering::Less => low = mid + 1,
             std::cmp::Ordering::Greater => high = mid,
@@ -638,8 +657,14 @@ fn overlaps_registration(
     let (Ok(first0), Ok(len)) = (u32::try_from(first - 1), u32::try_from(len)) else {
         return Ok(false);
     };
+    // The descriptor class, looked up at the first candidate only (most registrations of a
+    // fresh object have none).
+    let mut descriptor_class: Option<Option<ClassIndex>> = None;
     let mut same_object = |id: FootprintId| -> bool {
-        registration_with_id(interp, heap, control, id)
+        let class = *descriptor_class
+            .get_or_insert_with(|| interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR));
+        class
+            .and_then(|class| registration_with_id(heap, control, id, class))
             .and_then(|d| range_of(heap, d).ok().flatten())
             .is_some_and(|(t, _, _)| t == target)
     };
@@ -1386,11 +1411,13 @@ pub fn basic_resize(
             // identity hash (ADR-021 E.4 (e)), each confirmed against its descriptor's target,
             // since another live object may share the hash.
             let hash = heap.ident_hash(receiver);
+            let descriptor_class = interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR);
             for (id, first0, len) in interp.authority.ranges_of_object(region, hash) {
                 if i64::from(first0) + i64::from(len) <= n {
                     continue;
                 }
-                let names_receiver = registration_with_id(interp, heap, control, id)
+                let names_receiver = descriptor_class
+                    .and_then(|class| registration_with_id(heap, control, id, class))
                     .and_then(|d| range_of(heap, d).ok().flatten())
                     .is_some_and(|(t, _, _)| t == receiver);
                 if names_receiver {

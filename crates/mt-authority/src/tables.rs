@@ -2785,6 +2785,7 @@ mod range_index_tests {
             t.register_range(1, region, HASH, n, i, 1).unwrap();
         }
         let elapsed = started.elapsed();
+        eprintln!("range index: {n} registrations with their disjointness tests in {elapsed:?}");
         assert_eq!(t.ranges_of_object(region, HASH).len(), n as usize);
         assert_eq!(conflict(&t, region, 5_000, 1).map(|f| f.0 > 0), Some(true));
         assert!(

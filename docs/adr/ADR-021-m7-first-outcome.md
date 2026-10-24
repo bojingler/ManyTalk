@@ -2892,10 +2892,22 @@ landed, and where:
   tables (`shared_tables.rs`) wrap both under the read lock. `mt-interp/src/primitives/ownership.rs`:
   `overlaps_registration` calls `range_conflict` with the target's identity hash, confirming a
   candidate through `registration_with_id` — a binary search over the control's registration list,
-  whose footprint ids increase in registration order —, and `basic_resize` invalidates the receiver's
-  ranges past the new size through `ranges_of_object`. `family_costs`' `parks` section measures
+  whose footprint ids increase in registration order, with the `FootprintDescriptor` class looked
+  up **once per search** (`descriptor_footprint`): `Interpreter::global_class` scans the globals
+  table by name, and a scan per probe was most of what a registration still cost, as below —, and
+  `basic_resize` invalidates the receiver's ranges past the new size through `ranges_of_object`. `family_costs`' `parks` section measures
   10 000 members again (the size M4's cost had held at 2 000; the rows of `RESULTS.md` measured before
-  this slice are of 2 000 members). Numbers: @@REGISTRATION_NUMBERS@@.
+  this slice are of 2 000 members). Numbers (release builds, a quiet machine under the measuring lock): at the tables
+  (`range_index_tests::ten_thousand_registrations…`, which prints its time) 10 000 registrations
+  with their disjointness tests take 1.7 ms (20.7 ms in a debug build); through the primitive on the
+  reference executor (`manytalk run --eval`, a doit timing its loop) the base (86f2c41) takes
+  3 573 ms for 2 000 registrations of one object, 22 380 ms for 5 000 and 90 099 ms for 10 000 —
+  quadratic, M4's walk over every registration with a class lookup by name per descriptor —; with
+  the tables' index alone the slice took 43, 120–127 and 258–260 ms (about 26 µs per registration,
+  growing with log n: 21.5 µs at 2 000, 25.8 µs at 10 000), 10 × 1 000 registrations of ten objects
+  of the region costing the same as 10 000 of one (279–289 ms) and the loop alone 2 ms, which
+  located the rest in the binary search's probes — each looked the descriptor class up by name —;
+  with the class looked up once per search, @@FINALREG@@.
 - **The class-definition primitives (C.3, C.8), `mt-boot` and `mt-interp`.** `mt_boot::define_class`
   (`live.rs`) generalises `define_value_class`, which now builds a `RuntimeClassSpec` with `seal:
   true` and calls it: the whole definition is validated before anything is created (the superclass's
@@ -2923,8 +2935,12 @@ landed, and where:
   re-uses `seal_class_side` under the stop for a class that is neither bound to its name nor
   listed by its superclass (`is_published`); `classBind` prepares the longer SUBCLASSES Arrays and
   the binding outside the stop (as `globalAtPut` does), re-reads under it, redoes a stale
-  preparation, links the class and its metaclass, binds or rebinds the name (the binding sealed)
-  and advances the epoch in one publication; `classUpdate` parses `{ #comment. #category. #package.
+  preparation, **re-checks under the stop what it checked outside** — the class not linked yet,
+  the name unbound or bound to a class: without the re-check, two processes binding one class at
+  once both linked it, which a negative control showed under the parallel executor (`seed 2:
+  Expected 1 but was 2`) and `ClassDefinitionTest >> testConcurrentBindsLinkAClassOnce` now
+  guards —, links the class and its metaclass, binds or rebinds the name (the binding sealed) and
+  advances the epoch in one publication; `classUpdate` parses `{ #comment. #category. #package.
   #classVars }`, validates the added names against the chain and the values with
   `shared_store_check`, creates the bindings sealed unless `var` with their values or region-0
   facilities, and installs the longer CLASS_VARIABLES Array and declarations record under the stop
@@ -2966,12 +2982,13 @@ landed, and where:
   remaining }` from `TagBudget` and `subdivision_count` (`retired` is derived: the issued tags beyond
   the live subdivisions).
 - **The corpus.** `RuntimeDiagnostics ownerOf:`, `collections`, `tagBudget`; `IdentityObject >>
-  objectId`; the façades above; `ClassDefinitionTest` (13 tests: an identity, a value and an
+  objectId`; the façades above; `ClassDefinitionTest` (14 tests: an identity, a value and an
   abstract value class defined, initialised, sealed and bound last; `Object` and a privileged-domain
   superclass refused before effect with the shape errors; the `local` and `dynamic` facilities in
   region 0, `once` and a non-shareable rule refused; a hand-written `initialize` under E.3; an
   abandoned definition; everything refused inside a transaction; `primRemoveKey:`;
-  `classVariableBindingAt:`; `primUpdate:`; `primBind`'s preconditions; a new version),
+  `classVariableBindingAt:`; `primUpdate:`; `primBind`'s preconditions; a new version; four
+  concurrent binds of one class linking it once),
   `BehaviorSnapshotTest` (2: a writer churning methods, or defining subclasses, against three
   readers), `InspectorPrimitivesTest` (4: `objectId`, `ownerOf:`, `collections`, `tagBudget`), two
   tests in `BorrowTest` (10 000 registrations under a generous bound with the collections' pauses
@@ -3019,7 +3036,8 @@ code:**
    arm allocates `WriteOnce rule: rule` into region 0 like the other two.
 5. *`classSeal` and `classBind`'s preconditions.* `classSeal` is idempotent and refuses a published
    class (bound to its name or linked); `classBind` refuses an unsealed class side (ADR-014 §1:
-   every published class side is sealed) and a class already linked.
+   every published class side is sealed) and a class already linked — checked again under the
+   world stop, so of several concurrent binds of one class exactly one succeeds.
 6. *`ownerOf`'s vocabulary (D.3).* D.3 names five domains; the record also answers `#runtime`
    (classes, methods), `#readOnly` (a literal Array, a descriptor), `#escrow`, `#discarded` and
    `#retired`, each a domain of the object and still never a tag, an address or a worker.
@@ -3039,7 +3057,38 @@ code:**
     9 s without them, measures the registrations and not the collector; an absolute bound fit for
     a release build fails there, which the first GC-stress run showed.
 
-**Verification** @@VERIFICATION@@
+**Verification** (on the tree merged with main 6b60462 — 86f2c41's base plus the slices C8.0,
+D7.1, H1.1 and B6.1 —, the slice's own release binaries, the measurements on a quiet machine under
+the measuring lock). `scripts/check.sh` green (@@CHECK@@). **1 381 SUnit tests, 1 337 passing and 44 skipped, under
+each executor** (@@SUITETIME@@) — main 6b60462's 1 359 (1 314, 45) plus exactly the 22 tests above
+(14, 2, 4 and 2) and `ObjectBranchesTest`'s second leg turned from skipped to passing —; the
+fault-injection build passes all 1 381 under each executor; before the merge of H1.1 and B6.1 the
+same held over 1 306 (1 262, 44, before the concurrent-bind test) against 66cce20's 1 285 (1 240,
+45). `ClassDefinitionTest`, `BehaviorSnapshotTest` and `InspectorPrimitivesTest` over parallel
+seeds 1..100: 19 tests, every seed passing (646 s on a busy machine); the new tests over reference
+and parallel seeds 1..20 alike. `Kernel-Tests` under `MANYTALK_GC_STRESS=17` in a debug build:
+@@GC@@. The interleaving packages of the stage-6 gate over reference seeds 1..100 under both
+executors: 152 of 152 (16 s and 18 s). The registration fix's numbers are above; `family_costs
+--only scaling --runs 3` on the base and on the slice (the two ratified regression checks hold):
+10 µs bodies on 15 workers 10.03× against 10.43× outside a transaction and 1.86× against 1.93×
+inside under window 16, 100 µs bodies 11.97× against 12.01× outside and 8.05× against 8.17× inside;
+the inline loops ran 4–5 % slower in the slice's run (287 against 274 ms, 1 109 against 1 047 ms)
+with every elapsed time moving alike, the image-placement effect M7.0 described, and no row
+slower. `tx_costs` (the slice, the base's binary for the `Plain` row, the fault-injection build for
+the reserved path): the empty attempt 987.5 ns, an owned write first in the attempt +17.0 ns, a
+repeated one +21.0 ns, an owned read +20.0 ns; a `SharedStorage` read and write +23.5 ns each, a
+`var` class variable read 345.5 ns outside and +15.5 ns inside, its write 376.0 and +1.0 ns, a
+class-side `var` slot read 351.0 and +10.0 ns, its write 441.0 and +7.5 ns (M7.0 measured the slot
+read at 342.0 and 338.5 ns and the store at 431.0 and 434.5 ns: within noise); failure publication
+18.9, 15.7, 18.4 and 31.6 µs added for the four shapes, the reserved path −2.3 µs; the retry rows
+unchanged (0.12–31.0 µs of rollback); the `Plain` loop 3 527 ms against the base's 3 662 ms (−3.7 %,
+the same placement effect). `tm_costs` twice each, alternating base and slice: @@TM@@. `objectId`
+is stable across `RuntimeDiagnostics collectGarbage` (`InspectorPrimitivesTest`) and across a save
+and a restore of the image (`crates/manytalk/tests/object_id.rs`). The matrix: `R-1-01` flipped to
+`passing` by the ingestion of both executors' results (`tools/conformance_results.py`,
+`--require-mode reference,parallel`), 286 of 307 rows passing; `spec_matrix.py --check`,
+`conformance_sync.py --check` and `stage_plan.py --stage 6 --check` green; `docs/coverage.md`
+regenerated.
 
 **For C8.2, E8.3, B6.2 and A11.2:**
 
@@ -3048,8 +3097,12 @@ code:**
   `#instVars` (identity) or `fields` → `#fields` (value), `classVariables`/`classInstanceVariables`
   → `{ name. form. rule }` with `VariableDeclaration`'s `rule` **evaluated to its literal value
   first** (`Compiler evaluate: rule for: aClass`; a block rule cannot be stored at run time, E.3),
-  `type` in the reader's spellings (accepted as listed above), `extra` keys dropped (an unknown key
-  is refused; `#package` is a key of its own). The sequence is C.3's: `primDefine:` → the methods
+  `type` in the reader's spellings (`#normal`, `#variable`, `#variableByte`/`#bytes`,
+  `#variableWord`/`#words` are accepted; `#weak`, `#immediate`, `#ephemeron` and `#compiledMethod`
+  are refused, no class of those shapes being definable at run time), `superclassName` as
+  `#superclass`, `escapeSchema` and `exportProjection` converted from B6.1's definition values to
+  the pairs above, `#package` taken out of `extra` and every other `extra` key dropped (an unknown
+  key is refused). The sequence is C.3's: `primDefine:` → the methods
   through `addSelector:withMethod:` → the class-side `initialize` → `privateSealDefined` → `primBind`
   → `#classDefined`; a new version defines under the bound name and `primBind` rebinds. `primUpdate:`
   takes `{ #comment. #category. #package. #classVars }` and nothing else — the classifier's
@@ -3067,4 +3120,8 @@ code:**
 - *WS-A11.2:* the range index is where E.4 (f)'s worker-local batches would meet the tables'
   write lock (`add_footprint` under it); `tagBudget` and `collections` are the counters P1.1's
   horizon and `gc_costs` read; `GcStats::last_roots` counts root slots, not the peak-following roots
-  of E.4 (g), which stay to be measured.
+  of E.4 (g), which stay to be measured. A registration still costs about 8 µs through the
+  primitive, most of it two class lookups by name that M4's region primitives make per call
+  (`control_region`'s `RegionControl`, `new_descriptor`'s `FootprintDescriptor`:
+  `Interpreter::global_class` scans the globals table, now about 500 entries); a cached class index
+  would take most of it, should a workload register at that rate.

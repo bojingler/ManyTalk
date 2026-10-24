@@ -633,7 +633,7 @@ footprint id), length>`, `tables.rs`), which `add_footprint` fills, `invalidate`
 over the two neighbours of the new range, each candidate confirmed against its descriptor's target
 by the caller since two live objects may share a hash (`primitives/ownership.rs`'s
 `overlaps_registration`, with a binary search over the control's registration list by footprint
-id); `ranges_of_object` serves `basicResize:`'s invalidation the same way; the shared tables wrap
+id, the descriptor class looked up once per search rather than by name at every probe); `ranges_of_object` serves `basicResize:`'s invalidation the same way; the shared tables wrap
 both under the read lock. The table-level test registers 10 000 ranges well under 100 ms, the
 corpus test (`BorrowTest`) bounds the same loop through the primitive —; **`ownerOf`**
 (`RuntimeDiagnostics ownerOf:`, D.3) answers `{ domain. pid. actor. referenceFree }` from the

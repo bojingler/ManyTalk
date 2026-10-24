@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0 and WS-D7.1 built (2026-10-23), WS-A11.1 built (2026-10-24) |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0 and WS-D7.1 built (2026-10-23), WS-H1.1, WS-B6.1 and WS-A11.1 built (2026-10-24) |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1351,13 +1351,13 @@ and the forms' facilities into region 0 (C.8, a′), and answers the class unbou
 `privateSealDefined`, `primBind` (the subclasses links and the sealed name in one publication, a
 new version rebinding), `primUpdate:`, `bindingAt:`/`classVariableBindingAt:` and `primRemoveKey:`
 complete C.3's set, every one refused inside a transaction; M4's quadratic footprint registration is
-fixed as a defect (a sorted range index per region, O(log n): 10 000 registrations in @@PRIM_MS@@
-through the primitive where the base took @@BASE10000@@; `family_costs`' `parks` back at 10 000
+fixed as a defect (a sorted range index per region, O(log n): 10 000 registrations in about 260 ms
+through the primitive, 1.7 ms at the tables, where the base took @@BASE10000@@; `family_costs`' `parks` back at 10 000
 members); `methodDictionary` and `subclasses` read one published version (L.12), proved by a
 writer-against-readers test under both executors; `objectId`, `ownerOf:`, `collections` and
 `tagBudget` serve the inspector and the baseline, and the lease records name their region (D.7).
-1306 SUnit tests (1262 passing, 44 skipped) under each executor, all 1306 passing in the
-fault-injection build; `ClassDefinitionTest`, `BehaviorSnapshotTest` and `InspectorPrimitivesTest`
+1381 SUnit tests (1337 passing, 44 skipped) under each executor — main's 1359 plus the 22 new
+tests and the one skip turned passing —, all 1381 passing in the fault-injection build; `ClassDefinitionTest`, `BehaviorSnapshotTest` and `InspectorPrimitivesTest`
 over parallel seeds 1..100; `Kernel-Tests` under GC stress 17 in a debug build under both
 executors; the interleaving packages over reference seeds 1..100 unchanged; `family_costs --only
 scaling` within noise (ADR-021 "Implementation notes of slice A11.1"). Next: WS-C8.2 builds

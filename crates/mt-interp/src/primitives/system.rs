@@ -1979,7 +1979,29 @@ pub fn class_bind(
         let metaclass = interp.class_of(&stop, class)?;
         let name = interp.scratch[mark + 2];
         let globals = special(&stop, interp, special_objects::GLOBALS)?;
+        // The checks of the preparation, again under the stop: another worker may have linked
+        // this class (a second `classBind` of it) or bound its name to something that is not
+        // a class meanwhile — refused, nothing changed.
+        let linked = {
+            let current = stop.slot(now.superclass, class_object::SUBCLASSES);
+            current.is_reference()
+                && current != interp.nil
+                && (0..stop.len(current)).any(|i| stop.slot(current, i) == class)
+        };
         let bound_now = global_index(interp, &stop, name)?;
+        let bound_to_other = match bound_now {
+            Some(i) => {
+                let bindings = rt_slot(&stop, globals, globals_table::BINDINGS)?;
+                let value = stop.slot(rt_slot(&stop, bindings, i)?, global_binding::VALUE);
+                !interp.is_class_object(&stop, value)
+            }
+            None => false,
+        };
+        if linked || bound_to_other {
+            drop(stop);
+            interp.scratch.truncate(base);
+            return Ok(PrimResult::Fail);
+        }
         if bound_now.is_none() && interp.scratch.len() == mark + 3 {
             // Unbound now, nothing prepared: another worker removed the binding meanwhile.
             drop(stop);
