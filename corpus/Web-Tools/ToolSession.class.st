@@ -449,21 +449,72 @@ ToolSession >> describeSchema: aSchema [
 
 { #category : #'operations - browsing' }
 ToolSession >> definitionOf: aClass [
-	"A Tonel-style class header for display and for code.export (the corpus's file form, which mt-syntax's reader and the in-image ClassDefinitionReader read back, ADR-021 B.4's headers leg): #instVars for an identity class only — a value class declares #fields, not #instVars (its slots are its fields) —, the class-side lists, the value keys, the escape schema, the category. The #type key (indexed layouts) is not reconstructed: the corpus does not read the instance format."
+	"A Tonel-style class header for display and for code.export (the corpus's file form, which mt-syntax's reader and the in-image ClassDefinitionReader read back, ADR-021 B.4's headers leg): #instVars for an identity class only — a value class declares #fields, not #instVars (its slots are its fields) —, the class-side lists with each entry's form and rule (classSideEntriesOf:names:, slice WS-B6.3), the value keys, the escape schema, the class's own export projection (slice WS-B6.3), the category. The #type key (indexed layouts) is not reconstructed: no reflection answers the instance format yet."
 	| out |
 	out := StringBuilder new.
 	out nextPutAll: 'Class {'; lf; tab; nextPutAll: '#name : #'; nextPutAll: aClass name asString; nextPut: $,; lf.
 	out tab; nextPutAll: '#superclass : '.
 	out nextPutAll: (aClass superclass ifNil: [ 'nil' ] ifNotNil: [ :superclass | '#', superclass name asString ]).
 	aClass isValueClass ifFalse: [ self listKey: '#instVars' values: aClass instanceVariableNames quoted: true on: out ].
-	self listKey: '#classVars' values: aClass classVariableNames quoted: true on: out.
-	self listKey: '#classInstVars' values: aClass class instanceVariableNames quoted: true on: out.
+	self listKey: '#classVars' values: (self classSideEntriesOf: aClass names: aClass classVariableNames) quoted: true on: out.
+	self listKey: '#classInstVars' values: (self classSideEntriesOf: aClass names: aClass class instanceVariableNames) quoted: true on: out.
 	aClass isValueClass ifTrue: [ self valueKeysOf: aClass on: out ].
 	(ExceptionEscapeSchema for: aClass) ifNotNil: [ :schema | self schemaKeysOf: schema on: out ].
+	(ExportProjection for: aClass) ifNotNil: [ :projection | projection kernel isNil ifTrue: [ self projectionKeysOf: projection on: out ] ].
 	aClass category ifNotNil: [ :category |
 		out nextPut: $,; lf; tab; nextPutAll: '#category : '; nextPutAll: category asString printString ].
 	out lf; nextPutAll: '}'.
 	^ out contents
+]
+
+{ #category : #'operations - browsing' }
+ToolSession >> classSideEntriesOf: aClass names: aCollection [
+	"The header entries of the class-side variables aCollection names, as the class declares them (ADR-014 §2, ADR-021 F.1; slice WS-B6.3): the form the class side's declarations record gives the name (Class >> classSideDeclarations) — var, local, dynamic, once — before it, and for local, dynamic and once the rule the class's generated initializeDeclaredBindings binds the facility from after := (declaredRulesOf:); a constant is its name alone."
+	| forms rules |
+	forms := aClass classSideDeclarations.
+	rules := self declaredRulesOf: aClass.
+	^ aCollection asArray collect: [ :each |
+		| name pair rule |
+		name := each asSymbol.
+		pair := forms detect: [ :entry | (entry at: 1) == name ] ifNone: [ nil ].
+		rule := rules at: name ifAbsent: [ nil ].
+		(pair isNil ifTrue: [ '' ] ifFalse: [ (pair at: 2) asString , ' ' ]) , name asString , (rule isNil ifTrue: [ '' ] ifFalse: [ ' := ' , rule ]) ]
+]
+
+{ #category : #'operations - browsing' }
+ToolSession >> declaredRulesOf: aClass [
+	"name -> rule text of every class-side binding the class's generated class-side initializeDeclaredBindings binds (ADR-021 F.1; mt_boot::plan::declared_bindings_source): `N := ProcessLocal fresh: [ ... ] asSafeCallable` and `N := WriteOnce rule: [ ... ] asSafeCallable` give the block, `N := ProcessLocal default: value` and `N := DynamicBinding default: value` the value — the header's rule as written, a default of nil none (local N and local N := nil bind the same facility). Empty for a class without the method or its source."
+	| rules method node |
+	rules := Dictionary new.
+	method := aClass class compiledMethodAt: #initializeDeclaredBindings ifAbsent: [ nil ].
+	(method isNil or: [ method sourceCode isNil ]) ifTrue: [ ^ rules ].
+	node := [ Parser parseMethod: method sourceCode ] on: Error do: [ :error | error return: nil ].
+	node isNil ifTrue: [ ^ rules ].
+	node statements do: [ :statement |
+		(statement isAssignmentNode and: [ statement value isSendNode and: [ statement value arguments size = 1 ] ]) ifTrue: [
+			| argument rule |
+			argument := statement value arguments first.
+			rule := (argument isSendNode and: [ argument selector == #asSafeCallable ]) ifTrue: [ argument receiver ] ifFalse: [ argument ].
+			(rule isLiteralNode and: [ rule kind == #nil ]) ifFalse: [
+				rules at: statement variable name put: (Scanner textOf: method sourceCode from: rule start to: rule end) ] ] ].
+	^ rules
+]
+
+{ #category : #'operations - browsing' }
+ToolSession >> projectionKeysOf: aProjection on: out [
+	"The #exportProjection line of a class that declares its own export projection (ADR-016 §3; slice WS-B6.3): the described fields with their kinds, then the declared limits."
+	out nextPut: $,; lf; tab; nextPutAll: '#exportProjection : { #fields : { '.
+	aProjection fields
+		do: [ :pair | out nextPutAll: '#'; nextPutAll: (pair at: 1) asString; nextPutAll: ' : #'; nextPutAll: (pair at: 2) asString ]
+		separatedBy: [ out nextPutAll: ', ' ].
+	out nextPutAll: ' }'.
+	aProjection limits isEmpty ifFalse: [
+		out nextPutAll: ', #limits : { '.
+		aProjection limits
+			do: [ :each | out nextPutAll: '#'; nextPutAll: each key asString; nextPutAll: ' : '; print: each value ]
+			separatedBy: [ out nextPutAll: ', ' ].
+		out nextPutAll: ' }' ].
+	out nextPutAll: ' }'
 ]
 
 { #category : #'operations - browsing' }
@@ -1373,7 +1424,7 @@ ToolSession >> tonelOfClassNamed: aString [
 
 { #category : #'operations - export' }
 ToolSession >> tonelOfClass: aClass [
-	"The Tonel text of aClass in the corpus's file form (ADR-004; mt-syntax's reader): the class comment in double quotes (quotes doubled), the header as definitionOf: renders it, then every method that is the class's own — a method filed under a *Package category is an extension of that package and belongs to its <Class>.extension.st, tonelOfExtensionsOf:inPackage: —, the class side first, each side sorted by selector, in tonelOfMethod:of:'s form. What the header cannot carry: #type (the instance format, which the corpus does not read) and the var markers of class-side declarations (no accessor of the declarations record in the corpus yet)."
+	"The Tonel text of aClass in the corpus's file form (ADR-004; mt-syntax's reader): the class comment in double quotes (quotes doubled), the header as definitionOf: renders it, then every method that is the class's own — a method filed under a *Package category is an extension of that package and belongs to its <Class>.extension.st, tonelOfExtensionsOf:inPackage: —, the class side first, each side sorted by selector, in tonelOfMethod:of:'s form. What the header cannot carry: #type (the instance format, which no reflection answers yet) and #exportDescriber (kept by the readers as data, not by the class); the class-side declarations carry their forms and rules since slice WS-B6.3."
 	| out |
 	out := StringBuilder new.
 	aClass comment ifNotNil: [ :comment |

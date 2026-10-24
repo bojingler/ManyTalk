@@ -8,14 +8,16 @@ Symbols (superclassName nil for the root). kind is #identity (the default), #val
 type is the instance shape, normalised to the corpus's spelling: #normal, #variable, #variableByte
 (also written #bytes), #variableWord (#words), #weak, #immediate, #ephemeron or #compiledMethod.
 instanceVariables is a read-only Array of Symbols; classVariables and classInstanceVariables are
-read-only Arrays of VariableDeclarations, each with its form — #constant, #var, or #local, #dynamic
-and #once once slice WS-B7.1's syntax lands (F.1) — and its rule. category is the String of the
+read-only Arrays of VariableDeclarations, each with its form — #constant, #var, #local, #dynamic or
+#once (F.1) — and its rule; classSideForms answers their { name. form } pairs in the shape of the
+metaclass's declarations record and formOf: one name's form. category is the String of the
 header (or nil), comment the leading comment or #comment. For a value class: fields (Symbols),
 equalityKey (Symbols, every field by default), constraints (field -> constraint Associations: the
 vocabulary #number #integer #text #value #identity) and domain (the privileged domain Symbol of
 §1.8, or nil). escapeSchema is an EscapeSchemaDefinition or nil, exportProjection an
 ExportProjectionDefinition or nil, and extra keeps every header key the reader does not interpret
-as key -> datum Associations (#package, #exportDescriber, ...), where a STON datum is nil, true,
+as key -> datum Associations (#package, #exportDescriber — whose selector exportDescriber
+answers —, ...), where a STON datum is nil, true,
 false, an Integer, a String, a Symbol, a read-only Array of data, or a dictionary as a read-only
 Array of key -> datum Associations. The structural rules of §1.7.1 the reader checks before I exist:
 distinct names, equality keys and constraints naming declared fields, no value keys on an identity
@@ -223,6 +225,31 @@ ClassDefinition >> extraAt: aKey [
 	| pair |
 	pair := extra detect: [ :each | each key == aKey ] ifNone: [ nil ].
 	^ pair isNil ifTrue: [ nil ] ifFalse: [ pair value ]
+]
+
+{ #category : #accessing }
+ClassDefinition >> exportDescriber [
+	"The selector #exportDescriber names (ADR-016 §4, ADR-021 A.2: read and kept as data, never
+	run; ClassDef::export_describer), a Symbol, or nil."
+	^ (self extraAt: #exportDescriber) ifNotNil: [ :datum | datum asSymbol ]
+]
+
+{ #category : #accessing }
+ClassDefinition >> classSideForms [
+	"The { name. form } pairs of the class-side declarations with a form, the class variables first,
+	each list in header order — a constant has none —: the shape of the metaclass's declarations
+	record (Class >> classSideDeclarations, ClassDef::class_side), which a header read back from
+	the class must reproduce (ADR-021 B.4's headers leg)."
+	^ ((classVariables , classInstanceVariables) reject: [ :each | each isConstant ])
+		collect: [ :each | Array with: each name with: each form ]
+]
+
+{ #category : #accessing }
+ClassDefinition >> formOf: aSymbol [
+	"The form of the class-side variable aSymbol — #constant, #var, #local, #dynamic or #once —,
+	or nil when the header declares no such class-side variable (ClassDef::form_of)."
+	(classVariables , classInstanceVariables) do: [ :each | each name == aSymbol ifTrue: [ ^ each form ] ].
+	^ nil
 ]
 
 { #category : #accessing }

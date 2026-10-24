@@ -164,8 +164,11 @@ CorpusParseTest >> testParsesClassGroup16 [
 
 { #category : #tests }
 CorpusParseTest >> testEveryClassHeaderReadsBack [
-	"The headers leg of ADR-021 B.4: ToolSession definitionOf:'s header reads into a
-	ClassDefinition that matches the class — names, kind, category, variables and fields."
+	"The headers leg of ADR-021 B.4 (slices WS-B6.1 and WS-B6.3): ToolSession definitionOf:'s
+	header reads into a ClassDefinition that equals what the class answers reflectively — the
+	names, the class-side forms (the declarations record), the kind, the fields, the equality key,
+	the constraints, the domain, the escape schema, the export projection and the category —, so
+	that saving an unchanged header is no change (C.5)."
 	| session failures |
 	session := ToolSession on: nil.
 	failures := OrderedCollection new.
@@ -196,5 +199,97 @@ CorpusParseTest >> checkHeaderOf: aClass renderedBy: aToolSession [
 				self assert: definition fields = (aClass valueDescriptor fieldNames collect: [ :each | each asSymbol ]) description: 'fields'.
 				self assert: definition equalityKey = (aClass valueDescriptor equalityKeyNames collect: [ :each | each asSymbol ]) description: 'equality key' ] ].
 	self assert: definition classVariableNames = (aClass classVariableNames collect: [ :each | each asSymbol ]) description: 'class variables'.
-	self assert: definition classInstanceVariableNames = (aClass class instanceVariableNames collect: [ :each | each asSymbol ]) description: 'class-side instance variables'
+	self assert: definition classInstanceVariableNames = (aClass class instanceVariableNames collect: [ :each | each asSymbol ]) description: 'class-side instance variables'.
+	self assert: definition classSideForms = aClass classSideDeclarations description: 'class-side forms'.
+	self assert: definition domain = (self domainOf: aClass) description: 'domain'.
+	self assert: (self constraintsOf: definition) = (self constraintsOfClass: aClass) description: 'constraints'.
+	self assert: (self schemaOf: definition) = (self schemaOfClass: aClass) description: 'escape schema'.
+	self assert: (self projectionOf: definition) = (self projectionOfClass: aClass) description: 'export projection'
+]
+
+{ #category : #helpers }
+CorpusParseTest >> domainOf: aClass [
+	"The privileged domain Symbol of a value class (§1.8), nil for every other class."
+	| descriptor |
+	aClass isValueClass ifFalse: [ ^ nil ].
+	descriptor := aClass valueDescriptor.
+	^ (descriptor notNil and: [ descriptor domain isSymbol ]) ifTrue: [ descriptor domain ] ifFalse: [ nil ]
+]
+
+{ #category : #helpers }
+CorpusParseTest >> constraintsOf: aDefinition [
+	"The constraints as { field. constraint } pairs in field order."
+	^ (aDefinition constraints collect: [ :each | Array with: each key asSymbol with: each value asSymbol ]) asArray
+]
+
+{ #category : #helpers }
+CorpusParseTest >> constraintsOfClass: aClass [
+	"The constraints the class's value descriptor holds, as { field. constraint } pairs."
+	| descriptor pairs |
+	aClass isValueClass ifFalse: [ ^ #() ].
+	descriptor := aClass valueDescriptor.
+	descriptor isNil ifTrue: [ ^ #() ].
+	pairs := OrderedCollection new.
+	descriptor fieldNames with: descriptor constraints do: [ :field :constraint |
+		constraint isNil ifFalse: [ pairs add: (Array with: field asSymbol with: constraint asSymbol) ] ].
+	^ pairs asArray
+]
+
+{ #category : #helpers }
+CorpusParseTest >> schemaOf: aDefinition [
+	"The escape schema a header declares, as { tag. delivery. fields. omissions. causal limit } with
+	{ name. kind } and { name. default } pairs, or nil."
+	| schema |
+	schema := aDefinition escapeSchema.
+	schema isNil ifTrue: [ ^ nil ].
+	^ Array
+		with: schema tag asSymbol
+		with: (schema delivery isNil ifTrue: [ nil ] ifFalse: [ schema delivery asSymbol ])
+		with: (schema fields collect: [ :each | Array with: each key asSymbol with: each value asSymbol ]) asArray
+		with: (schema omitting collect: [ :each | Array with: each key asSymbol with: each value ]) asArray
+		with: schema causalLimit
+]
+
+{ #category : #helpers }
+CorpusParseTest >> schemaOfClass: aClass [
+	"The escape schema the class established (ExceptionEscapeSchema for:), in schemaOf:'s shape."
+	| schema |
+	schema := ExceptionEscapeSchema for: aClass.
+	schema isNil ifTrue: [ ^ nil ].
+	^ Array
+		with: schema tagName asSymbol
+		with: (schema delivery isNil ifTrue: [ nil ] ifFalse: [ schema delivery asSymbol ])
+		with: (schema fields collect: [ :each | Array with: (each at: 1) asSymbol with: (each at: 2) asSymbol ]) asArray
+		with: (schema omissions collect: [ :each | Array with: (each at: 1) asSymbol with: (each at: 2) ]) asArray
+		with: schema causalLimit
+]
+
+{ #category : #helpers }
+CorpusParseTest >> projectionOf: aDefinition [
+	"The export projection a header declares as { fields. limits }: { name. kind } pairs in order,
+	and the limits as { name. value } pairs sorted by name (the runtime keeps them in its own
+	order), or nil."
+	| projection |
+	projection := aDefinition exportProjection.
+	projection isNil ifTrue: [ ^ nil ].
+	^ Array
+		with: (projection fields collect: [ :each | Array with: each key asSymbol with: each value asSymbol ]) asArray
+		with: (self sortedPairs: (projection limits collect: [ :each | Array with: each key asSymbol with: each value ]))
+]
+
+{ #category : #helpers }
+CorpusParseTest >> projectionOfClass: aClass [
+	"The export projection the class established with its definition (ExportProjection for:; a
+	kernel collection's built-in one is no declaration), in projectionOf:'s shape."
+	| projection |
+	projection := ExportProjection for: aClass.
+	(projection isNil or: [ projection kernel notNil ]) ifTrue: [ ^ nil ].
+	^ Array
+		with: (projection fields collect: [ :each | Array with: (each at: 1) asSymbol with: (each at: 2) asSymbol ]) asArray
+		with: (self sortedPairs: (projection limits collect: [ :each | Array with: each key asSymbol with: each value ]))
+]
+
+{ #category : #helpers }
+CorpusParseTest >> sortedPairs: pairs [
+	^ pairs asArray sorted: [ :a :b | (a at: 1) asString <= (b at: 1) asString ]
 ]

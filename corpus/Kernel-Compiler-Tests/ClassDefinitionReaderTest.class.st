@@ -4,7 +4,12 @@ every shape word), the root, an abstract value class, an exception class with it
 a class with an export projection, the var markers of the class-side declarations and the form
 markers of ADR-021 F.1 with their rules, an extension header, the uninterpreted keys kept as data,
 the STON subset, and every header error with the Rust reader's message, its line and column — plus
-the rule the reader adds: headers only, never a file with methods."
+the rule the reader adds: headers only, never a file with methods. Since slice WS-B6.3 the
+class-side declarations follow slice WS-B7.1's grammar exactly as tonel.rs reads it: the forms and
+rules of reads_the_forms_and_their_rules_in_class_side_declarations, its refusals with their words
+and positions inside the entry, the classic declaration string of
+reads_the_classic_variable_name_string, and #exportDescriber kept as data
+(reads_an_export_describer_as_data)."
 Class {
 	#name : #ClassDefinitionReaderTest,
 	#superclass : #TestCase,
@@ -182,10 +187,14 @@ ClassDefinitionReaderTest >> testReadsVarMarkersInClassSideDeclarations [
 	self deny: (definition declaresVar: #Count).
 	self deny: (definition declaresVar: #limit).
 	self assert: definition classVariables first isValue.
-	#('''a b''' '''var a b''' '''1x''' '''self''' '''''') do: [ :entry |
-		| error |
-		error := self assertError: 'Class { #name : #A, #superclass : nil, #classVars : [ ' , entry , ' ] }' mentions: 'must be a variable name'.
-		self assert: (error problem includesSubstring: 'ADR-014') description: error problem ].
+	"tonel.rs reads_var_markers_in_class_side_declarations: the problem inside the entry, then the
+	entry and the rule, with the Rust reader's words."
+	#(#('''a b''' 'declares more than one variable (a and b)') #('''var a b''' 'declares more than one variable (a and b)')
+		#('''1x''' '"1x" is not a variable name') #('''self''' '"self" is not a variable name') #('''''' 'the entry is empty')) do: [ :pair |
+			| error |
+			error := self assertError: 'Class { #name : #A, #superclass : nil, #classVars : [ ' , pair first , ' ] }' mentions: pair last.
+			self assert: (error problem includesSubstring: 'must be a variable name') description: error problem.
+			self assert: (error problem includesSubstring: 'ADR-014') description: error problem ].
 	self assertError: 'Class { #name : #A, #superclass : nil, #classVars : [ ''X'', ''var X'' ] }' mentions: '#classVars names #X twice'.
 	self assertError: 'Class { #name : #A, #superclass : nil, #instVars : [ ''var x'' ] }' mentions: 'an instance variable is always mutable'.
 	self assertError: 'Class { #name : #A, #superclass : nil, #classVars : 3 }' mentions: '#classVars must be an array'.
@@ -194,21 +203,137 @@ ClassDefinitionReaderTest >> testReadsVarMarkersInClassSideDeclarations [
 
 { #category : #tests }
 ClassDefinitionReaderTest >> testReadsTheFormMarkersAndTheirRules [
-	"ADR-021 F.1 (slice WS-B7.1's syntax): local, dynamic and once with an optional := rule."
+	"tonel.rs reads_the_forms_and_their_rules_in_class_side_declarations (ADR-021 F.1, D37 question
+	4; slice WS-B6.3): the form word before the name, an optional := rule after it — a block, a
+	literal or a parenthesised expression, its text as written, brackets inside strings, comments
+	and literal arrays nesting as in a method body —, in both lists."
 	| definition |
 	definition := self read: 'Class {
-	#name : #Forms,
+	#name : #Fixture,
 	#superclass : #IdentityObject,
-	#classVars : [ ''local Cache := [ Dictionary new ]'', ''local Count'', ''dynamic Current := nil'', ''once Default := [ self new ]'', ''var Armed'', ''Plain'' ]
+	#classVars : [
+		''local Cache := [ Dictionary new ]'',
+		''dynamic Current := nil'',
+		''once Default := [ self new ]'',
+		''local Count'',
+		''local Zero := 0'',
+		''dynamic Mode := #strict'',
+		''local Table := (Dictionary new: 4)'',
+		''local Negative := -1'',
+		''local Shape := #(1 $] ''''x'''' (2 3))'',
+		''local Bytes := #[1 2 3]'',
+		''local Text := ''''a ] b'''''',
+		#''once  Lazy := [ "a ] comment" self name ]'' ],
+	#classInstVars : [ ''local tally := [ 0 ]'', ''dynamic mode'', ''var hits'', ''origin'' ]
 }'.
-	self assert: definition classVariableNames equals: #(#Cache #Count #Current #Default #Armed #Plain).
-	self assert: (definition classVariables collect: [ :each | each form ]) equals: #(#local #local #dynamic #once #var #constant).
-	self assert: (definition classVariables collect: [ :each | each rule ]) equals: #('[ Dictionary new ]' nil 'nil' '[ self new ]' nil nil).
+	self assert: definition classVariableNames equals: #(#Cache #Current #Default #Count #Zero #Mode #Table #Negative #Shape #Bytes #Text #Lazy).
+	self assert: definition classInstanceVariableNames equals: #(#tally #mode #hits #origin).
+	self assert: (definition classVariables collect: [ :each | each form ]) equals: #(#local #dynamic #once #local #local #dynamic #local #local #local #local #local #once).
+	self assert: (definition classVariables collect: [ :each | each rule ])
+		equals: #('[ Dictionary new ]' 'nil' '[ self new ]' nil '0' '#strict' '(Dictionary new: 4)' '-1' '#(1 $] ''x'' (2 3))' '#[1 2 3]' '''a ] b''' '[ "a ] comment" self name ]').
+	self assert: (definition classInstanceVariables collect: [ :each | each form ]) equals: #(#local #dynamic #var #constant).
+	self assert: (definition classInstanceVariables collect: [ :each | each rule ]) equals: #('[ 0 ]' nil nil nil).
 	self assert: definition classVariables first printString equals: 'local Cache := [ Dictionary new ]'.
-	self assertError: 'Class { #name : #A, #superclass : nil, #classVars : [ ''var X := 1'' ] }' mentions: 'only local, dynamic and once take one'.
-	self assertError: 'Class { #name : #A, #superclass : nil, #classVars : [ ''X := 1'' ] }' mentions: 'only local, dynamic and once take one'.
-	self assertError: 'Class { #name : #A, #superclass : nil, #classVars : [ ''once X :='' ] }' mentions: 'empty initialisation rule'.
-	self assertError: 'Class { #name : #A, #superclass : nil, #classVars : [ ''shared X'' ] }' mentions: 'must be a variable name'
+	self assert: (definition formOf: #tally) equals: #local.
+	self assert: (definition formOf: #origin) equals: #constant.
+	self assert: (definition formOf: #Missing) isNil.
+	self deny: (definition declaresVar: #Cache).
+	self assert: (definition declaresVar: #hits).
+	self assert: definition classSideForms first equals: #(#Cache #local).
+	self assert: (definition classSideForms collect: [ :each | each first ]) equals: #(#Cache #Current #Default #Count #Zero #Mode #Table #Negative #Shape #Bytes #Text #Lazy #tally #mode #hits)
+]
+
+{ #category : #tests }
+ClassDefinitionReaderTest >> testRefusesWhatTheFormsCannotRead [
+	"tonel.rs reads_the_forms_and_their_rules_in_class_side_declarations' refusals (ADR-021 F.1;
+	slice WS-B7.1's conservative decisions 1 to 4): each with the Rust reader's words and its
+	position inside the entry."
+	| source var error |
+	#(#('''Cache := [ 1 ]''' 'a rule needs a form')
+		#('''var Hits := 0''' 'a var cell takes no rule')
+		#('''dynamic Current := [ nil ]''' 'is its default value, not a block')
+		#('''once Default''' 'a once binding declares its rule')
+		#('''once Default := 3''' 'must be a block, evaluated in the reading process')
+		#('''local Cache := Transcript''' 'parenthesised expression, found "Transcript"')
+		#('''local Cache := Transcript foo''' 'write `(Transcript foo)`')
+		#('''local Cache := [ 1''' 'is not closed')
+		#('''local Cache := ( 1''' 'is not closed')
+		#('''local Cache := #(1 2''' 'is not closed')
+		#('''local Cache := [ 1 ] extra''' 'declares more than one variable (Cache and extra)')
+		#('''local Cache := 1 2''' '"2" is not a variable name')
+		#('''local Cache := ^ 1''' 'must be a block, a literal or a parenthesised expression')
+		#('''local Cache := ( 1. 2 )''' 'malformed rule of Cache')
+		#('''local Cache := ''''unterminated''' 'malformed declaration')
+		#('''local Cache :=''' 'a rule is expected after `Cache :=`')
+		#('''local nil := 1''' '"nil" is not a variable name') ) do: [ :pair |
+			error := self assertError: 'Class { #name : #A, #superclass : nil, #classVars : [ ' , pair first , ' ] }' mentions: pair last.
+			self assert: (error problem includesSubstring: 'ADR-021 F.1') description: error problem ].
+	"The position points at the problem inside the entry: the rule of Cache here."
+	source := 'Class {
+	#name : #A,
+	#superclass : nil,
+	#classVars : [ ''Cache := [ 1 ]'' ]
+}'.
+	error := self errorOf: source.
+	self assert: error line equals: 4.
+	self assert: error column equals: 27.
+	self assert: error problem
+		equals: '#classVars entry "Cache := [ 1 ]" must be a variable name, optionally with a form (`var`, `local`, `dynamic`, `once`) before it and `:= rule` after it: a rule needs a form: declare `local Cache := ...`, `dynamic Cache := ...` or `once Cache := ...` (ADR-021 F.1) (ADR-014 §2, ADR-021 F.1)'.
+	"A quoted symbol: the position inside its quotes, at the second name."
+	error := self errorOf: 'Class { #name : #A, #superclass : nil, #classVars : [ #''var a b'' ] }'.
+	self assert: error column equals: 63.
+	self assertError: 'Class { #name : #A, #superclass : nil, #instVars : [ ''local x'' ] }' mentions: 'an instance variable is always mutable and takes no rule'.
+	self assertError: 'Class { #name : #A, #superclass : nil, #classVars : [ ''local X := [ 1 ]'', ''once X := [ 2 ]'' ] }' mentions: '#classVars names #X twice'
+]
+
+{ #category : #tests }
+ClassDefinitionReaderTest >> testReadsTheClassicDeclarationString [
+	"tonel.rs reads_the_classic_variable_name_string: the grammar over a whitespace-separated
+	declaration text (declarationsIn:, scan_declarations) — a form word followed by a name marks
+	it, a form word at the end is a name — and one entry (declarationOfEntry:,
+	parse_class_side_entry) with the byte offsets of its name and rule."
+	| summary var entry |
+	summary := [ :text | (ClassDefinitionReader declarationsIn: text) collect: [ :each | each first printString ] ].
+	self assert: (summary value: 'Count var Armed') equals: #('Count' 'var Armed').
+	self assert: (summary value: '  var a
+	var  b c var') equals: #('var a' 'var b' 'c' 'var').
+	self assert: (summary value: 'var var') equals: #('var var').
+	self assert: (summary value: 'local once') equals: #('local once').
+	self
+		assert: (summary value: 'Count local Cache := [ Dictionary new ] var Armed dynamic Current := nil once Default := [ self new ] local Zero := 0')
+		equals: #('Count' 'local Cache := [ Dictionary new ]' 'var Armed' 'dynamic Current := nil' 'once Default := [ self new ]' 'local Zero := 0').
+	self assert: (summary value: '') isEmpty.
+	self should: [ ClassDefinitionReader declarationsIn: 'a 2b' ] raise: ParseError.
+	self assert: ([ ClassDefinitionReader declarationsIn: 'a 2b' ] on: ParseError do: [ :e | e return: e problem ]) equals: '"2b" is not a variable name'.
+	self should: [ ClassDefinitionReader declarationsIn: 'var nil' ] raise: ParseError.
+	self assert: (([ ClassDefinitionReader declarationsIn: 'local Cache := Transcript foo' ] on: ParseError do: [ :e | e return: e problem ]) includesSubstring: 'write `(Transcript foo)`').
+	self assert: (([ ClassDefinitionReader declarationsIn: 'Cache := [ 1 ]' ] on: ParseError do: [ :e | e return: e problem ]) includesSubstring: 'a rule needs a form').
+	entry := (ClassDefinitionReader declarationsIn: ' var  x ') first.
+	self assert: entry first printString equals: 'var x'.
+	self assert: (entry at: 2) equals: 6.
+	self assert: (entry at: 3) isNil.
+	entry := (ClassDefinitionReader declarationsIn: 'local x := [ 1 ]') first.
+	self assert: (entry at: 3) equals: 11.
+	self assert: entry first rule equals: '[ 1 ]'.
+	self assert: (ClassDefinitionReader declarationOfEntry: 'x') form equals: #constant.
+	self should: [ ClassDefinitionReader declarationOfEntry: 'var x y' ] raise: ParseError.
+	self assert: (ClassDefinitionReader declarationOfEntry: 'über') name equals: #über.
+	self assert: ([ ClassDefinitionReader declarationOfEntry: '' ] on: ParseError do: [ :e | e return: e problem ]) equals: 'the entry is empty'.
+	self assert: (ClassDefinitionReader debugStringOf: 'a "b"	\c
+') equals: '"a \"b\"\t\\c\n"'
+]
+
+{ #category : #tests }
+ClassDefinitionReaderTest >> testReadsAnExportDescriberAsData [
+	"tonel.rs reads_an_export_describer_as_data (ADR-016 §4, ADR-021 A.2): the describer's selector
+	is read and kept as data, never run — in extra here, answered by exportDescriber —, and a value
+	that is not a name is refused."
+	| described |
+	described := self read: 'Class { #name : #D, #superclass : nil, #instVars : [ ''a'' ], #exportDescriber : #describeForExport }'.
+	self assert: described exportDescriber equals: #describeForExport.
+	self assert: (described extraAt: #exportDescriber) equals: #describeForExport.
+	self assert: (self read: 'Class { #name : #P, #superclass : nil }') exportDescriber isNil.
+	self assertError: 'Class { #name : #D, #superclass : nil, #exportDescriber : 3 }' mentions: '#exportDescriber must be a symbol or string'
 ]
 
 { #category : #tests }
