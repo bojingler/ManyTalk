@@ -3551,8 +3551,9 @@ main 9826a9f (slice B6.2 merged on top of B7.1, E8.1 and the earlier slices)@@ME
   classified: aSymbol` is one method body, `MethodCompiler compile:in:classified:` (the error texts,
   `line:column: problem` as `CompilationError`, and the transaction refusal before effect as
   tested); **`Compiler class >> primCompile:in:classified:`** keeps the primitive `compilerCompile`,
-  the Rust twin the tests compare with (`MethodCompilerTest`, `crates/manytalk/tests/compile.rs`);
-  `evaluate:` and `warningsFor:` stay on the Rust primitives.
+  the Rust twin `MethodCompilerTest` compares with (`crates/manytalk/tests/compile.rs` keeps testing
+  its lowering in Rust, and the façade, now in the image, through `run --eval`); `evaluate:` and
+  `warningsFor:` stay on the Rust primitives.
 - **The warnings' parity.** The fixpoint's callbacks check every method's boundary captures:
   `BoundaryRules` finds none over the whole corpus, as `manytalk lint corpus` finds none, and
   `BoundaryRulesTest`'s lint fixture keeps its texts.
