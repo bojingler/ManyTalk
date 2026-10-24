@@ -27,5 +27,16 @@ by any holder, read and written by every execution through the objects' methods 
 one linearizable event, every store validated for repeated sharing —, and managed through its
 RegionControl, which lends subregions, ranges or the whole region (ADR-019 J). Existing objects
 never move into one; a transaction neither creates one nor makes its allocations visible before
-it commits; an image keeps none (a build whose boot phase leaves one live refuses to save)."
+it commits; an image keeps none (a build whose boot phase leaves one live refuses to save).
+
+From M7 (ADR-021 F.1, F.2; ADR-014's D19 amendment; ADR-019 K; slice WS-C8.1): WriteOnce, the
+facility behind the once form of class-side bindings (§4.9.1) — one cell unbound until a first
+store, which wins once and for all; a read while unbound evaluates the declared rule in the reading
+process (inside the transaction when there is one) and publishes its result with one Transaction
+atomic: of read-check-store; a later store is ImmutableError before effect; the unbound marker a
+private region-0 object, so nil is bindable — and SharedCache, a cache of values over buckets of
+immutable SharedCacheEntry chains with any number of writers, where a fill is one linearizable
+write of its bucket that a concurrent fill may overwrite (lost, recomputed at the next lookup) but a
+bucket is never inconsistent, and where a fill inside a transaction is deferred to the commit
+through Transaction afterCommit: (K.2)."
 Package { #name : #'Kernel-Shared', #requires : [ #'Kernel-Exceptions', #'Kernel-Collections' ] }

@@ -761,3 +761,18 @@ changes no runtime file. What landed, with the decisions the stream had to make:
   `tools/tests/test_browser_check.py` (10 new: the refresh plan, the compile-error marker, the saved
   sources) and `tools/browser_check.py --edit`. `ToolSessionEditFixture` and
   `ToolSessionValueFixture` are the classes the editing tests change.
+
+*Switched by slice WS-C8.1 (2026-10-24; ADR-021 "Implementation notes of slice C8.1"):* the seam of
+E8.1 is closed — `ToolSession >> save:id:` and `removeMethod:id:` are one `PackageManager apply:`
+each (a `MethodSave`, a `MethodRemoval`), so the browser's method changes go through the one writer
+of ADR-021 C.1. The reply shapes and error tags are unchanged; the manager's `CodeChangeRefusal`
+maps onto them in `reply:refusal:` (`replyCompileFailed:text:`, `replyStale:epoch:`), and a request
+the manager cannot be asked — inside a transaction — is still `refused { reason, properties }`
+through `replyRefused:error:selector:`. The staleness check moved into the manager's turn: a save is
+stale when the method's last change, which `SystemChangeNotifier lastChangeEpochOf:side:selector:`
+answers for every change announced before the question (the manager's and the direct path's), is
+later than the save's `epoch`; `stale`'s `epoch` is that change's epoch. The session's own records
+(`noteMethod:of:selector:epoch:`, `isStale:for:selector:`, `methodRecordOf:selector:`,
+`methodKey:selector:`, `methodRecordsLimit`, the instance variables `methodsRead` and `readOrder`)
+are removed with it; `code.source` still answers the epoch the page sends back. `ToolSessionTest`'s
+eight editing tests pass unchanged under both executors.

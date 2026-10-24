@@ -646,21 +646,24 @@ The browser's method editing (`code.*`, since M7; slice WS-E8.1, ADR-021 D.1, C.
 { "id": 16, "result": { "tonel": "\"I am …\"\nClass {\n\t#name : #Fraction, …", "files": [ { "path": "Kernel-Numbers/Fraction.class.st", "tonel": "…" } ] } }
 ```
 
-Shapes: `code.save { class, side, source, category?, epoch? }` compiles the source as a method of
-the class or metaclass (`Compiler compile:in:classified:`, M7.0's `compilerCompile`), checks the
-save against the method's current installation by `epoch` (the one `code.source` answered), installs
+Shapes: `code.save { class, side, source, category?, epoch? }` is one `PackageManager apply:` of a
+`MethodSave` (the one writer of code modification, ADR-021 C.1; since WS-C8.1), whose turn compiles
+the source as a method of the class or metaclass (`Compiler compile:in:classified:`, M7.0's
+`compilerCompile`), checks the save against the method's last change by `epoch` (the one
+`code.source` answered; any writer's change the notifier announced), installs
 it through `Behavior >> addSelector:withMethod:` — the primitive advances the code-modification
 epoch and the extension announces `#methodAdded` or `#methodChanged` — and answers `{ selector,
 category, epoch, warnings }` with the epoch read after the install (`warnings` is an Array of
 Strings, empty until a later compiler gives method saves boundary-capture warnings). Its error tags,
 each refusing before any effect: `compileFailed { line, column, text }` (the compiler's position and
 message; `line` and `column` `null` when the message carries no position), `stale { epoch }` (the
-method changed since the page loaded it; `epoch` is the code-modification epoch now, with which a
+method changed since the page loaded it; `epoch` is the epoch of that change, with which a
 second save overwrites deliberately), `refused { reason, properties }` (the refusing exception's
 class name and the selectors it concerns: `ProtectedSemanticsError` for `=`, `==`, `hash` or
 `identityHash` of a value class, §1.10; `TransactionEffectError` inside a transaction, §28.3), and
 `notFound` for an unknown class, `badRequest` for a missing or mistyped argument. `code.removeMethod
-{ class, side, selector }` answers `{ epoch }` after `Behavior >> removeSelector:`
+{ class, side, selector }` — one `PackageManager apply:` of a `MethodRemoval` — answers `{ epoch }`
+after `Behavior >> removeSelector:`
 (`#methodRemoved`), `notFound` for a method the class does not define itself. `code.subscribe` and
 `code.unsubscribe` answer `true` and switch the `code.changed` events on and off: the session
 subscribes its own `SharedQueue` with `SystemChangeNotifier` (ADR-014 §5's first planned subscriber)

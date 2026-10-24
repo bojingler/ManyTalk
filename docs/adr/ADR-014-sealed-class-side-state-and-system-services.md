@@ -486,6 +486,23 @@ item 2's `once` compiles and generates but waits for WS-C8.1's `WriteOnce` (its 
 3 (`SharedCache`) and the in-image mirror of the desugaring are WS-C8.1's and WS-B6.3's. §5's
 `PackageManager` starts from the package records this slice binds to `Smalltalk packages` (C.1).
 
+*Built in slice WS-C8.1 (2026-10-24; ADR-021 "Implementation notes of slice C8.1"):* §5's third
+service, `PackageManager` (ADR-021 C.1) — spawned in the boot phase, bound to its sealed class
+variable `Service`, idle in the saved image, the one writer of compound code modification through
+`apply: aCodeChange` over the `CodeChange` values, its turn ADR-011's structured-op lock, every
+change it applies published through `SystemChangeNotifier` as the direct path publishes it — and
+the D19 amendment's item 2 as the **`WriteOnce` facility** (`Kernel-Shared`; ADR-021 F.1; D37
+question 4) with ADR-019 K.1's rules: one `SharedStorage` cell holding the private region-0 marker
+`WriteOnce unbound` until the first store, the rule evaluated in the reading process inside the
+attempt when there is one, one `Transaction atomic:` of read-check-store so the first store wins
+and a first store inside a transaction publishes with it, `ImmutableError` before effect on a
+later store, `nil` bindable; item 3 as **`SharedCache`** (ADR-021 F.2, ADR-019 K.2) with the
+deferred fill. The standard form `Default := WriteOnce rule: [ ... ]` in a class-side `initialize`
+is the fixture `WriteOnceFixture`'s; the `once` marker's desugaring to it is WS-B7.1's, and with
+`WriteOnce` in the corpus `ClassSideStateTest`'s `once` legs run over four `once` bindings of
+`ClassSideFormsFixture` declared with the shortcut. `PackageManager`'s registry starts from
+`Smalltalk packages` (WS-B7.1's `Package` records).
+
 *Built in slice WS-A11.1 (2026-10-24; ADR-021 "Implementation notes of slice A11.1"):* the six
 primitives behind `Behavior class >> primDefine:`, `Class >> privateSealDefined`, `Class >>
 primBind`, `Class >> primUpdate:`, `SystemDictionary >> bindingAt:` / `Class >>

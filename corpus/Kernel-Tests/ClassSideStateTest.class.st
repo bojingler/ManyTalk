@@ -19,9 +19,12 @@ value:during: and never stored into (a compile error naming the form, from a met
 classVarNamed:put: alike); a local class-side instance variable has a facility per class side of
 the hierarchy; the generated class-side initializeDeclaredBindings binds the facilities before
 the class-side initialize runs, and reflection respects the forms (classVarNamed: answers the
-process's value). The once legs — the rule evaluated once in the reading process, ImmutableError
-on a second store, the first store published with a transaction — skip until WS-C8.1's WriteOnce
-has merged (the fixture declares once Default := [ self new ] then)."
+process's value). The once legs (slice WS-C8.1's WriteOnce; ADR-019 K.1) — the rule evaluated
+once in the first reading process and never again, ImmutableError on a second store from a
+method, another process and reflection, the first store published with a transaction and none by
+an aborted one, the rule run inside the attempt that first reads — use a once binding each
+(Default, Chosen, Pending, Inside), because a once binding binds for the whole session: each leg
+holds whatever its seed and its order among the legs."
 Class {
 	#name : #ClassSideStateTest,
 	#superclass : #TestCase,
@@ -326,22 +329,48 @@ ClassSideStateTest >> testReflectionRespectsTheForms [
 
 { #category : #'tests - forms' }
 ClassSideStateTest >> testOnceClassVariableEvaluatesItsRuleOnceInTheReadingProcess [
-	"ADR-021 F.1, ADR-019 K.1: a once binding's rule runs once, in the first reading process; every
-	later reader, in any process, answers the published value. WriteOnce is WS-C8.1's; the fixture
-	declares once Default := [ self new ] then."
-	self skip: 'needs WS-C8.1 (ADR-021 F.1): WriteOnce, the once rule evaluated once in the reading process'
+	"ADR-021 F.1, ADR-019 K.1: a once binding's rule runs once, in the first reading process — a
+	future named onceReader, the session's first reader of Default whatever the seed —; every later
+	reader, in any process, answers the published value and the rule never runs again. A once
+	binding binds for the whole session, so this leg is the only one that reads Default."
+	| first |
+	first := [ Processor activeProcess name: 'onceReader'. ClassSideFormsFixture default ] future value.
+	self assert: 'onceReader' equals: first.
+	self assert: first equals: ClassSideFormsFixture default.
+	self assert: first equals: ([ Processor activeProcess name: 'laterReader'. ClassSideFormsFixture default ] future value).
+	self assert: first equals: (Transaction atomic: [ ClassSideFormsFixture default ]).
+	self assert: 1 equals: ClassSideFormsFixture defaultRuns.
+	self assert: first equals: (ClassSideFormsFixture classVarNamed: 'Default')
 ]
 
 { #category : #'tests - forms' }
 ClassSideStateTest >> testOnceClassVariableRefusesASecondStore [
-	"ADR-021 F.1, ADR-019 K.1: the first store through the plain name wins; a second store fails
-	with ImmutableError before effect and leaves the value."
-	self skip: 'needs WS-C8.1 (ADR-021 F.1): WriteOnce, ImmutableError on a second store'
+	"ADR-021 F.1, ADR-019 K.1: the first store through the plain name wins — the session's first
+	run of this leg makes it —; a second store fails with ImmutableError before effect and leaves
+	the value, from a method, another process and reflection alike, and the rule never runs."
+	[ ClassSideFormsFixture chosen: #stored ] on: ImmutableError do: [ :e | e return: nil ].
+	self assert: #stored equals: ClassSideFormsFixture chosen.
+	self should: [ ClassSideFormsFixture chosen: #second ] raise: ImmutableError.
+	self assert: #ImmutableError equals: ([ [ ClassSideFormsFixture chosen: #third. #stored ] on: ImmutableError do: [ :e | e return: #ImmutableError ] ] future value).
+	self should: [ ClassSideFormsFixture classVarNamed: 'Chosen' put: #fourth ] raise: ImmutableError.
+	self assert: #stored equals: ClassSideFormsFixture chosen.
+	self assert: #stored equals: ([ ClassSideFormsFixture chosen ] future value)
 ]
 
 { #category : #'tests - forms' }
 ClassSideStateTest >> testOnceClassVariableInsideATransaction [
-	"ADR-021 F.1, ADR-019 K.1: a first store inside a transaction publishes with the transaction;
-	a read while unbound inside an attempt evaluates the rule inside the attempt."
-	self skip: 'needs WS-C8.1 (ADR-021 F.1): WriteOnce, the first store published with the transaction'
+	"ADR-021 F.1, ADR-019 K.1: a first store inside a transaction publishes with the transaction —
+	an aborted one publishes nothing, so a later committed store still wins in the session's first
+	run, and Pending answers it everywhere; and a read while unbound inside an attempt evaluates
+	the rule inside the attempt — Inside's rule answers Transaction isActive, true."
+	[ Transaction atomic: [ ClassSideFormsFixture pending: #aborted. Error signal: 'abort' ] ]
+		on: Error do: [ :e | e return: nil ].
+	[ Transaction atomic: [ ClassSideFormsFixture pending: #committed ] ]
+		on: ImmutableError do: [ :e | e return: nil ].
+	self assert: #committed equals: ClassSideFormsFixture pending.
+	self assert: #committed equals: ([ ClassSideFormsFixture pending ] future value).
+	self should: [ Transaction atomic: [ ClassSideFormsFixture pending: #again ] ] raise: ImmutableError.
+	self assert: (Transaction atomic: [ ClassSideFormsFixture inside ]).
+	self assert: ClassSideFormsFixture inside.
+	self assert: ([ ClassSideFormsFixture inside ] future value)
 ]

@@ -4175,3 +4175,21 @@ written out in `Cargo.toml` (P1.2; D37 question 5).
 
 *Declared in slice M7.0 (2026-10-23):* nothing of the protocol changed; `collectionStats` and
 `tagBudget` are always-failing placeholders (`corpus/PRIMITIVES.md`), built by WS-A11.1.
+
+*Built in slice WS-C8.1 (2026-10-24; ADR-021 "Implementation notes of slice C8.1"):* K.1's rules
+in the `WriteOnce` facility (`corpus/Kernel-Shared/WriteOnce.class.st`) — the unbound cell read
+transactionally inside an attempt, the rule evaluated in the reading process inside the attempt
+(its effects the attempt's: a discarded attempt's rule effects are rolled back, which
+`WriteOnceTest` shows), the first store one `Transaction atomic:` of read-check-store, a store into
+a cell read as bound `ImmutableError` inside the attempt, a transaction whose first store lost
+retrying and re-reading the winner (`testATransactionWhoseFirstStoreLostRetriesAndReadsTheWinner`);
+the untracked acquire load of a bound cell deferred, a bound read being one shared read (a read-set
+entry inside an attempt). K.2 in `SharedCache` (`SharedCache.class.st`): a lookup inside an attempt
+a transactional read of its bucket, a fill deferred in the facade's `pending` map — owned state,
+rolled back by a retry or an abort — consulted by the attempt's later lookups and published after
+the outer commit through `Transaction afterCommit:` as an ordinary fill, only if the attempt still
+holds it (a `removeKey:` or `flush` in the attempt drops it); the admissibility of a deferred key
+and value assessed inside the attempt (`boundaryAssessmentFor:mode:`), so no commit is followed by
+a failed fill. A read-only attempt commits at its read version without validating (D.5), so only a
+writing attempt is retried by a conflicting write — `SharedCacheTest`'s retried-fill test writes a
+cell for that reason.

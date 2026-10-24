@@ -2937,8 +2937,10 @@ pending the fix.
 - *C8.1*: when `PackageManager apply:` lands, E8.1's `MethodSave`/`MethodRemoval` results and
   refusal tags (`compileFailed`, `stale`, `refused`, `notFound`) are the shapes the session already
   answers; keep them so the switch is one method per operation.
-- *WS-A / the owner*: fix the string-send GC defect above; then `cargo test -p manytalk --test serve
-  -- --ignored` runs the save/stale round trip and the `--edit` leg passes unchanged.
+- *(Resolved at the merge, 2026-10-24: no runtime defect — the frame decoder misread a 16-bit length
+  of 127; fixed in 4293e1b, see the integrator's note at the end of these notes.)* *WS-A / the
+  owner*: fix the string-send GC defect above; then `cargo test -p manytalk --test serve --
+  --ignored` runs the save/stale round trip and the `--edit` leg passes unchanged.
 
 **The `SECURITY.md` sentence for H1 (not edited here — H1 owns the file).** Add to the "The token is
 shown once" bullet: *"`manytalk serve --open` passes the URL — with the token — to `/usr/bin/open`,
@@ -3477,6 +3479,345 @@ assembled, reflected and compared equal.
   `--open` without conflict) and 298c6b7 (a clippy fix to it, `then_some`);
   `objects.rs` carries the six rows and `primitiveEffect`, nothing of WS-A11's; `mt-tx`'s registry
   count is 245.
+
+## Implementation notes of slice C8.1 (`PackageManager`, `WriteOnce`, `SharedCache`, `become:`'s refusal, 2026-10-24)
+
+Slice C8.1 (K "WS-C8", C8.1; C.1, C.2, C.6, C.7, F.1, F.2, A.2) on main 270a85f (slice C8.0 merged),
+merged with main 66cce20 (slice D7.1), 6b60462 (slices H1.1 and B6.1), 6ab4dfa (slice E8.1) and
+2f262c8 (slice B7.1) while it ran, the last before its final verification. What landed, and where:
+
+- **`PackageManager`** (`corpus/System/PackageManager.class.st`; C.1, C.2, C.6, C.7): ADR-014 §5's
+  third service actor, spawned in the boot phase by its class-side `initialize` as
+  `SystemChangeNotifier` is — a named actor, a mailbox of 1024 admitting by waiting —, bound to the
+  sealed class variable `Service`, idle in the saved image (`manytalk inspect`: 4 actors; the
+  `cli.rs` test expects the fourth). *The façade:* `apply: aCodeChange` answers a `CodeChangeResult`
+  or signals `CodeChangeRefused`; `apply: aCodeChange ifRefused: aBlock` answers the result or the
+  value of the block with the `CodeChangeRefusal`; `packageNames` (a read-only Array of Symbols,
+  sorted), `packageNamed:`, `includesPackage:` and `appliedCount` are requests; `service`,
+  `isActive`, `mailboxCapacity` as the notifier's. An argument that is not a `CodeChange` is
+  `InvalidArgument` before anything is sent; a request from one of the manager's own turns is an
+  `Error` before the send (§15.9.1); inside a transaction the send itself is refused
+  (`TransactionEffectError`, ADR-019 H.4), so nothing is compiled either. *The turn*
+  (`PackageManager >> apply:`): `Checkpoint reach: #packageManagerApplying`, then the double
+  dispatch `aCodeChange applyIn: self` under handlers that turn a `CompilationError` into the
+  refusal `compileFailed`, a `KeyNotFound` into `notFound` and any other `Error`
+  (`ProtectedSemanticsError`, `BoundaryViolation`, `InvalidArgument`, …) into `refused` with the
+  error's class name as the `reason` and its class and message as the text
+  (`refusalFor:concerning:`); every primitive is atomic, so a refusal leaves the image as it was
+  (D.2). *A save* (`applyMethodSave:`, C.2): `Compiler compile: source in: C classified: cat` (the
+  class or its metaclass by `className` and `side`; `notFound` for an unknown class); `Checkpoint
+  reach: #packageManagerCompiled`; the staleness check — `SystemChangeNotifier lastChangeEpochOf:
+  className side: side selector: selector` later than the save's `epoch` is `stale` with that epoch
+  —; `includesSelector:` for the kind; `C addSelector: selector withMethod: method`, which installs
+  and publishes `#methodAdded`/`#methodChanged` (a refusal of the install carries the selector as
+  its property); the epoch read after the install; the reply `CodeChangeResult
+  kind:className:side:selector:category:epoch:warnings:` with the installed method's category and
+  `#()` as the warnings. *A removal* (`applyMethodRemoval:`): `notFound` when the side does not
+  define the selector, else `removeSelector:` (`#methodRemoved`), the epoch, the reply. *Packages*
+  (C.6): the registry is a `Dictionary` in the behaviour from name to a `Package` record (WS-B7.1's
+  value), filled in the init turn by `bootPackageRecords` from `Smalltalk packages` (the 43
+  manifests' records); `applyPackageDefinition:` refuses a name already defined or a requirement the
+  registry does not know, else records a `Package` of its own (`name:requires:temporaries:
+  classVariables:comment:`, the policies `#immutable`) and publishes `#packageDefined` through
+  `SystemChange kind:named:` and `SystemChangeNotifier notify:`; `applyPackageRemoval:` answers
+  `notFound` for an unknown name, refuses a package with classes in the image or one another package
+  requires, else removes the record and publishes `#packageRemoved`. `applyClassSave:`,
+  `applyClassUpdate:` and `applyClassRemoval:` answer `unavailable` naming WS-C8.2.
+- **The `CodeChange` values** (`System`; C.1): `CodeChange`, an abstract value class (`kind`,
+  `applyIn:`, `isMethodChange`), and seven value classes with factories over `basicNew` and
+  `complete`, each validating its arguments (`InvalidArgument`): `MethodSave` {`className`, `side`
+  (`#instance`/`#class`), `source`, `category`, `epoch` or nil; `behavior:source:category:epoch:`,
+  `behavior:source:category:`, `className:side:source:category:epoch:`}, `MethodRemoval`
+  {`className`, `side`, `selector`; `behavior:selector:`, `className:side:selector:`},
+  `PackageDefinition` {`name`, `requires` (a read-only Array of Symbols), `comment`; `temporaries`
+  and `classVariables` answer `#immutable`; `name:requires:comment:`, `name:`}, `PackageRemoval`
+  {`name`}, `ClassSave` {`package`, `definition` (the Tonel header text), `comment`,
+  `newVersion`, `methods` (a read-only Array of `{ side. source. category }`)}, `ClassUpdate`
+  {`className`, `definition`, `comment`}, `ClassRemoval` {`className`}. The replies:
+  `CodeChangeResult` {`kind` (the published `SystemChange` kind), `className`, `side`, `selector`,
+  `category`, `epoch`, `warnings`; `isRefusal` false} and `CodeChangeRefusal` {`tag`, `text`,
+  `reason` (the refusing exception's class name, a Symbol, or nil), `epoch` (for `stale`),
+  `properties` (what a `refused` concerns, a read-only Array of Symbols: the method's selector, or
+  WS-C8.2's header properties; nil); `tags`, `tag:text:`, `tag:text:reason:properties:`,
+  `tag:text:reason:epoch:properties:`, `stale:epoch:`; `isRefusal` true} — D.1's `refused { reason,
+  properties }` reads off it —; the exception `CodeChangeRefused`
+  (an `Error` with `refusal`, `tag`, a typed escape schema carrying the refusal as a
+  `#completedValue`). The method changes and the refusal are reference-free; the values holding a
+  read-only Array cross boundaries as data without the mark (ADR-016 §2).
+- **`SystemChangeNotifier`** (C.2, C.7; ADR-017 J): its behaviour remembers, in `changed:`, the
+  epoch of each method change it publishes under `{ className. side. selector }`, and answers it as
+  the request `lastChangeOf:side:selector:` behind the façade `SystemChangeNotifier
+  lastChangeEpochOf: aClassName side: aSide selector: aSelector` (nil when the method never changed
+  or the service is not active). The request is answered after every change notified before it,
+  so it reflects every change announced before the question — the manager's and the direct
+  path's —; it is the manager's staleness check. The record grows with the methods changed in a
+  session; the saved image carries it empty.
+- **`ToolSession`** (WS-E8.1's seam, D.1, C.2): `save:id:` and `removeMethod:id:` are one
+  `PackageManager apply:` each — a `MethodSave` built from the request's class, side, source,
+  category (`categorySymbol:`) and epoch, a `MethodRemoval` from its selector —, the reply shapes
+  and error tags unchanged: the `CodeChangeResult` answers `{ selector, category, epoch, warnings }`
+  and `{ epoch }`, the `CodeChangeRefusal` maps onto D.1's tags in `reply:refusal:`
+  (`replyCompileFailed:text:` parses the compiler's position as before, `replyStale:epoch:` answers
+  the epoch of the method's last change, `refused` its `reason` and `properties`), and an `Error`
+  the request itself meets — `TransactionEffectError` inside a transaction — is `refused { reason,
+  properties }` through E8.1's `replyRefused:error:selector:`. The session's own staleness records
+  (`noteMethod:of:selector:epoch:`, `isStale:for:selector:`, `methodRecordOf:selector:`,
+  `methodKey:selector:`, `methodRecordsLimit`, the instance variables `methodsRead` and `readOrder`)
+  are removed with the check they served; `code.source` still answers the epoch the page sends back.
+  E8.1's eight editing tests pass unchanged under both executors.
+- **`WriteOnce`** (`corpus/Kernel-Shared/WriteOnce.class.st`; F.1, ADR-019 K.1): instance
+  variables `cell` (a read-write `SharedReference` of one cell) and `rule` (a `SafeCallable` of no
+  argument, or nil); the class variable `Unbound`, the private marker — `WriteOnce basicNew`, an
+  instance never bound to anything, allocated by the class-side `initialize` at boot in region 0 —
+  answered by the private `WriteOnce unbound` and never by `value`. Protocol: `rule: aBlockOrNil`
+  (a block of no argument made a `SafeCallable`, a `SafeCallable`, or nil for the rule that binds
+  nil; `InvalidArgument` otherwise; the cell's creation is `TransactionEffectError` inside a
+  transaction), `new` (= `rule: nil`), `value`, `value:`, `isBound`, `rule`, `printOn:`. `value`:
+  one `cell at: 1`; the marker takes the slow path — `rule value` in the reading process (inside
+  the attempt when there is one), then `publish:`, one `Transaction atomic:` that reads the cell,
+  stores when it still holds the marker and answers the cell's value, so the first store wins and a
+  loser answers the winner's value; inside an enclosing transaction the store is tentative and a
+  commit that finds the cell changed retries the whole transaction, which re-reads the winner.
+  `value:` is one `Transaction atomic:` that signals `ImmutableError` when the cell is bound and
+  stores otherwise. No runtime change; no untracked read.
+- **`SharedCache`** and **`SharedCacheEntry`** (`Kernel-Shared`; F.2, ADR-019 K.2): `new:`, `new`
+  (32 buckets), `on:`, `reference`, `readOnly`, `isReadOnly`, `bucketCount`, `at:ifAbsent:`,
+  `at:ifAbsentPut:`, `at:put:`, `includesKey:`, `removeKey:` (the value or nil), `flush`,
+  `printOn:`; buckets of immutable `SharedCacheEntry` chains {`key`, `value`, `next`;
+  `valueAt:ifAbsent:`, `includesKey:`, `withoutKey:`, `size`, `keysAndValuesDo:`}. A fill
+  (`publishFill:with:`) reads the bucket, passes `Checkpoint reach: #sharedCacheFilling` and writes
+  the new chain in one `SharedReference at:put:` — a concurrent fill of the same bucket may be
+  overwritten and is recomputed at its next lookup. Inside a transaction (`Transaction isActive`) a
+  lookup consults the facade's `pending` map first, then reads the bucket transactionally; a fill
+  is deferred: the key and value assessed for repeated sharing inside the attempt
+  (`BoundaryViolation`), the entry recorded in `pending` (owned state, rolled back by a retry or an
+  abort) and an `afterCommit:` block registered that publishes the entry still pending after the
+  commit; `removeKey:` and `flush` drop the attempt's pending entries and write the buckets as the
+  attempt's writes.
+- **`Object`** (A.2): the class comment gained the sentence on §28.5's refusal of public `become:`
+  (row `R-21.1-03`, compatibility row 6). The method `Object >> become:` is WS-D7.1's, merged first
+  in the form A.2 names (category *system primitives*, `^ self shouldNotImplement`); this slice's
+  own copy was dropped at the merge and D7.1's kept untouched, with `StagedConformanceTest >>
+  testBecomeRefusesBeforeEffect` asserting it.
+- **`ClassSideStateTest`'s `once` legs** (WS-B7.1's skips replaced; F.1, K.1):
+  `testOnceClassVariableEvaluatesItsRuleOnceInTheReadingProcess`,
+  `testOnceClassVariableRefusesASecondStore` and `testOnceClassVariableInsideATransaction` run over
+  four `once` bindings of `ClassSideFormsFixture` declared with the shortcut — the rule run once in
+  the first reading process (a future) and counted in a `var` cell, a second store refused from a
+  method, a future and reflection, a first store inside a transaction published with it and none
+  by an aborted one, the rule run inside the attempt that first reads (`Transaction isActive`) —,
+  each leg the only reader of its bindings, since a `once` binding binds for the whole session.
+  F.1's example `[ self new ]` is not used: on this identity class it is the `BoundaryViolation` of
+  departure 8.
+- **Tests** (`Kernel-Tests`, 32 new and 3 un-skipped): `SystemChangeNotifierTest >>
+  testRemembersTheEpochOfEachMethodsLastChange` (the notifier's record: an addition, a replacement
+  and a removal, per class, side and selector; nil for a method never changed); `PackageManagerTest`
+  (12) — `testTheManagerIsAnActorTheImageCarries`,
+  `testASaveInstallsTheMethodAndPublishesTheChange`,
+  `testAClassSideSaveCompilesInTheMetaclassScope`, `testACompileFailureLeavesNothingChanged`,
+  `testAStaleSaveIsRefusedAndTheMethodKept` (after a change through the manager and after one behind
+  its back), `testAProtectedSelectorOfAValueClassIsRefused`,
+  `testARemovalRemovesTheMethodAndPublishesTheChange`,
+  `testARequestInsideATransactionIsRefusedBeforeEffect`,
+  `testTwoProcessesCompoundChangesNeverInterleaveInTheManager` (the one-writer property: the
+  manager's first arrival at `#packageManagerCompiled` held by a `ScheduleScript` until the test's
+  second save of the same selector has been accepted into the mailbox — `RuntimeDiagnostics actors`'
+  queued count —, then released: the changes publish in order, the method holds the second source,
+  the second compile follows the release in the checkpoint trace),
+  `testPackagesAreDefinedAndRemovedThroughTheManager` (the registry starting from every record of
+  `Smalltalk packages`), `testClassChangesAreUnavailableUntilTheirSlice`,
+  `testChangesResultsAndRefusalsAreValues`; with `PackageManagerFixture` and the value class
+  `PackageManagerValueFixture`. `WriteOnceTest` (10) — `testBindsOnceAndRefusesASecondStore`,
+  `testNilIsBindable`, `testTheRuleRunsOnceInTheReadingProcess`,
+  `testFirstStoreWinsUnderParallelReaders`, `testFirstStoreWinsUnderParallelWriters`,
+  `testInsideATransactionTheFirstStorePublishesWithTheCommit`,
+  `testATransactionWhoseFirstStoreLostRetriesAndReadsTheWinner`,
+  `testTheRulesFailureAndAnInadmissibleResultLeaveTheCellUnbound`,
+  `testABootBoundOnceConstantIsSharedByEveryProcess` (the fixture `WriteOnceFixture`: `Default :=
+  WriteOnce rule: [ self name , ' default' ]` in its class-side `initialize`, the standard form),
+  `testArgumentsAreChecked`; the facilities the tests share with futures are allocated inside a
+  `SharedRegion` (a process-owned facility crosses no boundary). `SharedCacheTest` (9) —
+  `testCachesLooksUpRemovesAndFlushes`, `testOneBucketChainsEveryEntry`,
+  `testAFillEvaluatesItsBlockOnceOutsideAnyBucketWrite`,
+  `testOwnedKeysAndValuesAreRejectedBeforeAnyCellChanges`, `testReadersUseTheReadOnlyView`,
+  `testALostFillLeavesTheBucketConsistentAndIsRecomputed` (scripted: the first filler held at
+  `#sharedCacheFilling` between its read and its write while the second fills the same bucket),
+  `testWritersNeverLeaveAnInconsistentBucket`,
+  `testADeferredFillPublishesWithTheCommitAndAnAbortDropsIt`,
+  `testARetriedAttemptPublishesItsFillOnce`.
+- **Documentation.** The class comments above (and `ToolSession`'s, the editing paragraph and the
+  two methods'); the package comments of `Kernel-Shared`, `System` and `Kernel-Tests`;
+  `corpus/README.md`'s three rows; `docs/architecture.md` §6 (the one-writer path and the two
+  facilities, one paragraph); `docs/web-tools.md`'s shapes paragraph (the save and the removal
+  through the manager, `stale`'s epoch); dated notes in ADR-014, ADR-019, ADR-011, ADR-017 and
+  ADR-008 (the switch of E8.1's seam); `CHANGELOG.md`; `docs/roadmap.md`.
+  `crates/manytalk/tests/cli.rs` expects `actors: 4` with the `'PackageManager' accepting, mailbox
+  1024 (wait), 1 region` line.
+
+**Decided conservatively, where C.1, C.2, F.1 and F.2 left room (the departures):**
+
+1. *The staleness check asks `SystemChangeNotifier` for the method's last change.* No
+   installation epoch per method exists in the runtime, and comparing a save's epoch with the
+   global epoch would refuse every save after any unrelated change (two browser tabs, the tests'
+   fixtures). The notifier, which publishes every change record, remembers the epoch of each
+   method's last change and answers it as a request after every change notified before — so the
+   check covers every announced writer, the manager's changes and the direct path's alike (E8.1's
+   `testRefusesAStaleSave` installs behind the session's back); a save with an `epoch` older than
+   that is `stale`, the refusal carrying the change's epoch; a save without an epoch is never
+   stale. A method installed by a raw `<primitive: #behaviorInstallMethod>` declaration announces
+   nothing and is not seen (C.2's lint rule, departure 14). Adding state and a request to the
+   notifier is outside C.1's letter; it was the smallest way to make the manager's check exact (a
+   subscription of the manager would lag behind its own turn, and a per-method epoch would be a
+   runtime change).
+2. *The staleness check runs after the compile*: the selector is the compiled method's pattern,
+   unknown before. Nothing is installed before the check, so the order is unobservable (C.2 lists
+   the compile first too).
+3. *`warnings` is always `#()`*: `Compiler compile:in:classified:` (M7.0's `compilerCompile`)
+   answers no warnings; the reply keeps the slot for WS-B6.3's `MethodCompiler`.
+4. *The refusal is a value answered by the turn; the façade signals.* C.1's "answering the change's
+   result or signalling its refusal" is realised as `CodeChangeRefused` signalled in the
+   requester's process by `apply:`, while `apply:ifRefused:` hands the value to a block — the reply
+   stays a value across the actor boundary, and the web tools map the value onto their error tags
+   without an exception.
+5. *The registry holds `Package` records only* (WS-B7.1's value, merged while this slice ran): the
+   boot packages are `Smalltalk packages` as lowered, and a package defined at run time becomes a
+   `Package` of its own (its policies `#immutable`), so `packageNamed:` answers one kind of record;
+   the `PackageDefinition` is the change, not the record. Before B7.1 merged, the registry had
+   recorded the boot packages by the names the classes answer; that fallback is gone.
+6. *The compile error text* is the compiler's `line:column: message`; D.1's `compileFailed { line,
+   column, text }` reads line and column from it (no fields of their own).
+7. *The unbound marker is `WriteOnce basicNew`*, an instance of the facility itself: `Object new`
+   and `IdentityObject new` are abstract, and a fresh private identity object was wanted (a Symbol
+   would be a bindable value). Allocated at boot in region 0, admitted into the cell by E.3 (the
+   initial value of `SharedStorage size:initial:`).
+8. *`rule:` takes a block, a `SafeCallable` or nil* — not a literal. WS-B7.1's lowering, merged
+   while this slice ran, requires a block rule for `once` and generates `X := WriteOnce rule: [ … ]
+   asSafeCallable` in `initializeDeclaredBindings`, so the boot hands `rule:` a `SafeCallable`
+   (`asSafeCallable` answers it unchanged). A rule whose result is not
+   admissible for repeated sharing — F.1's own `[ self new ]` on an identity class, evaluated in an
+   application process — is `BoundaryViolation` and leaves the cell unbound; the class comment
+   says so.
+9. *Three production checkpoints* — `#packageManagerApplying`, `#packageManagerCompiled`,
+   `#sharedCacheFilling` — exist for the scripted tests (an unconstrained name is a seeded yield
+   point in reference mode and a no-op in parallel mode).
+10. *`SharedCache removeKey:` answers nil for an absent key* (a cache is not a dictionary);
+    `at:put:` is public as the plain fill; there is no count cell and no enumeration.
+11. *The deferred fill publishes only what is still pending*: a `removeKey:` or `flush` inside the
+    attempt drops the entry and the `afterCommit:` block finds nothing — K.2 does not speak of a
+    removal in the same attempt. The deferred key and value are assessed inside the attempt
+    (`boundaryAssessmentFor:mode:`), so a `BoundaryViolation` is the attempt's, never a failure
+    after the commit.
+12. *K.1's "rule once"*: outside a transaction two racing readers may both evaluate the rule and
+    one result is published (as K.1 says); inside a discarded attempt the rule's effects are rolled
+    back with it — `testATransactionWhoseFirstStoreLostRetriesAndReadsTheWinner` finds its counter
+    at 0 —, and a read-only attempt commits at its read version without a retry (ADR-019 D.5).
+13. *`Object >> become:` is D7.1's* (above); the class comment's sentence is this slice's.
+14. *C.2's lint rule* (a `<primitive:>` declaration of a code-modification primitive outside
+    `Behavior`, `Class`, `ValueClass` and `SystemDictionary`) is not built here: `manytalk lint`'s
+    checks are Rust (`crates/manytalk/src/lint.rs`, `mt-compiler`) and C8.2 adds F.6's comment
+    checks to `lint`; the rule goes with them. The corpus has no such method today.
+15. *`Smalltalk removeKey:`* is not built (its primitive `globalRemove` is WS-A11.1's; C8.2's
+    `ClassRemoval` uses it).
+16. *The class-definition change is `ClassSave`, not C.1's `ClassDefinition`*: WS-B6.1 (merged as
+    main 6b60462 while this slice ran) gave the name `ClassDefinition` to `Kernel-Compiler`'s header
+    model — the value `ClassDefinitionReader` parses and C.4's classifier compares, as C.4 itself
+    calls it — so the `CodeChange` carrying the header text, the comment, `newVersion` and the
+    method sources is `ClassSave`, the class-side twin of `MethodSave` (`kind` `#classSave`;
+    `applyClassSave:` in the manager). C8.2 builds the `ClassDefinition` from a `ClassSave`'s
+    `definition` through `ClassDefinitionReader`; D.1's `code.defineClass` maps onto `ClassSave`.
+17. *E8.1's seam is switched in this slice* (the coordinator's request, after E8.1 merged on the
+    direct path): `ToolSession >> save:id:` and `removeMethod:id:` call the manager, and the
+    session's per-method records go, since the staleness check moved into the manager's turn
+    (departure 1) — an edit of WS-E8's file beyond "one method each", recorded in ADR-008's note.
+    `CodeChangeRefusal` gained `reason` for D.1's `refused { reason, properties }`, and a refused
+    install or removal carries its selector as the property, as E8.1's replies did.
+
+**Verification** (on the tree merged with main 9826a9f — slices D7.1, H1.1, B6.1, E8.1, B7.1 and
+B6.2 —, its release binaries; this slice changes no runtime file). `scripts/check.sh` green (with
+D7.1's `docs_check.py` and `embed.py --check` steps; its `temporaries` test once found a `var` the
+ADR-012 converter wanted in a test method, rewritten without the captured temporary; one run met a
+flaky Rust test outside this slice — `mt-conformance`'s `shared_cells::
+contended_writers_get_unique_increasing_versions_and_never_tick_the_clock` asserts that the
+process-wide `GVC` does not move while the binary's other tests run in parallel, one of which may
+commit; it passed on three reruns and in the next full run — recorded for WS-D7). **1484 SUnit
+tests, 1439 passing and 45 skipped, under each executor** — main 9826a9f's 1452 (1404, 48) plus
+exactly the 32 new tests, and `ClassSideStateTest`'s three `once` legs passing where they skipped
+—; the results files compared per test with main's image under the same binary: no other outcome
+changed, E8.1's eight editing tests among them. `PackageManagerTest`, `WriteOnceTest`,
+`SharedCacheTest`, `SystemChangeNotifierTest`, `ClassSideStateTest` and `PackageTest` over
+reference seeds 1..100 and parallel seeds 1..100: 62 of 62 passing on every seed (25 s each).
+`manytalk inspect` on the rebuilt image: layout version 8, 538 classes (main's 517 plus 21), 5830
+methods (5599), 541 globals (520), 235 primitives in use, 76 of 76 well-known classes, 32 of 44
+class variables sealed (25 of 36: `PackageManager`'s `Service`, `WriteOnce`'s `Unbound`,
+`WriteOnceFixture`'s `Default` and `ClassSideFormsFixture`'s four `once` bindings; its `var`
+`DefaultRuns` stays a cell), **4 idle actors** (3: `'PackageManager' accepting, mailbox 1024
+(wait), 1 region`); `manytalk verify` green. `manytalk serve` on port 8797 from the slice's build
+and `tools/browser_check.py`'s default legs against it: connection, main menu, evaluation,
+transcript, processes with the actors, the system browser down to a method source, no console
+problems; the server stopped by its pid. **The fault-injection build** (`--features
+fault-injection`, its own target directory) passes 1483 of the 1484 tests with the one known skip
+under each executor. **GC stress** (`MANYTALK_GC_STRESS=17`, a debug build) over `Kernel-Tests`,
+`System` and `ToolSessionTest`: under the reference executor 850 tests, 833 passing and 17 skipped
+(the fault-injection skips; 1481 s); under the parallel executor with `--timeout 120`, 832
+passing, the 17 skips and one timeout, `ActorReclamationTest >>
+testFarMoreActorsThanTheCapacitySpawnAndCloseInOneSession`, which spawns and closes far more actors
+than the table's capacity: run alone on the base image (main 270a85f) with the same binary and
+settings, while other slices' runs loaded the machine as they did during this slice's run, it
+times out the same way (194 s), so the limit is the test's under that load, not this slice's —
+recorded for WS-D7. Two of this slice's tests were sized for that run on the way:
+`SharedCacheTest >> testWritersNeverLeaveAnInconsistentBucket` (eight reader rounds instead of
+thirty) and `PackageManagerTest >> testPackagesAreDefinedAndRemovedThroughTheManager`, whose
+registry leg asked the manager 86 times (one `packageNames` request now, `classesInPackage:`
+walking the classes unsorted). **`tx_costs`** (`--runs 5 --only rollback,detection,plain`, under the
+measuring lock, started on a quiet machine — 4.6 % CPU — at 09:02, on the tree merged with main
+6b60462, against the slice's base 270a85f's release build and image, run one after the other):
+the empty transaction 985.0 ns per attempt against 1007.5; the ordinary per-operation rows within
+1.5 % (an owned write 361.7 against 358.7 ns, a `SharedStorage` read 230.5 against 229.0 and a write
+369.5 against 365.0, a `var` class-variable read 341.5 against 338.0, a class-side `var` slot store
+436.5 against 434.0); the added costs inside an attempt — differences of a few milliseconds over two
+to three million operations — moving by a few nanoseconds either way (a `SharedStorage` read 24.0
+against 22.0, a slot read 7.0 against 15.5); the `Plain` loop's median 3513 against 3537 ms
+(−0.7 %). Within noise, as expected: this slice changes no runtime file and no `atomic:` path, and
+the corpus changes after that run (E8.1's switch, the notifier's record, the `once` legs) touch no
+measured loop. The bench marked the detection and `Plain` sections of both runs and the slice's
+rollback section for CPU readings of 5.1–10.1 % at their edges (other slices' runs); two repeats
+— main's image against the slice's under the same binary — waited 30 minutes each for a quiet
+machine, at 13:00 and at 16:45, and found none (other slices' runs held it at 15–100 %), so the
+marked pair stands as this slice's check, not as a baseline row (P1.3's).
+
+**For E8.2, B6.3, A11.1, C8.2 and D7:**
+
+- *E8.2*: `code.save` and `code.removeMethod` already go through the manager (departure 17);
+  `reply:refusal:` maps any `CodeChangeRefusal` onto D.1's error tags (`compileFailed` from its
+  `line:column: message` text, `stale { epoch }`, `refused { reason, properties }`, `notFound`,
+  `unavailable`), so the new operations are one `apply:` each the same way: `code.definePackage` /
+  `code.removePackage` → `PackageDefinition name:requires:comment:` / `PackageRemoval name:` (the
+  result's `className` the package's name), `code.defineClass` → `ClassSave
+  package:definition:comment:newVersion:methods:`, `code.removeClass` → `ClassRemoval className:`
+  (both `unavailable` until C8.2). The staleness check is the manager's (departure 1); the session
+  keeps no per-method records any more, and `code.source`'s epoch is what a save sends back.
+- *E8*: the "string-send GC defect" E8.1 reported was the frame decoder misreading a 16-bit length
+  of 127 (fixed on main in 4293e1b, before this merge); `serve.rs`'s save round trip runs again and
+  now exercises the manager.
+- *B6.3* (the forms' mirror and the fixture): `ClassSideFormsFixture` now declares four `once`
+  bindings (`Default := [ self defaultRule ]`, `Chosen := [ #fromRule ]`, `Pending := [ #fromRule
+  ]`, `Inside := [ Transaction isActive ]`) and the `var` cell `DefaultRuns`, so its generated
+  `initializeDeclaredBindings` carries four `WriteOnce rule: [ … ] asSafeCallable` statements the
+  fixpoint recompiles; a `once` binding binds for the whole session, so each of
+  `ClassSideStateTest`'s three `once` legs (replacing B7.1's skips) owns its bindings and holds
+  whatever its seed and order.
+- *A11.1* (C.8, a′): a `WriteOnce` allocated by `classDefine` into region 0 has two slots — `cell`,
+  a read-write `SharedReference` of one cell whose initial value is `WriteOnce`'s class variable
+  `Unbound`, and `rule`, a `SafeCallable` of no argument built from the declared rule's block (or
+  nil) — and no other state; `ProcessLocal` and `DynamicBinding` are unchanged.
+- *C8.2*: fill `applyClassSave:`, `applyClassUpdate:` and `applyClassRemoval:` (the shapes of
+  `ClassSave`, `ClassUpdate`, `ClassRemoval` above; `publish:for:` for the class kinds);
+  `CodeChangeRefusal properties` for the classifier; a run-time package's `Package` record
+  (departure 5) for a class created into it; the lint rule (departure 14); `Smalltalk removeKey:`
+  (departure 15); the class kinds' tests.
+- *D7*: `SharedCacheTest`, `WriteOnceTest` and `PackageManagerTest` for the stage-6 soak's selection
+  (the first is K's row; all three pass 100 parallel seeds); `R-21.1-03`'s method is D7.1's own,
+  kept as is; `cli.rs` expects 4 idle actors.
 
 ## Implementation notes of slice A11.1 (WS-A11, round 1, 2026-10-24)
 
