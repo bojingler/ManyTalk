@@ -103,8 +103,8 @@ pub mod tonel;
 
 pub use parser::{parse_doit, parse_expressions, parse_method};
 pub use tonel::{
-    ClassVariablesPolicy, GlobalDecl, TemporariesPolicy, TonelError, TonelPackage, read_corpus,
-    read_package,
+    ClassSideForm, ClassVariablesPolicy, DeclaredRule, GlobalDecl, TemporariesPolicy, TonelError,
+    TonelPackage, read_corpus, read_package,
 };
 
 use std::fmt;

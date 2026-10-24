@@ -8,12 +8,14 @@ use std::path::{Path, PathBuf};
 use mt_bytecode::{CompiledMethod, EffectCategory, Literal};
 use mt_compiler::boundaries::{BoundaryContext, BoundaryTable, ReceiverKind, method_warnings};
 use mt_compiler::{
-    ClassContext, ClassVariable, CompileErrorKind, CompileOptions, GlobalNames, compile_method_with,
+    ClassContext, ClassVariable, CompileErrorKind, CompileOptions, DECLARED_BINDINGS_SELECTOR,
+    GlobalNames, compile_method_with,
 };
 use mt_syntax::Span;
 use mt_syntax::tonel::{
-    ClassDef, ClassKind, ClassVariablesPolicy, EscapeSchema, ExportProjectionDecl, InstanceShape,
-    MethodDef, TonelError, TonelPackage, read_corpus,
+    ClassDef, ClassKind, ClassSideForm, ClassSideList, ClassVariablesPolicy, DeclaredRule,
+    EscapeSchema, ExportProjectionDecl, InstanceShape, MethodDef, TemporariesPolicy, TonelError,
+    TonelPackage, read_corpus,
 };
 
 use mt_core::layout::class_object;
@@ -91,6 +93,38 @@ fn starts_with_runtime_slots(layout: &[String]) -> bool {
             .all(|(slot, name)| slot == name)
 }
 
+/// A class-side variable declared with a form (ADR-014 §2; ADR-021 F.1, §4.9.1): one
+/// `{ name. form }` pair of the metaclass's declarations record (runtime layout version 8) and,
+/// for `local`, `dynamic` and `once`, one binding of the generated class-side
+/// `initializeDeclaredBindings` ([`PlannedClass::declarations`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlannedDeclaration {
+    /// `#classVars` or `#classInstVars`.
+    pub list: ClassSideList,
+    /// The variable name.
+    pub name: String,
+    /// `var`, `local`, `dynamic` or `once` — never a constant, which has no entry.
+    pub form: ClassSideForm,
+    /// The declared rule of a `local`, `dynamic` or `once` binding, as written.
+    pub rule: Option<DeclaredRule>,
+}
+
+/// A package manifest as the image carries it (ADR-021 C.1): the data of the `Package` value
+/// the lowering binds, with every other manifest's, into `Smalltalk packages`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlannedPackage {
+    /// `#name`.
+    pub name: String,
+    /// `#requires`, in manifest order.
+    pub requires: Vec<String>,
+    /// `#temporaries` (ADR-012 §6).
+    pub temporaries: TemporariesPolicy,
+    /// `#classVariables` (ADR-014 §6).
+    pub class_variables: ClassVariablesPolicy,
+    /// The package comment.
+    pub comment: Option<String>,
+}
+
 /// Instance-variable layouts of a class and of its metaclass.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClassLayout {
@@ -127,13 +161,16 @@ pub struct PlannedClass {
     pub class_vars: Vec<String>,
     /// Class-instance variables this class declares.
     pub class_inst_vars: Vec<String>,
-    /// The class-side variables this class declares `var` (ADR-014 §2), class variables first:
-    /// mutable bindings that sealing leaves alone. Under the package policy
-    /// `#classVariables : #classic` every class-side variable of the class (ADR-014 §6). The
-    /// image keeps them as the class side's declarations record
-    /// (`mt_core::layout::class_object::CLASS_SIDE_DECLARATIONS` of the metaclass), one
-    /// `{ name. #var }` pair each since runtime layout version 8 (ADR-021 F.1).
-    pub var_declarations: Vec<String>,
+    /// The class-side variables this class declares with a form (ADR-014 §2; ADR-021 F.1),
+    /// class variables first, in header order: `var` — a mutable binding that sealing leaves
+    /// alone; under the package policy `#classVariables : #classic` every class-side variable of
+    /// the class without a form (ADR-014 §6) —, `local`, `dynamic` and `once` — constant bindings
+    /// holding a facility, bound by the generated class-side `initializeDeclaredBindings`
+    /// (`Planner::generate_declared_bindings`). The image keeps them as the class side's
+    /// declarations record (`mt_core::layout::class_object::CLASS_SIDE_DECLARATIONS` of the
+    /// metaclass), one `{ name. form }` pair each (runtime layout version 8); a constant has no
+    /// entry.
+    pub declarations: Vec<PlannedDeclaration>,
     /// Value descriptor data (§1.7.1): fields, equality key and constraints.
     pub fields: Vec<String>,
     /// The equality key.
@@ -153,6 +190,17 @@ pub struct PlannedClass {
     pub depth: usize,
     /// The defining file.
     pub path: PathBuf,
+}
+
+impl PlannedClass {
+    /// The names this class declares `var` (ADR-014 §2), in record order.
+    pub fn var_declarations(&self) -> Vec<String> {
+        self.declarations
+            .iter()
+            .filter(|d| d.form.is_var())
+            .map(|d| d.name.clone())
+            .collect()
+    }
 }
 
 /// A compiled method of the plan.
@@ -197,6 +245,10 @@ pub enum BootErrorKind {
     Projection,
     /// A method that does not compile.
     Compile(CompileErrorKind),
+    /// A third direct subclass of `Object` (Foundation §1: "Its only direct subclasses are
+    /// `ValueObject` and `IdentityObject`"; ADR-021 F.7): every class is a subclass of one of
+    /// the two roots, never of `Object` itself.
+    Branch,
     /// A warning, not an error: a block literal sent to a boundary operation captures a `var`
     /// cell without a snapshot or a process-owned `self` (slice A13,
     /// [`mt_compiler::boundaries`]).
@@ -298,6 +350,9 @@ impl fmt::Display for BootSummary {
 pub struct BootPlan {
     /// Package names in load order.
     pub packages: Vec<String>,
+    /// The package manifests in load order (ADR-021 C.1): what the lowering binds as `Package`
+    /// values into `Smalltalk packages`.
+    pub package_records: Vec<PlannedPackage>,
     /// Classes in hierarchy order: every class follows its superclass; siblings keep their
     /// package and file order.
     pub classes: Vec<PlannedClass>,
@@ -460,6 +515,12 @@ impl<'a> Planner<'a> {
             symbols.extend(class.own_slots.iter().cloned());
             symbols.extend(class.class_vars.iter().cloned());
             symbols.extend(class.class_inst_vars.iter().cloned());
+            symbols.extend(
+                class
+                    .declarations
+                    .iter()
+                    .map(|d| d.form.symbol().to_string()),
+            );
         }
         let mut summary = BootSummary {
             packages: self.packages.len(),
@@ -496,6 +557,17 @@ impl<'a> Planner<'a> {
             .collect();
         BootPlan {
             packages: self.packages.iter().map(|p| p.name.clone()).collect(),
+            package_records: self
+                .packages
+                .iter()
+                .map(|p| PlannedPackage {
+                    name: p.name.clone(),
+                    requires: p.requires.clone(),
+                    temporaries: p.temporaries,
+                    class_variables: p.class_variables,
+                    comment: p.comment.clone(),
+                })
+                .collect(),
             classes,
             methods,
             symbols,
@@ -535,13 +607,26 @@ impl<'a> Planner<'a> {
         matches!(self.visits.get(name), Some(Visit::Done(_)))
     }
 
-    /// Validates the superclass chain of `name`, recording its depth or marking it invalid.
+    /// Validates the superclass chain of `name`, recording its depth or marking it invalid, and
+    /// refuses a third direct subclass of `Object` ([`BootErrorKind::Branch`]; Foundation §1,
+    /// ADR-021 F.7): the class stays planned — its methods compile and its other problems are
+    /// reported — but the plan has an error, so `manytalk build`, the corpus test and
+    /// `manytalk lint` fail on it. The Tonel reader's default of a missing `#kind` to `Identity`
+    /// is untouched: it is right for every class under `IdentityObject`.
     fn resolve(&mut self, name: &'a str) -> Visit {
         if let Some(visit) = self.visits.get(name) {
             return *visit;
         }
         self.visits.insert(name, Visit::Visiting);
         let def = self.def(name);
+        if def.superclass.as_deref() == Some("Object")
+            && !matches!(name, "ValueObject" | "IdentityObject")
+        {
+            let message = format!(
+                "`{name}` is a direct subclass of `Object`; §1 allows only `ValueObject` and `IdentityObject` (ADR-021 F.7: declare `#superclass : #IdentityObject`, or `#superclass : #ValueObject` with `#kind : #value` or `#kind : #abstract`)"
+            );
+            self.error(BootErrorKind::Branch, &def.path, message);
+        }
         let visit = match def.superclass.as_deref() {
             None => Visit::Done(0),
             Some(superclass) => match self.defs.get(superclass) {
@@ -662,10 +747,50 @@ impl<'a> Planner<'a> {
             variables.push(ClassVariable {
                 name: variable.clone(),
                 declaring_class: name.to_string(),
+                form: def.form_of(variable).unwrap_or_default(),
             });
         }
         self.class_variables.insert(name, variables.clone());
         variables
+    }
+
+    /// The forms of the class-side instance variables a class-side method of `name` sees
+    /// (ADR-021 F.1): every `#classInstVars` declaration with a facility form along the valid
+    /// superclass chain, by name. Each class of the chain has a slot of its own for such a
+    /// variable, bound by its own generated `initializeDeclaredBindings`.
+    fn class_side_forms(&self, name: &'a str) -> BTreeMap<String, ClassSideForm> {
+        let mut forms = BTreeMap::new();
+        for class in self.chain(name) {
+            for declaration in &self.def(class).class_side {
+                if declaration.list == ClassSideList::ClassInstVars
+                    && declaration.form.has_facility()
+                {
+                    forms.insert(declaration.name.clone(), declaration.form);
+                }
+            }
+        }
+        forms
+    }
+
+    /// The compiler's view of one side of `name`: the instance or class-side layout, the class
+    /// variables with their forms and, on the class side, the forms of the class-side instance
+    /// variables.
+    fn context(&mut self, name: &'a str, class_side: bool) -> ClassContext {
+        ClassContext {
+            class_name: name.to_string(),
+            instance_variables: if class_side {
+                self.class_side_layout(name)
+            } else {
+                self.instance_layout(name)
+            },
+            class_variables: self.class_variables(name),
+            is_meta: class_side,
+            slot_forms: if class_side {
+                self.class_side_forms(name)
+            } else {
+                BTreeMap::new()
+            },
+        }
     }
 
     /// Valid classes in hierarchy order.
@@ -782,18 +907,30 @@ impl<'a> Planner<'a> {
             Visit::Done(depth) => depth,
             _ => unreachable!("only valid classes are planned"),
         };
-        // ADR-014 §2, §6: the `var` declarations, or every class-side variable of a package
-        // that keeps the classic semantics.
+        // ADR-014 §2, §6; ADR-021 F.1: every declaration with a form, and under the classic
+        // policy every constant as a `var` cell (a declared form keeps its form: the marker is
+        // explicit).
         let classic = self
             .packages
             .iter()
             .find(|p| p.name == package)
             .is_some_and(|p| p.class_variables == ClassVariablesPolicy::Classic);
-        let var_declarations = def
+        let declarations = def
             .class_side
             .iter()
-            .filter(|d| d.var || classic)
-            .map(|d| d.name.clone())
+            .filter_map(|d| {
+                let form = match d.form {
+                    ClassSideForm::Constant if classic => ClassSideForm::Var,
+                    ClassSideForm::Constant => return None,
+                    form => form,
+                };
+                Some(PlannedDeclaration {
+                    list: d.list,
+                    name: d.name.clone(),
+                    form,
+                    rule: d.rule.clone(),
+                })
+            })
             .collect();
         PlannedClass {
             name: def.name.clone(),
@@ -810,7 +947,7 @@ impl<'a> Planner<'a> {
             own_slots: def.slot_names().to_vec(),
             class_vars: def.class_vars.clone(),
             class_inst_vars: def.class_inst_vars.clone(),
-            var_declarations,
+            declarations,
             fields: def.fields.clone(),
             equality_key: def.equality_key.clone(),
             constraints: def.constraints.clone(),
@@ -893,6 +1030,7 @@ impl<'a> Planner<'a> {
                 }
             }
         }
+        self.generate_declared_bindings(&scope, &mut seen, &mut methods);
         methods
     }
 
@@ -929,16 +1067,7 @@ impl<'a> Planner<'a> {
             return;
         }
         seen.insert(key, path.clone());
-        let context = ClassContext {
-            class_name: class_name.to_string(),
-            instance_variables: if def.class_side {
-                self.class_side_layout(class_name)
-            } else {
-                self.instance_layout(class_name)
-            },
-            class_variables: self.class_variables(class_name),
-            is_meta: def.class_side,
-        };
+        let context = self.context(class_name, def.class_side);
         let options = CompileOptions::with_temporaries(package.temporaries);
         match compile_method_with(&def.node, &context, scope, options) {
             Ok(method) => {
@@ -1020,6 +1149,216 @@ impl<'a> Planner<'a> {
                 ),
             });
         }
+    }
+}
+
+/// The text of a generated class-side `initializeDeclaredBindings` (ADR-021 F.1) with, for
+/// every rule it quotes, the rule's byte range in that text and its span in the class's file,
+/// so that a compile error inside a rule is reported where the rule is written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeclaredBindingsSource {
+    /// The method source (`pattern body`), ready for `parse_method`.
+    pub source: String,
+    /// `(start, end, file span)` of every rule's text in `source`, in statement order.
+    pub rules: Vec<(usize, usize, Span)>,
+}
+
+/// The one-line comment the generated `initializeDeclaredBindings` carries (ADR-021 F.1).
+pub const DECLARED_BINDINGS_COMMENT: &str = "Generated from the class header (ADR-021 F.1): the facilities of the class-side bindings declared local, dynamic or once, bound before the class-side initialize runs. Regenerated by the boot and by classDefine; not for editing.";
+
+/// The message a block rule is sent before the facility takes it: a rule runs in the accessing
+/// process — the first reader of a `local`, the first reader of a `once` —, so it crosses a
+/// process boundary and must be a safe callable (§6.9; ADR-021 F.1 says so of the `WriteOnce`
+/// rule); an ordinary block stored into the facility, a region-0 object, is refused by the
+/// boundary rule at boot (`BoundaryViolation`), which is how this slice found the departure from
+/// F.1's table, whose text omits the conversion.
+pub const RULE_CONVERSION: &str = " asSafeCallable";
+
+/// The statement that binds one declared facility (ADR-021 F.1's table): `name := ProcessLocal
+/// fresh: [ ... ] asSafeCallable` for a `local` with a block rule, `ProcessLocal default: value`
+/// for a `local` with a value rule or none (`nil`), `DynamicBinding default: value` for a
+/// `dynamic`, `WriteOnce rule: [ ... ] asSafeCallable` for a `once`; `None` for `var` and
+/// constants. The reader admits only the combinations listed ([`mt_syntax::tonel`]'s module
+/// documentation).
+pub fn declared_binding_statement(
+    name: &str,
+    form: ClassSideForm,
+    rule: Option<&DeclaredRule>,
+) -> Option<String> {
+    declared_binding_statement_parts(name, form, rule).map(|(statement, _)| statement)
+}
+
+/// [`declared_binding_statement`] with the byte offset of the rule's text in the statement.
+fn declared_binding_statement_parts(
+    name: &str,
+    form: ClassSideForm,
+    rule: Option<&DeclaredRule>,
+) -> Option<(String, usize)> {
+    let facility = form.facility_class()?;
+    let (selector, argument) = match (form, rule) {
+        (ClassSideForm::Local, Some(rule)) if rule.is_block => {
+            ("fresh:", format!("{}{RULE_CONVERSION}", rule.source))
+        }
+        (ClassSideForm::Local | ClassSideForm::Dynamic, Some(rule)) => {
+            ("default:", rule.source.clone())
+        }
+        (ClassSideForm::Local | ClassSideForm::Dynamic, None) => ("default:", "nil".to_string()),
+        (ClassSideForm::Once, Some(rule)) => ("rule:", format!("{}{RULE_CONVERSION}", rule.source)),
+        // The reader refuses a `once` without a rule; nothing can be generated for it.
+        (ClassSideForm::Once, None) => return None,
+        (ClassSideForm::Constant | ClassSideForm::Var, _) => return None,
+    };
+    let prefix = format!("{name} := {facility} {selector} ");
+    let offset = prefix.len();
+    Some((prefix + &argument, offset))
+}
+
+/// The generated `initializeDeclaredBindings` for the bindings `bindings` — `(name, form, rule,
+/// the rule's file span)` in statement order —, or `None` when nothing is to be bound. The text
+/// is deterministic: the pattern, a newline, a tab and the comment, then one tab-indented
+/// statement per binding, separated by `.` and newlines, the last without a period (shown here
+/// with the tabs as four spaces):
+///
+/// ```text
+/// initializeDeclaredBindings
+///     "Generated from the class header (ADR-021 F.1): …"
+///     Cache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable.
+///     Current := DynamicBinding default: nil
+/// ```
+pub fn declared_bindings_source(
+    bindings: &[(&str, ClassSideForm, Option<&DeclaredRule>, Option<Span>)],
+) -> Option<DeclaredBindingsSource> {
+    let mut source = format!("{DECLARED_BINDINGS_SELECTOR}\n\t\"{DECLARED_BINDINGS_COMMENT}\"");
+    let mut rules = Vec::new();
+    let mut any = false;
+    for (name, form, rule, file_span) in bindings {
+        let Some((statement, offset)) = declared_binding_statement_parts(name, *form, *rule) else {
+            continue;
+        };
+        if any {
+            source.push('.');
+        }
+        any = true;
+        source.push_str("\n\t");
+        if let (Some(rule), Some(file_span)) = (rule, file_span) {
+            let start = source.len() + offset;
+            rules.push((start, start + rule.source.len(), *file_span));
+        }
+        source.push_str(&statement);
+    }
+    any.then_some(DeclaredBindingsSource { source, rules })
+}
+
+impl<'a> Planner<'a> {
+    /// Plans the generated class-side `initializeDeclaredBindings` of every valid class with a
+    /// `local`, `dynamic` or `once` binding to bind (ADR-021 F.1): the class's own class
+    /// variables of those forms in header order, then the class-side instance variables of those
+    /// forms declared along the superclass chain, root first — every class of the hierarchy has
+    /// a slot of its own for each, so every class binds its own facility. Compiled in the
+    /// class-side scope under the class's package policy (the rule blocks run in the class's
+    /// scope: `self` is the class), category `class initialization`, source text kept, after the
+    /// corpus's methods in plan order. A hand-written method of that selector is a
+    /// [`BootErrorKind::Duplicate`]; a rule that does not compile is reported at the rule's
+    /// position in the class's file.
+    fn generate_declared_bindings(
+        &mut self,
+        scope: &GlobalNames,
+        seen: &mut BTreeMap<(String, bool, String), PathBuf>,
+        methods: &mut Vec<PlannedMethod>,
+    ) {
+        for package in self.packages {
+            for class in &package.classes {
+                if !self
+                    .defs
+                    .get(class.name.as_str())
+                    .is_some_and(|(d, _)| std::ptr::eq(*d, class))
+                    || !self.is_valid(&class.name)
+                {
+                    continue;
+                }
+                let name: &'a str = class.name.as_str();
+                let Some(generated) = self.declared_bindings_of(name) else {
+                    continue;
+                };
+                let key = (
+                    name.to_string(),
+                    true,
+                    DECLARED_BINDINGS_SELECTOR.to_string(),
+                );
+                if let Some(first) = seen.get(&key) {
+                    let message = format!(
+                        "{name} class >> {DECLARED_BINDINGS_SELECTOR} is generated from the class header (ADR-021 F.1) and cannot be defined in the source ({})",
+                        first.display()
+                    );
+                    self.error(BootErrorKind::Duplicate, &class.path, message);
+                    continue;
+                }
+                seen.insert(key, class.path.clone());
+                let context = self.context(name, true);
+                let options = CompileOptions::with_temporaries(package.temporaries);
+                let compiled = mt_syntax::parse_method(&generated.source)
+                    .map_err(|e| (CompileErrorKind::Syntax, e.message, e.span))
+                    .and_then(|node| {
+                        compile_method_with(&node, &context, scope, options)
+                            .map_err(|e| (e.kind, e.message, e.span))
+                    });
+                match compiled {
+                    Ok(method) => methods.push(PlannedMethod {
+                        class_name: name.to_string(),
+                        class_side: true,
+                        selector: DECLARED_BINDINGS_SELECTOR.to_string(),
+                        category: Some("class initialization".to_string()),
+                        package: package.name.clone(),
+                        extension: false,
+                        source: generated.source,
+                        path: class.path.clone(),
+                        line: 0,
+                        method,
+                    }),
+                    Err((kind, message, span)) => {
+                        // Inside a quoted rule the position is the rule's in the file.
+                        let (line, column) = generated
+                            .rules
+                            .iter()
+                            .find(|(start, end, _)| span.start >= *start && span.start <= *end)
+                            .map_or((0, 0), |(start, _, file_span)| {
+                                let at = file_span.start + (span.start - start);
+                                Span::new(at, at).line_column(&class.source)
+                            });
+                        self.errors.push(BootError {
+                            kind: BootErrorKind::Compile(kind),
+                            path: class.path.clone(),
+                            line,
+                            column,
+                            message: format!(
+                                "{name} class >> {DECLARED_BINDINGS_SELECTOR} (generated from the class header, ADR-021 F.1): {message}"
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    /// The generated `initializeDeclaredBindings` of `name` (see
+    /// [`Planner::generate_declared_bindings`]), or `None` when the class binds no facility.
+    fn declared_bindings_of(&self, name: &'a str) -> Option<DeclaredBindingsSource> {
+        let def = self.def(name);
+        let mut bindings = Vec::new();
+        for d in &def.class_side {
+            if d.list == ClassSideList::ClassVars && d.form.has_facility() {
+                bindings.push((d.name.as_str(), d.form, d.rule.as_ref(), d.rule_span));
+            }
+        }
+        for class in self.chain(name).into_iter().rev() {
+            for d in &self.def(class).class_side {
+                if d.list == ClassSideList::ClassInstVars && d.form.has_facility() {
+                    let file_span = (class == name).then_some(d.rule_span).flatten();
+                    bindings.push((d.name.as_str(), d.form, d.rule.as_ref(), file_span));
+                }
+            }
+        }
+        declared_bindings_source(&bindings)
     }
 }
 
@@ -1117,11 +1456,12 @@ mod tests {
                 &["Transcript!", "Smalltalk"],
                 &[
                     "\"The root.\"\nClass { #name : #Object, #superclass : nil }\nObject >> yourself [ ^ self ]\nObject >> isPoint [ ^ false ]\nObject class >> describe [ ^ Transcript show: self name ]",
-                    "Class { #name : #Behavior, #superclass : #Object, #instVars : [ 'superclass', 'methodDict', 'format' ] }\nBehavior >> superclass [ ^ superclass ]",
+                    "Class { #name : #IdentityObject, #superclass : #Object }",
+                    "Class { #name : #Behavior, #superclass : #IdentityObject, #instVars : [ 'superclass', 'methodDict', 'format' ] }\nBehavior >> superclass [ ^ superclass ]",
                     "Class { #name : #ClassDescription, #superclass : #Behavior, #instVars : [ 'organization' ] }",
                     "Class { #name : #Class, #superclass : #ClassDescription, #instVars : [ 'name', 'classPool' ] }\nClass >> name [ ^ name ]",
                     "Class { #name : #ValueObject, #superclass : #Object, #kind : #abstract }",
-                    "Class { #name : #Registry, #superclass : #Object, #instVars : [ 'entries' ], #classVars : [ 'Default' ], #classInstVars : [ 'instanceCount' ] }\nRegistry class >> default [ ^ Default ifNil: [ Default := self new ] ]\nRegistry class >> noteInstance [ instanceCount := (instanceCount ifNil: [ 0 ]) + 1. ^ instanceCount ]\nRegistry >> entries [ ^ entries ]",
+                    "Class { #name : #Registry, #superclass : #IdentityObject, #instVars : [ 'entries' ], #classVars : [ 'Default' ], #classInstVars : [ 'instanceCount' ] }\nRegistry class >> default [ ^ Default ifNil: [ Default := self new ] ]\nRegistry class >> noteInstance [ instanceCount := (instanceCount ifNil: [ 0 ]) + 1. ^ instanceCount ]\nRegistry >> entries [ ^ entries ]",
                 ],
                 &[],
             ),
@@ -1200,15 +1540,16 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         let class = plan.class("Fixture").unwrap();
         assert_eq!(class.class_vars, ["Limit", "Hits"]);
         assert_eq!(class.class_inst_vars, ["origin", "visits"]);
-        assert_eq!(class.var_declarations, ["Hits", "visits"]);
+        assert_eq!(class.var_declarations(), ["Hits", "visits"]);
         assert!(plan.symbols.contains("Hits") && plan.symbols.contains("visits"));
+        assert!(plan.symbols.contains("var"));
 
         let mut classic = package("Legacy-Thing", &[], &[], &[fixture], &[]);
         classic.class_variables = ClassVariablesPolicy::Classic;
         let plan = BootPlan::build(std::slice::from_ref(&classic), &BootOptions::default());
         assert!(plan.is_ok(), "{:#?}", plan.errors);
         assert_eq!(
-            plan.class("Fixture").unwrap().var_declarations,
+            plan.class("Fixture").unwrap().var_declarations(),
             ["Limit", "Hits", "origin", "visits"]
         );
     }
@@ -1224,14 +1565,15 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             names,
             [
                 "Object",
+                "IdentityObject",
                 "Behavior",
                 "ClassDescription",
                 "Class",
+                "Registry",
                 "ValueObject",
                 "Point",
                 "Point3",
-                "Text",
-                "Registry"
+                "Text"
             ]
         );
         let text = plan.class("Text").unwrap();
@@ -1268,7 +1610,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
                 "classPool"
             ])
         );
-        assert_eq!(class.depth, 3);
+        assert_eq!(class.depth, 4);
         // Metaclass layout: Class's instance layout, then class-instance variables.
         let registry = plan.class("Registry").unwrap();
         assert_eq!(
@@ -1285,7 +1627,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         );
         assert_eq!(registry.layout.instance, ["entries"]);
         assert_eq!(registry.class_vars, ["Default"]);
-        assert!(registry.var_declarations.is_empty());
+        assert!(registry.declarations.is_empty());
         // Value classes use their fields as slots and keep descriptor data.
         let point3 = plan.class("Point3").unwrap();
         assert_eq!(point3.layout.instance, ["x", "y", "z"]);
@@ -1369,7 +1711,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             [("Transcript".to_string(), "TranscriptClass".to_string())]
         );
         assert_eq!(plan.summary.packages, 2);
-        assert_eq!(plan.summary.classes, 9);
+        assert_eq!(plan.summary.classes, 10);
         assert_eq!(plan.summary.value_classes, 4);
         assert_eq!(plan.summary.blocks, 2);
         assert!(plan.summary.literals > 0 && plan.summary.bytecode_bytes > 0);
@@ -1378,7 +1720,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         let text = plan.summary.to_string();
         assert!(
             text.starts_with(
-                "2 packages, 9 classes (4 value classes), 17 methods (5 class-side, 2 extensions)"
+                "2 packages, 10 classes (4 value classes), 17 methods (5 class-side, 2 extensions)"
             ),
             "{text}"
         );
@@ -1483,10 +1825,11 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
                 &[],
                 &[
                     "Class { #name : #Object, #superclass : nil, #instVars : [ 'a' ] }\nObject >> a [ ^ a ]",
+                    "Class { #name : #IdentityObject, #superclass : #Object }",
                     "Class { #name : #Orphan, #superclass : #Missing }\nOrphan >> foo [ ^ 1 ]",
                     "Class { #name : #Loop1, #superclass : #Loop2 }",
                     "Class { #name : #Loop2, #superclass : #Loop1 }\nLoop2 >> foo [ ^ 1 ]",
-                    "Class { #name : #Shadow, #superclass : #Object, #instVars : [ 'a', 'b' ], #classInstVars : [ 'c' ] }",
+                    "Class { #name : #Shadow, #superclass : #IdentityObject, #instVars : [ 'a', 'b' ], #classInstVars : [ 'c' ] }",
                     "Class { #name : #Shadow2, #superclass : #Shadow, #classInstVars : [ 'c' ], #classVars : [ 'V' ] }",
                     "Class { #name : #Shadow3, #superclass : #Shadow2, #classVars : [ 'V' ] }\nShadow3 >> foo [ ^ 1 ]\nShadow3 >> bar [ ^ zork ]\nShadow3 >> broken [ ^ 1. 2 ]",
                 ],
@@ -1566,7 +1909,10 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         assert_eq!(plan.errors.len(), 11, "{messages:#?}");
         // Valid classes and methods are still planned.
         let names: Vec<&str> = plan.classes.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["Object", "Shadow", "Shadow2", "Shadow3"]);
+        assert_eq!(
+            names,
+            ["Object", "IdentityObject", "Shadow", "Shadow2", "Shadow3"]
+        );
         assert_eq!(
             plan.class("Shadow").unwrap().layout.instance,
             ["a", "a", "b"]
@@ -1600,8 +1946,9 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             &[],
             &[
                 "Class { #name : #Object, #superclass : nil }",
-                "Class { #name : #Metaclass, #superclass : #Object, #instVars : [ 'extra' ] }",
-                "Class { #name : #Counter, #superclass : #Object, #classInstVars : [ 'count' ] }\nCounter class >> bump [ count := (count ifNil: [ 0 ]) + 1 ]",
+                "Class { #name : #IdentityObject, #superclass : #Object }",
+                "Class { #name : #Metaclass, #superclass : #IdentityObject, #instVars : [ 'extra' ] }",
+                "Class { #name : #Counter, #superclass : #IdentityObject, #classInstVars : [ 'count' ] }\nCounter class >> bump [ count := (count ifNil: [ 0 ]) + 1 ]",
             ],
             &[],
         )];
@@ -1634,7 +1981,8 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             &[],
             &[
                 "Class { #name : #Object, #superclass : nil, #instVars : [ 'a' ] }",
-                "Class { #name : #Class, #superclass : #Object }",
+                "Class { #name : #IdentityObject, #superclass : #Object }",
+                "Class { #name : #Class, #superclass : #IdentityObject }",
             ],
             &[],
         )];
@@ -1723,7 +2071,8 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             &[],
             &[
                 "Class { #name : #Object, #superclass : nil }",
-                "Class { #name : #Exception, #superclass : #Object, #instVars : [ 'messageText', 'signalContext', 'cause' ], #escapeSchema : { #tag : #Exception, #delivery : #descriptive, #fields : { #messageText : #immutableText } } }",
+                "Class { #name : #IdentityObject, #superclass : #Object }",
+                "Class { #name : #Exception, #superclass : #IdentityObject, #instVars : [ 'messageText', 'signalContext', 'cause' ], #escapeSchema : { #tag : #Exception, #delivery : #descriptive, #fields : { #messageText : #immutableText } } }",
                 // Listing a runtime-handled field under #omitting is redundant but accepted.
                 "Class { #name : #Error, #superclass : #Exception, #escapeSchema : { #tag : #Error, #delivery : #typed, #fields : { #messageText : #immutableText }, #omitting : { #signalContext : nil } } }",
                 "Class { #name : #Complete, #superclass : #Error, #instVars : [ 'code', 'working' ], #escapeSchema : { #tag : #Complete, #delivery : #typed, #fields : { #messageText : #immutableText, #code : #scalar }, #omitting : { #working : nil } } }",
@@ -1767,5 +2116,348 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         assert_eq!(schema_errors.len(), 5, "{messages:#?}");
         assert!(plan.classes.iter().any(|c| c.name == "Complete"));
         assert_eq!(RUNTIME_HANDLED_EXCEPTION_FIELDS, ["signalContext", "cause"]);
+    }
+
+    #[test]
+    fn a_third_direct_subclass_of_object_is_refused() {
+        // Foundation §1, ADR-021 F.7: `Object`'s only direct subclasses are `ValueObject` and
+        // `IdentityObject`; a third one is a Branch error, the class still planned (its other
+        // problems are reported too), the plan not ok. The reader's default kind stays Identity.
+        let roots = [
+            "Class { #name : #Object, #superclass : nil }",
+            "Class { #name : #IdentityObject, #superclass : #Object }",
+            "Class { #name : #ValueObject, #superclass : #Object, #kind : #abstract }",
+        ];
+        let mut classes = roots.to_vec();
+        classes.push("Class { #name : #Foo, #superclass : #Object }\nFoo >> bar [ ^ 1 ]");
+        let plan = BootPlan::build(
+            &[package("Roots", &[], &[], &classes, &[])],
+            &BootOptions::default(),
+        );
+        assert_eq!(plan.errors.len(), 1, "{:#?}", plan.errors);
+        let error = &plan.errors[0];
+        assert_eq!(error.kind, BootErrorKind::Branch);
+        assert!(
+            error.message.contains(
+                "`Foo` is a direct subclass of `Object`; §1 allows only `ValueObject` and `IdentityObject`"
+            ),
+            "{error}"
+        );
+        assert!(error.path.ends_with("Roots/Foo.class.st"), "{error}");
+        assert_eq!(error.line, 0);
+        assert!(!plan.is_ok());
+        let foo = plan.class("Foo").expect("still planned");
+        assert_eq!(foo.kind, ClassKind::Identity);
+        assert_eq!(plan.methods_of("Foo", false).count(), 1);
+        // A corpus whose every class is under one of the roots has no Branch error, and neither
+        // has a corpus without a class named `Object`.
+        let conforming = BootPlan::build(
+            &[package("Roots", &[], &[], &roots, &[])],
+            &BootOptions::default(),
+        );
+        assert!(conforming.is_ok(), "{:#?}", conforming.errors);
+        let other_root = BootPlan::build(
+            &[package(
+                "Other",
+                &[],
+                &[],
+                &[
+                    "Class { #name : #Root, #superclass : nil }",
+                    "Class { #name : #Leaf, #superclass : #Root }",
+                ],
+                &[],
+            )],
+            &BootOptions::default(),
+        );
+        assert!(other_root.is_ok(), "{:#?}", other_root.errors);
+    }
+
+    /// The classes a forms fixture needs: the two roots, the facilities' classes with the
+    /// factories the generated method sends, and `Dictionary`.
+    const FORMS_KERNEL: [&str; 7] = [
+        "Class { #name : #Object, #superclass : nil }",
+        "Class { #name : #IdentityObject, #superclass : #Object }",
+        "Class { #name : #ValueObject, #superclass : #Object, #kind : #abstract }",
+        "Class { #name : #ProcessLocal, #superclass : #IdentityObject }\nProcessLocal class >> fresh: aBlock [ ^ self new ]\nProcessLocal class >> default: anObject [ ^ self new ]",
+        "Class { #name : #DynamicBinding, #superclass : #IdentityObject }\nDynamicBinding class >> default: anObject [ ^ self new ]",
+        "Class { #name : #WriteOnce, #superclass : #IdentityObject }\nWriteOnce class >> rule: aBlock [ ^ self new ]",
+        "Class { #name : #Dictionary, #superclass : #IdentityObject }",
+    ];
+
+    const REGISTRY_WITH_FORMS: &str = "Class {\n\t#name : #Registry,\n\t#superclass : #IdentityObject,\n\t#classVars : [ 'local Cache := [ Dictionary new ]', 'dynamic Current := nil', 'once Default := [ self new ]', 'local Count', 'Limit', 'var Hits' ],\n\t#classInstVars : [ 'local tally := [ 0 ]', 'origin' ]\n}\nRegistry class >> cacheAt: k [ ^ Cache at: k ]\nRegistry class >> fill [ Cache := Dictionary new. tally := 1. Hits := 0 ]\nRegistry class >> during: aBlock [ ^ Current value: 1 during: aBlock ]\nRegistry >> current [ ^ Current ]";
+
+    fn forms_plan(extra: &[&str]) -> BootPlan {
+        let mut classes = FORMS_KERNEL.to_vec();
+        classes.extend_from_slice(extra);
+        BootPlan::build(
+            &[package("Kernel", &[], &[], &classes, &[])],
+            &BootOptions::default(),
+        )
+    }
+
+    #[test]
+    fn declarations_carry_their_forms_and_generate_initialize_declared_bindings() {
+        // ADR-021 F.1: the record's pairs carry the real forms; the generated class-side
+        // `initializeDeclaredBindings` binds the facilities — the class's own class variables,
+        // then the class-side instance variables along the chain, root first — with its exact
+        // text; a subclass binds its own slot of an inherited class-side instance variable.
+        let plan = forms_plan(&[
+            REGISTRY_WITH_FORMS,
+            "Class { #name : #SubRegistry, #superclass : #Registry }",
+        ]);
+        assert!(plan.is_ok(), "{:#?}", plan.errors);
+        let registry = plan.class("Registry").unwrap();
+        let declared: Vec<(ClassSideList, &str, ClassSideForm, Option<&str>)> = registry
+            .declarations
+            .iter()
+            .map(|d| {
+                (
+                    d.list,
+                    d.name.as_str(),
+                    d.form,
+                    d.rule.as_ref().map(|r| r.source.as_str()),
+                )
+            })
+            .collect();
+        use ClassSideForm::*;
+        use ClassSideList::*;
+        assert_eq!(
+            declared,
+            [
+                (ClassVars, "Cache", Local, Some("[ Dictionary new ]")),
+                (ClassVars, "Current", Dynamic, Some("nil")),
+                (ClassVars, "Default", Once, Some("[ self new ]")),
+                (ClassVars, "Count", Local, None),
+                (ClassVars, "Hits", Var, None),
+                (ClassInstVars, "tally", Local, Some("[ 0 ]")),
+            ]
+        );
+        assert_eq!(registry.var_declarations(), ["Hits"]);
+        assert!(plan.class("SubRegistry").unwrap().declarations.is_empty());
+        for form in ["var", "local", "dynamic", "once"] {
+            assert!(plan.symbols.contains(form), "{form}");
+        }
+
+        let generated = plan
+            .methods_of("Registry", true)
+            .find(|m| m.selector == DECLARED_BINDINGS_SELECTOR)
+            .expect("generated");
+        assert_eq!(
+            generated.source,
+            format!(
+                "initializeDeclaredBindings\n\t\"{DECLARED_BINDINGS_COMMENT}\"\n\tCache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable.\n\tCurrent := DynamicBinding default: nil.\n\tDefault := WriteOnce rule: [ self new ] asSafeCallable.\n\tCount := ProcessLocal default: nil.\n\ttally := ProcessLocal fresh: [ 0 ] asSafeCallable"
+            )
+        );
+        assert_eq!(generated.category.as_deref(), Some("class initialization"));
+        assert_eq!(generated.package, "Kernel");
+        assert!(!generated.extension);
+        assert!(generated.path.ends_with("Kernel/Registry.class.st"));
+        let text = mt_bytecode::disassemble_method(&generated.method);
+        assert!(text.contains("popStoreGlobal"), "{text}");
+        assert!(text.contains("popStoreReceiverVariable"), "{text}");
+        assert!(!text.contains("#value:"), "{text}");
+        assert_eq!(generated.method.class_name, "Registry class");
+        // The subclass binds its own `tally`; it has no class variables of its own to bind.
+        let sub = plan
+            .methods_of("SubRegistry", true)
+            .find(|m| m.selector == DECLARED_BINDINGS_SELECTOR)
+            .expect("generated for the subclass");
+        assert_eq!(
+            sub.source,
+            format!(
+                "initializeDeclaredBindings\n\t\"{DECLARED_BINDINGS_COMMENT}\"\n\ttally := ProcessLocal fresh: [ 0 ] asSafeCallable"
+            )
+        );
+        // The generated methods come after the corpus's methods, in plan order.
+        let selectors: Vec<&str> = plan.methods.iter().map(|m| m.selector.as_str()).collect();
+        assert_eq!(
+            selectors[selectors.len() - 2..],
+            [DECLARED_BINDINGS_SELECTOR, DECLARED_BINDINGS_SELECTOR]
+        );
+        assert_eq!(plan.summary.methods, 4 + 4 + 2);
+        assert_eq!(plan.summary.class_side_methods, 4 + 3 + 2);
+
+        // Every other method desugars the forms (the shortcut): a read sends `value`, a store
+        // `value:`; `value:during:` on the dynamic name reaches the facility.
+        let disassembly = |selector: &str, class_side: bool| {
+            let method = plan
+                .methods_of("Registry", class_side)
+                .find(|m| m.selector == selector)
+                .unwrap_or_else(|| panic!("{selector}"));
+            mt_bytecode::disassemble_method(&method.method)
+        };
+        let cache_at = disassembly("cacheAt:", true);
+        assert!(cache_at.contains("#value\n"), "{cache_at}");
+        let fill = disassembly("fill", true);
+        assert_eq!(fill.matches("; #value:").count(), 2, "{fill}");
+        assert!(fill.contains("popStoreGlobal"), "{fill}");
+        let during = disassembly("during:", true);
+        assert!(!during.contains("#value\n"), "{during}");
+        assert!(during.contains("#value:during:"), "{during}");
+        let current = disassembly("current", false);
+        assert!(current.contains("#value\n"), "{current}");
+    }
+
+    #[test]
+    fn a_hand_written_initialize_declared_bindings_and_a_rule_that_does_not_compile_are_reported() {
+        let plan = forms_plan(&[
+            "Class { #name : #Registry, #superclass : #IdentityObject, #classVars : [ 'local Cache := [ Dictionary new ]' ] }\nRegistry class >> initializeDeclaredBindings [ Cache := nil ]",
+        ]);
+        assert_eq!(plan.errors.len(), 1, "{:#?}", plan.errors);
+        let error = &plan.errors[0];
+        assert_eq!(error.kind, BootErrorKind::Duplicate);
+        assert!(
+            error
+                .message
+                .contains("Registry class >> initializeDeclaredBindings is generated from the class header (ADR-021 F.1)"),
+            "{error}"
+        );
+        assert!(
+            plan.methods_of("Registry", true)
+                .filter(|m| m.selector == DECLARED_BINDINGS_SELECTOR)
+                .count()
+                == 1
+        );
+
+        // A rule naming an undeclared global: the compile error is positioned at the rule's
+        // text in the class's file.
+        let source = "Class {\n\t#name : #Registry,\n\t#superclass : #IdentityObject,\n\t#classVars : [ 'Limit', 'local Bad := [ Nope new ] ' ]\n}";
+        let plan = forms_plan(&[source]);
+        assert_eq!(plan.errors.len(), 1, "{:#?}", plan.errors);
+        let error = &plan.errors[0];
+        assert_eq!(
+            error.kind,
+            BootErrorKind::Compile(CompileErrorKind::UndeclaredVariable)
+        );
+        assert!(
+            error.message.contains(
+                "Registry class >> initializeDeclaredBindings (generated from the class header, ADR-021 F.1): undeclared variable Nope"
+            ),
+            "{error}"
+        );
+        assert_eq!(error.line, 4, "{error}");
+        assert_eq!(
+            error.column,
+            source.lines().nth(3).unwrap().find("Nope").unwrap() + 1,
+            "{error}"
+        );
+        // A `once` declaration while the corpus has no `WriteOnce` is the same kind of error.
+        let plan = forms_plan(&[
+            "Class { #name : #Registry, #superclass : #IdentityObject, #classVars : [ 'once Default := [ self new ]' ] }",
+        ]);
+        assert!(plan.is_ok(), "{:#?}", plan.errors);
+        let mut without_write_once = FORMS_KERNEL.to_vec();
+        without_write_once.retain(|c| !c.contains("#WriteOnce"));
+        without_write_once.push(
+            "Class { #name : #Registry, #superclass : #IdentityObject, #classVars : [ 'once Default := [ self new ]' ] }",
+        );
+        let plan = BootPlan::build(
+            &[package("Kernel", &[], &[], &without_write_once, &[])],
+            &BootOptions::default(),
+        );
+        assert_eq!(plan.errors.len(), 1, "{:#?}", plan.errors);
+        assert!(
+            plan.errors[0]
+                .message
+                .contains("undeclared variable WriteOnce"),
+            "{}",
+            plan.errors[0]
+        );
+    }
+
+    #[test]
+    fn declared_binding_statements_follow_the_table() {
+        let block = DeclaredRule {
+            source: "[ Dictionary new ]".into(),
+            is_block: true,
+        };
+        let value = DeclaredRule {
+            source: "#strict".into(),
+            is_block: false,
+        };
+        let statement =
+            |form, rule: Option<&DeclaredRule>| declared_binding_statement("X", form, rule);
+        assert_eq!(
+            statement(ClassSideForm::Local, Some(&block)).unwrap(),
+            "X := ProcessLocal fresh: [ Dictionary new ] asSafeCallable"
+        );
+        assert_eq!(
+            statement(ClassSideForm::Local, Some(&value)).unwrap(),
+            "X := ProcessLocal default: #strict"
+        );
+        assert_eq!(
+            statement(ClassSideForm::Local, None).unwrap(),
+            "X := ProcessLocal default: nil"
+        );
+        assert_eq!(
+            statement(ClassSideForm::Dynamic, Some(&value)).unwrap(),
+            "X := DynamicBinding default: #strict"
+        );
+        assert_eq!(
+            statement(ClassSideForm::Dynamic, None).unwrap(),
+            "X := DynamicBinding default: nil"
+        );
+        assert_eq!(
+            statement(ClassSideForm::Once, Some(&block)).unwrap(),
+            "X := WriteOnce rule: [ Dictionary new ] asSafeCallable"
+        );
+        assert_eq!(statement(ClassSideForm::Once, None), None);
+        assert_eq!(statement(ClassSideForm::Var, None), None);
+        assert_eq!(statement(ClassSideForm::Constant, Some(&block)), None);
+        assert_eq!(declared_bindings_source(&[]), None);
+        assert_eq!(
+            declared_bindings_source(&[("X", ClassSideForm::Var, None, None)]),
+            None
+        );
+        let generated = declared_bindings_source(&[
+            (
+                "A",
+                ClassSideForm::Local,
+                Some(&block),
+                Some(Span::new(100, 118)),
+            ),
+            ("B", ClassSideForm::Dynamic, None, None),
+        ])
+        .unwrap();
+        assert_eq!(
+            generated.source,
+            format!(
+                "initializeDeclaredBindings\n\t\"{DECLARED_BINDINGS_COMMENT}\"\n\tA := ProcessLocal fresh: [ Dictionary new ] asSafeCallable.\n\tB := DynamicBinding default: nil"
+            )
+        );
+        let (start, end, span) = generated.rules[0];
+        assert_eq!(&generated.source[start..end], "[ Dictionary new ]");
+        assert_eq!(span, Span::new(100, 118));
+        assert_eq!(generated.rules.len(), 1);
+    }
+
+    #[test]
+    fn package_records_carry_the_manifests() {
+        // ADR-021 C.1: one record per manifest in load order, with the policies and the comment.
+        let mut packages = kernel();
+        packages[1].temporaries = mt_syntax::TemporariesPolicy::Classic;
+        packages[1].comment = Some("Values of the kernel.".into());
+        let plan = BootPlan::build(&packages, &BootOptions::default());
+        assert!(plan.is_ok(), "{:#?}", plan.errors);
+        assert_eq!(
+            plan.package_records,
+            [
+                PlannedPackage {
+                    name: "Kernel-Objects".into(),
+                    requires: Vec::new(),
+                    temporaries: mt_syntax::TemporariesPolicy::Immutable,
+                    class_variables: ClassVariablesPolicy::Immutable,
+                    comment: None,
+                },
+                PlannedPackage {
+                    name: "Kernel-Values".into(),
+                    requires: vec!["Kernel-Objects".into()],
+                    temporaries: mt_syntax::TemporariesPolicy::Classic,
+                    class_variables: ClassVariablesPolicy::Immutable,
+                    comment: Some("Values of the kernel.".into()),
+                },
+            ]
+        );
+        assert_eq!(plan.package_records.len(), plan.packages.len());
     }
 }

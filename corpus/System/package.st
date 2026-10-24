@@ -9,5 +9,10 @@ failures) and SystemChangeNotifier (immutable SystemChange records of every code
 offered to subscribers), each reached through a sealed class variable and sharing the subscriber
 list ServiceSubscribers (actor references and SharedQueues, never blocks). The code-modification
 methods announce their changes from here: Behavior >> addSelector:withMethod: and removeSelector:
-and ValueClass named:... are System's extensions over the kernel's primitive methods."
+and ValueClass named:... are System's extensions over the kernel's primitive methods. Since slice
+WS-B7.1 (ADR-021 C.1) the package records live here too: Package, a value with a manifest's name,
+requirements, policies and comment, one per manifest in load order, bound by the image builder to
+Smalltalk packages (SystemDictionary's sealed class variable Packages) — what PackageManager
+(WS-C8.1) starts its registry from and what the in-image compiler reads a class's temporaries
+policy from."
 Package { #name : #System, #requires : [ #'Kernel-Exceptions' ], #globals : { #Smalltalk : #SystemDictionary, #Transcript : #TranscriptStream } }

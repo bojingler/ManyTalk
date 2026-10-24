@@ -2973,3 +2973,271 @@ bytes was read as a 64-bit length (present since M1). The fix (main 4293e1b) tes
 `crates/manytalk/tests/serve.rs` runs again, and at the merge every browser leg passed against a
 throw-away server — the default, `--two-tabs`, `--actor-cycle`, `--regions`, `--edit` (its method
 half, all steps) and `--attempts` twice, its family check included.
+
+## Implementation notes of slice B7.1 (WS-B7, round 1, 2026-10-24)
+
+Slice WS-B7.1 (K "WS-B7"; F.1, F.7, C.1; the owner's decision D37, question 4) on main 270a85f
+(slice C8.0 merged, so the corpus it planned had exactly two direct subclasses of `Object`), merged
+with main 66cce20 (slice D7.1) and then with main 6b60462 (slices H1.1 and B6.1) before its final
+verification. What landed, crate by crate and in the corpus:
+
+- **`mt-syntax`** (`tonel.rs`). The grammar of a class-side declaration, in `#classVars`,
+  `#classInstVars` and the classic definition string alike: `declaration = [ form ] name [ ':='
+  rule ]`, `form = 'var' | 'local' | 'dynamic' | 'once'`, `rule = block | literal | '(' expression
+  ')'` — the form word is a marker only when a name follows it (`'var'` alone is a name named
+  `var`, as ADR-014 §2 had it); the rule's text is kept as written (`DeclaredRule { source,
+  is_block }`), validated as one expression with the parser, and ends at the matching bracket, so
+  brackets inside strings and comments nest as in a method body. `ClassSideForm` (`Constant`,
+  `Var`, `Local`, `Dynamic`, `Once`; `symbol`, `marker`, `has_facility`, `facility_class`),
+  `ClassSideDeclaration { form, rule, rule_span }` (the `var: bool` field became `is_var()`),
+  `parse_class_side_entry` answering a `ParsedDeclaration`, `parse_variable_names` answering
+  `DeclaredVariable`s, `ClassDef::form_of`; the errors carry the reader's usual file position, the
+  offset of the problem inside the entry. `#exportDescriber` became a known header key kept as
+  data (`ClassDef::export_describer`, a selector Symbol; ADR-016 §4, A.2), which D7.1 asked for.
+- **`mt-compiler`.** `ClassVariable::form`, `ClassContext::slot_forms` (the forms of the
+  class-side instance variables a class-side method sees) and `class_side_form`; the desugaring in
+  `codegen` (`facility_form`, `push_facility`, `receiver`): a read of a `local`, `dynamic` or `once`
+  name is the binding or slot followed by a `value` send, a store the binding, the value and a
+  `value:` send (then `pop` in statement position), a store into a `dynamic` the compile error
+  `PolicyRule::StoreIntoDynamicBinding` ("cannot store into Current: it is a dynamic binding
+  (ADR-021 F.1, §6.3), bound for an extent with `Current value: x during: [ ... ]`, never stored
+  into"); the one exemption, `value:during:` sent to a `dynamic` name (alone or as every message
+  of a cascade), reaches the facility itself, as F.1's table shows it unchanged; the one method
+  compiled without the desugaring is the class-side `DECLARED_BINDINGS_SELECTOR`
+  (`initializeDeclaredBindings`), whose stores bind the facilities. `var` cells and constants
+  compile as before. `convert` and `class_side` keep their behaviour: `--to-classic` removes `var`
+  markers only and leaves a `local`, `dynamic` or `once` declaration as written (no classic form
+  maps onto it), and to `#immutable` a declaration with any form is never marked. The golden file
+  gained nine `ADR-021 F.1` cases — each shortcut beside its standard form, compiled against the
+  same names as constants, identical disassembly — and `tests/forms.rs` asserts the equality of
+  bytecodes, literals, temps and stack depth for class variables and class-side instance variables,
+  the refusal, the `value:during:` exemption and the generated method's plain stores.
+- **`mt-boot`.** `plan.rs`: `BootErrorKind::Branch` and the check in `resolve` (a class whose
+  `#superclass` is `Object` and whose name is not `ValueObject` or `IdentityObject`: the error,
+  the class still planned so its other problems are reported, the plan not ok, so `manytalk
+  build`, `cargo test -p mt-boot --test corpus` and `manytalk lint` fail); `PlannedDeclaration`
+  and `PlannedClass::declarations` (every class-side variable with a form, `var_declarations()`
+  the `var` names), `PlannedPackage` and `BootPlan::package_records`; the class variables and
+  class-side slots of every compile context carry their forms (`context`, `class_side_forms`);
+  `generate_declared_bindings` plans the generated class-side `initializeDeclaredBindings` of
+  every class with a facility to bind (`declared_bindings_source`,
+  `declared_binding_statement`, `DECLARED_BINDINGS_COMMENT`, `RULE_CONVERSION`), compiled in the
+  class-side scope under the package's policy, category `class initialization`, source kept, after
+  the corpus's methods; a hand-written method of that selector is a `Duplicate` error, a rule that
+  does not compile is reported at the rule's position in the class's file. `lower.rs`: the record's
+  pairs carry the real forms (`declarations_record`), and `bind_packages` lowers every manifest to
+  a `Package` value — `ImageBuilder::allocate_value` is the new trait method (value-branch
+  construction storage; `heap_builder.rs`, `live.rs`) — into a read-only Array stored as the VALUE
+  of `SystemDictionary`'s class variable `Packages` (`PACKAGE_SLOTS`, `PACKAGES_CLASS_VARIABLE`;
+  a corpus without the class `Package` carries no records). `inspect.rs`:
+  `ImageView::declarations`, `packages`, `package_temporaries`, the report line `packages: N (…
+  under a #classic policy; ADR-021 C.1)`. `live.rs`: `class_context` reads the forms from the
+  metaclasses' records, so `Compiler evaluate:for:`, `classVarNamed:`, `classVarNamed:put:` and
+  `compilerCompile` desugar as the boot did (reflection respects the forms), and
+  `compile_method_into_image` compiles under the class's package's temporaries policy from the
+  records (M7.0's departure 2 closed).
+- **`manytalk`.** `inspect <corpus-dir>` prints one line per form — `var class-side:`, `local
+  class-side:`, `dynamic class-side:`, `once class-side:` — each entry `Class.name` with its rule
+  (`ClassSideFormsFixture.Cache := [ Dictionary new ]`); `inspect <image>` the packages line;
+  the `SharedRegionAtBoot` fixture of `cli.rs` under `IdentityObject`.
+- **The corpus.** `Package` (`System`, `#kind : #value`, `#fields : [ #name, #requires,
+  #temporaries, #classVariables, #comment ]`, the factory
+  `name:requires:temporaries:classVariables:comment:`, `isClassic`, `printOn:`);
+  `SystemDictionary`'s class variable `Packages` with `packages`, `packageNamed:`,
+  `packageNamed:ifAbsent:`, `bootstrapClasses` over `bootstrapClass:` (the generated
+  `initializeDeclaredBindings` before the class-side `initialize`, per class, superclasses first)
+  and `bootstrapCheck` requiring the records; the fixtures `ClassSideFormsFixture` (`#classVars :
+  [ 'local Cache := [ Dictionary new ]', 'local Count', 'dynamic Current := nil', 'Seen' ]`,
+  `#classInstVars : [ 'local tally := [ 0 ]' ]`, every accessor written with the shortcut) and
+  `ClassSideFormsFixtureChild`; `ClassSideStateTest`'s ten forms legs (seven run, the three
+  `once` legs skip with `needs WS-C8.1 (ADR-021 F.1): WriteOnce …`); `PackageTest` (two tests).
+
+**The generated method, exactly** (`mt_boot::plan::declared_bindings_source`; the pattern, a tab
+and the comment, then one tab-indented statement per binding separated by `.` and a newline, the
+last without a period; A11.1's `classDefine` and B6.3's fixpoint must produce the same text):
+
+```text
+initializeDeclaredBindings
+	"Generated from the class header (ADR-021 F.1): the facilities of the class-side bindings declared local, dynamic or once, bound before the class-side initialize runs. Regenerated by the boot and by classDefine; not for editing."
+	Cache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable.
+	Count := ProcessLocal default: nil.
+	Current := DynamicBinding default: nil.
+	tally := ProcessLocal fresh: [ 0 ] asSafeCallable
+```
+
+The statements, in order: the class's own `#classVars` with a facility form in header order, then
+the `#classInstVars` with a facility form declared along the superclass chain, root first (every
+class side of the hierarchy has a slot of its own, so a subclass that declares nothing gets a
+method binding only those: `ClassSideFormsFixtureChild`'s is the comment and `tally := ProcessLocal
+fresh: [ 0 ] asSafeCallable`). Per declaration: `local N := [ … ]` → `N := ProcessLocal fresh: [ …
+] asSafeCallable`; `local N := value` → `N := ProcessLocal default: value`; `local N` → `N :=
+ProcessLocal default: nil`; `dynamic N := value` → `N := DynamicBinding default: value`; `dynamic
+N` → `N := DynamicBinding default: nil`; `once N := [ … ]` → `N := WriteOnce rule: [ … ]
+asSafeCallable`. The rule's text is quoted verbatim, trimmed. The method compiles under the
+class's package policy with `self` the class, and the planner reports a compile error inside a
+rule at the rule's line and column in the class header.
+
+**Decided conservatively, where F.1, F.7 and C.1 left room** (every refusal is the reader's,
+with the entry's position):
+
+1. **A bare variable as the rule is refused** (`local Cache := Transcript`; write `(Transcript)`):
+   in the classic string `local Cache := Transcript foo` cannot be told from the rule `Transcript`
+   followed by the declaration `foo`. F.1's "parenthesised when it is a message" is read as "a
+   block, a literal or a parenthesised expression".
+2. **A rule needs a form** (`Cache := [ 1 ]` is refused), and **`var` takes no rule** (`var Hits :=
+   0` is refused: bind the cell in the class-side `initialize`), as ADR-012 refuses `| var x := 1
+   |`.
+3. **A `dynamic` rule is its default value, never a block** (`dynamic Current := [ nil ]` is
+   refused): `DynamicBinding default:` takes a value, and a block there would be the default
+   itself where the other two forms evaluate theirs — misleading, so refused.
+4. **`once` requires a block rule** (`once Default` and `once Default := 3` are refused): the rule
+   is what the first reader evaluates; a rule-less write-once register, legitimate as it is, waits
+   for a `WriteOnce` constructor without a rule (C8.1's choice; the generator then maps `once N`
+   onto it).
+5. **The block rules are safe callables**: `ProcessLocal fresh: [ … ] asSafeCallable`,
+   `WriteOnce rule: [ … ] asSafeCallable` — a departure from F.1's table, whose text reads
+   `ProcessLocal fresh: [ Dictionary new ]`. Found when the first image booted: an ordinary block
+   stored into the facility, a region-0 object, is refused by the boundary rule
+   (`BoundaryViolation: an ordinary block cannot cross the boundary; convert it with
+   asSafeCallable`), and rightly so — the rule runs in the accessing process (the first reader of
+   a `local` or a `once`), §6.9's safe callable. F.1 says so of the `WriteOnce` rule; the generator
+   says it of both. A rule that cannot become a safe callable — a `^` inside it (§6.9), a capture
+   that may not be shared — fails the boot in its class's `initializeDeclaredBindings`, naming the
+   class; the fixtures' rules capture nothing.
+6. **`value:during:` on a `dynamic` name reaches the facility** — alone and as every message of
+   a cascade — and no other message does: F.1's table lists `Current value: x during: [ ... ]` as
+   unchanged beside `Current` → `Current value`. For `local` and `once` the shortcut hides the
+   facility entirely (`Cache value: 3 during: aBlock` is `Cache value value: 3 during: aBlock`;
+   `isBound` is not reachable through the shortcut): a program that needs the facility's protocol
+   writes the standard form — a constant holding the facility, bound in `initialize`.
+7. **The generated method is recognised by its selector**: a class-side method named
+   `initializeDeclaredBindings` compiles its stores as plain bindings whatever compiler compiles
+   it (the Rust one, `compilerCompile`, B6's), so the fixpoint recompiles it to the same bytecode
+   from its source; a hand-written method of that name in a class file is a `Duplicate` error.
+8. **Under `#classVariables : #classic` a declared form keeps its form**: only constants become
+   `var` cells (the marker is explicit, so the policy does not downgrade it).
+9. **The planner keeps a refused third root planned**: its methods compile and its other problems
+   are reported in the same run; `is_ok()` is false, which is what fails `build`, the corpus test
+   and `lint` ("the corpus does not compile (1 errors); nothing checked").
+10. **`Smalltalk packages` is a class variable, not a global**: `Packages` of `SystemDictionary`,
+    bound by the lowering before the boot phase and sealed by `bootstrapSeal` with every other
+    constant (C.1 asks for "a read-only Array bound at boot … a sealed binding"); `requires` is a
+    read-only Array of Symbols, which contributes its identity to a `Package`'s equality (§1.4):
+    two records are `=` when they share it, and the registry compares records by name.
+11. **`#exportDescriber`** is read and kept as data in the Tonel reader
+    (`ClassDef::export_describer`, a dedicated field; B6.1's `ClassDefinitionReader` keeps it in
+    `ClassDefinition extra`), what D7.1 asked of this slice. The Rust reader at 270a85f kept the key
+    in `ClassDef::extra` and refused nothing — `manytalk inspect`, `lint` and `build` accept a class
+    declaring it —, so the refusal D7.1 met came from elsewhere; the header leg of `R-21.1-05` will
+    show.
+12. The corpus declares forms before C8.2 after all, in a test fixture: `ClassSideFormsFixture`
+    is `Kernel-Tests`', the kernel still declares none (F.3).
+13. **Where the two readers differ** (B6.1's `ClassDefinitionReader`, merged at 6b60462, read the
+    markers ahead of this slice): both read `[ form ] name [ := rule ]` with the same forms, both
+    treat a lone form word as a name and refuse a rule on `var` or on a constant; the in-image
+    reader splits at the first `:=` and keeps whatever follows as the rule's text, while the Rust
+    reader lexes the rule and refuses what has no reading — a bare variable, a block on `dynamic`,
+    a `once` without a block rule, a rule that is not one expression, an unterminated bracket
+    (decisions 1 to 4) — and reports the position inside the entry. B6.3 aligns the in-image
+    reader with these refusals; the fixpoint's headers leg meets no difference on the corpus,
+    whose declarations all pass both readers.
+
+**For C8.1, A11.1 and B6.3:**
+
+- *C8.1 (`WriteOnce`)*: the generator emits `Default := WriteOnce rule: [ self new ] asSafeCallable`
+  — `WriteOnce class >> rule:` takes a `SafeCallable` (`value` evaluates it) and the record's pair
+  is `{ #Default. #once }`. When the class exists: add `'once Default := [ self new ]'` to
+  `ClassSideFormsFixture`'s `#classVars` with a `default` accessor (`^ Default`, the shortcut) and
+  a `default:` writer (`Default := anObject`), and replace the three skips in `ClassSideStateTest`
+  (`testOnceClassVariableEvaluatesItsRuleOnceInTheReadingProcess`,
+  `testOnceClassVariableRefusesASecondStore`, `testOnceClassVariableInsideATransaction`) with
+  K.1's legs; until then a `once` declaration in the corpus fails the build with "undeclared
+  variable WriteOnce" in the generated method. `PackageManager` starts its registry from
+  `Smalltalk packages` and creates run-time records with `Package
+  name:requires:temporaries:classVariables:comment:` (the policies `#immutable`, C.6).
+- *A11.1 (`classDefine`)*: generate `initializeDeclaredBindings` from the definition's declarations
+  with the text above, character for character (`mt_boot::plan::declared_bindings_source` is
+  callable from Rust: give it `(name, form, rule, None)` tuples in the order stated); the class's
+  record gets `{ name. form }` pairs for every declaration with a form (`ClassSideForm::symbol`); a
+  subclass of a class with a `local`, `dynamic` or `once` class-side instance variable needs its own
+  generated method for that slot; the facilities allocated into region 0 (D37 question 16) are what
+  the generated method would otherwise allocate — `classDefine` may either run the generated method
+  in the defining turn as C.8 (a′) describes or bind the facilities itself and install the method
+  for the fixpoint's sake. Reflection needs nothing more: `classVarNamed:` and `classVarNamed:put:`
+  compile in the class's scope through `live::class_context`, which reads the forms from the record.
+- *B6.3 (the in-image mirror)*: `ScopeAnalyser` must know each class-side name's form (from the
+  record, as `live::class_context` reads it) and `CodeGenerator` must emit the `value`/`value:`
+  sends exactly as `mt-compiler` does, with the `value:during:` exemption for `dynamic`, the
+  refusal of a `dynamic` store, and the plain stores in the class-side `initializeDeclaredBindings`;
+  `ClassDefinitionReader` reads the grammar above with the same refusals, and keeps
+  `#exportDescriber` as data. The fixpoint recompiles the generated method from its source like
+  any method; `compile:in:classified:` now takes the policy from `Smalltalk packages`.
+- *D7*: the Tonel reader keeps `#exportDescriber` (`ClassDef::export_describer`), so the header leg
+  of `R-21.1-05` can be added.
+- *H1*: this slice changed only the two `manytalk inspect` rows of `docs/development.md` (the file
+  is H1's); its Conventions bullet on class-side state still names `var` alone and may name the
+  three forms and the planner's refusal of a third root in H1.2's rewrite.
+
+**Verification** (on the slice's branch merged with main 6ab4dfa — slices H1.1, B6.1 and E8.1 and
+the WebSocketFrame fix 4293e1b on top of the earlier bases —, the slice's own binaries, 2026-10-24;
+every step below was run again after the last merge unless it says otherwise). `scripts/check.sh`
+green (rustfmt, the build, `cargo test --workspace` — E8.1's `crates/manytalk/tests/export.rs`,
+which reads exported Tonel headers back with this reader, among them —, clippy, rustdoc, `manytalk
+lint corpus` with no finding, `spec_matrix.py --check`, `conformance_sync.py --check`, the tools'
+tests, `docs_check.py`, `embed.py --check`). **1381 SUnit tests, 1333 passing and 48 skipped, under
+each executor** with the release binary (17.3 s and 17.6 s) — main's 1369 (1324, 45) plus exactly
+the twelve tests of this slice: `ClassSideStateTest >>
+testDeclaredBindingsAreBoundBeforeInitialize`, `testLocalClassVariableIsProcessLocal`,
+`testLocalClassVariableStoreIsTentativeInsideATransaction`, `testDynamicClassVariableBindsAnExtent`,
+`testDynamicClassVariableInsideATransaction`,
+`testLocalClassSideInstanceVariableIsAFacilityOfEveryClass`, `testReflectionRespectsTheForms`
+(passing), `testOnceClassVariableEvaluatesItsRuleOnceInTheReadingProcess`,
+`testOnceClassVariableRefusesASecondStore`, `testOnceClassVariableInsideATransaction` (skipping with
+`needs WS-C8.1 (ADR-021 F.1): WriteOnce …`), `PackageTest >> testSmalltalkPackagesListsTheManifests`
+and `testThePackagesAreASealedReadOnlyArrayOfValues` (passing); no other outcome changed. **The
+fault-injection build (release) passes 1377 with the four skips under each executor** (the three
+`once` legs and `ObjectBranchesTest`'s A11.1 leg). On the base 6b60462, in a debug build, the
+parallel runs timed B6.1's `CorpusParseTest` groups out at the 10 s limit — nine in the plain build,
+ten in the fault-injection build — (the whole-corpus parse in the image, about 11 s in release, is
+far slower unoptimised; the debug fault-injection build's reference run passed all its tests) — a
+debug-build matter, not this slice's: every one passes with the release binaries, which the counts
+above therefore use. The golden tests pass (`methods.txt` regenerated, nine cases appended, nothing
+earlier changed); `tests/forms.rs` passes; the planner's and reader's unit tests pass (`cargo test
+-p mt-syntax`, `-p mt-compiler`, `-p mt-boot`, all 33 of `plan`'s). `manytalk build` and `verify`
+green on the corpus; on a scratch copy of the corpus with a class `ThirdRoot` declaring `#superclass
+: #Object`, `manytalk lint` exits 1 ("the corpus does not compile (1 errors); nothing checked") and
+`manytalk build` writes no image ("1 error; no image written"), each printing the planner's message
+"`ThirdRoot` is a direct subclass of `Object`; §1 allows only `ValueObject` and `IdentityObject`
+(…)"; and the base 270a85f's binary builds and lints a copy of its corpus whose
+`ClassSideStateFixture` declares `#exportDescriber : #describeForExport` (note 11); `manytalk
+inspect corpus` lists `var class-side: 13 (…)`, `local class-side: 3 (ClassSideFormsFixture.Cache :=
+[ Dictionary new ] ClassSideFormsFixture.Count ClassSideFormsFixture.tally := [ 0 ])`, `dynamic
+class-side: 1 (ClassSideFormsFixture.Current := nil)`, `once class-side: 0`; `manytalk inspect` on
+the rebuilt image: layout version 8, 503 classes (main's 499 plus `Package`,
+`ClassSideFormsFixture`, `ClassSideFormsFixtureChild` and `PackageTest`), 5064 methods, 506 globals,
+503 of 503 class sides and 25 of 34 class variables sealed (main's 20 of 29: the five new class
+variables — `Cache`, `Count`, `Current`, `Seen`, `Packages` — are constants, the facilities'
+bindings among them), 228 primitives in use, 76 of 76 well-known classes, 3 idle actors, `packages:
+43 (0 under a #classic policy)`; `Object subclasses` still the two roots (`Object subclasses size ->
+Smalltalk packages size` is `2 -> 43`). `Smalltalk packages` lists every manifest (`PackageTest`;
+43, the corpus's packages). `ClassSideStateTest` and `PackageTest` over parallel seeds 1..100: 22
+tests, 19 passing every seed, the 3 `once` legs skipping (14 s with the release binary; 269 s with
+the debug one on 6b60462). `MANYTALK_GC_STRESS=17` in a debug build over `Kernel-Tests`: under the
+reference executor 769 tests, 749 passing, 20 skipped (892 s); under the parallel executor with
+`--timeout 120` 748 passing and **one error**, `ActorReclamationTest >>
+testFarMoreActorsThanTheCapacitySpawnAndCloseInOneSession` timing out at 120 s inside the
+whole-package run (926 s) — run alone under the same stress with `--timeout 600` it passes in 215 s,
+so it is a slow test under a collection at every 17th allocation beside the rest of the package, not
+a defect (the same on every base this slice met; recorded for whoever tunes the GC-stress legs).
+**Costs** (measured on the tree merged with 6b60462 and not repeated after the two later merges:
+they changed `Web-Server`'s frame decoder, `Web-Tools`, `web/` and `manytalk serve`'s `--open`,
+nothing the loop runs, and the machine was busy with other slices' runs — 96 % CPU — when this
+record was written; a quiet machine — CPU below 5 % at the start of every pass, the reading after
+the last pass 7.7 % user, the run's own tail —; `plans/m5/bench/run.sh`, the base 270a85f's release
+binary over its own image against the slice's release binary over its image, alternating, 5 runs
+each, medians): the `Plain` loop measured 3268 and 3270 ms for the base against 3248 and 3251 ms for
+the slice over two passes with the slice's image of the pre-merge corpus (−0.6 %), and 3284 and 3305
+ms against 3271 and 3279 ms over two passes with its image of the merged corpus (−0.4 %, −0.8 %) —
+within noise, the slice measuring slightly faster each time: the class-side read path's pair costs
+nothing measurable here, as M7.0 found — no kernel loop reads a class-side `var` slot, and a
+declared facility's binding is a sealed constant read like any other constant.

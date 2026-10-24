@@ -225,3 +225,19 @@ classes of Appendix A), the reader's default kind `Identity` for a missing `#kin
 *Declared in slice M7.0 (2026-10-23):* nothing of the syntax changes yet — the forms are WS-B7.1's
 —; the metaclass's declarations record already holds `{ name. form }` pairs (ADR-005, runtime
 layout version 8), every one `{ name. #var }`, so a form has its place in the image.
+
+*Built in slice WS-B7.1 (2026-10-24; ADR-021 "Implementation notes of slice B7.1"):* the Tonel
+reader's grammar for a class-side declaration is `[ form ] name [ ':=' rule ]`, `form` one of
+`var`, `local`, `dynamic`, `once`, `rule` a block, a literal or a parenthesised expression
+(`mt_syntax::tonel`'s module documentation; `ClassSideForm`, `DeclaredRule`,
+`parse_variable_names` for the classic definition string). The standard form, stated first: a
+constant binding holding the facility — `Cache := ProcessLocal fresh: [ Dictionary new ]
+asSafeCallable`, `Current := DynamicBinding default: nil`, `Default := WriteOnce rule: [ self new
+] asSafeCallable` in the generated class-side `initializeDeclaredBindings` — read `Cache value`
+and stored `Cache value: x`; the marker is the shortcut the compiler desugars to it (`mt-compiler`;
+the golden cases `ADR-021 F.1 …` and `tests/forms.rs`). Refused conservatively: a rule without a
+form, a rule on `var`, a block rule on `dynamic`, a `once` without a block rule, a bare variable
+as the rule (ambiguous in the classic string: `local Cache := Transcript foo`), a form or a rule
+on an instance variable. The boot planner refuses a third direct subclass of `Object`
+(`BootErrorKind::Branch`); the reader's default kind stays `Identity`. `#exportDescriber` is a
+known header key kept as data (`ClassDef::export_describer`), as ADR-016's amendment intended.
