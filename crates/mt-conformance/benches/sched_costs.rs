@@ -40,9 +40,12 @@
 //!   each, E.4 f's), by the futures demo (10 µs bodies), on 1 and 15 workers, and by one pass of
 //!   the stage-6 soak's selection (`scripts/stage6-gate.sh`'s `soak_filters`, read from the
 //!   script; one `manytalk run --workers 15` per test class, every selected test run as a `Task`
-//!   of its own, as `manytalk test` runs it in a process of its own); tags per second and the
-//!   horizon — hours of that workload before `ResourceExhausted` at admission. Gated on
-//!   `RuntimeDiagnostics respondsTo: #tagBudget` (slice WS-A11.1).
+//!   of its own, one after the other, as `manytalk test` runs it in a process of its own); tags
+//!   per second — over each operation's time, over the composition's own passes, and over the
+//!   soak's own seconds per seed when `--soak-seconds-per-seed S` gives them (`manytalk test
+//!   --parallel --seeds 1..N` with the gate's filters, timed apart) — and the horizon, hours of
+//!   that workload before `ResourceExhausted` at admission. Gated on `RuntimeDiagnostics
+//!   respondsTo: #tagBudget` (slice WS-A11.1).
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench sched_costs --
 //! --runs 5` (`--quick` is the smoke run; `--only futures,contexts,publication,horizon`;
