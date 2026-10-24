@@ -13,6 +13,16 @@ whose sourceCode is not nil parses — in package groups, so that each test stay
 executor's time limit and runs under MANYTALK_GC_STRESS, with a test that every package of the image
 belongs to a group — and the header ToolSession definitionOf: renders for every class reads back into
 a ClassDefinition whose names, kind and category match the class (the headers leg of B.4). Slice
-WS-B6.2 adds BindingRulesTest, ManifestBuilderTest, CodeGeneratorTest and BytecodeVerifierTest,
-slice WS-B6.3 RecompilerTest (ADR-021 J.3). Kernel packages never require SUnit; this package does."
+WS-B6.2 added the back end's tests: ScopeAnalyserTest (scope.rs's contexts and the image's),
+BindingRulesTest (every case of bindings.rs's tests under #immutable and #classic),
+ManifestBuilderTest (semantics.rs's manifests, self references, non-local returns and slot kinds),
+BoundaryRulesTest (boundaries.rs's cases and manytalk lint's fixture, the same texts at the same
+places), CodeGeneratorTest (the 47 golden methods of golden.rs character for character, the
+semantics suite's generator cases, and CodeGeneratorFixture's methods — the golden methods as the
+corpus holds them, on CodeGeneratorFixtureBase — recompiled and compared with the installed ones
+through the reflection primitives), BytecodeVerifierTest (mt_bytecode's verifier fixtures, each
+verdict also the verifier of record's through compiledMethodAssemble), MethodCompilerTest (the
+compile and the assembly, their errors, the transaction refusal, modelFor:in: without effect) and
+RecompilerTest (Kernel-Objects at 0 differences, planted differences in B.4's form). Slice WS-B6.3
+adds the whole-corpus fixpoint (ADR-021 J.3). Kernel packages never require SUnit; this package does."
 Package { #name : #'Kernel-Compiler-Tests', #requires : [ #SUnit, #'Kernel-Compiler' ] }

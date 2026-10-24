@@ -15,10 +15,17 @@ CompileError, ParseError and PolicyError as its errors), the models of the back 
 values (MethodModel, BlockModel, ManifestModel, TempDecl, PragmaModel, PrimitiveModel,
 BindingReference, with Bytecodes as the opcode table their printer decodes) and
 ClassDefinitionReader (the Tonel class header as a ClassDefinition value, with VariableDeclaration,
-EscapeSchemaDefinition and ExportProjectionDefinition). Slice WS-B6.2 builds the back end:
-ScopeAnalyser, BindingRules, ManifestBuilder, BoundaryRules, CodeGenerator, BytecodeVerifier and the
-façade MethodCompiler, with the assembly and reflection primitives; slice WS-B6.3 the fixpoint:
-Recompiler over parallelCollect: (B.5), the headers leg and the forms' desugaring (F.1). The package
-is kernel code (ADR-009 P8): pure or immutable-read methods, values for what crosses a boundary; its
-tests are Kernel-Compiler-Tests."
+EscapeSchemaDefinition and ExportProjectionDefinition). Slice WS-B6.2 built the back end:
+ScopeAnalyser (the class context, mt_compiler::scope), BindingRules with BindingReport (ADR-012 §2,
+mt_compiler::bindings), CodeGenerator with CodeScope and ManifestBuilder (mt_compiler::codegen and
+its capture manifests), BytecodeVerifier with VerifyError (mt_bytecode::verifier), BoundaryRules
+with BoundaryWarning (mt_compiler::boundaries) and the façade MethodCompiler (modelFor:in:policy:,
+compile:in:classified: through the assembly primitive compiledMethodAssemble, warningsFor:in:), and
+Recompiler's per-package fixpoint (fixpointReportFor:, serially; manytalk verify --fixpoint
+--package); the reflection primitives' façades are on CompiledMethod and CompiledBlock
+(Kernel-Closures). Slice WS-B6.3 takes the fixpoint over the whole corpus with parallelCollect:
+(B.5), the headers leg and the forms' desugaring (F.1), and switches Compiler compile:in:classified:
+to MethodCompiler. The package is kernel code (ADR-009 P8): pure or immutable-read methods, values
+for what crosses a boundary, the one assembly primitive a reflective modification refused inside a
+transaction; its tests are Kernel-Compiler-Tests."
 Package { #name : #'Kernel-Compiler', #requires : [ #'Kernel-Exceptions', #'Kernel-Text' ] }

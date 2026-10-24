@@ -2973,3 +2973,163 @@ bytes was read as a 64-bit length (present since M1). The fix (main 4293e1b) tes
 `crates/manytalk/tests/serve.rs` runs again, and at the merge every browser leg passed against a
 throw-away server — the default, `--two-tabs`, `--actor-cycle`, `--regions`, `--edit` (its method
 half, all steps) and `--attempts` twice, its family check included.
+
+## Implementation notes of slice B6.2 (the in-image compiler's back end, 2026-10-24)
+
+Slice WS-B6.2 (K "WS-B6"; B.1, B.2, B.4, B.5 in part; the brief `plans/m7/ws-b6.2-brief.md`) on
+main 6b60462, with main 6ab4dfa (slice E8.1 on top of the frame decoder's fix 4293e1b) merged
+before the final verification. What landed, and where:
+
+- **`corpus/Kernel-Compiler`** (48 classes, 858 methods; B6.1 left 44 and 542): **`ScopeAnalyser`**
+  (`mt_compiler::scope` with `mt_boot::live::class_context`: the instance variables of the chain
+  root first, behind the sixteen runtime slots of a class object — `classObjectSlotNames`,
+  `mt_boot::CLASS_OBJECT_SLOT_NAMES` — for a metaclass or a class whose chain holds `Behavior`,
+  `Class` or `Metaclass`; the class variables chain first with their declaring classes, every form
+  a constant binding until F.1's desugaring; `Smalltalk`'s globals; `receiverKind` for
+  `BoundaryRules`; `primitiveEffectOf:`, the VM's registry; `temporariesPolicyOf:`, `#immutable`
+  unless `Smalltalk includesKey: #packages` and a record answers `temporaries`; and
+  `named:instanceVariables:classVariables:meta:` with `addClassVariable:declaredBy:`, `globals:`,
+  `bePermissive`, `declarePrimitive:effect:` and `receiverKind:` — the synthetic contexts of the
+  Rust fixtures, `ClassContext::new` with `GlobalNames` or `PermissiveGlobals`), **`BindingRules`**
+  with **`BindingReport`** (`mt_compiler::bindings`: the walk with shadowing, the events, the
+  verdicts `#cell #bound #initialised #violation`, the six rules' messages word for word, the first
+  violation reported after code generation as `check_bindings` does), **`CodeGenerator`** with
+  **`CodeScope`** and **`ManifestBuilder`** (`mt_compiler::codegen` method for method: real scopes
+  and inlined frames, the literal frame shared by kind and source text, `maxStack`, the special
+  selectors, super sends, the inlined forms and binding blocks with `body_captures`/`binding_block`'s
+  exclusions and ADR-012's re-executed blocks, cascades, brace arrays, pragmas and primitives, the
+  capture manifests), **`BytecodeVerifier`** with **`VerifyError`** (`mt_bytecode::verifier` rule for
+  rule; the error's text is the Rust error's Display), **`BoundaryRules`** with **`BoundaryWarning`**
+  (`mt_compiler::boundaries`; `tableFromImage` as `live::boundary_table`), **`MethodCompiler`**
+  (`modelFor:in:policy:`, `modelFor:in:`, `nodeAndModelFor:in:policy:`, `doitModelFor:in:policy:`,
+  `compile:in:classified:`, `compile:in:`, `warningsFor:in:`) and **`Recompiler`** (`forPackage:`,
+  `fixpointReportFor:`, `recompilePackage`, `recompile:in:source:`, `reportText`, `classesOf:`,
+  `compare:with:`); beside them `Bytecodes`' encoder and stack effects, `PragmaModel
+  keywordPartsOf:`, `PrimitiveModel registeredEffectOf:` and `MethodModel
+  privateAssembleIn:source:category:`. `Compiler class >> modelFor:in:` (`System`) is the
+  in-image-only façade; `compile:in:classified:` stays on `compilerCompile` and `evaluate:` on the
+  Rust path (D37, question 13).
+- **The primitives** (`mt-interp/src/primitives/objects.rs`, my rows only; `compiled_code.rs` new):
+  `compiledMethodAssemble` converts the model value into an `mt_bytecode::CompiledMethod` and hands
+  it through the new `Host::assemble_method` to `mt_boot::assemble_method_into_image`
+  (`crates/manytalk/src/host.rs`), which checks the model's class, re-verifies it with
+  `verify_method_with` and the class's instance-variable count, and lowers it with the boot's live
+  lowering — Symbols interned, `BindingReference`s resolved to the image's binding objects by name
+  (an unbound one is "undeclared variable X"), nested blocks with their manifests, SOURCE and
+  CATEGORY as given, installed nowhere; a rejection is a `CompilationError` with the verifier's
+  text. `methodBytecodes`, `methodLiterals`, `methodHeader`, `methodTemps` and `methodDisassemble`
+  read a method or a block back into fresh values (façades on `CompiledMethod` and `CompiledBlock`:
+  `bytecodes`, `literals`, `header`, `numTemps`, `maxStack`, `temps`, `disassembly`, and
+  `homeDepth` on a block). The registered effects stand: the assembly a reflective modification,
+  the reads immutable reads; `corpus/PRIMITIVES.md`'s rows complete, the **Placeholder** marks gone.
+- **`manytalk verify <corpus> <image> --fixpoint --package P`** (`crates/manytalk/src/fixpoint.rs`;
+  the parsing and help text in **commit 83ecae6**, the integrator's `cli.rs` alone): `verify`'s
+  checks, then `Recompiler fixpointReportFor: 'P'` in a process as `run --eval` runs one, without a
+  step budget, under the chosen executor (`--parallel` accepted, the comparison serial); exit 1 on
+  a difference, when no class belongs to P, or without sources; "not built yet" (exit 2) without
+  `--package`. **`crates/manytalk/tests/fixpoint.rs`** runs it over `Kernel-Objects` with the debug
+  binary (12.2 s on a fresh image) and checks the refusals.
+- **`corpus/Kernel-Compiler-Tests`** (16 classes, 303 methods, 145 tests; B6.1 left 6, 101 and 74):
+  `ScopeAnalyserTest` 8, `BindingRulesTest` 7, `ManifestBuilderTest` 5, `BoundaryRulesTest` 10,
+  `CodeGeneratorTest` 19, `BytecodeVerifierTest` 9, `MethodCompilerTest` 8, `RecompilerTest` 5, and
+  the fixtures `CodeGeneratorFixture` and `CodeGeneratorFixtureBase` (the golden methods as the
+  corpus can hold them). `CodeGeneratorTest`'s golden cases are generated by
+  **`crates/mt-compiler/tests/golden/to_smalltalk.py`** from `golden.rs` and `methods.txt`
+  (`--check` says whether the class is current); `golden.rs` gained the case "literals of every kind
+  without the scaled decimals".
+
+**Departures from B.1, B.2 and B.4, recorded.**
+
+1. *A seventh primitive, `primitiveEffect` (B.2 names six).* The generator records the effect
+   category the primitive table gives a named primitive, as `GlobalScope::primitive_effect` gives
+   it to the Rust compiler; without the registry the image cannot know it. A pure row, so `mt-tx`'s
+   registry test counts 245 entries, 148 transactional.
+2. *The assembly's selector is `privateAssembleIn: aBehavior source: aStringOrNil category:
+   aSymbolOrNil`* (B.2: `privateAssembleIn: aBehavior`): SOURCE and CATEGORY are the assembly's
+   slots. The model must name the class it is assembled in ("the model is compiled for Array, not
+   Object") and be a value throughout.
+3. *The reads' shapes, B.2 leaving them open:* `methodTemps` answers `{ name. kind }` pairs (the
+   report needs names, not only kinds); `methodHeader` is `{ numArgs. numTemps. maxStack.
+   primitiveName. category }` for a method and `{ numArgs. numTemps. maxStack. homeDepth.
+   containsNlr }` for a block; `methodDisassemble` of a block is its own code, as the method's text
+   prints nested blocks. Floats are compared with `ieeeEquals:` and `isNegativeZero`; `floatBits`
+   was not needed.
+4. *`CodeGenerator` enforces ADR-004's policy itself*, at the points and in the order
+   `mt_compiler::codegen` does, so the first error of a source is the Rust compiler's and the
+   loop-capture exclusion decides the word of a store into a parameter; `PolicyRules` stays B6.1's
+   standalone oracle and is not in the pipeline.
+5. *A CompileError kind `#unsupportedLiteral`* for a scaled decimal (B6.1 reserved five kinds): the
+   generator refuses it with the words of the lowering that refuses it after the Rust compiler, and
+   `compile:in:classified:` signals it as the Rust path does, `Object>>foo: the literal 1s2 has no
+   heap representation yet`; every other error text equals the Rust path's (`MethodCompilerTest`
+   compares eight sources). `compile:in:classified:` refuses a non-String source and a scope that is
+   not a class or metaclass with `Compiler`'s fallback text, and refuses inside a transaction
+   *before compiling* (`Transaction isActive`), as the Rust path's effect gate refuses even a source
+   that does not compile.
+6. *B.4's comparison:* the category is not compared (the model carries none; the assembly gives
+   it); a binding literal is compared by its key and declaring class (`Recompiler isBinding:of:`) —
+   by identity as soon as WS-A11.1's `bindingAt:` and `classVariableBindingAt:` exist, which the code
+   tests with `respondsTo:` —; the verifier's verdict is compared through `modelFor:` (an in-image
+   rejection is a `#verifier` CompileError, reported as `compile error: image compiled, recompiled
+   …`); a boundary warning is counted as a difference (`boundary warning: image none, recompiled
+   line:column: …`; the summary names how many); the first difference ends a method's comparison.
+   The report's order is the classes by name, the instance side before the class side, the
+   selectors by name.
+7. *A package's classes are the classes whose `package` is P*, and every method of such a class is
+   recompiled — extension methods other packages add to it included —, all under P's policy;
+   extension methods P adds to other classes are not. Every package is `#immutable` today, so this
+   decides nothing yet (below, for B6.3 and B7.1).
+
+**Parity.** The verifier: every model of `mt_bytecode::verifier`'s eight tests built in the image,
+accepted and rejected alike with the same kind (`BytecodeVerifierTest`), and each verdict also the
+verifier of record's — the same model assembled through `compiledMethodAssemble` is refused with
+`generated code failed verification: ` and the in-image error's text, or accepted when the in-image
+verifier accepts. The warnings: `manytalk lint`'s fixture (`Savings`, `spawn:` independent at
+position 1) gives the lint's two texts word for word at the methods' 2:16 and 4:16 — the lint's
+`Savings.class.st:6:16` and `13:16` — and nothing for the bound and the silenced method; the three
+packages give none. The generator: the 47 golden methods (the 48 of `golden.rs` but the one with
+scaled decimals) print character for character as `tests/golden/methods.txt` under both policies,
+class side and doits included, numeric literals as their values; `semantics.rs`'s generator cases
+pass in the image; and the 37 methods of `CodeGeneratorFixture` and its class side recompile equal
+to the installed methods slot by slot (header, bytecodes, temps, literals entry by entry, blocks with
+their manifests) and in their disassemblies; `MethodCompilerTest` assembles methods equal to the
+installed ones, Symbols and binding objects identical.
+
+**The fixpoint** (release, reference executor, a fresh image, serially, `Recompiler` alone in the
+process; the machine was not quiet by CLAUDE.md's rule: other agents' test runs and a system daemon
+spinning one core kept it 24–30 % busy, and the daemon alone keeps it near 9 %): `Kernel-Objects`
+171 methods, 12 blocks, 0 differences, 0.55 s (0.70 s for the whole command); `Kernel-Collections`
+290 methods, 80 blocks, 0 differences, 1.41 s (1.56 s); `System` 168 methods, 31 blocks, 0
+differences, 0.80 s (0.96 s) — about 3 to 5 ms per method, so the whole corpus of 5500 methods
+should take some 25 s serially; the parallel executor gives the same report (`Kernel-Objects`
+0.54 s). With the debug binary `Kernel-Objects` takes 12.2 s in `check.sh`'s test. A planted
+difference — a scratch copy of the corpus with a `#classic` package, whose plain temporary the
+build compiles as a cell and the image, reading no package record, as a binding — is reported in
+B.4's form and exits 1: `ScratchPlanted>>answer: bytecodes: image #[3 0 25 0 1 0 3 1 34 0 64],
+recompiled #[3 0 28 0 1 0 3 1 34 0 64]`, both disassemblies, `fixpoint: 2 methods, 0 blocks, 1
+differences`; `RecompilerTest` plants bytecodes, a literal, a temporary's name, a block and a source
+that does not compile.
+
+**Verification.** STRESS-AND-CHECK
+
+**For B6.3, B7.1 and the integrator.**
+
+- *B6.3*: `Recompiler forPackage:` with `recompile:in:source:` is the unit; `MethodCompiler
+  modelFor:in:policy:` answers the value B.5's callbacks need (`nodeAndModelFor:` also answers the
+  `MethodNode`, an identity object, for `BoundaryRules`). `BoundaryRules tableFromImage` walks every
+  method of the image once per `Recompiler`. The switch of `Compiler compile:in:classified:` to
+  `MethodCompiler compile:in:classified:` keeps the error texts and the transaction refusal (both
+  tested); `warningsFor:in:` can fill E8.1's `code.save` warnings. The class-object slot names are
+  written out in `ScopeAnalyser classObjectSlotNames`: a change of `mt_boot::CLASS_OBJECT_SLOT_NAMES`
+  must change them (`CodeGeneratorTest` and `ScopeAnalyserTest` fail on a class side otherwise).
+  Regenerate `CodeGeneratorTest` with `to_smalltalk.py` after `MANYTALK_UPDATE_GOLDEN=1`.
+- *B7.1*: `ScopeAnalyser temporariesPolicyOfPackage:` reads `Smalltalk packages` when `Smalltalk
+  includesKey: #packages` and a record answers `name` and `temporaries`; if the records are reached
+  otherwise, change that one method. Once records exist, a `#classic` package is recompiled under
+  `#classic` (the scratch plant above then compares equal), and an extension method should be
+  recompiled under its own package's policy, not its class's (departure 7) — B.4's "every method of
+  the package" wants the records' method lists. The class variables' forms (F.1) are all
+  `#constant` bindings to the generator until the desugaring.
+- *The integrator*: `cli.rs`'s commit is 83ecae6 (merged over E8.1's `--open` without conflict);
+  `objects.rs` carries the six rows and `primitiveEffect`, nothing of WS-A11's; `mt-tx`'s registry
+  count is 245.
