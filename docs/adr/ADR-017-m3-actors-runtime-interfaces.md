@@ -1817,6 +1817,16 @@ this record sent to M7 (D18) is decided by E.4 (b)'s rule (an ASCII format kind 
 `SystemChange`'s class comment and `SystemChange class >> kinds`, with the constructor
 `kind:named:` for the changes that are not method changes; nothing publishes them yet.
 
+*Built in slice WS-C8.1 (2026-10-24; ADR-021 "Implementation notes of slice C8.1"):* the third
+service actor, `PackageManager` (`corpus/System/PackageManager.class.st`), spawned in the boot
+phase by its class-side `initialize` as `SystemChangeNotifier` is (a named actor, a mailbox of
+1024 admitting by waiting), bound to the sealed class variable `Service`, idle in the saved image
+(H; `manytalk inspect` lists 4 actors), its turn the structured-op lock of the tools (C.1); its
+init turn builds the package registry. `#packageDefined` and `#packageRemoved` are published by it
+through `SystemChange kind:named:` and `SystemChangeNotifier notify:`; the method kinds stay the
+direct path's (`Behavior >> addSelector:withMethod:`, `removeSelector:`), which the manager calls.
+The class kinds wait for WS-C8.2.
+
 ## Open questions (answered at the acceptance review, 2026-10-18)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

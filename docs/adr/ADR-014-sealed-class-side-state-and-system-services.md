@@ -467,3 +467,17 @@ and by `bindingsSeal` as the `var` names (`runtime::declares_var`) and by
 —; the placeholders `classDefine`, `classSeal`, `classBind`, `classUpdate`, `globalBinding` and
 `globalRemove` (C.3) registered for WS-A11.1 with their rows in `corpus/PRIMITIVES.md`;
 `SystemChange`'s six new kinds for §5's notifier (C.7).
+
+*Built in slice WS-C8.1 (2026-10-24; ADR-021 "Implementation notes of slice C8.1"):* §5's third
+service, `PackageManager` (ADR-021 C.1) — spawned in the boot phase, bound to its sealed class
+variable `Service`, idle in the saved image, the one writer of compound code modification through
+`apply: aCodeChange` over the `CodeChange` values, its turn ADR-011's structured-op lock, every
+change it applies published through `SystemChangeNotifier` as the direct path publishes it — and
+the D19 amendment's item 2 as the **`WriteOnce` facility** (`Kernel-Shared`; ADR-021 F.1; D37
+question 4) with ADR-019 K.1's rules: one `SharedStorage` cell holding the private region-0 marker
+`WriteOnce unbound` until the first store, the rule evaluated in the reading process inside the
+attempt when there is one, one `Transaction atomic:` of read-check-store so the first store wins
+and a first store inside a transaction publishes with it, `ImmutableError` before effect on a
+later store, `nil` bindable; item 3 as **`SharedCache`** (ADR-021 F.2, ADR-019 K.2) with the
+deferred fill. The standard form `Default := WriteOnce rule: [ ... ]` in a class-side `initialize`
+is the fixture `WriteOnceFixture`'s; the `once` marker's desugaring to it is WS-B7.1's.

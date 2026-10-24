@@ -8,6 +8,33 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-C8.1 (2026-10-24): the one writer of compound code modification (ADR-021 C.1, C.2,
+  C.6, C.7; ADR-014 §5; §28.3) — `PackageManager` (`System`), the third service actor, spawned in
+  the boot phase and carried idle by the image (`manytalk inspect`: 4 actors), its turn ADR-011's
+  structured-op lock: `PackageManager apply: aCodeChange` answers a `CodeChangeResult` (`kind`,
+  `className`, `side`, `selector`, `category`, `epoch`, `warnings`) or signals `CodeChangeRefused`
+  carrying a `CodeChangeRefusal` value (`compileFailed`, `stale`, `refused`, `unavailable`,
+  `notFound`), `apply:ifRefused:` handing the refusal to a block; the `CodeChange` values
+  `MethodSave` (compile through `Compiler compile:in:classified:`, the staleness check against the
+  manager's record of the selector's changes, the protected selectors refused by the install
+  primitive, `addSelector:withMethod:` and its change record), `MethodRemoval`,
+  `PackageDefinition` and `PackageRemoval` (the registry, built from the manifests' names until
+  `Smalltalk packages` lands; `#packageDefined`, `#packageRemoved`), and `ClassDefinition`,
+  `ClassUpdate`, `ClassRemoval` declared for WS-C8.2 and answered `unavailable`; a request inside
+  a transaction refused before effect (ADR-019 H.4). D19's facilities in `Kernel-Shared` (ADR-021
+  F.1, F.2; ADR-019 K): `WriteOnce` — `rule:`, `new`, `value`, `value:`, `isBound`, the private
+  marker `WriteOnce unbound`; one cell, the rule in the reading process inside the attempt when
+  there is one, one `Transaction atomic:` of read-check-store so the first store wins and a
+  first store inside a transaction publishes with it, `ImmutableError` on a later store, `nil`
+  bindable — and `SharedCache` with `SharedCacheEntry` — `new:`, `on:`, `at:ifAbsentPut:`,
+  `at:ifAbsent:`, `at:put:`, `includesKey:`, `removeKey:`, `flush`, `readOnly`; one linearizable
+  write per bucket, a lost fill allowed and recomputed, never an inconsistent bucket, the fill
+  inside a transaction deferred to the commit through `afterCommit:` and dropped by a retry or an
+  abort. `Object`'s class comment states §28.5's refusal of public `become:` (the method is
+  WS-D7.1's). `PackageManagerTest` (12 tests, the one-writer interleaving scripted with
+  `Checkpoint reach:`), `WriteOnceTest` (10) and `SharedCacheTest` (9) with the fixtures
+  `PackageManagerFixture`, `PackageManagerValueFixture` and `WriteOnceFixture`; `cli.rs` expects
+  the fourth idle actor.
 - WS-D7, round 1 (WS-D7.1, 2026-10-23): the staged-conformance statement of ManyTalk 0.1 (ADR-021
   A.2) made real — the section "The staged-conformance statement of ManyTalk 0.1" in
   `docs/conformance.md` (the table of what 0.1 leaves out with each rejection before effect and its

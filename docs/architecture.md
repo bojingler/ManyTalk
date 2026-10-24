@@ -1287,8 +1287,34 @@ class-side variable is a cell exactly when a pair names it `var`. Every rebindin
 modification (§28.3): `Smalltalk at:put:` today (it advances
 the code-modification epoch and is refused inside a transaction), class redefinition and
 re-initialisation after a change with M7. Mutable system state lives behind services, which are
-actors from M3 (`Transcript` and `SystemChangeNotifier` since WS-E4, later `PackageManager`),
-reached through sealed class variables.
+actors from M3 (`Transcript` and `SystemChangeNotifier` since WS-E4, `PackageManager` since slice
+WS-C8.1), reached through sealed class variables.
+
+*The one-writer path (ADR-021 C.1, C.2, C.6; slice WS-C8.1, 2026-10-24).* Every compound code
+modification the tools make is one request to the `PackageManager` actor — the third system
+service, spawned in the boot phase, bound to its sealed class variable `Service`, idle in the saved
+image —: `PackageManager apply: aCodeChange`, where `CodeChange` is a value hierarchy (`MethodSave`,
+`MethodRemoval`, `PackageDefinition`, `PackageRemoval`; `ClassDefinition`, `ClassUpdate` and
+`ClassRemoval` declared, applied by WS-C8.2). The manager's turn is ADR-011's structured-op lock:
+one writer, non-reentrant turns in acceptance order, so two tools' changes never interleave — a
+method save compiles through `Compiler compile:in:classified:`, is refused as `stale` when the
+manager changed that selector after the epoch the requester read it at, installs through `Behavior
+>> addSelector:withMethod:` (the protected selectors of a value class refused by the primitive) and
+answers a `CodeChangeResult` (`kind`, `className`, `side`, `selector`, `category`, `epoch`,
+`warnings`); a refusal is a `CodeChangeRefusal` value (`compileFailed`, `stale`, `refused`,
+`unavailable`, `notFound`) signalled as `CodeChangeRefused` by `apply:` or handed to the block of
+`apply:ifRefused:`, and the image is as it was. The primitives stay individually atomic (§28.3), so
+a direct `addSelector:withMethod:` outside the manager stays legal; every change the manager applies
+is published to `SystemChangeNotifier` as the direct path publishes it, the package operations as
+`#packageDefined` and `#packageRemoved` (C.7). Inside a transaction the request is refused before
+effect (ADR-019 H.4). Beside it, `Kernel-Shared` gained the facilities of D19's forms (ADR-021 F.1,
+F.2): `WriteOnce`, the once form's cell — unbound until a first store that wins by one `Transaction
+atomic:` of read-check-store, the rule evaluated in the reading process inside the attempt when
+there is one, `ImmutableError` on a later store, a private region-0 marker so `nil` is bindable
+(ADR-019 K.1 realised in the facility; the untracked bound read deferred) — and `SharedCache`, a
+cache over buckets of immutable chains with any number of writers, a fill one linearizable write
+that may be lost but never leaves a bucket inconsistent, deferred to the commit inside a
+transaction (K.2).
 
 ADR-012, ADR-013 and ADR-014 are implemented: the corpus passes every plan with `under:`
 (`manytalk lint` rewrites a keyword-per-facet selector), and the boot phase seals class-side

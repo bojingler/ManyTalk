@@ -77,8 +77,13 @@ WriteOnce class >> rule: aRuleOrNil [
 	"An unbound cell whose first read evaluates aRuleOrNil — a block of no argument (made a
 	SafeCallable: every captured binding must be shareable, InvalidCapture otherwise), a
 	SafeCallable, or nil for the rule that binds nil. InvalidArgument for anything else or a
-	rule that takes arguments; TransactionEffectError inside a transaction (the cell's creation)."
+	rule that takes arguments; TransactionEffectError inside a transaction (the cell's creation).
+	An Error before the marker exists: Smalltalk bootstrapClasses initialises WriteOnce before
+	a class whose class-side initialize builds one, because it walks the subclasses in the
+	lowering's order and Kernel-Shared is lowered before every package that requires it — the
+	guard makes any other order fail loudly at boot instead of binding a cell to nil."
 	| callable |
+	Unbound isNil ifTrue: [ ^ self error: 'WriteOnce rule: before WriteOnce initialize ran: the boot phase initialises Kernel-Shared before its users' ].
 	callable := aRuleOrNil isNil
 		ifTrue: [ nil ]
 		ifFalse: [

@@ -143,7 +143,7 @@ SharedCacheTest >> testALostFillLeavesTheBucketConsistentAndIsRecomputed [
 
 { #category : #tests }
 SharedCacheTest >> testWritersNeverLeaveAnInconsistentBucket [
-	"Four writers fill and remove keys of a two-bucket cache through facades of their own while two readers look every key up: a reader finds a key absent or bound to the value that was put under it — the value i * 10 for the key i — and never anything else; at the end every present entry is right."
+	"Four writers fill and remove keys of a two-bucket cache through facades of their own while two readers look every key up: a reader finds a key absent or bound to the value that was put under it — the value i * 10 for the key i — and never anything else; at the end every present entry is right. The sizes keep the test inside the parallel GC-stress run's time limit: every fill rebuilds a chain of up to sixty entries."
 	| cache start writers readers |
 	cache := SharedCache new: 2.
 	start := SharedStorage size: 1 initial: false.
@@ -164,22 +164,28 @@ SharedCacheTest >> testWritersNeverLeaveAnInconsistentBucket [
 			  mine := SharedCache on: reference.
 			  wrong := 0.
 			  [ go at: 1 ] whileFalse: [ Processor yield ].
-			  1 to: 30 do: [ :round |
+			  1 to: 8 do: [ :round |
 				1 to: 4 do: [ :w | 1 to: 12 do: [ :k |
-					| key |
-					key := w * 100 + k.
-					(mine at: key ifAbsent: [ key * 10 ]) = (key * 10) ifFalse: [ wrong := wrong + 1 ] ] ].
-				1 to: 12 do: [ :k | (mine at: k ifAbsent: [ k * 10 ]) = (k * 10) ifFalse: [ wrong := wrong + 1 ] ].
+					| found |
+					found := mine at: w * 100 + k ifAbsent: [ nil ].
+					(found isNil or: [ found = ((w * 100 + k) * 10) ]) ifFalse: [ wrong := wrong + 1 ] ] ].
+				1 to: 12 do: [ :k |
+					| found |
+					found := mine at: k ifAbsent: [ nil ].
+					(found isNil or: [ found = (k * 10) ]) ifFalse: [ wrong := wrong + 1 ] ].
 				Processor yield ].
 			  wrong ] future ] value: cache readOnly reference value: start ].
 	start at: 1 put: true.
 	writers do: [ :each | self assert: #done equals: each value ].
 	readers do: [ :each | self assert: 0 equals: each value ].
 	1 to: 4 do: [ :w | 1 to: 12 do: [ :k |
-		| key |
-		key := w * 100 + k.
-		self assert: (key * 10) equals: (cache at: key ifAbsent: [ key * 10 ]) ] ].
-	1 to: 12 do: [ :k | self assert: (k * 10) equals: (cache at: k ifAbsent: [ k * 10 ]) ].
+		| found |
+		found := cache at: w * 100 + k ifAbsent: [ nil ].
+		self assert: (found isNil or: [ found = ((w * 100 + k) * 10) ]) ] ].
+	1 to: 12 do: [ :k |
+		| found |
+		found := cache at: k ifAbsent: [ nil ].
+		self assert: (found isNil or: [ found = (k * 10) ]) ].
 	"Every bucket is a chain whose entries are all right."
 	1 to: 2 do: [ :index |
 		(cache reference at: index) ifNotNil: [ :chain |

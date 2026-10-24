@@ -116,7 +116,20 @@ read x, are held while the pair moves and re-execute before they could see x + y
 families of four members checking the sum against two writers, unscripted, for the soak).
 Slice M7.0 adds CompilerTest: Compiler compile:in:classified: (ADR-021 B.1) answers a method
 installed nowhere, compiles class-side methods in the metaclass's scope, signals
-CompilationError and is refused inside a transaction.
+CompilationError and is refused inside a transaction. Slice WS-C8.1 adds PackageManagerTest
+(ADR-021 C.1, C.2, C.6, C.7: the one writer of compound code modification — a save, a class-side
+save, a compile failure, a stale save, a protected selector, a removal, a request inside a
+transaction refused before effect, two processes' saves scripted so that the second is accepted
+while the first is held inside the manager and never interleave, the package registry, the class
+changes unavailable until WS-C8.2, the changes and replies as values; with the fixtures
+PackageManagerFixture and the value class PackageManagerValueFixture), WriteOnceTest (ADR-019
+K.1; ADR-021 F.1: the once facility binding once, nil bindable, the rule once in the reading
+process, the first store winning under parallel readers and writers, the first store inside a
+transaction published with the commit and a losing transaction retrying onto the winner, the
+rule's failure and an inadmissible result leaving the cell unbound, the boot-bound standard form
+on WriteOnceFixture) and SharedCacheTest (ADR-019 K.2; ADR-021 F.2: the cache's protocol, the
+lost fill — scripted —, consistency under writers, the deferred fill published with the commit,
+dropped by an abort and recorded again by a retried attempt; the stage-6 soak's selection takes it).
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }
