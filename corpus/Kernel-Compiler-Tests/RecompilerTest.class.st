@@ -150,12 +150,17 @@ RecompilerTest >> testTheCallbacksAnswerValues [
 { #category : #tests }
 RecompilerTest >> testTheImageIsRecompiledPackageByPackage [
 	"The whole corpus's scope (B.4; slice WS-B6.3): every class of the image in exactly one group,
-	the groups in the load order of Smalltalk packages, each group's classes all of its package
-	and in name order."
-	| groups names seen |
+	the groups of the packages Smalltalk packages records first, in its load order, then any other
+	package, and the classes of no package — defined at run time, as other tests of the suite
+	define some — last; each group's classes all of its package and in name order."
+	| groups names recorded seen |
 	groups := Recompiler packageGroupsOfImage.
 	names := groups collect: [ :each | each first ].
-	self assert: names asArray equals: ((Smalltalk packages collect: [ :each | each name ]) select: [ :name | names includes: name ]) asArray.
+	recorded := ((Smalltalk packages collect: [ :each | each name ]) select: [ :name | names includes: name ]) asArray.
+	self assert: (names copyFrom: 1 to: recorded size) asArray equals: recorded.
+	(names copyFrom: recorded size + 1 to: names size) doWithIndex: [ :name :index |
+		self deny: (recorded includes: name).
+		name isNil ifTrue: [ self assert: index equals: names size - recorded size ] ].
 	self assert: (names includes: #'Kernel-Objects').
 	self assert: names first equals: Smalltalk packages first name.
 	seen := IdentitySet new.
