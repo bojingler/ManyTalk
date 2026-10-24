@@ -673,3 +673,82 @@ unavailableOperations`), so a page or a test that calls one early gets `unavaila
 and that the cut names stay `unknownOperation`. `Compiler compile:in:classified:` over the new
 primitive `compilerCompile` (B.1) is what WS-E8.1's save compiles through, so the editing half
 depends on M7.0 alone. Nothing of `web/` changed.
+
+## Implementation notes (M7, the editing half's method half and `--open`, WS-E8.1, 2026-10-24)
+
+ADR-021 D.1, D.4, D.6 (`--open`) and D.9 assigned the editing browser to work stream E8; slice
+E8.1 builds its **method half** over M7.0's `compilerCompile`, in `corpus/Web-Tools`, `web/`,
+`tools/browser_check.py`, `crates/manytalk/src/serve.rs` and the docs. It adds no primitive and
+changes no runtime file. What landed, with the decisions the stream had to make:
+
+- **The operations.** `code.save { class, side, source, category?, epoch? }` → `{ selector,
+  category, epoch, warnings }`; `code.removeMethod { class, side, selector }` → `{ epoch }`;
+  `code.export { name } | { package }` → `{ tonel, files: [{ path, tonel }] }`; `code.subscribe` /
+  `code.unsubscribe` → `true` with the `code.changed { kind, class, side, selector, epoch }` event
+  (shapes in `docs/web-tools.md`). The names are removed from `ToolSession class >>
+  unavailableOperations`; the thirteen of E8.2–E8.4 stay (`StagedConformanceTest >>
+  testToolsReachNoOtherProcessContext` and `ToolSessionTest >>
+  testM7OperationsAreUnavailableUntilTheirSlices` assert the inspector's and
+  `server.cancelConnection`'s stay `unavailable`, the cut three `unknownOperation`).
+- **The direct path, and the seam to `PackageManager`.** C8.1 (`PackageManager`) had not merged
+  into this branch when E8.1 was built, so `code.save` and `code.removeMethod` take the direct path
+  C.2 names — compile through `Compiler compile:in:classified:`, the staleness check, install
+  through `Behavior >> addSelector:withMethod:` / `removeSelector:` (each individually atomic,
+  §28.3). When C8.1 merges, `save:` and `removeMethod:` switch to `PackageManager apply:` (one
+  method each); the seam is those two dispatch methods. **For E8.2:** make that switch and reuse
+  `isStale:for:selector:`, `replyCompileFailed:`, `replyRefused:`, `replyStale:` as they are.
+- **The staleness check (C.2, decided here).** `code.source` now answers `epoch` beside the source
+  (the code-modification epoch read before the method), and the session remembers the method object
+  it answered or installed under its key (`noteMethod:of:selector:epoch:`, at most 1024, oldest
+  dropped). A save with an epoch older than the current epoch is `stale` when the installed method
+  is not the one the session last saw for that selector; the refusal answers the epoch now, with
+  which a second save overwrites. Without a remembered record, any change since the epoch is stale.
+- **The errors before effect (D.2).** `compileFailed { line, column, text }` parses the compiler's
+  `L:C:` message (`parsePosition:`; `null` positions when it carries none); `refused { reason,
+  properties }` names the refusing exception's class and the selector (`ProtectedSemanticsError`;
+  `TransactionEffectError` — no served path reaches a dispatch inside a transaction, so the test
+  drives `step` inside one). `code.save`'s `warnings` is always empty: the compiler has no
+  boundary-capture warnings for a *method* form until WS-B6 switches `compile:in:classified:` to
+  `MethodCompiler`.
+- **The change events (C.7).** The session owns a second `SharedQueue` (`changeQueue`, 256),
+  subscribed with `SystemChangeNotifier` and drained by the transcript's pump, so every subscribed
+  tab sees another tab's save. `<mt-browser>` refreshes exactly what changed (`refreshPlan`, tested
+  without a browser): the protocol list for a method change of the shown class and side, the whole
+  tree for a class or package change, the source pane reloaded, marked "changed elsewhere" or
+  "removed".
+- **The Tonel export.** `code.export` renders the corpus file form from reflection
+  (`tonelOfClass:`, `tonelOfMethod:of:`, `definitionOf:`): the comment, the header, every own
+  method under its category (the class side first), and a package's extension methods on other
+  classes as `<Class>.extension.st`. `crates/manytalk/tests/export.rs` reads the text back with the
+  Rust Tonel reader and asserts it equals the corpus file's reading.
+- **The editor and `--open`.** The source pane is a `<textarea>` (D.4): Tab inserts a tab,
+  Ctrl/Cmd-S saves, Ctrl/Cmd-D/P evaluate; Save, Revert, a Protocol field, the compile error marked
+  under it, the warnings as the workspace lists them; **New method…**, **Remove method…**, **Export
+  as Tonel** in the lists' tool bars. No inline script or style, no new asset path, the CSP
+  unchanged. `manytalk serve --open` (G.4) launches the default browser on the printed URL through
+  `/usr/bin/open` after the `serving …` line, off by default (`should_open`, unit-tested without
+  launching); a launch failure is a note on standard error. `cli.rs`'s `--open` parsing and help go
+  to the integrator as a separate commit.
+
+- **A pre-existing runtime defect the real-socket legs meet (reported, not fixed; WS-A's domain).**
+  Over a real WebSocket, a `code.*` reply (and some `eval.evaluate` replies) intermittently crashes
+  its connection with a `1002`/`WebSocketError` close and no reply. The minimal repro is
+  `eval.evaluate` of a class name concatenated with two String literals
+  (`SomeClass name asString, ' does not define ', 'neverThere'`); a String *literal* of the same
+  content never crashes, and `Json render:` of the string is correct headlessly (the two frames are
+  byte-identical). It reproduces on this binary's runtime — **byte-identical to `main`** (E8.1
+  changed no non-test Rust) —, with E8.1's `Json` change reverted, across the C8.0 and B6.1 layouts,
+  in **release and debug** (no `SharedHeap::set_slot` panic, so a read-side stale pointer, not a
+  store the guard catches), and flips under `MANYTALK_GC_STRESS`: a GC memory-safety defect of the
+  string send path (a primitive reading a *moveable* String's or ByteArray's bytes across a
+  collection; literals are pinned, hence safe). There is no corpus workaround. The protocol logic is
+  fully covered by `ToolSessionTest` over `RecordingConnection` (which does not frame);
+  `crates/manytalk/tests/serve.rs`'s save/stale round trip is written and `#[ignore]`d pending the
+  fix, and the `--edit` browser leg's Chrome run meets the same defect on the steps that send longer
+  or error replies. WS-A / the owner should fix the primitive; then the serve test runs with
+  `-- --ignored` and the `--edit` leg passes unchanged.
+- **Verification.** `ToolSessionTest` over `RecordingConnection` (8 new tests), `JsonTest` (1 new, a
+  long non-ASCII round trip), `crates/manytalk/tests/export.rs` (2 tests over `run --eval`),
+  `tools/tests/test_browser_check.py` (10 new: the refresh plan, the compile-error marker, the saved
+  sources) and `tools/browser_check.py --edit`. `ToolSessionEditFixture` and
+  `ToolSessionValueFixture` are the classes the editing tests change.

@@ -1112,6 +1112,7 @@ mod tests {
                 image: Some(PathBuf::from("k.mtimage")),
                 port: 0,
                 assets_dir: Some(PathBuf::from("web")),
+                open: false,
                 runtime: RuntimeOptions::default(),
             })
         );

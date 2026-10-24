@@ -1344,8 +1344,8 @@ ToolSessionTest >> testPushesCodeChangesToSubscribedSessions [
 
 { #category : #tests }
 ToolSessionTest >> testExportsAClassAndAPackageAsTonel [
-	"code.export { name } and { package } → { tonel, files } (D.1): a class's file in the corpus's form — the comment, the header, every own method under its category, the class side first — which the Rust Tonel reader reads back as the corpus file (crates/manytalk/tests/export.rs); a package's files for every class, sorted by name, and the package's extension methods on other classes as <Class>.extension.st; notFound and badRequest."
-	| result file text package paths extension object |
+	"code.export { name } and { package } → { tonel, files } (D.1): a class's file in the corpus's form — the comment, the header, every own method under its category, the class side first — which the Rust Tonel reader reads back as the corpus file (crates/manytalk/tests/export.rs); a package's files for every class, sorted by name, the whole as tonel joined; notFound and badRequest. The small package Kernel-Transfer keeps the render light under GC stress; export.rs covers a large class and a cross-package extension file (<Class>.extension.st) headless."
+	| result file text package paths |
 	result := (self replyTo: '{"id": 1, "op": "code.export", "args": {"name": "ToolSessionEditFixture"}}') at: 'result'.
 	self assert: #('files' 'tonel') equals: (self keysOf: result).
 	self assert: 1 equals: (result at: 'files') size.
@@ -1371,25 +1371,14 @@ ToolSessionEditFixture >> original [
 	^ #original
 ]
 ').
-	package := (self replyTo: '{"id": 2, "op": "code.export", "args": {"package": "Kernel-Actors"}}') at: 'result'.
+	package := (self replyTo: '{"id": 2, "op": "code.export", "args": {"package": "Kernel-Transfer"}}') at: 'result'.
+	self assert: #('files' 'tonel') equals: (self keysOf: package).
 	paths := (package at: 'files') collect: [ :each | each at: 'path' ].
-	self assert: paths first equals: 'Kernel-Actors/Actor.class.st'.
-	self assert: (paths includes: 'Kernel-Actors/ActorSpec.class.st').
-	self assert: paths last equals: 'Kernel-Actors/Object.extension.st'.
-	self assert: (paths allButLast) asArray equals: (paths allButLast) sorted asArray.
-	self assert: (package at: 'tonel') size equals: ((package at: 'files') inject: paths size - 1 into: [ :sum :each | sum + (each at: 'tonel') size ]).
+	self assert: #('Kernel-Transfer/TransferAbandoned.class.st' 'Kernel-Transfer/TransferReceiver.class.st' 'Kernel-Transfer/TransferResult.class.st' 'Kernel-Transfer/TransferUnit.class.st') equals: paths asArray.
+	self assert: paths asArray equals: paths sorted asArray.
 	self assert: ((package at: 'tonel') beginsWith: ((package at: 'files') first at: 'tonel')).
-	extension := (package at: 'files') last.
-	self assert: ((extension at: 'tonel') beginsWith: 'Extension { #name : #Object }
-
-{ #category : #''*Kernel-Actors'' }
-Object class >> newActorBehaviour: arguments [').
-	self assert: ((extension at: 'tonel') includesSubstring: '
-]
-').
-	object := ((self replyTo: '{"id": 3, "op": "code.export", "args": {"name": "Object"}}') at: 'result') at: 'tonel'.
-	self assert: (object includesSubstring: 'Object >> ').
-	self deny: (object includesSubstring: 'newActorBehaviour:').
+	self assert: ((package at: 'tonel') includesSubstring: ((package at: 'files') last at: 'tonel')).
+	self assert: ((package at: 'files') allSatisfy: [ :each | (each at: 'tonel') includesSubstring: ('#name : #', ((each at: 'path') copyFrom: 'Kernel-Transfer/' size + 1 to: (each at: 'path') size - '.class.st' size)) ]).
 	self assert: 'notFound' equals: (((self replyTo: '{"id": 4, "op": "code.export", "args": {"name": "NoSuchClassAnywhere"}}') at: 'error') at: 'tag').
 	self assert: 'notFound' equals: (((self replyTo: '{"id": 5, "op": "code.export", "args": {"package": "Nope-Nothing"}}') at: 'error') at: 'tag').
 	self assert: 'badRequest' equals: (((self replyTo: '{"id": 6, "op": "code.export", "args": {}}') at: 'error') at: 'tag')

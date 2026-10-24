@@ -49,7 +49,13 @@ fn kernel(name: &str) -> Option<PathBuf> {
 /// the result's printString, so the quotes are stripped and doubled quotes undone.
 fn evaluated_string(image: &Path, expression: &str) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_manytalk"))
-        .args(["run", "--eval", expression, "--image", image.to_str().unwrap()])
+        .args([
+            "run",
+            "--eval",
+            expression,
+            "--image",
+            image.to_str().unwrap(),
+        ])
         .output()
         .expect("the manytalk binary runs");
     assert!(
@@ -164,7 +170,10 @@ fn an_exported_extension_file_reads_back_as_its_corpus_file() {
         panic!("the export does not read as an extension file: {error}\n{exported_text}")
     });
     assert_eq!(exported.class_name, file.class_name);
-    assert_eq!(method_shapes(&exported.methods), method_shapes(&file.methods));
+    assert_eq!(
+        method_shapes(&exported.methods),
+        method_shapes(&file.methods)
+    );
     // A class of another package without methods filed under the package has no extension file.
     let none = evaluated_string(
         &image,

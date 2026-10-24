@@ -2873,3 +2873,79 @@ was run as those two tests with `--timeout 600` and `--timeout 2400`, and the 56
 five other classes with the brief's `--timeout 120` (all pass, 139 s together). The parse's
 correctness under a moving collector is what the leg proves, and the group and the headers test
 prove it.
+
+## Implementation notes of slice E8.1 (the browser's method editing, 2026-10-24)
+
+Slice WS-E8.1 (K "WS-E8"; D.1, D.4, D.6, D.9) on `main` 6b60462 (H1.1 and B6.1 merged on top of
+C8.0 and M7.0). It builds the **method half** of the editing browser over M7.0's `compilerCompile`,
+in `corpus/Web-Tools`, `corpus/Web-Server/Json.class.st` and `JsonTest`, `web/*`, `web/embed.py`,
+`tools/browser_check.py`, `tools/tests/test_browser_check.py`, `crates/manytalk/tests/{serve,export}.rs`,
+`crates/manytalk/src/serve.rs` and the docs. No primitive, no runtime file. Full notes (operations,
+decisions, verification) are in ADR-008's "Implementation notes (M7, the editing half's method half
+and `--open`, WS-E8.1)"; the departures and the hand-overs:
+
+**Departures from D.1, D.4, D.6, D.9.**
+
+1. *The direct path, not `PackageManager apply:` (D.1, C.2).* C8.1 had not merged into this branch,
+   so `code.save` and `code.removeMethod` compile through `Compiler compile:in:classified:` and
+   install through `Behavior >> addSelector:withMethod:` / `removeSelector:` (each individually
+   atomic, §28.3), as K allows "after M7.0 alone". The seam to `PackageManager apply:` is the two
+   dispatch methods `save:` and `removeMethod:` — one `apply:` each; **E8.2 switches them.**
+2. *`code.save`'s `warnings` is always empty (D.1).* `Compiler` has `warningsFor:` only for *doits*,
+   not for a method form, until WS-B6 switches `compile:in:classified:` to `MethodCompiler`. The
+   field is in the reply shape for then.
+3. *`code.export` answers `{ tonel, files }`, `files` added to D.1's `{ tonel }` (kept the shape,
+   §... note).* A package exports many files; `tonel` is them joined, `files` the `[{ path, tonel }]`
+   the user pastes. `definitionOf:` renders no `#type` and no class-side `var` markers (the corpus
+   reads neither), so an indexed or `var`-declaring class's exported header loses those — noted for
+   E8.2, which owns class definition and will carry them once a reader exists.
+4. *`code.source` gained `epoch` (D.1 did not list it).* The staleness check of C.2 needs the epoch
+   the page saw; `code.source` answers it and the page returns it on `code.save`.
+5. *`--sources-dir` and the file writes are not built here (D.6).* E8.1 builds `--open` and
+   `code.export` only; `--sources-dir` and `mt-net`'s `fileWrite` are E8.4's (K). `code.save`'s path
+   is designed with the later file write in mind (the seam is `PackageManager apply:`).
+6. *The `--edit` leg's method half is built but its Chrome run is blocked (D.9).* See the runtime
+   defect below; the pure parts (`test_browser_check.py`) pass.
+
+**The runtime defect (reported for WS-A / the owner; blocks the real-socket legs).** Over a real
+WebSocket a `code.*`/`eval.evaluate` reply intermittently crashes its connection with a
+`1002`/`WebSocketError` close. Minimal repro: `eval.evaluate` of
+`SomeClass name asString, ' does not define ', 'neverThere'`; a String *literal* of the same content
+never crashes, `Json render:` is correct headlessly, the frames are byte-identical. Reproduces on
+this binary's runtime (byte-identical to `main`; E8.1 changed no non-test Rust), with E8.1's `Json`
+change reverted, in release and debug (no heap store-guard panic), and flips under GC stress — a GC
+memory-safety defect of the string send path (a moveable String/ByteArray read across a collection;
+pinned literals are safe), not corpus-fixable. `ToolSessionTest` (over `RecordingConnection`, no
+framing) covers the whole protocol; `serve.rs`'s save/stale round trip is written and `#[ignore]`d
+pending the fix.
+
+**For E8.2, E8.3, E8.4 and C8.1.**
+
+- *E8.2*: switch `save:`/`removeMethod:` to `PackageManager apply:`; add `code.classify`,
+  `code.defineClass`, `code.removeClass`, `code.definePackage`, `code.removePackage` and the class
+  pane's header editing, new-version UI and new/remove class and package to `<mt-browser>` (the page
+  leaves the controls out, not disabled); extend `definitionOf:` to carry `#type` and class-side
+  `var` markers so `code.export` of such classes is exact; complete the `--edit` browser leg (the
+  class-header part). Reuse `isStale:for:selector:`, the `replyCompileFailed:`/`replyRefused:`/
+  `replyStale:` helpers, `refreshPlan`, and the `code.changed` pump. The `code.changed` event
+  already carries the class and package kinds once C8.2 publishes them (`describeChange:` is generic).
+- *E8.3/E8.4*: the thirteen remaining names stay in `unavailableOperations`; `--sources-dir` and
+  `mt-net` `fileWrite` are E8.4's (design the save's path with the file write in mind — done).
+- *C8.1*: when `PackageManager apply:` lands, E8.1's `MethodSave`/`MethodRemoval` results and
+  refusal tags (`compileFailed`, `stale`, `refused`, `notFound`) are the shapes the session already
+  answers; keep them so the switch is one method per operation.
+- *WS-A / the owner*: fix the string-send GC defect above; then `cargo test -p manytalk --test serve
+  -- --ignored` runs the save/stale round trip and the `--edit` leg passes unchanged.
+
+**The `SECURITY.md` sentence for H1 (not edited here — H1 owns the file).** Add to the "The token is
+shown once" bullet: *"`manytalk serve --open` passes the URL — with the token — to `/usr/bin/open`,
+whose argument is visible to local `ps` for a moment; that is the terminal's own trust domain
+(ADR-021 G.4), and `--open` is off by default."* (H1.1 merged without it.)
+
+**Verification.** `scripts/check.sh` green. 1368 SUnit tests (1323 passing, 45 skipped) under both
+executors — the base's 1359 (1314, 45) plus 8 `ToolSessionTest` and 1 `JsonTest` —; the
+fault-injection build passes all. `ToolSessionTest` under both executors and under
+`MANYTALK_GC_STRESS=17` in a debug parallel build (`--timeout 120`); `crates/manytalk/tests/export.rs`
+in debug and release; `serve.rs`'s editing test `#[ignore]`d (runtime defect). The browser checks
+against a throw-away server on port 8796 (`MT_DEVTOOLS_PORT=9343`): the existing legs pass; `--edit`'s
+pure parts pass and its Chrome run meets the defect above.

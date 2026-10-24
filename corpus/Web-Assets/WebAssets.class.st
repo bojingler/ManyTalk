@@ -3718,7 +3718,7 @@ customElements.define(''mt-regions'', MtRegions);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 17359 bytes."
+	"web/style.css, 17725 bytes."
 	^ '/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
 :root {
@@ -4190,6 +4190,18 @@ body {
   display: flex;
   flex: none;
   gap: 4px;
+}
+
+/* The pane shows one of the read-only text, the editor and the export: the hidden attribute must
+   win over the display these rules set. */
+.mt-browser-text[hidden],
+.mt-browser-editor[hidden],
+.mt-browser-editbar[hidden],
+.mt-browser-marker[hidden],
+.mt-browser-warnings[hidden],
+.mt-browser-export[hidden],
+.mt-browser-export-files[hidden] {
+  display: none;
 }
 
 .mt-button-small {
