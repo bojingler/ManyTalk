@@ -3619,6 +3619,18 @@ main 9826a9f (slice B6.2 merged on top of B7.1, E8.1 and the earlier slices)@@ME
    `classVariableBindingAt:` exist (then by identity, through `respondsTo:`).
 9. *`code.save`'s `warnings` stay empty* (E8.1's departure 2): `MethodCompiler warningsFor:in:` can
    fill them now; `save:id:` is E8's and the brief does not name it.
+10. *A fix in E8's page, `web/mt-browser.js` (the brief names no file of `web/`).* With the save
+    compiled in the image the `--edit` leg failed at its save step, every time: the in-image
+    compile's steps let `SystemChangeNotifier` queue the save's change before the session's next
+    pump, so the page's own `code.changed` event arrived right after the save's reply, and
+    `#reloadProtocols` — awaiting `code.protocols` with the selection it had seen before — cleared
+    the saved method the save's own reload had selected meanwhile, whose source the page then
+    discarded as stale (the editor closed, the method not selected; the change-elsewhere, removal
+    and export steps followed from it). The same race failed the leg once on the Rust path under
+    load (the image with `compile:in:classified:` on `compilerCompile`, on this branch), so it is
+    the page's, which the switch made certain. `#reloadProtocols` now keeps what is selected when
+    its reply arrives (a selector no longer listed is dropped as before); `web/embed.py`
+    regenerated `WebAssets`; commit 8e09f48, for E8.2 to review.
 
 **For D7.2, E8.2 and the integrator.**
 
@@ -3633,8 +3645,9 @@ main 9826a9f (slice B6.2 merged on top of B7.1, E8.1 and the earlier slices)@@ME
   change the headers leg needed, in E8's file —; still not rendered: `#type` and `#exportDescriber`;
   a `nil` default renders no rule (departure 5). `MethodCompiler warningsFor:in:` can fill
   `code.save`'s `warnings`. `ToolSession`'s class comment still names M7.0's `compilerCompile` for
-  `code.save`: the save compiles in the image since this slice. The `--edit` leg: see the
-  verification below.
+  `code.save`: the save compiles in the image since this slice. `web/mt-browser.js`'s
+  `#reloadProtocols` changed (departure 10): review it with the class-header editing, whose own
+  events race the same way.
 - *C8.1 (`WriteOnce`)*: nothing waits on this slice — a `once` name already desugars (the golden
   `once` cases pass), and its header renders `once Default := [ self new ]` from the generated
   method.

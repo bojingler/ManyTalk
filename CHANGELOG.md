@@ -33,7 +33,10 @@ once 0.1.0 is cut at milestone M7.
   key, constraints, domain, escape schema, export projection, category. `Compiler
   compile:in:classified:` (the browser's save) runs on `MethodCompiler`; `Compiler
   primCompile:in:classified:` keeps the Rust primitive `compilerCompile` for the tests that compare
-  the two; `evaluate:` and `warningsFor:` stay on the Rust path (D37 question 13). 15 tests added
+  the two; `evaluate:` and `warningsFor:` stay on the Rust path (D37 question 13). The browser page
+  no longer loses the saved method's selection when its own `code.changed` event arrives right after
+  the save's reply (`web/mt-browser.js`'s `#reloadProtocols`, a race the in-image save made certain;
+  for WS-E8.2). 15 tests added
   to `Kernel-Compiler-Tests`; `crates/manytalk/tests/fixpoint.rs` gains the ignored whole-corpus
   test (`cargo test --release -p manytalk --test fixpoint -- --ignored`).
 - Slice WS-B6.2 (2026-10-24), the in-image compiler's back end and the per-package bootstrap
