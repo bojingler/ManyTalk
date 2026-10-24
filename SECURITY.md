@@ -20,15 +20,17 @@ The baseline protections, as implemented in milestones M1 to M4:
   scripts and style sheet under `/web/` are public; they are the files of the repository's
   `web/` directory and carry no secret. The comparison runs over every character so that timing
   does not reveal where a wrong guess diverges. Restarting the server rotates the token.
-- **The token is shown once.** `manytalk serve` prints it to standard output in the line
-  `serving http://127.0.0.1:<port>/?token=…` and nowhere else: not on standard error, not in the
-  transcript, not in error messages (`mt-net` messages carry no addresses, tokens or payload
-  bytes). The page keeps the token in the tab's `sessionStorage` and in the address bar (the URL
-  is the credential: do not paste it anywhere you would not paste a password); the
-  `Referrer-Policy: no-referrer` header and the `<meta name="referrer">` element keep it out of
-  referrers. A server started in the background with its standard output redirected writes the
-  URL, token included, into that file: keep such logs out of version control (`build/` and
-  `serve*.log` are ignored) and out of anything you share.
+- **The token is shown once.** `manytalk serve` prints it to standard output in the line `serving
+  http://127.0.0.1:<port>/?token=…` and nowhere else: not on standard error, not in the transcript,
+  not in error messages (`mt-net` messages carry no addresses, tokens or payload bytes). The page
+  keeps the token in the tab's `sessionStorage` and in the address bar (the URL is the credential:
+  do not paste it anywhere you would not paste a password); the `Referrer-Policy: no-referrer`
+  header and the `<meta name="referrer">` element keep it out of referrers. A server started in the
+  background with its standard output redirected writes the URL, token included, into that file:
+  keep such logs out of version control (`build/` and `serve*.log` are ignored) and out of anything
+  you share. `manytalk serve --open` passes the URL, token included, to `/usr/bin/open`, whose
+  argument is visible to local `ps` for a moment: that is the terminal's own trust domain (ADR-021
+  G.4), and `--open` is off by default.
 - **No credentials, tokens or image contents in logs.** The server writes no log; transcript
   output goes to the subscribed browser sessions only, never to the terminal.
 - **Browser hardening.** Every response carries `Content-Security-Policy: default-src 'self';

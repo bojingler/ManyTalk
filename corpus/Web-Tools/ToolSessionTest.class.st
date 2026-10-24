@@ -1,4 +1,4 @@
-"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), and server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one). The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
+"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one), and the editing half of the browser for methods (ADR-021 D.1, D.2, C.2, C.7; slice WS-E8.1): code.save's reply and the installed method, a compile error with its line and column, a stale save refused and the deliberate overwrite, a protected selector of a value class refused (ToolSessionValueFixture), a save and a removal refused inside a transaction, code.removeMethod with notFound, code.subscribe with the code.changed events another session's save, replacement and removal publish, and code.export of a class, a package and a package's extension file — every change under a selector of its own on ToolSessionEditFixture, removed again. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
 Class {
 	#name : #ToolSessionTest,
 	#superclass : #TestCase,
@@ -268,8 +268,10 @@ ToolSessionTest >> testStopsTheListener [
 { #category : #tests }
 ToolSessionTest >> testM7OperationsAreUnavailableUntilTheirSlices [
 	"ADR-021 D.1, D.3, D.5, D.7 (slice M7.0): every operation name M7's slices build answers
-	unavailable, not unknownOperation, until its slice lands; the names the owner cut from 0.1
-	(D37, question 6) stay unknown."
+	unavailable, not unknownOperation, until its slice lands — the five WS-E8.1 built are no longer
+	among them —; the names the owner cut from 0.1 (D37, question 6) stay unknown."
+	#('code.save' 'code.removeMethod' 'code.export' 'code.subscribe' 'code.unsubscribe') do: [ :op |
+		self deny: (ToolSession unavailableOperations includes: op) ].
 	ToolSession unavailableOperations doWithIndex: [ :op :i |
 		| reply |
 		reply := self replyTo: '{"id": ', i printString, ', "op": "', op, '", "args": {}}'.
@@ -292,12 +294,12 @@ ToolSessionTest >> testStopWithoutAListenerIsUnavailable [
 
 { #category : #tests }
 ToolSessionTest >> testListsProcessesAsDiagnostics [
-	"diag.processes answers what RuntimeDiagnostics answers, as the page expects it: one row per process with the eight keys, the running one being this test's process in the default pool and outside any transaction (inTransaction, ADR-019 N), and the ten ledger counts under their names (section 31; ADR-011 H.10)."
+	"diag.processes answers what RuntimeDiagnostics answers, as the page expects it: one row per process with the eight keys, a running process outside any transaction in the default pool (this test's own; inTransaction, ADR-019 N), and the ten ledger counts under their names (section 31; ADR-011 H.10). Under the parallel executor diag.processes lists every worker's processes, so a running process in a transaction may belong to another test running at once (a save or an attempt test); the test selects a running process that is not in one — its own is such — rather than the first running row, which the transactional case of testListsProvisionalAttemptsAsDiagnostics covers."
 	| result rows mine ledger |
 	result := (self replyTo: '{"id": 1, "op": "diag.processes", "args": {}}') at: 'result'.
 	rows := result at: 'processes'.
 	self assert: rows size >= 1.
-	mine := rows detect: [ :each | (each at: 'state') = 'running' ] ifNone: [ nil ].
+	mine := rows detect: [ :each | (each at: 'state') = 'running' and: [ (each at: 'inTransaction') not ] ] ifNone: [ nil ].
 	self assert: mine notNil.
 	self assert: (mine at: 'pid') > 0.
 	self assert: (mine at: 'steps') > 0.
@@ -1025,6 +1027,8 @@ ToolSessionTest >> testAnswersMethodSources [
 	self assert: (result at: 'category') equals: 'arithmetic'.
 	self assert: (result at: 'primitive') equals: 'integerArithmetic'.
 	self assert: (result at: 'pragmas') equals: #().
+	self assert: (result at: 'epoch') isInteger.
+	self assert: (result at: 'epoch') <= RuntimeDiagnostics codeModificationEpoch.
 	result := (self replyTo: '{"id": 2, "op": "code.source", "args": {"class": "ValueEqualityTest", "side": "instance", "selector": "testIdenticalFieldsUnequal"}}') at: 'result'.
 	self assert: (result at: 'primitive') isNil.
 	pragmas := result at: 'pragmas'.
@@ -1134,4 +1138,240 @@ ToolSessionTest >> testOrdersTheAttemptsAsTheirFamiliesTree [
 	self assert: false equals: (((ordered at: 1) at: 'family') at: 'doomed').
 	self assert: 'failed' equals: ((ordered at: 2) at: 'outcome').
 	self assert: 'candidate' equals: ((ordered at: 6) at: 'mode')
+]
+
+{ #category : #support }
+ToolSessionTest >> saveRequest: id class: aClassName side: aSide source: aSource category: aCategoryOrNil epoch: anEpochOrNil [
+	"The JSON text of a code.save request."
+	| args |
+	args := Dictionary new
+		at: 'class' put: aClassName;
+		at: 'side' put: aSide;
+		at: 'source' put: aSource;
+		yourself.
+	aCategoryOrNil isNil ifFalse: [ args at: 'category' put: aCategoryOrNil ].
+	anEpochOrNil isNil ifFalse: [ args at: 'epoch' put: anEpochOrNil ].
+	^ Json render: (Dictionary new at: 'id' put: id; at: 'op' put: 'code.save'; at: 'args' put: args; yourself)
+]
+
+{ #category : #support }
+ToolSessionTest >> removeSelector: aSymbol from: aBehavior [
+	"A test's clean-up: remove aSymbol from aBehavior when it is there."
+	(aBehavior includesSelector: aSymbol) ifTrue: [ aBehavior removeSelector: aSymbol ]
+]
+
+{ #category : #support }
+ToolSessionTest >> install: aSource in: aBehavior [
+	"Install the method aSource spells in aBehavior behind every session's back, as another tab would."
+	| method |
+	method := Compiler compile: aSource in: aBehavior classified: #checks.
+	aBehavior addSelector: method selector withMethod: method
+]
+
+{ #category : #tests }
+ToolSessionTest >> testSavesAMethodThroughTheCodeModificationPath [
+	"code.save (ADR-021 D.1, C.2; section 28.3): the source compiled in the class's scope and installed through addSelector:withMethod:, the reply { selector, category, epoch, warnings } with the epoch read after the install, the method callable; code.source answers the new source with its category and an epoch of its own; a second save under the selector replaces the method, with a later epoch and no category. The method is removed again."
+	| var session var reply var source var again |
+	[ session := ToolSession on: connection.
+	connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolSaved
+	"saved by ToolSessionTest"
+	^ #saved' category: 'checks' epoch: nil).
+	connection queue: '{"id": 2, "op": "code.source", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "toolSaved"}}'.
+	session step; step.
+	reply := (connection sentObjects at: 1) at: 'result'.
+	self assert: #('category' 'epoch' 'selector' 'warnings') equals: (self keysOf: reply).
+	self assert: 'toolSaved' equals: (reply at: 'selector').
+	self assert: 'checks' equals: (reply at: 'category').
+	self assert: (reply at: 'epoch') isInteger.
+	self assert: #() equals: (reply at: 'warnings').
+	self assert: #saved equals: ToolSessionEditFixture new toolSaved.
+	source := (connection sentObjects at: 2) at: 'result'.
+	self assert: ((source at: 'source') beginsWith: 'toolSaved').
+	self assert: ((source at: 'source') includesSubstring: '^ #saved').
+	self assert: 'checks' equals: (source at: 'category').
+	self assert: (source at: 'epoch') >= (reply at: 'epoch').
+	connection queue: (self saveRequest: 3 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolSaved ^ #replaced' category: nil epoch: nil).
+	session step.
+	again := (connection sentObjects at: 3) at: 'result'.
+	self assert: 'toolSaved' equals: (again at: 'selector').
+	self assert: (again at: 'category') isNil.
+	self assert: (again at: 'epoch') > (reply at: 'epoch').
+	self assert: #replaced equals: ToolSessionEditFixture new toolSaved ]
+		ensure: [ self removeSelector: #toolSaved from: ToolSessionEditFixture ]
+]
+
+{ #category : #tests }
+ToolSessionTest >> testReportsACompileErrorAtItsPosition [
+	"compileFailed { line, column, text } (D.1): a source that does not compile is refused with the compiler's line and column and its message, nothing installed; a save without a source is a badRequest, one into an unknown class notFound."
+	| var reply error |
+	reply := self replyTo: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolBroken
+	^ bar baz' category: 'checks' epoch: nil).
+	error := reply at: 'error'.
+	self assert: #('column' 'line' 'tag' 'text') equals: (self keysOf: error).
+	self assert: 'compileFailed' equals: (error at: 'tag').
+	self assert: 2 equals: (error at: 'line').
+	self assert: 4 equals: (error at: 'column').
+	self assert: ((error at: 'text') includesSubstring: 'undeclared variable bar').
+	self deny: (ToolSessionEditFixture includesSelector: #toolBroken).
+	reply := self replyTo: '{"id": 2, "op": "code.save", "args": {"class": "ToolSessionEditFixture", "side": "instance"}}'.
+	self assert: 'badRequest' equals: ((reply at: 'error') at: 'tag').
+	reply := self replyTo: (self saveRequest: 3 class: 'NoSuchClassAnywhere' side: 'instance' source: 'foo ^ 1' category: nil epoch: nil).
+	self assert: 'notFound' equals: ((reply at: 'error') at: 'tag')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testRefusesAStaleSave [
+	"C.2's staleness check: a save carrying the epoch at which the session answered the source is refused as stale { epoch } once the method was replaced behind the session's back, the image unchanged; a save carrying the epoch the refusal answers goes through and overwrites; a change to another method meanwhile is not staleness for this one."
+	| var session var loaded var reply |
+	[ session := ToolSession on: connection.
+	connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolStale ^ 1' category: 'checks' epoch: nil).
+	connection queue: '{"id": 2, "op": "code.source", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "toolStale"}}'.
+	session step; step.
+	loaded := ((connection sentObjects at: 2) at: 'result') at: 'epoch'.
+	self install: 'toolStale ^ 2' in: ToolSessionEditFixture.
+	connection queue: (self saveRequest: 3 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolStale ^ 3' category: 'checks' epoch: loaded).
+	session step.
+	reply := connection sentObjects at: 3.
+	self assert: #('epoch' 'tag' 'text') equals: (self keysOf: (reply at: 'error')).
+	self assert: 'stale' equals: ((reply at: 'error') at: 'tag').
+	self assert: ((reply at: 'error') at: 'epoch') isInteger.
+	self assert: 2 equals: ToolSessionEditFixture new toolStale.
+	connection queue: (self saveRequest: 4 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolStale ^ 3' category: 'checks' epoch: ((reply at: 'error') at: 'epoch')).
+	session step.
+	self assert: 'toolStale' equals: (((connection sentObjects at: 4) at: 'result') at: 'selector').
+	self assert: 3 equals: ToolSessionEditFixture new toolStale.
+	self install: 'toolStaleOther ^ 0' in: ToolSessionEditFixture.
+	connection queue: (self saveRequest: 5 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolStale ^ 4' category: 'checks' epoch: (((connection sentObjects at: 4) at: 'result') at: 'epoch')).
+	session step.
+	self assert: ((connection sentObjects at: 5) includesKey: 'result').
+	self assert: 4 equals: ToolSessionEditFixture new toolStale ]
+		ensure: [
+			self removeSelector: #toolStale from: ToolSessionEditFixture.
+			self removeSelector: #toolStaleOther from: ToolSessionEditFixture ]
+]
+
+{ #category : #tests }
+ToolSessionTest >> testRefusesAProtectedSelectorOfAValueClass [
+	"D.2, section 28.3, section 1.10: a save of = into a value class compiles but is refused before effect by behaviorInstallMethod — refused { reason, properties } with ProtectedSemanticsError and the selector — and the class stays without it, its values compared by the descriptor."
+	| reply error |
+	reply := self replyTo: (self saveRequest: 1 class: 'ToolSessionValueFixture' side: 'instance' source: '= other ^ true' category: 'comparing' epoch: nil).
+	error := reply at: 'error'.
+	self assert: #('properties' 'reason' 'tag' 'text') equals: (self keysOf: error).
+	self assert: 'refused' equals: (error at: 'tag').
+	self assert: 'ProtectedSemanticsError' equals: (error at: 'reason').
+	self assert: #('=') equals: (error at: 'properties').
+	self assert: ((error at: 'text') includesSubstring: 'ProtectedSemanticsError').
+	self deny: (ToolSessionValueFixture includesSelector: #=).
+	self assert: (ToolSessionValueFixture x: 1) = (ToolSessionValueFixture x: 1).
+	self deny: (ToolSessionValueFixture x: 1) = (ToolSessionValueFixture x: 2)
+]
+
+{ #category : #tests }
+ToolSessionTest >> testRefusesASaveInsideATransaction [
+	"Section 28.3: code modification is refused before effect inside a transaction (TransactionEffectError). No served path reaches a session's dispatch from inside one — an evaluation's transaction ends before the next message —, but asked so, the session answers refused with that reason for a save and for a removal, and nothing changes."
+	| session replies |
+	session := ToolSession on: connection.
+	connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolInTransaction ^ 1' category: nil epoch: nil).
+	connection queue: '{"id": 2, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "original"}}'.
+	Transaction atomic: [ session step; step ].
+	replies := connection sentObjects.
+	self assert: 2 equals: replies size.
+	self assert: 'refused' equals: (((replies at: 1) at: 'error') at: 'tag').
+	self assert: 'TransactionEffectError' equals: (((replies at: 1) at: 'error') at: 'reason').
+	self deny: (ToolSessionEditFixture includesSelector: #toolInTransaction).
+	self assert: 'refused' equals: (((replies at: 2) at: 'error') at: 'tag').
+	self assert: 'TransactionEffectError' equals: (((replies at: 2) at: 'error') at: 'reason').
+	self assert: #('original') equals: (((replies at: 2) at: 'error') at: 'properties').
+	self assert: (ToolSessionEditFixture includesSelector: #original)
+]
+
+{ #category : #tests }
+ToolSessionTest >> testRemovesAMethod [
+	"code.removeMethod { class, side, selector } → { epoch } (D.1, C.2): a class-side method goes through removeSelector:, the epoch advanced past the save's; notFound for a method the class does not define itself and for an unknown class, badRequest without a selector."
+	| var replies var saved var removed |
+	[ connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'class' source: 'toolRemoved ^ 1' category: 'checks' epoch: nil).
+	connection queue: '{"id": 2, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "class", "selector": "toolRemoved"}}'.
+	connection queue: '{"id": 3, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "class", "selector": "toolRemoved"}}'.
+	connection queue: '{"id": 4, "op": "code.removeMethod", "args": {"class": "NoSuchClassAnywhere", "side": "instance", "selector": "x"}}'.
+	connection queue: '{"id": 5, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "instance"}}'.
+	replies := self runSession.
+	self assert: 5 equals: replies size.
+	saved := (replies at: 1) at: 'result'.
+	self deny: (ToolSessionEditFixture class includesSelector: #toolRemoved).
+	removed := (replies at: 2) at: 'result'.
+	self assert: #('epoch') equals: (self keysOf: removed).
+	self assert: (removed at: 'epoch') > (saved at: 'epoch').
+	self assert: 'notFound' equals: (((replies at: 3) at: 'error') at: 'tag').
+	self assert: 'notFound' equals: (((replies at: 4) at: 'error') at: 'tag').
+	self assert: 'badRequest' equals: (((replies at: 5) at: 'error') at: 'tag') ]
+		ensure: [ self removeSelector: #toolRemoved from: ToolSessionEditFixture class ]
+]
+
+{ #category : #tests }
+ToolSessionTest >> testPushesCodeChangesToSubscribedSessions [
+	"code.subscribe and code.changed (ADR-021 C.7; ADR-014 section 5's first planned subscriber): a session that subscribed receives, between two polls, every SystemChange the notifier publishes as { kind, class, side, selector, epoch } — here another session's save of a class-side method (#methodAdded), its second save (#methodChanged) and its removal (#methodRemoved), with increasing epochs —; after code.unsubscribe nothing more arrives."
+	| var watcher var editor var events |
+	[ watcher := ToolSession on: connection.
+	connection queue: '{"id": 1, "op": "code.subscribe", "args": {}}'.
+	watcher step.
+	self assert: watcher isSubscribedToChanges.
+	self assert: watcher changeQueue notNil.
+	editor := ToolSession on: (RecordingConnection new
+		queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'class' source: 'toolAnnounced ^ 1' category: 'checks' epoch: nil);
+		queue: (self saveRequest: 2 class: 'ToolSessionEditFixture' side: 'class' source: 'toolAnnounced ^ 2' category: 'checks' epoch: nil);
+		queue: '{"id": 3, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "class", "selector": "toolAnnounced"}}';
+		yourself).
+	editor run.
+	SystemChangeNotifier flush.
+	self assert: watcher pump.
+	events := (connection sentObjects select: [ :each | each includesKey: 'event' ]) collect: [ :each | each at: 'data' ].
+	events := events select: [ :each | (each at: 'selector') = 'toolAnnounced' ].
+	self assert: #('methodAdded' 'methodChanged' 'methodRemoved') equals: (events collect: [ :each | each at: 'kind' ]) asArray.
+	self assert: #('class' 'epoch' 'kind' 'selector' 'side') equals: (self keysOf: events first).
+	self assert: (events allSatisfy: [ :each | (each at: 'class') = 'ToolSessionEditFixture' and: [ (each at: 'side') = 'class' ] ]).
+	self assert: ((events at: 1) at: 'epoch') < ((events at: 2) at: 'epoch').
+	self assert: ((events at: 2) at: 'epoch') < ((events at: 3) at: 'epoch').
+	self assert: (connection sentObjects allSatisfy: [ :each | (each includesKey: 'event') not or: [ (each at: 'event') = 'code.changed' ] ]).
+	connection queue: '{"id": 2, "op": "code.unsubscribe", "args": {}}'.
+	watcher step.
+	self deny: watcher isSubscribedToChanges.
+	self install: 'toolAnnounced ^ 3' in: ToolSessionEditFixture class.
+	SystemChangeNotifier flush.
+	self assert: watcher pump.
+	self assert: 3 equals: (connection sentObjects count: [ :each | (each includesKey: 'event') and: [ ((each at: 'data') at: 'selector') = 'toolAnnounced' ] ]) ]
+		ensure: [ self removeSelector: #toolAnnounced from: ToolSessionEditFixture class ]
+]
+
+{ #category : #tests }
+ToolSessionTest >> testExportsAClassAndAPackageAsTonel [
+	"code.export { name } → { tonel, files } (D.1): a class's file in the corpus's form — the comment, the header, every own method under its category, the class side first — read back by the Rust Tonel reader as the corpus file; notFound and badRequest. The one tiny fixture class keeps the render light under GC stress (rendering is allocation-heavy); crates/manytalk/tests/export.rs covers a large class, a package's { tonel, files } and a cross-package extension file headless, where no GC stress applies."
+	| result file text |
+	result := (self replyTo: '{"id": 1, "op": "code.export", "args": {"name": "ToolSessionEditFixture"}}') at: 'result'.
+	self assert: #('files' 'tonel') equals: (self keysOf: result).
+	self assert: 1 equals: (result at: 'files') size.
+	file := (result at: 'files') first.
+	self assert: 'Web-Tools/ToolSessionEditFixture.class.st' equals: (file at: 'path').
+	text := file at: 'tonel'.
+	self assert: text equals: (result at: 'tonel').
+	self assert: (text beginsWith: '"Fixture of ToolSessionTest').
+	self assert: (text includesSubstring: '"
+Class {
+	#name : #ToolSessionEditFixture,
+	#superclass : #IdentityObject,
+	#category : ''Web-Tools''
+}
+
+{ #category : #fixture }
+ToolSessionEditFixture class >> classOriginal [
+	^ #classOriginal
+]
+
+{ #category : #fixture }
+ToolSessionEditFixture >> original [
+	^ #original
+]
+').
+	self assert: 'notFound' equals: (((self replyTo: '{"id": 4, "op": "code.export", "args": {"name": "NoSuchClassAnywhere"}}') at: 'error') at: 'tag').
+	self assert: 'notFound' equals: (((self replyTo: '{"id": 5, "op": "code.export", "args": {"package": "Nope-Nothing"}}') at: 'error') at: 'tag').
+	self assert: 'badRequest' equals: (((self replyTo: '{"id": 6, "op": "code.export", "args": {}}') at: 'error') at: 'tag')
 ]

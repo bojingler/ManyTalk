@@ -1,15 +1,24 @@
-"""Tests for the pure parts of tools/browser_check.py's family leg (ADR-020 N.2; slice WS-E7.1, the
-window since M6's round 3): the doit it evaluates, the predicate it polls with, the assessment of
-one processes view under a window of 0 and under the default window, and the synthetic tree it
-renders. The browser itself is not started here."""
+"""Tests for the pure parts of tools/browser_check.py: the family leg (ADR-020 N.2; slice WS-E7.1,
+the window since M6's round 3) — the doit it evaluates, the predicate it polls with, the assessment
+of one processes view under a window of 0 and under the default window, and the synthetic tree it
+renders —, and the edit leg's method half (ADR-021 D.1, D.4, D.9; slice WS-E8.1) — the refresh
+logic of the browser on synthetic code.changed events, the marker it shows for a compile error, the
+sources it saves. The browser itself is not started here. Runs from the repository root as
+``python3 -m unittest tools/tests/test_browser_check.py`` and under
+``python3 -B -m unittest discover -s tools/tests`` (scripts/check.sh)."""
 
 from __future__ import annotations
 
 import copy
+import sys
 import unittest
+from pathlib import Path
 
-import helpers  # noqa: F401  (puts tools/ on sys.path)
-import browser_check as bc
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import helpers  # noqa: E402, F401  (puts tools/ on sys.path)
+import browser_check as bc  # noqa: E402
 
 OWNER, MEMBER, NEXT = "family 7", "member 7 2", "member 7 3"
 
@@ -153,6 +162,91 @@ class FamilyAheadAssessmentTest(unittest.TestCase):
                 self.assertFalse(checks[check])
         ok, checks = bc.assess_family(view_ahead(), OWNER, MEMBER, NEXT, LOCAL)
         self.assertFalse(checks["local_grant"], "the third member's grant is missing")
+
+
+SELECTION = {"package": "Web-Tools", "klass": "ToolSessionEditFixture", "side": "instance", "protocol": "fixture",
+             "selector": "original"}
+
+
+def event(kind, klass="ToolSessionEditFixture", side="instance", selector="original", epoch=41):
+    return {"kind": kind, "class": klass, "side": side, "selector": selector, "epoch": epoch}
+
+
+class EditRefreshPlanTest(unittest.TestCase):
+    """The browser's refresh logic on code.changed events (mt-browser.js's refreshPlan, mirrored by
+    browser_check.edit_refresh_plan; ADR-021 C.7): exactly what changed is refreshed."""
+
+    def test_a_method_change_of_another_method_refreshes_the_lists_only(self):
+        for kind in bc.METHOD_KINDS:
+            with self.subTest(kind=kind):
+                self.assertEqual(bc.edit_refresh_plan(SELECTION, event(kind, selector="other")),
+                                 {"lists": "protocols", "source": None})
+
+    def test_a_change_elsewhere_in_the_tree_is_ignored(self):
+        self.assertEqual(bc.edit_refresh_plan(SELECTION, event("methodAdded", klass="Integer")),
+                         {"lists": None, "source": None})
+        self.assertEqual(bc.edit_refresh_plan(SELECTION, event("methodChanged", side="class")),
+                         {"lists": None, "source": None})
+        self.assertEqual(bc.edit_refresh_plan(SELECTION, event("globalBound", selector=None, side=None)),
+                         {"lists": None, "source": None})
+
+    def test_the_shown_method_changed_elsewhere_reloads_or_marks(self):
+        self.assertEqual(bc.edit_refresh_plan(SELECTION, event("methodChanged")),
+                         {"lists": "protocols", "source": "reload"})
+        self.assertEqual(bc.edit_refresh_plan(SELECTION, event("methodChanged"), dirty=True),
+                         {"lists": "protocols", "source": "mark"})
+        self.assertEqual(bc.edit_refresh_plan(SELECTION, event("methodRemoved"), dirty=True),
+                         {"lists": "protocols", "source": "removed"})
+
+    def test_an_own_change_refreshes_the_lists_only(self):
+        self.assertEqual(bc.edit_refresh_plan(SELECTION, event("methodChanged"), own=True),
+                         {"lists": "protocols", "source": None})
+        self.assertEqual(bc.edit_refresh_plan(SELECTION, event("methodRemoved"), own=True, dirty=True),
+                         {"lists": "protocols", "source": None})
+
+    def test_without_a_shown_method_only_the_lists_refresh(self):
+        selection = dict(SELECTION, selector=None)
+        self.assertEqual(bc.edit_refresh_plan(selection, event("methodAdded", selector="fresh")),
+                         {"lists": "protocols", "source": None})
+
+    def test_class_and_package_changes_refresh_the_tree(self):
+        for kind in bc.CLASS_KINDS:
+            with self.subTest(kind=kind):
+                self.assertEqual(bc.edit_refresh_plan(SELECTION, event(kind, selector=None, side=None)),
+                                 {"lists": "packages", "source": None})
+        self.assertEqual(bc.edit_refresh_plan(SELECTION, event("classChanged", selector=None, side=None)),
+                         {"lists": None, "source": "class"})
+        self.assertEqual(bc.edit_refresh_plan(SELECTION, event("classChanged", klass="Integer", selector=None, side=None)),
+                         {"lists": None, "source": None})
+
+
+class CompileErrorMarkerTest(unittest.TestCase):
+    """The marker under the editor (mt-browser.js's compileErrorMarker): position, line, caret."""
+
+    def test_marks_the_column_on_its_line_with_the_tabs_kept(self):
+        source = bc.broken_method_source("7")
+        self.assertEqual(bc.compile_error_marker(source, 2, 4, "undeclared variable bar"),
+                         "line 2, column 4: undeclared variable bar\n\t^ bar baz\n\t  ^")
+
+    def test_marks_the_first_line_and_clamps_the_column(self):
+        self.assertEqual(bc.compile_error_marker("foo ^ 1", 1, 5, "expression expected"),
+                         "line 1, column 5: expression expected\nfoo ^ 1\n    ^")
+        self.assertEqual(bc.compile_error_marker("foo", 1, 99, "end of input"),
+                         "line 1, column 4: end of input\nfoo\n   ^")
+        self.assertEqual(bc.compile_error_marker("foo", 1, None, "x"), "line 1, column 1: x\nfoo\n^")
+
+    def test_without_a_usable_position_the_message_alone(self):
+        self.assertEqual(bc.compile_error_marker("foo", None, None, "cannot compile"), "compile error: cannot compile")
+        self.assertEqual(bc.compile_error_marker("foo", 3, 1, "late"), "compile error: late")
+
+
+class EditSourcesTest(unittest.TestCase):
+    def test_the_saved_method_names_its_run(self):
+        source = bc.edit_method_source("7")
+        self.assertTrue(source.startswith("browserCheck7\n\t"))
+        self.assertIn("^ 'checked 7'", source)
+        self.assertIn("^ 'changed 7'", bc.edit_method_source("7", "changed"))
+        self.assertEqual(bc.broken_method_source("7").split("\n")[1], "\t^ bar baz")
 
 
 class SyntheticFamilyTest(unittest.TestCase):

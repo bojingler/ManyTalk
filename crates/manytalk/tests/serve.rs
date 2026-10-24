@@ -1199,3 +1199,142 @@ fn a_forked_sleep_ends_in_real_time_while_the_listener_waits() {
     );
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
+
+/// The number after the first `"epoch":` of a reply.
+fn epoch_in(reply: &str) -> u64 {
+    reply
+        .split("\"epoch\":")
+        .nth(1)
+        .and_then(|rest| {
+            rest.chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse()
+                .ok()
+        })
+        .unwrap_or_else(|| panic!("no epoch in {reply}"))
+}
+
+/// The browser's editing half for methods over real sockets (ADR-021 D.1, C.2, C.7; slice
+/// WS-E8.1): a watcher subscribed to `code.changed`, a save round trip (the reply's shape, the
+/// `#methodAdded` event, the source re-read with its epoch), a `#methodChanged` from the watcher's
+/// own save, a stale save refused after that change and the deliberate overwrite with the epoch the
+/// refusal answers (its `#methodChanged`), and the removal with its `#methodRemoved`. The
+/// `compileFailed` reply, the `notFound` removal and the Tonel export are exercised over
+/// `RecordingConnection` in `ToolSessionTest`. WS-E8.1 first saw this test's replies end their
+/// connection with a 1002 close and suspected the string send path; the cause was
+/// `WebSocketFrame class >> readFrom:timeout:` reading a client frame whose 16-bit extended
+/// length is exactly 127 as a 64-bit one (fixed at the merge, 2026-10-24; the request sizes vary
+/// with the epochs' digits, which made it look intermittent).
+#[test]
+fn the_browser_saves_a_method_and_refuses_a_stale_save_over_the_websocket() {
+    let Some(image) = kernel("edit") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+    let mut editor = upgrade(port, &token);
+    let mut watcher = upgrade(port, &token);
+    send_text(
+        &mut watcher,
+        r#"{"id": 1, "op": "code.subscribe", "args": {}}"#,
+    );
+    assert!(read_text(&mut watcher).contains("\"result\":true"));
+
+    // The save: compiled in the class's scope, installed, announced to the watcher.
+    send_text(
+        &mut editor,
+        r#"{"id": 1, "op": "code.save", "args": {"class": "ToolSessionEditFixture", "side": "instance", "source": "servedSave\n\t^ #served", "category": "checks"}}"#,
+    );
+    let reply = read_text(&mut editor);
+    for field in [
+        "\"id\":1",
+        "\"selector\":\"servedSave\"",
+        "\"category\":\"checks\"",
+        "\"epoch\":",
+        "\"warnings\":[]",
+    ] {
+        assert!(reply.contains(field), "{field} missing in {reply}");
+    }
+    let event = read_text(&mut watcher);
+    for field in [
+        "\"event\":\"code.changed\"",
+        "\"kind\":\"methodAdded\"",
+        "\"class\":\"ToolSessionEditFixture\"",
+        "\"side\":\"instance\"",
+        "\"selector\":\"servedSave\"",
+        "\"epoch\":",
+    ] {
+        assert!(event.contains(field), "{field} missing in {event}");
+    }
+
+    // The source re-read, with the epoch the page sends back on its save.
+    send_text(
+        &mut editor,
+        r#"{"id": 2, "op": "code.source", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "servedSave"}}"#,
+    );
+    let reply = read_text(&mut editor);
+    assert!(
+        reply.contains("\"source\":\"servedSave\\n\\t^ #served\""),
+        "{reply}"
+    );
+    assert!(reply.contains("\"category\":\"checks\""), "{reply}");
+    let loaded = epoch_in(&reply);
+
+    // The watcher changes the method meanwhile (and sees its own change announced to it).
+    send_text(
+        &mut watcher,
+        r#"{"id": 2, "op": "code.save", "args": {"class": "ToolSessionEditFixture", "side": "instance", "source": "servedSave\n\t^ #changed", "category": "checks"}}"#,
+    );
+    assert!(read_text(&mut watcher).contains("\"id\":2"));
+    assert!(
+        read_text(&mut watcher).contains("\"kind\":\"methodChanged\""),
+        "the watcher's own change is announced to it"
+    );
+
+    // The editor's save with the epoch it loaded is stale; with the epoch the refusal answers it
+    // overwrites deliberately, and the watcher sees that change too.
+    send_text(
+        &mut editor,
+        &format!(
+            r#"{{"id": 3, "op": "code.save", "args": {{"class": "ToolSessionEditFixture", "side": "instance", "source": "servedSave\n\t^ #mine", "category": "checks", "epoch": {loaded}}}}}"#
+        ),
+    );
+    let reply = read_text(&mut editor);
+    assert!(reply.contains("\"tag\":\"stale\""), "{reply}");
+    let now = epoch_in(&reply);
+    assert!(now > loaded, "{reply}");
+    send_text(
+        &mut editor,
+        &format!(
+            r#"{{"id": 4, "op": "code.save", "args": {{"class": "ToolSessionEditFixture", "side": "instance", "source": "servedSave\n\t^ #mine", "category": "checks", "epoch": {now}}}}}"#
+        ),
+    );
+    let reply = read_text(&mut editor);
+    assert!(reply.contains("\"id\":4"), "{reply}");
+    assert!(reply.contains("\"selector\":\"servedSave\""), "{reply}");
+    assert!(
+        read_text(&mut watcher).contains("\"kind\":\"methodChanged\""),
+        "the overwrite is announced"
+    );
+
+    // The removal of the installed method, announced.
+    send_text(
+        &mut editor,
+        r#"{"id": 6, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "servedSave"}}"#,
+    );
+    let reply = read_text(&mut editor);
+    assert!(reply.contains("\"result\":{\"epoch\":"), "{reply}");
+    assert!(
+        read_text(&mut watcher).contains("\"kind\":\"methodRemoved\""),
+        "the removal is announced"
+    );
+
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "", "unexpected standard output: {rest}");
+    assert!(
+        !err.contains(&token),
+        "the token leaked to standard error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
