@@ -4062,7 +4062,10 @@ passes — the six forms tests of `CodeGeneratorTest` (12–51 s each), `testThe
 `ScopeAnalyserTest` legs (under 2 s), the five `ClassDefinitionReaderTest` legs (2–29 s),
 `MethodCompilerTest`'s three (1–20 s), `RecompilerTest`'s three (279 s, 230 s and 84 s — the
 first two walk the image for the boundary table), `CompilerTest` with `MethodCompilerTest` (13
-tests, 817 s) and the headers leg (458 s). **The browser checks** against a
+tests, 817 s) and the headers leg (458 s); after the merge, the tests C8.1's fixture and save
+touch pass again the same way — `ScopeAnalyserTest >> testTheFormsOfTheClassSideNames` (2 s),
+`MethodCompilerTest >> testTheBrowsersSaveCompilesInTheImage` (38 s), `RecompilerTest`'s three
+(335 s, 250 s and 87 s) and the headers leg (504 s). **The browser checks** against a
 throw-away server from this branch's release build on port 8797 (`MT_DEVTOOLS_PORT=9344`, stopped
 by its pid), on the merged tree: the default leg, `--edit` (its method half, every step, the save
 through `PackageManager`; before departure 10's fix the save step failed twice on the embedded page
