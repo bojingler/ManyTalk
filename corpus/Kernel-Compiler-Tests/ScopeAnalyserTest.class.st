@@ -4,8 +4,11 @@ side of a class (its instance variables root first, its class variables and its 
 their declaring classes, the globals of Smalltalk, the special names), the class side (the sixteen
 runtime slots of a class object before the class-side instance variables, the instance side's class
 variables), class-like receivers, what self is to BoundaryRules, the temporaries policy before and
-after WS-B7.1's package records, and the synthetic contexts the Rust fixtures need
-(scope.rs's class_context_names and global_scopes)."
+after WS-B7.1's package records, the synthetic contexts the Rust fixtures need (scope.rs's
+class_context_names and global_scopes), and since slice WS-B6.3 the forms of ADR-021 F.1: every
+class-side name's form read from its declaring class's declarations record (Class >>
+classSideDeclarations) over ClassSideFormsFixture, its child and a var fixture, and the forms of a
+synthetic context (addClassVariable:declaredBy:form:, declareSlot:form:, classSideFormOf:)."
 Class {
 	#name : #ScopeAnalyserTest,
 	#superclass : #TestCase,
@@ -32,7 +35,8 @@ ScopeAnalyserTest >> testInstanceSide [
 	self assert: default className equals: #CodeGeneratorFixtureBase.
 	self assert: (scope classVariables indexOf: registry) < (scope classVariables indexOf: default).
 	self assert: (scope classVariableNamed: #Missing) isNil.
-	self assert: (scope formOfClassVariable: #Registry) equals: #constant.
+	self assert: (scope formOfClassVariable: #Registry) equals: #var.
+	self assert: (scope formOfClassVariable: #Default) equals: #var.
 	self assert: (scope formOfClassVariable: #Missing) isNil.
 	self assert: (scope isGlobal: #Smalltalk).
 	self assert: (scope isGlobal: #CodeGeneratorFixture).
@@ -124,6 +128,65 @@ ScopeAnalyserTest >> testTemporariesPolicy [
 	self assert: (ScopeAnalyser temporariesPolicyOfPackage: #'No-Such-Package') equals: #immutable.
 	self assert: (ScopeAnalyser temporariesPolicyOf: Object) equals: #immutable.
 	self assert: (ScopeAnalyser temporariesPolicyOf: CodeGeneratorFixture class) equals: #immutable
+]
+
+{ #category : #tests }
+ScopeAnalyserTest >> testTheFormsOfTheClassSideNames [
+	"ADR-021 F.1 (slice WS-B6.3): every class-side name's form comes from its declaring class's
+	declarations record (Class >> classSideDeclarations), as live::class_context reads it — the
+	class variables' forms on both sides, the class-side instance variables declared local, dynamic
+	or once on the class side only, a subclass seeing its superclass's (ClassSideFormsFixtureChild
+	declares nothing)."
+	| scope meta child |
+	self assert: ClassSideFormsFixture classSideDeclarations equals: #(#(#Cache #local) #(#Count #local) #(#Current #dynamic) #(#tally #local)).
+	self assert: ClassSideFormsFixtureChild classSideDeclarations equals: #().
+	self assert: TestRunnerFixture classSideDeclarations equals: #(#(#Armed #var)).
+	self assert: Object classSideDeclarations isEmpty.
+	scope := ScopeAnalyser for: ClassSideFormsFixture.
+	self assert: (scope formOfClassVariable: #Cache) equals: #local.
+	self assert: (scope formOfClassVariable: #Count) equals: #local.
+	self assert: (scope formOfClassVariable: #Current) equals: #dynamic.
+	self assert: (scope formOfClassVariable: #Seen) equals: #constant.
+	self assert: (scope classSideFormOf: #Current) equals: #dynamic.
+	self assert: (scope classSideFormOf: #tally) isNil.
+	self assert: scope slotForms isEmpty.
+	meta := ScopeAnalyser for: ClassSideFormsFixture class.
+	self assert: (meta formOfClassVariable: #Cache) equals: #local.
+	self assert: (meta classSideFormOf: #tally) equals: #local.
+	self assert: (meta classSideFormOf: #'<superclass>') equals: #constant.
+	self assert: (meta classSideFormOf: #nothing) isNil.
+	child := ScopeAnalyser for: ClassSideFormsFixtureChild class.
+	self assert: (child formOfClassVariable: #Current) equals: #dynamic.
+	self assert: (child classSideFormOf: #tally) equals: #local.
+	self assert: ((ScopeAnalyser for: TestRunnerFixture) formOfClassVariable: #Armed) equals: #var.
+	self assert: (ScopeAnalyser formOf: #Armed in: #(#(#Armed #var))) equals: #var.
+	self assert: (ScopeAnalyser formOf: #Other in: #(#(#Armed #var))) equals: #constant.
+	self assert: (ScopeAnalyser formOf: #Odd in: #(#(#Odd #constant))) equals: #constant
+]
+
+{ #category : #tests }
+ScopeAnalyserTest >> testSyntheticContextsWithForms [
+	"scope.rs class_context_names with forms: a class variable's form as declared, a class-side
+	instance variable's slot form on the class side only, the class variable first for a name that
+	is both, every other name of the class side a constant."
+	| scope meta |
+	scope := ScopeAnalyser named: #Point instanceVariables: #(#x #y) classVariables: #(#Registry) meta: false.
+	self assert: (scope classSideFormOf: #Registry) equals: #constant.
+	self assert: (scope classSideFormOf: #x) isNil.
+	scope addClassVariable: #Cache declaredBy: #Point form: #local.
+	self assert: (scope formOfClassVariable: #Cache) equals: #local.
+	self assert: (scope classSideFormOf: #Cache) equals: #local.
+	self should: [ scope addClassVariable: #Odd declaredBy: #Point form: #odd ] raise: Error.
+	meta := ScopeAnalyser named: #Point instanceVariables: #(#tally #limit) classVariables: #() meta: true.
+	self assert: (meta classSideFormOf: #tally) equals: #constant.
+	meta declareSlot: #tally form: #dynamic.
+	self assert: (meta classSideFormOf: #tally) equals: #dynamic.
+	self assert: (meta classSideFormOf: #limit) equals: #constant.
+	self assert: (meta classSideFormOf: #other) isNil.
+	meta declareSlot: #tally form: #var.
+	self assert: (meta classSideFormOf: #tally) equals: #constant.
+	meta addClassVariable: #limit declaredBy: #Point form: #once.
+	self assert: (meta classSideFormOf: #limit) equals: #once
 ]
 
 { #category : #tests }
