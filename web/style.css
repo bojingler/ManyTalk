@@ -453,6 +453,150 @@ body {
   color: var(--mt-error);
 }
 
+.mt-browser-status[data-kind="result"] {
+  color: var(--mt-ok);
+}
+
+.mt-browser-status[data-kind="changed"] {
+  color: var(--mt-warn);
+}
+
+/* The editing half (ADR-021 D.1, D.4): a textarea for the method source with Save, Revert and the
+   protocol field, the compile error marked under it at its line, the warnings as the workspace
+   lists them; the tool bars of the list columns; the Tonel export in a read-only pane. */
+
+.mt-column-tools {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+/* The pane shows one of the read-only text, the editor and the export: the hidden attribute must
+   win over the display these rules set. */
+.mt-browser-text[hidden],
+.mt-browser-editor[hidden],
+.mt-browser-editbar[hidden],
+.mt-browser-marker[hidden],
+.mt-browser-warnings[hidden],
+.mt-browser-export[hidden],
+.mt-browser-export-files[hidden] {
+  display: none;
+}
+
+.mt-button-small {
+  padding: 1px 8px;
+  font-size: 12px;
+}
+
+.mt-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.mt-button:disabled:hover {
+  border-color: var(--mt-border);
+}
+
+.mt-browser-editor {
+  flex: 1;
+  width: 100%;
+  min-height: 16em;
+  margin: 0;
+  padding: 12px;
+  border: 0;
+  resize: vertical;
+  background: var(--mt-pane);
+  color: var(--mt-fg);
+  font: 13px/1.5 var(--mt-mono);
+  tab-size: 4;
+}
+
+.mt-browser-editor:focus-visible {
+  outline: 2px solid var(--mt-focus);
+  outline-offset: -2px;
+}
+
+.mt-browser-editbar {
+  border-top: 1px solid var(--mt-border);
+  border-bottom: 0;
+  align-items: center;
+}
+
+.mt-browser-protocol {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--mt-muted);
+}
+
+.mt-browser-protocol input {
+  min-width: 14em;
+  padding: 3px 8px;
+  border: 1px solid var(--mt-border);
+  border-radius: 4px;
+  background: var(--mt-bg);
+  color: var(--mt-fg);
+  font: 13px var(--mt-mono);
+}
+
+.mt-browser-heading[data-changed="elsewhere"]::after {
+  content: "  ·  changed elsewhere";
+  color: var(--mt-warn);
+}
+
+.mt-browser-marker {
+  margin: 0;
+  padding: 6px 12px;
+  border-top: 1px solid var(--mt-border);
+  background: color-mix(in srgb, var(--mt-error) 10%, transparent);
+  color: var(--mt-error);
+  font: 13px/1.5 var(--mt-mono);
+  white-space: pre;
+  overflow: auto;
+  tab-size: 4;
+}
+
+.mt-browser-warnings {
+  border-top: 1px solid var(--mt-border);
+}
+
+.mt-browser-export {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.mt-browser-export .mt-toolbar {
+  align-items: center;
+}
+
+.mt-browser-export-files {
+  max-width: 24em;
+  padding: 3px 6px;
+  border: 1px solid var(--mt-border);
+  border-radius: 4px;
+  background: var(--mt-bg);
+  color: var(--mt-fg);
+  font: 13px var(--mt-mono);
+}
+
+.mt-browser-export-text {
+  flex: 1;
+  width: 100%;
+  min-height: 16em;
+  margin: 0;
+  padding: 12px;
+  border: 0;
+  resize: vertical;
+  background: var(--mt-pane);
+  color: var(--mt-fg);
+  font: 13px/1.5 var(--mt-mono);
+  tab-size: 4;
+}
+
 /* Processes */
 
 .mt-check {

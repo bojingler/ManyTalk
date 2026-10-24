@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0 and WS-D7.1 built (2026-10-23), WS-H1.1, WS-B6.1 and WS-A11.1 built (2026-10-24) |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1 and WS-A11.1 (2026-10-24) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1340,6 +1340,23 @@ order and M7's stream ownership; the plan of every release document of H, with D
 and the CHANGELOG 0.1.0 section's structure (G.6), is ADR-021's "Implementation notes of slice
 H1.1" for WS-H1.2 to execute in round 2. Suite counts unchanged (1275 SUnit tests, 1230 passing,
 45 skipped, under each executor).
+
+Slice WS-E8.1 (2026-10-24), the browser's method editing (ADR-021 D.1, D.4, D.6, D.9): the `code.*`
+operations `code.save`, `code.removeMethod`, `code.export`, `code.subscribe` and `code.unsubscribe`
+with the `code.changed` event, built on M7.0's `compilerCompile` and the §28.3 code-modification
+path — a method compiled and installed, the optimistic staleness check by the code-modification
+epoch, the protected selectors and the inside-a-transaction refusals before effect, the Tonel export
+of a class or a package (read back by the Rust Tonel reader), and the change events of
+`SystemChangeNotifier` pushed to every subscribed tab so one tab's save refreshes another's lists;
+`<mt-browser>`'s editing UI (a textarea editor with Save, Revert, a Protocol field, the compile
+error marked at its line, New method…, Remove method… and Export as Tonel); `manytalk serve --open`
+(off by default). Class and package editing, the inspector and `--sources-dir` are round 2's
+(E8.2–E8.4). The direct install path is used until WS-C8.1's `PackageManager` merges (the seam is
+documented). 1368 SUnit tests (1323 passing, 45 skipped) under each executor — the base's 1359 plus
+8 `ToolSessionTest` and 1 `JsonTest` —; the slice met a pre-existing defect of the frame decoder — a
+client message of exactly 127 bytes ended its connection — which it took for a runtime defect; fixed
+at the merge (main 4293e1b), so the real-socket round trip runs (ADR-021's "Implementation notes of
+slice E8.1").
 
 Slice WS-A11.1 (2026-10-24), the runtime's primitives for class definition, the registration fix
 and the diagnostics (ADR-021 C.3, C.8, E.4 e, L.12, D.3, D.7, E.1, E.4 h): `Behavior primDefine:`

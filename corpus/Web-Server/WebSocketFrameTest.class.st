@@ -98,6 +98,22 @@ WebSocketFrameTest >> testSixteenBitLength [
 ]
 
 { #category : #tests }
+WebSocketFrameTest >> testSixteenBitLengthsAtTheBoundaries [
+	"Every payload size around the 7-bit and 16-bit boundaries round-trips, masked and unmasked. A
+	16-bit extended length of exactly 127 was once read as the marker of a 64-bit length, so a
+	client's 127-byte message ended its connection with a WebSocketError (found by WS-E8.1)."
+	#(125 126 127 128 255 256 65535) do: [ :count |
+		| payload plain masked |
+		payload := self bytesOfLength: count.
+		plain := self decode: (WebSocketFrame binary: payload) encode.
+		self assert: plain payload equals: payload.
+		masked := self decode: ((WebSocketFrame binary: payload) maskedWith: #[10 20 30 40]) encode.
+		self assert: masked payload equals: payload.
+		self assert: masked maskingKey equals: #[10 20 30 40] ].
+	self assert: ((WebSocketFrame binary: (self bytesOfLength: 127)) encode copyFrom: 1 to: 4) equals: #[130 126 0 127]
+]
+
+{ #category : #tests }
 WebSocketFrameTest >> testSixtyFourBitLength [
 	| payload encoded frame |
 	payload := self bytesOfLength: 65536.

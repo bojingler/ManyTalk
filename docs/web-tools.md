@@ -110,7 +110,7 @@ Restarting `serve` rotates the token; an old URL then answers `403`.
 
 | Tool | Element | File | WebSocket operations | Classification |
 |---|---|---|---|---|
-| Browser (view-only) | `<mt-browser>` | `web/mt-browser.js` | `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source` | logical reflection (§28.1), read-only: `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; nothing is compiled or installed |
+| Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 (WS-E8.1) the method half of the editing: `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; the method saves and removals through the §28.3 code-modification path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), the change events over `SystemChangeNotifier`, the Tonel export over reflection (nothing written to disk, D2) |
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J) |
 | Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in the connection's own task (§9), with the task's authority and allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line |
 | Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `diag.processes`, `diag.attempts`, `diag.actors`, `diag.waitChains`, `server.stop` | two kinds, labelled on the page: *lifecycle* — the session's own task name and priority, facts it holds authority for (§8.11.7); *diagnostics* — `RuntimeDiagnostics processes`, `attempts`, `ledgerCounts`, `actors` and `waitChains` (§31, §31.1): implementation observations, never lifecycle APIs; a transaction in progress is provisional state and appears only there (§4.16.7, ADR-019 N); `server.stop` is a control operation of the server (ADR-008) |
@@ -129,8 +129,23 @@ pragmas in the heading (`code.source`). Lists are keyboard operable (Tab to a li
 Home, End). Everything is loaded lazily on selection, a request error is shown in the pane
 with its tag, and the lists reload (keeping the selection where it still exists) whenever the
 connection (re)connects. Classes declared at run time (`ValueClass named:…`) belong to no
-package and appear under `(unpackaged)`. The browser does not edit: no compile, no save, no
-class definition change — that is the editing half planned for M7.
+package and appear under `(unpackaged)`.
+
+Since M7 (slice WS-E8.1, ADR-021 D.1, D.4) the source pane edits methods. Selecting a method
+shows its source in a `<textarea>` (monospace, Tab inserts a tab, Ctrl/Cmd-S saves, Ctrl/Cmd-D
+and Ctrl/Cmd-P evaluate the selection as the workspace does) with **Save**, **Revert** and a
+**Protocol** field; **New method…** in the selectors' tool bar opens a template for the selected
+class, side and protocol; **Remove method…** removes the selected method after a confirmation;
+**Export as Tonel** in the packages' and the classes' tool bars shows the Tonel text in a
+read-only pane with a Copy button. **Save** compiles through `code.save` and installs through the
+§28.3 path; a compile error is marked under the editor at its line and column, the stale check
+refuses a save of a method that changed since it was loaded (the marker says to Revert or save
+again with the answered epoch), a protected selector of a value class is refused, and the
+compiler's boundary-capture warnings are listed as the workspace lists them. The lists refresh
+on `code.changed` events, so another tab's save shows here, and a method shown while it changes
+elsewhere is reloaded or, with unsaved edits, marked "changed elsewhere". Class-header editing,
+the classifier, new classes and packages, and remove-class are the editing half's second slice
+(E8.2); the inspector is E8.3.
 
 Known limits of this first version, observed in a real browser session on 2026-10-17: the four
 lists are about ten rows tall, so long packages (`Kernel-Exceptions` has 25 classes) need
@@ -282,11 +297,16 @@ generically: a field the page does not know by name (one a later runtime appends
 session answers as `field<n>`) gets a column of its own under that name, so WS-A8's allocation
 leases and temporary footprints appear without a change of the page.
 
-Planned for milestone M7 (ADR-008): editing in `<mt-browser>` over the rest of `code.*`
-(method saves through the synchronised code-modification protocol, §28.3, class-header edits
-classified per §28.6.1), `<mt-inspector>`, the rest of `lifecycle.*` (actors as the logical
-lifecycle APIs expose them) and of `diag.*` (workers), and `<mt-debugger>`. The rule for
-every operation: anything an application could not observe through the logical APIs is a `diag.*`
+Planned for the rest of milestone M7 (ADR-008, ADR-021 D): the class and package editing of
+`<mt-browser>` (class-header edits classified per §28.6.1, the new-version workflow, new and
+removed classes and packages — `code.classify`, `code.defineClass`, `code.removeClass`,
+`code.definePackage`, `code.removePackage`; slice E8.2), the object inspector (`<mt-inspector>`,
+the `inspect.*` operations and `diag.owner`; E8.3), the collection diagnostics, the server's
+`server.cancelConnection`, the error-report viewer and `--sources-dir` (E8.4). The method half of
+the editing — `code.save`, `code.removeMethod`, `code.export`, `code.subscribe` and the
+`code.changed` event — landed in slice WS-E8.1 (above). `diag.workers`, `lifecycle.actors` and
+`lifecycle.closeActor` were cut from 0.1 to a 0.1.x release (D37, question 6). The rule for every
+operation: anything an application could not observe through the logical APIs is a `diag.*`
 operation and is shown as such.
 
 ## Protocol
@@ -598,9 +618,61 @@ causalLimit }` for an exception class with one; `definition` is a Tonel-style cl
 rendered for display (without `#type`, which the corpus cannot read); `code.protocols { class,
 side }` (`side` is `instance` or `class`) answers `[{ name, selectors }]` sorted with sorted
 selectors; `code.source { class, side, selector }` answers `{ source, category, primitive,
-pragmas }` with `source` `null` in an image built with `--no-sources`, `primitive` the
-`primitive:` name or `null`, and `pragmas` as `[{ selector, arguments }]` with the arguments as
-printStrings.
+pragmas, epoch }` with `source` `null` in an image built with `--no-sources`, `primitive` the
+`primitive:` name or `null`, `pragmas` as `[{ selector, arguments }]` with the arguments as
+printStrings, and `epoch` the code-modification epoch read at the load, which `code.save` takes
+back.
+
+The browser's method editing (`code.*`, since M7; slice WS-E8.1, ADR-021 D.1, C.2, C.7; §28.3):
+
+```json
+{ "id": 11, "op": "code.save", "args": { "class": "Integer", "side": "instance", "source": "double\n\t^ self + self", "category": "arithmetic", "epoch": 1240 } }
+{ "id": 11, "result": { "selector": "double", "category": "arithmetic", "epoch": 1241, "warnings": [] } }
+
+{ "id": 12, "op": "code.save", "args": { "class": "Integer", "side": "instance", "source": "double ^", "category": "arithmetic" } }
+{ "id": 12, "error": { "tag": "compileFailed", "line": 1, "column": 10, "text": "expression expected, found end of input" } }
+
+{ "id": 13, "op": "code.save", "args": { "class": "Integer", "side": "instance", "source": "double\n\t^ self * 2", "category": "arithmetic", "epoch": 1200 } }
+{ "id": 13, "error": { "tag": "stale", "epoch": 1241, "text": "the method changed in the image since its source was loaded: …" } }
+
+{ "id": 14, "op": "code.removeMethod", "args": { "class": "Integer", "side": "instance", "selector": "double" } }
+{ "id": 14, "result": { "epoch": 1242 } }
+
+{ "id": 15, "op": "code.subscribe", "args": {} }
+{ "id": 15, "result": true }
+{ "event": "code.changed", "data": { "kind": "methodRemoved", "class": "Integer", "side": "instance", "selector": "double", "epoch": 1242 } }
+
+{ "id": 16, "op": "code.export", "args": { "name": "Fraction" } }
+{ "id": 16, "result": { "tonel": "\"I am …\"\nClass {\n\t#name : #Fraction, …", "files": [ { "path": "Kernel-Numbers/Fraction.class.st", "tonel": "…" } ] } }
+```
+
+Shapes: `code.save { class, side, source, category?, epoch? }` compiles the source as a method of
+the class or metaclass (`Compiler compile:in:classified:`, M7.0's `compilerCompile`), checks the
+save against the method's current installation by `epoch` (the one `code.source` answered), installs
+it through `Behavior >> addSelector:withMethod:` — the primitive advances the code-modification
+epoch and the extension announces `#methodAdded` or `#methodChanged` — and answers `{ selector,
+category, epoch, warnings }` with the epoch read after the install (`warnings` is an Array of
+Strings, empty until a later compiler gives method saves boundary-capture warnings). Its error tags,
+each refusing before any effect: `compileFailed { line, column, text }` (the compiler's position and
+message; `line` and `column` `null` when the message carries no position), `stale { epoch }` (the
+method changed since the page loaded it; `epoch` is the code-modification epoch now, with which a
+second save overwrites deliberately), `refused { reason, properties }` (the refusing exception's
+class name and the selectors it concerns: `ProtectedSemanticsError` for `=`, `==`, `hash` or
+`identityHash` of a value class, §1.10; `TransactionEffectError` inside a transaction, §28.3), and
+`notFound` for an unknown class, `badRequest` for a missing or mistyped argument. `code.removeMethod
+{ class, side, selector }` answers `{ epoch }` after `Behavior >> removeSelector:`
+(`#methodRemoved`), `notFound` for a method the class does not define itself. `code.subscribe` and
+`code.unsubscribe` answer `true` and switch the `code.changed` events on and off: the session
+subscribes its own `SharedQueue` with `SystemChangeNotifier` (ADR-014 §5's first planned subscriber)
+and pushes each `SystemChange` it offers, between two polls, as `code.changed { kind, class, side,
+selector, epoch }` — the three method kinds, `#classDeclared` and `#globalBound` today, the class
+and package kinds once their slices publish them —, so every tab that subscribed sees another tab's
+save. `code.export { name }` or `{ package }` answers `{ tonel, files: [{ path, tonel }] }`: the
+Tonel text of one class in the corpus's file form (the comment, the header, every own method under
+its category, the class side first) or of every class of a package with its extension methods on
+other classes as `<Class>.extension.st`, `tonel` being the files joined by a blank line; the user
+pastes it into `corpus/` — the sources stay the truth (D2) —, and `unavailable` in an image built
+with `--no-sources`.
 
 Error tags: `badRequest` (not a JSON object, `op` not a string, `args` not an object, a missing
 or mistyped argument — the `id` is echoed when there was one, `null` otherwise),

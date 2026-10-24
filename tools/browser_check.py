@@ -8,6 +8,7 @@ DevTools protocol, with the Python standard library only.
     python3 tools/browser_check.py --actor-cycle 'http://127.0.0.1:8788/?token=...' build/actor-cycle.png
     python3 tools/browser_check.py --regions 'http://127.0.0.1:8788/?token=...' build/regions.png
     python3 tools/browser_check.py --attempts 'http://127.0.0.1:8788/?token=...' build/attempts.png
+    python3 tools/browser_check.py --edit 'http://127.0.0.1:8788/?token=...' build/edit.png
 
 Single tab (the default): loads the page, waits for the status element to report "connected",
 records which main-menu item is selected (the Browser opens first), switches to the Workspace
@@ -142,6 +143,23 @@ owner's doit answering 'committed 60' and the family gone. The synthetic family 
 (`attempts.families_rendering`: a family with a head and a candidate member, both complete and
 provisional, a nested family under a member, a re-executing member and one whose parent is not
 listed) checks the page's marks with stubbed answers.
+
+Edit (--edit; ADR-021 D.1, D.4, D.9, the editing half of the browser, its method half — slice
+WS-E8.1): opens two tabs on the fixture class ToolSessionEditFixture (package Web-Tools, protocol
+fixture). In the first, New method… puts the template in the editor (a <textarea>) with the
+protocol field on the selected protocol; a method that does not compile is saved and the compile
+error is marked under the editor at its line and column (compile_error_marker spells the marker the
+page shows), nothing installed; then a method of this run's own (edit_method_source) is saved with
+a real click on Save: the reply selects the saved selector in the refreshed list, the editor shows
+the source the image re-read through code.source with its epoch, and the second tab's selectors list
+gains the selector without a click — the code.changed event the save published (every tab that
+subscribed sees another tab's save). The second tab then saves a new body for the same method, and
+the first tab — showing it, unmodified — reloads it and marks it "changed elsewhere". Remove method…
+(the confirmation accepted) removes it, and both lists lose it. Last, Export as Tonel of the class
+shows its file in a read-only pane with a Copy button, and of the package every file of Web-Tools.
+`edit.ok` summarises the method half; `edit.complete` is false and names what is slice E8.2's: the
+class-header part of D.9's leg (the classifier's refusal, the new version, the two descriptor
+versions in inspect.object). The method is removed again: a throw-away server all the same.
 
 Chrome is expected at CHROME; the DevTools port is PORT (MT_DEVTOOLS_PORT, default 9333): the
 check refuses to start while something listens there already — another check's browser —, so that
@@ -293,11 +311,15 @@ def select_in_browser(cdp, list_name, value):
     wait_until(cdp, f"{item}.getAttribute('aria-selected') === 'true' && document.querySelector('mt-browser .mt-browser-status').dataset.kind !== 'busy'")
 
 def browser_pane(cdp):
+    """The source pane: the heading, the text (the editor's while a method is shown, since the
+    editing half of M7; the read-only pane's otherwise), its kind, the status and the list counts."""
     return json.loads(cdp.evaluate("""
       (() => { const b = document.querySelector('mt-browser');
+               const editor = b.querySelector('.mt-browser-editor');
+               const pre = b.querySelector('.mt-browser-text');
                return JSON.stringify({ heading: b.querySelector('.mt-browser-heading').textContent,
-                                       text: b.querySelector('.mt-browser-text').textContent,
-                                       kind: b.querySelector('.mt-browser-text').dataset.kind,
+                                       text: editor && !editor.hidden ? editor.value : pre.textContent,
+                                       kind: pre.dataset.kind,
                                        status: b.querySelector('.mt-browser-status').textContent,
                                        counts: [...b.querySelectorAll('.mt-list')].map(l => Number(l.dataset.count || 0)) }); })()
     """))
@@ -1854,6 +1876,264 @@ def attempts(page_url, shot_path):
         pass
     return summary
 
+# --edit (ADR-021 D.1, D.4, D.9; slice WS-E8.1: the method half) -------------------------------
+
+EDIT_PACKAGE, EDIT_CLASS, EDIT_PROTOCOL = "Web-Tools", "ToolSessionEditFixture", "fixture"
+METHOD_KINDS = ("methodAdded", "methodChanged", "methodRemoved")
+CLASS_KINDS = ("classDeclared", "classDefined", "classRemoved", "classVersioned", "packageDefined", "packageRemoved")
+
+def edit_method_source(suffix, body="checked"):
+    """The method the --edit leg saves into ToolSessionEditFixture: a selector of this run's own."""
+    return f"browserCheck{suffix}\n\t\"saved from the browser check\"\n\t^ '{body} {suffix}'"
+
+def broken_method_source(suffix):
+    """A method that does not compile: `bar` is undeclared on line 2, column 4 (a tab, the caret,
+    a space, then the name)."""
+    return f"browserBroken{suffix}\n\t^ bar baz"
+
+def compile_error_marker(source, line, column, text):
+    """The marker the page shows under the editor for a compileFailed error (mt-browser.js's
+    compileErrorMarker): the position and message, the offending line as written, and a caret under
+    its column with the line's own tabs copied, so that it aligns at any tab size; the message alone
+    without a usable position."""
+    lines = str(source or "").split("\n")
+    if not isinstance(line, int) or line < 1 or line > len(lines):
+        return f"compile error: {text}"
+    shown = lines[line - 1]
+    where = min(column, len(shown) + 1) if isinstance(column, int) and column >= 1 else 1
+    caret = "".join("\t" if c == "\t" else " " for c in shown[:where - 1]) + "^"
+    return f"line {line}, column {where}: {text}\n{shown}\n{caret}"
+
+def edit_refresh_plan(selection, event, own=False, dirty=False):
+    """What a code.changed event asks the browser to refresh, given its selection (mt-browser.js's
+    refreshPlan; ADR-021 C.7): `lists` is 'protocols' (the shown class and side) for a method change
+    there, 'packages' (the whole tree) for a class or package change, None otherwise; `source` is
+    'reload' when the shown method changed under an unmodified editor, 'mark' when the editor holds
+    unsaved text, 'removed' when the shown method was removed, 'class' when the shown class's header
+    changed, None otherwise. A change the tab made itself (`own`) refreshes the lists only."""
+    kind = str(event.get("kind", ""))
+    if kind in METHOD_KINDS:
+        if event.get("class") != selection.get("klass") or event.get("side") != selection.get("side"):
+            return {"lists": None, "source": None}
+        shown = selection.get("selector") is not None and selection.get("selector") == event.get("selector")
+        if not shown or own:
+            return {"lists": "protocols", "source": None}
+        if kind == "methodRemoved":
+            return {"lists": "protocols", "source": "removed"}
+        return {"lists": "protocols", "source": "mark" if dirty else "reload"}
+    if kind in CLASS_KINDS:
+        return {"lists": "packages", "source": None}
+    if kind == "classChanged":
+        return {"lists": None, "source": "class" if event.get("class") == selection.get("klass") else None}
+    return {"lists": None, "source": None}
+
+def editor_state(cdp):
+    """The browser's editor and lists as the page shows them."""
+    return json.loads(cdp.evaluate("""
+      (() => { const b = document.querySelector('mt-browser');
+               const shown = (selector) => { const el = b.querySelector(selector); return el && !el.hidden ? el.textContent : null; };
+               const values = (list) => [...b.querySelectorAll('.mt-list[data-list="' + list + '"] .mt-list-item')].map((li) => li.dataset.value);
+               const editor = b.querySelector('.mt-browser-editor');
+               const heading = b.querySelector('.mt-browser-heading');
+               return JSON.stringify({ selection: b.selection, editing: b.editing, dirty: b.isDirty,
+                                       editorShown: !editor.hidden, source: editor.value,
+                                       protocol: b.querySelector('.mt-browser-protocol input').value,
+                                       heading: heading.textContent, changed: heading.dataset.changed ?? null,
+                                       marker: shown('.mt-browser-marker'),
+                                       status: b.querySelector('.mt-browser-status').textContent,
+                                       statusKind: b.querySelector('.mt-browser-status').dataset.kind,
+                                       protocols: values('protocols'), selectors: values('selectors'),
+                                       exportShown: !b.querySelector('.mt-browser-export').hidden,
+                                       exportFiles: [...b.querySelectorAll('.mt-browser-export-files option')].map((o) => o.textContent),
+                                       exportText: b.querySelector('.mt-browser-export-text').value }); })()
+    """))
+
+def browser_button(label, column=None):
+    """The mt-browser button labelled `label` (in the list column `column` when given), as a
+    JavaScript expression."""
+    scope = f"document.querySelector('mt-browser .mt-browser-column[data-list=\"{column}\"]')" if column else "document.querySelector('mt-browser')"
+    return f"[...{scope}.querySelectorAll('button')].find((b) => b.textContent === {json.dumps(label)})"
+
+def browser_idle(cdp, extra="true", seconds=10.0):
+    """Waits until the browser's status is not busy (and `extra` holds)."""
+    return wait_until(cdp, f"document.querySelector('mt-browser .mt-browser-status').dataset.kind !== 'busy' && ({extra})", seconds)
+
+def open_browser_on(cdp, package, klass, protocol=None):
+    """Opens the Browser view (a real click on the menu item) and selects a package, a class and a
+    protocol through clicks on the list items."""
+    click_element(cdp, "document.querySelector('.mt-menu [data-view=\"browser\"]')")
+    wait_until(cdp, "!document.getElementById('view-browser').hidden")
+    select_in_browser(cdp, "packages", package)
+    select_in_browser(cdp, "classes", klass)
+    if protocol is not None:
+        select_in_browser(cdp, "protocols", protocol)
+
+def set_editor(cdp, text):
+    """Puts `text` into the browser's editor, as typing would."""
+    cdp.evaluate("""
+      (() => { const ta = document.querySelector('mt-browser .mt-browser-editor'); ta.value = %s; ta.focus(); return 'set'; })()
+    """ % json.dumps(text))
+
+def method_source_of(cdp, klass, selector):
+    """code.source of a method, asked through the page's client; the error's tag when it fails."""
+    return json.loads(cdp.evaluate("""
+      (async () => { const { client } = await import('/web/app.js');
+                     try { return JSON.stringify(await client.request('code.source', { class: %s, side: 'instance', selector: %s })); }
+                     catch (error) { return JSON.stringify({ error: error.tag }); } })()
+    """ % (json.dumps(klass), json.dumps(selector)), await_promise=True))
+
+def save_through_client(cdp, klass, source, category):
+    """code.save through the page's client (another tab's save, as far as the first tab can tell)."""
+    return json.loads(cdp.evaluate("""
+      (async () => { const { client } = await import('/web/app.js');
+                     try { return JSON.stringify(await client.request('code.save', { class: %s, side: 'instance', source: %s, category: %s })); }
+                     catch (error) { return JSON.stringify({ error: error.tag, text: error.message }); } })()
+    """ % (json.dumps(klass), json.dumps(source), json.dumps(category)), await_promise=True))
+
+def has_selector(selector):
+    """A JavaScript expression: whether the selectors list holds `selector`."""
+    return f"[...document.querySelectorAll('mt-browser .mt-list[data-list=\"selectors\"] .mt-list-item')].some((li) => li.dataset.value === {json.dumps(selector)})"
+
+def edit(page_url, shot_path):
+    """--edit (ADR-021 D.9, the method half): save a method from the browser, see the code.changed
+    event refresh the method list in both tabs, re-read the source through code.source, remove the
+    method; the compile error's marker, a change elsewhere, the Tonel export."""
+    summary = {"edit": {}}
+    result = summary["edit"]
+    first = open_tab(page_url)
+    result["first_state"] = wait_connected(first)
+    second = open_tab(page_url)
+    result["second_state"] = wait_connected(second)
+    suffix = str(int(time.time()))
+    selector, broken = f"browserCheck{suffix}", f"browserBroken{suffix}"
+    stem, ext = os.path.splitext(shot_path)
+    export_shot = f"{stem}-export{ext or '.png'}"
+    result["selector"] = selector
+    try:
+        # 1. both tabs on the fixture class and its protocol; the second subscribed as every tab is
+        open_browser_on(first, EDIT_PACKAGE, EDIT_CLASS, EDIT_PROTOCOL)
+        open_browser_on(second, EDIT_PACKAGE, EDIT_CLASS, EDIT_PROTOCOL)
+        before = editor_state(second)
+        result["before"] = {"selectors": before["selectors"], "ok": "original" in before["selectors"] and selector not in before["selectors"]}
+
+        # 2. New method…: the template in the editor, the protocol field on the selected protocol
+        click_element(first, browser_button("New method…", "selectors"))
+        wait_until(first, "document.querySelector('mt-browser').editing !== null && !document.querySelector('mt-browser .mt-browser-editor').hidden")
+        state = editor_state(first)
+        result["template"] = {"heading": state["heading"], "source": state["source"], "protocol": state["protocol"],
+                              "ok": "(new method)" in state["heading"] and state["source"].startswith("selector")
+                                    and state["protocol"] == EDIT_PROTOCOL and state["editing"]["selector"] is None}
+
+        # 3. a method that does not compile: the marker at its line, nothing installed
+        set_editor(first, broken_method_source(suffix))
+        click_element(first, browser_button("Save"))
+        wait_until(first, "!document.querySelector('mt-browser .mt-browser-marker').hidden", 10.0)
+        state = editor_state(first)
+        expected = compile_error_marker(broken_method_source(suffix), 2, 4, "undeclared variable bar")
+        not_installed = method_source_of(first, EDIT_CLASS, broken)
+        result["compile_error"] = {"marker": state["marker"], "expected": expected, "status": state["status"],
+                                   "ok": state["marker"] == expected and state["statusKind"] == "error"
+                                         and "compileFailed" in state["status"] and not_installed.get("error") == "notFound"}
+
+        # 4. the save: the reply selects the saved method in the refreshed list, the editor shows the
+        #    source the image answers, with its epoch
+        set_editor(first, edit_method_source(suffix))
+        click_element(first, browser_button("Save"))
+        browser_idle(first, f"document.querySelector('mt-browser').selection.selector === {json.dumps(selector)}", 15.0)
+        state = editor_state(first)
+        source = method_source_of(first, EDIT_CLASS, selector)
+        result["save"] = {"status": state["status"], "selectors": state["selectors"], "selection": state["selection"],
+                          "source": source, "editing": state["editing"],
+                          "ok": state["status"].startswith("Saved") and selector in state["selectors"]
+                                and state["selection"]["selector"] == selector and state["selection"]["protocol"] == EDIT_PROTOCOL
+                                and source.get("source") == edit_method_source(suffix) and source.get("category") == EDIT_PROTOCOL
+                                and isinstance(source.get("epoch"), int) and state["source"] == edit_method_source(suffix)
+                                and state["editing"]["epoch"] == source.get("epoch") and not state["dirty"]}
+        screenshot(first, shot_path)
+
+        # 5. the other tab's list refreshed by the code.changed event, without a click
+        seen = wait_until(second, has_selector(selector), 10.0)
+        state2 = editor_state(second)
+        result["other_tab"] = {"refreshed": bool(seen), "selectors": state2["selectors"],
+                               "ok": bool(seen) and state2["selection"]["protocol"] == EDIT_PROTOCOL}
+
+        # 6. a change elsewhere: the second tab saves a new body while the first shows the method
+        #    unmodified; the first reloads it and marks it changed elsewhere
+        changed = save_through_client(second, EDIT_CLASS, edit_method_source(suffix, "changed"), EDIT_PROTOCOL)
+        marked = wait_until(first, "document.querySelector('mt-browser .mt-browser-heading').dataset.changed === 'elsewhere'", 10.0)
+        browser_idle(first)
+        state = editor_state(first)
+        result["changed_elsewhere"] = {"reply": changed, "status": state["status"], "source": state["source"], "marked": bool(marked),
+                                       "ok": bool(marked) and changed.get("selector") == selector and state["source"] == edit_method_source(suffix, "changed")
+                                             and "reloaded" in state["status"] and state["statusKind"] == "changed"
+                                             and state["editing"]["epoch"] == changed.get("epoch")}
+
+        # 7. Remove method… (the confirmation accepted): both lists lose it, the pane shows the class
+        first.evaluate("window.confirm = () => true; 'confirmations accepted'")
+        click_element(first, browser_button("Remove method…", "selectors"))
+        browser_idle(first, f"!({has_selector(selector)})", 10.0)
+        gone = wait_until(second, f"!({has_selector(selector)})", 10.0)
+        state = editor_state(first)
+        removed = method_source_of(first, EDIT_CLASS, selector)
+        result["remove"] = {"status": state["status"], "selectors": state["selectors"], "other_tab_gone": bool(gone),
+                            "ok": state["status"].startswith("Removed") and selector not in state["selectors"] and bool(gone)
+                                  and not state["editorShown"] and removed.get("error") == "notFound"
+                                  and state["selection"]["protocol"] == EDIT_PROTOCOL and state["selection"]["selector"] is None}
+
+        # 8. Export as Tonel: the class's file in the read-only pane, then every file of the package
+        click_element(first, browser_button("Export as Tonel", "classes"))
+        browser_idle(first, "!document.querySelector('mt-browser .mt-browser-export').hidden", 15.0)
+        state = editor_state(first)
+        result["export_class"] = {"heading": state["heading"], "files": state["exportFiles"], "text_head": state["exportText"][:80],
+                                  "ok": state["exportShown"] and state["heading"].startswith(f"Tonel of {EDIT_CLASS}")
+                                        and f"{EDIT_CLASS} >> original [" in state["exportText"] and selector not in state["exportText"]
+                                        and state["exportText"].startswith('"Fixture of ToolSessionTest')}
+        screenshot(first, export_shot)
+        result["export_screenshot"] = export_shot
+        click_element(first, browser_button("Export as Tonel", "packages"))
+        browser_idle(first, "document.querySelector('mt-browser .mt-browser-export').dataset.files > 1", 30.0)
+        state = editor_state(first)
+        result["export_package"] = {"heading": state["heading"], "files": state["exportFiles"],
+                                    "ok": state["exportShown"] and f"{EDIT_PACKAGE}/ToolSession.class.st" in state["exportFiles"]
+                                          and f"{EDIT_PACKAGE}/{EDIT_CLASS}.class.st" in state["exportFiles"]
+                                          and state["exportFiles"] == sorted(state["exportFiles"])}
+        click_element(first, browser_button("Close"))
+        wait_until(first, "document.querySelector('mt-browser .mt-browser-export').hidden")
+        result["closed"] = not editor_state(first)["exportShown"]
+        result["ok"] = bool(result["before"]["ok"] and result["template"]["ok"] and result["compile_error"]["ok"]
+                            and result["save"]["ok"] and result["other_tab"]["ok"] and result["changed_elsewhere"]["ok"]
+                            and result["remove"]["ok"] and result["export_class"]["ok"] and result["export_package"]["ok"]
+                            and result["closed"])
+    except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+        result["error"] = str(e)
+        result["ok"] = False
+        try:
+            screenshot(first, shot_path)
+        except Exception:
+            pass
+    finally:
+        # the method is removed whatever happened (a throw-away server all the same)
+        try:
+            first.evaluate("""
+              (async () => { const { client } = await import('/web/app.js');
+                             try { await client.request('code.removeMethod', { class: %s, side: 'instance', selector: %s }); } catch (error) {}
+                             return 'cleaned'; })()
+            """ % (json.dumps(EDIT_CLASS), json.dumps(selector)), await_promise=True)
+        except Exception:
+            pass
+    result["complete"] = False
+    result["note"] = ("the method half of D.9's --edit leg; the class-header part — the classifier's refusal, "
+                      "the new version, the two descriptor versions in inspect.object — is slice E8.2's")
+    first.drain(0.5)
+    second.drain(0.5)
+    summary["screenshot"] = shot_path
+    summary["browser_problems"] = problems_of(first) + problems_of(second)
+    try:
+        second.call("Browser.close")
+    except Exception:
+        pass
+    return summary
+
 def devtools_port_in_use():
     """Whether something listens on the DevTools port already (another check's browser)."""
     try:
@@ -1863,7 +2143,7 @@ def devtools_port_in_use():
         return False
 
 def main():
-    flags = {"--two-tabs", "--actor-cycle", "--regions", "--attempts"}
+    flags = {"--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit"}
     args = [a for a in sys.argv[1:] if a not in flags]
     if "--two-tabs" in sys.argv[1:]:
         mode = two_tabs
@@ -1873,6 +2153,8 @@ def main():
         mode = regions
     elif "--attempts" in sys.argv[1:]:
         mode = attempts
+    elif "--edit" in sys.argv[1:]:
+        mode = edit
     else:
         mode = single_tab
     page_url, shot_path = args[0], args[1]
