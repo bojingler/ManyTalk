@@ -3640,7 +3640,9 @@ main 9826a9f (slice B6.2 merged on top of B7.1, E8.1 and the earlier slices)@@ME
   method.
 - *C8.2 (the classifier)*: `Class >> classSideDeclarations` answers a class's forms and
   `ClassDefinition >> classSideForms` a header's, in the same shape; the headers leg is the proof that
-  a class's own header reads back equal on the attributes B.4 names.
+  a class's own header reads back equal on the attributes B.4 names. The rules are not among them:
+  the classifier should read `local N` and `local N := nil` (and `dynamic N`, `dynamic N := nil`) as
+  the same declaration, since both bind `default: nil` and the browser shows the first.
 - *A11.1 (`classDefine`)*: a run-time class's record and generated `initializeDeclaredBindings` are
   read by the same paths (`classSideDeclarations`, the fixpoint's recompile of the generated
   method), so `classDefine`'s text must stay B7.1's character for character, as B7.1's notes ask.
