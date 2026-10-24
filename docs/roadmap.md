@@ -1373,8 +1373,8 @@ through the primitive, 1.7 ms at the tables, where the base took @@BASE10000@@; 
 members); `methodDictionary` and `subclasses` read one published version (L.12), proved by a
 writer-against-readers test under both executors; `objectId`, `ownerOf:`, `collections` and
 `tagBudget` serve the inspector and the baseline, and the lease records name their region (D.7).
-1381 SUnit tests (1337 passing, 44 skipped) under each executor — main's 1359 plus the 22 new
-tests and the one skip turned passing —, all 1381 passing in the fault-injection build; `ClassDefinitionTest`, `BehaviorSnapshotTest` and `InspectorPrimitivesTest`
+1391 SUnit tests (1347 passing, 44 skipped) under each executor — main's 1369 plus the 22 new
+tests and the one skip turned passing —, all 1391 passing in the fault-injection build; `ClassDefinitionTest`, `BehaviorSnapshotTest` and `InspectorPrimitivesTest`
 over parallel seeds 1..100; `Kernel-Tests` under GC stress 17 in a debug build under both
 executors; the interleaving packages over reference seeds 1..100 unchanged; `family_costs --only
 scaling` within noise (ADR-021 "Implementation notes of slice A11.1"). Next: WS-C8.2 builds

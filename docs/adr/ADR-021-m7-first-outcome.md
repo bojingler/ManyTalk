@@ -2977,7 +2977,8 @@ half, all steps) and `--attempts` twice, its family check included.
 ## Implementation notes of slice A11.1 (WS-A11, round 1, 2026-10-24)
 
 Slice WS-A11.1 (K "WS-A11"; C.3, C.8, E.4 (e), L.12, D.3, D.7, E.1, E.4 (h)) on main 86f2c41, with
-main 270a85f (slice C8.0) and 66cce20 (slice D7.1) merged before its final verification. What
+main 270a85f (slice C8.0), 66cce20 (slice D7.1), 6b60462 (slices H1.1 and B6.1) and 6ab4dfa (slice
+E8.1 and the frame decoder's fix) merged before its final verification. What
 landed, and where:
 
 - **The registration fix (E.4 e), `mt-authority`.** `AuthorityTables` keeps a sorted index of each
@@ -3158,14 +3159,14 @@ code:**
     9 s without them, measures the registrations and not the collector; an absolute bound fit for
     a release build fails there, which the first GC-stress run showed.
 
-**Verification** (on the tree merged with main 6b60462 — 86f2c41's base plus the slices C8.0,
-D7.1, H1.1 and B6.1 —, the slice's own release binaries, the measurements on a quiet machine under
-the measuring lock). `scripts/check.sh` green (@@CHECK@@). **1 381 SUnit tests, 1 337 passing and 44 skipped, under
-each executor** (@@SUITETIME@@) — main 6b60462's 1 359 (1 314, 45) plus exactly the 22 tests above
-(14, 2, 4 and 2) and `ObjectBranchesTest`'s second leg turned from skipped to passing —; the
-fault-injection build passes all 1 381 under each executor; before the merge of H1.1 and B6.1 the
-same held over 1 306 (1 262, 44, before the concurrent-bind test) against 66cce20's 1 285 (1 240,
-45). `ClassDefinitionTest`, `BehaviorSnapshotTest` and `InspectorPrimitivesTest` over parallel
+**Verification** (on the tree merged with main 6ab4dfa — 86f2c41's base plus the slices C8.0,
+D7.1, H1.1, B6.1 and E8.1 —, the slice's own release binaries, the measurements on a quiet machine
+under the measuring lock). `scripts/check.sh` green (@@CHECK@@). **1 391 SUnit tests, 1 347 passing
+and 44 skipped, under each executor** (@@SUITETIME@@) — main 6ab4dfa's 1 369 (1 324, 45) plus
+exactly the 22 tests above (14, 2, 4 and 2) and `ObjectBranchesTest`'s second leg turned from
+skipped to passing —; the fault-injection build passes all 1 391 under each executor. At each
+earlier merge the same held: 1 381 (1 337, 44) over 6b60462's 1 359 (1 314, 45), 1 306 (1 262, 44,
+before the concurrent-bind test) over 66cce20's 1 285 (1 240, 45). `ClassDefinitionTest`, `BehaviorSnapshotTest` and `InspectorPrimitivesTest` over parallel
 seeds 1..100: 19 tests, every seed passing (646 s on a busy machine); the new tests over reference
 and parallel seeds 1..20 alike. `Kernel-Tests` under `MANYTALK_GC_STRESS=17` in a debug build:
 @@GC@@. The interleaving packages of the stage-6 gate over reference seeds 1..100 under both
