@@ -19,11 +19,21 @@ temporaries policy of a class is its package's #temporaries (ADR-012 §6): #immu
 Smalltalk packages only when WS-B7.1's records exist (temporariesPolicyOfPackage:); the corpus has
 no #classic package. receiverKind answers what self is for BoundaryRules (ReceiverKind::of_chain):
 #shareable for a class side, a value or a class, #owned below IdentityObject, #unknown for a root.
+primitiveEffectOf: answers the primitive table's effect category of a named primitive
+(GlobalScope::primitive_effect: PrimitiveModel registeredEffectOf:, the registry of the running VM).
+
+named:instanceVariables:classVariables:meta: builds a class context no Behavior of the image backs —
+the mirror of ClassContext::new with a GlobalNames or PermissiveGlobals scope, for the tests that
+reproduce the Rust compiler's own fixtures (the golden methods, the manifest and boundary cases):
+the instance variables exactly as given, the class variables declared by the class itself
+(addClassVariable:declaredBy: adds a superclass's), the globals of Smalltalk unless globals:
+names them or bePermissive makes every capitalised name one, no primitive known until
+declarePrimitive:effect:, and the receiver kind given by receiverKind: (#unknown by default).
 Pure reads of protected metadata (ADR-009 P8)."
 Class {
 	#name : #ScopeAnalyser,
 	#superclass : #IdentityObject,
-	#instVars : [ 'behavior', 'className', 'isMeta', 'instanceVariables', 'classVariables' ],
+	#instVars : [ 'behavior', 'className', 'isMeta', 'instanceVariables', 'classVariables', 'globals', 'primitives', 'declaredReceiverKind' ],
 	#category : 'Kernel-Compiler'
 }
 
@@ -31,6 +41,14 @@ Class {
 ScopeAnalyser class >> for: aBehavior [
 	"The class context of a class or metaclass object."
 	^ self new setBehavior: aBehavior
+]
+
+{ #category : #'instance creation' }
+ScopeAnalyser class >> named: aClassName instanceVariables: instanceVariableNames classVariables: classVariableNames meta: aBoolean [
+	"A class context no Behavior backs (ClassContext::new): the instance variables exactly as
+	given — no runtime slots are added for a class side —, the class variables declared by the
+	class itself, Smalltalk's globals, no primitive known."
+	^ self new setName: aClassName instanceVariables: instanceVariableNames classVariables: classVariableNames meta: aBoolean
 ]
 
 { #category : #constants }
@@ -88,6 +106,50 @@ ScopeAnalyser >> setBehavior: aBehavior [
 		each classVariableNames do: [ :name |
 			classVariables add: (BindingReference classVariable: name asSymbol of: each name asSymbol) ] ].
 	classVariables := classVariables asArray
+]
+
+{ #category : #initialization }
+ScopeAnalyser >> setName: aClassName instanceVariables: instanceVariableNames classVariables: classVariableNames meta: aBoolean [
+	behavior := nil.
+	isMeta := aBoolean.
+	className := aClassName asSymbol.
+	instanceVariables := (instanceVariableNames asArray collect: [ :each | each asSymbol ]) asReadOnlyCopy.
+	classVariables := (classVariableNames asArray collect: [ :each | BindingReference classVariable: each asSymbol of: className ]) asReadOnlyCopy.
+	primitives := Dictionary new.
+	declaredReceiverKind := #unknown
+]
+
+{ #category : #'synthetic contexts' }
+ScopeAnalyser >> addClassVariable: aSymbol declaredBy: aClassName [
+	"Another visible class variable, declared by a superclass (ClassContext's class_variables
+	pushed with a declaring_class); the class's own come first."
+	classVariables := (classVariables copyWith: (BindingReference classVariable: aSymbol asSymbol of: aClassName asSymbol)) asReadOnlyCopy
+]
+
+{ #category : #'synthetic contexts' }
+ScopeAnalyser >> globals: aCollection [
+	"Resolve globals among these names only (GlobalNames), not among Smalltalk's."
+	globals := (aCollection asArray collect: [ :each | each asSymbol ]) asReadOnlyCopy
+]
+
+{ #category : #'synthetic contexts' }
+ScopeAnalyser >> bePermissive [
+	"Every capitalised name is a global (PermissiveGlobals)."
+	globals := #permissive
+]
+
+{ #category : #'synthetic contexts' }
+ScopeAnalyser >> declarePrimitive: aSymbol effect: anEffect [
+	"Record a primitive's effect category (GlobalNames::declare_primitive); a context built from a
+	Behavior answers the VM's registry instead."
+	primitives isNil ifTrue: [ ^ self error: 'a context built from a Behavior knows the primitive table' ].
+	primitives at: aSymbol asSymbol put: anEffect
+]
+
+{ #category : #'synthetic contexts' }
+ScopeAnalyser >> receiverKind: aKind [
+	"What self is in a method of a context no Behavior backs: #owned, #shareable or #unknown."
+	declaredReceiverKind := aKind
 ]
 
 { #category : #accessing }
@@ -153,8 +215,20 @@ ScopeAnalyser >> formOfClassVariable: aSymbol [
 
 { #category : #testing }
 ScopeAnalyser >> isGlobal: aSymbol [
-	"Whether aSymbol names a global binding (GlobalScope::is_global)."
-	^ Smalltalk includesKey: aSymbol
+	"Whether aSymbol names a global binding (GlobalScope::is_global): one of Smalltalk's, or of
+	the names a synthetic context was given, or any capitalised name for a permissive one."
+	globals isNil ifTrue: [ ^ Smalltalk includesKey: aSymbol ].
+	globals == #permissive ifTrue: [ ^ aSymbol isEmpty not and: [ aSymbol first isUppercase ] ].
+	^ globals includes: aSymbol
+]
+
+{ #category : #accessing }
+ScopeAnalyser >> primitiveEffectOf: aSymbol [
+	"The effect category the primitive table records for a named primitive, or nil
+	(GlobalScope::primitive_effect): the VM's registry for a context built from a Behavior, the
+	declared primitives of a synthetic one."
+	primitives isNil ifTrue: [ ^ PrimitiveModel registeredEffectOf: aSymbol ].
+	^ primitives at: aSymbol asSymbol ifAbsent: [ nil ]
 ]
 
 { #category : #testing }
@@ -166,6 +240,7 @@ ScopeAnalyser >> isSpecialName: aSymbol [
 ScopeAnalyser >> receiverKind [
 	"What self is in a method of the behavior (ReceiverKind::of_chain): #shareable for a class
 	side, below ValueObject or Behavior; #owned below IdentityObject; #unknown for a root."
+	behavior isNil ifTrue: [ ^ declaredReceiverKind ].
 	isMeta ifTrue: [ ^ #shareable ].
 	behavior withAllSuperclasses do: [ :each |
 		| name |
@@ -177,7 +252,8 @@ ScopeAnalyser >> receiverKind [
 
 { #category : #accessing }
 ScopeAnalyser >> temporariesPolicy [
-	"The #temporaries policy of the behavior's package."
+	"The #temporaries policy of the behavior's package; #immutable for a synthetic context."
+	behavior isNil ifTrue: [ ^ #immutable ].
 	^ self class temporariesPolicyOf: behavior
 ]
 

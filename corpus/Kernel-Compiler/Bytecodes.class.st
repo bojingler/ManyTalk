@@ -212,7 +212,7 @@ Bytecodes class >> encode: aMnemonic a: anA b: aB into: anOrderedCollection [
 	opcode := self opcodeOf: aMnemonic.
 	opcode isNil ifTrue: [ ^ self error: 'unknown mnemonic ' , aMnemonic printString ].
 	layout := self layoutOf: opcode.
-	layout == #none ifTrue: [ ^ anOrderedCollection add: opcode ].
+	layout == #none ifTrue: [ anOrderedCollection add: opcode. ^ anOrderedCollection ].
 	layout == #jump ifTrue: [
 		anOrderedCollection add: opcode; add: (anA bitAnd: 255); add: ((anA bitShift: -8) bitAnd: 255).
 		^ anOrderedCollection ].

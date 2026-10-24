@@ -31,13 +31,22 @@ Class {
 { #category : #reporting }
 Recompiler class >> fixpointReportFor: aPackageName [
 	"The fixpoint report over every class of the package (B.4), as a String."
-	^ (self new setPackage: aPackageName) report
+	^ (self forPackage: aPackageName) report
+]
+
+{ #category : #'instance creation' }
+Recompiler class >> forPackage: aPackageName [
+	"A recompiler under the package's temporaries policy that has compared nothing yet:
+	recompilePackage walks the package, recompile:in:source: compares one method with the model
+	of a source (the same or another: a planted difference), reportText reports."
+	^ self new setPackage: aPackageName
 ]
 
 { #category : #reporting }
 Recompiler class >> classesOf: aPackageName [
 	"The classes of the image loaded from the package, in name order."
-	^ Smalltalk allClasses select: [ :each | each package == aPackageName asSymbol ]
+	^ (Smalltalk allClasses select: [ :each | each package == aPackageName asSymbol ]) asArray
+		sorted: [ :a :b | a name asString <= b name asString ]
 ]
 
 { #category : #comparing }
@@ -55,7 +64,8 @@ Recompiler >> setPackage: aPackageName [
 	methods := 0.
 	blocks := 0.
 	differences := 0.
-	warnings := 0
+	warnings := 0.
+	table := BoundaryRules tableFromImage
 ]
 
 { #category : #accessing }
@@ -80,15 +90,31 @@ Recompiler >> policy [
 
 { #category : #reporting }
 Recompiler >> report [
+	"Recompile every method of the package and answer the report."
+	self recompilePackage.
+	^ self reportText
+]
+
+{ #category : #recompiling }
+Recompiler >> recompilePackage [
+	"Every method with a source of every class of the package, instance side then class side,
+	the classes and the selectors in name order."
 	| classes |
 	classes := self class classesOf: package.
-	table := BoundaryRules tableFromImage.
 	classes isEmpty ifTrue: [ lines add: 'no class of the image belongs to the package ' , package asString ].
 	classes do: [ :each |
 		self recompileBehavior: each.
-		self recompileBehavior: each class ].
-	lines add: self summary.
-	^ [ :builder | lines do: [ :each | builder nextPutAll: each; lf ]. builder contents ] value: StringBuilder new
+		self recompileBehavior: each class ]
+]
+
+{ #category : #reporting }
+Recompiler >> reportText [
+	"The lines so far — each difference with both disassemblies — and the summary, every line
+	terminated."
+	^ [ :builder |
+		lines do: [ :each | builder nextPutAll: each; lf ].
+		builder nextPutAll: self summary; lf.
+		builder contents ] value: StringBuilder new
 ]
 
 { #category : #reporting }

@@ -62,11 +62,25 @@ MethodCompiler class >> compile: aString in: aBehavior classified: aSymbolOrNil 
 	"A verified CompiledMethod of aBehavior compiled from aString in the image and assembled
 	through compiledMethodAssemble (ADR-021 B.2) with aString as its source and aSymbolOrNil as its
 	category, installed nowhere. Syntax, scope and policy errors signal CompilationError with the
-	compiler's line:column: message; code modification, refused inside a transaction."
+	compiler's line:column: message, a source that is not a String or a scope that is not a class
+	or a metaclass CompilationError as Compiler's primitive fallback words it; code modification,
+	refused inside a transaction."
 	| model |
+	(aString isString and: [ aString isSymbol not and: [ aBehavior isKindOf: Behavior ] ])
+		ifFalse: [ ^ CompilationError signal: 'cannot compile: ' , aString printString ].
 	model := [ self modelFor: aString in: aBehavior ] on: CompileError do: [ :error |
-		^ CompilationError signal: error messageText ].
+		^ CompilationError signal: (self compilationErrorTextOf: error source: aString in: aBehavior) ].
 	^ model privateAssembleIn: aBehavior source: aString category: aSymbolOrNil
+]
+
+{ #category : #compiling }
+MethodCompiler class >> compilationErrorTextOf: aCompileError source: aString in: aBehavior [
+	"The text of the CompilationError Compiler compile:in:classified: signals for the same source:
+	the compiler's line:column: problem — but for a literal without a heap representation, which
+	the Rust path refuses in the lowering after its compiler, naming the method instead of a
+	position (live::LiveError::Lower)."
+	aCompileError kind == #unsupportedLiteral ifFalse: [ ^ aCompileError messageText ].
+	^ (ScopeAnalyser for: aBehavior) methodClassName asString , '>>' , (Parser parseMethod: aString) selector asString , ': ' , aCompileError problem
 ]
 
 { #category : #compiling }

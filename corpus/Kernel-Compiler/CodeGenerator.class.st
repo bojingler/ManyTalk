@@ -33,8 +33,8 @@ kind — the loop-capture exclusion decides the word), a numbered primitive, sup
 the generator's own errors: an undeclared variable (#undeclaredVariable), a duplicate declaration
 (#duplicateVariable), a malformed primitive pragma (#invalidPragma: an unknown keyword, a wrong
 argument, an unknown effect category, two primitives, a category that contradicts the primitive
-table's — PrimitiveModel registeredEffectOf:, which is also where a declaration without effect: gets
-its category), a resource limit (#limit: 65535 slots or literals, a jump beyond 65535 bytes), a
+table's — ScopeAnalyser primitiveEffectOf:, the VM's registry, which is also where a declaration
+without effect: gets its category), a resource limit (#limit: 65535 slots or literals, a jump beyond 65535 bytes), a
 literal without a heap representation (#unsupportedLiteral: a scaled decimal, which the Rust lowering
 refuses with the same words), and the verifier's rejection of the generated code (#verifier, a defect
 of mine). After a method compiled, the first binding violation of ADR-012 §2 is reported (BindingRules
@@ -265,7 +265,7 @@ CodeGenerator >> primitiveOf: aPragmaNode [
 								^ self compileError: #invalidPragma
 									problem: 'unknown primitive pragma keyword ' , keyword , ' (expected module:, effect: or error:)'
 									at: aPragmaNode ] ] ] ].
-	known := PrimitiveModel registeredEffectOf: name.
+	known := context primitiveEffectOf: name.
 	(declaredEffect notNil and: [ known notNil and: [ declaredEffect ~~ known ] ]) ifTrue: [
 		^ self compileError: #invalidPragma
 			problem: 'primitive ' , name asString , ' is declared #' , declaredEffect asString , ' but the primitive table says #' , known asString
