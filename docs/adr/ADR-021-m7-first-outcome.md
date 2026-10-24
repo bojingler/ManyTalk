@@ -3994,9 +3994,12 @@ main 9826a9f (slice B6.2 merged on top of B7.1, E8.1 and the earlier slices; mai
   switches compile:in:classified: to MethodCompiler" and name `compilerCompile`: the save compiles
   in the image since this slice. `web/mt-browser.js`'s `#reloadProtocols` changed (departure 10):
   review it with the class-header editing, whose own events race the same way.
-- *C8.1 (`WriteOnce`)*: nothing waits on this slice — a `once` name already desugars (the golden
-  `once` cases pass), and its header renders `once Default := [ self new ]` from the generated
-  method.
+- *C8.1 (merged before this slice's final verification)*: `ClassSideFormsFixture`'s four `once`
+  bindings and its `var DefaultRuns` compile through their facilities in the image — the generated
+  method's four `WriteOnce rule: [ … ] asSafeCallable` statements plainly —, the fixture's header
+  renders `'once Default := [ self defaultRule ]'` back from the generated method, and
+  `PackageManager`'s save compiles with the in-image compiler; `ScopeAnalyserTest` and
+  `MethodCompilerTest` follow the fixture.
 - *C8.2 (the classifier)*: `Class >> classSideDeclarations` answers a class's forms and
   `ClassDefinition >> classSideForms` a header's, in the same shape; the headers leg is the proof that
   a class's own header reads back equal on the attributes B.4 names. The rules are not among them:
