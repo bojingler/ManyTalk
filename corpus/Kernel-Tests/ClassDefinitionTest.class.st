@@ -385,7 +385,7 @@ ClassDefinitionTest >> testClassUpdateChangesTheHeaderInPlaceAndAddsClassVariabl
 	local one served by a region-0 facility with the class's generated initializeDeclaredBindings
 	regenerated (F.1, C.8) — under the world stop with the epoch advanced; a class-side instance
 	variable, a visible name and an unknown key are refused before effect."
-	| name class before |
+	| name class before plain |
 	name := self freshName: 'A11Update'.
 	class := self defineIdentityClassNamed: name.
 	class privateSealDefined.
@@ -420,7 +420,15 @@ ClassDefinitionTest >> testClassUpdateChangesTheHeaderInPlaceAndAddsClassVariabl
 	self should: [ class primUpdate: { #classInstVars -> #(#extra) } ] raise: InvalidDeclaration.
 	self should: [ class primUpdate: { #instVars -> #(#gamma) } ] raise: InvalidDeclaration.
 	self should: [ class primUpdate: { #classVars -> { { #Owned. nil. OrderedCollection new } } } ] raise: BoundaryViolation.
-	self assert: 'updated' equals: class comment
+	self should: [ class primUpdate: { #classVars -> #('local Later := (Transcript)') } ] raise: InvalidDeclaration.
+	self assert: 'updated' equals: class comment.
+	"A class without a generated method gets one with its first local or dynamic class variable."
+	plain := Behavior primDefine: { #name -> (self freshName: 'A11UpdatePlain'). #superclass -> #IdentityObject. #classVars -> #(#Limit) }.
+	self deny: (plain class includesSelector: #initializeDeclaredBindings).
+	plain primUpdate: { #classVars -> #('dynamic Mode := #off') }.
+	self assert: (plain class includesSelector: #initializeDeclaredBindings).
+	self assert: ((plain class >> #initializeDeclaredBindings) sourceCode endsWith: 'Mode := DynamicBinding default: #off').
+	self assert: #off equals: (plain classVarNamed: 'Mode')
 ]
 
 { #category : #tests }
