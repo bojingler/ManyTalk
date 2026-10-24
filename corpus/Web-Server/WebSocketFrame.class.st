@@ -107,7 +107,9 @@ WebSocketFrame class >> readFrom: aSource timeout: milliseconds [
 	length = 126 ifTrue: [ | extended |
 		extended := aSource next: 2 timeout: milliseconds.
 		length := ((extended at: 1) bitShift: 8) + (extended at: 2) ].
-	length = 127 ifTrue: [ | extended |
+	"The 7-bit field decides which extended length follows (RFC 6455 section 5.2): a 16-bit length of
+	exactly 127 is a length, not the marker of a 64-bit one."
+	(second bitAnd: 16r7F) = 127 ifTrue: [ | extended |
 		extended := aSource next: 8 timeout: milliseconds.
 		(((extended at: 1) bitOr: (extended at: 2)) bitOr: ((extended at: 3) bitOr: (extended at: 4))) = 0
 			ifFalse: [ ^ WebSocketError signal: 'frame longer than the server accepts' ].

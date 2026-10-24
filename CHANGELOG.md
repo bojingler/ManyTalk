@@ -35,6 +35,23 @@ once 0.1.0 is cut at milestone M7.
   `Checkpoint reach:`), `WriteOnceTest` (10) and `SharedCacheTest` (9) with the fixtures
   `PackageManagerFixture`, `PackageManagerValueFixture` and `WriteOnceFixture`; `cli.rs` expects
   the fourth idle actor.
+- Slice WS-E8.1 (2026-10-24), the browser's method editing (ADR-021 D.1, D.4, D.6, D.9): the
+  `code.*` operations `code.save`, `code.removeMethod`, `code.export`, `code.subscribe` and
+  `code.unsubscribe` with the `code.changed` event, built on M7.0's `compilerCompile` and the §28.3
+  path (`Behavior >> addSelector:withMethod:` / `removeSelector:`) — a compile saved and installed,
+  the staleness check by the code-modification epoch, the protected selectors of a value class and
+  the inside-a-transaction refusal before effect, the Tonel export of a class or a package read back
+  by the Rust Tonel reader, and the change events of `SystemChangeNotifier` pushed to every
+  subscribed tab; `<mt-browser>`'s editing UI (a `<textarea>` editor with Save, Revert, a Protocol
+  field, the compile error marked at its line, warnings, New method…, Remove method… and Export as
+  Tonel, the lists refreshing on `code.changed`); `manytalk serve --open` (launches the default
+  browser on the printed URL through `/usr/bin/open`, off by default); the `--edit` browser-check
+  leg's method half and its pure-part tests; `ToolSessionEditFixture`, `ToolSessionValueFixture`,
+  `crates/manytalk/tests/export.rs`, and 8 `ToolSessionTest` and 1 `JsonTest` tests. The class and
+  package editing, the inspector and `--sources-dir` are round 2's (E8.2–E8.4). The slice met a
+  pre-existing defect of the frame decoder (a 127-byte client message ended its connection; fixed
+  at the merge, under Fixed) and first took it for a runtime defect; the real-socket round trip in
+  `crates/manytalk/tests/serve.rs` runs.
 - Slice WS-B6.1 (2026-10-24), the in-image compiler's front end (ADR-021 B.1, B.6, K): the package
   `Kernel-Compiler`, mirroring `mt-syntax`, `mt-compiler`'s policy and `mt-bytecode`'s model class
   by class — `Scanner` (the lexer's token classes over the UTF-8 bytes of the source, `NumberParts`
@@ -2233,6 +2250,13 @@ once 0.1.0 is cut at milestone M7.
   under a sequential plan — use the fixed tree; F-34.3-070 keeps its tree test.
 
 ### Fixed
+
+- `WebSocketFrame class >> readFrom:timeout:` (2026-10-24, found by WS-E8.1): a client frame whose
+  16-bit extended length is exactly 127 was read as carrying a 64-bit length, because the decoder
+  tested the length it had just replaced instead of the 7-bit field, so a 127-byte browser message
+  ended its connection with `WebSocketError` (RFC 6455 section 5.2; present since M1).
+  `WebSocketFrameTest >> testSixteenBitLengthsAtTheBoundaries` round-trips every size around the
+  boundaries, masked and unmasked.
 
 - `RuntimeDiagnostics attempts` and `processes` answer a process's `String` name as a copy
   (slice WS-E7.1). A family member names itself inside its own attempt. A snapshot kept past the
