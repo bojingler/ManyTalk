@@ -4110,11 +4110,11 @@ each executor. At each earlier merge the same held: 1 476 (1 429, 47) over 9826a
 concurrent-bind test) over 66cce20's 1 285 (1 240, 45). B6.2's `Recompiler` compares binding
 literals by identity now that `bindingAt:` and `classVariableBindingAt:` exist: `manytalk verify
 --fixpoint --package` over `Kernel-Objects`, `Kernel-Collections` and `System` still finds 0
-differences (177, 290 and 186 methods). `ClassDefinitionTest`, `BehaviorSnapshotTest`,
+differences (177, 290 and 323 methods). `ClassDefinitionTest`, `BehaviorSnapshotTest`,
 `InspectorPrimitivesTest`, `ObjectBranchesTest` and the two `BorrowTest` tests over parallel
-seeds 1..100: ⟦SEEDSPAR⟧; over reference seeds 1..20: ⟦SEEDSREF⟧. `Kernel-Tests` under
+seeds 1..100: 27 tests, every seed passing (692 s); over reference seeds 1..20 the same (44 s). `Kernel-Tests` under
 `MANYTALK_GC_STRESS=17` in a debug build: ⟦GC⟧. The interleaving packages of the stage-6 gate over
-reference seeds 1..100 under both executors: ⟦INTER⟧. The registration fix's numbers are above.
+reference seeds 1..100 under both executors: 152 of 152 (16 s and 19 s), as before the slice. The registration fix's numbers are above.
 **Costs** (the `mt-conformance` benches, each against main 9826a9f's release binary and image,
 alternating). `tm_costs` twice each,
 base and slice alternating: 99 values per round, median change −0.3 % and −0.6 %, single rows
