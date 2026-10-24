@@ -2207,6 +2207,13 @@ once 0.1.0 is cut at milestone M7.
 
 ### Fixed
 
+- `WebSocketFrame class >> readFrom:timeout:` (2026-10-24, found by WS-E8.1): a client frame whose
+  16-bit extended length is exactly 127 was read as carrying a 64-bit length, because the decoder
+  tested the length it had just replaced instead of the 7-bit field, so a 127-byte browser message
+  ended its connection with `WebSocketError` (RFC 6455 section 5.2; present since M1).
+  `WebSocketFrameTest >> testSixteenBitLengthsAtTheBoundaries` round-trips every size around the
+  boundaries, masked and unmasked.
+
 - `RuntimeDiagnostics attempts` and `processes` answer a process's `String` name as a copy
   (slice WS-E7.1). A family member names itself inside its own attempt. A snapshot kept past the
   discard of that member's contribution therefore held a reference into discarded chunks, which
