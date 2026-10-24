@@ -221,4 +221,7 @@ pub mod global_names {
     pub const INVALID_SCHEDULE: &str = "InvalidSchedule";
     /// Signalled by `faultInject` for an unknown point, class or operation symbol (ADR-011 C.4).
     pub const INVALID_ARGUMENT: &str = "InvalidArgument";
+    /// Signalled by `classDefine` and `classUpdate` for a definition refused before effect
+    /// (ADR-021 C.3; §1.7.1's `InvalidDeclaration`, which `valueClassDeclare`'s body signals).
+    pub const INVALID_DECLARATION: &str = "InvalidDeclaration";
 }

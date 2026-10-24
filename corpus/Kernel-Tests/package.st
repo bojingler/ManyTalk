@@ -140,6 +140,22 @@ lost fill — scripted —, consistency under writers, the deferred fill publish
 dropped by an abort and recorded again by a retried attempt; the stage-6 soak's selection takes it),
 and to SystemChangeNotifierTest the notifier's record of each method's last change
 (lastChangeEpochOf:side:selector:, the manager's staleness check).
+Slice WS-A11.1 adds ClassDefinitionTest
+(ADR-021 C.3, C.5, C.8, F.1: Behavior primDefine: for an identity, a value and an abstract value
+class, the class-side initialize storing into unsealed bindings, privateSealDefined, primBind
+last, the refusals before effect — Object and a privileged-domain superclass, a bound name, inside a
+transaction —, the forms' facilities built into region 0 from literal and block rules, once
+bindings served by WriteOnce facilities, the generated initializeDeclaredBindings equal to the
+boot's for ClassSideFormsFixture's declarations and, on a subclass, for the inherited local slot,
+the refused rules — an expression, a non-local return, a once rule with an argument —, a
+hand-written initialize under ADR-011 E.3, an abandoned definition,
+primRemoveKey:, classVariableBindingAt:, primUpdate: with the generated method regenerated, a new
+version rebinding the name, concurrent binds of one class linking it once), BehaviorSnapshotTest (L.12: methodDictionary and subclasses read one
+published version while a writer installs, removes, defines and binds — a parallel consistency
+test the soak takes), InspectorPrimitivesTest (D.3, E.1, E.4 h: objectId lazy and stable across a
+collection and refused on a value, ownerOf: naming a domain, collections and tagBudget counting)
+and, to BorrowTest, the 10 000-registration bound of E.4 (e) and the lease record's region kind
+and id of D.7.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

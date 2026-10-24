@@ -74,7 +74,15 @@ tree under their parents' attempts. Counts and pids only, never contents, locati
 family is read under its own lock or from its atomics. Here and in processes a process's String name
 is answered as a copy: a name set inside an attempt or a member lives in its provisional storage. No
 lifecycle operation shows a member or a transaction-local grant (section 4.16.7; the web tools'
-diag.attempts and diag.grants show them as diagnostics)."
+diag.attempts and diag.grants show them as diagnostics).
+
+M7 (ADR-021 D.3, D.7, E.1, E.4 h; slice WS-A11.1): ownerOf: answers an object's owning domain as
+{ domain. pid. actor. referenceFree } — #process, #actor, #shared, #image, #value, #runtime,
+#readOnly, #escrow, #discarded or #retired, never a tag, an address or a worker (the inspector's
+diag.owner); collections the collector's counters { count. totalMillis. maxMillis. lastLiveWords.
+lastRootsVisited }; tagBudget the tag budget { issued. retired. credits. remaining }, counting
+only; and each record of leases goes on { ... regionKind. regionId }, the lease's region by its
+domain's kind and its diagnostic id (RegionDescriptor >> regionId), nil for shared storage."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -212,13 +220,19 @@ RuntimeDiagnostics class >> checkpointTrace [
 { #category : #structured }
 RuntimeDiagnostics class >> leases [
 	"Diagnostics of the live leases (spec §31, §4.16.7; ADR-018 K): an Array of read-only
-	records { kind. class. state. holderPid. depth. coverage. transaction }, one per live lease —
+	records { kind. class. state. holderPid. depth. coverage. transaction. regionKind. regionId },
+	one per live lease —
 	kind #exclusive, #readOnly or #allocation; class #ordinary, or #transactionLocal for a grant of
 	a plan admitted inside a transaction (ADR-020 I.8); state #active, #returning or #returned (a
 	sequential lending's record between grants); depth the lease's distance from the root of its
 	lease tree; coverage #subtree, #range, #union, #fresh, #sharedStorage, or #none without a live
 	grant; transaction the age of a transaction-local lease's transaction (the id of its first
-	attempt), nil for an ordinary one. Counts, pids and ids only, never contents or another
+	attempt), nil for an ordinary one; regionKind and regionId (ADR-021 D.7, slice WS-A11.1) the
+	lease's region — a borrow's footprint's, an allocation lease's destination — by its domain's
+	kind (#process, #actor, #shared, #image for region 0, #escrow, #discarded, #runtime, or
+	#retired once it is gone) and its diagnostic id, the number RegionDescriptor >> regionId
+	answers, both nil for a borrow of shared storage, which has no region. Counts, pids and ids
+	only, never contents, addresses or another
 	process's storage; being diagnostics, it reports grants of every class (§4.16.7), which the
 	ordinary inspection (OwnedRegion >> grants, SharedRegion >> grants) never does. A structured
 	child's default allocation lease has no lease record and is not listed (ADR-018 A9.1)."
@@ -267,4 +281,44 @@ RuntimeDiagnostics class >> attempts: aLimit [
 	(aLimit isInteger and: [ aLimit between: 1 and: 1024 ])
 		ifFalse: [ ^ InvalidArgument signal: 'RuntimeDiagnostics attempts: takes an Integer from 1 to 1024' ].
 	^ self error: 'RuntimeDiagnostics attempts: is not available in this runtime (primitive #attemptsSnapshot, ADR-019 N)'
+]
+
+{ #category : #ownership }
+RuntimeDiagnostics class >> ownerOf: anObject [
+	"The owning domain of anObject as a read-only record { domain. pid. actor. referenceFree }
+	(ADR-021 D.3; §31: a diagnostic, never a lifecycle fact): domain is #value for an immediate or a
+	completed value (no owner, §4.3), #process with the owning process's pid, #actor with the
+	identity hash of the owning actor's reference (what actors shows as referenceHash), #image for
+	the boot's shared storage (region 0: the sealed bindings, the forms' facilities), #shared for
+	a shared region of ordinary objects (§4.14.5), #runtime for runtime-protected metadata (a
+	class, a method), #readOnly for a read-only identity object (a literal Array, a descriptor),
+	#escrow or #discarded for a unit in escrow or discarded, #retired for an object whose region
+	went with its owner; never a tag, an address, a record index or a worker. referenceFree is
+	isReferenceFree:. Reading the domain reads none of the object's contents. The inspector's
+	diag.owner shows it."
+	<primitive: #ownerOf>
+	self primitiveFailed
+]
+
+{ #category : #memory }
+RuntimeDiagnostics class >> collections [
+	"The collection counters the collector keeps always, as a read-only record { count.
+	totalMillis. maxMillis. lastLiveWords. lastRootsVisited } (ADR-021 E.1, D.7; §29.1, §31): the
+	collections so far, the wall-clock time of all of them and of the longest one in milliseconds
+	(Floats: a pause is a fraction of a millisecond), the words the survivors of the last one
+	occupy — the live heap it left — and the root slots it visited. gc_costs and the web tools'
+	diag.collections read the same numbers."
+	<primitive: #collectionStats>
+	self primitiveFailed
+]
+
+{ #category : #ownership }
+RuntimeDiagnostics class >> tagBudget [
+	"The tag budget as a read-only record { issued. retired. credits. remaining } (ADR-021 E.4 h;
+	ADR-018 A.7, D.2, G.3): the subdivision tags this image lineage has issued, the issued tags
+	whose subdivision retired with its region, the tag credits admissions hold, and the tags still
+	available to new credits and creations. Counting only: the baseline computes a workload's
+	horizon from it (D37, question 10: the census and the reissue of retired tags are M8's)."
+	<primitive: #tagBudget>
+	self primitiveFailed
 ]

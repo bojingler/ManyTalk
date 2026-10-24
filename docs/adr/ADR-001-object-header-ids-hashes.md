@@ -264,3 +264,12 @@ M8.
 *Declared in slice M7.0 (2026-10-23; ADR-021 "Implementation notes (M7.0)"):* `objectId` is
 registered as an always-failing placeholder with its row in `corpus/PRIMITIVES.md`, built by
 WS-A11.1; no header bit changed. Runtime layout version 8 (ADR-005) touches no header.
+
+*Built in slice WS-A11.1 (2026-10-24; ADR-021 "Implementation notes of slice A11.1"):* `objectId`
+(`IdentityObject >> objectId`, `mt-interp/src/primitives/system.rs`) calls `Heap::object_id` — the
+lazy assignment of §2.5 through the keyed bijection, the `IdTable` entry and the `HAS_ID` bit — and
+answers the ID as a SmallInteger; a value receiver (an immediate, or a completed value by its
+branch) fails into the body before any reservation, and an exhausted identity domain signals
+`ResourceExhausted`. The ID is stable across collections (`InspectorPrimitivesTest`) and across a
+save and a restore of the image, since the `IdTable` travels in the protected-metadata segment
+(`crates/manytalk/tests/object_id.rs`). The header is unchanged.

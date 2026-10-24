@@ -8,6 +8,10 @@ name: it binds a new global or rebinds an existing one without altering the obje
 before, validates the value for repeated sharing (BoundaryViolation, ADR-011 E.3), advances the
 code-modification epoch and is forbidden inside a transaction (TransactionEffectError). Mutable
 system state is therefore a var class variable or lives behind a service, never in a global.
+bindingAt: answers the binding object of a global — what a compiled method's literal frame holds
+(ADR-021 B.2) — and primRemoveKey: removes a name's entry under at:put:'s publication protocol with
+the epoch advanced, leaving the binding object its value for the code that holds it (§28.6.6;
+ADR-021 C.3, slice WS-A11.1; the public removeKey: with its announcement is WS-C8.2's).
 
 Since slice WS-B7.1 (ADR-021 C.1) I also carry the package records: Packages is a read-only
 Array of Package values, one per manifest of the corpus in load order, bound by the image builder
@@ -194,4 +198,26 @@ SystemDictionary >> bootstrapCheck [
 	(self at: #Smalltalk) == self ifFalse: [ self error: 'Smalltalk is not bound to the system dictionary' ].
 	((self at: #Transcript) respondsTo: #show:) ifFalse: [ self error: 'Transcript cannot show:' ].
 	Packages isNil ifTrue: [ self error: 'the package records are not bound (ADR-021 C.1)' ]
+]
+
+{ #category : #accessing }
+SystemDictionary >> bindingAt: aSymbol [
+	"The binding object of the global aSymbol (ADR-021 C.3, B.2: the object a compiled method's
+	literal frame holds for the global, which at:put: rebinds in place and primRemoveKey: leaves
+	alone, §28.6.6) — a read-only { key. value } Array. KeyNotFound for an unbound name."
+	<primitive: #globalBinding>
+	^ KeyNotFound signalFor: aSymbol
+]
+
+{ #category : #private }
+SystemDictionary >> primRemoveKey: aSymbol [
+	"Remove the binding of aSymbol from the table under the publication protocol of at:put:
+	(ADR-021 C.3, C.6; §28.3): the entry goes, the code-modification epoch advances, and the
+	binding object keeps its value for the compiled code that holds it as a literal (§28.6.6) — a
+	removed class stays reachable through its instances and the methods that name it. Answers the
+	value that was bound. KeyNotFound for an unbound name; TransactionEffectError inside a
+	transaction. The public removeKey: with its #classRemoved announcement is WS-C8.2's
+	(PackageManager)."
+	<primitive: #globalRemove>
+	^ KeyNotFound signalFor: aSymbol
 ]

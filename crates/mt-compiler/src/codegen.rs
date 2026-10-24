@@ -267,6 +267,14 @@ fn is_super(expression: &Expression) -> bool {
     matches!(expression, Expression::Variable(v) if v.name == "super")
 }
 
+/// The literal a compiled method's literal frame holds for the parsed literal `literal`, exactly
+/// as the code generator converts it (`PushLiteral`; `nil`, `true` and `false` are pushed by
+/// their own instructions and never reach the frame). `mt_boot` finds a declared rule's value in
+/// the generated `initializeDeclaredBindings` with it (ADR-021 C.8 (a′); slice WS-A11.1).
+pub fn literal_of(literal: &ast::Literal) -> Literal {
+    convert_literal(literal)
+}
+
 fn convert_literal(literal: &ast::Literal) -> Literal {
     match literal {
         ast::Literal::Integer { text, value } => Literal::Integer {

@@ -473,9 +473,12 @@ fn parks(cli: &Cli, args: &Args) {
     let s = Section::start(
         "the authority witness (Q.1, ADR-020 J.3; D35 question 10): candidates parked at a preceding position's grant, through `manytalk run`",
     );
-    // 2 000 members: registering k footprints in one region, before the timed operation, takes
-    // time quadratic in k (3.5 s for 2 000; a run with 10 000 was stopped after more than 80 s).
-    let k = args.scaled(2_000);
+    // 10 000 members. Until slice WS-A11.1 (ADR-021 E.4 e) registering k footprints in one
+    // region, before the timed operation, took time quadratic in k (3.5 s for 2 000; a run with
+    // 10 000 was stopped after more than 80 s), which held the size at 2 000 — the rows of
+    // `RESULTS.md` measured before that slice are of 2 000 members; the registration is O(log n)
+    // per footprint since.
+    let k = args.scaled(10_000);
     // A plan lends slot j of a shared region's Array to member j (`BorrowRequest exclusiveEach:`,
     // transaction-local grants held from the admission to each establishment). Member j reads
     // slot j + offset: its predecessor's (offset −1, a preceding position's grant: a candidate

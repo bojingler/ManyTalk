@@ -30,7 +30,7 @@
 //! stepped by `mt_interp::transactions`.
 
 use mt_authority::{AccessFault, AccessMode};
-use mt_core::layout::{class_object, context, method_dictionary, well_known_classes};
+use mt_core::layout::{class_object, context, well_known_classes};
 use mt_core::{ClassIndex, Oop};
 use mt_heap::Heap;
 use mt_process::{
@@ -40,7 +40,7 @@ use mt_process::{
 
 use crate::placeholders::{exception_object, global_names};
 use crate::primitives::{PrimCall, PrimResult};
-use crate::runtime::{require, rt_bytes, rt_int, rt_set_owned_slot, rt_set_slot, rt_slot, small};
+use crate::runtime::{require, rt_bytes, rt_set_owned_slot, rt_set_slot, rt_slot, small};
 use crate::send::activate_method;
 use crate::transactions::Mode;
 use crate::{Interpreter, Step, VmError};
@@ -277,9 +277,20 @@ impl Interpreter {
                 let value = pop_operand(process, index).unwrap_or(self.nil);
                 self.return_from_top(heap, process, value)
             }
-            NativeKind::BuildDictionary { dictionary, cursor } => {
-                self.step_build_dictionary::<M>(heap, process, index, dictionary, cursor as usize)
-            }
+            NativeKind::BuildDictionary {
+                dictionary,
+                snapshot,
+                cursor,
+                count,
+            } => self.step_build_dictionary::<M>(
+                heap,
+                process,
+                index,
+                dictionary,
+                snapshot,
+                cursor as usize,
+                count as usize,
+            ),
             NativeKind::Resend {
                 selector,
                 arity,
@@ -660,15 +671,20 @@ impl Interpreter {
 
     /// `behaviorMethodDictionary` continuation: `IdentityDictionary new`, then one `at:put:` per
     /// entry of the receiver's method dictionary, then the dictionary.
+    /// One step of `behaviorMethodDictionary`'s continuation (ADR-021 L.12, slice A11.1): the
+    /// entries come from `snapshot`, the consistent copy the primitive took before its first
+    /// send, never from the class's dictionary, which an installer may change between two steps.
+    #[allow(clippy::too_many_arguments)]
     fn step_build_dictionary<M: Mode>(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         index: usize,
         mut dictionary: Oop,
+        snapshot: Oop,
         cursor: usize,
+        count: usize,
     ) -> Step {
-        let class = process.frames[index].receiver;
         let answer = pop_operand(process, index);
         if dictionary.is_null() {
             match answer {
@@ -687,30 +703,18 @@ impl Interpreter {
                 Some(d) => dictionary = d,
             }
         }
-        let (selectors, methods, size) = match (|| -> Result<_, VmError> {
-            let md = rt_slot(heap, class, class_object::METHOD_DICTIONARY)?;
-            if md.is_null() || md == self.nil {
-                return Ok((Oop::NULL, Oop::NULL, 0));
-            }
-            Ok((
-                rt_slot(heap, md, method_dictionary::SELECTORS)?,
-                rt_slot(heap, md, method_dictionary::METHODS)?,
-                rt_int(heap, md, method_dictionary::SIZE)? as usize,
-            ))
-        })() {
-            Ok(x) => x,
-            Err(e) => return Step::Error(e),
-        };
-        if cursor >= size {
+        if cursor >= count {
             return self.return_from_top(heap, process, dictionary);
         }
         process.frames[index].kind = FrameKind::Native(NativeKind::BuildDictionary {
             dictionary,
+            snapshot,
             cursor: cursor as u32 + 1,
+            count: count as u32,
         });
         let (selector, method) = match (
-            rt_slot(heap, selectors, cursor),
-            rt_slot(heap, methods, cursor),
+            rt_slot(heap, snapshot, 2 * cursor),
+            rt_slot(heap, snapshot, 2 * cursor + 1),
         ) {
             (Ok(s), Ok(m)) => (s, m),
             _ => return Step::Error(VmError::Layout("method dictionary entry")),

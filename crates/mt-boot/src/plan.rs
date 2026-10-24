@@ -261,6 +261,62 @@ pub enum BootErrorKind {
 /// and redundant.
 pub const RUNTIME_HANDLED_EXCEPTION_FIELDS: [&str; 2] = ["signalContext", "cause"];
 
+/// The problems of the escape schema `schema` of the class `class_name`, whose instances store
+/// the named slots `layout` (inherited first); empty when the schema may be established
+/// (`BootErrorKind::Schema`'s rules, §19.11.1, §19.11.4; ADR-011 F.2): every declared field and
+/// omission names a stored instance variable, no runtime-handled field
+/// ([`RUNTIME_HANDLED_EXCEPTION_FIELDS`]) is payload, nothing is both a field and an omission,
+/// every other stored variable is a field or an explicit omission, and every field's kind is one
+/// of the representation kinds. The boot planner applies them to every header; `classDefine`
+/// applies them to a class defined at run time (ADR-021 C.3, `crate::live::define_class`).
+pub fn escape_schema_problems(
+    class_name: &str,
+    layout: &[String],
+    schema: &EscapeSchema,
+) -> Vec<String> {
+    let name = class_name;
+    let is_runtime_handled = |field: &str| RUNTIME_HANDLED_EXCEPTION_FIELDS.contains(&field);
+    let mut problems = Vec::new();
+    for (field, _) in &schema.fields {
+        if is_runtime_handled(field) {
+            problems.push(format!(
+                "escape schema of {name} declares the runtime-handled field {field} as payload (§19.11.1)"
+            ));
+        } else if !layout.iter().any(|slot| slot == field) {
+            problems.push(format!(
+                "escape schema of {name} declares the field {field}, which is not an instance variable"
+            ));
+        }
+        if schema.omitting.iter().any(|(omitted, _)| omitted == field) {
+            problems.push(format!(
+                "escape schema of {name} both declares and omits {field}"
+            ));
+        }
+    }
+    for (field, _) in &schema.omitting {
+        if !layout.iter().any(|slot| slot == field) {
+            problems.push(format!(
+                "escape schema of {name} omits {field}, which is not an instance variable"
+            ));
+        }
+    }
+    for slot in layout {
+        let accounted = is_runtime_handled(slot)
+            || schema.fields.iter().any(|(field, _)| field == slot)
+            || schema.omitting.iter().any(|(field, _)| field == slot);
+        if !accounted {
+            problems.push(format!(
+                "escape schema of {name} does not account for the instance variable {slot}: declare it as a field or omit it explicitly (§19.11.1)"
+            ));
+        }
+    }
+    problems.extend(crate::projection::validate_schema_kinds(
+        name,
+        &schema.fields,
+    ));
+    problems
+}
+
 /// A problem found while planning; the plan continues past it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BootError {
@@ -843,46 +899,7 @@ impl<'a> Planner<'a> {
         };
         let layout = self.instance_layout(name);
         let path = def.path.clone();
-        let is_runtime_handled = |field: &str| RUNTIME_HANDLED_EXCEPTION_FIELDS.contains(&field);
-        let mut problems = Vec::new();
-        for (field, _) in &schema.fields {
-            if is_runtime_handled(field) {
-                problems.push(format!(
-                    "escape schema of {name} declares the runtime-handled field {field} as payload (§19.11.1)"
-                ));
-            } else if !layout.iter().any(|slot| slot == field) {
-                problems.push(format!(
-                    "escape schema of {name} declares the field {field}, which is not an instance variable"
-                ));
-            }
-            if schema.omitting.iter().any(|(omitted, _)| omitted == field) {
-                problems.push(format!(
-                    "escape schema of {name} both declares and omits {field}"
-                ));
-            }
-        }
-        for (field, _) in &schema.omitting {
-            if !layout.iter().any(|slot| slot == field) {
-                problems.push(format!(
-                    "escape schema of {name} omits {field}, which is not an instance variable"
-                ));
-            }
-        }
-        for slot in &layout {
-            let accounted = is_runtime_handled(slot)
-                || schema.fields.iter().any(|(field, _)| field == slot)
-                || schema.omitting.iter().any(|(field, _)| field == slot);
-            if !accounted {
-                problems.push(format!(
-                    "escape schema of {name} does not account for the instance variable {slot}: declare it as a field or omit it explicitly (§19.11.1)"
-                ));
-            }
-        }
-        problems.extend(crate::projection::validate_schema_kinds(
-            name,
-            &schema.fields,
-        ));
-        for message in problems {
+        for message in escape_schema_problems(name, &layout, schema) {
             self.error(BootErrorKind::Schema, &path, message);
         }
     }

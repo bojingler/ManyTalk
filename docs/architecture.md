@@ -1284,11 +1284,15 @@ metaclass's declarations record is, which the class-side store path checks befor
 validation; since runtime layout version 8 (slice M7.0, ADR-021 F.1) that record holds `{ name.
 form }` pairs — `var`, `local`, `dynamic` or `once` since slice WS-B7.1; a constant has no entry —
 and a class-side variable is a cell exactly when a pair names it `var`. Every rebinding is code
-modification (§28.3): `Smalltalk at:put:` today (it advances
-the code-modification epoch and is refused inside a transaction), class redefinition and
-re-initialisation after a change with M7. Mutable system state lives behind services, which are
-actors from M3 (`Transcript` and `SystemChangeNotifier` since WS-E4, `PackageManager` since slice
-WS-C8.1), reached through sealed class variables.
+modification (§28.3): `Smalltalk at:put:` (it advances
+the code-modification epoch and is refused inside a transaction), and since slice WS-A11.1 the
+class-definition primitives of ADR-021 C.3 — a class defined at run time is answered unbound and
+unsealed, its class-side `initialize` stores into its fresh bindings, `classSeal` seals them and
+`classBind` publishes the subclasses links and the name last; an existing class is never unsealed,
+a header change beyond comment, category, package and added class variables is a new version.
+Mutable system state lives behind services, which are actors from M3 (`Transcript` and
+`SystemChangeNotifier` since WS-E4, `PackageManager` since slice WS-C8.1), reached through sealed
+class variables.
 
 *The one-writer path (ADR-021 C.1, C.2, C.6; slice WS-C8.1, 2026-10-24).* Every compound code
 modification the tools make is one request to the `PackageManager` actor — the third system
@@ -1465,6 +1469,28 @@ installed (`crates/manytalk/tests/compile.rs`) — so that the browser's save (W
 here; `SystemChange`'s six new kinds (C.7), published by nothing yet; and `ToolSession`'s eighteen
 new operation names answering `unavailable` until their slices (D.1, D.3, D.5, D.7; `diag.workers`
 and `lifecycle.actors` cut, D37). Round 1 builds the rest (ADR-021 K).
+
+*Slice WS-A11.1 (2026-10-24)* gave the runtime what the one-writer code-modification path and the
+inspectors need (ADR-021 C.3, C.8, L.12, D.3, D.7, E.1, E.4 e, E.4 h): `mt_boot::define_class`
+generalises `define_value_class` to a class of any kind — identity, value or abstract value —
+validated completely before anything is created, and the `classDefine` primitive
+(`mt-interp/src/primitives/system.rs`) parses an Array of header pairs, refuses `Object` and a
+privileged-domain superclass, publishes the class-table entries under the world stop and answers the
+class unbound and unsealed; the class side gets the generated `initializeDeclaredBindings` the boot
+would generate from the same header (`mt_boot::declared`, B7.1's text), and the `ProcessLocal`,
+`DynamicBinding` and `WriteOnce` facilities that method would bind are built into region 0 from the
+rules — a literal, or a block as the safe callable `asSafeCallable` makes — so it never runs at run
+time; `classSeal` re-uses `bindingsSeal`'s mechanism, `classBind` links and binds in one publication
+(a new version rebinds), `classUpdate` applies the ordinary header changes in place (regenerating
+the method for an added `local`, `dynamic` or `once` class variable), `globalBinding` answers the
+binding objects the literal frames hold and `globalRemove` removes a name under `globalAtPut`'s
+protocol. `AuthorityTables` keeps a sorted index of each region's valid range registrations, so
+§4.13.4's disjointness test costs O(log n) where M4 walked every registration. The snapshot
+primitives `behaviorMethodDictionary` and `behaviorSubclasses` read one published version.
+`objectId` observes ADR-001's lazy ID, `ownerOf` answers an object's domain, `Heap::collect` keeps
+the longest pause, the live words and the roots of the last collection for `collections`,
+`tagBudget` counts the tag space, and a lease record names its region in `RuntimeDiagnostics leases`
+(ADR-021 "Implementation notes of slice A11.1").
 
 The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols
 adopt shared storage, values, safe callables, structured concurrency, actors and transactions as the

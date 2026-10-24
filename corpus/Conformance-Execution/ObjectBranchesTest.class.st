@@ -6,9 +6,10 @@ testObjectHasExactlyTheTwoRoots, asserts in the image that Object subclasses ans
 ValueObject and IdentityObject and that every other class of the image inherits from exactly one of
 them — slice C8.0 re-parented the 42 classes that were direct subclasses of Object (ADR-021
 Appendix A), and the boot planner refuses a third root from WS-B7.1 on. The second leg,
-testDefiningAClassUnderObjectIsRefusedBeforeEffect — classDefine with Object as the superclass
-refused before effect (ADR-021 C.3) — skips until WS-A11.1 builds the primitive and completes it
-here; the row stays planned until then."
+testDefiningAClassUnderObjectIsRefusedBeforeEffect, asserts that a class definition at run time
+which names Object as its superclass — Behavior primDefine:, the classDefine primitive slice
+WS-A11.1 built (ADR-021 C.3) — is refused before effect for every kind of class: no class, no
+binding, Object subclasses unchanged, the refusal an InvalidDeclaration naming §1's rule."
 Class {
 	#name : #ObjectBranchesTest,
 	#superclass : #TestCase,
@@ -41,9 +42,28 @@ ObjectBranchesTest >> testObjectHasExactlyTheTwoRoots [
 { #category : #tests }
 ObjectBranchesTest >> testDefiningAClassUnderObjectIsRefusedBeforeEffect [
 	<conforms: 'R-1-01'>
-	"The second leg of R-1-01 (ADR-021 F.7 item 2, C.3): a class definition at run time that names
-	Object as its superclass is refused before effect — no class, no binding, Object subclasses
-	unchanged — the refusal naming §1's rule. classDefine is an always-failing placeholder until
-	WS-A11.1 builds it (slice M7.0); A11.1 completes this test."
-	self skip: 'needs WS-A11.1 (ADR-021 C.3): classDefine refusing Object as the superclass before effect'
+	"The second leg of R-1-01 (ADR-021 F.7 item 2, C.3; slice WS-A11.1): a class definition at run
+	time that names Object as its superclass — by name or by the class object, as an identity, a
+	value or an abstract value class — is refused before effect with InvalidDeclaration naming §1's
+	rule: no class is listed, the name stays unbound and Object subclasses is unchanged."
+	| name rootsBefore classesBefore refusal |
+	name := ('UnderObject' , (Array new: 1) identityHash printString , 'x') asSymbol.
+	rootsBefore := Object subclasses.
+	classesBefore := Smalltalk allClasses size.
+	refusal := [ Behavior primDefine: { #name -> name. #superclass -> #Object. #instVars -> #(#a) }. nil ]
+		on: InvalidDeclaration
+		do: [ :e | e return: e messageText ].
+	self assert: refusal notNil description: 'a class under Object was defined'.
+	self assert: (refusal includesSubstring: 'two direct subclasses').
+	self assert: (refusal includesSubstring: 'ValueObject').
+	self assert: (refusal includesSubstring: 'IdentityObject').
+	self should: [ Behavior primDefine: { #name -> name. #superclass -> Object } ] raise: InvalidDeclaration.
+	self should: [ Behavior primDefine: { #name -> name. #superclass -> #Object. #kind -> #value. #fields -> #(#a) } ] raise: InvalidDeclaration.
+	self should: [ Behavior primDefine: { #name -> name. #superclass -> #Object. #kind -> #abstract } ] raise: InvalidDeclaration.
+	self assert: rootsBefore equals: Object subclasses.
+	self assert: 2 equals: Object subclasses size.
+	self deny: (Smalltalk includesKey: name).
+	self assert: (Smalltalk classNamed: name) isNil.
+	self assert: classesBefore equals: Smalltalk allClasses size.
+	self deny: (Smalltalk allClasses anySatisfy: [ :each | each name == name ])
 ]
