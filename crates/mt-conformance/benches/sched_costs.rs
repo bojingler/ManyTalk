@@ -26,7 +26,9 @@
 //!   turn's start (an actor receiving an empty message, the sender's loop and the turns
 //!   pipelined); the forks of a scope with and without a read-only borrow (the grant's
 //!   establishment and return, the scope joined); `TransferResult build:` (a region, its
-//!   allocation domain, a unit). µs per establishment, and the capture, the plan, the boundary's
+//!   allocation domain, a unit); and the plans alone, which every `under:` builds in Smalltalk at
+//!   the establishment (`#(a1) asCapturePlan asIndependentPlan`, eight names, a read-only borrow's
+//!   `TaskScope plan:for:`). µs per establishment, and the capture, the plan, the boundary's
 //!   validation and the wrapper around `childCreate` apart.
 //! - `publication` (§34.4 "result and failure publication"): round trips on one worker — a
 //!   future's result through `value` and `awaitOutcome`, a value result validated for repeated
@@ -374,6 +376,39 @@ fn contexts(cli: &Cli, args: &Args) {
                 "",
             ),
         ),
+        (
+            "the plan alone, no child: `#(a1) asCapturePlan asIndependentPlan` (what `futureUnder: #(a1)` builds)",
+            n,
+            timed_loop(
+                n,
+                "plans",
+                &format!("plans := Array new: {n}."),
+                "plans at: i put: #(a1) asCapturePlan asIndependentPlan",
+                "",
+            ),
+        ),
+        (
+            "the plan alone, eight names: `#(a1 … a8) asCapturePlan asIndependentPlan`",
+            n,
+            timed_loop(
+                n,
+                "plans",
+                &format!("plans := Array new: {n}."),
+                &format!("plans at: i put: #({eight_names}) asCapturePlan asIndependentPlan"),
+                "",
+            ),
+        ),
+        (
+            "a read-only borrow's plan alone, `TaskScope plan: (BorrowRequest readOnly: …) for: #fork` (what `fork:under:` builds)",
+            forks,
+            format!(
+                "| n t0 e region plan plans | n := {forks}. region := OwnedRegion create. \
+                 plan := BorrowRequest readOnly: region control wholeRegionFootprint. plans := Array new: n. \
+                 t0 := SystemClock monotonicMillis. \
+                 1 to: n do: [ :i | plans at: i put: (TaskScope plan: plan for: #fork) ]. \
+                 e := SystemClock monotonicMillis - t0. {{ e }}"
+            ),
+        ),
     ];
     let fl = flags(Some(4), &[]);
     let doits: Vec<_> = rows
@@ -392,13 +427,18 @@ fn contexts(cli: &Cli, args: &Args) {
         println!("| {name} | {iterations} | {} | {} |", f1(r[0]), f2(*p));
     }
     println!(
-        "\nApart, µs: the wrapper around `childCreate` (`future`'s send and its `#childAccepted` checkpoint) {}; an empty plan's resolution {}; the first snapshot entry {}, each further one {}; a captured immutable binding validated and copied {}; a read-only grant established and returned {}.",
+        "\nApart, µs: the wrapper around `childCreate` (`future`'s send and its `#childAccepted` checkpoint) {}; an empty plan's resolution {}; the first snapshot entry {}, each further one {}; a captured immutable binding validated and copied {}; a read-only grant established and returned {}. The plans alone, built in Smalltalk at every establishment: one name {}, eight names {}, a read-only borrow's {} — of a future with one entry, {} beyond its plan; of a fork under the borrow, {} beyond its plan and the plain fork.",
         f2(per[0] - per[1]),
         f2(per[2] - per[0]),
         f2(per[3] - per[2]),
         f2((per[4] - per[3]) / 7.0),
         f2((per[5] - per[0]) / 8.0),
-        f2(per[9] - per[8])
+        f2(per[9] - per[8]),
+        f2(per[11]),
+        f2(per[12]),
+        f2(per[13]),
+        f2(per[3] - per[11]),
+        f2(per[9] - per[8] - per[13])
     );
     println!(
         "\nMedians of {}, the rows alternating run by run, 4 workers: the creator's loop is timed, the children run on the other three meanwhile and are awaited afterwards (the scope's rows time the forks with their join).",
@@ -713,10 +753,16 @@ fn main() {
         return;
     };
     println!(
-        "- binary {}; image {}\n",
+        "- binary {}; image {}",
         cli.manytalk.display(),
         cli.image.display()
     );
+    if !args.quick {
+        // The image, if the bench has just built it, is a fresh file the system looks at.
+        let (cpu, waited) = support::settle(60);
+        println!("- settled after the image: CPU usage {cpu:.1} % after {waited} s");
+    }
+    println!();
     if args.wants("futures-demo") {
         demo(&cli, &args);
     }

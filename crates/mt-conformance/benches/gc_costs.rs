@@ -13,7 +13,8 @@
 //!   roots it visited from `RuntimeDiagnostics collections` (A11.1's counters, `{ count.
 //!   totalMillis. maxMillis. lastLiveWords. lastRootsVisited }`) where the image has them; ms of
 //!   pause per MB live. The other workers are idle meanwhile, their roots lent (ADR-011's stop of
-//!   16 allocating workers took 4.9 µs).
+//!   16 allocating workers took 4.9 µs); the largest graph runs first, so that the section's
+//!   closing reading does not meet the kernel reclaiming a gigabyte.
 //! - `roots` (in-process, the kernel image booted as `tm_support::ExecSession` boots it, the
 //!   reference executor, so that nothing runs between two evaluations): the root set grown to a
 //!   burst's peak and released, one kind at a time in a fresh session — live children (futures
@@ -110,14 +111,14 @@ fn heap(cli: &Cli, args: &Args, has: bool) {
     let s = Section::start(
         "garbage collection (§29.1): pauses over live heaps of small objects held by the invoker, through `manytalk run`",
     );
-    let sizes: Vec<u64> = args
+    let mut sizes: Vec<u64> = args
         .option("sizes")
         .map(|list| list.split(',').filter_map(|w| w.parse().ok()).collect())
         .unwrap_or_else(|| vec![10, 100, 1_000]);
-    println!(
-        "| graph, MB | objects | workers | collections | wall per collection, ms | runtime's pause per collection, ms | live after, MB | ms of pause per MB live | roots visited |"
-    );
-    println!("|---:|---:|---|---:|---:|---:|---:|---:|---:|");
+    // The largest graph first: the exit of a process that held a gigabyte keeps the kernel busy
+    // for a moment, which the section's closing reading would otherwise take for interference.
+    sizes.sort_unstable_by(|a, b| b.cmp(a));
+    let mut lines: Vec<(u64, String)> = Vec::new();
     for &mb in &sizes {
         let objects = mb * (1 << 20) / OBJECT_BYTES;
         let pages = args.scaled(objects.div_ceil(1_000)).max(1);
@@ -144,19 +145,38 @@ fn heap(cli: &Cli, args: &Args, has: bool) {
             } else {
                 wall / (v[1] * OBJECT_BYTES as f64 / f64::from(1 << 20))
             };
-            println!(
-                "| {} | {} | {} | {} | {} | {} | {} | {} | {} |",
-                f1(v[1] * OBJECT_BYTES as f64 / f64::from(1 << 20)),
-                v[1],
-                executor(Some(*w)),
-                if count >= 0.0 { count.to_string() } else { r.to_string() },
-                f2(wall),
-                if pause >= 0.0 { f2(pause) } else { "-".into() },
-                f1(live_mb),
-                f2(per_mb),
-                if roots >= 0.0 { roots.to_string() } else { "-".into() }
-            );
+            lines.push((
+                mb,
+                format!(
+                    "| {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+                    f1(v[1] * OBJECT_BYTES as f64 / f64::from(1 << 20)),
+                    v[1],
+                    executor(Some(*w)),
+                    if count >= 0.0 {
+                        count.to_string()
+                    } else {
+                        r.to_string()
+                    },
+                    f2(wall),
+                    if pause >= 0.0 { f2(pause) } else { "-".into() },
+                    f1(live_mb),
+                    f2(per_mb),
+                    if roots >= 0.0 {
+                        roots.to_string()
+                    } else {
+                        "-".into()
+                    }
+                ),
+            ));
         }
+    }
+    println!(
+        "| graph, MB | objects | workers | collections | wall per collection, ms | runtime's pause per collection, ms | live after, MB | ms of pause per MB live | roots visited |"
+    );
+    println!("|---:|---:|---|---:|---:|---:|---:|---:|---:|");
+    lines.sort_by_key(|(mb, _)| *mb);
+    for (_, line) in &lines {
+        println!("{line}");
     }
     println!(
         "\nMedians of {}, the worker counts alternating run by run; R = 20, 10 and 5 collections forced per run for graphs up to 30 MB, 300 MB and beyond. The wall time is the doit's clock around each `collectGarbage` (the stop, the copy and the restart); the runtime's pause the copy alone, {}.",
@@ -578,11 +598,17 @@ fn main() {
     let has = cli.as_ref().is_some_and(|cli| cli.responds("collections"));
     if let Some(cli) = &cli {
         println!(
-            "- binary {}; image {}; `RuntimeDiagnostics collections` {}\n",
+            "- binary {}; image {}; `RuntimeDiagnostics collections` {}",
             cli.manytalk.display(),
             cli.image.display(),
             if has { "present" } else { "absent (slice WS-A11.1)" }
         );
+        if !args.quick {
+            // The image, if the bench has just built it, is a fresh file the system looks at.
+            let (cpu, waited) = support::settle(60);
+            println!("- settled after the image: CPU usage {cpu:.1} % after {waited} s");
+        }
+        println!();
         if args.wants("heap") {
             heap(cli, &args, has);
         }
