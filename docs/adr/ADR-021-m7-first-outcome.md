@@ -4350,47 +4350,53 @@ code:**
     9 s without them, measures the registrations and not the collector; an absolute bound fit for
     a release build fails there, which the first GC-stress run showed.
 
-**Verification** (on the tree merged with main 133e599 — 86f2c41's base plus the slices C8.0,
-D7.1, H1.1, B6.1, E8.1, B7.1, B6.2, C8.1 and B6.3 — with the `once` arm, the slice's own release
-binaries; the measurements on a quiet machine under the measuring lock, on the tree merged with
-9826a9f against main 9826a9f's own binaries and image, C8.1's merge and the `once` arm touching
-none of the measured paths). `scripts/check.sh` green (592 s on a machine shared with other slices'
+**Verification** (on the tree merged with main 133e599 — 86f2c41's base plus the slices C8.0, D7.1,
+H1.1, B6.1, E8.1, B7.1, B6.2, C8.1 and B6.3 — with the `once` arm, the slice's own release and debug
+binaries; the measurements, on a quiet machine under the measuring lock, on the tree merged with
+9826a9f against main 9826a9f's own binaries and image, the later merges and the `once` arm touching
+none of the measured paths). `scripts/check.sh` green (604 s on a machine shared with other slices'
 runs; one run on the tree merged with 9826a9f failed in `mt-conformance`'s `shared_cells` test
-`contended_writers_get_unique_increasing_versions_and_never_tick_the_clock` — the process-wide
-`GVC` ticked by a test running beside it between the test's read of the clock and its first
-write, expected 3984 against 3985: a test-isolation race of that file under load, which
-`mt-authority`'s own unit tests avoid with `clock_lock` and this slice does not touch; five runs of
-the file and one with `--test-threads 1` pass, as did every later `check.sh`). **1 509 SUnit
-tests, 1 465 passing and 44 skipped, under each executor** (23.8 s and 24.1 s) — main 4ff745d's
-1 484 (1 439, 45) plus exactly the 25 tests above (17, 2, 4 and 2) and `ObjectBranchesTest`'s
-second leg turned from skipped to passing —; **the fault-injection build passes all 1 509** under
-each executor. At each earlier merge the same held: 1 476 (1 429, 47) over 9826a9f's 1 452 (1 404,
-48), 1 405 (1 358, 47) over 2f262c8's 1 381 (1 333, 48), 1 391 (1 347, 44) over 6ab4dfa's 1 369
-(1 324, 45), 1 381 (1 337, 44) over 6b60462's 1 359 (1 314, 45), 1 306 (1 262, 44, before the
-concurrent-bind test) over 66cce20's 1 285 (1 240, 45). B6.2's `Recompiler` compares binding
-literals by identity now that `bindingAt:` and `classVariableBindingAt:` exist: `manytalk verify
---fixpoint --package` over `Kernel-Objects`, `Kernel-Collections` and `System` still finds 0
-differences (177, 290 and 323 methods). `ClassDefinitionTest`, `BehaviorSnapshotTest`,
-`InspectorPrimitivesTest`, `ObjectBranchesTest` and the two `BorrowTest` tests over parallel
-seeds 1..100: 27 tests, every seed passing (692 s); over reference seeds 1..20 the same (44 s);
-and `ClassDefinitionTest` again after the GC-stress trim below, 17 tests every seed over parallel
-seeds 1..100 (68 s) and reference seeds 1..20 (8 s). `Kernel-Tests` under
-`MANYTALK_GC_STRESS=17` in a debug build: under the reference executor 826 tests, 809 passing
-and 17 skipped (1 516 s) — the 793 of the tree merged with 9826a9f plus C8.1's 32 and this
-slice's `once` test —; under the parallel
-executor with `--timeout 120` the first run timed two tests out at 120 s inside the whole-package
-run: `ActorReclamationTest >> testFarMoreActorsThanTheCapacitySpawnAndCloseInOneSession`, the
-slow test B7.1 recorded (one of its processes still alive when cancelled), and
-`ClassDefinitionTest >> testAnIdentityClassIsDefinedInitialisedSealedAndBoundLast`, which takes
-114 s alone under the same stress — no hang: it walked `Smalltalk allClasses` five times, each walk
-allocating for every class of the image, a collection at every 17th allocation; trimmed to one walk
-on each side of the publication, which checks the same, it takes 46 s alone, and the parallel
-run over the package gives 826 tests, 808 passing and 17 skipped (1 584 s), the one error the
-actor test above, timing out at 120 s again (alone under the same stress with `--timeout 600` it
-passes, 243 s). The class objects, bindings, generated methods and facilities
-of the run-time classes survive collections. The interleaving packages of the stage-6 gate over
-reference seeds 1..100 under both executors: 152 of 152 (16 s and 19 s), as before the slice. The
-registration fix's numbers are above.
+`contended_writers_get_unique_increasing_versions_and_never_tick_the_clock` — the process-wide `GVC`
+ticked by a test running beside it between the test's read of the clock and its first write,
+expected 3984 against 3985: a test-isolation race of that file under load, which `mt-authority`'s
+own unit tests avoid with `clock_lock` and this slice does not touch; five runs of the file and one
+with `--test-threads 1` pass, as did every later `check.sh`). **1 524 SUnit tests, 1 480 passing and
+44 skipped, under each executor** (25.1 s and 24.6 s) — main 133e599's 1 499 (1 454, 45) plus
+exactly the 25 tests above (17, 2, 4 and 2) and `ObjectBranchesTest`'s second leg turned from
+skipped to passing —; **the fault-injection build passes all 1 524** under each executor. At each
+earlier merge the same held: 1 509 (1 465, 44) over 4ff745d's 1 484 (1 439, 45), 1 476 (1 429, 47)
+over 9826a9f's 1 452 (1 404, 48), 1 405 (1 358, 47) over 2f262c8's 1 381 (1 333, 48), 1 391 (1 347,
+44) over 6ab4dfa's 1 369 (1 324, 45), 1 381 (1 337, 44) over 6b60462's 1 359 (1 314, 45), 1 306 (1
+262, 44, before the concurrent-bind test) over 66cce20's 1 285 (1 240, 45). **The fixpoint:**
+`manytalk verify corpus <image> --fixpoint --parallel` over the whole corpus finds 0 differences (5
+953 methods, 6 671 blocks, 20 s) — the generated methods of the corpus as B7.1 generates them, which
+`classDefine` generates character for character —; before B6.3, `--package` over `Kernel-Objects`,
+`Kernel-Collections` and `System` found 0 with B6.2's `Recompiler` comparing binding literals by
+identity through `bindingAt:` and `classVariableBindingAt:`. `ClassDefinitionTest`,
+`BehaviorSnapshotTest`, `InspectorPrimitivesTest`, `ObjectBranchesTest` and the two `BorrowTest`
+tests over parallel seeds 1..100: 27 tests, every seed passing (509 s); over reference seeds 1..20
+the same (38 s); `BehaviorSnapshotTest` again after its trim below: both tests, every seed over
+parallel seeds 1..100 (33 s) and reference seeds 1..20 (3 s). The interleaving packages of the
+stage-6 gate over reference seeds 1..100 under both executors: 152 of 152 (15 s and 17 s), as before
+the slice. `Kernel-Tests` under `MANYTALK_GC_STRESS=17` in a debug build: under the reference
+executor 826 tests, 809 passing and 17 skipped (1 714 s); under the parallel executor with
+`--timeout 120`, 826 tests, 808 passing and 17 skipped (1 637 s), the one error
+`ActorReclamationTest >> testFarMoreActorsThanTheCapacitySpawnAndCloseInOneSession` timing out at
+120 s inside the whole-package run, the slow test B7.1 recorded, which passes alone under the same
+stress with `--timeout 600` (243 s). Two of this slice's tests were trimmed to get there, each a
+slowness under the collector stress of a debug build and not a hang, and neither weakened:
+`ClassDefinitionTest >> testAnIdentityClassIsDefinedInitialisedSealedAndBoundLast` took 114 s alone
+(it walked `Smalltalk allClasses` five times, every walk allocating for every class of the image, a
+collection at every 17th allocation) and timed out beside the package — one walk on each side of the
+publication checks the same, 46 s alone —; and after the merge of B6.3, whose in-image compiler now
+serves `Compiler compile:in:classified:`, `BehaviorSnapshotTest`'s writer timed out compiling 240
+methods per run, its processes still alive when cancelled and then disturbing two tests that count
+processes (`ActorTest >> testCancellingAWaitingSenderAcceptsNothing`, `SchedulerTest >>
+testProcessesSnapshotListsTheRunningProcess`, both passing alone under the same stress) — the writer
+now installs and removes methods compiled once before its rounds, the race being between
+publications and snapshots, 115 s for both tests alone. The class objects, bindings, generated
+methods and facilities of the run-time classes survive collections. The registration fix's numbers
+are above.
 **Costs** (the `mt-conformance` benches, each against main 9826a9f's release binary and image,
 alternating). `tm_costs` twice each,
 base and slice alternating: 99 values per round, median change −0.3 % and −0.6 %, single rows
