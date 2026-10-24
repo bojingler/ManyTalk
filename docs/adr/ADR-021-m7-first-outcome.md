@@ -3764,7 +3764,22 @@ recorded for WS-D7. Two of this slice's tests were sized for that run on the way
 `SharedCacheTest >> testWritersNeverLeaveAnInconsistentBucket` (eight reader rounds instead of
 thirty) and `PackageManagerTest >> testPackagesAreDefinedAndRemovedThroughTheManager`, whose
 registry leg asked the manager 86 times (one `packageNames` request now, `classesInPackage:`
-walking the classes unsorted). TX-COSTS-REST
+walking the classes unsorted). **`tx_costs`** (`--runs 5 --only rollback,detection,plain`, under the
+measuring lock, started on a quiet machine — 4.6 % CPU — at 09:02, on the tree merged with main
+6b60462, against the slice's base 270a85f's release build and image, run one after the other):
+the empty transaction 985.0 ns per attempt against 1007.5; the ordinary per-operation rows within
+1.5 % (an owned write 361.7 against 358.7 ns, a `SharedStorage` read 230.5 against 229.0 and a write
+369.5 against 365.0, a `var` class-variable read 341.5 against 338.0, a class-side `var` slot store
+436.5 against 434.0); the added costs inside an attempt — differences of a few milliseconds over two
+to three million operations — moving by a few nanoseconds either way (a `SharedStorage` read 24.0
+against 22.0, a slot read 7.0 against 15.5); the `Plain` loop's median 3513 against 3537 ms
+(−0.7 %). Within noise, as expected: this slice changes no runtime file and no `atomic:` path, and
+the corpus changes after that run (E8.1's switch, the notifier's record, the `once` legs) touch no
+measured loop. The bench marked the detection and `Plain` sections of both runs and the slice's
+rollback section for CPU readings of 5.1–10.1 % at their edges (other slices' runs); two repeats
+— main's image against the slice's under the same binary — waited 30 minutes each for a quiet
+machine, at 13:00 and at 16:45, and found none (other slices' runs held it at 15–100 %), so the
+marked pair stands as this slice's check, not as a baseline row (P1.3's).
 
 **For E8.2, B6.3, A11.1, C8.2 and D7:**
 
