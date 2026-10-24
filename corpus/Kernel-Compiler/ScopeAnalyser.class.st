@@ -1,14 +1,261 @@
-"I will resolve the names of a ProgramNode tree (ADR-021 B.1), the mirror of mt_compiler::scope
-(ClassContext, GlobalNames, GlobalScope): a method's arguments and temporaries, the instance
-variables of the class in layout order (Behavior >> allInstanceVariableNames), its class variables
-with their forms (F.1: constants, var cells, and the local, dynamic and once facilities of §4.9.1,
-read from the metaclass's declarations record), the globals of Smalltalk and the special names
-self, super, thisContext, nil, true and false — the class context of a Behavior, instance or class
-side. A skeleton in slice WS-B6.1, which fixed the tree I read (ProgramNode) and the interface I
-feed (MethodModel); slice WS-B6.2 builds me with BindingRules, ManifestBuilder, CodeGenerator and
-BytecodeVerifier behind the façade MethodCompiler."
+"I am the class context of a Behavior for the compiler (ADR-021 B.1), the mirror of
+mt_compiler::scope's ClassContext and GlobalScope as mt_boot::live::class_context builds them
+from an image: the instance variables of the receiver in layout order — the whole superclass
+chain, root first (Behavior >> allInstanceVariableNames), prefixed for a class-like receiver (a
+metaclass, or a class whose chain holds Behavior, Class or Metaclass) with the sixteen runtime
+slots of a class object (classObjectSlotNames, mt_boot::CLASS_OBJECT_SLOT_NAMES: names no source
+can spell, which give the declared variables their indices) —, the class variables visible to a
+method with their declaring classes (the instance side's chain, the class itself first, so a
+subclass's variable shadows a superclass's), the globals of Smalltalk and the special names self,
+super, thisContext, nil, true and false, which the code generator resolves in that order: a
+temporary, an instance variable, a class variable, a global, else `undeclared variable x`. The
+class context of a metaclass is the class side: className is the instance side's name,
+methodClassName #'Foo class'.
+
+Class variables carry their forms (F.1) as #constant: to this slice every form is a binding
+literal (BindingReference), while the Rust compiler rewrites a name declared local, dynamic or once
+into its facility's value and value: sends since WS-B7.1 — WS-B6.3 mirrors that desugaring. The
+temporaries policy of a class is its package's #temporaries (ADR-012 §6), read from the Package
+record Smalltalk packages carries (temporariesPolicyOfPackage:, WS-B7.1's records), #immutable
+without one; the corpus has no #classic package. receiverKind answers what self is for BoundaryRules (ReceiverKind::of_chain):
+#shareable for a class side, a value or a class, #owned below IdentityObject, #unknown for a root.
+primitiveEffectOf: answers the primitive table's effect category of a named primitive
+(GlobalScope::primitive_effect: PrimitiveModel registeredEffectOf:, the registry of the running VM).
+
+named:instanceVariables:classVariables:meta: builds a class context no Behavior of the image backs —
+the mirror of ClassContext::new with a GlobalNames or PermissiveGlobals scope, for the tests that
+reproduce the Rust compiler's own fixtures (the golden methods, the manifest and boundary cases):
+the instance variables exactly as given, the class variables declared by the class itself
+(addClassVariable:declaredBy: adds a superclass's), the globals of Smalltalk unless globals:
+names them or bePermissive makes every capitalised name one, no primitive known until
+declarePrimitive:effect:, and the receiver kind given by receiverKind: (#unknown by default).
+Pure reads of protected metadata (ADR-009 P8)."
 Class {
 	#name : #ScopeAnalyser,
 	#superclass : #IdentityObject,
+	#instVars : [ 'behavior', 'className', 'isMeta', 'instanceVariables', 'classVariables', 'globals', 'primitives', 'declaredReceiverKind' ],
 	#category : 'Kernel-Compiler'
 }
+
+{ #category : #'instance creation' }
+ScopeAnalyser class >> for: aBehavior [
+	"The class context of a class or metaclass object."
+	^ self new setBehavior: aBehavior
+]
+
+{ #category : #'instance creation' }
+ScopeAnalyser class >> named: aClassName instanceVariables: instanceVariableNames classVariables: classVariableNames meta: aBoolean [
+	"A class context no Behavior backs (ClassContext::new): the instance variables exactly as
+	given — no runtime slots are added for a class side —, the class variables declared by the
+	class itself, Smalltalk's globals, no primitive known."
+	^ self new setName: aClassName instanceVariables: instanceVariableNames classVariables: classVariableNames meta: aBoolean
+]
+
+{ #category : #constants }
+ScopeAnalyser class >> classObjectSlotNames [
+	"The sixteen runtime slots of a class object (mt_core::layout::class_object, ADR-005), the
+	instance variables a class-like receiver has before its declared ones
+	(mt_boot::CLASS_OBJECT_SLOT_NAMES)."
+	^ #(#'<superclass>' #'<methodDictionary>' #'<format>' #'<name>' #'<instanceVariableNames>' #'<classVariables>' #'<category>' #'<comment>' #'<thisClass>' #'<classIndex>' #'<kind>' #'<descriptor>' #'<subclasses>' #'<package>' #'<domain>' #'<exportProjection>')
+]
+
+{ #category : #constants }
+ScopeAnalyser class >> classLikeNames [
+	"The classes whose instance side is laid out as a class object (live::class_context)."
+	^ #(#Behavior #Class #Metaclass)
+]
+
+{ #category : #policies }
+ScopeAnalyser class >> temporariesPolicyOf: aBehavior [
+	"The #temporaries policy of the package the class was loaded from (ADR-012 §6)."
+	^ self temporariesPolicyOfPackage: aBehavior instanceSide package
+]
+
+{ #category : #policies }
+ScopeAnalyser class >> temporariesPolicyOfPackage: aPackageNameOrNil [
+	"The #temporaries policy of the package's record in Smalltalk packages (ADR-012 §6; ADR-021
+	C.1, slice WS-B7.1's Package values), as compile_method_into_image reads it
+	(ImageView::package_temporaries): #immutable for a class of no package (declared at run time)
+	or a package the image has no record of."
+	| record |
+	aPackageNameOrNil isNil ifTrue: [ ^ #immutable ].
+	record := Smalltalk packageNamed: aPackageNameOrNil asSymbol ifAbsent: [ nil ].
+	record isNil ifTrue: [ ^ #immutable ].
+	^ (BindingRules policies includes: record temporaries)
+		ifTrue: [ record temporaries ]
+		ifFalse: [ #immutable ]
+]
+
+{ #category : #initialization }
+ScopeAnalyser >> setBehavior: aBehavior [
+	| instanceSide chain names |
+	behavior := aBehavior.
+	isMeta := aBehavior isMeta.
+	instanceSide := aBehavior instanceSide.
+	className := instanceSide name asSymbol.
+	chain := aBehavior withAllSuperclasses.
+	names := OrderedCollection new.
+	(isMeta or: [ chain anySatisfy: [ :each | self class classLikeNames includes: each name asSymbol ] ])
+		ifTrue: [ names addAll: self class classObjectSlotNames ].
+	chain reverseDo: [ :each | names addAll: (each instanceVariableNames collect: [ :name | name asSymbol ]) ].
+	instanceVariables := names asArray.
+	classVariables := OrderedCollection new.
+	instanceSide withAllSuperclasses do: [ :each |
+		each classVariableNames do: [ :name |
+			classVariables add: (BindingReference classVariable: name asSymbol of: each name asSymbol) ] ].
+	classVariables := classVariables asArray
+]
+
+{ #category : #initialization }
+ScopeAnalyser >> setName: aClassName instanceVariables: instanceVariableNames classVariables: classVariableNames meta: aBoolean [
+	behavior := nil.
+	isMeta := aBoolean.
+	className := aClassName asSymbol.
+	instanceVariables := (instanceVariableNames asArray collect: [ :each | each asSymbol ]) asReadOnlyCopy.
+	classVariables := (classVariableNames asArray collect: [ :each | BindingReference classVariable: each asSymbol of: className ]) asReadOnlyCopy.
+	primitives := Dictionary new.
+	declaredReceiverKind := #unknown
+]
+
+{ #category : #'synthetic contexts' }
+ScopeAnalyser >> addClassVariable: aSymbol declaredBy: aClassName [
+	"Another visible class variable, declared by a superclass (ClassContext's class_variables
+	pushed with a declaring_class); the class's own come first."
+	classVariables := (classVariables copyWith: (BindingReference classVariable: aSymbol asSymbol of: aClassName asSymbol)) asReadOnlyCopy
+]
+
+{ #category : #'synthetic contexts' }
+ScopeAnalyser >> globals: aCollection [
+	"Resolve globals among these names only (GlobalNames), not among Smalltalk's."
+	globals := (aCollection asArray collect: [ :each | each asSymbol ]) asReadOnlyCopy
+]
+
+{ #category : #'synthetic contexts' }
+ScopeAnalyser >> bePermissive [
+	"Every capitalised name is a global (PermissiveGlobals)."
+	globals := #permissive
+]
+
+{ #category : #'synthetic contexts' }
+ScopeAnalyser >> declarePrimitive: aSymbol effect: anEffect [
+	"Record a primitive's effect category (GlobalNames::declare_primitive); a context built from a
+	Behavior answers the VM's registry instead."
+	primitives isNil ifTrue: [ ^ self error: 'a context built from a Behavior knows the primitive table' ].
+	primitives at: aSymbol asSymbol put: anEffect
+]
+
+{ #category : #'synthetic contexts' }
+ScopeAnalyser >> receiverKind: aKind [
+	"What self is in a method of a context no Behavior backs: #owned, #shareable or #unknown."
+	declaredReceiverKind := aKind
+]
+
+{ #category : #accessing }
+ScopeAnalyser >> behavior [
+	^ behavior
+]
+
+{ #category : #accessing }
+ScopeAnalyser >> className [
+	"The instance side's name (ClassContext::class_name)."
+	^ className
+]
+
+{ #category : #accessing }
+ScopeAnalyser >> methodClassName [
+	"#Foo, or #'Foo class' for a class side (ClassContext::method_class_name)."
+	^ isMeta ifTrue: [ (className asString , ' class') asSymbol ] ifFalse: [ className ]
+]
+
+{ #category : #testing }
+ScopeAnalyser >> isMeta [
+	^ isMeta
+]
+
+{ #category : #accessing }
+ScopeAnalyser >> instanceVariables [
+	"The instance variable names in layout order, an Array of Symbols."
+	^ instanceVariables
+]
+
+{ #category : #accessing }
+ScopeAnalyser >> instanceVariableCount [
+	^ instanceVariables size
+]
+
+{ #category : #accessing }
+ScopeAnalyser >> indexOfInstanceVariable: aSymbol [
+	"The 0-based slot of the instance variable, or nil."
+	| index |
+	index := instanceVariables indexOf: aSymbol.
+	^ index = 0 ifTrue: [ nil ] ifFalse: [ index - 1 ]
+]
+
+{ #category : #accessing }
+ScopeAnalyser >> classVariables [
+	"The visible class variables as BindingReferences (name and declaring class), the class's
+	own first."
+	^ classVariables
+]
+
+{ #category : #accessing }
+ScopeAnalyser >> classVariableNamed: aSymbol [
+	"The BindingReference of the innermost class variable named aSymbol, or nil."
+	^ classVariables detect: [ :each | each name == aSymbol ] ifNone: [ nil ]
+]
+
+{ #category : #accessing }
+ScopeAnalyser >> formOfClassVariable: aSymbol [
+	"The form of a visible class variable (F.1): #constant for every one until WS-B7.1's records
+	and WS-B6.3's desugaring; nil for a name that is no class variable."
+	^ (self classVariableNamed: aSymbol) isNil ifTrue: [ nil ] ifFalse: [ #constant ]
+]
+
+{ #category : #testing }
+ScopeAnalyser >> isGlobal: aSymbol [
+	"Whether aSymbol names a global binding (GlobalScope::is_global): one of Smalltalk's, or of
+	the names a synthetic context was given, or any capitalised name for a permissive one."
+	globals isNil ifTrue: [ ^ Smalltalk includesKey: aSymbol ].
+	globals == #permissive ifTrue: [ ^ aSymbol isEmpty not and: [ aSymbol first isUppercase ] ].
+	^ globals includes: aSymbol
+]
+
+{ #category : #accessing }
+ScopeAnalyser >> primitiveEffectOf: aSymbol [
+	"The effect category the primitive table records for a named primitive, or nil
+	(GlobalScope::primitive_effect): the VM's registry for a context built from a Behavior, the
+	declared primitives of a synthetic one."
+	primitives isNil ifTrue: [ ^ PrimitiveModel registeredEffectOf: aSymbol ].
+	^ primitives at: aSymbol asSymbol ifAbsent: [ nil ]
+]
+
+{ #category : #testing }
+ScopeAnalyser >> isSpecialName: aSymbol [
+	^ Scanner isReservedWord: aSymbol
+]
+
+{ #category : #accessing }
+ScopeAnalyser >> receiverKind [
+	"What self is in a method of the behavior (ReceiverKind::of_chain): #shareable for a class
+	side, below ValueObject or Behavior; #owned below IdentityObject; #unknown for a root."
+	behavior isNil ifTrue: [ ^ declaredReceiverKind ].
+	isMeta ifTrue: [ ^ #shareable ].
+	behavior withAllSuperclasses do: [ :each |
+		| name |
+		name := each name asSymbol.
+		(name == #ValueObject or: [ name == #Behavior ]) ifTrue: [ ^ #shareable ].
+		name == #IdentityObject ifTrue: [ ^ #owned ] ].
+	^ #unknown
+]
+
+{ #category : #accessing }
+ScopeAnalyser >> temporariesPolicy [
+	"The #temporaries policy of the behavior's package; #immutable for a synthetic context."
+	behavior isNil ifTrue: [ ^ #immutable ].
+	^ self class temporariesPolicyOf: behavior
+]
+
+{ #category : #printing }
+ScopeAnalyser >> printOn: aStream [
+	aStream nextPutAll: 'a ScopeAnalyser for '; nextPutAll: self methodClassName asString
+]

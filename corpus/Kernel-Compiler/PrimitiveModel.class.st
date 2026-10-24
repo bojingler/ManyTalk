@@ -21,6 +21,16 @@ PrimitiveModel class >> name: aSymbol module: aModuleOrNil effect: anEffect erro
 	^ self basicNew setName: aSymbol module: aModuleOrNil effect: anEffect errorVariable: aVariableOrNil; complete
 ]
 
+{ #category : #'primitive table' }
+PrimitiveModel class >> registeredEffectOf: aSymbol [
+	"The effect category this image's runtime registers for the primitive aSymbol, as its Symbol,
+	or nil for a name no primitive table registers (ADR-006 hook 9; ADR-021 B.2): what the Rust
+	compiler reads from GlobalScope::primitive_effect, so that the back end records the registry's
+	category over the pragma's and refuses a declaration that contradicts it."
+	<primitive: #primitiveEffect>
+	^ nil
+]
+
 { #category : #constants }
 PrimitiveModel class >> effectCategories [
 	"The effect categories of §30.1 in declaration order, with #unclassified for a declaration

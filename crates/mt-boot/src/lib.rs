@@ -77,8 +77,9 @@ pub use inspect::{
     persisted_values_state, read_header, restore_values,
 };
 pub use live::{
-    LiveBindings, LiveError, LiveHeap, LiveProjection, LiveWarning, boundary_table,
-    compile_doit_into_image, compile_method_into_image, define_value_class, doit_warnings_in_image,
+    LiveBindings, LiveError, LiveHeap, LiveProjection, LiveWarning, assemble_method_into_image,
+    boundary_table, compile_doit_into_image, compile_method_into_image, define_value_class,
+    doit_warnings_in_image,
 };
 pub use lower::{
     Bindings, CodeClasses, CodeLowerer, ESCAPE_SCHEMA_SLOTS, ESCAPE_SCHEMA_VERSION,
