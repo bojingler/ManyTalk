@@ -3991,9 +3991,8 @@ main 9826a9f (slice B6.2 merged on top of B7.1, E8.1 and the earlier slices), me
   change the headers leg needed, in E8's file —; still not rendered: `#type` and `#exportDescriber`;
   a `nil` default renders no rule (departure 5). `MethodCompiler warningsFor:in:` can fill
   `code.save`'s `warnings` (through the `CodeChangeResult` `PackageManager` answers, with C8.2, or in
-  `save:id:`); `ToolSession`'s class comment and `save:id:`'s still say the warnings wait for "WS-B6
-  switches compile:in:classified: to MethodCompiler" and name `compilerCompile`: the save compiles
-  in the image since this slice. `web/mt-browser.js`'s `#reloadProtocols` changed (departure 10):
+  `save:id:`); `ToolSession`'s class comment and `save:id:`'s now say so (they said the warnings
+  waited for this switch). `web/mt-browser.js`'s `#reloadProtocols` changed (departure 10):
   review it with the class-header editing, whose own events race the same way.
 - *C8.1 (merged before this slice's final verification)*: `ClassSideFormsFixture`'s four `once`
   bindings and its `var DefaultRuns` compile through their facilities in the image — the generated
