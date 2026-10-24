@@ -3481,7 +3481,7 @@ assembled, reflected and compared equal.
 ## Implementation notes of slice B6.3 (the whole-corpus fixpoint, the forms in the image, the browser's save in the image, 2026-10-24)
 
 Slice WS-B6.3 (K "WS-B6", round 2; B.1, B.4, B.5, F.1; the brief `plans/m7/ws-b6.3-brief.md`) on
-main 9826a9f (slice B6.2 merged on top of B7.1, E8.1 and the earlier slices)@@MERGES@@. What landed:
+main 9826a9f (slice B6.2 merged on top of B7.1, E8.1 and the earlier slices; main did not move while the slice ran). What landed:
 
 - **The forms' desugaring in the image (F.1, mirroring B7.1).** A new immutable-read primitive,
   **`classSideDeclarations`** (`Class >> classSideDeclarations`; `objects.rs`, one row of B6's):
@@ -3662,6 +3662,56 @@ main 9826a9f (slice B6.2 merged on top of B7.1, E8.1 and the earlier slices)@@ME
   method), so `classDefine`'s text must stay B7.1's character for character, as B7.1's notes ask.
 - *The integrator*: `cli.rs`'s commit is fc597d0 (help text and a parsing test only; after E8.1's
   `--open`, ADR-021 K's order); `objects.rs` gains one row of B6's (`class_side_declarations`, next to
-  `class_variable_names`), `mod.rs` one registry entry after `classVariableNames`, `mt-tx`'s count
-  246/149; `Class.class.st` one method after `classVariableNames` (A11.1 appends its façades to the
-  same file).
+  `class_variable_names`), `mod.rs` one registry entry after `classVariableNames` (its table test
+  counts `132 + 19 + 12 + 12`), `mt-tx`'s count 246/149; `Class.class.st` one method after
+  `classVariableNames` and a sentence at the end of its comment (A11.1 extends the same comment and
+  appends its façades to the same file: a textual conflict to keep both); `web/mt-browser.js` and
+  `WebAssets` (commit 8e09f48, departure 10). A preview merge with A11.1's branch (e3cca5b)
+  conflicts in `README.md`, `corpus/PRIMITIVES.md`, `mt-tx`'s count, ADR-021 and the roadmap — all
+  additive —, with C8.1's (9a6d779) in `CHANGELOG.md`, ADR-021 and the roadmap; C8.1's
+  `ClassSideFormsFixture` gains `once Default := [ self new ]`, which the headers leg and the
+  fixpoint then cover.
+
+**Verification** (on the branch at main 9826a9f, which did not move while the slice ran; the
+slice's own binaries, 2026-10-24). `scripts/check.sh` green (rustfmt, the build, `cargo test
+--workspace` — `crates/manytalk/tests/fixpoint.rs`'s one-package test in 14.4 s with the debug
+binary (`Kernel-Objects`, 172 methods, 12 blocks, 0 differences, 13.2 s for the command), its
+whole-corpus test ignored —, clippy, rustdoc, `manytalk lint corpus` with no finding, the matrix,
+`docs_check.py`, `embed.py --check`, the tools' tests), `to_smalltalk.py --check` current. **1467
+SUnit tests, 1419 passing and 48 skipped, under each executor** (24.1 s and 24.5 s in release) —
+the base's 1452 (1404, 48) plus exactly the 15 tests listed above, the same 48 skips (44 for the
+fault-injection feature, C8.1's three `once` legs, A11.1's leg of `ObjectBranchesTest`), no
+failure —; **the fault-injection build (`target/fi`) passes 1463 with its four skips under each
+executor**. `crates/manytalk/tests/compile.rs`, `export.rs` (whose exported headers the Rust
+reader reads back, now with forms and projections) and `serve.rs` (the save round trip) pass.
+**The whole-corpus fixpoint** (release, a fresh image, `verify corpus <image> --fixpoint`): 5675
+methods, 6284 blocks, **0 differences** — every method of every class, the generated
+`initializeDeclaredBindings` of the forms' fixtures included, and no boundary warning — in
+**20.4 s and 22.5 s under the parallel executor on 15 workers** (B.4's budget 60 s) and **81.0 s
+under the reference executor**, about 3.8 times faster on 15 workers — well below linear (the
+stop-the-world collections B6.1 named serialise part of the allocation-heavy work) and well within
+the budget, so the code was not bent for it. The machine was never quiet:
+another slice's runs kept it 18–37 % busy around the three runs (and `appstoreagent` one core);
+the first measurement, at 20–25 %, gave 20.2 s and 78.4 s. Before the slice the per-package
+fixpoint over every package took 79.6 s serially, with 12 differences, all in `Kernel-Tests`'s
+forms fixtures; `--package Kernel-Tests` now reports 979 methods, 2440 blocks, 0 differences.
+**A planted difference** in B.4's form: a scratch copy of the corpus whose `ScopeAnalyser class
+>> formOf:in:` answers `#constant` (the desugaring undone) gives, over the whole corpus under
+`--parallel`, the twelve lines of the forms fixtures — `ClassSideFormsFixture>>current: bytecodes:
+image #[4 0 32 1 0 64], recompiled #[4 0 64]` with the installed method's disassembly and the
+model's after each, `ClassSideFormsFixture class>>cache:: maxStack: image 2, recompiled 1`, … —,
+`fixpoint: 5675 methods, 6283 blocks, 12 differences` and exit 1 (21.5 s). **Collector stress**
+(`MANYTALK_GC_STRESS=17`, the debug binary, the parallel executor, each test its own run with
+`--timeout 1800`, about 31 ms per collection there): every new and changed test passes — the six
+forms tests of `CodeGeneratorTest` (12–51 s each), `testTheGoldenSuiteIsComplete` (23 s),
+`testGoldenMethodsUnderImmutable` (123 s) and `testGoldenClassSideMethods` (38 s), the
+`ScopeAnalyserTest` legs (under 2 s), the five `ClassDefinitionReaderTest` legs (2–29 s),
+`MethodCompilerTest`'s three (1–20 s), `RecompilerTest`'s three (279 s, 230 s and 84 s — the
+first two walk the image for the boundary table), `CompilerTest` with `MethodCompilerTest` (13
+tests, 817 s) and the headers leg (458 s). **The browser checks** against a throw-away server from
+this branch's release build on port 8797 (`MT_DEVTOOLS_PORT=9344`, stopped by its pid): the
+default leg, `--edit` (its method half, every step, after departure 10's fix; before it, the save
+step failed twice on the embedded page and once on the Rust-path image under load), `--two-tabs`,
+`--regions`, `--actor-cycle` and `--attempts` pass — `--attempts`'s family check failed once under
+load the way E8.1 and C8.0 recorded (the held family's second member `head` where the leg expects
+`candidate`) and passed on the rerun.
