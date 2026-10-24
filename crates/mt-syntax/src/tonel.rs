@@ -53,8 +53,10 @@
 //!   whose descriptor comes from the runtime: `#numeric`, `#text`, `#symbol`, `#bytes` or
 //!   `#character`; `#fields` then names only the compiler-visible slots) for value classes,
 //!   `#escapeSchema` (exception classes), `#exportProjection` (any class: `{ #fields : { … },
-//!   #limits : { … } }`, ADR-016 §3, read into [`ExportProjectionDecl`]) and `#comment`. Every
-//!   name list
+//!   #limits : { … } }`, ADR-016 §3, read into [`ExportProjectionDecl`]), `#exportDescriber`
+//!   (a selector Symbol, ADR-016 §4: read and kept as data in [`ClassDef::export_describer`],
+//!   never run — describers are an extension ManyTalk 0.1 leaves out, ADR-021 A.2) and
+//!   `#comment`. Every name list
 //!   accepts symbols and strings alike. Unknown keys are kept in [`ClassDef::extra`].
 //! - `Extension` keys: `#name` (required).
 //! - A method is an optional metadata dictionary (`{ #category : #accessing }`), then
@@ -514,7 +516,10 @@ fn scan_declarations(text: &str) -> std::result::Result<Vec<ParsedDeclaration>, 
         if first.kind != K::Identifier {
             return fail(
                 first.span.start,
-                format!("{:?} is not a variable name", word_at(text, first.span.start)),
+                format!(
+                    "{:?} is not a variable name",
+                    word_at(text, first.span.start)
+                ),
             );
         }
         let (form, name_token) = match ClassSideForm::from_marker(first.text(text)) {
@@ -544,9 +549,12 @@ fn scan_declarations(text: &str) -> std::result::Result<Vec<ParsedDeclaration>, 
                 K::LiteralArrayOpen => {
                     matching(&tokens, i + 1, &[K::LParen, K::LiteralArrayOpen], K::RParen)
                 }
-                K::ByteArrayOpen => {
-                    matching(&tokens, i + 1, &[K::LBracket, K::ByteArrayOpen], K::RBracket)
-                }
+                K::ByteArrayOpen => matching(
+                    &tokens,
+                    i + 1,
+                    &[K::LBracket, K::ByteArrayOpen],
+                    K::RBracket,
+                ),
                 K::Integer | K::Float | K::ScaledDecimal | K::String | K::Symbol | K::Character => {
                     Some(i + 1)
                 }
@@ -920,6 +928,10 @@ pub struct ClassDef {
     pub escape_schema: Option<EscapeSchema>,
     /// `#exportProjection` (ADR-016 §3)
     pub export_projection: Option<ExportProjectionDecl>,
+    /// `#exportDescriber` (ADR-016 §4): the selector of the describer method the class would
+    /// name, kept as data and never run — an export uses the projection (ADR-021 A.2's
+    /// staged-conformance statement lists describers among what 0.1 leaves out).
+    pub export_describer: Option<String>,
     /// The leading comment or `#comment`.
     pub comment: Option<String>,
     /// `#category`
@@ -1667,9 +1679,16 @@ impl<'a> Header<'a> {
                 }
             };
             let name_start = content.start + parsed.name_offset;
-            let rule_span = parsed.rule.as_ref().zip(parsed.rule_offset).map(|(rule, offset)| {
-                Span::new(content.start + offset, content.start + offset + rule.source.len())
-            });
+            let rule_span = parsed
+                .rule
+                .as_ref()
+                .zip(parsed.rule_offset)
+                .map(|(rule, offset)| {
+                    Span::new(
+                        content.start + offset,
+                        content.start + offset + rule.source.len(),
+                    )
+                });
             declarations.push(ClassSideDeclaration {
                 list,
                 name_span: Span::new(name_start, name_start + parsed.name.len()),
@@ -1824,7 +1843,7 @@ fn global_decls(header: &Header<'_>) -> Result<Vec<GlobalDecl>> {
     }
 }
 
-const CLASS_KEYS: [&str; 15] = [
+const CLASS_KEYS: [&str; 16] = [
     "name",
     "superclass",
     "category",
@@ -1839,6 +1858,7 @@ const CLASS_KEYS: [&str; 15] = [
     "domain",
     "escapeSchema",
     "exportProjection",
+    "exportDescriber",
     "comment",
 ];
 
@@ -1956,6 +1976,8 @@ fn class_header(
         None | Some(StonValue::Nil) => None,
         Some(value) => Some(export_projection(&header, value)?),
     };
+    // ADR-016 §4, ADR-021 A.2: a describer's selector is read and kept as data, never run.
+    let export_describer = header.optional_name("exportDescriber")?;
 
     Ok(ClassDef {
         name,
@@ -1972,6 +1994,7 @@ fn class_header(
         domain,
         escape_schema,
         export_projection,
+        export_describer,
         comment: header.comment(comment)?,
         category: header.optional_name("category")?,
         extra: header.unknown(&CLASS_KEYS),
@@ -2596,6 +2619,29 @@ Registry >> count [ ^ count ]
     }
 
     #[test]
+    fn reads_an_export_describer_as_data() {
+        // ADR-016 §4, ADR-021 A.2: the describer's selector is a known header key, kept as data
+        // and never run; it is not an unknown key, and a non-name value is an error.
+        let described = class(
+            "Class { #name : #D, #superclass : nil, #instVars : [ 'a' ], #exportDescriber : #describeForExport }",
+        );
+        assert_eq!(
+            described.export_describer.as_deref(),
+            Some("describeForExport")
+        );
+        assert!(described.extra.is_empty());
+        let plain = class("Class { #name : #P, #superclass : nil }");
+        assert_eq!(plain.export_describer, None);
+        let error = class_error("Class { #name : #D, #superclass : nil, #exportDescriber : 3 }");
+        assert!(
+            error
+                .message
+                .contains("#exportDescriber must be a symbol or string"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn reads_var_markers_in_class_side_declarations() {
         // ADR-014 §2: an entry is a name or the contextual marker `var` and a name, in strings
         // and symbols alike; the names lose the marker, the declarations keep it with spans.
@@ -2692,7 +2738,10 @@ Registry >> count [ ^ count ]
                 "Class {{ #name : #A, #superclass : nil, #classVars : [ {entry} ] }}"
             ));
             assert!(error.message.contains(problem), "{entry}: {error}");
-            assert!(error.message.contains("must be a variable name"), "{entry}: {error}");
+            assert!(
+                error.message.contains("must be a variable name"),
+                "{entry}: {error}"
+            );
             assert!(error.message.contains("ADR-014"), "{entry}: {error}");
         }
         let twice =
@@ -2793,11 +2842,11 @@ Registry >> count [ ^ count ]
         let cache = &class.class_side[0];
         assert_eq!(cache.marker_span().unwrap().slice(text), "local ");
         assert_eq!(cache.name_span.slice(text), "Cache");
+        assert_eq!(cache.rule_span.unwrap().slice(text), "[ Dictionary new ]");
         assert_eq!(
-            cache.rule_span.unwrap().slice(text),
-            "[ Dictionary new ]"
+            cache.content.slice(text),
+            "local Cache := [ Dictionary new ]"
         );
-        assert_eq!(cache.content.slice(text), "local Cache := [ Dictionary new ]");
         let lazy = &class.class_side[11];
         assert_eq!(lazy.marker_span().unwrap().slice(text), "once  ");
         assert_eq!(
@@ -2821,17 +2870,35 @@ Registry >> count [ ^ count ]
         for (entry, problem) in [
             ("'Cache := [ 1 ]'", "a rule needs a form"),
             ("'var Hits := 0'", "a var cell takes no rule"),
-            ("'dynamic Current := [ nil ]'", "is its default value, not a block"),
+            (
+                "'dynamic Current := [ nil ]'",
+                "is its default value, not a block",
+            ),
             ("'once Default'", "a once binding declares its rule"),
-            ("'once Default := 3'", "must be a block, evaluated in the reading process"),
-            ("'local Cache := Transcript'", "parenthesised expression, found \"Transcript\""),
-            ("'local Cache := Transcript foo'", "write `(Transcript foo)`"),
+            (
+                "'once Default := 3'",
+                "must be a block, evaluated in the reading process",
+            ),
+            (
+                "'local Cache := Transcript'",
+                "parenthesised expression, found \"Transcript\"",
+            ),
+            (
+                "'local Cache := Transcript foo'",
+                "write `(Transcript foo)`",
+            ),
             ("'local Cache := [ 1'", "is not closed"),
             ("'local Cache := ( 1'", "is not closed"),
             ("'local Cache := #(1 2'", "is not closed"),
-            ("'local Cache := [ 1 ] extra'", "declares more than one variable (Cache and extra)"),
+            (
+                "'local Cache := [ 1 ] extra'",
+                "declares more than one variable (Cache and extra)",
+            ),
             ("'local Cache := 1 2'", "\"2\" is not a variable name"),
-            ("'local Cache := ^ 1'", "must be a block, a literal or a parenthesised expression"),
+            (
+                "'local Cache := ^ 1'",
+                "must be a block, a literal or a parenthesised expression",
+            ),
             ("'local Cache := ( 1. 2 )'", "malformed rule of Cache"),
             ("'local Cache := ''unterminated'", "malformed declaration"),
             ("'local Cache :='", "a rule is expected after `Cache :=`"),
@@ -2844,7 +2911,8 @@ Registry >> count [ ^ count ]
             assert!(error.message.contains("ADR-021 F.1"), "{entry}: {error}");
         }
         // The position points at the problem inside the entry: the rule of `Cache` here.
-        let source = "Class {\n\t#name : #A,\n\t#superclass : nil,\n\t#classVars : [ 'Cache := [ 1 ]' ]\n}";
+        let source =
+            "Class {\n\t#name : #A,\n\t#superclass : nil,\n\t#classVars : [ 'Cache := [ 1 ]' ]\n}";
         let error = class_error(source);
         assert_eq!(error.line, 4, "{error}");
         assert_eq!(
@@ -2863,7 +2931,10 @@ Registry >> count [ ^ count ]
         let twice = class_error(
             "Class { #name : #A, #superclass : nil, #classVars : [ 'local X := [ 1 ]', 'once X := [ 2 ]' ] }",
         );
-        assert!(twice.message.contains("#classVars names #X twice"), "{twice}");
+        assert!(
+            twice.message.contains("#classVars names #X twice"),
+            "{twice}"
+        );
     }
 
     #[test]
@@ -2875,16 +2946,15 @@ Registry >> count [ ^ count ]
             form,
             rule: None,
         };
-        let ruled = |name: &str, form: ClassSideForm, source: &str, is_block: bool| {
-            DeclaredVariable {
+        let ruled =
+            |name: &str, form: ClassSideForm, source: &str, is_block: bool| DeclaredVariable {
                 name: name.to_string(),
                 form,
                 rule: Some(DeclaredRule {
                     source: source.to_string(),
                     is_block,
                 }),
-            }
-        };
+            };
         assert_eq!(
             parse_variable_names("Count var Armed").unwrap(),
             [
@@ -2933,7 +3003,10 @@ Registry >> count [ ^ count ]
         // A bare variable as a rule would be ambiguous here: `Transcript` the rule and `foo` the
         // next declaration, or the message `Transcript foo`? Refused; parenthesise it.
         let ambiguous = parse_variable_names("local Cache := Transcript foo").unwrap_err();
-        assert!(ambiguous.contains("write `(Transcript foo)`"), "{ambiguous}");
+        assert!(
+            ambiguous.contains("write `(Transcript foo)`"),
+            "{ambiguous}"
+        );
         assert!(
             parse_variable_names("Cache := [ 1 ]")
                 .unwrap_err()
@@ -2941,11 +3014,19 @@ Registry >> count [ ^ count ]
         );
         let entry = parse_class_side_entry(" var  x ").unwrap();
         assert_eq!(
-            (entry.name.as_str(), entry.form, entry.name_offset, entry.rule_offset),
+            (
+                entry.name.as_str(),
+                entry.form,
+                entry.name_offset,
+                entry.rule_offset
+            ),
             ("x", ClassSideForm::Var, 6, None)
         );
         let entry = parse_class_side_entry("x").unwrap();
-        assert_eq!((entry.name.as_str(), entry.form), ("x", ClassSideForm::Constant));
+        assert_eq!(
+            (entry.name.as_str(), entry.form),
+            ("x", ClassSideForm::Constant)
+        );
         let entry = parse_class_side_entry("local x := [ 1 ]").unwrap();
         assert_eq!(entry.rule_offset, Some(11));
         assert_eq!(entry.rule.unwrap().source, "[ 1 ]");

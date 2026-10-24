@@ -499,6 +499,21 @@ and the sizes and counts the new methods add (`Compiler class >> compile:in:clas
 `SystemChange`'s and `ToolSession`'s constants, `CompilerTest`, one more primitive in use),
 `manytalk inspect` reports the kernel image as before (ADR-021 "Implementation notes (M7.0)").
 
+*Slice WS-B7.1 (2026-10-24; ADR-021 "Implementation notes of slice B7.1"):* the record's pairs
+carry the real forms — `#var`, `#local`, `#dynamic`, `#once`, as `mt_syntax::ClassSideForm::symbol`
+spells them; a constant still has no entry —, written by `mt_boot::lower::declarations_record`
+from `PlannedClass::declarations` and read back by `ImageView::declarations` (every pair) beside
+`var_declarations` (the `var` names); the runtime keeps reading `var` alone (`declares_var`), so a
+`local`, `dynamic` or `once` entry is a constant to the store path, as M7.0 arranged. No slot
+index, object size, well-known class or header bit changed, and the layout version stays 8. Two
+things the image carries beyond the layout: the generated class-side method
+`initializeDeclaredBindings` of every class with a facility to bind (an ordinary `CompiledMethod`
+with its source, category `class initialization`) and the package records of ADR-021 C.1 —
+`Package` values (`System`, `#kind : #value`) in a read-only Array bound as the VALUE of
+`SystemDictionary`'s class variable `Packages` (`mt_boot::lower::PACKAGE_SLOTS`,
+`PACKAGES_CLASS_VARIABLE`), read back by `ImageView::packages`, so that `compilerCompile` compiles
+under the class's package's temporaries policy (`ImageView::package_temporaries`).
+
 ## Consequences
 
 - The verifier makes "no store into an argument" and "every store is a barrier" structural

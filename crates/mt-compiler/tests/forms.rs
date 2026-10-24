@@ -117,7 +117,10 @@ fn assert_alike(is_meta: bool, shortcut: &str, standard: &str) {
         shape(&without)
     );
     assert_eq!(with.bytecodes, without.bytecodes);
-    assert_eq!(literals_shape(&with.literals), literals_shape(&without.literals));
+    assert_eq!(
+        literals_shape(&with.literals),
+        literals_shape(&without.literals)
+    );
 }
 
 #[test]
@@ -166,11 +169,7 @@ fn a_dynamic_class_variable_reads_through_its_facility_and_refuses_a_store() {
         "twice: aBlock Current value: 1 during: aBlock; value: 2 during: aBlock",
         "twice: aBlock Current value: 1 during: aBlock; value: 2 during: aBlock",
     );
-    assert_alike(
-        false,
-        "size ^ Current size",
-        "size ^ Current value size",
-    );
+    assert_alike(false, "size ^ Current size", "size ^ Current value size");
     assert_alike(
         false,
         "mixed ^ Current size; value: 1 during: [ ]",
@@ -200,7 +199,8 @@ fn a_dynamic_class_variable_reads_through_its_facility_and_refuses_a_store() {
         compile_doit_source("Current := 3", &context(false, true), &globals());
     assert!(doit.is_err());
     let doit = compile_doit_source("Current", &context(false, true), &globals()).unwrap();
-    let standard = compile_doit_source("Current value", &context(false, false), &globals()).unwrap();
+    let standard =
+        compile_doit_source("Current value", &context(false, false), &globals()).unwrap();
     assert_eq!(doit.bytecodes, standard.bytecodes);
 }
 
@@ -238,7 +238,10 @@ fn a_local_class_side_instance_variable_reads_and_stores_through_its_facility() 
     // Only the class side knows the slot: the instance side has no such variable.
     let error = compile_method_source("tally ^ tally", &context(false, true), &globals())
         .expect_err("undeclared on the instance side");
-    assert_eq!(error.kind, mt_compiler::CompileErrorKind::UndeclaredVariable);
+    assert_eq!(
+        error.kind,
+        mt_compiler::CompileErrorKind::UndeclaredVariable
+    );
 }
 
 #[test]
@@ -252,7 +255,10 @@ fn initialize_declared_bindings_binds_the_facilities_themselves() {
     assert!(text.contains("popStoreGlobal"), "{text}");
     assert!(!text.contains("value:"), "{text}");
     // Any other selector, and the instance side, desugar.
-    let other = compile("initializeOthers Cache := ProcessLocal fresh: [ Dictionary new ]", &context(true, true));
+    let other = compile(
+        "initializeOthers Cache := ProcessLocal fresh: [ Dictionary new ]",
+        &context(true, true),
+    );
     assert!(mt_compiler::disassemble_method(&other).contains("value:"));
     let instance_side = compile(
         "initializeDeclaredBindings Cache := Dictionary new",
@@ -273,6 +279,9 @@ fn the_forms_name_their_symbols() {
     assert!(ClassSideForm::Once.has_facility());
     assert!(!ClassSideForm::Var.has_facility());
     assert!(!ClassSideForm::Constant.has_facility());
-    assert_eq!(ClassSideForm::from_marker("once"), Some(ClassSideForm::Once));
+    assert_eq!(
+        ClassSideForm::from_marker("once"),
+        Some(ClassSideForm::Once)
+    );
     assert_eq!(ClassSideForm::from_marker("Once"), None);
 }

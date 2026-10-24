@@ -335,12 +335,7 @@ fn builds_and_reloads_a_small_kernel() {
             .unwrap();
         assert_eq!(heap.tag(declarations), Tag::RUNTIME);
         let entries = view.slots(declarations);
-        assert_eq!(
-            entries.len(),
-            class.declarations.len(),
-            "{}",
-            class.name
-        );
+        assert_eq!(entries.len(), class.declarations.len(), "{}", class.name);
         for (entry, declared) in entries.iter().zip(&class.declarations) {
             assert_eq!(heap.tag(*entry), Tag::IMMUTABLE, "{}", class.name);
             let pair = view.slots(*entry);

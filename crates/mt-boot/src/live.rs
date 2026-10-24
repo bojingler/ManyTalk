@@ -36,12 +36,12 @@ use mt_compiler::boundaries::{
 use mt_compiler::{
     ClassContext, ClassVariable, CompileOptions, GlobalNames, compile_doit, compile_method_with,
 };
-use mt_syntax::ClassSideForm;
 use mt_core::layout::{
     class_object, global_binding, method_dictionary, special_objects, symbol_table,
 };
 use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag};
 use mt_heap::{AllocRequest, ClassRecord, Heap, ImageMeta, Roots};
+use mt_syntax::ClassSideForm;
 use mt_values::{Declaration, DeclarationError, DeclaredDomain, Values};
 
 use crate::heap_builder::{Handle, HeapBuildError};
@@ -855,8 +855,14 @@ pub fn compile_method_into_image(
             view.special(special_objects::FALSE),
         );
         // The class's package policy (ADR-012 §6) from the package records (ADR-021 C.1).
-        let this_class = view.slot(class, class_object::THIS_CLASS).unwrap_or(view.nil());
-        let instance_side = if this_class == view.nil() { class } else { this_class };
+        let this_class = view
+            .slot(class, class_object::THIS_CLASS)
+            .unwrap_or(view.nil());
+        let instance_side = if this_class == view.nil() {
+            class
+        } else {
+            this_class
+        };
         let policy = view
             .slot(instance_side, class_object::PACKAGE)
             .and_then(|package| view.text(package))

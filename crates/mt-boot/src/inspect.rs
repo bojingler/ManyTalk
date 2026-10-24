@@ -422,12 +422,16 @@ impl<'h> ImageView<'h> {
         else {
             return Vec::new();
         };
-        let Some(binding) = self.class_variable_bindings(dictionary).into_iter().find(|b| {
-            self.slot(*b, global_binding::KEY)
-                .and_then(|k| self.text(k))
-                .as_deref()
-                == Some("Packages")
-        }) else {
+        let Some(binding) = self
+            .class_variable_bindings(dictionary)
+            .into_iter()
+            .find(|b| {
+                self.slot(*b, global_binding::KEY)
+                    .and_then(|k| self.text(k))
+                    .as_deref()
+                    == Some("Packages")
+            })
+        else {
             return Vec::new();
         };
         let Some(records) = self.slot(binding, global_binding::VALUE) else {

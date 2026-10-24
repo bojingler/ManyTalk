@@ -819,7 +819,9 @@ impl<'a> Compiler<'a> {
             return None;
         }
         let form = match binding {
-            Binding::Global(Literal::ClassVariable { name, .. }) => self.class.class_side_form(name),
+            Binding::Global(Literal::ClassVariable { name, .. }) => {
+                self.class.class_side_form(name)
+            }
             Binding::InstanceVariable(index) if self.class.is_meta => self
                 .class
                 .instance_variables

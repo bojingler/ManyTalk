@@ -271,7 +271,13 @@ pub const ESCAPE_SCHEMA_VERSION: i64 = 1;
 
 /// The fields of the corpus value class `Package` (`System`; ADR-021 C.1) a lowered manifest
 /// fills, by name: the lowering finds each in the class's layout.
-pub const PACKAGE_SLOTS: [&str; 5] = ["name", "requires", "temporaries", "classVariables", "comment"];
+pub const PACKAGE_SLOTS: [&str; 5] = [
+    "name",
+    "requires",
+    "temporaries",
+    "classVariables",
+    "comment",
+];
 
 /// The class variable of `SystemDictionary` that holds the read-only Array of `Package` values
 /// (`Smalltalk packages`, ADR-021 C.1).

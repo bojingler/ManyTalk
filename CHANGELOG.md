@@ -8,6 +8,35 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- WS-B7, round 1 (WS-B7.1, 2026-10-24): the compiler side of the class-side forms of §4.9.1
+  (ADR-021 F.1; D37 question 4), the boot planner's refusal of a third direct subclass of `Object`
+  (F.7) and the package records (C.1). The Tonel reader accepts `[ form ] name [ := rule ]` in
+  `#classVars`, `#classInstVars` and the classic definition string — `var`, `local`, `dynamic` or
+  `once` before the name, the rule a block, a literal or a parenthesised expression (`'local Cache
+  := [ Dictionary new ]'`, `'dynamic Current := nil'`, `'once Default := [ self new ]'`); a rule
+  without a form, a rule on `var`, a block on `dynamic`, a `once` without a block, a bare variable
+  as the rule and a form on an instance variable are refused with the reader's positions
+  (`mt_syntax::ClassSideForm`, `DeclaredRule`; `#exportDescriber` is now a header key kept as
+  data). The Rust compiler desugars a declared name to the facility's protocol — a read followed by
+  `value`, a store compiled as `value:`, a store into a `dynamic` a compile error naming the form
+  (`Current value: x during: [ ... ]` reaches the facility) — so the shortcut and the standard
+  form compile to the same bytecode (`tests/forms.rs`, the golden cases); the boot planner
+  generates the class-side `initializeDeclaredBindings` of every class with a facility to bind,
+  with its source text (`Cache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable`, `Current
+  := DynamicBinding default: nil`, `Default := WriteOnce rule: [ self new ] asSafeCallable`; the
+  block rules safe callables because they run in the accessing process), compiled without the
+  desugaring and run by `Smalltalk bootstrapClasses` before the class-side `initialize`; the
+  metaclass's declarations record carries the real forms; `classVarNamed:` and
+  `classVarNamed:put:` respect them; `manytalk inspect corpus` lists the declarations per form with
+  their rules. The planner refuses a third direct subclass of `Object` with `BootErrorKind::Branch`
+  ("`Foo` is a direct subclass of `Object`; §1 allows only `ValueObject` and `IdentityObject`"),
+  so `build`, `lint` and the corpus test fail on it. The image carries `Smalltalk packages`: a
+  read-only Array of `Package` values (`System`; name, requires, temporaries, classVariables,
+  comment) lowered from the manifests in load order and sealed with `SystemDictionary`'s class
+  side; `Compiler compile:in:classified:` compiles under the class's package's temporaries policy;
+  `manytalk inspect <image>` prints `packages: N`. Tests: `ClassSideStateTest`'s forms legs over
+  `ClassSideFormsFixture` and `ClassSideFormsFixtureChild` (the `once` legs skipping until
+  WS-C8.1's `WriteOnce`), `PackageTest`, the planner's and reader's unit tests.
 - WS-D7, round 1 (WS-D7.1, 2026-10-23): the staged-conformance statement of ManyTalk 0.1 (ADR-021
   A.2) made real — the section "The staged-conformance statement of ManyTalk 0.1" in
   `docs/conformance.md` (the table of what 0.1 leaves out with each rejection before effect and its

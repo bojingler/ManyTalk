@@ -162,7 +162,7 @@ pub fn inspect_corpus(dir: &Path) -> ExitCode {
             })
             .collect();
         println!(
-            "{:<18}{}{}",
+            "{:<20}{}{}",
             format!("{} class-side:", form.symbol()),
             declarations.len(),
             if declarations.is_empty() {

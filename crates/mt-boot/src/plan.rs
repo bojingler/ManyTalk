@@ -515,7 +515,12 @@ impl<'a> Planner<'a> {
             symbols.extend(class.own_slots.iter().cloned());
             symbols.extend(class.class_vars.iter().cloned());
             symbols.extend(class.class_inst_vars.iter().cloned());
-            symbols.extend(class.declarations.iter().map(|d| d.form.symbol().to_string()));
+            symbols.extend(
+                class
+                    .declarations
+                    .iter()
+                    .map(|d| d.form.symbol().to_string()),
+            );
         }
         let mut summary = BootSummary {
             packages: self.packages.len(),
@@ -1198,9 +1203,7 @@ fn declared_binding_statement_parts(
             ("default:", rule.source.clone())
         }
         (ClassSideForm::Local | ClassSideForm::Dynamic, None) => ("default:", "nil".to_string()),
-        (ClassSideForm::Once, Some(rule)) => {
-            ("rule:", format!("{}{RULE_CONVERSION}", rule.source))
-        }
+        (ClassSideForm::Once, Some(rule)) => ("rule:", format!("{}{RULE_CONVERSION}", rule.source)),
         // The reader refuses a `once` without a rule; nothing can be generated for it.
         (ClassSideForm::Once, None) => return None,
         (ClassSideForm::Constant | ClassSideForm::Var, _) => return None,
@@ -1228,8 +1231,7 @@ pub fn declared_bindings_source(
     let mut rules = Vec::new();
     let mut any = false;
     for (name, form, rule, file_span) in bindings {
-        let Some((statement, offset)) = declared_binding_statement_parts(name, *form, *rule)
-        else {
+        let Some((statement, offset)) = declared_binding_statement_parts(name, *form, *rule) else {
             continue;
         };
         if any {
@@ -2296,8 +2298,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
     }
 
     #[test]
-    fn a_hand_written_initialize_declared_bindings_and_a_rule_that_does_not_compile_are_reported()
-    {
+    fn a_hand_written_initialize_declared_bindings_and_a_rule_that_does_not_compile_are_reported() {
         let plan = forms_plan(&[
             "Class { #name : #Registry, #superclass : #IdentityObject, #classVars : [ 'local Cache := [ Dictionary new ]' ] }\nRegistry class >> initializeDeclaredBindings [ Cache := nil ]",
         ]);
@@ -2355,7 +2356,9 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         );
         assert_eq!(plan.errors.len(), 1, "{:#?}", plan.errors);
         assert!(
-            plan.errors[0].message.contains("undeclared variable WriteOnce"),
+            plan.errors[0]
+                .message
+                .contains("undeclared variable WriteOnce"),
             "{}",
             plan.errors[0]
         );
@@ -2371,9 +2374,8 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             source: "#strict".into(),
             is_block: false,
         };
-        let statement = |form, rule: Option<&DeclaredRule>| {
-            declared_binding_statement("X", form, rule)
-        };
+        let statement =
+            |form, rule: Option<&DeclaredRule>| declared_binding_statement("X", form, rule);
         assert_eq!(
             statement(ClassSideForm::Local, Some(&block)).unwrap(),
             "X := ProcessLocal fresh: [ Dictionary new ] asSafeCallable"
@@ -2407,7 +2409,12 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             None
         );
         let generated = declared_bindings_source(&[
-            ("A", ClassSideForm::Local, Some(&block), Some(Span::new(100, 118))),
+            (
+                "A",
+                ClassSideForm::Local,
+                Some(&block),
+                Some(Span::new(100, 118)),
+            ),
             ("B", ClassSideForm::Dynamic, None, None),
         ])
         .unwrap();

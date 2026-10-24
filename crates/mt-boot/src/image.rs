@@ -301,8 +301,11 @@ pub trait ImageBuilder {
     /// (value branch, not yet completed; the slots start as `nil`): the caller fills every field
     /// and completes it with [`ImageBuilder::complete_pointer_value`] — the `Package` values of
     /// ADR-021 C.1.
-    fn allocate_value(&mut self, class: ClassIndex, len: usize)
-    -> Result<Self::Handle, Self::Error>;
+    fn allocate_value(
+        &mut self,
+        class: ClassIndex,
+        len: usize,
+    ) -> Result<Self::Handle, Self::Error>;
 
     /// Stores `value` into slot `index` of `object` (`Heap::set_slot`, the physical store;
     /// nothing is owned yet during boot).

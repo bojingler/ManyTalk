@@ -175,10 +175,16 @@ mod tests {
         assert_eq!(class.method_class_name(), "Point");
         assert_eq!(class.class_variables[0].declaring_class, "Point");
         assert_eq!(class.class_variables[0].form, ClassSideForm::Constant);
-        assert_eq!(class.class_side_form("Registry"), Some(ClassSideForm::Constant));
+        assert_eq!(
+            class.class_side_form("Registry"),
+            Some(ClassSideForm::Constant)
+        );
         assert_eq!(class.class_side_form("x"), None);
         class.class_variables[0].form = ClassSideForm::Local;
-        assert_eq!(class.class_side_form("Registry"), Some(ClassSideForm::Local));
+        assert_eq!(
+            class.class_side_form("Registry"),
+            Some(ClassSideForm::Local)
+        );
         let mut meta = ClassContext::new("Point", &["tally", "limit"], &[], true);
         assert_eq!(meta.method_class_name(), "Point class");
         assert_eq!(meta.class_side_form("tally"), Some(ClassSideForm::Constant));
