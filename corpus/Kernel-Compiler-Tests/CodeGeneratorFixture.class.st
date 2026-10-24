@@ -9,9 +9,14 @@ sources but where the corpus differs from the harness: the package compiles unde
 the classic cases that reassign a temporary declare it var (the bytecode of a var cell is the
 classic cell's); the fixture's own name replaces the global Point; the literals method leaves out
 the two scaled decimals, which have no heap representation; the ADR-012 cases whose selectors
-repeat earlier ones are renamed (nestedBindings:, collectBindings, sumSquaresTo:); the primitive
-cases use the registered primitive basicAt and a neutral pragma. Never instantiated; its methods
-are never sent."
+repeat earlier ones are renamed (sumSquaresTo:), and four are left out: the three whose binding a
+closure captures in a re-executed inlined block (compiled as ordinary sends) and the one with an
+initialised binding in an inlined block (reset on every entry) — the corpus is a fixed point of
+manytalk convert, which would mark the first three var, and compiles under #immutable to the
+bytecode of its classic form, which the fourth does not (crates/mt-boot/tests/temporaries.rs);
+CodeGeneratorTest's golden leg reproduces all four —; the
+primitive cases use the registered primitive basicAt and a neutral pragma. Never instantiated; its
+methods are never sent."
 Class {
 	#name : #CodeGeneratorFixture,
 	#superclass : #CodeGeneratorFixtureBase,
@@ -263,35 +268,6 @@ CodeGeneratorFixture >> counter [
 { #category : #golden }
 CodeGeneratorFixture >> last [
 	^ [ :a | | t | t := a + 1 ]
-]
-
-{ #category : #golden }
-CodeGeneratorFixture >> nestedBindings: a [
-	^ a ifTrue: [ | t | t := 1. t + 1 ] ifFalse: [ | u := 2 | u ]
-]
-
-{ #category : #golden }
-CodeGeneratorFixture >> collectBindings [
-	| blocks |
-	blocks := OrderedCollection new.
-	1 to: 3 do: [ :i | | t | t := i * 2. blocks add: [ t ] ].
-	^ blocks
-]
-
-{ #category : #golden }
-CodeGeneratorFixture >> drain: q [
-	| out |
-	out := OrderedCollection new.
-	[ q isEmpty ] whileFalse: [ | e | e := q next. out add: [ e ] ].
-	^ out
-]
-
-{ #category : #golden }
-CodeGeneratorFixture >> keep: q [
-	| out |
-	out := OrderedCollection new.
-	[ q isEmpty ] whileFalse: [ q next > 0 ifTrue: [ | e | e := q next. out add: [ e ] ] ].
-	^ out
 ]
 
 { #category : #golden }

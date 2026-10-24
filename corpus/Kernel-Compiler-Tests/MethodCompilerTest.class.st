@@ -65,7 +65,7 @@ MethodCompilerTest >> testCompilesAMethodWithoutInstallingIt [
 MethodCompilerTest >> testAssembledMethodsEqualTheInstalledOnes [
 	"Blocks with manifests, class variables, a class side reading its instance variable behind
 	the sixteen runtime slots, literals of every kind, a primitive with an error variable."
-	#(#search: #registry #literals #adder: #counter #collectBindings #primitiveAt: #bindingCaptured) do: [ :selector |
+	#(#search: #registry #literals #adder: #counter #bindingInLoop #primitiveAt: #bindingCaptured) do: [ :selector |
 		| installed |
 		installed := CodeGeneratorFixture >> selector.
 		self assert: (MethodCompiler compile: installed sourceCode in: CodeGeneratorFixture classified: installed category) isSlotForSlot: installed ].
