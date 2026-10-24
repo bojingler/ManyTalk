@@ -13,6 +13,7 @@ use std::time::Duration;
 use mt_boot::{BootOptions, inspect_image, meta_is_compatible, plan_corpus, read_header};
 use mt_core::layout::RUNTIME_LAYOUT_VERSION;
 
+use crate::fixpoint::FixpointArgs;
 use crate::run::RunArgs;
 use crate::serve::ServeArgs;
 use crate::session::{
@@ -37,7 +38,10 @@ Commands:
                                   ADR-012/ADR-014 defaults (or back)
   lint <corpus-dir> [--fix]       report redundant or unknown capture-plan names and
                                   keyword-per-facet plan selectors (ADR-012, ADR-013)
-  verify <corpus-dir> <image>     recompile the corpus and compare with the image
+  verify <corpus-dir> <image> [--fixpoint --package <name>]
+                                  recompile the corpus and compare with the image; with
+                                  --fixpoint, run the in-image compiler's bootstrap fixpoint over
+                                  one package of the image (ADR-021 B.4)
   run --eval <expression>         evaluate an expression against the kernel image
   run [--image <image>] [<image>] run an image's entry point
   test [--image <image>] [--filter <text>]... [--coverage -o <file>] [--seed <n> | --seeds <a>..<b>]
@@ -125,10 +129,26 @@ methods declare this binary implements.
 
 /// Help of `manytalk verify`.
 pub const VERIFY_USAGE: &str = "\
-Usage: manytalk verify <corpus-dir> <image>
+Usage: manytalk verify <corpus-dir> <image> [--fixpoint --package <name>] [runtime options]
 
 Recompiles the corpus and compares its content hash, the bytecode version and the runtime
 layout version with the image header. Exit status 1 on any mismatch.
+
+With --fixpoint the bootstrap fixpoint follows (ADR-021 B.4): the image is loaded and the
+in-image compiler (Kernel-Compiler) recompiles every method of the package named by --package
+whose source the image carries, comparing each model slot by slot with the installed method —
+header, bytecodes, temporaries, literals (Floats by IEEE bit pattern, bindings and classes by
+identity, blocks with their manifests), pragmas — and reports one line per difference,
+`Class>>selector: <what>: image <x>, recompiled <y>`, with both disassemblies, then the summary
+`fixpoint: N methods, M blocks, D differences`. Exit status 1 on a difference, when no class of
+the image belongs to the package, or when the image was built with --no-sources. The report runs
+in a process as `run --eval` does: --parallel and --workers <n> run it under the parallel
+executor (the comparison stays serial). Without --package the whole-corpus fixpoint is not built
+yet (WS-B6.3): exit status 2.
+
+Options:
+  --fixpoint                 run the bootstrap fixpoint after the checks
+  --package <name>           the package to recompile (requires --fixpoint)
 ";
 
 /// Help of `manytalk run`.
@@ -239,12 +259,14 @@ pub enum Command {
     Build(BuildArgs),
     /// `inspect <image>`.
     Inspect(PathBuf),
-    /// `verify <corpus-dir> <image>`.
+    /// `verify <corpus-dir> <image> [--fixpoint --package <name>]`.
     Verify {
         /// The corpus directory.
         corpus: PathBuf,
         /// The image.
         image: PathBuf,
+        /// `--fixpoint`: the bootstrap fixpoint after the checks (ADR-021 B.4, slice WS-B6.2).
+        fixpoint: Option<FixpointArgs>,
     },
     /// `run`.
     Run(RunArgs),
@@ -448,16 +470,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             [flag] if is_help(flag) => Ok(Command::Help(Some("inspect".into()))),
             _ => Err("inspect takes exactly one image path".to_string()),
         },
-        "verify" => match rest.as_slice() {
-            [corpus, image] if !corpus.starts_with('-') && !image.starts_with('-') => {
-                Ok(Command::Verify {
-                    corpus: PathBuf::from(corpus),
-                    image: PathBuf::from(image),
-                })
-            }
-            [flag] if is_help(flag) => Ok(Command::Help(Some("verify".into()))),
-            _ => Err("verify takes a corpus directory and an image path".to_string()),
-        },
+        "verify" => parse_verify(&rest, runtime),
         c if COMMANDS.contains(&c) => Ok(Command::NotImplemented {
             name: c.to_string(),
             reference,
@@ -514,6 +527,43 @@ fn parse_build(args: &[&String]) -> Result<Command, String> {
         options,
         no_boot,
     }))
+}
+
+/// `verify <corpus-dir> <image> [--fixpoint] [--package <name>]` with the runtime flags of the
+/// fixpoint's process (ADR-021 B.4, slice WS-B6.2).
+fn parse_verify(args: &[&String], runtime: RuntimeOptions) -> Result<Command, String> {
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut fixpoint = false;
+    let mut package = None;
+    let mut runtime = runtime;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--fixpoint" => fixpoint = true,
+            "--package" => package = Some(value(args, &mut i, "--package")?),
+            flag if is_help(flag) => return Ok(Command::Help(Some("verify".into()))),
+            flag if flag.starts_with('-') => {
+                if !parse_runtime_flag(args, &mut i, &mut runtime)? {
+                    return Err(format!("unknown verify option `{flag}`"));
+                }
+            }
+            path => paths.push(PathBuf::from(path)),
+        }
+        i += 1;
+    }
+    if paths.len() != 2 {
+        return Err("verify takes a corpus directory and an image path".to_string());
+    }
+    if package.is_some() && !fixpoint {
+        return Err("--package needs --fixpoint".to_string());
+    }
+    let image = paths.pop().expect("two paths");
+    let corpus = paths.pop().expect("two paths");
+    Ok(Command::Verify {
+        corpus,
+        image,
+        fixpoint: fixpoint.then(|| FixpointArgs { package, runtime }),
+    })
 }
 
 fn parse_run(args: &[&String], runtime: RuntimeOptions) -> Result<Command, String> {
@@ -662,7 +712,11 @@ pub fn run(command: Command) -> ExitCode {
         }
         Command::Build(args) => build(&args),
         Command::Inspect(image) => inspect(&image),
-        Command::Verify { corpus, image } => verify(&corpus, &image),
+        Command::Verify {
+            corpus,
+            image,
+            fixpoint,
+        } => verify(&corpus, &image, fixpoint.as_ref()),
         Command::Run(args) => crate::run::run(&args),
         Command::Test(args) => crate::test::run(&args),
         Command::Serve(args) => crate::serve::run(&args),
@@ -796,7 +850,7 @@ fn inspect(image: &Path) -> ExitCode {
     }
 }
 
-fn verify(corpus: &Path, image: &Path) -> ExitCode {
+fn verify(corpus: &Path, image: &Path, fixpoint: Option<&FixpointArgs>) -> ExitCode {
     let bytes = match read_image(image) {
         Ok(bytes) => bytes,
         Err(code) => return code,
@@ -846,12 +900,15 @@ fn verify(corpus: &Path, image: &Path) -> ExitCode {
         println!("mismatch: runtime layout version");
         ok = false;
     }
-    if ok {
-        println!("ok: {} matches {}", image.display(), corpus.display());
-        ExitCode::SUCCESS
-    } else {
+    if !ok {
         println!("verify failed");
-        ExitCode::from(1)
+        return ExitCode::from(1);
+    }
+    println!("ok: {} matches {}", image.display(), corpus.display());
+    // The bootstrap fixpoint after the checks (ADR-021 B.4; slice WS-B6.2).
+    match fixpoint {
+        Some(args) => crate::fixpoint::run(image, args),
+        None => ExitCode::SUCCESS,
     }
 }
 
@@ -1000,6 +1057,7 @@ mod tests {
             Command::Verify {
                 corpus: PathBuf::from("corpus"),
                 image: PathBuf::from("k.mtimage"),
+                fixpoint: None,
             }
         );
         assert_eq!(
@@ -1010,6 +1068,50 @@ mod tests {
             parse(&args(&["verify", "--help"])).unwrap(),
             Command::Help(Some("verify".into()))
         );
+        // ADR-021 B.4 (slice WS-B6.2): the per-package fixpoint, with the runtime flags of its
+        // process; `--package` alone is a usage error.
+        assert_eq!(
+            parse(&args(&[
+                "verify",
+                "corpus",
+                "k.mtimage",
+                "--fixpoint",
+                "--package",
+                "Kernel-Objects",
+                "--parallel"
+            ]))
+            .unwrap(),
+            Command::Verify {
+                corpus: PathBuf::from("corpus"),
+                image: PathBuf::from("k.mtimage"),
+                fixpoint: Some(FixpointArgs {
+                    package: Some("Kernel-Objects".into()),
+                    runtime: RuntimeOptions {
+                        executor: ExecutorMode::Parallel {
+                            workers: default_workers(),
+                        },
+                        ..RuntimeOptions::default()
+                    },
+                }),
+            }
+        );
+        assert_eq!(
+            parse(&args(&["verify", "corpus", "k.mtimage", "--fixpoint"])).unwrap(),
+            Command::Verify {
+                corpus: PathBuf::from("corpus"),
+                image: PathBuf::from("k.mtimage"),
+                fixpoint: Some(FixpointArgs::default()),
+            }
+        );
+        assert_eq!(
+            parse(&args(&["verify", "corpus", "k.mtimage", "--package", "P"])).unwrap_err(),
+            "--package needs --fixpoint"
+        );
+        assert_eq!(
+            parse(&args(&["verify", "corpus", "k.mtimage", "--bogus"])).unwrap_err(),
+            "unknown verify option `--bogus`"
+        );
+        assert!(VERIFY_USAGE.contains("--fixpoint") && VERIFY_USAGE.contains("--package"));
         assert_eq!(
             parse(&args(&["--reference", "pack"])).unwrap(),
             Command::NotImplemented {
