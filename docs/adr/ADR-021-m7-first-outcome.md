@@ -3819,6 +3819,263 @@ marked pair stands as this slice's check, not as a baseline row (P1.3's).
   (the first is K's row; all three pass 100 parallel seeds); `R-21.1-03`'s method is D7.1's own,
   kept as is; `cli.rs` expects 4 idle actors.
 
+## Implementation notes of slice B6.3 (the whole-corpus fixpoint, the forms in the image, the browser's save in the image, 2026-10-24)
+
+Slice WS-B6.3 (K "WS-B6", round 2; B.1, B.4, B.5, F.1; the brief `plans/m7/ws-b6.3-brief.md`) on
+main 9826a9f (slice B6.2 merged on top of B7.1, E8.1 and the earlier slices), merged with main
+4ff745d (slice C8.1) before the final verification. What landed:
+
+- **The forms' desugaring in the image (F.1, mirroring B7.1).** A new immutable-read primitive,
+  **`classSideDeclarations`** (`Class >> classSideDeclarations`; `objects.rs`, one row of B6's):
+  the class side's declarations record — the metaclass's `{ name. form }` pairs, runtime layout
+  version 8 — read back into fresh Arrays, so that the image can know a class-side name's form at
+  all (no accessor of the record existed). `ScopeAnalyser` reads every class variable's form from
+  its declaring class's record and, on a class side, the forms of the class-side instance variables
+  the chain declares `local`, `dynamic` or `once` (`slotForms`), exactly as `live::class_context`
+  does (`formOfClassVariable:` answers the real form; `classSideFormOf:` is
+  `ClassContext::class_side_form`; the synthetic contexts gain `addClassVariable:declaredBy:form:`
+  and `declareSlot:form:`). `CodeGenerator` mirrors `codegen`'s `facility_form`, `push_facility` and
+  `receiver`: a read of a name whose form holds a facility is the binding or slot and a `value`
+  send, a store the binding or slot, the value and a `value:` send (popped in statement position),
+  a store into a `dynamic` name the `PolicyError` `#storeIntoDynamicBinding` with the Rust message
+  word for word, `value:during:` sent to a `dynamic` name — alone or as every message of a
+  cascade — reaches the facility, and the class-side `initializeDeclaredBindings` compiles its
+  stores plainly (matched by selector). `to_smalltalk.py` now emits each case's context flag (the
+  sixth element, whether the class context declares the forms) instead of leaving the shortcuts
+  out: **56 of `golden.rs`'s 57 cases** reproduce character for character (all but the one with
+  scaled decimals), the four F.1 shortcuts beside their standard forms; `mt-compiler`'s
+  `tests/forms.rs` is ported to `CodeGeneratorTest` over its own `Registry` context.
+- **`ClassDefinitionReader` on B7.1's grammar.** The entries of `#classVars` and `#classInstVars`
+  are read by `declarationsIn:` / `declarationOfEntry:`, the mirrors of `tonel.rs`'s
+  `scan_declarations` and `parse_class_side_entry`: the in-image `Scanner`'s tokens, a form word a
+  marker only before a name, the rule's extent by bracket matching (a block, a parenthesised
+  expression, a literal array or byte array, a literal, a negative number), the rule parsed as one
+  expression by the in-image `Parser`, and every refusal with the Rust reader's message — a bare
+  variable, a message, an unclosed or malformed rule, several expressions, a return, a rule without
+  a form, a rule on `var`, a block on `dynamic`, a `once` without a block — at the Rust reader's
+  position: the STON reader records each array item's span, and a problem's offset inside the entry
+  is placed between the quotes of a string or a quoted symbol, after the `#` of a plain symbol
+  (`debugStringOf:` quotes texts as Rust's `{:?}` does). `#exportDescriber` must be a name
+  (`#exportDescriber must be a symbol or string, …`) and stays data in `extra`, answered by
+  `ClassDefinition >> exportDescriber`; `ClassDefinition` gains `classSideForms` (the record's
+  shape) and `formOf:`. The `#instVars` refusal carries B7.1's new words.
+- **The whole-corpus fixpoint with `parallelCollect:` (B.4, B.5).** `Recompiler fixpointReport`
+  (`forImage`) walks every class of the image package by package — the packages of `Smalltalk
+  packages` in load order, then any package without a record by name, then the classes of no package
+  (`packageGroupsOfImage`) —; each package's methods with a source (each class's instance side, then
+  its class side, the selectors by name) become `{ class. selector. source }` triples — read-only
+  Arrays of shareable values — and one plain `parallelCollect:` (`compiledAll:policy:table:`, a
+  class-side method: the block captures the class, the policy Symbol and the boundary table's
+  shareable form, nothing owned, and takes no plan) compiles them in parallel; each callback
+  (`compiled:policy:table:`) parses, compiles, verifies and checks its source and answers values —
+  `{ the MethodModel. its boundary warnings' texts }` as a read-only Array, or the `CompileError`'s
+  text —; the invoker compares the answers with the installed methods serially in B.4's order and
+  reports in B.4's form. `fixpointReportFor:` takes the same path for one package. `BoundaryRules
+  shareableTable:` turns the table into the read-only form the callbacks capture (`specOf:` reads
+  either form). `manytalk verify <corpus> <image> --fixpoint [--parallel]` without `--package` runs
+  it (`fixpoint.rs`; the timing line names the executor and its workers); **`cli.rs`'s change is
+  commit fc597d0** (the help text and a parsing test: the parsing already accepted `--fixpoint`
+  alone). `crates/manytalk/tests/fixpoint.rs` drops the not-built-yet leg and gains the ignored test
+  `the_whole_corpus_reaches_the_fixpoint` (both executors, the same summary), run with `cargo test
+  --release -p manytalk --test fixpoint -- --ignored --nocapture`; `check.sh` keeps the one-package
+  test.
+- **The headers leg over every class (B.4, C.5).** `ToolSession >> definitionOf:` renders each
+  class-side declaration with its form, from the record, and with its rule, recovered from the
+  class's generated `initializeDeclaredBindings` (`declaredRulesOf:` parses that method in the
+  image: the block of `ProcessLocal fresh:` and `WriteOnce rule:`, the value of `default:`, nothing
+  for a default of `nil`), and the class's own export projection (`ExportProjection for:`, not a
+  kernel one); `CorpusParseTest >> testEveryClassHeaderReadsBack` compares, for every class, the
+  header read back with the class: the names, the class-side forms (`classSideForms` against
+  `classSideDeclarations`), the kind, the fields, the equality key, the constraints, the domain, the
+  escape schema (tag, delivery, fields, omissions, causal limit), the export projection (fields,
+  limits) and the category.
+- **The switch (B.1, D37 question 13).** `Compiler class >> compile: aString in: aBehavior
+  classified: aSymbol` is one method body, `MethodCompiler compile:in:classified:` (the error texts,
+  `line:column: problem` as `CompilationError`, and the transaction refusal before effect as
+  tested); **`Compiler class >> primCompile:in:classified:`** keeps the primitive `compilerCompile`,
+  the Rust twin `MethodCompilerTest` compares with (`crates/manytalk/tests/compile.rs` keeps testing
+  its lowering in Rust, and the façade, now in the image, through `run --eval`); `evaluate:` and
+  `warningsFor:` stay on the Rust primitives.
+- **The warnings' parity.** The fixpoint's callbacks check every method's boundary captures:
+  `BoundaryRules` finds none over the whole corpus, as `manytalk lint corpus` finds none, and
+  `BoundaryRulesTest`'s lint fixture keeps its texts.
+- **Tests** (15 added, all in `Kernel-Compiler-Tests`): `CodeGeneratorTest` —
+  `testALocalClassVariableReadsAndStoresThroughItsFacility`,
+  `testADynamicClassVariableReadsThroughItsFacilityAndRefusesAStore`,
+  `testAOnceClassVariableReadsAndStoresThroughWriteOnce`, `testConstantsAndVarCellsAreUnchanged`,
+  `testALocalClassSideInstanceVariableReadsAndStoresThroughItsFacility`,
+  `testInitializeDeclaredBindingsBindsTheFacilitiesThemselves`; `ScopeAnalyserTest` —
+  `testTheFormsOfTheClassSideNames`, `testSyntheticContextsWithForms`; `ClassDefinitionReaderTest` —
+  `testRefusesWhatTheFormsCannotRead`, `testReadsTheClassicDeclarationString`,
+  `testReadsAnExportDescriberAsData`; `MethodCompilerTest` —
+  `testTheBrowsersSaveCompilesInTheImage`; `RecompilerTest` —
+  `testTheFormsFixturesReachTheFixpoint`, `testTheCallbacksAnswerValues`,
+  `testTheImageIsRecompiledPackageByPackage`. Changed: `testReadsTheFormMarkersAndTheirRules` (now
+  `tonel.rs`'s forms test), `testReadsVarMarkersInClassSideDeclarations` (the Rust words),
+  `ScopeAnalyserTest >> testInstanceSide` (`Registry` and `Default` are `var`), the golden harness
+  (`goldenContext:forms:`, six-element cases), `MethodCompilerTest`'s two comparisons with the Rust
+  path (now `primCompile:in:classified:`), the headers leg.
+
+**Departures from B.1, B.4, B.5 and F.1, recorded.**
+
+1. *A new primitive, `classSideDeclarations` (B.1 and B.2 name none for it).* The image had no
+   reflection of a class-side name's form — `ToolSession`'s comment said so ("no accessor of the
+   declarations record in the corpus yet") — and B.4's headers leg compares the forms "the class
+   answers reflectively". An immutable read in `objects.rs` (B6's rows), registered after
+   `classVariableNames`: `mt-tx`'s registry test counts 246 entries, 149 transactional. It fails for
+   a receiver that is not an instance-side class object, and when the record is replaced while it
+   allocates (a `classUpdate` under a world stop between two of its allocations).
+2. *The callbacks answer more than a `MethodModel` (B.5: "answer `MethodModel` values").* Each
+   answers `{ model. warnings }`, the boundary warnings' texts computed in the callback over the
+   table's shareable form — the warnings need the parsed method, an identity object that cannot
+   cross, and computing them serially would re-parse — or the `CompileError`'s text, so that a
+   source the in-image compiler refuses is a reported difference, not a `CollectionFailure` ending
+   the report. Both are values; the callbacks still capture nothing owned and lend nothing.
+3. *The per-package report takes the parallel path too* (B6.2's compiled serially): one code path,
+   `recompileClasses:policy:`; `recompile:in:source:`, the planted-difference unit, compiles
+   serially through the callback's own method.
+4. *The headers leg is a test, not a line of the fixpoint's report* (B.4 lists it among the
+   comparisons, the brief allows either): it reads `ToolSession`'s header (`Web-Tools`), and
+   `Kernel-Compiler` stays free of the browser. `verify --fixpoint` therefore compares methods and
+   warnings; `CorpusParseTest >> testEveryClassHeaderReadsBack` runs in every suite.
+5. *`definitionOf:` renders rules recovered from the generated method.* The record carries no rules
+   ("the rules live in the facilities", F.1); the generated `initializeDeclaredBindings` quotes each
+   rule verbatim, so the header shows it again — a `once` without its rule would not read back. A
+   default of `nil` renders no rule: `'dynamic Current := nil'` shows as `'dynamic Current'`, the
+   same facility (`DynamicBinding default: nil`). `#type` (no reflection answers the instance
+   format) and `#exportDescriber` (the readers keep it, the class does not) are still not rendered;
+   the headers leg compares neither, as B.4's list does not name them. Under `#classVariables :
+   #classic` the record marks every constant `var`, and the header shows `var` (the corpus has no
+   such package).
+6. *`#exportDescriber` stays in `ClassDefinition >> extra`* (the Rust reader made it a field of its
+   own, `ClassDef::export_describer`): the value keeps its seventeen fields for A11.1's and C8.2's
+   use; the reader refuses a non-name as the Rust reader does, and `exportDescriber` answers it.
+7. *The extension methods' package policy (B6.2's departure 7) is recorded, not built.* An extension
+   method still recompiles under its class's package's policy. For its own package's policy the
+   image needs to know which package a method came from: either `Package` records listing their
+   extension methods (`{ class. side. selector }`, from `PlannedMethod::package`, in `lower.rs`'s
+   `bind_packages`), or the `*Package` category convention 52 of the corpus's 53 extension methods
+   follow (`TransferResult >> root:unit:` files under `instance creation`, in its own class's
+   package). Every corpus package is `#immutable`, so the fixpoint is unaffected; neither is small
+   enough to take beside the rest (a lowering change, or a convention the build does not enforce).
+8. *B.4's comparison keeps B6.2's departure 6*: the category is not compared (the model carries
+   none), binding literals compare by key and declaring class until A11.1's `bindingAt:` and
+   `classVariableBindingAt:` exist (then by identity, through `respondsTo:`).
+9. *`code.save`'s `warnings` stay empty* (E8.1's departure 2): since C8.1 the save is one
+   `PackageManager apply:` of a `MethodSave`, whose `applyMethodSave:` compiles with `Compiler
+   compile:in:classified:` — the in-image compiler now — and answers a `CodeChangeResult` that
+   carries `warnings`; `MethodCompiler warningsFor:in:` can fill them, in the manager's turn, but
+   `PackageManager` is C8's and `save:id:` E8's, and the brief names neither.
+10. *A fix in E8's page, `web/mt-browser.js` (the brief names no file of `web/`).* With the save
+    compiled in the image the `--edit` leg failed at its save step, every time: the in-image
+    compile's steps let `SystemChangeNotifier` queue the save's change before the session's next
+    pump, so the page's own `code.changed` event arrived right after the save's reply, and
+    `#reloadProtocols` — awaiting `code.protocols` with the selection it had seen before — cleared
+    the saved method the save's own reload had selected meanwhile, whose source the page then
+    discarded as stale (the editor closed, the method not selected; the change-elsewhere, removal
+    and export steps followed from it). The same race failed the leg once on the Rust path under
+    load (the image with `compile:in:classified:` on `compilerCompile`, on this branch), so it is
+    the page's, which the switch made certain. `#reloadProtocols` now keeps what is selected when
+    its reply arrives (a selector no longer listed is dropped as before); `web/embed.py`
+    regenerated `WebAssets`; commit 8e09f48, for E8.2 to review.
+
+**For D7.2, E8.2 and the integrator.**
+
+- *D7.2 (the release gate's step 2)*: `manytalk verify corpus DIR/kernel.mtimage --fixpoint
+  --parallel` runs for real now — the whole corpus, exit 0 at 0 differences, exit 1 otherwise — and
+  `manytalk help verify` has offered `--fixpoint` since B6.2, so the guard is already passing: drop
+  the `help verify` test and the `--dry-run` branch's "(not built yet, …)" line, keep `run_step 2
+  fixpoint` with its limit (1800 s; the step takes about 20 s on the 16-core machine), and let
+  `test_release_gate.py` assert the plain command.
+- *E8.2*: `definitionOf:` now renders the class-side forms and rules (`classSideEntriesOf:names:`,
+  `declaredRulesOf:`) and the class's own export projection (`projectionKeysOf:on:`) — the smallest
+  change the headers leg needed, in E8's file —; still not rendered: `#type` and `#exportDescriber`;
+  a `nil` default renders no rule (departure 5). `MethodCompiler warningsFor:in:` can fill
+  `code.save`'s `warnings` (through the `CodeChangeResult` `PackageManager` answers, with C8.2, or
+  in `save:id:`); `ToolSession`'s class comment and `save:id:`'s now say so (they said the warnings
+  waited for this switch). `web/mt-browser.js`'s `#reloadProtocols` changed (departure 10): review
+  it with the class-header editing, whose own events race the same way.
+- *C8.1 (merged before this slice's final verification)*: `ClassSideFormsFixture`'s four `once`
+  bindings and its `var DefaultRuns` compile through their facilities in the image — the generated
+  method's four `WriteOnce rule: [ … ] asSafeCallable` statements plainly —, the fixture's header
+  renders `'once Default := [ self defaultRule ]'` back from the generated method, and
+  `PackageManager`'s save compiles with the in-image compiler; `ScopeAnalyserTest` and
+  `MethodCompilerTest` follow the fixture.
+- *C8.2 (the classifier)*: `Class >> classSideDeclarations` answers a class's forms and
+  `ClassDefinition >> classSideForms` a header's, in the same shape; the headers leg is the proof
+  that a class's own header reads back equal on the attributes B.4 names. The rules are not among
+  them: the classifier should read `local N` and `local N := nil` (and `dynamic N`, `dynamic N :=
+  nil`) as the same declaration, since both bind `default: nil` and the browser shows the first.
+- *A11.1 (`classDefine`)*: a run-time class's record and generated `initializeDeclaredBindings` are
+  read by the same paths (`classSideDeclarations`, the fixpoint's recompile of the generated
+  method), so `classDefine`'s text must stay B7.1's character for character, as B7.1's notes ask.
+- *The integrator*: `cli.rs`'s commit is fc597d0 (help text and a parsing test only; after E8.1's
+  `--open`, ADR-021 K's order); `objects.rs` gains one row of B6's (`class_side_declarations`, next
+  to `class_variable_names`), `mod.rs` one registry entry after `classVariableNames` (its table test
+  counts `132 + 19 + 12 + 12`), `mt-tx`'s count 246/149; `Class.class.st` one method after
+  `classVariableNames` and a sentence at the end of its comment; `web/mt-browser.js` and `WebAssets`
+  (commit 8e09f48, departure 10). C8.1's conflicts (`CHANGELOG.md`, ADR-021, the roadmap) were
+  resolved in this branch's merge of main 4ff745d (4232d82). A preview merge (`git merge-tree`) with
+  A11.1's branch at aa90198 conflicts in `README.md`, `Class.class.st`'s comment (both extend it:
+  keep both; the methods merge cleanly), `corpus/PRIMITIVES.md`, `mt-tx`'s count comment (the counts
+  agree: A11.1 fills M7.0's placeholders and adds no row, so `132 + 19 + 12 + 12` and 246/149
+  stand), ADR-021 and the roadmap — all additive; with P1.1's (07033a2) none.
+
+**Verification** (on the branch merged with main 4ff745d — slice C8.1 — before the final runs, the
+slice's own binaries, 2026-10-24; the pre-merge runs on main 9826a9f's base are named as such).
+`scripts/check.sh` green on the merged tree (rustfmt, the build, `cargo test --workspace` —
+`crates/manytalk/tests/fixpoint.rs`'s one-package test with the debug binary (`Kernel-Objects`, 172
+methods, 12 blocks, 0 differences, 13.2 s for the command), its whole-corpus test ignored —,
+clippy, rustdoc, `manytalk lint corpus` with no finding, the matrix, `docs_check.py`, `embed.py
+--check`, the tools' tests), `to_smalltalk.py --check` current. **1499 SUnit tests, 1454 passing and
+45 skipped, under each executor** (23.7 s and 23.8 s in release) — main's 1484 (1439, 45) plus
+exactly the 15 tests listed above, the same 45 skips (44 for the fault-injection feature, A11.1's
+leg of `ObjectBranchesTest`), no failure —; **the fault-injection build (`target/fi`) passes 1498
+with its one skip under each executor**; before the merge, 1467 (1419, 48) and 1463 with four
+skips over the base's 1452. `PackageManagerTest`, `CompilerTest`, `ToolSessionTest`,
+`ClassSideStateTest` and `WriteOnceTest` pass with `Kernel-Compiler-Tests` (255 tests);
+`crates/manytalk/tests/compile.rs`, `export.rs` (whose exported headers the Rust reader reads
+back, now with forms and projections) and `serve.rs` (the save round trip) pass. **The
+whole-corpus fixpoint** (release, a fresh image, `verify corpus <image> --fixpoint`, under the
+MEASURING lock): 5906 methods, 6569 blocks, **0 differences** — every method of every class, the
+generated `initializeDeclaredBindings` of the forms' fixtures and C8.1's four `once` bindings
+included, and no boundary warning — in **20.4 s under the parallel executor on 15 workers** (B.4's
+budget 60 s; 21.5 s on a first run that started while the machine was still busy) and **78.2 s
+under the reference executor**, the machine quiet for both (CPU 3.8 % and 4.6 % before them) —
+about 3.8 times faster on 15 workers, well below linear (the stop-the-world collections B6.1 named
+serialise part of the allocation-heavy work) and well within the budget, so the code was not bent
+for it. Before the merge, with other slices' runs keeping the machine 18–37 % busy, the corpus's
+5675 methods took 20.4 s and 22.5 s (parallel) and 81.0 s (reference); `cargo test --release -p
+manytalk --test fixpoint -- --ignored` passed in 99.9 s (20.6 s and 78.8 s). Before the slice the
+per-package fixpoint over every package took 79.6 s serially, with 12 differences, all in
+`Kernel-Tests`'s forms fixtures; `--package Kernel-Tests` now reports 1034 methods, 2684 blocks, 0
+differences, and `--package System` 319 methods, 53 blocks, 0 differences. **A planted difference**
+in B.4's form (before the merge): a scratch copy of the corpus whose `ScopeAnalyser class >>
+formOf:in:` answers `#constant` (the desugaring undone) gives, over the whole corpus under
+`--parallel`, the twelve lines of the forms fixtures — `ClassSideFormsFixture>>current: bytecodes:
+image #[4 0 32 1 0 64], recompiled #[4 0 64]` with the installed method's disassembly and the
+model's after each, `ClassSideFormsFixture class>>cache:: maxStack: image 2, recompiled 1`, … —,
+`fixpoint: 5675 methods, 6283 blocks, 12 differences` and exit 1 (21.5 s). **Collector stress**
+(`MANYTALK_GC_STRESS=17`, the debug binary, the parallel executor, each test its own run with
+`--timeout 1800`, about 31 ms per collection there), before the merge: every new and changed test
+passes — the six forms tests of `CodeGeneratorTest` (12–51 s each), `testTheGoldenSuiteIsComplete`
+(23 s), `testGoldenMethodsUnderImmutable` (123 s) and `testGoldenClassSideMethods` (38 s), the
+`ScopeAnalyserTest` legs (under 2 s), the five `ClassDefinitionReaderTest` legs (2–29 s),
+`MethodCompilerTest`'s three (1–20 s), `RecompilerTest`'s three (279 s, 230 s and 84 s — the
+first two walk the image for the boundary table), `CompilerTest` with `MethodCompilerTest` (13
+tests, 817 s) and the headers leg (458 s); after the merge, the tests C8.1's fixture and save
+touch pass again the same way — `ScopeAnalyserTest >> testTheFormsOfTheClassSideNames` (2 s),
+`MethodCompilerTest >> testTheBrowsersSaveCompilesInTheImage` (38 s), `RecompilerTest`'s three
+(335 s, 250 s and 87 s) and the headers leg (504 s). **The browser checks** against a
+throw-away server from this branch's release build on port 8797 (`MT_DEVTOOLS_PORT=9344`, stopped
+by its pid), on the merged tree: the default leg, `--edit` (its method half, every step, the save
+through `PackageManager`; before departure 10's fix the save step failed twice on the embedded page
+and once on the Rust-path image under load), `--two-tabs`, `--regions` and `--actor-cycle` pass;
+`--attempts` passes but for its family check, which failed in three of its four runs (on both
+trees; it passed once before the merge) the way E8.1 and C8.0 recorded — the held family's second
+member `head` where the leg expects `candidate` —, which this slice does not touch (the leg's doits
+run on the Rust path).
+
 ## Implementation notes of slice A11.1 (WS-A11, round 1, 2026-10-24)
 
 Slice WS-A11.1 (K "WS-A11"; C.3, C.8, E.4 (e), L.12, D.3, D.7, E.1, E.4 (h)) on main 86f2c41, with

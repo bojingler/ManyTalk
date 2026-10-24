@@ -1,5 +1,7 @@
-"Compiler compile:in:classified: (ADR-021 B.1, slice M7.0), the method twin of evaluate: over
-the primitive compilerCompile: a method's source compiled in a class's scope answers a
+"Compiler compile:in:classified: (ADR-021 B.1, slice M7.0), the method twin of evaluate: — on the
+primitive compilerCompile until slice WS-B6.3, on the in-image MethodCompiler since (the Rust twin
+is primCompile:in:classified:, which Kernel-Compiler-Tests' MethodCompilerTest compares it with): a
+method's source compiled in a class's scope answers a
 CompiledMethod that is installed nowhere, with the selector, class, category, arity and source
 the request gave it; a class-side method compiles in the metaclass's scope; a syntax error, an
 undeclared name, a source that is not a String or a scope that is not a class or a metaclass

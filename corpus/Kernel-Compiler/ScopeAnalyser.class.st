@@ -12,9 +12,14 @@ temporary, an instance variable, a class variable, a global, else `undeclared va
 class context of a metaclass is the class side: className is the instance side's name,
 methodClassName #'Foo class'.
 
-Class variables carry their forms (F.1) as #constant: to this slice every form is a binding
-literal (BindingReference), while the Rust compiler rewrites a name declared local, dynamic or once
-into its facility's value and value: sends since WS-B7.1 — WS-B6.3 mirrors that desugaring. The
+Every class-side name carries its form (ADR-021 F.1; slice WS-B6.3), read from the declarations
+record of its declaring class (Class >> classSideDeclarations, the metaclass's { name. form } pairs)
+as live::class_context reads it: a class variable's form — #constant without an entry, #var,
+#local, #dynamic or #once (formOfClassVariable:) — and, on the class side, the form of each
+class-side instance variable a class of the chain declares local, dynamic or once (slotForms,
+ClassContext::slot_forms); classSideFormOf: answers a name's form as ClassContext::class_side_form
+does, the class variable first. CodeGenerator desugars a name whose form holds a facility (local,
+dynamic, once) into the facility's value and value: sends, as mt_compiler::codegen does. The
 temporaries policy of a class is its package's #temporaries (ADR-012 §6), read from the Package
 record Smalltalk packages carries (temporariesPolicyOfPackage:, WS-B7.1's records), #immutable
 without one; the corpus has no #classic package. receiverKind answers what self is for BoundaryRules (ReceiverKind::of_chain):
@@ -25,15 +30,17 @@ primitiveEffectOf: answers the primitive table's effect category of a named prim
 named:instanceVariables:classVariables:meta: builds a class context no Behavior of the image backs —
 the mirror of ClassContext::new with a GlobalNames or PermissiveGlobals scope, for the tests that
 reproduce the Rust compiler's own fixtures (the golden methods, the manifest and boundary cases):
-the instance variables exactly as given, the class variables declared by the class itself
-(addClassVariable:declaredBy: adds a superclass's), the globals of Smalltalk unless globals:
+the instance variables exactly as given, the class variables declared by the class itself as
+constants (addClassVariable:declaredBy: adds a superclass's, addClassVariable:declaredBy:form: one
+with a form, declareSlot:form: gives a class-side instance variable a form), the globals of
+Smalltalk unless globals:
 names them or bePermissive makes every capitalised name one, no primitive known until
 declarePrimitive:effect:, and the receiver kind given by receiverKind: (#unknown by default).
 Pure reads of protected metadata (ADR-009 P8)."
 Class {
 	#name : #ScopeAnalyser,
 	#superclass : #IdentityObject,
-	#instVars : [ 'behavior', 'className', 'isMeta', 'instanceVariables', 'classVariables', 'globals', 'primitives', 'declaredReceiverKind' ],
+	#instVars : [ 'behavior', 'className', 'isMeta', 'instanceVariables', 'classVariables', 'classVariableForms', 'slotForms', 'globals', 'primitives', 'declaredReceiverKind' ],
 	#category : 'Kernel-Compiler'
 }
 
@@ -65,6 +72,30 @@ ScopeAnalyser class >> classLikeNames [
 	^ #(#Behavior #Class #Metaclass)
 ]
 
+{ #category : #constants }
+ScopeAnalyser class >> forms [
+	"The forms of a class-side name (ADR-014 §2; ADR-021 F.1; mt_syntax::ClassSideForm)."
+	^ #(#constant #var #local #dynamic #once)
+]
+
+{ #category : #constants }
+ScopeAnalyser class >> facilityForms [
+	"The forms whose binding holds a facility the compiler reads with value and stores with value:
+	behind the name (ClassSideForm::has_facility)."
+	^ #(#local #dynamic #once)
+]
+
+{ #category : #forms }
+ScopeAnalyser class >> formOf: aSymbol in: declarations [
+	"The form a declarations record (Class >> classSideDeclarations) gives aSymbol: its entry's
+	form when that is a marker, #constant without an entry (live::class_context's form_of:
+	ClassSideForm::from_marker, unwrap_or_default)."
+	declarations do: [ :pair |
+		(pair at: 1) == aSymbol ifTrue: [
+			^ (#(#var #local #dynamic #once) includes: (pair at: 2)) ifTrue: [ pair at: 2 ] ifFalse: [ #constant ] ] ].
+	^ #constant
+]
+
 { #category : #policies }
 ScopeAnalyser class >> temporariesPolicyOf: aBehavior [
 	"The #temporaries policy of the package the class was loaded from (ADR-012 §6)."
@@ -88,7 +119,12 @@ ScopeAnalyser class >> temporariesPolicyOfPackage: aPackageNameOrNil [
 
 { #category : #initialization }
 ScopeAnalyser >> setBehavior: aBehavior [
-	| instanceSide chain names |
+	"live::class_context: the instance variables of the chain root first (behind the runtime slots
+	for a class-like receiver), the class variables of the instance side's chain with their
+	declaring classes and forms, and on the class side the forms of the class-side instance
+	variables the chain declares local, dynamic or once — every form from the declaring class's
+	record."
+	| instanceSide chain names forms |
 	behavior := aBehavior.
 	isMeta := aBehavior isMeta.
 	instanceSide := aBehavior instanceSide.
@@ -100,10 +136,21 @@ ScopeAnalyser >> setBehavior: aBehavior [
 	chain reverseDo: [ :each | names addAll: (each instanceVariableNames collect: [ :name | name asSymbol ]) ].
 	instanceVariables := names asArray.
 	classVariables := OrderedCollection new.
+	forms := OrderedCollection new.
+	slotForms := Dictionary new.
 	instanceSide withAllSuperclasses do: [ :each |
+		| declarations |
+		declarations := each classSideDeclarations.
 		each classVariableNames do: [ :name |
-			classVariables add: (BindingReference classVariable: name asSymbol of: each name asSymbol) ] ].
-	classVariables := classVariables asArray
+			classVariables add: (BindingReference classVariable: name asSymbol of: each name asSymbol).
+			forms add: (self class formOf: name asSymbol in: declarations) ].
+		isMeta ifTrue: [
+			each class instanceVariableNames do: [ :name |
+				| form |
+				form := self class formOf: name asSymbol in: declarations.
+				(self class facilityForms includes: form) ifTrue: [ slotForms at: name asSymbol put: form ] ] ] ].
+	classVariables := classVariables asArray.
+	classVariableForms := forms asArray
 ]
 
 { #category : #initialization }
@@ -113,15 +160,36 @@ ScopeAnalyser >> setName: aClassName instanceVariables: instanceVariableNames cl
 	className := aClassName asSymbol.
 	instanceVariables := (instanceVariableNames asArray collect: [ :each | each asSymbol ]) asReadOnlyCopy.
 	classVariables := (classVariableNames asArray collect: [ :each | BindingReference classVariable: each asSymbol of: className ]) asReadOnlyCopy.
+	classVariableForms := (classVariables collect: [ :each | #constant ]) asReadOnlyCopy.
+	slotForms := Dictionary new.
 	primitives := Dictionary new.
 	declaredReceiverKind := #unknown
 ]
 
 { #category : #'synthetic contexts' }
 ScopeAnalyser >> addClassVariable: aSymbol declaredBy: aClassName [
-	"Another visible class variable, declared by a superclass (ClassContext's class_variables
-	pushed with a declaring_class); the class's own come first."
-	classVariables := (classVariables copyWith: (BindingReference classVariable: aSymbol asSymbol of: aClassName asSymbol)) asReadOnlyCopy
+	"Another visible class variable, a constant declared by a superclass (ClassContext's
+	class_variables pushed with a declaring_class); the class's own come first."
+	self addClassVariable: aSymbol declaredBy: aClassName form: #constant
+]
+
+{ #category : #'synthetic contexts' }
+ScopeAnalyser >> addClassVariable: aSymbol declaredBy: aClassName form: aForm [
+	"Another visible class variable with its form (ClassVariable's form; ADR-021 F.1): #constant,
+	#var, #local, #dynamic or #once."
+	(self class forms includes: aForm) ifFalse: [ ^ self error: 'unknown class-side form ' , aForm printString ].
+	classVariables := (classVariables copyWith: (BindingReference classVariable: aSymbol asSymbol of: aClassName asSymbol)) asReadOnlyCopy.
+	classVariableForms := (classVariableForms copyWith: aForm) asReadOnlyCopy
+]
+
+{ #category : #'synthetic contexts' }
+ScopeAnalyser >> declareSlot: aSymbol form: aForm [
+	"Give a class-side instance variable of a class-side context a form (ClassContext's
+	slot_forms; ADR-021 F.1): a facility form is recorded, #constant or #var leaves the slot plain."
+	(self class forms includes: aForm) ifFalse: [ ^ self error: 'unknown class-side form ' , aForm printString ].
+	(self class facilityForms includes: aForm)
+		ifTrue: [ slotForms at: aSymbol asSymbol put: aForm ]
+		ifFalse: [ slotForms removeKey: aSymbol asSymbol ifAbsent: [ nil ] ]
 ]
 
 { #category : #'synthetic contexts' }
@@ -206,9 +274,28 @@ ScopeAnalyser >> classVariableNamed: aSymbol [
 
 { #category : #accessing }
 ScopeAnalyser >> formOfClassVariable: aSymbol [
-	"The form of a visible class variable (F.1): #constant for every one until WS-B7.1's records
-	and WS-B6.3's desugaring; nil for a name that is no class variable."
-	^ (self classVariableNamed: aSymbol) isNil ifTrue: [ nil ] ifFalse: [ #constant ]
+	"The form of the innermost visible class variable named aSymbol (ADR-021 F.1; ClassVariable's
+	form): #constant, #var, #local, #dynamic or #once; nil for a name that is no class variable."
+	classVariables doWithIndex: [ :each :index |
+		each name == aSymbol ifTrue: [ ^ classVariableForms at: index ] ].
+	^ nil
+]
+
+{ #category : #accessing }
+ScopeAnalyser >> slotForms [
+	"The forms of the class-side instance variables declared local, dynamic or once, by name
+	(ClassContext::slot_forms); empty for an instance-side context."
+	^ slotForms
+]
+
+{ #category : #accessing }
+ScopeAnalyser >> classSideFormOf: aSymbol [
+	"The form of the class-side name aSymbol as this context sees it (ClassContext::class_side_form):
+	a class variable's form; on the class side, a class-side instance variable's slot form or
+	#constant; nil for a name that is neither."
+	(self formOfClassVariable: aSymbol) ifNotNil: [ :form | ^ form ].
+	(isMeta and: [ instanceVariables includes: aSymbol ]) ifTrue: [ ^ slotForms at: aSymbol ifAbsent: [ #constant ] ].
+	^ nil
 ]
 
 { #category : #testing }

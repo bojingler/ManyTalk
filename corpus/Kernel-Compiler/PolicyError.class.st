@@ -2,11 +2,12 @@
 CompileErrorKind::Policy(PolicyRule): a construction the permissive parser accepts and ManyTalk
 rejects (ADR-004, Consequences), named by rule — the Symbol of the PolicyRule variant: slice
 WS-B6.1's PolicyRules signals #statementAfterReturn, #returnInBraceArray, #reservedWordSelector,
-#cannotStoreIntoArgument, #cannotStoreIntoReservedWord, #numberedPrimitive and #superAsValue, and
+#cannotStoreIntoArgument, #cannotStoreIntoReservedWord, #numberedPrimitive and #superAsValue,
 slice WS-B6.2's BindingRules the six rules of ADR-012 §2, #reassignedBinding,
 #assignmentInsideBlock, #assignmentInExpression, #useBeforeAssignment, #captureBeforeAssignment and
-#unassignedBinding. My problem is the Rust compiler's message for the same source, word for word
-(the fixpoint of ADR-021 B.4 compares rejections too)."
+#unassignedBinding, and slice WS-B6.3's CodeGenerator #storeIntoDynamicBinding, a store into a
+class-side name declared dynamic (ADR-021 F.1). My problem is the Rust compiler's message for the
+same source, word for word (the fixpoint of ADR-021 B.4 compares rejections too)."
 Class {
 	#name : #PolicyError,
 	#superclass : #CompileError,
@@ -33,6 +34,13 @@ PolicyError class >> bindingRules [
 PolicyError class >> syntaxPolicyRules [
 	"The rules of ADR-004's policy on the permissive grammar, which PolicyRules signals."
 	^ #(#statementAfterReturn #returnInBraceArray #reservedWordSelector #cannotStoreIntoArgument #cannotStoreIntoReservedWord #numberedPrimitive #superAsValue)
+]
+
+{ #category : #constants }
+PolicyError class >> formRules [
+	"The rule of the class-side forms (ADR-021 F.1), which CodeGenerator signals: a store into a
+	dynamic binding (PolicyRule::StoreIntoDynamicBinding)."
+	^ #(#storeIntoDynamicBinding)
 ]
 
 { #category : #initialization }

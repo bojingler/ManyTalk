@@ -553,6 +553,17 @@ class MtBrowser extends HTMLElement {
       if (this.#selection.klass !== klass || this.#selection.side !== side) {
         return;
       }
+      // What was selected while the protocols were requested wins over what the caller saw
+      // before: a save's own reload may have selected the saved method meanwhile, and its own
+      // code.changed event must not clear that selection (a selector no longer listed is dropped
+      // below all the same). Found by the --edit leg once the save compiled in the image (slice
+      // WS-B6.3), where the event reaches the page right after the save's reply.
+      if (this.#selection.protocol !== null && this.#selection.protocol !== protocol) {
+        protocol = this.#selection.protocol;
+        selector = this.#selection.selector;
+      } else if (selector === null) {
+        selector = this.#selection.selector;
+      }
       this.#fillProtocols(protocols);
       const found = protocols.find((entry) => entry.name === protocol);
       if (found) {
