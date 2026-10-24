@@ -29,13 +29,19 @@ const RECONNECT_MIN_MS = 500;
 const RECONNECT_MAX_MS = 10_000;
 const TOKEN_KEY = 'manytalk.sessionToken';
 
-/** An error reported by the server or by the connection itself. */
+/**
+ * An error reported by the server or by the connection itself: the tag and text of the protocol's
+ * error object, the compiler's warnings when it carries them, and `details`, the whole error
+ * object for the keys some tags add (compileFailed's line and column, stale's epoch, refused's
+ * reason and properties; ADR-021 D.1).
+ */
 export class MtError extends Error {
-  constructor(tag, text, warnings = []) {
+  constructor(tag, text, warnings = [], details = {}) {
     super(text);
     this.name = 'MtError';
     this.tag = tag;
     this.warnings = warnings;
+    this.details = details;
   }
 }
 
@@ -202,7 +208,8 @@ export class MtClient {
     this.#pending.delete(message.id);
     if (message.error) {
       const warnings = Array.isArray(message.error.warnings) ? message.error.warnings.map(String) : [];
-      pending.reject(new MtError(String(message.error.tag ?? 'error'), String(message.error.text ?? ''), warnings));
+      const details = typeof message.error === 'object' && message.error !== null ? message.error : {};
+      pending.reject(new MtError(String(message.error.tag ?? 'error'), String(message.error.text ?? ''), warnings, details));
     } else {
       pending.resolve(message.result);
     }

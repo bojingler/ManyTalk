@@ -1199,3 +1199,178 @@ fn a_forked_sleep_ends_in_real_time_while_the_listener_waits() {
     );
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
+
+/// The number after the first `"epoch":` of a reply.
+fn epoch_in(reply: &str) -> u64 {
+    reply
+        .split("\"epoch\":")
+        .nth(1)
+        .and_then(|rest| {
+            rest.chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse()
+                .ok()
+        })
+        .unwrap_or_else(|| panic!("no epoch in {reply}"))
+}
+
+/// The browser's editing half for methods over real sockets (ADR-021 D.1, C.2, C.7; slice
+/// WS-E8.1): a save round trip — the reply's shape, the `code.changed` event on a second tab that
+/// subscribed, the source re-read with its epoch —, a stale save refused after the second tab
+/// changed the method and the deliberate overwrite with the epoch the refusal answers, a compile
+/// error with its position, the removal announced, and the export of the fixture class.
+#[test]
+fn the_browser_saves_and_removes_a_method_over_the_websocket() {
+    let Some(image) = kernel("edit") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+    let mut editor = upgrade(port, &token);
+    let mut watcher = upgrade(port, &token);
+    send_text(
+        &mut watcher,
+        r#"{"id": 1, "op": "code.subscribe", "args": {}}"#,
+    );
+    assert!(read_text(&mut watcher).contains("\"result\":true"));
+
+    // The save: compiled in the class's scope, installed, announced to the watcher.
+    send_text(
+        &mut editor,
+        r#"{"id": 1, "op": "code.save", "args": {"class": "ToolSessionEditFixture", "side": "instance", "source": "servedSave\n\t^ #served", "category": "checks"}}"#,
+    );
+    let reply = read_text(&mut editor);
+    for field in [
+        "\"id\":1",
+        "\"selector\":\"servedSave\"",
+        "\"category\":\"checks\"",
+        "\"epoch\":",
+        "\"warnings\":[]",
+    ] {
+        assert!(reply.contains(field), "{field} missing in {reply}");
+    }
+    let event = read_text(&mut watcher);
+    for field in [
+        "\"event\":\"code.changed\"",
+        "\"kind\":\"methodAdded\"",
+        "\"class\":\"ToolSessionEditFixture\"",
+        "\"side\":\"instance\"",
+        "\"selector\":\"servedSave\"",
+        "\"epoch\":",
+    ] {
+        assert!(event.contains(field), "{field} missing in {event}");
+    }
+
+    // The source re-read, with the epoch the page sends back on its save.
+    send_text(
+        &mut editor,
+        r#"{"id": 2, "op": "code.source", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "servedSave"}}"#,
+    );
+    let reply = read_text(&mut editor);
+    assert!(
+        reply.contains("\"source\":\"servedSave\\n\\t^ #served\""),
+        "{reply}"
+    );
+    assert!(reply.contains("\"category\":\"checks\""), "{reply}");
+    let loaded = epoch_in(&reply);
+
+    // The watcher changes the method meanwhile (and sees its own change).
+    send_text(
+        &mut watcher,
+        r#"{"id": 2, "op": "code.save", "args": {"class": "ToolSessionEditFixture", "side": "instance", "source": "servedSave\n\t^ #changed", "category": "checks"}}"#,
+    );
+    let frames = read_texts_until(&mut watcher, 3, |frames| {
+        frames.iter().any(|f| f.contains("\"id\":2"))
+            && frames
+                .iter()
+                .any(|f| f.contains("\"kind\":\"methodChanged\""))
+    });
+    assert!(
+        frames
+            .iter()
+            .any(|f| f.contains("\"id\":2") && f.contains("\"selector\":\"servedSave\"")),
+        "{frames:?}"
+    );
+
+    // The editor's save with the epoch it loaded is stale; with the epoch the refusal answers it
+    // overwrites deliberately, and the watcher sees that change too.
+    send_text(
+        &mut editor,
+        &format!(
+            r#"{{"id": 3, "op": "code.save", "args": {{"class": "ToolSessionEditFixture", "side": "instance", "source": "servedSave\n\t^ #mine", "category": "checks", "epoch": {loaded}}}}}"#
+        ),
+    );
+    let reply = read_text(&mut editor);
+    assert!(reply.contains("\"tag\":\"stale\""), "{reply}");
+    let now = epoch_in(&reply);
+    assert!(now > loaded, "{reply}");
+    send_text(
+        &mut editor,
+        &format!(
+            r#"{{"id": 4, "op": "code.save", "args": {{"class": "ToolSessionEditFixture", "side": "instance", "source": "servedSave\n\t^ #mine", "category": "checks", "epoch": {now}}}}}"#
+        ),
+    );
+    let reply = read_text(&mut editor);
+    assert!(reply.contains("\"id\":4"), "{reply}");
+    assert!(reply.contains("\"selector\":\"servedSave\""), "{reply}");
+    let event = read_text(&mut watcher);
+    assert!(event.contains("\"kind\":\"methodChanged\""), "{event}");
+
+    // A compile error names its line and column; nothing is installed or announced.
+    send_text(
+        &mut editor,
+        r#"{"id": 5, "op": "code.save", "args": {"class": "ToolSessionEditFixture", "side": "instance", "source": "servedBroken\n\t^ bar baz"}}"#,
+    );
+    let reply = read_text(&mut editor);
+    for field in [
+        "\"tag\":\"compileFailed\"",
+        "\"line\":2",
+        "\"column\":4",
+        "undeclared variable bar",
+    ] {
+        assert!(reply.contains(field), "{field} missing in {reply}");
+    }
+
+    // The removal, announced; a second one is notFound.
+    send_text(
+        &mut editor,
+        r#"{"id": 6, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "servedSave"}}"#,
+    );
+    let reply = read_text(&mut editor);
+    assert!(reply.contains("\"result\":{\"epoch\":"), "{reply}");
+    let event = read_text(&mut watcher);
+    assert!(
+        event.contains("\"kind\":\"methodRemoved\"") && event.contains("\"selector\":\"servedSave\""),
+        "{event}"
+    );
+    send_text(
+        &mut editor,
+        r#"{"id": 7, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "servedSave"}}"#,
+    );
+    assert!(read_text(&mut editor).contains("\"tag\":\"notFound\""));
+
+    // The export of the fixture class: its file's path and its one instance-side method.
+    send_text(
+        &mut editor,
+        r#"{"id": 8, "op": "code.export", "args": {"name": "ToolSessionEditFixture"}}"#,
+    );
+    let reply = read_text(&mut editor);
+    assert!(
+        reply.contains("\"path\":\"Web-Tools/ToolSessionEditFixture.class.st\""),
+        "{reply}"
+    );
+    assert!(
+        reply.contains("ToolSessionEditFixture >> original ["),
+        "{reply}"
+    );
+    assert!(!reply.contains("servedSave"), "{reply}");
+
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "", "unexpected standard output: {rest}");
+    assert!(
+        !err.contains(&token),
+        "the token leaked to standard error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
