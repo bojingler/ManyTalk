@@ -376,6 +376,13 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         objects::class_variable_names,
     ),
+    // ADR-021 F.1, B.4 (slice WS-B6.3): the class side's declarations record read back, the
+    // forms the in-image compiler desugars and the browser's header renders.
+    entry(
+        "classSideDeclarations",
+        E::ImmutableRead,
+        objects::class_side_declarations,
+    ),
     entry(
         "metaclassSoleInstance",
         E::ImmutableRead,

@@ -1084,6 +1084,102 @@ pub fn class_variable_names(
     ret(names)
 }
 
+/// The class side's declarations record of `class` (ADR-014 §2; ADR-021 F.1, runtime layout
+/// version 8): `Some` of the record — slot `class_object::CLASS_SIDE_DECLARATIONS` of the
+/// class's metaclass, an Array of `{ name. form }` pairs — or of `nil` for a metaclass without
+/// one; `None` when `class` is not an instance-side class object whose class is a metaclass.
+fn class_side_record(interp: &Interpreter, heap: &Heap, class: Oop) -> Result<Option<Oop>, VmError> {
+    if !class.is_reference()
+        || heap.tag(class) != Tag::RUNTIME
+        || heap.len(class) < class_object::SLOT_COUNT
+        || rt_slot(heap, class, class_object::THIS_CLASS)? != interp.nil
+    {
+        return Ok(None);
+    }
+    let metaclass = interp.class_of(heap, class)?;
+    if !interp.is_instance_of_well_known(heap, metaclass, well_known_classes::METACLASS) {
+        return Ok(None);
+    }
+    let record = rt_slot(heap, metaclass, class_object::CLASS_SIDE_DECLARATIONS)?;
+    let is_record = record.is_reference()
+        && record != interp.nil
+        && heap.format(record) == Format::Pointers;
+    Ok(Some(if is_record { record } else { interp.nil }))
+}
+
+/// `Class >> classSideDeclarations` (ADR-021 F.1, B.1, B.4; ADR-014 §2; slice WS-B6.3): the
+/// class side's declarations record read back into fresh Arrays — one `{ name. form }` Array per
+/// entry, in the record's order, holding the record's own Symbols: the name, and the form `#var`,
+/// `#local`, `#dynamic` or `#once` (a constant has no entry) —, an empty Array for a class whose
+/// metaclass has no record. The in-image compiler reads a class-side name's form from it as
+/// `mt_boot::live::class_context` reads the record (`ScopeAnalyser`), and the browser's header
+/// renders the form markers from it (`ToolSession >> definitionOf:`). An immutable read: the
+/// record is runtime-protected until the class side is sealed and read-only afterwards, and only
+/// code modification replaces it. Fails for a receiver that is not an instance-side class object,
+/// and when the record is replaced between the reads (a `classUpdate` under a world stop while
+/// this primitive allocates).
+pub fn class_side_declarations(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(record) = class_side_record(interp, heap, call.receiver(process))? else {
+        return Ok(PrimResult::Fail);
+    };
+    let count = if record == interp.nil {
+        0
+    } else {
+        heap.len(record)
+    };
+    let rule = interp.fill_rule(process);
+    let result = interp.new_array(heap, process, count)?;
+    let mark = interp.scratch.len();
+    interp.scratch.push(result);
+    for i in 0..count {
+        let pair = match interp.new_array(heap, process, 2) {
+            Ok(pair) => pair,
+            Err(e) => {
+                interp.scratch.truncate(mark);
+                return Err(e);
+            }
+        };
+        // Read after the allocation, which may have moved the record (a collection).
+        let record = match class_side_record(interp, heap, call.receiver(process)) {
+            Ok(Some(record)) if record != interp.nil && heap.len(record) == count => record,
+            Ok(_) => {
+                interp.scratch.truncate(mark);
+                return Ok(PrimResult::Fail);
+            }
+            Err(e) => {
+                interp.scratch.truncate(mark);
+                return Err(e);
+            }
+        };
+        let entry = rt_slot(heap, record, i)?;
+        let (name, form) = if entry.is_reference()
+            && heap.format(entry) == Format::Pointers
+            && heap.len(entry) == 2
+        {
+            (rt_slot(heap, entry, 0)?, rt_slot(heap, entry, 1)?)
+        } else {
+            (interp.nil, interp.nil)
+        };
+        let result = interp.scratch[mark];
+        let filled = interp
+            .fill_slot(heap, rule, pair, 0, name)
+            .and_then(|()| interp.fill_slot(heap, rule, pair, 1, form))
+            .and_then(|()| interp.fill_slot(heap, rule, result, i, pair));
+        if let Err(e) = filled {
+            interp.scratch.truncate(mark);
+            return Err(e);
+        }
+    }
+    let result = interp.scratch[mark];
+    interp.scratch.truncate(mark);
+    ret(result)
+}
+
 /// `Metaclass >> soleInstance`.
 pub fn metaclass_sole_instance(
     _: &mut Interpreter,

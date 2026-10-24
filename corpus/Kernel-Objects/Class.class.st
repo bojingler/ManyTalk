@@ -30,6 +30,19 @@ Class >> classVariableNames [
 	self primitiveFailed
 ]
 
+{ #category : #accessing }
+Class >> classSideDeclarations [
+	"The forms the class header gives its class-side variables (ADR-014 §2; ADR-021 F.1): one
+	fresh { name. form } Array per class variable or class-side instance variable the class
+	declares with a form — the name a Symbol, the form #var, #local, #dynamic or #once —, in
+	header order, the class variables first; a constant has no entry, so the Array is empty for a
+	class whose class-side variables are all constants. The metaclass's declarations record read
+	back (runtime layout version 8): what the in-image compiler desugars (ScopeAnalyser) and what
+	the browser's header shows (slice WS-B6.3)."
+	<primitive: #classSideDeclarations>
+	self primitiveFailed
+]
+
 { #category : #testing }
 Class >> isMeta [
 	^ false
