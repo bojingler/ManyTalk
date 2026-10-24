@@ -5,8 +5,12 @@ installed method compared with the model of another source: other bytecodes, ano
 source that does not compile) is reported in B.4's form, `Class>>selector: <what>: image <x>,
 recompiled <y>` followed by both disassemblies and counted in the summary; the comparison helper
 answers nil for equal methods and the first difference in B.4's order otherwise; a package no class
-belongs to compares nothing. The whole-corpus fixpoint over parallelCollect: is slice WS-B6.3's
-(ADR-021 J.3)."
+belongs to compares nothing. Slice WS-B6.3 adds the parallel compile of B.5: the class-side forms'
+fixtures of Kernel-Tests reach the fixpoint through one parallelCollect: (the generated
+initializeDeclaredBindings included), the callbacks answer values in input order, and the whole
+corpus is walked package by package in load order. The whole corpus's report itself is
+crates/manytalk/tests/fixpoint.rs's ignored test and the release gate's step 2 (ADR-021 J.1): a
+minute serially is too long for a test of the suite."
 Class {
 	#name : #RecompilerTest,
 	#superclass : #TestCase,
@@ -95,6 +99,73 @@ RecompilerTest >> testTheComparisonOfOneMethod [
 	self
 		assert: (Recompiler compare: installed with: (MethodCompiler modelFor: 'sign | var a | a := 1. ^ a' in: CodeGeneratorFixture))
 		equals: 'numTemps: image 0, recompiled 1'
+]
+
+{ #category : #tests }
+RecompilerTest >> testTheFormsFixturesReachTheFixpoint [
+	"ADR-021 F.1 (slice WS-B6.3): Kernel-Tests' class-side forms fixtures — ClassSideFormsFixture
+	and ClassSideFormsFixtureChild, both sides, each generated initializeDeclaredBindings included —
+	recompiled under the package's policy by the callbacks of one parallelCollect: equal the
+	installed methods: the report over them is its summary alone."
+	| recompiler lines expected |
+	recompiler := Recompiler forPackage: #'Kernel-Tests'.
+	recompiler recompileClasses: { ClassSideFormsFixture. ClassSideFormsFixtureChild } policy: recompiler policy.
+	lines := self linesOf: recompiler reportText.
+	self assert: lines size = 1 description: recompiler reportText.
+	self assert: recompiler differences equals: 0.
+	expected := { ClassSideFormsFixture. ClassSideFormsFixture class. ClassSideFormsFixtureChild. ClassSideFormsFixtureChild class }
+		inject: 0 into: [ :sum :each | sum + (each methodDictionary values count: [ :method | method sourceCode notNil ]) ].
+	self assert: recompiler methods equals: expected.
+	self assert: lines first equals: 'fixpoint: ' , expected printString , ' methods, ' , recompiler blocks printString , ' blocks, 0 differences'.
+	self assert: (ClassSideFormsFixture class includesSelector: #initializeDeclaredBindings).
+	self assert: (ClassSideFormsFixtureChild class includesSelector: #initializeDeclaredBindings)
+]
+
+{ #category : #tests }
+RecompilerTest >> testTheCallbacksAnswerValues [
+	"B.5 (slice WS-B6.3): a callback of the parallel compile answers values — { the MethodModel. the
+	boundary warnings' texts } as a read-only Array, or the in-image compiler's error text — and
+	compiledAll:policy:table: answers them in input order through one parallelCollect:."
+	| table answers answer |
+	table := BoundaryRules shareableTable: BoundaryRules tableFromImage.
+	self assert: table isReadOnly.
+	self assert: (table allSatisfy: [ :each | each isReadOnly and: [ (each at: 2) isReadOnly ] ]).
+	answers := Recompiler compiledAll: {
+			{ CodeGeneratorFixture. #x. 'x ^ x' } asReadOnlyCopy.
+			{ CodeGeneratorFixture. #x. 'x ^ ' } asReadOnlyCopy.
+			{ CodeGeneratorFixture. #projection. 'projection ^ [ self yourself ] future' } asReadOnlyCopy }
+		policy: #immutable
+		table: table.
+	self assert: answers size equals: 3.
+	answer := answers first.
+	self assert: answer isReadOnly.
+	self assert: (answer at: 1) selector equals: #x.
+	self assert: (answer at: 1) bytecodes equals: (CodeGeneratorFixture >> #x) bytecodes.
+	self assert: (answer at: 2) isEmpty.
+	self assert: (answers at: 2) equals: '1:5: expression expected, found end of input'.
+	self assert: ((answers at: 3) at: 2) size equals: 1.
+	self assert: (((answers at: 3) at: 2) first includesSubstring: 'the block of #future captures self')
+]
+
+{ #category : #tests }
+RecompilerTest >> testTheImageIsRecompiledPackageByPackage [
+	"The whole corpus's scope (B.4; slice WS-B6.3): every class of the image in exactly one group,
+	the groups in the load order of Smalltalk packages, each group's classes all of its package
+	and in name order."
+	| groups names seen |
+	groups := Recompiler packageGroupsOfImage.
+	names := groups collect: [ :each | each first ].
+	self assert: names asArray equals: ((Smalltalk packages collect: [ :each | each name ]) select: [ :name | names includes: name ]) asArray.
+	self assert: (names includes: #'Kernel-Objects').
+	self assert: names first equals: Smalltalk packages first name.
+	seen := IdentitySet new.
+	groups do: [ :group |
+		(group at: 2) do: [ :class |
+			self deny: (seen includes: class).
+			seen add: class.
+			self assert: class package equals: group first ].
+		self assert: (group at: 2) equals: (Recompiler sortedByName: (group at: 2)) ].
+	self assert: seen size equals: Smalltalk allClasses size
 ]
 
 { #category : #tests }

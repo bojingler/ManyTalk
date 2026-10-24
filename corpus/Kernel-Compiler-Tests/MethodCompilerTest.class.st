@@ -1,10 +1,13 @@
 "MethodCompiler, the façade of the in-image compiler, and the assembly behind it (ADR-021 B.1, B.2;
-§28.3; slice WS-B6.2): a method compiled in the image and assembled through compiledMethodAssemble
+§28.3; slices WS-B6.2 and WS-B6.3): Compiler compile:in:classified: — the browser's save — runs on it
+since WS-B6.3 and agrees slot for slot with its Rust twin Compiler primCompile:in:classified:
+(compilerCompile) and the installed methods over the class-side forms' fixture; a method compiled in
+the image and assembled through compiledMethodAssemble
 is a verified CompiledMethod installed nowhere, with its selector, class, category, arity and source,
 slot for slot the method manytalk build installed from the same source (its disassembly, bytecodes,
 temps and header; its literals the same objects — Symbols interned, the image's own binding
 objects); a class side compiles in the metaclass's scope; syntax, scope and policy errors are the
-CompilationError the Rust path (Compiler compile:in:classified:) signals, with the same text; the
+CompilationError the Rust path (Compiler primCompile:in:classified:) signals, with the same text; the
 assembly refuses a model compiled for another class, an undeclared binding and code the verifier
 of record rejects; inside a transaction the compile is refused before effect
 (TransactionEffectError) while modelFor:in: — and Compiler modelFor:in:, its façade — has no
@@ -84,24 +87,46 @@ MethodCompilerTest >> testCompilesAClassSideMethodInTheMetaclassScope [
 	self assert: method numArgs equals: 0.
 	self assert: method sourceCode equals: 'answerSeven ^ 3 + 4'.
 	self deny: (MethodCompilerTest class includesSelector: #answerSeven).
-	self assert: method disassembly equals: (Compiler compile: 'answerSeven ^ 3 + 4' in: MethodCompilerTest class classified: nil) disassembly
+	self assert: method disassembly equals: (Compiler primCompile: 'answerSeven ^ 3 + 4' in: MethodCompilerTest class classified: nil) disassembly
 ]
 
 { #category : #tests }
 MethodCompilerTest >> testCompileErrorsAreTheRustPathsCompilationErrors [
-	"The same CompilationError with the same text as Compiler compile:in:classified:."
+	"The same CompilationError with the same text as the Rust path, Compiler
+	primCompile:in:classified: (compilerCompile); Compiler compile:in:classified: answers mine
+	since slice WS-B6.3."
 	#('broken ^ ' 'broken ^ undeclaredName' 'foo ^ self true' 'foo | x | x := 1. x := 2. ^ x' 'foo: a a := 1' 'foo <primitive: 7> ^ 1' 'foo | a a | ^ 1' 'foo ^ 1s2') do: [ :source |
 		| rust mine |
-		rust := self errorTextOf: [ Compiler compile: source in: Object classified: #broken ].
+		rust := self errorTextOf: [ Compiler primCompile: source in: Object classified: #broken ].
 		mine := self errorTextOf: [ MethodCompiler compile: source in: Object classified: #broken ].
 		self assert: rust isString description: source , ' compiled on the Rust path'.
-		self assert: mine equals: rust ].
+		self assert: mine equals: rust.
+		self assert: (self errorTextOf: [ Compiler compile: source in: Object classified: #broken ]) equals: mine ].
 	self assert: (self errorTextOf: [ MethodCompiler compile: 'broken ^ undeclaredName' in: Object ]) equals: '1:10: undeclared variable undeclaredName'.
-	self assert: (self errorTextOf: [ MethodCompiler compile: 42 in: Object ]) equals: (self errorTextOf: [ Compiler compile: 42 in: Object classified: nil ]).
-	self assert: (self errorTextOf: [ MethodCompiler compile: 'fine ^ 1' in: 42 ]) equals: (self errorTextOf: [ Compiler compile: 'fine ^ 1' in: 42 classified: nil ]).
+	self assert: (self errorTextOf: [ MethodCompiler compile: 42 in: Object ]) equals: (self errorTextOf: [ Compiler primCompile: 42 in: Object classified: nil ]).
+	self assert: (self errorTextOf: [ MethodCompiler compile: 'fine ^ 1' in: 42 ]) equals: (self errorTextOf: [ Compiler primCompile: 'fine ^ 1' in: 42 classified: nil ]).
 	self should: [ MethodCompiler modelFor: 'broken ^ ' in: Object ] raise: ParseError.
 	self should: [ MethodCompiler modelFor: 'foo ^ self true' in: Object ] raise: PolicyError.
 	self should: [ MethodCompiler modelFor: 'broken ^ undeclaredName' in: Object ] raise: CompileError
+]
+
+{ #category : #tests }
+MethodCompilerTest >> testTheBrowsersSaveCompilesInTheImage [
+	"ADR-021 B.1 (slice WS-B6.3): Compiler compile:in:classified: — the browser's save — is the
+	in-image compiler, one method body without a primitive; primCompile:in:classified: keeps the
+	Rust primitive compilerCompile. Both answer the same method slot for slot, the installed one's,
+	for a method reading and storing a local class variable through its facility (F.1), a
+	dynamic extent, and the generated initializeDeclaredBindings, under the class's package policy."
+	self assert: ((Compiler class >> #compile:in:classified:) header at: 4) isNil.
+	self assert: ((Compiler class >> #primCompile:in:classified:) header at: 4) equals: #compilerCompile.
+	{ ClassSideFormsFixture class -> #cacheAt:put:. ClassSideFormsFixture class -> #cache:. ClassSideFormsFixture class -> #current:during:. ClassSideFormsFixture class -> #initializeDeclaredBindings. ClassSideFormsFixture class -> #tally:. ClassSideFormsFixture -> #current } do: [ :pair |
+		| installed mine rust |
+		installed := pair key >> pair value.
+		mine := Compiler compile: installed sourceCode in: pair key classified: installed category.
+		rust := Compiler primCompile: installed sourceCode in: pair key classified: installed category.
+		self assert: mine isSlotForSlot: installed.
+		self assert: rust isSlotForSlot: installed.
+		self assert: mine category equals: installed category ]
 ]
 
 { #category : #tests }
