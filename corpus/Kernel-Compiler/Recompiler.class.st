@@ -39,7 +39,7 @@ Kernel-Compiler-Tests' CorpusParseTest >> testEveryClassHeaderReadsBack. Built b
 Class {
 	#name : #Recompiler,
 	#superclass : #IdentityObject,
-	#instVars : [ 'package', 'policy', 'table', 'sharedTable', 'lines', 'methods', 'blocks', 'differences', 'warnings' ],
+	#instVars : [ 'package', 'policy', 'sharedTable', 'lines', 'methods', 'blocks', 'differences', 'warnings' ],
 	#category : 'Kernel-Compiler'
 }
 
@@ -147,8 +147,8 @@ Recompiler >> setPackage: aPackageNameOrNil [
 	blocks := 0.
 	differences := 0.
 	warnings := 0.
-	table := BoundaryRules tableFromImage.
-	sharedTable := BoundaryRules shareableTable: table
+	"The image's boundary operations, once per recompiler, in the form the callbacks capture."
+	sharedTable := BoundaryRules shareableTable: BoundaryRules tableFromImage
 ]
 
 { #category : #accessing }
