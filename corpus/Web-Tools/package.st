@@ -7,8 +7,13 @@ and its actor inspector (diag.processes, diag.actors, diag.waitChains), the regi
 inspector of ADR-018 K (lifecycle.regions over the OwnedRegions and, since M5, the SharedRegions
 the session keeps — ADR-019 J.9 —, diag.grants over the lease and scope diagnostics), the
 provisional attempts of ADR-019 N (diag.attempts; since M6 the closed-child families as a tree
-under their parents' attempts, ADR-020 N), and server.stop; RecordingConnection is its test double, ToolSessionActorFixture an actor its tests
-use."
+under their parents' attempts, ADR-020 N), server.stop, and since M7 the editing half of the
+browser for methods (ADR-021 D.1; slice WS-E8.1): code.save through Compiler
+compile:in:classified: and Behavior >> addSelector:withMethod: (the section 28.3 path),
+code.removeMethod, code.export (Tonel text in the corpus's form), and code.subscribe with the
+code.changed events of SystemChangeNotifier's changes; RecordingConnection is its test double,
+ToolSessionActorFixture an actor its tests use, ToolSessionEditFixture and
+ToolSessionValueFixture the classes its editing tests change."
 Package {
 	#name : #'Web-Tools',
 	#requires : [ #'Kernel-Objects', #'Kernel-Collections', #'Kernel-Text', #'Kernel-Exceptions', #'Kernel-Processes', #'Kernel-Shared', #'Kernel-Ownership', #'Kernel-Structured', #'System', #'SUnit', #'Web-Server' ]

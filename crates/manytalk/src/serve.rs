@@ -50,6 +50,14 @@
 //! (`SIGTTIN`), so such a job is started with `< /dev/null` (`docs/getting-started.md`). Ctrl-C
 //! (or any signal) still ends the process at once; the image on disk is never touched.
 //!
+//! # Opening the browser (ADR-021 G.4)
+//!
+//! `--open` launches the platform's default browser on the printed URL (macOS `/usr/bin/open`),
+//! after the `serving …` line so the token is on standard output first. It is off by default: the
+//! URL carries the session token and `open`'s argument is visible to local `ps` for a moment
+//! (SECURITY.md), the same trust domain as the terminal. A launch failure is a note on standard
+//! error, not a command failure — the URL is opened by hand as it is without the flag.
+//!
 //! # Output policy (SECURITY.md)
 //!
 //! Standard output carries the URL line, which is the one place the token appears, and the
@@ -93,6 +101,9 @@ pub struct ServeArgs {
     /// `--assets-dir DIR`: serve the browser assets from this directory instead of the ones
     /// embedded in the image.
     pub assets_dir: Option<PathBuf>,
+    /// `--open` (ADR-021 G.4): launch the default browser on the printed URL. Off by default; the
+    /// URL carries the session token (SECURITY.md), so opening it is opt-in.
+    pub open: bool,
     /// The runtime flags.
     pub runtime: RuntimeOptions,
 }
@@ -103,9 +114,35 @@ impl Default for ServeArgs {
             image: None,
             port: DEFAULT_PORT,
             assets_dir: None,
+            open: false,
             runtime: RuntimeOptions::default(),
         }
     }
+}
+
+/// Launches the platform's default browser on `url` (ADR-021 G.4). macOS is 0.1's only platform
+/// (`/usr/bin/open <url>`; `open` detaches the browser and returns at once). The child's standard
+/// output and error are discarded so nothing of the browser reaches the serving terminal.
+fn open_in_browser(url: &str) -> std::io::Result<()> {
+    let status = std::process::Command::new("/usr/bin/open")
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "/usr/bin/open exited {status}"
+        )))
+    }
+}
+
+/// Whether `manytalk serve` launches the browser for these arguments (ADR-021 G.4): only with
+/// `--open`. Factored out so the decision is unit-tested without launching anything.
+fn should_open(args: &ServeArgs) -> bool {
+    args.open
 }
 
 /// What standard input is, which decides whether it can stop the server (see the module
@@ -309,6 +346,18 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
         writeln!(out, "{}", stdin.hint()).map_err(|error| error.to_string())?;
         out.flush().map_err(|error| error.to_string())?;
     }
+    // `--open` (ADR-021 G.4; off by default): launch the default browser on the printed URL, after
+    // the `serving …` line so the token is on standard output first. The URL carries the token and
+    // `open`'s argument is visible to local `ps` for a moment — the terminal's trust domain
+    // (SECURITY.md) — so it is opt-in. A launch failure is a note on standard error, not an error:
+    // the printed URL is opened by hand as without the flag.
+    if should_open(args)
+        && let Err(error) = open_in_browser(&url)
+    {
+        eprintln!(
+            "manytalk serve: could not open the browser ({error}); open the URL above yourself"
+        );
+    }
     let stop = stdin.is_watched().then(watch_stdin);
 
     let mut stop_sent = false;
@@ -434,6 +483,17 @@ mod tests {
         let settings = HostSettings::default();
         assert!(settings.file_root.borrow().is_none());
         assert!(!settings.discard_transcript.get());
+    }
+
+    #[test]
+    fn serve_opens_the_browser_only_with_open() {
+        // ADR-021 G.4: `--open` is off by default, so the browser is never launched without it;
+        // never launches anything in a test (`should_open` is the whole decision).
+        assert!(!should_open(&ServeArgs::default()));
+        assert!(should_open(&ServeArgs {
+            open: true,
+            ..ServeArgs::default()
+        }));
     }
 
     #[test]
