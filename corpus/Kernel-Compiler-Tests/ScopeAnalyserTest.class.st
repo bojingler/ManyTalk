@@ -138,7 +138,9 @@ ScopeAnalyserTest >> testTheFormsOfTheClassSideNames [
 	or once on the class side only, a subclass seeing its superclass's (ClassSideFormsFixtureChild
 	declares nothing)."
 	| scope meta child |
-	self assert: ClassSideFormsFixture classSideDeclarations equals: #(#(#Cache #local) #(#Count #local) #(#Current #dynamic) #(#tally #local)).
+	self
+		assert: ClassSideFormsFixture classSideDeclarations
+		equals: #(#(#Cache #local) #(#Count #local) #(#Current #dynamic) #(#Default #once) #(#DefaultRuns #var) #(#Chosen #once) #(#Pending #once) #(#Inside #once) #(#tally #local)).
 	self assert: ClassSideFormsFixtureChild classSideDeclarations equals: #().
 	self assert: TestRunnerFixture classSideDeclarations equals: #(#(#Armed #var)).
 	self assert: Object classSideDeclarations isEmpty.
@@ -147,6 +149,8 @@ ScopeAnalyserTest >> testTheFormsOfTheClassSideNames [
 	self assert: (scope formOfClassVariable: #Count) equals: #local.
 	self assert: (scope formOfClassVariable: #Current) equals: #dynamic.
 	self assert: (scope formOfClassVariable: #Seen) equals: #constant.
+	self assert: (scope formOfClassVariable: #Default) equals: #once.
+	self assert: (scope formOfClassVariable: #DefaultRuns) equals: #var.
 	self assert: (scope classSideFormOf: #Current) equals: #dynamic.
 	self assert: (scope classSideFormOf: #tally) isNil.
 	self assert: scope slotForms isEmpty.

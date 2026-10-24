@@ -116,10 +116,11 @@ MethodCompilerTest >> testTheBrowsersSaveCompilesInTheImage [
 	in-image compiler, one method body without a primitive; primCompile:in:classified: keeps the
 	Rust primitive compilerCompile. Both answer the same method slot for slot, the installed one's,
 	for a method reading and storing a local class variable through its facility (F.1), a
-	dynamic extent, and the generated initializeDeclaredBindings, under the class's package policy."
+	dynamic extent, a once binding read and stored (WS-C8.1's WriteOnce), and the generated
+	initializeDeclaredBindings, under the class's package policy."
 	self assert: ((Compiler class >> #compile:in:classified:) header at: 4) isNil.
 	self assert: ((Compiler class >> #primCompile:in:classified:) header at: 4) equals: #compilerCompile.
-	{ ClassSideFormsFixture class -> #cacheAt:put:. ClassSideFormsFixture class -> #cache:. ClassSideFormsFixture class -> #current:during:. ClassSideFormsFixture class -> #initializeDeclaredBindings. ClassSideFormsFixture class -> #tally:. ClassSideFormsFixture -> #current } do: [ :pair |
+	{ ClassSideFormsFixture class -> #cacheAt:put:. ClassSideFormsFixture class -> #cache:. ClassSideFormsFixture class -> #current:during:. ClassSideFormsFixture class -> #default. ClassSideFormsFixture class -> #chosen:. ClassSideFormsFixture class -> #initializeDeclaredBindings. ClassSideFormsFixture class -> #tally:. ClassSideFormsFixture -> #current } do: [ :pair |
 		| installed mine rust |
 		installed := pair key >> pair value.
 		mine := Compiler compile: installed sourceCode in: pair key classified: installed category.
