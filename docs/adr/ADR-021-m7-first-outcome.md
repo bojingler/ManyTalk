@@ -2554,9 +2554,13 @@ code:**
 9. *The argument's authorization.* A definition's graph is authorized with the process's authority
    skipping class objects (their identity is all the primitive reads); the generic
    `authorize_reads` would refuse a class object as `#superclass`.
-10. *The corpus test's bound (E.4 e).* 2 000 ms for 10 000 registrations with the collections'
-    pauses subtracted (E.1's counters), so that the GC-stress runs, which collect inside the loop,
-    measure the registrations and not the collector.
+10. *The corpus test's bound (E.4 e).* A linearity bound rather than an absolute one: 10 000
+    registrations of one object must take less than twenty times what 1 000 of another object of
+    the same region took before them (the quadratic walk takes about a hundred times), with a
+    floor of 500 ms — the generous bound of a release build —, the collections' pauses subtracted
+    (E.1's counters), so that a GC-stress run of a debug build, where the same loop takes about
+    9 s without them, measures the registrations and not the collector; an absolute bound fit for
+    a release build fails there, which the first GC-stress run showed.
 
 **Verification** @@VERIFICATION@@
 

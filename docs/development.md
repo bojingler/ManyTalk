@@ -146,9 +146,10 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
   protocol is external effects or mutation of its arguments an identity class, and an immutable
   object compared by content a value class (`#kind : #value`, `#fields`, factories over `basicNew`
   and `complete`, no `=`, `hash` or `new` of its own). `Conformance-Execution.ObjectBranchesTest`
-  (row `R-1-01`) asserts in the image that `Object subclasses` is exactly the two roots; the boot
-  planner refuses a third root from WS-B7.1 on, and the D27 boundary-capture warning of `manytalk
-  lint` applies to every identity class, which is what the rule buys.
+  (row `R-1-01`) asserts in the image that `Object subclasses` is exactly the two roots and that a
+  class defined at run time under `Object` is refused before effect (`Behavior primDefine:`, slice
+  WS-A11.1); the boot planner refuses a third root from WS-B7.1 on, and the D27 boundary-capture
+  warning of `manytalk lint` applies to every identity class, which is what the rule buys.
 - The compiler enforces the temporaries rule (ADR-012), the corpus passes plans with `under:`
   only (ADR-013; `manytalk lint` reports a keyword-per-facet selector), and the boot phase seals
   class-side state and global bindings (ADR-014).
