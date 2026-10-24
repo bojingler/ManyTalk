@@ -12,7 +12,7 @@ methods announce their changes from here: Behavior >> addSelector:withMethod: an
 and ValueClass named:... are System's extensions over the kernel's primitive methods. Since M7
 (ADR-021 C.1, C.2, C.6, C.7; slice WS-C8.1) the third service is PackageManager, the one writer of
 compound code modification: the tools' changes reach it as CodeChange values — MethodSave,
-MethodRemoval, PackageDefinition, PackageRemoval, and ClassDefinition, ClassUpdate and
+MethodRemoval, PackageDefinition, PackageRemoval, and ClassSave, ClassUpdate and
 ClassRemoval, which WS-C8.2 applies — through PackageManager apply:, answered with a
 CodeChangeResult or refused with a CodeChangeRefusal (signalled as CodeChangeRefused); its turn is
 ADR-011's structured-op lock, it owns the package registry, and every change it applies is

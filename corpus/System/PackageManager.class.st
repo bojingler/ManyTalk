@@ -7,7 +7,7 @@ that admits by waiting, Companion §3.2) and the image carries me idle (ADR-017 
 The one-writer rule. Every compound change the tools make — the browser's code.* operations
 (WS-E8), the class definitions and new versions of WS-C8.2 — reaches the image as one request,
 PackageManager apply: aCodeChange, where CodeChange is the value hierarchy MethodSave,
-MethodRemoval, PackageDefinition, PackageRemoval (applied by this slice) and ClassDefinition,
+MethodRemoval, PackageDefinition, PackageRemoval (applied by this slice) and ClassSave,
 ClassUpdate, ClassRemoval (declared now, applied by WS-C8.2: until then I answer them with the
 refusal unavailable). My turn is the structured-op lock of ADR-011: one writer, non-reentrant
 turns in acceptance order (§13.1, §15.3), so two tools' compound changes never interleave — the
@@ -94,7 +94,7 @@ PackageManager class >> isActive [
 { #category : #applying }
 PackageManager class >> apply: aCodeChange [
 	"Apply aCodeChange — a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval,
-	ClassDefinition, ClassUpdate or ClassRemoval value — in the manager's turn and answer its
+	ClassSave, ClassUpdate or ClassRemoval value — in the manager's turn and answer its
 	CodeChangeResult, or signal CodeChangeRefused carrying the CodeChangeRefusal when nothing
 	was changed (ADR-021 C.1, C.2). Refused before effect inside a transaction
 	(TransactionEffectError, ADR-019 H.4); InvalidArgument for anything but a CodeChange."
@@ -106,7 +106,7 @@ PackageManager class >> apply: aCodeChange ifRefused: aBlock [
 	"As apply:, answering the value of aBlock with the CodeChangeRefusal (its tag one of
 	compileFailed, stale, refused, unavailable, notFound) instead of signalling it."
 	| reply |
-	(aCodeChange isKindOf: CodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassDefinition, ClassUpdate or ClassRemoval' ].
+	(aCodeChange isKindOf: CodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval' ].
 	reply := self request: #apply: with: aCodeChange.
 	reply isRefusal ifTrue: [ ^ aBlock value: reply ].
 	^ reply
@@ -279,7 +279,7 @@ PackageManager >> applyPackageRemoval: aPackageRemoval [
 ]
 
 { #category : #applying }
-PackageManager >> applyClassDefinition: aClassDefinition [
+PackageManager >> applyClassSave: aClassSave [
 	"ADR-021 C.3, C.5: applied by slice WS-C8.2 over WS-A11.1's primitives; unavailable until then."
 	^ self unavailable: 'class definition'
 ]

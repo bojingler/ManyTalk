@@ -1,16 +1,19 @@
 "I describe the definition of a class at run time, or a new version of one, for PackageManager
-(ADR-021 C.3, C.5; the browser's code.defineClass, D.1): the package it is created into, the
-Tonel header text of the definition (what ClassDefinitionReader of Kernel-Compiler parses), the
-class comment, whether the definition is a new version of an existing class (newVersion, §28.6.2)
-and the sources of its methods (methods: a read-only Array of { side. source. category } triples,
-each side #instance or #class), all compiled before anything is installed. Declared by slice
-WS-C8.1 so the value hierarchy of CodeChange is complete; slice WS-C8.2 applies me in the
-manager's turn over WS-A11.1's primitives classDefine, classSeal and classBind — until then
-PackageManager answers me with the refusal unavailable and changes nothing. I am a value of
-Symbols, Strings, a Boolean and read-only Arrays of them, which crosses every boundary as data
-(the Arrays keep me from the reference-free mark of ADR-016 §2)."
+(ADR-021 C.3, C.5; the browser's code.defineClass, D.1) — the class-side twin of MethodSave: the
+package it is created into, the Tonel header text of the definition (what Kernel-Compiler's
+ClassDefinitionReader parses into its ClassDefinition value, the model the classifier of C.4
+compares with the existing class), the class comment, whether the definition is a new version of
+an existing class (newVersion, §28.6.2) and the sources of its methods (methods: a read-only Array
+of { side. source. category } triples, each side #instance or #class), all compiled before
+anything is installed. Declared by slice WS-C8.1 so the value hierarchy of CodeChange is complete
+— ADR-021 C.1 names this change ClassDefinition, the name Kernel-Compiler's model carries since
+WS-B6.1, so the change is a ClassSave —; slice WS-C8.2 applies me in the manager's turn over
+WS-A11.1's primitives classDefine, classSeal and classBind — until then PackageManager answers me
+with the refusal unavailable and changes nothing. I am a value of Symbols, Strings, a Boolean and
+read-only Arrays of them, which crosses every boundary as data (the Arrays keep me from the
+reference-free mark of ADR-016 §2)."
 Class {
-	#name : #ClassDefinition,
+	#name : #ClassSave,
 	#superclass : #CodeChange,
 	#kind : #value,
 	#fields : [ #package, #definition, #comment, #newVersion, #methods ],
@@ -18,7 +21,7 @@ Class {
 }
 
 { #category : #'instance creation' }
-ClassDefinition class >> package: aPackageName definition: aHeaderString comment: aStringOrNil newVersion: aBoolean methods: aCollectionOfTriples [
+ClassSave class >> package: aPackageName definition: aHeaderString comment: aStringOrNil newVersion: aBoolean methods: aCollectionOfTriples [
 	"The definition aHeaderString describes, in the package aPackageName names, with aStringOrNil
 	as the class comment, as a new version when aBoolean, with the methods aCollectionOfTriples
 	gives as { side. source. category } Arrays."
@@ -35,13 +38,13 @@ ClassDefinition class >> package: aPackageName definition: aHeaderString comment
 ]
 
 { #category : #'instance creation' }
-ClassDefinition class >> package: aPackageName definition: aHeaderString comment: aStringOrNil [
+ClassSave class >> package: aPackageName definition: aHeaderString comment: aStringOrNil [
 	"A definition without methods, not a new version."
 	^ self package: aPackageName definition: aHeaderString comment: aStringOrNil newVersion: false methods: #()
 ]
 
 { #category : #initialization }
-ClassDefinition >> setPackage: aPackageName definition: aHeaderString comment: aStringOrNil newVersion: aBoolean methods: anArray [
+ClassSave >> setPackage: aPackageName definition: aHeaderString comment: aStringOrNil newVersion: aBoolean methods: anArray [
 	package := aPackageName.
 	definition := aHeaderString.
 	comment := aStringOrNil.
@@ -50,41 +53,41 @@ ClassDefinition >> setPackage: aPackageName definition: aHeaderString comment: a
 ]
 
 { #category : #accessing }
-ClassDefinition >> kind [
-	^ #classDefinition
+ClassSave >> kind [
+	^ #classSave
 ]
 
 { #category : #accessing }
-ClassDefinition >> package [
+ClassSave >> package [
 	"The name of the package the class is created into."
 	^ package
 ]
 
 { #category : #accessing }
-ClassDefinition >> definition [
+ClassSave >> definition [
 	"The Tonel header text of the class."
 	^ definition
 ]
 
 { #category : #accessing }
-ClassDefinition >> comment [
+ClassSave >> comment [
 	"The class comment, or nil."
 	^ comment
 ]
 
 { #category : #accessing }
-ClassDefinition >> newVersion [
+ClassSave >> newVersion [
 	"Whether the definition is a new version of an existing class (§28.6.2)."
 	^ newVersion
 ]
 
 { #category : #accessing }
-ClassDefinition >> methods [
+ClassSave >> methods [
 	"The methods to install with the class: a read-only Array of { side. source. category }."
 	^ methods
 ]
 
 { #category : #applying }
-ClassDefinition >> applyIn: aPackageManager [
-	^ aPackageManager applyClassDefinition: self
+ClassSave >> applyIn: aPackageManager [
+	^ aPackageManager applyClassSave: self
 ]

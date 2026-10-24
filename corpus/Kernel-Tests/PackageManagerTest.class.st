@@ -337,9 +337,9 @@ PackageManagerTest >> testPackagesAreDefinedAndRemovedThroughTheManager [
 
 { #category : #tests }
 PackageManagerTest >> testClassChangesAreUnavailableUntilTheirSlice [
-	"ADR-021 C.3-C.6: ClassDefinition, ClassUpdate and ClassRemoval are declared as values and answered with unavailable until slice WS-C8.2 applies them; nothing changes."
+	"ADR-021 C.3-C.6: ClassSave, ClassUpdate and ClassRemoval are declared as values and answered with unavailable until slice WS-C8.2 applies them; nothing changes."
 	| var refusal |
-	refusal := PackageManager apply: (ClassDefinition package: #'Kernel-Tests' definition: 'Class { #name : #PackageManagerScratch, #superclass : #IdentityObject }' comment: 'scratch') ifRefused: [ :each | each ].
+	refusal := PackageManager apply: (ClassSave package: #'Kernel-Tests' definition: 'Class { #name : #PackageManagerScratch, #superclass : #IdentityObject }' comment: 'scratch') ifRefused: [ :each | each ].
 	self assert: #unavailable equals: refusal tag.
 	self assert: (refusal text includesSubstring: 'WS-C8.2').
 	self deny: (Smalltalk includesKey: #PackageManagerScratch).
@@ -369,8 +369,8 @@ PackageManagerTest >> testChangesResultsAndRefusalsAreValues [
 	self assert: (RuntimeDiagnostics isReferenceFree: (ClassRemoval className: #X)).
 	self assert: #(#System) equals: (PackageDefinition name: #X requires: #(#System) comment: 'c') requires.
 	self assert: (PackageDefinition name: 'X') name == #X.
-	self assert: (ClassDefinition package: #X definition: 'Class { }' comment: nil newVersion: true methods: { { #instance. 'foo ^ 1'. #accessing } }) newVersion.
-	self assert: #(#instance 'foo ^ 1' #accessing) equals: (ClassDefinition package: #X definition: 'Class { }' comment: nil newVersion: true methods: { { #instance. 'foo ^ 1'. #accessing } }) methods first.
+	self assert: (ClassSave package: #X definition: 'Class { }' comment: nil newVersion: true methods: { { #instance. 'foo ^ 1'. #accessing } }) newVersion.
+	self assert: #(#instance 'foo ^ 1' #accessing) equals: (ClassSave package: #X definition: 'Class { }' comment: nil newVersion: true methods: { { #instance. 'foo ^ 1'. #accessing } }) methods first.
 	self deny: (PackageDefinition name: #X) isMethodChange.
 	result := CodeChangeResult kind: #methodAdded className: #X side: #instance selector: #foo category: #a epoch: 3 warnings: #().
 	self assert: result isValue.

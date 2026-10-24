@@ -2876,7 +2876,8 @@ prove it.
 ## Implementation notes of slice C8.1 (`PackageManager`, `WriteOnce`, `SharedCache`, `become:`'s refusal, 2026-10-24)
 
 Slice C8.1 (K "WS-C8", C8.1; C.1, C.2, C.6, C.7, F.1, F.2, A.2) on main 270a85f (slice C8.0 merged),
-merged with main 66cce20 (slice D7.1) before its final verification. What landed, and where:
+merged with main 66cce20 (slice D7.1) while it ran and with main 6b60462 (slices H1.1 and B6.1)
+before its final verification. What landed, and where:
 
 - **`PackageManager`** (`corpus/System/PackageManager.class.st`; C.1, C.2, C.6, C.7): ADR-014 §5's
   third service actor, spawned in the boot phase by its class-side `initialize` as
@@ -2911,7 +2912,7 @@ merged with main 66cce20 (slice D7.1) before its final verification. What landed
   `#packageDefined` through `SystemChange kind:named:` and `SystemChangeNotifier notify:`;
   `applyPackageRemoval:` answers `notFound` for an unknown name, refuses a package with classes in
   the image or one another package requires, else removes the record and publishes
-  `#packageRemoved`. `applyClassDefinition:`, `applyClassUpdate:` and `applyClassRemoval:` answer
+  `#packageRemoved`. `applyClassSave:`, `applyClassUpdate:` and `applyClassRemoval:` answer
   `unavailable` naming WS-C8.2.
 - **The `CodeChange` values** (`System`; C.1): `CodeChange`, an abstract value class (`kind`,
   `applyIn:`, `isMethodChange`), and seven value classes with factories over `basicNew` and
@@ -2921,7 +2922,7 @@ merged with main 66cce20 (slice D7.1) before its final verification. What landed
   {`className`, `side`, `selector`; `behavior:selector:`, `className:side:selector:`},
   `PackageDefinition` {`name`, `requires` (a read-only Array of Symbols), `comment`; `temporaries`
   and `classVariables` answer `#immutable`; `name:requires:comment:`, `name:`}, `PackageRemoval`
-  {`name`}, `ClassDefinition` {`package`, `definition` (the Tonel header text), `comment`,
+  {`name`}, `ClassSave` {`package`, `definition` (the Tonel header text), `comment`,
   `newVersion`, `methods` (a read-only Array of `{ side. source. category }`)}, `ClassUpdate`
   {`className`, `definition`, `comment`}, `ClassRemoval` {`className`}. The replies:
   `CodeChangeResult` {`kind` (the published `SystemChange` kind), `className`, `side`, `selector`,
@@ -3059,6 +3060,13 @@ merged with main 66cce20 (slice D7.1) before its final verification. What landed
     checks to `lint`; the rule goes with them. The corpus has no such method today.
 15. *`Smalltalk removeKey:`* is not built (its primitive `globalRemove` is WS-A11.1's; C8.2's
     `ClassRemoval` uses it).
+16. *The class-definition change is `ClassSave`, not C.1's `ClassDefinition`*: WS-B6.1 (merged as
+    main 6b60462 while this slice ran) gave the name `ClassDefinition` to `Kernel-Compiler`'s
+    header model — the value `ClassDefinitionReader` parses and C.4's classifier compares, as C.4
+    itself calls it — so the `CodeChange` carrying the header text, the comment, `newVersion` and the
+    method sources is `ClassSave`, the class-side twin of `MethodSave` (`kind` `#classSave`;
+    `applyClassSave:` in the manager). C8.2 builds the `ClassDefinition` from a `ClassSave`'s
+    `definition` through `ClassDefinitionReader`; D.1's `code.defineClass` maps onto `ClassSave`.
 
 **Verification** (release binaries of the merged tree, the runtime unchanged by this slice).
 `scripts/check.sh` green (with D7.1's `docs_check.py` and `embed.py --check` steps). **1316 SUnit
@@ -3093,8 +3101,8 @@ rebuilt image: layout version 8, 468 classes, 4550 methods, 471 globals, 228 pri
   a read-write `SharedReference` of one cell whose initial value is `WriteOnce`'s class variable
   `Unbound`, and `rule`, a `SafeCallable` of no argument built from the declared rule's block (or
   nil) — and no other state; `ProcessLocal` and `DynamicBinding` are unchanged.
-- *C8.2*: fill `applyClassDefinition:`, `applyClassUpdate:` and `applyClassRemoval:` (the shapes of
-  `ClassDefinition`, `ClassUpdate`, `ClassRemoval` above; `publish:for:` for the class kinds);
+- *C8.2*: fill `applyClassSave:`, `applyClassUpdate:` and `applyClassRemoval:` (the shapes of
+  `ClassSave`, `ClassUpdate`, `ClassRemoval` above; `publish:for:` for the class kinds);
   `CodeChangeRefusal properties` for the classifier; the registry's `Package` switch (departure 5);
   the lint rule (departure 14); `Smalltalk removeKey:` (departure 15); the class kinds' tests.
 - *D7*: `SharedCacheTest`, `WriteOnceTest` and `PackageManagerTest` for the stage-6 soak's selection

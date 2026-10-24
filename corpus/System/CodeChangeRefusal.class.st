@@ -11,7 +11,7 @@ image as it was). tag names why, one of CodeChangeRefusal tags:
   a package with classes removed, a value the boundary refuses — with text the reason and, from
   WS-C8.2's classifier, properties the header properties that decide it (a read-only Array of
   Symbols; nil until then);
-- #unavailable: the kind of change is not applied by this slice (ClassDefinition, ClassUpdate and
+- #unavailable: the kind of change is not applied by this slice (ClassSave, ClassUpdate and
   ClassRemoval until WS-C8.2);
 - #notFound: no such class, method or package.
 

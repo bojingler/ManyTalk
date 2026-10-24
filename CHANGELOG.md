@@ -19,7 +19,7 @@ once 0.1.0 is cut at milestone M7.
   manager's record of the selector's changes, the protected selectors refused by the install
   primitive, `addSelector:withMethod:` and its change record), `MethodRemoval`,
   `PackageDefinition` and `PackageRemoval` (the registry, built from the manifests' names until
-  `Smalltalk packages` lands; `#packageDefined`, `#packageRemoved`), and `ClassDefinition`,
+  `Smalltalk packages` lands; `#packageDefined`, `#packageRemoved`), and `ClassSave`,
   `ClassUpdate`, `ClassRemoval` declared for WS-C8.2 and answered `unavailable`; a request inside
   a transaction refused before effect (ADR-019 H.4). D19's facilities in `Kernel-Shared` (ADR-021
   F.1, F.2; ADR-019 K): `WriteOnce` — `rule:`, `new`, `value`, `value:`, `isBound`, the private

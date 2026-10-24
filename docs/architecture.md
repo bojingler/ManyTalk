@@ -1294,7 +1294,7 @@ WS-C8.1), reached through sealed class variables.
 modification the tools make is one request to the `PackageManager` actor — the third system
 service, spawned in the boot phase, bound to its sealed class variable `Service`, idle in the saved
 image —: `PackageManager apply: aCodeChange`, where `CodeChange` is a value hierarchy (`MethodSave`,
-`MethodRemoval`, `PackageDefinition`, `PackageRemoval`; `ClassDefinition`, `ClassUpdate` and
+`MethodRemoval`, `PackageDefinition`, `PackageRemoval`; `ClassSave`, `ClassUpdate` and
 `ClassRemoval` declared, applied by WS-C8.2). The manager's turn is ADR-011's structured-op lock:
 one writer, non-reentrant turns in acceptance order, so two tools' changes never interleave — a
 method save compiles through `Compiler compile:in:classified:`, is refused as `stale` when the

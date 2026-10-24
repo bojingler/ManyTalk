@@ -3,7 +3,7 @@
 to change, with what, and what the requester knew — so that a change crosses into the manager's
 turn as data and is applied there, by the one writer, in one non-reentrant turn. My concrete
 subclasses are MethodSave and MethodRemoval (C.2, applied since slice WS-C8.1), PackageDefinition
-and PackageRemoval (C.6, the manager's registry, WS-C8.1), and ClassDefinition, ClassUpdate and
+and PackageRemoval (C.6, the manager's registry, WS-C8.1), and ClassSave, ClassUpdate and
 ClassRemoval (C.3-C.6, declared by WS-C8.1 and applied by WS-C8.2; until then the manager answers
 them with the refusal unavailable).
 
@@ -13,7 +13,7 @@ reference-free, ADR-016 §2). PackageManager apply:
 aCodeChange answers a CodeChangeResult or signals CodeChangeRefused; apply:ifRefused: answers the
 CodeChangeRefusal value instead of signalling. applyIn: is the double dispatch the manager's turn
 uses: each subclass sends the manager its own applyXxx: message. kind names the kind of change as
-a Symbol (#methodSave, #methodRemoval, #classDefinition, #classUpdate, #classRemoval,
+a Symbol (#methodSave, #methodRemoval, #classSave, #classUpdate, #classRemoval,
 #packageDefinition, #packageRemoval), which is not the SystemChange kind the change publishes
 (#methodAdded, #methodChanged, #methodRemoved, #packageDefined, #packageRemoved; ADR-021 C.7)."
 Class {
@@ -25,7 +25,7 @@ Class {
 
 { #category : #accessing }
 CodeChange >> kind [
-	"The kind of change, as a Symbol: #methodSave, #methodRemoval, #classDefinition,
+	"The kind of change, as a Symbol: #methodSave, #methodRemoval, #classSave,
 	#classUpdate, #classRemoval, #packageDefinition or #packageRemoval."
 	^ self subclassResponsibility
 ]

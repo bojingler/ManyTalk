@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0 and WS-D7.1 built (2026-10-23), WS-C8.1 built (2026-10-24) |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0 and WS-D7.1 built (2026-10-23), WS-H1.1, WS-B6.1 and WS-C8.1 built (2026-10-24) |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1345,7 +1345,7 @@ Round 1, WS-C8.1 (2026-10-24): code modification by tools has its one writer —
 (`System`), ADR-014 §5's third service actor, spawned in the boot phase and carried idle by the
 image (`manytalk inspect`: 4 actors), whose turn is ADR-011's structured-op lock: `PackageManager
 apply: aCodeChange` over the value hierarchy `CodeChange` (`MethodSave`, `MethodRemoval`,
-`PackageDefinition`, `PackageRemoval` applied; `ClassDefinition`, `ClassUpdate`, `ClassRemoval`
+`PackageDefinition`, `PackageRemoval` applied; `ClassSave`, `ClassUpdate`, `ClassRemoval`
 declared and answered `unavailable` until WS-C8.2) — C.2's save end to end (compile through
 `Compiler compile:in:classified:`, the staleness check against the manager's own record of the
 selector's changes, the protected selectors refused by the install primitive, `addSelector:withMethod:`,
