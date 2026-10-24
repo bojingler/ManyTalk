@@ -1,0 +1,219 @@
+"The Scanner against the tests of mt_syntax::lexer (ADR-021 B.1, slice WS-B6.1): the token
+classes and texts of every fixture of lexer.rs — identifiers, keywords and reserved words, the
+greedy binary runs with the Unicode operators, every numeric form with its NumberParts values,
+strings, symbols and characters, the punctuation, comments skipped and recorded, the sticky end of
+input —, the lexical errors with the lexer's messages, the line and column arithmetic of
+Span::line_column, and the exactly rounded Float values of decimal literals against the Floats the
+Rust compiler put into this very test's literal frame."
+Class {
+	#name : #ScannerTest,
+	#superclass : #TestCase,
+	#category : 'Kernel-Compiler-Tests'
+}
+
+{ #category : #helpers }
+ScannerTest >> kindsOf: aString [
+	"The tokens as { kind. text } Arrays, the #eof token last."
+	^ (Scanner tokensOf: aString) collect: [ :each | Array with: each kind with: each text ]
+]
+
+{ #category : #helpers }
+ScannerTest >> errorOf: aString [
+	"The ParseError the scanner signals for aString."
+	^ [ Scanner tokensOf: aString. nil ] on: ParseError do: [ :error | error return: error ]
+]
+
+{ #category : #helpers }
+ScannerTest >> assertError: aString contains: aFragment [
+	| error |
+	error := self errorOf: aString.
+	self assert: error notNil description: 'no error for ' , aString printString.
+	self assert: (error problem includesSubstring: aFragment) description: error problem
+]
+
+{ #category : #tests }
+ScannerTest >> testIdentifiersKeywordsAndReservedWords [
+	self assert: (self kindsOf: 'foo _bar baz2 at:put: x:=y thisContext') equals: {
+		{ #identifier. 'foo' }. { #identifier. '_bar' }. { #identifier. 'baz2' }.
+		{ #keyword. 'at:' }. { #keyword. 'put:' }.
+		{ #identifier. 'x' }. { #assign. ':=' }. { #identifier. 'y' }.
+		{ #identifier. 'thisContext' }. { #eof. '' } }.
+	self assert: (self kindsOf: 'Ünïcödé') first equals: { #identifier. 'Ünïcödé' }.
+	self assert: (Scanner reservedWords allSatisfy: [ :each | Scanner isReservedWord: each ]).
+	self assert: (Scanner isReservedWord: 'self').
+	self deny: (Scanner isReservedWord: 'selfish').
+	self assert: (Scanner isLiteralWord: #nil).
+	self deny: (Scanner isLiteralWord: 'self')
+]
+
+{ #category : #tests }
+ScannerTest >> testBinarySelectorsAreGreedyRuns [
+	self assert: (self kindsOf: 'a+b -- c<=d x>-1 e|f g,h ~~ -> != !== a±b ·×÷') equals: {
+		{ #identifier. 'a' }. { #binary. '+' }. { #identifier. 'b' }.
+		{ #binary. '--' }.
+		{ #identifier. 'c' }. { #binary. '<=' }. { #identifier. 'd' }.
+		{ #identifier. 'x' }. { #binary. '>-' }. { #integer. '1' }.
+		{ #identifier. 'e' }. { #binary. '|' }. { #identifier. 'f' }.
+		{ #identifier. 'g' }. { #binary. ',' }. { #identifier. 'h' }.
+		{ #binary. '~~' }. { #binary. '->' }. { #binary. '!=' }. { #binary. '!==' }.
+		{ #identifier. 'a' }. { #binary. '±' }. { #identifier. 'b' }.
+		{ #binary. '·×÷' }. { #eof. '' } }.
+	self assert: (Scanner isBinaryCodePoint: $! codePoint).
+	self assert: (Scanner isBinaryCodePoint: 177).
+	self deny: (Scanner isBinaryCodePoint: $a codePoint)
+]
+
+{ #category : #tests }
+ScannerTest >> testNumbers [
+	self assert: (self kindsOf: '42 16rFF 16rff 2r-101 1e3 1e-3 100e-2 1.5 1.0e-5 2r1.1e2 1.5s2 3s 3s2 1.5s 3sqrt 1. 1.e5 12345678901234567890') equals: {
+		{ #integer. '42' }. { #integer. '16rFF' }. { #integer. '16rff' }. { #integer. '2r-101' }.
+		{ #integer. '1e3' }. { #float. '1e-3' }. { #integer. '100e-2' }.
+		{ #float. '1.5' }. { #float. '1.0e-5' }. { #float. '2r1.1e2' }.
+		{ #scaledDecimal. '1.5s2' }. { #scaledDecimal. '3s' }. { #scaledDecimal. '3s2' }. { #scaledDecimal. '1.5s' }.
+		{ #integer. '3' }. { #identifier. 'sqrt' }.
+		{ #integer. '1' }. { #period. '.' }.
+		{ #integer. '1' }. { #period. '.' }. { #identifier. 'e5' }.
+		{ #integer. '12345678901234567890' }. { #eof. '' } }.
+	self assert: (self kindsOf: '1.0d2 1.0q-2 1d 1e') equals: {
+		{ #float. '1.0d2' }. { #float. '1.0q-2' }.
+		{ #integer. '1' }. { #identifier. 'd' }. { #integer. '1' }. { #identifier. 'e' }. { #eof. '' } }.
+	self assertError: '16r' contains: 'digit in base 16'.
+	self assertError: '1r0' contains: 'invalid radix'.
+	self assertError: '37r1' contains: 'invalid radix'.
+	self assertError: '1e99999999999' contains: 'exponent too large'
+]
+
+{ #category : #tests }
+ScannerTest >> testNumberPartsValues [
+	| parts scaled |
+	parts := NumberParts parse: '16rFF'.
+	self assert: (Array with: parts radix with: parts integerDigits with: parts integerValue) equals: #(16 'FF' 255).
+	self assert: (NumberParts parse: '-16r8000') integerValue equals: -32768.
+	self assert: (NumberParts parse: '16r-10') integerValue equals: -16.
+	self assert: (NumberParts parse: '1e3') integerValue equals: 1000.
+	self assert: (NumberParts parse: '100e-2') integerValue equals: 1.
+	self assert: (NumberParts parse: '2r100e-2') integerValue equals: 1.
+	self assert: (NumberParts parse: '1e-3') kind equals: #float.
+	self assert: (NumberParts parse: '1e-3') floatValue equals: 0.001.
+	self assert: (NumberParts parse: '12345678901234567890') integerValue equals: 12345678901234567890.
+	self assert: (NumberParts parse: '9223372036854775807') integerValue equals: 9223372036854775807.
+	self assert: (NumberParts parse: '1e100') integerValue equals: (10 raisedTo: 100).
+	self assert: (NumberParts parse: '2r1.1e2') floatValue equals: 6.0.
+	self assert: (NumberParts parse: '-1.5e1') floatValue equals: -15.0.
+	self assert: (NumberParts parse: '3r20.2') floatValue equals: 6.0 + (2.0 / 3.0).
+	scaled := NumberParts parse: '1.5s2'.
+	self assert: (Array with: scaled kind with: scaled scale with: scaled fractionDigits) equals: #(#scaledDecimal 2 '5').
+	self assert: (NumberParts parse: '1.25s') scale equals: 2.
+	self assert: (NumberParts parse: '3s') scale equals: 0.
+	self assert: (NumberParts parse: '1.5s2') integerValue isNil.
+	self assert: (NumberParts parse: '3 ') isNil.
+	self assert: (NumberParts parse: '-') isNil.
+	self assert: (NumberParts parse: 'abc') isNil.
+	self assert: (NumberParts parse: '') isNil
+]
+
+{ #category : #tests }
+ScannerTest >> testDecimalFloatsAreCorrectlyRounded [
+	"The Floats the Rust compiler put into this method's literal frame are the exactly rounded
+	values of their texts; NumberParts computes the same doubles with Integers."
+	#('0.1' '0.2' '0.3' '1.5' '1.0e-5' '1e-3' '2.5e-3' '123.456e2' '3.14159265358979' '1.0e100' '1.0e300' '9007199254740993.0' '0.1e-10' '5e-324' '1.7976931348623157e308') with: #(0.1 0.2 0.3 1.5 1.0e-5 1e-3 2.5e-3 123.456e2 3.14159265358979 1.0e100 1.0e300 9007199254740993.0 0.1e-10 5e-324 1.7976931348623157e308) do: [ :text :expected |
+		| value |
+		value := (NumberParts parse: text) floatValue.
+		self assert: (value ieeeEquals: expected) description: text , ' read as ' , value printString ].
+	self assert: (NumberParts parse: '-0.0') floatValue isNegativeZero.
+	self assert: (NumberParts parse: '0.0') floatValue isZero.
+	self deny: (NumberParts parse: '0.0') floatValue isNegativeZero.
+	self assert: (NumberParts parse: '1e400') floatValue isInfinite
+]
+
+{ #category : #tests }
+ScannerTest >> testStringsSymbolsCharacters [
+	self assert: (self kindsOf: '''it''''s'' '''' #foo #at:put: #foo:bar #+ #-> #''quoted''''s'' #( #[ $a $  $'' $$ $é ##foo ###''q'' ##+') equals: {
+		{ #string. '''it''''s''' }. { #string. '''''' }.
+		{ #symbol. '#foo' }. { #symbol. '#at:put:' }. { #symbol. '#foo:bar' }. { #symbol. '#+' }. { #symbol. '#->' }.
+		{ #symbol. '#''quoted''''s''' }.
+		{ #literalArrayOpen. '#(' }. { #byteArrayOpen. '#[' }.
+		{ #character. '$a' }. { #character. '$ ' }. { #character. '$''' }. { #character. '$$' }. { #character. '$é' }.
+		{ #symbol. '##foo' }. { #symbol. '###''q''' }. { #symbol. '##+' }. { #eof. '' } }.
+	self assertError: '''abc' contains: 'unterminated string'.
+	self assertError: '#''abc' contains: 'unterminated string'.
+	self assertError: '$' contains: 'character expected'.
+	self assertError: '#1' contains: 'literal expected'.
+	self assertError: '# foo' contains: 'literal expected'.
+	self assertError: '#{' contains: 'literal expected'.
+	self assertError: '##(' contains: 'literal expected'.
+	self assertError: '##' contains: 'literal expected'
+]
+
+{ #category : #tests }
+ScannerTest >> testPunctuation [
+	self assert: (self kindsOf: '^ . ; : := ( ) [ ] { } :x') equals: {
+		{ #caret. '^' }. { #period. '.' }. { #semicolon. ';' }. { #colon. ':' }. { #assign. ':=' }.
+		{ #leftParen. '(' }. { #rightParen. ')' }. { #leftBracket. '[' }. { #rightBracket. ']' }.
+		{ #leftBrace. '{' }. { #rightBrace. '}' }. { #colon. ':' }. { #identifier. 'x' }. { #eof. '' } }
+]
+
+{ #category : #tests }
+ScannerTest >> testCommentsAreSkippedAndRecorded [
+	| source scanner texts |
+	source := 'foo "first" bar"second"' , (String withAll: { Character cr. Character tab }) , '"third" ^ 1'.
+	texts := (Scanner tokensOf: source) collect: [ :each | each text ].
+	self assert: texts equals: #('foo' 'bar' '^' '1' '').
+	scanner := Scanner on: source.
+	[ scanner next == #eof ] whileFalse: [ ].
+	self assert: (scanner comments collect: [ :each | Scanner textOf: source from: each key to: each value ]) asArray equals: #('"first"' '"second"' '"third"').
+	self assertError: 'foo "unterminated' contains: 'unterminated comment'.
+	self assert: (Scanner tokensOf: 'a"c"at:"c"1') size equals: 4
+]
+
+{ #category : #tests }
+ScannerTest >> testEofIsStickyAndSpansAreOffsets [
+	| scanner |
+	scanner := Scanner on: '  x '.
+	self assert: scanner next equals: #identifier.
+	self assert: (Array with: scanner tokenStart with: scanner tokenEnd) equals: #(2 3).
+	self assert: scanner next equals: #eof.
+	self assert: scanner next equals: #eof.
+	self assert: (Array with: scanner tokenStart with: scanner tokenEnd) equals: #(4 4).
+	self assert: scanner source equals: '  x '
+]
+
+{ #category : #tests }
+ScannerTest >> testNonLetterCharactersAreRejected [
+	| noBreakSpace var error |
+	noBreakSpace := String withAll: { $x. (Character value: 160). $y }.
+	error := self errorOf: noBreakSpace.
+	self assert: (error problem includesSubstring: 'unexpected character') description: error problem.
+	self assert: (Array with: error start with: error end) equals: #(1 3).
+	error := self errorOf: 'x ` y'.
+	self assert: error problem equals: 'unexpected character ''`'''.
+	self assert: (Array with: error start with: error end) equals: #(2 3)
+]
+
+{ #category : #tests }
+ScannerTest >> testLineAndColumnCountEveryTerminator [
+	| source |
+	source := 'a' , (String with: Character cr) , 'b' , (String with: Character lf) , 'c' , (String withAll: { Character cr. Character lf }) , 'd'.
+	self assert: (Scanner lineAndColumnOf: 0 in: source) equals: #(1 1).
+	self assert: (Scanner lineAndColumnOf: 2 in: source) equals: #(2 1).
+	self assert: (Scanner lineAndColumnOf: 4 in: source) equals: #(3 1).
+	self assert: (Scanner lineAndColumnOf: 7 in: source) equals: #(4 1).
+	self assert: (Scanner lineAndColumnOf: 8 in: source) equals: #(4 2).
+	"Columns count characters, not bytes."
+	self assert: (Scanner lineAndColumnOf: 3 in: 'éa') equals: #(1 3)
+]
+
+{ #category : #tests }
+ScannerTest >> testTokensCarryLineAndColumn [
+	| tokens |
+	tokens := Scanner tokensOf: 'foo' , (String with: Character lf) , '  bar: $é baz'.
+	self assert: (tokens collect: [ :each | Array with: each kind with: each line with: each column ]) equals: {
+		{ #identifier. 1. 1 }. { #keyword. 2. 3 }. { #character. 2. 8 }. { #identifier. 2. 11 }. { #eof. 2. 14 } }
+]
+
+{ #category : #tests }
+ScannerTest >> testTextOfSpans [
+	self assert: (Scanner textOf: 'hello' from: 0 to: 3) equals: 'hel'.
+	self assert: (Scanner textOf: 'hello' from: 3 to: 99) equals: 'lo'.
+	self assert: (Scanner textOf: 'hello' from: 5 to: 5) equals: ''
+]
