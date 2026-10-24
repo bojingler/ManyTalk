@@ -1,0 +1,18 @@
+"The tests of the in-image compiler's front end (ADR-021 B.1, K; slice WS-B6.1), the mirror of
+the Rust compiler's own tests: ScannerTest (mt-syntax's lexer tests: every token class on
+fixtures, the numeric literals and their exact values, comments, positions, the lexical errors),
+ParserTest (mt-syntax's parser tests: the trees on fixtures rendered in the compact prefix form,
+the ADR-012 declaration forms, precedence, negative numbers, literals and literal arrays, blocks,
+cascades, statements, assignments, brace arrays, comments, spans and errors), PolicyRulesTest
+(mt-compiler's policy tests for the seven rules of ADR-004 on top of the permissive grammar, each
+case rejected with the Rust compiler's rule, span and message), MethodModelTest (the models'
+construction and the model's own printer against mt-bytecode's disassembler fixtures, the opcode
+table), ClassDefinitionReaderTest (mt-syntax's Tonel header tests, headers only) and
+CorpusParseTest, the two whole-corpus checks of ADR-021 K: every method of every class in the image
+whose sourceCode is not nil parses — in package groups, so that each test stays within the parallel
+executor's time limit and runs under MANYTALK_GC_STRESS, with a test that every package of the image
+belongs to a group — and the header ToolSession definitionOf: renders for every class reads back into
+a ClassDefinition whose names, kind and category match the class (the headers leg of B.4). Slice
+WS-B6.2 adds BindingRulesTest, ManifestBuilderTest, CodeGeneratorTest and BytecodeVerifierTest,
+slice WS-B6.3 RecompilerTest (ADR-021 J.3). Kernel packages never require SUnit; this package does."
+Package { #name : #'Kernel-Compiler-Tests', #requires : [ #SUnit, #'Kernel-Compiler' ] }

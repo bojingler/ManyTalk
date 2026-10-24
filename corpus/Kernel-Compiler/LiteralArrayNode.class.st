@@ -1,0 +1,48 @@
+"I am a literal array #( ... ) or a nested ( ... ) inside one (mt_syntax::ast::Literal::Array):
+my elements are LiteralNodes and nested LiteralArrayNodes in order, as the Smalltalk-80 rules and
+Pharo's tolerances read them — bare words are symbols, adjacent keyword parts and a trailing
+identifier form one symbol (#(at:put: a:b)), a binary selector not fused with a number is a
+symbol, and the punctuation . ; ^ : := [ ] { } becomes a symbol too. The compiled code carries a
+read-only identity Array (ADR-004), which the back end builds from the elements' values
+(literalValue); a scaled decimal among the elements is refused there, as the Rust lowering refuses
+it."
+Class {
+	#name : #LiteralArrayNode,
+	#superclass : #ProgramNode,
+	#instVars : [ 'elements' ],
+	#category : 'Kernel-Compiler'
+}
+
+{ #category : #'instance creation' }
+LiteralArrayNode class >> elements: anArray start: aStart end: anEnd [
+	^ self new setElements: anArray; setStart: aStart end: anEnd; yourself
+]
+
+{ #category : #initialization }
+LiteralArrayNode >> setElements: anArray [
+	elements := anArray
+]
+
+{ #category : #accessing }
+LiteralArrayNode >> elements [
+	"The element literals, an Array of LiteralNodes and LiteralArrayNodes."
+	^ elements
+]
+
+{ #category : #accessing }
+LiteralArrayNode >> literalValue [
+	"The read-only Array of the elements' values, nested arrays recursively; nil for a scaled
+	decimal element, which the back end refuses."
+	^ (elements collect: [ :each | each isLiteralArrayNode ifTrue: [ each literalValue ] ifFalse: [ each value ] ]) asReadOnlyCopy
+]
+
+{ #category : #testing }
+LiteralArrayNode >> isLiteralArrayNode [
+	^ true
+]
+
+{ #category : #printing }
+LiteralArrayNode >> printOn: aStream [
+	"#(n) with the number of elements, the form of the Rust parser's tests."
+	aStream nextPutAll: '#('; print: elements size; nextPut: $)
+]
