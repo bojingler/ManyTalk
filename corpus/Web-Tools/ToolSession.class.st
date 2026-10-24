@@ -8,13 +8,15 @@ The region and lease inspector (ADR-018 K, ADR-019 J.9; two kinds, labelled apar
 
 Provisional attempts (ADR-019 N, ADR-020 N; section 31, section 4.16.7, section 20.12.1). A transaction in progress is provisional state, shown only as diagnostics: diag.attempts { limit } answers RuntimeDiagnostics attempts — every live transaction of a process the scheduler holds and every member of a closed-child family, up to that snapshot's own bound — as { total, byState, retries, families, members, byMember, attempts: [{ pid, name, retries, state, waitKind, reads, redo, undo, grants, layers, parent, position, mode, member, outcome, reexecutions, family, depth }] }: the process's pid and name, the attempts the transaction discarded so far, its state (running, parked, committing, retrying: at its retry point, between two attempts), the wait kind of a parked one (turn: a member waiting for its establishment), the sizes of its read set, redo buffer and undo log, the transaction-local grants it holds and the depth of its open atomicNested: layers; for a member of a family (ADR-020 N.1: the invocations of a parallel collection or reduction inside a transaction) its parent's pid, its position (0 for the first), its mode (head or candidate), its state as a member (running, complete, awaitingTurn, reexecuting, abandoning) and a complete member's candidate outcome (succeeded, failed, cancelled, exhausted) — provisional until the owner establishes it in logical order, when the member settles and is listed no more — and its re-executions, all null for an outer attempt; and for the parent of a family the family { owner, positions, frontier, succeeded, failed, cancelled, invalidations, reexecutions, window, unstarted, doomed, members }: the established successes, failures and cancellations so far, the invalid contributions discarded, the members' re-executions, the window, the positions not started, whether the transaction is doomed and the pids of its listed members. The records come as a tree (treeOf:): each record whose parent is not listed, followed by its family's members in position order, depth first, each with its depth. Counts and pids, never contents, locations or versions. At most limit records (50 by default, 1 to 1000), in that order; total, byState (the records by state), retries (summed), families, members and byMember (the members by state) count them all. The records are read generically, like diag.grants', so an element a later runtime appends appears as field18. No lifecycle operation shows an attempt, a member or a transaction-local grant — lifecycle.self answers only the session's own name and priority, lifecycle.regions the ordinary authority state (section 4.16.7's second treatment: a region's ordinary grants only) — and diag.processes only marks the processes inside one (inTransaction); the transaction-local grants appear under diag.grants (class transactionLocal, with the transaction's age) and as each record's grants.
 
-M7's operations (ADR-021 D; declared by slice M7.0, built by WS-E8). The names of the editing half of the browser — code.save, code.removeMethod, code.classify, code.defineClass, code.removeClass, code.definePackage, code.removePackage, code.export, code.subscribe and code.unsubscribe with the event code.changed (D.1, C.7; WS-E8.1 and E8.2) —, of the inspector — inspect.object, inspect.fields, inspect.elements, inspect.id, inspect.release and diag.owner (D.3; WS-E8.3) —, of the collection diagnostics diag.collections (D.7) and of the server control server.cancelConnection (D.5; both WS-E8.4) are known to the dispatch (unavailableOperations) and answer the error tag unavailable until their slice lands, so a page or a test that calls one early gets unavailable rather than unknownOperation. diag.workers, lifecycle.actors and lifecycle.closeActor are not declared: the owner cut them from 0.1 to a 0.1.x release (D37, question 6).
+The editing half of the browser, methods (ADR-021 D.1, D.2, C.2, C.7; section 28.3; slice WS-E8.1). code.save { class, side, source, category, epoch? } compiles the source as a method of the class or metaclass (Compiler compile:in:classified:, M7.0's compilerCompile), checks the save against the method's current installation (isStale:for:selector:), installs it through Behavior >> addSelector:withMethod: — the primitive publishes the method dictionary's new version and advances the code-modification epoch, the extension announces #methodAdded or #methodChanged — and answers { selector, category, epoch, warnings } with the epoch read after the install (warnings is empty: the compiler's boundary-capture warnings have no method form until WS-B6 switches compile:in:classified: to MethodCompiler); every refusal comes before any effect: compileFailed { line, column, text } (the compiler's position and message), stale { epoch } (the method the page loaded at its epoch changed since; the epoch now, with which a second save overwrites deliberately), refused { reason, properties } (the refusing exception's class name and the selector: ProtectedSemanticsError for =, ==, hash or identityHash of a value class, section 1.10; TransactionEffectError inside a transaction), notFound for an unknown class, badRequest for a missing or mistyped argument. code.source answers epoch beside the source, the code-modification epoch at the read, which the page sends back with its save. code.removeMethod { class, side, selector } answers { epoch } after Behavior >> removeSelector: (#methodRemoved), notFound for a method the class does not define itself. code.subscribe creates this session's change queue (changeQueueCapacity changes) once and subscribes its reference with SystemChangeNotifier (ADR-014 section 5's first planned subscriber); run pushes every SystemChange the notifier offers it, between two polls, as a code.changed event { kind, class, side, selector, epoch } — the three method kinds, #classDeclared and #globalBound today, the class and package kinds once their slices publish them —, so every tab that subscribed sees another tab's save; code.unsubscribe and the end of the session withdraw it. code.export { name } or { package } answers { tonel, files: [{ path, tonel }] }: the Tonel text of one class in the corpus's file form (the comment, the header definitionOf: renders, every own method under its category, the class side first), or of every class of a package with the package's extension methods on other classes as <Class>.extension.st, tonel being the files joined by a blank line; the user pastes it into corpus/, the sources staying the truth (D2); unavailable in an image built without sources. Until PackageManager apply: (WS-C8.1) lands, a save and a removal take the direct path above — one method, the seam C.2 names; the primitives are individually atomic synchronization boundaries (section 28.3), so the path is safe, and the manager's turn adds the serialisation of compound changes.
 
-Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:), an unknown package, class or selector notFound, server.stop without a listener unavailable, and M7's operations unavailable until their slices (above)."
+M7's other operations (ADR-021 D; declared by slice M7.0). The names of the editing half still to come — code.classify, code.defineClass, code.removeClass, code.definePackage, code.removePackage (D.1; WS-E8.2) —, of the inspector — inspect.object, inspect.fields, inspect.elements, inspect.id, inspect.release and diag.owner (D.3; WS-E8.3) —, of the collection diagnostics diag.collections (D.7) and of the server control server.cancelConnection (D.5; both WS-E8.4) are known to the dispatch (unavailableOperations) and answer the error tag unavailable until their slice lands, so a page or a test that calls one early gets unavailable rather than unknownOperation. diag.workers, lifecycle.actors and lifecycle.closeActor are not declared: the owner cut them from 0.1 to a 0.1.x release (D37, question 6).
+
+Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:), an unknown package, class or selector notFound, server.stop without a listener unavailable, the editing refusals compileFailed, stale and refused (above), and M7's operations unavailable until their slices (above)."
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'methodsRead', 'readOrder' ],
 	#category : 'Web-Tools'
 }
 
@@ -85,8 +87,20 @@ ToolSession class >> structuredLedgerCounts [
 
 { #category : #constants }
 ToolSession class >> unavailableOperations [
-	"The operation names of M7's slices (ADR-021 D.1, D.3, D.5, D.7) that answer the error tag unavailable until their slice lands — declared by slice M7.0 so that the dispatch knows them; each of WS-E8.1 to E8.4 removes the names it builds. Not among them: diag.workers, lifecycle.actors and lifecycle.closeActor, cut from 0.1 (D37, question 6)."
-	^ #('code.save' 'code.removeMethod' 'code.classify' 'code.defineClass' 'code.removeClass' 'code.definePackage' 'code.removePackage' 'code.export' 'code.subscribe' 'code.unsubscribe' 'inspect.object' 'inspect.fields' 'inspect.elements' 'inspect.id' 'inspect.release' 'diag.owner' 'diag.collections' 'server.cancelConnection')
+	"The operation names of M7's slices (ADR-021 D.1, D.3, D.5, D.7) that answer the error tag unavailable until their slice lands — declared by slice M7.0 so that the dispatch knows them; each of WS-E8.1 to E8.4 removes the names it builds (E8.1 built code.save, code.removeMethod, code.export, code.subscribe and code.unsubscribe). Not among them: diag.workers, lifecycle.actors and lifecycle.closeActor, cut from 0.1 (D37, question 6)."
+	^ #('code.classify' 'code.defineClass' 'code.removeClass' 'code.definePackage' 'code.removePackage' 'inspect.object' 'inspect.fields' 'inspect.elements' 'inspect.id' 'inspect.release' 'diag.owner' 'diag.collections' 'server.cancelConnection')
+]
+
+{ #category : #constants }
+ToolSession class >> changeQueueCapacity [
+	"How many SystemChanges this session's change queue holds before SystemChangeNotifier drops further changes for it (it never waits for a subscriber); a session drains its queue at every poll, so only an evaluation in progress lets it fill."
+	^ 256
+]
+
+{ #category : #constants }
+ToolSession class >> methodRecordsLimit [
+	"How many methods a session remembers for the staleness check of code.save (noteMethod:of:selector:epoch:): the methods it answered through code.source or installed, the oldest record dropped beyond the limit, after which a save of that method with an old epoch is refused as stale whenever any code changed since."
+	^ 1024
 ]
 
 { #category : #constants }
@@ -99,7 +113,10 @@ ToolSession class >> transcriptQueueCapacity [
 ToolSession >> setConnection: aWebSocketConnection [
 	connection := aWebSocketConnection.
 	subscribed := false.
-	regions := OrderedCollection new
+	changesSubscribed := false.
+	regions := OrderedCollection new.
+	methodsRead := Dictionary new.
+	readOrder := OrderedCollection new
 ]
 
 { #category : #accessing }
@@ -147,11 +164,15 @@ ToolSession >> stepIfInput [
 
 { #category : #running }
 ToolSession >> pump [
-	"Push every piece of transcript text the server queued since the last pump as a transcript.output event, dropping what arrived while unsubscribed; false once the connection is gone."
-	queue isNil ifTrue: [ ^ true ].
-	[ queue isEmpty ] whileFalse: [ | text |
-		text := queue next.
-		(subscribed and: [ (self transcriptOutput: text) not ]) ifTrue: [ ^ false ] ].
+	"Push every piece of transcript text the Transcript service queued since the last pump as a transcript.output event and every SystemChange the notifier queued as a code.changed event (ADR-021 C.7), dropping what arrived while unsubscribed; false once the connection is gone."
+	queue isNil ifFalse: [
+		[ queue isEmpty ] whileFalse: [ | text |
+			text := queue next.
+			(subscribed and: [ (self transcriptOutput: text) not ]) ifTrue: [ ^ false ] ] ].
+	changeQueue isNil ifFalse: [
+		[ changeQueue isEmpty ] whileFalse: [ | change |
+			change := changeQueue next.
+			(changesSubscribed and: [ (self changeOutput: change) not ]) ifTrue: [ ^ false ] ] ].
 	^ true
 ]
 
@@ -169,8 +190,9 @@ ToolSession >> step [
 
 { #category : #running }
 ToolSession >> finish [
-	"The connection is done: withdraw the transcript subscription."
-	self unsubscribeTranscript
+	"The connection is done: withdraw the transcript and the change subscriptions."
+	self unsubscribeTranscript.
+	self unsubscribeChanges
 ]
 
 { #category : #running }
@@ -201,6 +223,15 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'code.class' ifTrue: [ ^ self classDescription: args id: id ].
 	op = 'code.protocols' ifTrue: [ ^ self protocols: args id: id ].
 	op = 'code.source' ifTrue: [ ^ self source: args id: id ].
+	op = 'code.save' ifTrue: [ ^ self save: args id: id ].
+	op = 'code.removeMethod' ifTrue: [ ^ self removeMethod: args id: id ].
+	op = 'code.export' ifTrue: [ ^ self export: args id: id ].
+	op = 'code.subscribe' ifTrue: [
+		self subscribeChanges.
+		^ self reply: id result: true ].
+	op = 'code.unsubscribe' ifTrue: [
+		self unsubscribeChanges.
+		^ self reply: id result: true ].
 	op = 'transcript.subscribe' ifTrue: [
 		self subscribeTranscript.
 		^ self reply: id result: true ].
@@ -418,7 +449,7 @@ ToolSession >> describeSchema: aSchema [
 
 { #category : #'operations - browsing' }
 ToolSession >> definitionOf: aClass [
-	"A Tonel-style class header for display. The #type key (indexed layouts) is not reconstructed: the corpus does not read the instance format. A value class declares #fields, not #instVars (its slots are its fields), so the header reads back through ClassDefinitionReader (ADR-021 B.4's headers leg)."
+	"A Tonel-style class header for display and for code.export (the corpus's file form, which mt-syntax's reader and the in-image ClassDefinitionReader read back, ADR-021 B.4's headers leg): #instVars for an identity class only — a value class declares #fields, not #instVars (its slots are its fields) —, the class-side lists, the value keys, the escape schema, the category. The #type key (indexed layouts) is not reconstructed: the corpus does not read the instance format."
 	| out |
 	out := StringBuilder new.
 	out nextPutAll: 'Class {'; lf; tab; nextPutAll: '#name : #'; nextPutAll: aClass name asString; nextPut: $,; lf.
@@ -495,7 +526,7 @@ ToolSession >> behaviorFor: args id: id [
 	name := self stringArgument: 'class' of: args.
 	side := args at: 'side' ifAbsent: [ 'instance' ].
 	name isNil ifTrue: [
-		self replyError: id tag: 'badRequest' text: 'code.protocols and code.source need a class string'.
+		self replyError: id tag: 'badRequest' text: 'code.protocols, code.source, code.save and code.removeMethod need a class string'.
 		^ nil ].
 	(side = 'instance' or: [ side = 'class' ]) ifFalse: [
 		self replyError: id tag: 'badRequest' text: 'side must be instance or class'.
@@ -519,19 +550,22 @@ ToolSession >> protocols: args id: id [
 
 { #category : #'operations - browsing' }
 ToolSession >> source: args id: id [
-	"code.source: the source, category, primitive name and pragmas of one method."
-	| behavior selector method |
+	"code.source: the source, category, primitive name and pragmas of one method, and the code-modification epoch at the read (read before the method, so that a change between the two makes a later save stale rather than fresh), which code.save takes back as its epoch; the method is remembered for that check (noteMethod:of:selector:epoch:)."
+	| behavior selector epoch method |
 	behavior := self behaviorFor: args id: id.
 	behavior isNil ifTrue: [ ^ self ].
 	selector := self stringArgument: 'selector' of: args.
 	selector isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.source needs a selector string' ].
+	epoch := RuntimeDiagnostics codeModificationEpoch.
 	method := behavior compiledMethodAt: selector asSymbol ifAbsent: [ nil ].
 	method isNil ifTrue: [ ^ self replyError: id tag: 'notFound' text: behavior name asString, ' does not define ', selector ].
+	self noteMethod: method of: behavior selector: selector asSymbol epoch: epoch.
 	self reply: id result: (Dictionary new
 		at: 'source' put: method sourceCode;
 		at: 'category' put: (method category ifNil: [ nil ] ifNotNil: [ :category | category asString ]);
 		at: 'primitive' put: (method primitiveName ifNil: [ nil ] ifNotNil: [ :name | name asString ]);
 		at: 'pragmas' put: (method pragmas collect: [ :each | self describePragma: each ]);
+		at: 'epoch' put: epoch;
 		yourself)
 ]
 
@@ -1084,4 +1118,378 @@ ToolSession >> ledgerDiagnostics [
 	#('children' 'childrenCapacity' 'endpoints' 'endpointsCapacity' 'pendingEndpoints' 'readyEndpoints' 'abandonedEndpoints' 'discardedUnits' 'regions' 'sharedStorages')
 		doWithIndex: [ :name :index | result at: name put: (counts at: index) ].
 	^ result
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> save: args id: id [
+	"code.save { class, side, source, category, epoch? } (ADR-021 D.1, D.2, C.2; section 28.3): compile the source as a method of the class or metaclass — compileFailed { line, column, text } when it does not compile, nothing changed —, refuse a stale save (stale { epoch }, isStale:for:selector:), install the method through Behavior >> addSelector:withMethod: — which publishes the method dictionary's new version, advances the code-modification epoch and announces #methodAdded or #methodChanged — and answer { selector, category, epoch, warnings } with the epoch read after the install. An install refused before effect — a protected selector of a value class (ProtectedSemanticsError, section 1.10), a transaction (TransactionEffectError) — is refused { reason, properties }. warnings is empty: the compiler's boundary-capture warnings have no method form until compile:in:classified: runs on MethodCompiler (WS-B6). The direct path until PackageManager apply: (WS-C8.1) — the seam C.2 names."
+	| behavior source category epoch method selector installed |
+	behavior := self behaviorFor: args id: id.
+	behavior isNil ifTrue: [ ^ self ].
+	source := self stringArgument: 'source' of: args.
+	source isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.save needs a source string' ].
+	category := args at: 'category' ifAbsent: [ nil ].
+	(category isNil or: [ category isKindOf: String ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'category must be a string or null' ].
+	epoch := args at: 'epoch' ifAbsent: [ nil ].
+	(epoch isNil or: [ epoch isInteger ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'epoch must be an integer or null' ].
+	method := [ Compiler compile: source in: behavior classified: (self categorySymbol: category) ]
+		on: Error
+		do: [ :e |
+			(e isKindOf: CompilationError) ifTrue: [ ^ self replyCompileFailed: id error: e ].
+			^ self replyRefused: id error: e selector: nil ].
+	selector := method selector.
+	(self isStale: epoch for: behavior selector: selector) ifTrue: [ ^ self replyStale: id ].
+	[ behavior addSelector: selector withMethod: method ]
+		on: Error
+		do: [ :e | ^ self replyRefused: id error: e selector: selector ].
+	installed := RuntimeDiagnostics codeModificationEpoch.
+	self noteMethod: method of: behavior selector: selector epoch: installed.
+	self reply: id result: (Dictionary new
+		at: 'selector' put: selector asString;
+		at: 'category' put: (method category ifNil: [ nil ] ifNotNil: [ :each | each asString ]);
+		at: 'epoch' put: installed;
+		at: 'warnings' put: #();
+		yourself)
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> categorySymbol: aStringOrNil [
+	"The protocol a save files its method under: nil for no category (null, an empty string or the browser's 'as yet unclassified'), else the Symbol."
+	(aStringOrNil isNil or: [ aStringOrNil trimmed isEmpty or: [ aStringOrNil = 'as yet unclassified' ] ]) ifTrue: [ ^ nil ].
+	^ aStringOrNil asSymbol
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> removeMethod: args id: id [
+	"code.removeMethod { class, side, selector } → { epoch } (ADR-021 D.1, C.2; section 28.3): Behavior >> removeSelector: — the primitive removes the class's own method and advances the code-modification epoch, the extension announces #methodRemoved —; notFound when the class does not define the selector itself, refused { reason, properties } when the removal is refused before effect (inside a transaction, TransactionEffectError)."
+	| behavior selector |
+	behavior := self behaviorFor: args id: id.
+	behavior isNil ifTrue: [ ^ self ].
+	selector := self stringArgument: 'selector' of: args.
+	selector isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.removeMethod needs a selector string' ].
+	(behavior includesSelector: selector asSymbol) ifFalse: [ ^ self replyError: id tag: 'notFound' text: behavior name asString, ' does not define ', selector ].
+	[ behavior removeSelector: selector asSymbol ]
+		on: Error
+		do: [ :e | ^ self replyRefused: id error: e selector: selector asSymbol ].
+	methodsRead removeKey: (self methodKey: behavior selector: selector asSymbol) ifAbsent: [ nil ].
+	self reply: id result: (Dictionary new at: 'epoch' put: RuntimeDiagnostics codeModificationEpoch; yourself)
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> methodKey: aBehavior selector: aSelector [
+	"The key under which the session remembers aBehavior's method for aSelector: 'Class>>selector' or 'Class class>>selector'."
+	^ aBehavior instanceSide name asString, (aBehavior isMeta ifTrue: [ ' class>>' ] ifFalse: [ '>>' ]), aSelector asString
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> noteMethod: aMethod of: aBehavior selector: aSelector epoch: anEpoch [
+	"Remember aMethod as the method of aBehavior >> aSelector this session last answered (code.source) or installed (code.save), with the code-modification epoch read beside it — what isStale:for:selector: compares a later save against —, keeping at most methodRecordsLimit records, the oldest dropped."
+	| key |
+	key := self methodKey: aBehavior selector: aSelector.
+	(methodsRead includesKey: key) ifFalse: [
+		(readOrder includes: key) ifFalse: [ readOrder addLast: key ].
+		readOrder size > self class methodRecordsLimit ifTrue: [ methodsRead removeKey: readOrder removeFirst ifAbsent: [ nil ] ] ].
+	methodsRead at: key put: { aMethod. anEpoch }
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> methodRecordOf: aBehavior selector: aSelector [
+	"{ the method. the epoch } the session remembers for aBehavior >> aSelector, or nil."
+	^ methodsRead at: (self methodKey: aBehavior selector: aSelector) ifAbsent: [ nil ]
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> isStale: anEpochOrNil for: aBehavior selector: aSelector [
+	"C.2's optimistic staleness check for code.save, by epoch against the method's current installation: no epoch, no check (a new method); an epoch at or past the code-modification epoch now, nothing changed anywhere since the page learned it; otherwise the save is stale when a method is installed under aSelector that is not the one this session last answered or installed for it (methodRecordOf:selector:) — or, without such a record, whenever one is installed at all, the session being unable to tell what changed. A stale method is remembered as the current one, so that a second save carrying the epoch the refusal answers overwrites it deliberately, whatever else changes meanwhile."
+	| current record |
+	anEpochOrNil isNil ifTrue: [ ^ false ].
+	anEpochOrNil >= RuntimeDiagnostics codeModificationEpoch ifTrue: [ ^ false ].
+	current := aBehavior compiledMethodAt: aSelector ifAbsent: [ nil ].
+	current isNil ifTrue: [ ^ false ].
+	record := self methodRecordOf: aBehavior selector: aSelector.
+	(record notNil and: [ (record at: 1) == current ]) ifTrue: [ ^ false ].
+	self noteMethod: current of: aBehavior selector: aSelector epoch: RuntimeDiagnostics codeModificationEpoch.
+	^ true
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> replyCompileFailed: id error: aCompilationError [
+	"compileFailed { line, column, text } (D.1): the compiler's message names its position as line:column: (Compiler compile:in:classified:, mt-boot's LiveError::Compile); line and column are null when it does not, and text is then the whole message."
+	| parsed |
+	parsed := self parsePosition: aCompilationError messageText asString.
+	self replyError: id details: (Dictionary new
+		at: 'tag' put: 'compileFailed';
+		at: 'text' put: (parsed at: 3);
+		at: 'line' put: (parsed at: 1);
+		at: 'column' put: (parsed at: 2);
+		yourself)
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> parsePosition: aString [
+	"{ line. column. rest } of a compiler message 'L:C: rest', or { nil. nil. aString } when the message does not begin so."
+	| line column after |
+	line := self leadingIntegerOf: aString from: 1.
+	(line notNil and: [ (line at: 2) <= aString size and: [ (aString at: (line at: 2)) = $: ] ]) ifFalse: [ ^ { nil. nil. aString } ].
+	column := self leadingIntegerOf: aString from: (line at: 2) + 1.
+	column isNil ifTrue: [ ^ { nil. nil. aString } ].
+	after := column at: 2.
+	(after + 1 <= aString size and: [ (aString at: after) = $: and: [ (aString at: after + 1) = Character space ] ]) ifFalse: [ ^ { nil. nil. aString } ].
+	^ { line at: 1. column at: 1. aString copyFrom: after + 2 to: aString size }
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> leadingIntegerOf: aString from: start [
+	"{ the Integer the decimal digits of aString from start spell. the index after them }, or nil when there is no digit at start."
+	| var index var value |
+	index := start.
+	value := 0.
+	[ index <= aString size and: [ (aString at: index) isDigit ] ] whileTrue: [
+		value := value * 10 + (aString at: index) digitValue.
+		index := index + 1 ].
+	index = start ifTrue: [ ^ nil ].
+	^ { value. index }
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> replyRefused: id error: anException selector: aSelectorOrNil [
+	"refused { reason, properties } (D.1, D.2): the change was refused before effect — reason the refusing exception's class name (ProtectedSemanticsError for a protected selector of a value class, section 28.3 and 1.10; TransactionEffectError inside a transaction), properties the selectors it concerns, text the exception's text."
+	self replyError: id details: (Dictionary new
+		at: 'tag' put: 'refused';
+		at: 'text' put: (self failureText: anException);
+		at: 'reason' put: anException class name asString;
+		at: 'properties' put: (aSelectorOrNil isNil ifTrue: [ #() ] ifFalse: [ { aSelectorOrNil asString } ]);
+		yourself)
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> replyStale: id [
+	"stale { epoch } (D.1, C.2): the method changed since the page loaded its source; epoch is the code-modification epoch now, with which a second save overwrites deliberately."
+	self replyError: id details: (Dictionary new
+		at: 'tag' put: 'stale';
+		at: 'text' put: 'the method changed in the image since its source was loaded: revert to load it, or save again with the epoch answered here to overwrite it';
+		at: 'epoch' put: RuntimeDiagnostics codeModificationEpoch;
+		yourself)
+]
+
+{ #category : #replying }
+ToolSession >> replyError: id details: aDictionary [
+	"An error reply whose error object carries keys beside tag and text (compileFailed's line and column, stale's epoch, refused's reason and properties)."
+	self send: (Dictionary new at: 'id' put: id; at: 'error' put: aDictionary; yourself)
+]
+
+{ #category : #'operations - changes' }
+ToolSession >> subscribeChanges [
+	"code.subscribe (ADR-021 C.7; ADR-014 section 5's first planned subscriber): create this session's change queue once and subscribe its reference with SystemChangeNotifier, which offers it every later SystemChange while it has room — the notifier's turns are the queue's one producer, the session its one consumer; run pushes each as a code.changed event between two polls."
+	changesSubscribed ifTrue: [ ^ self ].
+	changeQueue isNil ifTrue: [ changeQueue := SharedQueue new: self class changeQueueCapacity ].
+	changesSubscribed := true.
+	SystemChangeNotifier subscribe: changeQueue reference
+]
+
+{ #category : #'operations - changes' }
+ToolSession >> unsubscribeChanges [
+	"code.unsubscribe, and the end of the session: withdraw the change subscription (a one-way message, safe while the session ends); what is still queued is dropped at the next pump."
+	changesSubscribed ifFalse: [ ^ self ].
+	changesSubscribed := false.
+	changeQueue isNil ifFalse: [ SystemChangeNotifier unsubscribe: changeQueue reference ]
+]
+
+{ #category : #accessing }
+ToolSession >> isSubscribedToChanges [
+	"Whether code.changed events are on."
+	^ changesSubscribed
+]
+
+{ #category : #accessing }
+ToolSession >> changeQueue [
+	"The consumer side of this session's change queue, or nil before the first code.subscribe."
+	^ changeQueue
+]
+
+{ #category : #'operations - changes' }
+ToolSession >> changeOutput: aSystemChange [
+	"Push one SystemChange as a code.changed event; answers whether it went out. When the connection is gone, the subscription is withdrawn."
+	[ self pushEvent: 'code.changed' data: (self describeChange: aSystemChange) ]
+		on: NetError
+		do: [ :ex | self unsubscribeChanges. ^ false ].
+	^ true
+]
+
+{ #category : #'operations - changes' }
+ToolSession >> describeChange: aSystemChange [
+	"A SystemChange as the code.changed event's data, { kind, class, side, selector, epoch } (ADR-021 C.7): the kind (methodAdded, methodChanged, methodRemoved, classDeclared, globalBound, and the class and package kinds once their slices publish them), the class or global or package name, side and selector for a method change and null otherwise, the code-modification epoch read after the change."
+	^ Dictionary new
+		at: 'kind' put: aSystemChange kind asString;
+		at: 'class' put: aSystemChange className asString;
+		at: 'side' put: (aSystemChange side ifNil: [ nil ] ifNotNil: [ :each | each asString ]);
+		at: 'selector' put: (aSystemChange selector ifNil: [ nil ] ifNotNil: [ :each | each asString ]);
+		at: 'epoch' put: aSystemChange epoch;
+		yourself
+]
+
+{ #category : #'operations - export' }
+ToolSession >> export: args id: id [
+	"code.export { name } or { package } → { tonel, files } (ADR-021 D.1): the Tonel text of one class in the corpus's file form (tonelOfClass:) as files [{ path, tonel }] of one, or of every class of a package, sorted by name, and the package's extension methods on other classes as <Class>.extension.st (extensionFilesOfPackage:), tonel being the files' texts joined by a blank line; the user pastes it into corpus/ — the sources stay the truth (D2). notFound for an unknown class or package, badRequest without either, unavailable in an image built without sources (manytalk build --no-sources)."
+	| name package var class classes |
+	name := self stringArgument: 'name' of: args.
+	package := self stringArgument: 'package' of: args.
+	(name isNil and: [ package isNil ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.export needs a class name or a package string' ].
+	(ToolSession >> #export:id:) sourceCode isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this image was built without sources (manytalk build --no-sources): there is nothing to export' ].
+	name notNil ifTrue: [
+		class := self classNamed: name.
+		class isNil ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no class named ', name ].
+		^ self replyExport: id files: { self tonelFileOf: class } ].
+	classes := (Smalltalk allClasses select: [ :each | (self packageNameOf: each) = package ]) sorted: [ :a :b | a name asString <= b name asString ].
+	classes isEmpty ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no package named ', package ].
+	self replyExport: id files: (classes collect: [ :each | self tonelFileOf: each ]) asArray, (self extensionFilesOfPackage: package)
+]
+
+{ #category : #'operations - export' }
+ToolSession >> replyExport: id files: someFiles [
+	"{ tonel, files }: files [{ path, tonel }], tonel their texts joined by a blank line (each file's text ends with a line break)."
+	| out |
+	out := StringBuilder new.
+	someFiles doWithIndex: [ :file :index |
+		index > 1 ifTrue: [ out lf ].
+		out nextPutAll: (file at: 'tonel') ].
+	self reply: id result: (Dictionary new at: 'tonel' put: out contents; at: 'files' put: someFiles asArray; yourself)
+]
+
+{ #category : #'operations - export' }
+ToolSession >> tonelFileOf: aClass [
+	"{ path, tonel }: the class's file under corpus/ (<Package>/<Class>.class.st) and its text."
+	^ Dictionary new
+		at: 'path' put: (self packageNameOf: aClass), '/', aClass name asString, '.class.st';
+		at: 'tonel' put: (self tonelOfClass: aClass);
+		yourself
+]
+
+{ #category : #'operations - export' }
+ToolSession >> tonelOfClassNamed: aString [
+	"The Tonel text of the class aString names (crates/manytalk/tests/export.rs reads it back with the Rust Tonel reader)."
+	^ self tonelOfClass: (self classNamed: aString)
+]
+
+{ #category : #'operations - export' }
+ToolSession >> tonelOfClass: aClass [
+	"The Tonel text of aClass in the corpus's file form (ADR-004; mt-syntax's reader): the class comment in double quotes (quotes doubled), the header as definitionOf: renders it, then every method that is the class's own — a method filed under a *Package category is an extension of that package and belongs to its <Class>.extension.st, tonelOfExtensionsOf:inPackage: —, the class side first, each side sorted by selector, in tonelOfMethod:of:'s form. What the header cannot carry: #type (the instance format, which the corpus does not read) and the var markers of class-side declarations (no accessor of the declarations record in the corpus yet)."
+	| out |
+	out := StringBuilder new.
+	aClass comment ifNotNil: [ :comment |
+		comment isEmpty ifFalse: [ out nextPut: $"; nextPutAll: (self doubledQuotes: comment); nextPut: $"; lf ] ].
+	out nextPutAll: (self definitionOf: aClass); lf.
+	(self ownMethodsOf: aClass class) do: [ :method | out lf; nextPutAll: (self tonelOfMethod: method of: aClass class) ].
+	(self ownMethodsOf: aClass) do: [ :method | out lf; nextPutAll: (self tonelOfMethod: method of: aClass) ].
+	^ out contents
+]
+
+{ #category : #'operations - export' }
+ToolSession >> ownMethodsOf: aBehavior [
+	"aBehavior's own methods that are not extensions of another package (isExtensionCategory:), sorted by selector."
+	^ (aBehavior selectors sorted collect: [ :each | aBehavior compiledMethodAt: each ])
+		reject: [ :method | self isExtensionCategory: method category ]
+]
+
+{ #category : #'operations - export' }
+ToolSession >> isExtensionCategory: aCategoryOrNil [
+	"Whether a method category marks an extension method of another package: the Tonel convention *Package."
+	^ aCategoryOrNil notNil and: [ aCategoryOrNil asString notEmpty and: [ aCategoryOrNil asString first = $* ] ]
+]
+
+{ #category : #'operations - export' }
+ToolSession >> isExtensionCategory: aCategoryOrNil ofPackage: aPackageName [
+	"Whether a method category marks an extension method of aPackageName: *Package or *Package-protocol."
+	| text |
+	(self isExtensionCategory: aCategoryOrNil) ifFalse: [ ^ false ].
+	text := aCategoryOrNil asString.
+	^ text = ('*', aPackageName) or: [ text beginsWith: '*', aPackageName, '-' ]
+]
+
+{ #category : #'operations - export' }
+ToolSession >> extensionFilesOfPackage: aPackageName [
+	"The <Class>.extension.st files of aPackageName as [{ path, tonel }]: one for every class of another package with methods filed under *aPackageName, sorted by class name."
+	| files |
+	files := OrderedCollection new.
+	((Smalltalk allClasses reject: [ :each | (self packageNameOf: each) = aPackageName ]) sorted: [ :a :b | a name asString <= b name asString ])
+		do: [ :class | | text |
+			text := self tonelOfExtensionsOf: class inPackage: aPackageName.
+			text isNil ifFalse: [
+				files add: (Dictionary new
+					at: 'path' put: aPackageName, '/', class name asString, '.extension.st';
+					at: 'tonel' put: text;
+					yourself) ] ].
+	^ files asArray
+]
+
+{ #category : #'operations - export' }
+ToolSession >> tonelOfExtensionsOf: aClass inPackage: aPackageName [
+	"The Extension file text of aClass's methods of both sides filed under *aPackageName (the class side first, each side sorted by selector), or nil when it has none."
+	| methods out |
+	methods := (self extensionMethodsOf: aClass class forPackage: aPackageName), (self extensionMethodsOf: aClass forPackage: aPackageName).
+	methods isEmpty ifTrue: [ ^ nil ].
+	out := StringBuilder new.
+	out nextPutAll: 'Extension { #name : #'; nextPutAll: aClass name asString; nextPutAll: ' }'; lf.
+	methods do: [ :method | out lf; nextPutAll: (self tonelOfMethod: method of: method methodClass) ].
+	^ out contents
+]
+
+{ #category : #'operations - export' }
+ToolSession >> extensionMethodsOf: aBehavior forPackage: aPackageName [
+	"aBehavior's own methods filed under *aPackageName, sorted by selector."
+	^ (aBehavior selectors sorted collect: [ :each | aBehavior compiledMethodAt: each ])
+		select: [ :method | self isExtensionCategory: method category ofPackage: aPackageName ]
+]
+
+{ #category : #'operations - export' }
+ToolSession >> tonelOfMethod: aMethod of: aBehavior [
+	"One method in Tonel form — '{ #category : #protocol }', then 'Class >> pattern [' (or 'Class class >> pattern ['), the body and ']' —, the inverse of what the reader stores as the source (the pattern, the bracket as a space, the body; mt-syntax's tonel reader): the pattern is the source's first tokens (patternAndBodyOf:selector:), the body what follows, kept as it is when it starts on a new line, else put on an indented line of its own."
+	| split body out |
+	split := self patternAndBodyOf: aMethod sourceCode selector: aMethod selector.
+	body := split at: 2.
+	out := StringBuilder new.
+	out nextPutAll: '{ #category : '; nextPutAll: (self categoryLiteralOf: aMethod); nextPutAll: ' }'; lf.
+	out nextPutAll: aBehavior instanceSide name asString.
+	aBehavior isMeta ifTrue: [ out nextPutAll: ' class' ].
+	out nextPutAll: ' >> '; nextPutAll: (split at: 1); nextPutAll: ' ['; nextPutAll: body.
+	(body notEmpty and: [ body last = Character lf ]) ifFalse: [ out lf ].
+	out nextPut: $]; lf.
+	^ out contents
+]
+
+{ #category : #'operations - export' }
+ToolSession >> categoryLiteralOf: aMethod [
+	"The Symbol literal of a method's protocol as the Tonel category line prints it: #accessing, #'instance creation', #'as yet unclassified' for a method without one."
+	^ (aMethod category ifNil: [ #'as yet unclassified' ]) printString
+]
+
+{ #category : #'operations - export' }
+ToolSession >> patternAndBodyOf: aString selector: aSelector [
+	"{ pattern. body } of a method's source: the pattern is its first tokens — one for a unary selector, two for a binary one, two per argument for a keyword selector —, the body everything after them with the spaces and tabs before its first line break removed, or, when the body shares the pattern's line, on a fresh indented line."
+	| tokens size var index var end pattern var body |
+	tokens := aSelector numArgs = 0 ifTrue: [ 1 ] ifFalse: [ 2 * aSelector numArgs ].
+	size := aString size.
+	index := 1.
+	end := 0.
+	1 to: tokens do: [ :each |
+		[ index <= size and: [ (aString at: index) isSeparator ] ] whileTrue: [ index := index + 1 ].
+		[ index <= size and: [ (aString at: index) isSeparator not ] ] whileTrue: [ index := index + 1 ].
+		end := index ].
+	pattern := (aString copyFrom: 1 to: (end - 1 min: size)) trimmed.
+	[ index <= size and: [ (aString at: index) = Character space or: [ (aString at: index) = Character tab ] ] ] whileTrue: [ index := index + 1 ].
+	body := aString copyFrom: (index min: size + 1) to: size.
+	(body isEmpty or: [ body first = Character lf or: [ body first = Character cr ] ])
+		ifFalse: [ body := (String with: Character lf), (String with: Character tab), body ].
+	^ { pattern. body }
+]
+
+{ #category : #'operations - export' }
+ToolSession >> doubledQuotes: aString [
+	"aString with every double quote doubled, as a Tonel class comment writes it."
+	| out |
+	out := StringBuilder new.
+	aString do: [ :each |
+		each = $" ifTrue: [ out nextPut: $" ].
+		out nextPut: each ].
+	^ out contents
 ]

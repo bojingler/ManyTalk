@@ -45,6 +45,25 @@ JsonTest >> testParsesStringsWithEscapes [
 ]
 
 { #category : #tests }
+JsonTest >> testRoundTripsALongTextWithNonAsciiCharacters [
+	"Both passes run over the text's UTF-8 bytes (slice WS-E8.1: a class's Tonel export is tens of kilobytes with em dashes and section signs, and indexing a non-ASCII String decodes it from its start): a long text of multi-byte characters, quotes, backslashes and control characters renders to one JSON string whose bytes are the text's UTF-8 with the escapes, and parses back to the same text, inside an object as the protocol carries it."
+	| piece builder text rendered parsed |
+	piece := 'Tonel — §28.3 ·  "quoted" \ tab:	é 😀 line
+'.
+	builder := StringBuilder new.
+	1 to: 400 do: [ :each | builder nextPutAll: piece ].
+	text := builder contents.
+	self assert: text size equals: 400 * piece size.
+	rendered := Json render: (Dictionary new at: 'tonel' put: text; yourself).
+	self assert: (rendered beginsWith: '{"tonel":"Tonel — §28.3 ·  \"quoted\" \\ tab:\té 😀 line\n').
+	self deny: (rendered utf8Encoded includes: 9).
+	parsed := Json parse: rendered.
+	self assert: (parsed at: 'tonel') size equals: text size.
+	self assert: (parsed at: 'tonel') equals: text.
+	self assert: (Json parse: (Json render: piece)) equals: piece
+]
+
+{ #category : #tests }
 JsonTest >> testParsesArraysAndNesting [
 	| parsed |
 	parsed := Json parse: '[1, [2, 3], {"k": []}, "x"]'.

@@ -46,7 +46,7 @@ Commands:
   run [--image <image>] [<image>] run an image's entry point
   test [--image <image>] [--filter <text>]... [--coverage -o <file>] [--seed <n> | --seeds <a>..<b>]
                                   run the image's SUnit tests, one process per test and seed
-  serve [--image <image>] [--port <n>] [--assets-dir <dir>]
+  serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--open]
                                   serve the browser tools on 127.0.0.1 and print their URL
   pack                            build a parcel                              (from M10)
   version                         print the version and the image format, bytecode and runtime
@@ -228,6 +228,9 @@ Options:
   --assets-dir <dir>         serve the page, scripts and styles from the files of <dir> (the
                              repository's web/ while developing them) instead of the copies
                              embedded in the image; the image may then read that directory
+  --open                     launch the default browser on the printed URL (/usr/bin/open),
+                             after the serving line; off by default — the URL carries the
+                             session token (SECURITY.md), so opening it is opt-in
 ";
 
 /// The subcommands the CLI knows about, in the order they become available.
@@ -636,6 +639,7 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
             "--assets-dir" => {
                 serve.assets_dir = Some(PathBuf::from(value(args, &mut i, "--assets-dir")?));
             }
+            "--open" => serve.open = true,
             flag if is_help(flag) => return Ok(Command::Help(Some("serve".into()))),
             flag => {
                 if !parse_runtime_flag(args, &mut i, &mut serve.runtime)? {
@@ -1214,6 +1218,7 @@ mod tests {
                 image: Some(PathBuf::from("k.mtimage")),
                 port: 0,
                 assets_dir: Some(PathBuf::from("web")),
+                open: false,
                 runtime: RuntimeOptions::default(),
             })
         );
@@ -1238,6 +1243,11 @@ mod tests {
             Command::Help(Some("serve".into()))
         );
         assert!(SERVE_USAGE.contains("--assets-dir"));
+        // `--open` (ADR-021 G.4): parsed, off by default, in the help.
+        let open = parse(&args(&["serve", "--open"])).unwrap();
+        assert!(matches!(open, Command::Serve(ref s) if s.open));
+        assert!(!ServeArgs::default().open);
+        assert!(SERVE_USAGE.contains("--open"));
     }
 
     #[test]
