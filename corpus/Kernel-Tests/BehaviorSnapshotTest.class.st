@@ -45,12 +45,18 @@ BehaviorSnapshotTest class >> install: count methodsIn: aClass [
 BehaviorSnapshotTest class >> churn: count methodsOf: aClass times: rounds [
 	"The writer: rounds times, removes one of the count methods and installs it again, then
 	installs an extra method and removes it — every step a code modification of the method
-	dictionary published under the world stop (§28.3). Answers rounds."
+	dictionary published under the world stop (§28.3). The methods are compiled once, before the
+	rounds, and the same objects installed again: the race is between publications and snapshots,
+	not compilations, which the in-image compiler (slice WS-B6.3) makes the slow part of a
+	collector-stress run. Answers rounds."
+	| methods extra |
+	methods := (1 to: count) collect: [ :i | self method: i in: aClass ].
+	extra := Compiler compile: 'extra ^ #extra' in: aClass classified: #snapshot.
 	1 to: rounds do: [ :round | | index |
 		index := round \\ count + 1.
 		aClass removeSelector: ('m' , index printString) asSymbol.
-		aClass addSelector: ('m' , index printString) asSymbol withMethod: (self method: index in: aClass).
-		aClass addSelector: #extra withMethod: (Compiler compile: 'extra ^ #extra' in: aClass classified: #snapshot).
+		aClass addSelector: ('m' , index printString) asSymbol withMethod: (methods at: index).
+		aClass addSelector: #extra withMethod: extra.
 		aClass removeSelector: #extra ].
 	^ rounds
 ]

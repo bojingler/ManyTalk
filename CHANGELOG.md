@@ -176,9 +176,10 @@ once 0.1.0 is cut at milestone M7.
   `ClassDefinitionTest` (17), `BehaviorSnapshotTest` (2), `InspectorPrimitivesTest` (4), two in
   `BorrowTest`, `ObjectBranchesTest`'s second leg completed, `crates/manytalk/tests/object_id.rs`,
   the range index's five unit tests, `mt_boot::declared`'s two; the ten `PRIMITIVES.md` rows
-  completed from their placeholders. 1509 SUnit tests (1465 passing, 44 skipped) under each
-  executor — main 4ff745d's 1484 plus the 25 new tests and the one skip turned passing —; the
-  fault-injection build passes all 1509 under each executor.
+  completed from their placeholders. 1524 SUnit tests (1480 passing, 44 skipped) under each
+  executor — main 133e599's 1499 plus the 25 new tests and the one skip turned passing —; the
+  fault-injection build passes all 1524 under each executor; the whole-corpus fixpoint finds 0
+  differences.
 - Slice WS-E8.1 (2026-10-24), the browser's method editing (ADR-021 D.1, D.4, D.6, D.9): the
   `code.*` operations `code.save`, `code.removeMethod`, `code.export`, `code.subscribe` and
   `code.unsubscribe` with the `code.changed` event, built on M7.0's `compilerCompile` and the §28.3

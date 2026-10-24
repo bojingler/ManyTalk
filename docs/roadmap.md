@@ -1467,8 +1467,9 @@ through the primitive, 1.7 ms at the tables, where main took 101.6 s; `family_co
 back at 10 000 members); `methodDictionary` and `subclasses` read one published version (L.12), proved by a
 writer-against-readers test under both executors; `objectId`, `ownerOf:`, `collections` and
 `tagBudget` serve the inspector and the baseline, and the lease records name their region (D.7).
-1509 SUnit tests (1465 passing, 44 skipped) under each executor — main's 1484 plus the 25 new
-tests and the one skip turned passing —, all 1509 passing in the fault-injection build; `ClassDefinitionTest`, `BehaviorSnapshotTest` and `InspectorPrimitivesTest` over
+1524 SUnit tests (1480 passing, 44 skipped) under each executor — main's 1499 plus the 25 new
+tests and the one skip turned passing —, all 1524 passing in the fault-injection build; the
+whole-corpus fixpoint with 0 differences; `ClassDefinitionTest`, `BehaviorSnapshotTest` and `InspectorPrimitivesTest` over
 parallel seeds 1..100; `Kernel-Tests` under GC stress 17 in a debug build under both
 executors; the interleaving packages over reference seeds 1..100 unchanged; `family_costs --only
 scaling` with both ratified regression checks holding (10.35× and 7.97×) and its absolute times

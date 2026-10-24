@@ -4079,11 +4079,12 @@ run on the Rust path).
 ## Implementation notes of slice A11.1 (WS-A11, round 1, 2026-10-24)
 
 Slice WS-A11.1 (K "WS-A11"; C.3, C.8, E.4 (e), L.12, D.3, D.7, E.1, E.4 (h)) on main 86f2c41, with
-main 270a85f (slice C8.0), 66cce20 (slice D7.1), 6b60462 (slices H1.1 and B6.1), 6ab4dfa (slice
-E8.1 and the frame decoder's fix), 2f262c8 (slice B7.1), 9826a9f (slice B6.2) and 4ff745d (slice
-C8.1) merged before its final verification; B7.1's forms (F.1) reached the slice with the merge of
-2f262c8, and `classDefine` took up its generated method then (below), C8.1's `WriteOnce` with the
-merge of 4ff745d, and `classDefine` built the `once` facility then. What landed, and where:
+main 270a85f (slice C8.0), 66cce20 (slice D7.1), 6b60462 (slices H1.1 and B6.1), 6ab4dfa (slice E8.1
+and the frame decoder's fix), 2f262c8 (slice B7.1), 9826a9f (slice B6.2), 4ff745d (slice C8.1) and
+133e599 (slice B6.3) merged before its final verification; B7.1's forms (F.1) reached the slice with
+the merge of 2f262c8, and `classDefine` took up its generated method then (below), C8.1's
+`WriteOnce` with the merge of 4ff745d, and `classDefine` built the `once` facility then. What
+landed, and where:
 
 - **The registration fix (E.4 e), `mt-authority`.** `AuthorityTables` keeps a sorted index of each
   region's **valid range registrations** — `ranges: IdMap<BTreeMap<(identity hash of the target,
@@ -4349,8 +4350,8 @@ code:**
     9 s without them, measures the registrations and not the collector; an absolute bound fit for
     a release build fails there, which the first GC-stress run showed.
 
-**Verification** (on the tree merged with main 4ff745d — 86f2c41's base plus the slices C8.0,
-D7.1, H1.1, B6.1, E8.1, B7.1, B6.2 and C8.1 — with the `once` arm, the slice's own release
+**Verification** (on the tree merged with main 133e599 — 86f2c41's base plus the slices C8.0,
+D7.1, H1.1, B6.1, E8.1, B7.1, B6.2, C8.1 and B6.3 — with the `once` arm, the slice's own release
 binaries; the measurements on a quiet machine under the measuring lock, on the tree merged with
 9826a9f against main 9826a9f's own binaries and image, C8.1's merge and the `once` arm touching
 none of the measured paths). `scripts/check.sh` green (592 s on a machine shared with other slices'
@@ -4464,8 +4465,13 @@ green; `docs/coverage.md` current.
   `RuntimeDiagnostics ownerOf:`, whose record is `{ domain. pid. actor. referenceFree }` with the
   vocabulary of note 9; `diag.grants`' records carry `regionKind` and `regionId` at indices 8 and 9
   (`ToolSession >> leaseRecordNames` may name them).
-- *WS-B6.3 (the fixpoint):* a run-time class's generated method is the Rust compiler's, compiled from
-  the text the boot generates; the in-image back end recompiles it from its source like any method.
+- *WS-B6.3 (merged before this slice's last merge):* a run-time class's generated method is the
+  Rust compiler's, compiled inside `classDefine` from the text the boot generates (B7.1's,
+  character for character, as B6.3's notes ask), and its declarations record has the boot's shape,
+  so `classSideDeclarations` and the in-image back end read and recompile it like a corpus class's;
+  every other method of a run-time class reaches the image through `Compiler compile:in:classified:`
+  — the in-image `MethodCompiler` since B6.3 —, which `ClassDefinitionTest` now exercises for unbound
+  classes, new versions and class-side methods.
 - *WS-B6.2 (merged before this slice's last merge):* `compiledMethodAssemble`'s lowering
   (`live::assemble_method_into_image`) now resolves class variables through `LiveBindings`' compile
   scope like the other two run-time paths, so a method assembled for a class under definition, or
