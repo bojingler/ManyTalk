@@ -71,7 +71,9 @@ fn report_expression(package: Option<&str>) -> (String, String) {
 /// worker count.
 fn executor_description(runtime: &RuntimeOptions) -> String {
     match runtime.executor {
-        ExecutorMode::Parallel { workers } => format!("parallel executor ({} workers)", workers.max(1)),
+        ExecutorMode::Parallel { workers } => {
+            format!("parallel executor ({} workers)", workers.max(1))
+        }
         ExecutorMode::Reference => "reference executor".to_string(),
     }
 }

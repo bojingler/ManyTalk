@@ -1088,7 +1088,11 @@ pub fn class_variable_names(
 /// version 8): `Some` of the record — slot `class_object::CLASS_SIDE_DECLARATIONS` of the
 /// class's metaclass, an Array of `{ name. form }` pairs — or of `nil` for a metaclass without
 /// one; `None` when `class` is not an instance-side class object whose class is a metaclass.
-fn class_side_record(interp: &Interpreter, heap: &Heap, class: Oop) -> Result<Option<Oop>, VmError> {
+fn class_side_record(
+    interp: &Interpreter,
+    heap: &Heap,
+    class: Oop,
+) -> Result<Option<Oop>, VmError> {
     if !class.is_reference()
         || heap.tag(class) != Tag::RUNTIME
         || heap.len(class) < class_object::SLOT_COUNT
@@ -1101,9 +1105,8 @@ fn class_side_record(interp: &Interpreter, heap: &Heap, class: Oop) -> Result<Op
         return Ok(None);
     }
     let record = rt_slot(heap, metaclass, class_object::CLASS_SIDE_DECLARATIONS)?;
-    let is_record = record.is_reference()
-        && record != interp.nil
-        && heap.format(record) == Format::Pointers;
+    let is_record =
+        record.is_reference() && record != interp.nil && heap.format(record) == Format::Pointers;
     Ok(Some(if is_record { record } else { interp.nil }))
 }
 
