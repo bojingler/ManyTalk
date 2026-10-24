@@ -2,7 +2,7 @@
 //! "Values").
 
 use mt_authority::{AccessFault, read_slot_resolving, write_slot_resolving};
-use mt_bytecode::layout::method;
+use mt_bytecode::layout::{block, method};
 use mt_core::layout::{
     class_object, global_binding, method_dictionary, special_objects, well_known_classes,
 };
@@ -1611,4 +1611,335 @@ pub fn class_table_includes(
     };
     let answer = holds(class)? && holds(metaclass)?;
     ret(interp.boolean(answer))
+}
+
+// ----- compiled-code reflection and assembly (ADR-021 B.2; slice WS-B6.2) -------------------
+
+/// Whether `oop` is a `CompiledMethod` (`Some(true)`) or a `CompiledBlock` (`Some(false)`).
+fn compiled_code_kind(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<bool> {
+    if interp.is_instance_of_well_known(heap, oop, well_known_classes::COMPILED_METHOD) {
+        Some(true)
+    } else if interp.is_instance_of_well_known(heap, oop, well_known_classes::COMPILED_BLOCK) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// The bytes of a String argument read under the process's authority in its own mode
+/// (ADR-019 C.11), as `compilerCompile` reads its source.
+fn string_bytes(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    oop: Oop,
+) -> Result<Vec<u8>, AccessFault> {
+    for _ in 0..2 {
+        match mt_authority::read_bytes(
+            &mut InAttempt::access(&mut process.attempt),
+            &interp.authority,
+            &mut process.authority,
+            heap,
+            oop,
+        ) {
+            Ok(b) => return Ok(b.to_vec()),
+            Err(mt_authority::Denied::Retry) => continue,
+            Err(mt_authority::Denied::Fault(f)) => return Err(f),
+            Err(mt_authority::Denied::Wait(lease)) => return Err(AccessFault::Coordinate(lease)),
+            Err(mt_authority::Denied::Turn) => return Err(AccessFault::Turn),
+        }
+    }
+    Err(AccessFault::Ownership)
+}
+
+/// `MethodModel >> privateAssembleIn: aBehavior source: aStringOrNil category: aSymbolOrNil`
+/// (ADR-021 B.2, slice WS-B6.2): the receiver, a `MethodModel` value of `Kernel-Compiler`, read
+/// back into `mt_bytecode`'s model (`crate::compiled_code`) and handed to the host
+/// (`Host::assemble_method`, `mt_boot::assemble_method_into_image`), which re-verifies it with
+/// `mt_bytecode::verify_method` against the class's instance size — the verifier of record: the
+/// image never holds code the Rust verifier has not accepted — and lowers it through the boot's
+/// own `CodeLowerer` into a `CompiledMethod` of `aBehavior` (a class or metaclass object) with
+/// `aStringOrNil` as its SOURCE and `aSymbolOrNil` as its CATEGORY: the eleven header slots, the
+/// literal frame with Symbols interned under the symbol lock and the `BindingReference`s resolved
+/// to the image's `global_binding` objects by name, nested `BlockModel`s as `CompiledBlock`s with
+/// their `CaptureManifest`s. Nothing is installed (`Behavior >> addSelector:withMethod:` installs,
+/// §28.3). A model that does not verify, that names a binding bound nowhere ("undeclared
+/// variable"), that was compiled for another class, or that is not a value through and through
+/// signals `CompilationError` with the message; a receiver that is not a `MethodModel`, a scope
+/// that is neither a class nor a metaclass, a source that is neither a String nor `nil`, a
+/// category that is neither a Symbol nor `nil`, and a host without a compiler fail into the body.
+/// Reflective modification: the effect gate refuses it inside a transaction before it runs, and
+/// it fails if reached there.
+pub fn compiled_method_assemble(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let model = call.receiver(process);
+    let scope = call.arg(process, 0);
+    let source = call.arg(process, 1);
+    let category = call.arg(process, 2);
+    if process.txn.is_some() || !model.is_reference() {
+        return Ok(PrimResult::Fail);
+    }
+    let is_behavior = interp.is_class_object(heap, scope)
+        || interp.is_instance_of_well_known(heap, scope, well_known_classes::METACLASS);
+    if !is_behavior {
+        return Ok(PrimResult::Fail);
+    }
+    let source = if source == interp.nil {
+        None
+    } else if interp.is_instance_of_well_known(heap, source, well_known_classes::STRING) {
+        match string_bytes(interp, heap, process, source) {
+            Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+            Err(f) => return Ok(fault(interp, heap, process, call, f)),
+        }
+    } else {
+        return Ok(PrimResult::Fail);
+    };
+    let category = if category == interp.nil {
+        None
+    } else if interp.is_instance_of_well_known(heap, category, well_known_classes::SYMBOL) {
+        Some(String::from_utf8_lossy(heap.bytes(category)).into_owned())
+    } else {
+        return Ok(PrimResult::Fail);
+    };
+    let method = match crate::compiled_code::method_from_model(interp, heap, model) {
+        Ok(method) => method,
+        Err(message) => {
+            return interp.signal_from_primitive(heap, process, call, "CompilationError", &message);
+        }
+    };
+    let assembled = super::system::with_host(interp, heap, process, |host, heap, roots| {
+        host.assemble_method(
+            heap,
+            roots,
+            &method,
+            scope,
+            source.as_deref(),
+            category.as_deref(),
+        )
+    });
+    match assembled {
+        Ok(assembled) => ret(assembled),
+        Err(crate::traits::HostError::Compilation(message)) => {
+            interp.signal_from_primitive(heap, process, call, "CompilationError", &message)
+        }
+        Err(_) => Ok(PrimResult::Fail),
+    }
+}
+
+/// `CompiledMethod >> bytecodes`, `CompiledBlock >> bytecodes` (ADR-021 B.2): a fresh
+/// `ByteArray` copy of the code's bytecodes, for the fixpoint's comparison (B.4). Compiled code
+/// stays runtime-protected (§28.2); the copy is a value.
+pub fn method_bytecodes(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let code = call.receiver(process);
+    if compiled_code_kind(interp, heap, code).is_none() {
+        return Ok(PrimResult::Fail);
+    }
+    let bytes = crate::runtime::rt_bytes(heap, rt_slot(heap, code, method::BYTECODES)?)?.to_vec();
+    ret(interp.new_byte_value(heap, process, well_known_classes::BYTE_ARRAY, &bytes)?)
+}
+
+/// `CompiledMethod >> literals`, `CompiledBlock >> literals` (ADR-021 B.2): a fresh `Array` copy
+/// of the literal frame — immediates, values, the image's binding objects, nested
+/// `CompiledBlock`s, read-only literal Arrays — in literal order, for the fixpoint's comparison
+/// (B.4); no address is exposed (§31), and a binding object or a block is answered as the
+/// reference the frame holds, so that two frames compare it by identity.
+pub fn method_literals(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let code = call.receiver(process);
+    if compiled_code_kind(interp, heap, code).is_none() {
+        return Ok(PrimResult::Fail);
+    }
+    let count = heap.len(code).saturating_sub(method::LITERALS_START);
+    let rule = interp.fill_rule(process);
+    let result = interp.new_array(heap, process, count)?;
+    let mark = interp.scratch.len();
+    interp.scratch.push(result);
+    for i in 0..count {
+        let code = call.receiver(process);
+        let literal = rt_slot(heap, code, method::LITERALS_START + i)?;
+        let result = interp.scratch[mark];
+        if let Err(e) = interp.fill_slot(heap, rule, result, i, literal) {
+            interp.scratch.truncate(mark);
+            return Err(e);
+        }
+    }
+    let result = interp.scratch[mark];
+    interp.scratch.truncate(mark);
+    ret(result)
+}
+
+/// `CompiledMethod >> header`, `CompiledBlock >> header` (ADR-021 B.2): for a method
+/// `{ numArgs. numTemps. maxStack. primitiveName. category }` (the name Symbol of the primitive
+/// declaration or `nil`, the CATEGORY Symbol or `nil`); for a block `{ numArgs. numTemps.
+/// maxStack. homeDepth. hasNonLocalReturn }` — a block has no primitive and no category, and B.2
+/// asks for its `homeDepth` beside the manifest it already answers.
+pub fn method_header(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let code = call.receiver(process);
+    let Some(is_method) = compiled_code_kind(interp, heap, code) else {
+        return Ok(PrimResult::Fail);
+    };
+    // The Array first: its allocation may collect, and the primitive's name and the category
+    // are Symbols, heap objects a collection moves — so the fields are read from the receiver
+    // as it is after the allocation (filling allocates nothing).
+    let rule = interp.fill_rule(process);
+    let result = interp.new_array(heap, process, 5)?;
+    let code = call.receiver(process);
+    let mut fields = [
+        rt_slot(heap, code, method::NUM_ARGS)?,
+        rt_slot(heap, code, method::NUM_TEMPS)?,
+        rt_slot(heap, code, method::MAX_STACK)?,
+        interp.nil,
+        interp.nil,
+    ];
+    if is_method {
+        let declaration = rt_slot(heap, code, method::PRIMITIVE)?;
+        if !declaration.is_null() && declaration != interp.nil {
+            fields[3] = rt_slot(
+                heap,
+                declaration,
+                crate::placeholders::primitive_declaration::PLACEHOLDER_NAME,
+            )?;
+        }
+        fields[4] = rt_slot(heap, code, method::CATEGORY)?;
+    } else {
+        fields[3] = rt_slot(heap, code, block::HOME_DEPTH)?;
+        fields[4] = rt_slot(heap, code, block::CONTAINS_NLR)?;
+    }
+    for (i, field) in fields.iter().enumerate() {
+        interp.fill_slot(heap, rule, result, i, *field)?;
+    }
+    ret(result)
+}
+
+/// `CompiledMethod >> temps`, `CompiledBlock >> temps` (ADR-021 B.2): one fresh `{ name. kind }`
+/// Array per temporary slot, in slot order, the kind `#argument`, `#temporary` or `#binding` as
+/// the TEMPS slot holds it (ADR-005; B.2's `#cell` is the TEMPS slot's `#temporary`), the name a
+/// Symbol (a compiler-generated slot has a name such as `#'limit#1'`). The names are answered
+/// beside the kinds so that a comparison or a report can name the slot.
+pub fn method_temps(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let code = call.receiver(process);
+    if compiled_code_kind(interp, heap, code).is_none() {
+        return Ok(PrimResult::Fail);
+    }
+    let temps = rt_slot(heap, code, method::TEMPS)?;
+    let count = if temps.is_null() || temps == interp.nil {
+        0
+    } else {
+        heap.len(temps)
+    };
+    let rule = interp.fill_rule(process);
+    let result = interp.new_array(heap, process, count)?;
+    let mark = interp.scratch.len();
+    interp.scratch.push(result);
+    for i in 0..count {
+        let pair = match interp.new_array(heap, process, 2) {
+            Ok(pair) => pair,
+            Err(e) => {
+                interp.scratch.truncate(mark);
+                return Err(e);
+            }
+        };
+        let code = call.receiver(process);
+        let temps = rt_slot(heap, code, method::TEMPS)?;
+        let declaration = rt_slot(heap, temps, i)?;
+        let name = rt_slot(heap, declaration, 0)?;
+        let kind = rt_slot(heap, declaration, 1)?;
+        let result = interp.scratch[mark];
+        let filled = interp
+            .fill_slot(heap, rule, pair, 0, name)
+            .and_then(|()| interp.fill_slot(heap, rule, pair, 1, kind))
+            .and_then(|()| interp.fill_slot(heap, rule, result, i, pair));
+        if let Err(e) = filled {
+            interp.scratch.truncate(mark);
+            return Err(e);
+        }
+    }
+    let result = interp.scratch[mark];
+    interp.scratch.truncate(mark);
+    ret(result)
+}
+
+/// `CompiledMethod >> disassembly`, `CompiledBlock >> disassembly` (ADR-021 B.2): the Rust
+/// disassembler's text of the code read back from the heap (`crate::compiled_code`) —
+/// `mt_bytecode::disassemble_method` for a method, every nested block included, and
+/// `disassemble_code` (the instructions alone) for a block — as a fresh String, for the
+/// fixpoint's report (B.4). A numeric literal prints its value (the heap keeps no literal texts);
+/// no address (§31). Fails for code the conversion cannot read.
+pub fn method_disassemble(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let code = call.receiver(process);
+    let Some(is_method) = compiled_code_kind(interp, heap, code) else {
+        return Ok(PrimResult::Fail);
+    };
+    let text = if is_method {
+        match crate::compiled_code::method_from_heap(interp, heap, code) {
+            Ok(method) => mt_bytecode::disassemble_method(&method),
+            Err(_) => return Ok(PrimResult::Fail),
+        }
+    } else {
+        match crate::compiled_code::block_from_heap(interp, heap, code) {
+            Ok(block) => {
+                mt_bytecode::disassemble_code(&block.bytecodes, &block.literals, &block.temps)
+            }
+            Err(_) => return Ok(PrimResult::Fail),
+        }
+    };
+    ret(interp.new_string(heap, process, &text)?)
+}
+
+/// `PrimitiveModel class >> registeredEffectOf: aSymbol` (ADR-021 B.2; slice WS-B6.2): the
+/// effect category of §30.1 this binary's primitive table registers for the primitive named
+/// `aSymbol`, as its Symbol (`#pure`, `#immutableRead`, ...), or `nil` for a name no table
+/// registers — what `mt_compiler`'s `GlobalScope::primitive_effect` answers the Rust compiler, so
+/// that the in-image compiler records the registry's category over the pragma's (ADR-006 hook 9)
+/// and refuses a declaration that contradicts it, as the Rust compiler does. A placeholder row
+/// answers its registered effect like any other. Pure: the table is a constant of the binary.
+pub fn primitive_effect(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let name = call.arg(process, 0);
+    if !interp.is_instance_of_well_known(heap, name, well_known_classes::SYMBOL) {
+        return Ok(PrimResult::Fail);
+    }
+    let effect = {
+        let bytes = crate::runtime::rt_bytes(heap, name)?;
+        interp
+            .registry()
+            .lookup(bytes)
+            .map(|id| interp.registry().entry(id).effect.symbol())
+    };
+    match effect {
+        Some(symbol) => ret(interp.intern(heap, process, symbol.as_bytes())?),
+        None => ret(interp.nil),
+    }
 }

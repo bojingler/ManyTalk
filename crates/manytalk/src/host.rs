@@ -89,9 +89,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use mt_boot::{
-    ImageView, RuntimeClassSpec, RuntimeDeclaration, class_index_of, compile_doit_into_image,
-    compile_method_into_image, define_class, define_value_class, doit_warnings_in_image,
-    runtime_declaration, update_declared_bindings,
+    ImageView, RuntimeClassSpec, RuntimeDeclaration, assemble_method_into_image, class_index_of,
+    compile_doit_into_image, compile_method_into_image, define_class, define_value_class,
+    doit_warnings_in_image, runtime_declaration, update_declared_bindings,
 };
 use mt_bytecode::EffectCategory;
 use mt_core::{Branch, ClassIndex, Format, Oop, ServiceId};
@@ -503,6 +503,19 @@ impl Host for CliHost {
             true,
         )
         .map_err(|e| HostError::Compilation(e.to_string()))
+    }
+
+    fn assemble_method(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        method: &mt_bytecode::CompiledMethod,
+        class: Oop,
+        source: Option<&str>,
+        category: Option<&str>,
+    ) -> Result<Oop, HostError> {
+        assemble_method_into_image(heap, roots, &self.values, method, class, source, category)
+            .map_err(|e| HostError::Compilation(e.to_string()))
     }
 
     fn compile_warnings(

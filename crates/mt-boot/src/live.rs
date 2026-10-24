@@ -30,7 +30,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use mt_bytecode::EffectCategory;
+use mt_bytecode::{EffectCategory, VerifyError};
 use mt_compiler::boundaries::{
     BoundaryContext, BoundaryKind, BoundarySpec, BoundaryTable, ReceiverKind, doit_warnings,
 };
@@ -620,6 +620,20 @@ pub enum LiveError {
         /// One-based column.
         column: usize,
     },
+    /// A model handed to [`assemble_method_into_image`] failed the verifier of record (ADR-021
+    /// B.2, slice WS-B6.2).
+    Verifier(VerifyError),
+    /// A model handed to [`assemble_method_into_image`] names a global or class variable the
+    /// image binds nowhere (ADR-021 B.2: "undeclared").
+    Undeclared(String),
+    /// A model handed to [`assemble_method_into_image`] was compiled for another class than the
+    /// one it is assembled in.
+    WrongClass {
+        /// The class the model names (`Foo` or `Foo class`).
+        model: String,
+        /// The class or metaclass it is assembled in.
+        class: String,
+    },
     /// The image does not follow the boot layouts; the text names the expectation.
     Layout(String),
     /// Lowering into the heap failed.
@@ -655,6 +669,13 @@ impl fmt::Display for LiveError {
                 line,
                 column,
             } => write!(f, "{line}:{column}: {message}"),
+            LiveError::Verifier(error) => {
+                write!(f, "generated code failed verification: {error}")
+            }
+            LiveError::Undeclared(name) => write!(f, "undeclared variable {name}"),
+            LiveError::WrongClass { model, class } => {
+                write!(f, "the model is compiled for {model}, not {class}")
+            }
             LiveError::Layout(what) => write!(f, "unexpected image layout: {what}"),
             LiveError::Lower(e) => write!(f, "{e}"),
             LiveError::Declaration(e) => write!(f, "invalid value declaration: {e}"),
@@ -957,6 +978,75 @@ pub fn compile_method_into_image(
     let handle = {
         let mut code = CodeLowerer::new(&mut live, &mut bindings, classes, known);
         code.lower_method(&method, owner, keep_source.then_some(source), category)?
+    };
+    live.oop(handle).map_err(|e| LiveError::Lower(e.into()))
+}
+
+/// Lowers `method` — the in-image compiler's model of a method, as `mt_bytecode` represents it —
+/// into the image as a method of the class or metaclass object `class`, installing it nowhere:
+/// the `compiledMethodAssemble` primitive's host half (ADR-021 B.2, slice WS-B6.2), the third
+/// entry beside [`compile_doit_into_image`] and [`compile_method_into_image`] over the same
+/// [`CodeLowerer`], so a method assembled from a model has exactly the layout `manytalk build`
+/// gives one. Before anything is allocated the model is **re-verified with
+/// `mt_bytecode::verify_method`** against the class's instance size ([`LiveError::Verifier`]
+/// on a rejection: the image never holds code the Rust verifier has not accepted) and checked to
+/// name the class it is assembled in ([`LiveError::WrongClass`]); then the lowering resolves the
+/// model's `Global` and `ClassVariable` literals to the image's own binding objects — a name bound
+/// nowhere is [`LiveError::Undeclared`] — and interns its Symbols under the heap's symbol lock.
+/// `source` is kept in `SOURCE` (`None` stores `nil` and omits the blocks' source spans),
+/// `category` is interned into `CATEGORY` (`None` stores `nil`).
+pub fn assemble_method_into_image(
+    heap: &mut Heap,
+    roots: &mut dyn Roots,
+    values: &Values,
+    method: &mt_bytecode::CompiledMethod,
+    class: Oop,
+    source: Option<&str>,
+    category: Option<&str>,
+) -> Result<Oop, LiveError> {
+    let (context, classes, known_oops) = {
+        let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
+        let context = class_context(&view, class)?;
+        let classes = code_classes(&view)?;
+        let known = (
+            view.nil(),
+            view.special(special_objects::TRUE),
+            view.special(special_objects::FALSE),
+        );
+        (context, classes, known)
+    };
+    if method.class_name != context.method_class_name() {
+        return Err(LiveError::WrongClass {
+            model: method.class_name.clone(),
+            class: context.method_class_name(),
+        });
+    }
+    let options = mt_bytecode::VerifyOptions {
+        instance_variables: Some(context.instance_variables.len() as u16),
+    };
+    mt_bytecode::verify_method_with(method, options).map_err(LiveError::Verifier)?;
+    let mut live = LiveHeap::new(heap, roots, values).map_err(|e| LiveError::Lower(e.into()))?;
+    let known = WellKnownObjects {
+        nil: live.handle(known_oops.0),
+        true_object: live.handle(known_oops.1),
+        false_object: live.handle(known_oops.2),
+    };
+    let owner = live.handle(class);
+    // A class variable resolves along the class's chain by object first: the class may be under
+    // definition and unbound, or a new version sharing its name with the class it replaces
+    // (ADR-021 C.3, C.5; slice WS-A11.1).
+    let mut bindings = LiveBindings { scope: Some(owner) };
+    let lowered = {
+        let mut code = CodeLowerer::new(&mut live, &mut bindings, classes, known);
+        code.lower_method(method, owner, source, category)
+    };
+    let handle = match lowered {
+        Ok(handle) => handle,
+        Err(LowerError::UnknownGlobal { name, .. }) => return Err(LiveError::Undeclared(name)),
+        Err(LowerError::UnknownClassVariable { name, .. }) => {
+            return Err(LiveError::Undeclared(name));
+        }
+        Err(other) => return Err(LiveError::Lower(other)),
     };
     live.oop(handle).map_err(|e| LiveError::Lower(e.into()))
 }

@@ -136,6 +136,7 @@ pub mod actors;
 pub mod allocation;
 pub mod blocks;
 pub mod capture;
+mod compiled_code;
 pub mod defaults;
 pub mod exec;
 pub mod executor;

@@ -1,0 +1,106 @@
+"Recompiler, the per-package bootstrap fixpoint (ADR-021 B.4; D2; slice WS-B6.2): every method of
+Kernel-Objects recompiled in the image equals the method manytalk build installed — the report ends
+in `fixpoint: N methods, M blocks, 0 differences` with no other line —; a planted difference (an
+installed method compared with the model of another source: other bytecodes, another literal, a
+source that does not compile) is reported in B.4's form, `Class>>selector: <what>: image <x>,
+recompiled <y>` followed by both disassemblies and counted in the summary; the comparison helper
+answers nil for equal methods and the first difference in B.4's order otherwise; a package no class
+belongs to compares nothing. The whole-corpus fixpoint over parallelCollect: is slice WS-B6.3's
+(ADR-021 J.3)."
+Class {
+	#name : #RecompilerTest,
+	#superclass : #TestCase,
+	#category : 'Kernel-Compiler-Tests'
+}
+
+{ #category : #helpers }
+RecompilerTest >> linesOf: aString [
+	"The lines of aString, split at LF, empty ones kept, the final terminator dropped."
+	| lines var start |
+	lines := OrderedCollection new.
+	start := 1.
+	1 to: aString size do: [ :index |
+		(aString at: index) = Character lf ifTrue: [
+			lines add: (aString copyFrom: start to: index - 1).
+			start := index + 1 ] ].
+	start <= aString size ifTrue: [ lines add: (aString copyFrom: start to: aString size) ].
+	^ lines asArray
+]
+
+{ #category : #helpers }
+RecompilerTest >> plant: aSource for: aSelector [
+	"The report of the fixture's installed method compared with the model of aSource."
+	| recompiler |
+	recompiler := Recompiler forPackage: #'Kernel-Compiler-Tests'.
+	recompiler recompile: CodeGeneratorFixture >> aSelector in: CodeGeneratorFixture source: aSource.
+	^ recompiler
+]
+
+{ #category : #tests }
+RecompilerTest >> testKernelObjectsReachesTheFixpoint [
+	"Every method of Kernel-Objects (instance and class sides) recompiled in the image equals the
+	installed one: the report is its summary alone."
+	| report lines summary |
+	report := Recompiler fixpointReportFor: 'Kernel-Objects'.
+	lines := self linesOf: report.
+	self assert: lines size = 1 description: report.
+	summary := lines first.
+	self assert: (summary copyFrom: 1 to: 10) equals: 'fixpoint: '.
+	self assert: (summary copyFrom: summary size - 13 to: summary size) equals: ' 0 differences'.
+	self deny: (summary includesSubstring: 'fixpoint: 0 methods').
+	self assert: ((Recompiler classesOf: 'Kernel-Objects') includes: Object)
+]
+
+{ #category : #tests }
+RecompilerTest >> testAPlantedDifferenceIsReportedInB4Form [
+	"x ^ x installed, x ^ y recompiled: the bytecodes differ (receiver variable 0, then 1); the line
+	names the class, the selector and what differs, both disassemblies follow, the summary counts it."
+	| recompiler lines installed |
+	installed := CodeGeneratorFixture >> #x.
+	recompiler := self plant: 'x ^ y' for: #x.
+	self assert: recompiler methods equals: 1.
+	self assert: recompiler differences equals: 1.
+	lines := self linesOf: recompiler reportText.
+	self assert: lines first equals: 'CodeGeneratorFixture>>x: bytecodes: image #[0 0 64], recompiled #[0 1 64]'.
+	self assert: (lines at: 2) equals: 'method CodeGeneratorFixture>>x'.
+	self assert: (recompiler reportText includesSubstring: installed disassembly).
+	self assert: (recompiler reportText includesSubstring: (MethodCompiler modelFor: 'x ^ y' in: CodeGeneratorFixture) printString).
+	self assert: lines last equals: 'fixpoint: 1 methods, 0 blocks, 1 differences'
+]
+
+{ #category : #tests }
+RecompilerTest >> testPlantedLiteralsBlocksAndErrorsAreReported [
+	"A literal entry by entry, a temporary's name, a block, a source that does not compile."
+	| var lines |
+	lines := self linesOf: (self plant: 'cascade Transcript show: ''z''; cr; show: ''b''. ^ self' for: #cascade) reportText.
+	self assert: lines first equals: 'CodeGeneratorFixture>>cascade: literal 1: image ''a'', recompiled ''z'''.
+	lines := self linesOf: (self plant: 'counter | var m | m := 0. ^ [ m := m + 1 ]' for: #counter) reportText.
+	self assert: lines first equals: 'CodeGeneratorFixture>>counter: temp 0 name: image #n, recompiled #m'.
+	lines := self linesOf: (self plant: 'adder ^ [ :a :b | | sum | sum := a + b. sum ]' for: #adder) reportText.
+	self assert: (lines first indexOfSubstring: 'CodeGeneratorFixture>>adder: literal 0 block ') equals: 1.
+	lines := self linesOf: (self plant: 'x ^ ' for: #x) reportText.
+	self assert: lines first equals: 'CodeGeneratorFixture>>x: compile error: image compiled, recompiled 1:5: expression expected, found end of input'.
+	self assert: lines last equals: 'fixpoint: 1 methods, 0 blocks, 1 differences'
+]
+
+{ #category : #tests }
+RecompilerTest >> testTheComparisonOfOneMethod [
+	"Recompiler compare:with: answers nil for an equal model, else the first difference."
+	| installed |
+	installed := CodeGeneratorFixture >> #sign.
+	self assert: (Recompiler compare: installed with: (MethodCompiler modelFor: installed sourceCode in: CodeGeneratorFixture)) isNil.
+	self
+		assert: (Recompiler compare: installed with: (MethodCompiler modelFor: 'sign: a ^ 0' in: CodeGeneratorFixture))
+		equals: 'numArgs: image 0, recompiled 1'.
+	self
+		assert: (Recompiler compare: installed with: (MethodCompiler modelFor: 'sign | var a | a := 1. ^ a' in: CodeGeneratorFixture))
+		equals: 'numTemps: image 0, recompiled 1'
+]
+
+{ #category : #tests }
+RecompilerTest >> testAPackageNoClassBelongsToComparesNothing [
+	| report |
+	report := Recompiler fixpointReportFor: 'No-Such-Package'.
+	self assert: (self linesOf: report) equals: #('no class of the image belongs to the package No-Such-Package' 'fixpoint: 0 methods, 0 blocks, 0 differences').
+	self assert: (Recompiler classesOf: 'No-Such-Package') isEmpty
+]

@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1 and WS-A11.1 (2026-10-24) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2 and WS-A11.1 (2026-10-24) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1383,6 +1383,22 @@ passing alone); `manytalk inspect` showing 503 classes, 5064 methods and `packag
 loop within noise (medians 3268–3305 ms base against 3248–3279 ms slice over four passes of five
 runs, the slice slightly faster each time) (ADR-021 "Implementation notes of slice B7.1").
 
+Slice WS-B6.2 (2026-10-24), the in-image compiler's back end (ADR-021 B.1, B.2, B.4):
+`ScopeAnalyser`, `BindingRules`, `CodeGenerator` with `ManifestBuilder`, `BytecodeVerifier`,
+`BoundaryRules` and the façade `MethodCompiler` in `Kernel-Compiler`, mirroring `mt-compiler` and
+`mt-bytecode`'s verifier; the assembly primitive `compiledMethodAssemble` — a model re-verified by
+the Rust verifier and lowered through the boot's live lowering, installed nowhere — and five
+immutable reads of compiled code; the per-package fixpoint `Recompiler fixpointReportFor:` behind
+`manytalk verify --fixpoint --package P`, run by `scripts/check.sh` over `Kernel-Objects` with the
+debug binary. `Kernel-Objects`, `Kernel-Collections` and `System` reach the fixpoint with 0
+differences (642 methods and 125 blocks, 2.8 s in release), each package under the temporaries
+policy of its WS-B7.1 record; 52 of `mt-compiler`'s 57 golden cases, the Rust verifier's fixtures
+and the lint's boundary fixture agree in the image. 1452 SUnit tests (1404 passing, 48 skipped)
+under each executor — main's 1381 plus 71 in `Kernel-Compiler-Tests` —, the fault-injection build
+passing 1448 with its four skips (ADR-021's "Implementation notes of slice B6.2"). Next for the
+compiler: WS-B6.3, the whole-corpus fixpoint over `parallelCollect:`, the class-side forms'
+desugaring and the switch of `Compiler compile:in:classified:` to the in-image compiler.
+
 Slice WS-A11.1 (2026-10-24), the runtime's primitives for class definition, the registration fix
 and the diagnostics (ADR-021 C.3, C.8, E.4 e, L.12, D.3, D.7, E.1, E.4 h): `Behavior primDefine:`
 defines a class of any kind from an Array of header pairs, validated completely before effect —
@@ -1403,11 +1419,8 @@ through the primitive, 1.7 ms at the tables, where the base took 90.1 s; `family
 back at 10 000 members); `methodDictionary` and `subclasses` read one published version (L.12), proved by a
 writer-against-readers test under both executors; `objectId`, `ownerOf:`, `collections` and
 `tagBudget` serve the inspector and the baseline, and the lease records name their region (D.7).
-1405 SUnit tests (1358 passing, 47 skipped) under each executor — main's 1381 plus the 24 new
-tests and the one skip turned passing —, 1402 passing with B7.1's three `once` skips in the
-fault-injection build;
-`ClassDefinitionTest`, `BehaviorSnapshotTest` and `InspectorPrimitivesTest` over parallel seeds
-1..100; `Kernel-Tests` under GC stress 17 in a debug build under both
+⟦COUNTS⟧; `ClassDefinitionTest`, `BehaviorSnapshotTest` and `InspectorPrimitivesTest` over
+parallel seeds 1..100; `Kernel-Tests` under GC stress 17 in a debug build under both
 executors; the interleaving packages over reference seeds 1..100 unchanged; `family_costs --only
 scaling` within noise (ADR-021 "Implementation notes of slice A11.1"). Next: WS-C8.2 builds
 `PackageManager`'s class definition, the classifier and the new-version workflow on these

@@ -147,6 +147,21 @@ MethodModel >> blocks [
 	^ self class blocksIn: literals
 ]
 
+{ #category : #assembling }
+MethodModel >> privateAssembleIn: aBehavior source: aStringOrNil category: aSymbolOrNil [
+	"The CompiledMethod of aBehavior (a class or a metaclass) lowered from me by the runtime
+	(ADR-021 B.2, slice WS-B6.2): the eleven header slots and the literal frame — Symbols
+	interned, my BindingReferences resolved to the image's binding objects by name (a name bound
+	nowhere is CompilationError: undeclared), my BlockModels lowered to CompiledBlocks with their
+	CaptureManifests —, re-verified by the Rust verifier first (a rejection is CompilationError
+	with the verifier's message), with aStringOrNil as its SOURCE and aSymbolOrNil as its
+	CATEGORY; installed nowhere (Behavior >> addSelector:withMethod: installs, §28.3). I must name
+	the class I am assembled in. Code modification: refused inside a transaction before effect.
+	MethodCompiler compile:in:classified: is the façade."
+	<primitive: #compiledMethodAssemble>
+	^ CompilationError signal: 'cannot assemble ' , self reference , ' in ' , aBehavior printString
+]
+
 { #category : #printing }
 MethodModel >> printOn: aStream [
 	"The disassembly of the method and its blocks (mt_bytecode::disassemble_method)."

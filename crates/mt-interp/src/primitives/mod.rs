@@ -611,20 +611,30 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         blocks::safe_callable_capture_names,
     ),
-    // ADR-021 B.2's compiled-code rows, declared by slice M7.0 as always-failing placeholders
-    // (the Smalltalk fallback runs) and built by WS-B6.2 over `mt-boot`'s lowering: the
-    // assembly of a `MethodModel` into a verified `CompiledMethod`, and the immutable reads the
-    // fixpoint's comparison needs (B.4).
+    // ADR-021 B.2's compiled-code rows, declared by slice M7.0 as always-failing placeholders and
+    // built by slice WS-B6.2 over `mt-boot`'s lowering (`crate::compiled_code`): the assembly of
+    // a `MethodModel` into a verified `CompiledMethod` through the host, the immutable reads the
+    // fixpoint's comparison needs (B.4), and the registry's effect category of a primitive name,
+    // which the in-image compiler records as the Rust compiler does (ADR-006 hook 9).
     entry(
         "compiledMethodAssemble",
         E::ReflectiveModification,
-        not_implemented,
+        objects::compiled_method_assemble,
     ),
-    entry("methodBytecodes", E::ImmutableRead, not_implemented),
-    entry("methodLiterals", E::ImmutableRead, not_implemented),
-    entry("methodHeader", E::ImmutableRead, not_implemented),
-    entry("methodTemps", E::ImmutableRead, not_implemented),
-    entry("methodDisassemble", E::ImmutableRead, not_implemented),
+    entry(
+        "methodBytecodes",
+        E::ImmutableRead,
+        objects::method_bytecodes,
+    ),
+    entry("methodLiterals", E::ImmutableRead, objects::method_literals),
+    entry("methodHeader", E::ImmutableRead, objects::method_header),
+    entry("methodTemps", E::ImmutableRead, objects::method_temps),
+    entry(
+        "methodDisassemble",
+        E::ImmutableRead,
+        objects::method_disassemble,
+    ),
+    entry("primitiveEffect", E::Pure, objects::primitive_effect),
     // Exceptions and unwinding
     entry("handlerMarker", E::Pure, not_implemented),
     entry("unwindMarker", E::Pure, not_implemented),
@@ -1188,9 +1198,11 @@ mod tests {
         // `numberCompare`, the total numeric order of the Foundation's §1.8.4,
         // `allocationDomainDefaultLease` of ADR-018 A9.4 and `compilerWarnings` of slice A13;
         // slice M7.0 added ADR-021's seventeen rows: `compilerCompile` built, and the sixteen
-        // placeholders of B.2, C.3, D.3, E.1 and E.4 (h) that WS-B6 and WS-A11 build), the
-        // twelve `Web-*` host primitives and the twelve concurrency primitives of M2 slice 1.
-        assert_eq!(PRIMITIVES.len(), 132 + 17 + 12 + 12);
+        // placeholders of B.2, C.3, D.3, E.1 and E.4 (h) that WS-B6 and WS-A11 build; slice
+        // WS-B6.2 built B.2's six and added `primitiveEffect`, the registry's effect category of
+        // a primitive name for the in-image compiler), the twelve `Web-*` host primitives and
+        // the twelve concurrency primitives of M2 slice 1.
+        assert_eq!(PRIMITIVES.len(), 132 + 18 + 12 + 12);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());
@@ -1203,11 +1215,24 @@ mod tests {
         assert!(registry.is_implemented("checkpointReach"));
         assert!(!registry.is_implemented("handlerMarker"));
         assert!(!registry.is_implemented("nope"));
-        // ADR-021's rows: slice M7.0's `compilerCompile`, slice WS-A11.1's ten system rows
-        // (C.3, D.3, E.1, E.4 h) built, and the placeholders of B.2 registered so that a method
-        // declaring one compiles and falls through until WS-B6.2 builds them.
+        // ADR-021's rows, every one built: slice M7.0's `compilerCompile`, slice WS-B6.2's six of
+        // B.2 and `primitiveEffect`, slice WS-A11.1's ten system rows (C.3, D.3, E.1, E.4 h).
+        assert!(registry.is_implemented("compilerCompile"));
         for built in [
-            "compilerCompile",
+            "compiledMethodAssemble",
+            "methodBytecodes",
+            "methodLiterals",
+            "methodHeader",
+            "methodTemps",
+            "methodDisassemble",
+            "primitiveEffect",
+        ] {
+            assert!(
+                registry.is_implemented(built),
+                "{built} is built by WS-B6.2"
+            );
+        }
+        for built in [
             "globalBinding",
             "globalRemove",
             "classDefine",
@@ -1222,23 +1247,6 @@ mod tests {
             assert!(
                 registry.is_implemented(built),
                 "{built} is built (slice A11.1)"
-            );
-        }
-        for placeholder in [
-            "compiledMethodAssemble",
-            "methodBytecodes",
-            "methodLiterals",
-            "methodHeader",
-            "methodTemps",
-            "methodDisassemble",
-        ] {
-            assert!(
-                registry.lookup(placeholder.as_bytes()).is_some(),
-                "{placeholder} is not registered"
-            );
-            assert!(
-                !registry.is_implemented(placeholder),
-                "{placeholder} is a placeholder until its stream builds it"
             );
         }
         assert_eq!(registry.table().len(), PRIMITIVES.len());
