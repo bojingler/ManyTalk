@@ -130,8 +130,16 @@ MethodCompilerTest >> testTheAssemblyRefusesWhatItCannotInstall [
 
 { #category : #tests }
 MethodCompilerTest >> testCompileIsRefusedInsideATransaction [
+	"Before effect and before compiling, as the Rust path's effect gate refuses: a source that does
+	not compile is refused as one that does."
 	self
 		should: [ Transaction atomic: [ MethodCompiler compile: 'fine ^ 1' in: Object ] ]
+		raise: TransactionEffectError.
+	self
+		should: [ Transaction atomic: [ MethodCompiler compile: 'broken ^ ' in: Object ] ]
+		raise: TransactionEffectError.
+	self
+		should: [ Transaction atomic: [ Compiler compile: 'broken ^ ' in: Object classified: nil ] ]
 		raise: TransactionEffectError.
 	self
 		should: [ Transaction atomic: [ (MethodCompiler modelFor: 'fine ^ 1' in: Object) privateAssembleIn: Object source: nil category: nil ] ]

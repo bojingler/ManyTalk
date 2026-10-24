@@ -64,8 +64,11 @@ MethodCompiler class >> compile: aString in: aBehavior classified: aSymbolOrNil 
 	category, installed nowhere. Syntax, scope and policy errors signal CompilationError with the
 	compiler's line:column: message, a source that is not a String or a scope that is not a class
 	or a metaclass CompilationError as Compiler's primitive fallback words it; code modification,
-	refused inside a transaction."
+	refused before effect inside a transaction — before compiling, as the Rust path's effect gate
+	refuses even a source that does not compile."
 	| model |
+	Transaction isActive ifTrue: [
+		^ TransactionEffectError signal: '#compile:in:classified: (MethodCompiler, primitive compiledMethodAssemble) inside a transaction: code modification, refused before effect (§28.3; ADR-019 H.1)' ].
 	(aString isString and: [ aString isSymbol not and: [ aBehavior isKindOf: Behavior ] ])
 		ifFalse: [ ^ CompilationError signal: 'cannot compile: ' , aString printString ].
 	model := [ self modelFor: aString in: aBehavior ] on: CompileError do: [ :error |
