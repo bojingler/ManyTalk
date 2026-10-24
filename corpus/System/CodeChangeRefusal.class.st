@@ -19,7 +19,7 @@ image as it was). tag names why, one of CodeChangeRefusal tags — D.1's error t
 - #notFound: no such class, method or package.
 
 D.1's shapes read off me: compileFailed { line, column, text } parses text, stale { epoch },
-refused { reason, properties } (ToolSession >> replyRefusal:id:). PackageManager apply: signals me
+refused { reason, properties } (ToolSession >> reply:refusal:). PackageManager apply: signals me
 as CodeChangeRefused in the requester's process; apply:ifRefused: hands me to the block.
 isRefusal answers true. I am a value of Symbols, a String, an Integer and a read-only Array of
 Symbols or nil, so I cross out of the manager's turn as the request's reply (reference-free,
