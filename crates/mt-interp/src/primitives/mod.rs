@@ -1191,9 +1191,11 @@ mod tests {
         // slice M7.0 added ADR-021's seventeen rows: `compilerCompile` built, and the sixteen
         // placeholders of B.2, C.3, D.3, E.1 and E.4 (h) that WS-B6 and WS-A11 build; slice
         // WS-B6.2 built B.2's six and added `primitiveEffect`, the registry's effect category of
-        // a primitive name for the in-image compiler), the twelve `Web-*` host primitives and
-        // the twelve concurrency primitives of M2 slice 1.
-        assert_eq!(PRIMITIVES.len(), 132 + 18 + 12 + 12);
+        // a primitive name for the in-image compiler; slice WS-B6.3 added
+        // `classSideDeclarations`, the class side's declarations record read back for the
+        // in-image compiler's forms, ADR-021 F.1), the twelve `Web-*` host primitives and the
+        // twelve concurrency primitives of M2 slice 1.
+        assert_eq!(PRIMITIVES.len(), 132 + 19 + 12 + 12);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());
