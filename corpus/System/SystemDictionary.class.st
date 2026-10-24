@@ -11,10 +11,18 @@ system state is therefore a var class variable or lives behind a service, never 
 bindingAt: answers the binding object of a global — what a compiled method's literal frame holds
 (ADR-021 B.2) — and primRemoveKey: removes a name's entry under at:put:'s publication protocol with
 the epoch advanced, leaving the binding object its value for the code that holds it (§28.6.6;
-ADR-021 C.3, slice WS-A11.1; the public removeKey: with its announcement is WS-C8.2's)."
+ADR-021 C.3, slice WS-A11.1; the public removeKey: with its announcement is WS-C8.2's).
+
+Since slice WS-B7.1 (ADR-021 C.1) I also carry the package records: Packages is a read-only
+Array of Package values, one per manifest of the corpus in load order, bound by the image builder
+before the boot phase and sealed by bootstrapSeal like every other constant; packages answers it,
+packageNamed: finds one. The boot phase (bootstrapClasses) runs each class's generated
+initializeDeclaredBindings — the facilities of its class-side bindings declared local, dynamic or
+once (ADR-021 F.1) — before its class-side initialize."
 Class {
 	#name : #SystemDictionary,
 	#superclass : #IdentityObject,
+	#classVars : [ 'Packages' ],
 	#category : 'System'
 }
 
@@ -68,6 +76,27 @@ SystemDictionary >> classNamed: aSymbol [
 	value := self at: aSymbol ifAbsent: [ nil ].
 	(value notNil and: [ value isClass ]) ifTrue: [ ^ value ].
 	^ Object allSubclasses detect: [ :each | each name == aSymbol ] ifNone: [ nil ]
+]
+
+{ #category : #'accessing packages' }
+SystemDictionary >> packages [
+	"The packages the image was built from (ADR-021 C.1): a read-only Array of Package values, one
+	per manifest in load order — a package follows what it requires —, bound by the image builder
+	before the boot phase and sealed with every other class-side constant (ADR-014 §1). The packages
+	defined at run time are PackageManager's registry (ADR-021 C.6), not mine."
+	^ Packages
+]
+
+{ #category : #'accessing packages' }
+SystemDictionary >> packageNamed: aSymbol [
+	"The Package record named aSymbol; KeyNotFound when the image has none."
+	^ self packageNamed: aSymbol ifAbsent: [ KeyNotFound signalFor: aSymbol ]
+]
+
+{ #category : #'accessing packages' }
+SystemDictionary >> packageNamed: aSymbol ifAbsent: aBlock [
+	"The Package record named aSymbol, or the value of aBlock when the image has none."
+	^ Packages detect: [ :each | each name == aSymbol ] ifNone: aBlock
 ]
 
 { #category : #'accessing classes' }
@@ -124,11 +153,23 @@ SystemDictionary >> bootstrapGlobals [
 
 { #category : #bootstrap }
 SystemDictionary >> bootstrapClasses [
-	"Run the class-side initialize of every class that defines one, superclasses first: the
-	place for class-side constants and caches, which thereby live in shared storage."
-	(Object class includesSelector: #initialize) ifTrue: [ Object initialize ].
-	Object allSubclasses do: [ :class |
-		(class class includesSelector: #initialize) ifTrue: [ class initialize ] ]
+	"Run, for every class, superclasses first, its generated initializeDeclaredBindings — the
+	facilities of the class-side bindings declared local, dynamic or once (ADR-021 F.1) — and then
+	the class-side initialize when it defines one: the place for class-side constants and caches,
+	which thereby live in shared storage."
+	self bootstrapClass: Object.
+	Object allSubclasses do: [ :class | self bootstrapClass: class ]
+]
+
+{ #category : #bootstrap }
+SystemDictionary >> bootstrapClass: aClass [
+	"The boot phase's initialisation of one class side: the generated initializeDeclaredBindings
+	first (ADR-021 F.1: the boot and classDefine generate it for every class with a local, dynamic
+	or once binding of its own to bind, a class-side instance variable's facility per class of the
+	hierarchy), then the hand-written class-side initialize (ADR-014 §1), each only when the class's
+	own metaclass defines it."
+	(aClass class includesSelector: #initializeDeclaredBindings) ifTrue: [ aClass initializeDeclaredBindings ].
+	(aClass class includesSelector: #initialize) ifTrue: [ aClass initialize ]
 ]
 
 { #category : #bootstrap }
@@ -155,7 +196,8 @@ SystemDictionary >> privateSealGlobals [
 SystemDictionary >> bootstrapCheck [
 	"Invariants a saved image must satisfy."
 	(self at: #Smalltalk) == self ifFalse: [ self error: 'Smalltalk is not bound to the system dictionary' ].
-	((self at: #Transcript) respondsTo: #show:) ifFalse: [ self error: 'Transcript cannot show:' ]
+	((self at: #Transcript) respondsTo: #show:) ifFalse: [ self error: 'Transcript cannot show:' ].
+	Packages isNil ifTrue: [ self error: 'the package records are not bound (ADR-021 C.1)' ]
 ]
 
 { #category : #accessing }

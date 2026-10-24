@@ -116,7 +116,15 @@ read x, are held while the pair moves and re-execute before they could see x + y
 families of four members checking the sum against two writers, unscripted, for the soak).
 Slice M7.0 adds CompilerTest: Compiler compile:in:classified: (ADR-021 B.1) answers a method
 installed nowhere, compiles class-side methods in the metaclass's scope, signals
-CompilationError and is refused inside a transaction. Slice WS-A11.1 adds ClassDefinitionTest
+CompilationError and is refused inside a transaction. Slice WS-B7.1 adds to ClassSideStateTest
+the legs of the class-side forms of §4.9.1 (ADR-021 F.1) over the fixtures ClassSideFormsFixture
+and ClassSideFormsFixtureChild — a local class variable per process, its store tentative inside a
+transaction, a dynamic class variable's extent and refused store, a local class-side instance
+variable per class of the hierarchy, the generated initializeDeclaredBindings running before
+initialize, reflection respecting the forms; the once legs skip until WS-C8.1's WriteOnce — and
+PackageTest: Smalltalk packages, the read-only Array of Package values the image was built from
+(ADR-021 C.1).
+Slice WS-A11.1 adds ClassDefinitionTest
 (ADR-021 C.3, C.5, C.8: Behavior primDefine: for an identity, a value and an abstract value
 class, the class-side initialize storing into unsealed bindings, privateSealDefined, primBind
 last, the refusals before effect — Object and a privileged-domain superclass, a bound name, inside a

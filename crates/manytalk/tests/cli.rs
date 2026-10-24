@@ -257,7 +257,7 @@ fn a_build_whose_boot_phase_leaves_a_shared_region_writes_no_image() {
     std::fs::write(
         edited.join("Kernel-Tests/SharedRegionAtBoot.class.st"),
         "\"A boot phase that creates a shared region of ordinary objects (ADR-019 J.8).\"\n\
-         Class {\n\t#name : #SharedRegionAtBoot,\n\t#superclass : #Object,\n\
+         Class {\n\t#name : #SharedRegionAtBoot,\n\t#superclass : #IdentityObject,\n\
          \t#classVars : [ 'Region' ],\n\t#category : 'Kernel-Tests'\n}\n\n\
          { #category : #'class initialization' }\n\
          SharedRegionAtBoot class >> initialize [\n\tRegion := SharedRegion create\n]\n",

@@ -225,9 +225,13 @@ fn convert_marks_class_side_variables_assigned_outside_initialize() {
         "{inspected}"
     );
     assert!(
-        inspected.contains("var class-side:   2 (Registry.Count Registry.cache)"),
+        inspected.contains("var class-side:     2 (Registry.Count Registry.cache)"),
         "{inspected}"
     );
+    // ADR-021 F.1: one line per form, the rule after the name when there is one.
+    assert!(inspected.contains("local class-side:   0"), "{inspected}");
+    assert!(inspected.contains("dynamic class-side: 0"), "{inspected}");
+    assert!(inspected.contains("once class-side:    0"), "{inspected}");
     let noted = stdout(&manytalk(&["convert", root]));
     assert!(
         noted.contains("declare #classVariables : #classic"),

@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use mt_bytecode::EffectCategory;
 use mt_compiler::{
-    ClassContext, ClassVariable, CompileOptions, GlobalNames, TemporariesPolicy,
+    ClassContext, ClassSideForm, ClassVariable, CompileOptions, GlobalNames, TemporariesPolicy,
     compile_doit_source_with, compile_method_source_with, disassemble_method,
 };
 
@@ -29,6 +29,10 @@ struct Case {
     side: Side,
     source: &'static str,
     policy: TemporariesPolicy,
+    /// Whether the context declares the class-side forms of ADR-021 F.1 (`LocalCache`,
+    /// `DynamicCurrent`, `OnceDefault`, `localTally`); a standard-form case compiles against the
+    /// same names as constants holding the facilities.
+    forms: bool,
 }
 
 const fn case(name: &'static str, source: &'static str) -> Case {
@@ -37,6 +41,7 @@ const fn case(name: &'static str, source: &'static str) -> Case {
         side: Side::Instance,
         source,
         policy: TemporariesPolicy::Classic,
+        forms: true,
     }
 }
 
@@ -46,6 +51,7 @@ const fn class_side(name: &'static str, source: &'static str) -> Case {
         side: Side::Class,
         source,
         policy: TemporariesPolicy::Classic,
+        forms: true,
     }
 }
 
@@ -55,6 +61,7 @@ const fn doit(name: &'static str, source: &'static str) -> Case {
         side: Side::DoIt,
         source,
         policy: TemporariesPolicy::Classic,
+        forms: true,
     }
 }
 
@@ -65,6 +72,7 @@ const fn immutable(name: &'static str, source: &'static str) -> Case {
         side: Side::Instance,
         source,
         policy: TemporariesPolicy::Immutable,
+        forms: true,
     }
 }
 
@@ -75,6 +83,30 @@ const fn immutable_doit(name: &'static str, source: &'static str) -> Case {
         side: Side::DoIt,
         source,
         policy: TemporariesPolicy::Immutable,
+        forms: true,
+    }
+}
+
+/// The standard form of a class-side forms case (ADR-021 F.1): the names are constants holding
+/// the facilities, so `value` and `value:` are written out.
+const fn standard_form(name: &'static str, source: &'static str) -> Case {
+    Case {
+        name,
+        side: Side::Instance,
+        source,
+        policy: TemporariesPolicy::Immutable,
+        forms: false,
+    }
+}
+
+/// The standard form of a class-side forms case on the class side.
+const fn class_side_standard_form(name: &'static str, source: &'static str) -> Case {
+    Case {
+        name,
+        side: Side::Class,
+        source,
+        policy: TemporariesPolicy::Classic,
+        forms: false,
     }
 }
 
@@ -246,30 +278,103 @@ const CASES: &[Case] = &[
         "ADR-012 doit with a binding and a cell",
         "| a var b | a := 3. b := a. b := b + 1. b",
     ),
+    // ADR-021 F.1: the class-side forms. `LocalCache` is declared `local`, `DynamicCurrent`
+    // `dynamic`, `OnceDefault` `once`, the class-side instance variable `localTally` `local`;
+    // each shortcut case is followed by its standard form, which compiles to the same code.
+    immutable(
+        "ADR-021 F.1 local class variable read and store (shortcut)",
+        "fillAt: k put: v LocalCache at: k put: v. LocalCache := Dictionary new. ^ LocalCache",
+    ),
+    standard_form(
+        "ADR-021 F.1 local class variable read and store (standard form)",
+        "fillAt: k put: v LocalCache value at: k put: v. LocalCache value: Dictionary new. ^ LocalCache value",
+    ),
+    immutable(
+        "ADR-021 F.1 dynamic class variable read (shortcut)",
+        "current ^ DynamicCurrent ifNil: [ 0 ]",
+    ),
+    standard_form(
+        "ADR-021 F.1 dynamic class variable read (standard form)",
+        "current ^ DynamicCurrent value ifNil: [ 0 ]",
+    ),
+    immutable(
+        "ADR-021 F.1 once class variable read and store in value position (shortcut)",
+        "default ^ OnceDefault ifNil: [ OnceDefault := self ]",
+    ),
+    standard_form(
+        "ADR-021 F.1 once class variable read and store in value position (standard form)",
+        "default ^ OnceDefault value ifNil: [ OnceDefault value: self ]",
+    ),
+    class_side(
+        "ADR-021 F.1 local class-side instance variable (shortcut)",
+        "bump localTally := (localTally ifNil: [ 0 ]) + 1. ^ localTally",
+    ),
+    class_side_standard_form(
+        "ADR-021 F.1 local class-side instance variable (standard form)",
+        "bump localTally value: (localTally value ifNil: [ 0 ]) + 1. ^ localTally value",
+    ),
+    class_side(
+        "ADR-021 F.1 initializeDeclaredBindings binds the facilities themselves",
+        "initializeDeclaredBindings LocalCache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable. DynamicCurrent := DynamicBinding default: nil. OnceDefault := WriteOnce rule: [ self new ] asSafeCallable. localTally := ProcessLocal default: nil",
+    ),
 ];
 
-fn class_context(side: Side) -> ClassContext {
+fn class_context(side: Side, forms: bool) -> ClassContext {
+    let form = |declared: ClassSideForm| {
+        if forms {
+            declared
+        } else {
+            ClassSideForm::Constant
+        }
+    };
     let mut class = match side {
         Side::Instance | Side::DoIt => {
             ClassContext::new("Point", &["x", "y"], &["Registry"], false)
         }
-        Side::Class => ClassContext::new("Point", &["instanceCount"], &["Registry"], true),
+        Side::Class => {
+            let mut class = ClassContext::new(
+                "Point",
+                &["instanceCount", "localTally"],
+                &["Registry"],
+                true,
+            );
+            class
+                .slot_forms
+                .insert("localTally".into(), form(ClassSideForm::Local));
+            class
+        }
     };
     class.class_variables.push(ClassVariable {
         name: "Default".into(),
         declaring_class: "ValueObject".into(),
+        form: ClassSideForm::Constant,
     });
+    for (name, declared) in [
+        ("LocalCache", ClassSideForm::Local),
+        ("DynamicCurrent", ClassSideForm::Dynamic),
+        ("OnceDefault", ClassSideForm::Once),
+    ] {
+        class.class_variables.push(ClassVariable {
+            name: name.into(),
+            declaring_class: "Point".into(),
+            form: form(declared),
+        });
+    }
     class
 }
 
 fn globals() -> GlobalNames {
     let mut globals = GlobalNames::new([
         "Array",
+        "Dictionary",
+        "DynamicBinding",
         "Point",
+        "ProcessLocal",
         "Transcript",
         "Smalltalk",
         "Object",
         "OrderedCollection",
+        "WriteOnce",
     ]);
     globals.declare_primitive("basicAt", EffectCategory::ManagedReadWrite);
     globals
@@ -279,7 +384,7 @@ fn render() -> String {
     let globals = globals();
     let mut out = String::new();
     for case in CASES {
-        let class = class_context(case.side);
+        let class = class_context(case.side, case.forms);
         let options = CompileOptions::with_temporaries(case.policy);
         let compiled = match case.side {
             Side::DoIt => compile_doit_source_with(case.source, &class, &globals, options),

@@ -436,6 +436,15 @@ impl ImageBuilder for HeapImageBuilder {
         Ok(self.push(oop))
     }
 
+    fn allocate_value(&mut self, class: ClassIndex, len: usize) -> Result<Handle, HeapBuildError> {
+        let oop = self.alloc(
+            AllocRequest::pointers(class, len)
+                .in_branch(Branch::Value)
+                .in_class(AllocationClass::Application),
+        )?;
+        Ok(self.push(oop))
+    }
+
     fn set_slot(
         &mut self,
         object: Handle,

@@ -1,14 +1,15 @@
 //! Tonel package directories for the source-level commands (`convert`, `lint`, `inspect
 //! <corpus-dir>`): which directories are packages, the per-file mapping of method edits to file
 //! offsets, and the corpus report with each package's temporaries policy (ADR-012 §6) and
-//! class-variables policy (ADR-014 §6).
+//! class-variables policy (ADR-014 §6) and the class-side variables declared with a form —
+//! `var` (ADR-014 §2), `local`, `dynamic` and `once` with their rules (ADR-021 F.1).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use mt_compiler::convert::TextEdit;
-use mt_syntax::Span;
 use mt_syntax::tonel::{MethodDef, TonelError, TonelPackage, read_corpus, read_package};
+use mt_syntax::{ClassSideForm, Span};
 
 /// The package directories of `dir`: `dir` itself when it holds a `package.st`, otherwise its
 /// subdirectories that do, sorted by name.
@@ -87,7 +88,8 @@ pub fn position(path: &Path, text: &str, offset: usize) -> String {
 
 /// `manytalk inspect <corpus-dir>`: the packages in load order with their temporaries policy
 /// (ADR-012 §6), class-variables policy (ADR-014 §6), classes, methods and requirements, and the
-/// class-side variables declared `var`.
+/// class-side variables declared with a form — one line per form, `var`, `local`, `dynamic` and
+/// `once`, each entry `Class.name` with its rule when it has one (ADR-021 F.1).
 pub fn inspect_corpus(dir: &Path) -> ExitCode {
     let packages = match read_corpus(dir) {
         Ok(packages) => packages,
@@ -139,26 +141,37 @@ pub fn inspect_corpus(dir: &Path) -> ExitCode {
         },
         classic_class_variables.join(", ")
     );
-    let declarations: Vec<String> = packages
-        .iter()
-        .flat_map(|p| &p.classes)
-        .flat_map(|class| {
-            class
-                .class_side
-                .iter()
-                .filter(|d| d.var)
-                .map(move |d| format!("{}.{}", class.name, d.name))
-        })
-        .collect();
-    println!(
-        "var class-side:   {}{}",
-        declarations.len(),
-        if declarations.is_empty() {
-            String::new()
-        } else {
-            format!(" ({})", declarations.join(" "))
-        }
-    );
+    for form in [
+        ClassSideForm::Var,
+        ClassSideForm::Local,
+        ClassSideForm::Dynamic,
+        ClassSideForm::Once,
+    ] {
+        let declarations: Vec<String> = packages
+            .iter()
+            .flat_map(|p| &p.classes)
+            .flat_map(|class| {
+                class
+                    .class_side
+                    .iter()
+                    .filter(move |d| d.form == form)
+                    .map(move |d| match &d.rule {
+                        Some(rule) => format!("{}.{} := {}", class.name, d.name, rule.source),
+                        None => format!("{}.{}", class.name, d.name),
+                    })
+            })
+            .collect();
+        println!(
+            "{:<20}{}{}",
+            format!("{} class-side:", form.symbol()),
+            declarations.len(),
+            if declarations.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", declarations.join(" "))
+            }
+        );
+    }
     println!(
         "methods:          {} in {} classes",
         packages

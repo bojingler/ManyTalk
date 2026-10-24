@@ -468,6 +468,24 @@ and by `bindingsSeal` as the `var` names (`runtime::declares_var`) and by
 `globalRemove` (C.3) registered for WS-A11.1 with their rows in `corpus/PRIMITIVES.md`;
 `SystemChange`'s six new kinds for §5's notifier (C.7).
 
+*Built in part in slice WS-B7.1 (2026-10-24; ADR-021 F.1, F.7, C.1; "Implementation notes of
+slice B7.1"), the compiler half of the D19 amendment:* the markers `local`, `dynamic` and `once`
+beside `var` in the Tonel reader (ADR-004's note of the same day: the grammar, the conservative
+refusals), the record's pairs with the real forms, the Rust compiler's desugaring of the plain
+name to `value` and `value:` on the facility (a `dynamic` store refused with
+`PolicyRule::StoreIntoDynamicBinding`; `value:during:` on a `dynamic` name reaches the facility),
+the generated class-side `initializeDeclaredBindings` — `Cache := ProcessLocal fresh: [ Dictionary
+new ] asSafeCallable`, `Current := DynamicBinding default: nil`, `Default := WriteOnce rule: [ self
+new ] asSafeCallable`; the block rules are safe callables because they run in the accessing
+process (a departure from F.1's table, found when the boot refused an ordinary block in the
+facility with `BoundaryViolation`) —, which `Smalltalk bootstrapClasses` runs before the
+class-side `initialize` (`bootstrapClass:`), and reflection respecting the forms through the
+compile scope `classVarNamed:` and `classVarNamed:put:` use. Item 1 of the amendment is thereby
+built for `local` and `dynamic` (`ClassSideStateTest`'s forms legs over `ClassSideFormsFixture`);
+item 2's `once` compiles and generates but waits for WS-C8.1's `WriteOnce` (its legs skip); items
+3 (`SharedCache`) and the in-image mirror of the desugaring are WS-C8.1's and WS-B6.3's. §5's
+`PackageManager` starts from the package records this slice binds to `Smalltalk packages` (C.1).
+
 *Built in slice WS-A11.1 (2026-10-24; ADR-021 "Implementation notes of slice A11.1"):* the six
 primitives behind `Behavior class >> primDefine:`, `Class >> privateSealDefined`, `Class >>
 primBind`, `Class >> primUpdate:`, `SystemDictionary >> bindingAt:` / `Class >>
