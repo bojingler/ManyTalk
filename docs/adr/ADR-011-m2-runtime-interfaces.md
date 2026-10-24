@@ -3403,6 +3403,17 @@ runtime's rules changed; the placeholders of C.3 (`classDefine`, `classSeal`, `c
 `classUpdate`, `globalBinding`, `globalRemove`) are registered for WS-A11.1
 (`corpus/PRIMITIVES.md`).
 
+*Built in slice WS-C8.1 (2026-10-24; ADR-021 "Implementation notes of slice C8.1"):* the
+structured-op lock is the `PackageManager` actor's turn (`corpus/System/PackageManager.class.st`):
+every compound change of the tools is one request, `PackageManager apply: aCodeChange`, applied in
+one non-reentrant turn — a save's compile, staleness check, install and notification complete
+before the next request's turn begins, which `PackageManagerTest`'s scripted interleaving shows
+(the manager's turn held at `#packageManagerCompiled` while a second request is accepted) — while
+the primitives stay individually atomic and a direct `addSelector:withMethod:` outside the manager
+stays legal. E.3 is unchanged: `WriteOnce`'s unbound marker, a region-0 object the boot phase
+allocates, is what E.3 admits into the facility's cell, and a rule's result or a `value:` argument
+that E.3 refuses leaves the cell unbound (`BoundaryViolation`).
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

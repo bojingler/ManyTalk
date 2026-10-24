@@ -61,6 +61,21 @@ SystemChangeNotifierTest >> testMethodChangesAreAnnouncedInOrder [
 ]
 
 { #category : #tests }
+SystemChangeNotifierTest >> testRemembersTheEpochOfEachMethodsLastChange [
+	"lastChangeEpochOf:side:selector: (slice WS-C8.1; PackageManager's staleness check, ADR-021 C.2): a request answered after every change notified before it, so the epoch of a method's last published change — an addition, a replacement, a removal — is there at once, per class, side and selector; nil for a method that never changed."
+	| added removed |
+	added := self changesDuring: [
+		SystemChangeFixture addSelector: #remembered withMethod: SystemChangeFixture >> #original.
+		SystemChangeFixture addSelector: #remembered withMethod: SystemChangeFixture >> #alternative ].
+	self assert: (added at: 2) epoch equals: (SystemChangeNotifier lastChangeEpochOf: #SystemChangeFixture side: #instance selector: #remembered).
+	self assert: (SystemChangeNotifier lastChangeEpochOf: #SystemChangeFixture side: #class selector: #remembered) isNil.
+	self assert: (SystemChangeNotifier lastChangeEpochOf: #SystemChangeFixture side: #instance selector: #neverChangedAnywhere) isNil.
+	removed := self changesDuring: [ SystemChangeFixture removeSelector: #remembered ].
+	self assert: removed first epoch equals: (SystemChangeNotifier lastChangeEpochOf: 'SystemChangeFixture' side: #instance selector: 'remembered').
+	self assert: removed first epoch > (added at: 2) epoch
+]
+
+{ #category : #tests }
 SystemChangeNotifierTest >> testAFailedChangeIsNotAnnounced [
 	| changes |
 	changes := self changesDuring: [
