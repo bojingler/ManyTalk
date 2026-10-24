@@ -737,7 +737,8 @@ changes no runtime file. What landed, with the decisions the stream had to make:
   (`SomeClass name asString, ' does not define ', 'neverThere'`); a String *literal* of the same
   content never crashes, and `Json render:` of the string is correct headlessly (the two frames are
   byte-identical). It reproduces on this binary's runtime — **byte-identical to `main`** (E8.1
-  changed no non-test Rust) —, with E8.1's `Json` change reverted, across the C8.0 and B6.1 layouts,
+  changed no non-test Rust) —, with `main`'s own `Json` (a byte-wise renderer tried during the
+  diagnosis was reverted), across the C8.0 and B6.1 layouts,
   in **release and debug** (no `SharedHeap::set_slot` panic, so a read-side stale pointer, not a
   store the guard catches), and flips under `MANYTALK_GC_STRESS`: a GC memory-safety defect of the
   string send path (a primitive reading a *moveable* String's or ByteArray's bytes across a

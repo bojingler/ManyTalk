@@ -2878,7 +2878,7 @@ prove it.
 
 Slice WS-E8.1 (K "WS-E8"; D.1, D.4, D.6, D.9) on `main` 6b60462 (H1.1 and B6.1 merged on top of
 C8.0 and M7.0). It builds the **method half** of the editing browser over M7.0's `compilerCompile`,
-in `corpus/Web-Tools`, `corpus/Web-Server/Json.class.st` and `JsonTest`, `web/*`, `web/embed.py`,
+in `corpus/Web-Tools`, `corpus/Web-Server/JsonTest.class.st` (one test; `Json` unchanged), `web/*`, `web/embed.py`,
 `tools/browser_check.py`, `tools/tests/test_browser_check.py`, `crates/manytalk/tests/{serve,export}.rs`,
 `crates/manytalk/src/serve.rs` and the docs. No primitive, no runtime file. Full notes (operations,
 decisions, verification) are in ADR-008's "Implementation notes (M7, the editing half's method half
@@ -2912,8 +2912,9 @@ WebSocket a `code.*`/`eval.evaluate` reply intermittently crashes its connection
 `1002`/`WebSocketError` close. Minimal repro: `eval.evaluate` of
 `SomeClass name asString, ' does not define ', 'neverThere'`; a String *literal* of the same content
 never crashes, `Json render:` is correct headlessly, the frames are byte-identical. Reproduces on
-this binary's runtime (byte-identical to `main`; E8.1 changed no non-test Rust), with E8.1's `Json`
-change reverted, in release and debug (no heap store-guard panic), and flips under GC stress — a GC
+this binary's runtime (byte-identical to `main`; E8.1 changed no non-test Rust), with `main`'s own
+`Json` (a byte-wise renderer tried during the diagnosis was reverted), in release and debug (no heap
+store-guard panic), and flips under GC stress — a GC
 memory-safety defect of the string send path (a moveable String/ByteArray read across a collection;
 pinned literals are safe), not corpus-fixable. `ToolSessionTest` (over `RecordingConnection`, no
 framing) covers the whole protocol; `serve.rs`'s save/stale round trip is written and `#[ignore]`d
@@ -2942,10 +2943,20 @@ shown once" bullet: *"`manytalk serve --open` passes the URL — with the token 
 whose argument is visible to local `ps` for a moment; that is the terminal's own trust domain
 (ADR-021 G.4), and `--open` is off by default."* (H1.1 merged without it.)
 
-**Verification.** `scripts/check.sh` green. 1368 SUnit tests (1323 passing, 45 skipped) under both
-executors — the base's 1359 (1314, 45) plus 8 `ToolSessionTest` and 1 `JsonTest` —; the
-fault-injection build passes all. `ToolSessionTest` under both executors and under
-`MANYTALK_GC_STRESS=17` in a debug parallel build (`--timeout 120`); `crates/manytalk/tests/export.rs`
-in debug and release; `serve.rs`'s editing test `#[ignore]`d (runtime defect). The browser checks
-against a throw-away server on port 8796 (`MT_DEVTOOLS_PORT=9343`): the existing legs pass; `--edit`'s
-pure parts pass and its Chrome run meets the defect above.
+**Verification.** `scripts/check.sh` green on the final tree. 1368 SUnit tests (1323 passing, 45
+skipped) under both executors — the base's 1359 (1314, 45) plus 8 `ToolSessionTest` and 1
+`JsonTest` —; the fault-injection build passes all (1367 passing, its one skip, both executors).
+`ToolSessionTest` under `MANYTALK_GC_STRESS=17` in a debug build on the parallel executor
+(`--timeout 120`): 49 of 49, after two adjustments — the SUnit export test exports one tiny class
+(a 14 KB package render exceeded the timeout under 15-way stress; the package case moved to
+`export.rs`), and `testListsProcessesAsDiagnostics` selects a running process outside a transaction
+(its own) rather than the first running row, which under the parallel executor can be another
+test's transaction. `crates/manytalk/tests/export.rs` (3 tests) and `serve.rs` in debug and release,
+`serve.rs`'s editing test `#[ignore]`d (runtime defect). The browser checks against a throw-away
+server on port 8796 (`MT_DEVTOOLS_PORT=9343`): the default leg, `--two-tabs`, `--regions` and
+`--actor-cycle` pass; `--attempts` passes but for its family check, which failed twice the way C8.0
+recorded (the held family's second member reported `head` where the leg expects `candidate` under
+window 16 — intermittent, not chased); `--edit` passes its before, template, compile-error,
+other-tab and package-export steps, and its save, change-elsewhere, remove and class-export steps meet
+the defect above; `test_browser_check.py` 18 tests, now also runnable as `python3 -m unittest
+tools/tests/test_browser_check.py` from the repository root.
