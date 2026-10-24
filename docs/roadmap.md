@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1 and WS-B6.2 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2 and WS-C8.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1398,6 +1398,38 @@ under each executor — main's 1381 plus 71 in `Kernel-Compiler-Tests` —, the 
 passing 1448 with its four skips (ADR-021's "Implementation notes of slice B6.2"). Next for the
 compiler: WS-B6.3, the whole-corpus fixpoint over `parallelCollect:`, the class-side forms'
 desugaring and the switch of `Compiler compile:in:classified:` to the in-image compiler.
+
+Round 1, WS-C8.1 (2026-10-24): code modification by tools has its one writer — `PackageManager`
+(`System`), ADR-014 §5's third service actor, spawned in the boot phase and carried idle by the
+image (`manytalk inspect`: 4 actors), whose turn is ADR-011's structured-op lock: `PackageManager
+apply: aCodeChange` over the value hierarchy `CodeChange` (`MethodSave`, `MethodRemoval`,
+`PackageDefinition`, `PackageRemoval` applied; `ClassSave`, `ClassUpdate`, `ClassRemoval`
+declared and answered `unavailable` until WS-C8.2) — C.2's save end to end (compile through
+`Compiler compile:in:classified:`, the staleness check against the method's last change, which
+`SystemChangeNotifier` now remembers for every announced writer, the protected selectors refused by
+the install primitive, `addSelector:withMethod:`, the reply `CodeChangeResult` with selector,
+category, epoch and warnings), the removal — the browser's `code.save` and `code.removeMethod`
+switched to one `apply:` each, WS-E8.1's seam closed —, the package
+registry (the manifests' names until `Smalltalk packages` lands with WS-B7.1) publishing
+`#packageDefined` and `#packageRemoved`, every refusal a `CodeChangeRefusal` value (`compileFailed`,
+`stale`, `refused`, `unavailable`, `notFound`) signalled as `CodeChangeRefused` or handed to
+`apply:ifRefused:`'s block, a request inside a transaction refused before effect. D19's facilities
+in `Kernel-Shared`: `WriteOnce` (ADR-019 K.1 realised in the facility: one cell, the rule in the
+reading process inside the attempt when there is one, one `Transaction atomic:` of read-check-store
+so the first store wins, `ImmutableError` on a later store, a private region-0 marker so `nil` is
+bindable) and `SharedCache` with `SharedCacheEntry` (K.2: one linearizable write per bucket, a lost
+fill allowed, never an inconsistent bucket, the deferred fill through `afterCommit:`). `Object`'s
+class comment states §28.5's refusal of public `become:` (the method itself is WS-D7.1's, merged
+first). `PackageManagerTest` (12 tests, the scripted one-writer interleaving among them),
+`WriteOnceTest` (10), `SharedCacheTest` (9) and one `SystemChangeNotifierTest` test in
+`Kernel-Tests`, and `ClassSideStateTest`'s three `once` legs, which skipped since WS-B7.1, running
+over four `once` bindings of `ClassSideFormsFixture`; the registry starts from `Smalltalk
+packages`; 1484 SUnit tests (1439 passing, 45 skipped) under each executor on the tree merged with
+main 9826a9f — main's 1452 (1404, 48) plus the 32 new tests and the three `once` legs passing —,
+every other outcome unchanged, the new suites green over 100 seeds under each executor (ADR-021
+"Implementation notes of slice C8.1"). The class-definition
+change is named `ClassSave`, B6.1's `Kernel-Compiler` having taken `ClassDefinition` for the header
+model.
 
 Slice WS-B6.3 (2026-10-24), the in-image compiler complete (ADR-021 B.1, B.4, B.5, F.1): the
 bootstrap fixpoint over the whole corpus — every method of every class, each package's methods

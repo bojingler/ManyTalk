@@ -39,6 +39,40 @@ once 0.1.0 is cut at milestone M7.
   for WS-E8.2). 15 tests added
   to `Kernel-Compiler-Tests`; `crates/manytalk/tests/fixpoint.rs` gains the ignored whole-corpus
   test (`cargo test --release -p manytalk --test fixpoint -- --ignored`).
+- Slice WS-C8.1 (2026-10-24): the one writer of compound code modification (ADR-021 C.1, C.2,
+  C.6, C.7; ADR-014 §5; §28.3) — `PackageManager` (`System`), the third service actor, spawned in
+  the boot phase and carried idle by the image (`manytalk inspect`: 4 actors), its turn ADR-011's
+  structured-op lock: `PackageManager apply: aCodeChange` answers a `CodeChangeResult` (`kind`,
+  `className`, `side`, `selector`, `category`, `epoch`, `warnings`) or signals `CodeChangeRefused`
+  carrying a `CodeChangeRefusal` value (`compileFailed`, `stale`, `refused` with its `reason` and
+  `properties`, `unavailable`, `notFound`), `apply:ifRefused:` handing the refusal to a block; the
+  `CodeChange` values `MethodSave` (compile through `Compiler compile:in:classified:`, the
+  staleness check against the method's last change — `SystemChangeNotifier
+  lastChangeEpochOf:side:selector:`, a new request of the notifier, answered for every announced
+  writer —, the protected selectors refused by the install primitive, `addSelector:withMethod:`
+  and its change record), `MethodRemoval`, `PackageDefinition` and `PackageRemoval` (the registry
+  of `Package` records, starting from `Smalltalk packages`; `#packageDefined`, `#packageRemoved`),
+  and `ClassSave` (ADR-021 C.1's `ClassDefinition`, renamed: `Kernel-Compiler`
+  has the header model of that name), `ClassUpdate`, `ClassRemoval` declared for WS-C8.2 and
+  answered `unavailable`; a request inside a transaction refused before effect (ADR-019 H.4). The
+  browser's `code.save` and `code.removeMethod` (WS-E8.1's seam in `ToolSession`) are switched to
+  one `PackageManager apply:` each, their reply shapes unchanged and the session's own staleness
+  records removed. D19's facilities in `Kernel-Shared` (ADR-021
+  F.1, F.2; ADR-019 K): `WriteOnce` — `rule:`, `new`, `value`, `value:`, `isBound`, the private
+  marker `WriteOnce unbound`; one cell, the rule in the reading process inside the attempt when
+  there is one, one `Transaction atomic:` of read-check-store so the first store wins and a
+  first store inside a transaction publishes with it, `ImmutableError` on a later store, `nil`
+  bindable — and `SharedCache` with `SharedCacheEntry` — `new:`, `on:`, `at:ifAbsentPut:`,
+  `at:ifAbsent:`, `at:put:`, `includesKey:`, `removeKey:`, `flush`, `readOnly`; one linearizable
+  write per bucket, a lost fill allowed and recomputed, never an inconsistent bucket, the fill
+  inside a transaction deferred to the commit through `afterCommit:` and dropped by a retry or an
+  abort. `Object`'s class comment states §28.5's refusal of public `become:` (the method is
+  WS-D7.1's). `PackageManagerTest` (12 tests, the one-writer interleaving scripted with
+  `Checkpoint reach:`), `WriteOnceTest` (10) and `SharedCacheTest` (9) with the fixtures
+  `PackageManagerFixture`, `PackageManagerValueFixture` and `WriteOnceFixture`, and one
+  `SystemChangeNotifierTest` test for the notifier's record; `ClassSideStateTest`'s three `once`
+  legs (WS-B7.1's skips) run over four `once` bindings of `ClassSideFormsFixture`; `cli.rs` expects
+  the fourth idle actor.
 - Slice WS-B6.2 (2026-10-24), the in-image compiler's back end and the per-package bootstrap
   fixpoint (ADR-021 B.1, B.2, B.4, K): `Kernel-Compiler`'s `ScopeAnalyser` (the class context of a
   class or metaclass as the boot's live lowering builds it — on a class side the sixteen runtime

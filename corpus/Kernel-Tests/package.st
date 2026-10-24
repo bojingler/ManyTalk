@@ -121,9 +121,25 @@ the legs of the class-side forms of §4.9.1 (ADR-021 F.1) over the fixtures Clas
 and ClassSideFormsFixtureChild — a local class variable per process, its store tentative inside a
 transaction, a dynamic class variable's extent and refused store, a local class-side instance
 variable per class of the hierarchy, the generated initializeDeclaredBindings running before
-initialize, reflection respecting the forms; the once legs skip until WS-C8.1's WriteOnce — and
+initialize, reflection respecting the forms; the once legs, which run since WS-C8.1's WriteOnce — and
 PackageTest: Smalltalk packages, the read-only Array of Package values the image was built from
-(ADR-021 C.1).
+(ADR-021 C.1). Slice WS-C8.1 adds PackageManagerTest
+(ADR-021 C.1, C.2, C.6, C.7: the one writer of compound code modification — a save, a class-side
+save, a compile failure, a stale save — after a change through the manager or behind its back —,
+a protected selector, a removal, a request inside a
+transaction refused before effect, two processes' saves scripted so that the second is accepted
+while the first is held inside the manager and never interleave, the package registry, the class
+changes unavailable until WS-C8.2, the changes and replies as values; with the fixtures
+PackageManagerFixture and the value class PackageManagerValueFixture), WriteOnceTest (ADR-019
+K.1; ADR-021 F.1: the once facility binding once, nil bindable, the rule once in the reading
+process, the first store winning under parallel readers and writers, the first store inside a
+transaction published with the commit and a losing transaction retrying onto the winner, the
+rule's failure and an inadmissible result leaving the cell unbound, the boot-bound standard form
+on WriteOnceFixture) and SharedCacheTest (ADR-019 K.2; ADR-021 F.2: the cache's protocol, the
+lost fill — scripted —, consistency under writers, the deferred fill published with the commit,
+dropped by an abort and recorded again by a retried attempt; the stage-6 soak's selection takes it),
+and to SystemChangeNotifierTest the notifier's record of each method's last change
+(lastChangeEpochOf:side:selector:, the manager's staleness check).
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }
