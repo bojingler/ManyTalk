@@ -23,9 +23,15 @@ with BoundaryWarning (mt_compiler::boundaries) and the façade MethodCompiler (m
 compile:in:classified: through the assembly primitive compiledMethodAssemble, warningsFor:in:), and
 Recompiler's per-package fixpoint (fixpointReportFor:, serially; manytalk verify --fixpoint
 --package); the reflection primitives' façades are on CompiledMethod and CompiledBlock
-(Kernel-Closures). Slice WS-B6.3 takes the fixpoint over the whole corpus with parallelCollect:
-(B.5), the headers leg and the forms' desugaring (F.1), and switches Compiler compile:in:classified:
-to MethodCompiler. The package is kernel code (ADR-009 P8): pure or immutable-read methods, values
+(Kernel-Closures). Slice WS-B6.3 completed it: Recompiler fixpointReport takes the fixpoint over the
+whole corpus, package by package, each package's methods compiled in parallel as the callbacks of
+one plain parallelCollect: over { class. selector. source } triples that answer values (B.5) and
+compared serially (manytalk verify --fixpoint [--parallel]); the class-side forms local, dynamic and
+once are desugared as mt-compiler desugars them (F.1: ScopeAnalyser reads each name's form from the
+declarations record through Class >> classSideDeclarations, CodeGenerator emits the facilities'
+value and value: sends); ClassDefinitionReader reads WS-B7.1's declaration grammar with tonel.rs's
+refusals and positions; and Compiler compile:in:classified:, the browser's save, runs on
+MethodCompiler. The package is kernel code (ADR-009 P8): pure or immutable-read methods, values
 for what crosses a boundary, the one assembly primitive a reflective modification refused inside a
 transaction; its tests are Kernel-Compiler-Tests."
 Package { #name : #'Kernel-Compiler', #requires : [ #'Kernel-Exceptions', #'Kernel-Text' ] }

@@ -1392,9 +1392,29 @@ reflect an installed method. `Recompiler fixpointReportFor:` recompiles every me
 the image and compares each model with the installed method in B.4's order (`manytalk verify
 <corpus> <image> --fixpoint --package P`; `scripts/check.sh` runs it over `Kernel-Objects` with the
 debug binary): `Kernel-Objects`, `Kernel-Collections` and `System` reach the fixpoint with no
-difference. `Compiler compile:in:classified:` stays on the Rust compiler (`compilerCompile`) until
-slice B6.3 has the whole-corpus fixpoint and switches it; doits stay on the Rust path (D37, question
-13).
+difference.
+
+Slice B6.3 completes the in-image compiler. The class-side forms of ADR-021 F.1 are desugared in
+the image as `mt_compiler` desugars them: `ScopeAnalyser` reads every class-side name's form from
+its declaring class's declarations record (`Class >> classSideDeclarations`, an immutable read of
+the metaclass's `{ name. form }` pairs), and `CodeGenerator` reads and stores a `local`, `dynamic`
+or `once` name through its facility's `value` and `value:`, refuses a store into a `dynamic` one,
+lets `value:during:` reach a `dynamic` facility and compiles the generated
+`initializeDeclaredBindings` plainly. `ClassDefinitionReader` reads the declaration grammar of
+`mt_syntax::tonel` with its refusals and positions. The fixpoint covers the whole corpus — the
+proof of D2 that in-image recompilation yields byte-identical bytecode: `Recompiler fixpointReport`
+walks every package in load order and compiles its methods as the callbacks of one plain
+`parallelCollect:` over `{ class. selector. source }` triples (ADR-021 B.5: the callbacks capture
+nothing owned, lend nothing and answer values — a `MethodModel` and its boundary warnings' texts),
+then compares them serially in B.4's order; every method of the corpus, the generated ones
+included, reaches the fixpoint with no difference, in about 20 s under the parallel executor on 15
+workers and 80 s under the reference executor (`manytalk verify <corpus> <image> --fixpoint
+[--parallel]`, the release gate's step 2). The headers leg reads every class's header as the
+browser renders it — the forms and rules of its class-side declarations and its own export
+projection included — back into a `ClassDefinition` equal to what the class answers reflectively.
+`Compiler compile:in:classified:`, the browser's save, compiles in the image on `MethodCompiler`;
+its Rust twin `primCompile:in:classified:` (`compilerCompile`) remains for the tests that compare
+the two, and doits stay on the Rust path (D37, question 13).
 
 ## 7. Level 0 (deferred)
 

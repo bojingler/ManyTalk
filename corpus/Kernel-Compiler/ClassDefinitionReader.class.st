@@ -11,11 +11,15 @@ class definition (code.defineClass, C.3–C.5).
 The Class keys, as the Rust reader takes them: #name and #superclass (required; nil for the root),
 #category, #kind (#identity by default, #value or #abstract), #type (#normal, #variable, #bytes or
 #variableByte, #words or #variableWord, #weak, #immediate, #ephemeron, #compiledMethod; normalised to
-the corpus's spelling), #instVars, #classVars and #classInstVars (an entry a name, or a form marker
-and a name — 'var Armed' today, 'local Cache := [ Dictionary new ]' with slice WS-B7.1's forms, read
-as VariableDeclarations), #fields, #equalityKey (every field by default), #constraints, #domain
-(value classes), #escapeSchema (an EscapeSchemaDefinition), #exportProjection (an
-ExportProjectionDefinition) and #comment; every other key is kept as data in extra. The structural
+the corpus's spelling), #instVars, #classVars and #classInstVars (each entry of the class-side lists
+one declaration of slice WS-B7.1's grammar, `[ form ] name [ ':=' rule ]` — 'Count', 'var Armed',
+'local Cache := [ Dictionary new ]', 'dynamic Current := nil', 'once Default := [ self new ]' —,
+read as a VariableDeclaration by declarationsIn: with tonel.rs's refusals, messages and positions
+inside the entry, slice WS-B6.3), #fields, #equalityKey (every field by default), #constraints,
+#domain (value classes), #escapeSchema (an EscapeSchemaDefinition), #exportProjection (an
+ExportProjectionDefinition) and #comment; every other key is kept as data in extra — among them
+#exportDescriber (ADR-016 §4, A.2), which must be a name and is answered by ClassDefinition >>
+exportDescriber. The structural
 rules of §1.7.1 are checked here as the Rust reader checks them — distinct names, keys and
 constraints naming declared fields, identity classes without value keys, value classes without
 #instVars or a reference shape —; every error is a ParseError with the Rust reader's message and
@@ -274,20 +278,26 @@ ClassDefinitionReader >> stonInteger [
 
 { #category : #ston }
 ClassDefinitionReader >> stonArray [
-	"[ value, ... ] as { #array. items }."
-	| items |
+	"[ value, ... ] as { #array. items. spans }, spans the { start. end } byte offsets of each item
+	in the header (the Rust reader's array_spans, which place an error inside a class-side
+	declaration entry)."
+	| items spans |
 	self skipWhitespace.
 	self expect: 91 what: '''[''' .
 	items := OrderedCollection new.
+	spans := OrderedCollection new.
 	[ true ] whileTrue: [
+		| itemStart |
 		self skipWhitespace.
 		(self byteAt: position) = 93 ifTrue: [
 			position := position + 1.
-			^ Array with: #array with: items ].
+			^ Array with: #array with: items with: spans ].
 		items isEmpty ifFalse: [
 			self expect: 44 what: ''','' or '']'' in STON array'.
 			self skipWhitespace ].
-		items add: self stonValue ]
+		itemStart := position.
+		items add: self stonValue.
+		spans add: (Array with: itemStart with: position) ]
 ]
 
 { #category : #ston }
@@ -352,7 +362,7 @@ ClassDefinitionReader >> isDictionary: aDatum [
 
 { #category : #ston }
 ClassDefinitionReader >> isStonArray: aDatum [
-	^ aDatum isArray and: [ aDatum size = 2 and: [ (aDatum at: 1) == #array ] ]
+	^ aDatum isArray and: [ aDatum size = 3 and: [ (aDatum at: 1) == #array ] ]
 ]
 
 { #category : #ston }
@@ -477,48 +487,263 @@ ClassDefinitionReader >> checkDistinct: names in: aKey [
 { #category : #'header keys' }
 ClassDefinitionReader >> pairs: pairs declarations: aKey [
 	"The class-side declarations of #classVars or #classInstVars as VariableDeclarations
-	(ADR-014 §2, ADR-021 F.1): an entry is a name, or a form marker and a name, optionally
-	followed by := and the initialisation rule's text for the local, dynamic and once forms."
-	| datum |
+	(ADR-014 §2, ADR-021 F.1; tonel::Header::declarations): each entry one declaration of B7.1's
+	grammar (declarationOfEntry:), a problem reported with the Rust reader's words at the
+	position inside the entry when the entry's text is in the header (a string or a quoted
+	symbol), at the header dictionary otherwise."
+	| datum spans declarations |
 	datum := self pairs: pairs at: aKey.
 	datum isNil ifTrue: [ ^ #() ].
 	(self isStonArray: datum) ifFalse: [ ^ self headerError: '#' , aKey asString , ' must be an array of names, found ' , (self describe: datum) ].
-	^ (datum at: 2) asArray collect: [ :each |
+	spans := (datum at: 3) asArray.
+	declarations := OrderedCollection new.
+	(datum at: 2) asArray doWithIndex: [ :each :index |
 		| text |
 		text := self nameOf: each.
 		text isNil ifTrue: [
 			self headerError: '#' , aKey asString , ' must contain symbols or strings, found ' , (self describe: each) ].
-		self declarationOf: text asString in: aKey ]
+		declarations add: (self declarationOf: text asString in: aKey span: (spans at: index)) ].
+	^ declarations asArray
 ]
 
 { #category : #'header keys' }
-ClassDefinitionReader >> declarationOf: aString in: aKey [
-	"One entry's VariableDeclaration, or the error naming the entry."
-	| assignIndex declaration rule words form name valid |
-	assignIndex := aString indexOfSubstring: ':='.
-	declaration := assignIndex = 0 ifTrue: [ aString ] ifFalse: [ aString copyFrom: 1 to: assignIndex - 1 ].
-	rule := assignIndex = 0 ifTrue: [ nil ] ifFalse: [ (aString copyFrom: assignIndex + 2 to: aString size) trimmed ].
-	words := declaration substrings.
-	form := words size = 1
-		ifTrue: [ #constant ]
-		ifFalse: [ words size = 2 ifTrue: [ words first asSymbol ] ifFalse: [ nil ] ].
-	name := words size = 1
-		ifTrue: [ words first ]
-		ifFalse: [ words size = 2 ifTrue: [ words at: 2 ] ifFalse: [ nil ] ].
-	valid := name notNil
-		and: [ (self isVariableName: name)
-		and: [ form == #constant or: [ VariableDeclaration markers includes: form ] ] ].
-	valid ifFalse: [
-		^ self headerError: '#' , aKey asString , ' entry ' , aString printString , ' must be a variable name, or a form marker (var, local, dynamic, once) and a variable name (ADR-014 §2, ADR-021 F.1)' ].
-	(rule notNil and: [ (VariableDeclaration formsWithRules includes: form) not ]) ifTrue: [
-		^ self headerError: '#' , aKey asString , ' entry ' , aString printString , ' declares an initialisation rule; only local, dynamic and once take one (ADR-021 F.1)' ].
-	(rule notNil and: [ rule isEmpty ]) ifTrue: [
-		^ self headerError: '#' , aKey asString , ' entry ' , aString printString , ' has an empty initialisation rule after :=' ].
-	^ VariableDeclaration name: name asSymbol form: form rule: rule
+ClassDefinitionReader >> declarationOf: aString in: aKey span: aSpan [
+	"One entry's VariableDeclaration (tonel::parse_class_side_entry), or the error naming the
+	entry: the problem's offset inside the entry's text placed in the header — between the quotes
+	of a string or a quoted symbol, after the # of a plain symbol —, capped at the entry's end."
+	| content |
+	content := self contentOf: aSpan.
+	^ [ self class declarationOfEntry: aString ] on: ParseError do: [ :problem |
+		| at |
+		at := ((aSpan at: 2) > (aSpan at: 1) and: [ (content at: 2) > (content at: 1) ])
+			ifTrue: [ ((content at: 1) + problem start) min: (content at: 2) ]
+			ifFalse: [ headerStart ].
+		self errorAt: at problem: '#' , aKey asString , ' entry ' , (self class debugStringOf: aString) , ' must be a variable name, optionally with a form (`var`, `local`, `dynamic`, `once`) before it and `:= rule` after it: ' , problem problem , ' (ADR-014 §2, ADR-021 F.1)' ]
 ]
 
 { #category : #'header keys' }
-ClassDefinitionReader >> isVariableName: aString [
+ClassDefinitionReader >> contentOf: aSpan [
+	"The { start. end } of an entry's text in the header: inside the quotes of a string or a quoted
+	symbol, after the # of a plain symbol (tonel::Header::declarations' content)."
+	| start end |
+	start := aSpan at: 1.
+	end := aSpan at: 2.
+	end <= start ifTrue: [ ^ aSpan ].
+	((self byteAt: start) = 35 and: [ (self byteAt: start + 1) = 39 ]) ifTrue: [ ^ Array with: start + 2 with: end - 1 ].
+	(self byteAt: start) = 35 ifTrue: [ ^ Array with: start + 1 with: end ].
+	(self byteAt: start) = 39 ifTrue: [ ^ Array with: start + 1 with: end - 1 ].
+	^ aSpan
+]
+
+{ #category : #declarations }
+ClassDefinitionReader class >> declarationOfEntry: aString [
+	"One class-side declaration entry (tonel::parse_class_side_entry): exactly one declaration of
+	B7.1's grammar, as a VariableDeclaration; a ParseError over aString otherwise — the entry is
+	empty, it declares more than one variable, or a problem of declarationsIn:."
+	| declarations |
+	declarations := self declarationsIn: aString.
+	declarations isEmpty ifTrue: [ ^ self declarationError: 'the entry is empty' at: 0 in: aString ].
+	declarations size > 1 ifTrue: [
+		^ self
+			declarationError: 'the entry declares more than one variable (' , (declarations at: 1) first name , ' and ' , (declarations at: 2) first name , '): one entry per variable'
+			at: ((declarations at: 2) at: 2)
+			in: aString ].
+	^ declarations first first
+]
+
+{ #category : #declarations }
+ClassDefinitionReader class >> declarationsIn: aString [
+	"The class-side declarations of a declaration text by the grammar of ADR-021 F.1 (slice
+	WS-B7.1; tonel::scan_declarations) — `[ form ] name [ ':=' rule ]`, repeated, separated by
+	whitespace, form one of var, local, dynamic and once (a marker only when a name follows it),
+	rule a block, a literal or a parenthesised expression, one expression the Parser reads — each
+	answered as { the VariableDeclaration. the name's byte offset. the rule's byte offset or nil }.
+	The refusals are the Rust reader's: a word that is not a variable name, a rule that is not a
+	block, a literal or a parenthesised expression (a bare variable, a message), an unclosed or
+	malformed rule, a rule that is several expressions or a return, a rule without a form, a rule on
+	var, a block rule on dynamic, a once without a block rule; the first is signalled as a ParseError
+	over aString at the offset the Rust reader reports, with its message."
+	| tokens declarations var index |
+	tokens := [ Scanner tokensOf: aString ] on: ParseError do: [ :error |
+		^ self declarationError: 'malformed declaration: ' , error problem at: error start in: aString ].
+	declarations := OrderedCollection new.
+	index := 1.
+	[ (tokens at: index) kind == #eof ] whileFalse: [
+		index := self declarationIn: aString tokens: tokens at: index into: declarations ].
+	^ declarations asArray
+]
+
+{ #category : #declarations }
+ClassDefinitionReader class >> declarationIn: aString tokens: tokens at: anIndex into: declarations [
+	"Read one declaration from the token at anIndex, add it to declarations and answer the index of
+	the token after it (scan_declarations' loop body)."
+	| first marked form nameToken afterName name rule declaration |
+	first := tokens at: anIndex.
+	first kind == #identifier ifFalse: [
+		^ self declarationError: (self debugStringOf: (self wordOf: aString at: first start)) , ' is not a variable name' at: first start in: aString ].
+	marked := (VariableDeclaration markers includes: first text asSymbol) and: [ (tokens at: anIndex + 1) kind == #identifier ].
+	form := marked ifTrue: [ first text asSymbol ] ifFalse: [ #constant ].
+	nameToken := marked ifTrue: [ tokens at: anIndex + 1 ] ifFalse: [ first ].
+	afterName := marked ifTrue: [ anIndex + 2 ] ifFalse: [ anIndex + 1 ].
+	name := nameToken text.
+	(self isVariableName: name) ifFalse: [
+		^ self declarationError: (self debugStringOf: name) , ' is not a variable name' at: nameToken start in: aString ].
+	rule := (tokens at: afterName) kind == #assign
+		ifTrue: [ self ruleIn: aString tokens: tokens at: afterName + 1 name: name ]
+		ifFalse: [ nil ].
+	self checkForm: form rule: rule name: name at: nameToken start in: aString.
+	declaration := VariableDeclaration name: name asSymbol form: form rule: (rule isNil ifTrue: [ nil ] ifFalse: [ rule at: 1 ]).
+	declarations add: (Array with: declaration with: nameToken start with: (rule isNil ifTrue: [ nil ] ifFalse: [ rule at: 2 ])).
+	^ rule isNil ifTrue: [ afterName ] ifFalse: [ rule at: 4 ]
+]
+
+{ #category : #declarations }
+ClassDefinitionReader class >> ruleIn: aString tokens: tokens at: anIndex name: aName [
+	"The rule after `name :=`, its first token at anIndex: { its source text. its byte offset. whether
+	it is a block. the index of the token after it }, read and refused as scan_declarations does."
+	| start last bytes ruleStart ruleEnd source statements |
+	start := tokens at: anIndex.
+	last := self ruleEndIn: aString tokens: tokens at: anIndex name: aName.
+	last isNil ifTrue: [
+		^ self declarationError: 'the rule of ' , aName , ' is not closed: ' , (self debugStringOf: (self restOf: aString from: start start)) at: start start in: aString ].
+	bytes := aString asByteArray.
+	ruleStart := start start.
+	ruleEnd := (tokens at: last) end.
+	source := bytes decodeUtf8From: ruleStart + 1 to: ruleEnd.
+	statements := [ (Parser parseDoIt: source) statements ] on: ParseError do: [ :error |
+		^ self declarationError: 'malformed rule of ' , aName , ': ' , error problem at: ruleStart + error start in: aString ].
+	statements size = 1 ifFalse: [
+		^ self declarationError: 'the rule of ' , aName , ' must be one expression: ' , (self debugStringOf: source) at: ruleStart in: aString ].
+	statements first isReturnNode ifTrue: [
+		^ self declarationError: 'the rule of ' , aName , ' cannot be a return' at: ruleStart + statements first start in: aString ].
+	^ Array with: source with: ruleStart with: start kind == #leftBracket with: last + 1
+]
+
+{ #category : #declarations }
+ClassDefinitionReader class >> ruleEndIn: aString tokens: tokens at: anIndex name: aName [
+	"The index of the rule's last token — the bracket closing a block, a literal array, a byte array
+	or a parenthesised expression, the literal itself, or the number after a negating - —, nil for
+	an unclosed bracket; the refusal of anything else (scan_declarations' match on the rule's
+	first token)."
+	| start kind next |
+	start := tokens at: anIndex.
+	kind := start kind.
+	next := tokens at: (anIndex + 1 min: tokens size).
+	kind == #leftBracket ifTrue: [ ^ self matching: tokens from: anIndex opens: #(#leftBracket) close: #rightBracket ].
+	(kind == #leftParen or: [ kind == #literalArrayOpen ]) ifTrue: [ ^ self matching: tokens from: anIndex opens: #(#leftParen #literalArrayOpen) close: #rightParen ].
+	kind == #byteArrayOpen ifTrue: [ ^ self matching: tokens from: anIndex opens: #(#leftBracket #byteArrayOpen) close: #rightBracket ].
+	(#(#integer #float #scaledDecimal #string #symbol #character) includes: kind) ifTrue: [ ^ anIndex ].
+	(kind == #identifier and: [ #('nil' 'true' 'false') includes: start text ]) ifTrue: [ ^ anIndex ].
+	(kind == #binary and: [ start text = '-' and: [ (#(#integer #float #scaledDecimal) includes: next kind) and: [ next start = start end ] ] ])
+		ifTrue: [ ^ anIndex + 1 ].
+	kind == #eof ifTrue: [
+		^ self declarationError: 'a rule is expected after `' , aName , ' :=`' at: start start in: aString ].
+	^ self
+		declarationError: 'the rule of ' , aName , ' must be a block, a literal or a parenthesised expression, found ' , (self debugStringOf: (self wordOf: aString at: start start)) , ' (write `(' , (self restOf: aString from: start start) , ')` around a message or a variable)'
+		at: start start
+		in: aString
+]
+
+{ #category : #declarations }
+ClassDefinitionReader class >> matching: tokens from: anIndex opens: openKinds close: aKind [
+	"The index of the token closing the bracket opened at anIndex, counting the openKinds against
+	aKind; nil when the text ends first (tonel's matching)."
+	| var depth |
+	depth := 0.
+	anIndex to: tokens size do: [ :index |
+		| kind |
+		kind := (tokens at: index) kind.
+		kind == #eof ifTrue: [ ^ nil ].
+		(openKinds includes: kind)
+			ifTrue: [ depth := depth + 1 ]
+			ifFalse: [
+				kind == aKind ifTrue: [
+					depth := depth - 1.
+					depth = 0 ifTrue: [ ^ index ] ] ] ].
+	^ nil
+]
+
+{ #category : #declarations }
+ClassDefinitionReader class >> checkForm: aForm rule: aRuleOrNil name: aName at: aNameOffset in: aString [
+	"The forms read their rules differently (ADR-021 F.1): refuse what has no reading, at the rule
+	or, for a once without one, at the name (scan_declarations)."
+	| at |
+	at := aRuleOrNil isNil ifTrue: [ aNameOffset ] ifFalse: [ aRuleOrNil at: 2 ].
+	(aForm == #constant and: [ aRuleOrNil notNil ]) ifTrue: [
+		^ self declarationError: 'a rule needs a form: declare `local ' , aName , ' := ...`, `dynamic ' , aName , ' := ...` or `once ' , aName , ' := ...` (ADR-021 F.1)' at: at in: aString ].
+	(aForm == #var and: [ aRuleOrNil notNil ]) ifTrue: [
+		^ self declarationError: 'a var cell takes no rule: bind ' , aName , ' in the class-side initialize (ADR-014 §2; ADR-012 refuses `| var x := 1 |` alike)' at: at in: aString ].
+	(aForm == #dynamic and: [ aRuleOrNil notNil and: [ aRuleOrNil at: 3 ] ]) ifTrue: [
+		^ self declarationError: 'the rule of the dynamic binding ' , aName , ' is its default value, not a block: write a literal or a parenthesised expression (ADR-021 F.1)' at: at in: aString ].
+	(aForm == #once and: [ aRuleOrNil isNil ]) ifTrue: [
+		^ self declarationError: 'a once binding declares its rule: `once ' , aName , ' := [ ... ]` (ADR-021 F.1)' at: at in: aString ].
+	(aForm == #once and: [ (aRuleOrNil at: 3) not ]) ifTrue: [
+		^ self declarationError: 'the rule of the once binding ' , aName , ' must be a block, evaluated in the reading process (ADR-021 F.1)' at: at in: aString ]
+]
+
+{ #category : #declarations }
+ClassDefinitionReader class >> declarationError: aString at: anOffset in: aText [
+	"A problem of a declaration text at the byte offset anOffset (tonel::DeclarationError)."
+	^ (ParseError problem: aString start: anOffset end: anOffset in: aText) signal
+]
+
+{ #category : #declarations }
+ClassDefinitionReader class >> wordOf: aString at: anOffset [
+	"The whitespace-delimited word of aString around the byte offset anOffset, for messages
+	(tonel::word_at)."
+	| bytes size var start var end |
+	bytes := aString asByteArray.
+	size := bytes size.
+	start := anOffset min: size.
+	end := start.
+	[ start > 0 and: [ (self isWhitespaceByte: (bytes at: start)) not ] ] whileTrue: [ start := start - 1 ].
+	[ end < size and: [ (self isWhitespaceByte: (bytes at: end + 1)) not ] ] whileTrue: [ end := end + 1 ].
+	^ bytes decodeUtf8From: start + 1 to: end
+]
+
+{ #category : #declarations }
+ClassDefinitionReader class >> restOf: aString from: anOffset [
+	"The text of aString from the byte offset anOffset on, its trailing whitespace trimmed."
+	| bytes var end |
+	bytes := aString asByteArray.
+	end := bytes size.
+	[ end > anOffset and: [ self isWhitespaceByte: (bytes at: end) ] ] whileTrue: [ end := end - 1 ].
+	^ bytes decodeUtf8From: anOffset + 1 to: end
+]
+
+{ #category : #declarations }
+ClassDefinitionReader class >> isWhitespaceByte: aByte [
+	"ASCII whitespace as char::is_whitespace sees it: tab, LF, VT, FF, CR and space."
+	^ (aByte between: 9 and: 13) or: [ aByte = 32 ]
+]
+
+{ #category : #declarations }
+ClassDefinitionReader class >> debugStringOf: aString [
+	"aString as Rust's Debug formats a str, which the Rust reader's messages quote ({:?}): in
+	double quotes, a double quote and a backslash escaped, tab, LF and CR as \t, \n and \r, NUL as
+	\0 and every other control character as \u{hex}."
+	| builder |
+	builder := StringBuilder new.
+	builder nextPut: $".
+	aString do: [ :each |
+		| code |
+		code := each codePoint.
+		(each = $" or: [ each = $\ ])
+			ifTrue: [ builder nextPut: $\; nextPut: each ]
+			ifFalse: [
+				code = 9 ifTrue: [ builder nextPutAll: '\t' ] ifFalse: [
+				code = 10 ifTrue: [ builder nextPutAll: '\n' ] ifFalse: [
+				code = 13 ifTrue: [ builder nextPutAll: '\r' ] ifFalse: [
+				code = 0 ifTrue: [ builder nextPutAll: '\0' ] ifFalse: [
+				(code < 32 or: [ code = 127 ])
+					ifTrue: [ builder nextPutAll: '\u{'; nextPutAll: (code printString: 16) asLowercase; nextPut: $} ]
+					ifFalse: [ builder nextPut: each ] ] ] ] ] ] ].
+	builder nextPut: $".
+	^ builder contents
+]
+
+{ #category : #declarations }
+ClassDefinitionReader class >> isVariableName: aString [
 	"An identifier of the lexer that is not a reserved word (tonel::is_variable_name)."
 	| nameBytes |
 	aString isEmpty ifTrue: [ ^ false ].
@@ -539,7 +764,7 @@ ClassDefinitionReader >> extensionDefinitionFrom: pairs [
 { #category : #definitions }
 ClassDefinitionReader >> classDefinitionFrom: pairs comment: leadingComment [
 	"The checks of tonel::class_header, in its order, then the value."
-	| name superclassName kind type instanceVariables classVariables classInstanceVariables fields constraints domain equalityKey |
+	| name superclassName kind type instanceVariables classVariables classInstanceVariables fields constraints domain equalityKey schema projection comment category |
 	name := self pairs: pairs requiredName: #name.
 	(self pairs: pairs has: #superclass) ifFalse: [ ^ self headerError: 'missing header key #superclass (write nil for the root)' ].
 	superclassName := self pairs: pairs optionalName: #superclass.
@@ -548,7 +773,7 @@ ClassDefinitionReader >> classDefinitionFrom: pairs comment: leadingComment [
 	instanceVariables := self pairs: pairs nameList: #instVars.
 	instanceVariables do: [ :each |
 		(each asString anySatisfy: [ :character | character isSeparator ]) ifTrue: [
-			^ self headerError: '#instVars entry ' , each asString printString , ' is not a variable name (an instance variable is always mutable; `var` marks temporaries and class-side variables, ADR-012, ADR-014)' ] ].
+			^ self headerError: '#instVars entry ' , (self class debugStringOf: each asString) , ' is not a variable name (an instance variable is always mutable and takes no rule; `var` marks temporaries and class-side variables, `local`, `dynamic` and `once` class-side variables only: ADR-012, ADR-014, ADR-021 F.1)' ] ].
 	classVariables := self pairs: pairs declarations: #classVars.
 	classInstanceVariables := self pairs: pairs declarations: #classInstVars.
 	fields := self pairs: pairs nameList: #fields.
@@ -575,6 +800,13 @@ ClassDefinitionReader >> classDefinitionFrom: pairs comment: leadingComment [
 				(fields includes: each key) ifFalse: [ ^ self headerError: '#constraints entry #' , each key asString , ' is not a declared field' ] ] ].
 	self checkDistinct: (classVariables collect: [ :each | each name ]) in: #classVars.
 	self checkDistinct: (classInstanceVariables collect: [ :each | each name ]) in: #classInstVars.
+	schema := self escapeSchemaFrom: pairs.
+	projection := self exportProjectionFrom: pairs.
+	"ADR-016 §4, ADR-021 A.2: a describer's selector is read and kept as data, never run — in
+	extra, where ClassDefinition >> exportDescriber finds it (ClassDef::export_describer)."
+	self pairs: pairs optionalName: #exportDescriber.
+	comment := self commentFrom: pairs leading: leadingComment.
+	category := self pairs: pairs optionalText: #category.
 	^ ClassDefinition
 		name: name
 		superclassName: superclassName
@@ -583,14 +815,14 @@ ClassDefinitionReader >> classDefinitionFrom: pairs comment: leadingComment [
 		instanceVariables: instanceVariables
 		classVariables: classVariables
 		classInstanceVariables: classInstanceVariables
-		category: (self pairs: pairs optionalText: #category)
-		comment: (self commentFrom: pairs leading: leadingComment)
+		category: category
+		comment: comment
 		fields: fields
 		equalityKey: equalityKey
 		constraints: constraints
 		domain: domain
-		escapeSchema: (self escapeSchemaFrom: pairs)
-		exportProjection: (self exportProjectionFrom: pairs)
+		escapeSchema: schema
+		exportProjection: projection
 		extra: (self pairs: pairs unknownKeysBut: self class classKeys)
 ]
 
