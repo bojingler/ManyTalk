@@ -8,8 +8,10 @@
 //! over shared regions — ADR-019 J.9 —, `diag.grants` listing that tab's task scope from another
 //! tab), the provisional-attempts view of
 //! ADR-019 N (`diag.attempts` listing a transaction one tab's evaluation holds, from another tab,
-//! and `diag.processes` marking it), sleeps in real time while the
-//! listener waits (ADR-011 notes "WS-K3"), an actor cycle an evaluation leaves parked for good
+//! and `diag.processes` marking it), the browser's method editing (ADR-021 D.1: a save, a stale
+//! save refused, the `code.changed` events), the inspector (ADR-021 D.3: `eval.evaluate`'s handle
+//! and one `inspect.object` round trip, the handle unknown to another tab's session), sleeps in
+//! real time while the listener waits (ADR-011 notes "WS-K3"), an actor cycle an evaluation leaves parked for good
 //! not ending the server under either executor (ADR-011 notes "WS-K4"), and the clean stop of
 //! ADR-008 (decided in M3): a `stop` line or the end of standard input when it is a pipe, the
 //! `server.stop` operation from a WebSocket, and standard input at `/dev/null` stopping nothing.
@@ -591,6 +593,7 @@ fn serves_the_assets_from_a_directory() {
         "mt-browser.js",
         "mt-processes.js",
         "mt-regions.js",
+        "mt-inspector.js",
         "style.css",
     ] {
         std::fs::copy(web.join(name), dir.join(name)).unwrap();
@@ -1202,8 +1205,13 @@ fn a_forked_sleep_ends_in_real_time_while_the_listener_waits() {
 
 /// The number after the first `"epoch":` of a reply.
 fn epoch_in(reply: &str) -> u64 {
+    number_after(reply, "\"epoch\":")
+}
+
+/// The number after the first occurrence of `key` (a JSON key with its colon) in a reply.
+fn number_after(reply: &str, key: &str) -> u64 {
     reply
-        .split("\"epoch\":")
+        .split(key)
         .nth(1)
         .and_then(|rest| {
             rest.chars()
@@ -1212,7 +1220,84 @@ fn epoch_in(reply: &str) -> u64 {
                 .parse()
                 .ok()
         })
-        .unwrap_or_else(|| panic!("no epoch in {reply}"))
+        .unwrap_or_else(|| panic!("no {key} in {reply}"))
+}
+
+/// The inspector over a real socket (ADR-021 D.3; slice WS-E8.3): the module is served,
+/// `eval.evaluate` answers the handle of a value with state under `object`, `inspect.object`
+/// describes the value on the same connection — its kind, class, hashes and descriptor, no object
+/// ID unasked (§2.5) —, and a second connection, a session of its own, keeps nothing under that
+/// handle (`notFound`). The protocol's other operations and refusals are `ToolSessionTest`'s.
+#[test]
+fn the_inspector_describes_an_evaluated_object_over_the_websocket() {
+    let Some(image) = kernel("inspect") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+    let (status, head, body) = get(port, "/web/mt-inspector.js");
+    assert_eq!(status, 200, "{head}");
+    assert!(
+        head.contains("Content-Type: text/javascript; charset=utf-8"),
+        "{head}"
+    );
+    assert_eq!(
+        body,
+        std::fs::read(repo_root().join("web/mt-inspector.js")).unwrap()
+    );
+
+    let mut tab = upgrade(port, &token);
+    send_text(
+        &mut tab,
+        r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "3/4"}}"#,
+    );
+    let reply = read_text(&mut tab);
+    assert!(reply.contains("\"className\":\"Fraction\""), "{reply}");
+    let handle = number_after(&reply, "\"object\":");
+    send_text(
+        &mut tab,
+        &format!(r#"{{"id": 2, "op": "inspect.object", "args": {{"ref": {handle}}}}}"#),
+    );
+    let reply = read_text(&mut tab);
+    for field in [
+        "\"id\":2",
+        "\"kind\":\"value\"",
+        "\"className\":\"Fraction\"",
+        "\"isValue\":true",
+        "\"retired\":false",
+        "\"identityHash\":",
+        "\"hash\":",
+        "\"domain\":\"numeric\"",
+        "\"fields\":[\"numerator\",\"denominator\"]",
+    ] {
+        assert!(reply.contains(field), "{field} missing in {reply}");
+    }
+    assert!(
+        reply.contains(&format!("\"ref\":{handle}")),
+        "the answer names its handle: {reply}"
+    );
+    assert_eq!(
+        reply.matches("\"id\":").count(),
+        1,
+        "no object ID unasked: {reply}"
+    );
+
+    // Another tab is a session of its own: the handle names nothing there.
+    let mut other = upgrade(port, &token);
+    send_text(
+        &mut other,
+        &format!(r#"{{"id": 3, "op": "inspect.object", "args": {{"ref": {handle}}}}}"#),
+    );
+    let reply = read_text(&mut other);
+    assert!(reply.contains("\"tag\":\"notFound\""), "{reply}");
+
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "", "unexpected standard output: {rest}");
+    assert!(
+        !err.contains(&token),
+        "the token leaked to standard error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The browser's editing half for methods over real sockets (ADR-021 D.1, C.2, C.7; slice

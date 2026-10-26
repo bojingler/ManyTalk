@@ -12,13 +12,15 @@
 // logged.
 //
 // The tool modules (`mt-transcript.js`, `mt-workspace.js`, `mt-browser.js`, `mt-processes.js`,
-// `mt-regions.js`) import `client` from this module; this module imports none of them, so there
-// is no import cycle (`mt-processes.js` also imports the generic record helpers of
-// `mt-regions.js`, which imports nothing but this module).
+// `mt-regions.js`, `mt-inspector.js`) import `client` from this module (`mt-workspace.js` also
+// `selectView`, to open the Inspector from Inspect it); this module imports none of them, so there
+// is no import cycle (`mt-processes.js` and `mt-inspector.js` also import the generic record
+// helpers of `mt-regions.js`, which imports nothing but this module).
 //
 // The main menu (`<nav class="mt-menu" role="tablist">` in index.html) selects one view:
 // Browser (first, selected when the page opens), Workspace (workspace and transcript side by
-// side), Transcript (full width), Processes or Regions (the region and lease inspector). Showing
+// side), Transcript (full width), Processes, Regions (the region and lease inspector) or
+// Inspector (the object inspector, ADR-021 D.3; the workspace's Inspect it opens it). Showing
 // a view dispatches an `mt-view` event on the document with the view's name, which the
 // Processes and Regions views use to refresh. The selection is remembered per tab in sessionStorage;
 // the menu is keyboard operable as a tablist (Tab reaches the selected item, Left/Right/Home/End

@@ -47,6 +47,30 @@ once 0.1.0 is cut at milestone M7.
   corpus legs (31 tests, sixteen of them the corpus's own headers in groups that meet a
   collector-stress run's time limit) and `PackageManagerTest`'s class kinds (3 tests, replacing the
   `unavailable` test).
+
+- Slice WS-E8.3 (2026-10-26), the object inspector of the web tools (ADR-021 D.3, D.4, D.9; §28.1,
+  §28.2, §2.1, §2.5, §31): `eval.evaluate` answers, beside `printString` and `className`, `object` —
+  the handle of a value with state (every value but a SmallInteger, a Character, `nil`, `true` and
+  `false`) among the session's inspected objects, a table of at most 64 that keeps them alive, the
+  least recently handed out released beyond it, handles counting up and never reused —; the
+  operations `inspect.object` (class, print string, kind — identity, value, class or protocol
+  object —, identity hash, hash, whether a value, whether its class is a retired version, and a
+  value's descriptor), `inspect.fields` (the named instance variables, each field with state under a
+  handle of its own), `inspect.id` (the numeric object ID, on request only; `refused` for a value),
+  `inspect.release` and the diagnostic `diag.owner` (`RuntimeDiagnostics ownerOf:`'s domain, pid,
+  actor and reference-free mark), every read under the connection's task's own authority — an
+  object it may not read, another principal's or one a live grant suspends, answers `notReadable`
+  (`OwnershipError`, `AccessSuspended`), never its contents, a stale handle `notFound`; the page's
+  sixth menu item **Inspector** (`web/mt-inspector.js`: the object, its fields navigable with Back,
+  Observe ID, Release, the owner under the badge *diagnostics*) and the workspace's **Inspect it**
+  (a button and Ctrl/Cmd-I); `tools/browser_check.py --inspect` and its pure-part tests;
+  `ToolSessionInspectFixture`; 12 `ToolSessionTest` tests, `StagedConformanceTest >>
+  testToolsReachNoOtherProcessContext` asserting the `notReadable` answers (row `R-21.1-08`), one
+  `inspect.object` round trip in `crates/manytalk/tests/serve.rs`. `inspect.elements` (paged indexed
+  elements) stays `unavailable`: cut from 0.1 (D37, question 6), a known limit. The `--attempts`
+  leg's family check no longer races: its doit forces ADR-020 K.2's order and the leg waits for the
+  state it asserts, under a bound, with the reason in its summary (before: 4 of 12 runs passed;
+  after: 18 of 18).
 - Slice WS-B6.3 (2026-10-24), the bootstrap fixpoint over the whole corpus and the browser's save
   compiled in the image (ADR-021 B.1, B.4, B.5, F.1; D2): `Recompiler fixpointReport` recompiles
   every method of every class of the image in the image, package by package in load order, each
