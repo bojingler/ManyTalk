@@ -810,7 +810,12 @@ binary, and every bench builds its image from `corpus/` beside the binary (`tx-c
 corpus, so the same image). `tx_costs`' other builds are those of "Commands": the feature
 `fault-injection` in a target directory of its own, and e4b4bfb's release build with its image. The
 rows that read WS-A11.1's counters (`RuntimeDiagnostics collections`, `tagBudget`) and `parks`, whose
-registration A11.1 fixes, are measured after main moved (below, "After WS-A11.1").
+registration A11.1 fixes, are measured after main moved — pass 2, on the branch merged with main
+449d84c (WS-A11.1, as 299dfb1; with 1919179's test-only fix as e319680), whose runtime and corpus
+are 449d84c's (B6.3 and A11.1 added: 541 classes, 5 953 methods) —, after the owner's machine
+restarted on macOS 27.2: each of those tables names its tree, and the rows pass 1 measured too were
+taken there with 4ff745d's binary and image beside the merged ones (the target's checks, the `Plain`
+loop), so that the system's move and the code's are told apart.
 
 **Method** (E.2; the sections above): a quiet machine before every section — total CPU (user + sys)
 of the second sample of `top -l 2 -n 0 -s 2` below 5 % —, read by the bench before and after each

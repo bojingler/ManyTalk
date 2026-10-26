@@ -1,0 +1,936 @@
+Processes: 853 total, 4 running, 849 sleeping, 4157 threads 
+2026/10/26 23:02:01
+Load Avg: 2.36, 3.09, 5.17 
+CPU usage: 6.4% user, 13.59% sys, 80.36% idle 
+SharedLibs: 1768M resident, 247M data, 625M linkedit.
+MemRegions: 267510 total, 8466M resident, 1309M private, 4048M shared.
+PhysMem: 47G used (5897M wired, 0B compressor), 79G unused.
+VM: 403T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1025952/469M in, 319261/141M out.
+Disks: 1308571/23G read, 1207502/30G written.
+
+PID    COMMAND          %CPU USER       
+17204  top              0.0  root       
+17203  zsh              0.0  thiloschmid
+16522  2.1.310          0.0  thiloschmid
+16521  tail             0.0  thiloschmid
+16519  zsh              0.0  thiloschmid
+16483  bash             0.0  thiloschmid
+16480  bash             0.0  thiloschmid
+16479  zsh              0.0  thiloschmid
+16344  caffeinate       0.0  thiloschmid
+15879  mdworker_shared  0.0  thiloschmid
+15105  intelligencetask 0.0  thiloschmid
+12888  mdworker_shared  0.0  _spotlight 
+8527   2.1.310          0.0  thiloschmid
+8526   tail             0.0  thiloschmid
+Processes: 862 total, 3 running, 859 sleeping, 4137 threads 
+2026/10/26 23:04:01
+Load Avg: 2.62, 2.97, 4.85 
+CPU usage: 6.20% user, 3.74% sys, 90.4% idle 
+SharedLibs: 1768M resident, 247M data, 625M linkedit.
+MemRegions: 377 total, 25M resident, 1309M private, 4069M shared.
+PhysMem: 48G used (5790M wired, 0B compressor), 79G unused.
+VM: 407T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1057050/476M in, 331858/149M out.
+Disks: 1308586/23G read, 1211399/30G written.
+
+PID    COMMAND          %CPU USER         
+179    WindowServer     20.1 _windowserver
+0      kernel_task      13.4 root         
+701    avconferenced    12.0 thiloschmid  
+2559   2.1.310          9.3  thiloschmid  
+304    coreaudiod       8.5  _coreaudiod  
+1076   Little Snitch Ag 6.5  thiloschmid  
+1409   VTDecoderXPCServ 4.3  thiloschmid  
+838    Terminal         4.1  thiloschmid  
+2538   Activity Monitor 2.2  thiloschmid  
+1095   iStat Menus Menu 1.9  thiloschmid  
+1188   powermetrics     1.6  root         
+172    bluetoothd       1.3  root         
+587    corespeechd      1.1  thiloschmid  
+390    sysmond          1.0  root         
+Processes: 870 total, 7 running, 863 sleeping, 4304 threads 
+2026/10/26 23:06:01
+Load Avg: 2.66, 2.90, 4.57 
+CPU usage: 9.25% user, 3.66% sys, 87.7% idle 
+SharedLibs: 1768M resident, 247M data, 625M linkedit.
+MemRegions: 789 total, 47M resident, 1309M private, 4070M shared.
+PhysMem: 48G used (6058M wired, 0B compressor), 78G unused.
+VM: 411T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1089206/483M in, 343508/155M out.
+Disks: 1308618/23G read, 1214287/30G written.
+
+PID    COMMAND          %CPU USER         
+179    WindowServer     20.6 _windowserver
+0      kernel_task      13.1 root         
+701    avconferenced    11.6 thiloschmid  
+304    coreaudiod       8.4  _coreaudiod  
+2559   2.1.310          8.2  thiloschmid  
+1076   Little Snitch Ag 6.6  thiloschmid  
+838    Terminal         4.2  thiloschmid  
+1409   VTDecoderXPCServ 4.0  thiloschmid  
+2538   Activity Monitor 2.3  thiloschmid  
+1095   iStat Menus Menu 1.9  thiloschmid  
+1188   powermetrics     1.5  root         
+172    bluetoothd       1.3  root         
+587    corespeechd      1.1  thiloschmid  
+1      launchd          1.0  root         
+Processes: 864 total, 3 running, 861 sleeping, 4161 threads 
+2026/10/26 23:08:01
+Load Avg: 2.23, 2.65, 4.25 
+CPU usage: 5.31% user, 3.88% sys, 90.80% idle 
+SharedLibs: 1768M resident, 247M data, 625M linkedit.
+MemRegions: 331 total, 14M resident, 1309M private, 4070M shared.
+PhysMem: 48G used (5881M wired, 0B compressor), 79G unused.
+VM: 408T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1120813/490M in, 356705/166M out.
+Disks: 1315195/23G read, 1225049/30G written.
+
+PID    COMMAND          %CPU USER         
+179    WindowServer     21.4 _windowserver
+0      kernel_task      11.9 root         
+2559   2.1.310          10.8 thiloschmid  
+701    avconferenced    8.1  thiloschmid  
+304    coreaudiod       8.1  _coreaudiod  
+1076   Little Snitch Ag 6.9  thiloschmid  
+759    duetexpertd      6.2  thiloschmid  
+838    Terminal         4.5  thiloschmid  
+1039   com.apple.siri.e 2.2  thiloschmid  
+2538   Activity Monitor 2.2  thiloschmid  
+1409   VTDecoderXPCServ 2.1  thiloschmid  
+1095   iStat Menus Menu 1.9  thiloschmid  
+172    bluetoothd       1.9  root         
+668    corespotlightd   1.6  thiloschmid  
+Processes: 879 total, 6 running, 873 sleeping, 4371 threads 
+2026/10/26 23:10:01
+Load Avg: 8.93, 4.74, 4.84 
+CPU usage: 19.75% user, 11.70% sys, 68.53% idle 
+SharedLibs: 1768M resident, 247M data, 625M linkedit.
+MemRegions: 1590 total, 148M resident, 1309M private, 4612M shared.
+PhysMem: 63G used (5437M wired, 0B compressor), 64G unused.
+VM: 415T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1275760/639M in, 393894/187M out.
+Disks: 1718808/41G read, 1344994/34G written.
+
+PID    COMMAND          %CPU USER         
+111    fseventsd        23.3 root         
+0      kernel_task      15.8 root         
+179    WindowServer     15.4 _windowserver
+264    syspolicyd       13.3 root         
+304    coreaudiod       6.6  _coreaudiod  
+1076   Little Snitch Ag 6.1  thiloschmid  
+2559   2.1.310          5.5  thiloschmid  
+701    avconferenced    4.9  thiloschmid  
+511    mdworker         4.4  _spotlight   
+668    corespotlightd   4.1  thiloschmid  
+136    mds              3.9  root         
+838    Terminal         3.1  thiloschmid  
+1255   managedappdistri 2.8  root         
+870    Finder           2.6  thiloschmid  
+Processes: 883 total, 3 running, 880 sleeping, 4284 threads 
+2026/10/26 23:12:01
+Load Avg: 5.26, 4.87, 4.88 
+CPU usage: 11.12% user, 8.37% sys, 80.50% idle 
+SharedLibs: 1768M resident, 247M data, 625M linkedit.
+MemRegions: 1305 total, 235M resident, 1309M private, 4632M shared.
+PhysMem: 62G used (5334M wired, 0B compressor), 65G unused.
+VM: 417T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1311754/650M in, 410540/200M out.
+Disks: 1886501/46G read, 1387604/36G written.
+
+PID    COMMAND          %CPU USER         
+22052  XprotectService  66.8 root         
+179    WindowServer     20.6 _windowserver
+0      kernel_task      14.3 root         
+511    mdworker         9.0  _spotlight   
+264    syspolicyd       8.7  root         
+2559   2.1.310          8.4  thiloschmid  
+136    mds              7.5  root         
+304    coreaudiod       7.3  _coreaudiod  
+1076   Little Snitch Ag 6.2  thiloschmid  
+111    fseventsd        5.4  root         
+701    avconferenced    5.3  thiloschmid  
+668    corespotlightd   4.9  thiloschmid  
+838    Terminal         3.9  thiloschmid  
+756    MTLAssetUpgrader 2.4  thiloschmid  
+Processes: 869 total, 4 running, 865 sleeping, 4199 threads 
+2026/10/26 23:14:02
+Load Avg: 4.85, 5.26, 5.06 
+CPU usage: 13.1% user, 7.10% sys, 79.87% idle 
+SharedLibs: 1768M resident, 247M data, 625M linkedit.
+MemRegions: 3803 total, 29M resident, 1309M private, 4654M shared.
+PhysMem: 61G used (4889M wired, 0B compressor), 66G unused.
+VM: 411T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1453463/780M in, 466930/236M out.
+Disks: 1931898/46G read, 1497267/37G written.
+
+PID    COMMAND          %CPU USER         
+179    WindowServer     21.3 _windowserver
+0      kernel_task      12.5 root         
+2559   2.1.310          6.5  thiloschmid  
+1076   Little Snitch Ag 6.1  thiloschmid  
+358    searchpartyd     5.5  root         
+111    fseventsd        3.4  root         
+652    fontd            3.4  thiloschmid  
+304    coreaudiod       2.9  _coreaudiod  
+234    backupd-helper   2.5  root         
+838    Terminal         2.3  thiloschmid  
+660    MenuBarAgent     2.0  thiloschmid  
+701    avconferenced    2.0  thiloschmid  
+2538   Activity Monitor 2.0  thiloschmid  
+251    mobileassetd     1.9  root         
+Processes: 873 total, 5 running, 868 sleeping, 4274 threads 
+2026/10/26 23:16:02
+Load Avg: 4.90, 4.92, 4.94 
+CPU usage: 9.27% user, 2.94% sys, 87.78% idle 
+SharedLibs: 1768M resident, 247M data, 625M linkedit.
+MemRegions: 1562 total, 68M resident, 1309M private, 4658M shared.
+PhysMem: 62G used (4891M wired, 0B compressor), 64G unused.
+VM: 413T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1521650/857M in, 475528/246M out.
+Disks: 1944399/47G read, 1511715/40G written.
+
+PID    COMMAND          %CPU USER         
+179    WindowServer     16.4 _windowserver
+358    searchpartyd     9.4  root         
+0      kernel_task      8.4  root         
+2559   2.1.310          7.0  thiloschmid  
+1076   Little Snitch Ag 6.8  thiloschmid  
+759    duetexpertd      6.5  thiloschmid  
+838    Terminal         2.7  thiloschmid  
+2538   Activity Monitor 2.1  thiloschmid  
+1095   iStat Menus Menu 1.8  thiloschmid  
+172    bluetoothd       1.7  root         
+1188   powermetrics     1.5  root         
+574    sharingd         1.3  thiloschmid  
+869    SystemUIServer   1.2  thiloschmid  
+2948   Claude           1.1  thiloschmid  
+Processes: 860 total, 3 running, 857 sleeping, 4163 threads 
+2026/10/26 23:18:02
+Load Avg: 2.63, 4.28, 4.69 
+CPU usage: 13.59% user, 2.71% sys, 83.68% idle 
+SharedLibs: 1768M resident, 247M data, 625M linkedit.
+MemRegions: 352 total, 58M resident, 1309M private, 4672M shared.
+PhysMem: 62G used (5206M wired, 0B compressor), 65G unused.
+VM: 406T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1537421/860M in, 483516/252M out.
+Disks: 1944512/47G read, 1517740/41G written.
+
+PID    COMMAND          %CPU USER         
+179    WindowServer     16.4 _windowserver
+0      kernel_task      9.5  root         
+1076   Little Snitch Ag 5.7  thiloschmid  
+2559   2.1.310          3.9  thiloschmid  
+2538   Activity Monitor 1.9  thiloschmid  
+1095   iStat Menus Menu 1.6  thiloschmid  
+1188   powermetrics     1.5  root         
+838    Terminal         1.4  thiloschmid  
+358    searchpartyd     1.2  root         
+2984   Claude Helper (R 1.2  thiloschmid  
+172    bluetoothd       1.2  root         
+365    spindump         1.2  root         
+574    sharingd         1.0  thiloschmid  
+390    sysmond          0.9  root         
+Processes: 886 total, 8 running, 878 sleeping, 4281 threads 
+2026/10/26 23:20:02
+Load Avg: 22.22, 9.53, 6.60 
+CPU usage: 14.21% user, 6.97% sys, 78.80% idle 
+SharedLibs: 1768M resident, 247M data, 625M linkedit.
+MemRegions: 3084 total, 428M resident, 1309M private, 4719M shared.
+PhysMem: 61G used (4358M wired, 0B compressor), 66G unused.
+VM: 417T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1552912/864M in, 491377/263M out.
+Disks: 2033553/48G read, 1549358/42G written.
+
+PID    COMMAND          %CPU USER         
+111    fseventsd        16.2 root         
+668    corespotlightd   13.9 thiloschmid  
+136    mds              12.0 root         
+655    fileproviderd    10.6 thiloschmid  
+0      kernel_task      10.1 root         
+179    WindowServer     9.1  _windowserver
+729    mediaanalysisd   8.6  thiloschmid  
+554    secinitd         5.4  thiloschmid  
+1076   Little Snitch Ag 5.3  thiloschmid  
+2559   2.1.310          3.7  thiloschmid  
+365    spindump         3.7  root         
+725    searchpartyusera 2.6  thiloschmid  
+2538   Activity Monitor 1.9  thiloschmid  
+1      launchd          1.8  root         
+Processes: 891 total, 5 running, 1 stuck, 885 sleeping, 4200 threads 
+2026/10/26 23:22:02
+Load Avg: 7.12, 8.08, 6.42 
+CPU usage: 17.6% user, 9.20% sys, 73.72% idle 
+SharedLibs: 1796M resident, 252M data, 647M linkedit.
+MemRegions: 779 total, 476M resident, 10M private, 4727M shared.
+PhysMem: 63G used (4435M wired, 0B compressor), 64G unused.
+VM: 419T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1569615/868M in, 498186/274M out.
+Disks: 2094532/51G read, 1559069/42G written.
+
+PID    COMMAND          %CPU  USER         
+46026  manytalk         117.2 thiloschmid  
+136    mds              13.8  root         
+668    corespotlightd   11.8  thiloschmid  
+541    tccd             10.6  thiloschmid  
+0      kernel_task      9.0   root         
+212    trustd           8.2   _trustd      
+1076   Little Snitch Ag 5.4   thiloschmid  
+146    contextstored    5.1   root         
+2559   2.1.310          4.3   thiloschmid  
+838    Terminal         3.4   thiloschmid  
+2538   Activity Monitor 2.7   thiloschmid  
+542    trustd           2.4   thiloschmid  
+365    spindump         2.3   root         
+523    CoreServicesUIAg 2.2   thiloschmid  
+Processes: 887 total, 3 running, 884 sleeping, 4191 threads 
+2026/10/26 23:24:02
+Load Avg: 4.19, 6.77, 6.12 
+CPU usage: 14.55% user, 4.8% sys, 81.36% idle 
+SharedLibs: 1796M resident, 252M data, 647M linkedit.
+MemRegions: 293 total, 19M resident, 10M private, 4727M shared.
+PhysMem: 62G used (4505M wired, 0B compressor), 65G unused.
+VM: 417T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1586059/871M in, 505096/286M out.
+Disks: 2122319/51G read, 1562344/42G written.
+
+PID    COMMAND          %CPU  USER         
+46026  manytalk         118.6 thiloschmid  
+0      kernel_task      7.8   root         
+729    mediaanalysisd   7.0   thiloschmid  
+1076   Little Snitch Ag 5.3   thiloschmid  
+2559   2.1.310          4.2   thiloschmid  
+838    Terminal         3.6   thiloschmid  
+212    trustd           3.3   _trustd      
+2538   Activity Monitor 2.7   thiloschmid  
+542    trustd           2.7   thiloschmid  
+1      launchd          1.5   root         
+1095   iStat Menus Menu 1.5   thiloschmid  
+390    sysmond          1.5   root         
+1188   powermetrics     1.4   root         
+358    searchpartyd     1.1   root         
+Processes: 888 total, 4 running, 884 sleeping, 4209 threads 
+2026/10/26 23:26:02
+Load Avg: 3.38, 5.52, 5.70 
+CPU usage: 9.35% user, 2.55% sys, 88.9% idle 
+SharedLibs: 1796M resident, 252M data, 647M linkedit.
+MemRegions: 409 total, 13M resident, 10M private, 4728M shared.
+PhysMem: 62G used (4506M wired, 0B compressor), 64G unused.
+VM: 418T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1603201/875M in, 513353/296M out.
+Disks: 2128076/51G read, 1571364/42G written.
+
+PID    COMMAND          %CPU  USER         
+46026  manytalk         119.0 thiloschmid  
+1003   IntelligencePlat 9.3   thiloschmid  
+668    corespotlightd   8.1   thiloschmid  
+0      kernel_task      7.3   root         
+1076   Little Snitch Ag 5.4   thiloschmid  
+593    suggestd         3.9   thiloschmid  
+2559   2.1.310          3.7   thiloschmid  
+838    Terminal         3.5   thiloschmid  
+2538   Activity Monitor 2.8   thiloschmid  
+739    photoanalysisd   1.7   thiloschmid  
+1095   iStat Menus Menu 1.6   thiloschmid  
+390    sysmond          1.5   root         
+1188   powermetrics     1.4   root         
+179    WindowServer     0.9   _windowserver
+Processes: 887 total, 7 running, 880 sleeping, 4188 threads 
+2026/10/26 23:28:02
+Load Avg: 3.47, 4.74, 5.35 
+CPU usage: 9.78% user, 3.6% sys, 87.15% idle 
+SharedLibs: 1796M resident, 252M data, 647M linkedit.
+MemRegions: 144 total, 4400K resident, 10M private, 4728M shared.
+PhysMem: 62G used (4507M wired, 0B compressor), 65G unused.
+VM: 417T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1619223/880M in, 524751/312M out.
+Disks: 2128987/51G read, 1577423/42G written.
+
+PID    COMMAND          %CPU  USER         
+46026  manytalk         119.0 thiloschmid  
+655    fileproviderd    16.4  thiloschmid  
+685    spotlightknowled 10.0  thiloschmid  
+0      kernel_task      6.7   root         
+668    corespotlightd   5.6   thiloschmid  
+1076   Little Snitch Ag 5.4   thiloschmid  
+2559   2.1.310          3.9   thiloschmid  
+581    IMDPersistenceAg 3.2   thiloschmid  
+838    Terminal         2.9   thiloschmid  
+2538   Activity Monitor 2.6   thiloschmid  
+358    searchpartyd     2.1   root         
+390    sysmond          1.5   root         
+1095   iStat Menus Menu 1.5   thiloschmid  
+1188   powermetrics     1.4   root         
+Processes: 887 total, 4 running, 883 sleeping, 4181 threads 
+2026/10/26 23:30:02
+Load Avg: 4.02, 4.69, 5.26 
+CPU usage: 15.89% user, 3.64% sys, 80.45% idle 
+SharedLibs: 1796M resident, 252M data, 647M linkedit.
+MemRegions: 255 total, 24M resident, 10M private, 4728M shared.
+PhysMem: 62G used (4505M wired, 0B compressor), 65G unused.
+VM: 417T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1636047/884M in, 531812/322M out.
+Disks: 2130634/51G read, 1593268/42G written.
+
+PID    COMMAND          %CPU  USER         
+46026  manytalk         118.0 thiloschmid  
+685    spotlightknowled 95.2  thiloschmid  
+668    corespotlightd   33.4  thiloschmid  
+496    cfprefsd         10.6  thiloschmid  
+881    Siri AI          8.6   thiloschmid  
+0      kernel_task      5.4   root         
+1076   Little Snitch Ag 4.9   thiloschmid  
+2559   2.1.310          3.7   thiloschmid  
+358    searchpartyd     3.5   root         
+838    Terminal         2.5   thiloschmid  
+2538   Activity Monitor 1.9   thiloschmid  
+1095   iStat Menus Menu 1.4   thiloschmid  
+1188   powermetrics     1.3   root         
+390    sysmond          1.1   root         
+Processes: 891 total, 4 running, 887 sleeping, 4277 threads 
+2026/10/26 23:32:02
+Load Avg: 4.04, 4.37, 5.05 
+CPU usage: 13.62% user, 3.54% sys, 82.82% idle 
+SharedLibs: 1796M resident, 252M data, 647M linkedit.
+MemRegions: 1547 total, 158M resident, 10M private, 4982M shared.
+PhysMem: 66G used (4930M wired, 0B compressor), 61G unused.
+VM: 419T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1652433/887M in, 539821/332M out.
+Disks: 2147686/53G read, 1613139/43G written.
+
+PID    COMMAND          %CPU  USER         
+46026  manytalk         117.5 thiloschmid  
+564    photolibraryd    56.2  thiloschmid  
+729    mediaanalysisd   28.3  thiloschmid  
+0      kernel_task      8.2   root         
+358    searchpartyd     7.4   root         
+668    corespotlightd   6.8   thiloschmid  
+1233   managedcorespotl 5.2   thiloschmid  
+1076   Little Snitch Ag 5.1   thiloschmid  
+2559   2.1.310          3.7   thiloschmid  
+838    Terminal         2.9   thiloschmid  
+2538   Activity Monitor 2.3   thiloschmid  
+670    textunderstandin 2.1   thiloschmid  
+1095   iStat Menus Menu 1.5   thiloschmid  
+1188   powermetrics     1.3   root         
+Processes: 890 total, 3 running, 887 sleeping, 4191 threads 
+2026/10/26 23:34:02
+Load Avg: 2.76, 3.80, 4.73 
+CPU usage: 10.99% user, 3.27% sys, 85.73% idle 
+SharedLibs: 1796M resident, 252M data, 647M linkedit.
+MemRegions: 1059 total, 12M resident, 10M private, 4982M shared.
+PhysMem: 64G used (4482M wired, 0B compressor), 63G unused.
+VM: 419T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1665906/890M in, 545215/342M out.
+Disks: 2151185/53G read, 1619670/44G written.
+
+PID    COMMAND          %CPU  USER          
+46026  manytalk         117.8 thiloschmid   
+729    mediaanalysisd   40.1  thiloschmid   
+670    textunderstandin 12.4  thiloschmid   
+0      kernel_task      7.5   root          
+1076   Little Snitch Ag 4.9   thiloschmid   
+2559   2.1.310          4.0   thiloschmid   
+50541  mediaanalysisd-a 3.3   thiloschmid   
+50634  TGOnDeviceInfere 2.7   _modelmanagerd
+838    Terminal         2.4   thiloschmid   
+2538   Activity Monitor 2.1   thiloschmid   
+668    corespotlightd   1.9   thiloschmid   
+564    photolibraryd    1.7   thiloschmid   
+478    mds_stores       1.6   _mds_stores   
+736    aned             1.5   root          
+Processes: 889 total, 6 running, 883 sleeping, 4198 threads 
+2026/10/26 23:36:02
+Load Avg: 7.09, 4.87, 5.02 
+CPU usage: 19.24% user, 3.53% sys, 77.22% idle 
+SharedLibs: 1796M resident, 252M data, 647M linkedit.
+MemRegions: 552 total, 38M resident, 10M private, 4983M shared.
+PhysMem: 64G used (4508M wired, 0B compressor), 63G unused.
+VM: 418T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1682135/894M in, 552698/354M out.
+Disks: 2153836/53G read, 1648882/45G written.
+
+PID    COMMAND          %CPU  USER          
+729    mediaanalysisd   69.4  thiloschmid   
+668    corespotlightd   64.1  thiloschmid   
+564    photolibraryd    23.7  thiloschmid   
+2559   2.1.310          6.8   thiloschmid   
+0      kernel_task      5.9   root          
+1076   Little Snitch Ag 5.7   thiloschmid   
+541    tccd             5.0   thiloschmid   
+685    spotlightknowled 4.4   thiloschmid   
+838    Terminal         3.4   thiloschmid   
+2538   Activity Monitor 2.6   thiloschmid   
+1      launchd          1.8   root          
+390    sysmond          1.6   root          
+1095   iStat Menus Menu 1.5   thiloschmid   
+1188   powermetrics     1.4   root          
+Processes: 899 total, 6 running, 893 sleeping, 4249 threads 
+2026/10/26 23:38:02
+Load Avg: 11.37, 6.86, 5.76 
+CPU usage: 30.27% user, 3.10% sys, 66.62% idle 
+SharedLibs: 1796M resident, 252M data, 647M linkedit.
+MemRegions: 1825 total, 397M resident, 10M private, 5156M shared.
+PhysMem: 65G used (4512M wired, 0B compressor), 62G unused.
+VM: 423T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1699523/898M in, 560466/367M out.
+Disks: 2154482/53G read, 1673483/45G written.
+
+PID    COMMAND          %CPU  USER          
+729    mediaanalysisd   334.6 thiloschmid   
+564    photolibraryd    19.1  thiloschmid   
+2559   2.1.310          5.3   thiloschmid   
+1076   Little Snitch Ag 5.2   thiloschmid   
+0      kernel_task      4.6   root          
+668    corespotlightd   3.2   thiloschmid   
+838    Terminal         2.7   thiloschmid   
+2538   Activity Monitor 2.1   thiloschmid   
+1233   managedcorespotl 2.1   thiloschmid   
+685    spotlightknowled 1.9   thiloschmid   
+390    sysmond          1.4   root          
+1095   iStat Menus Menu 1.4   thiloschmid   
+1188   powermetrics     1.3   root          
+1058   contactsd        1.0   thiloschmid   
+Processes: 893 total, 7 running, 886 sleeping, 4225 threads 
+2026/10/26 23:40:02
+Load Avg: 14.29, 9.27, 6.84 
+CPU usage: 27.53% user, 3.96% sys, 68.50% idle 
+SharedLibs: 1796M resident, 252M data, 647M linkedit.
+MemRegions: 243 total, 14M resident, 10M private, 5156M shared.
+PhysMem: 64G used (4508M wired, 0B compressor), 63G unused.
+VM: 420T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1715154/902M in, 567330/382M out.
+Disks: 2156090/53G read, 1691775/46G written.
+
+PID    COMMAND          %CPU  USER          
+729    mediaanalysisd   309.3 thiloschmid   
+668    corespotlightd   26.4  thiloschmid   
+2559   2.1.310          10.0  thiloschmid   
+564    photolibraryd    8.0   thiloschmid   
+1076   Little Snitch Ag 5.8   thiloschmid   
+0      kernel_task      5.3   root          
+838    Terminal         3.2   thiloschmid   
+685    spotlightknowled 3.2   thiloschmid   
+2538   Activity Monitor 2.7   thiloschmid   
+1233   managedcorespotl 2.1   thiloschmid   
+390    sysmond          1.8   root          
+1095   iStat Menus Menu 1.6   thiloschmid   
+1188   powermetrics     1.4   root          
+1      launchd          1.1   root          
+Processes: 908 total, 9 running, 899 sleeping, 4246 threads 
+2026/10/26 23:42:02
+Load Avg: 11.06, 9.66, 7.32 
+CPU usage: 37.47% user, 3.65% sys, 58.86% idle 
+SharedLibs: 1824M resident, 254M data, 647M linkedit.
+MemRegions: 1276 total, 347M resident, 6544K private, 5174M shared.
+PhysMem: 66G used (4521M wired, 0B compressor), 61G unused.
+VM: 427T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1731385/905M in, 574164/400M out.
+Disks: 2163898/53G read, 1715011/47G written.
+
+PID    COMMAND          %CPU  USER          
+729    mediaanalysisd   315.1 thiloschmid   
+668    corespotlightd   15.9  thiloschmid   
+2559   2.1.310          6.3   thiloschmid   
+1076   Little Snitch Ag 5.4   thiloschmid   
+0      kernel_task      4.7   root          
+838    Terminal         2.5   thiloschmid   
+685    spotlightknowled 2.5   thiloschmid   
+2538   Activity Monitor 2.1   thiloschmid   
+564    photolibraryd    2.1   thiloschmid   
+1095   iStat Menus Menu 1.5   thiloschmid   
+390    sysmond          1.4   root          
+1188   powermetrics     1.3   root          
+111    fseventsd        1.1   root          
+358    searchpartyd     1.0   root          
+Processes: 900 total, 6 running, 894 sleeping, 4212 threads 
+2026/10/26 23:44:02
+Load Avg: 10.92, 10.17, 7.82 
+CPU usage: 44.84% user, 3.2% sys, 52.12% idle 
+SharedLibs: 1824M resident, 254M data, 647M linkedit.
+MemRegions: 616 total, 4456M resident, 6544K private, 5181M shared.
+PhysMem: 70G used (4490M wired, 0B compressor), 56G unused.
+VM: 423T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1744781/908M in, 579171/412M out.
+Disks: 2166121/53G read, 1724830/48G written.
+
+PID    COMMAND          %CPU  USER          
+729    mediaanalysisd   321.0 thiloschmid   
+1076   Little Snitch Ag 5.2   thiloschmid   
+0      kernel_task      5.1   root          
+2559   2.1.310          3.7   thiloschmid   
+358    searchpartyd     2.6   root          
+838    Terminal         2.1   thiloschmid   
+2538   Activity Monitor 2.0   thiloschmid   
+1095   iStat Menus Menu 1.5   thiloschmid   
+685    spotlightknowled 1.4   thiloschmid   
+1188   powermetrics     1.3   root          
+390    sysmond          1.3   root          
+179    WindowServer     0.7   _windowserver 
+1      launchd          0.6   root          
+111    fseventsd        0.4   root          
+Processes: 901 total, 12 running, 889 sleeping, 4255 threads 
+2026/10/26 23:46:02
+Load Avg: 13.90, 11.62, 8.71 
+CPU usage: 50.89% user, 4.33% sys, 44.77% idle 
+SharedLibs: 1824M resident, 254M data, 647M linkedit.
+MemRegions: 1296 total, 43G resident, 6544K private, 5190M shared.
+PhysMem: 105G used (4477M wired, 29M compressor), 22G unused.
+VM: 424T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1758312/912M in, 582885/420M out.
+Disks: 2168025/53G read, 1734788/49G written.
+
+PID    COMMAND          %CPU  USER          
+729    mediaanalysisd   296.2 thiloschmid   
+58705  manytalk         104.6 thiloschmid   
+668    corespotlightd   42.0  thiloschmid   
+358    searchpartyd     8.1   root          
+0      kernel_task      6.2   root          
+1076   Little Snitch Ag 5.2   thiloschmid   
+685    spotlightknowled 3.0   thiloschmid   
+2559   2.1.310          2.6   thiloschmid   
+2538   Activity Monitor 2.0   thiloschmid   
+838    Terminal         1.9   thiloschmid   
+1095   iStat Menus Menu 1.6   thiloschmid   
+1188   powermetrics     1.3   root          
+390    sysmond          1.2   root          
+1      launchd          0.7   root          
+Processes: 904 total, 7 running, 897 sleeping, 4231 threads 
+2026/10/26 23:48:02
+Load Avg: 15.03, 12.20, 9.29 
+CPU usage: 53.56% user, 8.85% sys, 37.58% idle 
+SharedLibs: 1824M resident, 254M data, 647M linkedit.
+MemRegions: 797 total, 149M resident, 6544K private, 5206M shared.
+PhysMem: 60G used (4483M wired, 28M compressor), 66G unused.
+VM: 425T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1770339/915M in, 586435/427M out.
+Disks: 2168445/53G read, 1741736/49G written.
+
+PID    COMMAND          %CPU  USER          
+729    mediaanalysisd   335.5 thiloschmid   
+58705  manytalk         105.6 thiloschmid   
+0      kernel_task      5.5   root          
+1076   Little Snitch Ag 5.1   thiloschmid   
+2559   2.1.310          3.5   thiloschmid   
+2538   Activity Monitor 2.1   thiloschmid   
+838    Terminal         2.0   thiloschmid   
+1095   iStat Menus Menu 1.4   thiloschmid   
+390    sysmond          1.4   root          
+685    spotlightknowled 1.4   thiloschmid   
+1188   powermetrics     1.3   root          
+179    WindowServer     0.7   _windowserver 
+1      launchd          0.6   root          
+233    mDNSResponder    0.4   _mdnsresponder
+Processes: 923 total, 36 running, 887 sleeping, 4591 threads 
+2026/10/26 23:50:02
+Load Avg: 28.11, 18.06, 11.98 
+CPU usage: 66.47% user, 28.84% sys, 4.68% idle 
+SharedLibs: 1824M resident, 254M data, 647M linkedit.
+MemRegions: 78577 total, 4599M resident, 6544K private, 5391M shared.
+PhysMem: 64G used (4188M wired, 25M compressor), 63G unused.
+VM: 442T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1786459/919M in, 591691/441M out.
+Disks: 2169686/54G read, 1751844/49G written.
+
+PID    COMMAND          %CPU  USER          
+61822  manytalk         613.8 thiloschmid   
+729    mediaanalysisd   292.7 thiloschmid   
+58705  manytalk         106.0 thiloschmid   
+61816  manytalk         99.7  thiloschmid   
+668    corespotlightd   25.0  thiloschmid   
+50393  biomesyncd       18.0  thiloschmid   
+533    BiomeAgent       11.1  thiloschmid   
+1076   Little Snitch Ag 5.2   thiloschmid   
+0      kernel_task      4.7   root          
+2559   2.1.310          4.1   thiloschmid   
+685    spotlightknowled 2.5   thiloschmid   
+2538   Activity Monitor 2.0   thiloschmid   
+838    Terminal         1.6   thiloschmid   
+1095   iStat Menus Menu 1.4   thiloschmid   
+Processes: 906 total, 8 running, 898 sleeping, 4230 threads 
+2026/10/26 23:52:02
+Load Avg: 26.06, 21.22, 14.08 
+CPU usage: 63.93% user, 29.67% sys, 6.39% idle 
+SharedLibs: 1824M resident, 254M data, 647M linkedit.
+MemRegions: 567 total, 86M resident, 6544K private, 5391M shared.
+PhysMem: 60G used (4460M wired, 25M compressor), 67G unused.
+VM: 426T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1839163/967M in, 604725/459M out.
+Disks: 2171731/54G read, 1786044/50G written.
+
+PID    COMMAND          %CPU  USER          
+61822  manytalk         731.1 thiloschmid   
+729    mediaanalysisd   324.5 thiloschmid   
+58705  manytalk         109.6 thiloschmid   
+61816  manytalk         99.7  thiloschmid   
+62786  manytalk         35.8  thiloschmid   
+668    corespotlightd   17.6  thiloschmid   
+0      kernel_task      5.1   root          
+1076   Little Snitch Ag 5.1   thiloschmid   
+2559   2.1.310          3.4   thiloschmid   
+685    spotlightknowled 2.4   thiloschmid   
+2538   Activity Monitor 2.0   thiloschmid   
+838    Terminal         1.7   thiloschmid   
+111    fseventsd        1.3   root          
+1188   powermetrics     1.3   root          
+Processes: 911 total, 8 running, 903 sleeping, 4267 threads 
+2026/10/26 23:54:02
+Load Avg: 23.06, 21.87, 15.29 
+CPU usage: 65.9% user, 26.89% sys, 8.1% idle 
+SharedLibs: 1824M resident, 254M data, 647M linkedit.
+MemRegions: 767 total, 111M resident, 6544K private, 5395M shared.
+PhysMem: 60G used (4510M wired, 25M compressor), 67G unused.
+VM: 428T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1852876/970M in, 607651/464M out.
+Disks: 2172549/54G read, 1792989/50G written.
+
+PID    COMMAND          %CPU  USER          
+61822  manytalk         655.8 thiloschmid   
+729    mediaanalysisd   338.2 thiloschmid   
+58705  manytalk         104.9 thiloschmid   
+61816  manytalk         99.2  thiloschmid   
+65167  manytalk         99.2  thiloschmid   
+1076   Little Snitch Ag 4.5   thiloschmid   
+0      kernel_task      4.1   root          
+2559   2.1.310          2.0   thiloschmid   
+2538   Activity Monitor 2.0   thiloschmid   
+838    Terminal         1.8   thiloschmid   
+685    spotlightknowled 1.5   thiloschmid   
+1095   iStat Menus Menu 1.3   thiloschmid   
+1188   powermetrics     1.3   root          
+390    sysmond          1.1   root          
+Processes: 901 total, 7 running, 894 sleeping, 4207 threads 
+2026/10/26 23:56:02
+Load Avg: 26.19, 23.71, 16.89 
+CPU usage: 63.72% user, 31.6% sys, 5.20% idle 
+SharedLibs: 1824M resident, 254M data, 647M linkedit.
+MemRegions: 483 total, 187M resident, 6544K private, 5395M shared.
+PhysMem: 59G used (4479M wired, 25M compressor), 68G unused.
+VM: 424T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1868374/973M in, 611903/469M out.
+Disks: 2174414/54G read, 1804200/51G written.
+
+PID    COMMAND          %CPU  USER          
+61822  manytalk         793.5 thiloschmid   
+729    mediaanalysisd   296.3 thiloschmid   
+61816  manytalk         99.3  thiloschmid   
+668    corespotlightd   43.8  thiloschmid   
+1076   Little Snitch Ag 5.0   thiloschmid   
+0      kernel_task      4.4   root          
+685    spotlightknowled 3.8   thiloschmid   
+2559   2.1.310          3.7   thiloschmid   
+2538   Activity Monitor 1.8   thiloschmid   
+838    Terminal         1.4   thiloschmid   
+1095   iStat Menus Menu 1.3   thiloschmid   
+1188   powermetrics     1.2   root          
+390    sysmond          1.1   root          
+1      launchd          0.7   root          
+Processes: 902 total, 7 running, 895 sleeping, 4241 threads 
+2026/10/26 23:58:03
+Load Avg: 26.10, 24.36, 18.03 
+CPU usage: 61.38% user, 30.90% sys, 7.71% idle 
+SharedLibs: 1824M resident, 254M data, 647M linkedit.
+MemRegions: 825 total, 185M resident, 6544K private, 5412M shared.
+PhysMem: 58G used (4257M wired, 24M compressor), 68G unused.
+VM: 424T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1883012/976M in, 617267/487M out.
+Disks: 2176934/54G read, 1831257/53G written.
+
+PID    COMMAND          %CPU  USER          
+729    mediaanalysisd   327.2 thiloschmid   
+2559   2.1.310          5.3   thiloschmid   
+1076   Little Snitch Ag 5.0   thiloschmid   
+0      kernel_task      4.9   root          
+838    Terminal         2.3   thiloschmid   
+2538   Activity Monitor 2.0   thiloschmid   
+668    corespotlightd   1.5   thiloschmid   
+1095   iStat Menus Menu 1.3   thiloschmid   
+685    spotlightknowled 1.3   thiloschmid   
+390    sysmond          1.3   root          
+1188   powermetrics     1.2   root          
+111    fseventsd        1.1   root          
+136    mds              0.9   root          
+179    WindowServer     0.7   _windowserver 
+Processes: 949 total, 29 running, 920 sleeping, 4642 threads 
+2026/10/27 00:00:03
+Load Avg: 29.88, 25.76, 19.38 
+CPU usage: 65.84% user, 28.86% sys, 5.29% idle 
+SharedLibs: 1824M resident, 254M data, 647M linkedit.
+MemRegions: 105016 total, 17G resident, 6544K private, 5463M shared.
+PhysMem: 75G used (4201M wired, 24M compressor), 51G unused.
+VM: 457T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1899622/982M in, 624124/505M out.
+Disks: 2215595/54G read, 1841632/53G written.
+
+PID    COMMAND          %CPU  USER          
+68743  manytalk         687.3 thiloschmid   
+729    mediaanalysisd   320.5 thiloschmid   
+68737  manytalk         99.9  thiloschmid   
+668    corespotlightd   16.0  thiloschmid   
+0      kernel_task      5.4   root          
+2559   2.1.310          5.4   thiloschmid   
+1076   Little Snitch Ag 5.2   thiloschmid   
+358    searchpartyd     2.9   root          
+234    backupd-helper   2.5   root          
+685    spotlightknowled 2.5   thiloschmid   
+251    mobileassetd     2.2   root          
+838    Terminal         2.2   thiloschmid   
+2538   Activity Monitor 1.9   thiloschmid   
+536    cloudd           1.5   thiloschmid   
+Processes: 919 total, 8 running, 911 sleeping, 4265 threads 
+2026/10/27 00:02:03
+Load Avg: 27.94, 27.57, 21.03 
+CPU usage: 63.38% user, 32.9% sys, 4.51% idle 
+SharedLibs: 1424M resident, 251M data, 516M linkedit.
+MemRegions: 1343 total, 4405M resident, 7104K private, 5475M shared.
+PhysMem: 63G used (4208M wired, 24M compressor), 64G unused.
+VM: 432T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1921676/993M in, 637095/518M out.
+Disks: 2218067/54G read, 1875249/53G written.
+
+PID    COMMAND          %CPU  USER          
+68743  manytalk         655.6 thiloschmid   
+729    mediaanalysisd   250.2 thiloschmid   
+68737  manytalk         99.1  thiloschmid   
+668    corespotlightd   29.7  thiloschmid   
+72491  manytalk         17.6  thiloschmid   
+0      kernel_task      5.1   root          
+1076   Little Snitch Ag 5.1   thiloschmid   
+685    spotlightknowled 4.9   thiloschmid   
+358    searchpartyd     4.1   root          
+2559   2.1.310          3.6   thiloschmid   
+2538   Activity Monitor 2.2   thiloschmid   
+838    Terminal         1.5   thiloschmid   
+1095   iStat Menus Menu 1.5   thiloschmid   
+1188   powermetrics     1.3   root          
+Processes: 922 total, 8 running, 914 sleeping, 4248 threads 
+2026/10/27 00:04:03
+Load Avg: 24.71, 26.80, 21.60 
+CPU usage: 64.63% user, 30.33% sys, 5.2% idle 
+SharedLibs: 1424M resident, 251M data, 516M linkedit.
+MemRegions: 1162 total, 45G resident, 7104K private, 5483M shared.
+PhysMem: 103G used (4229M wired, 24M compressor), 23G unused.
+VM: 433T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1936375/1000M in, 642923/526M out.
+Disks: 2218308/54G read, 1889200/54G written.
+
+PID    COMMAND          %CPU  USER          
+68743  manytalk         579.7 thiloschmid   
+729    mediaanalysisd   311.6 thiloschmid   
+73485  manytalk         160.2 thiloschmid   
+68737  manytalk         99.1  thiloschmid   
+1076   Little Snitch Ag 4.9   thiloschmid   
+0      kernel_task      4.7   root          
+2559   2.1.310          2.4   thiloschmid   
+685    spotlightknowled 2.1   thiloschmid   
+2538   Activity Monitor 2.1   thiloschmid   
+838    Terminal         1.9   thiloschmid   
+1095   iStat Menus Menu 1.5   thiloschmid   
+1188   powermetrics     1.3   root          
+390    sysmond          1.3   root          
+179    WindowServer     0.8   _windowserver 
+Processes: 918 total, 10 running, 908 sleeping, 4273 threads 
+2026/10/27 00:06:03
+Load Avg: 32.05, 28.28, 22.82 
+CPU usage: 67.7% user, 28.93% sys, 3.99% idle 
+SharedLibs: 1424M resident, 251M data, 516M linkedit.
+MemRegions: 1051 total, 17G resident, 7104K private, 5491M shared.
+PhysMem: 72G used (3947M wired, 24M compressor), 55G unused.
+VM: 431T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1947061/1002M in, 644860/526M out.
+Disks: 2218424/54G read, 1894089/54G written.
+
+PID    COMMAND          %CPU  USER          
+68743  manytalk         578.0 thiloschmid   
+729    mediaanalysisd   308.1 thiloschmid   
+68737  manytalk         99.5  thiloschmid   
+668    corespotlightd   26.6  thiloschmid   
+685    spotlightknowled 6.9   thiloschmid   
+0      kernel_task      4.5   root          
+1076   Little Snitch Ag 4.1   thiloschmid   
+2538   Activity Monitor 2.0   thiloschmid   
+1095   iStat Menus Menu 1.5   thiloschmid   
+496    cfprefsd         1.4   thiloschmid   
+838    Terminal         1.4   thiloschmid   
+2559   2.1.310          1.4   thiloschmid   
+1188   powermetrics     1.3   root          
+390    sysmond          1.3   root          
+Processes: 919 total, 7 running, 912 sleeping, 4270 threads 
+2026/10/27 00:08:03
+Load Avg: 30.74, 28.66, 23.68 
+CPU usage: 70.65% user, 27.22% sys, 2.12% idle 
+SharedLibs: 1424M resident, 251M data, 516M linkedit.
+MemRegions: 1427 total, 69G resident, 7104K private, 5504M shared.
+PhysMem: 118G used (4241M wired, 23M compressor), 8560M unused.
+VM: 432T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1959876/1005M in, 649079/527M out.
+Disks: 2220017/54G read, 1904280/54G written.
+
+PID    COMMAND          %CPU  USER          
+68743  manytalk         534.2 thiloschmid   
+729    mediaanalysisd   271.2 thiloschmid   
+68737  manytalk         98.8  thiloschmid   
+668    corespotlightd   23.8  thiloschmid   
+685    spotlightknowled 13.9  thiloschmid   
+881    Siri AI          6.6   thiloschmid   
+0      kernel_task      5.2   root          
+1076   Little Snitch Ag 4.3   thiloschmid   
+2559   2.1.310          2.1   thiloschmid   
+2538   Activity Monitor 2.0   thiloschmid   
+1095   iStat Menus Menu 1.5   thiloschmid   
+838    Terminal         1.4   thiloschmid   
+390    sysmond          1.3   root          
+1188   powermetrics     1.3   root          
+Processes: 921 total, 18 running, 903 sleeping, 4558 threads 
+2026/10/27 00:10:03
+Load Avg: 38.25, 30.66, 25.03 
+CPU usage: 66.90% user, 28.67% sys, 4.42% idle 
+SharedLibs: 1424M resident, 251M data, 516M linkedit.
+MemRegions: 78756 total, 462M resident, 7104K private, 5533M shared.
+PhysMem: 50G used (4230M wired, 23M compressor), 77G unused.
+VM: 441T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 1980987/1016M in, 660504/542M out.
+Disks: 2222730/54G read, 1940816/56G written.
+
+PID    COMMAND          %CPU  USER          
+68743  manytalk         719.6 thiloschmid   
+729    mediaanalysisd   302.7 thiloschmid   
+68737  manytalk         98.1  thiloschmid   
+0      kernel_task      5.4   root          
+2559   2.1.310          5.3   thiloschmid   
+1076   Little Snitch Ag 5.3   thiloschmid   
+668    corespotlightd   3.8   thiloschmid   
+685    spotlightknowled 3.6   thiloschmid   
+2538   Activity Monitor 2.1   thiloschmid   
+838    Terminal         1.7   thiloschmid   
+1095   iStat Menus Menu 1.4   thiloschmid   
+111    fseventsd        1.3   root          
+1188   powermetrics     1.3   root          
+390    sysmond          1.3   root          
+Processes: 913 total, 6 running, 907 sleeping, 4245 threads 
+2026/10/27 00:12:03
+Load Avg: 45.51, 35.79, 27.77 
+CPU usage: 60.54% user, 34.53% sys, 4.92% idle 
+SharedLibs: 1424M resident, 251M data, 516M linkedit.
+MemRegions: 808 total, 137M resident, 7104K private, 5542M shared.
+PhysMem: 49G used (4222M wired, 23M compressor), 78G unused.
+VM: 429T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 2114808/1154M in, 698441/565M out.
+Disks: 2227203/54G read, 2011828/56G written.
+
+PID    COMMAND          %CPU  USER          
+68743  manytalk         785.3 thiloschmid   
+729    mediaanalysisd   315.0 thiloschmid   
+68737  manytalk         99.2  thiloschmid   
+685    spotlightknowled 9.9   thiloschmid   
+668    corespotlightd   8.6   thiloschmid   
+0      kernel_task      7.1   root          
+1076   Little Snitch Ag 5.1   thiloschmid   
+2559   2.1.310          3.4   thiloschmid   
+111    fseventsd        2.1   root          
+2538   Activity Monitor 2.1   thiloschmid   
+365    spindump         2.0   root          
+496    cfprefsd         1.9   thiloschmid   
+652    fontd            1.7   thiloschmid   
+838    Terminal         1.5   thiloschmid   

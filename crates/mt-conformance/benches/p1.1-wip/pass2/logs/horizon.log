@@ -1,0 +1,35 @@
+# horizon
+# quiet reading after the lock was held: CPU usage: 2.33% user, 2.6% sys, 95.59% idle 
+# started 2026-10-26 23:14:07; commit e319680
+# command: cargo bench -p mt-conformance --bench sched_costs -- --runs 5 --only horizon
+    Finished `bench` profile [optimized] target(s) in 0.02s
+     Running benches/sched_costs.rs (target/release/deps/sched_costs-076f1bd0cdf58bf6)
+# ADR-021 E.1: scheduling, context establishment, publication and the tag budget (mt-conformance bench `sched_costs`)
+
+- machine: Apple M4 Max, 16 hardware threads (12 performance, 4 efficiency); rustc 1.99.1 (58cf8f9c3 2026-10-13); release build
+- runs: one warm-up and the median of 5 timed runs
+- load average at the start: 4.62 5.20 5.04
+- the start's settling: CPU usage 4.2 % after 41 s
+
+- binary /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/manytalk; image /Users/thiloschmid/dev/ManyTalk/.claude/worktrees/agent-a6f1cf3521c270865/target/release/sched-costs-kernel.mtimage
+- settled after the image: CPU usage 4.7 % after 4 s
+
+
+## the tag budget's horizon (E.4 h): tags issued per second by G.5's program, the futures demo and the stage-6 soak's selection, through `manytalk run`
+
+| workload | executor | operation, ms | tags issued | retired | tags per second | horizon at that rate, hours |
+|---|---|---:|---:|---:|---:|---:|
+| G.5's program, 10 µs bodies (compute-only callbacks) | 1 worker | 1166.0 | 0 | 0 | 0.0 | - |
+| G.5's program, 10 µs bodies, each callback allocating one small object (E.4 f) | 1 worker | 1308.0 | 100000 | 99840 | 76452.6 | 15.6 |
+| the futures demo, 10 µs bodies | 1 worker | 1495.0 | 0 | 0 | 0.0 | - |
+| G.5's program, 10 µs bodies (compute-only callbacks) | 15 workers | 110.0 | 0 | 0 | 0.0 | - |
+| G.5's program, 10 µs bodies, each callback allocating one small object (E.4 f) | 15 workers | 158.0 | 100000 | 99979 | 632911.4 | 1.9 |
+| the futures demo, 10 µs bodies | 15 workers | 539.0 | 0 | 0 | 0.0 | - |
+
+The stage-6 soak's selection (37 filters of scripts/stage6-gate.sh, 108 test classes, 875 tests per pass, 97.33333333333333 of them not succeeding here: skips and the plain build's injection tests), 3 passes on 15 workers, one `manytalk run` per class: 8350.3 tags issued and 6382.3 retired per pass of the selection, that is per seed of the soak; the passes took 60.1 s, 416.9 tags per second (a horizon of 2862.0 hours at that rate).
+- _not counted: class 97: answered: _
+
+Medians of 5, the three workloads alternating run by run; `RuntimeDiagnostics tagBudget` read around the operation: `{ issued. retired. credits. remaining }`; the horizon is `remaining` (4294967286) over the rate, in hours.
+
+_the tag budget's horizon (E.4 h): tags issued per second by G.5's program, the futures demo and the stage-6 soak's selection, through `manytalk run`: CPU usage (user + sys) 4.5 % before, 3.5 % after; load 3.82 before, 3.61 after; 1217.8 s_
+# ended 2026-10-26 23:35:15 with status 0; after: CPU usage: 5.90% user, 3.76% sys, 90.33% idle 

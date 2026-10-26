@@ -4576,7 +4576,15 @@ What landed, and where:
    soak's tags are one pass of its selection composed in `manytalk run --workers 15`, a run per test
    class, every selected test a `Task` of its own (as `manytalk test` runs a test in a process of its
    own), three passes; the soak's own wall time per seed (`manytalk test --parallel --seeds 1..100`
-   with the gate's filters) is the denominator. HORIZON-DEPARTURE.
+   with the gate's filters) is the denominator. The composition neither clears the scheduler's
+   checkpoint trace before each test, as `manytalk test` does (`Scheduler::clear_trace`), nor
+   times a test out: `TaskSchedulingTest`'s tests, whose `Checkpoint await:` finds its name arrived
+   at by the first pass, spin in their second (`waitUntilWaiting:`), so that class (9 tests) was
+   stopped and is not counted, and the composition's own time — three passes in 60 s where the
+   smoke run's one took 1.5 s — is not a rate's denominator; its tags per pass are (8 350, against
+   8 364 in the smoke run's one pass with that class). The browser session is read from outside:
+   `RuntimeDiagnostics tagBudget` through the WebSocket protocol before and after ten minutes of
+   `tools/browser_check.py`'s legs in a loop.
 9. E.4 (b)'s `sched_costs --only strings` is P1.2's experiment and is not built here.
 
 **What moved, and why** (RESULTS.md, "What moved beyond noise"): five rows moved beyond noise,

@@ -1,0 +1,29 @@
+# verify-a11
+# quiet reading after the lock was held: CPU usage: 11.57% user, 3.22% sys, 85.19% idle 
+# started 2026-10-26 22:41:13; commit 299dfb1
+# command: /private/tmp/claude-501/-Users-thiloschmid-dev-ManyTalk/bc4f7451-79c4-4904-b4ba-6bcd21c81139/scratchpad/p1.1/verify.sh a11
+== check.sh
+check.sh exit 0
+OK
+
+==> all gates passed
+== release build and benches
+build exit 0
+fi build exit 0
+image exit 0
+layout version:   8
+classes:          541 (1082 class-table records)
+methods:          5953
+actors:           4
+primitives used:  246
+primitives:       246 used by the image, 244 implemented by this binary
+== suites
+reference exit 0
+1524 tests: 1480 passed, 0 failed, 0 errors, 44 skipped (24.893 s, seed 1)
+parallel exit 0
+1524 tests: 1480 passed, 0 failed, 0 errors, 44 skipped (24.834 s, parallel, 15 workers)
+fi reference exit 0
+1524 tests: 1524 passed, 0 failed, 0 errors, 0 skipped (24.672 s, seed 1)
+fi parallel exit 0
+1524 tests: 1524 passed, 0 failed, 0 errors, 0 skipped (25.236 s, parallel, 15 workers)
+# ended 2026-10-26 22:53:20 with status 0; after: CPU usage: 5.49% user, 3.99% sys, 90.51% idle 
