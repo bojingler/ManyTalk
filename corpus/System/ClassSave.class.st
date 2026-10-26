@@ -32,6 +32,12 @@ ClassSave class >> package: aPackageName definition: aHeaderString comment: aStr
 	(aPackageName isSymbol or: [ aPackageName isString ]) ifFalse: [ ^ InvalidArgument signal: 'a class is defined into a package named by a Symbol' ].
 	aHeaderString isString ifFalse: [ ^ InvalidArgument signal: 'a class definition is its Tonel header text, a String' ].
 	(aBoolean == true or: [ aBoolean == false ]) ifFalse: [ ^ InvalidArgument signal: 'newVersion is a Boolean' ].
+	aCollectionOfTriples do: [ :each |
+		(each size = 3
+			and: [ (#(#instance #class) includes: (each at: 1))
+			and: [ (each at: 2) isString
+			and: [ (each at: 3) isNil or: [ (each at: 3) isString ] ] ] ])
+			ifFalse: [ ^ InvalidArgument signal: 'a method of a class definition is { side. source. category }: the side #instance or #class, the source a String, the category a Symbol or nil' ] ].
 	^ self basicNew
 		setPackage: aPackageName asSymbol
 		definition: aHeaderString

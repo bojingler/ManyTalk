@@ -532,5 +532,7 @@ PackageManagerTest >> testChangesResultsAndRefusalsAreValues [
 	self should: [ MethodSave className: #X side: #nowhere source: 'x' category: nil epoch: nil ] raise: InvalidArgument.
 	self should: [ MethodRemoval className: #X side: #instance selector: 'notASymbol' ] raise: InvalidArgument.
 	self should: [ PackageDefinition name: 3 ] raise: InvalidArgument.
+	self should: [ ClassSave package: #X definition: 'Class { }' comment: nil newVersion: false methods: { { #nowhere. 'foo ^ 1'. nil } } ] raise: InvalidArgument.
+	self should: [ ClassSave package: #X definition: 'Class { }' comment: nil newVersion: false methods: { { #instance. 42. nil } } ] raise: InvalidArgument.
 	self should: [ PackageManager apply: 'MethodSave' ifRefused: [ :each | each ] ] raise: InvalidArgument
 ]

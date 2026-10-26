@@ -615,7 +615,7 @@ classInstanceVariableNames, definition }` plus `fields`, `equalityKey`, `constra
 constraint, declared ones only) and `domain` (`numeric`, `text`, …, or `nominal`) for a value
 class with a descriptor, and `escapeSchema` `{ tag, delivery, version, fields, omissions,
 causalLimit }` for an exception class with one; `definition` is a Tonel-style class header
-rendered for display (without `#type`, which the corpus cannot read); `code.protocols { class,
+rendered for display (its `#type` read from the instance format, `Behavior >> instanceFormat`, since slice WS-C8.2); `code.protocols { class,
 side }` (`side` is `instance` or `class`) answers `[{ name, selectors }]` sorted with sorted
 selectors; `code.source { class, side, selector }` answers `{ source, category, primitive,
 pragmas, epoch }` with `source` `null` in an image built with `--no-sources`, `primitive` the

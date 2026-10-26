@@ -8,6 +8,43 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-C8.2 (2026-10-26), class definition, the classifier, new versions and removal in
+  `PackageManager` (ADR-021 C.2–C.6, C.8, F.3, F.5, F.6; spec §28.3, §28.6.1–28.6.6, §1.10,
+  §19.11.12): `PackageManager apply:` now applies `ClassSave`, `ClassUpdate` and `ClassRemoval`.
+  A `ClassSave` defines a class of any kind — identity, value, abstract value, exception — into a
+  package the registry holds (a boot or run-time package, never `Kernel-*`, `System` or `SUnit`):
+  the Tonel header read by `ClassDefinitionReader`, every method compiled first against the
+  definition (`ScopeAnalyser forDefinition:superclass:meta:`, the context of a class that does not
+  exist yet; by one plain `parallelCollect:` from eight methods on) and any failure refusing the
+  whole change before effect, every failure listed, then `Behavior primDefine:`, the methods, the
+  class-side `initialize`, `privateSealDefined`, `primBind` and `#classDefined`; a class-side
+  `initialize` that stores a fresh identity object is refused with ADR-011 E.3's violation and
+  C.8's sentence. `PackageManager classify:against:` (a request, a dry run) compares a header with
+  the class's reflective state row by row as C.4's table reads and answers a `Classification`
+  (`#noChange`, `#ordinary`, `#descriptorChanging` or `#refused`, the properties that decide it,
+  `newVersionPossible`, the subclasses that prevent a new version, a text); every corpus class's
+  own header classifies as `#noChange`. A `ClassUpdate` applies an ordinary header change in place
+  (`Class >> primUpdate:`, `#classChanged`), answers `#noChange` without a record, and refuses a
+  descriptor-changing or refused one with its classification. A `ClassSave` with `newVersion`
+  recompiles every method of the bound class from its source against the new definition (the
+  generated `initializeDeclaredBindings` skipped), defines the new class under the name — a fresh
+  descriptor and domain, a fresh schema — and rebinds it (`#classVersioned`): the old class is
+  retired, unbound and still linked, with its descriptor, domain, schema, methods and instances, so
+  old values keep their class and hash; a class with subclasses gets no new version (D37 question
+  12), and an image without sources none either. A `ClassRemoval` refuses a kernel class and one
+  with subclasses and otherwise unbinds the name through the new `Smalltalk removeKey:`, which
+  announces `#classRemoved` (`#globalBound` for another global). `PackageManager versionOf:`,
+  `isRetired:` and `classNamesInPackage:` are new requests; `CodeChangeResult` carries a class
+  change's `classKind` and `version` (D.1's `{ name, kind, version, epoch }`), `CodeChangeRefusal`
+  the refusing `Classification`. A new immutable-read primitive, `behaviorFormat` (`Behavior >>
+  instanceFormat`, the heap format of a class's instances), lets the classifier compare a header's
+  `#type` and `ToolSession >> definitionOf:` render it. `manytalk lint` gains the checks
+  `missing-class-comment`, `missing-package-comment` (F.6; `file:line`) and
+  `code-modification-primitive` (C.2: a `<primitive:>` declaration of a code-modification
+  primitive outside the class definitions of `Behavior`, `Class`, `ValueClass` and
+  `SystemDictionary`), each with Rust unit tests; the corpus has none. `ClassDefinitionTest`'s
+  corpus legs (15 tests) and `PackageManagerTest`'s class kinds (3 tests, replacing the
+  `unavailable` test).
 - Slice WS-B6.3 (2026-10-24), the bootstrap fixpoint over the whole corpus and the browser's save
   compiled in the image (ADR-021 B.1, B.4, B.5, F.1; D2): `Recompiler fixpointReport` recompiles
   every method of every class of the image in the image, package by package in load order, each

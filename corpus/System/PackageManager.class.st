@@ -847,10 +847,10 @@ PackageManager >> abandoned: aClass by: anError [
 
 { #category : #defining }
 PackageManager >> methodsOfSave: aClassSave [
-	"The { side. source. category } triples a ClassSave defines its class with; a class-side
-	initializeDeclaredBindings is refused when compiled (classDefine generates it from the header,
-	B7.1's Duplicate rule)."
-	^ aClassSave methods collect: [ :each | (Array with: (each at: 1) asSymbol with: (each at: 2) with: (each at: 3)) asReadOnlyCopy ]
+	"The { side. source. category } triples a ClassSave defines its class with (its factory checked
+	them); a class-side initializeDeclaredBindings is refused when compiled (classDefine generates
+	it from the header, B7.1's Duplicate rule)."
+	^ aClassSave methods
 ]
 
 { #category : #defining }
