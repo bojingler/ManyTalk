@@ -355,9 +355,12 @@ def interact(line: Line, root: Path, say) -> tuple[bool, str]:
     failure."""
     deadline = time.monotonic() + line.limit
     argv = serve_argv(line.argv)
+    try:
+        proc = subprocess.Popen(argv, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, start_new_session=True)
+    except OSError as error:
+        return False, f"FAILED: cannot start {argv[0]}: {error.strerror}"
     say(f"serve: started as {shlex.join(argv)}, standard input a pipe")
-    proc = subprocess.Popen(argv, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, start_new_session=True)
     running.append(proc)
     secret: dict = {"token": None}
     try:

@@ -231,6 +231,13 @@ class StubTests(unittest.TestCase):
         self.assertIn("did not stop", verdict)
         self.assertLess(time.monotonic() - started, 20)
 
+    def test_a_serve_line_whose_program_is_missing_fails(self):
+        # The build failed, so target/release/manytalk does not exist: a failure, not a traceback.
+        line = qc.block_lines(readme("target/release/manytalk serve   # never built"))[-1]
+        passed, verdict = qc.interact(line, self.root, lambda _: None)
+        self.assertFalse(passed)
+        self.assertIn("cannot start target/release/manytalk", verdict)
+
     def test_a_block_runs_line_by_line_and_every_status_counts(self):
         (self.root / "README.md").write_text(readme("""
             echo one > one.txt          # writes one.txt

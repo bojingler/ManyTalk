@@ -50,13 +50,14 @@ def corpus_tests() -> frozenset[str]:
                      if not m.class_side and m.selector.startswith("test"))
 
 
-def dry_run(*flags: str) -> tuple[subprocess.CompletedProcess, Path]:
-    """The gate's dry run into a temporary output directory that must stay absent."""
-    tmp = Path(tempfile.mkdtemp(prefix="release-gate-test-"))
-    out = tmp / "out"
-    result = subprocess.run(["bash", str(SCRIPT), "--dry-run", "--out", str(out), *flags],
-                            capture_output=True, text=True, cwd=REPO)
-    return result, out
+def dry_run(*flags: str) -> tuple[subprocess.CompletedProcess, Path, bool]:
+    """The gate's dry run into a temporary output directory that must stay absent: the result, the
+    directory it named, and whether the run created it (the temporary directory is removed)."""
+    with tempfile.TemporaryDirectory(prefix="release-gate-test-") as tmp:
+        out = Path(tmp) / "out"
+        result = subprocess.run(["bash", str(SCRIPT), "--dry-run", "--out", str(out), *flags],
+                                capture_output=True, text=True, cwd=REPO)
+        return result, out, out.exists()
 
 
 def listed_steps(stdout: str) -> dict[int, list[tuple[str, str]]]:
@@ -97,9 +98,9 @@ class ReleaseGateScriptTests(unittest.TestCase):
         self.assertIn("unknown argument", result.stderr)
 
     def test_the_dry_run_lists_every_steps_real_command_and_limit_and_runs_nothing(self):
-        result, out = dry_run("--seeds", "7")
+        result, out, created = dry_run("--seeds", "7")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse(out.exists(), "a dry run creates no output directory")
+        self.assertFalse(created, "a dry run creates no output directory")
         self.assertEqual(result.stderr, "")
         steps = listed_steps(result.stdout)
         self.assertEqual(sorted(steps), list(range(10)), result.stdout)
@@ -136,13 +137,13 @@ class ReleaseGateScriptTests(unittest.TestCase):
             self.assertEqual(f"({flag}: not built yet" in result.stdout, flag not in offered, flag)
 
     def test_with_benches_reruns_the_regression_rows(self):
-        result, _ = dry_run("--with-benches")
+        result, _, _ = dry_run("--with-benches")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(command_of(listed_steps(result.stdout), 5, "baseline"),
                          (3600, "python3 -B tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md --with-benches"))
 
     def test_a_full_run_lets_the_stage6_gate_write_the_matrix(self):
-        result, _ = dry_run("--seeds", "1000", "--no-build")
+        result, _, _ = dry_run("--seeds", "1000", "--no-build")
         self.assertEqual(result.returncode, 0, result.stderr)
         stage6 = next(line for line in result.stdout.splitlines() if "stage6-gate.sh" in line)
         self.assertNotIn("--dry-run", stage6)
@@ -150,7 +151,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
         self.assertNotIn("build-fi", result.stdout)
 
     def test_no_browser_skips_step_4(self):
-        result, _ = dry_run("--no-browser")
+        result, _, _ = dry_run("--no-browser")
         self.assertEqual(result.returncode, 0, result.stderr)
         line = next(line for line in result.stdout.splitlines() if re.match(r"^step 4\s", line))
         self.assertIn("skipped", line)
