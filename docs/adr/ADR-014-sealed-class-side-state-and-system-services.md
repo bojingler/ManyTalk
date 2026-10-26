@@ -502,3 +502,27 @@ is the fixture `WriteOnceFixture`'s; the `once` marker's desugaring to it is WS-
 `WriteOnce` in the corpus `ClassSideStateTest`'s `once` legs run over four `once` bindings of
 `ClassSideFormsFixture` declared with the shortcut. `PackageManager`'s registry starts from
 `Smalltalk packages` (WS-B7.1's `Package` records).
+
+*Built in slice WS-A11.1 (2026-10-24; ADR-021 "Implementation notes of slice A11.1"):* the six
+primitives behind `Behavior class >> primDefine:`, `Class >> privateSealDefined`, `Class >>
+primBind`, `Class >> primUpdate:`, `SystemDictionary >> bindingAt:` / `Class >>
+classVariableBindingAt:` and `SystemDictionary >> primRemoveKey:`. The unsealed window is exactly
+as read above: `classDefine` answers the class unbound and unsealed with fresh region-0 bindings
+(`[KEY, nil, Unlocked(0)]`, `IMAGE_SHARED_TAG`), the class-side `initialize` may store into them
+(the compiled store path reaches them: `LiveBindings` resolves a class variable along the compile
+scope's superclass chain by object, since the class is not bound yet), `classSeal` seals them with
+`bindingsSeal`'s `seal_class_side` and is refused for a published class, and `classBind` refuses an
+unsealed class side (§1: every published class side is sealed) — no published binding is ever
+unsealed, and there is no `classUnsealDuring:`. `classUpdate` creates an added binding sealed
+(unless `var`) with its initial value, the optional re-initialisation, and extends the declarations
+record keeping its sealed state. A run-time class's declarations record carries the real forms as
+B7.1 lowers them for the corpus, and its class side gets the generated `initializeDeclaredBindings`
+B7.1's planner would generate from the same header, character for character
+(`mt_boot::plan::declared_bindings_source`; a subclass's for its inherited slots with forms too;
+`classUpdate` regenerates it for an added `local`, `dynamic` or `once` class variable) —
+installed and never run: the facilities it would bind are the declaration path's region-0
+objects, built from the rules (a literal, or a block as the safe callable `asSafeCallable` makes,
+a `WriteOnce` as `WriteOnce rule:` builds it; an expression rule refused), as the note above
+reads the privilege.
+`PackageManager`'s use of the sequence is WS-C8.2's; it does not send `initializeDeclaredBindings`
+to a run-time class.

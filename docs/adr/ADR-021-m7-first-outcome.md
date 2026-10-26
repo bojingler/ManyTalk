@@ -4076,6 +4076,429 @@ trees; it passed once before the merge) the way E8.1 and C8.0 recorded — the h
 member `head` where the leg expects `candidate` —, which this slice does not touch (the leg's doits
 run on the Rust path).
 
+## Implementation notes of slice A11.1 (WS-A11, round 1, 2026-10-24)
+
+Slice WS-A11.1 (K "WS-A11"; C.3, C.8, E.4 (e), L.12, D.3, D.7, E.1, E.4 (h)) on main 86f2c41, with
+main 270a85f (slice C8.0), 66cce20 (slice D7.1), 6b60462 (slices H1.1 and B6.1), 6ab4dfa (slice E8.1
+and the frame decoder's fix), 2f262c8 (slice B7.1), 9826a9f (slice B6.2), 4ff745d (slice C8.1) and
+133e599 (slice B6.3) merged before its final verification; B7.1's forms (F.1) reached the slice with
+the merge of 2f262c8, and `classDefine` took up its generated method then (below), C8.1's
+`WriteOnce` with the merge of 4ff745d, and `classDefine` built the `once` facility then. What
+landed, and where:
+
+- **The registration fix (E.4 e), `mt-authority`.** `AuthorityTables` keeps a sorted index of each
+  region's **valid range registrations** — `ranges: IdMap<BTreeMap<(identity hash of the target,
+  first slot, footprint id), length>>` (`tables.rs`) —, filled by `add_footprint`, emptied by
+  `invalidate`, `free_footprint`, `unregister` and `retire_region` (`unindex_range`).
+  `range_conflict(region, hash, first, len, same_object)` answers §4.13.4's disjointness test in
+  O(log n): the two neighbours of `(hash, first)` are read, the walk goes on only past collisions
+  (two live objects may share an identity hash, so every candidate is confirmed by the caller
+  against its descriptor's target before it counts), overlap being `RegionControl >>
+  registerRangeOf:from:length:`'s rule `a < b + lb && b < a + la` (a zero-length range strictly
+  inside another overlaps it). `ranges_of_object` serves `basicResize:`'s invalidation. The shared
+  tables (`shared_tables.rs`) wrap both under the read lock.
+  `mt-interp/src/primitives/ownership.rs`: `overlaps_registration` calls `range_conflict` with the
+  target's identity hash, confirming a candidate through `registration_with_id` — a binary search
+  over the control's registration list, whose footprint ids increase in registration order, with the
+  `FootprintDescriptor` class looked up **once per search** (`descriptor_footprint`):
+  `Interpreter::global_class` scans the globals table by name, and a scan per probe was most of what
+  a registration still cost, as below —, and `basic_resize` invalidates the receiver's ranges past
+  the new size through `ranges_of_object`. `family_costs`' `parks` section measures 10 000 members
+  again (the size M4's cost had held at 2 000; the rows of `RESULTS.md` measured before this slice
+  are of 2 000 members). Numbers (release builds, a quiet machine under the measuring lock): at the
+  tables (`range_index_tests::ten_thousand_registrations…`, which prints its time) 10 000
+  registrations with their disjointness tests take 1.7 ms (20.7 ms in a debug build); through the
+  primitive on the reference executor (`manytalk run --eval`, a doit timing its loop) the base
+  (86f2c41) takes 3 573 ms for 2 000 registrations of one object, 22 380 ms for 5 000 and 90 099 ms
+  for 10 000 — quadratic, M4's walk over every registration with a class lookup by name per
+  descriptor —; with the tables' index alone the slice took 43, 120–127 and 258–260 ms (about 26 µs
+  per registration, growing with log n: 21.5 µs at 2 000, 25.8 µs at 10 000), 10 × 1 000
+  registrations of ten objects of the region costing the same as 10 000 of one (279–289 ms) and the
+  loop alone 2 ms, which located the rest in the binary search's probes — each looked the descriptor
+  class up by name —; with the class looked up once per search — measured on the tree merged with
+  9826a9f, whose registration path the later merge and the `once` arm leave unchanged — 2 000
+  registrations of one object take 16 ms, 5 000 take 40 ms and 10 000 take 81–82 ms (three runs
+  each: about 8.1 µs per registration, flat from 2 000 to 10 000), 10 × 1 000 registrations of ten
+  objects 81 ms and the loop alone 2 ms, where main 9826a9f itself — M4's walk — takes 4 011 ms for
+  2 000 and 101 572 ms for 10 000: **under 100 ms through the primitive on the reference executor**,
+  the brief's bound, and about 1 250 times faster at 10 000.
+- **The class-definition primitives (C.3, C.8), `mt-boot` and `mt-interp`.** `mt_boot::define_class`
+  (`live.rs`) generalises `define_value_class`, which now builds a `RuntimeClassSpec` with `seal:
+  true` and calls it: the whole definition is validated before anything is created (the superclass's
+  kind against the class's, no privileged domain, the shape, distinct non-shadowing instance
+  variables or fields and class-side variables read with their forms and rules by the Tonel reader's
+  grammar, an abstract value class without fields, the escape schema under the boot plan's rules —
+  `plan::escape_schema_problems`, extracted from the planner so both apply the same rules — on an
+  `Exception` subclass only, the export projection under ADR-016's, and the generated
+  `initializeDeclaredBindings` compiled and checked, below), then the two class-table records, the
+  metaclass and the class object with their sixteen slots (`Tag::RUNTIME`; CLASS_VARIABLES one fresh
+  unsealed `IMAGE_SHARED_TAG` binding `[KEY, nil, Unlocked(0)]` per class variable; the metaclass's
+  declarations record with one read-only `{ name. form }` pair per declaration with a form;
+  SUBCLASSES an empty Array), the `ValueDescriptor` through `Values::declare_value_class` for a
+  value class (a fresh nominal domain), the `ExceptionEscapeSchema` instance exactly as the boot
+  lowers a header's (`lower_escape_schema`) or `nil` as the DESCRIPTOR, the `ExportProjection`, the
+  generated method and its facilities (next bullet), and the seal only when `seal` says so. The
+  `classDefine` primitive (`system.rs`) parses its argument (`parse_definition`: the shape below),
+  refuses `Object` as the superclass (§1, F.7), a superclass of a privileged domain (§1.8), a name
+  bound to anything but a class, an unknown key, `#domain`, a value given to a constant or `var`
+  binding, authorizes the reads of the argument's graph skipping class objects
+  (`authorize_definition_reads`: a `#superclass` entry may be the class object, runtime-protected
+  metadata the walk would otherwise refuse), calls `Host::define_class` (`manytalk`'s host
+  translates the spec's vocabulary into the Tonel reader's, each declaration read by
+  `mt_boot::runtime_declaration`), publishes the two class-table entries under the world stop with
+  the table grown first outside it (`publish_class_table_entries`), advances the epoch and answers
+  the class unbound and unsealed. `classSeal` re-uses `seal_class_side` under the stop for a class
+  that is neither bound to its name nor listed by its superclass (`is_published`); `classBind`
+  prepares the longer SUBCLASSES Arrays and the binding outside the stop (as `globalAtPut` does),
+  re-reads under it, redoes a stale preparation, **re-checks under the stop what it checked
+  outside** — the class not linked yet, the name unbound or bound to a class: without the re-check,
+  two processes binding one class at once both linked it, which a negative control showed under the
+  parallel executor (`seed 2: Expected 1 but was 2`) and `ClassDefinitionTest >>
+  testConcurrentBindsLinkAClassOnce` now guards —, links the class and its metaclass, binds or
+  rebinds the name (the binding sealed) and advances the epoch in one publication; `classUpdate`
+  parses `{ #comment. #category. #package. #classVars }`, validates the added names against the
+  chain and the initial values with `shared_store_check`, has the host build the bindings of the
+  added `local`, `dynamic` and `once` class variables with their facilities and regenerate the
+  class's `initializeDeclaredBindings` (`Host::update_declared_bindings`,
+  `mt_boot::update_declared_bindings`), creates the other bindings sealed unless `var` with their
+  values, and installs the longer CLASS_VARIABLES Array and declarations record under the stop (the
+  record's sealed state kept), the regenerated method (copy-on-write arrays for the metaclass's
+  dictionary, prepared outside the stop and prepared again when a method was installed meanwhile),
+  the comment, the category and the package with it; `globalBinding` answers the binding of a global
+  (the receiver `Smalltalk`) or of a class variable along the receiver class's chain; `globalRemove`
+  shifts the globals table's entries down under the stop and leaves the binding object alone.
+  `LiveBindings` (`live.rs`) gained a compile scope: a class variable is resolved along the scope's
+  superclass chain **by object** before the global name is tried, since a class under definition is
+  unbound and a new version shares its name with the class it replaces —
+  `compile_method_into_image`, `compile_doit_into_image` and, since the merge of B6.2,
+  `assemble_method_into_image` pass the owner. The corpus façades: `Behavior class >> primDefine:`,
+  `Class >> primBind`, `privateSealDefined`, `primUpdate:`, `classVariableBindingAt:`,
+  `SystemDictionary >> bindingAt:`, `primRemoveKey:` (`Kernel-Objects`, `System`), each a thin
+  method with the fallback the row names.
+- **The forms at run time (F.1, C.8 (a′)), `mt-boot`'s new module `declared`.** B7.1's boot gives a
+  class with `local`, `dynamic` or `once` bindings a generated class-side
+  `initializeDeclaredBindings` which `Smalltalk bootstrapClasses` runs in the boot process, region
+  0. A class `classDefine` creates gets **the same method, character for character** —
+  `plan::declared_bindings_source` given `(name, form, rule, None)` in the boot's order: the class's
+  own class variables with a facility form in header order, then the class-side instance variables
+  with one along the chain, root first —, compiled before anything is allocated in the class side's
+  scope (the superclass's metaclass context extended by the new declarations) under the package's
+  policy, lowered with the class, source always kept, category `class initialization`, installed in
+  the metaclass's fresh dictionary (`declared::generate`, `lower`, `install_in_fresh_dictionary`).
+  It is **never run** at run time: the facilities it would bind are built by the declaration path
+  into region 0 instead (C.8 (a′)), one per binding, and stored into the bindings and slots — a
+  `ProcessLocal` with the rule `#default` and the literal (the very object the method's literal
+  frame holds; `nil`, `true` and `false` by their instructions; a scaled decimal refused, no image
+  can hold one) or `nil`, or with `#fresh` and, for a block rule, the `SafeCallable` that `[ … ]
+  asSafeCallable` builds when the method runs with the class as `self` (the method's compiled block,
+  found by its source position, an empty read-only template and capture names — the method has no
+  temporaries a block could capture —, the class as the receiver when the block refers to `self`,
+  its arity; a lexical non-local return refused as §6.9.6 refuses it); a `DynamicBinding` with the
+  literal or `nil` as its default; a `WriteOnce` exactly as C8.1's `WriteOnce rule:` builds it — its
+  `cell` a read-write `SharedReference` to a fresh one-cell `SharedStorage` (runtime-protected,
+  `Unlocked(0)`, no managing principal since no control exists) holding the private marker
+  `WriteOnce unbound` (the class variable `Unbound` the boot bound), its `rule` the block's safe
+  callable, a rule taking an argument refused as `rule:` refuses it. A **subclass** binds a facility
+  of its own for every inherited class-side slot with a form, its rule read back from the
+  superclass's generated method (`generated_rules`: the source cut at the statements the parser
+  finds, each statement read back and accepted only when it regenerates to itself).
+  `ClassDefinitionTest` compares the sources with the boot's: a class declaring
+  `ClassSideFormsFixture`'s header gets that fixture's method, a class defined under the fixture
+  `ClassSideFormsFixtureChild`'s.
+- **The snapshot primitives (L.12), `mt-interp` and `mt-process`.** `behavior_method_dictionary`
+  copies the published selectors and methods pairwise into one runtime Array before its first send
+  (`snapshot_method_dictionary`: sized from the dictionary, re-read after the allocation — a GC
+  point, where an installer's world stop may have run — until the dictionary, its arrays and its
+  size are the ones the copy was sized for, then copied in one stretch without a safepoint), and the
+  continuation `NativeKind::BuildDictionary` carries `snapshot` and `count` and reads the copy only
+  (`unwind.rs`, `frame.rs`: the frame traces the snapshot). `behavior_subclasses` was already
+  taking the Array's reference once, before its allocation, which suffices because every publisher
+  installs a fresh Array under the stop and never writes one in place; its documentation says so.
+- **The inspectors' primitives (D.3, D.7).** `object_id` calls `Heap::object_id` (ADR-001's lazy
+  side table) and fails into the body for a value before any reservation; `owner_of` answers `{
+  domain. pid. actor. referenceFree }` from the object's branch and tag and the region's `Domain`
+  (the actor's reference hash read under the ledger's lock after the tables' is released). The
+  lease record already carried its region id (`LeaseRecord::destination`: the footprint's region
+  for a borrow, `u32::MAX` for shared storage), so D.7's "the lease record gains the region id" is
+  a documentation change in `mt-ledger`; `leasesSnapshot` appends `regionKind` and `regionId` to
+  every record — the region's domain kind (`#image` for region 0, `#retired` once it is gone) and
+  `RegionId.0`, the number `RegionDescriptor >> regionId` answers and `lifecycle.regions` shows as
+  `id` —, which `ToolSession`'s generic record reader passes on as `field8` and `field9` until
+  WS-E8.4 names them (`docs/web-tools.md` says so at `diag.grants`).
+- **The baseline's counters (E.1, E.4 h), `mt-heap` and `mt-authority`.** `GcStats` gained
+  `max_pause`, `last_live_words` and `last_roots` (the root slots visited: the two fixed roots, the
+  class table, the leader's holders and the lent roots, counted as `collect` visits them);
+  `collection_stats` answers `{ count. totalMillis. maxMillis. lastLiveWords. lastRootsVisited }`
+  with the pauses as Floats of milliseconds; `tag_budget` answers `{ issued. retired. credits.
+  remaining }` from `TagBudget` and `subdivision_count` (`retired` is derived: the issued tags
+  beyond the live subdivisions).
+- **The corpus.** `RuntimeDiagnostics ownerOf:`, `collections`, `tagBudget`; `IdentityObject >>
+  objectId`; the façades above; `ClassDefinitionTest` (17 tests: an identity, a value and an
+  abstract value class defined, initialised, sealed and bound last; `Object` and a privileged-domain
+  superclass refused before effect with the shape errors; the `local` and `dynamic` facilities in
+  region 0 behind the plain names; `once` bindings served by `WriteOnce` facilities in region 0
+  (`testOnceBindingsAreServedByWriteOnceInRegionZero`: the rule once in the first reading process,
+  the cell bound for every process, a later store `ImmutableError`); the generated method equal to
+  the boot's (`testTheGeneratedMethodIsTheBootsCharacterForCharacter`, a subclass's for its
+  inherited slot included); the rules (`testRulesAreLiteralsOrBlocks`: literals and blocks, `self`
+  in a block the class; an expression, a non-local return, a `once` rule with an argument, a rule
+  that is not text and the reader's own refusals refused); a hand-written `initialize` under E.3; an
+  abandoned definition; everything refused inside a transaction; `primRemoveKey:`;
+  `classVariableBindingAt:`; `primUpdate:` with the method regenerated; `primBind`'s preconditions;
+  a new version; four concurrent binds of one class linking it once), `BehaviorSnapshotTest` (2: a
+  writer churning methods, or defining subclasses, against three readers), `InspectorPrimitivesTest`
+  (4: `objectId`, `ownerOf:`, `collections`, `tagBudget`), two tests in `BorrowTest` (10 000
+  registrations under a generous bound with the collections' pauses subtracted; the lease record's
+  region fields), `ObjectBranchesTest`'s second leg completed (`R-1-01` flipped to `passing` by the
+  run under both executors), `crates/manytalk/tests/ object_id.rs` (the ID across a save and a
+  restore). The ten `PRIMITIVES.md` rows completed from their placeholders, the snapshot and
+  `leasesSnapshot` rows updated; the class comments of `Behavior`, `Class`, `SystemDictionary`,
+  `IdentityObject` and `RuntimeDiagnostics`; the package comments of `Kernel-Tests` and
+  `Conformance-Execution`; `mt-boot`'s unit tests of the declarations' grammar and the read-back of
+  a generated method (`declared::tests`).
+
+**The argument shapes** (`corpus/PRIMITIVES.md` has them in full). `classDefine` takes an Array of
+`key -> value` Associations or `{ key. value }` pairs with the Tonel header's keys: `#name`,
+`#superclass` (a class or its Symbol), `#kind` (`#identity` default, `#value`, `#abstract`), `#type`
+(`#pointers`/`#normal`, `#variable`, `#variableByte`/`#bytes`, `#variableWord`/`#words`),
+`#instVars` or `#fields` (Arrays of Symbols), `#equalityKey`, `#constraints` (pairs), `#classVars`
+and `#classInstVars` (each a declaration in the header's own grammar — `#Limit`, `'var Hits'`,
+`'local Cache := [ Dictionary new ]'` — or `{ name. form }` / `{ name. form. rule }`, B6.1's
+`VariableDeclaration`, with the form `#var #local #dynamic #once`, `#constant` or `nil` and the rule
+its **source text**, a String, as the header writes it after `:=`), `#category`, `#package`,
+`#comment`, `#escapeSchema` (`{ #tag. #delivery. #fields. #omitting. #causalLimit }` pairs),
+`#exportProjection` (`{ #fields. #limits }` pairs); `nil` is "absent", `#domain` other than `nil`
+and every other key are refused. `classUpdate` takes the same pairs restricted to `#comment`,
+`#category`, `#package` and `#classVars` (a third element is a constant's or `var` binding's initial
+value, a facility's rule's source text). `classSeal` and `classBind` take the receiver;
+`globalBinding` and `globalRemove` a Symbol.
+
+**Decided conservatively, where C.3, C.8, E.4 (e), D.3 and D.7 left room or disagreed with the
+code:**
+
+1. *The name rule (C.3 against C.5).* C.3 says the name is "a Symbol not bound in `Smalltalk`";
+   C.5 defines the new version while the old class holds the name and rebinds through `classBind`
+   last. Built as: a name bound to a **class** is admitted (`ClassDefinitionTest >>
+   testANewVersionRebindsTheNameAndRetiresTheOldClass`), a name bound to anything else is refused;
+   `classBind` refuses a name bound to a non-class too.
+2. *A class-side instance variable added in place (C.3's `classUpdate`).* Refused: the class
+   object's layout cannot grow in place without a new class object, and a hand-rolled relayout would
+   be a new version by another name (C.5). `classUpdate` adds class variables only; `#classInstVars`
+   and every other key signal `InvalidDeclaration` before effect.
+3. *The forms' rules (C.8, F.1).* The rule travels as its **source text**, exactly as B6.1's
+   `VariableDeclaration` and B7.1's reader keep it, and every declaration is read by the Tonel
+   reader's own grammar (`mt_boot::runtime_declaration` composes the entry and calls
+   `parse_class_side_entry`), so the run-time path refuses what a header may not declare. A rule
+   must be a **literal or a block**: an expression rule `(…)` — which F.1 allows in a header and the
+   boot evaluates once the class's code exists — is refused before effect, since a run-time class's
+   facilities are built when it is defined, before any of its code can run (C.8 (a′)); write a
+   literal, a block for `local` (evaluated in each process on its first access), or bind a constant
+   in the class-side `initialize`. A literal is the object the method's literal frame holds; a block
+   becomes the runtime-protected safe callable `asSafeCallable` would make with the class as `self`
+   (B7.1's departure 5), a block with a `^` refused as §6.9.6 refuses it. A value given to a
+   constant or `var` binding is refused in a definition (the class-side `initialize` binds it) and
+   accepted in an update as the new binding's initial value (C.3's "optional re-initialisation"),
+   where it must be admissible for repeated sharing (E.3).
+4. *`once` (C.8's seam).* Refused before effect until WS-C8.1's `WriteOnce` reached the slice with
+   the merge of 4ff745d; built since as C.8 names it — the declaration path builds the `WriteOnce`
+   into region 0 as `WriteOnce rule:` would, natively: the cell's `SharedStorage` and
+   `SharedReference` are created as `sharedStorageCreate` and `readWrite` create them, without the
+   `SharedStorageControl` that `size:initial:` drops at once anyway, so the storage records no
+   managing principal (`MANAGER` `nil`, which nothing reads).
+5. *The generated method at run time (F.1 read with C.8 (a′)).* F.1 has C.3's sequence run the
+   generated method before `initialize`, and C.8 says it then "finds its facilities in place and
+   binds nothing new"; B7.1's text binds unconditionally (`Cache := ProcessLocal fresh: [ … ]
+   asSafeCallable`). Built as B7.1's hand-over allows: the method is installed — the boot's text,
+   for the source's, the browser's and the fixpoint's sake — and **never run** at run time; the
+   declaration path builds what it would bind. Sent in the definer's turn it would fail
+   (`BoundaryViolation` storing a facility the definer allocated, `ImmutableError` once sealed):
+   C.3's sequence for a run-time class therefore runs only the hand-written class-side
+   `initialize`.
+6. *An inherited slot's rule.* A class-side instance variable with a form gives every subclass a
+   slot and a facility of its own; its rule is in the declaring class's header, which a run-time
+   subclass does not have. Built as: the rule is read back from the superclass's generated method's
+   source, each statement accepted only when it regenerates to itself; an image built without
+   sources keeps none — B7.1's lowering drops the generated method's source with every other under
+   `--no-sources`, where F.1 says its `sourceCode` is never nil —, so there a subclass of such a
+   class, and an update that must regenerate the method, are refused before effect (C.5 refuses a
+   new version in such an image for the same reason). A run-time class keeps its generated
+   method's source in every image.
+7. *`classUpdate` and the generated method.* An added `local`, `dynamic` or `once` class variable is
+   an ordinary change (C.4); the class's generated method is regenerated with it — the text the boot
+   would generate from the updated header — and replaces the old one under the update's world stop,
+   the bindings the class already holds keeping their facilities.
+8. *`classSeal` and `classBind`'s preconditions.* `classSeal` is idempotent and refuses a published
+   class (bound to its name or linked); `classBind` refuses an unsealed class side (ADR-014 §1:
+   every published class side is sealed) and a class already linked — checked again under the
+   world stop, so of several concurrent binds of one class exactly one succeeds.
+9. *`ownerOf`'s vocabulary (D.3).* D.3 names five domains; the record also answers `#runtime`
+   (classes, methods), `#readOnly` (a literal Array, a descriptor), `#escrow`, `#discarded` and
+   `#retired`, each a domain of the object and still never a tag, an address or a worker.
+10. *D.7.* The lease record needed no new field (`destination` holds the region id); the
+    diagnostics' record grew by two elements at its end so that every existing index keeps its
+    meaning.
+11. *`collections`' names.* E.1's `{ count. totalMillis. maxMillis. lastLiveWords. lastRootsVisited
+    }` (the brief's paraphrase named them differently); the pauses are Floats, since a pause is a
+    fraction of a millisecond.
+12. *The argument's authorization.* A definition's graph is authorized with the process's authority
+    skipping class objects (their identity is all the primitive reads); the generic
+    `authorize_reads` would refuse a class object as `#superclass`.
+13. *The corpus test's bound (E.4 e).* A linearity bound rather than an absolute one: 10 000
+    registrations of one object must take less than twenty times what 1 000 of another object of
+    the same region took before them (the quadratic walk takes about a hundred times), with a
+    floor of 500 ms — the generous bound of a release build —, the collections' pauses subtracted
+    (E.1's counters), so that a GC-stress run of a debug build, where the same loop takes about
+    9 s without them, measures the registrations and not the collector; an absolute bound fit for
+    a release build fails there, which the first GC-stress run showed.
+
+**Verification** (on the tree merged with main 133e599 — 86f2c41's base plus the slices C8.0, D7.1,
+H1.1, B6.1, E8.1, B7.1, B6.2, C8.1 and B6.3 — with the `once` arm, the slice's own release and debug
+binaries; the measurements, on a quiet machine under the measuring lock, on the tree merged with
+9826a9f against main 9826a9f's own binaries and image, the later merges and the `once` arm touching
+none of the measured paths). `scripts/check.sh` green (604 s on a machine shared with other slices'
+runs; one run on the tree merged with 9826a9f failed in `mt-conformance`'s `shared_cells` test
+`contended_writers_get_unique_increasing_versions_and_never_tick_the_clock` — the process-wide `GVC`
+ticked by a test running beside it between the test's read of the clock and its first write,
+expected 3984 against 3985: a test-isolation race of that file under load, which `mt-authority`'s
+own unit tests avoid with `clock_lock` and this slice does not touch; five runs of the file and one
+with `--test-threads 1` pass, as did every later `check.sh`). **1 524 SUnit tests, 1 480 passing and
+44 skipped, under each executor** (25.1 s and 24.6 s) — main 133e599's 1 499 (1 454, 45) plus
+exactly the 25 tests above (17, 2, 4 and 2) and `ObjectBranchesTest`'s second leg turned from
+skipped to passing —; **the fault-injection build passes all 1 524** under each executor. At each
+earlier merge the same held: 1 509 (1 465, 44) over 4ff745d's 1 484 (1 439, 45), 1 476 (1 429, 47)
+over 9826a9f's 1 452 (1 404, 48), 1 405 (1 358, 47) over 2f262c8's 1 381 (1 333, 48), 1 391 (1 347,
+44) over 6ab4dfa's 1 369 (1 324, 45), 1 381 (1 337, 44) over 6b60462's 1 359 (1 314, 45), 1 306 (1
+262, 44, before the concurrent-bind test) over 66cce20's 1 285 (1 240, 45). **The fixpoint:**
+`manytalk verify corpus <image> --fixpoint --parallel` over the whole corpus finds 0 differences (5
+953 methods, 6 671 blocks, 20 s) — the generated methods of the corpus as B7.1 generates them, which
+`classDefine` generates character for character —; before B6.3, `--package` over `Kernel-Objects`,
+`Kernel-Collections` and `System` found 0 with B6.2's `Recompiler` comparing binding literals by
+identity through `bindingAt:` and `classVariableBindingAt:`. `ClassDefinitionTest`,
+`BehaviorSnapshotTest`, `InspectorPrimitivesTest`, `ObjectBranchesTest` and the two `BorrowTest`
+tests over parallel seeds 1..100: 27 tests, every seed passing (509 s); over reference seeds 1..20
+the same (38 s); `BehaviorSnapshotTest` again after its trim below: both tests, every seed over
+parallel seeds 1..100 (33 s) and reference seeds 1..20 (3 s). The interleaving packages of the
+stage-6 gate over reference seeds 1..100 under both executors: 152 of 152 (15 s and 17 s), as before
+the slice. `Kernel-Tests` under `MANYTALK_GC_STRESS=17` in a debug build: under the reference
+executor 826 tests, 809 passing and 17 skipped (1 714 s); under the parallel executor with
+`--timeout 120`, 826 tests, 808 passing and 17 skipped (1 637 s), the one error
+`ActorReclamationTest >> testFarMoreActorsThanTheCapacitySpawnAndCloseInOneSession` timing out at
+120 s inside the whole-package run, the slow test B7.1 recorded, which passes alone under the same
+stress with `--timeout 600` (243 s). Two of this slice's tests were trimmed to get there, each a
+slowness under the collector stress of a debug build and not a hang, and neither weakened:
+`ClassDefinitionTest >> testAnIdentityClassIsDefinedInitialisedSealedAndBoundLast` took 114 s alone
+(it walked `Smalltalk allClasses` five times, every walk allocating for every class of the image, a
+collection at every 17th allocation) and timed out beside the package — one walk on each side of the
+publication checks the same, 46 s alone —; and after the merge of B6.3, whose in-image compiler now
+serves `Compiler compile:in:classified:`, `BehaviorSnapshotTest`'s writer timed out compiling 240
+methods per run, its processes still alive when cancelled and then disturbing two tests that count
+processes (`ActorTest >> testCancellingAWaitingSenderAcceptsNothing`, `SchedulerTest >>
+testProcessesSnapshotListsTheRunningProcess`, both passing alone under the same stress) — the writer
+now installs and removes methods compiled once before its rounds, the race being between
+publications and snapshots, 115 s for both tests alone. The class objects, bindings, generated
+methods and facilities of the run-time classes survive collections. The registration fix's numbers
+are above.
+**Costs** (the `mt-conformance` benches, each against main 9826a9f's release binary and image,
+alternating). `tm_costs` twice each,
+base and slice alternating: 99 values per round, median change −0.3 % and −0.6 %, single rows
+moving ±10–25 % with signs that flip between the rounds (the largest, a read-version extension at
+8 reads, 7.2 against 17.8 ns in round 2, its base having read 32.6 ns in round 1) — noise; the
+protocol's code (`mt-authority`'s orecs and `shared`, `mt-heap`'s accessors) is untouched by the
+slice. `family_costs --only scaling --runs 3`, base then slice: **both ratified regression checks
+hold** — G.5's 10 µs bodies on 15 workers 10.35× (base 10.15×) and Q.2's 100 µs bodies inside one
+transaction 7.97× (base 7.79×) — and every speed-up is the base's or better, while the absolute
+times are higher (elapsed median +5.3 %, the inline loop +6.6 %). A cross run — the slice's binary
+over the base's image — gives the same ratios (inline +6.7 %, elapsed +4.0 %), so the difference is
+the binary's, not the image's; the inline loop, SmallInteger arithmetic in two inlined `to:do:`
+loops, runs none of the slice's code (its interpreter-side changes are primitives, `unwind.rs`'s
+dictionary snapshot and exports; `NativeKind` keeps its size, `Resend` being 24 bytes already), so
+the difference is read as code placement, the effect M6.0 and M7.0 met (M7.0 on the heap's side)
+— for A11.2's E.4 to pin down (aligned functions or one codegen unit), not for this slice to
+mask.
+`tx_costs` (the slice; the base's binary and image for the `Plain` row; the fault-injection build
+for the reserved path): the `Plain` dispatch-bound loop 3 533 ms against main's 3 487 ms (+1.3 %);
+the empty attempt 1 010 ns, an owned write first in the attempt +19.3 ns, a repeated one +19.7 ns,
+an owned read +20.0 ns; a `SharedStorage` read +22.0 ns and write +27.0 ns; a `var` class variable
+read 341.5 ns outside and +23.5 ns inside, its write 374.5 and +10.5 ns; a class-side `var` slot
+read 348.0 and +17.5 ns, its write 437.5 and +14.5 ns; failure publication 17.7, 18.7, 19.7 and
+36.1 µs added for the four shapes, the reserved path −2.1 µs; the retry rows as before (0.12–31.04
+µs of rollback) — each within a few ns or µs of the slice's earlier record and of M7.0's (one
+timing per row, 1 ms over 2 million operations being 0.5 ns). `objectId` is stable across
+`RuntimeDiagnostics collectGarbage` (`InspectorPrimitivesTest`) and across a save and a restore of
+the image (`crates/manytalk/tests/object_id.rs`). The matrix: `R-1-01` flipped to `passing` by the
+ingestion of both executors' results (`tools/conformance_results.py`, `--require-mode
+reference,parallel`), held by the final runs' (0 rows changed), 286 of 307 rows passing;
+`spec_matrix.py --check`, `conformance_sync.py --check` and `stage_plan.py --stage 6 --check`
+green; `docs/coverage.md` current.
+
+**For C8.1, C8.2, E8, B6.2, B6.3 and A11.2:**
+
+- *WS-C8.2 (`PackageManager`'s class definition, the classifier, new versions):* build the
+  `classDefine` argument from B6.1's `ClassDefinition` value as pairs — `instanceVariables` →
+  `#instVars` (identity) or `fields` → `#fields` (value), `classVariables`/`classInstanceVariables`
+  → `{ name. form. rule }` with `VariableDeclaration`'s `name`, `form` and `rule` **as they are** —
+  the rule's source text, never evaluated (`classDefine` reads it with the Tonel reader's grammar
+  and builds the facility; an expression rule is refused, note 3) —, `type` in the reader's
+  spellings (`#normal`, `#variable`, `#variableByte`/`#bytes`, `#variableWord`/`#words` are
+  accepted; `#weak`, `#immediate`, `#ephemeron` and `#compiledMethod` are refused, no class of those
+  shapes being definable at run time), `superclassName` as `#superclass`, `escapeSchema` and
+  `exportProjection` converted from B6.1's definition values to the pairs above, `#package` taken
+  out of `extra` and every other `extra` key dropped (an unknown key is refused). The sequence is
+  C.3's: `primDefine:` → the methods through `addSelector:withMethod:` → the class-side `initialize`
+  → `privateSealDefined` → `primBind` → `#classDefined`; a new version defines under the bound name
+  and `primBind` rebinds. **Do not send `initializeDeclaredBindings`** to a run-time class (note 5):
+  `classDefine` installed it and built what it binds; sent, it fails. The methods compiled for the
+  class include no `initializeDeclaredBindings` of the header's: a hand-written method of that
+  selector is refused at boot (B7.1's `Duplicate`), and a new version's recompilation of the old
+  class's methods (C.5) must skip the generated one, which `classDefine` generates for the new
+  version itself. `primUpdate:` takes `{ #comment. #category. #package. #classVars }` and nothing
+  else — the classifier's "ordinary" set minus a class-side instance variable, which it must
+  classify as a new version. `primRemoveKey:` is `removeKey:`'s primitive; the announcement is
+  yours.
+- *WS-C8.1 (merged before this slice's last merge):* the `once` arm is built in
+  `mt_boot::declared::lower` over `WriteOnce`'s layout (`cell`, `rule`); `ClassSideFormsFixture`'s
+  four `once` bindings are part of the header
+  `testTheGeneratedMethodIsTheBootsCharacterForCharacter` mirrors, and
+  `testOnceBindingsAreServedByWriteOnceInRegionZero` runs the facility. The `PackageManager` changes
+  `ClassSave`, `ClassUpdate` and `ClassRemoval` stay C8.2's, and so does `Smalltalk removeKey:`, the
+  public façade over `primRemoveKey:` (C8.1's departure 15).
+- *WS-E8 (the browser):* a class's `initializeDeclaredBindings` is derived — B7.1's boot and
+  `classDefine` generate it, `classUpdate` regenerates it —, so the browser shows it as such and
+  `code.save` should not offer to edit it; E8.1's `code.export` writes it as an ordinary method,
+  which the Tonel reader refuses on reading the export back (B7.1's `Duplicate`, "generated from the
+  class header … cannot be defined in the source"): the export should leave it out (found reading
+  the code for this slice, not run).
+- *WS-E8.3 (the inspector):* `inspect.id` is `anObject objectId` (an `IdentityObject` only: a value
+  answers `doesNotUnderstand:`, which the operation turns into `refused`); `diag.owner` is
+  `RuntimeDiagnostics ownerOf:`, whose record is `{ domain. pid. actor. referenceFree }` with the
+  vocabulary of note 9; `diag.grants`' records carry `regionKind` and `regionId` at indices 8 and 9
+  (`ToolSession >> leaseRecordNames` may name them).
+- *WS-B6.3 (merged before this slice's last merge):* a run-time class's generated method is the Rust
+  compiler's, compiled inside `classDefine` from the text the boot generates (B7.1's, character for
+  character, as B6.3's notes ask), and its declarations record has the boot's shape, so
+  `classSideDeclarations` and the in-image back end read and recompile it like a corpus class's;
+  every other method of a run-time class reaches the image through `Compiler compile:in:classified:`
+  — the in-image `MethodCompiler` since B6.3 —, which `ClassDefinitionTest` now exercises for
+  unbound classes, new versions and class-side methods.
+- *WS-B6.2 (merged before this slice's last merge):* `compiledMethodAssemble`'s lowering
+  (`live::assemble_method_into_image`) now resolves class variables through `LiveBindings`' compile
+  scope like the other two run-time paths, so a method assembled for a class under definition, or
+  for a new version sharing its predecessor's name, finds the class's own bindings by object; the
+  `Recompiler` compares binding literals by identity through `bindingAt:` and
+  `classVariableBindingAt:` (0 differences over the three packages above).
+- *WS-A11.2:* the range index is where E.4 (f)'s worker-local batches would meet the tables'
+  write lock (`add_footprint` under it); `tagBudget` and `collections` are the counters P1.1's
+  horizon and `gc_costs` read; `GcStats::last_roots` counts root slots, not the peak-following roots
+  of E.4 (g), which stay to be measured. A registration still costs about 8 µs through the
+  primitive, most of it two class lookups by name that M4's region primitives make per call
+  (`control_region`'s `RegionControl`, `new_descriptor`'s `FootprintDescriptor`:
+  `Interpreter::global_class` scans the globals table, now about 500 entries); a cached class index
+  would take most of it, should a workload register at that rate. And a placement finding for the
+  baseline: `family_costs`' inline loop — code this slice does not touch — runs 6–7 % slower with
+  the slice's binary over either image (the Verification above), the `Plain` loop +1.3 %; the
+  baseline's numbers should be taken with function alignment or one codegen unit pinned, or each
+  slice will move them by its size alone.
+
 ## Implementation notes of slice P1.1 (the §34.4 baseline's first pass, 2026-10-24)
 
 Slice WS-P1.1 (K "WS-P1", P1.1; E.1–E.5, E.4 h; D37 questions 3 and 10) on main 4ff745d (round 1

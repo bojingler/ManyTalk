@@ -36,7 +36,11 @@
 //!    `Compiler evaluate:` and `manytalk run --eval` produce methods of the image's layouts;
 //!    [`doit_warnings_in_image`] gives the boundary-capture warnings of such a doit against the
 //!    image's own `<boundaryBlock:kind:>` declarations ([`boundary_table`]; slice A13), as the
-//!    planner records them for the corpus in [`BootPlan::warnings`].
+//!    planner records them for the corpus in [`BootPlan::warnings`]; [`define_class`] creates a
+//!    class at run time (`classDefine`, ADR-021 C.3; slice WS-A11.1) and [`declared`] gives it,
+//!    and `classUpdate`'s added class variables ([`update_declared_bindings`]), the boot's
+//!    generated `initializeDeclaredBindings` and the region-0 facilities it would bind (F.1,
+//!    C.8 (a′)).
 //!
 //! # Invariants
 //!
@@ -53,6 +57,7 @@
 //!   `gc_stress`).
 
 pub mod bigint;
+pub mod declared;
 pub mod heap_builder;
 pub mod image;
 pub mod inspect;
@@ -63,6 +68,10 @@ pub mod projection;
 pub mod sha256;
 pub mod values;
 
+pub use declared::{
+    DECLARED_BINDINGS_CATEGORY, RuntimeDeclaration, UpdatedBindings, runtime_declaration,
+    update_declared_bindings,
+};
 pub use heap_builder::{
     BuildError, BuildReport, Handle, HeapBuildError, HeapImageBuilder, build_image,
     build_image_bytes, save_heap,
@@ -77,9 +86,9 @@ pub use inspect::{
     persisted_values_state, read_header, restore_values,
 };
 pub use live::{
-    LiveBindings, LiveError, LiveHeap, LiveProjection, LiveWarning, assemble_method_into_image,
-    boundary_table, compile_doit_into_image, compile_method_into_image, define_value_class,
-    doit_warnings_in_image,
+    LiveBindings, LiveError, LiveHeap, LiveProjection, LiveWarning, RuntimeClassSpec,
+    assemble_method_into_image, boundary_table, compile_doit_into_image, compile_method_into_image,
+    define_class, define_value_class, doit_warnings_in_image,
 };
 pub use lower::{
     Bindings, CodeClasses, CodeLowerer, ESCAPE_SCHEMA_SLOTS, ESCAPE_SCHEMA_VERSION,
@@ -87,7 +96,7 @@ pub use lower::{
 };
 pub use plan::{
     BootError, BootErrorKind, BootOptions, BootPlan, BootSummary, CLASS_OBJECT_SLOT_NAMES,
-    ClassLayout, PlannedClass, PlannedMethod, plan_corpus,
+    ClassLayout, PlannedClass, PlannedMethod, escape_schema_problems, plan_corpus,
 };
 pub use projection::{
     EXPORT_PROJECTION_SLOTS, EXPORT_PROJECTION_VERSION, KERNEL_PROJECTIONS, PROJECTION_LIMITS,

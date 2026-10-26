@@ -637,7 +637,12 @@ pub fn behavior_inst_var_names(
     )
 }
 
-/// `Behavior >> subclasses`.
+/// `Behavior >> subclasses`: a fresh copy of the published `SUBCLASSES` Array, read once
+/// (ADR-021 L.12, slice A11.1): every publisher of the slot — `publish_new_class`, `classBind` —
+/// installs a fresh, longer Array under the world stop and never writes one in place, so the
+/// Array whose reference [`fresh_copy_of_array_slot`] takes before its allocation is immutable
+/// from then on, and the copy's length and entries come from that one Array whatever is
+/// published meanwhile.
 pub fn behavior_subclasses(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -649,23 +654,93 @@ pub fn behavior_subclasses(
 }
 
 /// `Behavior >> methodDictionary`: a fresh `IdentityDictionary` snapshot, built by a native
-/// continuation frame (`IdentityDictionary new`, then one `at:put:` per entry).
+/// continuation frame (`IdentityDictionary new`, then one `at:put:` per entry) over a
+/// **consistent copy** of the method dictionary (ADR-021 L.12, slice A11.1). The method
+/// dictionary is changed in place by its installers (a method replaced or appended, the last
+/// entry moved into a removed one's slot), under the world stop, which waits for this worker's
+/// next safepoint; so the primitive copies the published selectors and methods pairwise into one
+/// runtime Array before its first send, in one stretch of Rust without a safepoint, re-reading
+/// the dictionary after the Array's allocation — a GC point, where a stop may have run — until
+/// the dictionary, its arrays and its size are the ones the Array was sized for
+/// ([`snapshot_method_dictionary`]). The sends then read the copy only, so an installation or
+/// removal between two of them cannot leave a selector without its method, a `nil` key or a size
+/// that is not the count in the snapshot.
 pub fn behavior_method_dictionary(
     interp: &mut Interpreter,
-    _: &mut Heap,
+    heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    let class = call.receiver(process);
+    if !class.is_reference() || heap.len(class) < class_object::SLOT_COUNT {
+        return Ok(PrimResult::Fail);
+    }
+    let (snapshot, count) = snapshot_method_dictionary(interp, heap, process, call)?;
     process.push_native(
         NativeKind::BuildDictionary {
             dictionary: Oop::NULL,
+            snapshot,
             cursor: 0,
+            count,
         },
         Marker::None,
         0,
     );
     process.frames.last_mut().expect("just pushed").code = call.method(interp);
     Ok(PrimResult::Pushed)
+}
+
+/// The consistent copy [`behavior_method_dictionary`] builds its snapshot from: a runtime Array
+/// of `2 × count` slots, `selector, method` pairwise, and `count`. The receiver is re-read from
+/// the stack after every allocation (the collector may have moved it).
+fn snapshot_method_dictionary(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<(Oop, u32), VmError> {
+    let nil = interp.nil;
+    let read = |heap: &Heap, class: Oop| -> Result<(Oop, Oop, Oop, usize), VmError> {
+        let md = rt_slot(heap, class, class_object::METHOD_DICTIONARY)?;
+        if md.is_null() || md == nil {
+            return Ok((md, Oop::NULL, Oop::NULL, 0));
+        }
+        Ok((
+            md,
+            rt_slot(heap, md, method_dictionary::SELECTORS)?,
+            rt_slot(heap, md, method_dictionary::METHODS)?,
+            rt_int(heap, md, method_dictionary::SIZE)? as usize,
+        ))
+    };
+    for _ in 0..64 {
+        let (md, selectors, methods, size) = read(heap, call.receiver(process))?;
+        let mark = interp.scratch.len();
+        interp.scratch.extend([md, selectors, methods]);
+        let snapshot = interp.new_runtime_array(heap, process, 2 * size);
+        let (md0, selectors0, methods0) = (
+            interp.scratch[mark],
+            interp.scratch[mark + 1],
+            interp.scratch[mark + 2],
+        );
+        interp.scratch.truncate(mark);
+        let snapshot = snapshot?;
+        // Re-read: the allocation was a GC point, where an installer's world stop may have run.
+        let (md1, selectors1, methods1, size1) = read(heap, call.receiver(process))?;
+        if md1 != md0 || selectors1 != selectors0 || methods1 != methods0 || size1 != size {
+            continue;
+        }
+        // No safepoint from here to the end of the copy: no publication can complete meanwhile.
+        for i in 0..size {
+            let selector = rt_slot(heap, selectors1, i)?;
+            let method = rt_slot(heap, methods1, i)?;
+            rt_set_slot(heap, snapshot, 2 * i, selector)?;
+            rt_set_slot(heap, snapshot, 2 * i + 1, method)?;
+        }
+        return Ok((snapshot, size as u32));
+    }
+    Err(VmError::Layout(
+        "method dictionary snapshot: the dictionary kept changing",
+    ))
 }
 
 /// `Behavior >> primMethodAt:`.
@@ -1571,18 +1646,18 @@ pub(crate) fn publish_new_class(
 }
 
 /// What [`publish_new_class`] reads before and after its preparation.
-struct NewClassLengths {
-    superclass: Oop,
-    super_meta: Oop,
-    subclasses: usize,
-    meta_subclasses: usize,
-    table: usize,
-    needed: usize,
-    class_index: usize,
-    meta_index: usize,
+pub(super) struct NewClassLengths {
+    pub(super) superclass: Oop,
+    pub(super) super_meta: Oop,
+    pub(super) subclasses: usize,
+    pub(super) meta_subclasses: usize,
+    pub(super) table: usize,
+    pub(super) needed: usize,
+    pub(super) class_index: usize,
+    pub(super) meta_index: usize,
 }
 
-fn new_class_lengths(
+pub(super) fn new_class_lengths(
     interp: &Interpreter,
     heap: &Heap,
     class: Oop,

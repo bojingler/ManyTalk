@@ -223,6 +223,182 @@ pub struct CompileRequest {
     pub class: Oop,
 }
 
+/// The kind of a class defined at run time (ADR-021 C.3, slice A11.1; `#kind` of the Tonel
+/// header): identity objects, a concrete value class, or an abstract value superclass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DefinedKind {
+    /// Ordinary identity objects with instance variables.
+    Identity,
+    /// A declarative value class with fields and an equality key (§1.7.1).
+    Value,
+    /// An abstract value superclass, without fields or instances (§1.7.2).
+    Abstract,
+}
+
+/// The instance shape (`#type`) of a class defined at run time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DefinedShape {
+    /// Named slots only (`#pointers`, `#normal`).
+    Pointers,
+    /// Named slots followed by indexed slots (`#variable`).
+    Variable,
+    /// Indexed bytes (`#variableByte`, `#bytes`).
+    Bytes,
+    /// Indexed words (`#variableWord`, `#words`).
+    Words,
+}
+
+/// The form of a class-side binding (§4.9.1; ADR-014 §2; ADR-021 F.1): a sealed constant, a
+/// `var` cell, or a constant holding a `ProcessLocal`, a `DynamicBinding` or a `WriteOnce`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingForm {
+    /// Bound by the class-side `initialize`, sealed afterwards (no entry in the declarations
+    /// record).
+    Constant,
+    /// A mutable shared cell, never sealed (`var`).
+    Var,
+    /// A constant holding a `ProcessLocal` (`local`).
+    Local,
+    /// A constant holding a `DynamicBinding` (`dynamic`).
+    Dynamic,
+    /// A constant holding a `WriteOnce` (`once`; slice WS-C8.1's facility).
+    Once,
+}
+
+impl BindingForm {
+    /// The marker word of the form in a declaration string (`'var Armed'`, `'local Cache'`), the
+    /// form Symbol of the declarations record; `None` for a constant.
+    pub const fn marker(self) -> Option<&'static str> {
+        match self {
+            BindingForm::Constant => None,
+            BindingForm::Var => Some("var"),
+            BindingForm::Local => Some("local"),
+            BindingForm::Dynamic => Some("dynamic"),
+            BindingForm::Once => Some("once"),
+        }
+    }
+
+    /// The form a marker word names, `None` for a word that is no marker.
+    pub fn from_marker(word: &str) -> Option<BindingForm> {
+        match word {
+            "var" => Some(BindingForm::Var),
+            "local" => Some(BindingForm::Local),
+            "dynamic" => Some(BindingForm::Dynamic),
+            "once" => Some(BindingForm::Once),
+            _ => None,
+        }
+    }
+}
+
+/// A class-side declaration of a class defined or updated at run time: `{ name. form. rule }`
+/// (ADR-021 F.1; B6.1's `VariableDeclaration`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClassSideBinding {
+    /// The variable's name.
+    pub name: String,
+    /// Its form.
+    pub form: BindingForm,
+    /// The rule of a `local`, `dynamic` or `once` declaration as the header writes it after
+    /// `:=` — source text (`[ Dictionary new ]`, `nil`, `#none`) —, or `None`. The host reads the
+    /// declaration with the Tonel reader's grammar (`mt_boot::runtime_declaration`).
+    pub rule: Option<String>,
+}
+
+/// What the host prepares for `classUpdate`'s added `local`, `dynamic` and `once` class
+/// variables (ADR-021 C.3, C.8; [`Host::update_declared_bindings`]): the class's regenerated
+/// `initializeDeclaredBindings`, a `CompiledMethod` installed nowhere, and one fresh sealed
+/// class-variable binding per such addition, in order, each holding its facility in region 0.
+/// The oops are rooted nowhere: the primitive roots them before it allocates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeclaredBindingsUpdate {
+    /// The regenerated method.
+    pub method: Oop,
+    /// The additions' bindings.
+    pub bindings: Vec<Oop>,
+}
+
+/// A literal reconstruction default of an escape schema's omission (`#omitting : { #field :
+/// default }`, §19.11.1): the literals a header may write there.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SchemaDefault {
+    /// `nil`.
+    Nil,
+    /// `true` or `false`.
+    Boolean(bool),
+    /// A SmallInteger.
+    Integer(i64),
+    /// A String.
+    Text(String),
+    /// A Symbol.
+    Symbol(String),
+}
+
+/// An escape schema declared with a class defined at run time (§19.11; an `Exception` subclass
+/// only).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EscapeSchemaSpec {
+    /// `#tag`: the schema's tag identity.
+    pub tag: String,
+    /// `#delivery`: `typed` or `descriptive`, or `None`.
+    pub delivery: Option<String>,
+    /// `#fields`: payload field → representation kind, in declaration order.
+    pub fields: Vec<(String, String)>,
+    /// `#omitting`: omitted field → reconstruction default.
+    pub omitting: Vec<(String, SchemaDefault)>,
+    /// `#causalLimit`.
+    pub causal_limit: Option<i64>,
+}
+
+/// An export projection declared with a class defined at run time (ADR-016 §3): what
+/// `valueClassDeclare`'s `exportProjection:` argument carries, as text.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExportProjectionSpec {
+    /// `#fields`: described field → representation kind, in declaration order.
+    pub fields: Vec<(String, String)>,
+    /// `#limits`: limit name → value.
+    pub limits: Vec<(String, i64)>,
+    /// Keys other than `#fields` and `#limits` (the validation refuses them).
+    pub unknown: Vec<String>,
+}
+
+/// A whole class definition for `classDefine` (ADR-021 C.3; slice A11.1): what the primitive
+/// has validated of the argument's shape — every name as text, the superclass as its class
+/// object, which the host has been authorized to read — and what the image builder lowers into
+/// the class and metaclass objects ([`Host::define_class`]), the forms' generated
+/// `initializeDeclaredBindings` and their facilities in region 0 included (F.1, C.8 (a′)).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClassDefinitionSpec {
+    /// The class name (a Symbol not bound in `Smalltalk`, checked by the primitive).
+    pub name: String,
+    /// The superclass object.
+    pub superclass: Oop,
+    /// Identity, value or abstract value.
+    pub kind: DefinedKind,
+    /// The instance shape (`#type`).
+    pub shape: DefinedShape,
+    /// The instance variables the class adds (`#instVars`), or a value class's own fields
+    /// (`#fields`), in layout order.
+    pub instance_variables: Vec<String>,
+    /// A value class's `#equalityKey`; `None` means every field.
+    pub equality_key: Option<Vec<String>>,
+    /// A value class's `#constraints`: field → constraint.
+    pub constraints: Vec<(String, String)>,
+    /// `#classVars`, each with its form and rule.
+    pub class_variables: Vec<ClassSideBinding>,
+    /// `#classInstVars`, each with its form and rule.
+    pub class_instance_variables: Vec<ClassSideBinding>,
+    /// `#category`.
+    pub category: Option<String>,
+    /// `#package`.
+    pub package: Option<String>,
+    /// `#comment`.
+    pub comment: Option<String>,
+    /// `#escapeSchema`.
+    pub escape_schema: Option<EscapeSchemaSpec>,
+    /// `#exportProjection`.
+    pub export_projection: Option<ExportProjectionSpec>,
+}
+
 /// The hosting tool: transcript sink, compiler access and the blocking-service operations of
 /// the `Web-*` packages (`mt-net`). The interpreter never performs I/O itself.
 ///
@@ -338,6 +514,44 @@ pub trait Host {
             constraints,
             export_projection,
         );
+        Err(HostError::Unsupported)
+    }
+    /// `classUpdate`'s added `local`, `dynamic` and `once` class variables (ADR-021 C.3, C.8;
+    /// slice A11.1): regenerates the class's `initializeDeclaredBindings` with `additions` after
+    /// its own class variables — the text the boot would generate from the updated header — and
+    /// builds the additions' bindings with their facilities in region 0, publishing nothing
+    /// (`mt_boot::update_declared_bindings`); the primitive installs them under the world stop.
+    /// A problem is [`HostError::Compilation`] with its text. The default declines.
+    fn update_declared_bindings(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        class: Oop,
+        additions: &[ClassSideBinding],
+    ) -> Result<DeclaredBindingsUpdate, HostError> {
+        let _ = (heap, roots, class, additions);
+        Err(HostError::Unsupported)
+    }
+    /// `classDefine` (ADR-021 C.3, slice A11.1): creates the class and metaclass objects of
+    /// `spec` — a class of any kind with its sixteen slots, its class-variable bindings fresh
+    /// and unsealed, its metaclass's declarations record with the forms, the generated
+    /// class-side `initializeDeclaredBindings` installed and the facilities it binds built into
+    /// region 0 (ADR-021 F.1, C.8 (a′)), for a value class the `ValueDescriptor` established with
+    /// a fresh nominal domain, the escape schema or export projection declared —
+    /// **unpublished** (no `SUBCLASSES` link, no class-table entry, no
+    /// global: the primitive publishes the table entry, `classBind` the rest) and **unsealed**,
+    /// validating everything before anything is created; a problem is
+    /// [`HostError::Compilation`] with its text, and nothing reachable changed. Creating a class
+    /// needs the image builder, so the host provides it (`mt_boot::define_class`); the default
+    /// declines, and the primitive fails into `InvalidDeclaration`. The primitive has authorized
+    /// the read of the superclass (a class object, readable by every execution) before the call.
+    fn define_class(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        spec: &ClassDefinitionSpec,
+    ) -> Result<Oop, HostError> {
+        let _ = (heap, roots, spec);
         Err(HostError::Unsupported)
     }
     /// The synchronous `Web-*` host primitives (`netListen`, `clockWallMillis`, ...; ADR-011

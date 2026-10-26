@@ -287,7 +287,11 @@ cancelled; and the counts of `ledgerCounts` that bound them (live leases, lease 
 temporary footprints, live structured operations, aggregate capacity, live regions). Counts and
 pids only, never contents (§31); at most 50 records of each kind, the active leases and the open
 scopes first. A lease over a shared region's subregion or range is listed among the rest, with
-the coverage an owned region's would have (`subtree`, `range`, `union`): its record does not name
+the coverage an owned region's would have (`subtree`, `range`, `union`); since slice WS-A11.1
+(ADR-021 D.7) every record also names its region's kind (`process`, `actor`, `shared`, `image`,
+…) and the region's diagnostic id — the `id` the lifecycle view shows for a kept region, never an
+address —, which `diag.grants` passes on as the generic `field8` and `field9` until WS-E8.4 names
+them; before that slice its record did not name
 the region it covers. A row held or owned by this connection's task is marked. Records are rendered
 generically: a field the page does not know by name (one a later runtime appends, which the
 session answers as `field<n>`) gets a column of its own under that name, so WS-A8's allocation
@@ -555,7 +559,10 @@ depth, coverage, transaction }] }`, the tallies over every live lease (`maxDepth
 grant a plan makes inside a transaction, ADR-020 I.8 — and `null` for an ordinary one,
 `holderName` the name `diag.processes` shows for the holder's pid (`null` for a process without a
 row, such as an invocation not started yet); a lease over a shared region's footprint is among
-them, with the coverage an owned region's would have, its record not naming the region it covers
+them, with the coverage an owned region's would have, and since slice WS-A11.1 (ADR-021 D.7) each
+record carries the lease's `regionKind` and `regionId` — the region's domain kind and its
+diagnostic id, the `id` of `lifecycle.regions`, `null` for shared storage —, which `diag.grants`
+answers as `field8` and `field9` until WS-E8.4 names them
 —, `scopes` the rows of `RuntimeDiagnostics scopes` —
 `{ total, byKind, byState, unsettled, records: [{ kind, state, ownerPid, ownerName, positions,
 unsettled, cancelled }] }`, `kind` `scope`, `collect`, `do`, `collectTransfer`, `fold`,

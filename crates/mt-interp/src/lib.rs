@@ -177,8 +177,10 @@ pub use primitives::{
 pub use runtime::{AllocFault, KnownSelectors};
 pub use send::MethodCache;
 pub use traits::{
-    AllocContext, BigIntegerOps, CompareOp, CompileRequest, CompletionFailure, Host, HostError,
-    IntegerOp, NullHost, StubBigIntegers, StubValues, ValueSemantics,
+    AllocContext, BigIntegerOps, BindingForm, ClassDefinitionSpec, ClassSideBinding, CompareOp,
+    CompileRequest, CompletionFailure, DeclaredBindingsUpdate, DefinedKind, DefinedShape,
+    EscapeSchemaSpec, ExportProjectionSpec, Host, HostError, IntegerOp, NullHost, SchemaDefault,
+    StubBigIntegers, StubValues, ValueSemantics,
 };
 pub use transactions::{Arming, Export, ReservationSite, TxHooks};
 

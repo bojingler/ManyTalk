@@ -90,6 +90,7 @@ ManyTalk 0.1, version `0.1.0`, decided by the owner, D37):
   `#fields`, factories over `basicNew` and `complete`, no `=`, `hash` or `new` of its own); a
   class-side-only helper with a pure protocol is an abstract value class (`#superclass :
   #ValueObject, #kind : #abstract`). Row `R-1-01` (`Conformance-Execution.ObjectBranchesTest`)
-  asserts in the image that `Object subclasses` is exactly the two roots.
+  asserts in the image that `Object subclasses` is exactly the two roots and that a class defined
+  at run time under `Object` is refused before effect.
 - Commit messages: imperative subject line, body explaining the why, references to spec sections
   (`§4.16.3`) and conformance IDs (`F-34.3-017`) where relevant.

@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1 and WS-P1.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 and WS-P1.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1446,6 +1446,37 @@ compile:in:classified:` — the browser's save — compiled in the image, its Ru
 main's 1484, with C8.1, plus 15 in `Kernel-Compiler-Tests` — (ADR-021's "Implementation notes of
 slice B6.3"). Next on the critical path: the gate's fixpoint step without its guard (WS-D7.2) and
 round 3.
+
+Slice WS-A11.1 (2026-10-24), the runtime's primitives for class definition, the registration fix and
+the diagnostics (ADR-021 C.3, C.8, E.4 e, L.12, D.3, D.7, E.1, E.4 h): `Behavior primDefine:`
+defines a class of any kind from an Array of header pairs, validated completely before effect —
+`Object` as the superclass refused (row `R-1-01` complete and `passing`), a privileged-domain
+superclass, a bound non-class name, shadowing names, the schema and the projection under the boot's
+validators —, allocates the class objects runtime-protected with fresh unsealed region-0 bindings,
+gives the class side the generated `initializeDeclaredBindings` the boot would generate from the
+same header, character for character (B7.1's text; a subclass's for its inherited slots too), builds
+the facilities that method would bind into region 0 from the rules — a literal, or a block as the
+safe callable `asSafeCallable` makes; an expression rule refused — so the method never runs at run
+time (C.8, a′), and answers the class unbound and unsealed; `privateSealDefined`, `primBind` (the
+subclasses links and the sealed name in one publication, a new version rebinding), `primUpdate:` (an
+added `local`, `dynamic` or `once` class variable regenerating the method),
+`bindingAt:`/`classVariableBindingAt:` and `primRemoveKey:` complete C.3's set, every one refused
+inside a transaction; M4's quadratic footprint registration is fixed as a defect (a sorted range
+index per region, O(log n): 10 000 registrations in 81–82 ms through the primitive, 1.7 ms at the
+tables, where main took 101.6 s; `family_costs`' `parks` back at 10 000 members); `methodDictionary`
+and `subclasses` read one published version (L.12), proved by a writer-against-readers test under
+both executors; `objectId`, `ownerOf:`, `collections` and `tagBudget` serve the inspector and the
+baseline, and the lease records name their region (D.7). 1524 SUnit tests (1480 passing, 44 skipped)
+under each executor — main's 1499 plus the 25 new tests and the one skip turned passing —, all 1524
+passing in the fault-injection build; the whole-corpus fixpoint with 0 differences;
+`ClassDefinitionTest`, `BehaviorSnapshotTest` and `InspectorPrimitivesTest` over parallel seeds
+1..100; `Kernel-Tests` under GC stress 17 in a debug build under both executors; the interleaving
+packages over reference seeds 1..100 unchanged; `family_costs --only scaling` with both ratified
+regression checks holding (10.35× and 7.97×) and its absolute times about 5 % above main's with the
+slice's binary over either image — code placement, the inline loop running none of the slice's code
+—, the `Plain` loop +1.3 %, `tm_costs` and `tx_costs` within noise (ADR-021 "Implementation notes of
+slice A11.1"). Next: WS-C8.2 builds `PackageManager`'s class definition, the classifier and the
+new-version workflow on these primitives.
 
 Slice WS-P1.1 (2026-10-24), the §34.4 baseline's first pass (ADR-021 E.1–E.5, E.4 h): every
 category of E.1 has a number on the M7.0 base, in `crates/mt-conformance/benches/RESULTS.md`'s

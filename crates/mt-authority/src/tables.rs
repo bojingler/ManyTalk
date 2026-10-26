@@ -40,7 +40,7 @@
 //! sealed ones too, since only their owner could unseal them, and with them every managed discard,
 //! which nobody can ever hold again (WS-A7, slice A7.4).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -424,6 +424,10 @@ impl Hasher for IdHasher {
 /// A map keyed by a table id.
 type IdMap<V> = HashMap<u32, V, BuildHasherDefault<IdHasher>>;
 
+/// A region's sorted index of valid range registrations (ADR-021 E.4 (e)): `(identity hash of
+/// the target, first slot, footprint id)` → length. See [`AuthorityTables::range_conflict`].
+type RangeIndex = BTreeMap<(u32, u32, u32), u32>;
+
 /// One bit per id, growing on demand: an id beyond the words reads as clear.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Bits(Vec<u64>);
@@ -500,6 +504,18 @@ pub struct AuthorityTables {
     sealed_regions: Bits,
     /// The live footprint records by id.
     footprints: IdMap<FootprintRecord>,
+    /// The **valid range registrations of each region, sorted** (ADR-021 E.4 (e), slice A11.1):
+    /// one map per region id, keyed by `(the target's identity hash, first slot, footprint id)`
+    /// and holding the range's length, so that §4.13.4's disjointness test of a new range costs
+    /// O(log n) over its two neighbours ([`range_conflict`](Self::range_conflict)) where M4's
+    /// walk over every registration of the region cost O(n) — 3.5 s for 2 000 footprints, over
+    /// 80 s for 10 000 (ADR-020 Q.2, WS-F4.3). A range enters when it is registered
+    /// ([`add_footprint`](Self::add_footprint)) and leaves when it is invalidated, freed or its
+    /// region retires; zero-length ranges are indexed too, since a zero-length range strictly
+    /// inside another overlaps it (`RegionControl >> registerRangeOf:from:length:`'s rule). The
+    /// footprint id in the key keeps two objects whose identity hashes collide apart: the caller
+    /// confirms a hit against the descriptor's target before it refuses.
+    ranges: IdMap<RangeIndex>,
     /// One past the highest footprint id issued; ids are never reissued.
     next_footprint: u32,
     /// The freed footprint ids that were valid when their record was freed (G.3).
@@ -581,6 +597,7 @@ impl AuthorityTables {
             sealed_tags: Bits::default(),
             sealed_regions: Bits::default(),
             footprints: IdMap::default(),
+            ranges: IdMap::default(),
             next_footprint: 0,
             valid_freed: Bits::default(),
             tag_credits: AtomicU32::new(0),
@@ -1048,6 +1065,8 @@ impl AuthorityTables {
         }
         let mut stack = Vec::new();
         for (&region, &(kind, sealed)) in &retiring {
+            // The region's range index goes with its footprint records (E.4 e).
+            self.ranges.remove(&region);
             let entry = self
                 .regions
                 .remove(&region)
@@ -1083,9 +1102,30 @@ impl AuthorityTables {
             return false;
         }
         let valid = self.footprint_is_valid(id);
+        self.unindex_range(id);
         self.footprints.remove(&id.0);
         self.valid_freed.set(id.0, valid);
         true
+    }
+
+    /// Takes a valid range registration out of its region's sorted index (E.4 e): what
+    /// invalidation, freeing and unregistration do before the record changes; a no-op for any
+    /// other footprint.
+    fn unindex_range(&mut self, id: FootprintId) {
+        let Some(record) = self.footprints.get(&id.0) else {
+            return;
+        };
+        if let FootprintKind::Range {
+            object_hash, first, ..
+        } = record.kind
+            && record.valid
+            && let Some(index) = self.ranges.get_mut(&record.region.0)
+        {
+            index.remove(&(object_hash, first, id.0));
+            if index.is_empty() {
+                self.ranges.remove(&record.region.0);
+            }
+        }
     }
 
     /// The tag budget: tags issued, credits held, the lineage's limit (ADR-018 G.3).
@@ -1311,6 +1351,19 @@ impl AuthorityTables {
     pub(crate) fn add_footprint(&mut self, region: RegionId, kind: FootprintKind) -> FootprintId {
         let id = FootprintId(self.next_footprint);
         self.next_footprint += 1;
+        if let FootprintKind::Range {
+            object_hash,
+            first,
+            len,
+            ..
+        } = kind
+        {
+            // The region's sorted index of valid ranges (ADR-021 E.4 e).
+            self.ranges
+                .entry(region.0)
+                .or_default()
+                .insert((object_hash, first, id.0), len);
+        }
         self.footprints.insert(
             id.0,
             FootprintRecord {
@@ -1352,7 +1405,9 @@ impl AuthorityTables {
     /// Registers a range footprint over `len` logical slots from `first` (0-based) of a member
     /// object with `object_len` slots and identity hash `object_hash` (§4.13.3). Membership and
     /// overlap with other registrations of the same object are checked by the caller, which
-    /// holds the objects.
+    /// holds the objects — through [`range_conflict`](Self::range_conflict), the O(log n) test
+    /// over the region's sorted index of valid ranges that the new range then joins (ADR-021
+    /// E.4 (e), slice A11.1).
     pub fn register_range(
         &mut self,
         principal: impl Into<Principal>,
@@ -1379,6 +1434,85 @@ impl AuthorityTables {
                 layout_ver: 0,
             },
         ))
+    }
+
+    /// The valid range registration of `region` that overlaps `first..first + len` (0-based) of
+    /// the object with identity hash `object_hash`, if one exists — §4.13.4's disjointness test
+    /// in O(log n) over the region's sorted index (ADR-021 E.4 (e), slice A11.1). The index is
+    /// keyed by the identity hash, which two live objects may share, so every candidate is
+    /// confirmed by `same_object`, which answers whether the footprint's descriptor names the
+    /// very object (the caller holds the descriptors; it finds one by its id in O(log n)): a
+    /// confirmed overlap is the answer, a colliding object's range is skipped. The walk reads
+    /// the two neighbours of `(object_hash, first)` and goes on only past collisions: among the
+    /// predecessors it stops at the first range of the same object that ends before `first`
+    /// (its earlier ranges, pairwise disjoint and sorted, end earlier still — a zero-length
+    /// predecessor at `first` decides nothing, since a positive range at `first` may follow
+    /// it); among the successors at the first range starting at or after the new range's end,
+    /// whatever its object. Overlap is `RegionControl >> registerRangeOf:from:length:`'s rule:
+    /// `a < b + lb && b < a + la`, under which a zero-length range strictly inside another
+    /// overlaps it and two zero-length ranges never do.
+    pub fn range_conflict(
+        &self,
+        region: RegionId,
+        object_hash: u32,
+        first: u32,
+        len: u32,
+        same_object: &mut dyn FnMut(FootprintId) -> bool,
+    ) -> Option<FootprintId> {
+        let index = self.ranges.get(&region.0)?;
+        let overlaps = |f: u32, l: u32| -> bool {
+            let (a, la, b, lb) = (u64::from(first), u64::from(len), u64::from(f), u64::from(l));
+            a < b + lb && b < a + la
+        };
+        for (&(hash, f, id), &l) in index.range(..(object_hash, first, 0)).rev() {
+            if hash != object_hash {
+                break;
+            }
+            if overlaps(f, l) {
+                if same_object(FootprintId(id)) {
+                    return Some(FootprintId(id));
+                }
+            } else if l > 0 && same_object(FootprintId(id)) {
+                break;
+            }
+        }
+        for (&(hash, f, id), &l) in index.range((object_hash, first, 0)..) {
+            if hash != object_hash {
+                break;
+            }
+            if overlaps(f, l) {
+                if same_object(FootprintId(id)) {
+                    return Some(FootprintId(id));
+                }
+            } else if u64::from(f) >= u64::from(first) + u64::from(len) {
+                break;
+            }
+        }
+        None
+    }
+
+    /// The valid range registrations of `region` over the object with identity hash
+    /// `object_hash`, as `(footprint, first, len)` in slot order (ADR-021 E.4 (e)): what a
+    /// resize of the object invalidates (`basicResize:`, §4.13.4) without a walk over the
+    /// region's registrations. A colliding object's ranges are listed too; the caller confirms
+    /// each against its descriptor.
+    pub fn ranges_of_object(
+        &self,
+        region: RegionId,
+        object_hash: u32,
+    ) -> Vec<(FootprintId, u32, u32)> {
+        self.ranges.get(&region.0).map_or_else(Vec::new, |index| {
+            index
+                .range((object_hash, 0, 0)..=(object_hash, u32::MAX, u32::MAX))
+                .map(|(&(_, first, id), &len)| (FootprintId(id), first, len))
+                .collect()
+        })
+    }
+
+    /// How many subdivisions live — the tags issued that have a record (`RuntimeDiagnostics
+    /// tagBudget`'s `retired` is the issued tags beyond them; ADR-021 E.4 (h)).
+    pub fn subdivision_count(&self) -> usize {
+        self.subdivisions.len()
     }
 
     /// A union footprint over valid footprints of one region (§4.13.1); pairwise disjointness
@@ -1428,6 +1562,7 @@ impl AuthorityTables {
     /// cannot survive, §4.13.4). A subregion's members keep their tag, which from now on grants
     /// nothing narrower than the parent.
     pub fn invalidate(&mut self, id: FootprintId) {
+        self.unindex_range(id);
         if let Some(record) = self.footprints.get_mut(&id.0) {
             record.valid = false;
             if let FootprintKind::Subregion(sub) = record.kind
@@ -2501,6 +2636,161 @@ mod tests {
         assert!(
             !t.manages(5, managed),
             "the turn's process alone is not the actor"
+        );
+    }
+}
+
+/// The sorted range index of ADR-021 E.4 (e) (slice A11.1).
+#[cfg(test)]
+mod range_index_tests {
+    use super::*;
+
+    const HASH: u32 = 0xABCD;
+
+    fn region() -> (AuthorityTables, RegionId) {
+        let mut t = AuthorityTables::new();
+        let region = t.create_region(Domain::Process(1));
+        (t, region)
+    }
+
+    /// `range_conflict` of the one object whose hash is `HASH`, every candidate confirmed.
+    fn conflict(
+        t: &AuthorityTables,
+        region: RegionId,
+        first: u32,
+        len: u32,
+    ) -> Option<FootprintId> {
+        t.range_conflict(region, HASH, first, len, &mut |_| true)
+    }
+
+    #[test]
+    fn the_index_answers_the_overlapping_neighbour_and_nothing_else() {
+        let (mut t, region) = region();
+        let a = t.register_range(1, region, HASH, 100, 0, 10).unwrap();
+        let b = t.register_range(1, region, HASH, 100, 20, 10).unwrap();
+        assert_eq!(conflict(&t, region, 5, 2), Some(a));
+        assert_eq!(conflict(&t, region, 9, 1), Some(a));
+        assert_eq!(
+            conflict(&t, region, 10, 10),
+            None,
+            "touching ranges are disjoint"
+        );
+        assert_eq!(conflict(&t, region, 15, 10), Some(b));
+        assert_eq!(conflict(&t, region, 25, 10), Some(b));
+        assert_eq!(conflict(&t, region, 30, 10), None);
+        assert_eq!(
+            conflict(&t, region, 5, 0),
+            Some(a),
+            "a zero-length range strictly inside"
+        );
+        assert_eq!(
+            conflict(&t, region, 10, 0),
+            None,
+            "a zero-length range at the end"
+        );
+        assert_eq!(
+            conflict(&t, region, 0, 0),
+            None,
+            "a zero-length range at the start"
+        );
+        assert_eq!(
+            conflict(&t, region, 0, 30),
+            Some(a),
+            "a range covering both"
+        );
+        // Another object of the region, by another hash, conflicts with nothing of this one.
+        assert_eq!(
+            t.range_conflict(region, HASH + 1, 0, 100, &mut |_| true),
+            None
+        );
+        assert_eq!(
+            t.ranges_of_object(region, HASH),
+            vec![(a, 0, 10), (b, 20, 10)],
+            "in slot order"
+        );
+        assert!(t.ranges_of_object(region, HASH + 1).is_empty());
+        assert!(t.ranges_of_object(RegionId(7), HASH).is_empty());
+    }
+
+    #[test]
+    fn a_zero_length_range_at_a_slot_hides_no_positive_range_there() {
+        // The predecessor walk stops at a same-object range that ends before the new one only
+        // when it has a length: [10, 10) registered after [10, 20) must not hide it.
+        let (mut t, region) = region();
+        let positive = t.register_range(1, region, HASH, 100, 10, 10).unwrap();
+        let empty = t.register_range(1, region, HASH, 100, 10, 0).unwrap();
+        assert!(empty.0 > positive.0);
+        assert_eq!(conflict(&t, region, 10, 5), Some(positive));
+        assert_eq!(conflict(&t, region, 12, 1), Some(positive));
+        assert_eq!(conflict(&t, region, 0, 10), None);
+    }
+
+    #[test]
+    fn a_colliding_objects_ranges_are_skipped_and_the_true_conflict_still_found() {
+        // Two objects with the same identity hash: the caller tells them apart by their
+        // descriptors. The colliding object's range is skipped past, and the real object's range
+        // behind it is still found.
+        let (mut t, region) = region();
+        let mine = t.register_range(1, region, HASH, 100, 0, 100).unwrap();
+        let other = t.register_range(1, region, HASH, 100, 50, 2).unwrap();
+        let mut only_mine = |id: FootprintId| id == mine;
+        assert_eq!(
+            t.range_conflict(region, HASH, 55, 3, &mut only_mine),
+            Some(mine),
+            "the colliding [50, 52) is skipped, [0, 100) found behind it"
+        );
+        assert_eq!(
+            t.range_conflict(region, HASH, 51, 1, &mut |id| id == other),
+            Some(other)
+        );
+        let mut nobody = |_: FootprintId| false;
+        assert_eq!(t.range_conflict(region, HASH, 51, 1, &mut nobody), None);
+    }
+
+    #[test]
+    fn invalidating_freeing_unregistering_and_retiring_leave_the_index() {
+        let (mut t, region) = region();
+        let a = t.register_range(1, region, HASH, 100, 0, 10).unwrap();
+        assert_eq!(conflict(&t, region, 0, 10), Some(a));
+        t.invalidate(a);
+        assert_eq!(
+            conflict(&t, region, 0, 10),
+            None,
+            "an invalid range blocks nothing"
+        );
+        assert!(t.ranges_of_object(region, HASH).is_empty());
+        let b = t.register_range(1, region, HASH, 100, 0, 10).unwrap();
+        assert_eq!(conflict(&t, region, 0, 10), Some(b));
+        assert_eq!(t.unregister(1, b), Ok(()));
+        assert_eq!(conflict(&t, region, 0, 10), None);
+        let c = t.register_range(1, region, HASH, 100, 0, 10).unwrap();
+        assert!(t.free_footprint(c));
+        assert_eq!(conflict(&t, region, 0, 10), None);
+        let d = t.register_range(1, region, HASH, 100, 0, 10).unwrap();
+        assert_eq!(conflict(&t, region, 0, 10), Some(d));
+        assert!(t.retire_region(region));
+        assert_eq!(conflict(&t, region, 0, 10), None);
+        assert!(t.ranges_of_object(region, HASH).is_empty());
+    }
+
+    #[test]
+    fn ten_thousand_registrations_of_one_object_cost_well_under_a_hundred_milliseconds() {
+        // ADR-021 E.4 (e): the test the fix is measured by, at the tables' level — the
+        // primitive adds a descriptor allocation and one binary search per registration.
+        let (mut t, region) = region();
+        let n = 10_000u32;
+        let started = std::time::Instant::now();
+        for i in 0..n {
+            assert_eq!(conflict(&t, region, i, 1), None);
+            t.register_range(1, region, HASH, n, i, 1).unwrap();
+        }
+        let elapsed = started.elapsed();
+        eprintln!("range index: {n} registrations with their disjointness tests in {elapsed:?}");
+        assert_eq!(t.ranges_of_object(region, HASH).len(), n as usize);
+        assert_eq!(conflict(&t, region, 5_000, 1).map(|f| f.0 > 0), Some(true));
+        assert!(
+            elapsed < std::time::Duration::from_millis(100),
+            "10 000 registrations took {elapsed:?}"
         );
     }
 }

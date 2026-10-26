@@ -241,7 +241,8 @@ mod tests {
         // seven reflective modifications (forbidden), seven immutable reads (transactional) and
         // three diagnostics; slice WS-B6.2 built B.2's six in their classes and added
         // `primitiveEffect`, pure (transactional); slice WS-B6.3 added `classSideDeclarations`,
-        // an immutable read (transactional).
+        // an immutable read (transactional); slice WS-A11.1 built the ten of C.3, D.3, E.1 and
+        // E.4 (h) in the classes M7.0 gave them, so the counts stay.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))

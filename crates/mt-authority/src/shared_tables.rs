@@ -402,6 +402,34 @@ impl SharedTables {
             .register_range(principal, region, object_hash, object_len, first, len)
     }
 
+    /// [`AuthorityTables::range_conflict`] under the read lock (ADR-021 E.4 (e)): `same_object`
+    /// runs under it, so it must read the heap only and never the tables.
+    pub fn range_conflict(
+        &self,
+        region: RegionId,
+        object_hash: u32,
+        first: u32,
+        len: u32,
+        same_object: &mut dyn FnMut(FootprintId) -> bool,
+    ) -> Option<FootprintId> {
+        self.read()
+            .range_conflict(region, object_hash, first, len, same_object)
+    }
+
+    /// [`AuthorityTables::ranges_of_object`].
+    pub fn ranges_of_object(
+        &self,
+        region: RegionId,
+        object_hash: u32,
+    ) -> Vec<(FootprintId, u32, u32)> {
+        self.read().ranges_of_object(region, object_hash)
+    }
+
+    /// [`AuthorityTables::subdivision_count`].
+    pub fn subdivision_count(&self) -> usize {
+        self.read().subdivision_count()
+    }
+
     /// [`AuthorityTables::create_union`].
     pub fn create_union(
         &self,

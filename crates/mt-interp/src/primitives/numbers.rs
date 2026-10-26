@@ -227,7 +227,7 @@ fn float_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<f64> {
 }
 
 /// Allocates a completed Float with the process and the interpreter as roots.
-fn alloc_float(
+pub(super) fn alloc_float(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,

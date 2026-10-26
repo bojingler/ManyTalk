@@ -165,3 +165,63 @@ BorrowTest >> testLeaseHandlesAreMadeByAcceptanceOnly [
 	self should: [ BorrowLease new ] raise: Error.
 	self should: [ AllocationLease new ] raise: Error
 ]
+
+{ #category : #support }
+BorrowTest >> millisecondsWithoutPausesToRun: aBlock [
+	"The wall-clock milliseconds aBlock takes, less the collections' pauses inside it (ADR-021
+	E.1's counters: a GC-stress run collects inside the block)."
+	| started pausesBefore |
+	started := SystemClock monotonicMillis.
+	pausesBefore := RuntimeDiagnostics collections at: 2.
+	aBlock value.
+	^ SystemClock monotonicMillis - started - (RuntimeDiagnostics collections at: 2) + pausesBefore
+]
+
+{ #category : #tests }
+BorrowTest >> testTenThousandRangeRegistrationsAreQuick [
+	"ADR-021 E.4 (e), slice WS-A11.1: registering a range costs O(log n) over the region's sorted
+	index of valid ranges — M4 walked every registration of the region, 3.5 s for 2 000 and over
+	80 s for 10 000 registrations —, so 10 000 registrations of one object take about ten times
+	what 1 000 of another object of the same region took before them, never the hundred times of
+	the quadratic walk: the bound is twenty times, with a floor of half a second that is the
+	generous bound of a release build, the collections' pauses subtracted so that a GC-stress run
+	of a debug build measures the registrations and not the collector. §4.13.4's disjointness
+	test still refuses an overlap."
+	| region small large thousand tenThousand |
+	region := OwnedRegion create.
+	small := region allocateDuring: [ Array new: 1000 ].
+	large := region allocateDuring: [ Array new: 10000 ].
+	thousand := self millisecondsWithoutPausesToRun: [ 1 to: 1000 do: [ :i | region registerRangeOf: small from: i length: 1 ] ].
+	tenThousand := self millisecondsWithoutPausesToRun: [ 1 to: 10000 do: [ :i | region registerRangeOf: large from: i length: 1 ] ].
+	self assert: 11000 equals: region registeredFootprints size.
+	self
+		assert: tenThousand < ((20 * thousand) max: 500)
+		description: '10 000 range registrations took ' , tenThousand printString , ' ms after 1 000 took ' , thousand printString , ' ms'.
+	self should: [ region registerRangeOf: large from: 5000 length: 2 ] raise: InvalidFootprint.
+	self should: [ region registerRangeOf: large from: 1 length: 10000 ] raise: InvalidFootprint.
+	self should: [ region registerRangeOf: small from: 1000 length: 1 ] raise: InvalidFootprint.
+	self assert: 11000 equals: region registeredFootprints size
+]
+
+{ #category : #tests }
+BorrowTest >> testLeaseDiagnosticsNameTheLeasesRegionByKindAndDiagnosticId [
+	"ADR-021 D.7, slice WS-A11.1: a lease record names its region's kind and diagnostic id — the
+	number RegionDescriptor >> regionId answers, never an address — in its eighth and ninth
+	elements; a child's read-only borrow of a range of this process's region is a lease over a
+	#process region."
+	| region array footprint rows mine |
+	region := OwnedRegion create.
+	array := region allocateDuring: [ Array new: 4 ].
+	footprint := region registerRangeOf: array from: 1 length: 2.
+	rows := TaskScope run: [ :scope | | result |
+		result := scope fork: [ RuntimeDiagnostics leases ] under: (BorrowRequest readOnly: footprint).
+		scope join.
+		result value ].
+	mine := rows select: [ :each | (each at: 9) = region descriptor regionId ].
+	self assert: 1 equals: mine size.
+	self assert: 9 equals: mine first size.
+	self assert: #readOnly equals: (mine first at: 1).
+	self assert: #range equals: (mine first at: 6).
+	self assert: #process equals: (mine first at: 8).
+	self assert: (mine first at: 9) isInteger
+]

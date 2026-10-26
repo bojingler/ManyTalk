@@ -39,7 +39,8 @@ use mt_authority::{
 };
 use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes};
 use mt_core::{
-    AllocationClass, Branch, FaultOperation, InjectionPoint, LeaseIdx, NoAllocZone, Oop, Pid, Tag,
+    AllocationClass, Branch, ClassIndex, FaultOperation, InjectionPoint, LeaseIdx, NoAllocZone,
+    Oop, Pid, Tag,
 };
 use mt_heap::{AllocRequest, Heap, SharedHeap};
 use mt_ledger::{GrantClass, Holder, Issuer, LeaseInit, LeaseKind, Reservation, ReturnStep};
@@ -556,8 +557,24 @@ fn unsealed_or_signal(
 
 /// The footprint id a `FootprintDescriptor` carries, `None` for anything else.
 fn footprint_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<FootprintId> {
+    if !oop.is_reference() {
+        return None;
+    }
+    let class = interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)?;
+    descriptor_footprint(heap, oop, class)
+}
+
+/// [`footprint_of`] with the `FootprintDescriptor` class's index given: a caller that reads many
+/// descriptors looks the class up once, since `Interpreter::global_class` scans the globals
+/// table by name — a scan per descriptor was most of what a registration cost in a binary
+/// search over the control's list (ADR-021 E.4 (e), slice A11.1).
+fn descriptor_footprint(
+    heap: &Heap,
+    oop: Oop,
+    descriptor_class: ClassIndex,
+) -> Option<FootprintId> {
     if !oop.is_reference()
-        || interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR) != heap.class_index_of(oop)
+        || heap.class_index_of(oop) != Some(descriptor_class)
         || heap.len(oop) <= fd::PLACEHOLDER_FOOTPRINT_ID
     {
         return None;
@@ -592,30 +609,75 @@ fn registrations(heap: &Heap, control: Oop) -> Result<Vec<Oop>, VmError> {
     (0..count).map(|i| rt_slot(heap, list, i)).collect()
 }
 
-/// Whether a valid registered range of `target` overlaps `first..first + len`.
+/// The descriptor registered in `control`'s region under the footprint `id`, if any: a binary
+/// search over the control's registration list, whose footprint ids increase in registration
+/// order (every registration appends the descriptor of the id it has just been issued, and
+/// nothing is ever removed from the list — an unregistered descriptor stays, invalid).
+/// `descriptor_class` is the `FootprintDescriptor` class's index, looked up once by the caller
+/// ([`descriptor_footprint`]).
+fn registration_with_id(
+    heap: &Heap,
+    control: Oop,
+    id: FootprintId,
+    descriptor_class: ClassIndex,
+) -> Option<Oop> {
+    let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS).ok()?;
+    let count = rt_int(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT).ok()? as usize;
+    let (mut low, mut high) = (0usize, count);
+    while low < high {
+        let mid = (low + high) / 2;
+        let d = rt_slot(heap, list, mid).ok()?;
+        let found = descriptor_footprint(heap, d, descriptor_class)?;
+        match found.0.cmp(&id.0) {
+            std::cmp::Ordering::Less => low = mid + 1,
+            std::cmp::Ordering::Greater => high = mid,
+            std::cmp::Ordering::Equal => return Some(d),
+        }
+    }
+    None
+}
+
+/// Whether a valid registered range of `target` (a member of `region`) overlaps `first..first +
+/// len` (`first` 1-based): §4.13.4's disjointness test in O(log n) (ADR-021 E.4 (e), slice
+/// A11.1) over the tables' sorted index of the region's valid ranges, keyed by the target's
+/// identity hash, where M4 walked every registration of the region on the heap (3.5 s for 2 000
+/// footprints, over 80 s for 10 000). Two live objects may share an identity hash, so each
+/// candidate the index names is confirmed against its descriptor's target
+/// ([`registration_with_id`], O(log n) in the control's list) before it counts: the answer is
+/// exactly the one the walk gave.
 fn overlaps_registration(
     interp: &Interpreter,
     heap: &Heap,
     control: Oop,
+    region: RegionId,
     target: Oop,
     first: i64,
     len: i64,
 ) -> Result<bool, VmError> {
-    for d in registrations(heap, control)? {
-        let Some(id) = footprint_of(interp, heap, d) else {
-            continue;
-        };
-        if !interp.authority.footprint_is_valid(id) {
-            continue;
-        }
-        if let Some((t, f, l)) = range_of(heap, d)?
-            && t == target
-            && ranges_overlap(first, len, f, l)
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    let (Ok(first0), Ok(len)) = (u32::try_from(first - 1), u32::try_from(len)) else {
+        return Ok(false);
+    };
+    // The descriptor class, looked up at the first candidate only (most registrations of a
+    // fresh object have none).
+    let mut descriptor_class: Option<Option<ClassIndex>> = None;
+    let mut same_object = |id: FootprintId| -> bool {
+        let class = *descriptor_class
+            .get_or_insert_with(|| interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR));
+        class
+            .and_then(|class| registration_with_id(heap, control, id, class))
+            .and_then(|d| range_of(heap, d).ok().flatten())
+            .is_some_and(|(t, _, _)| t == target)
+    };
+    Ok(interp
+        .authority
+        .range_conflict(
+            region,
+            heap.ident_hash(target),
+            first0,
+            len,
+            &mut same_object,
+        )
+        .is_some())
 }
 
 /// What a new descriptor describes.
@@ -774,7 +836,7 @@ pub fn region_register_range(
         return Ok(PrimResult::Fail);
     };
     if !range_spec_ok(interp, heap, region, target, first, len)
-        || overlaps_registration(interp, heap, control, target, first, len)?
+        || overlaps_registration(interp, heap, control, region, target, first, len)?
     {
         return Ok(PrimResult::Fail);
     }
@@ -854,7 +916,7 @@ pub fn region_register_disjoint_ranges(
             return Ok(PrimResult::Fail);
         };
         if !range_spec_ok(interp, heap, region, target, first, len)
-            || overlaps_registration(interp, heap, control, target, first, len)?
+            || overlaps_registration(interp, heap, control, region, target, first, len)?
             || parsed
                 .iter()
                 .any(|&(t, f, l)| t == target && ranges_overlap(first, len, f, l))
@@ -1344,14 +1406,21 @@ pub fn basic_resize(
     if let Some(region) = interp.authority.region_of_tag(tag) {
         let control = interp.authority.region_control(region);
         if !control.is_null() {
-            for d in registrations(heap, control)? {
-                let Some(id) = footprint_of(interp, heap, d) else {
+            // The registered ranges of the receiver that reach past the new size are invalid
+            // from now on (§4.13.4): found through the tables' sorted index by the receiver's
+            // identity hash (ADR-021 E.4 (e)), each confirmed against its descriptor's target,
+            // since another live object may share the hash.
+            let hash = heap.ident_hash(receiver);
+            let descriptor_class = interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR);
+            for (id, first0, len) in interp.authority.ranges_of_object(region, hash) {
+                if i64::from(first0) + i64::from(len) <= n {
                     continue;
-                };
-                if let Some((t, f, l)) = range_of(heap, d)?
-                    && t == receiver
-                    && f - 1 + l > n
-                {
+                }
+                let names_receiver = descriptor_class
+                    .and_then(|class| registration_with_id(heap, control, id, class))
+                    .and_then(|d| range_of(heap, d).ok().flatten())
+                    .is_some_and(|(t, _, _)| t == receiver);
+                if names_receiver {
                     interp.authority.invalidate(id);
                 }
             }
@@ -2867,7 +2936,7 @@ pub fn shared_storage_footprint(
 
 /// A read-only Array (tag 1) of `values` (immediates and Symbols), allocated in the process's
 /// domain: the records of the diagnostics below.
-fn read_only_record(
+pub(super) fn read_only_record(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -2899,15 +2968,20 @@ fn coverage_name(interp: &Interpreter, coverage: Option<&Coverage>) -> &'static 
 
 /// `RuntimeDiagnostics class >> leases` (`leasesSnapshot`, ADR-018 K; §31, §4.16.7: diagnostics,
 /// not ordinary inspection): an Array of read-only records `{ kind. class. state. holderPid.
-/// depth. coverage. transaction }`, one per live lease in slot order — `kind` `#exclusive`,
+/// depth. coverage. transaction. regionKind. regionId }`, one per live lease in slot order — `kind` `#exclusive`,
 /// `#readOnly` or `#allocation`; `class` `#ordinary` or `#transactionLocal` (ADR-020 I.8; slice
 /// WS-A10.2: a grant of a plan admitted inside a transaction, or the grant API's); `state`
 /// `#active`, `#returning` or `#returned` (a sequential lending's record between grants); `depth`
 /// the lease's distance from the root of its lease tree; `coverage` `#subtree`, `#range`,
 /// `#union`, `#fresh`, `#sharedStorage`, or `#none` without a live grant; `transaction` the age of
 /// a transaction-local lease's transaction — the id of its outermost attempt's first attempt
-/// (ADR-020 A.1) —, `nil` for an ordinary one. Counts, pids and ids only, never contents or
-/// another process's storage.
+/// (ADR-020 A.1) —, `nil` for an ordinary one; `regionKind` and `regionId` (ADR-021 D.7, slice
+/// A11.1) the lease's region — the footprint's for a borrow, the destination's for an allocation
+/// lease — as its domain's kind (`#process`, `#actor`, `#shared`, `#image` for region 0,
+/// `#escrow`, `#discarded`, `#runtime`, or `#retired` when the region is gone) and its
+/// diagnostic id, the number `RegionDescriptor >> regionId` answers and `lifecycle.regions` shows
+/// as `id`, both `nil` for a borrow of shared storage, which has no region. Counts, pids and ids
+/// only, never contents, addresses or another process's storage.
 pub fn leases_snapshot(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2915,8 +2989,12 @@ pub fn leases_snapshot(
     _: &PrimCall,
 ) -> Out {
     let leases = interp.ledger.live_leases();
-    let mut rows: Vec<[Vec<u8>; 3]> = Vec::with_capacity(leases.len());
+    let mut rows: Vec<[Vec<u8>; 4]> = Vec::with_capacity(leases.len());
     let mut numbers: Vec<(i64, i64)> = Vec::with_capacity(leases.len());
+    // ADR-021 D.7: the lease's region as its diagnostic id (`RegionDescriptor >> regionId`, what
+    // `lifecycle.regions` shows as `id`) and its kind; `None` for a lease over shared storage,
+    // which has no region.
+    let mut regions: Vec<Option<i64>> = Vec::with_capacity(leases.len());
     // ADR-020 I.8: a transaction-local lease's class and transaction.
     let classes: Vec<Option<i64>> = leases
         .iter()
@@ -2939,7 +3017,32 @@ pub fn leases_snapshot(
                 mt_ledger::LeaseState::Returned | mt_ledger::LeaseState::Reserved => b"returned",
             };
             let coverage = coverage_name(interp, tables.grant(*idx).map(|g| &g.coverage));
-            rows.push([kind.to_vec(), state.to_vec(), coverage.to_vec()]);
+            let (region_kind, region_id): (&[u8], Option<i64>) = if info.destination == u32::MAX {
+                (b"", None)
+            } else {
+                let region = RegionId(info.destination);
+                let kind: &[u8] = if region == RegionId(0) {
+                    b"image"
+                } else {
+                    match tables.region(region).map(|r| r.domain) {
+                        Some(mt_authority::Domain::Process(_)) => b"process",
+                        Some(mt_authority::Domain::Actor(_)) => b"actor",
+                        Some(mt_authority::Domain::Shared) => b"shared",
+                        Some(mt_authority::Domain::Escrow) => b"escrow",
+                        Some(mt_authority::Domain::Discarded) => b"discarded",
+                        Some(mt_authority::Domain::Runtime) => b"runtime",
+                        None => b"retired",
+                    }
+                };
+                (kind, Some(i64::from(info.destination)))
+            };
+            rows.push([
+                kind.to_vec(),
+                state.to_vec(),
+                coverage.to_vec(),
+                region_kind.to_vec(),
+            ]);
+            regions.push(region_id);
         }
     }
     // One lock at a time: the depths under the ledger's lock, after the tables' is released.
@@ -2950,8 +3053,12 @@ pub fn leases_snapshot(
     let outer = interp.new_array(heap, process, rows.len())?;
     let mark = interp.scratch.len();
     interp.scratch.push(outer);
-    for (i, ((names, (holder, depth)), transaction)) in
-        rows.iter().zip(numbers).zip(classes).enumerate()
+    for (i, (((names, (holder, depth)), transaction), region_id)) in rows
+        .iter()
+        .zip(numbers)
+        .zip(classes)
+        .zip(regions)
+        .enumerate()
     {
         let kind = interp.intern(heap, process, &names[0])?;
         interp.scratch.push(kind);
@@ -2965,14 +3072,22 @@ pub fn leases_snapshot(
         let state = interp.intern(heap, process, &names[1])?;
         interp.scratch.push(state);
         let coverage = interp.intern(heap, process, &names[2])?;
+        interp.scratch.push(coverage);
+        let region_kind = if names[3].is_empty() {
+            interp.nil
+        } else {
+            interp.intern(heap, process, &names[3])?
+        };
         let values = [
             interp.scratch[mark + 1],
             interp.scratch[mark + 2],
             interp.scratch[mark + 3],
             small(holder),
             small(depth),
-            coverage,
+            interp.scratch[mark + 4],
             transaction.map_or(interp.nil, small),
+            region_kind,
+            region_id.map_or(interp.nil, small),
         ];
         interp.scratch.truncate(mark + 1);
         let record = read_only_record(interp, heap, process, &values)?;

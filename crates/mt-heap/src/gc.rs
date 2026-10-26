@@ -104,6 +104,16 @@ pub struct GcStats {
     pub last_pause: Duration,
     /// Wall-clock time of all collections.
     pub total_pause: Duration,
+    /// The longest pause of any collection (ADR-021 E.1, `RuntimeDiagnostics collections`'
+    /// `maxMillis`; slice A11.1).
+    pub max_pause: Duration,
+    /// The words the survivors of the last collection occupy — the live heap after it (E.1's
+    /// `lastLiveWords`; §29.1 measures pauses against it).
+    pub last_live_words: u64,
+    /// The root slots the last collection visited — the heap's own roots (`nil`, the image root,
+    /// the class table), the leader's holders and the roots the other workers lent (E.1's
+    /// `lastRootsVisited`; §29.1 measures pauses against the root set).
+    pub last_roots: u64,
 }
 
 /// The copier: from-space and to-space are two spaces at disjoint virtual bases.
@@ -278,6 +288,8 @@ pub(crate) struct Collected {
     pub(crate) objects: u64,
     pub(crate) weak_cleared: u64,
     pub(crate) discarded_cleared: u64,
+    /// The root slots visited (ADR-021 E.1).
+    pub(crate) roots: u64,
 }
 
 impl SharedHeap {
@@ -336,12 +348,24 @@ impl SharedHeap {
         cp.nil = nil;
         let root = cp.fwd(self.image_root());
         self.image_root.store(root.raw(), Ordering::Relaxed);
-        self.classes.trace(&mut |o| *o = cp.fwd(*o));
+        // The root slots are counted as they are visited (ADR-021 E.1: a pause against the
+        // root set), the two fixed roots above included.
+        let mut visited: u64 = 2;
+        self.classes.trace(&mut |o| {
+            visited += 1;
+            *o = cp.fwd(*o);
+        });
         for r in roots.iter_mut() {
-            r.trace(&mut |o| *o = cp.fwd(*o));
+            r.trace(&mut |o| {
+                visited += 1;
+                *o = cp.fwd(*o);
+            });
         }
         for slot in lent {
-            slot.trace_lent(&mut |o| *o = cp.fwd(*o));
+            slot.trace_lent(&mut |o| {
+                visited += 1;
+                *o = cp.fwd(*o);
+            });
         }
         cp.scan_all();
         cp.process_weak();
@@ -351,6 +375,7 @@ impl SharedHeap {
             objects: cp.objects,
             weak_cleared: cp.weak_cleared,
             discarded_cleared: cp.discarded_cleared,
+            roots: visited,
         }
     }
 
@@ -424,6 +449,9 @@ impl SharedHeap {
         stats.discarded_refs_cleared += collected.discarded_cleared;
         stats.last_pause = pause;
         stats.total_pause += pause;
+        stats.max_pause = stats.max_pause.max(pause);
+        stats.last_live_words = used as u64;
+        stats.last_roots = collected.roots;
         drop(stats);
         self.collections.fetch_add(1, Ordering::Release);
     }
