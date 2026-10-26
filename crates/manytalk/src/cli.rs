@@ -46,7 +46,7 @@ Commands:
   run [--image <image>] [<image>] run an image's entry point
   test [--image <image>] [--filter <text>]... [--coverage -o <file>] [--seed <n> | --seeds <a>..<b>]
                                   run the image's SUnit tests, one process per test and seed
-  serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--open]
+  serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--sources-dir <dir>] [--open]
                                   serve the browser tools on 127.0.0.1 and print their URL
   pack                            build a parcel                              (from M10)
   version                         print the version and the image format, bytecode and runtime
@@ -209,7 +209,8 @@ Options:
 
 /// Help of `manytalk serve`.
 pub const SERVE_USAGE: &str = "\
-Usage: manytalk serve [--image <image>] [--port <n>] [--assets-dir <dir>]
+Usage: manytalk serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--sources-dir <dir>]
+                      [--open]
 
 Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
 directory, else kernel.mtimage next to the executable (the release archive's layout; built
@@ -230,6 +231,12 @@ Options:
   --assets-dir <dir>         serve the page, scripts and styles from the files of <dir> (the
                              repository's web/ while developing them) instead of the copies
                              embedded in the image; the image may then read that directory
+  --sources-dir <dir>        let the browser's edits rewrite the Tonel files of <dir>, a working
+                             copy of corpus/ (ADR-021 D.6): after every method save and removal
+                             the class's <Package>/<Class>.class.st (or <Class>.extension.st) is
+                             rewritten, so manytalk build and verify from <dir> see the change;
+                             the image may write, and read back, exactly the class, extension and
+                             package.st files of <dir>'s package directories, nothing else
   --open                     launch the default browser on the printed URL (/usr/bin/open),
                              after the serving line; off by default — the URL carries the
                              session token (SECURITY.md), so opening it is opt-in
@@ -642,6 +649,9 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
             }
             "--assets-dir" => {
                 serve.assets_dir = Some(PathBuf::from(value(args, &mut i, "--assets-dir")?));
+            }
+            "--sources-dir" => {
+                serve.sources_dir = Some(PathBuf::from(value(args, &mut i, "--sources-dir")?));
             }
             "--open" => serve.open = true,
             flag if is_help(flag) => return Ok(Command::Help(Some("serve".into()))),
@@ -1248,6 +1258,7 @@ mod tests {
                 image: Some(PathBuf::from("k.mtimage")),
                 port: 0,
                 assets_dir: Some(PathBuf::from("web")),
+                sources_dir: None,
                 open: false,
                 runtime: RuntimeOptions::default(),
             })
@@ -1278,6 +1289,26 @@ mod tests {
         assert!(matches!(open, Command::Serve(ref s) if s.open));
         assert!(!ServeArgs::default().open);
         assert!(SERVE_USAGE.contains("--open"));
+        // `--sources-dir` (ADR-021 D.6; slice WS-E8.4): parsed, absent by default, in the help
+        // and the overview; it needs a value.
+        let sources = parse(&args(&[
+            "serve",
+            "--sources-dir",
+            "copy/corpus",
+            "--port",
+            "0",
+        ]))
+        .unwrap();
+        assert!(
+            matches!(sources, Command::Serve(ref s) if s.sources_dir == Some(PathBuf::from("copy/corpus")) && s.port == 0)
+        );
+        assert_eq!(ServeArgs::default().sources_dir, None);
+        assert_eq!(
+            parse(&args(&["serve", "--sources-dir"])).unwrap_err(),
+            "--sources-dir needs a value"
+        );
+        assert!(SERVE_USAGE.contains("--sources-dir <dir>"));
+        assert!(USAGE.contains("[--sources-dir <dir>]"));
     }
 
     #[test]
