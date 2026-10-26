@@ -754,6 +754,7 @@ fn executor_litmus_with_transactional_writers() {
     // workers. MP never shows the flag without the data, SB with transactional writes never reads
     // both initial values, and SB as two transactions never does either: TL2 retries the second
     // committer, whose read the first overwrote, so the two serialize.
+    let _clock = clock_lock();
     for executors in [
         tm_support::Executors::Reference(1),
         tm_support::Executors::Reference(2),
@@ -975,6 +976,7 @@ fn executor_litmus_with_transactional_writers_over_region_zero() {
     // slots, class-side `var` slots, a mix of a binding, a stripe and a cell —, written by
     // `Transaction atomic:` and read ordinarily and in read-only attempts, under two seeds of the
     // reference executor and the parallel executor with four workers: no forbidden outcome.
+    let _clock = clock_lock();
     for executors in [
         tm_support::Executors::Reference(1),
         tm_support::Executors::Reference(2),
@@ -1043,6 +1045,7 @@ fn executor_litmus_with_transactional_writers_over_a_shared_region() {
     // reads and writes through the barrier's third cache set and its mode's shared path — the
     // versioned protocol ordinarily, TL2 inside attempts —, under two seeds of the reference
     // executor and the parallel executor with four workers: no forbidden outcome.
+    let _clock = clock_lock();
     for executors in [
         tm_support::Executors::Reference(1),
         tm_support::Executors::Reference(2),
