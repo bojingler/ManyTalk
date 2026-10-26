@@ -110,6 +110,11 @@ browser_flags=(
 )
 # Every step's log has its session tokens redacted once the step has ended (step 4 prints none).
 redact_pl='s/token=[^\s&"\x27<>\\]+/token=\xe2\x80\xa6/g'
+# The lines of a step's log the summary repeats, the ones that say why: the test counts, the
+# stage-6 gate's ingestion gates, the fixpoint's differences, the matrix and the documents, the
+# version line and the CHANGELOG heading, the browser legs' verdicts, the baseline's commit,
+# categories and checks, the quickstart's lines, the archive's name, size and digest.
+summary_re='^[0-9]+ tests: |stage-6 gate (passed|FAILED)|stage gate|soak gate|mode gate|spec_matrix: |docs_check: |all gates passed|version line|CHANGELOG.md has|differences|^browser leg [^:]*: (passed|FAILED)|^browser checks: ([0-9]+ of|FAILED|the throw-away)|^baseline_check: (commit|category [^:]*: (no row|the row)|categories: |checks: |(recorded|bench) check|bench: (the|could)|.* has no level-2 section|FAILED|the §34)|^quickstart(-check)?: (line [0-9]+: |FAILED|passed)|^(archive|sha256): |^package: '
 
 summary=()
 failed=0
@@ -192,8 +197,7 @@ run_step() {
     fi
     perl -pi -e "$redact_pl" "$log"
     record "$number" "$name" "$verdict" $((SECONDS - started)) "$rss"
-    grep -E '^[0-9]+ tests: |stage-6 gate (passed|FAILED)|stage gate|soak gate|mode gate|spec_matrix: |docs_check: |all gates passed|version line|CHANGELOG|differences|^browser leg [^:]*: (passed|FAILED)|^browser checks: ([0-9]+ of|FAILED|the throw-away)|^baseline_check: (commit|category [^:]*: the row|.*check .*(passes|under)|FAILED|the §34)|^quickstart(-check)?: (line [0-9]+: |FAILED|passed)|^(archive|sha256): |^package: ' "$log" \
-        | sed 's/^/    /'
+    grep -E "$summary_re" "$log" | sed 's/^/    /'
     return 0
 }
 

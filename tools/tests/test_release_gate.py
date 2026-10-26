@@ -195,6 +195,37 @@ class ReleaseGateScriptTests(unittest.TestCase):
                 for test in reqs[rid].tests:
                     self.assertIn(test, tests)
 
+    def test_the_summary_repeats_the_lines_that_say_why(self):
+        pattern = re.search(r"^summary_re='(.*)'$", script_text(), re.MULTILINE).group(1)
+        said = [
+            "1527 tests: 1481 passed, 0 failed, 0 errors, 46 skipped (26.6 s, seed 1)",
+            "conformance_results: stage gate 6 passed: all 286 row(s) passing",
+            "fixpoint: 5953 methods, 6672 blocks, 0 differences",
+            "release-gate: CHANGELOG.md has no ## [0.1.0] heading (round 3 cuts the section, ADR-021 G.6)",
+            "browser leg --edit: FAILED: edit.complete is false",
+            "browser checks: 5 of 7 legs passed; failed: --edit, --inspect",
+            "baseline_check: RESULTS.md has no level-2 section whose heading names the §34.4 baseline (ADR-021 E.3)",
+            "baseline_check: commit 4ff745d (from its heading): 60 file(s) changed since: re-measure",
+            "baseline_check: category garbage collection: no row",
+            "baseline_check: recorded check the owner's target (at least 8×): 1.79× is under 8×",
+            "baseline_check: FAILED: 2 problem(s)",
+            "quickstart: line 7: exit status 0 in 26.5 s",
+            "quickstart-check: passed: the README quickstart runs on a clean machine",
+            "archive: /x/manytalk-0.1.0-macos-arm64.tar.gz (7427476 bytes, 7.1 MiB)",
+            "sha256: 69feee29 (/x/manytalk-0.1.0-macos-arm64.tar.gz.sha256)",
+        ]
+        quiet = [
+            "==> the sources and documents: the tracked files of corpus docs README.md CHANGELOG.md SECURITY.md LICENSE",
+            "staged: CHANGELOG.md LICENSE README.md SECURITY.md corpus docs kernel.mtimage manytalk",
+            "browser leg --edit: python3 tools/browser_check.py --edit <the URL, not shown> /x/edit.png",
+            "browser leg --edit: 22 s",
+            "baseline_check: category ownership checks: `tx_costs`' `Plain` loop | +9.4 %",
+            "quickstart: line 7/9 (README.md:61, limit 60 s): target/release/manytalk test",
+        ]
+        result = subprocess.run(["grep", "-E", pattern], input="\n".join(said + quiet) + "\n",
+                                capture_output=True, text=True)
+        self.assertEqual(result.stdout.splitlines(), said)
+
     def test_every_steps_log_is_redacted(self):
         program = re.search(r"^redact_pl='(.*)'$", script_text(), re.MULTILINE).group(1)
         with tempfile.TemporaryDirectory() as tmp:
@@ -205,6 +236,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
             text = log.read_text(encoding="utf-8")
         self.assertEqual(text, "open http://127.0.0.1:5/?token=… now\n\"url\": \"/ws?token=…\"\nno secret here\n")
         self.assertIn('perl -pi -e "$redact_pl" "$log"', script_text())
+        self.assertIn('grep -E "$summary_re" "$log"', script_text())
 
 
 # Step 4's driver over stand-ins: a server printing its URL and waiting for a stop line, and a
