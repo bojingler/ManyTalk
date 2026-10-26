@@ -5,9 +5,12 @@ concurrency, scheduling and facility primitives of M2, ADR-011, the actor primit
 ADR-017, the structured-execution rows of M4, ADR-018 J, the transaction rows of M5,
 ADR-019 O, the closed-child rows of M6, ADR-020 O, and the rows of M7's first outcome,
 ADR-021 — `compilerCompile` built and the placeholders of B.2, C.3, D.3, E.1 and E.4 (h)
-declared by slice M7.0; B.2's six built by slice WS-B6.2 beside `primitiveEffect`): every
+declared by slice M7.0; B.2's six built by slice WS-B6.2 beside `primitiveEffect`;
+`behaviorInstanceShape` added by slice WS-E8.4): every
 `<primitive: #name>`
-pragma in `corpus/` (outside the `Web-*` packages, which document their own) names a row here, and
+pragma in `corpus/` (outside the `Web-*` packages, which document their own — the file
+primitives `fileRead` and, since slice WS-E8.4, `fileWrite` among them, in
+`corpus/Web-Server/PRIMITIVES.md`) names a row here, and
 every row is used. `crates/mt-syntax/tests/corpus_syntax.rs` checks both directions.
 
 Conventions:
@@ -136,6 +139,7 @@ Conventions:
 | `behaviorSuperclass` | `Behavior >> superclass` | The superclass, nil for Object. | never | immutable read |
 | `behaviorName` | `Behavior >> name` | The class name as a String. | never | immutable read |
 | `behaviorInstVarNames` | `Behavior >> instanceVariableNames` | Array of Strings: the slots declared by the receiver itself. | never | immutable read |
+| `behaviorInstanceShape` | `Behavior >> instanceShape` | The shape of the receiver's instances as far as the runtime records it, as the Symbol a class header's `#type` names it (slice WS-E8.4; ADR-021 D.6's file writes, D.1's export): `#immediate` for the class of an immediate kind (`SmallInteger`, `Character`, `SmallFloat`), else by the instances' heap format `#bytes`, `#words`, `#weak` or `#compiledMethod`, and `#pointers` for named and indexed slots alike — `#normal` and `#variable` lower to the one format, and nothing records which of the two a header declared; a metaclass answers `#pointers`. `ToolSession >> definitionOf:` renders it as the exported header's `#type` (`#variableByte`, `#variableWord`, …). | not a class or metaclass object | immutable read |
 | `behaviorSubclasses` | `Behavior >> subclasses` | Array of the direct subclasses: a fresh copy of **one published version** of the `SUBCLASSES` Array (ADR-021 L.12, slice WS-A11.1) — every publisher installs a fresh, longer Array under the world stop and never writes one in place, so the copy's length and entries come from the one Array whose reference the primitive took, whatever `classBind` or `valueClassDeclare` publishes meanwhile. | never | managed read |
 | `behaviorMethodDictionary` | `Behavior >> methodDictionary` | A fresh IdentityDictionary selector -> CompiledMethod of the receiver's own methods: a snapshot of **one published version** (ADR-021 L.12, slice WS-A11.1) — the published selectors and methods are copied pairwise into one runtime Array before the first `at:put:` send, in one stretch without a safepoint and re-read until the dictionary, its arrays and its size are the ones the copy was sized for, and the sends read the copy only, so an installation or removal between two of them leaves every selector with its method and the size the count. | never | managed read |
 | `behaviorMethodAt` | `Behavior >> primMethodAt: aSymbol` | The receiver's own method for `aSymbol`, or nil. | `aSymbol` not a Symbol | managed read |

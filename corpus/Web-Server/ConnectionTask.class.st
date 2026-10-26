@@ -1,23 +1,42 @@
-"The body of the Task an HttpServer spawns per accepted connection (ADR-008, ADR-011 H.5, ADR-017 J). I am built inside the task from the values that crossed its boundary — the socket handle (a SmallInteger), the token text, the assets directory or nil, the SharedReference of the control cell, the session class and the listener actor's reference (or nil) — and I serve the connection to completion: I wait for the request head by polling the socket with short reads (each a park of this task, ADR-011 B.3) until input arrives or HttpRequestHandler headTimeoutMillis pass, let an HttpRequestHandler read and answer the request or upgrade it, and, for an upgraded connection, record the state #session in the control cell, hand the session the listener's reference (listener:, what the server.stop operation sends #stop to) and run it until the connection ends. My process is named 'connection <handle>', so the processes tool (diag.processes) shows one row per connection. Whatever ends the run, the socket is closed, and run answers nil: a task's result crosses back to the server as a value, and I am process-owned.
+"The body of the Task an HttpServer spawns per accepted connection (ADR-008, ADR-011 H.5, ADR-017 J). I am built inside the task from the values that crossed its boundary — the socket handle (a SmallInteger), the token text, the assets directory or nil, the SharedReference of the control cell, the session class, the listener actor's reference and the sources writer's reference (or nil each) — and I serve the connection to completion: I wait for the request head by polling the socket with short reads (each a park of this task, ADR-011 B.3) until input arrives or HttpRequestHandler headTimeoutMillis pass, let an HttpRequestHandler read and answer the request or upgrade it, and, for an upgraded connection, record the state #session and my process's pid in the control cell (activeProcessPid; the listener finds the connection server.cancelConnection names by it, ADR-021 D.5), hand the session the listener's reference (listener:, what server.stop sends #stop to and server.cancelConnection asks) and the sources writer's (sourcesWriter:, what rewrites the Tonel files under manytalk serve --sources-dir, ADR-021 D.6) and run it until the connection ends. My process is named 'connection <handle>', so the processes tool (diag.processes) shows one row per connection. Whatever ends the run, the socket is closed, and run answers nil: a task's result crosses back to the server as a value, and I am process-owned.
 
 Nothing of the server reaches me: the handler is mine, built from the token text; the socket is mine, built from the handle; the listener is reached only through its reference, by messages. For the tests I am also built over a MemorySocket and a ready handler (onSocket:handler:controlReference:), which exercises everything but the spawn; headTimeoutMillis: shortens the head wait there."
 Class {
 	#name : #ConnectionTask,
 	#superclass : #IdentityObject,
-	#instVars : [ 'handle', 'socket', 'handler', 'controlReference', 'listener', 'headTimeoutMillis' ],
+	#instVars : [ 'handle', 'socket', 'handler', 'controlReference', 'listener', 'sourcesWriter', 'headTimeoutMillis' ],
 	#category : 'Web-Server'
 }
 
 { #category : #'instance creation' }
 ConnectionTask class >> onHandle: aHandle token: aTokenText assetsDir: aPathStringOrNil controlReference: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil [
-	"The task body for the connection aHandle (a SmallInteger mt-net handed out), checking the token spelled aTokenText, serving assets from aPathStringOrNil (nil: the embedded ones), writing the control cell over aControlReference, building sessions with aClassOrNil (nil declines upgrades) and handing them the listener actor's reference aListenerOrNil."
+	"As onHandle:token:assetsDir:controlReference:sessionClass:listener:sourcesWriter: without a sources writer."
+	^ self onHandle: aHandle token: aTokenText assetsDir: aPathStringOrNil controlReference: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil sourcesWriter: nil
+]
+
+{ #category : #'instance creation' }
+ConnectionTask class >> onHandle: aHandle token: aTokenText assetsDir: aPathStringOrNil controlReference: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil sourcesWriter: aWriterOrNil [
+	"The task body for the connection aHandle (a SmallInteger mt-net handed out), checking the token spelled aTokenText, serving assets from aPathStringOrNil (nil: the embedded ones), writing the control cell over aControlReference, building sessions with aClassOrNil (nil declines upgrades) and handing them the listener actor's reference aListenerOrNil and the sources writer's reference aWriterOrNil."
 	| handler |
 	handler := HttpRequestHandler token: (SessionToken withText: aTokenText).
 	handler assetsDir: aPathStringOrNil.
 	handler sessionClass: aClassOrNil.
 	^ (self basicNew setHandle: aHandle socket: (NetSocket onHandle: aHandle) handler: handler controlReference: aControlReference)
 		listener: aListenerOrNil;
+		sourcesWriter: aWriterOrNil;
 		yourself
+]
+
+{ #category : #diagnostics }
+ConnectionTask class >> activeProcessPid [
+	"The pid of the active process as the diagnostics name it (RuntimeDiagnostics processes, section 31), or nil: its own row — the snapshot answers the calling process's row from the process itself, running, under its name, while a process another worker runs at that moment has no name in it —, the one running row whose name is the active process's name. A diagnostic identity: server.cancelConnection names a connection by it, as the processes tool shows it (ADR-021 D.5)."
+	| name row |
+	name := Processor activeProcess name.
+	name isNil ifTrue: [ ^ nil ].
+	row := RuntimeDiagnostics processes
+		detect: [ :each | (each at: 4) == #running and: [ (each at: 2) = name ] ]
+		ifNone: [ nil ].
+	^ row isNil ifTrue: [ nil ] ifFalse: [ row at: 1 ]
 ]
 
 { #category : #'instance creation' }
@@ -44,6 +63,17 @@ ConnectionTask >> listener [
 { #category : #accessing }
 ConnectionTask >> listener: anActorReferenceOrNil [
 	listener := anActorReferenceOrNil
+]
+
+{ #category : #accessing }
+ConnectionTask >> sourcesWriter [
+	"The sources writer's reference handed to the session, or nil."
+	^ sourcesWriter
+]
+
+{ #category : #accessing }
+ConnectionTask >> sourcesWriter: aWriterReferenceOrNil [
+	sourcesWriter := aWriterReferenceOrNil
 ]
 
 { #category : #accessing }
@@ -78,13 +108,16 @@ ConnectionTask >> run [
 
 { #category : #running }
 ConnectionTask >> serve [
-	"Wait for the request, let the handler answer or upgrade it, and run the session of an upgraded connection until it ends (the session subscribes to the Transcript service itself, ToolSession)."
+	"Wait for the request, let the handler answer or upgrade it, and run the session of an upgraded connection until it ends (the session subscribes to the Transcript service itself, ToolSession). The control cell gets the state #session and, in its second cell when it has one, this task's pid, before any evaluation can rename the process."
 	| session |
 	self awaitRequestHead ifFalse: [ ^ self ].
 	session := handler handleConnection: socket.
 	session isNil ifTrue: [ ^ self ].
-	controlReference isNil ifFalse: [ controlReference at: 1 put: #session ].
+	controlReference isNil ifFalse: [
+		controlReference at: 1 put: #session.
+		controlReference size >= 2 ifTrue: [ controlReference at: 2 put: self class activeProcessPid ] ].
 	session listener: listener.
+	session sourcesWriter: sourcesWriter.
 	session run
 ]
 

@@ -629,7 +629,7 @@ customElements.define(''mt-transcript'', MtTranscript);
 
 { #category : #assets }
 WebAssets class >> mtWorkspaceJs [
-	"web/mt-workspace.js, 5085 bytes."
+	"web/mt-workspace.js, 7009 bytes."
 	^ '// <mt-workspace>: a textarea whose selection (or current line) is evaluated by the image.
 // "Do it" (Ctrl/Cmd-D) shows the result''s printString in the status line; "Print it"
 // (Ctrl/Cmd-P) inserts it after the selection, selected, as Smalltalk workspaces do.
@@ -637,6 +637,12 @@ WebAssets class >> mtWorkspaceJs [
 // Both the result and an evaluationFailed error may carry "warnings": the compiler''s
 // boundary-capture warnings (a block sent to future, fork:, parallelCollect: ... that captures a
 // var cell without a snapshot or a process-owned self), shown below the status line.
+// The error-report viewer (ADR-021 D.5; slice WS-E8.4): an evaluationFailed error carries
+// "stack", the logical stack at the signal — [{ className, selector, isBlock }], innermost first —,
+// listed under the status line as ClassName>>selector, a block''s frame as [] in ClassName>>selector;
+// class and selector only, no values. An evaluation whose connection closes — its task cancelled
+// from another tab''s Processes view (server.cancelConnection), or the server stopped — ends with
+// the closing, and the page reconnects.
 
 import { client } from ''./app.js'';
 
@@ -644,6 +650,7 @@ class MtWorkspace extends HTMLElement {
   #textarea = null;
   #status = null;
   #warnings = null;
+  #stack = null;
 
   connectedCallback() {
     if (this.#textarea === null) {
@@ -694,16 +701,37 @@ class MtWorkspace extends HTMLElement {
   async #evaluate(source) {
     this.#setStatus(''Evaluating'', ''busy'');
     this.#setWarnings([]);
+    this.#setStack([]);
     try {
       const result = await client.request(''eval.evaluate'', { source });
       this.#setStatus('''', ''idle'');
       this.#setWarnings(result && Array.isArray(result.warnings) ? result.warnings : []);
       return result && typeof result.printString === ''string'' ? result : { printString: String(result) };
     } catch (error) {
-      this.#setStatus(error.message || String(error), ''error'');
+      const closed = error && error.tag === ''disconnected'';
+      this.#setStatus(closed
+        ? ''The evaluation ended: its connection closed — cancelled from another tab\''s Processes view, or the server stopped. Reconnecting.''
+        : error.message || String(error), ''error'');
       this.#setWarnings(Array.isArray(error.warnings) ? error.warnings : []);
+      this.#setStack(error && error.details && Array.isArray(error.details.stack) ? error.details.stack : []);
       return null;
     }
+  }
+
+  /** The frames of the last failed evaluation''s logical stack, as the list shows them. */
+  get stack() {
+    return [...this.#stack.children].map((item) => item.textContent);
+  }
+
+  #setStack(frames) {
+    this.#stack.replaceChildren(...frames.map((frame) => {
+      const item = document.createElement(''li'');
+      const where = `${frame.className ?? ''?''}>>${frame.selector ?? ''?''}`;
+      item.textContent = frame.isBlock === true ? `[] in ${where}` : where;
+      item.dataset.block = String(frame.isBlock === true);
+      return item;
+    }));
+    this.#stack.hidden = frames.length === 0;
   }
 
   #setWarnings(warnings) {
@@ -761,7 +789,13 @@ class MtWorkspace extends HTMLElement {
     this.#warnings.setAttribute(''aria-label'', ''Compiler warnings'');
     this.#warnings.hidden = true;
 
-    this.append(bar, this.#textarea, this.#status, this.#warnings);
+    this.#stack = document.createElement(''ol'');
+    this.#stack.className = ''mt-workspace-stack'';
+    this.#stack.setAttribute(''aria-label'', ''Logical stack of the failed evaluation, innermost first'');
+    this.#stack.title = ''The logical stack at the signal (§31): the class of each activation\''s receiver and its method\''s selector, innermost first — no values'';
+    this.#stack.hidden = true;
+
+    this.append(bar, this.#textarea, this.#status, this.#stack, this.#warnings);
   }
 
   #button(label, title, onClick) {
@@ -781,7 +815,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 45877 bytes."
+	"web/mt-browser.js, 46567 bytes."
 	^ '// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half for methods (ADR-021 D.1, D.4; §28.3): four lists (packages, classes, protocols
 // with an instance/class side switch, selectors) and a source pane that shows the class
@@ -801,6 +835,9 @@ WebAssets class >> mtBrowserJs [
 //   code.save         { class, side, source, category, epoch? } → { selector, category, epoch, warnings }
 //                     errors compileFailed { line, column, text }, stale { epoch }, refused { reason, properties }
 //   code.removeMethod { class, side, selector }               → { epoch }
+//                     under manytalk serve --sources-dir both replies add written, the Tonel files
+//                     rewritten, and a file not written is a warning (ADR-021 D.6; WS-E8.4): the
+//                     status line names the files, the warnings list the failures
 //   code.export       { name } | { package }                  → { tonel, files: [{ path, tonel }] }
 //   code.subscribe, code.unsubscribe → true; the event code.changed { kind, class, side, selector, epoch }
 // Request errors are shown in the pane; the lists reload when the connection (re)connects.
@@ -811,6 +848,12 @@ WebAssets class >> mtBrowserJs [
 // which #build relies on, and the element would render nothing (see mt-transcript.js).
 
 import { client } from ''./app.js'';
+
+/** " — wrote a, b" for a reply''s written files (manytalk serve --sources-dir), or nothing. */
+function writtenNote(result) {
+  const written = result && Array.isArray(result.written) ? result.written : [];
+  return written.length === 0 ? '''' : ` — wrote ${written.join('', '')}`;
+}
 
 const LISTS = [''packages'', ''classes'', ''protocols'', ''selectors''];
 const SIDES = [''instance'', ''class''];
@@ -1151,7 +1194,7 @@ class MtBrowser extends HTMLElement {
       const selector = String(result.selector);
       this.#ownChanges.add(changeKey(editing.klass, editing.side, selector));
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
-      this.#setStatus(`Saved ${editing.klass}${editing.side === ''class'' ? '' class'' : ''''} >> ${selector} (epoch ${result.epoch})`, ''result'');
+      this.#setStatus(`Saved ${editing.klass}${editing.side === ''class'' ? '' class'' : ''''} >> ${selector} (epoch ${result.epoch})${writtenNote(result)}`, ''result'');
       await this.#reloadMethod(editing.klass, editing.side, selector, result.category ?? UNCLASSIFIED);
     } catch (error) {
       this.#showSaveError(error, source);
@@ -1189,7 +1232,8 @@ class MtBrowser extends HTMLElement {
     try {
       const result = await client.request(''code.removeMethod'', { class: klass, side, selector });
       this.#ownChanges.add(changeKey(klass, side, selector));
-      this.#setStatus(`Removed ${name} (epoch ${result.epoch})`, ''result'');
+      this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
+      this.#setStatus(`Removed ${name} (epoch ${result.epoch})${writtenNote(result)}`, ''result'');
       this.#selection = { ...this.#selection, selector: null };
       await this.#reloadProtocols(protocol, null);
     } catch (error) {
@@ -1908,7 +1952,7 @@ customElements.define(''mt-browser'', MtBrowser);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 46366 bytes."
+	"web/mt-processes.js, 53049 bytes."
 	^ '// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J, ADR-019 N;
 // docs/web-tools.md). Two kinds of facts, labelled as such in the page:
 //   lifecycle.self   {}  → { name, priority }            the session''s own task: logical lifecycle
@@ -1928,6 +1972,8 @@ WebAssets class >> mtProcessesJs [
 //                             referenceHash }] }
 //   diag.waitChains  {}  → { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind,
 //                             request, target, targetPid, known }] }] }
+//   diag.collections {}  → { count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited }
+//                             (the collector''s counters, ADR-021 D.7, E.1: counts only)
 //                                                        (bounded: at most 50 records, the
 //                                                        live actors and the cycles first, the
 //                                                        attempts oldest first)
@@ -1961,7 +2007,13 @@ WebAssets class >> mtProcessesJs [
 // already on it is a cycle — a logical deadlock the runtime names but does not resolve (§15.9.1)
 // — and is highlighted, together with the rows of the actors, processes and attempts on it.
 // "Stop server…" asks the listener actor to stop (server.stop, after a confirmation): every
-// connection closes, this one included, and manytalk serve exits.
+// connection closes, this one included, and manytalk serve exits. "Cancel…" on another
+// connection''s row asks the listener actor to cancel that connection''s task (server.cancelConnection
+// { pid }, after a confirmation; ADR-021 D.5, slice WS-E8.4): its evaluation ends with the
+// cancellation and its tab reconnects — a control of the server over its own connection tasks, not
+// a debugger: nothing of that process is shown or read. This connection''s own row has no such
+// button (the image refuses it, ownConnection). The Collections section shows the collector''s
+// counters (diag.collections) under the diagnostics badge.
 // The view refreshes on demand ("Refresh") and, when the checkbox is on, every second while the
 // view is shown and the connection is up. The row of this connection''s own task (the name
 // lifecycle.self answers) is marked, so two tabs show each other as "connection <n>" rows.
@@ -2037,6 +2089,15 @@ const MEMBER_STATES = {
   awaitingTurn: ''awaiting its turn'',
   reexecuting: ''re-executing'',
   abandoning: ''abandoning (transaction doomed)'',
+};
+// The collector''s counters of diag.collections (ADR-021 E.1, D.7) as the Collections section
+// words them; a key a later runtime adds is listed under its own name.
+const COLLECTION_LABELS = {
+  count: ''collections'',
+  totalMillis: ''total pause (ms)'',
+  maxMillis: ''longest pause (ms)'',
+  lastLiveWords: ''live words after the last'',
+  lastRootsVisited: ''root slots the last visited'',
 };
 const IN_TRANSACTION_TEXT = ''attempt'';
 const AUTO_REFRESH_MS = 1000;
@@ -2162,6 +2223,8 @@ class MtProcesses extends HTMLElement {
   #attemptData = [];
   #attemptTotals = null;
   #familyData = [];
+  #collections = null;
+  #collectionData = null;
   #self = null;
   #status = null;
   #autoBox = null;
@@ -2273,6 +2336,11 @@ class MtProcesses extends HTMLElement {
     return this.#familyData.map((family) => ({ ...family, members: [...(family.members ?? [])] }));
   }
 
+  /** The last diag.collections answer shown, as a plain object, or null. */
+  get collections() {
+    return this.#collectionData === null ? null : { ...this.#collectionData };
+  }
+
   /** The rows shown, as plain objects. */
   get processes() {
     return [...this.#rows.children].map((tr) => ({
@@ -2293,12 +2361,13 @@ class MtProcesses extends HTMLElement {
     this.#setStatus(''Refreshing'', ''busy'');
     try {
       const failed = (error) => ({ error });
-      const [self, diagnostics, attempts, actors, chains] = await Promise.all([
+      const [self, diagnostics, attempts, actors, chains, collections] = await Promise.all([
         client.request(''lifecycle.self''),
         client.request(''diag.processes''),
         client.request(''diag.attempts'').catch(failed),
         client.request(''diag.actors'').catch(failed),
         client.request(''diag.waitChains'').catch(failed),
+        client.request(''diag.collections'').catch(failed),
       ]);
       if (generation !== this.#generation) {
         return;
@@ -2306,6 +2375,7 @@ class MtProcesses extends HTMLElement {
       this.#render(self, diagnostics);
       this.#renderAttempts(attempts);
       this.#renderActors(actors, chains);
+      this.#renderCollections(collections);
       this.#markCycles();
       this.#setStatus(`Refreshed ${new Date().toLocaleTimeString()}`, ''idle'');
     } catch (error) {
@@ -2394,6 +2464,7 @@ class MtProcesses extends HTMLElement {
         }
         tr.append(td);
       }
+      tr.append(this.#controlCell(row, isSelf));
       this.#rows.append(tr);
     }
     this.#rows.dataset.count = String(processes.length);
@@ -2412,6 +2483,83 @@ class MtProcesses extends HTMLElement {
       dd.textContent = String(ledger[key]);
       dd.dataset.key = key;
       this.#ledger.append(dt, dd);
+    }
+  }
+
+  /**
+   * The server-control cell of a process row: "Cancel…" for another connection''s task (a name
+   * "connection <handle>" that is not this connection''s), nothing otherwise.
+   */
+  #controlCell(row, isSelf) {
+    const td = document.createElement(''td'');
+    td.className = ''mt-table-cell mt-table-control'';
+    const isConnection = typeof row.name === ''string'' && row.name.startsWith(''connection '');
+    if (isConnection && !isSelf && Number.isInteger(row.pid) && row.state !== ''terminal'') {
+      const button = document.createElement(''button'');
+      button.type = ''button'';
+      button.className = ''mt-button mt-button-small mt-cancel-connection'';
+      button.textContent = ''Cancel…'';
+      button.title = `Cancel the task of ${row.name} (server.cancelConnection): its evaluation ends with the cancellation and its tab reconnects — a control of the server over its own connection tasks, not a debugger`;
+      button.dataset.pid = String(row.pid);
+      button.addEventListener(''click'', () => this.cancelConnection(row.pid, row.name));
+      td.append(button);
+    }
+    return td;
+  }
+
+  /**
+   * Asks the listener actor to cancel the connection task of pid (server.cancelConnection, ADR-021
+   * D.5), after a confirmation unless confirmed is true; answers whether the image accepted it.
+   */
+  async cancelConnection(pid, name, confirmed = false) {
+    const label = typeof name === ''string'' ? name : `process ${pid}`;
+    if (!confirmed && !window.confirm(`Cancel ${label}? Its evaluation ends with the cancellation, and its tab reconnects.`)) {
+      return false;
+    }
+    this.#setStatus(`Cancelling ${label}`, ''busy'');
+    try {
+      await client.request(''server.cancelConnection'', { pid });
+      this.#setStatus(`Cancelled ${label}: its tab reconnects.`, ''idle'');
+      if (client.isConnected) {
+        await this.refresh();
+        this.#setStatus(`Cancelled ${label}: its tab reconnects.`, ''idle'');
+      }
+      return true;
+    } catch (error) {
+      const tag = error && error.tag ? ` [${error.tag}]` : '''';
+      this.#setStatus(`${error.message || String(error)}${tag}`, ''error'');
+      return false;
+    }
+  }
+
+  /** The Collections section over diag.collections (ADR-021 E.1, D.7): the counters, labelled. */
+  #renderCollections(collections) {
+    this.#collections.replaceChildren();
+    if (!collections || collections.error || typeof collections !== ''object'') {
+      this.#collectionData = null;
+      const problem = collections && collections.error ? (collections.error.message || String(collections.error)) : ''no answer'';
+      this.#collections.dataset.state = ''unavailable'';
+      const dt = document.createElement(''dt'');
+      dt.textContent = ''not available'';
+      const dd = document.createElement(''dd'');
+      dd.textContent = problem;
+      this.#collections.append(dt, dd);
+      return;
+    }
+    this.#collectionData = { ...collections };
+    this.#collections.dataset.state = ''shown'';
+    const keys = [...Object.keys(COLLECTION_LABELS), ...Object.keys(collections).filter((key) => !(key in COLLECTION_LABELS)).sort()];
+    for (const key of keys) {
+      if (!(key in collections)) {
+        continue;
+      }
+      const dt = document.createElement(''dt'');
+      dt.textContent = COLLECTION_LABELS[key] ?? key;
+      const dd = document.createElement(''dd'');
+      const value = collections[key];
+      dd.textContent = typeof value === ''number'' && !Number.isInteger(value) ? value.toFixed(3) : formatValue(value);
+      dd.dataset.key = key;
+      this.#collections.append(dt, dd);
     }
   }
 
@@ -2843,7 +2991,7 @@ class MtProcesses extends HTMLElement {
     tableHeading.append('' '', this.#kindBadge());
     const note = document.createElement(''p'');
     note.className = ''mt-processes-note'';
-    note.textContent = ''Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every connection runs in its own task named connection <handle>; a process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.'';
+    note.textContent = ''Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every connection runs in its own task named connection <handle>; Cancel… on another connection\''s row asks the server to cancel that task (server.cancelConnection): its evaluation ends and its tab reconnects. A process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.'';
     const table = document.createElement(''table'');
     table.className = ''mt-table'';
     const thead = document.createElement(''thead'');
@@ -2855,6 +3003,12 @@ class MtProcesses extends HTMLElement {
       th.textContent = title;
       headRow.append(th);
     }
+    const controlHead = document.createElement(''th'');
+    controlHead.scope = ''col'';
+    controlHead.className = ''mt-table-head mt-table-control'';
+    controlHead.textContent = ''Server control'';
+    controlHead.title = ''server.cancelConnection: cancel another connection\''s task (ADR-021 D.5) — a control of the server, not a lifecycle or debug operation'';
+    headRow.append(controlHead);
     thead.append(headRow);
     this.#rows = document.createElement(''tbody'');
     this.#rows.className = ''mt-table-rows'';
@@ -2933,7 +3087,21 @@ class MtProcesses extends HTMLElement {
     this.#actorsCount.className = ''mt-processes-note mt-actors-count'';
     actorsSection.append(actorsHeading, actorsNote, this.#actorsCount, actorsTable, chainsHeading, this.#chains, this.#actorsStatus);
 
-    body.append(selfSection, tableSection, attemptsSection, actorsSection, ledgerSection);
+    const collectionsSection = document.createElement(''section'');
+    collectionsSection.className = ''mt-processes-section mt-collections'';
+    collectionsSection.dataset.kind = ''diagnostics'';
+    const collectionsHeading = document.createElement(''h3'');
+    collectionsHeading.className = ''mt-processes-heading'';
+    collectionsHeading.textContent = ''Collections'';
+    collectionsHeading.append('' '', this.#kindBadge(''diag.collections''));
+    const collectionsNote = document.createElement(''p'');
+    collectionsNote.className = ''mt-processes-note'';
+    collectionsNote.textContent = ''Diagnostics (§29.1, §31): the stop-the-world collector\''s counters RuntimeDiagnostics collections answers — the collections so far, their total and longest pause, the words the last one left live and the root slots it visited; counts only.'';
+    this.#collections = document.createElement(''dl'');
+    this.#collections.className = ''mt-collections-counters'';
+    collectionsSection.append(collectionsHeading, collectionsNote, this.#collections);
+
+    body.append(selfSection, tableSection, attemptsSection, actorsSection, ledgerSection, collectionsSection);
 
     this.#status = document.createElement(''div'');
     this.#status.className = ''mt-processes-status'';
@@ -2959,7 +3127,7 @@ customElements.define(''mt-processes'', MtProcesses);
 
 { #category : #assets }
 WebAssets class >> mtRegionsJs [
-	"web/mt-regions.js, 33637 bytes."
+	"web/mt-regions.js, 34540 bytes."
 	^ '// <mt-regions>: the region and lease inspector (ADR-018 K, ADR-019 J.9, ADR-008;
 // docs/web-tools.md). Two kinds of facts, labelled apart in the page:
 //   lifecycle.self     {}  → { name, priority }          this connection''s task (marks its rows)
@@ -2979,7 +3147,8 @@ WebAssets class >> mtRegionsJs [
 //                                                         newest first; rendered in two groups
 //   diag.grants        {}  → { leases: { total, byKind, byClass, byState, byCoverage, byDepth,
 //                                        maxDepth, records: [{ kind, class, state, holderPid,
-//                                        holderName, depth, coverage, transaction }] },
+//                                        holderName, depth, coverage, transaction, regionKind,
+//                                        regionId }] },
 //                              scopes: { total, byKind, byState, unsettled, records: [{ kind,
 //                                        state, ownerPid, ownerName, positions, unsettled,
 //                                        cancelled }] },
@@ -3000,8 +3169,9 @@ WebAssets class >> mtRegionsJs [
 // A grant lives while the structured operation that lends it runs, and that operation runs in the
 // lending task — for a shared region its manager, the task that created it: a tab whose
 // evaluation lends is busy until the lease has returned, so the lease is watched from another
-// tab, under diagnostics, where a lease over a shared region is listed among the rest (its record
-// does not name the region it covers). The view refreshes on demand ("Refresh") and, when the
+// tab, under diagnostics, where a lease over a shared region is listed among the rest — its record
+// names the region it covers by its domain''s kind and its diagnostic id (regionKind, regionId; the
+// id the lifecycle part shows for a kept region, never an address; ADR-021 D.7, slice WS-E8.4). The view refreshes on demand ("Refresh") and, when the
 // checkbox is on, every second while it is shown and the connection is up.
 //
 // Light DOM only (the strict Content-Security-Policy forbids inline styles): classes live in
@@ -3035,6 +3205,7 @@ const LEASE_COLUMNS = [
   { key: ''depth'', title: ''Depth'' },
   { key: ''coverage'', title: ''Coverage'' },
   { key: ''transaction'', title: ''Transaction'' },
+  { key: ''regionKind'', title: ''Region'', also: [''regionId''], show: (row) => regionLabel(row.regionKind, row.regionId) },
 ];
 const SCOPE_COLUMNS = [
   { key: ''kind'', title: ''Kind'' },
@@ -3103,6 +3274,18 @@ export function formatValue(value) {
     return JSON.stringify(value);
   }
   return String(value);
+}
+
+/**
+ * A lease''s region as the Region column shows it (ADR-021 D.7): its domain''s kind and its
+ * diagnostic id — "shared 31", "process 12", "image" for region 0 —, nothing for shared storage,
+ * which has no region.
+ */
+export function regionLabel(kind, id) {
+  if (kind === null || kind === undefined || kind === '''') {
+    return '''';
+  }
+  return id === null || id === undefined ? String(kind) : `${kind} ${id}`;
 }
 
 /** A process as a holder or owner: its pid and, when it has one, its name. */
@@ -3689,7 +3872,7 @@ class MtRegions extends HTMLElement {
     regionsSection.append(this.#regionsCount, this.#regionsList, this.#regionsProblem);
 
     const leasesSection = this.#section(''diagnostics'', ''Leases'', ''diag.grants'',
-      ''Diagnostics (§31, §4.16.7): what RuntimeDiagnostics leases answers for the whole image — every live lease, borrowed or allocating, with its grant class, state, holder, depth in its lease tree and coverage; counts and pids, never contents. A lease over a shared region\''s subregion or range is listed among the rest: its record does not name the region it covers. A grant a plan makes inside a transaction is of the class transactionLocal, with the age of its transaction (ADR-020 I.8): it is shown only here and in Provisional attempts, never under lifecycle (§4.16.7).'');
+      ''Diagnostics (§31, §4.16.7): what RuntimeDiagnostics leases answers for the whole image — every live lease, borrowed or allocating, with its grant class, state, holder, depth in its lease tree and coverage; counts and pids, never contents. A lease over a shared region\''s subregion or range is listed among the rest; every lease names the region it covers by its domain\''s kind and its diagnostic id (Region: shared, process, actor, image …, with the id the lifecycle part shows; never an address). A grant a plan makes inside a transaction is of the class transactionLocal, with the age of its transaction (ADR-020 I.8): it is shown only here and in Provisional attempts, never under lifecycle (§4.16.7).'');
     leasesSection.classList.add(''mt-leases'');
     this.#leasesCount = this.#line(''mt-leases-count'');
     this.#leasesHost = document.createElement(''div'');
@@ -3729,7 +3912,7 @@ customElements.define(''mt-regions'', MtRegions);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 17725 bytes."
+	"web/style.css, 18779 bytes."
 	^ '/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
 :root {
@@ -4015,6 +4198,26 @@ body {
 
 .mt-workspace-warnings[hidden] {
   display: none;
+}
+
+/* The logical stack of a failed evaluation (ADR-021 D.5; slice WS-E8.4): one frame per line,
+   innermost first, under the status line. */
+.mt-workspace-stack {
+  margin: 0;
+  padding: 6px 12px 8px 36px;
+  border-top: 1px solid var(--mt-border);
+  font: 13px/1.4 var(--mt-mono);
+  color: var(--mt-muted);
+  max-height: 14em;
+  overflow: auto;
+}
+
+.mt-workspace-stack[hidden] {
+  display: none;
+}
+
+.mt-workspace-stack li[data-block="true"] {
+  font-style: italic;
 }
 
 .mt-transcript-output {
@@ -4448,11 +4651,39 @@ body {
   text-align: right;
 }
 
+/* diag.collections (ADR-021 D.7, E.1; slice WS-E8.4): the collector''s counters, laid out as the
+   ledger''s. */
+.mt-collections-counters {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  gap: 2px 16px;
+  margin: 0;
+  font: 13px/1.5 var(--mt-mono);
+}
+
+.mt-collections-counters dt {
+  color: var(--mt-muted);
+}
+
+.mt-collections-counters dd {
+  margin: 0;
+  text-align: right;
+}
+
 .mt-toolbar-end {
   margin-left: auto;
 }
 
 .mt-button-danger {
+  color: var(--mt-error);
+}
+
+/* server.cancelConnection (ADR-021 D.5): the processes table''s server-control column. */
+.mt-table-control {
+  white-space: nowrap;
+}
+
+.mt-cancel-connection {
   color: var(--mt-error);
 }
 

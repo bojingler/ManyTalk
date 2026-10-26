@@ -8,6 +8,43 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-E8.4 (2026-10-27), the processes tool's last diagnostics, the server's cancel, the
+  error-report viewer and `manytalk serve --sources-dir` (ADR-021 D.5–D.8; D37 questions 2, 6 and
+  9; §28.1, §28.2, §29.1, §30.1, §31): `diag.collections` answers `RuntimeDiagnostics collections`
+  under its names, shown in the Processes view's new Collections section; `diag.grants`' lease
+  records name `regionKind` and `regionId` (a domain kind and a diagnostic id, never an address),
+  shown in the Regions view's Region column; `server.cancelConnection { pid }` has the listener actor
+  cancel another tab's connection task through the cancellation capability its connection table
+  holds — each task records its pid in its control cell; the asking tab's own task is refused
+  `ownConnection` —, offered as **Cancel…** on the other connections' rows: that tab's evaluation
+  ends with the cancellation and the tab reconnects, a control of the server that reads nothing of
+  the cancelled process; `evaluationFailed` carries the failing evaluation's logical stack `[{
+  className, selector, isBlock }]`, listed under the workspace's status line; under `manytalk
+  serve` an unhandled error's report — a callback's, say — goes to the `Transcript` service between
+  two executor slices instead of standard error (`run` and `test` keep standard error, and a report
+  still queued at the stop goes there). `manytalk serve --sources-dir <dir>` grants the one directory
+  the image may write: `mt-net`'s new `fileWrite` (`SystemFile write:contents:`; an external effect
+  refused inside a transaction before effect; a temporary file renamed over the target) writes
+  exactly `<Package>/<Class>.class.st`, `<Package>/<Class>.extension.st` and `<Package>/package.st`
+  under the canonical directory (`mt_net::sources`: no `..`, no symbolic link out), and the
+  `SourcesWriter` actor rewrites a class's Tonel files in place after every successful `code.save`
+  and `code.removeMethod` — the changed method's chunk replaced, added or removed, every other byte
+  kept —, for the packages `PackageManager` knows; the reply names the files written, and a failed
+  write is a warning that never undoes the image's change; `manytalk build` and `manytalk verify`
+  from the directory see the edits. The export's fix: `code.export` and the written files leave out a
+  class's generated `initializeDeclaredBindings` (B7.1's boot refuses it in a source) and render
+  `#type` from the new immutable-read primitive `behaviorInstanceShape` (`Behavior >>
+  instanceShape`) and, under `--sources-dir`, the class file's `#variable` and `#exportDescriber`;
+  a class with forms, a `#variable` type and an export describer reads back exactly through the
+  Tonel reader. `Json renderString:on:` renders a String's UTF-8 bytes instead of walking it with
+  `at:`, which is O(index) on non-ASCII text: a package's export went from beyond the 200 M-step
+  budget to about 3 s. 1537 SUnit tests (1493 passing, 44 skipped) under each executor — main's 1524
+  plus `SourcesWriterTest` (6), six `ToolSessionTest` tests and one `HttpServerTest` test —, all 1537
+  passing in the fault-injection build; `mt-net`'s path rules and whole-file write, the host's
+  report queue and file policies, and three real-socket tests in `crates/manytalk/tests/serve.rs`
+  (the cancel and the reconnect, the report on the Transcript, the development loop on a scratch
+  copy of `corpus/`); `cli.rs`'s `--sources-dir` parsing in a commit of its own for the integrator
+  (ADR-021's "Implementation notes of slice E8.4", ADR-008's notes, `docs/web-tools.md`).
 - Slice WS-B6.3 (2026-10-24), the bootstrap fixpoint over the whole corpus and the browser's save
   compiled in the image (ADR-021 B.1, B.4, B.5, F.1; D2): `Recompiler fixpointReport` recompiles
   every method of every class of the image in the image, package by package in load order, each

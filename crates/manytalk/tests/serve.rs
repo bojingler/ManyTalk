@@ -13,6 +13,12 @@
 //! not ending the server under either executor (ADR-011 notes "WS-K4"), and the clean stop of
 //! ADR-008 (decided in M3): a `stop` line or the end of standard input when it is a pipe, the
 //! `server.stop` operation from a WebSocket, and standard input at `/dev/null` stopping nothing.
+//! Since slice WS-E8.4 (ADR-021 D.5, D.6): `server.cancelConnection` ending another tab's long
+//! evaluation and that tab connecting again, a callback's unhandled error reaching the
+//! Transcript instead of standard error, and `--sources-dir` over a scratch copy of `corpus/` — a
+//! save rewriting the class's file, the export of a class only its file describes exactly read
+//! back through the Rust Tonel reader, writes outside the directory refused, `manytalk build` and
+//! `manytalk verify` from the copy seeing the change.
 //! Over a hand-rolled RFC 6455 client. Standard library only (ADR-007).
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -1337,4 +1343,447 @@ fn the_browser_saves_a_method_and_refuses_a_stale_save_over_the_websocket() {
         "the token leaked to standard error: {err}"
     );
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// A string field of a JSON object's text (`"key":"value"`, no escapes in the value), or `None`.
+fn json_string(text: &str, key: &str) -> Option<String> {
+    let marker = format!("\"{key}\":\"");
+    let start = text.find(&marker)? + marker.len();
+    Some(text[start..].split('"').next()?.to_string())
+}
+
+/// A non-negative integer field of a JSON object's text (`"key":123`), or `None`.
+fn json_number(text: &str, key: &str) -> Option<u64> {
+    let marker = format!("\"{key}\":");
+    let start = text.find(&marker)? + marker.len();
+    text[start..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .ok()
+}
+
+/// The rows of a `diag.processes` reply as `(pid, name, state, waitKind)`: the objects of its
+/// `processes` array, whose values hold no bracket or brace.
+fn process_rows(reply: &str) -> Vec<(u64, Option<String>, String, Option<String>)> {
+    let marker = "\"processes\":[";
+    let start = reply.find(marker).expect("a processes array") + marker.len();
+    let end = start
+        + reply[start..]
+            .find(']')
+            .expect("the end of the processes array");
+    reply[start..end]
+        .split('}')
+        .filter_map(|row| {
+            Some((
+                json_number(row, "pid")?,
+                json_string(row, "name"),
+                json_string(row, "state")?,
+                json_string(row, "waitKind"),
+            ))
+        })
+        .collect()
+}
+
+/// `server.cancelConnection` over real sockets (ADR-021 D.5; slice WS-E8.4): one tab's long
+/// evaluation is cancelled from a second tab, which finds the first tab's connection task under
+/// `diag.processes` — busy evaluating, not waiting for input —, names its pid, and gets `true`;
+/// the first tab's evaluation never answers, its connection closes (the task's `ensure:` closes
+/// the socket), and the tab connects again and evaluates. The second tab's own pid is refused
+/// (`ownConnection`) and a pid no connection has is `notFound`; the server goes on serving.
+#[test]
+fn a_tab_cancels_another_tabs_long_evaluation_and_that_tab_reconnects() {
+    let Some(image) = kernel("cancel") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+    let mut long = upgrade(port, &token);
+    let mut other = upgrade(port, &token);
+    send_text(
+        &mut other,
+        r#"{"id": 1, "op": "lifecycle.self", "args": {}}"#,
+    );
+    let me = json_string(&read_text(&mut other), "name").expect("this tab's connection name");
+    send_text(
+        &mut long,
+        r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "| t | t := SystemClock monotonicMillis. [ SystemClock monotonicMillis - t < 60000 ] whileTrue. 'not cancelled'"}}"#,
+    );
+    // The long tab's task, found by its name, busy with the evaluation (no wait, not the read
+    // poll of an idle session), and this tab's own pid.
+    let deadline = Instant::now() + PATIENCE;
+    let (target, own) = loop {
+        send_text(
+            &mut other,
+            r#"{"id": 2, "op": "diag.processes", "args": {}}"#,
+        );
+        let rows = process_rows(&read_text(&mut other));
+        let own = rows
+            .iter()
+            .find(|(_, name, _, _)| name.as_deref() == Some(me.as_str()))
+            .map(|row| row.0);
+        let busy = rows.iter().find(|(_, name, state, wait)| {
+            name.as_deref()
+                .is_some_and(|n| n.starts_with("connection ") && n != me)
+                && (state == "runnable" || state == "running")
+                && wait.is_none()
+        });
+        if let (Some(busy), Some(own)) = (busy, own) {
+            break (busy.0, own);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the long evaluation's task never showed busy: {rows:?}"
+        );
+    };
+    send_text(
+        &mut other,
+        &format!(r#"{{"id": 3, "op": "server.cancelConnection", "args": {{"pid": {own}}}}}"#),
+    );
+    let reply = read_text(&mut other);
+    assert!(reply.contains("\"tag\":\"ownConnection\""), "{reply}");
+    send_text(
+        &mut other,
+        r#"{"id": 4, "op": "server.cancelConnection", "args": {"pid": 987654321}}"#,
+    );
+    let reply = read_text(&mut other);
+    assert!(reply.contains("\"tag\":\"notFound\""), "{reply}");
+    let cancelled_at = Instant::now();
+    send_text(
+        &mut other,
+        &format!(r#"{{"id": 5, "op": "server.cancelConnection", "args": {{"pid": {target}}}}}"#),
+    );
+    let reply = read_text(&mut other);
+    assert!(reply.contains("\"id\":5"), "{reply}");
+    assert!(reply.contains("\"result\":true"), "{reply}");
+    // The cancelled tab: no reply, the end of the connection.
+    long.set_read_timeout(Some(PATIENCE)).unwrap();
+    let mut byte = [0u8; 1];
+    match long.read(&mut byte) {
+        Ok(0) | Err(_) => {}
+        Ok(_) => panic!("the cancelled evaluation answered"),
+    }
+    assert!(
+        cancelled_at.elapsed() < Duration::from_secs(30),
+        "the cancellation took {:?}",
+        cancelled_at.elapsed()
+    );
+    // The tab reconnects, as the page does, and is served.
+    let mut again = upgrade(port, &token);
+    send_text(
+        &mut again,
+        r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "3 + 4"}}"#,
+    );
+    assert!(read_text(&mut again).contains("\"printString\":\"7\""));
+    send_text(&mut other, r#"{"id": 6, "op": "session.ping", "args": {}}"#);
+    assert!(read_text(&mut other).contains("\"result\":\"pong\""));
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "", "unexpected standard output: {rest}");
+    assert!(
+        !err.contains(&token),
+        "the token leaked to standard error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// The error-report viewer's second half (ADR-021 D.5; slice WS-E8.4): under `manytalk serve` a
+/// callback's unhandled error — here the failing callbacks of a `parallelCollect:` an evaluation
+/// started — is reported to the `Transcript` service, so a subscribed tab receives the report,
+/// with the logical stack the runtime prints, as `transcript.output`; standard error does not
+/// carry it (`run` and `test` keep it there).
+#[test]
+fn an_unhandled_callback_error_reaches_the_transcript_not_standard_error() {
+    let Some(image) = kernel("unhandled") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+    let mut socket = upgrade(port, &token);
+    send_text(
+        &mut socket,
+        r#"{"id": 1, "op": "transcript.subscribe", "args": {}}"#,
+    );
+    assert!(read_text(&mut socket).contains("\"result\":true"));
+    send_text(
+        &mut socket,
+        r#"{"id": 2, "op": "eval.evaluate", "args": {"source": "[ #(1 2) parallelCollect: [ :x | x / 0 ] ] on: Error do: [ :e | e class name ]"}}"#,
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let (mut reply, mut report) = (None, None);
+    while reply.is_none() || report.is_none() {
+        let frame = read_text_by(&mut socket, deadline).unwrap_or_else(|| {
+            panic!("within 20 s: the reply {reply:?}, the unhandled error's report {report:?}")
+        });
+        if frame.contains("\"id\":2") {
+            reply = Some(frame);
+        } else if frame.contains("Unhandled ZeroDivide") {
+            report = Some(frame);
+        }
+    }
+    let reply = reply.unwrap();
+    assert!(reply.contains("CollectionFailure"), "{reply}");
+    let report = report.unwrap();
+    assert!(
+        report.contains("\"event\":\"transcript.output\""),
+        "{report}"
+    );
+    assert!(report.contains("SmallInteger>>/"), "{report}");
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "", "unexpected standard output: {rest}");
+    assert!(
+        !err.contains("Unhandled"),
+        "the report reached standard error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// Copies the directory tree `from` into `to`.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// A class the image alone cannot export exactly, for the sources leg below: `#type : #variable`
+/// (no reflection tells it from `#normal`), an export describer (the image keeps none, ADR-016
+/// §4) and class-side forms (whose generated `initializeDeclaredBindings` the boot refuses in a
+/// source).
+const SOURCES_PROBE: &str = "\"A class of serve.rs's sources leg: what only its file can say.\"
+Class {
+\t#name : #SourcesProbe,
+\t#superclass : #IdentityObject,
+\t#type : #variable,
+\t#instVars : [ 'label' ],
+\t#classVars : [ 'local Cache := [ Dictionary new ]', 'dynamic Current', 'once Default := [ #probe ]' ],
+\t#exportDescriber : #describeForExport,
+\t#category : 'Web-Tools'
+}
+
+{ #category : #accessing }
+SourcesProbe class >> cache [
+\t^ Cache
+]
+
+{ #category : #describing }
+SourcesProbe >> describeForExport [
+\t^ 'described'
+]
+
+{ #category : #accessing }
+SourcesProbe >> label [
+\t^ label
+]
+";
+
+/// What the Rust reader keeps of a class file, in a comparable form: the header's fields that
+/// matter here and every method's side, selector, category and source, sorted.
+fn class_reading(path: &Path, text: &str) -> String {
+    let class = mt_syntax::tonel::parse_class(path, text)
+        .unwrap_or_else(|error| panic!("{} does not read: {error}\n{text}", path.display()));
+    let mut methods: Vec<_> = class
+        .methods
+        .iter()
+        .map(|m| {
+            (
+                m.class_side,
+                m.selector.clone(),
+                m.category.clone(),
+                m.source.clone(),
+            )
+        })
+        .collect();
+    methods.sort();
+    format!(
+        "{} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {methods:?}",
+        class.name,
+        class.superclass,
+        class.shape,
+        class.inst_vars,
+        class.class_vars,
+        class.export_describer,
+        class.export_projection,
+        class.category,
+        class.comment
+    )
+}
+
+/// `manytalk serve --sources-dir` (ADR-021 D.6, D.8; slice WS-E8.4) over a scratch copy of
+/// `corpus/` holding one more class, `SourcesProbe`, that only its file describes exactly: its
+/// `code.export` reads back through the Rust Tonel reader as its file — `#type : #variable`, the
+/// export describer and the forms kept, the generated `initializeDeclaredBindings` left out —; a
+/// save of a new method rewrites the class's file, the method's chunk added after the last one and
+/// every other byte kept, and the reply names the file under `written`; so does a save in a corpus
+/// class (`ToolSessionEditFixture`); a `fileWrite` outside the directory, or of a file that is no
+/// Tonel source, is refused and writes nothing; and once the server has stopped, `manytalk build`
+/// and `manytalk verify` from the copy pass and the built image answers the saved method.
+#[test]
+fn a_save_under_the_sources_directory_rewrites_the_class_file_for_build_and_verify() {
+    let corpus = repo_root().join("corpus");
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("manytalk-serve-sources-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let copy = dir.join("corpus");
+    copy_tree(&corpus, &copy);
+    let copy = copy.canonicalize().unwrap();
+    let probe = copy.join("Web-Tools/SourcesProbe.class.st");
+    std::fs::write(&probe, SOURCES_PROBE).unwrap();
+    let fixture = copy.join("Web-Tools/ToolSessionEditFixture.class.st");
+    let fixture_text = std::fs::read_to_string(&fixture).unwrap();
+    let image = dir.join("kernel.mtimage");
+    let built = manytalk()
+        .args([
+            "build",
+            copy.to_str().unwrap(),
+            "-o",
+            image.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let server = Server::start(&image, &["--sources-dir", copy.to_str().unwrap()]);
+    let (port, token) = (server.port, server.token.clone());
+    let mut socket = upgrade(port, &token);
+
+    // The export under --sources-dir reads back as the file.
+    send_text(
+        &mut socket,
+        r#"{"id": 1, "op": "code.export", "args": {"name": "SourcesProbe"}}"#,
+    );
+    let reply = read_text(&mut socket);
+    let exported = json_string(&reply.replace("\\\"", "\u{1}"), "tonel")
+        .unwrap_or_else(|| panic!("no tonel in {reply}"))
+        .replace("\\n", "\n")
+        .replace("\\t", "\t")
+        .replace('\u{1}', "\"");
+    assert!(
+        !exported.contains("initializeDeclaredBindings"),
+        "{exported}"
+    );
+    assert_eq!(
+        class_reading(&probe, &exported),
+        class_reading(&probe, SOURCES_PROBE)
+    );
+
+    // A save rewrites the file in place: the new method's chunk after the last one.
+    send_text(
+        &mut socket,
+        r#"{"id": 2, "op": "code.save", "args": {"class": "SourcesProbe", "side": "instance", "source": "servedProbe\n\t^ #saved", "category": "checks"}}"#,
+    );
+    let reply = read_text(&mut socket);
+    assert!(
+        reply.contains("\"written\":[\"Web-Tools/SourcesProbe.class.st\"]"),
+        "{reply}"
+    );
+    assert!(reply.contains("\"warnings\":[]"), "{reply}");
+    let written = std::fs::read_to_string(&probe).unwrap();
+    assert_eq!(
+        written,
+        format!(
+            "{SOURCES_PROBE}\n{{ #category : #checks }}\nSourcesProbe >> servedProbe [\n\t^ #saved\n]\n"
+        )
+    );
+    let read_back = mt_syntax::tonel::parse_class(&probe, &written).unwrap();
+    assert_eq!(read_back.shape, mt_syntax::tonel::InstanceShape::Variable);
+    assert_eq!(
+        read_back.export_describer.as_deref(),
+        Some("describeForExport")
+    );
+
+    // A corpus class's file, likewise.
+    send_text(
+        &mut socket,
+        r#"{"id": 3, "op": "code.save", "args": {"class": "ToolSessionEditFixture", "side": "instance", "source": "servedSourcesSave\n\t^ #fromTheBrowser", "category": "checks"}}"#,
+    );
+    let reply = read_text(&mut socket);
+    assert!(
+        reply.contains("\"written\":[\"Web-Tools/ToolSessionEditFixture.class.st\"]"),
+        "{reply}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&fixture).unwrap(),
+        format!(
+            "{fixture_text}\n{{ #category : #checks }}\nToolSessionEditFixture >> servedSourcesSave [\n\t^ #fromTheBrowser\n]\n"
+        )
+    );
+
+    // Writes outside the directory, or of a file that is no Tonel source, are refused.
+    let outside = dir.join("Outside.class.st");
+    let notes = copy.join("Web-Tools/notes.txt");
+    for path in [&outside, &notes] {
+        send_text(
+            &mut socket,
+            &format!(
+                r#"{{"id": 4, "op": "eval.evaluate", "args": {{"source": "SystemFile write: '{}' contents: 'x'"}}}}"#,
+                path.display()
+            ),
+        );
+        let reply = read_text(&mut socket);
+        assert!(reply.contains("\"tag\":\"evaluationFailed\""), "{reply}");
+        assert!(!path.exists(), "{} was written", path.display());
+    }
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "", "unexpected standard output: {rest}");
+    assert!(
+        !err.contains(&token),
+        "the token leaked to standard error: {err}"
+    );
+
+    // `manytalk build` and `manytalk verify` from the copy see the change.
+    let rebuilt = dir.join("rebuilt.mtimage");
+    let built = manytalk()
+        .args([
+            "build",
+            copy.to_str().unwrap(),
+            "-o",
+            rebuilt.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let verified = manytalk()
+        .args(["verify", copy.to_str().unwrap(), rebuilt.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        verified.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&verified.stdout),
+        String::from_utf8_lossy(&verified.stderr)
+    );
+    let answered = manytalk()
+        .args([
+            "run",
+            "--image",
+            rebuilt.to_str().unwrap(),
+            "--eval",
+            "{ ToolSessionEditFixture new servedSourcesSave. (SourcesProbe new: 0) servedProbe }",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&answered.stdout).trim(),
+        "#(#fromTheBrowser #saved)",
+        "{}",
+        String::from_utf8_lossy(&answered.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

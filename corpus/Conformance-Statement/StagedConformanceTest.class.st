@@ -218,20 +218,27 @@ StagedConformanceTest >> testParcelsAreAbsent [
 { #category : #tests }
 StagedConformanceTest >> testToolsReachNoOtherProcessContext [
 	"R-21.1-08 (§31, §28.2): no debug authority and no debugger asset exist, and the tool
-	operations of the inspector and the server control answer unavailable — reaching no other
-	process's context — until their slices: WS-E8.3 builds inspect.* over the session's own task,
-	where another process's object answers OwnershipError, and WS-E8.4 builds
-	server.cancelConnection as a control of the listener over the connection tasks' cancellation
-	capabilities; this test then asserts those answers."
+	operations of the inspector and the server control reach no other process's context. The
+	inspector's answer unavailable until their slice: WS-E8.3 builds inspect.* over the session's
+	own task, where another process's object answers OwnershipError; this test then asserts those
+	answers. WS-E8.4 built server.cancelConnection as a control of the listener over the connection
+	tasks' cancellation capabilities: a session no listener serves answers unavailable, and the
+	listener's table cancels its own connection tasks only — a pid it does not hold, here this
+	test's own process's, is #notFound and nothing of that process is read or touched."
 	<conforms: 'R-21.1-08'>
+	| reply |
 	#(#DebugAuthority #Debugger #DebuggerSession) do: [ :name |
 		self deny: (Smalltalk includesKey: name) ].
 	self deny: (WebAssets paths anySatisfy: [ :path | path includesSubstring: 'debugger' ]).
-	#('inspect.object' 'inspect.fields' 'inspect.elements' 'inspect.id' 'inspect.release' 'server.cancelConnection') doWithIndex: [ :op :i |
-		| reply |
-		reply := self replyTo: '{"id": ' , i printString , ', "op": "' , op , '", "args": {"ref": 1, "pid": 1}}'.
-		self assert: i equals: (reply at: 'id').
-		self assert: 'unavailable' equals: ((reply at: 'error') at: 'tag').
-		self assert: (((reply at: 'error') at: 'text') includesSubstring: op) ].
+	#('inspect.object' 'inspect.fields' 'inspect.elements' 'inspect.id' 'inspect.release') doWithIndex: [ :op :i |
+		| answer |
+		answer := self replyTo: '{"id": ' , i printString , ', "op": "' , op , '", "args": {"ref": 1, "pid": 1}}'.
+		self assert: i equals: (answer at: 'id').
+		self assert: 'unavailable' equals: ((answer at: 'error') at: 'tag').
+		self assert: (((answer at: 'error') at: 'text') includesSubstring: op) ].
+	reply := self replyTo: '{"id": 9, "op": "server.cancelConnection", "args": {"pid": 1}}'.
+	self assert: 'unavailable' equals: ((reply at: 'error') at: 'tag').
+	Processor activeProcess name: 'statementCancelProbe'.
+	self assert: #notFound equals: ((HttpServer on: 0 token: (SessionToken withText: 'probe')) cancelConnection: ConnectionTask activeProcessPid).
 	self assert: #absent equals: StagedConformance current debugger
 ]

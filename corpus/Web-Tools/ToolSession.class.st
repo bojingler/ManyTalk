@@ -2,21 +2,21 @@
 
 Transcript (ADR-017 J). transcript.subscribe creates this session's SharedQueue (transcriptQueueCapacity pieces) once and subscribes its reference with the Transcript service (Transcript subscribe:), which puts every later piece of output on it while it has room — the service is the queue's one producer, the session its one consumer; run pushes each piece as a transcript.output event ({ text }) between two polls. transcript.unsubscribe, and the end of the session, withdraw the subscription (Transcript unsubscribe:, a one-way message, safe in the ensure: of run); whatever is still queued is dropped at the next pump. Output written while the session is not subscribed never reaches it; a session that does not drain its queue (an evaluation in progress) loses the pieces beyond its capacity.
 
-Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only — and answers { printString, className }; session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged); code.classes { package } answers [{ name, superclass, kind, category }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor); code.class { name } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being a Tonel-style class header rendered for display (without #type, which the corpus cannot read); code.protocols { class, side } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector } answers { source, category, primitive, pragmas } with source nil in an image built without sources and pragmas as [{ selector, arguments }] (printStrings). lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. The diagnostic operations (section 31; ADR-011 H.10, ADR-017 F) answer what RuntimeDiagnostics answers — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics: diag.processes { processes: [{ pid, name, band, pool, state, waitKind, steps, inTransaction }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } } (no worker identity, record index or other process's priority; inTransaction true for a process that runs a transaction, inside an attempt, at its retry point or as a closed-child family's member, as diag.attempts lists it — ADR-019 N, ADR-020 N.1); diag.actors { limit } { total, terminated, reclaimed, capacity, actors: [{ name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] } (section 31.1: counts and pids, never actor contents; at most limit records, 50 by default, the actors that are not terminated first; total and terminated count the actors whose records exist, reclaimed the terminated actors whose records were reclaimed in this session, which are not listed, and capacity the actors that may exist at once — RuntimeDiagnostics actorCounts, ADR-017 M4 slice 0); diag.waitChains { limit } { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind, request, target, targetPid, known }] }] } (the known wait dependencies of processes and actor turns — a waiting shared-storage access, waitKind access, is a known edge to a holder of an ordinary grant that suspends it, or to the access queued ahead of it, the targetPid; ADR-019 I.4, section 31 —, cycle true where a chain returns to a process or actor already on it, unknown edges marked known false; at most limit chains, the cycles first). server.stop asks the listener actor that serves this connection to stop (ADR-008, ADR-017 J): it answers true first, then sends #stop, which cancels every connection task, this one included, and ends manytalk serve; a session not served by a listener actor answers the error tag unavailable.
+Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only — and answers { printString, className }; a failure is the error evaluationFailed with the exception's text and, since slice WS-E8.4, its logical stack (ADR-021 D.5, the error-report viewer; section 31: a debugger distinguishes logical stacks, section 28.1): stack, at most stackLimit frames from the exception's signalerContext outward through Context >> sender, each { className, selector, isBlock } — the class of the activation's receiver, the selector of its method (a block's home method's), whether it is a block —, the frames of the session's own machinery cut off; no values, no addresses, nothing of another process. session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged); code.classes { package } answers [{ name, superclass, kind, category }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor); code.class { name } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being the Tonel class header code.export renders from the image (definitionOf:; since slice WS-E8.4 with #type as Behavior >> instanceShape answers it — the runtime records neither #variable apart from #normal nor #exportDescriber, which only an export under --sources-dir takes from the class's file); code.protocols { class, side } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector } answers { source, category, primitive, pragmas } with source nil in an image built without sources and pragmas as [{ selector, arguments }] (printStrings). lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. The diagnostic operations (section 31; ADR-011 H.10, ADR-017 F) answer what RuntimeDiagnostics answers — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics: diag.processes { processes: [{ pid, name, band, pool, state, waitKind, steps, inTransaction }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } } (no worker identity, record index or other process's priority; inTransaction true for a process that runs a transaction, inside an attempt, at its retry point or as a closed-child family's member, as diag.attempts lists it — ADR-019 N, ADR-020 N.1); diag.actors { limit } { total, terminated, reclaimed, capacity, actors: [{ name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] } (section 31.1: counts and pids, never actor contents; at most limit records, 50 by default, the actors that are not terminated first; total and terminated count the actors whose records exist, reclaimed the terminated actors whose records were reclaimed in this session, which are not listed, and capacity the actors that may exist at once — RuntimeDiagnostics actorCounts, ADR-017 M4 slice 0); diag.waitChains { limit } { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind, request, target, targetPid, known }] }] } (the known wait dependencies of processes and actor turns — a waiting shared-storage access, waitKind access, is a known edge to a holder of an ordinary grant that suspends it, or to the access queued ahead of it, the targetPid; ADR-019 I.4, section 31 —, cycle true where a chain returns to a process or actor already on it, unknown edges marked known false; at most limit chains, the cycles first). server.stop asks the listener actor that serves this connection to stop (ADR-008, ADR-017 J): it answers true first, then sends #stop, which cancels every connection task, this one included, and ends manytalk serve; a session not served by a listener actor answers the error tag unavailable. server.cancelConnection { pid } (ADR-021 D.5; slice WS-E8.4) asks the listener actor to cancel another tab's connection task — the one whose process has pid, as diag.processes shows it — through the cancellation capability its connection table keeps (HttpServer >> cancelConnection:), and answers true; the cancelled task unwinds at its next send, backward jump or park, its evaluation ending with the cancellation, its socket closed, and that tab reconnects. It is a control of the server over its own capabilities, the server.* kind (ADR-008), not a debug authority: nothing of the cancelled process is read (section 28.2). Refusals: ownConnection for this session's own task (ownPid: a tab never cancels itself; close it instead), notFound for a pid no connection of the server has, unavailable without a listener, badRequest without an Integer pid. diag.collections answers RuntimeDiagnostics collections (ADR-021 D.7, E.1; section 29.1, section 31) under collectionFieldNames — { count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited }: the collections so far, their total and longest pause in milliseconds, the words the last one left live and the root slots it visited —, read generically like diag.grants' records: counts only.
 
-The region and lease inspector (ADR-018 K, ADR-019 J.9; two kinds, labelled apart on the page). lifecycle.regions answers the ordinary authority state of this session's own regions (section 4.16.7's second treatment: the ordinary state, without claiming that an access is available now): the session keeps every OwnedRegion and every SharedRegion an evaluation answers — the regions its task created and handed to the tool, or a shared region another process handed it —, at most keptRegionsLimit of both kinds together, the oldest dropped, and answers { kept, limit, regions }, newest first, each region with its kind. An owned region (section 4.12) is { id, kind: owned, sealed, owner, registrations: [{ kind, valid, first, length, target, parts }], grants: [{ mode, footprintKind, holderPid, state }] }, the registrations as registeredFootprints and the grants as OwnedRegion >> grants answer them to the owner (owner false, and no registrations or grants, for a region that belongs to another domain now). A shared region of ordinary objects (section 4.14.5) is { id, kind: shared, sealed, managed, registrations, grants }: never sealed; managed whether this session's task manages it — SharedRegion >> control answers it the region's RegionControl: the task created it —, and for a managed one its id, its registrations and the ordinary grants its manager lends from it now, read through the management capability as an owned region's are read through its owner (ADR-019 J.9); for one it holds without managing only what any holder may know: managed false, and no id, registrations or grants (the descriptor, the registrations and the grants are the manager's to inspect). No attempt and no transaction-local grant is listed (those are diagnostics, ADR-019 N), and region 0, the boot shared region, has no SharedRegion and is never kept (ADR-019 J.8). A connection task is an independent child, which no plan with requests reaches, so it holds no lease of its own; every lease is in diag.grants, a lease over a shared region's subregion or range among the rest (its record does not name the region it covers). diag.grants { limit } answers the diagnostics of grants, leases and structured operations across the image (section 31; RuntimeDiagnostics leases, scopes and ledgerCounts): { leases: { total, byKind, byClass, byState, byCoverage, byDepth, maxDepth, records: [{ kind, class, state, holderPid, holderName, depth, coverage, transaction }] }, scopes: { total, byKind, byState, unsettled, records: [{ kind, state, ownerPid, ownerName, positions, unsettled, cancelled }] }, ledger: { regions, leases, leasesCapacity, scopes, aggregatesCapacity, temporaryFootprints } } — counts, kinds, states and pids with the process names diag.processes shows, never contents; at most limit records of each kind (50 by default, 1 to 1000), the active leases and the open scopes first. Both read diagnostic records generically: an element a later runtime appends to a record appears under field<n> (count<n> in the ledger), and a value that is not nil, a Boolean, a number, a String, a Symbol or an Array of those appears as its class name only (describeRecord:named:, jsonValue:).
+The region and lease inspector (ADR-018 K, ADR-019 J.9; two kinds, labelled apart on the page). lifecycle.regions answers the ordinary authority state of this session's own regions (section 4.16.7's second treatment: the ordinary state, without claiming that an access is available now): the session keeps every OwnedRegion and every SharedRegion an evaluation answers — the regions its task created and handed to the tool, or a shared region another process handed it —, at most keptRegionsLimit of both kinds together, the oldest dropped, and answers { kept, limit, regions }, newest first, each region with its kind. An owned region (section 4.12) is { id, kind: owned, sealed, owner, registrations: [{ kind, valid, first, length, target, parts }], grants: [{ mode, footprintKind, holderPid, state }] }, the registrations as registeredFootprints and the grants as OwnedRegion >> grants answer them to the owner (owner false, and no registrations or grants, for a region that belongs to another domain now). A shared region of ordinary objects (section 4.14.5) is { id, kind: shared, sealed, managed, registrations, grants }: never sealed; managed whether this session's task manages it — SharedRegion >> control answers it the region's RegionControl: the task created it —, and for a managed one its id, its registrations and the ordinary grants its manager lends from it now, read through the management capability as an owned region's are read through its owner (ADR-019 J.9); for one it holds without managing only what any holder may know: managed false, and no id, registrations or grants (the descriptor, the registrations and the grants are the manager's to inspect). No attempt and no transaction-local grant is listed (those are diagnostics, ADR-019 N), and region 0, the boot shared region, has no SharedRegion and is never kept (ADR-019 J.8). A connection task is an independent child, which no plan with requests reaches, so it holds no lease of its own; every lease is in diag.grants, a lease over a shared region's subregion or range among the rest — since slice WS-E8.4 each record names its region's domain kind (regionKind: process, actor, shared, image, …) and its diagnostic id (regionId: the id lifecycle.regions shows, never an address; nil for shared storage; ADR-021 D.7). diag.grants { limit } answers the diagnostics of grants, leases and structured operations across the image (section 31; RuntimeDiagnostics leases, scopes and ledgerCounts): { leases: { total, byKind, byClass, byState, byCoverage, byDepth, maxDepth, records: [{ kind, class, state, holderPid, holderName, depth, coverage, transaction, regionKind, regionId }] }, scopes: { total, byKind, byState, unsettled, records: [{ kind, state, ownerPid, ownerName, positions, unsettled, cancelled }] }, ledger: { regions, leases, leasesCapacity, scopes, aggregatesCapacity, temporaryFootprints } } — counts, kinds, states and pids with the process names diag.processes shows, never contents; at most limit records of each kind (50 by default, 1 to 1000), the active leases and the open scopes first. Both read diagnostic records generically: an element a later runtime appends to a record appears under field<n> (count<n> in the ledger), and a value that is not nil, a Boolean, a number, a String, a Symbol or an Array of those appears as its class name only (describeRecord:named:, jsonValue:).
 
 Provisional attempts (ADR-019 N, ADR-020 N; section 31, section 4.16.7, section 20.12.1). A transaction in progress is provisional state, shown only as diagnostics: diag.attempts { limit } answers RuntimeDiagnostics attempts — every live transaction of a process the scheduler holds and every member of a closed-child family, up to that snapshot's own bound — as { total, byState, retries, families, members, byMember, attempts: [{ pid, name, retries, state, waitKind, reads, redo, undo, grants, layers, parent, position, mode, member, outcome, reexecutions, family, depth }] }: the process's pid and name, the attempts the transaction discarded so far, its state (running, parked, committing, retrying: at its retry point, between two attempts), the wait kind of a parked one (turn: a member waiting for its establishment), the sizes of its read set, redo buffer and undo log, the transaction-local grants it holds and the depth of its open atomicNested: layers; for a member of a family (ADR-020 N.1: the invocations of a parallel collection or reduction inside a transaction) its parent's pid, its position (0 for the first), its mode (head or candidate), its state as a member (running, complete, awaitingTurn, reexecuting, abandoning) and a complete member's candidate outcome (succeeded, failed, cancelled, exhausted) — provisional until the owner establishes it in logical order, when the member settles and is listed no more — and its re-executions, all null for an outer attempt; and for the parent of a family the family { owner, positions, frontier, succeeded, failed, cancelled, invalidations, reexecutions, window, unstarted, doomed, members }: the established successes, failures and cancellations so far, the invalid contributions discarded, the members' re-executions, the window, the positions not started, whether the transaction is doomed and the pids of its listed members. The records come as a tree (treeOf:): each record whose parent is not listed, followed by its family's members in position order, depth first, each with its depth. Counts and pids, never contents, locations or versions. At most limit records (50 by default, 1 to 1000), in that order; total, byState (the records by state), retries (summed), families, members and byMember (the members by state) count them all. The records are read generically, like diag.grants', so an element a later runtime appends appears as field18. No lifecycle operation shows an attempt, a member or a transaction-local grant — lifecycle.self answers only the session's own name and priority, lifecycle.regions the ordinary authority state (section 4.16.7's second treatment: a region's ordinary grants only) — and diag.processes only marks the processes inside one (inTransaction); the transaction-local grants appear under diag.grants (class transactionLocal, with the transaction's age) and as each record's grants.
 
-The editing half of the browser, methods (ADR-021 D.1, D.2, C.2, C.7; section 28.3; slice WS-E8.1). code.save { class, side, source, category, epoch? } is one PackageManager apply: of a MethodSave (ADR-021 C.1, C.2; slice WS-C8.1), whose turn compiles the source as a method of the class or metaclass (Compiler compile:in:classified:, the in-image MethodCompiler since slice WS-B6.3), checks the save against the method's last change (SystemChangeNotifier lastChangeEpochOf:side:selector:, every announced writer's), installs it through Behavior >> addSelector:withMethod: — the primitive publishes the method dictionary's new version and advances the code-modification epoch, the extension announces #methodAdded or #methodChanged — and answers { selector, category, epoch, warnings } with the epoch read after the install (warnings is empty: MethodCompiler warningsFor:in: answers a method's boundary-capture warnings, not yet asked for here; ADR-021's notes of slice B6.3 leave it to E8.2); every refusal comes before any effect: compileFailed { line, column, text } (the compiler's position and message), stale { epoch } (the method the page loaded at its epoch changed since; the epoch of that change, with which a second save overwrites deliberately), refused { reason, properties } (the refusing exception's class name and the selector: ProtectedSemanticsError for =, ==, hash or identityHash of a value class, section 1.10; TransactionEffectError inside a transaction), notFound for an unknown class, badRequest for a missing or mistyped argument. code.source answers epoch beside the source, the code-modification epoch at the read, which the page sends back with its save. code.removeMethod { class, side, selector } — one PackageManager apply: of a MethodRemoval — answers { epoch } after Behavior >> removeSelector: (#methodRemoved), notFound for a method the class does not define itself. code.subscribe creates this session's change queue (changeQueueCapacity changes) once and subscribes its reference with SystemChangeNotifier (ADR-014 section 5's first planned subscriber); run pushes every SystemChange the notifier offers it, between two polls, as a code.changed event { kind, class, side, selector, epoch } — the three method kinds, #classDeclared and #globalBound today, the class and package kinds once their slices publish them —, so every tab that subscribed sees another tab's save; code.unsubscribe and the end of the session withdraw it. code.export { name } or { package } answers { tonel, files: [{ path, tonel }] }: the Tonel text of one class in the corpus's file form (the comment, the header definitionOf: renders, every own method under its category, the class side first), or of every class of a package with the package's extension methods on other classes as <Class>.extension.st, tonel being the files joined by a blank line; the user pastes it into corpus/, the sources staying the truth (D2); unavailable in an image built without sources. A save and a removal go through the manager, the one writer whose turn serialises compound code changes (ADR-021 C.1; WS-E8.1 built them on the direct path, WS-C8.1 switched them); the manager's CodeChangeRefusal maps onto D.1's error tags (reply:refusal:), and a request the manager cannot be asked — inside a transaction, TransactionEffectError — is refused { reason, properties } by the session itself.
+The editing half of the browser, methods (ADR-021 D.1, D.2, C.2, C.7; section 28.3; slice WS-E8.1). code.save { class, side, source, category, epoch? } is one PackageManager apply: of a MethodSave (ADR-021 C.1, C.2; slice WS-C8.1), whose turn compiles the source as a method of the class or metaclass (Compiler compile:in:classified:, the in-image MethodCompiler since slice WS-B6.3), checks the save against the method's last change (SystemChangeNotifier lastChangeEpochOf:side:selector:, every announced writer's), installs it through Behavior >> addSelector:withMethod: — the primitive publishes the method dictionary's new version and advances the code-modification epoch, the extension announces #methodAdded or #methodChanged — and answers { selector, category, epoch, warnings } with the epoch read after the install (warnings is empty: MethodCompiler warningsFor:in: answers a method's boundary-capture warnings, not yet asked for here; ADR-021's notes of slice B6.3 leave it to E8.2); every refusal comes before any effect: compileFailed { line, column, text } (the compiler's position and message), stale { epoch } (the method the page loaded at its epoch changed since; the epoch of that change, with which a second save overwrites deliberately), refused { reason, properties } (the refusing exception's class name and the selector: ProtectedSemanticsError for =, ==, hash or identityHash of a value class, section 1.10; TransactionEffectError inside a transaction), notFound for an unknown class, badRequest for a missing or mistyped argument. code.source answers epoch beside the source, the code-modification epoch at the read, which the page sends back with its save. code.removeMethod { class, side, selector } — one PackageManager apply: of a MethodRemoval — answers { epoch } after Behavior >> removeSelector: (#methodRemoved), notFound for a method the class does not define itself. code.subscribe creates this session's change queue (changeQueueCapacity changes) once and subscribes its reference with SystemChangeNotifier (ADR-014 section 5's first planned subscriber); run pushes every SystemChange the notifier offers it, between two polls, as a code.changed event { kind, class, side, selector, epoch } — the three method kinds, #classDeclared and #globalBound today, the class and package kinds once their slices publish them —, so every tab that subscribed sees another tab's save; code.unsubscribe and the end of the session withdraw it. code.export { name } or { package } answers { tonel, files: [{ path, tonel }] }: the Tonel text of one class in the corpus's file form (the comment, the header definitionOf: renders — with #type as Behavior >> instanceShape answers it, and under --sources-dir the #type and #exportDescriber of the class's file where the image cannot answer them —, every own method under its category but the class side's generated initializeDeclaredBindings, which the class header generates — B7.1's boot refuses it in a source —, the class side first), or of every class of a package with the package's extension methods on other classes as <Class>.extension.st, tonel being the files joined by a blank line; the user pastes it into corpus/, the sources staying the truth (D2); unavailable in an image built without sources. Under manytalk serve --sources-dir (ADR-021 D.6; slice WS-E8.4) the connection task hands the session the SourcesWriter actor's reference (sourcesWriter:), and after every successful code.save and code.removeMethod the session asks it to rewrite the class's Tonel files (syncMethod:side:className:categories:, the class's extension categories before the change among the arguments): the reply then also carries written, the files rewritten (paths relative to the directory), and a file that could not be written adds a sentence to warnings (code.removeMethod's reply gains warnings then) — never undoing the image's change. A save and a removal go through the manager, the one writer whose turn serialises compound code changes (ADR-021 C.1; WS-E8.1 built them on the direct path, WS-C8.1 switched them); the manager's CodeChangeRefusal maps onto D.1's error tags (reply:refusal:), and a request the manager cannot be asked — inside a transaction, TransactionEffectError — is refused { reason, properties } by the session itself.
 
-M7's other operations (ADR-021 D; declared by slice M7.0). The names of the editing half still to come — code.classify, code.defineClass, code.removeClass, code.definePackage, code.removePackage (D.1; WS-E8.2) —, of the inspector — inspect.object, inspect.fields, inspect.elements, inspect.id, inspect.release and diag.owner (D.3; WS-E8.3) —, of the collection diagnostics diag.collections (D.7) and of the server control server.cancelConnection (D.5; both WS-E8.4) are known to the dispatch (unavailableOperations) and answer the error tag unavailable until their slice lands, so a page or a test that calls one early gets unavailable rather than unknownOperation. diag.workers, lifecycle.actors and lifecycle.closeActor are not declared: the owner cut them from 0.1 to a 0.1.x release (D37, question 6).
+M7's other operations (ADR-021 D; declared by slice M7.0). The names of the editing half still to come — code.classify, code.defineClass, code.removeClass, code.definePackage, code.removePackage (D.1; WS-E8.2) — and of the inspector — inspect.object, inspect.fields, inspect.elements, inspect.id, inspect.release and diag.owner (D.3; WS-E8.3) — are known to the dispatch (unavailableOperations) and answer the error tag unavailable until their slice lands, so a page or a test that calls one early gets unavailable rather than unknownOperation; diag.collections and server.cancelConnection landed with slice WS-E8.4. diag.workers, lifecycle.actors and lifecycle.closeActor are not declared: the owner cut them from 0.1 to a 0.1.x release (D37, question 6).
 
-Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:), an unknown package, class or selector notFound, server.stop without a listener unavailable, the editing refusals compileFailed, stale and refused (above), and M7's operations unavailable until their slices (above)."
+Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:) and its logical stack, an unknown package, class or selector notFound, server.stop and server.cancelConnection without a listener unavailable, a cancel of the session's own connection ownConnection, the editing refusals compileFailed, stale and refused (above), and M7's operations unavailable until their slices (above)."
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'sourcesWriter' ],
 	#category : 'Web-Tools'
 }
 
@@ -69,8 +69,20 @@ ToolSession class >> grantFieldNames [
 
 { #category : #constants }
 ToolSession class >> leaseFieldNames [
-	"The names diag.grants gives the elements of a RuntimeDiagnostics leases record (ADR-018 K), the seventh the age of a transaction-local lease's transaction, nil for an ordinary lease (ADR-020 I.8; WS-A10.2 appended it, WS-E7.1 names it)."
-	^ #('kind' 'class' 'state' 'holderPid' 'depth' 'coverage' 'transaction')
+	"The names diag.grants gives the elements of a RuntimeDiagnostics leases record (ADR-018 K), the seventh the age of a transaction-local lease's transaction, nil for an ordinary lease (ADR-020 I.8; WS-A10.2 appended it, WS-E7.1 names it), the eighth and ninth the lease's region — its domain's kind and its diagnostic id, the id lifecycle.regions shows, never an address; nil for shared storage (ADR-021 D.7; WS-A11.1 appended them, WS-E8.4 names them)."
+	^ #('kind' 'class' 'state' 'holderPid' 'depth' 'coverage' 'transaction' 'regionKind' 'regionId')
+]
+
+{ #category : #constants }
+ToolSession class >> collectionFieldNames [
+	"The names diag.collections gives the elements of RuntimeDiagnostics collections (ADR-021 E.1, D.7; slice WS-E8.4): the collections so far, the total and the longest pause in milliseconds, the words the last collection left live and the root slots it visited."
+	^ #('count' 'totalMillis' 'maxMillis' 'lastLiveWords' 'lastRootsVisited')
+]
+
+{ #category : #constants }
+ToolSession class >> stackLimit [
+	"How many frames of an evaluation's logical stack evaluationFailed answers at most (ADR-021 D.5): the innermost, from the signal outward."
+	^ 64
 ]
 
 { #category : #constants }
@@ -87,8 +99,8 @@ ToolSession class >> structuredLedgerCounts [
 
 { #category : #constants }
 ToolSession class >> unavailableOperations [
-	"The operation names of M7's slices (ADR-021 D.1, D.3, D.5, D.7) that answer the error tag unavailable until their slice lands — declared by slice M7.0 so that the dispatch knows them; each of WS-E8.1 to E8.4 removes the names it builds (E8.1 built code.save, code.removeMethod, code.export, code.subscribe and code.unsubscribe). Not among them: diag.workers, lifecycle.actors and lifecycle.closeActor, cut from 0.1 (D37, question 6)."
-	^ #('code.classify' 'code.defineClass' 'code.removeClass' 'code.definePackage' 'code.removePackage' 'inspect.object' 'inspect.fields' 'inspect.elements' 'inspect.id' 'inspect.release' 'diag.owner' 'diag.collections' 'server.cancelConnection')
+	"The operation names of M7's slices (ADR-021 D.1, D.3, D.5, D.7) that answer the error tag unavailable until their slice lands — declared by slice M7.0 so that the dispatch knows them; each of WS-E8.1 to E8.4 removes the names it builds (E8.1 built code.save, code.removeMethod, code.export, code.subscribe and code.unsubscribe; E8.4 diag.collections and server.cancelConnection). Not among them: diag.workers, lifecycle.actors and lifecycle.closeActor, cut from 0.1 (D37, question 6)."
+	^ #('code.classify' 'code.defineClass' 'code.removeClass' 'code.definePackage' 'code.removePackage' 'inspect.object' 'inspect.fields' 'inspect.elements' 'inspect.id' 'inspect.release' 'diag.owner')
 ]
 
 { #category : #constants }
@@ -132,6 +144,18 @@ ToolSession >> listener [
 ToolSession >> listener: anActorReferenceOrNil [
 	"The listener actor's reference, set by the connection task (ConnectionTask >> serve)."
 	listener := anActorReferenceOrNil
+]
+
+{ #category : #accessing }
+ToolSession >> sourcesWriter [
+	"The SourcesWriter that rewrites the Tonel files after this session's edits — the actor's reference under manytalk serve --sources-dir (ADR-021 D.6), a writer object in the tests — or nil."
+	^ sourcesWriter
+]
+
+{ #category : #running }
+ToolSession >> sourcesWriter: aWriterOrNil [
+	"The sources writer, set by the connection task (ConnectionTask >> serve): an ActorReference, a SourcesWriter (tests) or nil."
+	sourcesWriter := aWriterOrNil
 ]
 
 { #category : #accessing }
@@ -238,7 +262,9 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'diag.waitChains' ifTrue: [ ^ self waitChains: args id: id ].
 	op = 'diag.grants' ifTrue: [ ^ self grants: args id: id ].
 	op = 'diag.attempts' ifTrue: [ ^ self attempts: args id: id ].
+	op = 'diag.collections' ifTrue: [ ^ self reply: id result: self collectionsDiagnostics ].
 	op = 'server.stop' ifTrue: [ ^ self stopServer: id ].
+	op = 'server.cancelConnection' ifTrue: [ ^ self cancelConnection: args id: id ].
 	(self class unavailableOperations includes: op) ifTrue: [
 		^ self replyError: id tag: 'unavailable' text: op, ' arrives with its M7 slice (ADR-021 D)' ].
 	^ self replyError: id tag: 'unknownOperation' text: 'unknown operation ', op
@@ -254,9 +280,60 @@ ToolSession >> evaluate: args id: id [
 	warnings := self warningsFor: source.
 	result := [ self describe: (self keepIfRegion: (self evaluateSource: source)) ]
 		on: Error
-		do: [:ex | ^ self replyError: id tag: 'evaluationFailed' text: (self failureText: ex) warnings: warnings ].
+		do: [:ex | ^ self replyEvaluationFailed: id exception: ex warnings: warnings ].
 	warnings isEmpty ifFalse: [ result at: 'warnings' put: warnings ].
 	self reply: id result: result
+]
+
+{ #category : #operations }
+ToolSession >> replyEvaluationFailed: id exception: anException warnings: someWarnings [
+	"evaluationFailed { text, stack, warnings? } (ADR-021 D.5): the exception's text (failureText:), its logical stack (stackOf:) and the compiler's warnings when there are any. Sent from the handler, while the signal's activations are still on the stack."
+	| error |
+	error := Dictionary new
+		at: 'tag' put: 'evaluationFailed';
+		at: 'text' put: (self failureText: anException);
+		at: 'stack' put: (self stackOf: anException);
+		yourself.
+	someWarnings isEmpty ifFalse: [ error at: 'warnings' put: someWarnings ].
+	self replyError: id details: error
+]
+
+{ #category : #operations }
+ToolSession >> stackOf: anException [
+	"The logical stack of the evaluation at the signal (ADR-021 D.5; section 31, section 28.1): from the exception's signalerContext outward through Context >> sender, one { className, selector, isBlock } per activation — the class name of its receiver, the selector of its method (a block's home method's), whether it is a block —, at most stackLimit, ending before the session's own frames (the activation of evaluateSource: and those below it, and Compiler's evaluate: that ran the doit). Logical reflection of the session's own process: no values, no addresses, no physical stack."
+	| frames var context |
+	frames := OrderedCollection new.
+	context := [ anException signalerContext ] on: Error do: [ :error | error return: nil ].
+	[ context notNil and: [ frames size < self class stackLimit and: [ (self isSessionFrame: context) not ] ] ] whileTrue: [
+		frames add: (self describeFrame: context).
+		context := context sender ].
+	^ frames asArray
+]
+
+{ #category : #operations }
+ToolSession >> isSessionFrame: aContext [
+	"Whether aContext belongs to the session's machinery rather than to the evaluation: an activation of the session itself, or Compiler's evaluate: that ran the doit."
+	| receiver |
+	receiver := aContext receiver.
+	^ receiver == self or: [ receiver == Compiler and: [ (self selectorOfFrame: aContext) == #evaluate: ] ]
+]
+
+{ #category : #operations }
+ToolSession >> describeFrame: aContext [
+	"One activation as { className, selector, isBlock }."
+	^ Dictionary new
+		at: 'className' put: aContext receiver class name asString;
+		at: 'selector' put: (self selectorOfFrame: aContext) asString;
+		at: 'isBlock' put: (aContext method isKindOf: CompiledBlock);
+		yourself
+]
+
+{ #category : #operations }
+ToolSession >> selectorOfFrame: aContext [
+	"The selector of the method an activation runs, its home method's for a block (a CompiledBlock has no selector of its own)."
+	| code |
+	code := aContext method.
+	^ (code isKindOf: CompiledBlock) ifTrue: [ code method selector ] ifFalse: [ code selector ]
 ]
 
 { #category : #operations }
@@ -441,22 +518,54 @@ ToolSession >> describeSchema: aSchema [
 
 { #category : #'operations - browsing' }
 ToolSession >> definitionOf: aClass [
-	"A Tonel-style class header for display and for code.export (the corpus's file form, which mt-syntax's reader and the in-image ClassDefinitionReader read back, ADR-021 B.4's headers leg): #instVars for an identity class only — a value class declares #fields, not #instVars (its slots are its fields) —, the class-side lists with each entry's form and rule (classSideEntriesOf:names:, slice WS-B6.3), the value keys, the escape schema, the class's own export projection (slice WS-B6.3), the category. The #type key (indexed layouts) is not reconstructed: no reflection answers the instance format yet."
-	| out |
+	"The class header definitionOf:extras: renders from the image alone."
+	^ self definitionOf: aClass extras: nil
+]
+
+{ #category : #'operations - browsing' }
+ToolSession >> definitionOf: aClass extras: aDictionaryOrNil [
+	"A Tonel-style class header for display and for code.export (the corpus's file form, which mt-syntax's reader and the in-image ClassDefinitionReader read back, ADR-021 B.4's headers leg): #type, #instVars for an identity class only — a value class declares #fields, not #instVars (its slots are its fields) —, the class-side lists with each entry's form and rule (classSideEntriesOf:names:, slice WS-B6.3), the value keys and a value class's #type, the escape schema, the class's own export projection (slice WS-B6.3), #exportDescriber, the category. #type is what Behavior >> instanceShape answers (typeOf:extras:, slice WS-E8.4) — #variableByte, #variableWord, #weak, #immediate, #compiledMethod; nothing for pointers, which a header writes #normal or #variable and no reflection tells apart —, unless aDictionaryOrNil — the #type and #exportDescriber of the class's file, which the sources writer reads under manytalk serve --sources-dir — names it; #exportDescriber only from aDictionaryOrNil, the image keeping no describer (ADR-016 section 4: read and kept as data, never run)."
+	| out type |
 	out := StringBuilder new.
+	type := self typeOf: aClass extras: aDictionaryOrNil.
 	out nextPutAll: 'Class {'; lf; tab; nextPutAll: '#name : #'; nextPutAll: aClass name asString; nextPut: $,; lf.
 	out tab; nextPutAll: '#superclass : '.
 	out nextPutAll: (aClass superclass ifNil: [ 'nil' ] ifNotNil: [ :superclass | '#', superclass name asString ]).
+	(aClass isValueClass not and: [ type notNil ]) ifTrue: [ out nextPut: $,; lf; tab; nextPutAll: '#type : #'; nextPutAll: type asString ].
 	aClass isValueClass ifFalse: [ self listKey: '#instVars' values: aClass instanceVariableNames quoted: true on: out ].
 	self listKey: '#classVars' values: (self classSideEntriesOf: aClass names: aClass classVariableNames) quoted: true on: out.
 	self listKey: '#classInstVars' values: (self classSideEntriesOf: aClass names: aClass class instanceVariableNames) quoted: true on: out.
 	aClass isValueClass ifTrue: [ self valueKeysOf: aClass on: out ].
+	(aClass isValueClass and: [ type notNil ]) ifTrue: [ out nextPut: $,; lf; tab; nextPutAll: '#type : #'; nextPutAll: type asString ].
 	(ExceptionEscapeSchema for: aClass) ifNotNil: [ :schema | self schemaKeysOf: schema on: out ].
 	(ExportProjection for: aClass) ifNotNil: [ :projection | projection kernel isNil ifTrue: [ self projectionKeysOf: projection on: out ] ].
+	(aDictionaryOrNil isNil ifTrue: [ nil ] ifFalse: [ aDictionaryOrNil at: 'exportDescriber' ifAbsent: [ nil ] ])
+		ifNotNil: [ :describer | out nextPut: $,; lf; tab; nextPutAll: '#exportDescriber : #'; nextPutAll: describer asString ].
 	aClass category ifNotNil: [ :category |
 		out nextPut: $,; lf; tab; nextPutAll: '#category : '; nextPutAll: category asString printString ].
 	out lf; nextPutAll: '}'.
 	^ out contents
+]
+
+{ #category : #'operations - browsing' }
+ToolSession >> typeOf: aClass extras: aDictionaryOrNil [
+	"The #type a header of aClass declares, a Symbol in the corpus's spelling, or nil for none: the extras' (the class's file's) when they name one the image's shape agrees with — a pointers shape for #normal and #variable, the same word otherwise —, else from Behavior >> instanceShape: #variableByte for bytes, #variableWord for words, #weak, #immediate and #compiledMethod as they are, nothing for pointers."
+	| shape declared |
+	shape := aClass instanceShape.
+	declared := aDictionaryOrNil isNil ifTrue: [ nil ] ifFalse: [ aDictionaryOrNil at: 'type' ifAbsent: [ nil ] ].
+	declared notNil ifTrue: [
+		((#(#normal #variable) includes: declared) and: [ shape == #pointers ]) ifTrue: [ ^ declared == #normal ifTrue: [ nil ] ifFalse: [ declared ] ].
+		(self typeOfShape: shape) = declared ifTrue: [ ^ declared ] ].
+	^ self typeOfShape: shape
+]
+
+{ #category : #'operations - browsing' }
+ToolSession >> typeOfShape: aShape [
+	"The #type word of an instance shape Behavior >> instanceShape answers, in the corpus's spelling, or nil for pointers."
+	aShape == #bytes ifTrue: [ ^ #variableByte ].
+	aShape == #words ifTrue: [ ^ #variableWord ].
+	(#(#weak #immediate #compiledMethod) includes: aShape) ifTrue: [ ^ aShape ].
+	^ nil
 ]
 
 { #category : #'operations - browsing' }
@@ -1143,6 +1252,32 @@ ToolSession >> add: aRecord depth: anInteger children: children to: ordered [
 	members do: [ :each | self add: each depth: anInteger + 1 children: children to: ordered ]
 ]
 
+{ #category : #'operations - diagnostics' }
+ToolSession >> collectionsDiagnostics [
+	"diag.collections (ADR-021 D.7, E.1; section 29.1, section 31): RuntimeDiagnostics collections under collectionFieldNames — the collections so far, the total and the longest pause in milliseconds, the words the last collection left live, the root slots it visited —, read generically (describeRecord:named:), so an element a later runtime appends appears as field6. Counts only: no address, no object."
+	^ self describeRecord: RuntimeDiagnostics collections named: self class collectionFieldNames
+]
+
+{ #category : #'operations - server' }
+ToolSession >> cancelConnection: args id: id [
+	"server.cancelConnection { pid } (ADR-021 D.5; slice WS-E8.4): ask the listener actor to cancel the connection task of another tab, the one whose process has pid (as diag.processes shows it), through the cancellation capability its connection table keeps (HttpServer >> cancelConnection:); answer true once it is requested. The cancelled task unwinds at its next send, backward jump or park — its evaluation ends with the cancellation, its socket closes — and that tab reconnects. A control of the server over its own capabilities, not a debug authority: nothing of the cancelled process is read (section 28.2). Refused: badRequest without an Integer pid, unavailable without a listener, ownConnection for this session's own task (a tab does not cancel itself), notFound for a pid no connection of the server has."
+	| pid answer |
+	pid := args at: 'pid' ifAbsent: [ nil ].
+	pid isInteger ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'server.cancelConnection needs a pid integer' ].
+	listener isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor' ].
+	pid = self ownPid ifTrue: [ ^ self replyError: id tag: 'ownConnection' text: 'process ', pid printString, ' serves this tab: a tab does not cancel its own connection (close the tab, or cancel it from another tab''s Processes view)' ].
+	answer := [ (listener request: #cancelConnection: with: pid) value ] on: ActorUnavailable do: [ :e | e return: #unavailable ].
+	answer == #cancelled ifTrue: [ ^ self reply: id result: true ].
+	answer == #unavailable ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'the listener actor no longer serves' ].
+	self replyError: id tag: 'notFound' text: 'no connection of this server runs in process ', pid printString
+]
+
+{ #category : #'operations - server' }
+ToolSession >> ownPid [
+	"The pid of this session's own process, as the diagnostics name it (ConnectionTask class >> activeProcessPid), or nil."
+	^ ConnectionTask activeProcessPid
+]
+
 { #category : #'operations - server' }
 ToolSession >> stopServer: id [
 	"server.stop (ADR-008, ADR-017 J): answer true, then ask the listener actor to stop. The reply goes out first, because the stop cancels every connection task, this one included; the connection then closes, and manytalk serve exits once the listener actor has terminated. Authenticated like every operation: the WebSocket was opened with the session token."
@@ -1164,8 +1299,8 @@ ToolSession >> ledgerDiagnostics [
 
 { #category : #'operations - editing' }
 ToolSession >> save: args id: id [
-	"code.save { class, side, source, category, epoch? } (ADR-021 D.1, D.2, C.2; section 28.3): one PackageManager apply: of a MethodSave (WS-C8.1). In the manager's turn the source is compiled as a method of the class or metaclass, the save is refused as stale when the method changed since the epoch the page read it at (any announced writer's change), and the method is installed through Behavior >> addSelector:withMethod:, which publishes the method dictionary's new version, advances the code-modification epoch and announces #methodAdded or #methodChanged; the answer is { selector, category, epoch, warnings } with the epoch read after the install. Every refusal comes before any effect and maps onto D.1's error tags (reply:refusal:): compileFailed { line, column, text }, stale { epoch }, refused { reason, properties } (a protected selector of a value class: ProtectedSemanticsError, section 1.10), notFound. A request the manager cannot be asked — inside a transaction, TransactionEffectError — is refused { reason, properties } here. warnings is empty: MethodCompiler warningsFor:in: answers a method's boundary-capture warnings, not yet asked for here (ADR-021's notes of slice B6.3)."
-	| behavior source category epoch outcome |
+	"code.save { class, side, source, category, epoch? } (ADR-021 D.1, D.2, C.2; section 28.3): one PackageManager apply: of a MethodSave (WS-C8.1). In the manager's turn the source is compiled as a method of the class or metaclass, the save is refused as stale when the method changed since the epoch the page read it at (any announced writer's change), and the method is installed through Behavior >> addSelector:withMethod:, which publishes the method dictionary's new version, advances the code-modification epoch and announces #methodAdded or #methodChanged; the answer is { selector, category, epoch, warnings } with the epoch read after the install. Every refusal comes before any effect and maps onto D.1's error tags (reply:refusal:): compileFailed { line, column, text }, stale { epoch }, refused { reason, properties } (a protected selector of a value class: ProtectedSemanticsError, section 1.10), notFound. A request the manager cannot be asked — inside a transaction, TransactionEffectError — is refused { reason, properties } here. warnings is empty: MethodCompiler warningsFor:in: answers a method's boundary-capture warnings, not yet asked for here (ADR-021's notes of slice B6.3). With a sources writer (manytalk serve --sources-dir) the class's Tonel files are rewritten after the install (writeSourcesOf:in:categories:into:): the reply gains written, and a file not written adds a sentence to warnings; the image keeps the change either way."
+	| behavior source category epoch categories outcome result |
 	behavior := self behaviorFor: args id: id.
 	behavior isNil ifTrue: [ ^ self ].
 	source := self stringArgument: 'source' of: args.
@@ -1174,18 +1309,21 @@ ToolSession >> save: args id: id [
 	(category isNil or: [ category isKindOf: String ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'category must be a string or null' ].
 	epoch := args at: 'epoch' ifAbsent: [ nil ].
 	(epoch isNil or: [ epoch isInteger ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'epoch must be an integer or null' ].
+	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: behavior instanceSide ].
 	outcome := [ PackageManager
 			apply: (MethodSave behavior: behavior source: source category: (self categorySymbol: category) epoch: epoch)
 			ifRefused: [ :refusal | refusal ] ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
-	self reply: id result: (Dictionary new
+	result := Dictionary new
 		at: 'selector' put: outcome selector asString;
 		at: 'category' put: (outcome category ifNil: [ nil ] ifNotNil: [ :each | each asString ]);
 		at: 'epoch' put: outcome epoch;
 		at: 'warnings' put: outcome warnings;
-		yourself)
+		yourself.
+	self writeSourcesOf: outcome selector in: behavior categories: categories into: result.
+	self reply: id result: result
 ]
 
 { #category : #'operations - editing' }
@@ -1198,18 +1336,49 @@ ToolSession >> categorySymbol: aStringOrNil [
 { #category : #'operations - editing' }
 ToolSession >> removeMethod: args id: id [
 	"code.removeMethod { class, side, selector } → { epoch } (ADR-021 D.1, C.2; section 28.3): one PackageManager apply: of a MethodRemoval (WS-C8.1) — in the manager's turn Behavior >> removeSelector: removes the class's own method, the primitive advances the code-modification epoch and the extension announces #methodRemoved —; notFound when the class does not define the selector itself, refused { reason, properties } when the removal is refused before effect (inside a transaction, TransactionEffectError)."
-	| behavior selector outcome |
+	| behavior selector categories outcome result |
 	behavior := self behaviorFor: args id: id.
 	behavior isNil ifTrue: [ ^ self ].
 	selector := self stringArgument: 'selector' of: args.
 	selector isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.removeMethod needs a selector string' ].
+	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: behavior instanceSide ].
 	outcome := [ PackageManager
 			apply: (MethodRemoval behavior: behavior selector: selector asSymbol)
 			ifRefused: [ :refusal | refusal ] ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: selector asSymbol ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
-	self reply: id result: (Dictionary new at: 'epoch' put: outcome epoch; yourself)
+	result := Dictionary new at: 'epoch' put: outcome epoch; yourself.
+	self writeSourcesOf: selector asSymbol in: behavior categories: categories into: result.
+	self reply: id result: result
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> writeSourcesOf: aSelector in: aBehavior categories: someCategories into: aResult [
+	"Under manytalk serve --sources-dir (ADR-021 D.6; slice WS-E8.4): ask the sources writer to rewrite the Tonel files holding aBehavior's method aSelector — someCategories the extension categories the class's methods had before the change — and put the files written under written in aResult, a sentence for every file not written under warnings (after any warnings aResult has). The image's change stands whatever the write does. Nothing without a sources writer."
+	| report warnings |
+	sourcesWriter isNil ifTrue: [ ^ self ].
+	report := [ self askSourcesWriter: #syncMethod:side:className:categories: with: {
+				aSelector.
+				aBehavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ].
+				aBehavior instanceSide name asString.
+				someCategories } ]
+		on: Error
+		do: [ :error | error return: { #(). { 'the source files were not written: ', (self failureText: error), '; the image keeps the change' } } ].
+	warnings := OrderedCollection new.
+	warnings addAll: (aResult at: 'warnings' ifAbsent: [ #() ]).
+	warnings addAll: (report at: 2).
+	aResult
+		at: 'written' put: (report at: 1) asArray;
+		at: 'warnings' put: warnings asArray
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> askSourcesWriter: aSelector with: someArguments [
+	"Send a request to the sources writer and answer its reply: an actor's request, waited for (request:withArguments: and value), or, for a writer object of the tests, the message itself."
+	^ (sourcesWriter isKindOf: ActorReference)
+		ifTrue: [ (sourcesWriter request: aSelector withArguments: someArguments) value ]
+		ifFalse: [ sourcesWriter perform: aSelector withArguments: someArguments ]
 ]
 
 { #category : #'operations - editing' }
@@ -1377,11 +1546,24 @@ ToolSession >> replyExport: id files: someFiles [
 
 { #category : #'operations - export' }
 ToolSession >> tonelFileOf: aClass [
-	"{ path, tonel }: the class's file under corpus/ (<Package>/<Class>.class.st) and its text."
+	"{ path, tonel }: the class's file under corpus/ (<Package>/<Class>.class.st) and its text, the header with the #type and #exportDescriber of the class's file under --sources-dir (headerExtrasOf:)."
 	^ Dictionary new
 		at: 'path' put: (self packageNameOf: aClass), '/', aClass name asString, '.class.st';
-		at: 'tonel' put: (self tonelOfClass: aClass);
+		at: 'tonel' put: (self tonelOfClass: aClass extras: (self headerExtrasOf: aClass));
 		yourself
+]
+
+{ #category : #'operations - export' }
+ToolSession >> headerExtrasOf: aClass [
+	"The #type and #exportDescriber of aClass's file as definitionOf:extras: takes them — a Dictionary — when the session has a sources writer (manytalk serve --sources-dir), which reads them from the file (SourcesWriter >> headerExtrasOfClassNamed:); nil without one or when they cannot be had."
+	| pair extras |
+	sourcesWriter isNil ifTrue: [ ^ nil ].
+	pair := [ self askSourcesWriter: #headerExtrasOfClassNamed: with: { aClass name asString } ] on: Error do: [ :error | error return: nil ].
+	pair isNil ifTrue: [ ^ nil ].
+	extras := Dictionary new.
+	(pair at: 1) ifNotNil: [ :type | extras at: 'type' put: type ].
+	(pair at: 2) ifNotNil: [ :describer | extras at: 'exportDescriber' put: describer ].
+	^ extras
 ]
 
 { #category : #'operations - export' }
@@ -1392,12 +1574,18 @@ ToolSession >> tonelOfClassNamed: aString [
 
 { #category : #'operations - export' }
 ToolSession >> tonelOfClass: aClass [
-	"The Tonel text of aClass in the corpus's file form (ADR-004; mt-syntax's reader): the class comment in double quotes (quotes doubled), the header as definitionOf: renders it, then every method that is the class's own — a method filed under a *Package category is an extension of that package and belongs to its <Class>.extension.st, tonelOfExtensionsOf:inPackage: —, the class side first, each side sorted by selector, in tonelOfMethod:of:'s form. What the header cannot carry: #type (the instance format, which no reflection answers yet) and #exportDescriber (kept by the readers as data, not by the class); the class-side declarations carry their forms and rules since slice WS-B6.3."
+	"The Tonel text of aClass from the image alone (tonelOfClass:extras:)."
+	^ self tonelOfClass: aClass extras: nil
+]
+
+{ #category : #'operations - export' }
+ToolSession >> tonelOfClass: aClass extras: aDictionaryOrNil [
+	"The Tonel text of aClass in the corpus's file form (ADR-004; mt-syntax's reader): the class comment in double quotes (quotes doubled), the header as definitionOf:extras: renders it, then every method that is the class's own — a method filed under a *Package category is an extension of that package and belongs to its <Class>.extension.st, tonelOfExtensionsOf:inPackage: —, the class side first, each side sorted by selector, in tonelOfMethod:of:'s form, the class side's generated initializeDeclaredBindings left out (ownMethodsOf:). The header carries #type from the image's instance shape and, through aDictionaryOrNil — the class's file's, under --sources-dir —, #variable and #exportDescriber, which the image cannot answer (slice WS-E8.4); the class-side declarations carry their forms and rules since slice WS-B6.3."
 	| out |
 	out := StringBuilder new.
 	aClass comment ifNotNil: [ :comment |
 		comment isEmpty ifFalse: [ out nextPut: $"; nextPutAll: (self doubledQuotes: comment); nextPut: $"; lf ] ].
-	out nextPutAll: (self definitionOf: aClass); lf.
+	out nextPutAll: (self definitionOf: aClass extras: aDictionaryOrNil); lf.
 	(self ownMethodsOf: aClass class) do: [ :method | out lf; nextPutAll: (self tonelOfMethod: method of: aClass class) ].
 	(self ownMethodsOf: aClass) do: [ :method | out lf; nextPutAll: (self tonelOfMethod: method of: aClass) ].
 	^ out contents
@@ -1405,9 +1593,30 @@ ToolSession >> tonelOfClass: aClass [
 
 { #category : #'operations - export' }
 ToolSession >> ownMethodsOf: aBehavior [
-	"aBehavior's own methods that are not extensions of another package (isExtensionCategory:), sorted by selector."
+	"aBehavior's own methods that are not extensions of another package (isExtensionCategory:), sorted by selector, without the generated initializeDeclaredBindings (isGeneratedMethod:): the class header generates it, and the boot refuses it in a source (WS-B7.1's Duplicate, ADR-021 F.1), so code.export and the sources writer leave it out (slice WS-E8.4)."
 	^ (aBehavior selectors sorted collect: [ :each | aBehavior compiledMethodAt: each ])
-		reject: [ :method | self isExtensionCategory: method category ]
+		reject: [ :method | (self isExtensionCategory: method category) or: [ self isGeneratedMethod: method ] ]
+]
+
+{ #category : #'operations - export' }
+ToolSession >> isGeneratedMethod: aMethod [
+	"Whether aMethod is a class side's initializeDeclaredBindings generated from the class header (ADR-021 F.1; mt_boot::plan::declared_bindings_source): its source begins with the selector and the comment the boot and classDefine generate."
+	| source |
+	(aMethod selector == #initializeDeclaredBindings and: [ aMethod methodClass isMeta ]) ifFalse: [ ^ false ].
+	source := aMethod sourceCode.
+	^ source notNil and: [ source beginsWith: 'initializeDeclaredBindings', (String with: Character lf), (String with: Character tab), '"Generated from the class header' ]
+]
+
+{ #category : #'operations - export' }
+ToolSession >> extensionCategoriesOf: aClass [
+	"The extension categories (*Package, *Package-protocol) of aClass's methods of both sides, a read-only Array of Strings: what a save's sources writer needs to know the extension files the class had before the change."
+	| categories |
+	categories := Set new.
+	{ aClass. aClass class } do: [ :behavior |
+		behavior selectors do: [ :selector | | category |
+			category := (behavior compiledMethodAt: selector) category.
+			(self isExtensionCategory: category) ifTrue: [ categories add: category asString ] ] ].
+	^ categories asArray asReadOnlyCopy
 ]
 
 { #category : #'operations - export' }

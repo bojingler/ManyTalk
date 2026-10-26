@@ -18,11 +18,11 @@ semantics, failure, effect category (§30.1).
   classifies every failure (`mt_net::NetErrorKind`: invalid handle, connection closed, refused
   remote binding, …); in M1 the kind is not passed to the image, so the Smalltalk message text
   describes the operation, not the operating-system reason.
-- **Authority**: the host reads the bytes of `netWrite` and the path of `fileRead` without an
-  authority context of its own, so the primitive authorizes the read first, under the calling
-  process's authority (ADR-002, the note on primitives; §4.1). A byte object the process may
-  not read (another principal's, through a retained alias) signals `OwnershipError` before
-  anything is read, sent or submitted.
+- **Authority**: the host reads the bytes of `netWrite`, the path of `fileRead` and the path and
+  contents of `fileWrite` without an authority context of its own, so the primitive authorizes
+  the read first, under the calling process's authority (ADR-002, the note on primitives; §4.1).
+  A byte object the process may not read (another principal's, through a retained alias)
+  signals `OwnershipError` before anything is read, sent, written or submitted.
 - **Suspension**: `netAccept`, `netRead` and `netWrite` block in the operating system; the
   interpreter submits them to the bounded blocking-service pool (§27.1) and parks the invoking
   logical process until the completion arrives (ADR-011 B.3), so the server's acceptor and every
@@ -33,7 +33,7 @@ semantics, failure, effect category (§30.1).
   else can run and no service operation is pending. A submitted operation holds one pool thread for its wait,
   which is why the server waits in short slices (`HttpServer pollTimeoutMillis`) rather than
   without a timeout. Every other primitive completes in bounded time and may run inline
-  (`fileRead` runs on the pool too, but a local file read is bounded).
+  (`fileRead` and `fileWrite` run on the pool too, but a local file read or write is bounded).
 - **Address policy** (ADR-008, SECURITY.md): `netListen` binds `127.0.0.1` only, and `mt-net`
   refuses every address other than loopback (`RemoteBindingRefused`); no switch allows one.
 - **Logging**: no primitive prints or logs; error messages carry no addresses, tokens or data.
@@ -53,7 +53,8 @@ semantics, failure, effect category (§30.1).
 | `clockWallMillis` | — | Milliseconds since 1970-01-01T00:00:00Z; may jump. | Unavailable → `Error`. | external effect |
 | `clockSleepMillis` | `ms` | Suspends the calling process for `ms` milliseconds on the scheduler's clock (above); answers `nil`. | Unavailable → `Error`. | suspension |
 | `entropyBytes` | `count` (0–65 536) | Answers a `ByteArray` of `count` operating-system random bytes (§30.4: external entropy, not the process-local generator). | No source on this platform, `count` too large → `Error`. | external effect |
-| `fileRead` | `path` (a `String`) | Answers a `ByteArray` with the whole contents of the file at `path` (at most 16 MiB), as the host resolves it. The host decides which files an image may read: `manytalk serve --assets-dir <dir>` grants the files inside `<dir>` (the path is canonicalised and must stay under it), every other command refuses every read. A path the process may not read signals `OwnershipError` first. | Refused path, missing or unreadable file, directory, file too large → `Error`. | external effect |
+| `fileRead` | `path` (a `String`) | Answers a `ByteArray` with the whole contents of the file at `path` (at most 16 MiB), as the host resolves it. The host decides which files an image may read: `manytalk serve --assets-dir <dir>` grants the files inside `<dir>` (the path is canonicalised and must stay under it), and since slice WS-E8.4 `--sources-dir <dir>` the existing Tonel files `fileWrite` may write there (an absolute path under that directory, the rules of `fileWrite`); every other command refuses every read. A path the process may not read signals `OwnershipError` first. | Refused path, missing or unreadable file, directory, file too large → `Error`. | external effect |
+| `fileWrite` | `path` (a `String`), `contents` (a `String` or `ByteArray`) | Replaces the whole file at `path` with `contents` (a String as its UTF-8 bytes; at most 16 MiB) and answers the number of bytes written: the bytes go to a temporary file beside the target, which is synced and renamed over it, so a reader sees the old file or the new one, never half of one (slice WS-E8.4; ADR-021 D.6). The host decides which files an image may write: only `manytalk serve --sources-dir <dir>` grants any, and then exactly the Tonel files of a package directory one level under the canonical `<dir>` — `<Package>/<Class>.class.st`, `<Package>/<Class>.extension.st`, `<Package>/package.st`, a package name of ASCII letters, digits, `-` and `_`, a class name an ASCII letter then letters, digits and `_` (`mt_net::sources`) —, the path absolute under `<dir>` or relative to it, with no `.` or `..`, no deeper directory and no symbolic link out of `<dir>`; a missing package directory is created, one level deep. Every other command refuses every write. Arguments the process may not read signal `OwnershipError` first; inside a transaction the effect gate signals `TransactionEffectError` before any effect (§30.1). | Refused path, no grant, a directory or a link at the path, contents too large, an I/O failure → `Error` (`SystemFile class >> write:contents:`). | external effect |
 
 ## Who calls what
 
@@ -63,7 +64,7 @@ semantics, failure, effect category (§30.1).
 | `NetSocket` | `netRead`, `netWrite`, `netShutdown`, `netClose` |
 | `SystemClock` | `clockMonotonicMillis`, `clockWallMillis`, `clockSleepMillis` |
 | `SystemEntropy` | `entropyBytes` |
-| `SystemFile` | `fileRead` |
+| `SystemFile` | `fileRead`, `fileWrite` |
 
 Nothing else in `Web-Server`, `Web-Assets` or `Web-Tools` touches a primitive; everything above
 the five wrapper classes is ordinary Smalltalk (`Sha1`, `Base64`, `Json`, HTTP and WebSocket

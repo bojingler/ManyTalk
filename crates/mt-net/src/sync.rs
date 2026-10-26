@@ -214,4 +214,16 @@ impl SyncNet {
             other => Err(unexpected(&other)),
         }
     }
+
+    /// Replaces the file at `path` with `bytes` (at most [`MAX_FILE_BYTES`](crate::MAX_FILE_BYTES);
+    /// [`Operation::WriteFile`]) and answers how many bytes were written.
+    pub fn write_file(&self, path: &Path, bytes: &[u8]) -> Result<usize, NetError> {
+        match self.run(Operation::WriteFile {
+            path: path.to_path_buf(),
+            bytes: bytes.to_vec(),
+        })? {
+            Outcome::FileWritten(count) => Ok(count),
+            other => Err(unexpected(&other)),
+        }
+    }
 }

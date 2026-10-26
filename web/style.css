@@ -285,6 +285,26 @@ body {
   display: none;
 }
 
+/* The logical stack of a failed evaluation (ADR-021 D.5; slice WS-E8.4): one frame per line,
+   innermost first, under the status line. */
+.mt-workspace-stack {
+  margin: 0;
+  padding: 6px 12px 8px 36px;
+  border-top: 1px solid var(--mt-border);
+  font: 13px/1.4 var(--mt-mono);
+  color: var(--mt-muted);
+  max-height: 14em;
+  overflow: auto;
+}
+
+.mt-workspace-stack[hidden] {
+  display: none;
+}
+
+.mt-workspace-stack li[data-block="true"] {
+  font-style: italic;
+}
+
 .mt-transcript-output {
   flex: 1;
   min-height: 12em;
@@ -716,11 +736,39 @@ body {
   text-align: right;
 }
 
+/* diag.collections (ADR-021 D.7, E.1; slice WS-E8.4): the collector's counters, laid out as the
+   ledger's. */
+.mt-collections-counters {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  gap: 2px 16px;
+  margin: 0;
+  font: 13px/1.5 var(--mt-mono);
+}
+
+.mt-collections-counters dt {
+  color: var(--mt-muted);
+}
+
+.mt-collections-counters dd {
+  margin: 0;
+  text-align: right;
+}
+
 .mt-toolbar-end {
   margin-left: auto;
 }
 
 .mt-button-danger {
+  color: var(--mt-error);
+}
+
+/* server.cancelConnection (ADR-021 D.5): the processes table's server-control column. */
+.mt-table-control {
+  white-space: nowrap;
+}
+
+.mt-cancel-connection {
   color: var(--mt-error);
 }
 

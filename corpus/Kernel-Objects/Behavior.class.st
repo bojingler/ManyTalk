@@ -72,6 +72,18 @@ Behavior >> instanceVariableNames [
 ]
 
 { #category : #accessing }
+Behavior >> instanceShape [
+	"The shape of the receiver's instances as far as the runtime records it, a Symbol a class
+	header's #type names (ADR-004; slice WS-E8.4): #immediate for the class of an immediate kind
+	(SmallInteger, Character), #bytes, #words, #weak or #compiledMethod by the instances' format,
+	and #pointers for instances of named and indexed slots alike — #normal and #variable lower to
+	the one format, and nothing records which of the two a header declared. ToolSession
+	definitionOf: renders it as the header's #type."
+	<primitive: #behaviorInstanceShape>
+	self primitiveFailed
+]
+
+{ #category : #accessing }
 Behavior >> allInstanceVariableNames [
 	| names |
 	names := OrderedCollection new.
