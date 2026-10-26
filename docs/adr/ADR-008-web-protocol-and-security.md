@@ -673,6 +673,11 @@ unavailableOperations`), so a page or a test that calls one early gets `unavaila
 and that the cut names stay `unknownOperation`. `Compiler compile:in:classified:` over the new
 primitive `compilerCompile` (B.1) is what WS-E8.1's save compiles through, so the editing half
 depends on M7.0 alone. Nothing of `web/` changed.
+*Built in slice WS-E8.3 (2026-10-26):* the inspector — `eval.evaluate`'s `object` handle, the
+session's table of inspected objects, `inspect.object`, `inspect.fields`, `inspect.id`,
+`inspect.release` and `diag.owner`, `<mt-inspector>` as the sixth menu item and the workspace's
+Inspect it —; `inspect.elements` stays `unavailable`, cut from 0.1. The notes "M7, the inspector"
+below.
 
 ## Implementation notes (M7, the editing half's method half and `--open`, WS-E8.1, 2026-10-24)
 
@@ -776,6 +781,81 @@ later than the save's `epoch`; `stale`'s `epoch` is that change's epoch. The ses
 `methodKey:selector:`, `methodRecordsLimit`, the instance variables `methodsRead` and `readOrder`)
 are removed with it; `code.source` still answers the epoch the page sends back. `ToolSessionTest`'s
 eight editing tests pass unchanged under both executors.
+
+## Implementation notes (M7, the inspector, WS-E8.3, 2026-10-26)
+
+ADR-021 D.3 and D.9 assigned the inspector to work stream E8; slice E8.3 builds it over WS-A11.1's
+`IdentityObject >> objectId` and `RuntimeDiagnostics ownerOf:`, in `corpus/Web-Tools`, `web/`,
+`tools/browser_check.py` and the docs. It adds no primitive and changes no runtime file. What
+landed, with the decisions the stream had to make (shapes in `docs/web-tools.md`, the departures
+from D.3 and D.9 in ADR-021's notes of the slice):
+
+- **The handle.** `eval.evaluate` answers, beside `printString` and `className`, `object`: the
+  handle of its value among the session's *inspected objects*, for a value with state — every value
+  but a SmallInteger and a Character, the runtime's immediates, and `nil`, `true` and `false`
+  (`ToolSession >> hasState:`). The handle is added after the `printString` is computed, so a
+  failed evaluation keeps nothing; `describe:` carries it and `evaluate:id:` is unchanged.
+- **The table** (`handleFor:`, the instance variables `inspected` and `lastHandle`, modelled on
+  `keptRegions`): at most `inspectedObjectsLimit` (64) objects, the least recently handed out
+  released beyond it. **Decided here:** a handle is a number the session issues — counting up from
+  1, never handed out again in the session — rather than a slot of the table, so that a released or
+  dropped handle answers `notFound` and never names another object; an object handed out again
+  keeps its handle (found by identity, so no object's `=` runs) and becomes the most recently
+  handed out. The table is part of the session, a root of its task: a kept object stays alive until
+  `inspect.release`, the bound or the end of the connection. A reconnection is a new session.
+- **The operations** (lifecycle, read under the task's own authority through §28.1's reflection):
+  `inspect.object { ref }` → `{ ref, className, printString, kind, identityHash, hash, isValue,
+  retired, descriptor? }`; `inspect.fields { ref }` → `[{ name, className, printString, readable,
+  ref? }]`; `inspect.id { ref }` → `{ id }`, on request only (§2.5), `refused { reason:
+  MessageNotUnderstood, properties: [objectId] }` for a value; `inspect.release { ref }` → `true`;
+  and the diagnostic `diag.owner { ref }` → `{ domain, pid, actor, referenceFree }`, read
+  generically. `inspect.elements` stays in `unavailableOperations`: cut from 0.1 (D37, question 6).
+- **Not readable** (§28.2). An object the task may not read answers `notReadable { reason,
+  className }` — `reason` `OwnershipError`, or `AccessSuspended` while a live grant suspends the
+  access —, never its contents. **Decided here:** the session decides it with one barrier-checked
+  read of one slot (`readFailureOf:`): the first named instance variable, else the first indexed
+  slot, never following the reference it answers. A runtime-protected object — a future, a process,
+  a shared region, compiled code — refuses that slot read to every reader (its slots are its
+  protocol's) and describes itself through its protocol, so an indexed object whose slot read is
+  refused counts as not readable only when its `printString` is refused too; a value is readable by
+  every execution. `inspect.id` refuses such an object as well, so the inspector reserves no ID for
+  another principal's object; `diag.owner` answers, reading no contents. A field whose value the
+  task may not read is listed `readable: false`, `printString: null`, with its class and handle.
+- **Kinds and retirement.** `kind` is `class` for a class or metaclass, `protocol` for an object of
+  ADR-011 C.5's protocol classes (`ToolSession class >> protocolClassNames`, mirroring
+  `mt_authority::boundary::BoundaryKinds`'s list), `value` for a value, `identity` otherwise.
+  `retired` is C.5's rule, `(Smalltalk at: name ifAbsent: [ nil ]) ~~ class`, on the instance side
+  of the object's class. The descriptor's `domain` is a privileged domain's name or a nominal
+  domain's number: the `version` is the layout version, 1 for every class today, so the domain is
+  what tells two versions of a class apart.
+- **The page.** `<mt-inspector>` (`web/mt-inspector.js`, embedded through `web/embed.py`: one more
+  module of the same media type, no new kind of asset) is the sixth menu item, **Inspector**, with
+  the sections *Object* and *Fields* under the badge *lifecycle* and *Owner* under *diagnostics*;
+  the tool bar's **Observe ID** asks `inspect.id` (no ID is shown unasked), **Release** gives the
+  handle back, **Back** follows the trail of opened fields. The workspace's **Inspect it** (a button
+  and Ctrl/Cmd-I) dispatches an `mt-inspect` event with the result's handle and selects the view.
+  Light DOM, no inline script or style, the CSP unchanged. `HttpServerTest` counts ten request
+  paths.
+- **The browser check** (`tools/browser_check.py --inspect`, a throw-away server): a value and an
+  identity object opened through Inspect it (a click and Ctrl-I), their fields, hashes and kinds,
+  the navigation and Back, Observe ID on request and refused for a value, a shared region's object
+  readable, another principal's object — the retained alias of a unit a keeper actor of
+  `ToolSessionInspectFixture` took — not readable, Release, and synthetic answers rendered through
+  the component; `tools/tests/test_browser_check.py` checks the pure parts (the page's wording,
+  mirrored and compared with `mt-inspector.js`, the doits, the assessments).
+- **`--attempts`' family check, made robust** (B6.3's finding): it asserted the second member's
+  mode, `candidate` under the default window, which was a scheduling race — a member still running
+  at the first establishment is promoted to the head at its turn (ADR-020 J.3). The doit's script
+  now forces ADR-020 K.2's order (the first member held until the second has arrived at
+  `#childCompleted`, under a window above 0, as `ToolSessionTest`'s family test does), and the leg
+  waits for the state it asserts, under a bound, with the reason in its summary. Before: 4 of 12
+  runs passed; after: 18 of 18 (ADR-021's notes of the slice).
+- **Verification.** `ToolSessionTest` (61 tests, 12 new) and `StagedConformanceTest` under both
+  executors, over parallel seeds 1..100 and under `MANYTALK_GC_STRESS=17` in debug builds of both;
+  `crates/manytalk/tests/serve.rs` (one `inspect.object` round trip, the handle unknown to a second
+  socket's session) in debug and release; `tools/tests/test_browser_check.py` (11 new); every
+  `tools/browser_check.py` leg against a throw-away server, `--attempts` and `--inspect` also under
+  load.
 
 ## Implementation notes (M7, the diagnostics, the server's cancel, the error-report viewer and `--sources-dir`, WS-E8.4, 2026-10-27)
 

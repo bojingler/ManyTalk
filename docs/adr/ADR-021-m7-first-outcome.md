@@ -4499,6 +4499,176 @@ green; `docs/coverage.md` current.
   baseline's numbers should be taken with function alignment or one codegen unit pinned, or each
   slice will move them by its size alone.
 
+## Implementation notes of slice E8.3 (the inspector, `--inspect`, `--attempts` made robust, 2026-10-26)
+
+Slice WS-E8.3 (K "WS-E8"; D.3, D.4, D.9; §28.1, §28.2, §2.1, §2.5, §4.16.7, §31) on main 1919179
+(round 1 merged and the `shared_cells` fix). It builds the web tools' object inspector over A11.1's
+`IdentityObject >> objectId` and `RuntimeDiagnostics ownerOf:`, in `corpus/Web-Tools`
+(`ToolSession`, `ToolSessionTest`, the new `ToolSessionInspectFixture`, `package.st`),
+`corpus/Web-Server`'s `HttpServerTest` (the tenth request path), `corpus/Conformance-Statement` (row
+`R-21.1-08`'s test and the package's requirements), `web/*`, `tools/browser_check.py`,
+`tools/tests/test_browser_check.py`, `crates/manytalk/tests/serve.rs` and the docs. No primitive, no
+runtime file, no new kind of asset, the CSP unchanged. ADR-008's "Implementation notes (M7, the
+inspector, WS-E8.3)" record what landed and the decisions; `docs/web-tools.md` has the shapes. What
+landed, in one paragraph: `eval.evaluate`'s `object`, the handle of a value with state among the
+session's inspected objects (at most 64, a root of the session's task, the least recently handed out
+released beyond the bound); `inspect.object { ref }` → `{ ref, className, printString, kind,
+identityHash, hash, isValue, retired, descriptor? }`; `inspect.fields { ref }` → `[{ name,
+className, printString, readable, ref? }]`; `inspect.id { ref }` → `{ id }` on request only,
+`refused` for a value; `inspect.release { ref }` → `true`; the diagnostic `diag.owner { ref }` → `{
+domain, pid, actor, referenceFree }`; an object the task may not read `notReadable`, a stale handle
+`notFound`; `<mt-inspector>`, the sixth menu item **Inspector**, and the workspace's **Inspect it**
+(a button and Ctrl/Cmd-I); the `--inspect` leg; `--attempts`' family check made robust.
+
+**Departures from D.3, D.4 and D.9, decided conservatively.**
+
+1. *No handle for `nil`, `true` and `false`* (D.3: "when the result is not an immediate"). The
+   runtime's immediates are SmallInteger, Character and SmallFloat (ADR-001); `nil`, `true` and
+   `false` are heap objects, but have no state to inspect, so `ToolSession >> hasState:` gives them
+   no handle either.
+2. *A handle is an issued number, not a slot index* (D.3: "the index of the result in the session's
+   inspected objects table"). Handles count up from 1 and are never handed out again in a session,
+   so a released or dropped handle answers `notFound` instead of naming a later object. The table is
+   `keptRegions`' pattern otherwise (64, the oldest released), except that an object handed out
+   again keeps its handle and becomes the most recently handed out — found by identity, so no
+   object's `=` runs.
+3. *`inspect.object` gained `ref` and always answers `retired`* (a Boolean; D.3 marks it optional);
+   `descriptor` comes for a value of a class with a descriptor (every value class has one, the
+   privileged domains' included); its `domain` is a privileged domain's name or the number of a
+   nominal one — the descriptor's `version` is its layout version, 1 for every class today, so the
+   nominal domain is what tells two versions of a class apart (§1.7.2: a fresh domain for every
+   declaration) —; `printString` is cut at 1000 characters (`inspectedTextLimit`), an error while
+   printing shown in angle brackets. `kind` spells D.3's "protocol object" `protocol`; the protocol
+   classes are ADR-011 C.5's, mirrored as `ToolSession class >> protocolClassNames` (a change to
+   `mt_authority::boundary::BoundaryKinds`'s list must be repeated there).
+4. *`inspect.fields`' records gained `readable`*: a field whose value the session's task may not
+   read is `readable: false` with `printString: null`, its class and handle still answered.
+5. *The refusal is `notReadable { reason, className }`* (D.3: "an object the task may not read
+   answers `OwnershipError`, which the inspector shows as 'not readable from this session'"): the
+   tag names the condition in the protocol's vocabulary, `reason` carries the exception —
+   `OwnershipError`, or its subclass `AccessSuspended` while a live grant suspends the access (the
+   task's own object lent exclusively to a child) —, `className` the class, which is not contents.
+   `inspect.object`, `inspect.fields` and `inspect.id` answer it; `diag.owner` answers the domain, a
+   diagnostic that reads no contents.
+6. *How "may not read" is decided* (D.3 leaves it to the reads): one barrier-checked read of one
+   slot (`ToolSession >> readFailureOf:`) — the first named instance variable, else the first
+   indexed slot —, never following the reference it answers. A runtime-protected object (a `Future`,
+   a `Process`, a `SharedRegion`, compiled code) refuses that slot read to every reader, its slots
+   being its protocol's (§28.2), and describes itself through its protocol, so an indexed object
+   counts as not readable only when its `printString` is refused too. `hash` could not be the probe:
+   `SequenceableCollection >> hash` reads the elements, so a readable collection holding an
+   unreadable element would have been judged unreadable. A value is readable by every execution.
+7. *`inspect.id` refuses an object the task may not read* (D.3 names only a value's refusal). The
+   primitive `objectId` checks no authority — probed: it answers another principal's object an ID,
+   reserving it —, so the session asks it only for an object it may read, and the inspector reserves
+   nothing for another principal's object. Whether `objectId` itself should check the caller's
+   authority is left to WS-A11 and the owner (the ID is not contents, but its first observation is
+   an effect on the identity domain, §2.5).
+8. *"Another process's owned object" is an actor's* (D.9's "another process's owned object is 'not
+   readable'"). A process holds no reference to another process's owned storage outside a borrow —
+   a process-owned object crosses no boundary (§7): a future's own result, a footprint descriptor
+   stored into shared storage and a range footprint captured by a child are each `BoundaryViolation`
+   (probed) —, so the tests and the leg take the retained alias of the root of a unit an actor took
+   (PrimitiveBarrierTest's construction, §4.2, §34.1; `ToolSessionInspectFixture` as the keeper
+   actor and as the holder whose field it is), for which `ownerOf:` answers `#actor`.
+   `ToolSessionTest` also inspects the task's own object while a scope's child borrows it
+   exclusively (`AccessSuspended`).
+9. *An evaluation whose value the task may not print fails as before* (`evaluationFailed`):
+   `eval.evaluate`'s error path is unchanged, and such an object is reached as a field (the leg's
+   holder).
+10. *D.4's Ctrl/Cmd-I in the browser's editor is not built*: `web/mt-browser.js` is E8.2's (below);
+    the workspace has it, as the brief asks.
+11. *`retired` follows C.5's rule as written*, `(Smalltalk at: name ifAbsent: [ nil ]) ~~ class`, on
+    the instance side of the object's class (so inspecting a class shows the class's own
+    retirement): a class declared at run time and never bound (`ValueClass named:…`) answers
+    `retired: true` too, being — never having been — the class its name is bound to.
+12. *`inspect.elements` stays in `unavailableOperations`* (D37, question 6): the Inspector lists the
+    named instance variables only, and `docs/web-tools.md` states the known limit.
+
+**The `--attempts` family check (B6.3's finding).** What it raced was neither a fixed window nor a
+poll that gave up but a condition the doit never established: the leg asserted that the held
+family's second member is a `candidate` under the default window 16, which holds only when that
+member has completed before the first establishment — a member still running when the frontier
+reaches it is promoted to the head at its turn (ADR-020 J.3) —, and the reference executor's
+scheduling in a served image decides that. Every failed run's summary shows the second member
+`head`, complete, waiting on `turn`, and fails the `member` and `member_row` checks alone. The fix:
+under a window above 0 the doit's script holds the first member at `#familyFirstHeld<suffix>` until
+the second has arrived at `#childCompleted` — ADR-020 K.2's forced order, as `ToolSessionTest`'s
+family test does —, and the leg polls until the state it asserts holds (`family_reason`, the mode
+included) under `FAMILY_WAIT_S` (45 s; the doit gives up after 60 s), recording `reason` when it
+does not; under a window of 0 nothing is forced. Runs of `--attempts` against throw-away servers of
+the slice's build (port 8798 or `--port 0`, DevTools ports 9343, 9347 and 9348): **before**, 0 of 3
+on a quiet machine and 4 of 9 under load (three rounds of three legs at once beside a `manytalk test
+--parallel` loop over `Kernel-Tests`) — 4 of 12 —; **after**, 3 of 3 quiet and 15 of 15 under the
+same load (five rounds) — 18 of 18 —, the second member a `candidate` in every one.
+
+**Verification** (base main 1919179 with the slice; the slice's release, debug and fault-injection
+binaries; a machine shared with other slices' runs). `scripts/check.sh` green (`web/embed.py
+--check` among its steps; `docs_check.py`: 93 links in 77 files, the one allowed failure). **1536
+SUnit tests, 1492 passing and 44 skipped, under each executor** — the base's 1524 (1480, 44) plus
+exactly the twelve new `ToolSessionTest` tests (`testEvaluationAnswersAHandleForAValueWithState`,
+`testInspectsAValueWithItsDescriptor`, `testInspectsAnIdentityObjectAndNavigatesItsFields`,
+`testKindsOfInspectedObjects`, `testObservesTheIdOnRequestOnlyAndRefusesAValues`,
+`testReleasesAHandleWhichAnswersNotFoundAfterwards`,
+`testBoundsTheInspectedObjectsAndNeverReusesAHandle`, `testAnotherPrincipalsObjectIsNotReadable`,
+`testALentObjectIsNotReadableWhileItsBorrowLasts`, `testASharedRegionsObjectIsReadable`,
+`testMarksTheInstancesOfARetiredClass`, `testDiagnosesTheOwnerOfAnInspectedObject`), every other
+outcome identical to the base's test by test, and the two executors identical; the fault-injection
+build passes all 1536 under each executor. `testToolsReachNoOtherProcessContext` and
+`testM7OperationsAreUnavailableUntilTheirSlices` were changed, not added. `manytalk inspect` on the
+fresh image: runtime layout version 8, 542 classes (541 and `ToolSessionInspectFixture`), 6001
+methods (5953), 246 primitives used, 4 idle actors. `ToolSessionTest` with `StagedConformanceTest`
+(71 tests) over parallel seeds 1..100: every seed passing (94 s); under `MANYTALK_GC_STRESS=17` in a
+debug build, 71 of 71 under the reference executor (543 s) and under the parallel executor with
+`--timeout 120` (545 s). `crates/manytalk/tests/serve.rs`: 13 of 13 in debug and in release.
+`tools/tests/test_browser_check.py`: 29 tests, 11 of them new (the tools' suite: 174). The browser
+checks against throw-away servers of the slice's build on port 8798 (`MT_DEVTOOLS_PORT=9343`; more
+at once on `--port 0` with DevTools ports 9347 and 9348), each stopped by its pid: the default leg,
+`--two-tabs`, `--actor-cycle`, `--regions`, `--edit` (its method half) and `--inspect` twice pass,
+`--attempts` 3 of 3, and under load — a `manytalk test --parallel` loop beside three legs at once —
+`--attempts` 4 of 4 and `--inspect` 2 of 2 more, beside the 18 of 18 above.
+
+**For E8.2, E8.4 and D7.2.**
+
+- *E8.2*: `inspect.object` answers `retired` (C.5's rule, `ToolSession >> isRetiredClass:`) and the
+  descriptor's `domain` — D.9's `--edit` check that "`inspect.object` shows two descriptor versions"
+  can compare the two instances' `domain` numbers and `retired` (their `version` is 1 for both), as
+  `ToolSessionTest >> testMarksTheInstancesOfARetiredClass` does with `ValueClass named:` and
+  `Smalltalk at:put:`; `code.classes`' `retired` mark should use the same rule. D.4's Ctrl/Cmd-I in
+  the editor: dispatch `mt-inspect` with `{ ref: result.object }` and `selectView('inspector')`, as
+  `mt-workspace.js`'s `inspectIt` does.
+- *E8.4*: the shared files — `ToolSession`: the class comment's inspector paragraph and its "M7's
+  other operations" paragraph, `unavailableOperations` now the five `code.*` of E8.2,
+  `inspect.elements`, `diag.collections` and `server.cancelConnection`, five dispatch lines after
+  `diag.attempts`, `describe:` carrying the handle while `evaluate:id:` is untouched (the
+  error-report viewer's `stack` goes there), new methods only at the end; `ToolSessionTest`: 12
+  tests and three helpers at the end, `testM7OperationsAreUnavailableUntilTheirSlices` denying
+  E8.3's five and asserting `inspect.elements` stays (add yours to its deny list);
+  `web/mt-workspace.js`: the import of `selectView`, an **Inspect it** button after Print it,
+  `inspectIt`, Ctrl/Cmd-I in `#onKeyDown`; `docs/web-tools.md`: the inspector's subsection and
+  protocol block, the "Planned for milestone M7" paragraph naming E8.2's and E8.4's only; ADR-008's
+  notes; and `StagedConformanceTest >> testToolsReachNoOtherProcessContext`, now in two parts — the
+  inspector's `notReadable` answers, then `inspect.elements` and `server.cancelConnection`
+  `unavailable`: replace the latter with your control's answer and keep `inspect.elements`.
+  `HttpServerTest` counts ten request paths, so an eleventh asset makes it eleven. `diag.owner`
+  reads `ownerOf:` generically; naming the lease records' `regionKind` and `regionId` (`field8`,
+  `field9`) stays yours.
+- *D7.2*: step 4 of the release gate runs `tools/browser_check.py --inspect` against a throw-away
+  server (its foreign leg spawns a keeper actor that lives on); `inspect.ok` is the verdict, and a
+  console problem fails it. `--attempts`' family leg is deterministic under a window above 0 now,
+  and its summary carries `reason` when the held state is not reached within 45 s. Row `R-21.1-08`'s
+  note is updated (`conformance/matrix.toml`, the statement's table in `docs/conformance.md`).
+- *H1.2* (the files are H1's; not edited here): `SECURITY.md`'s diagnostics bullet gains *"since M7
+  the inspector (`inspect.object`, `inspect.fields`, `inspect.id`, `inspect.release`; ADR-021 D.3)
+  reads only what the connection's task may read of the objects its own evaluations answered — the
+  class, the print string, the hashes, the descriptor and the named fields, the numeric object ID
+  only on request (§2.5) — under the task's own authority, so another principal's object answers
+  `notReadable` and never its contents (§28.2); `diag.owner` names an object's owning domain, with a
+  pid or an actor's reference hash, never a worker, a tag or an address (§31)"*, and its "No file
+  access by default" bullet's count becomes *"only the nine asset files of the page (ten request
+  paths)"* (`mt-inspector.js` is the ninth). `docs/development.md`'s `browser_check.py` row names
+  `--edit` (E8.1) and `--inspect` (this slice) beside the other legs.
+
 ## Implementation notes of slice E8.4 (the diagnostics, the server's cancel, the error-report viewer, `--sources-dir`, 2026-10-27)
 
 Slice WS-E8.4 (K "WS-E8"; D.5, D.6, the parts of D.7 that D37 kept, D.8; D37 questions 2, 6 and 9)
@@ -4670,19 +4840,25 @@ do:**
 
 VERIFICATION-PLACEHOLDER
 
-**For the integrator (the files E8.3 edits too).** `ToolSession`: the instance variable
-`sourcesWriter` is appended at the end of the `instVars` line; `unavailableOperations` loses
-`diag.collections` and `server.cancelConnection` (E8.3's loses the `inspect.*` names and
-`diag.owner`); `evaluate:id:` answers a failure through the new `replyEvaluationFailed:exception:
-warnings:` (E8.3's `object` handle belongs to the result path); `definitionOf:` delegates to
-`definitionOf:extras:`; every other change is a method of its own. `ToolSessionTest`: six tests
-added, `testListsAGrantOverASharedRegionAsDiagnostics` and `testReadsDiagnosticRecordsItDoesNotKnow`
-changed for the named region fields. `web/mt-workspace.js`: the stack list between the status line
-and the warnings list, `get stack()`, the closed-connection message. `StagedConformanceTest >>
-testToolsReachNoOtherProcessContext`: the unavailable list is the inspector's names only (E8.3
-empties it), and the server control's assertions are added (D7.1's hand-over). `docs/web-tools.md`:
-"Planned for the rest of milestone M7" keeps E8.2's and E8.3's parts; ADR-008 has a section of its
-own. `cli.rs`: the separate commit after B6.3's `--fixpoint`, in K's order.
+**The merge with WS-E8.3 (main 2fbb428), resolved on this branch.** E8.3 merged first and shares
+files with this slice; the overlaps were resolved here as E8.3's hand-over asks. `ToolSession`: both
+slices' paragraphs in the class comment (the operations paragraph merged, E8.3's inspector paragraph
+kept, the M7 paragraph naming only E8.2's names and `inspect.elements` as still unavailable), both
+slices' instance variables (`inspected`, `lastHandle`, then `sourcesWriter`), both slices' dispatch
+lines, E8.3's `unavailableOperations` without `diag.collections` and `server.cancelConnection`, and
+its constants kept; `evaluate:id:` answers a failure through `replyEvaluationFailed:exception:
+warnings:` while `describe:` carries E8.3's handle. `ToolSessionTest`: both slices' tests, and
+`testM7OperationsAreUnavailableUntilTheirSlices` denies this slice's two names as well.
+`StagedConformanceTest >> testToolsReachNoOtherProcessContext`: E8.3's two parts, the `unavailable`
+assertion for `server.cancelConnection` replaced by the server control's (a session without a
+listener answers `unavailable`, the table answers `#notFound` for the test's own process), the one
+for `inspect.elements` kept; R-21.1-08's note in `conformance/matrix.toml`, the debugger row of
+`docs/conformance.md` and `Conformance-Statement`'s package comment say so. `web/mt-workspace.js`:
+E8.3's **Inspect it** and this slice's stack list, which lies between the status line and the
+warnings list. `docs/web-tools.md`: the tools table with both slices' rows, "Planned for the rest of
+milestone M7" naming E8.2's part only, the known limits of both cuts, the error tags of both.
+`WebAssets` regenerated from the merged `web/`. `cli.rs`: the separate commit, in K's order after
+B6.3's `--fixpoint`.
 
 **For E8.2, D7.2 and H1.2:**
 
@@ -4708,7 +4884,9 @@ own. `cli.rs`: the separate commit after B6.3's `--fixpoint`, in K's order.
   is stale since WS-B7.1: the Tonel reader no longer refuses `#exportDescriber` as an unknown key but
   keeps it as data (`ClassDef::export_describer`, as A.2's row says) — `manytalk build` built this
   slice's scratch fixture declaring one —, and a describer is still never sent.
-  `testToolsReachNoOtherProcessContext` now carries the server control's assertions.
+  `testToolsReachNoOtherProcessContext` now carries the server control's assertions, and R-21.1-08's
+  note and the debugger row say so (brought up to date here for this slice's part, as E8.3 did for
+  its own).
 - *WS-H1.2 (the documents):* `SECURITY.md` (the file is H1's) needs, beside its "No file access by
   default" bullet — whose first sentence becomes "The image reaches the file system only through the
   `fileRead` and `fileWrite` primitives, which the CLI refuses unless `manytalk serve --assets-dir

@@ -2,7 +2,7 @@
 
 Transcript (ADR-017 J). transcript.subscribe creates this session's SharedQueue (transcriptQueueCapacity pieces) once and subscribes its reference with the Transcript service (Transcript subscribe:), which puts every later piece of output on it while it has room — the service is the queue's one producer, the session its one consumer; run pushes each piece as a transcript.output event ({ text }) between two polls. transcript.unsubscribe, and the end of the session, withdraw the subscription (Transcript unsubscribe:, a one-way message, safe in the ensure: of run); whatever is still queued is dropped at the next pump. Output written while the session is not subscribed never reaches it; a session that does not drain its queue (an evaluation in progress) loses the pieces beyond its capacity.
 
-Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only — and answers { printString, className }; a failure is the error evaluationFailed with the exception's text and, since slice WS-E8.4, its logical stack (ADR-021 D.5, the error-report viewer; section 31: a debugger distinguishes logical stacks, section 28.1): stack, at most stackLimit frames from the exception's signalerContext outward through Context >> sender, each { className, selector, isBlock } — the class of the activation's receiver, the selector of its method (a block's home method's), whether it is a block —, the frames of the session's own machinery cut off; no values, no addresses, nothing of another process. session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged); code.classes { package } answers [{ name, superclass, kind, category }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor); code.class { name } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being the Tonel class header code.export renders from the image (definitionOf:; since slice WS-E8.4 with #type as Behavior >> instanceShape answers it — the runtime records neither #variable apart from #normal nor #exportDescriber, which only an export under --sources-dir takes from the class's file); code.protocols { class, side } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector } answers { source, category, primitive, pragmas } with source nil in an image built without sources and pragmas as [{ selector, arguments }] (printStrings). lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. The diagnostic operations (section 31; ADR-011 H.10, ADR-017 F) answer what RuntimeDiagnostics answers — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics: diag.processes { processes: [{ pid, name, band, pool, state, waitKind, steps, inTransaction }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } } (no worker identity, record index or other process's priority; inTransaction true for a process that runs a transaction, inside an attempt, at its retry point or as a closed-child family's member, as diag.attempts lists it — ADR-019 N, ADR-020 N.1); diag.actors { limit } { total, terminated, reclaimed, capacity, actors: [{ name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] } (section 31.1: counts and pids, never actor contents; at most limit records, 50 by default, the actors that are not terminated first; total and terminated count the actors whose records exist, reclaimed the terminated actors whose records were reclaimed in this session, which are not listed, and capacity the actors that may exist at once — RuntimeDiagnostics actorCounts, ADR-017 M4 slice 0); diag.waitChains { limit } { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind, request, target, targetPid, known }] }] } (the known wait dependencies of processes and actor turns — a waiting shared-storage access, waitKind access, is a known edge to a holder of an ordinary grant that suspends it, or to the access queued ahead of it, the targetPid; ADR-019 I.4, section 31 —, cycle true where a chain returns to a process or actor already on it, unknown edges marked known false; at most limit chains, the cycles first). server.stop asks the listener actor that serves this connection to stop (ADR-008, ADR-017 J): it answers true first, then sends #stop, which cancels every connection task, this one included, and ends manytalk serve; a session not served by a listener actor answers the error tag unavailable. server.cancelConnection { pid } (ADR-021 D.5; slice WS-E8.4) asks the listener actor to cancel another tab's connection task — the one whose process has pid, as diag.processes shows it — through the cancellation capability its connection table keeps (HttpServer >> cancelConnection:), and answers true; the cancelled task unwinds at its next send, backward jump or park, its evaluation ending with the cancellation, its socket closed, and that tab reconnects. It is a control of the server over its own capabilities, the server.* kind (ADR-008), not a debug authority: nothing of the cancelled process is read (section 28.2). Refusals: ownConnection for this session's own task (ownPid: a tab never cancels itself; close it instead), notFound for a pid no connection of the server has, unavailable without a listener, badRequest without an Integer pid. diag.collections answers RuntimeDiagnostics collections (ADR-021 D.7, E.1; section 29.1, section 31) under collectionFieldNames — { count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited }: the collections so far, their total and longest pause in milliseconds, the words the last one left live and the root slots it visited —, read generically like diag.grants' records: counts only.
+Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only — and answers { printString, className } and, for a value with state, its inspector handle object (the inspector, below); a failure is the error evaluationFailed with the exception's text and, since slice WS-E8.4, its logical stack (ADR-021 D.5, the error-report viewer; section 31: a debugger distinguishes logical stacks, section 28.1): stack, at most stackLimit frames from the exception's signalerContext outward through Context >> sender, each { className, selector, isBlock } — the class of the activation's receiver, the selector of its method (a block's home method's), whether it is a block —, the frames of the session's own machinery cut off; no values, no addresses, nothing of another process. session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged); code.classes { package } answers [{ name, superclass, kind, category }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor); code.class { name } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being the Tonel class header code.export renders from the image (definitionOf:; since slice WS-E8.4 with #type as Behavior >> instanceShape answers it — the runtime records neither #variable apart from #normal nor #exportDescriber, which only an export under --sources-dir takes from the class's file); code.protocols { class, side } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector } answers { source, category, primitive, pragmas } with source nil in an image built without sources and pragmas as [{ selector, arguments }] (printStrings). lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. The diagnostic operations (section 31; ADR-011 H.10, ADR-017 F) answer what RuntimeDiagnostics answers — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics: diag.processes { processes: [{ pid, name, band, pool, state, waitKind, steps, inTransaction }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } } (no worker identity, record index or other process's priority; inTransaction true for a process that runs a transaction, inside an attempt, at its retry point or as a closed-child family's member, as diag.attempts lists it — ADR-019 N, ADR-020 N.1); diag.actors { limit } { total, terminated, reclaimed, capacity, actors: [{ name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] } (section 31.1: counts and pids, never actor contents; at most limit records, 50 by default, the actors that are not terminated first; total and terminated count the actors whose records exist, reclaimed the terminated actors whose records were reclaimed in this session, which are not listed, and capacity the actors that may exist at once — RuntimeDiagnostics actorCounts, ADR-017 M4 slice 0); diag.waitChains { limit } { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind, request, target, targetPid, known }] }] } (the known wait dependencies of processes and actor turns — a waiting shared-storage access, waitKind access, is a known edge to a holder of an ordinary grant that suspends it, or to the access queued ahead of it, the targetPid; ADR-019 I.4, section 31 —, cycle true where a chain returns to a process or actor already on it, unknown edges marked known false; at most limit chains, the cycles first). server.stop asks the listener actor that serves this connection to stop (ADR-008, ADR-017 J): it answers true first, then sends #stop, which cancels every connection task, this one included, and ends manytalk serve; a session not served by a listener actor answers the error tag unavailable. server.cancelConnection { pid } (ADR-021 D.5; slice WS-E8.4) asks the listener actor to cancel another tab's connection task — the one whose process has pid, as diag.processes shows it — through the cancellation capability its connection table keeps (HttpServer >> cancelConnection:), and answers true; the cancelled task unwinds at its next send, backward jump or park, its evaluation ending with the cancellation, its socket closed, and that tab reconnects. It is a control of the server over its own capabilities, the server.* kind (ADR-008), not a debug authority: nothing of the cancelled process is read (section 28.2). Refusals: ownConnection for this session's own task (ownPid: a tab never cancels itself; close it instead), notFound for a pid no connection of the server has, unavailable without a listener, badRequest without an Integer pid. diag.collections answers RuntimeDiagnostics collections (ADR-021 D.7, E.1; section 29.1, section 31) under collectionFieldNames — { count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited }: the collections so far, their total and longest pause in milliseconds, the words the last one left live and the root slots it visited —, read generically like diag.grants' records: counts only.
 
 The region and lease inspector (ADR-018 K, ADR-019 J.9; two kinds, labelled apart on the page). lifecycle.regions answers the ordinary authority state of this session's own regions (section 4.16.7's second treatment: the ordinary state, without claiming that an access is available now): the session keeps every OwnedRegion and every SharedRegion an evaluation answers — the regions its task created and handed to the tool, or a shared region another process handed it —, at most keptRegionsLimit of both kinds together, the oldest dropped, and answers { kept, limit, regions }, newest first, each region with its kind. An owned region (section 4.12) is { id, kind: owned, sealed, owner, registrations: [{ kind, valid, first, length, target, parts }], grants: [{ mode, footprintKind, holderPid, state }] }, the registrations as registeredFootprints and the grants as OwnedRegion >> grants answer them to the owner (owner false, and no registrations or grants, for a region that belongs to another domain now). A shared region of ordinary objects (section 4.14.5) is { id, kind: shared, sealed, managed, registrations, grants }: never sealed; managed whether this session's task manages it — SharedRegion >> control answers it the region's RegionControl: the task created it —, and for a managed one its id, its registrations and the ordinary grants its manager lends from it now, read through the management capability as an owned region's are read through its owner (ADR-019 J.9); for one it holds without managing only what any holder may know: managed false, and no id, registrations or grants (the descriptor, the registrations and the grants are the manager's to inspect). No attempt and no transaction-local grant is listed (those are diagnostics, ADR-019 N), and region 0, the boot shared region, has no SharedRegion and is never kept (ADR-019 J.8). A connection task is an independent child, which no plan with requests reaches, so it holds no lease of its own; every lease is in diag.grants, a lease over a shared region's subregion or range among the rest — since slice WS-E8.4 each record names its region's domain kind (regionKind: process, actor, shared, image, …) and its diagnostic id (regionId: the id lifecycle.regions shows, never an address; nil for shared storage; ADR-021 D.7). diag.grants { limit } answers the diagnostics of grants, leases and structured operations across the image (section 31; RuntimeDiagnostics leases, scopes and ledgerCounts): { leases: { total, byKind, byClass, byState, byCoverage, byDepth, maxDepth, records: [{ kind, class, state, holderPid, holderName, depth, coverage, transaction, regionKind, regionId }] }, scopes: { total, byKind, byState, unsettled, records: [{ kind, state, ownerPid, ownerName, positions, unsettled, cancelled }] }, ledger: { regions, leases, leasesCapacity, scopes, aggregatesCapacity, temporaryFootprints } } — counts, kinds, states and pids with the process names diag.processes shows, never contents; at most limit records of each kind (50 by default, 1 to 1000), the active leases and the open scopes first. Both read diagnostic records generically: an element a later runtime appends to a record appears under field<n> (count<n> in the ledger), and a value that is not nil, a Boolean, a number, a String, a Symbol or an Array of those appears as its class name only (describeRecord:named:, jsonValue:).
 
@@ -10,13 +10,15 @@ Provisional attempts (ADR-019 N, ADR-020 N; section 31, section 4.16.7, section 
 
 The editing half of the browser, methods (ADR-021 D.1, D.2, C.2, C.7; section 28.3; slice WS-E8.1). code.save { class, side, source, category, epoch? } is one PackageManager apply: of a MethodSave (ADR-021 C.1, C.2; slice WS-C8.1), whose turn compiles the source as a method of the class or metaclass (Compiler compile:in:classified:, the in-image MethodCompiler since slice WS-B6.3), checks the save against the method's last change (SystemChangeNotifier lastChangeEpochOf:side:selector:, every announced writer's), installs it through Behavior >> addSelector:withMethod: — the primitive publishes the method dictionary's new version and advances the code-modification epoch, the extension announces #methodAdded or #methodChanged — and answers { selector, category, epoch, warnings } with the epoch read after the install (warnings is empty: MethodCompiler warningsFor:in: answers a method's boundary-capture warnings, not yet asked for here; ADR-021's notes of slice B6.3 leave it to E8.2); every refusal comes before any effect: compileFailed { line, column, text } (the compiler's position and message), stale { epoch } (the method the page loaded at its epoch changed since; the epoch of that change, with which a second save overwrites deliberately), refused { reason, properties } (the refusing exception's class name and the selector: ProtectedSemanticsError for =, ==, hash or identityHash of a value class, section 1.10; TransactionEffectError inside a transaction), notFound for an unknown class, badRequest for a missing or mistyped argument. code.source answers epoch beside the source, the code-modification epoch at the read, which the page sends back with its save. code.removeMethod { class, side, selector } — one PackageManager apply: of a MethodRemoval — answers { epoch } after Behavior >> removeSelector: (#methodRemoved), notFound for a method the class does not define itself. code.subscribe creates this session's change queue (changeQueueCapacity changes) once and subscribes its reference with SystemChangeNotifier (ADR-014 section 5's first planned subscriber); run pushes every SystemChange the notifier offers it, between two polls, as a code.changed event { kind, class, side, selector, epoch } — the three method kinds, #classDeclared and #globalBound today, the class and package kinds once their slices publish them —, so every tab that subscribed sees another tab's save; code.unsubscribe and the end of the session withdraw it. code.export { name } or { package } answers { tonel, files: [{ path, tonel }] }: the Tonel text of one class in the corpus's file form (the comment, the header definitionOf: renders — with #type as Behavior >> instanceShape answers it, and under --sources-dir the #type and #exportDescriber of the class's file where the image cannot answer them —, every own method under its category but the class side's generated initializeDeclaredBindings, which the class header generates — B7.1's boot refuses it in a source —, the class side first), or of every class of a package with the package's extension methods on other classes as <Class>.extension.st, tonel being the files joined by a blank line; the user pastes it into corpus/, the sources staying the truth (D2); unavailable in an image built without sources. Under manytalk serve --sources-dir (ADR-021 D.6; slice WS-E8.4) the connection task hands the session the SourcesWriter actor's reference (sourcesWriter:), and after every successful code.save and code.removeMethod the session asks it to rewrite the class's Tonel files (syncMethod:side:className:categories:, the class's extension categories before the change among the arguments): the reply then also carries written, the files rewritten (paths relative to the directory), and a file that could not be written adds a sentence to warnings (code.removeMethod's reply gains warnings then) — never undoing the image's change. A save and a removal go through the manager, the one writer whose turn serialises compound code changes (ADR-021 C.1; WS-E8.1 built them on the direct path, WS-C8.1 switched them); the manager's CodeChangeRefusal maps onto D.1's error tags (reply:refusal:), and a request the manager cannot be asked — inside a transaction, TransactionEffectError — is refused { reason, properties } by the session itself.
 
-M7's other operations (ADR-021 D; declared by slice M7.0). The names of the editing half still to come — code.classify, code.defineClass, code.removeClass, code.definePackage, code.removePackage (D.1; WS-E8.2) — and of the inspector — inspect.object, inspect.fields, inspect.elements, inspect.id, inspect.release and diag.owner (D.3; WS-E8.3) — are known to the dispatch (unavailableOperations) and answer the error tag unavailable until their slice lands, so a page or a test that calls one early gets unavailable rather than unknownOperation; diag.collections and server.cancelConnection landed with slice WS-E8.4. diag.workers, lifecycle.actors and lifecycle.closeActor are not declared: the owner cut them from 0.1 to a 0.1.x release (D37, question 6).
+The inspector (ADR-021 D.3; section 28.1, 28.2, 2.1, 2.5, 4.16.7, 28.6.6, 31; slice WS-E8.3). eval.evaluate answers, beside printString and className, object: the handle of its value among the session's inspected objects, when the value has state to inspect — every value but a SmallInteger, a Character, nil, true and false (hasState:). The inspected objects are a table of the session's (handleFor:): at most inspectedObjectsLimit objects, each under its handle — handles count up from 1 and are never handed out again in a session, so a released handle never names another object; an object handed out again keeps its handle and becomes the most recently handed out; beyond the bound the least recently handed out is released —; the table is part of the session, so it keeps what it holds alive until it is released, dropped or the connection ends. The inspect.* operations are lifecycle: the session's task reads what it holds through the logical reflection of section 28.1 under its own authority, never bypassing it (section 28.2). inspect.object { ref } answers { ref, className, printString, kind, identityHash, hash, isValue, retired } — kind identity, value, class or protocol (an object of a protocol class, protocolClassNames: ADR-011 C.5's), identityHash the definitive identity hash (section 2.2), hash the semantic hash or null when computing it signals an error, retired whether the object's class is a retired version (its name no longer bound to it, ADR-021 C.5, section 28.6.6), printString cut at inspectedTextLimit characters — and descriptor { version, fields, equalityKey, domain } for a value of a class with a descriptor (domain a privileged domain's name, or the number of a nominal one). inspect.fields { ref } answers [{ name, className, printString, readable, ref? }] for the named instance variables in slot order (instVarAt:), ref a new handle for a field with state, readable false and printString null for a field whose value the task may not read. inspect.id { ref } answers { id }, the numeric object ID (IdentityObject >> objectId), on request only, since observing an ID reserves it (section 2.5) — inspect.object never answers it —, and refused { reason: MessageNotUnderstood, properties: [objectId] } for a value, which has no allocation identity (section 2.1). inspect.release { ref } answers true and releases the handle. An object the task may not read (readFailureOf:) answers notReadable { reason, className } — reason OwnershipError, or AccessSuspended while a live grant suspends the access — for inspect.object, inspect.fields and inspect.id, never its contents; a ref the table does not hold — released, dropped, or never handed out — answers notFound, a missing or mistyped ref badRequest. diag.owner { ref } is a diagnostic beside them (section 31), labelled apart on the page: { domain, pid, actor, referenceFree }, the record of RuntimeDiagnostics ownerOf: read generically — the owning domain (process, actor, shared, image, value, runtime, readOnly, escrow, discarded, retired), the owning process's pid or the owning actor's reference hash, the reference-free mark; never a worker, a tag, an address or a record index —, answered for an object the task may not read too, since it reads none of its contents. The inspector shows no provisional transactional state (its reads are ordinary reads, outside any transaction), no transaction-local grant (section 4.16.7), no address and no other principal's contents.
 
-Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:) and its logical stack, an unknown package, class or selector notFound, server.stop and server.cancelConnection without a listener unavailable, a cancel of the session's own connection ownConnection, the editing refusals compileFailed, stale and refused (above), and M7's operations unavailable until their slices (above)."
+M7's other operations (ADR-021 D; declared by slice M7.0). The names of the editing half still to come — code.classify, code.defineClass, code.removeClass, code.definePackage, code.removePackage (D.1; WS-E8.2) — are known to the dispatch (unavailableOperations) and answer the error tag unavailable until their slice lands, so a page or a test that calls one early gets unavailable rather than unknownOperation; so does inspect.elements, the inspector's paged indexed elements, which the owner cut from 0.1 (D37, question 6) while WS-E8.3 built the rest of the inspector; diag.collections and server.cancelConnection landed with slice WS-E8.4. diag.workers, lifecycle.actors and lifecycle.closeActor are not declared: the owner cut them from 0.1 to a 0.1.x release (D37, question 6).
+
+Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:) and its logical stack, an unknown package, class or selector notFound, server.stop and server.cancelConnection without a listener unavailable, a cancel of the session's own connection ownConnection, the editing refusals compileFailed, stale and refused (above), the inspector's notReadable, notFound and refused (above), and M7's operations unavailable until their slices (above)."
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'sourcesWriter' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter' ],
 	#category : 'Web-Tools'
 }
 
@@ -99,8 +101,32 @@ ToolSession class >> structuredLedgerCounts [
 
 { #category : #constants }
 ToolSession class >> unavailableOperations [
-	"The operation names of M7's slices (ADR-021 D.1, D.3, D.5, D.7) that answer the error tag unavailable until their slice lands — declared by slice M7.0 so that the dispatch knows them; each of WS-E8.1 to E8.4 removes the names it builds (E8.1 built code.save, code.removeMethod, code.export, code.subscribe and code.unsubscribe; E8.4 diag.collections and server.cancelConnection). Not among them: diag.workers, lifecycle.actors and lifecycle.closeActor, cut from 0.1 (D37, question 6)."
-	^ #('code.classify' 'code.defineClass' 'code.removeClass' 'code.definePackage' 'code.removePackage' 'inspect.object' 'inspect.fields' 'inspect.elements' 'inspect.id' 'inspect.release' 'diag.owner')
+	"The operation names of M7's slices (ADR-021 D.1, D.3, D.5, D.7) that answer the error tag unavailable until their slice lands — declared by slice M7.0 so that the dispatch knows them; each of WS-E8.1 to E8.4 removes the names it builds (E8.1 built code.save, code.removeMethod, code.export, code.subscribe and code.unsubscribe; E8.3 built inspect.object, inspect.fields, inspect.id, inspect.release and diag.owner; E8.4 built diag.collections and server.cancelConnection). inspect.elements stays: the inspector's paged indexed elements were cut from 0.1 (D37, question 6). Not among them: diag.workers, lifecycle.actors and lifecycle.closeActor, cut from 0.1 as well (D37, question 6), which stay unknown operations."
+	^ #('code.classify' 'code.defineClass' 'code.removeClass' 'code.definePackage' 'code.removePackage' 'inspect.elements')
+]
+
+{ #category : #constants }
+ToolSession class >> inspectedObjectsLimit [
+	"How many objects a session keeps for the inspector (ADR-021 D.3), each under its handle: the values with state eval.evaluate answered and the fields with state inspect.fields answered; beyond it the least recently handed out is released (handleFor:). The table is part of the session, so what it holds stays alive until it is released, dropped or the connection ends."
+	^ 64
+]
+
+{ #category : #constants }
+ToolSession class >> inspectedTextLimit [
+	"The longest printString the inspector answers, in characters (inspect.object, inspect.fields); a longer one is cut and ends with an ellipsis, so that one field holding a large collection does not swell the answer. eval.evaluate's printString is not cut."
+	^ 1000
+]
+
+{ #category : #constants }
+ToolSession class >> protocolClassNames [
+	"The classes whose instances inspect.object calls protocol objects (kind protocol; ADR-021 D.3): the protocol classes of the runtime's boundary table (ADR-011 C.5, mt_authority::boundary::BoundaryKinds), whose instances cross every boundary as references and grant only through their own protocol — futures, cancellation capabilities, processes, transfer receivers, shared references, safe callables, compiled code with its capture manifests, value descriptors, outcomes with their failure and cancellation descriptions, transfer units, actor references and shared regions. The table's other protocol objects, classes and metaclasses, are inspect.object's kind class."
+	^ #(#Future #CancellationCapability #Process #TransferReceiver #SharedReference #SafeCallable #CompiledMethod #CompiledBlock #CaptureManifest #ValueDescriptor #Outcome #FailureDescription #CancellationDescription #TransferUnit #ActorReference #SharedRegion)
+]
+
+{ #category : #constants }
+ToolSession class >> ownerFieldNames [
+	"The names diag.owner gives the elements of a RuntimeDiagnostics ownerOf: record (ADR-021 D.3; slice WS-A11.1): the owning domain, the owning process's pid, the owning actor's reference hash, the reference-free mark."
+	^ #('domain' 'pid' 'actor' 'referenceFree')
 ]
 
 { #category : #constants }
@@ -263,6 +289,11 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'diag.grants' ifTrue: [ ^ self grants: args id: id ].
 	op = 'diag.attempts' ifTrue: [ ^ self attempts: args id: id ].
 	op = 'diag.collections' ifTrue: [ ^ self reply: id result: self collectionsDiagnostics ].
+	op = 'inspect.object' ifTrue: [ ^ self inspectObject: args id: id ].
+	op = 'inspect.fields' ifTrue: [ ^ self inspectFields: args id: id ].
+	op = 'inspect.id' ifTrue: [ ^ self inspectId: args id: id ].
+	op = 'inspect.release' ifTrue: [ ^ self inspectRelease: args id: id ].
+	op = 'diag.owner' ifTrue: [ ^ self owner: args id: id ].
 	op = 'server.stop' ifTrue: [ ^ self stopServer: id ].
 	op = 'server.cancelConnection' ifTrue: [ ^ self cancelConnection: args id: id ].
 	(self class unavailableOperations includes: op) ifTrue: [
@@ -384,10 +415,14 @@ ToolSession >> evaluateSource: aString [
 
 { #category : #operations }
 ToolSession >> describe: anObject [
-	^ Dictionary new
+	"eval.evaluate's answer for the value anObject: its printString and class name and, for a value with state to inspect, its handle among the inspected objects under object (ADR-021 D.3; handleFor:) — kept only once the printString is computed, so an evaluation that fails keeps nothing."
+	| result |
+	result := Dictionary new
 		at: 'printString' put: anObject printString;
 		at: 'className' put: anObject class name asString;
-		yourself
+		yourself.
+	(self handleFor: anObject) ifNotNil: [ :handle | result at: 'object' put: handle ].
+	^ result
 ]
 
 { #category : #'operations - browsing' }
@@ -1720,4 +1755,255 @@ ToolSession >> doubledQuotes: aString [
 		each = $" ifTrue: [ out nextPut: $" ].
 		out nextPut: each ].
 	^ out contents
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> inspected [
+	"The inspected objects (ADR-021 D.3): an OrderedCollection of { handle. object } pairs, the least recently handed out first; created on its first use."
+	inspected isNil ifTrue: [ inspected := OrderedCollection new ].
+	^ inspected
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> inspectedObjects [
+	"The objects the inspector keeps, the least recently handed out first."
+	^ (self inspected collect: [ :each | each at: 2 ]) asArray
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> inspectedHandles [
+	"The handles of the objects the inspector keeps, in the order of inspectedObjects."
+	^ (self inspected collect: [ :each | each at: 1 ]) asArray
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> hasState: anObject [
+	"Whether the inspector keeps anObject under a handle (ADR-021 D.3: a result that is not an immediate): false for the runtime's immediates, a SmallInteger or a Character (ADR-001), and for nil, true and false, which have no state to inspect either; true for every other object, a value or an identity object, readable from this session or not — the test reads its class, never its contents."
+	(anObject isNil or: [ anObject == true or: [ anObject == false ] ]) ifTrue: [ ^ false ].
+	^ ((anObject isKindOf: SmallInteger) or: [ anObject isKindOf: Character ]) not
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> handleFor: anObject [
+	"The handle under which the inspector reaches anObject (ADR-021 D.3), or nil for an object without state (hasState:). An object the table holds keeps its handle and becomes the most recently handed out — found by identity, so that no object's equality runs —; any other is kept under a fresh handle — handles count up from 1 and are never handed out again in this session, so a released or dropped handle never names another object —, and beyond inspectedObjectsLimit the least recently handed out is released."
+	| table var index var entry |
+	(self hasState: anObject) ifFalse: [ ^ nil ].
+	table := self inspected.
+	index := 0.
+	1 to: table size do: [ :i | ((table at: i) at: 2) == anObject ifTrue: [ index := i ] ].
+	index = 0
+		ifTrue: [
+			lastHandle := (lastHandle ifNil: [ 0 ]) + 1.
+			entry := { lastHandle. anObject } ]
+		ifFalse: [ entry := table removeIndex: index ].
+	table addLast: entry.
+	table size > self class inspectedObjectsLimit ifTrue: [ table removeFirst ].
+	^ entry at: 1
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> inspectedAt: aHandle ifAbsent: aBlock [
+	"The object the inspector keeps under aHandle, or aBlock's value when it keeps none there: released, dropped as the least recently handed out, or never handed out."
+	self inspected do: [ :each | (each at: 1) = aHandle ifTrue: [ ^ each at: 2 ] ].
+	^ aBlock value
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> releaseHandle: aHandle [
+	"Release the object kept under aHandle (inspect.release); whether one was kept there. The handle is never handed out again."
+	| table |
+	table := self inspected.
+	1 to: table size do: [ :i |
+		((table at: i) at: 1) = aHandle ifTrue: [
+			table removeIndex: i.
+			^ true ] ].
+	^ false
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> inspectedFor: args id: id [
+	"The object args' ref names among the inspected objects, or nil after the matching error reply: badRequest when ref is missing or not an Integer, notFound when the table keeps nothing under it — released, dropped as the least recently handed out, or never handed out by this session. nil never has a handle (hasState:), so it is free to mean none here."
+	| ref |
+	ref := args at: 'ref' ifAbsent: [ nil ].
+	ref isInteger ifFalse: [
+		self replyError: id tag: 'badRequest' text: 'the inspector''s operations need a ref: the Integer handle eval.evaluate or inspect.fields answered'.
+		^ nil ].
+	^ self inspectedAt: ref ifAbsent: [
+		self replyError: id tag: 'notFound' text: 'no inspected object under ref ' , ref printString , ': it was released, or dropped as the least recently handed out of ' , self class inspectedObjectsLimit printString , ', or this session never handed it out'.
+		nil ]
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> refusalOf: aBlock [
+	"nil when aBlock runs to its end, else the OwnershipError it signals (AccessSuspended among them); any other error counts as no refusal: it does not say that this session's task may not read."
+	^ [ aBlock value. nil ] on: Error do: [ :e | e return: ((e isKindOf: OwnershipError) ifTrue: [ e ] ifFalse: [ nil ]) ]
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> readFailureOf: anObject [
+	"nil when this session's task may read anObject's state, else the OwnershipError — AccessSuspended among them, while a live grant suspends the access — that says it may not (section 28.2: reflection never bypasses an authority rule; ADR-021 D.3). The probe reads one slot through the access barrier and never follows the reference it answers: the first named instance variable when the class declares any (instVarAt:), else the first indexed slot (basicAt:). A runtime-protected object — a Future, a Process, a SharedRegion, compiled code — refuses basicAt: to every reader, its slots being its protocol's (section 28.2), and describes itself through that protocol instead, so an indexed object whose basicAt: is refused is unreadable only when its printString is refused too. A value is readable by every execution (section 1) and an object without slots has no state to protect."
+	anObject isValue ifTrue: [ ^ nil ].
+	anObject class allInstanceVariableNames isEmpty ifFalse: [ ^ self refusalOf: [ anObject instVarAt: 1 ] ].
+	anObject basicSize = 0 ifTrue: [ ^ nil ].
+	(self refusalOf: [ anObject basicAt: 1 ]) isNil ifTrue: [ ^ nil ].
+	^ self refusalOf: [ anObject printString ]
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> replyNotReadable: id object: anObject failure: anOwnershipError [
+	"notReadable { reason, className } (ADR-021 D.3): the object is not readable from this session — reason the refusing exception's class name (OwnershipError, or AccessSuspended while a live grant suspends the access), className the object's class, which is not its contents; the text says so, never what the object holds."
+	self replyError: id details: (Dictionary new
+		at: 'tag' put: 'notReadable';
+		at: 'reason' put: anOwnershipError class name asString;
+		at: 'className' put: anObject class name asString;
+		at: 'text' put: 'not readable from this session: ' , (self failureText: anOwnershipError);
+		yourself)
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> printStringOf: anObject [
+	"anObject's printString as this session's task computes it, cut at inspectedTextLimit characters: printOn: runs under the task's authority (section 28.2); when it signals an error — it reads an object the task may not read, or printOn: fails — the text names the error in angle brackets, so that the inspector still shows the object."
+	| text limit |
+	text := [ anObject printString ] on: Error do: [ :e | e return: '<printString failed: ' , (self failureText: e) , '>' ].
+	limit := self class inspectedTextLimit.
+	^ text size > limit
+		ifTrue: [ (text copyFrom: 1 to: limit) , '...' ]
+		ifFalse: [ text ]
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> isProtocolObject: anObject [
+	"Whether anObject is an object of a protocol class (protocolClassNames; ADR-011 C.5): it crosses every boundary as a reference and grants only through its own protocol."
+	^ self class protocolClassNames anySatisfy: [ :name |
+		(Smalltalk at: name ifAbsent: [ nil ])
+			ifNil: [ false ]
+			ifNotNil: [ :class | anObject isKindOf: class ] ]
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> kindOfObject: anObject [
+	"inspect.object's kind (ADR-021 D.3): class for a class or a metaclass, protocol for an object of a protocol class (isProtocolObject:), value for a value (section 1), identity otherwise."
+	anObject isClass ifTrue: [ ^ 'class' ].
+	(self isProtocolObject: anObject) ifTrue: [ ^ 'protocol' ].
+	^ anObject isValue
+		ifTrue: [ 'value' ]
+		ifFalse: [ 'identity' ]
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> isRetiredClass: aClass [
+	"Whether aClass is a retired version (ADR-021 C.5; section 28.6.6): its name is no longer bound to it — (Smalltalk at: name ifAbsent: [ nil ]) ~~ aClass, C.5's rule, which a class a new version replaced meets, and so does a class declared at run time and never bound (ValueClass named:…, under (unpackaged) in the browser)."
+	^ (Smalltalk at: aClass name asSymbol ifAbsent: [ nil ]) ~~ aClass
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> describeDescriptor: aValueDescriptor [
+	"inspect.object's descriptor { version, fields, equalityKey, domain } (ADR-021 D.3; section 1.7.1, 28.6.6): the descriptor's version (its layout version, or the semantic version of a privileged domain), the representation fields in declaration order, the equality-key fields, and the equality domain — a privileged domain's name (numeric, text, symbol, bytes, character), or for a nominal domain the number that identifies it, which tells two versions of a class apart where the version does not."
+	| domain |
+	domain := aValueDescriptor domain.
+	^ Dictionary new
+		at: 'version' put: aValueDescriptor version;
+		at: 'fields' put: (aValueDescriptor fieldNames collect: [ :each | each asString ]) asArray;
+		at: 'equalityKey' put: (aValueDescriptor equalityKeyNames collect: [ :each | each asString ]) asArray;
+		at: 'domain' put: (domain isSymbol ifTrue: [ domain asString ] ifFalse: [ domain ]);
+		yourself
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> describeInspected: anObject [
+	"inspect.object's answer for a readable object (ADR-021 D.3), read through the logical reflection of section 28.1: { className, printString, kind, identityHash, hash, isValue, retired } — the class's name, the printString (printStringOf:), the kind (kindOfObject:), the definitive identity hash (section 2.2), the semantic hash (section 1.7.5; nil when computing it signals an error, an element this session's task may not read for instance), whether it is a value, whether its class is a retired version (isRetiredClass: of the instance side, so that a class's own retirement shows on the class) — and, for a value of a class with a descriptor, descriptor (describeDescriptor:). The numeric object ID is never answered here: observing an ID reserves it (section 2.5), so only inspect.id answers it, on request."
+	| class result |
+	class := anObject class.
+	result := Dictionary new
+		at: 'className' put: class name asString;
+		at: 'printString' put: (self printStringOf: anObject);
+		at: 'kind' put: (self kindOfObject: anObject);
+		at: 'identityHash' put: anObject identityHash;
+		at: 'hash' put: ([ anObject hash ] on: Error do: [ :e | e return: nil ]);
+		at: 'isValue' put: anObject isValue;
+		at: 'retired' put: (self isRetiredClass: class instanceSide);
+		yourself.
+	(anObject isValue and: [ class isValueClass ]) ifTrue: [
+		class valueDescriptor ifNotNil: [ :descriptor | result at: 'descriptor' put: (self describeDescriptor: descriptor) ] ].
+	^ result
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> describeField: aName value: anObject [
+	"One field of inspect.fields (ADR-021 D.3): { name, className, printString, readable } and ref, a handle for a field with state (handleFor:); a field whose value this session's task may not read (readFailureOf:) is readable false with printString nil, its class name and its handle still answered — neither is its contents —, so that the page can open it and show it as not readable."
+	| failure result |
+	failure := self readFailureOf: anObject.
+	result := Dictionary new
+		at: 'name' put: aName asString;
+		at: 'className' put: anObject class name asString;
+		at: 'readable' put: failure isNil;
+		at: 'printString' put: (failure isNil ifTrue: [ self printStringOf: anObject ] ifFalse: [ nil ]);
+		yourself.
+	(self handleFor: anObject) ifNotNil: [ :handle | result at: 'ref' put: handle ].
+	^ result
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> inspectObject: args id: id [
+	"inspect.object { ref } (ADR-021 D.3; section 28.1, 28.2, 2.2, 28.6.6): { ref, className, printString, kind, identityHash, hash, isValue, retired, descriptor? } (describeInspected:) of the object kept under ref, read under this session's task's authority; notReadable when the task may not read it (readFailureOf:), notFound and badRequest for the ref (inspectedFor:id:)."
+	| object failure |
+	object := self inspectedFor: args id: id.
+	object isNil ifTrue: [ ^ self ].
+	failure := self readFailureOf: object.
+	failure isNil ifFalse: [ ^ self replyNotReadable: id object: object failure: failure ].
+	self reply: id result: ((self describeInspected: object)
+		at: 'ref' put: (args at: 'ref');
+		yourself)
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> inspectFields: args id: id [
+	"inspect.fields { ref } (ADR-021 D.3; section 28.1): the named instance variables of the object kept under ref, in slot order (Behavior >> allInstanceVariableNames, Object >> instVarAt:), each as describeField:value: answers it — a field with state gains a handle of its own, so the page navigates through them; [] for an object without named instance variables (a runtime-protected object keeps its state in slots its protocol reads; the indexed elements are inspect.elements', cut from 0.1). notReadable when this session's task may not read the object, notFound and badRequest for the ref."
+	| object failure fields |
+	object := self inspectedFor: args id: id.
+	object isNil ifTrue: [ ^ self ].
+	failure := self readFailureOf: object.
+	failure isNil ifFalse: [ ^ self replyNotReadable: id object: object failure: failure ].
+	fields := OrderedCollection new.
+	object class allInstanceVariableNames doWithIndex: [ :name :index |
+		fields add: (self describeField: name value: (object instVarAt: index)) ].
+	self reply: id result: fields asArray
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> inspectId: args id: id [
+	"inspect.id { ref } (ADR-021 D.3; section 2.1, 2.5): { id }, the numeric object ID of the object kept under ref (IdentityObject >> objectId; ADR-001's lazy side table) — answered on request only, since observing an ID reserves it for good (section 2.5); refused { reason: MessageNotUnderstood, properties: [objectId] } for a value, which has no allocation identity and so no ID (section 2.1: a value does not understand objectId, and the primitive refuses one before any reservation); notReadable when this session's task may not read the object — the inspector reserves nothing for another principal's object —, notFound and badRequest for the ref."
+	| object failure objectId |
+	object := self inspectedFor: args id: id.
+	object isNil ifTrue: [ ^ self ].
+	failure := self readFailureOf: object.
+	failure isNil ifFalse: [ ^ self replyNotReadable: id object: object failure: failure ].
+	objectId := [ object objectId ] on: MessageNotUnderstood do: [ :e | e return: nil ].
+	objectId isNil ifTrue: [
+		^ self replyError: id details: (Dictionary new
+			at: 'tag' put: 'refused';
+			at: 'reason' put: 'MessageNotUnderstood';
+			at: 'properties' put: #('objectId');
+			at: 'text' put: 'a value has no numeric object ID: only an identity object has one (section 2.1), and a ' , object class name asString , ' is a value';
+			yourself) ].
+	self reply: id result: (Dictionary new
+		at: 'id' put: objectId;
+		yourself)
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> inspectRelease: args id: id [
+	"inspect.release { ref } (ADR-021 D.3): true once the object kept under ref is released — the table no longer keeps it alive, and the handle is never handed out again —; notFound and badRequest for the ref."
+	(self inspectedFor: args id: id) isNil ifTrue: [ ^ self ].
+	self releaseHandle: (args at: 'ref').
+	self reply: id result: true
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> owner: args id: id [
+	"diag.owner { ref } (ADR-021 D.3; section 31): { domain, pid, actor, referenceFree } of the object kept under ref — RuntimeDiagnostics ownerOf:'s record read generically (describeRecord:named:, ownerFieldNames; an element a later runtime appends as field5): the owning domain (process, actor, shared, image, value, runtime, readOnly, escrow, discarded, retired), the owning process's pid, the owning actor's reference hash (diag.actors' referenceHash), the reference-free mark; never a worker, a tag, an address or a record index. A diagnostic, outside the lifecycle answers of inspect.*: it reads none of the object's contents, so it answers for an object this session's task may not read as well. notFound and badRequest for the ref."
+	| object |
+	object := self inspectedFor: args id: id.
+	object isNil ifTrue: [ ^ self ].
+	self reply: id result: (self describeRecord: (RuntimeDiagnostics ownerOf: object) named: self class ownerFieldNames)
 ]

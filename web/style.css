@@ -1009,6 +1009,80 @@ body {
   color: var(--mt-error);
 }
 
+/* Inspector: one object at a time (ADR-021 D.3; shares the .mt-processes-* section, note, ledger
+   and status rules and the .mt-table rules) */
+
+.mt-inspector-heading {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.mt-kind.mt-inspector-kind {
+  color: var(--mt-accent);
+  border-color: var(--mt-accent);
+}
+
+.mt-kind.mt-inspector-kind[data-kind="value"] {
+  color: var(--mt-ok);
+  border-color: var(--mt-ok);
+}
+
+.mt-inspector-lead[data-kind="notReadable"],
+.mt-inspector-lead[data-kind="error"] {
+  color: var(--mt-error);
+}
+
+.mt-inspector-lead[data-kind="retired"] {
+  color: var(--mt-warn);
+}
+
+.mt-inspector-summary {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 14px;
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.mt-inspector-summary dt {
+  color: var(--mt-muted);
+}
+
+.mt-inspector-summary dd {
+  margin: 0;
+  font-family: var(--mt-mono);
+  overflow-wrap: anywhere;
+}
+
+.mt-inspector-print {
+  margin: 0;
+  max-height: 12em;
+  overflow: auto;
+  font: inherit;
+  white-space: pre-wrap;
+}
+
+.mt-inspector-id[data-kind="observed"] {
+  color: var(--mt-fg);
+  font-family: var(--mt-mono);
+}
+
+.mt-inspector-id[data-kind="refused"] {
+  color: var(--mt-warn);
+}
+
+.mt-inspector-field-value {
+  max-width: 60ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mt-inspector-fields tr[data-readable="false"] .mt-inspector-field-value {
+  color: var(--mt-error);
+  font-style: italic;
+}
+
 @media (max-width: 900px) {
   .mt-browser-lists {
     grid-template-columns: repeat(2, minmax(0, 1fr));

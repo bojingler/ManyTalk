@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1 and WS-A11.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24) and WS-E8.4 (2026-10-27) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1 and WS-A11.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26) and WS-E8.4 (2026-10-27) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1478,6 +1478,21 @@ slice's binary over either image — code placement, the inline loop running non
 slice A11.1"). Next: WS-C8.2 builds `PackageManager`'s class definition, the classifier and the
 new-version workflow on these primitives.
 
+Round 2, WS-E8.3 (2026-10-26): the web tools' object inspector (ADR-021 D.3, D.4, D.9) over A11.1's
+`objectId` and `ownerOf:` — `eval.evaluate`'s handle for a value with state, the session's table of
+at most 64 inspected objects (a root of its task, the least recently handed out released beyond
+the bound, handles never reused), `inspect.object`, `inspect.fields`, `inspect.id` (on request only,
+`refused` for a value), `inspect.release` and the diagnostic `diag.owner`, every read under the
+connection's task's own authority, an object it may not read answering `notReadable` and never its
+contents; the **Inspector** menu item and the workspace's **Inspect it** (Ctrl/Cmd-I); the
+`--inspect` browser leg, which the release gate's step 4 runs once WS-D7.2 wires it. Row
+`R-21.1-08`'s test asserts the inspector's answers for another principal's object.
+`inspect.elements` paging stays cut (D37, question 6). The `--attempts` leg's family check, which
+failed under load on B6.3's machine, raced on the second member's mode; its doit now forces ADR-020
+K.2's order (4 of 12 runs passed before, 18 of 18 after). 1536 SUnit tests (1492 passing, 44
+skipped) under each executor — main's 1524 plus 12 `ToolSessionTest` tests —, all 1536 passing in
+the fault-injection build (ADR-021 "Implementation notes of slice E8.3").
+
 Slice WS-E8.4 (2026-10-27), the processes tool's last diagnostics, the server's cancel, the
 error-report viewer and the sources directory (ADR-021 D.5–D.8; D37 questions 2, 6 and 9):
 `diag.collections` (the collector's counters, a Collections section) and the lease records' named
@@ -1493,11 +1508,11 @@ directory see the edit — the development loop closed (checked in Chrome on a s
 `corpus/`: one save rewrote one chunk, the copy built and verified, the rebuilt image ran the saved
 method); the export leaving out the generated `initializeDeclaredBindings` and rendering `#type`
 through the new primitive `behaviorInstanceShape`; `Json`'s string rendering over bytes (a package
-export from beyond its step budget to 3 s). 1537 SUnit tests (1493 passing, 44 skipped) under each
-executor — main's 1524 plus 13 —, all passing in the fault-injection build (ADR-021 "Implementation
-notes of slice E8.4"). The cut operations (`diag.workers`, `lifecycle.actors`, the `--cancel` leg)
-are known limits in `docs/web-tools.md`; the inspector (E8.3) and class and package editing (E8.2,
-which calls the writer's hooks) remain.
+export from beyond its step budget to 3 s). 1549 SUnit tests (1505 passing, 44 skipped) under each
+executor on the tree merged with main 2fbb428 (WS-E8.3) — main's 1536 plus 13 —, all passing in the
+fault-injection build (ADR-021 "Implementation notes of slice E8.4"). The cut operations
+(`diag.workers`, `lifecycle.actors`, the `--cancel` leg) are known limits in `docs/web-tools.md`;
+class and package editing (E8.2, which calls the writer's hooks) remains.
 
 ### After the first outcome
 

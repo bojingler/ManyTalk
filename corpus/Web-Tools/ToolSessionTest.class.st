@@ -1,4 +1,4 @@
-"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one), server.cancelConnection (the pid asked of the listener's reference, the fixture's; refused for the session's own process, without a pid, without a listener, and for a pid no connection has; slice WS-E8.4), diag.collections (RuntimeDiagnostics collections under its names), the lease records' region (regionKind and regionId named), the logical stack of a failed evaluation (its frames' shape, the block frames marked, the session's own frames cut off), and the editing half of the browser for methods (ADR-021 D.1, D.2, C.2, C.7; slice WS-E8.1): code.save's reply and the installed method, a compile error with its line and column, a stale save refused and the deliberate overwrite, a protected selector of a value class refused (ToolSessionValueFixture), a save and a removal refused inside a transaction, code.removeMethod with notFound, code.subscribe with the code.changed events another session's save, replacement and removal publish, and code.export of a class, a package and a package's extension file — the generated initializeDeclaredBindings left out and #type rendered since slice WS-E8.4 —, and under a sources writer (manytalk serve --sources-dir, slice WS-E8.4) the files a save and a removal rewrite named under written and a file the host refuses reported as a warning, the image keeping the change — every change under a selector of its own on ToolSessionEditFixture, removed again. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
+"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), the shared regions of ADR-019 J.9 under it (a SharedRegion the session's task created, kept beside an OwnedRegion with its kind and described as its manager sees it — registrations, and the grant while a scope's child borrows a subregion —; one another process created, described only as any holder may know it; the bound shared by both kinds; nothing of a transaction held over a shared region's objects under lifecycle.regions; diag.grants listing a read-only lease over a shared region's range with its holder), the provisional-attempts view of ADR-019 N (diag.attempts listing an attempt held at a checkpoint inside its body with the eight fields of RuntimeDiagnostics attempts, diag.processes marking its process inTransaction, the bound with the oldest transaction first, nothing of it under lifecycle.*), the #access edges of ADR-019 I.4 as diag.waitChains answers them (a task waiting in awaitAt:put: under a child's read-only borrow, and a transaction waiting at its retry point, each a known edge to the borrower, the cycle the borrower closes by waiting for the waiter answered first), the closed-child families of ADR-020 N (diag.attempts answering a family as a tree — the owner's attempt with its family entry and its operation's transaction-local grant counted, a member waiting on turn with its candidate success right after it, one level deeper, marked in diag.processes —, the grant under diag.grants with its transaction's age and never under lifecycle.regions or lifecycle.self; the tree order and the family entries of synthetic records; a lease record's seventh element named transaction), server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one), server.cancelConnection (the pid asked of the listener's reference, the fixture's; refused for the session's own process, without a pid, without a listener, and for a pid no connection has; slice WS-E8.4), diag.collections (RuntimeDiagnostics collections under its names), the lease records' region (regionKind and regionId named), the logical stack of a failed evaluation (its frames' shape, the block frames marked, the session's own frames cut off), and the editing half of the browser for methods (ADR-021 D.1, D.2, C.2, C.7; slice WS-E8.1): code.save's reply and the installed method, a compile error with its line and column, a stale save refused and the deliberate overwrite, a protected selector of a value class refused (ToolSessionValueFixture), a save and a removal refused inside a transaction, code.removeMethod with notFound, code.subscribe with the code.changed events another session's save, replacement and removal publish, and code.export of a class, a package and a package's extension file — the generated initializeDeclaredBindings left out and #type rendered since slice WS-E8.4 —, and under a sources writer (manytalk serve --sources-dir, slice WS-E8.4) the files a save and a removal rewrite named under written and a file the host refuses reported as a warning, the image keeping the change — every change under a selector of its own on ToolSessionEditFixture, removed again —, and the inspector (ADR-021 D.3; slice WS-E8.3): eval.evaluate's object handle for a value with state only, inspect.object of a value with its descriptor and of an identity object with the navigation through its fields' handles, the four kinds, inspect.id on request only and refused for a value, inspect.release with notFound afterwards and badRequest, the table's bound with handles never reused, another principal's object — the retained alias of a unit a keeper actor of ToolSessionInspectFixture took — notReadable with OwnershipError and a lent object notReadable with AccessSuspended while its borrow lasts, a shared region's object readable, retired for the instances of a value class whose name was rebound to a new version, and diag.owner's record as a diagnostic. The evaluation tests are the first-light tests of M1: they need the compiler bridge. The children and tasks of the transaction and access tests report through SharedStorage cells and capture no test case, which is process-owned."
 Class {
 	#name : #ToolSessionTest,
 	#superclass : #TestCase,
@@ -268,10 +268,17 @@ ToolSessionTest >> testStopsTheListener [
 { #category : #tests }
 ToolSessionTest >> testM7OperationsAreUnavailableUntilTheirSlices [
 	"ADR-021 D.1, D.3, D.5, D.7 (slice M7.0): every operation name M7's slices build answers
-	unavailable, not unknownOperation, until its slice lands — the five WS-E8.1 built are no longer
-	among them —; the names the owner cut from 0.1 (D37, question 6) stay unknown."
+	unavailable, not unknownOperation, until its slice lands — the five WS-E8.1 built, the five
+	of the inspector WS-E8.3 built and the two WS-E8.4 built are no longer among them, while
+	inspect.elements, the inspector's paged elements the owner cut from 0.1, stays —; the names
+	the owner cut from 0.1 without declaring them (D37, question 6) stay unknown."
 	#('code.save' 'code.removeMethod' 'code.export' 'code.subscribe' 'code.unsubscribe') do: [ :op |
 		self deny: (ToolSession unavailableOperations includes: op) ].
+	#('inspect.object' 'inspect.fields' 'inspect.id' 'inspect.release' 'diag.owner') do: [ :op |
+		self deny: (ToolSession unavailableOperations includes: op) ].
+	#('diag.collections' 'server.cancelConnection') do: [ :op |
+		self deny: (ToolSession unavailableOperations includes: op) ].
+	self assert: (ToolSession unavailableOperations includes: 'inspect.elements').
 	ToolSession unavailableOperations doWithIndex: [ :op :i |
 		| reply |
 		reply := self replyTo: '{"id": ', i printString, ', "op": "', op, '", "args": {}}'.
@@ -1521,4 +1528,293 @@ ToolSessionEditFixture >> original [
 	self assert: 'notFound' equals: (((self replyTo: '{"id": 4, "op": "code.export", "args": {"name": "NoSuchClassAnywhere"}}') at: 'error') at: 'tag').
 	self assert: 'notFound' equals: (((self replyTo: '{"id": 5, "op": "code.export", "args": {"package": "Nope-Nothing"}}') at: 'error') at: 'tag').
 	self assert: 'badRequest' equals: (((self replyTo: '{"id": 6, "op": "code.export", "args": {}}') at: 'error') at: 'tag')
+]
+
+{ #category : #support }
+ToolSessionTest >> evaluate: aSource in: aSession [
+	"The result of eval.evaluate of aSource, asked through aSession's connection — the test's connection — in one step."
+	connection queue: (Json render: (Dictionary new
+		at: 'id' put: 1;
+		at: 'op' put: 'eval.evaluate';
+		at: 'args' put: (Dictionary new at: 'source' put: aSource; yourself);
+		yourself)).
+	aSession step.
+	^ connection sentObjects last at: 'result'
+]
+
+{ #category : #support }
+ToolSessionTest >> ask: aSession op: anOperation ref: aRef [
+	"The reply aSession gives to the inspector operation anOperation on aRef, asked through its connection — the test's connection — in one step."
+	connection queue: '{"id": 1, "op": "' , anOperation , '", "args": {"ref": ' , aRef printString , '}}'.
+	aSession step.
+	^ connection sentObjects last
+]
+
+{ #category : #support }
+ToolSessionTest >> foreignAliasKeptBy: aControlHolder [
+	"Another principal's object (section 4.2, 34.1): the retained alias of the root of a unit an actor took — a keeper actor of ToolSessionInspectFixture, spawned here, whose control aControlHolder's first cell receives so that the test can close it — as PrimitiveBarrierTest makes one. A process holds no reference to another process's owned storage outside a borrow (section 7), so an actor's storage stands for another principal's here."
+	| control envelope root |
+	control := Actor spawn: ToolSessionInspectFixture with: (ActorSpec named: 'toolInspectKeeper').
+	aControlHolder at: 1 put: control.
+	envelope := TransferResult build: [ Array with: #toolInspectSecret with: 42 ].
+	root := envelope root.
+	control reference send: #keep: with: envelope.
+	(control reference request: #yourself) value.
+	^ root
+]
+
+{ #category : #tests }
+ToolSessionTest >> testEvaluationAnswersAHandleForAValueWithState [
+	"eval.evaluate answers, beside printString and className, object — the handle of its value among the session's inspected objects (ADR-021 D.3) — for a value with state, a value or an identity object, and none for an immediate (a SmallInteger, a Character) or for nil, true and false; the same object evaluated again keeps its handle, and a failed evaluation keeps nothing."
+	| session fraction collection first again |
+	session := ToolSession on: connection.
+	#('3 + 4' '$a' 'nil' 'true' 'false') do: [ :source |
+		self deny: ((self evaluate: source in: session) includesKey: 'object') ].
+	fraction := self evaluate: '3/4' in: session.
+	collection := self evaluate: 'OrderedCollection new' in: session.
+	first := self evaluate: 'Transcript' in: session.
+	again := self evaluate: 'Transcript' in: session.
+	self assert: { 'Fraction'. 'OrderedCollection'. 'TranscriptStream' }
+		equals: { fraction at: 'className'. collection at: 'className'. first at: 'className' }.
+	self assert: (fraction at: 'object') isInteger.
+	self assert: (collection at: 'object') > (fraction at: 'object').
+	self assert: (first at: 'object') equals: (again at: 'object').
+	connection queue: '{"id": 9, "op": "eval.evaluate", "args": {"source": "1 / 0"}}'.
+	session step.
+	self assert: 'evaluationFailed' equals: ((connection sentObjects last at: 'error') at: 'tag').
+	self assert: 3 equals: session inspectedObjects size.
+	self assert: (3/4) equals: session inspectedObjects first.
+	self assert: Transcript == session inspectedObjects last
+]
+
+{ #category : #tests }
+ToolSessionTest >> testInspectsAValueWithItsDescriptor [
+	"inspect.object of a value (ADR-021 D.3; section 1.7.1, 2.2): kind value, isValue, the definitive identity hash and the semantic hash — the same for a value (section 1.1) —, not retired, and its class's descriptor: version, fields, equality key and its privileged domain, numeric; inspect.fields answers its fields through instVarAt: — immediates here, so without handles —, each readable."
+	| session ref object descriptor fields |
+	session := ToolSession on: connection.
+	ref := (self evaluate: '3/4' in: session) at: 'object'.
+	object := (self ask: session op: 'inspect.object' ref: ref) at: 'result'.
+	self assert: #('className' 'descriptor' 'hash' 'identityHash' 'isValue' 'kind' 'printString' 'ref' 'retired') equals: (self keysOf: object).
+	self assert: { ref. 'Fraction'. 'value'. true. false. (3/4) printString }
+		equals: { object at: 'ref'. object at: 'className'. object at: 'kind'. object at: 'isValue'. object at: 'retired'. object at: 'printString' }.
+	self assert: (3/4) hash equals: (object at: 'hash').
+	self assert: (object at: 'hash') equals: (object at: 'identityHash').
+	descriptor := object at: 'descriptor'.
+	self assert: { 1. #('numerator' 'denominator'). #('numerator' 'denominator'). 'numeric' }
+		equals: { descriptor at: 'version'. descriptor at: 'fields'. descriptor at: 'equalityKey'. descriptor at: 'domain' }.
+	fields := (self ask: session op: 'inspect.fields' ref: ref) at: 'result'.
+	self assert: #('numerator' 'denominator') equals: (fields collect: [ :each | each at: 'name' ]).
+	self assert: #('3' '4') equals: (fields collect: [ :each | each at: 'printString' ]).
+	self assert: (fields allSatisfy: [ :each |
+		(each at: 'readable') and: [ (each at: 'className') = 'SmallInteger' and: [ (each includesKey: 'ref') not ] ] ])
+]
+
+{ #category : #tests }
+ToolSessionTest >> testInspectsAnIdentityObjectAndNavigatesItsFields [
+	"inspect.object of an identity object (ADR-021 D.3; section 2.2, 28.1): kind identity, not a value, its definitive identity hash, its semantic hash, no descriptor; inspect.fields answers its named instance variables in slot order through instVarAt:, the field with state with a handle of its own — the collection's internal Array —, which inspect.object then describes: the navigation through handles."
+	| session ref object fields array element |
+	session := ToolSession on: connection.
+	ref := (self evaluate: 'OrderedCollection new add: 3; add: 4; yourself' in: session) at: 'object'.
+	object := (self ask: session op: 'inspect.object' ref: ref) at: 'result'.
+	self assert: #('className' 'hash' 'identityHash' 'isValue' 'kind' 'printString' 'ref' 'retired') equals: (self keysOf: object).
+	self assert: { 'OrderedCollection'. 'identity'. false. false. 'an OrderedCollection(3 4)' }
+		equals: { object at: 'className'. object at: 'kind'. object at: 'isValue'. object at: 'retired'. object at: 'printString' }.
+	self assert: session inspectedObjects last identityHash equals: (object at: 'identityHash').
+	self assert: (object at: 'hash') isInteger.
+	fields := (self ask: session op: 'inspect.fields' ref: ref) at: 'result'.
+	self assert: #('array' 'firstIndex' 'lastIndex') equals: (fields collect: [ :each | each at: 'name' ]).
+	array := fields first.
+	self assert: { 'Array'. true } equals: { array at: 'className'. array at: 'readable' }.
+	self assert: (array at: 'ref') isInteger.
+	self deny: ((fields at: 2) includesKey: 'ref').
+	self assert: 'SmallInteger' equals: ((fields at: 2) at: 'className').
+	element := (self ask: session op: 'inspect.object' ref: (array at: 'ref')) at: 'result'.
+	self assert: { 'Array'. 'identity'. array at: 'ref' } equals: { element at: 'className'. element at: 'kind'. element at: 'ref' }.
+	self assert: (session inspectedObjects detect: [ :each | each class == Array ]) printString equals: (element at: 'printString').
+	self assert: ((element at: 'printString') includesSubstring: '3 4')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testKindsOfInspectedObjects [
+	"inspect.object's kind (ADR-021 D.3): a class and a metaclass are class; a Future, a SharedRegion and an ActorReference are protocol objects (the protocol classes of ADR-011 C.5), whose state is their protocol's, so they list no named instance variables; a String is a value and an Array an identity object."
+	| session kinds future |
+	session := ToolSession on: connection.
+	kinds := #('Fraction' 'Fraction class' '[ 3 ] future' 'SharedRegion create' 'Transcript service' '''text''' 'Array new: 2') collect: [ :source |
+		| ref |
+		ref := (self evaluate: source in: session) at: 'object'.
+		((self ask: session op: 'inspect.object' ref: ref) at: 'result') at: 'kind' ].
+	self assert: #('class' 'class' 'protocol' 'protocol' 'protocol' 'value' 'identity') equals: kinds.
+	future := (self evaluate: '[ 4 ] future' in: session) at: 'object'.
+	self assert: #() equals: ((self ask: session op: 'inspect.fields' ref: future) at: 'result')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testObservesTheIdOnRequestOnlyAndRefusesAValues [
+	"inspect.id (ADR-021 D.3; section 2.1, 2.5): the numeric object ID is answered on request only — inspect.object never carries it — as IdentityObject >> objectId answers it, the same on a second request; a value has none, and its request is refused before any reservation: refused, reason MessageNotUnderstood, the property objectId."
+	| session collection value object first second refusal |
+	session := ToolSession on: connection.
+	collection := (self evaluate: 'OrderedCollection new' in: session) at: 'object'.
+	value := (self evaluate: '3/4' in: session) at: 'object'.
+	object := (self ask: session op: 'inspect.object' ref: collection) at: 'result'.
+	self deny: (object includesKey: 'id').
+	self deny: (object includesKey: 'objectId').
+	first := (self ask: session op: 'inspect.id' ref: collection) at: 'result'.
+	second := (self ask: session op: 'inspect.id' ref: collection) at: 'result'.
+	self assert: #('id') equals: (self keysOf: first).
+	self assert: (first at: 'id') isInteger.
+	self assert: (first at: 'id') equals: (second at: 'id').
+	self assert: (session inspectedObjects detect: [ :each | each class == OrderedCollection ]) objectId equals: (first at: 'id').
+	refusal := (self ask: session op: 'inspect.id' ref: value) at: 'error'.
+	self assert: { 'refused'. 'MessageNotUnderstood'. #('objectId') }
+		equals: { refusal at: 'tag'. refusal at: 'reason'. refusal at: 'properties' }.
+	self assert: ((refusal at: 'text') includesSubstring: 'value')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testReleasesAHandleWhichAnswersNotFoundAfterwards [
+	"inspect.release (ADR-021 D.3): true, and the object is no longer kept — every operation on its ref answers notFound afterwards, as for a ref this session never handed out —; the released handle is never handed out again, the next object getting a new one; a missing or mistyped ref is a badRequest."
+	| session ref |
+	session := ToolSession on: connection.
+	ref := (self evaluate: 'OrderedCollection new' in: session) at: 'object'.
+	self assert: true equals: ((self ask: session op: 'inspect.release' ref: ref) at: 'result').
+	self deny: (session inspectedHandles includes: ref).
+	#('inspect.object' 'inspect.fields' 'inspect.id' 'inspect.release' 'diag.owner') do: [ :op |
+		self assert: 'notFound' equals: (((self ask: session op: op ref: ref) at: 'error') at: 'tag').
+		self assert: 'notFound' equals: (((self ask: session op: op ref: 999) at: 'error') at: 'tag') ].
+	self assert: ref + 1 equals: ((self evaluate: 'OrderedCollection new' in: session) at: 'object').
+	self assert: 'badRequest' equals: (((self replyTo: '{"id": 1, "op": "inspect.object", "args": {}}') at: 'error') at: 'tag').
+	self assert: 'badRequest' equals: (((self replyTo: '{"id": 2, "op": "inspect.fields", "args": {"ref": "1"}}') at: 'error') at: 'tag')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testBoundsTheInspectedObjectsAndNeverReusesAHandle [
+	"The inspected objects are bounded (ADR-021 D.3; inspectedObjectsLimit, 64): beyond the bound the least recently handed out is released — its ref answers notFound —; an object handed out again keeps its handle and becomes the most recently handed out, so it outlives those handed out after it; handles count up and are never handed out again; an immediate, nil, true and false get none."
+	| session objects handles later |
+	session := ToolSession on: connection.
+	objects := (1 to: ToolSession inspectedObjectsLimit) asArray collect: [ :i | Array new: i ].
+	handles := objects collect: [ :each | session handleFor: each ].
+	self assert: (1 to: ToolSession inspectedObjectsLimit) asArray equals: handles.
+	self assert: handles first equals: (session handleFor: objects first).
+	self assert: objects first == session inspectedObjects last.
+	later := session handleFor: OrderedCollection new.
+	self assert: ToolSession inspectedObjectsLimit + 1 equals: later.
+	self assert: ToolSession inspectedObjectsLimit equals: session inspectedObjects size.
+	self deny: (session inspectedHandles includes: (handles at: 2)).
+	self assert: (session inspectedHandles includes: handles first).
+	self assert: 'notFound' equals: (((self ask: session op: 'inspect.object' ref: (handles at: 2)) at: 'error') at: 'tag').
+	self assert: 'Array' equals: (((self ask: session op: 'inspect.object' ref: handles first) at: 'result') at: 'className').
+	self assert: { nil. nil. nil. nil } equals: { session handleFor: 42. session handleFor: $x. session handleFor: nil. session handleFor: true }
+]
+
+{ #category : #tests }
+ToolSessionTest >> testAnotherPrincipalsObjectIsNotReadable [
+	"Section 28.2, 4.2, 34.1 (ADR-021 D.3): every read of the inspector runs under the session task's own authority, so an object it may not read — the retained alias of a unit an actor took (foreignAliasKeptBy:) — answers notReadable { reason OwnershipError, className } for inspect.object, inspect.fields and inspect.id, and none of its contents reaches a reply; a holder the session may read lists it as a field, readable false with printString null, and gives it a handle; diag.owner, a diagnostic that reads no contents, names the owning actor by its reference hash."
+	| controls root var session var holder var fields var held var owner |
+	controls := Array new: 1.
+	root := self foreignAliasKeptBy: controls.
+	[ session := ToolSession on: connection.
+	holder := session handleFor: (ToolSessionInspectFixture holding: root).
+	fields := (self ask: session op: 'inspect.fields' ref: holder) at: 'result'.
+	self assert: #('held' 'count') equals: (fields collect: [ :each | each at: 'name' ]).
+	held := fields first.
+	self assert: { 'Array'. false. nil } equals: { held at: 'className'. held at: 'readable'. held at: 'printString' }.
+	self assert: (held at: 'ref') isInteger.
+	#('inspect.object' 'inspect.fields' 'inspect.id') do: [ :op |
+		| refusal |
+		refusal := (self ask: session op: op ref: (held at: 'ref')) at: 'error'.
+		self assert: { 'notReadable'. 'OwnershipError'. 'Array' }
+			equals: { refusal at: 'tag'. refusal at: 'reason'. refusal at: 'className' }.
+		self assert: ((refusal at: 'text') includesSubstring: 'not readable from this session') ].
+	owner := (self ask: session op: 'diag.owner' ref: (held at: 'ref')) at: 'result'.
+	self assert: { 'actor'. nil. (controls at: 1) reference identityHash. false }
+		equals: { owner at: 'domain'. owner at: 'pid'. owner at: 'actor'. owner at: 'referenceFree' }.
+	self deny: (connection sent anySatisfy: [ :text | text includesSubstring: 'toolInspectSecret' ]) ]
+		ensure: [ (controls at: 1) close ]
+]
+
+{ #category : #tests }
+ToolSessionTest >> testALentObjectIsNotReadableWhileItsBorrowLasts [
+	"Section 4.15, 28.2 (ADR-021 D.3): an object of the session's own task that a scope's child borrows exclusively is not readable from the session while the borrow lasts — notReadable with the reason AccessSuspended, a live grant suspending the access —; diag.owner still names the task's own process as the owner; once the scope has joined, the object is readable again."
+	| session region box footprint ref flag var during var owner after |
+	session := ToolSession on: connection.
+	region := OwnedRegion create.
+	box := region allocateDuring: [ Array with: #toolLent with: 9 ].
+	footprint := region registerSubregionContaining: { box }.
+	ref := session handleFor: box.
+	flag := SharedStorage size: 2 initial: 0.
+	TaskScope run: [ :scope |
+		scope
+			fork: [
+				Processor activeProcess name: 'toolInspectBorrower'.
+				flag at: 2 put: 1.
+				[ (flag at: 1) = 0 ] whileTrue: [ Processor yield ] ]
+			under: (BorrowRequest exclusive: footprint).
+		self waitUntil: [ (flag at: 2) = 1 ].
+		during := (self ask: session op: 'inspect.object' ref: ref) at: 'error'.
+		owner := (self ask: session op: 'diag.owner' ref: ref) at: 'result'.
+		flag at: 1 put: 1.
+		scope join ].
+	self assert: { 'notReadable'. 'AccessSuspended'. 'Array' }
+		equals: { during at: 'tag'. during at: 'reason'. during at: 'className' }.
+	self assert: { 'process'. (RuntimeDiagnostics ownerOf: box) at: 2 } equals: { owner at: 'domain'. owner at: 'pid' }.
+	after := (self ask: session op: 'inspect.object' ref: ref) at: 'result'.
+	self assert: { 'Array'. 'identity' } equals: { after at: 'className'. after at: 'kind' }.
+	self assert: ((after at: 'printString') includesSubstring: '#toolLent')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testASharedRegionsObjectIsReadable [
+	"Section 4.14.5 (ADR-021 D.3): an object of a shared region is readable by every execution holding a reference to it, the session's task among them — here a collection allocated into a SharedRegion another process created —: inspect.object and inspect.fields describe it, every field readable, and diag.owner names the domain shared, without a pid or an actor."
+	| session ref object fields owner |
+	session := ToolSession on: connection.
+	ref := (self evaluate: '[ | shared | shared := SharedRegion create. shared allocateDuring: [ OrderedCollection new add: 1; add: 2; yourself ] ] future value' in: session) at: 'object'.
+	object := (self ask: session op: 'inspect.object' ref: ref) at: 'result'.
+	self assert: { 'OrderedCollection'. 'identity'. 'an OrderedCollection(1 2)' }
+		equals: { object at: 'className'. object at: 'kind'. object at: 'printString' }.
+	fields := (self ask: session op: 'inspect.fields' ref: ref) at: 'result'.
+	self assert: 3 equals: fields size.
+	self assert: (fields allSatisfy: [ :each | each at: 'readable' ]).
+	owner := (self ask: session op: 'diag.owner' ref: ref) at: 'result'.
+	self assert: { 'shared'. nil. nil } equals: { owner at: 'domain'. owner at: 'pid'. owner at: 'actor' }
+]
+
+{ #category : #tests }
+ToolSessionTest >> testMarksTheInstancesOfARetiredClass [
+	"inspect.object's retired (ADR-021 C.5, D.3; section 28.6.6): a value class declared at run time (ValueClass named:fields:) and bound to its name, then a second version declared under that name and bound in its place, so the first is retired — its name is bound to another class now. An instance of the first answers retired true, one of the second false, each with its own descriptor: the fields of its version, and nominal domains that differ (section 1.7.2: every declaration receives a fresh nominal domain), which the version does not tell apart. The name is removed again."
+	| name var first var second var session var old var new |
+	name := ('ToolSessionRetired' , (Array new: 1) identityHash printString , 'x') asSymbol.
+	[ first := ValueClass named: name fields: #(#a).
+	Smalltalk at: name put: first.
+	second := ValueClass named: name fields: #(#a #b).
+	Smalltalk at: name put: second.
+	session := ToolSession on: connection.
+	old := (self ask: session op: 'inspect.object' ref: (session handleFor: (first fromFields: #(1)))) at: 'result'.
+	new := (self ask: session op: 'inspect.object' ref: (session handleFor: (second fromFields: #(1 2)))) at: 'result'.
+	self assert: (old at: 'retired').
+	self deny: (new at: 'retired').
+	self assert: { name asString. name asString } equals: { old at: 'className'. new at: 'className' }.
+	self assert: #('a') equals: ((old at: 'descriptor') at: 'fields').
+	self assert: #('a' 'b') equals: ((new at: 'descriptor') at: 'fields').
+	self assert: ((old at: 'descriptor') at: 'domain') isInteger.
+	self deny: ((old at: 'descriptor') at: 'domain') = ((new at: 'descriptor') at: 'domain') ]
+		ensure: [ (Smalltalk includesKey: name) ifTrue: [ Smalltalk primRemoveKey: name ] ]
+]
+
+{ #category : #tests }
+ToolSessionTest >> testDiagnosesTheOwnerOfAnInspectedObject [
+	"diag.owner (ADR-021 D.3; section 31): a diagnostic beside the lifecycle answers of inspect.* — RuntimeDiagnostics ownerOf:'s record as { domain, pid, actor, referenceFree }, read generically: an object the session's task allocated is owned by its process (this test's, which runs the session here), a completed value has no owner and is reference-free, a class is runtime metadata; never a worker, a tag or an address."
+	| session own value class ownRecord valueRecord classRecord |
+	session := ToolSession on: connection.
+	own := (self evaluate: 'OrderedCollection new' in: session) at: 'object'.
+	value := (self evaluate: '3/4' in: session) at: 'object'.
+	class := (self evaluate: 'Fraction' in: session) at: 'object'.
+	ownRecord := (self ask: session op: 'diag.owner' ref: own) at: 'result'.
+	valueRecord := (self ask: session op: 'diag.owner' ref: value) at: 'result'.
+	classRecord := (self ask: session op: 'diag.owner' ref: class) at: 'result'.
+	self assert: #('actor' 'domain' 'pid' 'referenceFree') equals: (self keysOf: ownRecord).
+	self assert: { 'process'. (RuntimeDiagnostics ownerOf: (Array new: 1)) at: 2. nil. false }
+		equals: { ownRecord at: 'domain'. ownRecord at: 'pid'. ownRecord at: 'actor'. ownRecord at: 'referenceFree' }.
+	self assert: { 'value'. nil. nil. true }
+		equals: { valueRecord at: 'domain'. valueRecord at: 'pid'. valueRecord at: 'actor'. valueRecord at: 'referenceFree' }.
+	self assert: 'runtime' equals: (classRecord at: 'domain')
 ]
