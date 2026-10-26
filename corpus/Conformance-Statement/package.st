@@ -9,8 +9,9 @@ declared #described is exported through its class's projection and the would-be 
 never sent (R-21.1-05, with StatementDescribedReport and StatementDescribedFailure), no run-time
 image save protocol exists (R-21.1-06), parcels are absent (R-21.1-07) and the tools' inspect.*
 and server.cancelConnection reach no other process's context (R-21.1-08, over a ToolSession on a
-RecordingConnection). The refusals of the command line — no --level0, --replay or --record
+RecordingConnection: another principal's object, the retained alias of a unit a keeper actor of
+ToolSessionInspectFixture took, answers notReadable with OwnershipError). The refusals of the command line — no --level0, --replay or --record
 option, manytalk pack refused, a build that cannot save a non-quiescent image — are cargo tests
 of crates/manytalk/tests (statement.rs, cli.rs), named in the rows' notes. Every test runs under
 both executors and in the stage-6 gate's soak (Conformance- selects the package)."
-Package { #name : #'Conformance-Statement', #requires : [ #SUnit, #System, #'Kernel-Exceptions', #'Kernel-Shared', #'Kernel-Concurrency', #'Web-Tools', #'Web-Assets' ] }
+Package { #name : #'Conformance-Statement', #requires : [ #SUnit, #System, #'Kernel-Exceptions', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Actors', #'Kernel-Transfer', #'Web-Tools', #'Web-Assets' ] }

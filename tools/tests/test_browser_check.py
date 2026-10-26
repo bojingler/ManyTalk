@@ -1,9 +1,12 @@
 """Tests for the pure parts of tools/browser_check.py: the family leg (ADR-020 N.2; slice WS-E7.1,
-the window since M6's round 3) — the doit it evaluates, the predicate it polls with, the assessment
-of one processes view under a window of 0 and under the default window, and the synthetic tree it
-renders —, and the edit leg's method half (ADR-021 D.1, D.4, D.9; slice WS-E8.1) — the refresh
-logic of the browser on synthetic code.changed events, the marker it shows for a compile error, the
-sources it saves. The browser itself is not started here. Runs from the repository root as
+the window since M6's round 3) — the doit it evaluates with its forced order (slice WS-E8.3), the
+predicate it polls with and the reason it gives, the assessment of one processes view under a
+window of 0 and under the default window, and the synthetic tree it renders —, the edit leg's
+method half (ADR-021 D.1, D.4, D.9; slice WS-E8.1) — the refresh logic of the browser on synthetic
+code.changed events, the marker it shows for a compile error, the sources it saves —, and the
+inspect leg (ADR-021 D.3, D.9; slice WS-E8.3) — the page's wording it mirrors (checked against
+web/mt-inspector.js), the doits it evaluates, its assessments of Inspector views and the synthetic
+answers it renders. The browser itself is not started here. Runs from the repository root as
 ``python3 -m unittest tools/tests/test_browser_check.py`` and under
 ``python3 -B -m unittest discover -s tools/tests`` (scripts/check.sh)."""
 
@@ -312,6 +315,158 @@ class SyntheticFamilyTest(unittest.TestCase):
         for record in members:
             tally[record["member"]] = tally.get(record["member"], 0) + 1
         self.assertEqual(answer["byMember"], tally)
+
+
+INSPECTOR_JS = (Path(__file__).resolve().parents[2] / "web" / "mt-inspector.js").read_text(encoding="utf-8")
+
+
+class InspectorMirrorTest(unittest.TestCase):
+    """The page's wording the --inspect leg compares with (mt-inspector.js's kindLabel,
+    describeDescriptor and ownerSentence, mirrored by browser_check; ADR-021 D.3, slice WS-E8.3)."""
+
+    def test_kinds_are_named_as_the_page_names_them(self):
+        self.assertEqual([bc.inspector_kind_label(kind) for kind in ("identity", "value", "class", "protocol")],
+                         ["identity object", "value", "class", "protocol object"])
+        self.assertEqual(bc.inspector_kind_label("later"), "later")
+        self.assertEqual(bc.inspector_kind_label(None), "")
+        for label in bc.INSPECTOR_KIND_LABELS.values():
+            self.assertIn(f"'{label}'", INSPECTOR_JS)
+
+    def test_a_descriptor_is_one_line_with_its_domain(self):
+        self.assertEqual(bc.inspector_descriptor_text({"version": 1, "fields": ["numerator", "denominator"],
+                                                       "equalityKey": ["numerator", "denominator"], "domain": "numeric"}),
+                         "version 1 · fields numerator, denominator · equality key numerator, denominator · numeric domain")
+        self.assertEqual(bc.inspector_descriptor_text({"version": 2, "fields": [], "equalityKey": [], "domain": 41}),
+                         "version 2 · fields none · equality key none · nominal domain 41")
+        self.assertEqual(bc.inspector_descriptor_text(None), "")
+
+    def test_the_owner_sentences_follow_the_domain(self):
+        self.assertEqual(bc.inspector_owner_sentence({"domain": "process", "pid": 12, "actor": None, "referenceFree": False}),
+                         "Owned by process 12.")
+        self.assertEqual(bc.inspector_owner_sentence({"domain": "actor", "pid": None, "actor": 99, "referenceFree": False}),
+                         "Owned by the actor whose reference hash is 99 (the referenceHash of the Processes view's Actors).")
+        self.assertEqual(bc.inspector_owner_sentence({"domain": "value", "pid": None, "actor": None, "referenceFree": True}),
+                         "A value: no owner (§4.3). Reference-free.")
+        self.assertEqual(bc.inspector_owner_sentence({"domain": "later"}), "Owned by the domain later.")
+        self.assertEqual(bc.inspector_owner_sentence(None), "")
+        for domain in ("shared", "image", "value", "runtime", "readOnly", "escrow", "discarded", "retired"):
+            with self.subTest(domain=domain):
+                sentence = bc.inspector_owner_sentence({"domain": domain})
+                self.assertIn(sentence.replace("'", "\\'"), INSPECTOR_JS, "the page says the same")
+
+
+class InspectDoitTest(unittest.TestCase):
+    def test_the_foreign_holder_holds_an_actors_alias(self):
+        doit = bc.foreign_holder_doit("7")
+        self.assertIn("Actor spawn: ToolSessionInspectFixture with: (ActorSpec named: 'inspect keeper 7')", doit)
+        self.assertIn("envelope := TransferResult build: [ Array with: #secret7 with: 42 ].", doit)
+        self.assertLess(doit.index("root := envelope root."), doit.index("keeper send: #keep: with: envelope."))
+        self.assertIn("(keeper request: #yourself) value.", doit)
+        self.assertTrue(doit.endswith("ToolSessionInspectFixture holding: root"))
+        self.assertEqual(doit.count("["), doit.count("]"))
+
+    def test_the_shared_object_lives_in_a_region_another_process_created(self):
+        doit = bc.shared_object_doit("7")
+        self.assertTrue(doit.startswith("[ | shared | shared := SharedRegion create."))
+        self.assertIn("shared allocateDuring: [ OrderedCollection new add: #shared7; add: 2; yourself ]", doit)
+        self.assertTrue(doit.endswith("] future value"))
+        self.assertEqual(doit.count("["), doit.count("]"))
+
+
+def value_view() -> dict:
+    """An Inspector view as browser_check.inspect_view answers it for 3/4."""
+    descriptor = {"version": 1, "fields": ["numerator", "denominator"], "equalityKey": ["numerator", "denominator"],
+                  "domain": "numeric"}
+    owner = {"domain": "value", "pid": None, "actor": None, "referenceFree": True}
+    return {
+        "state": "shown", "selectedView": "inspector", "kindBadge": "value",
+        "object": {"ref": 1, "className": "Fraction", "printString": "(3/4)", "kind": "value", "identityHash": 5,
+                   "hash": 5, "isValue": True, "retired": False, "descriptor": descriptor},
+        "summary": {"descriptor": bc.inspector_descriptor_text(descriptor)},
+        "fieldRows": [{"name": "numerator", "readable": "true", "ref": "", "cells": ["numerator", "SmallInteger", "3", ""], "button": False},
+                      {"name": "denominator", "readable": "true", "ref": "", "cells": ["denominator", "SmallInteger", "4", ""], "button": False}],
+        "owner": owner, "ownerText": bc.inspector_owner_sentence(owner),
+        "badges": ["lifecycle", "lifecycle", "diagnostics"],
+        "idLine": "Object ID: not observed — Observe ID asks for it, and observing an ID reserves it for good (§2.5).",
+    }
+
+
+def identity_view() -> dict:
+    """An Inspector view for the OrderedCollection of 3 and 4."""
+    owner = {"domain": "process", "pid": 9, "actor": None, "referenceFree": False}
+    return {
+        "state": "shown", "kindBadge": "identity object",
+        "object": {"ref": 2, "className": "OrderedCollection", "printString": "an OrderedCollection(3 4)",
+                   "kind": "identity", "identityHash": 6, "hash": 7, "isValue": False, "retired": False},
+        "fieldRows": [{"name": "array", "readable": "true", "ref": "3", "cells": ["array", "Array", "#(nil nil 3 4)", "Inspect"], "button": True},
+                      {"name": "firstIndex", "readable": "true", "ref": "", "cells": ["firstIndex", "SmallInteger", "3", ""], "button": False},
+                      {"name": "lastIndex", "readable": "true", "ref": "", "cells": ["lastIndex", "SmallInteger", "4", ""], "button": False}],
+        "owner": owner, "ownerText": bc.inspector_owner_sentence(owner),
+        "idLine": "Object ID: not observed — Observe ID asks for it, and observing an ID reserves it for good (§2.5).",
+    }
+
+
+def not_readable_view() -> dict:
+    """An Inspector view of another principal's object."""
+    owner = {"domain": "actor", "pid": None, "actor": 99, "referenceFree": False}
+    return {
+        "state": "notReadable",
+        "refusal": {"tag": "notReadable", "reason": "OwnershipError", "className": "Array", "text": "not readable from this session: …"},
+        "lead": "An Array, not readable from this session (OwnershipError): …",
+        "summary": {}, "fieldRows": [], "buttons": {"Back": True, "Refresh": True, "Observe ID": False, "Release": True},
+        "owner": owner, "ownerText": bc.inspector_owner_sentence(owner),
+    }
+
+
+class InspectAssessmentTest(unittest.TestCase):
+    """The --inspect leg's assessments over Inspector views (ADR-021 D.3, D.9)."""
+
+    def test_the_expected_views_pass(self):
+        for assess, shown in ((bc.assess_value_view, value_view()), (bc.assess_identity_view, identity_view()),
+                              (bc.assess_not_readable_view, not_readable_view())):
+            with self.subTest(assess=assess.__name__):
+                ok, checks = assess(shown)
+                self.assertTrue(ok, checks)
+
+    def test_each_departure_fails_its_own_check(self):
+        cases = [
+            (bc.assess_value_view, value_view, "kind", lambda v: v.update(kindBadge="identity object")),
+            (bc.assess_value_view, value_view, "hash", lambda v: v["object"].update(hash=6)),
+            (bc.assess_value_view, value_view, "descriptor", lambda v: v["summary"].update(descriptor="version 1")),
+            (bc.assess_value_view, value_view, "fields", lambda v: v["fieldRows"][0].update(button=True)),
+            (bc.assess_value_view, value_view, "owner", lambda v: v.update(ownerText="Owned by process 1.")),
+            (bc.assess_value_view, value_view, "no_id_unasked", lambda v: v.update(idLine="Object ID: 12")),
+            (bc.assess_identity_view, identity_view, "class", lambda v: v["object"].update(descriptor={})),
+            (bc.assess_identity_view, identity_view, "fields", lambda v: v["fieldRows"][0].update(button=False)),
+            (bc.assess_identity_view, identity_view, "owner", lambda v: v["owner"].update(domain="actor")),
+            (bc.assess_not_readable_view, not_readable_view, "refusal", lambda v: v["refusal"].update(reason="AccessSuspended")),
+            (bc.assess_not_readable_view, not_readable_view, "nothing_shown", lambda v: v.update(summary={"className": "Array"})),
+            (bc.assess_not_readable_view, not_readable_view, "nothing_shown", lambda v: v["buttons"].update({"Observe ID": True})),
+            (bc.assess_not_readable_view, not_readable_view, "lead", lambda v: v.update(lead="An Array")),
+        ]
+        for assess, make, check, spoil in cases:
+            with self.subTest(assess=assess.__name__, check=check):
+                shown = make()
+                spoil(shown)
+                ok, checks = assess(shown)
+                self.assertFalse(ok)
+                self.assertFalse(checks[check])
+
+
+class SyntheticInspectTest(unittest.TestCase):
+    def test_the_synthetic_answers_are_consistent(self):
+        answers = bc.SYNTHETIC_INSPECT
+        obj = answers["inspect.object"]
+        self.assertEqual(obj["kind"], "value")
+        self.assertTrue(obj["isValue"] and obj["retired"])
+        self.assertIsInstance(obj["descriptor"]["domain"], int, "a nominal domain, by its number")
+        self.assertEqual(obj["descriptor"]["fields"], [field["name"] for field in answers["inspect.fields"]])
+        unreadable = [field for field in answers["inspect.fields"] if not field["readable"]]
+        self.assertEqual([field["ref"] for field in unreadable], [9302])
+        self.assertTrue(all(field["printString"] is None for field in unreadable))
+        self.assertEqual(set(answers["diag.owner"]) - {"field5"}, {"domain", "pid", "actor", "referenceFree"})
+        self.assertEqual(bc.SYNTHETIC_NOT_READABLE["tag"], "notReadable")
+        self.assertIn("not readable from this session", bc.SYNTHETIC_NOT_READABLE["text"])
 
 
 if __name__ == "__main__":

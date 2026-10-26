@@ -9,6 +9,7 @@ DevTools protocol, with the Python standard library only.
     python3 tools/browser_check.py --regions 'http://127.0.0.1:8788/?token=...' build/regions.png
     python3 tools/browser_check.py --attempts 'http://127.0.0.1:8788/?token=...' build/attempts.png
     python3 tools/browser_check.py --edit 'http://127.0.0.1:8788/?token=...' build/edit.png
+    python3 tools/browser_check.py --inspect 'http://127.0.0.1:8788/?token=...' build/inspect.png
 
 Single tab (the default): loads the page, waits for the status element to report "connected",
 records which main-menu item is selected (the Browser opens first), switches to the Workspace
@@ -165,6 +166,32 @@ shows its file in a read-only pane with a Copy button, and of the package every 
 `edit.ok` summarises the method half; `edit.complete` is false and names what is slice E8.2's: the
 class-header part of D.9's leg (the classifier's refusal, the new version, the two descriptor
 versions in inspect.object). The method is removed again: a throw-away server all the same.
+
+Inspect (--inspect; ADR-021 D.3, D.9, the inspector — slice WS-E8.3): one tab. The Inspector is
+the sixth menu item and shows nothing before the first Inspect it. (1) A value: the workspace holds
+`3/4` and a real click on Inspect it opens it in the Inspector view — kind value with its badge,
+class Fraction, a value, not retired, its hash equal to its identity hash, its descriptor (fields
+numerator and denominator, the numeric domain) on the page's one line (inspector_descriptor_text
+mirrors mt-inspector.js), its two fields readable and without handles, the owner section under the
+badge diagnostics saying a value has no owner (inspector_owner_sentence), no object ID shown —; a
+real click on Observe ID shows the refusal: a value has no object ID. (2) An identity object
+through Ctrl-I: an OrderedCollection of 3 and 4 — kind identity, no descriptor, its three fields in
+slot order, the internal Array with a handle and an Inspect button —; Inspect on that field opens
+the Array (the trail), Back returns, and Observe ID shows the numeric ID, the same that inspect.id
+answers when asked again. (3) A shared region's object — a collection a future allocated into a
+SharedRegion it created —: readable, every field readable, the owner the shared domain. (4) Another
+principal's object (foreign_holder_doit): a holder, readable, whose field `held` is the retained
+alias of the root of a unit a keeper actor took — listed as not readable from this session, with a
+handle —; Inspect on it shows the object not readable (OwnershipError, class Array), nothing of its
+state, Observe ID off, and the owner an actor (a diagnostic, which reads no contents);
+inspect.object, inspect.fields and inspect.id through the page's client answer notReadable with
+OwnershipError, and none of the unit's contents reaches the page (<name>-foreign.png). (5) Back to
+the holder and Release: the view says released, and inspect.object on its handle answers notFound.
+(6) Rendering: synthetic answers through the component's own inspect(), the page's client stubbed
+for the inspector's operations (SYNTHETIC_INSPECT: a retired value with a nominal domain, a field
+the page does not know by name in the object and in the owner, a field not readable, Observe ID),
+then a field not readable (SYNTHETIC_NOT_READABLE, AccessSuspended), and Back. `inspect.ok`
+summarises; a console problem fails it. The keeper actor lives on: a throw-away server.
 
 Chrome is expected at CHROME; the DevTools port is PORT (MT_DEVTOOLS_PORT, default 9333): the
 check refuses to start while something listens there already — another check's browser —, so that
@@ -474,7 +501,7 @@ def open_tab(page_url):
     cdp.call("Runtime.enable"); cdp.call("Log.enable"); cdp.call("Page.enable")
     return cdp
 
-ELEMENTS = ["mt-transcript", "mt-workspace", "mt-browser", "mt-processes", "mt-regions"]
+ELEMENTS = ["mt-transcript", "mt-workspace", "mt-browser", "mt-processes", "mt-regions", "mt-inspector"]
 
 def wait_connected(cdp, seconds=15):
     """Polls the page's status element until it reports connected, then waits until every tool
@@ -2188,6 +2215,431 @@ def edit(page_url, shot_path):
         pass
     return summary
 
+# --inspect (ADR-021 D.3, D.9; slice WS-E8.3: the inspector) ------------------------------------
+
+INSPECT_VALUE = "3/4"
+INSPECT_IDENTITY = "OrderedCollection new add: 3; add: 4; yourself"
+INSPECTOR_KIND_LABELS = {"identity": "identity object", "value": "value", "class": "class", "protocol": "protocol object"}
+
+def shared_object_doit(suffix):
+    """An object of a shared region another process created (§4.14.5): a future creates a
+    SharedRegion and allocates a collection into it, which every holder of a reference may read —
+    the connection's task among them."""
+    return ("[ | shared | shared := SharedRegion create. "
+            f"shared allocateDuring: [ OrderedCollection new add: #shared{suffix}; add: 2; yourself ] ] future value")
+
+def foreign_holder_doit(suffix):
+    """A holder (ToolSessionInspectFixture, default printString) of another principal's object: the
+    retained alias of the root of a unit a keeper actor took — the fixture as the actor's behaviour,
+    whose keep: turn holds the root (ADR-017 B.4; §4.2, §34.1; PrimitiveBarrierTest's construction).
+    A process holds no reference to another process's owned storage outside a borrow (§7), so an
+    actor's storage stands for another principal's. The keeper lives for the server's lifetime: a
+    throw-away server."""
+    return ("| keeper envelope root | "
+            f"keeper := (Actor spawn: ToolSessionInspectFixture with: (ActorSpec named: 'inspect keeper {suffix}')) reference. "
+            f"envelope := TransferResult build: [ Array with: #secret{suffix} with: 42 ]. "
+            "root := envelope root. "
+            "keeper send: #keep: with: envelope. "
+            "(keeper request: #yourself) value. "
+            "ToolSessionInspectFixture holding: root")
+
+def inspector_kind_label(kind):
+    """The page's name for an inspect.object kind (mt-inspector.js's kindLabel)."""
+    return INSPECTOR_KIND_LABELS.get(kind, "" if kind is None else str(kind))
+
+def inspector_descriptor_text(descriptor):
+    """A value descriptor as the page's one line (mt-inspector.js's describeDescriptor)."""
+    if not isinstance(descriptor, dict):
+        return ""
+    names = lambda key: ", ".join(descriptor[key]) if isinstance(descriptor.get(key), list) and descriptor[key] else "none"
+    domain = descriptor.get("domain")
+    domain_text = f"nominal domain {domain}" if isinstance(domain, (int, float)) and not isinstance(domain, bool) else f"{domain} domain"
+    return (f"version {descriptor.get('version')} · fields {names('fields')} · equality key {names('equalityKey')}"
+            f" · {domain_text}")
+
+def inspector_owner_sentence(owner):
+    """diag.owner's record as the page's sentence (mt-inspector.js's ownerSentence)."""
+    if not isinstance(owner, dict):
+        return ""
+    domain = owner.get("domain")
+    if domain == "process":
+        sentence = "Owned by a process." if owner.get("pid") is None else f"Owned by process {owner['pid']}."
+    elif domain == "actor":
+        sentence = ("Owned by an actor." if owner.get("actor") is None else
+                    f"Owned by the actor whose reference hash is {owner['actor']} (the referenceHash of the Processes view's Actors).")
+    else:
+        sentence = {
+            "shared": "In a shared region of ordinary objects: every execution holding a reference may read and write it (§4.14.5).",
+            "image": "In region 0, the boot's shared storage: the globals, the class-side bindings and their facilities.",
+            "value": "A value: no owner (§4.3).",
+            "runtime": "Runtime-protected metadata: a class, a method or another object the runtime keeps.",
+            "readOnly": "A read-only identity object: a literal or a descriptor.",
+            "escrow": "A transfer unit in escrow, between its producer and its recipient.",
+            "discarded": "A discarded transfer unit.",
+            "retired": "Retired: its region went with its owner.",
+        }.get(domain, f"Owned by the domain {domain}.")
+    return f"{sentence} Reference-free." if owner.get("referenceFree") is True else sentence
+
+def inspect_view(cdp):
+    """The Inspector view as the component shows it."""
+    return json.loads(cdp.evaluate("""
+      (() => { const i = document.querySelector('mt-inspector');
+               const text = (selector) => (i.querySelector(selector) || {}).textContent ?? null;
+               const pairs = (selector) => Object.fromEntries([...i.querySelectorAll(selector + ' dd')].map((dd) => [dd.dataset.key, dd.textContent]));
+               return JSON.stringify({ state: i.state, ref: i.ref, object: i.object, fields: i.fields, owner: i.owner,
+                                       refusal: i.refusal, observed: i.observedId, trail: i.trail,
+                                       heading: text('.mt-inspector-heading'), lead: text('.mt-inspector-lead'),
+                                       kindBadge: text('.mt-inspector-kind'),
+                                       summary: pairs('.mt-inspector-summary'),
+                                       extraRows: [...i.querySelectorAll('.mt-inspector-summary dt.mt-table-extra')].map((dt) => dt.textContent),
+                                       idLine: text('.mt-inspector-id'),
+                                       fieldRows: [...i.querySelectorAll('.mt-inspector-fields tbody tr')].map((tr) => ({ name: tr.dataset.name, readable: tr.dataset.readable, ref: tr.dataset.ref, cells: [...tr.children].map((td) => td.textContent), button: !!tr.querySelector('button') })),
+                                       fieldsNote: text('.mt-inspector-fields-note'),
+                                       ownerText: text('.mt-inspector-owner-text'),
+                                       ownerList: pairs('.mt-inspector-owner-list'),
+                                       badges: [...i.querySelectorAll('.mt-inspector-section > .mt-processes-heading .mt-kind')].map((b) => b.dataset.kind),
+                                       status: text('.mt-processes-status'),
+                                       selectedView: (document.querySelector('.mt-menu [aria-selected="true"]') || {}).dataset?.view ?? null,
+                                       buttons: Object.fromEntries([...i.querySelectorAll('.mt-toolbar button')].map((b) => [b.textContent, !b.disabled])) }); })()
+    """))
+
+def inspector_settled(cdp, seconds=15.0, ref=None):
+    """Waits until the Inspector is shown and settled (neither empty nor loading) — on `ref` when
+    given —; answers its view."""
+    target = "true" if ref is None else f"document.querySelector('mt-inspector').ref === {int(ref)}"
+    wait_until(cdp, "document.querySelector('.mt-menu [aria-selected=\"true\"]').dataset.view === 'inspector' && "
+                    f"!['empty', 'loading'].includes(document.querySelector('mt-inspector').state) && {target}", seconds)
+    return inspect_view(cdp)
+
+def inspect_it(cdp, source, how="button"):
+    """Puts `source` into the workspace and presses Inspect it — a real click on the button, or
+    Ctrl-I as key events in the textarea —, then waits for the Inspector view to settle on the new
+    handle; answers (the workspace's status, the view)."""
+    show_workspace(cdp)
+    before = cdp.evaluate("document.querySelector('mt-inspector').ref")
+    cdp.evaluate("""
+      (() => { const ta = document.querySelector('mt-workspace textarea'); ta.value = %s; ta.focus();
+               ta.setSelectionRange(0, ta.value.length); return 'set'; })()
+    """ % json.dumps(source))
+    if how == "key":
+        for kind in ("keyDown", "keyUp"):
+            cdp.call("Input.dispatchKeyEvent", type=kind, modifiers=2, key="i", code="KeyI", windowsVirtualKeyCode=73)
+    else:
+        click_element(cdp, "[...document.querySelectorAll('mt-workspace button')].find((b) => b.textContent === 'Inspect it')")
+    wait_until(cdp, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", 30.0)
+    status = workspace_status(cdp)
+    if status["kind"] != "result" or "opened in the Inspector" not in status["result"]:
+        return status, inspect_view(cdp)
+    wait_until(cdp, f"document.querySelector('mt-inspector').ref !== {json.dumps(before)}", 10.0)
+    return status, inspector_settled(cdp)
+
+def inspector_button(label):
+    """The Inspector's tool-bar button labelled `label`, as a JavaScript expression."""
+    return f"[...document.querySelectorAll('mt-inspector .mt-toolbar button')].find((b) => b.textContent === {json.dumps(label)})"
+
+def field_row(view, name):
+    """The fields table's row named `name` in a view, or {}."""
+    return next((row for row in view.get("fieldRows", []) if row.get("name") == name), {})
+
+def assess_value_view(view):
+    """The value leg's checks over one Inspector view (3/4): shown in the Inspector view, kind value
+    with its badge, class Fraction, a value, not retired, its hash equal to its identity hash, its
+    descriptor (fields, numeric domain) rendered as describeDescriptor does, its two fields readable
+    and without handles, its owner the value domain as ownerSentence says, the sections' badges,
+    and no object ID unasked. Answers (ok, checks)."""
+    obj = view.get("object") or {}
+    descriptor = obj.get("descriptor") or {}
+    owner = view.get("owner") or {}
+    rows = view.get("fieldRows", [])
+    checks = {
+        "shown": view.get("state") == "shown" and view.get("selectedView") == "inspector",
+        "kind": obj.get("kind") == "value" and view.get("kindBadge") == inspector_kind_label("value"),
+        "class": obj.get("className") == "Fraction" and obj.get("isValue") is True and obj.get("retired") is False,
+        "hash": isinstance(obj.get("hash"), int) and obj.get("hash") == obj.get("identityHash"),
+        "descriptor": (descriptor.get("fields") == ["numerator", "denominator"] and descriptor.get("domain") == "numeric"
+                       and (view.get("summary") or {}).get("descriptor") == inspector_descriptor_text(descriptor)),
+        "fields": ([row.get("cells", [None] * 3)[2] for row in rows] == ["3", "4"]
+                   and [row.get("name") for row in rows] == ["numerator", "denominator"]
+                   and all(row.get("readable") == "true" and not row.get("button") for row in rows)),
+        "owner": owner.get("domain") == "value" and view.get("ownerText") == inspector_owner_sentence(owner),
+        "badges": view.get("badges") == ["lifecycle", "lifecycle", "diagnostics"],
+        "no_id_unasked": "not observed" in (view.get("idLine") or ""),
+    }
+    return all(checks.values()), checks
+
+def assess_identity_view(view):
+    """The identity leg's checks over one Inspector view (an OrderedCollection of 3 and 4): kind
+    identity, not a value, no descriptor, both hashes, its three fields in slot order with the
+    internal Array's handle and an Inspect button on it only, owned by a process (this connection's
+    task), no object ID unasked. Answers (ok, checks)."""
+    obj = view.get("object") or {}
+    owner = view.get("owner") or {}
+    array = field_row(view, "array")
+    checks = {
+        "shown": view.get("state") == "shown",
+        "kind": obj.get("kind") == "identity" and view.get("kindBadge") == inspector_kind_label("identity"),
+        "class": (obj.get("className") == "OrderedCollection" and obj.get("isValue") is False
+                  and "descriptor" not in obj and obj.get("printString") == "an OrderedCollection(3 4)"),
+        "hash": isinstance(obj.get("hash"), int) and isinstance(obj.get("identityHash"), int),
+        "fields": ([row.get("name") for row in view.get("fieldRows", [])] == ["array", "firstIndex", "lastIndex"]
+                   and array.get("button") is True and array.get("ref", "") != ""
+                   and not field_row(view, "firstIndex").get("button")),
+        "owner": owner.get("domain") == "process" and isinstance(owner.get("pid"), int)
+                 and view.get("ownerText") == inspector_owner_sentence(owner),
+        "no_id_unasked": "not observed" in (view.get("idLine") or ""),
+    }
+    return all(checks.values()), checks
+
+def assess_not_readable_view(view):
+    """The foreign leg's checks over the Inspector view of another principal's object: notReadable
+    with the reason OwnershipError and the class Array, the lead saying not readable from this
+    session, nothing of its state shown (no summary, no fields, Observe ID off), and the owner —
+    a diagnostic, which reads no contents — an actor. Answers (ok, checks)."""
+    refusal = view.get("refusal") or {}
+    owner = view.get("owner") or {}
+    checks = {
+        "state": view.get("state") == "notReadable",
+        "refusal": refusal.get("tag") == "notReadable" and refusal.get("reason") == "OwnershipError"
+                   and refusal.get("className") == "Array",
+        "lead": "not readable from this session" in (view.get("lead") or ""),
+        "nothing_shown": not view.get("summary") and not view.get("fieldRows")
+                         and (view.get("buttons") or {}).get("Observe ID") is False,
+        "owner": owner.get("domain") == "actor" and isinstance(owner.get("actor"), int)
+                 and view.get("ownerText") == inspector_owner_sentence(owner),
+    }
+    return all(checks.values()), checks
+
+SYNTHETIC_INSPECT = {
+    "inspect.object": {"ref": 9301, "className": "SyntheticPoint", "printString": "a SyntheticPoint(1 2)",
+                       "kind": "value", "identityHash": 77, "hash": 77, "isValue": True, "retired": True,
+                       "descriptor": {"version": 2, "fields": ["x", "y", "z"], "equalityKey": ["x"], "domain": 41},
+                       "field10": "later"},
+    "inspect.fields": [{"name": "x", "className": "SmallInteger", "printString": "1", "readable": True},
+                       {"name": "y", "className": "Array", "printString": None, "readable": False, "ref": 9302},
+                       {"name": "z", "className": "OrderedCollection", "printString": "an OrderedCollection()",
+                        "readable": True, "ref": 9303}],
+    "diag.owner": {"domain": "actor", "pid": None, "actor": 3752583578, "referenceFree": False, "field5": 7},
+    "inspect.id": {"id": 4242},
+}
+
+SYNTHETIC_NOT_READABLE = {"tag": "notReadable", "reason": "AccessSuspended", "className": "Array",
+                          "text": "not readable from this session: AccessSuspended: a live grant suspends this access"}
+
+def synthetic_inspect_rendering(cdp):
+    """Renders SYNTHETIC_INSPECT through the Inspector's own inspect(), the page's client stubbed
+    for the inspector's operations alone — a retired value with a nominal domain, a field the page
+    does not know by name in the object and in the owner, a field not readable, Observe ID —, then
+    the field not readable from this session (SYNTHETIC_NOT_READABLE), and restores the client."""
+    script = """
+      (async () => {
+        const { client, MtError } = await import('/web/app.js');
+        const inspector = document.querySelector('mt-inspector');
+        const synthetic = %s;
+        const refusal = %s;
+        const real = Object.getPrototypeOf(client).request;
+        client.request = (op, args) => {
+          if (args && args.ref === 9302 && op !== 'diag.owner') {
+            return Promise.reject(new MtError(refusal.tag, refusal.text, [], refusal));
+          }
+          return op in synthetic ? Promise.resolve(synthetic[op]) : real.call(client, op, args);
+        };
+        const view = () => {
+          const pairs = (selector) => Object.fromEntries([...inspector.querySelectorAll(selector + ' dd')].map((dd) => [dd.dataset.key, dd.textContent]));
+          return { state: inspector.state, heading: inspector.querySelector('.mt-inspector-heading').textContent,
+                   lead: inspector.querySelector('.mt-inspector-lead').textContent,
+                   kindBadge: (inspector.querySelector('.mt-inspector-kind') || {}).textContent ?? null,
+                   summary: pairs('.mt-inspector-summary'), ownerText: inspector.querySelector('.mt-inspector-owner-text').textContent,
+                   ownerList: pairs('.mt-inspector-owner-list'),
+                   extraRows: [...inspector.querySelectorAll('.mt-inspector-summary dt.mt-table-extra')].map((dt) => dt.textContent),
+                   idLine: inspector.querySelector('.mt-inspector-id').textContent,
+                   fieldRows: [...inspector.querySelectorAll('.mt-inspector-fields tbody tr')].map((tr) => ({ name: tr.dataset.name, readable: tr.dataset.readable, ref: tr.dataset.ref, cells: [...tr.children].map((td) => td.textContent), button: !!tr.querySelector('button') })),
+                   refusal: inspector.refusal };
+        };
+        try {
+          await inspector.inspect(9301);
+          const shown = view();
+          await inspector.observeId();
+          const observed = view();
+          await inspector.inspect(9302);
+          const notReadable = view();
+          await inspector.back();
+          const back = view();
+          return JSON.stringify({ shown, observed, notReadable, back });
+        } finally {
+          delete client.request;
+        }
+      })()
+    """ % (json.dumps(SYNTHETIC_INSPECT), json.dumps(SYNTHETIC_NOT_READABLE))
+    rendered = json.loads(cdp.evaluate(script, await_promise=True))
+    shown, observed, not_readable, back = rendered["shown"], rendered["observed"], rendered["notReadable"], rendered["back"]
+    rows = {row["name"]: row for row in shown["fieldRows"]}
+    obj = SYNTHETIC_INSPECT["inspect.object"]
+    owner = SYNTHETIC_INSPECT["diag.owner"]
+    rendered["checks"] = checks = {
+        "summary": (shown["state"] == "shown" and shown["kindBadge"] == inspector_kind_label("value")
+                    and shown["summary"].get("descriptor") == inspector_descriptor_text(obj["descriptor"])
+                    and shown["summary"].get("printString") == obj["printString"]
+                    and "yes" in shown["summary"].get("retired", "") and "retired version" in shown["lead"]),
+        "unknown_fields": shown["extraRows"] == ["field10"] and shown["summary"].get("field10") == "later"
+                          and shown["ownerList"].get("field5") == "7",
+        "fields": (rows.get("x", {}).get("cells", [None] * 3)[2] == "1" and not rows.get("x", {}).get("button")
+                   and rows.get("y", {}).get("readable") == "false"
+                   and rows.get("y", {}).get("cells", [None] * 3)[2] == "not readable from this session"
+                   and rows.get("y", {}).get("button") is True and rows.get("z", {}).get("ref") == "9303"),
+        "owner": shown["ownerText"] == inspector_owner_sentence(owner),
+        "id": "not observed" in shown["idLine"] and observed["idLine"] == "Object ID: 4242",
+        "not_readable": (not_readable["state"] == "notReadable" and "not readable from this session (AccessSuspended)" in not_readable["lead"]
+                         and not not_readable["summary"] and not not_readable["fieldRows"]
+                         and (not_readable["refusal"] or {}).get("className") == "Array"),
+        "back": back["state"] == "shown" and back["heading"].startswith("SyntheticPoint (handle 9301)"),
+    }
+    rendered["ok"] = all(checks.values())
+    return rendered
+
+def inspect(page_url, shot_path):
+    """--inspect (ADR-021 D.3, D.9; slice WS-E8.3): the Inspector in one tab — see the module
+    documentation. A throw-away server (the foreign leg's keeper actor lives on)."""
+    summary = {"inspect": {}}
+    result = summary["inspect"]
+    cdp = open_tab(page_url)
+    result["state"] = wait_connected(cdp)
+    suffix = str(int(time.time()))
+    stem, ext = os.path.splitext(shot_path)
+    foreign_shot = f"{stem}-foreign{ext or '.png'}"
+    try:
+        result["menu"] = json.loads(cdp.evaluate("JSON.stringify([...document.querySelectorAll('.mt-menu [role=\"tab\"]')].map((b) => b.dataset.view))"))
+        empty = json.loads(cdp.evaluate("JSON.stringify({ state: document.querySelector('mt-inspector').state, ref: document.querySelector('mt-inspector').ref })"))
+
+        # 1. a value, through a real click on Inspect it; Observe ID refused for a value
+        status, view = inspect_it(cdp, INSPECT_VALUE, "button")
+        ok, checks = assess_value_view(view)
+        value = {"workspace": status, "object": view["object"], "summary": view["summary"], "fields": view["fieldRows"],
+                 "owner": view["owner"], "ownerText": view["ownerText"], "checks": checks}
+        click_element(cdp, inspector_button("Observe ID"))
+        wait_until(cdp, "document.querySelector('mt-inspector').observedId !== null", 10.0)
+        observed = inspect_view(cdp)
+        value["observed"] = observed["observed"]
+        value["idLine"] = observed["idLine"]
+        checks["id_refused"] = ((observed["observed"] or {}).get("tag") == "refused"
+                                and "Object ID: none" in (observed["idLine"] or "") and "value" in (observed["idLine"] or ""))
+        value["ok"] = ok and checks["id_refused"]
+        result["value"] = value
+
+        # 2. an identity object, through Ctrl-I; its fields navigated; Observe ID on request
+        status, view = inspect_it(cdp, INSPECT_IDENTITY, "key")
+        ok, checks = assess_identity_view(view)
+        identity = {"workspace": status, "object": view["object"], "fields": view["fieldRows"], "owner": view["owner"],
+                    "checks": checks}
+        collection_ref = view["ref"]
+        array_ref = int(field_row(view, "array").get("ref") or 0)
+        click_element(cdp, "document.querySelector('mt-inspector .mt-inspector-fields tr[data-name=\"array\"] button')")
+        navigated = inspector_settled(cdp, ref=array_ref)
+        checks["navigated"] = ((navigated["object"] or {}).get("className") == "Array" and navigated["trail"][-2:] == [collection_ref, array_ref]
+                               and "3" in ((navigated["object"] or {}).get("printString") or "") and (navigated["buttons"] or {}).get("Back") is True)
+        click_element(cdp, inspector_button("Back"))
+        returned = inspector_settled(cdp, ref=collection_ref)
+        checks["back"] = (returned["object"] or {}).get("className") == "OrderedCollection"
+        click_element(cdp, inspector_button("Observe ID"))
+        wait_until(cdp, "document.querySelector('mt-inspector').observedId !== null", 10.0)
+        observed = inspect_view(cdp)
+        again = json.loads(cdp.evaluate("""
+          (async () => { const { client } = await import('/web/app.js');
+                         return JSON.stringify(await client.request('inspect.id', { ref: %d })); })()
+        """ % collection_ref, await_promise=True))
+        observed_id = (observed["observed"] or {}).get("id")
+        identity["observed"] = observed_id
+        checks["id_on_request"] = (isinstance(observed_id, int) and observed["idLine"] == f"Object ID: {observed_id}"
+                                   and again.get("id") == observed_id)
+        identity["ok"] = all(checks.values())
+        result["identity"] = identity
+
+        # 3. a shared region's object: readable
+        status, view = inspect_it(cdp, shared_object_doit(suffix))
+        owner = view["owner"] or {}
+        shared = {"workspace": status, "object": view["object"], "fields": view["fieldRows"], "owner": owner,
+                  "ownerText": view["ownerText"]}
+        shared["ok"] = bool(view["state"] == "shown" and (view["object"] or {}).get("className") == "OrderedCollection"
+                            and f"#shared{suffix}" in ((view["object"] or {}).get("printString") or "")
+                            and all(row.get("readable") == "true" for row in view["fieldRows"])
+                            and owner.get("domain") == "shared" and owner.get("pid") is None
+                            and view["ownerText"] == inspector_owner_sentence(owner))
+        result["shared"] = shared
+
+        # 4. another principal's object: the holder readable, its field not, opened: not readable
+        status, view = inspect_it(cdp, foreign_holder_doit(suffix))
+        holder_ref = view["ref"]
+        held = field_row(view, "held")
+        foreign = {"workspace": status, "holder": view["object"], "fields": view["fieldRows"]}
+        holder_ok = bool(view["state"] == "shown" and (view["object"] or {}).get("className") == "ToolSessionInspectFixture"
+                         and held.get("readable") == "false" and held.get("cells", [None] * 3)[2] == "not readable from this session"
+                         and held.get("button") is True and field_row(view, "count").get("cells", [None] * 3)[2] == "1")
+        held_ref = int(held.get("ref") or 0)
+        click_element(cdp, "document.querySelector('mt-inspector .mt-inspector-fields tr[data-name=\"held\"] button')")
+        refused = inspector_settled(cdp, ref=held_ref)
+        ok, checks = assess_not_readable_view(refused)
+        checks["holder"] = holder_ok
+        protocol = json.loads(cdp.evaluate("""
+          (async () => { const { client } = await import('/web/app.js');
+                         const tags = {};
+                         for (const op of ['inspect.object', 'inspect.fields', 'inspect.id']) {
+                           try { await client.request(op, { ref: %d }); tags[op] = 'answered'; }
+                           catch (error) { tags[op] = error.tag + ' ' + (error.details.reason || ''); } }
+                         return JSON.stringify(tags); })()
+        """ % held_ref, await_promise=True))
+        checks["protocol"] = all(tag == "notReadable OwnershipError" for tag in protocol.values())
+        checks["no_contents"] = f"secret{suffix}" not in json.dumps(refused)
+        foreign.update({"refusal": refused["refusal"], "lead": refused["lead"], "owner": refused["owner"],
+                        "ownerText": refused["ownerText"], "protocol": protocol, "checks": checks})
+        foreign["ok"] = all(checks.values())
+        result["foreign"] = foreign
+        cdp.evaluate("document.querySelector('mt-inspector').scrollIntoView({block: 'start'})")
+        screenshot(cdp, foreign_shot)
+        result["foreign_screenshot"] = foreign_shot
+
+        # 5. Release: back to the holder, released, its handle notFound afterwards
+        click_element(cdp, inspector_button("Back"))
+        inspector_settled(cdp, ref=holder_ref)
+        click_element(cdp, inspector_button("Release"))
+        wait_until(cdp, "document.querySelector('mt-inspector').state === 'released'", 10.0)
+        released = inspect_view(cdp)
+        after = json.loads(cdp.evaluate("""
+          (async () => { const { client } = await import('/web/app.js');
+                         try { await client.request('inspect.object', { ref: %d }); return JSON.stringify({ tag: 'answered' }); }
+                         catch (error) { return JSON.stringify({ tag: error.tag }); } })()
+        """ % holder_ref, await_promise=True))
+        result["release"] = {"state": released["state"], "lead": released["lead"], "after": after,
+                             "ok": released["state"] == "released" and after.get("tag") == "notFound"
+                                   and (released["buttons"] or {}).get("Release") is False}
+
+        # 6. rendering: synthetic answers through the component, then the collection again
+        result["rendering"] = synthetic_inspect_rendering(cdp)
+        cdp.evaluate("document.querySelector('mt-inspector').inspect(%d); 'reopened'" % collection_ref)
+        inspector_settled(cdp, ref=collection_ref)
+
+        result["empty_before"] = empty
+        result["ok"] = bool(result["state"] == "connected" and result["menu"][-1:] == ["inspector"] and len(result["menu"]) == 6
+                            and empty == {"state": "empty", "ref": None}
+                            and result["value"]["ok"] and result["identity"]["ok"] and result["shared"]["ok"]
+                            and result["foreign"]["ok"] and result["release"]["ok"] and result["rendering"]["ok"])
+    except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+        result["error"] = str(e)
+        result["ok"] = False
+    cdp.drain(0.5)
+    try:
+        cdp.evaluate("document.querySelector('.mt-menu [data-view=\"inspector\"]').click()")
+        screenshot(cdp, shot_path)
+    except Exception:
+        pass
+    summary["screenshot"] = shot_path
+    summary["browser_problems"] = problems_of(cdp)
+    if summary["browser_problems"]:
+        result["ok"] = False
+    try:
+        cdp.call("Browser.close")
+    except Exception:
+        pass
+    return summary
+
 def devtools_port_in_use():
     """Whether something listens on the DevTools port already (another check's browser)."""
     try:
@@ -2197,7 +2649,7 @@ def devtools_port_in_use():
         return False
 
 def main():
-    flags = {"--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit"}
+    flags = {"--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit", "--inspect"}
     args = [a for a in sys.argv[1:] if a not in flags]
     if "--two-tabs" in sys.argv[1:]:
         mode = two_tabs
@@ -2209,6 +2661,8 @@ def main():
         mode = attempts
     elif "--edit" in sys.argv[1:]:
         mode = edit
+    elif "--inspect" in sys.argv[1:]:
+        mode = inspect
     else:
         mode = single_tab
     page_url, shot_path = args[0], args[1]
