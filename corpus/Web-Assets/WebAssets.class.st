@@ -3777,7 +3777,7 @@ customElements.define(''mt-regions'', MtRegions);
 
 { #category : #assets }
 WebAssets class >> mtInspectorJs [
-	"web/mt-inspector.js, 27957 bytes."
+	"web/mt-inspector.js, 28189 bytes."
 	^ '// <mt-inspector>: the object inspector (ADR-021 D.3, ADR-008; docs/web-tools.md). It shows one
 // object at a time, reached through the handles the image''s session hands out:
 //   eval.evaluate    { source }  → { printString, className, object? }   object: the handle of the
@@ -3830,6 +3830,9 @@ const OBJECT_ROWS = [
   { key: ''descriptor'', title: ''Descriptor'', show: (object) => describeDescriptor(object.descriptor) },
 ];
 const OWNER_KEYS = [''domain'', ''pid'', ''actor'', ''referenceFree''];
+// How many handles Back remembers: the session keeps at most 64 objects, so an older handle would
+// name nothing any more.
+const TRAIL_LIMIT = 64;
 
 /** The page''s name for a kind of inspect.object: identity object, value, class, protocol object. */
 export function kindLabel(kind) {
@@ -3994,6 +3997,9 @@ class MtInspector extends HTMLElement {
     }
     if (this.#trail[this.#trail.length - 1] !== ref) {
       this.#trail.push(ref);
+      if (this.#trail.length > TRAIL_LIMIT) {
+        this.#trail.shift();
+      }
     }
     await this.#load(ref);
   }

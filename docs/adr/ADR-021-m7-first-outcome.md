@@ -4602,7 +4602,31 @@ is forced. Runs of `--attempts` against throw-away servers of the slice's build 
 4 of 12 —; **after**, 3 of 3 quiet and 15 of 15 under the same load (five rounds) — 18 of 18 —, the
 second member a `candidate` in every one.
 
-**Verification.** VERIFICATION-PLACEHOLDER
+**Verification** (base main 1919179 with the slice; the slice's release, debug and fault-injection
+binaries; a machine shared with other slices' runs). `scripts/check.sh` green (`web/embed.py
+--check` among its steps; `docs_check.py`: 93 links in 77 files, the one allowed failure). **1536
+SUnit tests, 1492 passing and 44 skipped, under each executor** — the base's 1524 (1480, 44) plus
+exactly the twelve new `ToolSessionTest` tests (`testEvaluationAnswersAHandleForAValueWithState`,
+`testInspectsAValueWithItsDescriptor`, `testInspectsAnIdentityObjectAndNavigatesItsFields`,
+`testKindsOfInspectedObjects`, `testObservesTheIdOnRequestOnlyAndRefusesAValues`,
+`testReleasesAHandleWhichAnswersNotFoundAfterwards`,
+`testBoundsTheInspectedObjectsAndNeverReusesAHandle`, `testAnotherPrincipalsObjectIsNotReadable`,
+`testALentObjectIsNotReadableWhileItsBorrowLasts`, `testASharedRegionsObjectIsReadable`,
+`testMarksTheInstancesOfARetiredClass`, `testDiagnosesTheOwnerOfAnInspectedObject`), every other
+outcome identical to the base's test by test, and the two executors identical; the fault-injection
+build passes all 1536 under each executor. `testToolsReachNoOtherProcessContext` and
+`testM7OperationsAreUnavailableUntilTheirSlices` were changed, not added. `manytalk inspect` on the
+fresh image: runtime layout version 8, 542 classes (541 and `ToolSessionInspectFixture`), 6001
+methods (5953), 246 primitives used, 4 idle actors. `ToolSessionTest` with `StagedConformanceTest`
+(71 tests) over parallel seeds 1..100: every seed passing (94 s); under `MANYTALK_GC_STRESS=17` in a
+debug build, 71 of 71 under the reference executor (543 s) and under the parallel executor with
+`--timeout 120` (545 s). `crates/manytalk/tests/serve.rs`: 13 of 13 in debug and in release.
+`tools/tests/test_browser_check.py`: 29 tests, 11 of them new (the tools' suite: 174). The browser
+checks against throw-away servers of the slice's build on port 8798 (`MT_DEVTOOLS_PORT=9343`; more
+at once on `--port 0` with DevTools ports 9347 and 9348), each stopped by its pid: the default leg,
+`--two-tabs`, `--actor-cycle`, `--regions`, `--edit` (its method half) and `--inspect` twice pass,
+`--attempts` 3 of 3, and under load — a `manytalk test --parallel` loop beside three legs at once —
+`--attempts` 4 of 4 and `--inspect` 2 of 2 more, beside the 18 of 18 above.
 
 **For E8.2, E8.4 and D7.2.**
 

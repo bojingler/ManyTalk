@@ -50,6 +50,9 @@ const OBJECT_ROWS = [
   { key: 'descriptor', title: 'Descriptor', show: (object) => describeDescriptor(object.descriptor) },
 ];
 const OWNER_KEYS = ['domain', 'pid', 'actor', 'referenceFree'];
+// How many handles Back remembers: the session keeps at most 64 objects, so an older handle would
+// name nothing any more.
+const TRAIL_LIMIT = 64;
 
 /** The page's name for a kind of inspect.object: identity object, value, class, protocol object. */
 export function kindLabel(kind) {
@@ -214,6 +217,9 @@ class MtInspector extends HTMLElement {
     }
     if (this.#trail[this.#trail.length - 1] !== ref) {
       this.#trail.push(ref);
+      if (this.#trail.length > TRAIL_LIMIT) {
+        this.#trail.shift();
+      }
     }
     await this.#load(ref);
   }

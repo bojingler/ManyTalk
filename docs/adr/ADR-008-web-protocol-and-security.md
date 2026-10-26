@@ -673,6 +673,11 @@ unavailableOperations`), so a page or a test that calls one early gets `unavaila
 and that the cut names stay `unknownOperation`. `Compiler compile:in:classified:` over the new
 primitive `compilerCompile` (B.1) is what WS-E8.1's save compiles through, so the editing half
 depends on M7.0 alone. Nothing of `web/` changed.
+*Built in slice WS-E8.3 (2026-10-26):* the inspector — `eval.evaluate`'s `object` handle, the
+session's table of inspected objects, `inspect.object`, `inspect.fields`, `inspect.id`,
+`inspect.release` and `diag.owner`, `<mt-inspector>` as the sixth menu item and the workspace's
+Inspect it —; `inspect.elements` stays `unavailable`, cut from 0.1. The notes "M7, the inspector"
+below.
 
 ## Implementation notes (M7, the editing half's method half and `--open`, WS-E8.1, 2026-10-24)
 
@@ -844,3 +849,9 @@ from D.3 and D.9 in ADR-021's notes of the slice):
   `#childCompleted`, under a window above 0, as `ToolSessionTest`'s family test does), and the leg
   waits for the state it asserts, under a bound, with the reason in its summary. Before: 4 of 12 runs
   passed; after: 18 of 18 (ADR-021's notes of the slice).
+- **Verification.** `ToolSessionTest` (61 tests, 12 new) and `StagedConformanceTest` under both
+  executors, over parallel seeds 1..100 and under `MANYTALK_GC_STRESS=17` in debug builds of both;
+  `crates/manytalk/tests/serve.rs` (one `inspect.object` round trip, the handle unknown to a second
+  socket's session) in debug and release; `tools/tests/test_browser_check.py` (11 new); every
+  `tools/browser_check.py` leg against a throw-away server, `--attempts` and `--inspect` also under
+  load.
