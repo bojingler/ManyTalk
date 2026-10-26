@@ -1326,8 +1326,35 @@ callbacks reach 8.8× on 15.
 
 ### The tag budget's horizon (E.4 h; D37, question 10)
 
-PENDING: `RuntimeDiagnostics tagBudget` arrives with WS-A11.1; the horizon is measured after its
-merge (`sched_costs --only horizon`, the soak's own time, a ten-minute browser session).
+**What is counted.** `RuntimeDiagnostics tagBudget` (slice WS-A11.1: `{ issued. retired. credits.
+remaining }`). An image lineage can issue 2³² − 3 subdivision tags (ADR-001's 32-bit tags, ADR-018
+G.3) and reissues none — a region's tag stays spent after the region retires; the census and the
+reissue are M8's (D37, question 10) —, so the horizon is the tags still available, 4 294 967 286
+in a fresh kernel image (its build and boot issued 7), over a workload's rate: the hours of that
+work, without a pause, before the lineage's next region creation fails with `ResourceExhausted`
+(G.3). A child spends a tag when it allocates — its default region is created at its first
+allocation, from the credit its admission secured; a child that settles without allocating hands
+the credit back (G.3) —, and the tag stays spent when the region retires.
+
+**Structured operations and futures** (`sched_costs --runs 5 --only horizon`, 2026-10-26 23:14 on
+e319680 — WS-A11.1 merged —, CPU 4.5 / 3.5; the budget read around the operation; medians of 5,
+the workloads alternating run by run):
+
+| workload | workers | operation, ms | tags issued | retired by the reading after it | tags per second | horizon, hours |
+|---|---:|---:|---:|---:|---:|---:|
+| G.5's program, 10 µs bodies, compute-only callbacks (K = 100 000) | 1 | 1 166 | 0 | 0 | 0 | — |
+| | 15 | 110 | 0 | 0 | 0 | — |
+| the same, each callback allocating one small object (E.4 f) | 1 | 1 308 | 100 000 | 99 840 | 76 450 | 15.6 |
+| | 15 | 158 | 100 000 | 99 979 | 632 900 | **1.9** |
+| ADR-011's futures demo, 10 µs bodies (100 000 futures in batches of 10 000) | 1 | 1 495 | 0 | 0 | 0 | — |
+| | 15 | 539 | 0 | 0 | 0 | — |
+
+Compute-only callbacks and futures spend no tag; a callback that allocates one Array spends one,
+its region retiring as the callback settles. At G.5's pace on 15 workers that is 633 000 tags a
+second: **a lineage running allocating callbacks without a pause exhausts its tags in 1.9 hours**,
+15.6 hours on one worker.
+
+⟦SOAK-AND-BROWSER⟧
 
 ### The two ratified numbers and the owner's target (E.3; D37, question 3)
 
