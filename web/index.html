@@ -29,6 +29,9 @@
       <button type="button" class="mt-menu-item" role="tab" id="menu-regions" data-view="regions"
               aria-controls="view-regions" aria-selected="false" tabindex="-1"
               title="Regions: this connection's regions with their registrations and grants (lifecycle), the image's leases and structured operations (diagnostics)">Regions</button>
+      <button type="button" class="mt-menu-item" role="tab" id="menu-inspector" data-view="inspector"
+              aria-controls="view-inspector" aria-selected="false" tabindex="-1"
+              title="Inspector: an object a workspace evaluation answered (Inspect it, Ctrl/Cmd-I) — its class, kind, hashes, descriptor and fields, read under this connection's authority (lifecycle), the object ID on request only, and its owner (diagnostics)">Inspector</button>
     </nav>
     <span id="status" class="mt-status" data-state="disconnected" role="status">Not connected</span>
     <form id="token-form" class="mt-token" hidden autocomplete="off">
@@ -72,6 +75,12 @@
         <mt-regions></mt-regions>
       </section>
     </section>
+    <section id="view-inspector" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-inspector" data-view="inspector" hidden>
+      <section class="mt-pane mt-pane-full" aria-labelledby="inspector-heading">
+        <h2 id="inspector-heading" class="mt-pane-title">Inspector</h2>
+        <mt-inspector></mt-inspector>
+      </section>
+    </section>
   </main>
   <script type="module" src="/web/app.js"></script>
   <script type="module" src="/web/mt-transcript.js"></script>
@@ -79,5 +88,6 @@
   <script type="module" src="/web/mt-browser.js"></script>
   <script type="module" src="/web/mt-processes.js"></script>
   <script type="module" src="/web/mt-regions.js"></script>
+  <script type="module" src="/web/mt-inspector.js"></script>
 </body>
 </html>

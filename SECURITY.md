@@ -41,7 +41,7 @@ The baseline protections, as implemented in milestones M1 to M4:
 - **No file access by default.** The image reaches the file system only through the `fileRead`
   primitive, which the CLI refuses unless `manytalk serve --assets-dir <dir>` was given; it then
   reads files inside that directory only (paths are canonicalised and must stay under it), and
-  only the eight asset files of the page (nine request paths) are ever mapped to files.
+  only the nine asset files of the page (ten request paths) are ever mapped to files.
 - **Bounded input.** Request heads above 16 KiB, bodies above 1 MiB and WebSocket messages above
   the frame limit are refused; a connection that sends nothing for ten seconds is dropped by
   its own task.
@@ -61,7 +61,13 @@ The baseline protections, as implemented in milestones M1 to M4:
   process's priority, and a value the session does not know is answered as its class name, never
   printed. The region and lease inspector's logical part (`lifecycle.regions`, M4) describes only
   the regions the session's own evaluations created and answered — at most 16 per session, kept
-  until the connection ends — through the owner-only protocol.
+  until the connection ends — through the owner-only protocol. Since M7 the inspector
+  (`inspect.object`, `inspect.fields`, `inspect.id`, `inspect.release`; ADR-021 D.3) reads only
+  what the connection's task may read of the objects its own evaluations answered — the class,
+  the print string, the hashes, the descriptor and the named fields, the numeric object ID only
+  on request (§2.5) — under the task's own authority, so another principal's object answers
+  `notReadable` and never its contents (§28.2); `diag.owner` names an object's owning domain,
+  with a pid or an actor's reference hash, never a worker, a tag or an address (§31).
 - **Stopping** (M3, ADR-008). `server.stop` stops the server from the page; like every operation
   it needs the authenticated WebSocket, and whoever holds the token can already end the process
   by evaluating code, so it grants nothing new. From the terminal, a line `stop` or the end of
