@@ -10,10 +10,12 @@ the contract can be broken; the parsing of ``family_costs --only scaling``'s row
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -281,6 +283,21 @@ class BenchOutputTests(unittest.TestCase):
         self.assertIn("the owner's target", report.failures[0])
         self.assertIn("1.79× is under 8×", report.failures[0])
         self.assertIn("the bench marked the run", joined)
+
+    def test_the_measuring_lock_is_taken_with_the_pid_and_released(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "MEASURING"
+            report = baseline_check.Report()
+            self.assertTrue(baseline_check.take_lock(lock, time.monotonic() + 5, report))
+            self.assertEqual(lock.read_text().strip(), str(os.getpid()))
+            # Held: a second taker waits (polling every 2 s) and gives up at its deadline.
+            self.assertFalse(baseline_check.take_lock(lock, time.monotonic() + 1, report))
+            baseline_check.release_lock(lock)
+            self.assertFalse(lock.exists())
+            # Another measurer's lock is never removed.
+            lock.write_text("1\n")
+            baseline_check.release_lock(lock)
+            self.assertTrue(lock.exists())
 
     def test_a_missing_row_fails(self):
         report = baseline_check.Report()
