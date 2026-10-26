@@ -8,6 +8,36 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-D7.2 (2026-10-26), the release gate complete (ADR-021 J.1, G.5 as amended, E.1, E.3,
+  E.6, I, A.2; D37 questions 3, 6 and 9): `scripts/release-gate.sh` runs all ten steps — step 2
+  the whole-corpus fixpoint without its guard, step 4 the browser checks through the new
+  `tools/browser_legs.py` (every leg of `tools/browser_check.py` but the cut `--cancel` against one
+  throw-away `manytalk serve --port 0` of the release binary over the gate's fresh image, the URL
+  read from the `serving` line and never printed, every `token=…` redacted in the legs' output, the
+  saved summaries, the server's log and every step's log, each leg's verdict read from its summary,
+  a flag the check does not offer yet — `--inspect` until WS-E8.3 — "not built yet" and failed),
+  step 5 `tools/baseline_check.py` (new: the §34.4 baseline section of `RESULTS.md` under a contract
+  — the last section naming the baseline, its commit an ancestor of `HEAD` with nothing measured
+  changed since or "re-measure", every category of E.1 filled and fallback progress "not
+  applicable", the two ratified numbers and the owner's target as checks —, `--with-benches`
+  rerunning `family_costs --only scaling` on a quiet machine under the measuring lock), step 6
+  `scripts/quickstart-check.sh` (new, with `tools/quickstart_check.py`: README.md's Quickstart
+  block line by line in a fresh clone at `HEAD`, the developer's `CARGO_HOME` read-only and offline,
+  a fresh `target/`, 600 s for the build and 60 s for every other line, the serve line's
+  `code.source` and `eval.evaluate` round trips over a standard-library WebSocket client and its
+  clean stop; `--warm` in the checkout itself, `--fresh-cargo-home` online) and step 9
+  `scripts/package.sh --no-build` with its own smoke test. F-34.3-187's declaration route: an
+  exception class declared at run time through `Behavior primDefine:` has its schema validated
+  completely before the class exists, its declaration refused inside a transaction, its schema
+  immutable afterwards (`ConformanceTransactionExportTest`). F-34.3-186's layout-change leg over
+  `PackageManager`'s new-version workflow for a value class whose `#fields` or `#equalityKey` change
+  (`ConformanceSchemasTest`, `ValueEvolutionTest`), skipping until WS-C8.2 applies class
+  definitions. The stage-6 soak selects `SharedCacheTest`, `WriteOnceTest` and
+  `PackageManagerTest`; the staged-conformance statement's native row states `fileWrite` under
+  `--sources-dir` as a fact. 1527 SUnit tests (1481 passing, 46 skipped) under each executor —
+  main's 1524 plus the three legs, the two F-34.3-186 legs skipping —, all but those two passing in
+  the fault-injection build (ADR-021's "Implementation notes of slice D7.2").
+
 - Slice WS-B6.3 (2026-10-24), the bootstrap fixpoint over the whole corpus and the browser's save
   compiled in the image (ADR-021 B.1, B.4, B.5, F.1; D2): `Recompiler fixpointReport` recompiles
   every method of every class of the image in the image, package by package in load order, each
