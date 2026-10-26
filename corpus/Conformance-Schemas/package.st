@@ -28,7 +28,7 @@ time with Behavior primDefine: (WS-A11.1's classDefine) has its schema validated
 the class exists, its declaration refused inside a transaction, its schema immutable afterwards
 (ConformanceTransactionExportTest >> testARunTimeDeclaredSchemaIsValidatedBeforeTheClassExists);
 and F-34.3-186's layout-change leg — a value class's #fields changed through PackageManager,
-refused as an ordinary save and routed to a new class and descriptor as a new version
-(ConformanceSchemasTest >> testALayoutChangeIsRoutedToANewClassAndDescriptor), skipping until
-WS-C8.2 applies class definitions."
+refused as an ordinary header change (a ClassUpdate) and routed to a new class and descriptor as
+a new version (ConformanceSchemasTest >> testALayoutChangeIsRoutedToANewClassAndDescriptor),
+skipping until WS-C8.2 applies class definitions."
 Package { #name : #'Conformance-Schemas', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Concurrency' ] }

@@ -10,9 +10,10 @@ records rather than the producer's exception (188, through a future: awaitOutcom
 and value for the control-delivering reconstruction, §19.11.10; ADR-011 F.3). Every test passes
 since M2 round 2 but F-34.3-186's layout-change leg, which ADR-011 F.2 appended to M7 (ADR-021 C.5,
 I; slice WS-D7.2): a value class defined through PackageManager, a field added to its #fields —
-refused as an ordinary save, routed to a new class with a fresh descriptor and domain as a new
-version, the name rebound, the old value keeping its class, descriptor, domain and hash. It skips,
-naming WS-C8.2, while the manager answers unavailable for class definitions."
+refused as an ordinary header change (a ClassUpdate), routed to a new class with a fresh
+descriptor and domain as a new version, the name rebound, the old value keeping its class,
+descriptor, domain and hash. It skips, naming WS-C8.2, while the manager answers unavailable for
+class definitions."
 Class {
 	#name : #ConformanceSchemasTest,
 	#superclass : #TestCase,
@@ -288,12 +289,13 @@ ConformanceSchemasTest >> testALayoutChangeIsRoutedToANewClassAndDescriptor [
 	(§19.11.12, §28.6.1, §28.6.2, §1.10), the layout-change leg ADR-011 F.2 appended to M7 (ADR-021
 	C.4, C.5, I), through the one writer: a value class defined with PackageManager apply: of a
 	ClassSave, a value of it, then the same header with a field added to #fields — a layout
-	change, which the classifier calls descriptor-changing. Sent as an ordinary save it is refused,
-	naming #fields, and changes nothing; sent as a new version (newVersion: true) it is routed to a
-	new class with a fresh descriptor and nominal domain and the name is rebound to it, while the
-	old value keeps its class, its descriptor, its domain and its hash. The class is removed through
-	the manager afterwards; every run defines a fresh name. Skips, naming WS-C8.2, while the manager
-	answers unavailable for class definitions."
+	change, which the classifier calls descriptor-changing. Sent as an ordinary header change (a
+	ClassUpdate) it is refused, naming #fields, and changes nothing; sent as a new version (a
+	ClassSave with newVersion: true) it is routed to a new class with a fresh descriptor and
+	nominal domain and the name is rebound to it, while the old value keeps its class, its
+	descriptor, its domain and its hash. The class is removed through the manager afterwards;
+	every run defines a fresh name. Skips, naming WS-C8.2, while the manager answers unavailable
+	for class definitions."
 	name := ('Conformance186Layout' , (Array new: 1) identityHash printString) asSymbol.
 	defined := PackageManager
 		apply: (self saveOf: name fields: #(#a #b) key: #(#a #b) newVersion: false)
@@ -308,7 +310,10 @@ ConformanceSchemasTest >> testALayoutChangeIsRoutedToANewClassAndDescriptor [
 	  domain := descriptor domain.
 	  hash := old hash.
 	  refusal := PackageManager
-		apply: (self saveOf: name fields: #(#a #b #c) key: #(#a #b) newVersion: false)
+		apply: (ClassUpdate
+			className: name
+			definition: (self saveOf: name fields: #(#a #b #c) key: #(#a #b) newVersion: false) definition
+			comment: nil)
 		ifRefused: [ :answer | answer ].
 	  self assert: refusal isRefusal.
 	  self assert: #refused equals: refusal tag.

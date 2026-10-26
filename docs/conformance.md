@@ -546,8 +546,9 @@ data, `value` for the control-delivering reconstruction, §19.11.10)
   descriptor-immutability leg was testable in M2 and passes since. *Settled in M7* (ADR-021 C.5, I;
   slice WS-D7.2): the layout-change leg runs over `PackageManager`'s new-version workflow, in
   `ConformanceSchemasTest >> testALayoutChangeIsRoutedToANewClassAndDescriptor` (a value class
-  defined through the manager, a field added to its `#fields`: refused as an ordinary save, naming
-  `#fields`, nothing changed; applied as a new version, routed to a new class with a fresh
+  defined through the manager, a field added to its `#fields`: refused as an ordinary header change
+  (a `ClassUpdate`), naming `#fields`, nothing changed; applied as a new version (a `ClassSave` with
+  `newVersion: true`), routed to a new class with a fresh
   descriptor and nominal domain, the name rebound, the old value keeping its class, descriptor,
   domain and hash) and `ValueEvolutionTest >> testAnEqualityRevisionThroughThePackageManagerIsANewVersion`
   (an `#equalityKey` revision as a new version: equality by the new key in the new domain, none
