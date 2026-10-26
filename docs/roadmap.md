@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1 and WS-A11.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24) and WS-D7.2 (2026-10-26) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1 and WS-A11.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26) and WS-D7.2 (2026-10-27) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1477,6 +1477,21 @@ slice's binary over either image — code placement, the inline loop running non
 —, the `Plain` loop +1.3 %, `tm_costs` and `tx_costs` within noise (ADR-021 "Implementation notes of
 slice A11.1"). Next: WS-C8.2 builds `PackageManager`'s class definition, the classifier and the
 new-version workflow on these primitives.
+
+Round 2, WS-E8.3 (2026-10-26): the web tools' object inspector (ADR-021 D.3, D.4, D.9) over A11.1's
+`objectId` and `ownerOf:` — `eval.evaluate`'s handle for a value with state, the session's table of
+at most 64 inspected objects (a root of its task, the least recently handed out released beyond
+the bound, handles never reused), `inspect.object`, `inspect.fields`, `inspect.id` (on request only,
+`refused` for a value), `inspect.release` and the diagnostic `diag.owner`, every read under the
+connection's task's own authority, an object it may not read answering `notReadable` and never its
+contents; the **Inspector** menu item and the workspace's **Inspect it** (Ctrl/Cmd-I); the
+`--inspect` browser leg, which the release gate's step 4 runs once WS-D7.2 wires it. Row
+`R-21.1-08`'s test asserts the inspector's answers for another principal's object.
+`inspect.elements` paging stays cut (D37, question 6). The `--attempts` leg's family check, which
+failed under load on B6.3's machine, raced on the second member's mode; its doit now forces ADR-020
+K.2's order (4 of 12 runs passed before, 18 of 18 after). 1536 SUnit tests (1492 passing, 44
+skipped) under each executor — main's 1524 plus 12 `ToolSessionTest` tests —, all 1536 passing in
+the fault-injection build (ADR-021 "Implementation notes of slice E8.3").
 
 ### After the first outcome
 

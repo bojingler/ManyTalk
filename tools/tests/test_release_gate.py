@@ -130,7 +130,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
             with self.subTest(step=number, name=name):
                 self.assertEqual(command_of(steps, number, name), (limit, command))
         self.assertIn("nothing run", result.stdout)
-        # A leg tools/browser_check.py does not offer yet is listed as not built yet (WS-E8.3's --inspect).
+        # A leg tools/browser_check.py does not offer yet is listed as not built yet (--inspect was, until WS-E8.3).
         offered = set(subprocess.run(["python3", "-B", str(REPO / "tools" / "browser_legs.py"), "--offered"],
                                      capture_output=True, text=True, check=True).stdout.split())
         for flag in FLAGS[1:]:
@@ -205,6 +205,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
             "release-gate: CHANGELOG.md has no ## [0.1.0] heading (round 3 cuts the section, ADR-021 G.6)",
             "browser leg --edit: FAILED: edit.complete is false",
             "browser checks: 5 of 7 legs passed; failed: --edit, --inspect",
+            "browser checks: 7 throw-away server(s), 7 stopped by a stop line with exit status 0",
             "baseline_check: RESULTS.md has no level-2 section whose heading names the §34.4 baseline (ADR-021 E.3)",
             "baseline_check: commit 4ff745d (from its heading): 60 file(s) changed since: re-measure",
             "baseline_check: category garbage collection: no row",
@@ -220,6 +221,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
             "staged: CHANGELOG.md LICENSE README.md SECURITY.md corpus docs kernel.mtimage manytalk",
             "browser leg --edit: python3 tools/browser_check.py --edit <the URL, not shown> /x/edit.png",
             "browser leg --edit: 22 s",
+            "browser leg --edit: its throw-away server stopped by a stop line, exit status 0",
             "baseline_check: category ownership checks: `tx_costs`' `Plain` loop | +9.4 %",
             "quickstart: line 7/9 (README.md:61, limit 60 s): target/release/manytalk test",
         ]
@@ -306,7 +308,11 @@ class BrowserStepTests(unittest.TestCase):
             self.assertIn("browser leg --two-tabs: passed", output)
             self.assertIn("browser leg --edit: FAILED: edit.complete is false: the class-header part is slice E8.2's", output)
             self.assertIn("browser leg --inspect: FAILED: not built yet: tools/browser_check.py offers no --inspect", output)
-            self.assertIn("browser checks: the throw-away server stopped by a stop line, exit status 0", output)
+            for leg in ("(none)", "--two-tabs", "--edit"):
+                self.assertIn(f"browser leg {leg}: its throw-away server stopped by a stop line, exit status 0", output)
+            self.assertIn("browser checks: 3 throw-away server(s), 3 stopped by a stop line with exit status 0", output)
+            self.assertEqual(sorted(p.name for p in out.iterdir() if p.suffix == ".err"),
+                             ["serve-default.err", "serve-edit.err", "serve-two_tabs.err"])
             self.assertIn("browser checks: 2 of 4 legs passed; failed: --edit, --inspect", output)
             self.assertEqual(json.loads((out / "default.json").read_text(encoding="utf-8"))["page"],
                              "http://127.0.0.1:43210/?token=…")

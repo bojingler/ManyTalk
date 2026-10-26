@@ -2606,7 +2606,7 @@ requires them; the rows name their cargo tests in their notes.
 | Describers (ADR-016 §4) | §19.11, ADR-016 §4 | no class can declare a describer: the Tonel reader refuses the header key `#exportDescriber` as an unknown key (a rejection before any class exists); a field declared `#described` is exported through its class's projection and a describer method is never sent; `StagedConformance current describers` answers `#notRun`. A.2 says the key is "read and kept as data": that becomes true when WS-B7.1's Tonel reader and WS-B6.1's `ClassDefinitionReader` keep it (ADR-016's amendment), and the test gains the header leg then | `R-21.1-05`: a `#described` field crosses a future's boundary as its class's projection, the would-be describer — counting its runs in a shared probe cell — never sent | when projections prove insufficient (ADR-016 §4) |
 | Persisted non-quiescent images (A7) | §29, ADR-005 "Images are saved only at quiescence through stage 6" | the only image save is `manytalk build`'s at the end of the boot phase; it fails when an actor is not idle (`persist_actors`) or a shared region is live; no run-time save protocol exists (`Smalltalk` understands no snapshot or save selector, no image writer is a global); `StagedConformance current persistedImages` answers `#quiescentOnly` | `R-21.1-06`: `StagedConformanceTest` (no save protocol) and `cli.rs`'s `a_build_whose_boot_phase_leaves_a_shared_region_writes_no_image` (the refusal, cited as the row's test) | M10 |
 | Parcels | §4.17–4.20 as a load mechanism, decision D9 | `manytalk pack` is refused with exit status 2 and the message "not implemented yet"; no parcel class or loader exists, and `PackageManager` (WS-C8.1) loads no parcel; `StagedConformance current parcels` answers `#absent` | `R-21.1-07`: `StagedConformanceTest` and `cli.rs`'s `usage_and_unimplemented_commands` | M10 |
-| A debugger (edit and restart) | §31 ("Debugger mutation requires its own authority and synchronization protocol") | no `<mt-debugger>`, no `DebugAuthority`; 0.1 ships the error-report viewer of ADR-021 D.5 and the cancellation of a connection's evaluation (D.4), which grant no context inspection or mutation (§28.2): `inspect.*` and `server.cancelConnection` reach no other process's context — today they answer `unavailable` (slice M7.0); WS-E8.3 completes `inspect.*` over the session's own task, where another process's object answers `OwnershipError`, and WS-E8.4 `server.cancelConnection` as a control of the listener over the connection tasks' cancellation capabilities; `StagedConformance current debugger` answers `#absent` | `R-21.1-08`: `StagedConformanceTest` over a `ToolSession` on a `RecordingConnection` (the answers of today; E8.3 and E8.4 complete the assertions) | M10 |
+| A debugger (edit and restart) | §31 ("Debugger mutation requires its own authority and synchronization protocol") | no `<mt-debugger>`, no `DebugAuthority`; 0.1 ships the error-report viewer of ADR-021 D.5 and the cancellation of a connection's evaluation (D.4), which grant no context inspection or mutation (§28.2): `inspect.*` and `server.cancelConnection` reach no other process's context — since WS-E8.3 `inspect.*` reads over the session's own task under its authority, where another principal's object answers `notReadable` with the reason `OwnershipError` and never its contents; `inspect.elements` (cut from 0.1) answers `unavailable`, and so does `server.cancelConnection` until WS-E8.4 builds it as a control of the listener over the connection tasks' cancellation capabilities; `StagedConformance current debugger` answers `#absent` | `R-21.1-08`: `StagedConformanceTest` over a `ToolSession` on a `RecordingConnection` (the inspector's `notReadable` answers since E8.3; E8.4 completes `server.cancelConnection`'s) | M10 |
 | Linux and every other platform; remote access (TLS, non-loopback binding) | mission statement ("More Virtual Machines" later); ADR-008 | `mt-net` refuses every address but loopback unconditionally; the release archive is arm64 macOS only; `StagedConformance current platforms` answers `#(#'macos-arm64')` | the existing `mt-net` tests, `SECURITY.md` | M10 (Linux); when remote development is requested (ADR-008) |
 
 Three things the statement also says: (1) **Of §27.6.10's exhaustion scenarios**, row 6 ("After an
@@ -2709,21 +2709,24 @@ with `--dry-run` and writes no matrix (D7.1's departure 6); everything else runs
 | 1 | `scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build` | every row of stages 1 to 6 over N seeds under both executors, the exit tests, the model check ("The stage-6 gate"); it writes the matrix only in a run over at least 1000 seeds, the gate's count, and runs with `--dry-run` below that | 3600 + 12·N s |
 | 2 | `manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel` | the bootstrap fixpoint over the whole corpus (ADR-021 B.4, WS-B6.3), 0 differences, about 20 s | 1800 s |
 | 3 | `manytalk test --image DIR/kernel.mtimage --filter Conformance-Statement --coverage -o DIR/statement.json`, the same with `--parallel`, then `python3 tools/spec_matrix.py --check` | the statement's tests under both executors and the statement's rows against the matrix (above) | 600 s each |
-| 4 | `python3 tools/browser_legs.py --manytalk ./target/release/manytalk --image DIR/kernel.mtimage --out DIR/browser --leg-limit 600 -- '' --two-tabs --actor-cycle --regions --attempts --edit --inspect` | the browser checks (ADR-021 D.9) against one throw-away server, every leg of `tools/browser_check.py` but `--cancel` (D37, question 6), below; `--no-browser` skips the step | 600 s and 600 s per leg |
+| 4 | `python3 tools/browser_legs.py --manytalk ./target/release/manytalk --image DIR/kernel.mtimage --out DIR/browser --leg-limit 600 -- '' --two-tabs --actor-cycle --regions --attempts --edit --inspect` | the browser checks (ADR-021 D.9), every leg of `tools/browser_check.py` but `--cancel` (D37, question 6), each against a throw-away server of its own, below; `--no-browser` skips the step | 600 s and 600 s per leg |
 | 5 | `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` (and `--with-benches` when the gate has it) | the §34.4 baseline present and measured on this tree, the two ratified numbers and the owner's target as checks (ADR-021 E.1, E.3, E.6; D37, question 3), below | 120 s (3600 s with `--with-benches`) |
 | 6 | `scripts/quickstart-check.sh` | the README quickstart on a clean machine (ADR-021 G.5 as amended), below | 1800 s |
 | 7 | `scripts/check.sh` | fmt, build, test, clippy, doc, `lint`, the matrix with the statement's check, `docs_check.py`, `web/embed.py --check`, the tools' tests | 3600 s |
 | 8 | `manytalk --version` against `Cargo.toml`'s workspace version, and `grep '^## [<version>]' CHANGELOG.md` | the version line `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 8)` and the CHANGELOG's `## [0.1.0]` heading — failing until round 3 cuts the section (ADR-021 G.6), as J.1 intends | 60 s |
 | 9 | `scripts/package.sh --out DIR/package --no-build` | the archive of step 0's binary (ADR-021 G.1, WS-H1.1) with its SHA-256, and its smoke test inside the script: unpacked, `./manytalk --version`, `./manytalk run --eval '3 + 4'` with the image found next to the executable, `./manytalk verify corpus kernel.mtimage`; the summary names the archive's size and digest | 1800 s |
 
-**The browser step and the session token** (step 4, `tools/browser_legs.py`). The release binary
-serves the gate's fresh image as `manytalk serve --image DIR/kernel.mtimage --port 0`, standard
-input a pipe, in a process group of its own; the URL is read from its `serving
-http://127.0.0.1:<port>/?token=…` line and given to `tools/browser_check.py` as its argument — never
-printed: the step's log shows `<the URL, not shown>` where the URL would stand, every leg's output
-and the server's standard error pass through a redaction of every `token=…` (and of the token
-itself), the summaries saved as `DIR/browser/<leg>.json` are the redacted ones, and the gate redacts
-`token=…` in every step's log once more after the step. `MT_DEVTOOLS_PORT` passes through to Chrome.
+**The browser step and the session token** (step 4, `tools/browser_legs.py`). Every leg gets a
+throw-away server of its own — the release binary serving the gate's fresh image as `manytalk serve
+--image DIR/kernel.mtimage --port 0`, standard input a pipe, in a process group of its own —, so that
+no leg meets what another left behind (`--actor-cycle`'s deadlocked actors, `--regions`' bound shared
+region, `--inspect`'s keeper actor) and no verdict depends on the legs' order; the URL is read from
+the server's `serving http://127.0.0.1:<port>/?token=…` line and given to `tools/browser_check.py`
+as its argument — never printed: the step's log shows `<the URL, not shown>` where the URL would
+stand, every leg's output and its server's standard error (`DIR/browser/serve-<leg>.err`) pass
+through a redaction of every `token=…` (and of the token itself), the summaries saved as
+`DIR/browser/<leg>.json` are the redacted ones, and the gate redacts `token=…` in every step's log
+once more after the step. `MT_DEVTOOLS_PORT` passes through to Chrome.
 Each leg runs in a process group of its own under 600 s, its screenshot `DIR/browser/<leg>.png`,
 and passes by its summary — `browser_check.py`'s exit status says nothing about the checks —: the
 default leg when it connected and stayed connected, opened on the Browser, answered `3 + 4` with `7`
@@ -2732,9 +2735,9 @@ and the transcript's text, the **Do it** click with `42`, reported `1 / 0` as an
 section of the summary (`two_tabs` for `--two-tabs`) has `ok` true and, where it reports one,
 `complete` true; every leg with no `error` and no console problem. A flag `browser_check.py`'s
 `main` does not offer yet is **not built yet** and fails the step, as step 2's guard did while the
-fixpoint was unbuilt (`--inspect` until WS-E8.3). After the legs the server gets a `stop` line and,
-should it not end within 10 s, its process group a TERM and a KILL; a TERM to the driver — the
-gate's limit — stops the running leg and the server first.
+fixpoint was unbuilt (`--inspect` was, until WS-E8.3 merged). After its leg each server gets a `stop`
+line and, should it not end within 10 s, its process group a TERM and a KILL; a TERM to the driver —
+the gate's limit — stops the running leg and its server first.
 
 ### The baseline check
 

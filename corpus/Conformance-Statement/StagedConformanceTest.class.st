@@ -22,9 +22,12 @@ names and reading the image's own copy, StagedConformance current:
 - R-21.1-06, persisted images: no save protocol exists in the image; manytalk build's refusal to
   save while a shared region is live is crates/manytalk/tests/cli.rs;
 - R-21.1-07, parcels: no parcel class or loader; manytalk pack's refusal is cli.rs;
-- R-21.1-08, a debugger: no debug authority and no debugger asset; the operations inspect.*
-  and server.cancelConnection — over a ToolSession on a RecordingConnection — answer
-  unavailable until their slices (WS-E8.3, WS-E8.4), reaching no other process's context.
+- R-21.1-08, a debugger: no debug authority and no debugger asset; over a ToolSession on a
+  RecordingConnection the inspector's operations read under the session task's own authority
+  (WS-E8.3) — another principal's object, the retained alias of a unit an actor took, answers
+  notReadable with OwnershipError and never its contents — and inspect.elements (cut from 0.1)
+  and server.cancelConnection answer unavailable, the latter until WS-E8.4, reaching no other
+  process's context.
 
 Every test runs under both executors and in the stage-6 gate's soak."
 Class {
@@ -220,17 +223,41 @@ StagedConformanceTest >> testParcelsAreAbsent [
 
 { #category : #tests }
 StagedConformanceTest >> testToolsReachNoOtherProcessContext [
-	"R-21.1-08 (§31, §28.2): no debug authority and no debugger asset exist, and the tool
-	operations of the inspector and the server control answer unavailable — reaching no other
-	process's context — until their slices: WS-E8.3 builds inspect.* over the session's own task,
-	where another process's object answers OwnershipError, and WS-E8.4 builds
-	server.cancelConnection as a control of the listener over the connection tasks' cancellation
-	capabilities; this test then asserts those answers."
+	"R-21.1-08 (§31, §28.2): no debug authority and no debugger asset exist, and no tool
+	operation reaches another process's context. The inspector (slice WS-E8.3) reads under the
+	session task's own authority: over a ToolSession on a RecordingConnection in this process,
+	another principal's object — the retained alias of a unit an actor took, ToolSessionInspectFixture
+	as the keeper (§4.2, §34.1; a process holds no reference to another process's owned storage
+	outside a borrow) — answers notReadable with the reason OwnershipError for inspect.object,
+	inspect.fields and inspect.id, and none of its contents reaches a reply. inspect.elements, cut
+	from 0.1 (D37, question 6), answers unavailable, and so does server.cancelConnection until
+	WS-E8.4 builds it as a control of the listener over the connection tasks' cancellation
+	capabilities; this test then asserts that answer."
 	<conforms: 'R-21.1-08'>
+	| control envelope root session ref replies |
 	#(#DebugAuthority #Debugger #DebuggerSession) do: [ :name |
 		self deny: (Smalltalk includesKey: name) ].
 	self deny: (WebAssets paths anySatisfy: [ :path | path includesSubstring: 'debugger' ]).
-	#('inspect.object' 'inspect.fields' 'inspect.elements' 'inspect.id' 'inspect.release' 'server.cancelConnection') doWithIndex: [ :op :i |
+	control := Actor spawn: ToolSessionInspectFixture with: (ActorSpec named: 'statementKeeper').
+	envelope := TransferResult build: [ Array with: #statementSecret with: 8 ].
+	root := envelope root.
+	control reference send: #keep: with: envelope.
+	(control reference request: #yourself) value.
+	connection := RecordingConnection new.
+	session := ToolSession on: connection.
+	ref := session handleFor: root.
+	#('inspect.object' 'inspect.fields' 'inspect.id') doWithIndex: [ :op :i |
+		connection queue: '{"id": ' , i printString , ', "op": "' , op , '", "args": {"ref": ' , ref printString , '}}' ].
+	session run.
+	control close.
+	replies := connection sentObjects.
+	self assert: 3 equals: replies size.
+	replies doWithIndex: [ :reply :i |
+		self assert: i equals: (reply at: 'id').
+		self assert: 'notReadable' equals: ((reply at: 'error') at: 'tag').
+		self assert: 'OwnershipError' equals: ((reply at: 'error') at: 'reason') ].
+	self deny: (connection sent anySatisfy: [ :text | text includesSubstring: 'statementSecret' ]).
+	#('inspect.elements' 'server.cancelConnection') doWithIndex: [ :op :i |
 		| reply |
 		reply := self replyTo: '{"id": ' , i printString , ', "op": "' , op , '", "args": {"ref": 1, "pid": 1}}'.
 		self assert: i equals: (reply at: 'id').

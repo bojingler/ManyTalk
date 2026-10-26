@@ -8,14 +8,15 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
-- Slice WS-D7.2 (2026-10-26), the release gate complete (ADR-021 J.1, G.5 as amended, E.1, E.3,
+- Slice WS-D7.2 (2026-10-27), the release gate complete (ADR-021 J.1, G.5 as amended, E.1, E.3,
   E.6, I, A.2; D37 questions 3, 6 and 9): `scripts/release-gate.sh` runs all ten steps — step 2
   the whole-corpus fixpoint without its guard, step 4 the browser checks through the new
-  `tools/browser_legs.py` (every leg of `tools/browser_check.py` but the cut `--cancel` against one
-  throw-away `manytalk serve --port 0` of the release binary over the gate's fresh image, the URL
-  read from the `serving` line and never printed, every `token=…` redacted in the legs' output, the
-  saved summaries, the server's log and every step's log, each leg's verdict read from its summary,
-  a flag the check does not offer yet — `--inspect` until WS-E8.3 — "not built yet" and failed),
+  `tools/browser_legs.py` (every leg of `tools/browser_check.py` but the cut `--cancel`, `--inspect`
+  among them, each against a throw-away `manytalk serve --port 0` of its own — the release binary
+  over the gate's fresh image —, the URL read from the `serving` line and never printed, every
+  `token=…` redacted in the legs' output, the saved summaries, the servers' logs and every step's
+  log, each leg's verdict read from its summary, a flag the check does not offer "not built yet"
+  and failed),
   step 5 `tools/baseline_check.py` (new: the §34.4 baseline section of `RESULTS.md` under a contract
   — the last section naming the baseline, its commit an ancestor of `HEAD` with nothing measured
   changed since or "re-measure", every category of E.1 filled and fallback progress "not
@@ -37,6 +38,30 @@ once 0.1.0 is cut at milestone M7.
   `--sources-dir` as a fact. 1527 SUnit tests (1481 passing, 46 skipped) under each executor —
   main's 1524 plus the three legs, the two F-34.3-186 legs skipping —, all but those two passing in
   the fault-injection build (ADR-021's "Implementation notes of slice D7.2").
+
+- Slice WS-E8.3 (2026-10-26), the object inspector of the web tools (ADR-021 D.3, D.4, D.9; §28.1,
+  §28.2, §2.1, §2.5, §31): `eval.evaluate` answers, beside `printString` and `className`, `object` —
+  the handle of a value with state (every value but a SmallInteger, a Character, `nil`, `true` and
+  `false`) among the session's inspected objects, a table of at most 64 that keeps them alive, the
+  least recently handed out released beyond it, handles counting up and never reused —; the
+  operations `inspect.object` (class, print string, kind — identity, value, class or protocol
+  object —, identity hash, hash, whether a value, whether its class is a retired version, and a
+  value's descriptor), `inspect.fields` (the named instance variables, each field with state under a
+  handle of its own), `inspect.id` (the numeric object ID, on request only; `refused` for a value),
+  `inspect.release` and the diagnostic `diag.owner` (`RuntimeDiagnostics ownerOf:`'s domain, pid,
+  actor and reference-free mark), every read under the connection's task's own authority — an
+  object it may not read, another principal's or one a live grant suspends, answers `notReadable`
+  (`OwnershipError`, `AccessSuspended`), never its contents, a stale handle `notFound`; the page's
+  sixth menu item **Inspector** (`web/mt-inspector.js`: the object, its fields navigable with Back,
+  Observe ID, Release, the owner under the badge *diagnostics*) and the workspace's **Inspect it**
+  (a button and Ctrl/Cmd-I); `tools/browser_check.py --inspect` and its pure-part tests;
+  `ToolSessionInspectFixture`; 12 `ToolSessionTest` tests, `StagedConformanceTest >>
+  testToolsReachNoOtherProcessContext` asserting the `notReadable` answers (row `R-21.1-08`), one
+  `inspect.object` round trip in `crates/manytalk/tests/serve.rs`. `inspect.elements` (paged indexed
+  elements) stays `unavailable`: cut from 0.1 (D37, question 6), a known limit. The `--attempts`
+  leg's family check no longer races: its doit forces ADR-020 K.2's order and the leg waits for the
+  state it asserts, under a bound, with the reason in its summary (before: 4 of 12 runs passed;
+  after: 18 of 18).
 
 - Slice WS-B6.3 (2026-10-24), the bootstrap fixpoint over the whole corpus and the browser's save
   compiled in the image (ADR-021 B.1, B.4, B.5, F.1; D2): `Recompiler fixpointReport` recompiles

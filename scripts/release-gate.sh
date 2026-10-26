@@ -30,11 +30,12 @@
 #      the parallel executor, and python3 tools/spec_matrix.py --check (the statement's rows);
 #   4. the browser checks (D.9): python3 tools/browser_legs.py runs every leg of
 #      tools/browser_check.py — (none), --two-tabs, --actor-cycle, --regions, --attempts, --edit,
-#      --inspect (no --cancel: D37, question 6) — against one throw-away manytalk serve --port 0
-#      of the release binary over DIR's image, with MT_DEVTOOLS_PORT passed through, its URL read
-#      from the serving line and never printed, every log line's token=… redacted, the verdict of
-#      each leg read from its summary, a leg browser_check.py does not offer yet "not built yet"
-#      and failed, the server stopped after the legs; --no-browser skips the step;
+#      --inspect (no --cancel: D37, question 6) — each against a throw-away manytalk serve
+#      --port 0 of its own (the release binary over DIR's image), with MT_DEVTOOLS_PORT passed
+#      through, the URL read from the serving line and never printed, every log line's token=…
+#      redacted, the verdict of each leg read from its summary, a leg browser_check.py does not
+#      offer yet "not built yet" and failed, each server stopped after its leg; --no-browser skips
+#      the step;
 #   5. the baseline (E.6): python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md
 #      — the §34.4 baseline section with every category of E.1 filled, measured on an ancestor of
 #      HEAD with no change since to *.rs, Cargo.*, corpus/ or web/ (else "re-measure"), the two
@@ -103,8 +104,8 @@ fi_release=./target/fi/release/manytalk
 version=$(awk -F'"' '/^version = /{ print $2; exit }' Cargo.toml)
 
 # The browser checks of step 4, every flag of tools/browser_check.py the gate runs, '' the default
-# leg (ADR-021 D.9; the --cancel leg was cut by D37, question 6; --inspect is WS-E8.3's, reported
-# "not built yet" with a failure until browser_check.py offers it).
+# leg (ADR-021 D.9; the --cancel leg was cut by D37, question 6; a flag browser_check.py does not
+# offer is reported "not built yet" with a failure, as --inspect was until WS-E8.3 merged).
 browser_flags=(
     '' --two-tabs --actor-cycle --regions --attempts --edit --inspect
 )
@@ -114,7 +115,7 @@ redact_pl='s/token=[^\s&"\x27<>\\]+/token=\xe2\x80\xa6/g'
 # stage-6 gate's ingestion gates, the fixpoint's differences, the matrix and the documents, the
 # version line and the CHANGELOG heading, the browser legs' verdicts, the baseline's commit,
 # categories and checks, the quickstart's lines, the archive's name, size and digest.
-summary_re='^[0-9]+ tests: |stage-6 gate (passed|FAILED)|stage gate|soak gate|mode gate|spec_matrix: |docs_check: |all gates passed|version line|CHANGELOG.md has|differences|^browser leg [^:]*: (passed|FAILED)|^browser checks: ([0-9]+ of|FAILED|the throw-away)|^baseline_check: (commit|category [^:]*: (no row|the row)|categories: |checks: |(recorded|bench) check|bench: (the|could)|.* has no level-2 section|FAILED|the §34)|^quickstart(-check)?: (line [0-9]+: |FAILED|passed)|^(archive|sha256): |^package: '
+summary_re='^[0-9]+ tests: |stage-6 gate (passed|FAILED)|stage gate|soak gate|mode gate|spec_matrix: |docs_check: |all gates passed|version line|CHANGELOG.md has|differences|^browser leg [^:]*: (passed|FAILED)|^browser checks: [0-9]+ (of|throw-away)|^baseline_check: (commit|category [^:]*: (no row|the row)|categories: |checks: |(recorded|bench) check|bench: (the|could)|.* has no level-2 section|FAILED|the §34)|^quickstart(-check)?: (line [0-9]+: |FAILED|passed)|^(archive|sha256): |^package: '
 
 summary=()
 failed=0
@@ -256,8 +257,8 @@ run_step 3 statement-parallel 600 "$release" test --image "$image" --parallel --
     --coverage -o "$out_abs/statement-parallel.json"
 run_step 3 statement-matrix 600 python3 tools/spec_matrix.py --check
 
-# 4. The browser checks against one throw-away server (skipped with --no-browser): each leg under
-#    600 s, the server's start and stop beside them.
+# 4. The browser checks, each leg against a throw-away server of its own (skipped with
+#    --no-browser): each leg under 600 s, the servers' starts and stops beside them.
 if [[ -z $browser ]]; then
     skip_step 4 browser-checks "--no-browser"
 else

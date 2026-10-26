@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """The release gate's browser checks (ADR-021 J.1 step 4, D.9; D37, question 6; slice WS-D7.2):
-every leg of ``tools/browser_check.py`` against one throw-away ``manytalk serve``.
+every leg of ``tools/browser_check.py``, each against a throw-away ``manytalk serve`` of its own.
 
-The server is the release binary over the gate's fresh image, started with ``--port 0`` and a
-pipe as standard input in a process group of its own; its URL is read from its ``serving
-http://127.0.0.1:<port>/?token=…`` line and handed to ``browser_check.py`` as its argument —
-never printed, never written to a log. Each leg runs in a process group of its own under a time
-limit (``--leg-limit``, 600 s by default) with ``MT_DEVTOOLS_PORT`` passed through, its screenshot
-in ``--out``; its output is shown with every ``token=…`` (and the token itself) redacted, its JSON
-summary saved there redacted, and its verdict read from the summary, since ``browser_check.py``'s
-exit status says nothing about the checks:
+Every leg's server is the release binary over the gate's fresh image, started with ``--port 0``
+and a pipe as standard input in a process group of its own, so that no leg meets what another left
+behind — `--actor-cycle`'s deadlocked actors, `--regions`' bound shared region, `--inspect`'s keeper
+actor — and no verdict depends on the legs' order; its URL is read from its ``serving
+http://127.0.0.1:<port>/?token=…`` line and handed to ``browser_check.py`` as its argument — never
+printed, never written to a log. Each leg runs in a process group of its own under a time limit
+(``--leg-limit``, 600 s by default) with ``MT_DEVTOOLS_PORT`` passed through, its screenshot in
+``--out``; its output and its server's standard error are shown with every ``token=…`` (and the
+token itself) redacted, its JSON summary saved there redacted, and its verdict read from the
+summary, since ``browser_check.py``'s exit status says nothing about the checks:
 
 - the default leg (no flag): connected before and after, the Browser the first view, the
   workspace's ``3 + 4`` (``7``, the transcript's text) and ``6 * 7`` (``42``) and ``1 / 0``
@@ -19,10 +21,10 @@ exit status says nothing about the checks:
 - every leg: no ``error`` in the summary and no console problem (``browser_problems`` empty).
 
 A flag ``browser_check.py`` does not offer yet — one missing from the flag set of its ``main`` —
-is reported **not built yet** and fails, so the gate stays honest until its slice lands
-(``--inspect``: WS-E8.3). After the legs the server gets a ``stop`` line; one that has not exited
-10 s later is stopped by its process group (TERM, then KILL). A TERM to this tool (the gate's
-limit) stops the running leg and the server first.
+is reported **not built yet** and fails, so the gate stays honest until its slice lands (as
+``--inspect`` did until WS-E8.3). After its leg each server gets a ``stop`` line; one that has not
+exited 10 s later is stopped by its process group (TERM, then KILL). A TERM to this tool (the
+gate's limit) stops the running leg and its server first.
 
 Usage:
     tools/browser_legs.py --manytalk BIN --image IMAGE --out DIR [--leg-limit S] -- FLAG...
@@ -208,8 +210,8 @@ def run_leg(flag: str, url: str, token: str, out: Path, limit: float, say,
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run tools/browser_check.py's legs against one throw-away "
-                                                 "server (ADR-021 J.1 step 4).")
+    parser = argparse.ArgumentParser(description="Run tools/browser_check.py's legs, each against a throw-away "
+                                                 "server of its own (ADR-021 J.1 step 4).")
     parser.add_argument("--manytalk", help="the release binary")
     parser.add_argument("--image", help="the image the server serves")
     parser.add_argument("--out", help="the directory for the screenshots, the summaries and the server's log")
@@ -235,32 +237,48 @@ def main(argv: list[str] | None = None) -> int:
 
     signal.signal(signal.SIGTERM, on_term)
     offered = offered_flags(browser_check.read_text(encoding="utf-8"))
-    say(f"browser checks: legs {', '.join(leg_name(f) for f in args.flags)}; tools/browser_check.py offers "
-        f"{', '.join(sorted(offered)) or 'no flag'} beside the default leg; DevTools port "
-        f"{os.environ.get('MT_DEVTOOLS_PORT', '9333 (the default)')}")
-    err_path = out / "serve.err"
+    say(f"browser checks: legs {', '.join(leg_name(f) for f in args.flags)}, each against a throw-away server "
+        f"of its own; tools/browser_check.py offers {', '.join(sorted(offered)) or 'no flag'} beside the default "
+        f"leg; DevTools port {os.environ.get('MT_DEVTOOLS_PORT', '9333 (the default)')}")
+    results: list[tuple[str, list[str]]] = []
+    stops: list[str] = []
+    for flag in args.flags:
+        if flag and flag not in offered:
+            problems = [f"not built yet: tools/browser_check.py offers no {flag}"]
+        else:
+            problems, how = leg_on_its_server(flag, args, out, browser_check, say)
+            stops.append(how)
+        results.append((flag, problems))
+        say(f"browser leg {leg_name(flag)}: " + ("passed" if not problems else "FAILED: " + "; ".join(problems)))
+    clean = sum(1 for how in stops if how.startswith("stopped by a stop line, exit status 0"))
+    say(f"browser checks: {len(stops)} throw-away server(s), {clean} stopped by a stop line with exit status 0"
+        + ("" if clean == len(stops) else "; the others: " + "; ".join(h for h in stops if not h.startswith("stopped by a stop line, exit status 0"))))
+    passed = sum(1 for _, problems in results if not problems)
+    say(f"browser checks: {passed} of {len(results)} legs passed"
+        + ("" if passed == len(results) else "; failed: " + ", ".join(leg_name(f) for f, p in results if p)))
+    return 0 if passed == len(results) and results else 1
+
+
+def leg_on_its_server(flag: str, args, out: Path, browser_check: Path, say) -> tuple[list[str], str]:
+    """Starts a throw-away server for one leg, runs the leg against it and stops it; answers the
+    leg's problems and how the server ended."""
+    name = section_key(flag) if flag else "default"
+    err_path = out / f"serve-{name}.err"
     with open(err_path, "wb") as err:
         server = subprocess.Popen([args.manytalk, "serve", "--image", args.image, "--port", "0"], cwd=ROOT,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, start_new_session=True)
     running.append(server)
-    results: list[tuple[str, list[str]]] = []
     token = None
     try:
         url, reason = read_url(server, 60.0)
         if url is None:
-            say(f"browser checks: FAILED: the throw-away server did not start: {reason}")
-            return 1
-        token = SERVING.match(f"serving {url}").group(3)
-        say(f"browser checks: a throw-away server, pid {server.pid}, on 127.0.0.1:{SERVING.match('serving ' + url).group(2)} "
-            "(the URL and its token are not shown)")
-        for flag in args.flags:
-            if flag and flag not in offered:
-                problems = [f"not built yet: tools/browser_check.py offers no {flag}"
-                            + (" (WS-E8.3, ADR-021 D.9)" if flag == "--inspect" else "")]
-            else:
-                problems = run_leg(flag, url, token, out, args.leg_limit, say, browser_check)
-            results.append((flag, problems))
-            say(f"browser leg {leg_name(flag)}: " + ("passed" if not problems else "FAILED: " + "; ".join(problems)))
+            problems = [f"its throw-away server did not start: {reason}"]
+        else:
+            match = SERVING.match(f"serving {url}")
+            token = match.group(3)
+            say(f"browser leg {leg_name(flag)}: a throw-away server, pid {server.pid}, on 127.0.0.1:{match.group(2)} "
+                "(the URL and its token are not shown)")
+            problems = run_leg(flag, url, token, out, args.leg_limit, say, browser_check)
     finally:
         if server.poll() is None:
             try:
@@ -279,15 +297,12 @@ def main(argv: list[str] | None = None) -> int:
                 stream.close()
             except OSError:
                 pass
-        say(f"browser checks: the throw-away server {how}")
         log = redact(err_path.read_text(encoding="utf-8", errors="replace"), token)
         err_path.write_text(log, encoding="utf-8")
         for line in log.splitlines():
             say(f"  serve | {line}")
-    passed = sum(1 for _, problems in results if not problems)
-    say(f"browser checks: {passed} of {len(results)} legs passed"
-        + ("" if passed == len(results) else "; failed: " + ", ".join(leg_name(f) for f, p in results if p)))
-    return 0 if passed == len(results) and results else 1
+        say(f"browser leg {leg_name(flag)}: its throw-away server {how}")
+    return problems, how
 
 
 if __name__ == "__main__":
