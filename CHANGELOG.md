@@ -35,8 +35,8 @@ once 0.1.0 is cut at milestone M7.
   (`ConformanceSchemasTest`, `ValueEvolutionTest`), skipping until WS-C8.2 applies class
   definitions. The stage-6 soak selects `SharedCacheTest`, `WriteOnceTest` and
   `PackageManagerTest`; the staged-conformance statement's native row states `fileWrite` under
-  `--sources-dir` as a fact. 1527 SUnit tests (1481 passing, 46 skipped) under each executor —
-  main's 1524 plus the three legs, the two F-34.3-186 legs skipping —, all but those two passing in
+  `--sources-dir` as a fact. 1539 SUnit tests (1493 passing, 46 skipped) under each executor —
+  main's 1536 plus the three legs, the two F-34.3-186 legs skipping —, all but those two passing in
   the fault-injection build (ADR-021's "Implementation notes of slice D7.2").
 
 - Slice WS-E8.3 (2026-10-26), the object inspector of the web tools (ADR-021 D.3, D.4, D.9; §28.1,
