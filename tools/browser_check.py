@@ -127,11 +127,16 @@ one to each member, inside a transaction whose `parallelCollect:` has three memb
 <suffix> <i>`), the third admitting a nested `parallelCollect:` of its own before it answers, and a
 ScheduleScript holds the transaction's owner after the first member's establishment
 (`#childEstablished`, its first). Under the server's speculation window (ADR-020 J.2; the family
-entry's `window`, 16 by default) the later members have run ahead as candidates by then: the second
-has completed and waits on `#turn` for its establishment, the third waits for its turn at its
-nested admission (`#awaitingTurn`, J.3). Under a window of 0 (M6a's serial readiness) the second
-runs as the head after the first's establishment and the third has not started. The observer
-refreshes until the family is listed under *Provisional attempts* as a tree: the owner's row, the
+entry's `window`, 16 by default) the later members have run ahead as candidates by then: the script
+holds the first member until the second has arrived at `#childCompleted` (ADR-020 K.2's forced
+order, slice WS-E8.3: unforced, a second member still running at the first establishment was
+promoted to the head at its turn, J.3, and the leg failed on its mode whenever the scheduler ran it
+late), so the second has completed ahead of the frontier and waits on `#turn` for its
+establishment, and the third waits for its turn at its nested admission (`#awaitingTurn`, J.3).
+Under a window of 0 (M6a's serial readiness) nothing is forced: the second runs as the head after
+the first's establishment and the third has not started. The observer refreshes — up to
+FAMILY_WAIT_S, until the state it asserts holds (family_reason), the reason recorded when it does
+not — until the family is listed under *Provisional attempts* as a tree: the owner's row, the
 family's row (three positions, one established, a success, the window, the positions not started),
 the waiting members' rows indented under it in position order — each marked head or candidate as
 the window decides, the second complete with a candidate success marked *provisional*, the third
@@ -1449,16 +1454,28 @@ def family_doit(suffix):
     `member <suffix> <i>` and answering i * 10, the third after a nested parallelCollect: of its
     own, which a candidate admits only at its turn. A ScheduleScript holds the owner after the first
     member's establishment (`#childEstablished`, its first arrival) until `#familyReleased<suffix>`
-    has been arrived at (the observer's workspace). Meanwhile the second member has completed and
-    waits on #turn; the third, under a window above 0 a candidate too, waits for its turn at its
-    nested admission, and under a window of 0 has not started (M6a's serial readiness). The doit
-    waits for the future on the monotonic clock and, after a minute, uninstalls the script, which
-    releases the hold; it answers 'committed ' and the members' sum, 60."""
+    has been arrived at (the observer's workspace). Under a window above 0 the script also forces
+    ADR-020 K.2's schedule, as ToolSessionTest's family test does: the first member (position 0)
+    holds at `#familyFirstHeld<suffix>`, which its callback reaches after naming its process, until
+    the second member has arrived at `#childCompleted`, so the second completes ahead of the
+    frontier — a candidate — before position 0 is established. Without that order the second
+    member's mode was a race (slice WS-E8.3): when it had not completed by the first
+    establishment, the frontier reached it as a running candidate and promoted it to the head
+    (J.3), and the leg saw `head`. Then the second member waits on #turn, complete; the third,
+    under a window above 0 a candidate too, waits for its turn at its nested admission, and under a
+    window of 0 has not started (M6a's serial readiness, where the second runs as the head after
+    the first's establishment and nothing is forced). The doit waits for the future on the
+    monotonic clock and, after a minute, uninstalls the script, which releases every hold; it
+    answers 'committed ' and the members' sum, 60."""
     return ("| script task until waited | "
             f"script := ScheduleScript named: #familyHeld{suffix}. "
             f"script checkpoint: #childEstablished for: 'family {suffix}' occurrence: 1. "
             f"script checkpoint: #familyReleased{suffix}. "
             f"script order: #familyReleased{suffix} before: #childEstablished. "
+            "RuntimeDiagnostics speculationWindow > 0 ifTrue: [ "
+            f"script checkpoint: #familyFirstHeld{suffix} for: 'member {suffix} 1' occurrence: 1. "
+            f"script checkpoint: #childCompleted for: 'member {suffix} 2' occurrence: 1. "
+            f"script order: #childCompleted before: #familyFirstHeld{suffix} ]. "
             "script install. "
             "task := [ | storages plan | "
             f"Processor activeProcess name: 'family {suffix}'. "
@@ -1467,6 +1484,7 @@ def family_doit(suffix):
             "Transaction atomic: [ "
             "(#(1 2 3) parallelCollect: [ :i | "
             f"Processor activeProcess name: 'member {suffix} ' , i printString. "
+            f"(i = 1 and: [ RuntimeDiagnostics speculationWindow > 0 ]) ifTrue: [ Checkpoint reach: #familyFirstHeld{suffix} ]. "
             "i = 3 ifTrue: [ #(1 2) parallelCollect: [ :j | j ] ]. "
             "i * 10 ] under: plan) inject: 0 into: [ :sum :each | sum + each ] ] ] future. "
             "until := SystemClock monotonicMillis + 60000. "
@@ -1475,21 +1493,48 @@ def family_doit(suffix):
             "ensure: [ script uninstall ]. "
             "(waited ifTrue: [ 'timed out, ' ] ifFalse: [ '' ]), 'committed ', task value printString")
 
-def family_seen(view, owner_name, member_name, next_name):
-    """Whether the processes view lists the family leg's held state: the owner's attempt with its
-    family at a frontier of 1, the member named member_name complete and waiting on turn, and,
+# How long the family leg waits for the held state it asserts (the doit itself gives up after 60 s).
+FAMILY_WAIT_S = 45.0
+
+def family_reason(view, owner_name, member_name, next_name):
+    """Why the processes view does not (yet) show the family leg's held state, or None when it does:
+    the owner's attempt with its family at a frontier of 1, the member named member_name complete,
+    waiting on turn and marked as the family's window decides — a candidate under a window above 0,
+    which the doit's forced order makes it (family_doit), the head under a window of 0 —, and,
     under a window above 0, the member named next_name awaiting its turn at its nested admission
-    (ADR-020 J.3); under a window of 0 that member has not started."""
+    (ADR-020 J.3); under a window of 0 that member has not started. The leg polls until this is
+    None, under FAMILY_WAIT_S, and reports the last reason when the bound passes."""
     owner = named(view["attempts"], owner_name)
+    if owner is None:
+        return f"the owner's attempt '{owner_name}' is not listed"
+    family = owner.get("family") if isinstance(owner.get("family"), dict) else None
+    if family is None:
+        return f"the owner's attempt '{owner_name}' carries no family"
+    if family.get("frontier") != 1:
+        return f"the family's frontier is {family.get('frontier')}, not 1 (the first establishment is not done)"
+    window = family.get("window")
     member = named(view["attempts"], member_name)
-    family = owner.get("family") if owner and isinstance(owner.get("family"), dict) else None
-    if not (family and family.get("frontier") == 1 and member and member.get("member") == "complete"
-            and member.get("waitKind") == "turn"):
-        return False
-    if family.get("window") == 0:
-        return True
+    if member is None:
+        return f"'{member_name}' is not listed"
+    if member.get("member") != "complete" or member.get("waitKind") != "turn":
+        return f"'{member_name}' is {member.get('member')} waiting on {member.get('waitKind')}, not complete waiting on turn"
+    mode = "candidate" if isinstance(window, int) and window > 0 else "head"
+    if member.get("mode") != mode:
+        return (f"'{member_name}' is {member.get('mode')} where a {mode} is expected under window {window}"
+                + (": it did not complete before position 0's establishment, so its turn promoted it (ADR-020 J.3)"
+                   if mode == "candidate" else ""))
+    if window == 0:
+        return None
     following = named(view["attempts"], next_name)
-    return bool(following and following.get("member") == "awaitingTurn" and following.get("waitKind") == "turn")
+    if following is None:
+        return f"'{next_name}' is not listed"
+    if following.get("member") != "awaitingTurn" or following.get("waitKind") != "turn":
+        return f"'{next_name}' is {following.get('member')} waiting on {following.get('waitKind')}, not awaiting its turn"
+    return None
+
+def family_seen(view, owner_name, member_name, next_name):
+    """Whether the processes view lists the family leg's held state (family_reason answers None)."""
+    return family_reason(view, owner_name, member_name, next_name) is None
 
 def assess_family(view, owner_name, member_name, next_name, local_leases):
     """The family leg's checks over one processes view (ADR-020 N.1, N.2, J.2–J.3): the owner's
@@ -1577,9 +1622,15 @@ def family_leg(owner, observer, suffix, shot_path):
     try:
         refresh_processes(observer)
         view, seen = poll_processes(observer, lambda v: family_seen(v, owner_name, member_name, next_name)
-                                    or workspace_status(owner)["kind"] != "busy", 20.0)
-        seen = family_seen(view, owner_name, member_name, next_name)
+                                    or workspace_status(owner)["kind"] != "busy", FAMILY_WAIT_S)
+        reason = family_reason(view, owner_name, member_name, next_name)
+        seen = reason is None
         leg["seen"] = seen
+        if not seen:
+            answered = workspace_status(owner)
+            leg["reason"] = (f"the held state was not reached within {FAMILY_WAIT_S:.0f} s: {reason}"
+                             if answered["kind"] == "busy" else
+                             f"the owner's doit answered before the held state was reached ({answered['result']}): {reason}")
         leg["owner_record"] = named(view["attempts"], owner_name)
         leg["member_record"] = named(view["attempts"], member_name)
         leg["next_record"] = named(view["attempts"], next_name)
@@ -1599,6 +1650,9 @@ def family_leg(owner, observer, suffix, shot_path):
         leg["lifecycle_text"] = view["lifecycle"]
         ok, checks = assess_family(view, owner_name, member_name, next_name, local) if seen else (False, {})
         leg["checks"] = checks
+        if seen and not ok:
+            leg["reason"] = "the held state was reached, but these checks failed: " + ", ".join(
+                name for name, held in checks.items() if not held)
         observer.evaluate("document.querySelector('mt-processes .mt-attempts').scrollIntoView({block: 'start'})")
         screenshot(observer, family_shot)
         leg["screenshot"] = family_shot

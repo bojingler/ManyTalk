@@ -92,6 +92,21 @@ class FamilyDoitTest(unittest.TestCase):
         self.assertIn("ensure: [ script uninstall ]", doit)
         self.assertEqual(doit.count("["), doit.count("]"))
 
+    def test_forces_the_second_member_to_complete_ahead_under_a_window(self):
+        # ADR-020 K.2's forced order (slice WS-E8.3): under a window above 0 the first member holds
+        # after naming its process until the second has completed, so the second is a candidate
+        # when position 0 is established; the order is declared before the script is installed,
+        # and under a window of 0 neither the declaration nor the hold applies.
+        doit = bc.family_doit("7")
+        self.assertIn("RuntimeDiagnostics speculationWindow > 0 ifTrue: [ "
+                      "script checkpoint: #familyFirstHeld7 for: 'member 7 1' occurrence: 1. "
+                      "script checkpoint: #childCompleted for: 'member 7 2' occurrence: 1. "
+                      "script order: #childCompleted before: #familyFirstHeld7 ].", doit)
+        self.assertIn("(i = 1 and: [ RuntimeDiagnostics speculationWindow > 0 ]) ifTrue: "
+                      "[ Checkpoint reach: #familyFirstHeld7 ].", doit)
+        self.assertLess(doit.index("#familyFirstHeld7 for:"), doit.index("script install."))
+        self.assertLess(doit.index("name: 'member 7 ' , i printString"), doit.index("Checkpoint reach: #familyFirstHeld7"))
+
 
 class FamilyAssessmentTest(unittest.TestCase):
     def test_the_held_family_passes_every_check(self):
@@ -138,8 +153,37 @@ class FamilyAheadAssessmentTest(unittest.TestCase):
         shown = view_ahead()
         shown["attempts"][2]["member"] = "running"
         self.assertFalse(bc.family_seen(shown, OWNER, MEMBER, NEXT))
+        self.assertIn("'member 7 3' is running waiting on turn", bc.family_reason(shown, OWNER, MEMBER, NEXT))
         del shown["attempts"][2]
         self.assertFalse(bc.family_seen(shown, OWNER, MEMBER, NEXT))
+        self.assertEqual("'member 7 3' is not listed", bc.family_reason(shown, OWNER, MEMBER, NEXT))
+
+    def test_a_promoted_member_is_not_seen_and_the_reason_says_why(self):
+        # The race slice WS-E8.3 found: a second member still running at the first establishment is
+        # promoted to the head at its turn (ADR-020 J.3); the leg waits for the candidate the doit
+        # forces and, should the bound pass, reports this reason.
+        shown = view_ahead()
+        shown["attempts"][1]["mode"] = "head"
+        self.assertFalse(bc.family_seen(shown, OWNER, MEMBER, NEXT))
+        reason = bc.family_reason(shown, OWNER, MEMBER, NEXT)
+        self.assertIn("'member 7 2' is head where a candidate is expected under window 16", reason)
+        self.assertIn("promoted it (ADR-020 J.3)", reason)
+
+    def test_the_reasons_name_the_missing_part_of_the_held_state(self):
+        self.assertIsNone(bc.family_reason(view_ahead(), OWNER, MEMBER, NEXT))
+        self.assertEqual("the owner's attempt 'family 9' is not listed",
+                         bc.family_reason(view_ahead(), "family 9", MEMBER, NEXT))
+        shown = view_ahead()
+        shown["attempts"][0]["family"]["frontier"] = 0
+        self.assertIn("frontier is 0, not 1", bc.family_reason(shown, OWNER, MEMBER, NEXT))
+        shown = view_ahead()
+        shown["attempts"][1].update(member="running", waitKind=None)
+        self.assertIn("'member 7 2' is running waiting on None, not complete waiting on turn",
+                      bc.family_reason(shown, OWNER, MEMBER, NEXT))
+        shown = view()
+        shown["attempts"][1]["mode"] = "candidate"
+        self.assertEqual("'member 7 2' is candidate where a head is expected under window 0",
+                         bc.family_reason(shown, OWNER, MEMBER, NEXT))
 
     def test_each_departure_fails_its_own_check(self):
         cases = {
