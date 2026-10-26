@@ -1,10 +1,11 @@
 # Web tools
 
 The image is headless; its development tools are a web application the image itself serves
-(mission statement, ADR-008). This guide covers what exists in milestone M5 — the view-only
-**system browser**, the **workspace**, the **transcript**, the **processes** tool with its
-actor inspector and, since M5, its **provisional attempts** (ADR-019 N), and the **region and
-lease inspector** (ADR-018 K) behind one main menu — how
+(mission statement, ADR-008). This guide covers what exists in milestone M7 — the **system
+browser** (editing methods since M7), the **workspace**, the **transcript**, the **processes** tool
+with its actor inspector and, since M5, its **provisional attempts** (ADR-019 N), the **region and
+lease inspector** (ADR-018 K) and, since M7, the object **inspector** (ADR-021 D.3) behind one main
+menu — how
 `manytalk serve` starts and stops them, the URL and
 token flow, the WebSocket protocol of `ToolSession`, the security headers, the process model (a
 listener actor, one task per connection, the `Transcript` service; ADR-017 J, ADR-011 H.5), how
@@ -29,17 +30,20 @@ type stop (or press Ctrl-D) to stop the server cleanly; Ctrl-C ends it at once
 ```
 
 Open the URL in Safari or Chrome. The page shows the connection status and a main menu with
-five items: **Browser** (selected when the page opens), **Workspace**, **Transcript**,
-**Processes** and **Regions**. The Browser shows packages, classes, protocols and selectors of the live image
+six items: **Browser** (selected when the page opens), **Workspace**, **Transcript**,
+**Processes**, **Regions** and **Inspector**. The Browser shows packages, classes, protocols and selectors of the live image
 with the class definition or method source in a read-only pane; the Workspace view shows the
 workspace (type `3 + 4`, press **Do it** or Ctrl/Cmd-D; **Print it** or Ctrl/Cmd-P inserts the
-result after the selection) next to the transcript, which shows what the image writes to
+result after the selection; **Inspect it** or Ctrl/Cmd-I opens the result in the Inspector) next to
+the transcript, which shows what the image writes to
 `Transcript` (`Transcript show: 'hi'` evaluated in the workspace appears there); the Transcript
 view shows the same transcript full width; the Processes view shows this connection's task and
 the scheduler's processes, the transactions in progress and the actors; the Regions view shows
 the regions this connection's
 evaluations answered and kept — owned regions and, since M5, shared regions of ordinary objects —,
-and the leases and structured operations of the whole image. Every
+and the leases and structured operations of the whole image; the Inspector shows one object an
+evaluation answered — its class, kind, hashes, descriptor and fields, each field with state one
+click away, the numeric object ID only on request — and, apart, its owner as a diagnostic. Every
 browser tab is served by its own task, so an evaluation that takes long holds up its own tab only.
 
 ### Stopping the server (ADR-008, decided in M3)
@@ -112,7 +116,8 @@ Restarting `serve` rotates the token; an old URL then answers `403`.
 |---|---|---|---|---|
 | Browser | `<mt-browser>` | `web/mt-browser.js` | read: `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source`; since M7 (WS-E8.1) the method half of the editing: `code.save`, `code.removeMethod`, `code.export`, `code.subscribe`/`code.unsubscribe` and the `code.changed` event | logical reflection (§28.1): the read side over `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; the method saves and removals through the §28.3 code-modification path (`Compiler compile:in:classified:`, `Behavior >> addSelector:withMethod:`/`removeSelector:`), the change events over `SystemChangeNotifier`, the Tonel export over reflection (nothing written to disk, D2) |
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J) |
-| Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in the connection's own task (§9), with the task's authority and allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line |
+| Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in the connection's own task (§9), with the task's authority and allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line; since M7 **Inspect it** (Ctrl/Cmd-I) opens the result's handle (`object`) in the Inspector |
+| Inspector | `<mt-inspector>` | `web/mt-inspector.js` | `inspect.object`, `inspect.fields`, `inspect.id`, `inspect.release`, `diag.owner` | two kinds, labelled on the page (ADR-021 D.3, since M7): *lifecycle* — what the connection's task reads of an object it holds, under its own authority, through the logical reflection of §28.1 (`class`, `printString`, `identityHash`, `hash`, `isValue`, `valueDescriptor`, `instVarAt:`; the object ID through `objectId` on request only, §2.5), never bypassing an authority rule (§28.2): an object it may not read is shown as not readable from this session; *diagnostics* — `RuntimeDiagnostics ownerOf:` (§31): the owning domain, with a pid or an actor's reference hash, never a worker, a tag or an address |
 | Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `diag.processes`, `diag.attempts`, `diag.actors`, `diag.waitChains`, `server.stop` | two kinds, labelled on the page: *lifecycle* — the session's own task name and priority, facts it holds authority for (§8.11.7); *diagnostics* — `RuntimeDiagnostics processes`, `attempts`, `ledgerCounts`, `actors` and `waitChains` (§31, §31.1): implementation observations, never lifecycle APIs; a transaction in progress is provisional state and appears only there (§4.16.7, ADR-019 N); `server.stop` is a control operation of the server (ADR-008) |
 | Regions (the region and lease inspector) | `<mt-regions>` | `web/mt-regions.js` | `lifecycle.self`, `lifecycle.regions`, `diag.grants` | two kinds, labelled on the page (ADR-018 K, ADR-019 J.9): *lifecycle* — the ordinary authority state of the regions this session kept: the `OwnedRegion`s its task created, as their owner inspects them (`registeredFootprints`, `OwnedRegion >> grants`), and the `SharedRegion`s it manages, through the management capability (`control`, `SharedRegion >> grants`), or only holds, as any holder may know them (§4.16.7's second treatment: the ordinary state, without claiming that an access is available now); *diagnostics* — `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts` across the image (§31): kinds, states, counts and pids, never contents |
 | Main menu, connection status and token form | (page glue) | `web/app.js` | `session.ping` | session housekeeping, neither lifecycle nor diagnostic |
@@ -145,7 +150,7 @@ compiler's boundary-capture warnings are listed as the workspace lists them. The
 on `code.changed` events, so another tab's save shows here, and a method shown while it changes
 elsewhere is reloaded or, with unsaved edits, marked "changed elsewhere". Class-header editing,
 the classifier, new classes and packages, and remove-class are the editing half's second slice
-(E8.2); the inspector is E8.3.
+(E8.2); the inspector, slice E8.3, has a view of its own (below).
 
 Known limits of this first version, observed in a real browser session on 2026-10-17: the four
 lists are about ten rows tall, so long packages (`Kernel-Exceptions` has 25 classes) need
@@ -297,17 +302,84 @@ generically: a field the page does not know by name (one a later runtime appends
 session answers as `field<n>`) gets a column of its own under that name, so WS-A8's allocation
 leases and temporary footprints appear without a change of the page.
 
+### The inspector (M7, ADR-021 D.3; slice WS-E8.3)
+
+The **Inspector** view (`<mt-inspector>`) shows one object at a time. An object reaches it from
+the workspace: **Inspect it** (the button, or Ctrl/Cmd-I) evaluates the selection and, when the
+value has state — any value but a SmallInteger, a Character, `nil`, `true` and `false` —, opens it
+here (the evaluation's answer carries the value's handle, `object`); a value without state stays in
+the workspace's status line. The tool bar has **Back** (along the trail of objects opened),
+**Refresh**, **Observe ID** and **Release**, and three sections:
+
+- **Object** (badge *lifecycle*): the class; the kind — *identity object*, *value*, *class* or
+  *protocol object* (an object of a protocol class of ADR-011 C.5: a future, a process, a shared or
+  an actor reference, a shared region, compiled code, a descriptor, …) —; the print string, cut at
+  1000 characters; the definitive identity hash (§2.2); the semantic hash, *not computable here*
+  when computing it signals an error (an element the session may not read, for instance); whether
+  it is a value; whether its class is a retired version — its name bound to another class now
+  (ADR-021 C.5, §28.6.6) —; and, for a value of a class with a descriptor, the descriptor on one
+  line: its version, fields, equality key and equality domain, a privileged domain by name, a
+  nominal one by its number, which tells two versions of a class apart where the version does not.
+  The object ID is not shown: **Observe ID** asks for it (`inspect.id`) — observing an ID reserves
+  it for good (§2.5), so the page never shows one unasked —; a value has none (§2.1), and the line
+  says so.
+- **Fields** (badge *lifecycle*): the named instance variables in slot order, read through
+  `instVarAt:` — name, class, print string, and **Inspect** for a field with state, which has a
+  handle of its own —; a field whose value the session may not read reads *not readable from this
+  session*, and Inspect still opens it. A protocol object lists none: its state is its protocol's
+  (§28.2). Indexed elements are not listed (a known limit, below).
+- **Owner** (badge *diagnostics*, `diag.owner`): the owning domain as `RuntimeDiagnostics ownerOf:`
+  answers it — a process with its pid, an actor with its reference hash (the `referenceHash` of the
+  Processes view's Actors), a shared region, region 0, a value without owner, runtime metadata, a
+  read-only object, a unit in escrow or discarded, a retired region — and whether the object is
+  reference-free: an implementation observation (§31), never a worker, a tag or an address, shown
+  for an object the session may not read as well, since it reads none of its contents.
+
+**Not readable from this session.** Every read runs under the connection's task's own authority
+(§28.2: reflection never bypasses an authority rule). An object another principal owns — an
+actor's storage reached through a retained alias, say — or one a live grant suspends — the task
+lent it exclusively to a child, which holds it — answers `notReadable`, and the page shows its
+class, *not readable from this session* with the reason (`OwnershipError`, `AccessSuspended`) and
+nothing of its state; the owner section still names the domain. A process holds no reference to
+another process's owned storage outside such a borrow — a process-owned object never crosses a
+boundary (§7) —, so these are the ways the inspector meets an object it may not read. The session
+decides it with one read of one slot through the access barrier — the first named instance
+variable, else the first indexed slot —, never following the reference it answers; a
+runtime-protected object (a future, a process, a shared region, compiled code) refuses that slot
+read to every reader, its slots being its protocol's (§28.2), and describes itself through its
+protocol, so an indexed object whose slot read is refused counts as not readable only when its
+`printString` is refused too (`ToolSession >> readFailureOf:`). A value is readable by every
+execution (§1).
+
+**The handles and their lifetime.** A handle is a number the connection's session hands out for an
+object it keeps for the inspector: the values with state `eval.evaluate` answered and the fields
+with state `inspect.fields` answered. The session keeps at most 64; beyond that the least recently
+handed out is released, and an object handed out again keeps its handle and becomes the most
+recently handed out. Handles count up from 1 and are never handed out again in a session, so a
+released handle never names another object. The table is part of the session, of the connection's
+task, so a kept object stays alive until it is released (**Release**, `inspect.release`), dropped,
+or the connection ends; a reload or a reconnection is a new session, whose handles start afresh,
+and the view says so.
+
+**What it never shows**: provisional transactional state — the inspector's reads are ordinary
+reads outside any transaction, to which a transaction's tentative writes are invisible (TL2) —,
+transaction-local grants (§4.16.7), addresses, worker identities, record indices, another
+principal's contents.
+
 Planned for the rest of milestone M7 (ADR-008, ADR-021 D): the class and package editing of
 `<mt-browser>` (class-header edits classified per §28.6.1, the new-version workflow, new and
 removed classes and packages — `code.classify`, `code.defineClass`, `code.removeClass`,
-`code.definePackage`, `code.removePackage`; slice E8.2), the object inspector (`<mt-inspector>`,
-the `inspect.*` operations and `diag.owner`; E8.3), the collection diagnostics, the server's
+`code.definePackage`, `code.removePackage`; slice E8.2), the collection diagnostics, the server's
 `server.cancelConnection`, the error-report viewer and `--sources-dir` (E8.4). The method half of
 the editing — `code.save`, `code.removeMethod`, `code.export`, `code.subscribe` and the
-`code.changed` event — landed in slice WS-E8.1 (above). `diag.workers`, `lifecycle.actors` and
-`lifecycle.closeActor` were cut from 0.1 to a 0.1.x release (D37, question 6). The rule for every
-operation: anything an application could not observe through the logical APIs is a `diag.*`
-operation and is shown as such.
+`code.changed` event — landed in slice WS-E8.1, the inspector in slice WS-E8.3 (both above).
+`diag.workers`, `lifecycle.actors` and `lifecycle.closeActor` were cut from 0.1 to a 0.1.x release
+(D37, question 6), and so was the inspector's paging of indexed elements, `inspect.elements`: a
+**known limit of 0.1** — the Inspector lists an object's named instance variables only, so the
+elements of an Array or a String are not listed (its print string shows them, cut at 1000
+characters), and the operation answers `unavailable`. The rule for every operation: anything an
+application could not observe through the logical APIs is a `diag.*` operation and is shown as
+such.
 
 ## Protocol
 
@@ -677,11 +749,91 @@ other classes as `<Class>.extension.st`, `tonel` being the files joined by a bla
 pastes it into `corpus/` — the sources stay the truth (D2) —, and `unavailable` in an image built
 with `--no-sources`.
 
+The inspector (`eval.evaluate`'s `object`, `inspect.*` and `diag.owner`, since M7; slice WS-E8.3,
+ADR-021 D.3; §28.1, §28.2, §2.1, §2.5, §31):
+
+```json
+{ "id": 30, "op": "eval.evaluate", "args": { "source": "OrderedCollection new add: 3; add: 4; yourself" } }
+{ "id": 30, "result": { "printString": "an OrderedCollection(3 4)", "className": "OrderedCollection", "object": 2 } }
+
+{ "id": 31, "op": "inspect.object", "args": { "ref": 2 } }
+{ "id": 31, "result": { "ref": 2, "className": "OrderedCollection", "printString": "an OrderedCollection(3 4)", "kind": "identity",
+                        "identityHash": 3815311619, "hash": 365155125, "isValue": false, "retired": false } }
+
+{ "id": 32, "op": "inspect.fields", "args": { "ref": 2 } }
+{ "id": 32, "result": [ { "name": "array", "className": "Array", "printString": "#(nil nil 3 4 nil nil nil nil)", "readable": true, "ref": 3 },
+                        { "name": "firstIndex", "className": "SmallInteger", "printString": "3", "readable": true },
+                        { "name": "lastIndex", "className": "SmallInteger", "printString": "4", "readable": true } ] }
+
+{ "id": 33, "op": "inspect.id", "args": { "ref": 2 } }
+{ "id": 33, "result": { "id": 173005893771395 } }
+
+{ "id": 34, "op": "eval.evaluate", "args": { "source": "3/4" } }
+{ "id": 34, "result": { "printString": "(3/4)", "className": "Fraction", "object": 4 } }
+
+{ "id": 35, "op": "inspect.object", "args": { "ref": 4 } }
+{ "id": 35, "result": { "ref": 4, "className": "Fraction", "printString": "(3/4)", "kind": "value", "identityHash": 3462587142,
+                        "hash": 3462587142, "isValue": true, "retired": false,
+                        "descriptor": { "version": 1, "fields": ["numerator", "denominator"],
+                                        "equalityKey": ["numerator", "denominator"], "domain": "numeric" } } }
+
+{ "id": 36, "op": "inspect.id", "args": { "ref": 4 } }
+{ "id": 36, "error": { "tag": "refused", "reason": "MessageNotUnderstood", "properties": ["objectId"], "text": "a value has no numeric object ID: …" } }
+
+{ "id": 37, "op": "diag.owner", "args": { "ref": 2 } }
+{ "id": 37, "result": { "domain": "process", "pid": 7, "actor": null, "referenceFree": false } }
+
+{ "id": 38, "op": "inspect.object", "args": { "ref": 9 } }
+{ "id": 38, "error": { "tag": "notReadable", "reason": "OwnershipError", "className": "Array",
+                       "text": "not readable from this session: OwnershipError: no authority to access the protected contents" } }
+
+{ "id": 39, "op": "inspect.release", "args": { "ref": 2 } }
+{ "id": 39, "result": true }
+
+{ "id": 40, "op": "inspect.object", "args": { "ref": 2 } }
+{ "id": 40, "error": { "tag": "notFound", "text": "no inspected object under ref 2: …" } }
+```
+
+Shapes: `eval.evaluate` answers, beside `printString` and `className`, `object` — the handle of its
+value among the session's inspected objects — for a value with state, every value but a
+SmallInteger, a Character, `nil`, `true` and `false`; a failed evaluation keeps nothing, and an
+evaluation whose value the session's task may not print fails as before (`evaluationFailed`) —
+such an object is reached as a field. `inspect.object { ref }` answers `{ ref, className,
+printString, kind, identityHash, hash, isValue, retired }` and, for a value of a class with a
+descriptor, `descriptor { version, fields, equalityKey, domain }`: `kind` `identity`, `value`,
+`class` or `protocol` (an object of ADR-011 C.5's protocol classes, `ToolSession class >>
+protocolClassNames`); `printString` at most 1000 characters (cut with `...`; an error while printing
+shown in angle brackets); `identityHash` the definitive identity hash (§2.2); `hash` the semantic
+hash, `null` when computing it signals an error; `retired` whether the object's class — for a
+class, the class itself — is not the one its name is bound to (`(Smalltalk at: name ifAbsent: [ nil
+]) ~~ class`, ADR-021 C.5: a version a new one replaced, or a class declared at run time and never
+bound); `domain` a privileged domain's name (`numeric`, `text`, `symbol`, `bytes`, `character`) or
+the number of a nominal one. The numeric object ID is never in it. `inspect.fields { ref }` answers
+`[{ name, className, printString, readable, ref? }]` for the named instance variables in slot order
+(`allInstanceVariableNames`, `instVarAt:`): `ref` a new handle for a field with state, `readable`
+`false` with `printString` `null` for a field whose value the session's task may not read.
+`inspect.id { ref }` answers `{ id }`, the numeric object ID (`IdentityObject >> objectId`, §2.1),
+on request only — observing an ID reserves it (§2.5) —, and `refused { reason:
+MessageNotUnderstood, properties: [objectId] }` for a value, which has no allocation identity.
+`inspect.release { ref }` answers `true`. `diag.owner { ref }` answers `{ domain, pid, actor,
+referenceFree }`, the record of `RuntimeDiagnostics ownerOf:` read generically (an element a later
+runtime appends as `field5`): `domain` `process`, `actor`, `shared`, `image`, `value`, `runtime`,
+`readOnly`, `escrow`, `discarded` or `retired`, `pid` the owning process's, `actor` the owning
+actor's reference hash, `referenceFree` the header's mark. Errors: `notReadable { reason, className
+}` for an object the session's task may not read — `reason` `OwnershipError`, or `AccessSuspended`
+while a live grant suspends the access — from `inspect.object`, `inspect.fields` and `inspect.id`
+(the session reserves no ID for an object it may not read; `diag.owner` answers, reading no
+contents); `notFound` for a ref the session keeps nothing under — released, dropped as the least
+recently handed out of 64, never handed out, or another connection's —; `badRequest` for a missing
+or mistyped ref. `inspect.elements` answers `unavailable` (cut from 0.1, the known limit above).
+
 Error tags: `badRequest` (not a JSON object, `op` not a string, `args` not an object, a missing
 or mistyped argument — the `id` is echoed when there was one, `null` otherwise),
 `unknownOperation`, `evaluationFailed` (the exception's `description`), `notFound` (an unknown
-package, class or selector in a `code.*` request), `unavailable` (`server.stop` without a
-listener actor). Compile errors are `evaluationFailed` too:
+package, class or selector in a `code.*` request, a ref the inspector keeps nothing under),
+`unavailable` (`server.stop` without a listener actor, an operation of a later slice, the cut
+`inspect.elements`), the editing refusals `compileFailed`, `stale` and `refused` (above; `refused`
+also for `inspect.id` of a value), and the inspector's `notReadable`. Compile errors are `evaluationFailed` too:
 `Compiler evaluate:` signals `CompilationError`, whose description names position and problem.
 Binary frames are ignored; pings are answered; a close frame is answered and ends the session,
 which then withdraws its transcript subscription. A `WebSocketFrame` is a value of four fields —
@@ -705,7 +857,7 @@ built binary, two tabs at once.
 |---|---|
 | `GET /?token=…`, `GET /index.html?token=…` | `200`, the page |
 | `GET /`, `GET /index.html` without the right token | `403` |
-| `GET /web/app.js`, `/web/mt-transcript.js`, `/web/mt-workspace.js`, `/web/mt-browser.js`, `/web/mt-processes.js`, `/web/mt-regions.js`, `/web/style.css` | `200`, the asset with its media type |
+| `GET /web/app.js`, `/web/mt-transcript.js`, `/web/mt-workspace.js`, `/web/mt-browser.js`, `/web/mt-processes.js`, `/web/mt-regions.js`, `/web/mt-inspector.js`, `/web/style.css` | `200`, the asset with its media type |
 | `GET /ws?token=…` with the RFC 6455 headers | `101 Switching Protocols`, then frames |
 | `GET /ws` without the right token | `403` (checked first) |
 | `GET /ws?token=…` without the upgrade headers | `400` |
@@ -893,7 +1045,11 @@ checkpoint inside its body (a `ScheduleScript` orders a second checkpoint before
 `diag.attempts` from a second WebSocket lists it parked with its read and its buffered write,
 `diag.processes` marks its process `inTransaction` and `lifecycle.self` shows nothing of it; the
 second WebSocket's own evaluation arrives at the second checkpoint, the first evaluation answers
-`'committed 1'`, and the attempt is gone. `tools/browser_check.py --two-tabs` does the same
+`'committed 1'`, and the attempt is gone. Since M7 it saves a method and refuses a stale save
+(WS-E8.1), and checks the inspector (WS-E8.3): `/web/mt-inspector.js` is served,
+`eval.evaluate` of `3/4` answers the value's handle under `object`, `inspect.object` describes it on
+the same WebSocket (kind, class, hashes, descriptor, no object ID unasked), and a second WebSocket —
+a session of its own — answers `notFound` for that handle. `tools/browser_check.py --two-tabs` does the same
 through the page and also checks that every row is in the `default` pool. `manytalk test
 --filter Web` runs the SUnit suites of `Web-Server` and `Web-Tools` inside the image (use the
 release binary; the SHA-1 and asset tests are slow under a debug interpreter): among them the
@@ -918,7 +1074,17 @@ family and, one level deeper right after it, the second member complete with a c
 and waiting on `turn`, marked by `diag.processes`; `diag.grants` lists the operation's
 transaction-local grant with its transaction's age, which `lifecycle.regions`, asked by the shared
 region's manager, does not list beside the fork's ordinary grant; and the tree order of synthetic
-records, nested families and a member whose parent is not listed among them.
+records, nested families and a member whose parent is not listed among them — and since M7 the
+inspector (ADR-021 D.3): `eval.evaluate`'s handle for a value with state only, `inspect.object` of a
+value with its descriptor and of an identity object, the navigation through its fields' handles,
+the four kinds, `inspect.id` on request only and refused for a value, `inspect.release` with
+`notFound` afterwards, the bound of 64 with handles never reused, another principal's object — the
+retained alias of a unit a keeper actor of `ToolSessionInspectFixture` took — `notReadable` with
+`OwnershipError` and none of its contents in a reply, a lent object `notReadable` with
+`AccessSuspended` while its borrow lasts, a shared region's object readable, `retired` for an
+instance of a value class whose name was bound to a new version, and `diag.owner`'s record
+(`ToolSessionTest`); `StagedConformanceTest >> testToolsReachNoOtherProcessContext` (row
+`R-21.1-08`) asserts the `notReadable` answers over a session of its own.
 
 ### In a real browser
 
@@ -932,6 +1098,8 @@ python3 tools/browser_check.py --two-tabs 'http://127.0.0.1:8788/?token=…' bui
 python3 tools/browser_check.py --actor-cycle 'http://127.0.0.1:8788/?token=…' build/actor-cycle.png
 python3 tools/browser_check.py --regions 'http://127.0.0.1:8788/?token=…' build/regions.png
 python3 tools/browser_check.py --attempts 'http://127.0.0.1:8788/?token=…' build/attempts.png
+python3 tools/browser_check.py --edit 'http://127.0.0.1:8788/?token=…' build/edit.png
+python3 tools/browser_check.py --inspect 'http://127.0.0.1:8788/?token=…' build/inspect.png
 kill %1
 ```
 
@@ -1021,7 +1189,11 @@ depths, badges and the family rows (`attempts.families_rendering`); then the fir
 transaction whose collection lends each of its three members a fresh `SharedStorage`, the third
 admitting a nested collection of its own, and is held after the first member's establishment. Under
 the server's speculation window (ADR-020 J.2; 16 by default) the later members have run ahead as
-candidates by then, and the second tab finds the owner's row, the family's row (three positions, one
+candidates by then — the doit's script holds the first member until the second has completed
+(ADR-020 K.2's forced order; since slice WS-E8.3: unforced, a second member still running at the
+first establishment was promoted to the head at its turn, J.3, and the leg failed on its mode
+whenever the scheduler ran it late, in 8 of 12 runs measured), and the leg waits for that state, up
+to 45 s, recording the reason when it does not come —, and the second tab finds the owner's row, the family's row (three positions, one
 established, the window, none left unstarted) and the members' rows indented under it — the second a
 *candidate*, complete with a candidate success marked *provisional* and waiting on `turn`, the third
 a *candidate* awaiting its turn at its nested admission, each one's transaction-local grant counted
@@ -1030,7 +1202,23 @@ age, nothing under `lifecycle.*` (`build/attempts-family.png`), releases the hol
 (`'committed 60'`) and finds the family gone. Under `--speculation-window 0` (M6a's serial
 readiness) the leg expects the second member as the head and the third not started.
 `attempts.ok` summarises the checks, `attempts.complete` says whether the access leg could be set
-up. A doit that holds something open in a served image waits on the
+up. The inspect check (`--inspect`, ADR-021 D.3, D.9; slice WS-E8.3) uses one tab: the Inspector is
+the sixth menu item; a real click on **Inspect it** opens `3/4` there — kind value, its hash equal
+to its identity hash, its descriptor's line, its two fields, the owner section under *diagnostics*
+saying a value has no owner, no object ID — and **Observe ID** shows the refusal for a value;
+Ctrl-I opens an OrderedCollection — kind identity, its three fields, the internal Array's
+**Inspect** opening the Array and **Back** returning —, and Observe ID shows the numeric ID, the one
+`inspect.id` answers again; a collection a future allocated into a SharedRegion is readable, its
+owner the shared domain; a holder (`ToolSessionInspectFixture`) of the retained alias of a unit a
+keeper actor took lists that field as not readable from this session, and opening it shows the
+object not readable (`OwnershipError`, class Array), nothing of its state, Observe ID off, the
+owner an actor, while `inspect.object`, `inspect.fields` and `inspect.id` through the page's client
+answer `notReadable` and nothing of the unit reaches the page (`build/inspect-foreign.png`); Back to
+the holder and **Release** leave its handle `notFound`; and the view renders synthetic answers —
+a retired value with a nominal domain, fields the page does not know by name, a field not readable,
+an observed ID, an object not readable through `AccessSuspended` — with the page's client stubbed
+for the inspector's operations. `inspect.ok` summarises; a console problem fails it. The keeper
+actor lives on: a throw-away server. A doit that holds something open in a served image waits on the
 monotonic clock with yields (`[ SystemClock monotonicMillis < until ] whileTrue: [ Processor
 yield ]`): written while a sleep in a served image could last until the server stopped, it works
 on either clock, and since WS-K3 `SystemClock sleepMillis:` would serve as well (see "Process
