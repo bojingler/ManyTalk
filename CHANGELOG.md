@@ -43,7 +43,8 @@ once 0.1.0 is cut at milestone M7.
   `code-modification-primitive` (C.2: a `<primitive:>` declaration of a code-modification
   primitive outside the class definitions of `Behavior`, `Class`, `ValueClass` and
   `SystemDictionary`), each with Rust unit tests; the corpus has none. `ClassDefinitionTest`'s
-  corpus legs (15 tests) and `PackageManagerTest`'s class kinds (3 tests, replacing the
+  corpus legs (31 tests, sixteen of them the corpus's own headers in groups that meet a
+  collector-stress run's time limit) and `PackageManagerTest`'s class kinds (3 tests, replacing the
   `unavailable` test).
 - Slice WS-B6.3 (2026-10-24), the bootstrap fixpoint over the whole corpus and the browser's save
   compiled in the image (ADR-021 B.1, B.4, B.5, F.1; D2): `Recompiler fixpointReport` recompiles

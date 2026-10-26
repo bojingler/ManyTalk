@@ -584,6 +584,21 @@ ClassDefinitionTest >> refusalOf: aCodeChange [
 ]
 
 { #category : #'support - manager' }
+ClassDefinitionTest >> assertReachesTheFixpoint: aClass [
+	"Every method of aClass and its metaclass equals its source recompiled in the class's own scope
+	(ADR-021 B.4's comparison, Recompiler compare:with:): the models PackageManager compiled before
+	the class existed — against ScopeAnalyser forDefinition:superclass:meta: — are the ones the
+	defined class gives."
+	(Array with: aClass with: aClass class) do: [ :behavior |
+		behavior selectors do: [ :selector |
+			| method |
+			method := behavior >> selector.
+			self
+				assert: (Recompiler compare: method with: (MethodCompiler modelFor: method sourceCode in: behavior)) isNil
+				description: behavior name , '>>' , selector , ' differs from its recompilation' ] ]
+]
+
+{ #category : #'support - manager' }
 ClassDefinitionTest >> assert: aClassification is: aKind deciding: properties [
 	"The classification's kind and the properties that decide it, named (ADR-021 C.4)."
 	self
@@ -613,33 +628,152 @@ ClassDefinitionTest >> definition: aDefinition category: aCategory instanceVaria
 		extra: aDefinition extra
 ]
 
-{ #category : #'tests - classifier' }
-ClassDefinitionTest >> testEveryClassOwnHeaderClassifiesAsNoChange [
-	"ADR-021 C.4 with B.4's headers leg: the header the browser renders for a class (ToolSession
-	definitionOf:, its #type read from the instance format), read back by ClassDefinitionReader and
-	classified against the class, is #noChange for every class of the corpus — every class bound to
-	its name in a package the image was built from (the classes the other legs define live in
-	packages of their own, so a soak's growth does not lengthen the walk) —: the classifier compares
-	exactly what a header carries."
-	| session packages failures checked |
-	session := ToolSession on: nil.
+{ #category : #'support - classifier' }
+ClassDefinitionTest class >> ownHeaderGroups [
+	"How many tests share the corpus classes' own headers (testOwnHeadersOfGroup1 to 16): one test
+	over all of them does not meet the 120 s of a collector-stress run (MANYTALK_GC_STRESS=17, a
+	debug build), where a class costs about a second and a half; a sixteenth of the corpus does."
+	^ 16
+]
+
+{ #category : #'support - classifier' }
+ClassDefinitionTest >> corpusClasses [
+	"The classes of the corpus, sorted by name: every class bound to its name in a package the image
+	was built from (the classes the corpus legs define live in packages of their own)."
+	| packages |
 	packages := (Smalltalk packages collect: [ :each | each name ]) asArray.
+	^ Smalltalk allClasses select: [ :class |
+		(packages includes: class package) and: [ (Smalltalk at: class name asSymbol ifAbsent: [ nil ]) == class ] ]
+]
+
+{ #category : #'support - classifier' }
+ClassDefinitionTest >> groupOf: aClass [
+	"The group, 1 to ownHeaderGroups, whose test classifies aClass's own header: the sum of its
+	name's characters, so a class defined meanwhile moves no other class to another group."
+	^ (aClass name asString inject: 0 into: [ :sum :each | sum + each asInteger ]) \\ self class ownHeaderGroups + 1
+]
+
+{ #category : #'support - classifier' }
+ClassDefinitionTest >> assertOwnHeadersOfGroup: anInteger [
+	"ADR-021 C.4 with B.4's headers leg: the header the browser renders for each class of the group
+	(ToolSession definitionOf:, its #type read from the instance format), read back by
+	ClassDefinitionReader and classified against the class, is #noChange — the classifier compares
+	exactly what a header carries."
+	| session failures classes |
+	session := ToolSession on: nil.
 	failures := OrderedCollection new.
-	checked := IdentitySet new.
-	Smalltalk allClasses do: [ :class |
-		((packages includes: class package) and: [ (Smalltalk at: class name asSymbol ifAbsent: [ nil ]) == class ]) ifTrue: [
-			| outcome |
-			checked add: class.
-			outcome := [ PackageManager classify: (ClassDefinitionReader read: (session definitionOf: class)) against: class ]
-				on: Error
-				do: [ :error | error return: error class name , ': ' , error messageText asString ].
-			((outcome isKindOf: Classification) and: [ outcome isNoChange ]) ifFalse: [
-				failures add: class name , ' ' , outcome printString , ((outcome isKindOf: Classification) ifTrue: [ ': ' , outcome text ] ifFalse: [ '' ]) ] ] ].
-	self assert: failures isEmpty description: failures size printString , ' own headers classified as a change, the first: ' , (failures isEmpty ifTrue: [ '' ] ifFalse: [ failures first ]).
-	"Among them: byte, word and pointer-indexed layouts, an immediate class, the forms, a schema,
-	a projection, the roots."
-	{ String. Float. Array. SmallInteger. ExampleGraphNode. ClassSideFormsFixture. ClassSideFormsFixtureChild. CodeChangeRefused. ProjectionBoundedFixture. Object. ValueObject. PackageManager }
-		do: [ :each | self assert: (checked includes: each) description: each name , ' was not classified' ]
+	classes := self corpusClasses select: [ :each | (self groupOf: each) = anInteger ].
+	self deny: classes isEmpty.
+	classes do: [ :class |
+		| outcome |
+		outcome := [ PackageManager classify: (ClassDefinitionReader read: (session definitionOf: class)) against: class ]
+			on: Error
+			do: [ :error | error return: error class name , ': ' , error messageText asString ].
+		((outcome isKindOf: Classification) and: [ outcome isNoChange ]) ifFalse: [
+			failures add: class name , ' ' , outcome printString , ((outcome isKindOf: Classification) ifTrue: [ ': ' , outcome text ] ifFalse: [ '' ]) ] ].
+	self assert: failures isEmpty description: failures size printString , ' own headers classified as a change, the first: ' , (failures isEmpty ifTrue: [ '' ] ifFalse: [ failures first ])
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testTheOwnHeaderGroupsCoverTheCorpus [
+	"The sixteen own-header tests together classify every class of the corpus once — each class's
+	group is its own — and among the classes are byte, word and pointer-indexed layouts, immediate
+	classes, the forms' fixtures, an exception with a schema, a class with a projection and the
+	roots."
+	| classes counts |
+	classes := self corpusClasses.
+	self assert: classes size > 500.
+	counts := Array new: self class ownHeaderGroups.
+	1 to: counts size do: [ :index | counts at: index put: 0 ].
+	classes do: [ :each |
+		| group |
+		group := self groupOf: each.
+		self assert: (group between: 1 and: self class ownHeaderGroups).
+		counts at: group put: (counts at: group) + 1 ].
+	self assert: classes size equals: (counts inject: 0 into: [ :sum :each | sum + each ]).
+	self assert: (counts allSatisfy: [ :each | each > 0 ]).
+	{ String. Float. Array. SmallInteger. Character. ExampleGraphNode. ClassSideFormsFixture. ClassSideFormsFixtureChild. CodeChangeRefused. ProjectionBoundedFixture. Object. ValueObject. PackageManager }
+		do: [ :each | self assert: (classes includes: each) description: each name , ' is no class of the corpus' ]
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testOwnHeadersOfGroup1 [
+	self assertOwnHeadersOfGroup: 1
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testOwnHeadersOfGroup2 [
+	self assertOwnHeadersOfGroup: 2
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testOwnHeadersOfGroup3 [
+	self assertOwnHeadersOfGroup: 3
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testOwnHeadersOfGroup4 [
+	self assertOwnHeadersOfGroup: 4
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testOwnHeadersOfGroup5 [
+	self assertOwnHeadersOfGroup: 5
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testOwnHeadersOfGroup6 [
+	self assertOwnHeadersOfGroup: 6
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testOwnHeadersOfGroup7 [
+	self assertOwnHeadersOfGroup: 7
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testOwnHeadersOfGroup8 [
+	self assertOwnHeadersOfGroup: 8
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testOwnHeadersOfGroup9 [
+	self assertOwnHeadersOfGroup: 9
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testOwnHeadersOfGroup10 [
+	self assertOwnHeadersOfGroup: 10
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testOwnHeadersOfGroup11 [
+	self assertOwnHeadersOfGroup: 11
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testOwnHeadersOfGroup12 [
+	self assertOwnHeadersOfGroup: 12
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testOwnHeadersOfGroup13 [
+	self assertOwnHeadersOfGroup: 13
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testOwnHeadersOfGroup14 [
+	self assertOwnHeadersOfGroup: 14
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testOwnHeadersOfGroup15 [
+	self assertOwnHeadersOfGroup: 15
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testOwnHeadersOfGroup16 [
+	self assertOwnHeadersOfGroup: 16
 ]
 
 { #category : #'tests - classifier' }
@@ -779,7 +913,8 @@ ClassDefinitionTest >> testAnIdentityClassIsDefinedThroughTheManager [
 	self assert: ((PackageManager classNamesInPackage: package) includes: name).
 	self assert: 1 equals: (PackageManager versionOf: class).
 	self deny: (PackageManager isRetired: class).
-	self assert: (self classify: ((ToolSession on: nil) definitionOf: class) against: class) is: #noChange deciding: #()
+	self assert: (self classify: ((ToolSession on: nil) definitionOf: class) against: class) is: #noChange deciding: #().
+	self assertReachesTheFixpoint: class
 ]
 
 { #category : #'tests - definition' }
@@ -801,12 +936,14 @@ ClassDefinitionTest >> testManyMethodsCompileInParallelBeforeTheDefinition [
 	class := Smalltalk at: name.
 	self assert: count + 1 equals: class selectors size.
 	self assert: 10 + count equals: ((class new base: 10; yourself) perform: ('m' , count printString) asSymbol).
+	self assertReachesTheFixpoint: class.
 	self assert: #classVersioned equals: (PackageManager apply: (self
 		version: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''offset'', ''base'' ]')
 		in: package
 		methods: #())) kind.
 	self assert: 10 + count equals: (((Smalltalk at: name) new base: 10; yourself) perform: ('m' , count printString) asSymbol).
-	self assert: 'm1 ^ base + 1' equals: ((Smalltalk at: name) >> #m1) sourceCode
+	self assert: 'm1 ^ base + 1' equals: ((Smalltalk at: name) >> #m1) sourceCode.
+	self assertReachesTheFixpoint: (Smalltalk at: name)
 ]
 
 { #category : #'tests - definition' }

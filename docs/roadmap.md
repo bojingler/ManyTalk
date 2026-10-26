@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1 and WS-A11.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1 and WS-A11.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24) and WS-C8.2 (2026-10-26) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1477,6 +1477,28 @@ slice's binary over either image — code placement, the inline loop running non
 —, the `Plain` loop +1.3 %, `tm_costs` and `tx_costs` within noise (ADR-021 "Implementation notes of
 slice A11.1"). Next: WS-C8.2 builds `PackageManager`'s class definition, the classifier and the
 new-version workflow on these primitives.
+
+Round 2, WS-C8.2 (2026-10-26): class definition, the classifier and new versions in `PackageManager`
+(ADR-021 C.2–C.6, C.8, F.3, F.5, F.6) — the one writer now applies `ClassSave`, `ClassUpdate` and
+`ClassRemoval` over A11.1's primitives. A class of any kind — identity, value, abstract value,
+exception — is defined into a package of the registry (never a kernel package): every method
+compiled first, in the image, against the class that does not exist yet (`ScopeAnalyser
+forDefinition:superclass:meta:`; by `parallelCollect:` from eight methods on), any failure refusing
+the whole change before effect with every failure listed, then `primDefine:`, the methods, the
+class-side `initialize`, the seal, `primBind`, `#classDefined`; a class-side `initialize` storing a
+fresh identity object is refused with C.8's text. `PackageManager classify:against:` compares a
+header with the class row by row as C.4's table reads and answers a `Classification` (no change,
+ordinary, descriptor-changing, refused; the deciding properties, whether a new version is possible,
+the subclasses that prevent it) — every corpus class's own header is no change, its `#type` read
+through the new primitive `behaviorFormat`. Ordinary header changes apply in place
+(`#classChanged`); a new version recompiles the class's methods from their sources against the new
+definition, rebinds the name and retires the old class with its descriptor, values and hash
+(`#classVersioned`; refused for a class with subclasses, D37 question 12); a removal goes through
+the new `Smalltalk removeKey:` (`#classRemoved`). `manytalk lint` checks every class and package
+comment and that only `Behavior`, `Class`, `ValueClass` and `SystemDictionary` declare the
+code-modification primitives (the corpus already complied). VERIFY-PLACEHOLDER (ADR-021's
+"Implementation notes of slice C8.2"). Next: WS-E8.2 builds the browser's class and package
+editing on these changes.
 
 ### After the first outcome
 
