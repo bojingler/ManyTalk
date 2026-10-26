@@ -27,7 +27,36 @@ regenerated — and nothing else: a layout change, a value
 class's fields or key, the superclass or the kind are a new version, whose old class stays
 reachable, retired and unbound (§28.6.6). classVariableBindingAt: answers the binding object of a
 class variable the class or a superclass declares, the literal a compiled method holds. An
-existing class is never unsealed. WS-C8.2's PackageManager runs the sequence for the tools."
+existing class is never unsealed. PackageManager runs the sequence for the tools (slice WS-C8.2).
+
+The five forms of a class-side binding (spec §4.9.1; ADR-021 F.1, F.3) and when to use each — a
+class variable or class-side instance variable has exactly one, declared in the header, and every
+marker but var is a shortcut for a constant binding holding a facility (the standard form, written
+in the class-side initialize, beside each):
+- a constant ('Limit'), bound by the class-side initialize and sealed: defaults and tables
+  computed once at initialisation — the default; reading it costs nothing;
+- once ('once Default := [ self new ]'; Default := WriteOnce rule: [ self new ]): a value computed
+  lazily, the first time it is read, and never changed; the rule runs in the reading process
+  (ADR-019 K.1), the first store wins;
+- var ('var Hits'): a shared cell with a named writer — a counter, a setting several processes
+  read —, each access one shared access, a compound update atomic only inside a transaction;
+- local ('local Cache := [ Dictionary new ]'; Cache := ProcessLocal fresh: [ Dictionary new ]): a
+  per-process cache or setting, one value per process, no sharing;
+- dynamic ('dynamic Current := nil'; Current := DynamicBinding default: nil): context passed down
+  to the work a process starts (Current value: x during: [ ... ]), never stored into.
+State with several writers, or with effects, belongs to a service — an actor owning it, reached
+through a constant binding to its reference (ADR-014 §5) —, and a cache several processes fill is
+SharedCache (ADR-019 K.2). A constant, once or var binding holds only data admissible for repeated
+sharing; a class defined at run time gets its facilities from the declaration path (ADR-021 C.8),
+so its hand-written class-side initialize stores only shareable data.
+
+A retired version (ADR-021 C.5; spec §28.6.6): when PackageManager makes a new version of a class
+— a header edit that changes its descriptor, layout, schema or kind —, primBind rebinds the name
+to the new class, and the old one stays linked and reachable, unbound, with its descriptor, domain,
+schema, methods and instances: old values keep their class, equality domain and hash (§1.10), and
+no state migrates. Smalltalk at: answers the new class; PackageManager isRetired: and versionOf:
+tell the versions apart, as the browser shows them. A removed class (Smalltalk removeKey:) is
+retired the same way."
 Class {
 	#name : #Class,
 	#superclass : #ClassDescription,

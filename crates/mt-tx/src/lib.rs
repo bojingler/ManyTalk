@@ -242,12 +242,14 @@ mod tests {
         // three diagnostics; slice WS-B6.2 built B.2's six in their classes and added
         // `primitiveEffect`, pure (transactional); slice WS-B6.3 added `classSideDeclarations`,
         // an immutable read (transactional); slice WS-A11.1 built the ten of C.3, D.3, E.1 and
-        // E.4 (h) in the classes M7.0 gave them, so the counts stay.
+        // E.4 (h) in the classes M7.0 gave them, so the counts stay; slice WS-C8.2 added
+        // `behaviorFormat`, the instance format the classifier compares a header's `#type` with,
+        // an immutable read (transactional).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 246);
+        assert_eq!(entries.len(), 247);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -257,7 +259,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 24),
                 ("forbidden", 73),
-                ("transactional", 149),
+                ("transactional", 150),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries

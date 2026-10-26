@@ -1020,6 +1020,40 @@ pub fn behavior_is_abstract(
     ret(interp.boolean(is_abstract))
 }
 
+/// `Behavior >> instanceFormat` (ADR-021 C.4, C.5; slice WS-C8.2): the heap format of the
+/// receiver's instances as a Symbol, read from the class object's `FORMAT` slot
+/// ([`class_object::decode`]): `#pointers` — the Tonel types `#normal`, `#variable` and
+/// `#immediate`, which the heap does not tell apart (`mt_boot::heap_format`) —, `#bytes`
+/// (`#variableByte`), `#words` (`#variableWord`), `#compiledCode` (`#compiledMethod`) or
+/// `#weak`. What the classifier of code modification compares a header's `#type` with, and what
+/// the browser's header renders `#type` from: before it, no reflection answered the instance
+/// format. An immutable read of runtime-protected metadata (a class's format never changes; a
+/// new version is a new class). Fails for a receiver that is not a class or metaclass object, or
+/// whose slot holds no known format.
+pub fn behavior_format(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let class = call.receiver(process);
+    if !class.is_reference() || heap.len(class) < class_object::SLOT_COUNT {
+        return Ok(PrimResult::Fail);
+    }
+    let Some((format, _)) = class_object::decode(rt_int(heap, class, class_object::FORMAT)?)
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    let name: &[u8] = match format {
+        Format::Pointers => b"pointers",
+        Format::Bytes => b"bytes",
+        Format::Words => b"words",
+        Format::CompiledCode => b"compiledCode",
+        Format::Weak => b"weak",
+    };
+    ret(interp.intern(heap, process, name)?)
+}
+
 /// `ClassDescription >> category`.
 pub fn behavior_category(
     _: &mut Interpreter,

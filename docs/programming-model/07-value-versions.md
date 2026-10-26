@@ -35,6 +35,36 @@ values?
 5. **Leave existing values with their original descriptors.** Establishing a version migrates
    nothing.
 
+## The interactive form: the new-version workflow of `PackageManager` (ADR-021 C.4, C.5)
+
+The steps above are what a program does by hand. A development tool takes the same steps as one
+request to `PackageManager`, the image's one writer of code modification (slice WS-C8.2), starting
+from the edited class header:
+
+```smalltalk
+header := 'Class { #name : #ExampleMoney, #superclass : #ValueObject, #kind : #value,
+	#fields : [ #amount, #currency, #scale ],
+	#constraints : { #amount : #number, #currency : #text },
+	#category : ''Examples-ProgrammingModel'' }'.
+(PackageManager classify: (ClassDefinitionReader read: header) against: ExampleMoney) kind.
+	"#descriptorChanging, deciding #(#fields #equalityKey): never an edit of the existing class"
+PackageManager apply: (ClassSave
+	package: #'Examples-ProgrammingModel' definition: header comment: nil
+	newVersion: true methods: #()).
+```
+
+The classifier (§28.6.1) names the protected property and refuses to apply the edit in place; the
+workflow then establishes the new descriptor and class (steps 1–2) under the bound name, recompiles
+every method of the old class from its source against the new definition and installs them (step
+3 — refused before any effect, every failure listed, when a method no longer compiles), runs the
+class-side `initialize`, seals the class side and rebinds the name (step 4), and publishes
+`#classVersioned`. The old class is retired, not replaced (step 5): it stays reachable and linked,
+with its descriptor, domain, methods and values, which keep their class and hash; `PackageManager
+isRetired:` and `versionOf:` tell the versions apart. Migration stays the application's, as below.
+The class browser's **Create new version** button, which offers this workflow when a header save
+is descriptor-changing, comes with slice WS-E8.2. In 0.1 a class with subclasses gets no new
+version (the subclasses would stay under the retired class).
+
 ## Constructing replacements (§28.6.3)
 
 Migration is ordinary application computation. It reads old values through their accessors and

@@ -36,7 +36,12 @@ with a form, declareSlot:form: gives a class-side instance variable a form), the
 Smalltalk unless globals:
 names them or bePermissive makes every capitalised name one, no primitive known until
 declarePrimitive:effect:, and the receiver kind given by receiverKind: (#unknown by default).
-Pure reads of protected metadata (ADR-009 P8)."
+forDefinition:superclass:meta: builds the context of a class that does not exist yet (slice
+WS-C8.2): the class a ClassDefinition describes under a superclass of the image — the chain read
+as for: reads it, the definition's names and forms as the class's own, the VM's primitive table
+and Smalltalk's globals —, so that PackageManager compiles every method of a class definition or
+a new version before anything is defined (ADR-021 C.3, C.5), and the models assemble into the
+class Behavior primDefine: then makes. Pure reads of protected metadata (ADR-009 P8)."
 Class {
 	#name : #ScopeAnalyser,
 	#superclass : #IdentityObject,
@@ -48,6 +53,20 @@ Class {
 ScopeAnalyser class >> for: aBehavior [
 	"The class context of a class or metaclass object."
 	^ self new setBehavior: aBehavior
+]
+
+{ #category : #'instance creation' }
+ScopeAnalyser class >> forDefinition: aClassDefinition superclass: aClass meta: aBoolean [
+	"The class context of the class aClassDefinition describes under aClass — its instance side, or
+	its class side when aBoolean — before that class exists (ADR-021 C.3, C.5; slice WS-C8.2): what
+	for: answers for the class Behavior primDefine: makes from the definition, so that
+	PackageManager compiles a new class's methods, and recompiles a new version's, before anything
+	is defined. The superclass chain's names and forms are read from the image as for: reads them,
+	the definition's own — its instance variables or fields, its class variables and class-side
+	instance variables with their forms — are the class's; the primitive table is the VM's registry
+	and the globals are Smalltalk's, as for a Behavior; receiverKind answers what the class's self
+	would be."
+	^ self new setDefinition: aClassDefinition superclass: aClass meta: aBoolean
 ]
 
 { #category : #'instance creation' }
@@ -151,6 +170,50 @@ ScopeAnalyser >> setBehavior: aBehavior [
 				(self class facilityForms includes: form) ifTrue: [ slotForms at: name asSymbol put: form ] ] ] ].
 	classVariables := classVariables asArray.
 	classVariableForms := forms asArray
+]
+
+{ #category : #initialization }
+ScopeAnalyser >> setDefinition: aDefinition superclass: aSuperclass meta: aBoolean [
+	"setBehavior: for the class aDefinition describes, not yet defined: the superclass's chain read
+	from the image, the definition's declarations first among the class variables and last among
+	the instance variables, as the class primDefine: makes would answer them."
+	| chain names forms ownForms |
+	behavior := nil.
+	isMeta := aBoolean.
+	className := aDefinition name asSymbol.
+	chain := aBoolean ifTrue: [ aSuperclass class withAllSuperclasses ] ifFalse: [ aSuperclass withAllSuperclasses ].
+	names := OrderedCollection new.
+	(isMeta or: [ chain anySatisfy: [ :each | self class classLikeNames includes: each name asSymbol ] ])
+		ifTrue: [ names addAll: self class classObjectSlotNames ].
+	chain reverseDo: [ :each | names addAll: (each instanceVariableNames collect: [ :name | name asSymbol ]) ].
+	names addAll: (isMeta ifTrue: [ aDefinition classInstanceVariableNames ] ifFalse: [ aDefinition slotNames ]).
+	instanceVariables := names asArray.
+	ownForms := aDefinition classSideForms.
+	classVariables := OrderedCollection new.
+	forms := OrderedCollection new.
+	slotForms := Dictionary new.
+	aDefinition classVariables do: [ :each |
+		classVariables add: (BindingReference classVariable: each name asSymbol of: className).
+		forms add: (self class formOf: each name asSymbol in: ownForms) ].
+	isMeta ifTrue: [
+		aDefinition classInstanceVariables do: [ :each |
+			(self class facilityForms includes: each form) ifTrue: [ slotForms at: each name asSymbol put: each form ] ] ].
+	aSuperclass withAllSuperclasses do: [ :each |
+		| declarations |
+		declarations := each classSideDeclarations.
+		each classVariableNames do: [ :name |
+			classVariables add: (BindingReference classVariable: name asSymbol of: each name asSymbol).
+			forms add: (self class formOf: name asSymbol in: declarations) ].
+		isMeta ifTrue: [
+			each class instanceVariableNames do: [ :name |
+				| form |
+				form := self class formOf: name asSymbol in: declarations.
+				(self class facilityForms includes: form) ifTrue: [ slotForms at: name asSymbol put: form ] ] ] ].
+	classVariables := classVariables asArray.
+	classVariableForms := forms asArray.
+	declaredReceiverKind := isMeta
+		ifTrue: [ #shareable ]
+		ifFalse: [ self class receiverKindOfChain: aSuperclass withAllSuperclasses ]
 ]
 
 { #category : #initialization }
@@ -327,7 +390,15 @@ ScopeAnalyser >> receiverKind [
 	side, below ValueObject or Behavior; #owned below IdentityObject; #unknown for a root."
 	behavior isNil ifTrue: [ ^ declaredReceiverKind ].
 	isMeta ifTrue: [ ^ #shareable ].
-	behavior withAllSuperclasses do: [ :each |
+	^ self class receiverKindOfChain: behavior withAllSuperclasses
+]
+
+{ #category : #accessing }
+ScopeAnalyser class >> receiverKindOfChain: classes [
+	"What self is for instances of the first of classes, a class followed by its superclasses
+	(ReceiverKind::of_chain): #shareable below ValueObject or Behavior, #owned below
+	IdentityObject, #unknown for a root."
+	classes do: [ :each |
 		| name |
 		name := each name asSymbol.
 		(name == #ValueObject or: [ name == #Behavior ]) ifTrue: [ ^ #shareable ].

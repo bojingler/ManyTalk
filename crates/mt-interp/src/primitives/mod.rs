@@ -356,6 +356,13 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         objects::behavior_is_abstract,
     ),
+    // ADR-021 C.4, C.5 (slice WS-C8.2): the instance format a class's FORMAT slot records, which
+    // the classifier compares a header's #type with and the browser's header renders.
+    entry(
+        "behaviorFormat",
+        E::ImmutableRead,
+        objects::behavior_format,
+    ),
     entry(
         "behaviorCategory",
         E::ImmutableRead,
@@ -1209,9 +1216,10 @@ mod tests {
         // WS-B6.2 built B.2's six and added `primitiveEffect`, the registry's effect category of
         // a primitive name for the in-image compiler; slice WS-B6.3 added
         // `classSideDeclarations`, the class side's declarations record read back for the
-        // in-image compiler's forms, ADR-021 F.1), the twelve `Web-*` host primitives and the
-        // twelve concurrency primitives of M2 slice 1.
-        assert_eq!(PRIMITIVES.len(), 132 + 19 + 12 + 12);
+        // in-image compiler's forms, ADR-021 F.1; slice WS-C8.2 added `behaviorFormat`, the
+        // instance format of a class for the classifier of ADR-021 C.4), the twelve `Web-*` host
+        // primitives and the twelve concurrency primitives of M2 slice 1.
+        assert_eq!(PRIMITIVES.len(), 133 + 19 + 12 + 12);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());

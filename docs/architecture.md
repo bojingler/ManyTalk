@@ -1323,6 +1323,36 @@ cache over buckets of immutable chains with any number of writers, a fill one li
 that may be lost but never leaves a bucket inconsistent, deferred to the commit inside a
 transaction (K.2).
 
+*Class definition, the classifier and new versions (ADR-021 C.3–C.6, C.8; slice WS-C8.2,
+2026-10-26).* The manager applies the class changes over WS-A11.1's primitives. A `ClassSave` (the
+package — one of the registry's, never the kernel's —, the Tonel header text, the comment, the
+methods, `newVersion`) is read by `Kernel-Compiler`'s `ClassDefinitionReader`; every method is
+compiled first against the definition — `ScopeAnalyser forDefinition:superclass:meta:` gives the
+compiler the context of the class that does not exist yet, so the in-image compiler, by B.5's
+`parallelCollect:` from eight methods on, answers the models before anything is defined — and any
+failure refuses the whole change before effect, every failure listed; then `Behavior primDefine:`
+(the argument built from the `ClassDefinition`: instance variables or fields, the class-side
+declarations with their rules' source text, the schema and projection as pairs, the package), the
+models assembled and installed, the class-side `initialize` (never `initializeDeclaredBindings`,
+whose facilities `classDefine` built into region 0: C.8), `privateSealDefined`, `primBind` and
+`#classDefined`; a class-side `initialize` that stores a fresh identity object meets ADR-011 E.3 and
+abandons the definition, refused with C.8's text. `PackageManager classify:against:`, a request
+that changes nothing, compares a header with the class's reflective state row by row (C.4; the
+comparison B.4's headers leg makes, the instance format through the new reflection
+`Behavior >> instanceFormat`) and answers a `Classification` — `#noChange`, `#ordinary`,
+`#descriptorChanging` or `#refused`, the properties that decide it, `newVersionPossible`, the
+subclasses that prevent one. A `ClassUpdate` applies an ordinary header change in place through
+`Class >> primUpdate:` (`#classChanged`) and refuses any other with its classification; a
+`ClassSave` with `newVersion` recompiles every method of the class bound to the name from its source
+against the new definition, defines the new class under that name and rebinds it (`#classVersioned`):
+the old class is retired — unbound, still linked, its descriptor, domain, schema, methods and
+instances kept, so old values keep their class and hash (§28.6.6) —, and a class with subclasses
+gets no new version in 0.1 (D37 question 12). A `ClassRemoval` refuses a kernel class and one with
+subclasses, and otherwise unbinds the name through `Smalltalk removeKey:`, which publishes
+`#classRemoved`; the class object is left to reachability. `manytalk lint` checks the corpus's
+class and package comments and that only `Behavior`, `Class`, `ValueClass` and `SystemDictionary`
+declare the code-modification primitives (C.2, F.6).
+
 **The class-side forms are shortcuts over facilities (ADR-021 F.1, §4.9.1; slice WS-B7.1,
 2026-10-24).** `local`, `dynamic` and `once` are markers before the name in `#classVars`,
 `#classInstVars` and the classic definition string, with an optional `:= rule` — a block, a

@@ -18,7 +18,9 @@ facilities that method would bind (ProcessLocal, DynamicBinding, WriteOnce) are 
 image-shared region by the primitive itself from the declarations' rules (the owner's decision
 D37, question 16), so the method never runs at run time. methodDictionary and subclasses answer copies of one
 published version (ADR-021 L.12): a snapshot taken while another process installs or defines is
-consistent."
+consistent. instanceFormat answers the heap format of the instances (#pointers, #bytes, #words,
+#compiledCode or #weak; slice WS-C8.2), which a header's #type gives and PackageManager's
+classifier compares."
 Class {
 	#name : #Behavior,
 	#superclass : #IdentityObject,
@@ -258,6 +260,18 @@ Behavior >> isAbstract [
 	"Whether the runtime refuses to instantiate the receiver (Object, the branch roots,
 	abstract value classes and classes declared abstract)."
 	<primitive: #behaviorIsAbstract>
+	self primitiveFailed
+]
+
+{ #category : #accessing }
+Behavior >> instanceFormat [
+	"The heap format of the receiver's instances (ADR-021 C.4, C.5; slice WS-C8.2): #pointers —
+	the Tonel types #normal, #variable and #immediate, which the heap does not tell apart —,
+	#bytes (#variableByte), #words (#variableWord), #compiledCode (#compiledMethod) or #weak, read
+	from the class object's FORMAT slot. A class's format never changes; a header that changes it
+	describes a new version (PackageManager's classifier), and the browser's header renders #type
+	from it."
+	<primitive: #behaviorFormat>
 	self primitiveFailed
 ]
 

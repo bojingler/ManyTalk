@@ -4,8 +4,8 @@ to change, with what, and what the requester knew — so that a change crosses i
 turn as data and is applied there, by the one writer, in one non-reentrant turn. My concrete
 subclasses are MethodSave and MethodRemoval (C.2, applied since slice WS-C8.1), PackageDefinition
 and PackageRemoval (C.6, the manager's registry, WS-C8.1), and ClassSave, ClassUpdate and
-ClassRemoval (C.3-C.6, declared by WS-C8.1 and applied by WS-C8.2; until then the manager answers
-them with the refusal unavailable).
+ClassRemoval (C.3-C.6, declared by WS-C8.1 and applied since slice WS-C8.2: a class definition or
+new version, an ordinary header change after the classifier, a removal).
 
 A change is immutable and holds Symbols, Strings, Integers, Booleans and read-only Arrays of
 them only, so it crosses every boundary as data (the method changes without an Array are
@@ -15,7 +15,8 @@ CodeChangeRefusal value instead of signalling. applyIn: is the double dispatch t
 uses: each subclass sends the manager its own applyXxx: message. kind names the kind of change as
 a Symbol (#methodSave, #methodRemoval, #classSave, #classUpdate, #classRemoval,
 #packageDefinition, #packageRemoval), which is not the SystemChange kind the change publishes
-(#methodAdded, #methodChanged, #methodRemoved, #packageDefined, #packageRemoved; ADR-021 C.7)."
+(#methodAdded, #methodChanged, #methodRemoved, #packageDefined, #packageRemoved, #classDefined,
+#classChanged, #classVersioned, #classRemoved; ADR-021 C.7)."
 Class {
 	#name : #CodeChange,
 	#superclass : #ValueObject,

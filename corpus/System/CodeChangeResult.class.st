@@ -1,21 +1,27 @@
 "I am the reply of PackageManager apply: for a change that was applied (ADR-021 C.2's reply
 { selector. category. epoch. warnings }, D.1's answers of code.save, code.removeMethod,
-code.definePackage and code.removePackage): kind is the SystemChange kind the manager published
-for the change (#methodAdded, #methodChanged, #methodRemoved, #packageDefined, #packageRemoved;
-C.7), className, side and selector address what changed as SystemChange does — for a package
-kind className is the package's name, side and selector nil —, category is the installed method's
-protocol (nil for anything but a save), epoch the code-modification epoch read after the change
-(§28.3; the change record the subscribers receive carries the same number) and warnings a
-read-only Array of Strings, the compiler's warnings for the saved method (empty until the
-in-image compiler answers them, ADR-021 B.5, WS-B6.3). isRefusal answers false: a
-CodeChangeRefusal is the other reply. I am a value of Symbols, an Integer and a read-only Array of
+code.definePackage, code.removePackage, code.defineClass and code.removeClass): kind is the
+SystemChange kind the manager published for the change (#methodAdded, #methodChanged,
+#methodRemoved, #packageDefined, #packageRemoved; since slice WS-C8.2 #classDefined,
+#classChanged, #classVersioned and #classRemoved; C.7) — or #noChange for a header change that
+changed nothing, which publishes nothing —, className, side and selector address what changed as
+SystemChange does — for a package kind className is the package's name, side and selector nil —,
+category is the installed method's protocol (nil for anything but a save), epoch the
+code-modification epoch read after the change (§28.3; the change record the subscribers receive
+carries the same number), warnings a read-only Array of Strings, the compiler's warnings for the
+saved method (empty so far; MethodCompiler warningsFor:in: can fill it, ADR-021's notes of slice
+B6.3), and for a class change classKind (#identity, #value or #abstract) and version (the class's
+number among the versions of its name: 1 for a class the image was built with or the manager
+defined, n + 1 for the new version of a class of version n; PackageManager versionOf:) — D.1's
+{ name, kind, version, epoch } of code.defineClass —, nil otherwise. isRefusal answers false: a
+CodeChangeRefusal is the other reply. I am a value of Symbols, Integers and a read-only Array of
 Strings, so I cross out of the manager's turn as the request's reply (the read-only Array keeps me
 from the reference-free mark of ADR-016 §2; every element is validated when I cross)."
 Class {
 	#name : #CodeChangeResult,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #kind, #className, #side, #selector, #category, #epoch, #warnings ],
+	#fields : [ #kind, #className, #side, #selector, #category, #epoch, #warnings, #classKind, #version ],
 	#category : 'System'
 }
 
@@ -24,7 +30,21 @@ CodeChangeResult class >> kind: aKind className: aName side: aSide selector: aSe
 	"The result with every field given; anArray is read-only or copied into a read-only Array."
 	^ self basicNew
 		setKind: aKind className: aName side: aSide selector: aSelector category: aCategory epoch: anEpoch
-			warnings: (anArray isReadOnly ifTrue: [ anArray ] ifFalse: [ anArray asArray asReadOnlyCopy ]);
+			warnings: (anArray isReadOnly ifTrue: [ anArray ] ifFalse: [ anArray asArray asReadOnlyCopy ])
+			classKind: nil
+			version: nil;
+		complete
+]
+
+{ #category : #'instance creation' }
+CodeChangeResult class >> kind: aKind className: aName classKind: aClassKind version: anInteger epoch: anEpoch [
+	"The result of a change of a whole class (ADR-021 C.3-C.6; slice WS-C8.2): the published kind,
+	the class's name, its kind (#identity, #value or #abstract) and version, the epoch."
+	^ self basicNew
+		setKind: aKind className: aName side: nil selector: nil category: nil epoch: anEpoch
+			warnings: #()
+			classKind: aClassKind
+			version: anInteger;
 		complete
 ]
 
@@ -35,20 +55,23 @@ CodeChangeResult class >> kind: aKind named: aName epoch: anEpoch [
 ]
 
 { #category : #initialization }
-CodeChangeResult >> setKind: aKind className: aName side: aSide selector: aSelector category: aCategory epoch: anEpoch warnings: anArray [
+CodeChangeResult >> setKind: aKind className: aName side: aSide selector: aSelector category: aCategory epoch: anEpoch warnings: anArray classKind: aClassKind version: anInteger [
 	kind := aKind.
 	className := aName.
 	side := aSide.
 	selector := aSelector.
 	category := aCategory.
 	epoch := anEpoch.
-	warnings := anArray
+	warnings := anArray.
+	classKind := aClassKind.
+	version := anInteger
 ]
 
 { #category : #accessing }
 CodeChangeResult >> kind [
 	"The SystemChange kind the manager published: #methodAdded, #methodChanged, #methodRemoved,
-	#packageDefined or #packageRemoved."
+	#packageDefined, #packageRemoved, #classDefined, #classChanged, #classVersioned or
+	#classRemoved — or #noChange for a header change that changed nothing (nothing published)."
 	^ kind
 ]
 
@@ -86,6 +109,19 @@ CodeChangeResult >> epoch [
 CodeChangeResult >> warnings [
 	"The compiler's warnings for a saved method, a read-only Array of Strings (empty so far)."
 	^ warnings
+]
+
+{ #category : #accessing }
+CodeChangeResult >> classKind [
+	"For a class change, the class's kind — #identity, #value or #abstract —; nil otherwise."
+	^ classKind
+]
+
+{ #category : #accessing }
+CodeChangeResult >> version [
+	"For a class change, the class's version among the versions of its name (1 for a class first
+	defined, n + 1 for the new version of a class of version n); nil otherwise."
+	^ version
 ]
 
 { #category : #testing }

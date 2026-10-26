@@ -7,10 +7,14 @@ an existing class (newVersion, §28.6.2) and the sources of its methods (methods
 of { side. source. category } triples, each side #instance or #class), all compiled before
 anything is installed. Declared by slice WS-C8.1 so the value hierarchy of CodeChange is complete
 — ADR-021 C.1 names this change ClassDefinition, the name Kernel-Compiler's model carries since
-WS-B6.1, so the change is a ClassSave —; slice WS-C8.2 applies me in the manager's turn over
-WS-A11.1's primitives classDefine, classSeal and classBind — until then PackageManager answers me
-with the refusal unavailable and changes nothing. I am a value of Symbols, Strings, a Boolean and
-read-only Arrays of them, which crosses every boundary as data (the Arrays keep me from the
+WS-B6.1, so the change is a ClassSave —; applied since slice WS-C8.2 in the manager's turn over
+WS-A11.1's primitives classDefine, classSeal and classBind: a package the registry holds (never
+the kernel's), the header read by ClassDefinitionReader (its own #package, if any, the same), a
+name bound to no class for a new class — or, with newVersion, to the class whose new version I
+define, its methods recompiled from their sources and mine replacing those of their selectors —,
+every method compiled before anything is defined; the reply carries D.1's { name, kind, version,
+epoch } (PackageManager's comment has the sequence). I am a value of Symbols, Strings, a Boolean
+and read-only Arrays of them, which crosses every boundary as data (the Arrays keep me from the
 reference-free mark of ADR-016 §2)."
 Class {
 	#name : #ClassSave,

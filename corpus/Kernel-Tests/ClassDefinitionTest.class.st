@@ -18,7 +18,22 @@ before effect; primRemoveKey: leaves compiled code's binding intact (§28.6.6); 
 changes the comment, the category and the package and adds class variables in place, a local one
 with the generated method regenerated (C.4); a new version rebinds the name (C.5); concurrent
 binds of one class link it once. Every run defines fresh names (an identity hash in them), so a
-soak defines new classes at every seed; the corpus legs through PackageManager are WS-C8.2's."
+soak defines new classes at every seed.
+
+The corpus legs, through PackageManager (ADR-021 C.3-C.5, C.8; spec §28.6.1-28.6.6, §1.10,
+§19.11.12; slice WS-C8.2): the classifier's table row by row, each row's property named — the
+ordinary rows (comment, category, package with equal policies, a class variable added), the
+descriptor-changing rows (instance variables, type, fields, equality key, constraints, kind,
+superclass, escape schema, export projection, a class variable removed or its form or rule
+changed, a class-side instance variable added, the package with other policies) and the refused
+rows (Object as the superclass, a kernel class beyond its comment and category, #domain, a
+rename, an unknown package) —, and #noChange for every class's own header as the browser renders
+it; an identity, a value, an abstract value and an exception class defined with their methods,
+initialised, sealed and bound last; a new version of a value class whose #fields change, the old
+class retired with its descriptor, values and hash, and of an exception class with its schema;
+the refusals before effect: a class with subclasses, a header the classifier refuses, a method
+that no longer compiles, ADR-011 E.3's store with C.8's text. Each leg defines its classes into
+a package of its own, defined at run time."
 Class {
 	#name : #ClassDefinitionTest,
 	#superclass : #TestCase,
@@ -522,4 +537,557 @@ ClassDefinitionTest >> testConcurrentBindsLinkAClassOnce [
 	self assert: 1 equals: (IdentityObject subclasses occurrencesOf: class).
 	self assert: 1 equals: (IdentityObject class subclasses occurrencesOf: class class).
 	self assert: (Smalltalk at: name) == class
+]
+
+{ #category : #'support - manager' }
+ClassDefinitionTest >> scratchPackage [
+	"A package defined at run time through PackageManager for one test (ADR-021 C.6), under a fresh
+	name, so that every seed of a soak defines its own."
+	| name |
+	name := self freshName: 'C82Package'.
+	PackageManager apply: (PackageDefinition name: name requires: #() comment: 'A scratch package of ClassDefinitionTest.').
+	^ name
+]
+
+{ #category : #'support - manager' }
+ClassDefinitionTest >> header: aName keys: aString [
+	"A Tonel class header naming aName with the further keys aString (', #key : value' each)."
+	^ 'Class { #name : #' , aName , aString , ' }'
+]
+
+{ #category : #'support - manager' }
+ClassDefinitionTest >> save: aHeader in: aPackage methods: triples [
+	"The ClassSave of a new class with the methods { side. source. category }."
+	^ ClassSave package: aPackage definition: aHeader comment: 'defined by ClassDefinitionTest' newVersion: false methods: triples
+]
+
+{ #category : #'support - manager' }
+ClassDefinitionTest >> version: aHeader in: aPackage methods: triples [
+	"The ClassSave of a new version of the class aHeader names."
+	^ ClassSave package: aPackage definition: aHeader comment: 'a new version made by ClassDefinitionTest' newVersion: true methods: triples
+]
+
+{ #category : #'support - manager' }
+ClassDefinitionTest >> define: aHeader in: aPackage [
+	"The class aHeader describes, defined through the manager without methods."
+	^ Smalltalk at: (PackageManager apply: (self save: aHeader in: aPackage methods: #())) className
+]
+
+{ #category : #'support - manager' }
+ClassDefinitionTest >> classify: aHeader against: aClass [
+	^ PackageManager classify: (ClassDefinitionReader read: aHeader) against: aClass
+]
+
+{ #category : #'support - manager' }
+ClassDefinitionTest >> refusalOf: aCodeChange [
+	^ PackageManager apply: aCodeChange ifRefused: [ :refusal | refusal ]
+]
+
+{ #category : #'support - manager' }
+ClassDefinitionTest >> assert: aClassification is: aKind deciding: properties [
+	"The classification's kind and the properties that decide it, named (ADR-021 C.4)."
+	self
+		assert: (aKind == aClassification kind and: [ properties asArray = aClassification properties asArray ])
+		description: 'expected ' , aKind printString , ' deciding ' , properties printString , ', got ' , aClassification printString , ': ' , aClassification text
+]
+
+{ #category : #'support - manager' }
+ClassDefinitionTest >> definition: aDefinition category: aCategory instanceVariables: names [
+	"aDefinition with another category and other instance variables: a kernel class's header edited."
+	^ ClassDefinition
+		name: aDefinition name
+		superclassName: aDefinition superclassName
+		kind: aDefinition kind
+		type: aDefinition type
+		instanceVariables: names
+		classVariables: aDefinition classVariables
+		classInstanceVariables: aDefinition classInstanceVariables
+		category: aCategory
+		comment: aDefinition comment
+		fields: aDefinition fields
+		equalityKey: aDefinition equalityKey
+		constraints: aDefinition constraints
+		domain: aDefinition domain
+		escapeSchema: aDefinition escapeSchema
+		exportProjection: aDefinition exportProjection
+		extra: aDefinition extra
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testEveryClassOwnHeaderClassifiesAsNoChange [
+	"ADR-021 C.4 with B.4's headers leg: the header the browser renders for a class (ToolSession
+	definitionOf:, its #type read from the instance format), read back by ClassDefinitionReader and
+	classified against the class, is #noChange for every class of the corpus — every class bound to
+	its name in a package the image was built from (the classes the other legs define live in
+	packages of their own, so a soak's growth does not lengthen the walk) —: the classifier compares
+	exactly what a header carries."
+	| session packages failures checked |
+	session := ToolSession on: nil.
+	packages := (Smalltalk packages collect: [ :each | each name ]) asArray.
+	failures := OrderedCollection new.
+	checked := IdentitySet new.
+	Smalltalk allClasses do: [ :class |
+		((packages includes: class package) and: [ (Smalltalk at: class name asSymbol ifAbsent: [ nil ]) == class ]) ifTrue: [
+			| outcome |
+			checked add: class.
+			outcome := [ PackageManager classify: (ClassDefinitionReader read: (session definitionOf: class)) against: class ]
+				on: Error
+				do: [ :error | error return: error class name , ': ' , error messageText asString ].
+			((outcome isKindOf: Classification) and: [ outcome isNoChange ]) ifFalse: [
+				failures add: class name , ' ' , outcome printString , ((outcome isKindOf: Classification) ifTrue: [ ': ' , outcome text ] ifFalse: [ '' ]) ] ] ].
+	self assert: failures isEmpty description: failures size printString , ' own headers classified as a change, the first: ' , (failures isEmpty ifTrue: [ '' ] ifFalse: [ failures first ]).
+	"Among them: byte, word and pointer-indexed layouts, an immediate class, the forms, a schema,
+	a projection, the roots."
+	{ String. Float. Array. SmallInteger. ExampleGraphNode. ClassSideFormsFixture. ClassSideFormsFixtureChild. CodeChangeRefused. ProjectionBoundedFixture. Object. ValueObject. PackageManager }
+		do: [ :each | self assert: (checked includes: each) description: each name , ' was not classified' ]
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testTheClassifiersOrdinaryRows [
+	"ADR-021 C.4's ordinary rows, each named: the comment, the category, the package when the new
+	one's #temporaries and #classVariables policies equal the old one's (every package defined at
+	run time is #immutable; policyChangeFrom:to: decides the row), a class variable added with its
+	form; an unchanged header is #noChange, local N := nil being local N; a dry run changes
+	nothing."
+	| package other name keys class epoch |
+	package := self scratchPackage.
+	other := self scratchPackage.
+	name := self freshName: 'C82Ordinary'.
+	keys := ', #superclass : #IdentityObject, #instVars : [ ''alpha'' ], #classVars : [ ''Limit'', ''local Spare'' ]'.
+	class := self define: (self header: name keys: keys , ', #category : ''C82''') in: package.
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	self assert: (self classify: (self header: name keys: keys , ', #category : ''C82''') against: class) is: #noChange deciding: #().
+	self assert: (self classify: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'' ], #classVars : [ ''Limit'', ''local Spare := nil'' ], #category : ''C82''') against: class) is: #noChange deciding: #().
+	self assert: (self classify: (self header: name keys: keys , ', #category : ''C82-Other''') against: class) is: #ordinary deciding: #(#category).
+	self assert: (self classify: '"a comment of its own" ' , (self header: name keys: keys , ', #category : ''C82''') against: class) is: #ordinary deciding: #(#comment).
+	self assert: (self classify: (self header: name keys: keys , ', #category : ''C82'', #package : #' , other) against: class) is: #ordinary deciding: #(#package).
+	self assert: (PackageManager classify: (ClassDefinitionReader read: (self header: name keys: keys , ', #category : ''C82''')) package: other against: class) is: #ordinary deciding: #(#package).
+	self assert: (self classify: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'' ], #classVars : [ ''Limit'', ''local Spare'', ''var Hits'', ''dynamic Mode := #off'' ], #category : ''C82''') against: class) is: #ordinary deciding: #(#classVariables).
+	self assert: (self classify: (self header: name keys: keys , ', #category : ''C82-Other''') against: class) newVersionPossible.
+	self assert: #ordinary equals: (PackageManager
+		policyChangeFrom: (Package name: #A requires: #() temporaries: #immutable classVariables: #immutable comment: nil)
+		to: (Package name: #B requires: #() temporaries: #immutable classVariables: #immutable comment: nil)).
+	self assert: #descriptorChanging equals: (PackageManager
+		policyChangeFrom: (Package name: #A requires: #() temporaries: #immutable classVariables: #immutable comment: nil)
+		to: (Package name: #B requires: #() temporaries: #classic classVariables: #immutable comment: nil)).
+	self assert: #descriptorChanging equals: (PackageManager
+		policyChangeFrom: nil
+		to: (Package name: #B requires: #() temporaries: #immutable classVariables: #classic comment: nil)).
+	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testTheClassifiersDescriptorChangingRows [
+	"ADR-021 C.4's descriptor-changing rows, each named: instance variables added, removed or
+	reordered; a class variable removed, its form or its rule changed; a class-side instance
+	variable added (a departure: the class object's layout cannot grow in place); the superclass;
+	the type; the kind; a value class's fields, equality key and constraints; an exception's escape
+	schema (§19.11.12); the export projection (ADR-016 §3) — a new version possible for each."
+	| package base name rest class plain point pointRest failureName failure failureRest projected |
+	package := self scratchPackage.
+	base := self define: (self header: (self freshName: 'C82Base') keys: ', #superclass : #IdentityObject') in: package.
+	name := self freshName: 'C82Changing'.
+	rest := ', #classVars : [ ''Limit'', ''local Cache := [ 3 ]'' ], #classInstVars : [ ''count'' ]'.
+	class := self define: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ]' , rest) in: package.
+	#( '''alpha'', ''beta'', ''gamma''' '''alpha''' '''beta'', ''alpha''' ) do: [ :ivars |
+		self assert: (self classify: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ' , ivars , ' ]' , rest) against: class) is: #descriptorChanging deciding: #(#instanceVariables) ].
+	#( '''local Cache := [ 3 ]''' '''var Limit'', ''local Cache := [ 3 ]''' '''Limit'', ''local Cache := [ 4 ]''' '''Limit'', ''dynamic Cache := 3''' ) do: [ :cvars |
+		self assert: (self classify: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ], #classVars : [ ' , cvars , ' ], #classInstVars : [ ''count'' ]') against: class) is: #descriptorChanging deciding: #(#classVariables) ].
+	self assert: (self classify: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ], #classVars : [ ''Limit'', ''local Cache := [ 3 ]'' ], #classInstVars : [ ''count'', ''extra'' ]') against: class) is: #descriptorChanging deciding: #(#classInstanceVariables).
+	self assert: (self classify: (self header: name keys: ', #superclass : #' , base name , ', #instVars : [ ''alpha'', ''beta'' ]' , rest) against: class) is: #descriptorChanging deciding: #(#superclass).
+	self assert: (self classify: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ]' , rest) against: class) newVersionPossible.
+	plain := self define: (self header: (self freshName: 'C82Plain') keys: ', #superclass : #IdentityObject') in: package.
+	self assert: (self classify: (self header: plain name keys: ', #superclass : #IdentityObject, #type : #variableByte') against: plain) is: #descriptorChanging deciding: #(#type).
+	self assert: (self classify: (self header: plain name keys: ', #superclass : #IdentityObject, #type : #variable') against: plain) is: #noChange deciding: #().
+	self assert: ((self classify: (self header: plain name keys: ', #superclass : #IdentityObject, #kind : #value, #fields : [ #v ]') against: plain) includes: #kind).
+	pointRest := ', #superclass : #ValueObject, #kind : #value'.
+	point := self define: (self header: (self freshName: 'C82Point') keys: pointRest , ', #fields : [ #x, #y ]') in: package.
+	self assert: (self classify: (self header: point name keys: pointRest , ', #fields : [ #x, #y, #z ], #equalityKey : [ #x, #y ]') against: point) is: #descriptorChanging deciding: #(#fields).
+	self assert: (self classify: (self header: point name keys: pointRest , ', #fields : [ #x, #y ], #equalityKey : [ #x ]') against: point) is: #descriptorChanging deciding: #(#equalityKey).
+	self assert: (self classify: (self header: point name keys: pointRest , ', #fields : [ #x, #y ], #constraints : { #x : #number }') against: point) is: #descriptorChanging deciding: #(#constraints).
+	failureName := self freshName: 'C82Failure'.
+	failureRest := ', #superclass : #Error, #instVars : [ ''code'' ], #escapeSchema : { #tag : #' , failureName , ', #delivery : #typed, #fields : { #messageText : #immutableText, #code : '.
+	failure := self define: (self header: failureName keys: failureRest , '#completedValue }, #omitting : { #signalContext : nil } }') in: package.
+	self assert: (self classify: (self header: failure name keys: failureRest , '#completedValue }, #omitting : { #signalContext : nil } }') against: failure) is: #noChange deciding: #().
+	self assert: (self classify: (self header: failure name keys: failureRest , '#immutableText }, #omitting : { #signalContext : nil } }') against: failure) is: #descriptorChanging deciding: #(#escapeSchema).
+	projected := self define: (self header: (self freshName: 'C82Projected') keys: ', #superclass : #IdentityObject, #instVars : [ ''label'' ], #exportProjection : { #fields : { #label : #immutableText } }') in: package.
+	self assert: (self classify: (self header: projected name keys: ', #superclass : #IdentityObject, #instVars : [ ''label'' ], #exportProjection : { #fields : { #label : #immutableText }, #limits : { #depth : 4 } }') against: projected) is: #descriptorChanging deciding: #(#exportProjection)
+]
+
+{ #category : #'tests - classifier' }
+ClassDefinitionTest >> testTheClassifiersRefusedRows [
+	"ADR-021 C.4's refused rows, each named: Object as the superclass (§1, F.7), a rename, #domain
+	(§1.8), a package the image has no record of, and a class of the kernel's packages beyond its
+	comment and category — whose category stays an ordinary change, though no new version of it
+	is made —; no new version is possible for a refused header, and nothing changes."
+	| package name keys class kernel epoch |
+	package := self scratchPackage.
+	name := self freshName: 'C82Refused'.
+	keys := ', #instVars : [ ''alpha'' ]'.
+	class := self define: (self header: name keys: ', #superclass : #IdentityObject' , keys) in: package.
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	self assert: (self classify: (self header: name keys: ', #superclass : #Object' , keys) against: class) is: #refused deciding: #(#superclass).
+	self assert: (self classify: (self header: (self freshName: 'C82Renamed') keys: ', #superclass : #IdentityObject' , keys) against: class) is: #refused deciding: #(#name).
+	self assert: (self classify: (self header: name keys: ', #superclass : #ValueObject, #kind : #value, #domain : #numeric, #fields : [ #v ]') against: class) is: #refused deciding: #(#domain).
+	self assert: (self classify: (self header: name keys: ', #superclass : #IdentityObject' , keys , ', #package : #NoSuchPackageAnywhere') against: class) is: #refused deciding: #(#package).
+	self assert: (self classify: (self header: name keys: ', #superclass : #NoSuchClassAnywhere' , keys) against: class) is: #refused deciding: #(#superclass).
+	self deny: (self classify: (self header: name keys: ', #superclass : #Object' , keys) against: class) newVersionPossible.
+	kernel := ClassDefinitionReader read: ((ToolSession on: nil) definitionOf: OrderedCollection).
+	self assert: (PackageManager classify: kernel against: OrderedCollection) is: #noChange deciding: #().
+	self assert: (PackageManager classify: (self definition: kernel category: 'Kernel-Collections-Edited' instanceVariables: kernel instanceVariables) against: OrderedCollection) is: #ordinary deciding: #(#category).
+	self deny: (PackageManager classify: (self definition: kernel category: 'Kernel-Collections-Edited' instanceVariables: kernel instanceVariables) against: OrderedCollection) newVersionPossible.
+	self assert: (PackageManager classify: (self definition: kernel category: kernel category instanceVariables: (kernel instanceVariables copyWith: #spare)) against: OrderedCollection) is: #refused deciding: #(#instanceVariables).
+	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch
+]
+
+{ #category : #'tests - definition' }
+ClassDefinitionTest >> testAnIdentityClassIsDefinedThroughTheManager [
+	"ADR-021 C.3 through PackageManager: the methods compiled first, primDefine:, the methods
+	installed, the class-side initialize binding a constant before the seal, privateSealDefined,
+	primBind last; the reply carries D.1's { name, kind, version, epoch }; the class is in its
+	run-time package."
+	| package name result class instance |
+	package := self scratchPackage.
+	name := self freshName: 'C82Identity'.
+	result := PackageManager apply: (self
+		save: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''count'' ], #classVars : [ ''Step'' ], #category : ''C82''')
+		in: package
+		methods: {
+			{ #instance. 'count ^ count'. #accessing }.
+			{ #instance. 'bump count := (count ifNil: [ 0 ]) + Step'. #updating }.
+			{ #class. 'initialize Step := 2'. #'class initialization' }.
+			{ #class. 'step ^ Step'. #accessing } }).
+	self assert: #classDefined equals: result kind.
+	self assert: name equals: result className.
+	self assert: #identity equals: result classKind.
+	self assert: 1 equals: result version.
+	self assert: result epoch <= RuntimeDiagnostics codeModificationEpoch.
+	class := Smalltalk at: name.
+	self assert: class superclass == IdentityObject.
+	self assert: (IdentityObject subclasses includes: class).
+	self assert: package equals: class package.
+	self assert: #C82 equals: class category.
+	self assert: 'defined by ClassDefinitionTest' equals: class comment.
+	self assert: (RuntimeDiagnostics isSealed: class).
+	self assert: 2 equals: class step.
+	self should: [ class classVarNamed: 'Step' put: 3 ] raise: ImmutableError.
+	instance := class new.
+	instance bump; bump.
+	self assert: 4 equals: instance count.
+	self assert: #updating equals: (class >> #bump) category.
+	self assert: 'count ^ count' equals: (class >> #count) sourceCode.
+	self assert: ((PackageManager classNamesInPackage: package) includes: name).
+	self assert: 1 equals: (PackageManager versionOf: class).
+	self deny: (PackageManager isRetired: class).
+	self assert: (self classify: ((ToolSession on: nil) definitionOf: class) against: class) is: #noChange deciding: #()
+]
+
+{ #category : #'tests - definition' }
+ClassDefinitionTest >> testManyMethodsCompileInParallelBeforeTheDefinition [
+	"B.5 in C.3 and C.5: from PackageManager parallelCompileThreshold methods on, a definition's
+	methods — and a new version's recompiled ones — are compiled by the callbacks of one plain
+	parallelCollect: in the manager's turn before anything is defined, each against the class that
+	does not exist yet; the models install into the class primDefine: makes."
+	| package name count methods class |
+	package := self scratchPackage.
+	name := self freshName: 'C82Many'.
+	count := PackageManager parallelCompileThreshold + 4.
+	methods := (1 to: count) collect: [ :index |
+		{ #instance. 'm' , index printString , ' ^ base + ' , index printString. #numbers } ].
+	PackageManager apply: (self
+		save: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''base'' ]')
+		in: package
+		methods: (methods copyWith: { #instance. 'base: anInteger base := anInteger'. #accessing })).
+	class := Smalltalk at: name.
+	self assert: count + 1 equals: class selectors size.
+	self assert: 10 + count equals: ((class new base: 10; yourself) perform: ('m' , count printString) asSymbol).
+	self assert: #classVersioned equals: (PackageManager apply: (self
+		version: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''offset'', ''base'' ]')
+		in: package
+		methods: #())) kind.
+	self assert: 10 + count equals: (((Smalltalk at: name) new base: 10; yourself) perform: ('m' , count printString) asSymbol).
+	self assert: 'm1 ^ base + 1' equals: ((Smalltalk at: name) >> #m1) sourceCode
+]
+
+{ #category : #'tests - definition' }
+ClassDefinitionTest >> testAValueClassIsDefinedThroughTheManager [
+	"C.3's value branch through the manager: fields, an equality key, a factory over basicNew and
+	complete, a fresh descriptor; a protected selector among the methods is refused before
+	anything is defined (ProtectedSemanticsError, §28.3, §1.7.4)."
+	| package name result class p q refused refusedName |
+	package := self scratchPackage.
+	name := self freshName: 'C82Value'.
+	result := PackageManager apply: (self
+		save: (self header: name keys: ', #superclass : #ValueObject, #kind : #value, #fields : [ #x, #y ], #equalityKey : [ #x ]')
+		in: package
+		methods: {
+			{ #instance. 'x ^ x'. #accessing }.
+			{ #instance. 'setX: anX y: aY x := anX. y := aY'. #private }.
+			{ #class. 'x: anX y: aY ^ self basicNew setX: anX y: aY; complete'. #'instance creation' } }).
+	self assert: #classDefined equals: result kind.
+	self assert: #value equals: result classKind.
+	class := Smalltalk at: name.
+	self assert: class isValueClass.
+	self assert: #(#x #y) equals: (class valueDescriptor fieldNames collect: [ :each | each asSymbol ]) asArray.
+	p := class x: 1 y: 2.
+	q := class x: 1 y: 3.
+	self assert: p isValue.
+	self assert: p = q.
+	self assert: p hash equals: q hash.
+	self assert: 1 equals: p x.
+	refusedName := self freshName: 'C82Protected'.
+	refused := self refusalOf: (self
+		save: (self header: refusedName keys: ', #superclass : #ValueObject, #kind : #value, #fields : [ #x ]')
+		in: package
+		methods: { { #instance. '= other ^ true'. #comparing } }).
+	self assert: #refused equals: refused tag.
+	self assert: #ProtectedSemanticsError equals: refused reason.
+	self assert: #(#=) equals: refused properties.
+	self deny: (Smalltalk includesKey: refusedName)
+]
+
+{ #category : #'tests - definition' }
+ClassDefinitionTest >> testAnAbstractValueClassIsDefinedThroughTheManager [
+	"C.3's abstract branch through the manager: a value superclass, no fields, ordinary behaviour
+	for its subclasses (§1.7.2), and a concrete value class defined under it."
+	| package abstractName name abstract concrete |
+	package := self scratchPackage.
+	abstractName := self freshName: 'C82Abstract'.
+	name := self freshName: 'C82Concrete'.
+	self assert: #abstract equals: (PackageManager apply: (self
+		save: (self header: abstractName keys: ', #superclass : #ValueObject, #kind : #abstract')
+		in: package
+		methods: { { #instance. 'describe ^ ''a '' , self class name'. #printing } })) classKind.
+	abstract := Smalltalk at: abstractName.
+	self assert: abstract isAbstract.
+	PackageManager apply: (self save: (self header: name keys: ', #superclass : #' , abstractName , ', #kind : #value, #fields : [ #v ]') in: package methods: #()).
+	concrete := Smalltalk at: name.
+	self assert: concrete superclass == abstract.
+	self assert: (abstract subclasses includes: concrete).
+	self assert: 'a ' , name equals: (concrete fromFields: #(5)) describe
+]
+
+{ #category : #'tests - definition' }
+ClassDefinitionTest >> testAnExceptionClassIsDefinedThroughTheManager [
+	"C.3 for an exception class (F-34.3-187's declaration route): its escape schema validated and
+	established with the class, signalled and handled as any exception's."
+	| package name class caught |
+	package := self scratchPackage.
+	name := self freshName: 'C82Error'.
+	PackageManager apply: (self
+		save: (self header: name keys: ', #superclass : #Error, #instVars : [ ''code'' ], #escapeSchema : { #tag : #' , name , ', #delivery : #typed, #fields : { #messageText : #immutableText, #code : #completedValue }, #omitting : { #signalContext : nil } }')
+		in: package
+		methods: {
+			{ #instance. 'code ^ code'. #accessing }.
+			{ #instance. 'code: anInteger code := anInteger'. #accessing } }).
+	class := Smalltalk at: name.
+	self assert: (class inheritsFrom: Error).
+	self assert: name equals: (ExceptionEscapeSchema for: class) tagName asSymbol.
+	caught := [ class new code: 7; signal: 'boom' ] on: class do: [ :e | e return: e code ].
+	self assert: 7 equals: caught
+]
+
+{ #category : #'tests - versions' }
+ClassDefinitionTest >> testANewVersionOfAValueClassRetainsTheOldClassDescriptorAndValues [
+	"C.5, F-34.3-186's layout-change leg: a value class whose #fields change gets a new version — a
+	fresh class with a fresh descriptor and nominal domain, its methods recompiled from their
+	sources, the name rebound, #classVersioned —, while the old class is retired: unbound, still
+	linked, its descriptor, methods and values kept, the values with their class, domain and hash
+	(§1.10, §28.6.6); no state migrates."
+	| package name old oldDescriptor a b hash result new c |
+	package := self scratchPackage.
+	name := self freshName: 'C82Money'.
+	PackageManager apply: (self
+		save: (self header: name keys: ', #superclass : #ValueObject, #kind : #value, #fields : [ #amount ]')
+		in: package
+		methods: { { #instance. 'amount ^ amount'. #accessing } }).
+	old := Smalltalk at: name.
+	oldDescriptor := old valueDescriptor.
+	a := old fromFields: #(5).
+	b := old fromFields: #(5).
+	hash := a hash.
+	result := PackageManager apply: (self
+		version: (self header: name keys: ', #superclass : #ValueObject, #kind : #value, #fields : [ #amount, #currency ]')
+		in: package
+		methods: #()).
+	self assert: #classVersioned equals: result kind.
+	self assert: 2 equals: result version.
+	self assert: #value equals: result classKind.
+	new := Smalltalk at: name.
+	self deny: new == old.
+	self assert: name equals: new name.
+	self deny: new valueDescriptor == oldDescriptor.
+	self assert: #(#amount #currency) equals: (new valueDescriptor fieldNames collect: [ :each | each asSymbol ]) asArray.
+	self assert: oldDescriptor == old valueDescriptor.
+	self assert: #(#amount) equals: (old valueDescriptor fieldNames collect: [ :each | each asSymbol ]) asArray.
+	self assert: a class == old.
+	self assert: a = b.
+	self assert: hash equals: a hash.
+	self assert: 5 equals: a amount.
+	c := new fromFields: #(5 #chf).
+	self assert: 5 equals: c amount.
+	self deny: c = a.
+	self assert: (old includesSelector: #amount).
+	self assert: (PackageManager isRetired: old).
+	self deny: (PackageManager isRetired: new).
+	self assert: 2 equals: (PackageManager versionOf: new).
+	self assert: 1 equals: (PackageManager versionOf: old).
+	self assert: (ValueObject subclasses includes: old).
+	self assert: (ValueObject subclasses includes: new).
+	self assert: ((PackageManager classNamesInPackage: package) includes: name)
+]
+
+{ #category : #'tests - versions' }
+ClassDefinitionTest >> testANewVersionOfAnExceptionClassRetainsTheOldSchema [
+	"C.5 for an exception class (§19.11.12): a changed escape schema is a new version with a schema
+	of its own, while the old class keeps its schema and its instances, which still signal."
+	| package name schemaKeys old oldSchema new var caught |
+	package := self scratchPackage.
+	name := self freshName: 'C82Fault'.
+	schemaKeys := ', #superclass : #Error, #instVars : [ ''code'' ], #escapeSchema : { #tag : #' , name , ', #delivery : #typed, #fields : { #messageText : #immutableText, #code : '.
+	PackageManager apply: (self
+		save: (self header: name keys: schemaKeys , '#completedValue }, #omitting : { #signalContext : nil } }')
+		in: package
+		methods: { { #instance. 'code: anObject code := anObject'. #accessing }. { #instance. 'code ^ code'. #accessing } }).
+	old := Smalltalk at: name.
+	oldSchema := ExceptionEscapeSchema for: old.
+	self assert: #classVersioned equals: (PackageManager apply: (self
+		version: (self header: name keys: schemaKeys , '#immutableText }, #omitting : { #signalContext : nil } }')
+		in: package
+		methods: #())) kind.
+	new := Smalltalk at: name.
+	self deny: new == old.
+	self assert: oldSchema == (ExceptionEscapeSchema for: old).
+	self deny: oldSchema == (ExceptionEscapeSchema for: new).
+	self assert: #immutableText equals: (((ExceptionEscapeSchema for: new) fields detect: [ :each | (each at: 1) asSymbol == #code ]) at: 2) asSymbol.
+	caught := [ old new code: 3; signal: 'old' ] on: old do: [ :e | e return: e code ].
+	self assert: 3 equals: caught.
+	caught := [ new new code: 'four'; signal: 'new' ] on: new do: [ :e | e return: e code ].
+	self assert: 'four' equals: caught
+]
+
+{ #category : #'tests - versions' }
+ClassDefinitionTest >> testANewVersionOfAClassWithSubclassesIsRefusedNamingThem [
+	"C.5, the owner's decision D37 question 12: a new version of a class whose subclasses are bound
+	is refused before effect — they would stay under the retired class —, the refusal naming them;
+	nothing changes."
+	| package baseName subName base epoch refusal |
+	package := self scratchPackage.
+	baseName := self freshName: 'C82Parent'.
+	subName := self freshName: 'C82Child'.
+	base := self define: (self header: baseName keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'' ]') in: package.
+	self define: (self header: subName keys: ', #superclass : #' , baseName) in: package.
+	self deny: (self classify: (self header: baseName keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ]') against: base) newVersionPossible.
+	self assert: { subName } equals: (self classify: (self header: baseName keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ]') against: base) subclasses asArray.
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	refusal := self refusalOf: (self version: (self header: baseName keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ]') in: package methods: #()).
+	self assert: #refused equals: refusal tag.
+	self assert: { subName } equals: refusal properties asArray.
+	self assert: (refusal text includesSubstring: subName).
+	self assert: refusal classification isDescriptorChanging.
+	self deny: refusal classification newVersionPossible.
+	self assert: (Smalltalk at: baseName) == base.
+	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch
+]
+
+{ #category : #'tests - versions' }
+ClassDefinitionTest >> testANewVersionWhoseMethodNoLongerCompilesIsRefusedBeforeEffect [
+	"C.5 (1): every method of the old class is recompiled against the new definition first; a method
+	naming a removed instance variable fails the whole workflow before effect, every failure
+	listed (compileFailed), and the class, its name and the epoch stay as they were. A header
+	refused by the classifier (a rename here: no class bears the new name) is refused the same way."
+	| package name old epoch refusal |
+	package := self scratchPackage.
+	name := self freshName: 'C82Pair'.
+	PackageManager apply: (self
+		save: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''left'', ''right'' ]')
+		in: package
+		methods: {
+			{ #instance. 'sum ^ left + right'. #arithmetic }.
+			{ #instance. 'right ^ right'. #accessing }.
+			{ #instance. 'left ^ left'. #accessing } }).
+	old := Smalltalk at: name.
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	refusal := self refusalOf: (self version: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''left'' ]') in: package methods: #()).
+	self assert: #compileFailed equals: refusal tag.
+	self assert: (refusal text includesSubstring: '2 method(s)').
+	self assert: (refusal text includesSubstring: name , '>>sum').
+	self assert: (refusal text includesSubstring: name , '>>right').
+	self assert: (refusal text includesSubstring: 'right').
+	self assert: (Smalltalk at: name) == old.
+	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch.
+	self deny: (PackageManager isRetired: old).
+	"the save's own method replaces the old one, so the version compiles"
+	self assert: #classVersioned equals: (PackageManager apply: (self
+		version: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''left'' ]')
+		in: package
+		methods: { { #instance. 'sum ^ left'. #arithmetic }. { #instance. 'right ^ nil'. #accessing } })) kind.
+	self assert: 'sum ^ left' equals: ((Smalltalk at: name) >> #sum) sourceCode
+]
+
+{ #category : #'tests - versions' }
+ClassDefinitionTest >> testRefusedHeaderChangesLeaveTheClassAsItWas [
+	"D.2, C.4: a ClassUpdate whose header the classifier refuses — #domain, a rename, Object as the
+	superclass, a kernel class beyond its comment and category — or finds descriptor-changing is
+	answered refused with its classification and properties; nothing changes. An ordinary one is
+	applied in place."
+	| package name keys class epoch kernel var refusal result |
+	package := self scratchPackage.
+	name := self freshName: 'C82Kept'.
+	keys := ', #instVars : [ ''alpha'' ]'.
+	class := self define: (self header: name keys: ', #superclass : #IdentityObject' , keys) in: package.
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	{ (', #superclass : #Object' , keys) -> #(#superclass).
+	  ', #superclass : #ValueObject, #kind : #value, #domain : #numeric, #fields : [ #v ]' -> #(#domain).
+	  (', #superclass : #IdentityObject' , keys , ', #package : #NoSuchPackageAnywhere') -> #(#package) } do: [ :each |
+		refusal := self refusalOf: (ClassUpdate className: name definition: (self header: name keys: each key) comment: nil).
+		self assert: #refused equals: refusal tag.
+		self assert: each value equals: refusal properties asArray.
+		self assert: refusal classification isRefused ].
+	refusal := self refusalOf: (ClassUpdate className: name definition: (self header: (self freshName: 'C82Other') keys: ', #superclass : #IdentityObject' , keys) comment: nil).
+	self assert: #(#name) equals: refusal properties asArray.
+	refusal := self refusalOf: (ClassUpdate className: name definition: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ]') comment: nil).
+	self assert: #refused equals: refusal tag.
+	self assert: #(#instanceVariables) equals: refusal properties asArray.
+	self assert: refusal classification isDescriptorChanging.
+	self assert: refusal classification newVersionPossible.
+	kernel := (ToolSession on: nil) definitionOf: OrderedCollection.
+	refusal := self refusalOf: (ClassUpdate className: #OrderedCollection definition: (kernel copyFrom: 1 to: kernel size - 1) , ', #package : #''Kernel-Objects'' }' comment: nil).
+	self assert: #refused equals: refusal tag.
+	self assert: #(#package) equals: refusal properties asArray.
+	self assert: #'Kernel-Collections' equals: OrderedCollection package.
+	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch.
+	self assert: (Smalltalk at: name) == class.
+	self assert: #(#alpha) equals: (class instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
+	result := PackageManager apply: (ClassUpdate className: name definition: (self header: name keys: ', #superclass : #IdentityObject' , keys , ', #category : ''C82-Kept''') comment: 'kept, its category changed').
+	self assert: #classChanged equals: result kind.
+	self assert: epoch < result epoch.
+	self assert: (Smalltalk at: name) == class.
+	self assert: #'C82-Kept' equals: class category.
+	self assert: 'kept, its category changed' equals: class comment
+]
+
+{ #category : #'tests - definition' }
+ClassDefinitionTest >> testAnAbandonedDefinitionAnswersTheRunTimeClassSideText [
+	"C.3, C.8 (the owner's decision D37 question 16, a′): a class-side initialize that stores a fresh
+	identity object into a class variable is refused by ADR-011 E.3 when it runs, so the definition
+	is abandoned — the name stays unbound — and refused with the violation's text and C.8's
+	sentence; a definition storing shareable data succeeds."
+	| package name refusal |
+	package := self scratchPackage.
+	name := self freshName: 'C82Owned'.
+	refusal := self refusalOf: (self
+		save: (self header: name keys: ', #superclass : #IdentityObject, #classVars : [ ''Table'' ]')
+		in: package
+		methods: { { #class. 'initialize Table := OrderedCollection new'. #'class initialization' } }).
+	self assert: #refused equals: refusal tag.
+	self assert: #BoundaryViolation equals: refusal reason.
+	self assert: (refusal text includesSubstring: 'a class defined at run time may hold only shareable data in its class-side bindings').
+	self assert: (refusal text includesSubstring: 'SharedStorage').
+	self deny: (Smalltalk includesKey: name).
+	self assert: #classDefined equals: (PackageManager apply: (self
+		save: (self header: name keys: ', #superclass : #IdentityObject, #classVars : [ ''Table'' ]')
+		in: package
+		methods: { { #class. 'initialize Table := #(1 2 3)'. #'class initialization' }. { #class. 'table ^ Table'. #accessing } })) kind.
+	self assert: #(1 2 3) equals: (Smalltalk at: name) table
 ]

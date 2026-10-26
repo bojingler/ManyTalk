@@ -526,3 +526,17 @@ a `WriteOnce` as `WriteOnce rule:` builds it; an expression rule refused), as th
 reads the privilege.
 `PackageManager`'s use of the sequence is WS-C8.2's; it does not send `initializeDeclaredBindings`
 to a run-time class.
+
+*Built in slice WS-C8.2 (2026-10-26; ADR-021 "Implementation notes of slice C8.2"):* §5's third
+service is complete for 0.1 — `PackageManager` defines classes of every kind at run time, classifies
+a proposed header (C.4), applies the ordinary header changes in place, makes new versions and
+removes classes, beside the method and package changes of WS-C8.1 —, and §3's "re-running a
+class's class-side `initialize` after a change" happens **only in a new version** (ADR-021 C.3,
+C.5): the new class runs its class-side `initialize` while unbound and unsealed, `privateSealDefined`
+seals it and `primBind` rebinds the name, the old class retired with its sealed bindings untouched;
+an existing class is never unsealed and its `initialize` never re-runs, so a header change that
+needs re-initialisation — a class variable whose value the `initialize` computes, a class-side
+instance variable, a changed rule — is a new version, and a class variable a `ClassUpdate` adds
+is bound to `nil` (or the value the update gives it) and sealed. A run-time class keeps only
+shareable data in its hand-written class-side bindings (C.8 a′): the manager's refusal says so when
+ADR-011 E.3 fires.

@@ -1,24 +1,25 @@
 "I am the one writer of compound code modification (ADR-014 §5's third system service; ADR-017 J;
-ADR-021 C.1, slice WS-C8.1): on my class side the façade and the sealed reference of the service
-actor, on my instance side its behaviour — the package registry and the application of code
-changes. The boot phase spawns me (class-side initialize: a named actor with a bounded mailbox
-that admits by waiting, Companion §3.2) and the image carries me idle (ADR-017 H).
+ADR-021 C.1-C.6; slices WS-C8.1 and WS-C8.2): on my class side the façade and the sealed
+reference of the service actor, on my instance side its behaviour — the package registry, the
+classifier and the application of code changes. The boot phase spawns me (class-side initialize:
+a named actor with a bounded mailbox that admits by waiting, Companion §3.2) and the image
+carries me idle (ADR-017 H).
 
 The one-writer rule. Every compound change the tools make — the browser's code.* operations
-(WS-E8), the class definitions and new versions of WS-C8.2 — reaches the image as one request,
-PackageManager apply: aCodeChange, where CodeChange is the value hierarchy MethodSave,
-MethodRemoval, PackageDefinition, PackageRemoval (applied by this slice) and ClassSave,
-ClassUpdate, ClassRemoval (declared now, applied by WS-C8.2: until then I answer them with the
-refusal unavailable). My turn is the structured-op lock of ADR-011: one writer, non-reentrant
-turns in acceptance order (§13.1, §15.3), so two tools' compound changes never interleave — the
-second request's compile begins only after the first request's install and notification have
-completed. The primitives themselves stay individually atomic synchronization boundaries (§28.3:
-each advances the code-modification epoch under its own publication), so a direct Behavior >>
-addSelector:withMethod: or removeSelector: from application code — the tests' fixtures use them —
-stays legal and safe outside me; I serialise compound changes, and every change I apply is
-published to SystemChangeNotifier exactly as the direct path publishes it (#methodAdded,
-#methodChanged, #methodRemoved from addSelector:withMethod: and removeSelector:; #packageDefined
-and #packageRemoved from my registry, ADR-021 C.7).
+(WS-E8), class definitions, header changes, new versions and removals — reaches the image as one
+request, PackageManager apply: aCodeChange, where CodeChange is the value hierarchy MethodSave,
+MethodRemoval, PackageDefinition, PackageRemoval (slice WS-C8.1), ClassSave, ClassUpdate and
+ClassRemoval (slice WS-C8.2). My turn is the structured-op lock of ADR-011: one writer,
+non-reentrant turns in acceptance order (§13.1, §15.3), so two tools' compound changes never
+interleave — the second request's compile begins only after the first request's install and
+notification have completed. The primitives themselves stay individually atomic synchronization
+boundaries (§28.3: each advances the code-modification epoch under its own publication), so a
+direct Behavior >> addSelector:withMethod: or removeSelector: from application code — the tests'
+fixtures use them — stays legal and safe outside me; I serialise compound changes, and every
+change I apply is published to SystemChangeNotifier (ADR-021 C.7): #methodAdded, #methodChanged,
+#methodRemoved from addSelector:withMethod: and removeSelector:; #packageDefined and
+#packageRemoved from my registry; #classDefined, #classChanged, #classVersioned and
+#classRemoved for the classes.
 
 One method save, end to end (C.2): in my turn (1) Compiler compile: source in: C classified: cat
 answers the verified, uninstalled method or signals CompilationError — the reply is the refusal
@@ -31,35 +32,95 @@ deliberately); (3) the protected selectors of a value class are refused by the i
 before effect (ProtectedSemanticsError, §28.3, §1.10) and answered as refused, with the error's
 class as the reason and the selector as the property; (4) C addSelector: selector withMethod:
 method installs and publishes the change record with the epoch after the change; (5) the reply is
-a CodeChangeResult — kind, className, side, selector, category, epoch, warnings (empty until the
-in-image compiler answers them, WS-B6.3). The browser's code.save and code.removeMethod (ToolSession,
-WS-E8.1) are one request each. A removal is removeSelector: and #methodRemoved; a
-package definition joins my registry and publishes #packageDefined (a name already defined or an
-unknown requirement is refused); a package removal refuses a package with classes or one another
-package requires, publishes #packageRemoved otherwise. Every refusal leaves the image as it was
-(D.2). apply: answers the result or signals CodeChangeRefused with the refusal value;
-apply:ifRefused: answers the result or the value of its block with the CodeChangeRefusal
-(compileFailed, stale, refused, unavailable, notFound) — the web tools map it onto their error
-tags. Inside a transaction a request to me is a service request, refused before effect with
-TransactionEffectError (ADR-019 H.4): the send itself is refused, so nothing is compiled either.
-A request from one of my own turns cannot complete (§15.9.1) and is refused with an Error before
-it is sent.
+a CodeChangeResult — kind, className, side, selector, category, epoch, warnings (empty: MethodCompiler
+warningsFor:in: can fill them). A removal is removeSelector: and #methodRemoved.
 
-The package registry (C.1, C.6): Package records by name — the packages the image was built
-from, Smalltalk packages (the values the image builder lowers from the manifests, WS-B7.1),
-copied into my own dictionary in my init turn at boot, and the packages defined at run time as
-Package records of their own (the policies of code written in the image are #immutable, ADR-012,
-ADR-014). packageNames, packageNamed: and includesPackage: are requests that answer values (a
-read-only Array of Symbols, the Package, a Boolean), appliedCount how many changes I have
-applied. I load no parcel (the staged-conformance statement, ADR-021 A.2: parcels are M10's).
+The classifier (C.4; §28.6.1). classify: aClassDefinition against: aClass — a request, answered in
+my turn and changing nothing (the dry run of the browser's code.classify) — compares a header,
+Kernel-Compiler's ClassDefinition as ClassDefinitionReader reads it, with the class's reflective
+state, row by row as C.4's table reads, the comparison B.4's headers leg makes: the comment, the
+category, the package when the new one's #temporaries and #classVariables policies equal the old
+one's, class variables added with their forms are ordinary; the superclass, the kind, the type
+(Behavior >> instanceFormat), the instance variables, a value class's fields, equality key and
+constraints, an exception's escape schema, the export projection, a class variable removed or its
+form or rule changed (local N and local N := nil being one declaration), the class-side instance
+variables (any change: the class object's layout) and the package with other policies are
+descriptor-changing; a rename, #domain, Object as the superclass, an unknown package or a type no
+run-time class may have, and anything beyond the comment and the category of a class of the
+kernel's packages (Kernel-*, System, SUnit) are refused. The answer is a Classification { kind,
+properties, newVersionPossible, subclasses, text }; classifiedProperties lists the properties.
+
+Class definition (C.3). A ClassSave — the package, the Tonel header text, the comment, newVersion
+and the methods — defines a class of any kind into a package my registry holds (a boot package or
+one defined at run time, never a kernel package): the header is read (a ParseError is
+compileFailed), every method is compiled first against the new definition — ScopeAnalyser
+forDefinition:superclass:meta:, by B.5's parallelCollect: when there are
+parallelCompileThreshold or more, as the fixpoint compiles —, and any failure refuses the whole
+definition before effect, every failure listed (compileFailed); a protected selector of a value
+class is refused before effect too. Then Behavior primDefine: (the classDefine argument built
+from the ClassDefinition: #instVars or #fields, the class-side declarations as { name. form.
+rule } with the rule's source text, never evaluated, #escapeSchema and #exportProjection as
+pairs, #package; an InvalidDeclaration is refused, nothing defined), the methods installed by the
+install primitive behind addSelector:withMethod: (the class's own record covers them), the
+class-side initialize when the class side defines one (never initializeDeclaredBindings, which
+classDefine generated and whose facilities it built: C.8), privateSealDefined, primBind — the
+subclasses links and the name in one publication — and #classDefined; the reply carries D.1's
+{ name, kind, version, epoch }. A name bound to a class is refused (a ClassUpdate changes a header,
+a new version replaces the class). An abandoned definition — its class-side initialize failed —
+answers refused with the exception's text, and when ADR-011 E.3 refused a class-side store
+(BoundaryViolation) the text adds C.8's sentence: a class defined at run time may hold only
+shareable data in its class-side bindings; nothing else changed (the unbound class stays in the
+class table, never listed).
+
+Header changes in place (C.4's ordinary edits). A ClassUpdate is classified first: #noChange
+answers without a change record, #ordinary goes through Class >> primUpdate: — the comment, the
+category, the package, the added class variables — and #classChanged, and #descriptorChanging or
+#refused is answered as refused with the classification (its properties and newVersionPossible),
+nothing changed.
+
+New versions (C.5; §28.6.2-28.6.6; F-34.3-186's layout-change leg). A ClassSave with newVersion
+true replaces the class bound to the header's name: refused when the classification refuses the
+header, for a class with subclasses (D37 question 12, the refusal naming them) or of the kernel,
+and in an image without sources; otherwise every method of the old class and metaclass is
+recompiled from its sourceCode against the new definition (the generated initializeDeclaredBindings
+skipped, the save's methods replacing the old ones of their selectors), every failure listed
+before any effect; then classDefine under the bound name — a fresh descriptor and nominal domain
+for a value, a fresh class index, a fresh schema —, the methods, the class-side initialize,
+privateSealDefined, primBind rebinding the name, #classVersioned with the epoch after the rebind.
+The old class is retired: unbound, still linked, its descriptor, domain, schema, methods and
+instances kept, so old values keep their class, domain and hash and no state migrates (§28.6.2
+step 5; Example07ValueVersions shows the application's migration). versionOf: answers a class's
+number among the versions of its name, isRetired: whether I retired it.
+
+Removal and packages (C.6). A ClassRemoval refuses a class of the kernel's packages and a class
+with subclasses (the refusal names them), otherwise unbinds the name through Smalltalk removeKey:
+— which publishes #classRemoved — and leaves the class object to reachability (§28.6.6: its
+instances and the code that names it keep it). The package registry: Package records by name —
+the packages the image was built from, Smalltalk packages (WS-B7.1's values), copied into my own
+dictionary in my init turn at boot, and the packages defined at run time as Package records of
+their own (#immutable policies, ADR-012, ADR-014). A class is created into an existing package
+only, its PACKAGE slot naming it, so classNamesInPackage: and the package removal's check see it;
+a package removal refuses a package with classes bound to their names or one another package
+requires. packageNames, packageNamed:, includesPackage:, classNamesInPackage:, versionOf:,
+isRetired: and appliedCount are requests. I load no parcel (the staged-conformance statement,
+ADR-021 A.2: parcels are M10's).
+
+Every refusal leaves the image as it was (D.2); apply: answers the result or signals
+CodeChangeRefused with the refusal value, apply:ifRefused: answers the result or the value of its
+block with the CodeChangeRefusal (compileFailed, stale, refused, unavailable, notFound) — the web
+tools map it onto their error tags. Inside a transaction a request to me is a service request,
+refused before effect with TransactionEffectError (ADR-019 H.4): the send itself is refused, so
+nothing is compiled either. A request from one of my own turns cannot complete (§15.9.1) and is
+refused with an Error before it is sent.
 
 My turns pass two checkpoints a test may constrain (ADR-011 A.1): #packageManagerApplying at the
-start of every apply: turn and #packageManagerCompiled between a save's compile and its install,
-under my actor's name as the role ('PackageManager')."
+start of every apply: turn and #packageManagerCompiled between a save's compile and its install —
+a method's, or a class definition's or new version's methods' —, under my actor's name as the
+role ('PackageManager')."
 Class {
 	#name : #PackageManager,
 	#superclass : #IdentityObject,
-	#instVars : [ 'packages', 'applied' ],
+	#instVars : [ 'packages', 'applied', 'versions', 'retired' ],
 	#classVars : [ 'Service' ],
 	#category : 'System'
 }
@@ -81,6 +142,34 @@ PackageManager class >> mailboxCapacity [
 	^ 1024
 ]
 
+{ #category : #constants }
+PackageManager class >> parallelCompileThreshold [
+	"From how many methods a class definition or a new version compiles them by one plain
+	parallelCollect: (ADR-021 B.5), as the fixpoint compiles a package; fewer compile in the turn."
+	^ 8
+]
+
+{ #category : #constants }
+PackageManager class >> classifiedProperties [
+	"The header properties the classifier compares (ADR-021 C.4), in the order a
+	Classification lists them."
+	^ #(#name #superclass #kind #type #instanceVariables #fields #equalityKey #constraints #domain #escapeSchema #exportProjection #classVariables #classInstanceVariables #package #category #comment)
+]
+
+{ #category : #constants }
+PackageManager class >> protectedSelectors [
+	"The semantic operations a value class never defines (§1.7.4, §28.3; the install primitive's
+	ProtectedSemanticsError)."
+	^ #(#= #== #hash #identityHash)
+]
+
+{ #category : #constants }
+PackageManager class >> classSideStateText [
+	"ADR-021 C.8's sentence for a class-side store ADR-011 E.3 refused in a class defined at run
+	time (the owner's decision D37, question 16: a′)."
+	^ 'a class defined at run time may hold only shareable data in its class-side bindings; allocate shared state in SharedStorage or behind a service'
+]
+
 { #category : #accessing }
 PackageManager class >> service [
 	"The ActorReference of the service, or nil before the boot phase spawned it."
@@ -98,7 +187,7 @@ PackageManager class >> apply: aCodeChange [
 	"Apply aCodeChange — a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval,
 	ClassSave, ClassUpdate or ClassRemoval value — in the manager's turn and answer its
 	CodeChangeResult, or signal CodeChangeRefused carrying the CodeChangeRefusal when nothing
-	was changed (ADR-021 C.1, C.2). Refused before effect inside a transaction
+	was changed (ADR-021 C.1-C.6). Refused before effect inside a transaction
 	(TransactionEffectError, ADR-019 H.4); InvalidArgument for anything but a CodeChange."
 	^ self apply: aCodeChange ifRefused: [ :refusal | CodeChangeRefused signalFor: refusal ]
 ]
@@ -112,6 +201,51 @@ PackageManager class >> apply: aCodeChange ifRefused: aBlock [
 	reply := self request: #apply: with: aCodeChange.
 	reply isRefusal ifTrue: [ ^ aBlock value: reply ].
 	^ reply
+]
+
+{ #category : #classifying }
+PackageManager class >> classify: aClassDefinition against: aClass [
+	"The Classification of the header aClassDefinition — ClassDefinitionReader's value — as an edit
+	of aClass (ADR-021 C.4; §28.6.1), its package the header's #package or else the class's own: a
+	request answered in the manager's turn, a dry run that changes nothing."
+	^ self classify: aClassDefinition package: nil against: aClass
+]
+
+{ #category : #classifying }
+PackageManager class >> classify: aClassDefinition package: aPackageNameOrNil against: aClass [
+	"As classify:against:, with the package the edit moves the class to (D.1's code.classify {
+	definition, package }; nil: the header's #package, else the class's own). InvalidArgument
+	for a definition that is not a class header or a receiver that is not a class."
+	(aClassDefinition isKindOf: ClassDefinition) ifFalse: [ ^ InvalidArgument signal: 'classify:against: takes a ClassDefinition (ClassDefinitionReader read: aHeaderString)' ].
+	aClassDefinition isExtension ifTrue: [ ^ InvalidArgument signal: 'an Extension header defines no class to classify' ].
+	(aClass isClass and: [ aClass isMeta not ]) ifFalse: [ ^ InvalidArgument signal: 'a header is classified against a class' ].
+	^ self request: #classify:package:against: withArguments: { aClassDefinition. aPackageNameOrNil isNil ifTrue: [ nil ] ifFalse: [ aPackageNameOrNil asSymbol ]. aClass }
+]
+
+{ #category : #'accessing classes' }
+PackageManager class >> versionOf: aClass [
+	"The number of aClass among the versions of its name (ADR-021 C.5, §28.6.6; a request): 1 for a
+	class the image was built with or the manager defined, n + 1 for the new version of a class of
+	version n."
+	(aClass isClass and: [ aClass isMeta not ]) ifFalse: [ ^ InvalidArgument signal: 'versionOf: takes a class' ].
+	^ self request: #versionOf: with: aClass
+]
+
+{ #category : #'accessing classes' }
+PackageManager class >> isRetired: aClass [
+	"Whether the manager retired aClass (ADR-021 C.5, C.6; a request): a former version whose name a
+	new version rebound, or a removed class — unbound, still linked and reachable, listed by the
+	browser with its mark (§28.6.6)."
+	(aClass isClass and: [ aClass isMeta not ]) ifFalse: [ ^ InvalidArgument signal: 'isRetired: takes a class' ].
+	^ self request: #isRetired: with: aClass
+]
+
+{ #category : #'accessing packages' }
+PackageManager class >> classNamesInPackage: aSymbol [
+	"The names of the classes bound to their names whose package is aSymbol, sorted, as a
+	read-only Array of Symbols (a request; a class created into a run-time package is among
+	them, ADR-021 C.6)."
+	^ self request: #classNamesInPackage: with: aSymbol asSymbol
 ]
 
 { #category : #'accessing packages' }
@@ -161,12 +295,288 @@ PackageManager class >> request: aSymbol withArguments: anArray [
 	^ (Service request: aSymbol withArguments: anArray) value
 ]
 
+{ #category : #compiling }
+PackageManager class >> compiledAll: triples definition: aClassDefinition superclass: aClass policy: aSymbol [
+	"The compile of a class definition's or a new version's methods (ADR-021 C.3, C.5, B.5): each
+	{ side. source. category } triple compiled against aClassDefinition under aClass by
+	compiled:definition:superclass:policy:, in input order — by one plain parallelCollect: from
+	parallelCompileThreshold methods on, as the fixpoint compiles a package (the block captures
+	this class, the definition and the policy, values, and the superclass, shared metadata: it
+	takes no plan, ADR-013), serially below."
+	triples size >= self parallelCompileThreshold ifFalse: [
+		^ triples collect: [ :triple | self compiled: triple definition: aClassDefinition superclass: aClass policy: aSymbol ] ].
+	^ triples parallelCollect: [ :triple | self compiled: triple definition: aClassDefinition superclass: aClass policy: aSymbol ]
+]
+
+{ #category : #compiling }
+PackageManager class >> compiled: aTriple definition: aClassDefinition superclass: aClass policy: aSymbol [
+	"One method of a class not defined yet, compiled in the image: the source of aTriple — { side.
+	source. category } — parsed and compiled against the class's synthetic context (ScopeAnalyser
+	forDefinition:superclass:meta:, the class side for #class) under the temporaries policy
+	aSymbol, verified, and answered as a value: the MethodModel, or { the selector or nil. the
+	failure's text } as a read-only Array. Installs nothing."
+	| scope var node |
+	scope := ScopeAnalyser forDefinition: aClassDefinition superclass: aClass meta: (aTriple at: 1) == #class.
+	node := nil.
+	^ [ node := Parser parseMethod: (aTriple at: 2).
+		(CodeGenerator context: scope policy: aSymbol) compileMethod: node ]
+		on: Error
+		do: [ :error |
+			error return: (Array
+				with: (node isNil ifTrue: [ nil ] ifFalse: [ node selector ])
+				with: ((error isKindOf: CompileError) ifTrue: [ error messageText asString ] ifFalse: [ error class name asString , ': ' , error messageText asString ])) asReadOnlyCopy ]
+]
+
+{ #category : #classifying }
+PackageManager class >> kindOf: aClass [
+	"The kind a header gives the class: #identity, #value (a value class with a descriptor) or
+	#abstract (a value class without one)."
+	aClass isValueClass ifFalse: [ ^ #identity ].
+	^ aClass valueDescriptor isNil ifTrue: [ #abstract ] ifFalse: [ #value ]
+]
+
+{ #category : #classifying }
+PackageManager class >> formatOfType: aType [
+	"The heap format of a header's #type (mt_boot::heap_format; Behavior >> instanceFormat):
+	#normal, #variable and #immediate are #pointers; #ephemeron has none."
+	(#(#normal #variable #immediate) includes: aType) ifTrue: [ ^ #pointers ].
+	aType == #variableByte ifTrue: [ ^ #bytes ].
+	aType == #variableWord ifTrue: [ ^ #words ].
+	aType == #weak ifTrue: [ ^ #weak ].
+	aType == #compiledMethod ifTrue: [ ^ #compiledCode ].
+	^ aType
+]
+
+{ #category : #classifying }
+PackageManager class >> definableTypesOf: aKind [
+	"The #type values Behavior primDefine: accepts for a class of aKind (ADR-021's notes of slice
+	A11.1): #normal, #variable, #variableByte and #variableWord for an identity class, #normal for
+	a value class."
+	^ aKind == #identity
+		ifTrue: [ #(#normal #variable #variableByte #variableWord) ]
+		ifFalse: [ #(#normal) ]
+]
+
+{ #category : #classifying }
+PackageManager class >> isKernelPackage: aPackageNameOrNil [
+	"Whether a class of the package is the kernel's, whose header 0.1 changes only in its comment
+	and category and which is never removed (ADR-021 C.4, C.6): Kernel-*, System and SUnit."
+	aPackageNameOrNil isNil ifTrue: [ ^ false ].
+	^ (aPackageNameOrNil asString beginsWith: 'Kernel-') or: [ #(#System #SUnit) includes: aPackageNameOrNil asSymbol ]
+]
+
+{ #category : #classifying }
+PackageManager class >> superclassNameOf: aClass [
+	^ aClass superclass isNil ifTrue: [ nil ] ifFalse: [ aClass superclass name asSymbol ]
+]
+
+{ #category : #classifying }
+PackageManager class >> instanceVariablesOf: aClass [
+	"The instance variables a header declares for the class: an identity class's own, none for a
+	value class (a value declares its slots as #fields)."
+	aClass isValueClass ifTrue: [ ^ #() ].
+	^ (aClass instanceVariableNames collect: [ :each | each asSymbol ]) asArray
+]
+
+{ #category : #classifying }
+PackageManager class >> fieldsOf: aClass [
+	"A value class's fields, as Symbols; none for an identity or abstract value class."
+	| descriptor |
+	descriptor := aClass isValueClass ifTrue: [ aClass valueDescriptor ] ifFalse: [ nil ].
+	descriptor isNil ifTrue: [ ^ #() ].
+	^ (descriptor fieldNames collect: [ :each | each asSymbol ]) asArray
+]
+
+{ #category : #classifying }
+PackageManager class >> equalityKeyOf: aClass [
+	| descriptor |
+	descriptor := aClass isValueClass ifTrue: [ aClass valueDescriptor ] ifFalse: [ nil ].
+	descriptor isNil ifTrue: [ ^ #() ].
+	^ (descriptor equalityKeyNames collect: [ :each | each asSymbol ]) asArray
+]
+
+{ #category : #classifying }
+PackageManager class >> constraintsOf: aClass [
+	"The declared constraints of a value class as { field. constraint } pairs sorted by field."
+	| descriptor pairs |
+	descriptor := aClass isValueClass ifTrue: [ aClass valueDescriptor ] ifFalse: [ nil ].
+	descriptor isNil ifTrue: [ ^ #() ].
+	pairs := OrderedCollection new.
+	descriptor fieldNames with: descriptor constraints do: [ :field :constraint |
+		constraint isNil ifFalse: [ pairs add: (Array with: field asSymbol with: constraint asSymbol) ] ].
+	^ self sortedPairs: pairs
+]
+
+{ #category : #classifying }
+PackageManager class >> constraintsOfDefinition: aClassDefinition [
+	^ self sortedPairs: (aClassDefinition constraints collect: [ :each | Array with: each key asSymbol with: each value asSymbol ])
+]
+
+{ #category : #classifying }
+PackageManager class >> domainOf: aClass [
+	"The privileged equality domain of a value class (§1.8), nil for every other class."
+	| descriptor |
+	descriptor := aClass isValueClass ifTrue: [ aClass valueDescriptor ] ifFalse: [ nil ].
+	^ (descriptor notNil and: [ descriptor domain isSymbol ]) ifTrue: [ descriptor domain ] ifFalse: [ nil ]
+]
+
+{ #category : #classifying }
+PackageManager class >> schemaOf: aClass [
+	"The escape schema the class established (ExceptionEscapeSchema for:) as { tag. delivery.
+	fields. omissions. causal limit } with { name. kind } and { name. default } pairs, or nil."
+	| schema |
+	schema := ExceptionEscapeSchema for: aClass.
+	schema isNil ifTrue: [ ^ nil ].
+	^ Array
+		with: schema tagName asSymbol
+		with: (schema delivery isNil ifTrue: [ nil ] ifFalse: [ schema delivery asSymbol ])
+		with: (schema fields collect: [ :each | Array with: (each at: 1) asSymbol with: (each at: 2) asSymbol ]) asArray
+		with: (schema omissions collect: [ :each | Array with: (each at: 1) asSymbol with: (each at: 2) ]) asArray
+		with: schema causalLimit
+]
+
+{ #category : #classifying }
+PackageManager class >> schemaOfDefinition: aClassDefinition [
+	"The escape schema a header declares in schemaOf:'s shape, or nil."
+	| schema |
+	schema := aClassDefinition escapeSchema.
+	schema isNil ifTrue: [ ^ nil ].
+	^ Array
+		with: schema tag asSymbol
+		with: (schema delivery isNil ifTrue: [ nil ] ifFalse: [ schema delivery asSymbol ])
+		with: (schema fields collect: [ :each | Array with: each key asSymbol with: each value asSymbol ]) asArray
+		with: (schema omitting collect: [ :each | Array with: each key asSymbol with: each value ]) asArray
+		with: schema causalLimit
+]
+
+{ #category : #classifying }
+PackageManager class >> projectionOf: aClass [
+	"The class's own export projection (ExportProjection for:; a kernel collection's built-in one
+	is no declaration) as { fields. limits }, the limits sorted by name, or nil."
+	| projection |
+	projection := ExportProjection for: aClass.
+	(projection isNil or: [ projection kernel notNil ]) ifTrue: [ ^ nil ].
+	^ Array
+		with: (projection fields collect: [ :each | Array with: (each at: 1) asSymbol with: (each at: 2) asSymbol ]) asArray
+		with: (self sortedPairs: (projection limits collect: [ :each | Array with: each key asSymbol with: each value ]))
+]
+
+{ #category : #classifying }
+PackageManager class >> projectionOfDefinition: aClassDefinition [
+	"The export projection a header declares in projectionOf:'s shape, or nil."
+	| projection |
+	projection := aClassDefinition exportProjection.
+	projection isNil ifTrue: [ ^ nil ].
+	^ Array
+		with: (projection fields collect: [ :each | Array with: each key asSymbol with: each value asSymbol ]) asArray
+		with: (self sortedPairs: (projection limits collect: [ :each | Array with: each key asSymbol with: each value ]))
+]
+
+{ #category : #classifying }
+PackageManager class >> sortedPairs: pairs [
+	^ pairs asArray sorted: [ :a :b | (a at: 1) asString <= (b at: 1) asString ]
+]
+
+{ #category : #classifying }
+PackageManager class >> declaredRulesOf: aClass [
+	"name -> rule text of every class-side binding the class's generated initializeDeclaredBindings
+	binds (ADR-021 F.1; mt_boot::plan::declared_bindings_source, which quotes each rule as the
+	header writes it): the block of ProcessLocal fresh: and WriteOnce rule:, the value of
+	default: — none for a default of nil, so local N and local N := nil read alike (ADR-021's
+	notes of slice B6.3). Empty for a class without the method or its source."
+	| rules method node |
+	rules := Dictionary new.
+	method := aClass class compiledMethodAt: #initializeDeclaredBindings ifAbsent: [ nil ].
+	(method isNil or: [ method sourceCode isNil ]) ifTrue: [ ^ rules ].
+	node := [ Parser parseMethod: method sourceCode ] on: Error do: [ :error | error return: nil ].
+	node isNil ifTrue: [ ^ rules ].
+	node statements do: [ :statement |
+		(statement isAssignmentNode and: [ statement value isSendNode and: [ statement value arguments size = 1 ] ]) ifTrue: [
+			| argument rule |
+			argument := statement value arguments first.
+			rule := (argument isSendNode and: [ argument selector == #asSafeCallable ]) ifTrue: [ argument receiver ] ifFalse: [ argument ].
+			(rule isLiteralNode and: [ rule kind == #nil ]) ifFalse: [
+				rules at: statement variable name put: (Scanner textOf: method sourceCode from: rule start to: rule end) ] ] ].
+	^ rules
+]
+
+{ #category : #classifying }
+PackageManager class >> declarationsOf: names in: aClass rules: rules [
+	"{ name. form. rule } of the class-side variables names — the form from the class side's
+	declarations record (#constant without an entry), the rule from rules for a facility form."
+	| forms |
+	forms := aClass classSideDeclarations.
+	^ (names collect: [ :each |
+		| name pair form |
+		name := each asSymbol.
+		pair := forms detect: [ :entry | (entry at: 1) == name ] ifNone: [ nil ].
+		form := pair isNil ifTrue: [ #constant ] ifFalse: [ pair at: 2 ].
+		Array with: name with: form with: ((#(#local #dynamic #once) includes: form) ifTrue: [ rules at: name ifAbsent: [ nil ] ] ifFalse: [ nil ]) ]) asArray
+]
+
+{ #category : #classifying }
+PackageManager class >> declarationsOfDefinition: aCollectionOfVariableDeclarations [
+	"{ name. form. rule } of a header's class-side declarations, a rule of nil read as none (local N
+	and local N := nil declare one facility)."
+	^ (aCollectionOfVariableDeclarations collect: [ :each |
+		Array with: each name asSymbol with: each form with: ((each rule isNil or: [ each rule trimmed = 'nil' ]) ifTrue: [ nil ] ifFalse: [ each rule ]) ]) asArray
+]
+
+{ #category : #classifying }
+PackageManager class >> categoryOf: aClass [
+	"The category as a header writes it, a String (behaviorCategory answers a Symbol), or nil."
+	^ aClass category isNil ifTrue: [ nil ] ifFalse: [ aClass category asString ]
+]
+
+{ #category : #classifying }
+PackageManager class >> liveSubclassNamesOf: aClass [
+	"The names of the direct subclasses bound to their names, sorted: the subclasses a new version
+	or a removal would leave under the retired class (a former version or a removed subclass, still
+	linked, does not count)."
+	^ ((aClass subclasses select: [ :each | (Smalltalk at: each name asSymbol ifAbsent: [ nil ]) == each ])
+		collect: [ :each | each name asSymbol ]) asArray sorted: [ :a :b | a asString <= b asString ]
+]
+
+{ #category : #classifying }
+PackageManager class >> hasSourcesOf: aClass [
+	"Whether every method of the class and its metaclass but the generated
+	initializeDeclaredBindings has its source (an image built with --no-sources keeps none): what
+	the new-version workflow recompiles."
+	(Array with: aClass with: aClass class) do: [ :behavior |
+		behavior selectors do: [ :selector |
+			(behavior isMeta and: [ selector == #initializeDeclaredBindings ]) ifFalse: [
+				(behavior compiledMethodAt: selector) sourceCode isNil ifTrue: [ ^ false ] ] ] ].
+	^ true
+]
+
+{ #category : #classifying }
+PackageManager class >> sourcesOf: aClass [
+	"{ side. selector. source. category } of every method of the class and its metaclass, the
+	instance side first, the selectors by name, the generated initializeDeclaredBindings left out
+	(classDefine generates a new version's own, ADR-021's notes of slice A11.1)."
+	| entries |
+	entries := OrderedCollection new.
+	(Array with: aClass with: aClass class) do: [ :behavior |
+		(behavior selectors asArray sorted: [ :a :b | a asString <= b asString ]) do: [ :selector |
+			(behavior isMeta and: [ selector == #initializeDeclaredBindings ]) ifFalse: [
+				| method |
+				method := behavior compiledMethodAt: selector.
+				entries add: (Array
+					with: (behavior isMeta ifTrue: [ #class ] ifFalse: [ #instance ])
+					with: selector
+					with: method sourceCode
+					with: method category) ] ] ].
+	^ entries asArray
+]
+
 { #category : #initialization }
 PackageManager >> initialize [
 	"The init turn (ADR-017 E.1): an empty registry filled with the packages the image was built
-	from, nothing applied."
+	from, nothing applied, no class versioned or retired."
 	packages := Dictionary new.
 	applied := 0.
+	versions := IdentityDictionary new.
+	retired := IdentitySet new.
 	self bootPackageRecords do: [ :each | packages at: each name put: each ]
 ]
 
@@ -180,13 +590,14 @@ PackageManager >> bootPackageRecords [
 { #category : #applying }
 PackageManager >> apply: aCodeChange [
 	"A turn of the service: apply aCodeChange and answer a CodeChangeResult, or a
-	CodeChangeRefusal when nothing changed — a CompilationError is compileFailed, a KeyNotFound
-	notFound, any other Error (ProtectedSemanticsError, BoundaryViolation, InvalidArgument, ...)
-	refused with its class as the reason. Each primitive is atomic, so a refusal leaves the image
-	as it was."
+	CodeChangeRefusal when nothing changed — a CompilationError, or a CompileError such as a class
+	header's ParseError, is compileFailed, a KeyNotFound notFound, any other Error
+	(ProtectedSemanticsError, BoundaryViolation, InvalidDeclaration, InvalidArgument, ...) refused
+	with its class as the reason. Each primitive is atomic and every validation comes before the
+	first, so a refusal leaves the image as it was."
 	Checkpoint reach: #packageManagerApplying.
 	^ [ aCodeChange applyIn: self ]
-		on: CompilationError do: [ :e | e return: (CodeChangeRefusal tag: #compileFailed text: e messageText asString) ]
+		on: CompilationError, CompileError do: [ :e | e return: (CodeChangeRefusal tag: #compileFailed text: e messageText asString) ]
 		on: Error do: [ :e | e return: (self refusalFor: e concerning: nil) ]
 ]
 
@@ -265,9 +676,9 @@ PackageManager >> applyPackageDefinition: aPackageDefinition [
 
 { #category : #applying }
 PackageManager >> applyPackageRemoval: aPackageRemoval [
-	"ADR-021 C.6: a package with classes in the image, or one another package requires, is
-	refused; an unknown one is notFound; otherwise the record leaves the registry and
-	#packageRemoved is published."
+	"ADR-021 C.6: a package with classes bound to their names in the image, or one another package
+	requires, is refused; an unknown one is notFound; otherwise the record leaves the registry and
+	#packageRemoved is published. A retired or removed class of the package does not keep it."
 	| name classes dependants |
 	name := aPackageRemoval name.
 	(packages includesKey: name)
@@ -285,20 +696,492 @@ PackageManager >> applyPackageRemoval: aPackageRemoval [
 
 { #category : #applying }
 PackageManager >> applyClassSave: aClassSave [
-	"ADR-021 C.3, C.5: applied by slice WS-C8.2 over WS-A11.1's primitives; unavailable until then."
-	^ self unavailable: 'class definition'
+	"ADR-021 C.3, C.5: the header read (a ParseError is compileFailed), the package checked — one
+	of my registry's, not the kernel's, the header's own #package agreeing —, then a new class, or
+	with newVersion a new version of the class bound to the header's name."
+	| definition headerPackage |
+	definition := ClassDefinitionReader read: aClassSave definition.
+	definition isExtension ifTrue: [ ^ CodeChangeRefusal tag: #refused text: 'an Extension header defines no class: a class definition is a Class { ... } header' ].
+	(packages includesKey: aClassSave package)
+		ifFalse: [ ^ CodeChangeRefusal tag: #notFound text: 'no package named ', aClassSave package printString, ': a class is created into a package the image has (define it first, PackageDefinition)' ].
+	(self class isKernelPackage: aClassSave package)
+		ifTrue: [ ^ self refused: 'the package ', aClassSave package printString, ' is the kernel''s: 0.1 defines no class into Kernel-*, System or SUnit' properties: #(#package) ].
+	headerPackage := definition extraAt: #package.
+	(headerPackage isNil or: [ headerPackage asSymbol == aClassSave package ])
+		ifFalse: [ ^ self refused: 'the header''s #package ', headerPackage asSymbol printString, ' is not the package ', aClassSave package printString, ' the class is defined into' properties: #(#package) ].
+	^ aClassSave newVersion
+		ifTrue: [ self applyNewVersion: aClassSave definition: definition ]
+		ifFalse: [ self applyNewClass: aClassSave definition: definition ]
 ]
 
 { #category : #applying }
 PackageManager >> applyClassUpdate: aClassUpdate [
-	"ADR-021 C.4: applied by slice WS-C8.2 after the classifier; unavailable until then."
-	^ self unavailable: 'a class header change'
+	"ADR-021 C.4: classify first — #noChange answers without a change record, #ordinary is applied
+	in place through Class >> primUpdate: and published as #classChanged, a descriptor-changing or
+	refused header is answered as refused with the classification and nothing changes."
+	| class definition classification update |
+	class := self boundClassNamed: aClassUpdate className.
+	class isNil ifTrue: [ ^ self noClassNamed: aClassUpdate className ].
+	definition := ClassDefinitionReader read: aClassUpdate definition.
+	definition isExtension ifTrue: [ ^ CodeChangeRefusal tag: #refused text: 'an Extension header changes no class header: a ClassUpdate takes a Class { ... } header' ].
+	classification := self classificationOf: definition package: nil comment: aClassUpdate comment against: class.
+	classification isNoChange ifTrue: [
+		^ CodeChangeResult kind: #noChange className: class name asSymbol classKind: (self class kindOf: class) version: (self versionOf: class) epoch: RuntimeDiagnostics codeModificationEpoch ].
+	classification isOrdinary ifFalse: [ ^ CodeChangeRefusal refusedBy: classification ].
+	update := self updateOf: class to: definition comment: aClassUpdate comment.
+	class primUpdate: update.
+	applied := applied + 1.
+	^ self publishClass: #classChanged of: class
 ]
 
 { #category : #applying }
 PackageManager >> applyClassRemoval: aClassRemoval [
-	"ADR-021 C.6: applied by slice WS-C8.2 over Smalltalk removeKey:; unavailable until then."
-	^ self unavailable: 'class removal'
+	"ADR-021 C.6: a class of the kernel's packages, or one with subclasses bound to their names, is
+	refused; otherwise Smalltalk removeKey: unbinds the name — the binding object keeps its value
+	for the compiled code that holds it, the epoch advances, #classRemoved is published — and the
+	class object is left to reachability, retired (§28.6.6)."
+	| class subclasses version |
+	class := self boundClassNamed: aClassRemoval className.
+	class isNil ifTrue: [ ^ self noClassNamed: aClassRemoval className ].
+	(self class isKernelPackage: class package)
+		ifTrue: [ ^ self refused: class name, ' belongs to the kernel package ', class package printString, ': 0.1 removes no class of Kernel-*, System or SUnit' properties: #(#package) ].
+	subclasses := self class liveSubclassNamesOf: class.
+	subclasses isEmpty
+		ifFalse: [ ^ self refused: class name, ' has subclasses (', (self listOf: subclasses), '): remove them first' properties: subclasses ].
+	version := self versionOf: class.
+	Smalltalk removeKey: class name asSymbol.
+	retired add: class.
+	applied := applied + 1.
+	^ CodeChangeResult kind: #classRemoved className: class name asSymbol classKind: (self class kindOf: class) version: version epoch: RuntimeDiagnostics codeModificationEpoch
+]
+
+{ #category : #defining }
+PackageManager >> applyNewClass: aClassSave definition: aDefinition [
+	"ADR-021 C.3's sequence for a class that does not exist: compile every method first — any
+	failure refuses before effect —, then primDefine:, the methods, the class-side initialize,
+	privateSealDefined, primBind, #classDefined."
+	| bound superclass triples models class |
+	bound := Smalltalk at: aDefinition name ifAbsent: [ nil ].
+	bound isNil ifFalse: [
+		^ bound isClass
+			ifTrue: [ CodeChangeRefusal
+				tag: #refused
+				text: 'a class named ', aDefinition name printString, ' exists: a ClassUpdate changes its header, a ClassSave with newVersion: true defines its new version'
+				reason: nil
+				epoch: nil
+				properties: #(#name)
+				classification: (self classificationOf: aDefinition package: aClassSave package comment: aClassSave comment against: bound) ]
+			ifFalse: [ self refused: aDefinition name printString, ' names a global that is not a class' properties: #(#name) ] ].
+	superclass := self boundClassNamed: aDefinition superclassName.
+	superclass isNil ifTrue: [ ^ CodeChangeRefusal tag: #notFound text: 'no class named ', aDefinition superclassName printString, ' to define ', aDefinition name printString, ' under' ].
+	triples := self methodsOfSave: aClassSave.
+	models := self compiled: triples for: aDefinition superclass: superclass package: aClassSave package.
+	(models isKindOf: CodeChangeRefusal) ifTrue: [ ^ models ].
+	Checkpoint reach: #packageManagerCompiled.
+	class := Behavior primDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
+	^ self complete: class with: models sources: triples kind: #classDefined version: 1 replacing: nil
+]
+
+{ #category : #defining }
+PackageManager >> applyNewVersion: aClassSave definition: aDefinition [
+	"ADR-021 C.5's workflow: the class bound to the header's name replaced by a new class of the
+	new definition — refused when the classifier refuses the header, for a class with subclasses
+	or of the kernel and in an image without sources —; every method of the old class and
+	metaclass recompiled from its sourceCode against the new definition first, every failure listed
+	before any effect; then classDefine under the bound name, the methods, the class-side
+	initialize, privateSealDefined, primBind rebinding the name, #classVersioned; the old class
+	retired."
+	| old classification superclass triples models class |
+	old := self boundClassNamed: aDefinition name.
+	old isNil ifTrue: [ ^ CodeChangeRefusal tag: #notFound text: 'no class named ', aDefinition name printString, ' to make a new version of' ].
+	classification := self classificationOf: aDefinition package: aClassSave package comment: aClassSave comment against: old.
+	classification newVersionPossible ifFalse: [ ^ self newVersionRefusalFor: classification of: old ].
+	superclass := self boundClassNamed: aDefinition superclassName.
+	superclass isNil ifTrue: [ ^ CodeChangeRefusal tag: #notFound text: 'no class named ', aDefinition superclassName printString, ' to define the new version of ', aDefinition name printString, ' under' ].
+	triples := self methodsOfNewVersionOf: old save: aClassSave.
+	models := self compiled: triples for: aDefinition superclass: superclass package: aClassSave package.
+	(models isKindOf: CodeChangeRefusal) ifTrue: [ ^ models ].
+	Checkpoint reach: #packageManagerCompiled.
+	class := Behavior primDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
+	^ self complete: class with: models sources: triples kind: #classVersioned version: (self versionOf: old) + 1 replacing: old
+]
+
+{ #category : #defining }
+PackageManager >> complete: aClass with: models sources: triples kind: aKind version: anInteger replacing: anOldClassOrNil [
+	"C.3's sequence after primDefine:: the methods installed by the install primitive (the class's
+	own change record covers them), the class-side initialize when the class side defines one —
+	its failure abandons the definition: refused with the exception's text, C.8's sentence added
+	for ADR-011 E.3's BoundaryViolation, the class left unbound —, privateSealDefined, primBind
+	(binding the name, or rebinding it for a new version, whose old class is retired), the change
+	record."
+	models with: triples do: [ :model :triple |
+		| behavior method |
+		behavior := (triple at: 1) == #class ifTrue: [ aClass class ] ifFalse: [ aClass ].
+		method := model privateAssembleIn: behavior source: (triple at: 2) category: (self categorySymbolOf: (triple at: 3)).
+		behavior primAddSelector: method selector withMethod: method ].
+	(aClass class includesSelector: #initialize) ifTrue: [
+		[ aClass initialize ] on: Error do: [ :e | ^ self abandoned: aClass by: e ] ].
+	aClass privateSealDefined.
+	aClass primBind.
+	anOldClassOrNil isNil ifFalse: [ retired add: anOldClassOrNil ].
+	anInteger = 1 ifFalse: [ versions at: aClass put: anInteger ].
+	applied := applied + 1.
+	^ self publishClass: aKind of: aClass
+]
+
+{ #category : #defining }
+PackageManager >> abandoned: aClass by: anError [
+	"An abandoned definition (ADR-021 C.3): its class-side initialize failed, so the class stays
+	unbound and unlinked in the class table, never listed; the refusal carries the exception's
+	text — and C.8's sentence when ADR-011 E.3 refused a class-side store of a fresh identity
+	object, which passes at boot and not at run time."
+	| refusal |
+	refusal := self refusalFor: anError concerning: nil.
+	(anError isKindOf: BoundaryViolation) ifFalse: [ ^ refusal ].
+	^ CodeChangeRefusal
+		tag: #refused
+		text: refusal text , '; ' , self class classSideStateText
+		reason: refusal reason
+		properties: nil
+]
+
+{ #category : #defining }
+PackageManager >> methodsOfSave: aClassSave [
+	"The { side. source. category } triples a ClassSave defines its class with; a class-side
+	initializeDeclaredBindings is refused when compiled (classDefine generates it from the header,
+	B7.1's Duplicate rule)."
+	^ aClassSave methods collect: [ :each | (Array with: (each at: 1) asSymbol with: (each at: 2) with: (each at: 3)) asReadOnlyCopy ]
+]
+
+{ #category : #defining }
+PackageManager >> methodsOfNewVersionOf: aClass save: aClassSave [
+	"The triples of a new version: every method of the old class and metaclass from its source
+	(the generated initializeDeclaredBindings left out), but those the save's own methods replace —
+	the same side and selector —, then the save's."
+	| saved replaced |
+	saved := self methodsOfSave: aClassSave.
+	replaced := Set new.
+	saved do: [ :triple |
+		([ Parser parseMethod: (triple at: 2) ] on: Error do: [ :error | error return: nil ]) ifNotNil: [ :node |
+			replaced add: (triple at: 1) -> node selector ] ].
+	^ (((self class sourcesOf: aClass)
+		reject: [ :entry | replaced includes: (entry at: 1) -> (entry at: 2) ])
+		collect: [ :entry | (Array with: (entry at: 1) with: (entry at: 3) with: (entry at: 4)) asReadOnlyCopy ])
+		, saved
+]
+
+{ #category : #defining }
+PackageManager >> compiled: triples for: aDefinition superclass: aSuperclass package: aPackageName [
+	"The MethodModels of triples compiled against aDefinition under the package's temporaries
+	policy (compiledAll:definition:superclass:policy:), or the refusal of the whole definition
+	before effect: compileFailed listing every failure, or refused for a class-side
+	initializeDeclaredBindings or a protected selector of a value class."
+	| results failures |
+	results := self class compiledAll: triples definition: aDefinition superclass: aSuperclass policy: (ScopeAnalyser temporariesPolicyOfPackage: aPackageName).
+	failures := OrderedCollection new.
+	results doWithIndex: [ :each :index |
+		(each isKindOf: MethodModel) ifFalse: [
+			failures add: (self describe: (triples at: index) selector: (each at: 1) in: aDefinition) , ': ' , (each at: 2) ] ].
+	failures isEmpty ifFalse: [
+		^ CodeChangeRefusal
+			tag: #compileFailed
+			text: failures size printString , ' method(s) of ' , aDefinition name asString , ' do not compile against its definition: ' , (self listOf: failures) ].
+	results with: triples do: [ :model :triple |
+		((triple at: 1) == #class and: [ model selector == #initializeDeclaredBindings ]) ifTrue: [
+			^ self refused: 'initializeDeclaredBindings is generated from the class header (ADR-021 F.1): declare the class-side variables with their forms instead' properties: #(#initializeDeclaredBindings) ].
+		((triple at: 1) == #instance and: [ aDefinition isValueClass and: [ self class protectedSelectors includes: model selector ] ]) ifTrue: [
+			^ CodeChangeRefusal
+				tag: #refused
+				text: 'ProtectedSemanticsError: ' , model selector printString , ' is a protected semantic operation of a value class (§1.7.4, §28.3)'
+				reason: #ProtectedSemanticsError
+				properties: { model selector } ] ].
+	^ results
+]
+
+{ #category : #defining }
+PackageManager >> describe: aTriple selector: aSelectorOrNil in: aDefinition [
+	"Foo>>bar or Foo class>>bar for a failure's report; the method's position when it did not parse."
+	^ aDefinition name asString , ((aTriple at: 1) == #class ifTrue: [ ' class' ] ifFalse: [ '' ]) , '>>'
+		, (aSelectorOrNil isNil ifTrue: [ '(a method that does not parse)' ] ifFalse: [ aSelectorOrNil asString ])
+]
+
+{ #category : #defining }
+PackageManager >> defineArgumentOf: aDefinition package: aPackageName comment: aCommentOrNil [
+	"The argument of Behavior primDefine: built from Kernel-Compiler's ClassDefinition (ADR-021's
+	notes of slice A11.1): #instVars for an identity class, #fields, #equalityKey and #constraints
+	for a value class, the class-side declarations as { name. form. rule } with the rule's source
+	text, never evaluated, #type when it is not #normal (classDefine refuses the shapes no run-time
+	class may have), #escapeSchema and #exportProjection as pairs, #domain when the header names one
+	(classDefine refuses it: §1.8), the package and the comment; the header's other extra keys
+	(#exportDescriber, ...) are data the class does not keep."
+	| pairs schema projection |
+	pairs := OrderedCollection new.
+	pairs add: #name -> aDefinition name.
+	pairs add: #superclass -> aDefinition superclassName.
+	pairs add: #kind -> aDefinition kind.
+	aDefinition type == #normal ifFalse: [ pairs add: #type -> aDefinition type ].
+	aDefinition isValueClass
+		ifTrue: [
+			aDefinition kind == #value ifTrue: [
+				pairs add: #fields -> aDefinition fields.
+				pairs add: #equalityKey -> aDefinition equalityKey.
+				aDefinition constraints isEmpty ifFalse: [ pairs add: #constraints -> aDefinition constraints ] ] ]
+		ifFalse: [ pairs add: #instVars -> aDefinition instanceVariables ].
+	pairs add: #classVars -> (aDefinition classVariables collect: [ :each | self declarationOf: each ]) asArray.
+	pairs add: #classInstVars -> (aDefinition classInstanceVariables collect: [ :each | self declarationOf: each ]) asArray.
+	aDefinition category isNil ifFalse: [ pairs add: #category -> aDefinition category ].
+	pairs add: #package -> aPackageName.
+	aCommentOrNil isNil ifFalse: [ pairs add: #comment -> aCommentOrNil ].
+	aDefinition domain isNil ifFalse: [ pairs add: #domain -> aDefinition domain ].
+	schema := aDefinition escapeSchema.
+	schema isNil ifFalse: [
+		pairs add: #escapeSchema -> {
+			#tag -> schema tag.
+			#delivery -> schema delivery.
+			#fields -> schema fields.
+			#omitting -> schema omitting.
+			#causalLimit -> schema causalLimit } ].
+	projection := aDefinition exportProjection.
+	projection isNil ifFalse: [
+		pairs add: #exportProjection -> { #fields -> projection fields. #limits -> projection limits } ].
+	^ pairs asArray
+]
+
+{ #category : #defining }
+PackageManager >> declarationOf: aVariableDeclaration [
+	"A class-side declaration as classDefine and classUpdate take it: { name. form } or { name.
+	form. rule } with the rule's source text (VariableDeclaration's fields as they are)."
+	^ aVariableDeclaration rule isNil
+		ifTrue: [ Array with: aVariableDeclaration name with: aVariableDeclaration form ]
+		ifFalse: [ Array with: aVariableDeclaration name with: aVariableDeclaration form with: aVariableDeclaration rule ]
+]
+
+{ #category : #defining }
+PackageManager >> commentOf: aClassSave definition: aDefinition [
+	"The class comment: the change's, else the header's leading comment or #comment."
+	^ aClassSave comment isNil ifTrue: [ aDefinition comment ] ifFalse: [ aClassSave comment ]
+]
+
+{ #category : #defining }
+PackageManager >> updateOf: aClass to: aDefinition comment: aCommentOrNil [
+	"The argument of Class >> primUpdate: for an ordinary header change (ADR-021 C.3, C.4): only
+	what changes — the comment, the category, the package (the header's #package), the class
+	variables the header adds, each { name. form } or { name. form. rule }."
+	| pairs comment package names added |
+	pairs := OrderedCollection new.
+	comment := aCommentOrNil isNil ifTrue: [ aDefinition comment ] ifFalse: [ aCommentOrNil ].
+	(comment notNil and: [ comment ~= aClass comment ]) ifTrue: [ pairs add: #comment -> comment ].
+	(self class categoryOf: aClass) = aDefinition category ifFalse: [ pairs add: #category -> aDefinition category ].
+	package := self packageOf: aDefinition explicit: nil for: aClass.
+	package = aClass package ifFalse: [ pairs add: #package -> package ].
+	names := aClass classVariableNames collect: [ :each | each asSymbol ].
+	added := aDefinition classVariables reject: [ :each | names includes: each name asSymbol ].
+	added isEmpty ifFalse: [ pairs add: #classVars -> (added collect: [ :each | self declarationOf: each ]) asArray ].
+	^ pairs asArray
+]
+
+{ #category : #classifying }
+PackageManager >> classify: aDefinition package: aPackageNameOrNil against: aClass [
+	"A request (ADR-021 C.4): the Classification of aDefinition against aClass, read in my turn —
+	a dry run, nothing changes."
+	^ self classificationOf: aDefinition package: aPackageNameOrNil comment: nil against: aClass
+]
+
+{ #category : #classifying }
+PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comment: aCommentOrNil against: aClass [
+	"ADR-021 C.4's table, row by row, against aClass's reflective state — the comparison B.4's
+	headers leg makes —: what is refused, what is descriptor-changing, what is ordinary; the
+	kernel's packages beyond their comment and category refused; then the kind, the deciding
+	properties, newVersionPossible, the subclasses and the text."
+	| refused changing ordinary reasons oldPackage newPackage comment kernel subclasses kind properties possible |
+	refused := OrderedCollection new.
+	changing := OrderedCollection new.
+	ordinary := OrderedCollection new.
+	reasons := OrderedCollection new.
+	aDefinition name == aClass name asSymbol ifFalse: [
+		refused add: #name.
+		reasons add: 'a rename is refused: define the class under its new name and remove the old one' ].
+	(self class superclassNameOf: aClass) == aDefinition superclassName ifFalse: [
+		self classifySuperclass: aDefinition superclassName refused: refused changing: changing reasons: reasons ].
+	(self class kindOf: aClass) == aDefinition kind ifFalse: [ changing add: #kind ].
+	(self class formatOfType: aDefinition type) == aClass instanceFormat ifFalse: [
+		((self class definableTypesOf: aDefinition kind) includes: aDefinition type)
+			ifTrue: [ changing add: #type ]
+			ifFalse: [
+				refused add: #type.
+				reasons add: 'no class of #type ', aDefinition type printString, ' and kind ', aDefinition kind printString, ' is defined at run time' ] ].
+	(self class instanceVariablesOf: aClass) = aDefinition instanceVariables asArray ifFalse: [ changing add: #instanceVariables ].
+	(self class fieldsOf: aClass) = aDefinition fields asArray ifFalse: [ changing add: #fields ].
+	(self class equalityKeyOf: aClass) = aDefinition equalityKey asArray ifFalse: [ changing add: #equalityKey ].
+	(self class constraintsOf: aClass) = (self class constraintsOfDefinition: aDefinition) ifFalse: [ changing add: #constraints ].
+	(self class domainOf: aClass) = aDefinition domain ifFalse: [
+		refused add: #domain.
+		reasons add: 'a privileged equality domain (#domain, §1.8) is never declared or changed at run time' ].
+	(self class schemaOf: aClass) = (self class schemaOfDefinition: aDefinition) ifFalse: [ changing add: #escapeSchema ].
+	(self class projectionOf: aClass) = (self class projectionOfDefinition: aDefinition) ifFalse: [ changing add: #exportProjection ].
+	self classifyClassSideOf: aClass to: aDefinition changing: changing ordinary: ordinary.
+	oldPackage := aClass package.
+	newPackage := self packageOf: aDefinition explicit: aPackageNameOrNil for: aClass.
+	newPackage = oldPackage ifFalse: [
+		self classifyPackage: oldPackage to: newPackage refused: refused changing: changing ordinary: ordinary reasons: reasons ].
+	(self class categoryOf: aClass) = aDefinition category ifFalse: [ ordinary add: #category ].
+	comment := aCommentOrNil isNil ifTrue: [ aDefinition comment ] ifFalse: [ aCommentOrNil ].
+	(comment notNil and: [ comment ~= aClass comment ]) ifTrue: [ ordinary add: #comment ].
+	kernel := (self class isKernelPackage: oldPackage) or: [ self class isKernelPackage: newPackage ].
+	kernel ifTrue: [
+		| beyond |
+		beyond := (changing , ordinary) reject: [ :each | #(#comment #category) includes: each ].
+		beyond isEmpty ifFalse: [
+			refused addAll: beyond.
+			reasons add: aClass name, ' belongs to the kernel package ', (oldPackage isNil ifTrue: [ newPackage ] ifFalse: [ oldPackage ]) printString, ': 0.1 changes only the comment and the category of a class of Kernel-*, System or SUnit' ] ].
+	kind := refused isEmpty
+		ifTrue: [ changing isEmpty
+			ifTrue: [ ordinary isEmpty ifTrue: [ #noChange ] ifFalse: [ #ordinary ] ]
+			ifFalse: [ #descriptorChanging ] ]
+		ifFalse: [ #refused ].
+	properties := self ordered: (kind == #refused
+		ifTrue: [ refused ]
+		ifFalse: [ kind == #descriptorChanging ifTrue: [ changing ] ifFalse: [ ordinary ] ]).
+	subclasses := self class liveSubclassNamesOf: aClass.
+	possible := kind ~~ #refused and: [ kernel not and: [ subclasses isEmpty and: [ self class hasSourcesOf: aClass ] ] ].
+	^ Classification
+		kind: kind
+		properties: properties
+		newVersionPossible: possible
+		subclasses: subclasses
+		text: (self textOf: kind properties: properties reasons: reasons possible: possible subclasses: subclasses kernel: kernel for: aClass)
+]
+
+{ #category : #classifying }
+PackageManager >> classifySuperclass: aNameOrNil refused: refused changing: changing reasons: reasons [
+	"A changed superclass: Object itself is refused (§1's two roots, F.7), a name bound to no
+	class refused, any other class descriptor-changing."
+	aNameOrNil == #Object ifTrue: [
+		refused add: #superclass.
+		^ reasons add: 'Object has only ValueObject and IdentityObject as direct subclasses (§1): a class is a subclass of IdentityObject or ValueObject' ].
+	(self boundClassNamed: aNameOrNil) isNil ifTrue: [
+		refused add: #superclass.
+		^ reasons add: 'no class named ', aNameOrNil printString, ' to be the superclass' ].
+	changing add: #superclass
+]
+
+{ #category : #classifying }
+PackageManager >> classifyClassSideOf: aClass to: aDefinition changing: changing ordinary: ordinary [
+	"The class-side declarations: a class variable added (with its form) is ordinary; one removed,
+	or its form or rule changed, descriptor-changing (methods were compiled against it, its
+	facility was built from its rule); the order of the class variables is no property (bindings
+	are named). Any change of the class-side instance variables is descriptor-changing: the class
+	object's layout cannot grow in place (Class >> primUpdate:, ADR-021's notes of slice A11.1)."
+	| rules current proposed currentNames proposedNames |
+	rules := self class declaredRulesOf: aClass.
+	current := self class declarationsOf: aClass classVariableNames in: aClass rules: rules.
+	proposed := self class declarationsOfDefinition: aDefinition classVariables.
+	currentNames := current collect: [ :each | each at: 1 ].
+	proposedNames := proposed collect: [ :each | each at: 1 ].
+	((current anySatisfy: [ :each | (proposed includes: each) not ])
+		or: [ proposedNames size ~= proposedNames asSet size ])
+		ifTrue: [ changing add: #classVariables ]
+		ifFalse: [ (proposedNames anySatisfy: [ :each | (currentNames includes: each) not ]) ifTrue: [ ordinary add: #classVariables ] ].
+	(self class declarationsOf: aClass class instanceVariableNames in: aClass rules: rules)
+		= (self class declarationsOfDefinition: aDefinition classInstanceVariables)
+		ifFalse: [ changing add: #classInstanceVariables ]
+]
+
+{ #category : #classifying }
+PackageManager >> classifyPackage: anOldName to: aNewName refused: refused changing: changing ordinary: ordinary reasons: reasons [
+	"A changed package: one my registry does not hold is refused (a class goes into an existing
+	package only); one whose #temporaries and #classVariables policies equal the old one's is
+	ordinary; otherwise descriptor-changing — the methods were compiled under the old policies,
+	and a new version recompiles them (policyChangeFrom:to:)."
+	| newRecord oldRecord |
+	newRecord := packages at: aNewName ifAbsent: [ nil ].
+	newRecord isNil ifTrue: [
+		refused add: #package.
+		^ reasons add: 'no package named ', aNewName printString, ' (define it first)' ].
+	oldRecord := packages at: anOldName ifAbsent: [ nil ].
+	(self class policyChangeFrom: oldRecord to: newRecord) == #ordinary
+		ifTrue: [ ordinary add: #package ]
+		ifFalse: [ changing add: #package ]
+]
+
+{ #category : #classifying }
+PackageManager class >> policyChangeFrom: anOldPackageOrNil to: aNewPackage [
+	"How moving a class from one package record to another classifies (ADR-021 C.4): #ordinary
+	when the #temporaries and #classVariables policies are equal, #descriptorChanging otherwise; a
+	class of no recorded package is under #immutable policies."
+	| oldTemporaries oldClassVariables |
+	oldTemporaries := anOldPackageOrNil isNil ifTrue: [ #immutable ] ifFalse: [ anOldPackageOrNil temporaries ].
+	oldClassVariables := anOldPackageOrNil isNil ifTrue: [ #immutable ] ifFalse: [ anOldPackageOrNil classVariables ].
+	^ (oldTemporaries == aNewPackage temporaries and: [ oldClassVariables == aNewPackage classVariables ])
+		ifTrue: [ #ordinary ]
+		ifFalse: [ #descriptorChanging ]
+]
+
+{ #category : #classifying }
+PackageManager >> packageOf: aDefinition explicit: aPackageNameOrNil for: aClass [
+	"The package an edit puts the class into: the one given, else the header's #package, else the
+	class's own."
+	aPackageNameOrNil isNil ifFalse: [ ^ aPackageNameOrNil asSymbol ].
+	^ (aDefinition extraAt: #package) ifNil: [ aClass package ] ifNotNil: [ :name | name asSymbol ]
+]
+
+{ #category : #classifying }
+PackageManager >> ordered: aCollection [
+	"aCollection's properties without repetitions, in classifiedProperties' order."
+	^ self class classifiedProperties select: [ :each | aCollection includes: each ]
+]
+
+{ #category : #classifying }
+PackageManager >> textOf: aKind properties: properties reasons: reasons possible: aBoolean subclasses: names kernel: kernel for: aClass [
+	"The classification's sentence for the browser."
+	aKind == #noChange ifTrue: [ ^ 'the header of ', aClass name, ' changes nothing' ].
+	aKind == #ordinary ifTrue: [ ^ 'an ordinary change of ', aClass name, ' (', (self listOf: properties), '): applied in place' ].
+	aKind == #refused ifTrue: [ ^ self listOf: reasons ].
+	^ 'a descriptor-changing change of ', aClass name, ' (', (self listOf: properties), '): never applied to the existing class (§28.6.1); '
+		, (aBoolean
+			ifTrue: [ 'a new version applies it (§28.6.2)' ]
+			ifFalse: [ self whyNoNewVersionOf: aClass subclasses: names kernel: kernel ])
+]
+
+{ #category : #classifying }
+PackageManager >> whyNoNewVersionOf: aClass subclasses: names kernel: kernel [
+	kernel ifTrue: [ ^ 'no new version of a class of Kernel-*, System or SUnit is made in 0.1' ].
+	names isEmpty ifFalse: [ ^ 'a new version of a class with subclasses is refused in 0.1 (', (self listOf: names), ')' ].
+	^ 'a new version recompiles the methods from their sources, which this image does not keep (manytalk build --no-sources)'
+]
+
+{ #category : #classifying }
+PackageManager >> newVersionRefusalFor: aClassification of: aClass [
+	"The refusal of a new version the classification does not allow (ADR-021 C.5; D37 question
+	12): the classifier's refusal when it refused the header, else refused with why the workflow
+	cannot run — the subclasses, which the refusal names as its properties, the kernel, an image
+	without sources —, the classification attached either way."
+	aClassification isRefused ifTrue: [ ^ CodeChangeRefusal refusedBy: aClassification ].
+	^ CodeChangeRefusal
+		tag: #refused
+		text: 'no new version of ' , aClass name , ': ' , (self whyNoNewVersionOf: aClass subclasses: aClassification subclasses kernel: (self class isKernelPackage: aClass package))
+		reason: nil
+		epoch: nil
+		properties: (aClassification subclasses isEmpty ifTrue: [ aClassification properties ] ifFalse: [ aClassification subclasses ])
+		classification: aClassification
+]
+
+{ #category : #'accessing classes' }
+PackageManager >> versionOf: aClass [
+	"A request: the class's number among the versions of its name (1 unless I made it a new version)."
+	^ versions at: aClass ifAbsent: [ 1 ]
+]
+
+{ #category : #'accessing classes' }
+PackageManager >> isRetired: aClass [
+	"A request: whether I retired the class — a former version or a removed class."
+	^ retired includes: aClass
+]
+
+{ #category : #'accessing packages' }
+PackageManager >> classNamesInPackage: aSymbol [
+	"A request: the sorted names of the classes bound to their names whose package is aSymbol."
+	^ ((self classesInPackage: aSymbol) collect: [ :each | each name asSymbol ]) asArray sorted asReadOnlyCopy
 ]
 
 { #category : #'accessing packages' }
@@ -335,6 +1218,16 @@ PackageManager >> behaviorNamed: aName side: aSide [
 ]
 
 { #category : #private }
+PackageManager >> boundClassNamed: aNameOrNil [
+	"The class bound to the name in Smalltalk, or nil: a header's class is the one its name is
+	bound to (a former version or a removed class is never the target of a class change)."
+	| value |
+	aNameOrNil isNil ifTrue: [ ^ nil ].
+	value := Smalltalk at: aNameOrNil asSymbol ifAbsent: [ nil ].
+	^ (value notNil and: [ value isClass ]) ifTrue: [ value ] ifFalse: [ nil ]
+]
+
+{ #category : #private }
 PackageManager >> categorySymbolOf: aCategoryOrNil [
 	^ aCategoryOrNil isNil ifTrue: [ nil ] ifFalse: [ aCategoryOrNil asSymbol ]
 ]
@@ -345,8 +1238,17 @@ PackageManager >> noClassNamed: aName [
 ]
 
 { #category : #private }
-PackageManager >> unavailable: aString [
-	^ CodeChangeRefusal tag: #unavailable text: aString, ' through PackageManager arrives with slice WS-C8.2 (ADR-021 C.3-C.6)'
+PackageManager >> refused: aString properties: anArray [
+	"A refusal by one of my own rules: no reason, the Symbols it concerns."
+	^ CodeChangeRefusal tag: #refused text: aString reason: nil properties: anArray
+]
+
+{ #category : #private }
+PackageManager >> listOf: aCollection [
+	"The elements' texts separated by commas."
+	^ [ :builder |
+		aCollection do: [ :each | builder nextPutAll: each asString ] separatedBy: [ builder nextPutAll: ', ' ].
+		builder contents ] value: StringBuilder new
 ]
 
 { #category : #private }
@@ -383,8 +1285,11 @@ PackageManager >> staleRefusalFor: aMethodSave selector: aSelector [
 
 { #category : #private }
 PackageManager >> classesInPackage: aName [
-	"The classes of the image whose package is aName (Object and its subclasses, unsorted)."
-	^ Object withAllSubclasses select: [ :each | each package = aName ]
+	"The classes of the image whose package is aName and whose name is bound to them (Object and
+	its subclasses, unsorted): a former version or a removed class, still linked, is no class of
+	the package any more (ADR-021 C.5, C.6)."
+	^ Object withAllSubclasses select: [ :each |
+		each package = aName and: [ (Smalltalk at: each name asSymbol ifAbsent: [ nil ]) == each ] ]
 ]
 
 { #category : #private }
@@ -394,6 +1299,16 @@ PackageManager >> publish: aKind for: aName [
 	| change |
 	change := SystemChangeNotifier notify: (SystemChange kind: aKind named: aName).
 	^ CodeChangeResult kind: aKind named: aName epoch: change epoch
+]
+
+{ #category : #private }
+PackageManager >> publishClass: aKind of: aClass [
+	"Publish the change of the class as aKind — #classDefined, #classChanged or #classVersioned
+	(ADR-021 C.7) — and answer its result with D.1's { name, kind, version, epoch }: the epoch read
+	after the change, the record's."
+	| change |
+	change := SystemChangeNotifier notify: (SystemChange kind: aKind named: aClass name asSymbol).
+	^ CodeChangeResult kind: aKind className: aClass name asSymbol classKind: (self class kindOf: aClass) version: (self versionOf: aClass) epoch: change epoch
 ]
 
 { #category : #printing }
