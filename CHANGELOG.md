@@ -33,8 +33,9 @@ once 0.1.0 is cut at milestone M7.
   old values keep their class and hash; a class with subclasses gets no new version (D37 question
   12), and an image without sources none either. A `ClassRemoval` refuses a kernel class and one
   with subclasses and otherwise unbinds the name through the new `Smalltalk removeKey:`, which
-  announces `#classRemoved` (`#globalBound` for another global). `PackageManager versionOf:`,
-  `isRetired:` and `classNamesInPackage:` are new requests; `CodeChangeResult` carries a class
+  announces `#classRemoved` (`#globalBound` for another global). `PackageManager versionOf:`
+  and `classNamesInPackage:` are new requests, `isRetired:` C.5's rule (the class's name is not
+  bound to it, as `ToolSession >> isRetiredClass:` reads it); `CodeChangeResult` carries a class
   change's `classKind` and `version` (D.1's `{ name, kind, version, epoch }`), `CodeChangeRefusal`
   the refusing `Classification`. A new immutable-read primitive, `behaviorFormat` (`Behavior >>
   instanceFormat`, the heap format of a class's instances), lets the classifier compare a header's

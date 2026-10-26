@@ -90,7 +90,9 @@ privateSealDefined, primBind rebinding the name, #classVersioned with the epoch 
 The old class is retired: unbound, still linked, its descriptor, domain, schema, methods and
 instances kept, so old values keep their class, domain and hash and no state migrates (§28.6.2
 step 5; Example07ValueVersions shows the application's migration). versionOf: answers a class's
-number among the versions of its name, isRetired: whether I retired it.
+number among the versions of its name; isRetired: applies C.5's rule as written — the class's name
+is not bound to it, which a removed class and a class defined at run time and never bound meet
+too —, the rule ToolSession >> isRetiredClass: applies for the browser.
 
 Removal and packages (C.6). A ClassRemoval refuses a class of the kernel's packages and a class
 with subclasses (the refusal names them), otherwise unbinds the name through Smalltalk removeKey:
@@ -101,9 +103,9 @@ dictionary in my init turn at boot, and the packages defined at run time as Pack
 their own (#immutable policies, ADR-012, ADR-014). A class is created into an existing package
 only, its PACKAGE slot naming it, so classNamesInPackage: and the package removal's check see it;
 a package removal refuses a package with classes bound to their names or one another package
-requires. packageNames, packageNamed:, includesPackage:, classNamesInPackage:, versionOf:,
-isRetired: and appliedCount are requests. I load no parcel (the staged-conformance statement,
-ADR-021 A.2: parcels are M10's).
+requires. packageNames, packageNamed:, includesPackage:, classNamesInPackage:, versionOf: and
+appliedCount are requests. I load no parcel (the staged-conformance statement, ADR-021 A.2:
+parcels are M10's).
 
 Every refusal leaves the image as it was (D.2); apply: answers the result or signals
 CodeChangeRefused with the refusal value, apply:ifRefused: answers the result or the value of its
@@ -120,7 +122,7 @@ role ('PackageManager')."
 Class {
 	#name : #PackageManager,
 	#superclass : #IdentityObject,
-	#instVars : [ 'packages', 'applied', 'versions', 'retired' ],
+	#instVars : [ 'packages', 'applied', 'versions' ],
 	#classVars : [ 'Service' ],
 	#category : 'System'
 }
@@ -233,11 +235,13 @@ PackageManager class >> versionOf: aClass [
 
 { #category : #'accessing classes' }
 PackageManager class >> isRetired: aClass [
-	"Whether the manager retired aClass (ADR-021 C.5, C.6; a request): a former version whose name a
-	new version rebound, or a removed class — unbound, still linked and reachable, listed by the
-	browser with its mark (§28.6.6)."
+	"Whether aClass is retired, C.5's rule as written (ADR-021 C.5, C.6; §28.6.6): its name is not
+	bound to it — a former version whose name a new version rebound, a removed class, and also a
+	class defined at run time and never bound (ValueClass named:'s, an abandoned definition) —,
+	the rule ToolSession >> isRetiredClass: applies for the browser. A read of protected metadata,
+	no request."
 	(aClass isClass and: [ aClass isMeta not ]) ifFalse: [ ^ InvalidArgument signal: 'isRetired: takes a class' ].
-	^ self request: #isRetired: with: aClass
+	^ (Smalltalk at: aClass name asSymbol ifAbsent: [ nil ]) ~~ aClass
 ]
 
 { #category : #'accessing packages' }
@@ -572,11 +576,10 @@ PackageManager class >> sourcesOf: aClass [
 { #category : #initialization }
 PackageManager >> initialize [
 	"The init turn (ADR-017 E.1): an empty registry filled with the packages the image was built
-	from, nothing applied, no class versioned or retired."
+	from, nothing applied, no class versioned."
 	packages := Dictionary new.
 	applied := 0.
 	versions := IdentityDictionary new.
-	retired := IdentitySet new.
 	self bootPackageRecords do: [ :each | packages at: each name put: each ]
 ]
 
@@ -750,7 +753,6 @@ PackageManager >> applyClassRemoval: aClassRemoval [
 		ifFalse: [ ^ self refused: class name, ' has subclasses (', (self listOf: subclasses), '): remove them first' properties: subclasses ].
 	version := self versionOf: class.
 	Smalltalk removeKey: class name asSymbol.
-	retired add: class.
 	applied := applied + 1.
 	^ CodeChangeResult kind: #classRemoved className: class name asSymbol classKind: (self class kindOf: class) version: version epoch: RuntimeDiagnostics codeModificationEpoch
 ]
@@ -779,7 +781,7 @@ PackageManager >> applyNewClass: aClassSave definition: aDefinition [
 	(models isKindOf: CodeChangeRefusal) ifTrue: [ ^ models ].
 	Checkpoint reach: #packageManagerCompiled.
 	class := Behavior primDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
-	^ self complete: class with: models sources: triples kind: #classDefined version: 1 replacing: nil
+	^ self complete: class with: models sources: triples kind: #classDefined version: 1
 ]
 
 { #category : #defining }
@@ -803,11 +805,11 @@ PackageManager >> applyNewVersion: aClassSave definition: aDefinition [
 	(models isKindOf: CodeChangeRefusal) ifTrue: [ ^ models ].
 	Checkpoint reach: #packageManagerCompiled.
 	class := Behavior primDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
-	^ self complete: class with: models sources: triples kind: #classVersioned version: (self versionOf: old) + 1 replacing: old
+	^ self complete: class with: models sources: triples kind: #classVersioned version: (self versionOf: old) + 1
 ]
 
 { #category : #defining }
-PackageManager >> complete: aClass with: models sources: triples kind: aKind version: anInteger replacing: anOldClassOrNil [
+PackageManager >> complete: aClass with: models sources: triples kind: aKind version: anInteger [
 	"C.3's sequence after primDefine:: the methods installed by the install primitive (the class's
 	own change record covers them), the class-side initialize when the class side defines one —
 	its failure abandons the definition: refused with the exception's text, C.8's sentence added
@@ -823,7 +825,6 @@ PackageManager >> complete: aClass with: models sources: triples kind: aKind ver
 		[ aClass initialize ] on: Error do: [ :e | ^ self abandoned: aClass by: e ] ].
 	aClass privateSealDefined.
 	aClass primBind.
-	anOldClassOrNil isNil ifFalse: [ retired add: anOldClassOrNil ].
 	anInteger = 1 ifFalse: [ versions at: aClass put: anInteger ].
 	applied := applied + 1.
 	^ self publishClass: aKind of: aClass
@@ -1170,12 +1171,6 @@ PackageManager >> newVersionRefusalFor: aClassification of: aClass [
 PackageManager >> versionOf: aClass [
 	"A request: the class's number among the versions of its name (1 unless I made it a new version)."
 	^ versions at: aClass ifAbsent: [ 1 ]
-]
-
-{ #category : #'accessing classes' }
-PackageManager >> isRetired: aClass [
-	"A request: whether I retired the class — a former version or a removed class."
-	^ retired includes: aClass
 ]
 
 { #category : #'accessing packages' }

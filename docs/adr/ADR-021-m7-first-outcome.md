@@ -4540,8 +4540,8 @@ What landed, and where:
   `initializeDeclaredBindings` left out), those the save's own methods replace by side and selector
   dropped, plus the save's (`methodsOfNewVersionOf:save:`), compiled against the new definition
   before effect as above; then `primDefine:` under the bound name, the methods, `initialize`, the
-  seal, `primBind` rebinding the name, the old class retired (`retired`) and the new one's version
-  recorded (`versions`), `#classVersioned` with the epoch after the rebind. *A `ClassUpdate`*
+  seal, `primBind` rebinding the name — the old class retired by it, unbound — and the new one's
+  version recorded (`versions`), `#classVersioned` with the epoch after the rebind. *A `ClassUpdate`*
   (`applyClassUpdate:`): the class bound to the name, the header classified with the update's
   comment; `#noChange` answers a `CodeChangeResult` of kind `#noChange` and publishes nothing,
   `#ordinary` builds `primUpdate:`'s argument from what changed (`updateOf:to:comment:` — the
@@ -4549,8 +4549,9 @@ What landed, and where:
   other kind is `refused` with the classification (`CodeChangeRefusal refusedBy:`). *A
   `ClassRemoval`* (`applyClassRemoval:`): a kernel class refused (property `#package`), a class with
   subclasses bound to their names refused (the properties name them), else `Smalltalk removeKey:`
-  — which publishes `#classRemoved` — and the class retired. New requests: `classify:against:`,
-  `classify:package:against:`, `versionOf:`, `isRetired:`, `classNamesInPackage:`; the class side's
+  — which publishes `#classRemoved` —, the class retired by it. New requests: `classify:against:`,
+  `classify:package:against:`, `versionOf:`, `classNamesInPackage:`; `isRetired:` (C.5's rule as
+  written: the class's name is not bound to it — WS-E8.3's `ToolSession >> isRetiredClass:`); the class side's
   `classifiedProperties`, `parallelCompileThreshold`, `protectedSelectors`, `policyChangeFrom:to:`
   and the reflective readers the classifier uses (`kindOf:`, `formatOfType:`, `fieldsOf:`,
   `schemaOf:`, `projectionOf:`, `declaredRulesOf:`, `liveSubclassNamesOf:`, `hasSourcesOf:`, …).
@@ -4666,7 +4667,7 @@ departures):**
    package rule) and reflects every change accepted before it; a refused `ClassUpdate` or new
    version carries the classification in `CodeChangeRefusal >> classification`.
 7. *D.1's `version`* is the class's number among the versions of its name, which the manager
-   records (`versions`, `retired`; `versionOf:`, `isRetired:`): a `ValueDescriptor`'s and an
+   records (`versions`; `versionOf:`): a `ValueDescriptor`'s and an
    `ExceptionEscapeSchema`'s `version` is a layout constant, and an identity class has neither. A
    class the image was built with, and a class first defined, is version 1; a removed name defined
    again starts at 1.
@@ -4738,7 +4739,8 @@ departures):**
   `classKind`, `version`, `epoch`.
 - *`code.removeClass { name }`* is `ClassRemoval className:` → `{ epoch }`.
 - *`code.classes`* lists retired classes (they stay linked): mark them with `PackageManager
-  isRetired:` and show `versionOf:`; `classNamesInPackage:` lists a run-time package's classes, and
+  isRetired:` — C.5's rule, the one WS-E8.3's `ToolSession >> isRetiredClass:` applies — and show
+  `versionOf:`; `classNamesInPackage:` lists a run-time package's classes, and
   `packageNames` the packages with none.
 - *`definitionOf:`* renders `#type` now and still no `#package` (a package move is `code.defineClass`'s
   `package` or a `#package` key); every corpus class's own header classifies as `#noChange`.
