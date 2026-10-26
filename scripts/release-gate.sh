@@ -6,12 +6,14 @@
 #
 #   --seeds N       the stage-6 gate's seeds, 1..N (default 1000, the gate and M7's exit; a
 #                   rehearsal runs fewer, and then the stage-6 gate writes no matrix)
-#   --out DIR       where the fresh image, the stage-6 gate's directory, the results files and one
-#                   log per step go (default build/release-gate)
+#   --out DIR       where the fresh image, the stage-6 gate's directory, the results files, the
+#                   browser checks' screenshots and summaries, the archive and one log per step go
+#                   (default build/release-gate)
 #   --dry-run       list the ten steps with their commands and limits; run nothing
 #   --no-build      use the binaries in target/release and target/fi/release as they are
 #   --no-browser    skip step 4, the browser checks, and report it "skipped"
-#   --with-benches  step 5 reruns the two regression rows of the baseline on a quiet machine
+#   --with-benches  step 5 reruns the regression rows of the baseline on a quiet machine, under
+#                   the measuring lock ($MT_MEASURING_LOCK)
 #
 # The steps in the order they run, numbered as ADR-021 J.1 numbers them, each in a process group
 # of its own under a wall-clock limit so that a hang ends as a failure, with its log, wall time
@@ -23,31 +25,38 @@
 #      it records conformance/matrix.toml and docs/coverage.md only in a run over at least 1000
 #      seeds, the gate's count, and runs with --dry-run below that;
 #   2. the fixpoint (ADR-021 B.4): manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel,
-#      0 differences — "not built yet" with a failure while manytalk help verify offers no
-#      --fixpoint (WS-B6.3);
+#      the whole corpus recompiled in the image, 0 differences;
 #   3. the statement (A.2): manytalk test --filter Conformance-Statement under the reference and
 #      the parallel executor, and python3 tools/spec_matrix.py --check (the statement's rows);
-#   4. the browser checks (D.9) against a throw-away server on a free port, every flag — (none),
-#      --two-tabs, --actor-cycle, --regions, --attempts, --edit, --inspect (no --cancel: D37,
-#      question 6) —; --no-browser skips the step and reports it "skipped"; a stub until D7.2;
-#   5. the baseline present: python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md,
-#      with --with-benches rerunning the two regression rows (family_costs --only scaling --runs 3)
-#      on a quiet machine; a stub until D7.2;
-#   6. the clean-machine quickstart (G.5): scripts/quickstart-check.sh; a stub until D7.2;
+#   4. the browser checks (D.9): python3 tools/browser_legs.py runs every leg of
+#      tools/browser_check.py — (none), --two-tabs, --actor-cycle, --regions, --attempts, --edit,
+#      --inspect (no --cancel: D37, question 6) — against one throw-away manytalk serve --port 0
+#      of the release binary over DIR's image, with MT_DEVTOOLS_PORT passed through, its URL read
+#      from the serving line and never printed, every log line's token=… redacted, the verdict of
+#      each leg read from its summary, a leg browser_check.py does not offer yet "not built yet"
+#      and failed, the server stopped after the legs; --no-browser skips the step;
+#   5. the baseline (E.6): python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md
+#      — the §34.4 baseline section with every category of E.1 filled, measured on an ancestor of
+#      HEAD with no change since to *.rs, Cargo.*, corpus/ or web/ (else "re-measure"), the two
+#      ratified numbers and the owner's target as checks —; --with-benches reruns the regression
+#      rows (family_costs --only scaling --runs 3) on a quiet machine under the measuring lock;
+#   6. the clean-machine quickstart (G.5 as amended): scripts/quickstart-check.sh — README.md's
+#      Quickstart block in a fresh clone at HEAD, the developer's CARGO_HOME read-only and
+#      offline, a fresh target/, 600 s for the build and 60 s for every other line, the serve
+#      line's round trips over the WebSocket;
 #   7. scripts/check.sh (fmt, build, test, clippy, doc, lint, the matrix with the statement's
 #      check, docs_check.py, web/embed.py --check, the tools' tests);
 #   8. the version: manytalk --version prints the workspace version of Cargo.toml with the three
 #      format versions, and CHANGELOG.md has its "## [<version>]" heading — failing until round 3
 #      cuts the section (G.6), as J.1 intends;
-#   9. the archive: scripts/package.sh --out DIR/package, then the one manytalk-*.tar.gz it wrote
-#      is unpacked into DIR/package/unpacked and smoke-tested next to its executable:
-#      ./manytalk --version, ./manytalk run --eval '3 + 4' (the image found next to the executable,
-#      G.1) and ./manytalk verify corpus kernel.mtimage — "not built yet" while scripts/package.sh
-#      does not exist (WS-H1.1).
-# Slice D7.1 laid down the frame with steps 0 to 3 and 7 to 9; steps 4, 5 and 6 are stubs that
-# report "not built yet" and fail until slice D7.2 builds them. Every step runs whatever an earlier
-# one answered; the exit status is 1 when any step failed (a stub counts as failed, a skipped step
-# does not). The gate passed on the release candidate at 1000 seeds is M7's exit (J.1).
+#   9. the archive (G.1): scripts/package.sh --out DIR/package --no-build — the archive of step 0's
+#      binary, its SHA-256 beside it, and its smoke test inside the script (unpacked, ./manytalk
+#      --version, ./manytalk run --eval '3 + 4' with the image found next to the executable,
+#      ./manytalk verify corpus kernel.mtimage) —; the summary names its size and digest.
+# Slice D7.1 laid down the frame; slice D7.2 built steps 4 to 6 and the real commands of steps 2
+# and 9. Every step runs whatever an earlier one answered; the exit status is 1 when any step
+# failed (a skipped step does not count). Every step's log has its token=… redacted after the step.
+# The gate passed on the release candidate at 1000 seeds is M7's exit (J.1).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -93,11 +102,14 @@ release=./target/release/manytalk
 fi_release=./target/fi/release/manytalk
 version=$(awk -F'"' '/^version = /{ print $2; exit }' Cargo.toml)
 
-# The browser checks of step 4, every flag of tools/browser_check.py the gate runs (ADR-021 D.9;
-# the --cancel leg was cut by D37, question 6).
+# The browser checks of step 4, every flag of tools/browser_check.py the gate runs, '' the default
+# leg (ADR-021 D.9; the --cancel leg was cut by D37, question 6; --inspect is WS-E8.3's, reported
+# "not built yet" with a failure until browser_check.py offers it).
 browser_flags=(
     '' --two-tabs --actor-cycle --regions --attempts --edit --inspect
 )
+# Every step's log has its session tokens redacted once the step has ended (step 4 prints none).
+redact_pl='s/token=[^\s&"\x27<>\\]+/token=\xe2\x80\xa6/g'
 
 summary=()
 failed=0
@@ -142,8 +154,12 @@ run_step() {
     local number=$1 name=$2 limit=$3
     shift 3
     listed=$((listed + 1))
-    local shown="$*"
-    # An inline shell (steps 8 and 9) is shown by the name it was given, not its body.
+    # The command as listed: an empty argument (step 4's default leg) shown as '', and an inline
+    # shell (step 8) by the name it was given, not its body.
+    local shown="" arg empty="''"
+    for arg in "$@"; do
+        shown+="${shown:+ }${arg:-$empty}"
+    done
     if [[ $1 == bash && $2 == -c ]]; then
         shown="bash -c <$4> ${*:5}"
     fi
@@ -174,23 +190,10 @@ run_step() {
         verdict="FAILED (exit $status$([[ $status -eq 124 ]] && echo ', time limit'))"
         failed=1
     fi
+    perl -pi -e "$redact_pl" "$log"
     record "$number" "$name" "$verdict" $((SECONDS - started)) "$rss"
-    grep -E '^[0-9]+ tests: |stage-6 gate (passed|FAILED)|stage gate|soak gate|mode gate|spec_matrix: |docs_check: |all gates passed|version line|CHANGELOG|differences|archive|smoke test' "$log" \
+    grep -E '^[0-9]+ tests: |stage-6 gate (passed|FAILED)|stage gate|soak gate|mode gate|spec_matrix: |docs_check: |all gates passed|version line|CHANGELOG|differences|^browser leg [^:]*: (passed|FAILED)|^browser checks: ([0-9]+ of|FAILED|the throw-away)|^baseline_check: (commit|category [^:]*: the row|.*check .*(passes|under)|FAILED|the §34)|^quickstart(-check)?: (line [0-9]+: |FAILED|passed)|^(archive|sha256): |^package: ' "$log" \
         | sed 's/^/    /'
-    return 0
-}
-
-# stub_step NUMBER NAME REASON: a step a later slice builds; reported "not built yet" and failed.
-stub_step() {
-    local number=$1 name=$2 reason=$3
-    listed=$((listed + 1))
-    if [[ -n $dry_run ]]; then
-        printf 'step %s  %-20s not built yet: %s\n' "$number" "$name" "$reason"
-        return 0
-    fi
-    printf '==> step %s %s: not built yet (%s)\n' "$number" "$name" "$reason"
-    failed=1
-    record "$number" "$name" "not built yet" 0 ""
     return 0
 }
 
@@ -228,35 +231,6 @@ else
 fi
 '
 
-# Step 9's check, run under the limit as a shell of its own: the archive and its smoke test.
-package_sh='
-out=$1
-rm -rf "$out/package"
-mkdir -p "$out/package/unpacked"
-scripts/package.sh --out "$out/package" || exit 1
-archive=$(ls "$out"/package/manytalk-*.tar.gz 2>/dev/null | head -1)
-if [[ -z $archive ]]; then
-    echo "release-gate: scripts/package.sh wrote no manytalk-*.tar.gz into $out/package" >&2
-    exit 1
-fi
-echo "archive: $archive"
-tar -xzf "$archive" -C "$out/package/unpacked" || exit 1
-bin=$(find "$out/package/unpacked" -name manytalk -type f -perm -u+x | head -1)
-if [[ -z $bin ]]; then
-    echo "release-gate: the archive holds no manytalk executable" >&2
-    exit 1
-fi
-cd "$(dirname "$bin")" || exit 1
-./manytalk --version || exit 1
-answer=$(./manytalk run --eval "3 + 4") || exit 1
-if [[ $answer != 7 ]]; then
-    echo "release-gate: 3 + 4 answered $answer" >&2
-    exit 1
-fi
-./manytalk verify corpus kernel.mtimage || exit 1
-echo "the archive smoke test passed"
-'
-
 # 0. The release binaries and a fresh image.
 if [[ -n $build ]]; then
     run_step 0 build-release 3600 cargo build --release -p manytalk
@@ -268,15 +242,8 @@ run_step 0 image 600 "$release" build corpus -o "$image"
 run_step 1 stage6-gate $((3600 + 12 * seeds)) scripts/stage6-gate.sh --seeds "$seeds" --out "$out_abs/stage6" \
     --no-build $stage6_dry_run
 
-# 2. The fixpoint, once manytalk verify knows --fixpoint (WS-B6.3).
-if [[ -n $dry_run ]]; then
-    run_step 2 fixpoint 1800 "$release" verify corpus "$image" --fixpoint --parallel
-    echo "         (not built yet, with a failure, while manytalk help verify offers no --fixpoint: WS-B6.3, ADR-021 B.4)"
-elif "$release" help verify 2>/dev/null | grep -q -- '--fixpoint'; then
-    run_step 2 fixpoint 1800 "$release" verify corpus "$image" --fixpoint --parallel
-else
-    stub_step 2 fixpoint "manytalk verify --fixpoint is not built yet (WS-B6.3, ADR-021 B.4)"
-fi
+# 2. The fixpoint over the whole corpus (WS-B6.3): 0 differences, about 20 s on 15 workers.
+run_step 2 fixpoint 1800 "$release" verify corpus "$image" --fixpoint --parallel
 
 # 3. The statement under both executors, and the matrix with the statement's check.
 run_step 3 statement-reference 600 "$release" test --image "$image" --filter Conformance-Statement \
@@ -285,26 +252,31 @@ run_step 3 statement-parallel 600 "$release" test --image "$image" --parallel --
     --coverage -o "$out_abs/statement-parallel.json"
 run_step 3 statement-matrix 600 python3 tools/spec_matrix.py --check
 
-# 4. The browser checks (a stub until D7.2; skipped with --no-browser).
-browser_legs=
-for flag in "${browser_flags[@]}"; do
-    browser_legs+="${browser_legs:+, }${flag:-(none)}"
-done
+# 4. The browser checks against one throw-away server (skipped with --no-browser): each leg under
+#    600 s, the server's start and stop beside them.
 if [[ -z $browser ]]; then
     skip_step 4 browser-checks "--no-browser"
 else
-    stub_step 4 browser-checks "tools/browser_check.py against a throw-away server, the legs $browser_legs (slice D7.2, ADR-021 D.9)"
+    run_step 4 browser-checks $((600 + 600 * ${#browser_flags[@]})) python3 -B tools/browser_legs.py \
+        --manytalk "$release" --image "$image" --out "$out_abs/browser" --leg-limit 600 -- "${browser_flags[@]}"
+    if [[ -n $dry_run ]]; then
+        for flag in "${browser_flags[@]}"; do
+            if [[ -n $flag ]] && ! python3 -B tools/browser_legs.py --offered | grep -qx -- "$flag"; then
+                echo "         ($flag: not built yet in tools/browser_check.py, reported with a failure until its slice lands)"
+            fi
+        done
+    fi
 fi
 
-# 5. The baseline present (a stub until D7.2).
+# 5. The baseline present and measured on this tree; with --with-benches the regression rows rerun.
 if [[ -n $benches ]]; then
-    stub_step 5 baseline "python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md and the regression rows (--with-benches: family_costs --only scaling --runs 3) (slice D7.2, ADR-021 E.6)"
+    run_step 5 baseline 3600 python3 -B tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md --with-benches
 else
-    stub_step 5 baseline "python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md (slice D7.2, ADR-021 E.6)"
+    run_step 5 baseline 120 python3 -B tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md
 fi
 
-# 6. The clean-machine quickstart (a stub until D7.2).
-stub_step 6 quickstart "scripts/quickstart-check.sh (slice D7.2, ADR-021 G.5)"
+# 6. The clean-machine quickstart: README.md's block on a fresh clone at HEAD.
+run_step 6 quickstart 1800 scripts/quickstart-check.sh
 
 # 7. Every gate of a slice.
 run_step 7 check 3600 scripts/check.sh
@@ -312,17 +284,8 @@ run_step 7 check 3600 scripts/check.sh
 # 8. The version line and the CHANGELOG heading.
 run_step 8 version 60 bash -c "$version_sh" release-gate-version "$release" "$version"
 
-# 9. The archive and its smoke test, once scripts/package.sh exists (WS-H1.1).
-if [[ -n $dry_run ]]; then
-    run_step 9 package 1800 bash -c "$package_sh" release-gate-package "$out_abs"
-    if [[ ! -x scripts/package.sh ]]; then
-        echo "         (not built yet, with a failure, while scripts/package.sh does not exist: WS-H1.1, ADR-021 G.1)"
-    fi
-elif [[ -x scripts/package.sh ]]; then
-    run_step 9 package 1800 bash -c "$package_sh" release-gate-package "$out_abs"
-else
-    stub_step 9 package "scripts/package.sh is not built yet (WS-H1.1, ADR-021 G.1)"
-fi
+# 9. The archive of step 0's binary and its smoke test (WS-H1.1: the smoke test is the script's).
+run_step 9 package 1800 scripts/package.sh --out "$out_abs/package" --no-build
 
 if [[ -n $dry_run ]]; then
     printf '\nrelease-gate: dry run over %s seed(s), %d steps listed, nothing run (output would go to %s)\n' \

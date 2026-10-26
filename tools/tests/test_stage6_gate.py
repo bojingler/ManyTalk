@@ -1,5 +1,6 @@
 """Tests for scripts/stage6-gate.sh, the stage-6 gate as one command (ADR-020 R.6; WS-D6.2): its
-soak selects every test a row of stages 1 to 6 lists and M6's runtime suites (R.4), its
+soak selects every test a row of stages 1 to 6 lists, M6's runtime suites (R.4), M5's, and M7's
+SharedCacheTest, WriteOnceTest and PackageManagerTest (WS-C8.1's, added by WS-D7.2), its
 fault-injection runs every suite that injects faults and every row test in such a class, its
 interleavings step every interleaving row of stages 5 and 6, so that ``--require-soak`` never
 meets a row test the soak did not run; every filter selects a test the corpus defines, so that a
@@ -32,6 +33,9 @@ M6_SUITES = ("NestedTransactionTest", "TransactionalCollectionTest", "FamilyLitm
 M5_SUITES = ("TransactionTest", "TransactionLitmusTest", "SharedRegionTest", "AwaitAccessTest",
              "HandOverTest", "SharedCellLitmusTest", "TransactionFailureTest",
              "SharedDictionaryTest", "SharedQueueTest")
+# M7's shared facilities and its one writer (ADR-021 C.1, F.2; WS-C8.1's suites, which WS-D7.2
+# added to the soak).
+M7_SUITES = ("SharedCacheTest", "WriteOnceTest", "PackageManagerTest")
 
 
 def filters_of(array: str) -> list[str]:
@@ -88,9 +92,9 @@ class Stage6GateSelectionTests(unittest.TestCase):
         for package in ("Conformance-ClosedChildren", "Conformance-TransactionLocal"):
             self.assertTrue(any(t.startswith(package + ".") for t in tests), package)
 
-    def test_the_soak_selects_m6s_and_m5s_runtime_suites(self):
+    def test_the_soak_selects_m7s_m6s_and_m5s_runtime_suites(self):
         selection = filters_of("soak_filters")
-        for suite in M6_SUITES + M5_SUITES:
+        for suite in M7_SUITES + M6_SUITES + M5_SUITES:
             with self.subTest(suite=suite):
                 tests = [t for t in corpus_tests() if t.startswith(f"Kernel-Tests.{suite}>>")]
                 self.assertTrue(tests, f"the corpus defines no Kernel-Tests.{suite}")

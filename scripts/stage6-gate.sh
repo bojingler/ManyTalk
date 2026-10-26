@@ -19,7 +19,8 @@
 #   2. the Rust rows and companions through the cargo test adapter (F-34.3-059's companion
 #      members_never_see_mixed_versions in tx_rows beside stage 5's row);
 #   3. the soaks under the parallel executor over seeds 1..N — stage 5's selection with M6's
-#      runtime suites —, the fault-injection build's over every suite that injects and
+#      runtime suites and M7's SharedCacheTest, WriteOnceTest and PackageManagerTest —, the
+#      fault-injection build's over every suite that injects and
 #      TransactionalCollectionTest, and the Rust rows with MT_SOAK_SEEDS=N merged into the soak's
 #      file;
 #   5. the exit tests that are not rows in a release build — tx_stress, shared_cells, tx_grants
@@ -65,13 +66,15 @@ release=./target/release/manytalk
 fi_release=./target/fi/release/manytalk
 
 # Stage 5's soak selection (scripts/stage5-gate.sh: ADR-018 M.5's, ADR-019 Q.4's runtime suites
-# and WS-D5's round 2 additions) — Conformance- selects the stage-6 packages too — and M6's
-# runtime suites (ADR-020 R.4): NestedTransactionTest (WS-T3.1), TransactionalCollectionTest
-# (WS-F4.1, F4.2), FamilyLitmusTest (R.4's family opacity, written by WS-D6.2),
-# ChildFailureExportTest (WS-X2.1), TransactionLocalGrantTest (WS-A10.2), FamilyDiagnosticsTest
-# and the two family legs WS-E7.1 added to ToolSessionTest (N.1, N.2; the class's other 38 tests,
-# the web tools' session, stay outside, as in stage 5's soak: they would cost about 30 s more per
-# 100 seeds).
+# and WS-D5's round 2 additions) — Conformance- selects the stage-6 packages too, and M7's
+# Conformance-Statement — and M6's runtime suites (ADR-020 R.4): NestedTransactionTest (WS-T3.1),
+# TransactionalCollectionTest (WS-F4.1, F4.2), FamilyLitmusTest (R.4's family opacity, written by
+# WS-D6.2), ChildFailureExportTest (WS-X2.1), TransactionLocalGrantTest (WS-A10.2),
+# FamilyDiagnosticsTest and the two family legs WS-E7.1 added to ToolSessionTest (N.1, N.2; the
+# class's other 47 tests, the web tools' session, stay outside, as in stage 5's soak: they would
+# cost about 30 s more per 100 seeds); and M7's shared facilities and its one writer (ADR-021 C.1,
+# F.2; WS-C8.1, added by WS-D7.2): SharedCacheTest (9 tests), WriteOnceTest (10) and
+# PackageManagerTest (12), each passing 100 parallel seeds when C8.1 merged.
 soak_filters=(
     --filter Conformance- --filter Examples-ProgrammingModel --filter SchedulerTest
     --filter ConcurrencyFacilitiesTest --filter HandOverTest --filter SharedCellLitmusTest
@@ -88,6 +91,7 @@ soak_filters=(
     --filter FamilyDiagnosticsTest
     --filter 'ToolSessionTest>>testShowsAFamilyAsATreeAndItsLocalGrantOnlyAsDiagnostics'
     --filter 'ToolSessionTest>>testOrdersTheAttemptsAsTheirFamiliesTree'
+    --filter SharedCacheTest --filter WriteOnceTest --filter PackageManagerTest
 )
 # The fault-injection build's reference run: the classes of the rows' injection tests.
 reference_fi_filters=(--filter Conformance-Exhaustion --filter Example29)
