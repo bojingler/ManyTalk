@@ -2033,7 +2033,7 @@ group = "Declarative exception schemas"
 text = "schema-changing edits being rejected or routed to a new class and descriptor"
 source = "spec/foundation_specification.md:8579"
 stage = 2
-tests = ["Conformance-Schemas.ConformanceSchemasTest>>testEstablishedSchemaIsImmutableAndSurvivesRebinding"]
+tests = ["Conformance-Schemas.ConformanceSchemasTest>>testALayoutChangeIsRoutedToANewClassAndDescriptor", "Conformance-Schemas.ConformanceSchemasTest>>testEstablishedSchemaIsImmutableAndSurvivesRebinding", "Conformance-ValueEvolution.ValueEvolutionTest>>testAnEqualityRevisionThroughThePackageManagerIsANewVersion"]
 status = "passing"
 
 [[requirement]]
@@ -2042,7 +2042,7 @@ group = "Declarative exception schemas"
 text = "transaction-forbidden schema establishment being rejected before effect"
 source = "spec/foundation_specification.md:8580"
 stage = 5
-tests = ["Conformance-Schemas.ConformanceTransactionExportTest>>testSchemaEstablishmentIsRefusedInsideATransaction"]
+tests = ["Conformance-Schemas.ConformanceTransactionExportTest>>testARunTimeDeclaredSchemaIsValidatedBeforeTheClassExists", "Conformance-Schemas.ConformanceTransactionExportTest>>testSchemaEstablishmentIsRefusedInsideATransaction"]
 status = "passing"
 
 [[requirement]]

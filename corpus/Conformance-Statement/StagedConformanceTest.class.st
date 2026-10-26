@@ -13,6 +13,9 @@ names and reading the image's own copy, StagedConformance current:
 - R-21.1-04, native integration: a method compiled at run time with a primitive no table knows
   runs its body (StatementPrimitiveFixture), and no foreign-function surface is a global; that
   every primitive the image uses is implemented is statement.rs over manytalk inspect's report;
+  the statement's fact that mt-net's file primitives are fileRead under --assets-dir and fileWrite
+  under --sources-dir only, each confined to its one opt-in directory (the Tonel files of the
+  loaded packages for fileWrite, D37 question 9), is the statement's text, which no test reads;
 - R-21.1-05, describers: a #described field crosses a boundary as its class's projection and the
   would-be describer (StatementDescribedReport >> describeForExport, counting its runs in a
   shared probe cell) is never sent, under the descriptive delivery of StatementDescribedFailure;

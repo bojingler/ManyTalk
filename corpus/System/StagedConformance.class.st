@@ -23,9 +23,11 @@ tested by the row named (rows R-21.1-01 to R-21.1-08 of the conformance matrix):
   with shouldNotImplement (M10, if ever);
 - nativeIntegration: #primitiveTable (R-21.1-04; §30.1–30.3, §33.4) — the native surface is the
   primitive table alone (the rows of corpus/PRIMITIVES.md, each with an effect category); the
-  external-effect primitives are mt-net's (loopback sockets, the clock, entropy, fileRead under
-  --assets-dir only and fileWrite under --sources-dir only); no foreign-function call exists, and
-  a method declaring an unknown <primitive:> runs its fallback body (M10);
+  external-effect primitives are mt-net's: loopback sockets, the clock, entropy, fileRead under
+  --assets-dir only, and fileWrite under --sources-dir only — the opt-in grant of one directory to
+  manytalk serve (D37, question 9), into which the browser's edits write the Tonel files of the
+  loaded packages and nothing else; no foreign-function call exists, and a method declaring an
+  unknown <primitive:> runs its fallback body (M10);
 - describers: #notRun (R-21.1-05; ADR-016 §4, §19.11) — a field declared #described is exported
   through its class's projection and a describer method is never sent; the header key
   #exportDescriber is refused by the Tonel reader as unknown, so no class declares one (when

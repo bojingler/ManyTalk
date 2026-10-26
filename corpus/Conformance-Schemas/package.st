@@ -21,5 +21,14 @@ establishment.
 Stage 6 (ADR-020 R.3; docs/conformance.md 'Stage 6 plan'): F-34.3-181's child-abort leg — an
 allocation of the parent attempt surviving an atomicNested: layer's abort with its identity, one
 of the layer refused (ConformanceTransactionExportTest >> testAParentAllocationSurvivesALayersAbort)
-—, written by WS-D6 in M6's round 1, running since WS-T3.1 and WS-X2.1 have merged."
+—, written by WS-D6 in M6's round 1, running since WS-T3.1 and WS-X2.1 have merged.
+
+M7 (ADR-021 I; slice WS-D7.2): F-34.3-187's declaration route — an exception class declared at run
+time with Behavior primDefine: (WS-A11.1's classDefine) has its schema validated completely before
+the class exists, its declaration refused inside a transaction, its schema immutable afterwards
+(ConformanceTransactionExportTest >> testARunTimeDeclaredSchemaIsValidatedBeforeTheClassExists);
+and F-34.3-186's layout-change leg — a value class's #fields changed through PackageManager,
+refused as an ordinary save and routed to a new class and descriptor as a new version
+(ConformanceSchemasTest >> testALayoutChangeIsRoutedToANewClassAndDescriptor), skipping until
+WS-C8.2 applies class definitions."
 Package { #name : #'Conformance-Schemas', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Concurrency' ] }

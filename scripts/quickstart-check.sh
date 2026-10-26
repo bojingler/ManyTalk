@@ -73,6 +73,7 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+trap 'exit 143' TERM INT
 
 # 1. The fresh clone at the commit (or, with --warm, this checkout).
 if [[ -n $warm ]]; then

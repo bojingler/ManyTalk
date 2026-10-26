@@ -56,6 +56,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -494,6 +495,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"baseline_check: cannot read {args.bench_output}: {error.strerror}", file=sys.stderr)
             return 2
     elif args.with_benches:
+        # A TERM (the gate's limit) ends the run through its finally clauses: the lock is released.
+        signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
         bench_text = run_bench(repo, Path(args.lock) if args.lock else None, args.quiet_wait, pre)
     report = check(Path(args.results), repo, bench_text=bench_text)
     for line in pre.lines + report.lines:

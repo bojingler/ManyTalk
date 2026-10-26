@@ -177,17 +177,31 @@ def stop_group(proc: subprocess.Popen) -> None:
             continue
 
 
+running: list[subprocess.Popen] = []  # the line's process group, for a TERM to this tool
+
+
+def on_term(signum, frame):
+    """A TERM (the release gate's limit): stop the running line's process group, then end."""
+    for proc in list(running):
+        if proc.poll() is None:
+            stop_group(proc)
+    sys.exit(128 + signum)
+
+
 def run_line(line: Line, root: Path) -> tuple[bool, str]:
     """Runs one line through ``bash -c`` in ``root`` under its limit; answers (passed, verdict)."""
     started = time.monotonic()
     sys.stdout.flush()
     proc = subprocess.Popen(["bash", "-c", line.command], cwd=root, start_new_session=True,
                             stdin=subprocess.DEVNULL)
+    running.append(proc)
     try:
         status = proc.wait(timeout=line.limit)
     except subprocess.TimeoutExpired:
         stop_group(proc)
         return False, f"FAILED: the limit of {line.limit:g} s passed; stopped"
+    finally:
+        running.remove(proc)
     elapsed = time.monotonic() - started
     if status != 0:
         return False, f"FAILED: exit status {status} after {elapsed:.1f} s"
@@ -344,6 +358,7 @@ def interact(line: Line, root: Path, say) -> tuple[bool, str]:
     say(f"serve: started as {shlex.join(argv)}, standard input a pipe")
     proc = subprocess.Popen(argv, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, start_new_session=True)
+    running.append(proc)
     secret: dict = {"token": None}
     try:
         passed, verdict = converse(proc, deadline, secret, say)
@@ -352,6 +367,7 @@ def interact(line: Line, root: Path, say) -> tuple[bool, str]:
     finally:
         if proc.poll() is None:
             stop_group(proc)
+        running.remove(proc)
     rest = proc.stdout.read().decode(errors="replace")
     err = proc.stderr.read().decode(errors="replace")
     for stream in (proc.stdin, proc.stdout, proc.stderr):
@@ -434,6 +450,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{line.kind}\t{line.limit:g}\t{line.command}")
         return 0
     root = Path(args.root) if args.root else readme.resolve().parent
+    signal.signal(signal.SIGTERM, on_term)
     return run_block(readme, root)
 
 

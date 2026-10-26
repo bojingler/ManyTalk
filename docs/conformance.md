@@ -62,6 +62,9 @@ layout. Every tool answers `--help`.
 | `python3 tools/conformance_results.py RESULTS.json [...]` | Set `passing`/`failing` from one or more results files (schema below); a `skipped` test is listed with its reason and never counts as passing; `--stage N` additionally fails unless every row of stage 1..N is passing; `--require-mode reference\|parallel` fails unless every file declares that `run.mode`, and the comma list `reference,parallel` admits either mode and requires each to be present (both executors ran; the worst outcome over both decides every row); `--require-soak N` fails unless every test of the gated stages passed with `seeds_run >= N` or is skipped with a message; `--dry-run` reports without writing |
 | `python3 tools/stage_plan.py --stage N [--check]` | Report the stage-N plan (`conformance/stageN-plan.toml`, sections "Stage 2 plan" to "Stage 6 plan" below; stage 4's vocabulary is ADR-018 M.4, stage 5's ADR-019 Q.5, stage 6's ADR-020 R.5 with the flag `m6b` of J.5's rows, which WS-D6 planned in M6's round 1) per test form, package, facility, stream and — for stages 3 to 6 — runtime checkpoint, and the rows a stage's flag marks; `--check` fails when the plan and the stage-N rows of the matrix disagree, an entry is malformed against the stage's vocabulary (`STAGES` in the tool; a flag is `true` or absent), or an `interleaving` row lists fewer matrix tests than orders (covered by the tools' tests) |
 | `python3 tools/stage2_plan.py [--check]` | The same for stage 2 under the tool's original name (`stage_plan.py --stage 2`) |
+| `python3 tools/baseline_check.py [RESULTS.md] [--with-benches]` | The release gate's step 5 (ADR-021 E.6, J.1): the §34.4 baseline section of `crates/mt-conformance/benches/RESULTS.md` complete under its contract and measured on an ancestor of `HEAD` with nothing measured changed since, else "re-measure"; the two ratified numbers and the owner's target as checks; `--with-benches` reruns the regression rows on a quiet machine under the measuring lock ("The baseline check" below) |
+| `python3 tools/quickstart_check.py lines\|run [--root DIR] README.md` | The half of `scripts/quickstart-check.sh` that reads README.md's quickstart block and runs it line by line, the serve line's interaction replaced (ADR-021 G.5; "The quickstart check" below) |
+| `python3 tools/browser_legs.py --manytalk BIN --image IMAGE --out DIR -- FLAG...` | The release gate's step 4 (ADR-021 D.9, J.1): every leg of `tools/browser_check.py` against one throw-away server whose session token never reaches a log, each leg's verdict read from its summary, a flag the check does not offer yet "not built yet"; `--offered` lists the flags it offers ("The release gate" below) |
 | `python3 -B -m unittest discover -s tools/tests` | The tools' own tests (fixtures with small corpus trees and matrices; gate in `scripts/check.sh`) |
 
 `--corpus`, `--matrix` and `--coverage` override the repository paths; the tests use them.
@@ -538,9 +541,18 @@ data, `value` for the control-delivering reconstruction, §19.11.10)
 - **F-34.3-183 bounded causal encoding.** The corpus `Exception` has no cause protocol yet; the
   design round must fix how a cause is attached before the chain and the cycle can be built.
 - **F-34.3-186 schema-changing edits.** No runtime class-definition protocol for identity classes
-  exists before M7 (only `ValueClass named:fields:equalityKey:`); the layout-change leg needs the
+  existed before M7 (only `ValueClass named:fields:equalityKey:`); the layout-change leg needed the
   §28.3 code-modification protocol or a declarative route named by ADR-011. The
-  descriptor-immutability leg is testable now.
+  descriptor-immutability leg was testable in M2 and passes since. *Settled in M7* (ADR-021 C.5, I;
+  slice WS-D7.2): the layout-change leg runs over `PackageManager`'s new-version workflow, in
+  `ConformanceSchemasTest >> testALayoutChangeIsRoutedToANewClassAndDescriptor` (a value class
+  defined through the manager, a field added to its `#fields`: refused as an ordinary save, naming
+  `#fields`, nothing changed; applied as a new version, routed to a new class with a fresh
+  descriptor and nominal domain, the name rebound, the old value keeping its class, descriptor,
+  domain and hash) and `ValueEvolutionTest >> testAnEqualityRevisionThroughThePackageManagerIsANewVersion`
+  (an `#equalityKey` revision as a new version: equality by the new key in the new domain, none
+  across the two); both skip, naming WS-C8.2, while the manager answers `unavailable` for class
+  definitions, and the row keeps its stage and its status, a skip leaving a passing row as it is.
 
 ### Rows per implementation stream (provisional until ADR-011; superseded by ADR-011 section I on 2026-10-17)
 
@@ -1690,6 +1702,18 @@ the departures from ADR-019 Q.1 marked:
   settlement of children under exhaustion (F-34.3-184, X-27.6.10-03) wait for M6's closed children
   (G, L.8; WS-A9.3 left the holder's family accesses and the older attempt's precedence to M6);
   F-34.3-187's declaration route for an exception class waits for M7's code-modification protocol.
+  *All settled since*: the four by M6 (below, "Stage 6 plan"), F-34.3-187 by M7 (ADR-021 I; slice
+  WS-D7.2 over WS-A11.1's `classDefine`): `ConformanceTransactionExportTest >>
+  testARunTimeDeclaredSchemaIsValidatedBeforeTheClassExists` declares an exception class at run
+  time with `Behavior primDefine:` — its schema validated completely before the class exists
+  (seven invalid schemas, among them a field that is no instance variable, an unaccounted instance
+  variable, an unknown kind, a runtime-handled field as payload and a schema on a class that is no
+  `Exception`, each `InvalidDeclaration` with no class bound, `Error`'s subclasses and the
+  code-modification epoch unchanged), the declaration refused inside `Transaction atomic:` with
+  `TransactionEffectError`, the established schema immutable afterwards (`instVarAt:put:`
+  `ImmutableError`, `primUpdate:` refusing `#escapeSchema`, the descriptor and its version
+  unchanged) and governing the export of the class's failures across an abort boundary. The row's
+  first test keeps the M5 routes' refusals; the row stays at stage 5.
 - **Legs as tests.** Where a row's legs wait for different slices, each leg is a test of its own:
   F-34.3-008 (the retry leg, WS-T1.2, though the slice table lists the row under WS-T1.1),
   F-34.3-014 (exception and cancellation legs before the scripted retry), F-34.3-155 (the abort
@@ -1713,7 +1737,8 @@ the departures from ADR-019 Q.1 marked:
   F-34.3-181's child-abort leg and the settlement of children under exhaustion (F-34.3-184,
   X-27.6.10-03) are M6's (L.8); no run-time protocol declares an exception class before M7, so
   F-34.3-187 refuses the schema-establishing routes that exist (`ValueClass named:…` with and without
-  an export projection, `Compiler evaluate:`).
+  an export projection, `Compiler evaluate:`) — M7's declaration route joined the row as its second
+  test (above, "All settled since").
 - **Fixtures and readings.** F-34.3-057's `ConformanceCountingValue` counts its constructor's calls
   through checkpoint arrivals, since a shared counter's increment would be rolled back with the
   attempt; F-34.3-229's 'at the commit' is the Transcript holding the text after the commit and never
@@ -2181,7 +2206,7 @@ The tests are those `conformance_sync.py` links (the count per class).
 
 Rows of earlier stages with an M6 leg (R.3), each a test beside the existing ones, skipping until
 its slices merge; the four `stage5-plan.toml` ambiguity entries that WS-D5 left open for M6 are
-settled with them, F-34.3-187's staying open until M7:
+settled with them, F-34.3-187's staying open until M7 (settled there by WS-D7.2, "Stage 5 plan"):
 
 - F-34.3-090, `Conformance-Transactions.ConformanceRetryTest>>testConflictRecoveryAcrossALocalGrantIsSilent`
   (order `conflictRecoveryAcrossALocalGrant`): a second transaction meeting a member's exclusive
@@ -2418,13 +2443,15 @@ too small for their orders, and a skipped test never turns a row `passing`):
 # 2. The Rust rows and companions (F-34.3-059's members_never_see_mixed_versions in tx_rows)
 MT_RESULTS=$OUT/rust.json cargo test -p mt-conformance --test ledger_rows --test lease_rows \
     --test tx_rows
-# 3. The soaks (parallel executor): stage 5's selection with M6's runtime suites; the
-#    fault-injection build's over every suite that injects and TransactionalCollectionTest; the
-#    Rust rows over N seeds into the soak's file
+# 3. The soaks (parallel executor): stage 5's selection with M6's runtime suites (and since M7
+#    SharedCacheTest, WriteOnceTest and PackageManagerTest); the fault-injection build's over every
+#    suite that injects and TransactionalCollectionTest; the Rust rows over N seeds into the soak's
+#    file
 ./target/release/manytalk test --image ... --parallel --seeds 1..$N <stage 5's filters> \
     --filter NestedTransactionTest --filter TransactionalCollectionTest --filter FamilyLitmusTest \
     --filter ChildFailureExportTest --filter TransactionLocalGrantTest \
     --filter FamilyDiagnosticsTest <ToolSessionTest's two family legs> \
+    --filter SharedCacheTest --filter WriteOnceTest --filter PackageManagerTest \
     --coverage -o $OUT/results-soak.json
 ./target/fi/release/manytalk test --image ... --parallel --seeds 1..$N <stage 5's fi filters> \
     --filter TransactionalCollectionTest --coverage -o $OUT/results-fi-soak.json
@@ -2477,11 +2504,17 @@ could see `x + y ≠ 0`, and families of four members checking the sum against t
 unscripted). The soak adds the other suites of M6: `ChildFailureExportTest` (WS-X2.1),
 `TransactionLocalGrantTest` (WS-A10.2), `FamilyDiagnosticsTest` (WS-E7.1) and the two family legs
 WS-E7.1 added to `ToolSessionTest` (`testShowsAFamilyAsATreeAndItsLocalGrantOnlyAsDiagnostics`,
-`testOrdersTheAttemptsAsTheirFamiliesTree`, 2.8 s over 100 seeds); the class's other 38 tests —
-the web tools' session, which stage 5's soak did not select either — stay outside (34 s for the
-class over 100 seeds, run alone). The fault-injection soak is stage 5's, which already selects
-`NestedTransactionTest` (WS-T3.1) and `ChildFailureExportTest` (WS-X2.1), with
-`TransactionalCollectionTest` (R.6), which injects nothing: its members run with the build's hooks.
+`testOrdersTheAttemptsAsTheirFamiliesTree`, 2.8 s over 100 seeds); the class's other tests —
+the web tools' session, which stage 5's soak did not select either, 47 of them since M7's editing
+legs — stay outside (34 s for the class's 40 over 100 seeds, run alone, in M6). The fault-injection
+soak is stage 5's, which already selects `NestedTransactionTest` (WS-T3.1) and
+`ChildFailureExportTest` (WS-X2.1), with `TransactionalCollectionTest` (R.6), which injects
+nothing: its members run with the build's hooks. **Since M7** (ADR-021 K; WS-C8.1's suites, added by
+slice WS-D7.2 to the gate the release gate runs as its step 1): `SharedCacheTest` (9 tests),
+`WriteOnceTest` (10) and `PackageManagerTest` (12) — the shared cache, the write-once binding of the
+`once` form and the one writer of code modification, each passing 100 parallel seeds when C8.1
+merged —; `Conformance-` already selects `Conformance-Statement` and every M7 leg of the
+conformance packages.
 
 **Round 2** (WS-D6, 2026-10-23; base main f62c655, every slice of rounds 1 and 2 merged; a quiet
 machine). The whole suite is 1266 tests — main's 1263 and `FamilyLitmusTest`'s three —, 1222
@@ -2508,7 +2541,7 @@ Six minutes in all, the builds done. The soak, the fault-injection soak and the 
 grow with the seeds, the rest does not: at 1000 seeds expect about 25 minutes of soak (more for the
 shared regions a soak accumulates, "The soak's growth" above), 4 of fault-injection soak and 13 of
 Rust rows, under an hour for the gate; the exit tests need 64 GB of memory free. Selecting
-`ToolSessionTest` whole doubled the soak (274 s over 100 seeds): its 38 other tests stay out.
+`ToolSessionTest` whole doubled the soak (274 s over 100 seeds): its other tests stay out.
 Beside the gate: under `MANYTALK_GC_STRESS=17` in debug builds the stage-6 tests and M6's runtime
 suites (153 tests: `Conformance-ClosedChildren`, `Conformance-TransactionLocal`,
 `ConformanceTransactionalAllocationTest`, F-34.3-090's and F-34.3-181's legs,
@@ -2568,7 +2601,7 @@ requires them; the rows name their cargo tests in their notes.
 | Level 0 (restricted and broader): deferred references, segments, conditional views, the irrevocable prefix, fallback | §21–26, §16.7.14 | no entry point exists: no CLI option (`manytalk run --level0` is a usage error, exit status 2, as is `--level0` on `test`, `serve` or as a global option), no primitive, no class (none of Level 0's classes is a global, `RuntimeDiagnostics` has no selector for it); `StagedConformance current levelZero` answers `#disabled`; the stage-7 and stage-8 rows stay `missing` in the matrix | `R-21.1-01`: `StagedConformanceTest` (the record, no entry point) and `statement.rs` (the usage errors, the record's version against `manytalk --version`) | M8 (stage 7), M9 (stage 8) |
 | Replay (§32) | §32.1–32.7, F-34.3-199 | no manifest, no recording: `manytalk run --replay` and `--record` are usage errors (exit status 2); no replay class or selector exists; `StagedConformance current replay` answers `#absent` | `R-21.1-02`: `StagedConformanceTest` and `statement.rs` | M10 |
 | Public `become:` | §28.5, compatibility row 6 | `Object >> become:` is defined and refuses before effect — `shouldNotImplement`, an `Error` that is not `MessageNotUnderstood` —, its comment citing §28.5 (an optional facility 0.1 does not provide; a parcel may, under its own ADR); the receiver and the argument are as they were | `R-21.1-03`: `StagedConformanceTest` (the method was added by D7.1 in WS-C8.1's form) | M10 (if ever) |
-| Unrestricted native integration | §30.1–30.3, §33.4 | the native surface is the primitive table alone (the rows of `corpus/PRIMITIVES.md`, each with an effect category); the external-effect primitives are `mt-net`'s (loopback sockets, the clock, entropy, `fileRead` under `--assets-dir` only, and `fileWrite` under `--sources-dir` only, D37 question 9); no foreign-function call exists, and a method declaring an unknown `<primitive:>` runs its fallback body | `R-21.1-04`: `StagedConformanceTest` (a method compiled at run time with a primitive no table knows runs its body; no foreign-function surface) and `statement.rs` (every primitive `manytalk inspect` reports the image using is an implemented entry of the binary's registry, not a placeholder) | M10 (broader native integration) |
+| Unrestricted native integration | §30.1–30.3, §33.4 | the native surface is the primitive table alone (the rows of `corpus/PRIMITIVES.md`, each with an effect category); the external-effect primitives are `mt-net`'s: loopback sockets, the clock, entropy, `fileRead` under `--assets-dir` only, and `fileWrite` under `--sources-dir` only — the opt-in grant of one directory to `manytalk serve` (D37, question 9), into which the browser's edits write the Tonel files of the loaded packages and nothing else; no foreign-function call exists, and a method declaring an unknown `<primitive:>` runs its fallback body | `R-21.1-04`: `StagedConformanceTest` (a method compiled at run time with a primitive no table knows runs its body; no foreign-function surface) and `statement.rs` (every primitive `manytalk inspect` reports the image using is an implemented entry of the binary's registry, not a placeholder) | M10 (broader native integration) |
 | Describers (ADR-016 §4) | §19.11, ADR-016 §4 | no class can declare a describer: the Tonel reader refuses the header key `#exportDescriber` as an unknown key (a rejection before any class exists); a field declared `#described` is exported through its class's projection and a describer method is never sent; `StagedConformance current describers` answers `#notRun`. A.2 says the key is "read and kept as data": that becomes true when WS-B7.1's Tonel reader and WS-B6.1's `ClassDefinitionReader` keep it (ADR-016's amendment), and the test gains the header leg then | `R-21.1-05`: a `#described` field crosses a future's boundary as its class's projection, the would-be describer — counting its runs in a shared probe cell — never sent | when projections prove insufficient (ADR-016 §4) |
 | Persisted non-quiescent images (A7) | §29, ADR-005 "Images are saved only at quiescence through stage 6" | the only image save is `manytalk build`'s at the end of the boot phase; it fails when an actor is not idle (`persist_actors`) or a shared region is live; no run-time save protocol exists (`Smalltalk` understands no snapshot or save selector, no image writer is a global); `StagedConformance current persistedImages` answers `#quiescentOnly` | `R-21.1-06`: `StagedConformanceTest` (no save protocol) and `cli.rs`'s `a_build_whose_boot_phase_leaves_a_shared_region_writes_no_image` (the refusal, cited as the row's test) | M10 |
 | Parcels | §4.17–4.20 as a load mechanism, decision D9 | `manytalk pack` is refused with exit status 2 and the message "not implemented yet"; no parcel class or loader exists, and `PackageManager` (WS-C8.1) loads no parcel; `StagedConformance current parcels` answers `#absent` | `R-21.1-07`: `StagedConformanceTest` and `cli.rs`'s `usage_and_unimplemented_commands` | M10 |
@@ -2646,46 +2679,163 @@ identifier (above, "Identifiers").
 
 ## The release gate
 
-ADR-021 J.1 (slice WS-D7.1 laid down the frame; slice D7.2 completes it): M7's exit as **one
+ADR-021 J.1 (slice WS-D7.1 laid down the frame; slice WS-D7.2 completed it): M7's exit as **one
 command**, derived from `scripts/stage6-gate.sh`, with ten steps numbered as J.1 numbers them:
 
 ```sh
 scripts/release-gate.sh --seeds 1000                       # the gate, M7's exit (the default count)
-scripts/release-gate.sh --seeds 1 --no-browser --out DIR   # a rehearsal: the steps that exist, quickly
-scripts/release-gate.sh --dry-run                          # list the ten steps; run nothing
+scripts/release-gate.sh --seeds 100 --out DIR              # a rehearsal: every step, the stage-6 gate as a dry run
+scripts/release-gate.sh --dry-run                          # list the ten steps with their commands and limits; run nothing
 ```
 
 `[--seeds N] [--out DIR] [--dry-run] [--no-build] [--no-browser] [--with-benches]`: the seeds are
 the stage-6 gate's (default 1000), the output directory (default `build/release-gate`) holds the
-fresh image, the stage-6 gate's directory, the results files and one log per step, `--dry-run` lists
-the steps with their commands and limits and runs nothing, `--no-build` uses the binaries in
-`target/release` and `target/fi/release` as they are, `--no-browser` skips step 4 and reports it
-"skipped", `--with-benches` makes step 5 rerun the two regression rows on a quiet machine. Each step
-runs in a process group of its own under a wall-clock limit, stopped whole when the limit passes;
-the summary lists every step with its outcome, wall time and peak resident size; the exit status is
-1 when any step failed — a stub counts as failed, a skipped step does not.
+fresh image, the stage-6 gate's directory, the results files, the browser checks' screenshots and
+summaries, the archive and one log per step, `--dry-run` lists the steps with their commands and
+limits and runs nothing, `--no-build` uses the binaries in `target/release` and `target/fi/release`
+as they are, `--no-browser` skips step 4 and reports it "skipped", `--with-benches` makes step 5
+rerun the regression rows on a quiet machine under the measuring lock (`$MT_MEASURING_LOCK`). Each
+step runs in a process group of its own under a wall-clock limit, stopped whole when the limit
+passes; the summary lists every step with its outcome, wall time and peak resident size and the
+lines of its log that say why (the test counts, the gates, the browser legs, the baseline's checks,
+the quickstart's lines, the archive's size and digest); the exit status is 1 when any step failed,
+a skipped step not counting. **A rehearsal** is any run below 1000 seeds: the stage-6 gate then runs
+with `--dry-run` and writes no matrix (D7.1's departure 6); everything else runs as at the gate.
 
 | Step | What runs | Covers | Limit |
 |---|---|---|---:|
 | 0 | `cargo build --release -p manytalk`, the same with `--features fault-injection` into `target/fi` (unless `--no-build`); `manytalk build corpus -o DIR/kernel.mtimage` | the release binaries and a fresh image, never a stale `build/kernel.mtimage` | 3600 s each build, 600 s the image |
 | 1 | `scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build` | every row of stages 1 to 6 over N seeds under both executors, the exit tests, the model check ("The stage-6 gate"); it writes the matrix only in a run over at least 1000 seeds, the gate's count, and runs with `--dry-run` below that | 3600 + 12·N s |
-| 2 | `manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel` | the bootstrap fixpoint (ADR-021 B.4), 0 differences; **"not built yet"**, a failure, while `manytalk help verify` offers no `--fixpoint` (WS-B6.3) | 1800 s |
+| 2 | `manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel` | the bootstrap fixpoint over the whole corpus (ADR-021 B.4, WS-B6.3), 0 differences, about 20 s | 1800 s |
 | 3 | `manytalk test --image DIR/kernel.mtimage --filter Conformance-Statement --coverage -o DIR/statement.json`, the same with `--parallel`, then `python3 tools/spec_matrix.py --check` | the statement's tests under both executors and the statement's rows against the matrix (above) | 600 s each |
-| 4 | `tools/browser_check.py` against a throw-away server on a free port with every flag: (none), `--two-tabs`, `--actor-cycle`, `--regions`, `--attempts`, `--edit`, `--inspect` (no `--cancel`: D37, question 6) | the browser checks (ADR-021 D.9); `--no-browser` skips the step; **a stub until D7.2** | — |
-| 5 | `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md`, with `--with-benches` the two regression rows (`family_costs --only scaling --runs 3`) | the §34.4 baseline present and measured on an ancestor of HEAD (ADR-021 E.6); **a stub until D7.2** | — |
-| 6 | `scripts/quickstart-check.sh` | the README quickstart on a clean machine (ADR-021 G.5); **a stub until D7.2** | — |
+| 4 | `python3 tools/browser_legs.py --manytalk ./target/release/manytalk --image DIR/kernel.mtimage --out DIR/browser --leg-limit 600 -- '' --two-tabs --actor-cycle --regions --attempts --edit --inspect` | the browser checks (ADR-021 D.9) against one throw-away server, every leg of `tools/browser_check.py` but `--cancel` (D37, question 6), below; `--no-browser` skips the step | 600 s and 600 s per leg |
+| 5 | `python3 tools/baseline_check.py crates/mt-conformance/benches/RESULTS.md` (and `--with-benches` when the gate has it) | the §34.4 baseline present and measured on this tree, the two ratified numbers and the owner's target as checks (ADR-021 E.1, E.3, E.6; D37, question 3), below | 120 s (3600 s with `--with-benches`) |
+| 6 | `scripts/quickstart-check.sh` | the README quickstart on a clean machine (ADR-021 G.5 as amended), below | 1800 s |
 | 7 | `scripts/check.sh` | fmt, build, test, clippy, doc, `lint`, the matrix with the statement's check, `docs_check.py`, `web/embed.py --check`, the tools' tests | 3600 s |
 | 8 | `manytalk --version` against `Cargo.toml`'s workspace version, and `grep '^## [<version>]' CHANGELOG.md` | the version line `manytalk 0.1.0 (image format 1, bytecode 2, runtime layout 8)` and the CHANGELOG's `## [0.1.0]` heading — failing until round 3 cuts the section (ADR-021 G.6), as J.1 intends | 60 s |
-| 9 | `scripts/package.sh --out DIR/package`, then the one `manytalk-*.tar.gz` it wrote unpacked into `DIR/package/unpacked` and, next to the executable: `./manytalk --version`, `./manytalk run --eval '3 + 4'` (7; the image found next to the executable, ADR-021 G.1) and `./manytalk verify corpus kernel.mtimage` | the archive and its smoke test; **"not built yet"**, a failure, while `scripts/package.sh` does not exist (WS-H1.1, which decides its interface: the gate assumes `--out DIR` and one archive in it) | 1800 s |
+| 9 | `scripts/package.sh --out DIR/package --no-build` | the archive of step 0's binary (ADR-021 G.1, WS-H1.1) with its SHA-256, and its smoke test inside the script: unpacked, `./manytalk --version`, `./manytalk run --eval '3 + 4'` with the image found next to the executable, `./manytalk verify corpus kernel.mtimage`; the summary names the archive's size and digest | 1800 s |
 
-`tools/tests/test_release_gate.py` checks, with every run of `scripts/check.sh`, that the script
-parses and answers `--help`, that a dry run lists the ten steps with their commands and limits and
-creates nothing, that the steps run what J.1 names (the stage-6 gate with `--no-build`, the
-fixpoint with `--fixpoint --parallel`, the statement under both executors with `spec_matrix.py
---check`, `scripts/check.sh`, the version line and the CHANGELOG heading, `scripts/package.sh` and
-the smoke test), that the browser flags follow D37, that every step has a limit, that the stubs
-report "not built yet", and that the statement's filter selects the statement's tests, which the
-corpus defines.
+**The browser step and the session token** (step 4, `tools/browser_legs.py`). The release binary
+serves the gate's fresh image as `manytalk serve --image DIR/kernel.mtimage --port 0`, standard
+input a pipe, in a process group of its own; the URL is read from its `serving
+http://127.0.0.1:<port>/?token=…` line and given to `tools/browser_check.py` as its argument — never
+printed: the step's log shows `<the URL, not shown>` where the URL would stand, every leg's output
+and the server's standard error pass through a redaction of every `token=…` (and of the token
+itself), the summaries saved as `DIR/browser/<leg>.json` are the redacted ones, and the gate redacts
+`token=…` in every step's log once more after the step. `MT_DEVTOOLS_PORT` passes through to Chrome.
+Each leg runs in a process group of its own under 600 s, its screenshot `DIR/browser/<leg>.png`,
+and passes by its summary — `browser_check.py`'s exit status says nothing about the checks —: the
+default leg when it connected and stayed connected, opened on the Browser, answered `3 + 4` with `7`
+and the transcript's text, the **Do it** click with `42`, reported `1 / 0` as an error, and its
+`actors.ok` and the system browser's definition, heading and source held; a flagged leg when its
+section of the summary (`two_tabs` for `--two-tabs`) has `ok` true and, where it reports one,
+`complete` true; every leg with no `error` and no console problem. A flag `browser_check.py`'s
+`main` does not offer yet is **not built yet** and fails the step, as step 2's guard did while the
+fixpoint was unbuilt (`--inspect` until WS-E8.3). After the legs the server gets a `stop` line and,
+should it not end within 10 s, its process group a TERM and a KILL; a TERM to the driver — the
+gate's limit — stops the running leg and the server first.
+
+### The baseline check
+
+`tools/baseline_check.py [RESULTS.md] [--repo DIR] [--with-benches] [--bench-output FILE] [--lock
+FILE] [--quiet-wait S]` (step 5; ADR-021 E.1, E.3, E.6, J.1; slice WS-D7.2) reads the §34.4 baseline
+section of `crates/mt-conformance/benches/RESULTS.md` under a **contract** that P1.1's pass and
+P1.3's release-candidate pass satisfy:
+
+1. **The section** is the *last* level-2 heading whose text contains `§34.4 baseline` (P1.1's `##
+   The §34.4 baseline, pass 1 (M7.0 base 4ff745d)`, E.3's `## ManyTalk 0.1: the §34.4 baseline`), up
+   to the next level-2 heading; headings inside fenced code are not the document's.
+2. **The commit** it was measured on: one line before the section's first `###` heading beginning
+   `**Commit:**` with the hash in backticks (`` **Commit:** `4ff745d` (the M7.0 base) ``), or else the
+   one hex word of 7 to 40 digits inside the heading's parentheses.
+   It must resolve, be an ancestor of `HEAD`, and `git diff <commit>` against the working tree must
+   list no change to `**/*.rs`, `**/Cargo.*`, `corpus/` or `web/`, Markdown excluded (`RESULTS.md`
+   lies under `crates/`); otherwise the check says **re-measure** and fails. The benches' own `.rs`
+   files count, so the release candidate's pass names the candidate itself.
+3. **The categories**: a table whose header's first cell is `§34.4 category`, one row per category
+   of E.1, its first cell beginning (case aside, emphasis stripped) with `explicit scheduling
+   overhead`, `context establishment`, `ownership checks`, `transaction tracking`, `speculative
+   bookkeeping`, `conflict recovery`, `fallback progress`, `result and failure publication` or
+   `garbage collection`. A row is **empty** — a failure — when no cell after the first holds more
+   than a dash, or when a cell holds `PENDING`, `TODO` or `TBD`; the `fallback progress` row must say
+   `not applicable` (Level 0 is disabled, A.2).
+4. **The checks**: a table whose header's first cell is `check` with a column `measured`, with a row
+   whose first cell contains `10 µs bodies outside a transaction` (at least 8× on 15 workers,
+   ADR-018 G.5, ratified), one with `100 µs bodies inside one transaction` (at least 7×, ADR-020
+   Q.2, ratified) and one with `10 µs bodies inside one transaction` (at least 8×, M4 parity: the
+   owner's target, D37 question 3); the number is the first `N.NN×` of the `measured` cell. Each is
+   reported as a check, and a missing row or a number under its criterion fails.
+
+`--with-benches` then reruns the regression rows — `cargo build --release -p manytalk` and `cargo
+bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling` — on a quiet machine (total
+CPU usage below 5 %, the second sample of `top -l 2 -n 0 -s 2`, waited for up to `--quiet-wait`,
+1800 s) under the measuring lock: it waits while the lock file exists, polling every 2 s, creates it
+with its pid inside and removes it afterwards (`--lock FILE`, else `$MT_MEASURING_LOCK`, else no
+lock). The bench's 15-worker rows give the same three numbers (window 16 inside a transaction),
+reported as checks against the same criteria, and a run the bench marked for its CPU readings is
+reported as marked. Exit status 0 when everything holds, 1 otherwise.
+`tools/tests/test_baseline_check.py` runs the contract over fixtures in a temporary git repository
+(both commit forms, the last section, a change under each measured path and none under Markdown, an
+uncommitted change, a commit off `HEAD`'s history, every missing, empty or placeholder row, the
+criteria, a heading inside a fence), parses a saved scaling section, and holds the tool's
+categories to E.1's table.
+
+### The quickstart check
+
+`scripts/quickstart-check.sh [--warm] [--repo PATH|URL] [--commit REV] [--fresh-cargo-home]
+[--keep]` (step 6; ADR-021 G.5 as amended at WS-H1.1's merge; slice WS-D7.2) proves the README's
+quickstart on a clean machine, the README being the test's input:
+
+1. In a fresh scratch directory (`mktemp`, under `$TMPDIR`), `git clone` the repository — a path or
+   URL, by default this checkout's own — and `git checkout --detach` the commit, by default this
+   checkout's `HEAD` (a commit the clone cannot see fails with that reason); a clone that already
+   has a `target/` is refused.
+2. The documented prerequisites: `rustup`, `cargo`, `python3` and `git` exist; `rustc --version`
+   (in the clone, where `rust-toolchain.toml` chooses the toolchain) and `cargo --version` are
+   recorded.
+3. The recommended form of the amended G.5: `CARGO_HOME` the developer's (`$CARGO_HOME` or
+   `~/.cargo`), read-only — `CARGO_NET_OFFLINE=true`, `CARGO_CACHE_AUTO_CLEAN_FREQUENCY=never`, and
+   afterwards nothing new under its `registry/cache`, `registry/src` or `git/`: no crate downloaded
+   or unpacked, and credentials never read —, `CARGO_TARGET_DIR` the clone's own fresh `target/`,
+   `MANYTALK_IMAGE` and `RUSTFLAGS` unset. `--fresh-cargo-home` is G.5's alternative: a fresh
+   `CARGO_HOME` in the scratch directory with the network allowed, where cargo reads the crates.io
+   index once for the test-only `stateright`.
+4. `tools/quickstart_check.py run` takes **the block**: the one fenced `sh` block between
+   `README.md`'s `## Quickstart` and the next `## ` heading, every line not blank one command with
+   its expected effect in a trailing `#` comment (a comment-only line runs nothing, a continued line
+   is refused), the build a line whose program is `cargo`, the **serve line** the last line and the
+   only one whose program is `manytalk` with the command word `serve`. Every line runs through
+   `bash -c` in the clone, in a process group of its own under its limit — 600 s for the build, 60 s
+   for every other line —, stopped whole when the limit passes, and its exit status must be 0.
+5. Only the serve line's interaction is replaced: it starts with `--port 0` (replacing a port the
+   line names) and a pipe as standard input; its `serving` line gives the port and the token; one
+   `code.source` round trip (`Integer >> +` answers its source) and one `eval.evaluate` (`3 + 4`
+   answers `7`) go over a WebSocket on `/ws` with the token — a client of the standard library, as
+   `serve.rs`'s are of Rust's —; then `stop` is written to the pipe and the exit status must be 0.
+   The URL and the token are never printed: the server's other output is shown with them redacted,
+   and the token in it is a failure.
+
+`--warm` clones nothing: the block runs in this checkout, reusing its `target/` (and writing its
+`build/kernel.mtimage`), for round 3's rehearsals and for a README edit not yet committed. Exit
+status 0 when every line passed, 1 otherwise, 2 for a bad argument; `--keep` keeps the scratch
+directory. `tools/tests/test_quickstart_check.py` covers the block's extraction and its refusals
+over fixtures (no heading, no or two `sh` blocks, a line without its comment, a continued line, no,
+two or a misplaced serve line, quotes and `#` inside words), the serve line's detection and its
+`--port 0`, the redaction, a line over its limit stopped with its process group, and the serve
+interaction against a stand-in server speaking the WebSocket protocol — the round trips and the
+stop, a wrong answer, a token leaked to standard error, a server that does not stop.
+
+### What `test_release_gate.py` checks
+
+`tools/tests/test_release_gate.py` checks, with every run of `scripts/check.sh`, that the gate
+parses and answers `--help`; that a dry run lists the ten steps, every one with its real command and
+its limit, and creates nothing; that `--with-benches`, `--no-browser` and `--no-build` change what
+J.1 says; that the browser flags follow D37 and a flag `browser_check.py` does not offer is listed
+as not built yet; that no stub or guard is left; that the statement's filter selects the statement's
+tests; and that the session token never reaches a log — step 4's driver, run against a stand-in
+server and a stand-in browser check that both print the URL, shows neither the URL nor the token in
+its output, its saved summaries or the server's log, and the gate's own redaction of a step's log
+turns every `token=` value into `…` —; and the driver's verdicts over the summaries' shapes.
 
 **Slice D7.1's rehearsal** (2026-10-23; base main 86f2c41 with the slice, on a quiet machine):
 `scripts/release-gate.sh --seeds 1 --no-browser --no-build --out <scratch>` took 551 s and exited 1,

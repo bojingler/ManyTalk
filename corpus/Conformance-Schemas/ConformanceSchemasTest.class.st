@@ -8,7 +8,11 @@ of embedded references (179), descriptive delivery and truncation (182), bounded
 its survival of code edits and rebinding (186), and repeated outcome observations exposing safe
 records rather than the producer's exception (188, through a future: awaitOutcome for the data
 and value for the control-delivering reconstruction, §19.11.10; ADR-011 F.3). Every test passes
-since M2 round 2."
+since M2 round 2 but F-34.3-186's layout-change leg, which ADR-011 F.2 appended to M7 (ADR-021 C.5,
+I; slice WS-D7.2): a value class defined through PackageManager, a field added to its #fields —
+refused as an ordinary save, routed to a new class with a fresh descriptor and domain as a new
+version, the name rebound, the old value keeping its class, descriptor, domain and hash. It skips,
+naming WS-C8.2, while the manager answers unavailable for class definitions."
 Class {
 	#name : #ConformanceSchemasTest,
 	#superclass : #TestCase,
@@ -274,6 +278,81 @@ ConformanceSchemasTest >> testEstablishedSchemaIsImmutableAndSurvivesRebinding [
 	self assert: (ExceptionEscapeSchema for: ConformanceTwinA) == schema.
 	self assert: schema version equals: version.
 	self assert: (FailureDescription of: (ConformanceTwinA new messageText: 'after'; yourself)) schema == schema
+]
+
+{ #category : #tests }
+ConformanceSchemasTest >> testALayoutChangeIsRoutedToANewClassAndDescriptor [
+	<conforms: 'F-34.3-186'>
+	| name defined |
+	"§34.3 'schema-changing edits being rejected or routed to a new class and descriptor'
+	(§19.11.12, §28.6.1, §28.6.2, §1.10), the layout-change leg ADR-011 F.2 appended to M7 (ADR-021
+	C.4, C.5, I), through the one writer: a value class defined with PackageManager apply: of a
+	ClassSave, a value of it, then the same header with a field added to #fields — a layout
+	change, which the classifier calls descriptor-changing. Sent as an ordinary save it is refused,
+	naming #fields, and changes nothing; sent as a new version (newVersion: true) it is routed to a
+	new class with a fresh descriptor and nominal domain and the name is rebound to it, while the
+	old value keeps its class, its descriptor, its domain and its hash. The class is removed through
+	the manager afterwards; every run defines a fresh name. Skips, naming WS-C8.2, while the manager
+	answers unavailable for class definitions."
+	name := ('Conformance186Layout' , (Array new: 1) identityHash printString) asSymbol.
+	defined := PackageManager
+		apply: (self saveOf: name fields: #(#a #b) key: #(#a #b) newVersion: false)
+		ifRefused: [ :answer | answer ].
+	(defined isRefusal and: [ defined tag == #unavailable ]) ifTrue: [
+		^ self skip: 'the layout-change leg runs over PackageManager''s class definition and new versions: needs WS-C8.2 (ADR-021 C.3-C.5)' ].
+	[ | oldClass old descriptor domain hash refusal newClass fresh |
+	  self deny: defined isRefusal.
+	  oldClass := Smalltalk at: name.
+	  old := oldClass fromFields: #(1 2).
+	  descriptor := oldClass valueDescriptor.
+	  domain := descriptor domain.
+	  hash := old hash.
+	  refusal := PackageManager
+		apply: (self saveOf: name fields: #(#a #b #c) key: #(#a #b) newVersion: false)
+		ifRefused: [ :answer | answer ].
+	  self assert: refusal isRefusal.
+	  self assert: #refused equals: refusal tag.
+	  self assert: ((refusal properties ifNil: [ #() ]) includes: #fields).
+	  self assert: (Smalltalk at: name) == oldClass.
+	  self assert: oldClass valueDescriptor == descriptor.
+	  PackageManager apply: (self saveOf: name fields: #(#a #b #c) key: #(#a #b) newVersion: true).
+	  newClass := Smalltalk at: name.
+	  self deny: newClass == oldClass.
+	  self assert: name equals: newClass name.
+	  self assert: #(#a #b #c) equals: newClass valueDescriptor fieldNames asArray.
+	  self deny: newClass valueDescriptor == descriptor.
+	  self deny: newClass valueDescriptor domain == domain.
+	  self assert: old class == oldClass.
+	  self assert: oldClass valueDescriptor == descriptor.
+	  self assert: descriptor domain == domain.
+	  self assert: #(#a #b) equals: descriptor fieldNames asArray.
+	  self assert: hash equals: old hash.
+	  self assert: old = (oldClass fromFields: #(1 2)).
+	  fresh := newClass fromFields: #(1 2 nil).
+	  self deny: fresh = old.
+	  self deny: old = fresh ]
+		ensure: [ PackageManager apply: (ClassRemoval className: name) ifRefused: [ :answer | answer ] ]
+]
+
+{ #category : #fixtures }
+ConformanceSchemasTest >> saveOf: aName fields: fieldNames key: keyNames newVersion: aBoolean [
+	"F-34.3-186's change through the one writer (ADR-021 C.3, C.5): a value class of this package
+	named aName, with the fields and the equality key given, as the Tonel header the browser sends."
+	| list |
+	list := [ :names | names inject: '' into: [ :text :each | text isEmpty ifTrue: [ '#' , each ] ifFalse: [ text , ', #' , each ] ] ].
+	^ ClassSave
+		package: #'Conformance-Schemas'
+		definition: 'Class {
+	#name : #' , aName , ',
+	#superclass : #ValueObject,
+	#kind : #value,
+	#fields : [ ' , (list value: fieldNames) , ' ],
+	#equalityKey : [ ' , (list value: keyNames) , ' ],
+	#category : ''Conformance-Schemas''
+}'
+		comment: 'F-34.3-186''s layout-change leg (ConformanceSchemasTest)'
+		newVersion: aBoolean
+		methods: #()
 ]
 
 { #category : #tests }
