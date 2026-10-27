@@ -1536,7 +1536,12 @@ none was decided on (E.4's rules are P1.2's).
 For P1.2 (E.4 c measures `tm_costs` and `tx_costs` under three builds, and bisects round 1's
 in-attempt cost on the `rollback` rows if `#[inline]` does not recover it): items 1 to 5 are its
 material; item 1 says a code-placement experiment must hold the image fixed — the method cache's
-slots, not the interpreter, decide the `Plain` loop's 9 %.
+slots, not the interpreter, decide the `Plain` loop's 9 %, and pass 2's larger corpus took them
+back. Pass 2 adds two for E.4: `parks`' cost per member grows with the family (80 to 101 µs a park
+at 10 000 members against 15 to 18 at 2 000, "Speculative bookkeeping"), and a collection's pause
+is 4.3 % of G.5's 10 µs operation on 15 workers and 10.3 % of the allocating callbacks'. This
+section is the pass on the round-1 base: WS-A11.2's notes carry the later numbers of the rows it
+moved, and P1.3 measures the release candidate.
 
 ## Commands
 
@@ -1582,6 +1587,20 @@ git archive --format=tar --output=<dir>/c80.tar 270a85f corpus && tar -xf <dir>/
 target/release/manytalk build <dir>/c80/corpus -o <dir>/c80.mtimage
 cargo bench -p mt-conformance --bench tx_costs -- --only plain --image <abs>/target/release/tx-costs-kernel.mtimage \
     --base-manytalk <abs>/target/release/manytalk --base-image <dir>/c80.mtimage
+# pass 2 (WS-A11.1 merged): 4ff745d's binary and image beside the merged tree's
+git archive 4ff745d | tar -x -C <dir>/src-4ff745d
+(cd <dir>/src-4ff745d && CARGO_TARGET_DIR=<dir>/target-4ff745d cargo build --release -p manytalk)
+<dir>/target-4ff745d/release/manytalk build <dir>/src-4ff745d/corpus -o <dir>/base-4ff745d.mtimage
+cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling --workers 15 \
+    [--manytalk <dir>/target-4ff745d/release/manytalk --image <dir>/base-4ff745d.mtimage]
+cargo bench -p mt-conformance --bench tx_costs -- --only plain --image <abs>/target/release/tx-costs-kernel.mtimage \
+    --base-manytalk <dir>/target-4ff745d/release/manytalk --base-image <dir>/base-4ff745d.mtimage
+cargo bench -p mt-conformance --bench family_costs -- --runs 5 --only parks
+# the soak's own wall time (E.4 h's denominator) over the gate's soak filters
+manytalk test --image <image> --parallel --seeds 1..100 <the --filter list of scripts/stage6-gate.sh's soak_filters>
+# a browser session: `manytalk serve --port 8799` over a fresh image, `RuntimeDiagnostics tagBudget`
+# through the WebSocket protocol (eval.evaluate) before and after ten minutes of
+# `MT_DEVTOOLS_PORT=9345 python3 tools/browser_check.py [--two-tabs|--regions|--attempts|--edit] <url> <png>`
 ```
 
 `-- --quick` makes any of them a smoke run (workloads a sixteenth as long, three runs); `--runs N`
@@ -1646,3 +1665,13 @@ repeated the sections a reading of 5 % or more had marked once the machine was q
 - **`sched_costs`' establishments** are the creator's loop while the children run and settle on
   three other workers: the creator's cost under that contention (the ledger's, the scheduler's
   locks), not an establishment in isolation.
+- **Pass 2's machine** (WS-A11.1's rows): macOS 27.2 after the owner's restart, where pass 1 ran on
+  27.0, and macOS's indexing after the update (`mediaanalysisd`, `corespotlightd`) and the owner's
+  own work coming and going between the readings; the lock was taken first and a quiet reading
+  awaited under it (departure 10 of ADR-021's notes of slice P1.1). Where pass 2 compares with pass
+  1 it holds the binary fixed — 4ff745d's rebuilt beside the merged tree's for the checks and the
+  `Plain` loop —, and 4ff745d's own rows moved by at most 2 % on the new system.
+- **The horizon's soak composition** runs every selected test as a `Task` of one `manytalk run` per
+  class, three passes, without the checkpoint trace cleared between tests or a test's time limit,
+  as `manytalk test` has: its tags per pass are used, its time is not (one class, whose second pass
+  waits on a checkpoint its first arrived at, was stopped and is not counted).

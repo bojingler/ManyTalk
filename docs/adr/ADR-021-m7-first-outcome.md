@@ -6055,12 +6055,12 @@ family legs included, pass.
 Slice WS-P1.1 (K "WS-P1", P1.1; E.1–E.5, E.4 h; D37 questions 3 and 10) on main 4ff745d (round 1
 merged but WS-A11.1), merged with main 449d84c (WS-A11.1; as 299dfb1, with 1919179's test-only fix
 as e319680) for the rows that read A11.1's counters — pass 2, measured on that tree's binaries —,
-and with main MAIN-FINAL for the final verification only: the section is the pass on the round-1
-base, and the rows round 2 moved are not measured again here (WS-A11.2's notes carry the later
-numbers of the 10 µs bodies inside one transaction; P1.3 measures the release candidate). It
-measures and decides nothing: no runtime, heap, authority or compiler code, no `Cargo.toml` profile
-changed; `crates/mt-conformance/Cargo.toml` gains the two `[[bench]]` entries. What landed, and
-where:
+and with main 1fccc53 (rounds 1 and 2, D38) for the final verification only: the section is the pass
+on the round-1 base, and the rows round 2 moved are not measured again here (WS-A11.2's notes carry
+the later numbers of the 10 µs bodies inside one transaction; P1.3 measures the release candidate).
+It measures and decides nothing: no runtime, heap, authority or compiler code, no `Cargo.toml`
+profile changed; `crates/mt-conformance/Cargo.toml` gains the two `[[bench]]` entries. What landed,
+and where:
 
 - **`sched_costs`** (`crates/mt-conformance/benches/sched_costs.rs`, `harness = false`; E.1's
   "explicit scheduling overhead", "context establishment", "result and failure publication", E.4 h):
@@ -6195,7 +6195,17 @@ reach 1.79× (window 16; 0.54× under window 0) against the owner's 8× — 573 
 target asks, a factor of 4.5 —; the gap A11.2 closes with the levers E.4 (d) names. The two ratified
 checks hold: 10.17× (at least 8×) and 7.86× (at least 7×).
 
-**Verification.** VERIFICATION
+**Verification.** On the branch merged with main 1fccc53 (b2123e6; the final tree differs by these
+documents and the removed working notes): `scripts/check.sh` green; 1597 tests, 1553 passing and
+44 skipped, under each executor — main's counts —; the fault-injection build's 1597 all passing
+under each executor; the image 546 classes, 6 309 methods, layout 8. Before pass 2, on 299dfb1
+(WS-A11.1 merged): 1524 / 1480 / 44 under both executors, the fault-injection build's 1524 all
+passing; before the owner's restart, on 4ff745d and 1c7dbcf: 1484 / 1439 / 45 and 1499 / 1454 /
+45. Every bench ran end to end on the measured trees (the smoke runs and the measured runs);
+`tools/baseline_check.py` reads the section — its nine categories, the three checks — and reports
+"re-measure" and the owner's target at 1.79×, as D7.2's contract expects of pass 1. The throw-away
+server on port 8799 (DevTools on 9345) was stopped by its pid after the browser session, and no
+measuring lock is left.
 
 **For P1.2, A11.2, D7 and H1:**
 
