@@ -108,6 +108,31 @@
 //!   turn flag — once per quantum, the safepoint every running process reaches anyway, at the start
 //!   of `Interpreter::run_for`: the sends and backward jumps of a head's and an outer attempt's
 //!   loops pay nothing for it.
+//!
+//! # What slice WS-A11.2 adds: members establishing themselves
+//!
+//! ADR-020 D.1, C.2, J.3 and K.4 as amended by ADR-021 (the amendment at the end of ADR-020):
+//!
+//! - **The acceptor's role** (`TxFamily::acceptor`): under the parallel executor with no script
+//!   installed (`self_establishing`), a member's hand-in marks its position complete in the
+//!   operation's shared states and takes the role when it is free (`accept_as_member`): it
+//!   establishes the frontier's complete successes — its own and those after it — that touch
+//!   neither the parent's record nor a grant (`member_may_establish`) and are valid
+//!   (`establish_by_member`), and leaves everything else to the owner, which it wakes; when the
+//!   frontier's member has not completed it leaves the role and looks once more. The owner takes
+//!   the role for each pass of its join step (`run_acceptor`) and sleeps in its join otherwise.
+//!   Under the reference executor and under a script the owner establishes everything, as M6
+//!   built it.
+//! - **A member's wait** (`await_establishment`): one whose hand-in found the role taken watches
+//!   the frontier for at most `AWAIT_SPIN` while it is at most `AWAIT_DISTANCE` establishments
+//!   away and settles unwoken once established; one that parks marks its slot parked
+//!   (`TxFamily::parked`) under the slot's lock, and an establishment by a member wakes only a
+//!   parked member.
+//! - **The slots** are striped (`mt_process::family::Slots`); a member's mode is decided from the
+//!   frontier under its own slot's lock (`start_running`); a transactional operation's driver
+//!   claims one position at a time (`Executor::run_family_driver`); a claimed frontier position
+//!   that settles without starting behind a started member wakes the owner
+//!   (`unstarted_settled`).
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};

@@ -2574,7 +2574,7 @@ impl Scheduler {
 
     /// Parallel mode: records that `name` was arrived at in the current clear epoch (for
     /// `await:`) and, with `pass`, the pass in this worker's part of the trace while a trace is
-    /// being recorded ([`Scheduler::trace_recording`]).
+    /// being recorded (`Scheduler::trace_recording`).
     fn note_parallel(&self, name: &str, pass: bool) {
         let mut log = lock(self.pass_log());
         self.meet_name(&mut log, name);
@@ -2599,7 +2599,7 @@ impl Scheduler {
     /// arrival, then — when nobody awaits a checkpoint — the pass, and answers `true`; `false`
     /// when an awaiter must be woken under the lock (the caller takes the locked path, which
     /// records the pass). The pass enters the trace — with the clock read the merged trace
-    /// orders it by — only while a trace is being recorded ([`Scheduler::trace_recording`];
+    /// orders it by — only while a trace is being recorded (`Scheduler::trace_recording`;
     /// ADR-021 E.4 d, slice WS-A11.2): otherwise the arrival is all that is recorded, and no
     /// clock is read.
     fn pass_unscripted(&self, name: &str) -> bool {
@@ -2617,7 +2617,7 @@ impl Scheduler {
         true
     }
 
-    /// Whether the pass trace is being recorded (see [`Scheduler::trace_recording`]): always in
+    /// Whether the pass trace is being recorded (see `Scheduler::trace_recording`): always in
     /// reference mode; in parallel mode once a host or a script asked for a trace.
     pub fn records_trace(&self) -> bool {
         self.is_reference() || self.trace_recording.load(Ordering::Relaxed)
@@ -2995,7 +2995,7 @@ impl Scheduler {
 
     /// Forgets the pass trace and the arrivals (the host does this before every test), and
     /// records the trace from now on (ADR-021 E.4 d: in parallel mode a pass trace is recorded
-    /// once a host or a script asked for one, [`Scheduler::trace_recording`]).
+    /// once a host or a script asked for one, `Scheduler::trace_recording`).
     pub fn clear_trace(&self) {
         let mut state = lock(&self.checkpoints);
         state.trace.clear();
