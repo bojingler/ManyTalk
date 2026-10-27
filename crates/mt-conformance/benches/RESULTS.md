@@ -1688,7 +1688,47 @@ ns); the attempt's begin and commit gain under thin LTO alone (0.7–0.9 ns: the
 code it leaves out of line); one row is slower with it, a stripe's read-version extension at 64
 reads (112.7 → 122.5 ns, thin LTO 115.8).
 
-⟨E.4 (c): the image-level rows, `Plain`, the release profile, round 1's in-attempt cost⟩
+**The image-level rows** under the same builds (`tx_costs --runs 5 --only
+rollback,detection,failures,plain --build current=… --build inline=… --build thin-lto=…`, the
+three alternating round by round over the base image; Hold A, 16:54–17:01, the `rollback`,
+`detection` and `failures` sections quiet: 4.0 / 2.7, 4.4 / 2.7, 3.1 / 4.8 %): ms per loop, and ns
+added per operation inside `Transaction atomic:` less the empty transaction's share:
+
+| row | current: outside / inside, ms | added | `#[inline]`: outside / inside | added | thin LTO: outside / inside | added |
+|---|---:|---:|---:|---:|---:|---:|
+| an empty transaction (400 000 attempts; ns added per attempt) | 60 / 453 | 982.5 | 53 / 394 | 852.5 | 50 / 396 | 865.0 |
+| an owned write, first in the attempt (3 000 × 1 000) | 1 042 / 1 110 | 21.7 | 932 / 989 | 18.2 | 922 / 983 | 19.5 |
+| an owned write, repeated | 1 023 / 1 092 | 22.0 | 921 / 964 | 13.5 | 899 / 950 | 16.1 |
+| an owned read | 928 / 971 | 13.4 | 814 / 858 | 13.8 | 796 / 842 | 14.5 |
+| a `SharedStorage` read (2 000 × 1 000) | 473 / 511 | 18.0 | 405 / 449 | 21.2 | 399 / 448 | 23.6 |
+| a `SharedStorage` write | 734 / 769 | 16.5 | 629 / 671 | 20.2 | 628 / 684 | 27.1 |
+| a `var` class variable read | 664 / 707 | 20.5 | 596 / 631 | 16.7 | 581 / 625 | 21.1 |
+| a `var` class variable write | 721 / 750 | 13.5 | 637 / 659 | 10.2 | 622 / 657 | 16.6 |
+| a class-side `var` slot read | 673 / 715 | 20.0 | 601 / 646 | 21.7 | 587 / 633 | 22.1 |
+| a class-side `var` slot write | 853 / 890 | 17.5 | 740 / 766 | 12.2 | 734 / 771 | 17.6 |
+| an exported failure, `Error signal:` (20 000; µs: outside / inside, added) | 1.90 / 19.70 | 16.8 | 1.60 / 16.80 | 14.4 | 1.55 / 17.65 | 15.2 |
+| the same, `ConformancePayloadFailure`, 0 / 64 / 1 024 elements, µs added | | 17.4 / 19.5 / 37.5 | | 14.7 / 17.0 / 29.4 | | 15.7 / 17.9 / 31.0 |
+
+Every loop runs 10–15 % faster with `#[inline]` and 11–17 % with thin LTO, outside an attempt and
+inside it alike — the interpreter reaches the heap's accessors at every bytecode, so what a shared
+read gains every send and every slot gains —; the added costs, differences of loops of about a
+second (±2 ns), move both ways within their noise, but the exported failures, 2–8 µs cheaper (the
+boundary's encoder and the reconstruction run over the same accessors).
+
+⟨`Plain`⟩
+
+**The release profile**, as `Cargo.toml` now writes it: `[profile.release] opt-level = 3, lto =
+false, codegen-units = 16, debug = false` — Cargo's defaults made explicit, the LTO line the rule's
+— and `[profile.profiling] inherits = "release", debug = "line-tables-only"` for sample profiles
+(`cargo build --profile profiling -p manytalk`, into `target/profiling/`). One finding: writing
+out `codegen-units = 16`, the default's own value, changes the release binary's code — 3 136 bytes
+more `__text` of 3.29 MB (0.1 %), the other three lines nothing, each line built alone over main
+1d12046's sources (the binary's size 5 504 656 against 5 503 008 bytes) —, most likely because Cargo
+then folds the setting into every crate's metadata hash, which seeds the codegen-unit
+partitioning: the same code laid out anew. The rows that compare builds above were measured without
+the section; the flag's measurement below runs the slice's tree with it (`inline-base`).
+
+⟨round 1's in-attempt cost⟩
 
 ⟨E.4 (f)⟩
 
