@@ -24,7 +24,13 @@ coverage in a conformance matrix.
 | M6 Closed parallel transactions | 6 | done (2026-10-23): `Transaction atomicNested:`, a closed child transaction inside a transaction; `parallelCollect:`, `parallelDo:` and the reductions inside a transaction, their invocations closed child transactions — members of a family established in logical order, each with a witness of the reads and the authority verdicts its evaluation depends on —, later members running ahead of their turn as candidates within a speculation window (`--speculation-window`, 16 by default) and promoted or re-executed at their turn, a failed member's sibling cancellation derived only after its establishment, whole-outer-attempt retry when an established outcome loses its justification, failures across child boundaries; plans' borrows and allocation leases inside transactions as transaction-local grants returned at each member's establishment; families as trees in the web tools' provisional-attempts view; the §33.6 examples 4, 15 and 24–26; a `stateright` model check of the family protocol (ADR-020); M6's costs measured, the owner's scaling target met (100 µs bodies inside one transaction 7.95× on 15 workers); every stage-1 to stage-6 row passing under both executors, with a 1000-seed soak; 1266 SUnit tests, 1222 passing, 44 skipped; the stage-6 gate passing with all 277 rows |
 | M7 First outcome: ManyTalk 0.1 for macOS | — | in progress: ADR-021 (Proposed, 2026-10-23), decided by the owner the same day (D37), says what 0.1 contains and leaves out — a staged-conformance statement with tested refusals, the in-image compiler at the bootstrap fixpoint, code modification with one writer and the editing browser with an inspector, the §34.4 baseline with M4 parity as its target, the class-side forms `local`, `dynamic` and `once`, packaging for macOS arm64 and a release gate —; slice M7.0 built its vocabulary (2026-10-23: version 0.1.0, `manytalk --version`, runtime layout 8, `Compiler compile:in:classified:`, the placeholder primitives); round 1 running: WS-C8.0 built (2026-10-23: the 42 direct subclasses of `Object` re-parented under the two roots, `SessionToken` and `WebSocketFrame` as values, row R-1-01's first leg); WS-D7.1 built (2026-10-23: the staged-conformance statement in docs/conformance.md and in the image as `StagedConformance current`, rows R-21.1-01..08 passing, `docs_check.py` in the gates, the release gate's frame); WS-H1.1 built (2026-10-24: `scripts/package.sh` with its smoke test, the image found next to the executable and through `$MANYTALK_IMAGE`, the quickstart block and the archive section); WS-B6.1 built (2026-10-24: the in-image compiler's front end, `Kernel-Compiler` with its scanner, parser, policy rules, models and header reader, every corpus method parsed in the image); WS-E8.1 built (2026-10-24: the browser saves, removes and exports methods, with change events across tabs and `serve --open`); WS-B7.1 built (2026-10-24: the class-side forms `local`, `dynamic` and `once` compiled to their facilities, the boot planner refusing a third root of `Object`, `Smalltalk packages`); WS-B6.2 built (2026-10-24: the in-image compiler's back end and `manytalk verify --fixpoint --package`, 0 differences over `Kernel-Objects`, `Kernel-Collections` and `System`); WS-C8.1 built (2026-10-24: `PackageManager`, the one writer of code modification, through which the browser saves and removes methods; `WriteOnce` and `SharedCache`); WS-A11.1 built (2026-10-24: the class-definition primitives — a class of any kind defined at run time, sealed and bound last, its forms' facilities in region 0 with the boot's generated method, row R-1-01 complete —, the footprint registration in O(log n), one-version snapshots of methods and subclasses, `objectId`, `ownerOf:`, the collection and tag-budget counters); round 2: WS-B6.3 built (2026-10-24: the bootstrap fixpoint over the whole corpus with `parallelCollect:`, 0 differences in about 20 s on 15 workers, the class-side forms desugared in the image, the browser's save compiled in the image); WS-E8.3 built (2026-10-26: the browser's inspector — an evaluation's object one click away, its kind, hashes, descriptor and fields read under the session's own authority, the numeric object ID only on request, its owner as a diagnostic); WS-D7.2 built (2026-10-27: the release gate complete — the browser checks, the baseline's presence and the clean-machine quickstart as its steps 4 to 6, rehearsed over 100 seeds —, a run-time exception class's schema validated before the class exists, F-34.3-187); WS-E8.4 built (2026-10-27: the collection counters and the leases' regions in the diagnostics, cancelling another tab's connection from the Processes view, a failed evaluation's logical stack and callbacks' unhandled errors in the Transcript, and `manytalk serve --sources-dir`, under which the browser's method saves rewrite the Tonel files); WS-C8.2 built (2026-10-27: classes of every kind defined at run time through `PackageManager`, a class header classified before it is saved — no change, ordinary, descriptor-changing or refused —, ordinary header changes in place, new versions with the old class retired and its values kept, class removal through `Smalltalk removeKey:`, `manytalk lint` checking class and package comments); WS-E8.2 built (2026-10-27: the browser defines and removes packages and classes, edits a class's header and comment — classified before it is saved, Create new version for a descriptor-changing header —, lists retired classes with their version, and under `--sources-dir` writes every class and package change to the Tonel files; the editing half complete, `--edit` whole) |
 
-Level 0 (ordered speculation, spec stages 7–8) is deferred past the first outcome. See
+ManyTalk 0.1 implements the reference language — stages 1 to 6 of the specification's sequence
+under both executors, Level 0 disabled (§21.1) —; it leaves out Level 0 (ordered speculation,
+stages 7–8), replay, public `become:`, unrestricted native integration, describers, persisted
+non-quiescent images, parcels, a debugger, platforms other than macOS on Apple Silicon and remote
+access, each refused before effect with a test: see the staged-conformance statement in
+[docs/conformance.md](docs/conformance.md#the-staged-conformance-statement-of-manytalk-01), of
+which the image carries its own copy, `StagedConformance current`. See
 [docs/roadmap.md](docs/roadmap.md) for scope and exit criteria of every milestone.
 
 ## What is different
@@ -63,9 +69,14 @@ target/release/manytalk test --parallel                         # the same suite
 target/release/manytalk serve                                   # serve the browser tools on 127.0.0.1 and print their URL; type stop to stop
 ```
 
-Open the printed URL (it carries the per-launch session token): the page opens on a view-only
-system browser (packages, classes, protocols, method sources of the live image), with the
-workspace and the transcript behind the next menu items.
+Open the printed URL (it carries the per-launch session token), or start the server with
+`target/release/manytalk serve --open` to have the default browser open it. The page opens on the
+system browser of the live image, which edits it too — save a method, define a package or a class,
+change a class's header (classified before it is saved; a descriptor-changing header becomes a new
+version of the class), export the Tonel text —, with the workspace, the transcript, the processes
+tool, the region and lease inspector and the object inspector behind the other menu items; the
+edits live in the running image unless `serve --sources-dir corpus/` writes them back to the Tonel
+files ([Getting started](docs/getting-started.md), section 7).
 `scripts/check.sh` runs the build, test, lint and documentation gates.
 
 ## The release archive
@@ -105,15 +116,22 @@ directory you do not trust.
 
 ## Documentation
 
-- [Getting started](docs/getting-started.md)
-- [Web tools](docs/web-tools.md) — the system browser, workspace, transcript, processes tool and region and lease inspector: URL and token flow, protocol ops, security headers, one task per connection
+- [Getting started](docs/getting-started.md) — from a checkout or the archive to the image, the
+  browser tools and editing in the browser, futures, structured concurrency and transactions
+- [Web tools](docs/web-tools.md) — the system browser and its editing half, the workspace,
+  transcript, processes tool, region and lease inspector and object inspector: URL and token flow,
+  protocol ops, security headers, one task per connection, writing the sources with `--sources-dir`
 - [Development guide](docs/development.md) — build, test, repository map, work streams
 - [Architecture](docs/architecture.md) — load-bearing layouts, kept consistent with the ADRs
 - [Architecture decision records](docs/adr/README.md)
 - [Roadmap](docs/roadmap.md)
-- [Conformance](docs/conformance.md) — how the specification is turned into tests
-- [Compatibility plan](docs/compatibility-plan.md) — classic behaviour the kernel deliberately lacks, and the deferred bridges
-- [Glossary](docs/glossary.md) — the specification's vocabulary
+- [Conformance](docs/conformance.md) — how the specification is turned into tests; the
+  staged-conformance statement of ManyTalk 0.1 and the release gate
+- [Programming-model examples](docs/programming-model/README.md) — the §33.6 examples, each an
+  executable class with its narrative
+- [Compatibility plan](docs/compatibility-plan.md) — classic behaviour the kernel deliberately
+  lacks, and the deferred bridges
+- [Glossary](docs/glossary.md) — the specification's vocabulary and ManyTalk's
 - [Contributing](CONTRIBUTING.md), [Security](SECURITY.md), [Changelog](CHANGELOG.md)
 
 ## License
