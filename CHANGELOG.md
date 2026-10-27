@@ -2264,7 +2264,8 @@ once 0.1.0 is cut at milestone M7.
   whatever would touch the parent's record or a grant; the reference executor and scripted
   schedules keep the owner as the one establisher, their traces unchanged. A member whose hand-in
   found the role taken waits up to 30 µs for its establishment before it parks — when a member may
-  establish its contribution and its pool has more than one worker —, and an establishment wakes
+  establish its contribution, its pool's workers fill half the window and its body was short —, and an
+  establishment wakes
   only a member that parked; a transactional operation's driver claims one
   position at a time; a family's slots are striped over up to 32 leaf locks, a member's mode
   decided from the frontier; the scope slab's, the chunk table's, the open labels' and the slots'
@@ -2272,9 +2273,9 @@ once 0.1.0 is cut at milestone M7.
   fifteen workers). E.4 (d)'s three bottlenecks: no clock read at an unscripted pass unless a
   trace is recorded, the verdict filter's cheap mix in place of SipHash, a member's first chunk
   of 32 words. A latent lost wake of WS-F4.2's pass of an unstarted frontier is fixed. G.5's 10 µs
-  bodies inside one transaction reach 6.01× the inline loop on 15 workers (1.93× on main
-  5f857e2; the owner's target of 8× not reached), the two ratified checks 10.27× outside a
-  transaction and 8.50× for 100 µs bodies inside one (9.94× and 7.89× on 5f857e2). `family_model`
+  bodies inside one transaction reach 6.02× the inline loop on 15 workers (1.90× on main
+  5f857e2; the owner's target of 8× not reached), the two ratified checks 10.39× outside a
+  transaction and 8.91× for 100 µs bodies inside one (10.42× and 7.84× on 5f857e2). `family_model`
   checks the acceptor's role and the owner's sleep (three new seeded defects, the scenario
   stale-success; 179 193 347 states at the full bound). ADR-021's "Implementation notes of slice
   A11.2" hold the tables.

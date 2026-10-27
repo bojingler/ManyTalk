@@ -4602,8 +4602,11 @@ a claimed frontier position that settled without starting behind a started membe
 (`unstarted_settled`).
 
 **A member's wait for its establishment** (D.1, J.3 as built). A member whose hand-in found the
-role taken — and whose contribution a member may establish, on a pool of more than one worker: the
-owner, which establishes the others, needs a worker — watches the frontier for at most 30 µs while
+role taken — and whose contribution a member may establish, on a pool of at least half the window's
+workers and more than one (the
+owner, which establishes the others, needs a worker), after a short body of at most 2 048
+interpreter steps (a long body's park and wake cost it little, and its wait would keep a worker
+from a ready position) — watches the frontier for at most 30 µs while
 it is at most 8 establishments away (`await_establishment`): established, it settles at once and
 nobody wakes it; the role left with a contribution at the frontier, it takes the role up; a doom,
 the distance or the time sends it to the awaiting step, which parks it on `#turn` with its slot
@@ -4644,13 +4647,13 @@ binary, command and conditions):
 
 1. **A head establishing itself** — built as the acceptor's role above: a member establishes the
    frontier's successes, its own and its successors', without waking the owner. G.5's 10 µs
-   bodies inside one transaction: 1.93× → 2.62× (1cd080b), and 6.01× with the fixes below.
+   bodies inside one transaction: 1.91× → 2.63× (1cd080b), and 6.02× with the fixes below.
 2. **A delta published as an immutable snapshot** — not built: G.5's bodies read and write nothing
    shared, so D stays empty and its lock is taken only by establishments, one at a time, and by the
    fold; even skipping the empty delta's lock moved nothing measurable (191–200 against 190–203
    ms).
-3. **A larger window** — measured, not adopted: on the slice's head 16 gives 5.95×, 32 4.77×,
-   64 5.01× (members waiting ahead of the frontier park beyond `await_establishment`'s
+3. **A larger window** — measured, not adopted: on the slice's head 16 gives 5.98×, 32 4.76×,
+   64 5.09× (members waiting ahead of the frontier park beyond `await_establishment`'s
    distance). The default stays 16 (`mt_interp::DEFAULT_SPECULATION_WINDOW`).
 4. **A family chunk for members' small allocations** — not built: the member's first chunk is 32
    words (ADR-021 E.4 d), and moving the member's relabel off the establishments' one-at-a-time path
