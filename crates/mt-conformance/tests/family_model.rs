@@ -84,18 +84,15 @@
 //! other transaction waits in place, where the record has it retry and wait.
 //!
 //! **A run of establishments** (slice WS-A11.4; ADR-020 D.4 as amended) is a sequence of this
-//! model's `MemberEstablish` steps, not a step of its own. The runtime's holder takes, validates
-//! and merges into D and R_est the frontier's complete successes one after another — each against
-//! D as its predecessors' merges left it, as here — and only then records them in the scope
-//! record, the chunk table and the driver table, moving the frontier one position at a time and
-//! setting the next running candidate's turn flag once at the end. Between a position's merge and
-//! its frontier move nobody but the holder reads D, R_est or the family's `rv`: no member runs as
-//! the head while the frontier's member has handed in, a candidate is promoted only at the
-//! frontier, and the owner reads them only holding the role; and the turn flags the
-//! establishments one by one would have set inside a run are none, since every position inside
-//! it has handed in. So every behaviour of a run is one of the model's sequences of
-//! `MemberEstablish` steps, whose merges no other step observes before their frontier moves; the
-//! frontier never moves by more than one position, and the owner's wakes are the model's
+//! model's `MemberEstablish` steps, not a step of its own. The runtime's holder establishes each
+//! of the frontier's complete successes with that position's own steps in their order — validated
+//! against D after its predecessors, merged into D and R_est, then published: its ledger state,
+//! its slot and the frontier past it, one position at a time —, and leaves to the run's end only
+//! what this model does not have: the relabels of heap labels, the driver request, the passes
+//! and the contributions' drops. The next running candidate's turn flag is set there too; the
+//! turn flags the establishments one by one would have set inside a run are none, since every
+//! position inside it has handed in. So the frontier never moves by more than one position, the
+//! turn flags are the ones `MemberSetTurn` sets, and the owner's wakes are the model's
 //! `ReleaseWaking` after the run's last establishment.
 //!
 //! # The properties
