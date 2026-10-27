@@ -926,6 +926,13 @@ impl Interpreter {
             minimal,
             report,
         });
+        // A contribution that only the owner may establish is not waited for unparked (slice
+        // WS-A11.2, `await_establishment`): the owner needs a worker to establish it.
+        let self_establishing = self.self_establishing();
+        let pool = self.operation(heap, scope).map(|op| op.view.pool);
+        let may_wait = self_establishing
+            && self.member_may_establish(&family, position, &contribution)
+            && pool.is_some_and(|pool| self.sched.pool_workers(pool) > 1);
         let refused = {
             let mut slot = family.slots.lock(position);
             match slot.as_deref_mut() {
@@ -946,12 +953,12 @@ impl Interpreter {
         // and no script, the member takes the acceptor's role itself — its own contribution and
         // the complete successes after it established without waking the owner, which keeps the
         // rest —; under the reference executor or a script the owner is woken, as D.1 had it.
-        if self.self_establishing() {
+        if self_establishing {
             if let Some(op) = self.operation(heap, scope) {
                 op.view.states.mark_complete(position);
             }
             if self.accept_as_member(heap, scope, &family, position)
-                || self.await_establishment(heap, scope, &family, position)
+                || (may_wait && self.await_establishment(heap, scope, &family, position))
             {
                 return self.step_child_settling(process, index);
             }
@@ -1298,10 +1305,13 @@ impl Interpreter {
     /// — a few establishments away, [`AWAIT_DISTANCE`] —, for at most [`AWAIT_SPIN`], it watches
     /// the frontier pass its position (established: it settles at once, and nobody wakes it, the
     /// slot holding no parked mark), a doom, and the role left with a contribution at the
-    /// frontier, which it takes up (`accept_as_member`). Answers whether its position was
-    /// established meanwhile. A park costs the member its park, its wake by the establishment —
-    /// on the one-at-a-time path of the establishments — and a step to settle; under a window
-    /// that keeps the workers busy the wait is short.
+    /// frontier, which it takes up (`accept_as_member`) — then it waits no more: its own
+    /// establishment, if that did not make it, waits for a member still running or for the owner.
+    /// Answers whether its position was established meanwhile. A park costs the member its park,
+    /// its wake by the establishment — on the one-at-a-time path of the establishments — and a
+    /// step to settle; under a window that keeps the workers busy the wait is short. Only a
+    /// contribution a member may establish waits so, and only on a pool of more than one worker
+    /// (`hand_in_outcome`): the owner, which establishes the others, needs a worker.
     fn await_establishment(
         &mut self,
         heap: &mut Heap,
@@ -1326,9 +1336,8 @@ impl Interpreter {
                     .slots
                     .lock(frontier)
                     .is_some_and(|slot| matches!(*slot, Slot::Complete(_)))
-                && self.accept_as_member(heap, scope, family, position)
             {
-                return true;
+                return self.accept_as_member(heap, scope, family, position);
             }
             for _ in 0..64 {
                 std::hint::spin_loop();
