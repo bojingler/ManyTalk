@@ -10,7 +10,9 @@ a verified CompiledMethod through compiledMethodAssemble (MethodModel privateAss
 category:, the Rust verifier re-verifying, B.2) with the source and the category, installed
 nowhere — Behavior >> addSelector:withMethod: installs (§28.3). warningsFor:in: answers
 BoundaryRules' warnings as `line:column: message` Strings over the image's declared boundary
-operations. doitModelFor:in:policy: compiles a doit as the Rust compile_doit does (a #DoIt method
+operations — since slice WS-K7 over the declarations of the selectors the method sends alone
+(BoundaryRules tableFromImageFor:), the table the browser's save shares. doitModelFor:in:policy:
+compiles a doit as the Rust compile_doit does (a #DoIt method
 answering its last statement), for the golden tests; doits themselves stay on the Rust path (D37,
 question 13).
 
@@ -99,10 +101,17 @@ MethodCompiler class >> compile: aString in: aBehavior [
 MethodCompiler class >> warningsFor: aString in: aBehavior [
 	"The boundary-capture warnings of the method aString compiled in the scope of aBehavior, as
 	Strings `line:column: message` (BoundaryRules over the image's declared operations); empty
-	when there are none or the source does not compile."
-	| policy nodeAndModel |
+	when there are none or the source does not compile. Since slice WS-K7 the declarations are read
+	for the selectors the method sends alone (BoundaryRules tableFromImageFor: of its
+	selectorsSentIn:) — the same warnings, the analysis asking its table for the method's own sends
+	only —, where tableFromImage read every method of the image: 0.13 s in a release build, minutes
+	under a debug build's collector stress. A source without a block literal draws no warning and is
+	not compiled. The browser's save answers these warnings (ToolSession >> methodWarningsFor:in:)."
+	| policy nodeAndModel node |
+	(aString isString and: [ (aString includes: $[) not ]) ifTrue: [ ^ #() ].
 	policy := ScopeAnalyser temporariesPolicyOf: aBehavior.
 	nodeAndModel := [ self nodeAndModelFor: aString in: aBehavior policy: policy ] on: CompileError do: [ :error | ^ #() ].
-	^ (BoundaryRules warningsOf: (nodeAndModel at: 1) model: (nodeAndModel at: 2) scope: (ScopeAnalyser for: aBehavior) table: BoundaryRules tableFromImage)
+	node := nodeAndModel at: 1.
+	^ (BoundaryRules warningsOf: node model: (nodeAndModel at: 2) scope: (ScopeAnalyser for: aBehavior) table: (BoundaryRules tableFromImageFor: (BoundaryRules selectorsSentIn: node)))
 		collect: [ :each | each textIn: aString ]
 ]

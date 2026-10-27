@@ -12,7 +12,8 @@ assembly refuses a model compiled for another class, an undeclared binding and c
 of record rejects; inside a transaction the compile is refused before effect
 (TransactionEffectError) while modelFor:in: — and Compiler modelFor:in:, its façade — has no
 effect and runs there; warningsFor:in: answers the boundary warnings over the image's declared
-operations."
+operations — since slice WS-K7 over the declarations of the selectors the method sends, which
+warn as the whole image's table does over a handful of probe sources."
 Class {
 	#name : #MethodCompilerTest,
 	#superclass : #TestCase,
@@ -200,4 +201,36 @@ MethodCompilerTest >> testWarningsForTheImagesBoundaryOperations [
 	self assert: (MethodCompiler warningsFor: 'projection | s | s := self. ^ [ 3 + 4 ] future' in: CodeGeneratorFixture) isEmpty.
 	self assert: (MethodCompiler warningsFor: 'projection ^ [ self yourself ] future' in: BoundaryWarning) isEmpty.
 	self assert: (MethodCompiler warningsFor: 'broken ^ ' in: CodeGeneratorFixture) isEmpty
+]
+
+{ #category : #tests }
+MethodCompilerTest >> testWarningsOverTheMethodsOwnSendsAreTheWholeImagesWarnings [
+	"Slice WS-K7: warningsFor:in: reads the boundary declarations of the selectors the method sends alone (BoundaryRules tableFromImageFor: of selectorsSentIn:) and warns exactly as the analysis over the whole image's table (tableFromImage) warns — slice WS-E8.2 compared the two over 174 probe sources, this test over a handful from an identity class: an independent operation (future) in the positions that set covered — a statement, a brace element, an assignment, a block, an initialised temporary, a cascade —, an independent one with a literal plan that leaves a var cell out (futureUnder:), a structured one without a plan (parallelCollect:), and a method sending none. For every selector the method sends, the restricted table declares what the whole table declares, and it declares nothing else."
+	| whole policy scope warned |
+	whole := BoundaryRules tableFromImage.
+	policy := ScopeAnalyser temporariesPolicyOf: CodeGeneratorFixture.
+	scope := ScopeAnalyser for: CodeGeneratorFixture.
+	warned := (#(
+		'probe ^ [ self yourself ] future'
+		'probe ^ { nil printString. [ self yourself ] future }'
+		'probe | x | x := [ self yourself ] future. ^ x'
+		'probe ^ [ :y | [ self yourself ] future ] value: 1'
+		'probe | z := ([ self yourself ] future) | ^ z'
+		'probe ^ [ self yourself ] yourself; future'
+		'probe | var n | n := 0. ^ [ n ] futureUnder: #()'
+		'probe ^ #(1 2) parallelCollect: [ :each | self yourself ]'
+		'probe ^ [ 3 + 4 ] value') collect: [ :source |
+			| pair sent restricted expected actual |
+			pair := MethodCompiler nodeAndModelFor: source in: CodeGeneratorFixture policy: policy.
+			sent := BoundaryRules selectorsSentIn: (pair at: 1).
+			restricted := BoundaryRules tableFromImageFor: sent.
+			sent do: [ :selector |
+				self assert: (whole at: selector ifAbsent: [ nil ]) equals: (restricted at: selector ifAbsent: [ nil ]) ].
+			restricted keysAndValuesDo: [ :selector :spec | self assert: (sent includes: selector) ].
+			expected := ((BoundaryRules warningsOf: (pair at: 1) model: (pair at: 2) scope: scope table: whole)
+				collect: [ :each | each textIn: source ]) asArray.
+			actual := (MethodCompiler warningsFor: source in: CodeGeneratorFixture) asArray.
+			self assert: expected equals: actual.
+			actual size ]) asArray.
+	self assert: #(1 1 1 1 1 1 1 1 0) equals: warned
 ]
