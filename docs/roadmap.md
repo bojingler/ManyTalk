@@ -1485,11 +1485,16 @@ section "The §34.4 baseline, pass 1". The benches of M5 and M6 rerun against th
 (the image's growth, M7.0's method-cache finding), a transactional read 2–3 ns dearer since M6, an
 exported failure 2–3 µs, the rest within noise and D.8's rule unchanged —; two new benches,
 `sched_costs` (a future's overhead 4.1 µs, `childCreate` 1.7 µs, an `under:` plan 14–265 µs to build
-in Smalltalk at every establishment) and `gc_costs` (0.35 ms of pause per MB live, nearly flat in the
-workers; live obligations and the roots that follow a peak small against it). The two ratified
+in Smalltalk at every establishment) and `gc_costs` (0.35 ms of pause per MB live, nearly flat in
+the workers; live obligations and the roots that follow a peak small against it). The two ratified
 checks hold (10.17× and 7.86×); the owner's target of 8× for 10 µs bodies inside one transaction
-stands at 1.79×, the gap A11.2 closes. HORIZON-ROADMAP Nothing decided: E.4's experiments and rules
-are slice P1.2's (round 2).
+stands at 1.79×, the gap A11.2 closes (WS-A11.2's notes carry the later numbers). The tag budget's
+horizon (E.4 h): a child spends a tag when it allocates and none is reissued before M8, so G.5's
+program with allocating callbacks exhausts a lineage in 1.9 hours on 15 workers, the stage-6 soak in
+282 hours, a browser session in decades. Pass 2, after WS-A11.1's merge and macOS 27.2, measured the
+rows that read its counters, `parks` with 10 000 members (80–101 µs a park, growing with the
+family), the checks and the `Plain` loop with 4ff745d's binary beside the merged tree's. Nothing
+decided: E.4's experiments and rules are slice P1.2's; P1.3 measures the release candidate.
 
 ### After the first outcome
 

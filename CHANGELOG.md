@@ -35,7 +35,18 @@ once 0.1.0 is cut at milestone M7.
     `under:` plan costs 14 µs and 28 µs per further name to build in Smalltalk at every
     establishment and a read-only borrow's plan 37 µs; a collection's pause 0.35 ms per MB live,
     nearly flat in the workers; 10 000 live obligations 0.04–2.6 ms of pause; the roots that follow
-    a peak at most 1.7 µs. HORIZON-CHANGELOG
+    a peak at most 1.7 µs; G.5's run collects once, its pause 4.3 % of the operation on 15
+    workers.
+  - **The tag budget's horizon** (E.4 h; D37, question 10), from WS-A11.1's `RuntimeDiagnostics
+    tagBudget`: a child spends a tag when it allocates and no tag is reissued before M8, so G.5's
+    program with each callback allocating one small object exhausts a lineage in 1.9 hours on 15
+    workers (15.6 on one); compute-only callbacks and futures spend none, the stage-6 soak 8 350 a
+    seed (282 hours of soaking), a browser session about 130 a minute (63 years).
+  - **Pass 2** (WS-A11.1 merged; macOS 27.2 after the owner's restart): the checks 10.52×, 7.93×
+    and 1.95× with WS-A11.1, 10.34×, 7.69× and 1.82× with 4ff745d's binary on the same machine;
+    the `Plain` loop 6.9 % faster over the larger corpus; `parks` with 10 000 members 80–101 µs a
+    park, its cost growing with the family. WS-A11.2's notes carry the later numbers of the 10 µs
+    bodies inside one transaction; P1.3 measures the release candidate.
 - Slice WS-B6.3 (2026-10-24), the bootstrap fixpoint over the whole corpus and the browser's save
   compiled in the image (ADR-021 B.1, B.4, B.5, F.1; D2): `Recompiler fixpointReport` recompiles
   every method of every class of the image in the image, package by package in load order, each

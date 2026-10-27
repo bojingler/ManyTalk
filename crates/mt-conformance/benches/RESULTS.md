@@ -794,28 +794,29 @@ R_est's size after deduplication is in the acceptor's table above: one entry per
 ## The §34.4 baseline, pass 1 (M7.0 base 4ff745d)
 
 ADR-021 E.1 to E.5, slice WS-P1.1 (K's first slice of WS-P1): every §34.4 category of E.1 measured
-once on the M7.0 base, before the release candidate's pass (P1.3, round 3) that `tools/baseline_check.py`
-will read. The four benches of M5 and M6 are rerun as the sections above have them and compared with
-their last recorded numbers (ADR-019 D.9 on 78b3f1b, 2026-10-21; ADR-020 Q on cf05b81, 2026-10-22);
-the two benches M7 adds, `sched_costs` and `gc_costs`, are measured for the first time; E.4 (h)'s
-horizon is the section's end. **Nothing here decides**: E.4's experiments and rules are slice
-P1.2's (round 2), their fixes A11.2's; §34.4 asks for a baseline, not targets (E.3), and the two
-ratified numbers and the owner's new target (D37, question 3) are reported as they stand.
+once on the M7.0 base, before the release candidate's pass (P1.3, round 3) that
+`tools/baseline_check.py` will read. The four benches of M5 and M6 are rerun as the sections above
+have them and compared with their last recorded numbers (ADR-019 D.9 on 78b3f1b, 2026-10-21; ADR-020
+Q on cf05b81, 2026-10-22); the two benches M7 adds, `sched_costs` and `gc_costs`, are measured for
+the first time; E.4 (h)'s horizon is the section's end. **Nothing here decides**: E.4's experiments
+and rules are slice P1.2's (round 2), their fixes A11.2's; §34.4 asks for a baseline, not targets
+(E.3), and the two ratified numbers and the owner's new target (D37, question 3) are reported as
+they stand.
 
 **The tree.** The slice's branch, whose runtime and corpus are main 4ff745d's — round 1 merged but
 WS-A11.1 (M7.0, C8.0, D7.1, H1.1, B6.1, E8.1 with the frame decoder's fix, B7.1, B6.2, C8.1) —: the
 slice changes benches and documents only, so `target/release/manytalk` built from it is 4ff745d's
-binary, and every bench builds its image from `corpus/` beside the binary (`tx-costs-kernel.mtimage`,
-`family-costs-kernel.mtimage`, `sched-costs-kernel.mtimage`, `gc-costs-kernel.mtimage`: the same
-corpus, so the same image). `tx_costs`' other builds are those of "Commands": the feature
-`fault-injection` in a target directory of its own, and e4b4bfb's release build with its image. The
-rows that read WS-A11.1's counters (`RuntimeDiagnostics collections`, `tagBudget`) and `parks`, whose
-registration A11.1 fixes, are measured after main moved — pass 2, on the branch merged with main
-449d84c (WS-A11.1, as 299dfb1; with 1919179's test-only fix as e319680), whose runtime and corpus
-are 449d84c's (B6.3 and A11.1 added: 541 classes, 5 953 methods) —, after the owner's machine
-restarted on macOS 27.2: each of those tables names its tree, and the rows pass 1 measured too were
-taken there with 4ff745d's binary and image beside the merged ones (the target's checks, the `Plain`
-loop), so that the system's move and the code's are told apart.
+binary, and every bench builds its image from `corpus/` beside the binary
+(`tx-costs-kernel.mtimage`, `family-costs-kernel.mtimage`, `sched-costs-kernel.mtimage`,
+`gc-costs-kernel.mtimage`: the same corpus, so the same image). `tx_costs`' other builds are those
+of "Commands": the feature `fault-injection` in a target directory of its own, and e4b4bfb's release
+build with its image. The rows that read WS-A11.1's counters (`RuntimeDiagnostics collections`,
+`tagBudget`) and `parks`, whose registration A11.1 fixes, are measured after main moved — pass 2, on
+the branch merged with main 449d84c (WS-A11.1, as 299dfb1; with 1919179's test-only fix as e319680),
+whose runtime and corpus are 449d84c's (B6.3 and A11.1 added: 541 classes, 5 953 methods) —, after
+the owner's machine restarted on macOS 27.2: each of those tables names its tree, and the rows pass
+1 measured too were taken there with 4ff745d's binary and image beside the merged ones (the target's
+checks, the `Plain` loop), so that the system's move and the code's are told apart.
 
 **Method** (E.2; the sections above): a quiet machine before every section — total CPU (user + sys)
 of the second sample of `top -l 2 -n 0 -s 2` below 5 % —, read by the bench before and after each
@@ -834,7 +835,11 @@ and their range reported.
 **Machine and runs.** The M4 Max above, macOS 27 (Darwin 27.0.0), rustc 1.99.1, the `bench`
 profile; 2026-10-24 from 18:16 to 21:18 on the M7.0 base (the commits c61b78f, 07033a2 and 861a476
 of this branch, the benches' own changes between them; the runtime and corpus 4ff745d's
-throughout), and from AFTER-A11-TIMES after main moved. The owner's monitors (`macmon`,
+throughout); after main moved, pass 2 on macOS 27.2 (Darwin 27.2.0, after the owner's restart) with
+the binaries built on 299dfb1 (WS-A11.1 merged; 2026-10-26 22:39) and 4ff745d's rebuilt beside
+them: 2026-10-26 23:14–23:35 and 2026-10-27 13:22–14:33, three holds of the lock (13:12–13:55,
+14:06–14:19, 14:30–14:33), each taken first and then held for a quiet reading, at most 60
+minutes, ten minutes apart. The owner's monitors (`macmon`,
 `powermetrics`, iStat Menus) and macOS's daemons ran throughout. Each group's quiet reading (taken
 after the lock was held) and the bench's own readings before and after each section; **bold** marks
 5 % or more:
@@ -873,7 +878,27 @@ after the lock was held) and the bench's own readings before and after each sect
 | 21:12 | `tm_costs --runs 5 --only ordinary,transactional` over eight sizes, again | 4.6 | 8 of 16 sections quiet | agreement |
 | 21:17 | `sched_costs --runs 5 --only contexts --image …`, the plans alone included | 4.2 | 3.8 / 4.0 | `contexts` |
 | 22:02 | `gc_costs --runs 5 --only heap`, on 1c7dbcf (B6.3 merged) | 4.8 | 3.2 / 3.7 | `heap` |
-AFTER-A11-ROWS
+| 23:14 (10-26) | pass 2: `sched_costs --runs 5 --only horizon` on e319680 | 4.9 | 4.5 / 3.5 | the horizon's G.5 and futures rows, the soak's tags |
+| 13:22 (10-27) | `gc_costs --runs 5` | 4.4 | `heap` 4.2 / **5.9**, `roots` **8.4** / **7.0**, `rate` 4.9 / **5.8**, `serial` **5.5** / 3.3 | — |
+| 13:25 | `gc_costs --runs 5 --only heap,rate,roots,serial --image …` | 4.1 | `heap` 3.4 / **5.9**, `roots` **5.0** / 3.8, `rate` **9.0** / **8.4**, `serial` 4.9 / 3.2 | `serial` |
+| 13:29 | `gc_costs --runs 5 --only heap,rate,roots --image …` | 3.5 | `heap` 3.1 / **19.6**, `roots` **25.2** / **9.8**, `rate` **9.1** / 3.6 | agreement |
+| 13:32 | `family_costs --runs 3 --only scaling --workers 15` | 4.1 | **5.2** / **10.5** | — |
+| 13:33 | the same, `--image …` | 4.1 | 3.8 / 3.1 | the checks, WS-A11.1 merged |
+| 13:35 | the same with 4ff745d's binary and image | 2.7 | **6.2** / **6.4** | — |
+| 13:36 | the same, again | 4.5 | 4.8 / 3.9 | the checks, 4ff745d |
+| 13:38 | `tx_costs --only plain`, the merged tree against 4ff745d's | 4.7 | **7.6** / **5.2** | — |
+| 13:39 | the same, again | 4.9 | 2.9 / 3.4 | the `Plain` cross-check |
+| 13:40 | `family_costs --runs 5 --only parks` | 4.6 | 4.0 / 4.1 | `parks` |
+| 13:42 | the soak's wall time (`manytalk test --parallel --seeds 1..100`, the gate's filters) | 4.3 | — / **5.6** | agreement |
+| 13:45 | the browser session (ten minutes of `tools/browser_check.py`'s legs) | 4.8 | — / **20.2** (Chrome's exit) | the browser's rate |
+| 14:06 | `gc_costs --runs 5 --only heap --image …` | 4.3 | **7.2** / **5.9** | — |
+| 14:09 | the same | 4.8 | **5.5** / **22.8** | — |
+| 14:12 | the same | 3.0 | 2.6 / 3.9 | `heap`'s counters |
+| 14:14 | `gc_costs --runs 5 --only roots` | 4.1 | 3.8 / **15.1** | — |
+| 14:15 | `gc_costs --runs 5 --only rate --image …` | 4.5 | **5.8** / 4.8 | — |
+| 14:16 | the soak's wall time, again | 4.4 | — / 4.8 | the soak's rate |
+| 14:30 | `gc_costs --runs 5 --only roots`, three times (hold 3) | 4.5, 3.8, 5.0 | **5.4** / **5.0**, 4.8 / **7.9**, **5.4** / **14.6** | agreement with pass 1's table, which stands |
+| 14:32 | `gc_costs --runs 5 --only rate --image …` | 2.8 | 2.9 / 2.5 | the pauses' share of `rate` |
 
 ### The categories at a glance
 
@@ -890,9 +915,9 @@ the comparisons.
 | conflict recovery | `tx_costs`' retry, `commit_clock`, `family_costs` | a retry 0.12 µs + 3.1 ns per undo entry; 0.357 aborts and extensions per commit on 1 024 locations at 15 workers; a re-execution 13.6 µs | unchanged (78b3f1b, WS-F4.3) |
 | fallback progress | — | not applicable: Level 0 disabled (A.2) | — |
 | result and failure publication | `tx_costs`' failures; `sched_costs --only publication` | a failure across a transaction's boundary 15.7 µs; a future's result 2.35 µs a round trip, its typed failure 7.95 µs more, a transfer claim 15 µs more | 13.6 µs (78b3f1b); new |
-| garbage collection | `gc_costs` | 0.35 ms of pause per MB live (1 GB: 352 ms), +2–3 % from 1 to 15 workers; 10 000 live obligations 0.04–2.6 ms; peak-following roots ≤ 1.7 µs; collections per MB allocated 0.023–0.064; SERIAL-GLANCE | new |
+| garbage collection | `gc_costs` | 0.35 ms of pause per MB live (1 GB: 352 ms), +2–3 % from 1 to 15 workers; 10 000 live obligations 0.04–2.6 ms; peak-following roots ≤ 1.7 µs; collections per MB allocated 0.023–0.064; G.5's run collects once, its pause 4.3 % of the 10 µs operation on 15 workers (9.4 % for 1 µs bodies) | new |
 
-### Explicit scheduling overhead (ADR-011's futures demo, ADR-018 G.5's program; `sched_costs`, `family_costs`)
+### Explicit scheduling overhead (ADR-011's futures demo, G.5: `sched_costs`, `family_costs`)
 
 **ADR-011's futures demo** (`sched_costs --runs 5 --only futures-demo`, the repeat at 19:46 over the
 image the first run built, CPU 4.4 / 3.3; the first run, 18:44, was marked at its opening reading,
@@ -925,7 +950,8 @@ figures, a few ms over 10 000 and 1 000 futures, are within their clocks' noise)
 from one producer peak near 2.4× on 4 workers: one producer creates a future every 4 µs.
 
 **ADR-018 G.5's program outside a transaction**, M4's rows of `family_costs --runs 3 --only scaling`
-(18:38, CPU 4.2 / 4.2; medians of 3, the three operations alternating), against WS-F4.3's set (cf05b81):
+(18:38, CPU 4.2 / 4.2; medians of 3, the three operations alternating), against WS-F4.3's set
+(cf05b81):
 
 | body (K) | workers | elapsed, ms | speed-up | WS-F4.3 | µs per invocation on one worker |
 |---|---:|---:|---:|---:|---:|
@@ -1026,7 +1052,7 @@ The barrier's per-access cost on owned storage is in `tm_costs`' heap accessor r
 relaxed, 3.75 SeqCst, unchanged). The miss rate of the barrier's caches (E.4 a) needs the
 `barrier-stats` counters, P1.2's.
 
-### Transaction tracking: rollback coverage and conflict detection (ADR-019 D.9: `tx_costs`, `tm_costs`, rerun)
+### Transaction tracking: rollback and conflict detection (ADR-019 D.9: `tx_costs`, `tm_costs`)
 
 **Rollback coverage** (`tx_costs`' `rollback`; 18:19, CPU 3.8 / 4.0, and over eight environment
 sizes, 19:04–19:22, six of eight quiet): ns added per operation inside `Transaction atomic:`, less
@@ -1043,10 +1069,10 @@ Within the loops' noise of a few ns: 1 to 5 ns above 78b3f1b, of the order of th
 cost ADR-020's round 1 found on these loops (2–3 %, 7–10 ns, after WS-A10.2's merge); E.4 c's builds
 measure it again (P1.2's).
 
-**Conflict detection at the image level** (`tx_costs`' `detection`): the first run (18:20) was marked
-(8.9 % after) and put the `SharedStorage` read at **91 ns** added (645 ms inside against 461 outside)
-— the environment trap WS-F4.2 found on this very row —; over eight environment sizes, every section
-quiet (19:04–19:22):
+**Conflict detection at the image level** (`tx_costs`' `detection`): the first run (18:20) was
+marked (8.9 % after) and put the `SharedStorage` read at **91 ns** added (645 ms inside against 461
+outside) — the environment trap WS-F4.2 found on this very row —; over eight environment sizes,
+every section quiet (19:04–19:22):
 
 | operation (the loop's own cost outside, ns) | added inside, median (range), ns | 78b3f1b, median (range) |
 |---|---:|---:|
@@ -1106,9 +1132,9 @@ were marked at their opening reading, 8.5 and 6.0 %; from the second repeat, 19:
 Unchanged (an ordinary read, no attempt). **The false-sharing probe** (`false-sharing`, 18:17, CPU
 3.5 / 3.5; `fixtures` 4.1 / 4.0), unchanged too: neighbouring `var` bindings 7.3, 55.3, 47.9, 108.5
 and 154.0 ns per write at 1, 2, 4, 8 and 15 writers (7.6, 55.1, 47.5, 106.3, 158.5), on lines of
-their own 6.7 to 12.8 (6.7 to 12.2); one class's neighbouring class-side slots 7.1 to 1 546.3 (7.2 to
-1 536.7), separate objects 7.0 to 13.1 (7.2 to 12.9); the kernel image's fixtures 7.8 → 50.4 ns for
-three writers of `TransactionRegionZeroBindings` (7.5 → 69.1) and 7.9 → 121.7 for
+their own 6.7 to 12.8 (6.7 to 12.2); one class's neighbouring class-side slots 7.1 to 1 546.3 (7.2
+to 1 536.7), separate objects 7.0 to 13.1 (7.2 to 12.9); the kernel image's fixtures 7.8 → 50.4 ns
+for three writers of `TransactionRegionZeroBindings` (7.5 → 69.1) and 7.9 → 121.7 for
 `TransactionRegionZeroClassSide`'s slots (7.8 → 129.9).
 
 ### Speculative bookkeeping (ADR-020 Q.1: `family_costs`, rerun)
@@ -1145,7 +1171,24 @@ Nothing moved beyond its noise: the establishment's rows within 5 % but 16 undo 
 per entry holding from 16 to 256 now). The witness's and recovery's rows: below, "Conflict recovery"
 and the witness's line.
 
-### Conflict recovery (ADR-019 B.6, D.8; ADR-020 E: `tx_costs`' retry, `commit_clock`, `family_costs`)
+**Candidates parked at a preceding position's grant, 10 000 members** (`family_costs --runs 5 --only
+parks`; pass 2, 2026-10-27 13:40 on e319680, CPU 4.0 / 4.1; pass 1's run was marked, and WS-A11.1's
+registration fix brings the 10 000 members' setup back, where WS-F4.3 measured 2 000): ms for the
+four operations, the last column (the predecessor's, window 16 − window 0) − (the successor's,
+window 16 − window 0) per member, WS-F4.3's 2 000 members (cf05b81) in parentheses:
+
+| workers | predecessor's slot, window 0 | window 16 | successor's slot, window 0 | window 16 | the parks, µs per member |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 642 (44) | 1 419 (74) | 1 177 (67) | 1 155 (67) | 79.9 (15) |
+| 15 | 715 (58) | 1 410 (80) | 1 281 (79) | 970 (65) | 100.6 (18) |
+
+A member that parks costs 80 µs on one worker and 101 on 15 — five to six times the 15 to 18 µs of
+2 000 members —, and the denials grew with the family too: a read of the predecessor's returned slot
+64 µs a member under window 0 (22 at 2 000), of the successor's live grant 118 (34). A park's and a
+denial's cost grow with the family's size, not per member alone — what grows (the registrations,
+the grants, the waiting candidates) is not located by this pass (P1.2's, E.4).
+
+### Conflict recovery (ADR-019 B.6, D.8; ADR-020 E: `tx_costs`, `commit_clock`, `family_costs`)
 
 **An internal retry** (`tx_costs`' `retry`, 18:19, CPU 3.2 / 3.2), µs, 78b3f1b's in parentheses:
 rollback 0.12 (0.12) with 1 undo entry, 0.46 (0.42) with 101, 3.21 (3.21) with 1 001, 30.83
@@ -1184,18 +1227,18 @@ whose read costs twice a stripe's, the same 20 ns are 3.5 %.
 with no redo entries, 20.5 (20.2) with 16 and 113.6 (108.6) with 256; a doom costs the work it
 discards and nothing measurable beyond it (−1, −9 and 8 ms with no redo entries, 6, −14 and −2 ms
 with 64, within the runs' spread as before). Under full conflict, 50 000 bodies of 10 µs each
-incrementing one counter, window 0 / window 16 take 684 / 1 335 ms on one worker (659 / 1 301), 887 /
-996 on 4 (872 / 982) and 968 / 1 132 on 15 (959 / 1 142), the inline loop 515 ms (520): unchanged.
+incrementing one counter, window 0 / window 16 take 684 / 1 335 ms on one worker (659 / 1 301), 887
+/ 996 on 4 (872 / 982) and 968 / 1 132 on 15 (959 / 1 142), the inline loop 515 ms (520): unchanged.
 The witness (`witness`, 19:24, CPU 3.4 / 3.5): a verdict entry recorded 15.6 ns (15.6), dropped as a
-duplicate 13.8 (16.0), a datum 3.4 (3.3), dropped 2.5 (2.5), D.2's items 3 and 2 per entry 0.55 and 3.5
-(0.5, 3.5).
+duplicate 13.8 (16.0), a datum 3.4 (3.3), dropped 2.5 (2.5), D.2's items 3 and 2 per entry 0.55 and
+3.5 (0.5, 3.5).
 
 ### Fallback progress
 
 Not applicable: Level 0 is disabled in 0.1 (ADR-021 A.2), and the staged-conformance statement says
 so (`docs/conformance.md`); nothing to measure.
 
-### Result and failure publication (ADR-019 L.3–L.7: `tx_costs`' failures, rerun; independent children: `sched_costs`)
+### Result and failure publication (ADR-019 L.3–L.7: `tx_costs`' failures; children: `sched_costs`)
 
 **A failure across a transaction's boundary** (`tx_costs`' `failures`): the first run (18:21) was
 marked (14.5 % before); the table is the repeat's (21:05, CPU 4.3 / 3.4), µs per failure, 20 000
@@ -1247,7 +1290,15 @@ agree within 1 %): a graph of small objects held by the invoking process — pag
 16 slots (144 bytes) — built, one collection forced to settle it, then R collections forced and
 timed by the doit's clock; the workers other than the invoker's idle, their roots lent; medians of
 5, the worker counts alternating. The live heap is the graph and the image's own (about 10 MB, the
-`roots` section's base). HEAP-COUNTERS
+`roots` section's base). Pass 2 read WS-A11.1's counters (`RuntimeDiagnostics collections`; the
+same section on e319680, 2026-10-27 14:12, CPU 2.6 / 3.9; its five other runs that day, each
+marked at one bracket, all within 1 % of it): the runtime's own pause per
+collection equals the doit's wall time within 0.1 ms — the stop and the restart cost nothing
+measurable beside the copy —; the live heap after a collection is the graph, its pages (8 bytes an
+object) and the image's 10.5 MB — 20.5, 116.0 and 1 066.5 MB —, so 0.31 to 0.34 ms of pause per MB
+live; and a collection visits 2 319 roots on one worker, 2 421 on 4 and 2 795 on 15, 34 more per
+worker (each worker's lent roots). Its times: 6.35 / 6.50 / 6.60 ms for 10 MB, 38.1 / 38.9 / 39.2
+for 100 MB, 352.6 / 360.4 / 363.6 for 1 GB on 1 / 4 / 15 workers, within 1 % of the table's.
 
 | graph | objects | 1 worker, ms | 4 workers, ms | 15 workers, ms | ms per MB live (1 worker) |
 |---:|---:|---:|---:|---:|---:|
@@ -1262,10 +1313,14 @@ and the lent roots of idle workers.
 
 **Pauses against the root set** (`gc_costs --only roots`, 19:37, CPU 3.4 / 3.2): in-process, the
 kernel image booted under the reference executor, each kind in a fresh session grown to a burst's
-peak — 10 000 records (4 000 actors: the in-process ledger's actor table holds 4 096) — and released;
-each shared root source traced alone with a counting visitor (median of 5, outside a collection),
-and the collection's pause (`Heap::stats`, the copy with the world stopped; the mean of 5 forced
-collections).
+peak — 10 000 records (4 000 actors: the in-process ledger's actor table holds 4 096) — and
+released; each shared root source traced alone with a counting visitor (median of 5, outside a
+collection), and the collection's pause (`Heap::stats`, the copy with the world stopped; the mean of
+5 forced collections). Pass 2 ran the section seven times over three holds (2026-10-27 on e319680):
+every run was marked, its closing reading 5.0 to 15.1 % — the in-process sessions' own end, the
+section lasting 2 to 12 s —, and its numbers agree with the table's within a few % (the children's
+peak pause 4.91 ms, the leases' 5.62, the released rows 2.88 to 3.06 ms): this table, unmarked,
+stands.
 
 | kind (records at the peak) | state | roots: authority / world / scheduler / ledger | µs per trace: authority / world / scheduler / ledger | pause, ms | live, MB |
 |---|---|---|---|---:|---:|
@@ -1291,13 +1346,13 @@ an endpoint three roots, 0.08 ms per 10⁴; an actor six, 0.02 ms; a region one 
 ms per 10⁴ with what it holds; the traces themselves are small — the scheduler's walk 42 ns per
 parked process (2.2 ns per root), the ledger's 4–5 ns per record —, so 10 000 live obligations cost
 0.04 to 2.6 ms of pause, what 0.1 to 7 MB of live heap costs. **The roots that follow a peak**
-(ADR-011's note) are measured apart in the released rows: after 4 000 actors the ledger's trace (the actor table's walk to its high-water mark)
-takes 1.2 µs against 0.1–0.2 at the base, after 10 000 regions the authority tables' (the `regions`
-map's buckets) 0.6 µs against 0.0, after 10 000 children the scheduler's 0.4 against 0.2 µs, after
-10 000 grants 0.4 against 0.1 — microseconds against pauses of 3 ms, below 0.05 % each and below
-the pause's own spread (the released rows' pauses, 2.96 to 3.24 ms). The ledger's slabs, live
-bitmaps since A15–A16, follow their live records: 0.2 µs after every burst. E.4 (g)'s rule weighs
-them (P1.2).
+(ADR-011's note) are measured apart in the released rows: after 4 000 actors the ledger's trace (the
+actor table's walk to its high-water mark) takes 1.2 µs against 0.1–0.2 at the base, after 10 000
+regions the authority tables' (the `regions` map's buckets) 0.6 µs against 0.0, after 10 000
+children the scheduler's 0.4 against 0.2 µs, after 10 000 grants 0.4 against 0.1 — microseconds
+against pauses of 3 ms, below 0.05 % each and below the pause's own spread (the released rows'
+pauses, 2.96 to 3.24 ms). The ledger's slabs, live bitmaps since A15–A16, follow their live records:
+0.2 µs after every burst. E.4 (g)'s rule weighs them (P1.2).
 
 **Collections against the allocation rate** (`gc_costs --only rate`, 19:39, CPU 3.1 / 4.4): G.5's
 10 µs bodies, K = 100 000, each allocating 16 Arrays of 16 slots (2 304 bytes; 220 MB per
@@ -1322,7 +1377,31 @@ worker, 18 to 28 at 400 MB/s to 1.2 GB/s on 15 — at one collection per 16 to 4
 threshold grows with the workers, up to the initial size per worker (`Heap::collect`'s rule,
 ADR-011 A.2), so 8 and 15 workers collect less often per MB. The allocating futures stop scaling
 past 4 workers (3.2× on 4, 3.3× on 15: one producer, as the futures demo's 10 µs bodies), the
-callbacks reach 8.8× on 15.
+callbacks reach 8.8× on 15. Pass 2 reads the pauses' share with WS-A11.1's counters
+(`gc_costs --only rate` on e319680, 2026-10-27 14:32, CPU 2.9 / 2.5; the same collections, the
+times 1 to 5 % above the table's): the pauses are 1.9 % of the allocating callbacks' operation on
+one worker, 3.6 % on 2, 6.9 % on 4 and 8 and **10.3 %** on 15, and 1.6 to 5.9 % of the futures'.
+A collection stops every worker, so its share grows with the speed-up the workers give.
+
+**The pauses' share of G.5's run** (`gc_costs --only serial`, pass 2: 2026-10-27 13:28 on e319680,
+CPU 4.9 / 3.2; the first run, 13:25, marked at its opening reading, 5.5 %, agrees within half a
+point): G.5's program verbatim — compute-only callbacks, K = 100 000 (200 000 for the 1 µs bodies,
+10 000 for the 100 µs) —, its operation bracketed by `RuntimeDiagnostics collections`; medians of
+3, the rows alternating.
+
+| body | workers | inline, ms | elapsed, ms | speed-up | collections | pauses, ms | serial fraction of the operation | live after, MB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 10 µs | 1 | 1 080 | 1 166 | 0.93× | 1 | 3.85 | 0.33 % | 11.5 |
+| 10 µs | 4 | 1 091 | 306 | 3.57× | 1 | 3.89 | 1.27 % | 11.5 |
+| 10 µs | 15 | 1 111 | 105 | 10.58× | 1 | 4.51 | **4.29 %** | 11.5 |
+| 1 µs | 15 | 289 | 59 | 4.90× | 1 | 5.56 | 9.42 % | 13.1 |
+| 100 µs | 15 | 1 086 | 88 | 12.34× | 0 | 0 | 0 | — |
+
+G.5's operation collects once — a pause of 3.9 to 5.6 ms over an 11.5 MB live heap —, so the pause
+is a serial fraction that grows with the speed-up: 0.3 % of the operation on one worker, 1.3 % on 4,
+4.3 % on 15 (9.4 % for the 1 µs bodies, whose operation is shorter); without it the 10 µs bodies
+would reach 11.1× on 15 workers instead of 10.6×. The 100 µs bodies' 10 000 callbacks do not
+collect.
 
 ### The tag budget's horizon (E.4 h; D37, question 10)
 
@@ -1354,17 +1433,53 @@ its region retiring as the callback settles. At G.5's pace on 15 workers that is
 second: **a lineage running allocating callbacks without a pause exhausts its tags in 1.9 hours**,
 15.6 hours on one worker.
 
-⟦SOAK-AND-BROWSER⟧
+**The stage-6 soak** (ADR-021's notes of slice P1.1, departure 8): its selection — the 37 filters
+of `scripts/stage6-gate.sh`, 108 test classes, 884 tests — composed in the same run (`manytalk run
+--workers 15`, a run per class, every test a `Task` of its own, three passes): **8 350 tags issued
+per pass**, that is per seed, 6 382 of them retired by the class's last reading. The composition's
+own time is not the soak's — it neither clears the checkpoint trace between tests nor times them
+out, as `manytalk test` does, so `TaskSchedulingTest`'s second pass waits on a checkpoint its first
+arrived at (stopped, its 9 tests not counted) —, so the rate's denominator is the soak's own wall
+time (2026-10-27 14:16, CPU 4.4 / 4.8; the first run, 13:42, took 198.5 s and read 5.6 % after its
+own exit): `manytalk test --parallel --seeds 1..100` with the gate's filters, 893 tests (849
+passing, 44 skipped), 197.3 s, **1.97 s a seed**: 4 230 tags a second, **a horizon of 282 hours**
+(twelve days) of soaking without a pause.
+One `manytalk test` run is one lineage: the gate's 1 000 seeds spend 8.4 million tags, 0.19 % of
+the budget.
+
+**A browser session** (2026-10-27 13:45, CPU 4.8 before; `browser_session.sh 10`): a throw-away
+`manytalk serve` on port 8799 over a fresh image, ten minutes of `tools/browser_check.py`'s legs in
+a loop — the default leg, `--two-tabs`, `--regions`, `--attempts` and `--edit`, twelve of each,
+every one exiting 0; headless Chrome on DevTools port 9345 —, `RuntimeDiagnostics tagBudget` read
+through the WebSocket protocol before and after, the server stopped by its pid: 1 312 tags issued
+in 606 s (1 233 retired), **2.2 a second**, a horizon of 551 000 hours — 63 years.
+
+**The horizon.** A lineage's tags go where children allocate: G.5's program with allocating
+callbacks exhausts them in 1.9 hours on 15 workers and 15.6 on one, the soak in 282 hours, a browser
+session in decades; compute-only callbacks and futures spend none. The known limits' sentence (D7's
+statement, H1's CHANGELOG): *an image lineage issues at most 2³² − 3 region tags and reissues none
+before M8 (D37, question 10); every child process that allocates spends one, so parallel callbacks
+that each allocate exhaust a lineage in about two hours on 15 workers (sixteen on one), while
+compute-only callbacks and futures spend none, the stage-6 soak about 8 400 a seed (twelve days of
+soaking) and a browser session about 130 a minute (decades).*
 
 ### The two ratified numbers and the owner's target (E.3; D37, question 3)
 
-From `family_costs --runs 3 --only scaling` (18:38, CPU 4.2 / 4.2), medians of 3:
+From `family_costs --runs 3 --only scaling` (18:38, CPU 4.2 / 4.2), medians of 3; in pass 2 the
+same rows on 15 workers (`--workers 15`, 2026-10-27 on macOS 27.2) with 4ff745d's binary and image
+(13:36, CPU 4.8 / 3.9) and with the branch's merged with WS-A11.1 (e319680; 13:33, CPU 3.8 / 3.1):
 
-| check | measured | criterion | WS-F4.3 (cf05b81) |
-|---|---:|---:|---:|
-| G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5) | **10.17×** | at least 8× | 10.23× |
-| G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2) | **7.86×** | at least 7× | 7.95× |
-| **the owner's target**: G.5's 10 µs bodies inside one transaction on 15 workers, M4 parity | **1.79×** (window 16; 0.54× under window 0) | at least 8× | 1.78× |
+| check | measured | criterion | WS-F4.3 (cf05b81) | pass 2: 4ff745d | pass 2: WS-A11.1 merged |
+|---|---:|---:|---:|---:|---:|
+| G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5) | **10.17×** | at least 8× | 10.23× | 10.34× | 10.52× |
+| G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2) | **7.86×** | at least 7× | 7.95× | 7.69× | 7.93× |
+| **the owner's target**: G.5's 10 µs bodies inside one transaction on 15 workers, M4 parity | **1.79×** (window 16; 0.54× under window 0) | at least 8× | 1.78× | 1.82× (0.54×) | 1.95× (0.57×) |
+
+Pass 2 tells the system's move from the code's: 4ff745d's binary on macOS 27.2 gives what it gave
+on 27.0 within 2 %; the tree with WS-A11.1 gives 10.52×, 7.93× and 1.95×, its operations within −1
+to +4 % of 4ff745d's (the target's 569 ms against 574) while the inline loops they are divided by
+run 5 to 7 % slower (1 094–1 107 ms against 1 023–1 044) — the placement WS-A11.1's notes report for
+`family_costs`' inline loop —: the speed-ups' rise is the denominator's, not the family's.
 
 Both regression checks hold. **The gap A11.2 closes**: the target asks for 128 ms or less where the
 operation takes 573 — 4.5 times faster on 15 workers, 1.79× to 8× —, and the family's speed-up
@@ -1376,7 +1491,9 @@ as an immutable snapshot, a family chunk for the members' small allocations, a l
 the three local bottlenecks — the pass trace's clock read at every unscripted checkpoint in
 parallel mode (`Scheduler::pass_unscripted`), the verdict filter's SipHash (`WitnessLog::way`), the
 member's first chunk of 128 words (102 unused per member, measured again above). This pass changes
-nothing of them (E.4, P1.2's experiments, A11.2's fixes).
+nothing of them (E.4, P1.2's experiments, A11.2's fixes). WS-A11.2, merged after this pass, has the
+family's members establish their own successes and raised the target's row to 6.02× on 15 workers:
+its notes carry the later numbers, and P1.3 measures the release candidate.
 
 ### What moved beyond noise, and what this pass did
 
@@ -1388,12 +1505,17 @@ none was decided on (E.4's rules are P1.2's).
    this binary as both builds, its own image against one built from C8.0's corpus, 270a85f: 442
    classes and 4 294 methods against 538 and 5 830; 20:49, CPU 3.4 / 4.6, seven runs of each
    alternating) puts **the same binary 8.4 % faster over the smaller image** — 3 504 against 3 798
-   ms, within 1 % of e4b4bfb's 3 480 —: the move is the image's, not the code's, M7.0's finding grown
-   with round 1's corpus (the method cache indexes by the selector Symbol's address,
-   `send::MethodCache::index`).
+   ms, within 1 % of e4b4bfb's 3 480 —: the move is the image's, not the code's, M7.0's finding
+   grown with round 1's corpus (the method cache indexes by the selector Symbol's address,
+   `send::MethodCache::index`). Pass 2 confirms it the other way round (`tx_costs --only plain`,
+   the branch merged with WS-A11.1 against 4ff745d's binary and image, 2026-10-27 13:39, CPU 2.9 /
+   3.4): with B6.3's and A11.1's classes (541 and 5 953 methods) the loop takes 3 536 ms against
+   4ff745d's 3 799 — 6.9 % faster, within 2 % of e4b4bfb's pass-1 figure —, and 4ff745d's 3 799
+   equals pass 1's 3 798, so macOS 27.2 moved nothing here: the corpus moves the loop's placement,
+   either way.
 2. **A transactional read in the TM, +1.7 to 3.4 ns** (`tm_costs`: a binding 13.2 → 14.8, a stripe
-   11.7 → 15.0 ns; ranges of 0.2–0.5 ns over eight sizes): the family view's lookup and the witness's
-   test that every `Tx::read` makes since M6 (WS-T4.1 part 2, WS-T4.2). It accounts for
+   11.7 → 15.0 ns; ranges of 0.2–0.5 ns over eight sizes): the family view's lookup and the
+   witness's test that every `Tx::read` makes since M6 (WS-T4.1 part 2, WS-T4.2). It accounts for
    `commit_clock`'s single-threaded commits over stripes, 8.5 % slower (eight reads a commit).
 3. **A `var` class variable's and a class-side slot's read inside an attempt, +8 to 10 ns** at the
    image level (`tx_costs`' `detection`, every size quiet): the TM's 2–3 ns of item 2 and more that
