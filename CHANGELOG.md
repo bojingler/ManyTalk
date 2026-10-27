@@ -2646,6 +2646,23 @@ once 0.1.0 is cut at milestone M7.
 
 ### Fixed
 
+- Round 3's fixes (slice WS-K7, 2026-10-27; ADR-021's "Implementation notes of slice K7"), the
+  five defects rounds 1 and 2 recorded in other slices' files. A reader of `manytalk`'s output
+  that closes early — `manytalk inspect <image> | head` — no longer makes the command panic
+  ("failed printing to stdout: Broken pipe", exit status 101): every command ends quietly at its
+  next write, with exit status 141 as a shell reports a process `SIGPIPE` stopped, and nothing on
+  standard error. `PackageManager`'s method changes find their class as its class changes do, the
+  class bound to the name, so a save or a removal naming a removed class, or a name whose
+  versions were all unbound, is refused before effect (`notFound`) instead of reaching a class no
+  name reaches; the classes of a package come from the global table instead of a walk of the
+  class hierarchy (a package removal 7.5 ms → 3.4 ms in release, 11.6 s → 1.0 s under
+  `MANYTALK_GC_STRESS=17` in a debug build). `MethodCompiler warningsFor:in:` reads the boundary
+  declarations of the selectors the method sends alone — the browser's table, moved into
+  Kernel-Compiler — with the same warnings (0.13 s → 9.5 ms in release, 282 s → 5.6 s under the
+  stress). The release archive carries `spec/` and `CONTRIBUTING.md`, which the README links, and
+  `scripts/package.sh` fails when a relative link of the staged Markdown does not resolve inside
+  the archive.
+
 - `WebSocketFrame class >> readFrom:timeout:` (2026-10-24, found by WS-E8.1): a client frame whose
   16-bit extended length is exactly 127 was read as carrying a 64-bit length, because the decoder
   tested the length it had just replaced instead of the 7-bit field, so a 127-byte browser message

@@ -17,7 +17,11 @@ published as #classDefined, #classChanged, nothing, #classVersioned and #classRe
 epochs and D.1's { name, kind, version }, a class created into a package of the registry only,
 two processes' definitions of one name scripted to interleave never interleaving inside the
 manager, the removal's refusals (a kernel class, a class with subclasses) and Smalltalk
-removeKey:'s announcements —; the changes, results and refusals as values. Every test that
+removeKey:'s announcements —; since slice WS-K7 a method change naming a name no class is bound
+to — a removed class, every version of a name unbound — refused before effect as a missing class
+is, the bound version reached while there is one, and the classes of a package read from the
+global table as the class hierarchy's walk selected them; the changes, results and refusals as
+values. Every test that
 subscribes withdraws its subscription, and the fixture's probes are removed after each test; the
 class tests define their classes into packages of their own under fresh names and remove them."
 Class {
@@ -487,6 +491,80 @@ PackageManagerTest >> testAClassIsRemovedThroughTheManager [
 	self assert: #(#globalBound) equals: (changes collect: [ :each | each kind ]) asArray.
 	self deny: (Smalltalk includesKey: global).
 	self should: [ Smalltalk removeKey: global ] raise: KeyNotFound
+]
+
+{ #category : #tests }
+PackageManagerTest >> testAMethodChangeNamingNoBoundClassIsRefusedBeforeEffect [
+	"Slice WS-K7 (ADR-021 C.5, C.6; the notes of slice E8.2, departure 15): a method change finds its class as a class change does, the class bound to its name. While a version is bound, a save and a removal naming the name reach it and never its retired predecessor. A save and a removal naming a removed class, or a name whose versions were all unbound — still linked, so that Smalltalk classNamed: finds one —, are refused before effect as a missing class is (notFound): nothing installed or removed, nothing published, the epoch unchanged."
+	| package name removedName first second removed found epoch var changes var refusal |
+	package := self scratchPackageNamed: 'PMBound'.
+	name := self freshName: 'PMVersioned'.
+	removedName := self freshName: 'PMRemoved'.
+	PackageManager apply: (ClassSave package: package definition: 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ''a'' ] }' comment: nil newVersion: false methods: { { #instance. 'kept ^ 1'. #probing } }).
+	first := Smalltalk at: name.
+	PackageManager apply: (ClassSave package: package definition: 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ''a'', ''b'' ] }' comment: nil newVersion: true methods: #()).
+	second := Smalltalk at: name.
+	self deny: first == second.
+	self assert: (PackageManager isRetired: first).
+	self assert: #methodAdded equals: (PackageManager apply: (MethodSave className: name side: #instance source: 'probe ^ #current' category: #probing epoch: nil)) kind.
+	self assert: (second includesSelector: #probe).
+	self deny: (first includesSelector: #probe).
+	self assert: #methodRemoved equals: (PackageManager apply: (MethodRemoval className: name side: #instance selector: #probe)) kind.
+	self deny: (second includesSelector: #probe).
+	PackageManager apply: (ClassSave package: package definition: 'Class { #name : #' , removedName , ', #superclass : #IdentityObject }' comment: nil newVersion: false methods: { { #instance. 'kept ^ 2'. #probing } }).
+	removed := Smalltalk at: removedName.
+	PackageManager apply: (ClassRemoval className: removedName).
+	PackageManager apply: (ClassRemoval className: name).
+	self deny: (Smalltalk includesKey: name).
+	self assert: (Smalltalk classNamed: removedName) == removed.
+	found := Smalltalk classNamed: name.
+	self assert: (found == first or: [ found == second ]).
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	changes := self changesDuring: [
+		{ { name. #instance }. { name. #class }. { removedName. #instance } } do: [ :pair |
+			refusal := PackageManager apply: (MethodSave className: (pair at: 1) side: (pair at: 2) source: 'probe ^ #unbound' category: #probing epoch: nil) ifRefused: [ :each | each ].
+			self assert: #notFound equals: refusal tag.
+			self assert: 'no class named ' , (pair at: 1) printString equals: refusal text.
+			refusal := PackageManager apply: (MethodRemoval className: (pair at: 1) side: #instance selector: #kept) ifRefused: [ :each | each ].
+			self assert: #notFound equals: refusal tag ].
+		self should: [ PackageManager apply: (MethodSave behavior: removed source: 'probe ^ #unbound' category: #probing) ] raise: CodeChangeRefused ].
+	self assert: changes isEmpty.
+	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch.
+	{ first. second. removed } do: [ :each |
+		self deny: (each includesSelector: #probe).
+		self deny: (each class includesSelector: #probe).
+		self assert: (each includesSelector: #kept) ].
+	self assert: #packageRemoved equals: (PackageManager apply: (PackageRemoval name: package)) kind
+]
+
+{ #category : #tests }
+PackageManagerTest >> testTheClassesOfAPackageAreItsBoundClasses [
+	"Slice WS-K7 (ADR-021 C.5, C.6): the classes of a package — classNamesInPackage:, and the package removal's check — are read from the global table, no longer by walking Object withAllSubclasses, and are the classes that walk selected: over a package of several classes, one of them with a retired version and one removed, all four still linked, the names of the two bound ones, sorted, as Object withAllSubclasses' selection names them; the removal refused while they are bound, counting them."
+	| package alpha beta gamma retired linked walked names var refusal |
+	package := self scratchPackageNamed: 'PMSeveral'.
+	alpha := self freshName: 'PMAlpha'.
+	beta := self freshName: 'PMBeta'.
+	gamma := self freshName: 'PMGamma'.
+	{ alpha. beta. gamma } do: [ :each |
+		PackageManager apply: (ClassSave package: package definition: 'Class { #name : #' , each , ', #superclass : #IdentityObject }' comment: nil) ].
+	retired := Smalltalk at: beta.
+	PackageManager apply: (ClassSave package: package definition: 'Class { #name : #' , beta , ', #superclass : #IdentityObject, #instVars : [ ''b'' ] }' comment: nil newVersion: true methods: #()).
+	PackageManager apply: (ClassRemoval className: gamma).
+	self assert: (PackageManager isRetired: retired).
+	self assert: package equals: retired package.
+	linked := Object withAllSubclasses select: [ :each | each package = package ].
+	self assert: 4 equals: linked size.
+	walked := ((linked select: [ :each | (Smalltalk at: each name ifAbsent: [ nil ]) == each ]) collect: [ :each | each name ]) asArray sorted.
+	names := PackageManager classNamesInPackage: package.
+	self assert: { alpha. beta } asArray sorted equals: names asArray.
+	self assert: walked equals: names asArray.
+	refusal := PackageManager apply: (PackageRemoval name: package) ifRefused: [ :each | each ].
+	self assert: #refused equals: refusal tag.
+	self assert: (refusal text includesSubstring: ' has 2 class(es)').
+	PackageManager apply: (ClassRemoval className: alpha).
+	PackageManager apply: (ClassRemoval className: beta).
+	self assert: (PackageManager classNamesInPackage: package) isEmpty.
+	self assert: #packageRemoved equals: (PackageManager apply: (PackageRemoval name: package)) kind
 ]
 
 { #category : #tests }

@@ -94,17 +94,21 @@ pub fn inspect_corpus(dir: &Path) -> ExitCode {
     let packages = match read_corpus(dir) {
         Ok(packages) => packages,
         Err(error) => {
-            eprintln!("manytalk inspect: {error}");
+            errln!("manytalk inspect: {error}");
             return ExitCode::from(1);
         }
     };
-    println!("{}:", dir.display());
-    println!(
+    outln!("{}:", dir.display());
+    outln!(
         "  {:<28} {:<11} {:<14} {:>7} {:>8}  requires",
-        "package", "temporaries", "classVariables", "classes", "methods"
+        "package",
+        "temporaries",
+        "classVariables",
+        "classes",
+        "methods"
     );
     for package in &packages {
-        println!(
+        outln!(
             "  {:<28} {:<11} {:<14} {:>7} {:>8}  {}",
             package.name,
             format!("#{}", package.temporaries.symbol()),
@@ -119,7 +123,7 @@ pub fn inspect_corpus(dir: &Path) -> ExitCode {
         .filter(|p| p.temporaries == mt_syntax::TemporariesPolicy::Classic)
         .map(|p| p.name.as_str())
         .collect();
-    println!(
+    outln!(
         "packages:         {} ({} under #classic{}{})",
         packages.len(),
         classic.len(),
@@ -131,7 +135,7 @@ pub fn inspect_corpus(dir: &Path) -> ExitCode {
         .filter(|p| p.class_variables == mt_syntax::ClassVariablesPolicy::Classic)
         .map(|p| p.name.as_str())
         .collect();
-    println!(
+    outln!(
         "class variables:  {} package(s) under #classic{}{}",
         classic_class_variables.len(),
         if classic_class_variables.is_empty() {
@@ -161,7 +165,7 @@ pub fn inspect_corpus(dir: &Path) -> ExitCode {
                     })
             })
             .collect();
-        println!(
+        outln!(
             "{:<20}{}{}",
             format!("{} class-side:", form.symbol()),
             declarations.len(),
@@ -172,7 +176,7 @@ pub fn inspect_corpus(dir: &Path) -> ExitCode {
             }
         );
     }
-    println!(
+    outln!(
         "methods:          {} in {} classes",
         packages
             .iter()

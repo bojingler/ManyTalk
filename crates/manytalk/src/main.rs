@@ -33,6 +33,17 @@
 //! Values in a built image are completed and value classes declared by
 //! [`mt_boot::ValuesCompleter`], the [`mt_boot::ValueCompleter`] over `mt_values::Values`
 //! (§1.7–1.9); the image persists the value-domain state as its first root.
+//!
+//! Every command prints through [`output`]'s macros, so a reader that closes early — `manytalk
+//! inspect <image> | head` — ends the command quietly with exit status 141 instead of a panic
+//! (slice WS-K7); `println!` and its kin are denied in the crate.
+
+// Slice WS-K7: `println!` panics when the reader of standard output is gone; `output`'s macros end
+// the command quietly instead, and these lints keep the std macros out.
+#![deny(clippy::print_stdout, clippy::print_stderr)]
+
+#[macro_use]
+mod output;
 
 mod build;
 mod cli;
@@ -54,8 +65,8 @@ fn main() -> ExitCode {
     match cli::parse(&args) {
         Ok(command) => cli::run(command),
         Err(message) => {
-            eprintln!("manytalk: {message}\n");
-            eprint!("{}", cli::USAGE);
+            errln!("manytalk: {message}\n");
+            err!("{}", cli::USAGE);
             ExitCode::from(2)
         }
     }

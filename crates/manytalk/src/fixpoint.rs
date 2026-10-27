@@ -87,7 +87,7 @@ pub fn run(image: &Path, args: &FixpointArgs) -> ExitCode {
         .and_then(|bytes| read_header(&bytes).map_err(|e| e.to_string()))
     {
         Ok(header) if !header.has_sources() => {
-            eprintln!(
+            errln!(
                 "manytalk verify --fixpoint: no sources: {} was built with --no-sources, so there is nothing to recompile",
                 image.display()
             );
@@ -95,7 +95,7 @@ pub fn run(image: &Path, args: &FixpointArgs) -> ExitCode {
         }
         Ok(_) => {}
         Err(error) => {
-            eprintln!("manytalk verify --fixpoint: {}: {error}", image.display());
+            errln!("manytalk verify --fixpoint: {}: {error}", image.display());
             return ExitCode::from(1);
         }
     }
@@ -107,7 +107,7 @@ pub fn run(image: &Path, args: &FixpointArgs) -> ExitCode {
     let mut session = match Session::open_with(image, false, &options) {
         Ok(session) => session,
         Err(message) => {
-            eprintln!("manytalk verify --fixpoint: {message}");
+            errln!("manytalk verify --fixpoint: {message}");
             return ExitCode::from(1);
         }
     };
@@ -115,14 +115,14 @@ pub fn run(image: &Path, args: &FixpointArgs) -> ExitCode {
     let method = match session.compile(&expression) {
         Ok(method) => method,
         Err(error) => {
-            eprintln!("manytalk verify --fixpoint: {error}");
+            errln!("manytalk verify --fixpoint: {error}");
             return ExitCode::from(1);
         }
     };
     let pid = match session.spawn_eval(method) {
         Ok(pid) => pid,
         Err(error) => {
-            eprintln!("manytalk verify --fixpoint: {error}");
+            errln!("manytalk verify --fixpoint: {error}");
             return ExitCode::from(1);
         }
     };
@@ -137,11 +137,11 @@ pub fn run(image: &Path, args: &FixpointArgs) -> ExitCode {
                 } else {
                     session.print_string(pid, value)
                 };
-            print!("{report}");
+            out!("{report}");
             if !report.ends_with('\n') {
-                println!();
+                outln!();
             }
-            println!(
+            outln!(
                 "fixpoint over {scope}: {:.3} s under the {}",
                 elapsed.as_secs_f64(),
                 executor_description(&args.runtime)
@@ -150,10 +150,10 @@ pub fn run(image: &Path, args: &FixpointArgs) -> ExitCode {
                 Some((methods, _, 0)) if methods > 0 => ExitCode::SUCCESS,
                 Some((0, _, _)) => {
                     match &args.package {
-                        Some(package) => eprintln!(
+                        Some(package) => errln!(
                             "manytalk verify --fixpoint: no method of the image belongs to the package {package}"
                         ),
-                        None => eprintln!(
+                        None => errln!(
                             "manytalk verify --fixpoint: no method of the image has a source to recompile"
                         ),
                     }
@@ -161,35 +161,35 @@ pub fn run(image: &Path, args: &FixpointArgs) -> ExitCode {
                 }
                 Some(_) => ExitCode::from(1),
                 None => {
-                    eprintln!("manytalk verify --fixpoint: the report has no summary line");
+                    errln!("manytalk verify --fixpoint: the report has no summary line");
                     ExitCode::from(1)
                 }
             }
         }
         Outcome::Step(Step::Terminated(Termination::Unhandled(exception))) => {
             if !session.reports.reported.get() {
-                eprintln!("{}", session.describe_exception(pid, exception));
+                errln!("{}", session.describe_exception(pid, exception));
             }
             ExitCode::from(1)
         }
         Outcome::Step(Step::Terminated(Termination::Cancelled)) => {
-            eprintln!("manytalk verify --fixpoint: the report's process was cancelled");
+            errln!("manytalk verify --fixpoint: the report's process was cancelled");
             ExitCode::from(1)
         }
         Outcome::Step(Step::Error(error)) => {
-            eprintln!("manytalk verify --fixpoint: fatal interpreter error: {error}");
+            errln!("manytalk verify --fixpoint: fatal interpreter error: {error}");
             ExitCode::from(1)
         }
         Outcome::Looped => {
-            eprintln!("manytalk verify --fixpoint: step budget exhausted");
+            errln!("manytalk verify --fixpoint: step budget exhausted");
             ExitCode::from(1)
         }
         Outcome::Deadlock(report) => {
-            eprintln!("manytalk verify --fixpoint: {report}");
+            errln!("manytalk verify --fixpoint: {report}");
             ExitCode::from(1)
         }
         Outcome::Timeout => {
-            eprintln!("manytalk verify --fixpoint: timeout");
+            errln!("manytalk verify --fixpoint: timeout");
             ExitCode::from(1)
         }
         Outcome::Step(Step::Continue | Step::Yield | Step::Parked(_) | Step::ModeSwitch) => {

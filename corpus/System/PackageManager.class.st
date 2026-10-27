@@ -33,7 +33,10 @@ before effect (ProtectedSemanticsError, §28.3, §1.10) and answered as refused,
 class as the reason and the selector as the property; (4) C addSelector: selector withMethod:
 method installs and publishes the change record with the epoch after the change; (5) the reply is
 a CodeChangeResult — kind, className, side, selector, category, epoch, warnings (empty: MethodCompiler
-warningsFor:in: can fill them). A removal is removeSelector: and #methodRemoved.
+warningsFor:in: can fill them). A removal is removeSelector: and #methodRemoved. A method change's
+class is the class bound to its name, as a class change's is (boundClassNamed:; slice WS-K7): a
+name bound to no class — a removed class, a name every version of which was unbound, a class
+declared at run time and never bound — is notFound, refused before effect.
 
 The classifier (C.4; §28.6.1). classify: aClassDefinition against: aClass — a request, answered in
 my turn and changing nothing (the dry run of the browser's code.classify) — compares a header,
@@ -1205,9 +1208,15 @@ PackageManager >> applied [
 
 { #category : #private }
 PackageManager >> behaviorNamed: aName side: aSide [
-	"The class aName names, or its metaclass for the side #class; nil when no class has the name."
+	"The class bound to aName in Smalltalk, or its metaclass for the side #class; nil when the name
+	is bound to no class. A method change finds its class as a class change does (boundClassNamed:;
+	slice WS-K7): a removed class, every version of a name no class is bound to any more, and a
+	class declared at run time and never bound are not found — the change is refused before effect
+	as for a missing class (notFound) —, where Smalltalk classNamed:'s walk of the classes found
+	them and the change was installed into a class no name reaches (ADR-021 C.5, C.6; the notes of
+	slice E8.2, departure 15)."
 	| class |
-	class := Smalltalk classNamed: aName.
+	class := self boundClassNamed: aName.
 	class isNil ifTrue: [ ^ nil ].
 	^ aSide == #class ifTrue: [ class class ] ifFalse: [ class ]
 ]
@@ -1280,11 +1289,26 @@ PackageManager >> staleRefusalFor: aMethodSave selector: aSelector [
 
 { #category : #private }
 PackageManager >> classesInPackage: aName [
-	"The classes of the image whose package is aName and whose name is bound to them (Object and
-	its subclasses, unsorted): a former version or a removed class, still linked, is no class of
-	the package any more (ADR-021 C.5, C.6)."
-	^ Object withAllSubclasses select: [ :each |
-		each package = aName and: [ (Smalltalk at: each name asSymbol ifAbsent: [ nil ]) == each ] ]
+	"The classes of the image whose package is aName and whose name is bound to them, unsorted: a
+	former version or a removed class, still linked, is no class of the package any more (ADR-021
+	C.5, C.6). Read from the global table, not the class hierarchy (slice WS-K7): Smalltalk keys
+	answers the bound names in one Array, and a name's value that is a class of that name in the
+	package is one of the classes. A class bound to its name is linked — primBind links and binds
+	in one publication, and the boot's classes are linked —, so these are the classes Object
+	withAllSubclasses selected before, without that walk's collections, a few a class: 12 s of each
+	package removal under a debug build's collector stress. The block answering nil for a name
+	removed meanwhile is made once, not once a name, so the walk allocates a handful of objects in
+	all. Neither caller depends on the order: classNamesInPackage: sorts the names, a package
+	removal counts the classes."
+	| classes absent |
+	classes := OrderedCollection new.
+	absent := [ nil ].
+	Smalltalk keys do: [ :key |
+		| value |
+		value := Smalltalk at: key ifAbsent: absent.
+		(value notNil and: [ value isClass and: [ value name == key and: [ value package = aName ] ] ])
+			ifTrue: [ classes add: value ] ].
+	^ classes
 ]
 
 { #category : #private }

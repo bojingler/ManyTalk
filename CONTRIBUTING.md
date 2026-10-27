@@ -74,11 +74,12 @@ ManyTalk 0.1, version `0.1.0`, decided by the owner, D37):
    format, bytecode and runtime layout versions beside it (G.2).
 3. **The archive.** `scripts/package.sh` builds the release binary, a fresh image with sources
    and the archive `manytalk-<version>-macos-arm64.tar.gz` — `manytalk`, `kernel.mtimage`,
-   `corpus/`, `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/`, the tracked files of
-   a clean checkout and nothing else — with its SHA-256 beside it, and smoke-tests it in a
-   scratch directory (unpack, `./manytalk --version`, `./manytalk run --eval '3 + 4'` with the
-   image found next to the executable, `./manytalk verify corpus kernel.mtimage`; G.1, J.1 step
-   9; `docs/development.md`). The archive is unsigned and not notarised (D37, question 15): the
+   `corpus/`, `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/`, `spec/` and this
+   file, the tracked files of a clean checkout and nothing else, every relative link of its
+   Markdown resolving inside it — with its SHA-256 beside it, and smoke-tests it in a scratch
+   directory (unpack, `./manytalk --version`, `./manytalk run --eval '3 + 4'` with the image found
+   next to the executable, `./manytalk verify corpus kernel.mtimage`; G.1, J.1 step 9;
+   `docs/development.md`). The archive is unsigned and not notarised (D37, question 15): the
    README's Gatekeeper note tells its user what to do.
 4. **The tag.** After the owner accepts the milestone's record as built, the integrator tags the
    release commit `v<version>` and attaches the archive and its `.sha256` to it in the repository,
