@@ -1511,7 +1511,10 @@ definition, rebinds the name and retires the old class with its descriptor, valu
 (`#classVersioned`; refused for a class with subclasses, D37 question 12); a removal goes through
 the new `Smalltalk removeKey:` (`#classRemoved`). `manytalk lint` checks every class and package
 comment and that only `Behavior`, `Class`, `ValueClass` and `SystemDictionary` declare the
-code-modification primitives (the corpus already complied). VERIFY-PLACEHOLDER (ADR-021's
+code-modification primitives (the corpus already complied). 1569 SUnit tests (1525 passing, 44
+skipped) under each executor — main's 1536 plus 33 —, all 1569 passing in the fault-injection
+build; the whole-corpus fixpoint with 0 differences; both classes over parallel seeds 1..100 and
+reference seeds 1..20; GC-ROADMAP-PLACEHOLDER (ADR-021's
 "Implementation notes of slice C8.2"). Next: WS-E8.2 builds the browser's class and package
 editing on these changes.
 

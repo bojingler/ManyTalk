@@ -4925,4 +4925,27 @@ departures):**
   `ClassDefinitionTest >> testANewVersionOfAValueClassRetainsTheOldClassDescriptorAndValues` is the
   model.
 
-**Verification** (VERIFICATION-PLACEHOLDER)
+**Verification** (on the branch merged with main 2fbb428 — slice E8.3 — before the final runs, the
+slice's own binaries, 2026-10-27; the runs before that merge, on main 1919179's base, are named as
+such). `scripts/check.sh` green (rustfmt, the build, `cargo test --workspace` with `lint`'s four
+unit tests, `mt-interp`'s and `mt-tx`'s registry counts and `convert.rs`'s lint legs, clippy,
+rustdoc, `manytalk lint corpus` — `6138 methods checked: … 0 boundary captures, 0 missing class
+comments, 0 missing package comments, 0 code-modification primitive declarations` —, the matrix,
+`docs_check.py`, `embed.py --check`, the tools' tests). **1569 SUnit tests, 1525 passing and 44
+skipped, under each executor** (28.7 s and 29.1 s in release) — main 2fbb428's 1536 (1492, 44) plus
+exactly the 34 tests above less the one replaced, every one passing; before the merge, and before
+the own-header test was split into its sixteen groups, 1541 (1497, 44) over 1919179's 1524 (1480,
+44) —; **the fault-injection build passes all 1569** under each
+executor. `manytalk inspect` on the fresh image: runtime layout version 8, 543 classes (main's 542
+and `Classification`), 6138 methods, 247 primitives used (`behaviorFormat` the new one), 32 of 44
+class variables sealed, 4 idle actors; `manytalk verify` green, and the restored image's idle
+manager defines a package and a class, which classifies as `#noChange`. **The whole-corpus
+fixpoint** (`verify corpus <image> --fixpoint --parallel`, release): 6138 methods, 6867 blocks,
+**0 differences**, 21.9 s on 15 workers. `ClassDefinitionTest` and `PackageManagerTest` (62 tests)
+over **parallel seeds 1..100**: every seed passing (1501 s; before the merge, the 46 tests of the
+first form 724 s), and over **reference seeds 1..20**: every seed passing (102 s). The
+throw-away server on port 8797 (stopped by its pid) with `tools/browser_check.py` under
+`MT_DEVTOOLS_PORT=9342`: the default leg — connection, evaluation, transcript, the error case, the
+Actors section, the system browser down to a method source, no console problem — and `--edit` —
+`edit.ok`, the method half, `complete` false for E8.2's class-header part — pass. **Collector
+stress** (`MANYTALK_GC_STRESS=17`, the debug binary): GC-STRESS-PLACEHOLDER
