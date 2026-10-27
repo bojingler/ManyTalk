@@ -1296,13 +1296,16 @@ PackageManager >> classesInPackage: aName [
 	package is one of the classes. A class bound to its name is linked — primBind links and binds
 	in one publication, and the boot's classes are linked —, so these are the classes Object
 	withAllSubclasses selected before, without that walk's collections, a few a class: 12 s of each
-	package removal under a debug build's collector stress. Neither caller depends on the order:
-	classNamesInPackage: sorts the names, a package removal counts the classes."
-	| classes |
+	package removal under a debug build's collector stress. The block answering nil for a name
+	removed meanwhile is made once, not once a name, so the walk allocates a handful of objects in
+	all. Neither caller depends on the order: classNamesInPackage: sorts the names, a package
+	removal counts the classes."
+	| classes absent |
 	classes := OrderedCollection new.
+	absent := [ nil ].
 	Smalltalk keys do: [ :key |
 		| value |
-		value := Smalltalk at: key ifAbsent: [ nil ].
+		value := Smalltalk at: key ifAbsent: absent.
 		(value notNil and: [ value isClass and: [ value name == key and: [ value package = aName ] ] ])
 			ifTrue: [ classes add: value ] ].
 	^ classes
