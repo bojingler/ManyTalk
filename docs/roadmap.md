@@ -1656,14 +1656,14 @@ Round 2, WS-P1.2 (2026-10-27): the §34.4 baseline's experiments decided by thei
 release profile written out (ADR-021 E.4 a, b, c, f, g and F.4; RESULTS.md, "E.4's experiments and
 the release profile"). Built: `#[inline]` on the heap accessors a shared read crosses crates for —
 it recovers 109 % of thin LTO's gain on the shared reads, so E.4 (c) adopts it and not thin LTO;
-C.1's `Plain` loop 13.7 % faster, round 1's in-attempt cost gone —, the release profile in
+C.1's `Plain` loop 14.2 % faster on main as it stands, round 1's in-attempt cost gone —, the release profile in
 `Cargo.toml` (`lto = false`, Cargo's defaults made explicit, and `[profile.profiling]`) and the
 `barrier-stats` measuring build. Decided: the barrier's caches stay direct-mapped (collisions at
-most 0.000 49 % of the probes, against 0.5 %); the home-tag flag is dropped (0.9 % on `Plain`,
-under 2 %); the ASCII mark (18.3 % at 16 K, over 10 %) and the worker-local subdivision batch
-(⟨73 %⟩ of the compute-only speed-up on 15 workers, under 90 %) go to slice A11.3; no
-peak-following root reaches 5 % of a pause; F.4 adopts nothing; `parks`' growth with the family
-⟨the cause⟩. ⟨1600 SUnit tests (1556 passing, 44 skipped) under each executor, as on main.⟩
+most 0.000 49 % of the probes, against 0.5 %); the home-tag flag is dropped (2.3 % on `Plain` on
+the merged tree, 0.9 % before, but G.5 2 % slower); the ASCII mark (18.3 % at 16 K, over 10 %) and the worker-local subdivision batch
+(69.5 % of the compute-only speed-up on 15 workers, under 90 %) go to slice A11.3; no
+peak-following root reaches 5 % of a pause; F.4 adopts nothing; `parks`' growth with the family is
+every access walking all the family's grants, named for M8. ⟨1600 SUnit tests (1556 passing, 44 skipped) under each executor, as on main.⟩
 
 Round 3, WS-K7 (2026-10-27): the five small defects rounds 1 and 2 recorded in other slices' files,
 fixed with a test each before the release candidate is cut (ADR-021's notes of slice K7). A reader
