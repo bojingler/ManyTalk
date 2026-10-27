@@ -1818,6 +1818,17 @@ change to the slices' briefs.
 included, a refactor that runs long falling back to `IdentityObject` for 0.1 with the value home
 noted. The design round's worktree was removed the same day.
 
+## Owner decision D38 (2026-10-27): the target after slice A11.2
+
+Slice WS-A11.2 brought question 3's row — G.5's 10 µs bodies inside one transaction on 15 workers
+under the default window — from 1.90× to 6.02× (its notes, below), short of the 8× target; the bound
+that remains is the acceptor's role, held 83 % of the run at about 1.5 µs an establishment. The
+owner decided *one more lever, then by the number*: slice **A11.4** (size M) takes each shared lock
+once per run of establishments instead of once per position (the scope slab, the chunk table, the
+driver request). If the row then reaches at least 8×, question 3's target is met; if not, the
+measured value becomes 0.1's check for the row (`tools/baseline_check.py`, E.3, J.1 step 5) and the
+remaining levers — lock-free claims for transactional operations among them — go to M8.
+
 ## Implementation notes (M7.0, integrator, 2026-10-23)
 
 Slice M7.0 (K "Slice M7.0, the vocabulary") on main 3c0e598, the commit every round-1 stream
