@@ -1580,6 +1580,21 @@ whole leg (`edit.complete` true), which the release gate's step 4 needed. 1597 S
 passing, 44 skipped) under each executor — main's 1585 plus the 12 new `ToolSessionTest` tests —,
 all 1597 passing in the fault-injection build (ADR-021's "Implementation notes of slice E8.2").
 
+Round 2, WS-H1.2 (2026-10-27): the release documentation brought up to what is built on main
+c69f0da (ADR-021 H, the plan of H1.1's notes): the README's pointer to the staged-conformance
+statement and, after the Quickstart block, `serve --open` and the browser's editing; `SECURITY.md`'s
+code modification through the tools, `server.cancelConnection` and the collection diagnostics;
+`CONTRIBUTING.md`'s gates and the release gate's flags; `docs/development.md`'s repository map,
+crates and conventions; `docs/architecture.md`'s phase 3 reached as a mechanism and a fixpoint and
+its new §9, the web tools and the code-modification path; `docs/getting-started.md` for 0.1 — the
+archive, the lookup order, the class-side forms in standard Smalltalk first, the inspector, "Edit
+in the browser", what 0.1 leaves out —; `docs/glossary.md`'s M7 terms; the decision queue's items
+11 and 12 read as decided; `manytalk`'s command table; nine Markdown lines that began with `>>`
+rejoined and `tools/docs_check.py`'s rule against them. The CHANGELOG's 0.1.0 section is drafted
+for round 3, which also writes what waits for the baseline (WS-P1) and WS-A11.2: the README's
+baseline pointer, the tag budget's horizon, the closed milestone. Documentation only: the suite
+counts are unchanged (1597 SUnit tests, 1553 passing and 44 skipped, under each executor).
+
 ### After the first outcome
 
 - **M8 Restricted Level 0** (stage 7), as a flagged experiment: speculative pure prefetch with
