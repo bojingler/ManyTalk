@@ -1,7 +1,8 @@
 # Glossary
 
 The specification uses a precise vocabulary. Section references are to
-`spec/foundation_specification.md` unless marked *Companion*.
+`spec/foundation_specification.md` unless marked *Companion*; a term ManyTalk adds names the ADR
+that defines it.
 
 | Term | Meaning | Where |
 |---|---|---|
@@ -15,7 +16,9 @@ The specification uses a precise vocabulary. Section references are to
 | Bearer capability | A capability whose passage delegates its permission (shared references, cancellation capabilities) | §4.14.3, §8.11.4 |
 | Barrier (Level 0) | An operation at which speculation must settle before proceeding (observation, control, publication, transaction entry) | §22.3–22.6 |
 | Base view / cut | The committed state at one serialization position from which a transaction reads | §16.7.2 |
+| Baseline (§34.4) | The published measurement of what each category of §34.4 costs — explicit scheduling, context establishment, ownership checks, transaction tracking, speculative bookkeeping, conflict recovery, result and failure publication, garbage collection (fallback progress not applicable with Level 0 disabled) —, measured on the release candidate under `RESULTS.md`'s method, with the regression checks and the owner's target a release keeps (ADR-021 E.1–E.3; the numbers in `crates/mt-conformance/benches/RESULTS.md`) | §34.4 |
 | Binding block | `[:x \| ...] value: expr`, inlined by the compiler: the standard-Smalltalk form of an immutable local, to which `\| x \|` and `\| x := expr \|` desugar (ADR-004, ADR-012) | §6.8.4 |
+| Bootstrap fixpoint | The proof that the in-image compiler (`Kernel-Compiler`) and the Rust compiler that built the image agree: every method of the image, recompiled in the image from its source, yields the header, bytecodes, temporaries, literals, manifests and pragmas `manytalk build` installed, byte for byte (`manytalk verify <corpus> <image> --fixpoint`; ADR-021 B.4, decision D2); ADR-009's phase 3, reached as a mechanism and this fixpoint while `build` keeps the Rust lowering | ADR-009, ADR-021 B.3–B.4 |
 | Boundary operation | A method that runs a block in another logical process or makes it a safe callable, declared in the corpus with `<boundaryBlock: position kind: #independent \| #structured>`; the compiler warns about a block literal sent to one that captures a `var` cell without a snapshot or a process-owned `self` (ADR-013 amendment, slice A13) | §6.8.2 |
 | Boundary invocation | Executing a block as input for another logical process through a fresh environment built from its capture manifest | §6.8.2 |
 | Boundary validation | Recipient-relative check that crossing data reaches a defined boundary protocol | §7 |
@@ -37,6 +40,8 @@ The specification uses a precise vocabulary. Section references are to
 | Descriptor | A runtime-protected description (region, footprint, transfer unit, value, schema) that identifies but grants nothing | §4.11.2, §1.7 |
 | Diagnostics | Implementation observations (workers, attempts, grants) outside the logical lifecycle APIs and outside the Level 0 refinement guarantee | §31, §21.6 |
 | Disjoint-borrow plan | A complete partition plan validated all-or-none before any callback runs | §4.16.3 |
+| Dynamic binding | A binding whose value holds for an extent: `Current value: x during: [ … ]` binds it in the current process and the work that process starts, and a read answers the innermost binding or the default; the class-side form `dynamic` declares one (`DynamicBinding`; a store into the name is a compile error; ADR-021 F.1) | §6.3, §4.9.1 |
+| Edit classification | The verdict on a class-header edit before anything changes: no change; ordinary, applied in place (the comment, the category, the package under equal policies, an added class variable); descriptor-changing, never applied to the class but offered as a new version; or refused — with the properties that decide it (`PackageManager classify:against:` answering a `Classification`; ADR-021 C.4) | §28.6.1 |
 | Effect classification | The category of a primitive or method (pure, managed read/write, external effect, …) that decides transaction legality and barriers | §30.1 |
 | Equality domain | The nominal or exceptional domain within which value equality is defined | §1.7.2, §1.8 |
 | Escape schema | A declarative description of how an exception's payload survives an abort boundary | §19.11 |
@@ -60,18 +65,23 @@ The specification uses a precise vocabulary. Section references are to
 | Managed discard | The baseline disposition of unclaimed transfer results: authority revoked forever, no callbacks, eventual reclamation | §4.20.1 |
 | Minimal failure representation | A non-allocating failure record (category, reason, origin, flags) always available for safe reporting | §27.6.4 |
 | Mutable lexical cell | A logical managed-storage cell declared `\| var y \|` (ADR-012); a capture needs an explicit policy or boundary validation fails before acceptance — snapshot in the minimum protocol; live shared and borrowed bindings are extensions ManyTalk does not provide, and a cell is not registrable storage | §6.8.5 |
+| New version (of a class) | A class defined under an existing name from a changed header, every method of the old class recompiled from its source against it, with a fresh descriptor and equality domain for a value class; the name is rebound and the old class retired, its values untouched (`code.defineClass` with `newVersion`, `PackageManager`'s `ClassSave`; refused for a class with subclasses in 0.1; ADR-021 C.5) | §28.6.2–28.6.6 |
 | Nondelegable lease | An allocation lease its owner restricted so that its holder cannot redelegate it: a descendant request through it fails before acceptance with `OwnershipError`, and children forked while it is selected receive private allocation (`AllocationRequest >> nondelegable`) | §4.22.2 |
+| One writer | `PackageManager`, the system service (an actor) through which every compound code modification of the tools passes: one request per change — a method save or removal, a class defined, changed, versioned or removed, a package defined or removed —, applied whole or refused before effect, its non-reentrant turns keeping two tools' changes from interleaving; the primitives stay individually atomic (ADR-021 C.1) | §28.3, ADR-014 §5 |
 | Outcome-mediated cancellation | Cancellation delivered by observing a structured operation's cancellation-only outcome (a scope join, a collection, a reduction) rather than by a request against the observer; it belongs to the observer's own cancellation domain. Observing an independent producer's cancellation signals the cancelled-producer condition instead | §8.8 |
 | Owner-bound capability | A capability usable only by its recorded principal; copying it does not change that | §4.11.2 |
 | Physical worker | An OS thread executing logical work; may migrate processes and help | §5.3 |
 | Plain access | A relaxed single-word load or store with no fence and no log: the access path of owned, actor-owned and immutable data after the authority probe (ADR-015) | §3.2, §4.2 |
 | Private allocation | A structured child allocating in a process-owned region of its own instead of under a default allocation lease, on the plan's request (`AllocationRequest private`) or under a nondelegable selected lease; what it allocates leaves it only by transfer | §4.21.2 |
+| Process-local binding | A binding with one value per logical process: a store affects only the storing process, and a process's first read evaluates the initialization rule when there is one; the class-side form `local` declares one (`ProcessLocal`; ADR-021 F.1) | §6.4, §4.9.1 |
 | Projected description | The fresh, bounded value an export projection produces: tag, safe class name, described fields and explicit marks; never the original object (ADR-016) | §19.5, §19.11.7 |
 | Publication | Making effects visible outside the tentative domain (transaction publication, escrow publication, actor publication) | §16.1, §4.18.3, §22.2 |
 | Quiescence | Coordinating in-flight accesses before an authority change takes effect | §4.8, §4.15.3 |
 | Reference-free value | A completed value with no identity reference at any depth, marked at completion (FORMAT bit 14) and admitted across boundaries without a walk (ADR-016 §2) | §1.3, §7 |
-| Reference language / executor | ManyTalk with Level 0 disabled; the oracle against which speculation is judged | §21.1, §34.2 |
+| Reference language / execution / executor | ManyTalk with Level 0 disabled, and an execution of it; the oracle against which speculation is judged. Every execution of ManyTalk 0.1 is a reference execution, so §21.4's refinement obligation holds by construction; the reference executor is the seeded single-worker executor of `--reference` (ADR-011 A.1, the default) | §21.1, §21.4, §34.2 |
 | Region | A logical ownership domain: every object carries its region's subdivision tag from allocation; liveness stays ordinary reachability, so unreachable members are reclaimable at any time (ADR-002 amendment); may contain registered subregions and ranges | §4.2, §4.12 |
+| Retired class | A version of a class that its name no longer finds, because a new version replaced it or it was removed: it stays linked with its methods, descriptor and instances, which keep working with it, and the browser lists it read-only, marked with its version (`v1 retired`; ADR-021 C.5) | §28.6.2, §28.6.6 |
+| Retired descriptor | The value descriptor of a retired value class: immutable and retained as long as a value, a class reference or code may need it, so old values keep their equality domain and hash and never equal a new version's (ADR-021 C.5) | §1.10, §28.6.6 |
 | Retired tag | A subdivision tag below the authority tables' high-water mark that no region holds any more: never reissued, it keeps one bit, the kind of its former owner (process or actor), so every verdict and classification stays what it was (ADR-018 G.3; storage since slice M4.0) | §4.2, §15.8 |
 | Safe callable | A runtime-protected, repeatedly shareable handle to code plus an immutable capture template, invoked synchronously in the caller's process | §6.9 |
 | Scoped result handle | The owner's handle on one fork of a task scope: it answers the fork's result once the fork has settled — waiting for it before, without closing the scope —, signals a no-result condition for a failed or cancelled fork, and cannot detach the fork | §10.3 |
@@ -81,9 +91,11 @@ The specification uses a precise vocabulary. Section references are to
 | Shared reference | A bearer capability for the slots of fixed-size shared storage, read-write or read-only | §4.14 |
 | Shared region | A region created empty whose objects, allocated into it while it is selected, every execution may read and write, each slot access a shared access; its slots hold only repeatedly shareable data (from M5) | §4.14.5 |
 | Snapshot capture | Copying a cell's current contents into a fresh invocation-private binding; requested for a `var` cell through a capture plan (`under: #(name)`, ADR-013) | §6.8.5 |
+| Staged-conformance statement | What an implementation conforms to and what it leaves out: for ManyTalk 0.1 the reference language, stages 1 to 6 under both executors with Level 0 disabled, and every facility left out — Level 0, replay, public `become:`, unrestricted native integration, describers, persisted non-quiescent images, parcels, a debugger, other platforms — refused before effect with a test (rows `R-21.1-01` to `-08`; `docs/conformance.md`, and in the image `StagedConformance current`; ADR-021 A.2) | §21.1, §21.6, §34.1 |
 | Structured child | A child whose lifetime is bounded by a task scope or collection operation | §6.2, §10–12 |
 | System service | The single owner of system state with several writers or with effects (`Transcript`, change notification, packages); globals hold only a sealed reference to it; an actor from M3 (ADR-014) | §4.9, §13 |
 | Tag budget | The 32-bit tag space of an image lineage (2³² − 3 subdivision tags, never reissued) with the tags issued and the tag credits admissions hold against it; exhausting it is a resource failure at admission or region creation (ADR-018 G.3, D.2) | §27.6.2 |
+| Tag budget's horizon | How long an image lineage can go on creating regions at a given rate before its tag budget is exhausted, retired tags not being reissued in 0.1: measured and published as a known limit of 0.1 (ADR-021 E.4 h; `crates/mt-conformance/benches/RESULTS.md`), the census and the reissue being M8's (D37, question 10) | §27.6.2 |
 | Transfer unit | A sealed, explicitly created owned region that moves between owners as a whole | §4.17 |
 | Transfer-result endpoint | The single-recipient endpoint (Pending/Ready/Claimed/Abandoned/Failed/Cancelled) through which exclusive results move | §4.18–4.20 |
 | Turn | One execution of an actor message in a fresh logical process holding actor authority; at most one active per actor | §13 |
@@ -91,3 +103,4 @@ The specification uses a precise vocabulary. Section references are to
 | Value descriptor | The immutable, runtime-protected description of a value class's fields, equality key, domain and constraints | §1.7.1 |
 | Wait edge | What a parked process waits for (a future, a claim, a lease, a structured operation's scope, a mailbox, a checkpoint, a service completion, a deadline), recorded by the scheduler at park and reported by diagnostics as a kind, never as a record index or a worker | §31.1, ADR-011 B.1, ADR-018 A.1 |
 | Witness (execution) | Evidence that a recorded execution is a permitted execution from its claimed entry state | §16.7.6 |
+| Write-once binding | A binding unbound until its first store, which wins, every later store failing with `ImmutableError`; with a rule, its first reader evaluates the rule in its own process and binds the result; the class-side form `once` declares one (`WriteOnce`; the rule must answer shareable data; ADR-021 F.1, ADR-019 K.1) | §4.9.1 |

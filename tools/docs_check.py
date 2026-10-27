@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check that every relative link in the repository's Markdown files resolves (ADR-021 H, J.2).
+"""Check the repository's Markdown files: every relative link resolves (ADR-021 H, J.2), and no
+line outside a fenced code block begins with ``>>``.
 
 Walks every ``*.md`` under the repository root — skipping ``.git``, ``target``, ``build``,
 ``.claude``, ``plans`` and the like — and resolves every relative link destination against the
@@ -16,13 +17,20 @@ relative to the root; ``#`` starts a comment). An allowed link that does not res
 as a known failure and does not fail the check; one that resolves is reported so that the entry
 can be removed. Any other unresolved link fails the check, which ``scripts/check.sh`` runs.
 
+The check also fails on a **line beginning with** ``>>`` outside a fenced code block (slice
+WS-H1.2): a selector split from its class at a line break (``Behavior`` / ``>> addSelector:``)
+starts a block quote — a nested one — in every Markdown renderer, even inside a code span that
+began on the line before. The fix moves the line break (``Behavior >>`` / ``addSelector:``, or the
+whole ``Behavior >> addSelector:`` on one line); no word changes. Fences opened by three or more
+backticks or tildes are recognised at any indentation, as list items indent them.
+
 Usage:
     tools/docs_check.py                      check the repository (allow-list tools/docs_check_allow.txt)
     tools/docs_check.py --root DIR           check another tree (the tests use a temporary one)
     tools/docs_check.py --allow FILE         another allow-list; --allow '' for none
 
-Exit codes: 0 every link resolves (allowed failures reported), 1 an unresolved link, 2 a bad
-argument. Standard library only.
+Exit codes: 0 every link resolves (allowed failures reported) and no line begins with ``>>``, 1 an
+unresolved link or such a line, 2 a bad argument. Standard library only.
 """
 
 from __future__ import annotations
@@ -47,6 +55,8 @@ INLINE_RE = re.compile(r"!?\[(?:[^\]\\]|\\.)*\]\(\s*(?:<([^>]*)>|([^\s)]+))(?:\s
 REFERENCE_RE = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*(?:<([^>]*)>|(\S+))", re.MULTILINE)
 FENCE_RE = re.compile(r"^(```|~~~).*?^\1[^\n]*$", re.MULTILINE | re.DOTALL)
 CODE_SPAN_RE = re.compile(r"(`+)(?:(?!\1).)+\1", re.DOTALL)
+# A fence line at any indentation (list items indent theirs): its character run and the rest.
+FENCE_LINE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 
 
 @dataclass(frozen=True)
@@ -58,6 +68,19 @@ class Link:
 
     def __str__(self) -> str:
         return f"{self.source} -> {self.destination}"
+
+
+@dataclass(frozen=True)
+class QuoteLine:
+    """A line beginning with ``>>`` outside a fence: the Markdown file (relative to the root), the
+    1-based line number and the line as written."""
+
+    source: str
+    line: int
+    text: str
+
+    def __str__(self) -> str:
+        return f"{self.source}:{self.line}: {self.text.strip()}"
 
 
 def markdown_files(root: Path) -> list[Path]:
@@ -85,6 +108,39 @@ def destinations(text: str) -> list[str]:
         found.append(match.group(1) if match.group(1) is not None else match.group(2))
     for match in REFERENCE_RE.finditer(body):
         found.append(match.group(1) if match.group(1) is not None else match.group(2))
+    return found
+
+
+def selector_quote_lines(text: str) -> list[tuple[int, str]]:
+    """The 1-based numbers and texts of the lines of ``text`` outside fenced code blocks whose first
+    non-blank characters are ``>>``: each would begin a nested block quote where a selector was
+    meant (``Behavior`` at the end of one line, ``>> addSelector:`` at the start of the next).
+
+    A fence opens at a line of three or more backticks or tildes, at any indentation, and closes at
+    a line of at least as many of the same character with nothing after them; an unclosed fence runs
+    to the end of the file, as Markdown has it."""
+    found = []
+    fence: tuple[str, int] | None = None
+    for number, line in enumerate(text.splitlines(), 1):
+        match = FENCE_LINE_RE.match(line)
+        if fence is None:
+            if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
+                fence = (match.group(1)[0], len(match.group(1)))
+            elif line.lstrip().startswith(">>"):
+                found.append((number, line))
+        elif match and match.group(1)[0] == fence[0] and len(match.group(1)) >= fence[1] \
+                and not match.group(2).strip():
+            fence = None
+    return found
+
+
+def quote_lines(root: Path) -> list[QuoteLine]:
+    """Every line beginning with ``>>`` outside a fence, in every Markdown file of ``root``."""
+    found = []
+    for source in markdown_files(root):
+        text = source.read_text(encoding="utf-8", errors="replace")
+        rel = source.relative_to(root).as_posix()
+        found.extend(QuoteLine(rel, number, line) for number, line in selector_quote_lines(text))
     return found
 
 
@@ -140,10 +196,11 @@ class Report:
     allowed_unresolved: list[Link]
     allowed_resolved: list[Link]
     unused_allowed: list[Link]
+    quote_lines: list[QuoteLine]
 
     @property
     def ok(self) -> bool:
-        return not self.unresolved
+        return not self.unresolved and not self.quote_lines
 
 
 def check(root: Path, allowed: list[Link]) -> Report:
@@ -159,13 +216,15 @@ def check(root: Path, allowed: list[Link]) -> Report:
         elif not resolves:
             unresolved.append(link)
     unused = [a for a in allowed if a not in seen_allowed]
-    return Report(len(markdown_files(root)), len(links), unresolved, allowed_unresolved, allowed_resolved, unused)
+    return Report(len(markdown_files(root)), len(links), unresolved, allowed_unresolved, allowed_resolved, unused,
+                  quote_lines(root))
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="docs_check.py",
-        description="Check that every relative link in the repository's Markdown files resolves.")
+        description="Check that every relative link in the repository's Markdown files resolves and that "
+                    "no line outside a fenced code block begins with '>>'.")
     parser.add_argument("--root", type=Path, default=ROOT, metavar="DIR",
                         help="the tree to check (default: the repository root)")
     parser.add_argument("--allow", type=str, default=str(ALLOW), metavar="FILE",
@@ -188,6 +247,10 @@ def main(argv: list[str]) -> int:
     report = check(root, allowed)
     for link in report.unresolved:
         print(f"docs_check: unresolved link {link}", file=sys.stderr)
+    for quote in report.quote_lines:
+        print(f"docs_check: {quote}: a line beginning with '>>' renders as a block quote; move the line "
+              f"break so that the selector stays with its class ('Behavior >>' ending the line before, or "
+              f"'Behavior >> addSelector:' on one line)", file=sys.stderr)
     for link in report.allowed_unresolved:
         print(f"docs_check: known failure, allowed (the owner's, {Path(args.allow).name}): {link} does not resolve yet")
     for link in report.allowed_resolved:
@@ -195,7 +258,8 @@ def main(argv: list[str]) -> int:
     for link in report.unused_allowed:
         print(f"docs_check: allow-list entry names no link of {link.source}: {link}")
     summary = (f"docs_check: {report.links} relative link(s) in {report.files} Markdown file(s), "
-               f"{len(report.unresolved)} unresolved, {len(report.allowed_unresolved)} allowed failure(s)")
+               f"{len(report.unresolved)} unresolved, {len(report.allowed_unresolved)} allowed failure(s), "
+               f"{len(report.quote_lines)} line(s) beginning with '>>'")
     if report.ok:
         print(summary)
         return 0

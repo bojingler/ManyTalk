@@ -3,16 +3,17 @@
 ## Prerequisites
 
 - macOS on Apple Silicon (first target); the Rust code stays portable.
-- Rust 1.99 or newer on the stable channel (pinned by `rust-toolchain.toml`; `rustup` installs
-  it), edition 2024.
-- Python 3 for `tools/spec_matrix.py` (standard library only).
+- Rust 1.99 or newer on the stable channel (`rust-toolchain.toml` names the channel with rustfmt
+  and clippy; `rustup` installs it), edition 2024.
+- Python 3 for the tools in `tools/` and the scripts that run them (standard library only).
+- Google Chrome only for the browser checks (`tools/browser_check.py`, the release gate's step 4).
 - No Node.js toolchain: the web tools are plain HTML, CSS and ES modules served by the image.
 
 ## Commands
 
 | Command | Purpose |
 |---|---|
-| `scripts/check.sh` | All gates: rustfmt, build, test, clippy, rustdoc, `manytalk lint corpus` (capture plans and boundary captures; since slice WS-C8.2 also the class and package comments and the code-modification primitives' declarations), the conformance-matrix check with the staged-conformance statement's rows (ADR-021 A.2), `tools/docs_check.py` (every relative link in `*.md` resolves), `web/embed.py --check` (the embedded `WebAssets` up to date), tool tests |
+| `scripts/check.sh` | All gates: rustfmt, build, test, clippy, rustdoc, `manytalk lint corpus` (capture plans and boundary captures; since slice WS-C8.2 also the class and package comments and the code-modification primitives' declarations), the conformance-matrix check with the staged-conformance statement's rows (ADR-021 A.2), `tools/docs_check.py` (every relative link in `*.md` resolves, no line begins with `>>`), `web/embed.py --check` (the embedded `WebAssets` up to date), tool tests |
 | `scripts/release-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build] [--no-browser] [--with-benches]` | The release gate of ManyTalk 0.1 (ADR-021 J.1), M7's exit as one command around the stage-6 gate, derived from it: step 0 the release binaries (plain and `--features fault-injection` in `target/fi`) and a fresh image in DIR (default `build/release-gate`); 1 `scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build` (the matrix written only at 1000 seeds or more, a rehearsal below runs it with `--dry-run`); 2 the fixpoint `manytalk verify corpus DIR/kernel.mtimage --fixpoint --parallel` (built by WS-B6.3); 3 the statement, `manytalk test --filter Conformance-Statement` under both executors and `spec_matrix.py --check`; 4 the browser checks through `tools/browser_legs.py`, every flag but `--cancel`, each leg against its own throw-away `serve --port 0`, the token redacted from every log (`--no-browser` skips them); 5 the baseline present, `tools/baseline_check.py` (`--with-benches` reruns the regression rows under the measuring lock); 6 the clean-machine quickstart, `scripts/quickstart-check.sh`; 7 `scripts/check.sh`; 8 the version line and the CHANGELOG's `## [0.1.0]` heading; 9 `scripts/package.sh --no-build` and the archive's smoke test (built by WS-H1.1); every step built since slice D7.2; `--dry-run` lists the ten steps and runs nothing; each step in its own process group under a wall-clock limit, its log, wall time and peak resident size in the summary; exit 1 when any step failed (docs/conformance.md "The release gate") |
 | `scripts/quickstart-check.sh [--warm] [--repo PATH\|URL] [--commit REV] [--fresh-cargo-home] [--keep]` | The README's quickstart verified on a clean machine, the release gate's step 6 (ADR-021 G.5 as amended): clones the repository at the commit (HEAD by default) into a scratch directory, builds with the developer's `CARGO_HOME` read only under `CARGO_NET_OFFLINE=true` and a fresh `CARGO_TARGET_DIR` (`--fresh-cargo-home`: a fresh `CARGO_HOME` with the network allowed), runs the `sh` block under `## Quickstart` line by line under time limits — the `serve` line replaced by one `code.source` and one `eval.evaluate` round trip over the WebSocket and `stop` — and expects every exit status 0; `--warm` runs in the checkout, reusing its `target/` (docs/conformance.md "The release gate") |
 | `python3 tools/baseline_check.py [RESULTS.md] [--with-benches]` | The release gate's step 5 (ADR-021 E.1, E.3): the last `§34.4 baseline` section of `crates/mt-conformance/benches/RESULTS.md` names a commit with no change to code, corpus or web since, fills every §34.4 category, and holds the two ratified numbers and the owner's target; `--with-benches` reruns `family_costs --only scaling --runs 3` on a quiet machine under the measuring lock (docs/conformance.md "The release gate") |
@@ -25,7 +26,7 @@
 | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` | Crate documentation |
 | `python3 tools/spec_matrix.py` | Regenerate `conformance/matrix.toml` skeleton and `docs/coverage.md` |
 | `python3 tools/spec_matrix.py --check` | Verify matrix against the specification (orphans, missing IDs) and the staged-conformance statement of `docs/conformance.md` against the matrix (ADR-021 A.2: the rows of stages 7 to 9 listed exactly and none `passing`, the withdrawn rows listed exactly, the statement's rows `R-21.1-01..08` present) |
-| `python3 tools/docs_check.py [--root DIR] [--allow FILE]` | Every relative link in the repository's `*.md` files resolves (ADR-021 H; gate in `scripts/check.sh`): inline links, images and reference definitions, fragments and queries dropped, URLs and links inside code ignored; `tools/docs_check_allow.txt` names the links the owner owns whose targets are not in the tree yet (today `README.md`'s link to `docs/history.md`, D37 question 11), reported as known failures without failing the check, and reported for removal once they resolve |
+| `python3 tools/docs_check.py [--root DIR] [--allow FILE]` | Every relative link in the repository's `*.md` files resolves (ADR-021 H; gate in `scripts/check.sh`): inline links, images and reference definitions, fragments and queries dropped, URLs and links inside code ignored; `tools/docs_check_allow.txt` names the links the owner owns whose targets are not in the tree yet (today `README.md`'s link to `docs/history.md`, D37 question 11), reported as known failures without failing the check, and reported for removal once they resolve; and no line outside a fenced code block begins with `>>` (slice WS-H1.2): a selector split from its class at a line break (`Behavior` ending one line, `>> addSelector:` beginning the next) renders as a block quote, so the check names the file and line, and the fix moves the line break and changes no word |
 | `python3 tools/conformance_sync.py [--sync\|--check\|--report]` | Link `<conforms: 'ID'>` pragmas in `corpus/` to matrix rows; `--sync` flips missing → planned |
 | `python3 tools/conformance_results.py RESULTS.json... [--stage N] [--require-mode reference\|parallel\|reference,parallel] [--require-soak N] [--dry-run]` | Record a test run (results schema in `docs/conformance.md`) as passing/failing; `--stage N` is the milestone gate; `--require-mode` fails unless every file declares that `run.mode`, and `reference,parallel` requires both executors to be present, so the worst outcome over both decides each row (the stage-2 gate); several files are ingested together (the stage-2 gate takes the plain build's, the fault-injection build's and the Rust rows' files, and the parallel soak's); `--require-soak N` demands a soak entry with `seeds_run >= N`; a `skipped` test never flips a row |
 | `MT_RESULTS=build/rust.json cargo test -p mt-conformance --test ledger_rows` | Run the Rust-harness conformance rows and write their results-schema entries (`mt-conformance::<module>::<test>`) into the file, merged into an existing one; the matrix links those names by hand (`--test lease_rows` adds stage 4's companion, `--test tx_rows` stage 5's row R-3.4.1-01, over 64 seeds of each executor or `MT_SOAK_SEEDS` in a soak, which recorded itself skipped until WS-A9.4) |
@@ -49,7 +50,7 @@
 | `manytalk convert <dir> [--in-place \| --out DIR] [--to-classic] [--initialised] [--verbose]` | ADR-012 §7 and ADR-014 §6 converter over a corpus or one package: marks `var` on every plain temporary that breaks the assign-once rule or that a closure captures in a re-executed inlined block, and on every class variable or class-side instance variable that a method of its class, a subclass or an extension assigns outside a class-side `initialize`; nothing else; a dry run without `--in-place`/`--out`; `--to-classic` is the inverse (drops markers, expands `\| x := e \|`), `--initialised` folds a scope's first binding statement into `\| x := e \|`; idempotent, the output is re-read and re-analysed before it is written, manifests are never edited |
 | `manytalk lint <corpus-dir> [--fix]` | Compiles the corpus as `build` does and reports (`file:line:column: <check>: …`, exit 1 on findings) the capture-plan findings of ADR-012 and ADR-013: `redundant-snapshot` (a literal plan entry that names an immutable binding, or an empty literal plan), `unknown-snapshot` (a name the block does not capture: `InvalidCapture` at run time) and `plan-selector` (a keyword-per-facet selector such as `futureSnapshotting:`, or the specification's M4 forms `fork:borrowing:`, `fork:snapshotting:borrowing:allocating:`, `parallelCollect:allocatingFrom:named:`, `parallelDo:snapshotting:borrowingDisjoint:` and their kin on the structured operations); `--fix` removes redundant names, turns an empty plan into the plain message (`futureUnder: #()` → `future`, `execute: b under: #()` → `execute: b`, `fork: b borrowing: #()` → `fork: b`, …) and rewrites the selectors into the `under:` forms (`futureSnapshotting: n transferTo: r` → `futureTransferTo: r under: n`, `on: b snapshotting: n capacity: c` → `(on: b under: n) capacity: c`, `fork: b borrowing: { q } allocating: { a }` → `fork: b under: q , a`, `parallelCollect: b allocatingFrom: g named: #growth` → `parallelCollect: b under: (AllocationRequest fromLease: g named: #growth)`, `parallelDo: b borrowingDisjoint: r` → `parallelDo: b under: (BorrowRequest exclusiveEach: r)`; compatibility row 31), leaving unknown names, unknown facet keywords and effect-reordering rewrites to the author (exit 1 while findings remain); and `boundary-capture` (slice A13): a block literal sent to a boundary operation (`<boundaryBlock:kind:>`) that captures a `var` cell no literal plan names or `self` of an identity class — the warnings `manytalk build` prints; `scripts/check.sh` requires none in the corpus, and a test of the rejection declares `<expectsBoundaryRejection>`; and three checks of the sources (slice WS-C8.2): `missing-class-comment` and `missing-package-comment` (ADR-021 F.6, `file:line` of the header: a class file or a `package.st` without a comment, CONTRIBUTING.md) and `code-modification-primitive` (C.2, `file:line:column`: a `<primitive:>` declaration of `behaviorInstallMethod`, `behaviorRemoveSelector`, `bindingsSeal`, `classBind`, `classDefine`, `classSeal`, `classUpdate`, `globalAtPut`, `globalRemove` or `valueClassDeclare` anywhere but the class definitions of `Behavior`, `Class`, `ValueClass` and `SystemDictionary`, an extension method included), none with a fix |
 | `manytalk test [--image PATH] [--filter TEXT]... [--coverage -o build/results.json] [--seed N \| --seeds A..B] [--timeout S] [--parallel] [--workers N]` | Run the image's SUnit tests (the image found as `run` finds it), one logical process per test under the reference executor (ADR-011 A.1), or under the parallel executor with `--parallel`/`--workers N` (A.2; `run.mode` `parallel`, a seed is a repetition, 10 s per test unless `--timeout`), once per seed; `--filter` is repeatable (a test runs when it matches any); `--coverage` writes the results schema that `tools/conformance_results.py` ingests (`run.mode`, `run.seed`/`run.seeds`, per test `seed` or `seeds_run`/`failed_seeds`, `orders`, `checkpoints`); every failure message names its seed; a deadlock is an `error`; an unhandled `TestSkipped` (`TestCase >> skip:`) is `skipped` with its reason; after each test the `Transcript` service is drained and the actors the test spawned that are still accepting and idle are closed (their records reclaimed, ADR-017 amendment "M4 slice 0") |
-| `manytalk serve [--image PATH] [--port N] [--assets-dir web/] [--sources-dir corpus/]` | Start the image's web server (the image found as `run` finds it) on 127.0.0.1: prints `serving http://127.0.0.1:<port>/?token=…` once and serves the browser tools; `--assets-dir` serves the page from disk while developing `web/`; `--sources-dir` grants the working copy the image was built from, whose Tonel files the browser's method saves and removals — and since slice WS-E8.2 its class definitions, header changes, new versions and package definitions — then rewrite (`fileWrite`, ADR-021 D.6; docs/web-tools.md). The listener is an actor (ADR-017 J) under the reference executor whose turns park on their socket operations; sleeps last their duration (the monotonic clock, ADR-011 notes "WS-K3"); a clean stop — a line `stop` or the end of standard input when it is a terminal, a pipe or a socket, or the page's `server.stop` — exits 0; standard input at `/dev/null` (a script's background job) stops nothing, and Ctrl-C ends the process at once. Start a background job of an interactive shell with `< /dev/null` |
+| `manytalk serve [--image PATH] [--port N] [--assets-dir web/] [--sources-dir corpus/] [--open]` | Start the image's web server (the image found as `run` finds it) on 127.0.0.1: prints `serving http://127.0.0.1:<port>/?token=…` once and serves the browser tools; `--open` then launches the default browser on that URL through `/usr/bin/open` (off by default: the URL carries the session token, SECURITY.md; ADR-021 G.4, slice WS-E8.1); `--assets-dir` serves the page from disk while developing `web/`; `--sources-dir` grants the working copy the image was built from, whose Tonel files the browser's method saves and removals — and since slice WS-E8.2 its class definitions, header changes, new versions and package definitions — then rewrite (`fileWrite`, ADR-021 D.6; docs/web-tools.md). The listener is an actor (ADR-017 J) under the reference executor whose turns park on their socket operations; sleeps last their duration (the monotonic clock, ADR-011 notes "WS-K3"); a clean stop — a line `stop` or the end of standard input when it is a terminal, a pipe or a socket, or the page's `server.stop` — exits 0; standard input at `/dev/null` (a script's background job) stops nothing, and Ctrl-C ends the process at once. Start a background job of an interactive shell with `< /dev/null` |
 | `cargo build --features fault-injection -p manytalk` | A development binary whose `RuntimeFaultInjection failAt:class:operation:nth:during:` installs a governor (production binaries answer `#notAvailable`) |
 | `cargo test --release -p mt-conformance --features commit-no-tick --test tx_stress --test shared_cells --test tx_rows --test tx_grants` | The TM's stress, litmus, row and grant tests with every writing commit under ADR-019 D.8's alternative commit clock, `tm::NoTick` (no tick at commit; `mt-authority`'s feature `commit-no-tick`, which `--features mt-authority/commit-no-tick` also gives `mt-interp`'s tests and `manytalk`); without the feature they run under the default, `tm::Tick` |
 | `cargo test --release -p mt-conformance --test family_model -- --include-ignored [--nocapture]` | ADR-020 C.8's model check of the family protocol (`stateright`, a dev-dependency of `mt-conformance` only) at its full bound, 18 s and 2.6 GB; without `--include-ignored` the bounded configuration and the seeded defects that `cargo test` runs; `--nocapture` prints each seeded defect's counterexample in ADR-020's terms |
@@ -63,27 +64,38 @@
 
 ```
 spec/            normative documents: mission, Foundation Specification, Companion
-docs/            development, architecture, roadmap, conformance, glossary, ADRs, generated coverage
-tools/           spec_matrix.py — specification bullet extractor
-conformance/     matrix.toml — requirement ID → stage → test → status
+docs/            development, getting started, web tools, architecture, roadmap, conformance (with
+                 the staged-conformance statement and the release gate), glossary, compatibility
+                 plan, programming-model narratives, ADRs, generated coverage
+tools/           Python, standard library only: spec_matrix.py (the specification's bullets), the
+                 conformance tools (conformance_sync.py, conformance_results.py, stage_plan.py),
+                 docs_check.py, baseline_check.py, browser_check.py with browser_legs.py,
+                 quickstart_check.py; their tests in tools/tests/
+conformance/     matrix.toml — requirement ID → stage → test → status; the stage plans
 crates/          Rust workspace (see below)
 corpus/          ManyTalk sources in Tonel format, one package per directory; PRIMITIVES.md is the
-                 interpreter's primitive contract; README.md lists packages and conventions;
-                 Conformance-Statement/ holds the staged-conformance statement's tests (ADR-021 A.2)
-                 and System/StagedConformance.class.st the image's copy of the statement; M7 adds
-                 Kernel-Compiler (the in-image compiler, WS-B6) and Kernel-Shared's SharedCache and
-                 WriteOnce (WS-C8.1) as their slices merge (ADR-021 K)
+                 interpreter's primitive contract; README.md lists packages and conventions
+corpus/Kernel-Compiler
+                 the in-image compiler (ADR-021 B.1, WS-B6): the front end mirroring mt-syntax
+                 (Scanner, Parser, the ProgramNode tree, PolicyRules, ClassDefinitionReader), the
+                 models mirroring mt-bytecode (MethodModel and its parts), the back end mirroring
+                 mt-compiler and the verifier (ScopeAnalyser, BindingRules, CodeGenerator,
+                 ManifestBuilder, BoundaryRules, BytecodeVerifier, MethodCompiler) and the
+                 bootstrap fixpoint (Recompiler); its tests in corpus/Kernel-Compiler-Tests
+corpus/System    the system services — Transcript, SystemChangeNotifier and PackageManager, the
+                 one writer of code modification (ADR-021 C) —, RuntimeDiagnostics, and
+                 StagedConformance, the image's copy of the staged-conformance statement
+corpus/Conformance-Statement
+                 the statement's tests, one per facility 0.1 leaves out (ADR-021 A.2)
+corpus/Kernel-Shared
+                 shared storage, shared regions, SharedDictionary, SharedQueue, and the facilities
+                 of the class-side forms and caches, WriteOnce and SharedCache (ADR-021 F.1, F.2)
 web/             development copy of the browser UI assets, embedded into the image (corpus/Web-Assets,
                  regenerated by web/embed.py); the release archive carries corpus/, not web/
 scripts/         check.sh (every gate), the stage gates stage5-gate.sh and stage6-gate.sh,
-                 release-gate.sh (the release gate, ADR-021 J.1; WS-D7.1, WS-D7.2),
-                 quickstart-check.sh (the clean-machine quickstart, ADR-021 G.5; WS-D7.2),
-                 package.sh (the release archive and its smoke test, ADR-021 G.1)
-
-                 and System/StagedConformance.class.st the image's copy of the statement
-corpus/Kernel-Compiler  the in-image compiler (WS-B6, ADR-021 B.1): the front end mirroring mt-syntax (Scanner, Parser, the ProgramNode tree, PolicyRules, ClassDefinitionReader) and the models mirroring mt-bytecode (MethodModel and its parts) since slice B6.1; the back end mirroring mt-compiler and the verifier (ScopeAnalyser, BindingRules, CodeGenerator, ManifestBuilder, BoundaryRules, BytecodeVerifier, MethodCompiler) and the per-package fixpoint (Recompiler) since slice B6.2; the whole-corpus fixpoint over parallelCollect:, the class-side forms' desugaring and the browser's save compiled in the image since slice B6.3; its tests are corpus/Kernel-Compiler-Tests
-web/             development copy of the browser UI assets, embedded into the image by mt-boot
-scripts/         check.sh and other repository scripts
+                 release-gate.sh (the release gate, ADR-021 J.1), quickstart-check.sh (the
+                 clean-machine quickstart, ADR-021 G.5), package.sh (the release archive and its
+                 smoke test, ADR-021 G.1)
 spikes/          throwaway experiments with their own Cargo workspaces; results in RESULTS.md files
 ```
 
@@ -92,22 +104,22 @@ spikes/          throwaway experiments with their own Cargo workspaces; results 
 | Crate | Responsibility | Spec |
 |---|---|---|
 | `mt-core` | Oop tagging, header layout, IDs, error categories; no logic | §1–2, §4.11.4 |
-| `mt-heap` | the shared heap of atomic words with per-worker handles (`SharedHeap`, `Heap`), TLABs and per-attempt chunks with a chunk list per label (ADR-020 A.5), object formats, value completion with the reference-free mark (ADR-016 §2), the safepoint handshake (`handshake`: attention word, per-slot acknowledgement, lent roots), stop-the-world moving GC, IdTable, image save/restore | §2, §3.2–3.3, §29 |
+| `mt-heap` | the shared heap of atomic words with per-worker handles (`SharedHeap`, `Heap`), TLABs and per-attempt chunks with a chunk list per label (ADR-020 A.5), object formats, value completion with the reference-free mark (ADR-016 §2), the safepoint handshake (`handshake`: attention word, per-slot acknowledgement, lent roots), stop-the-world moving GC with its counters (the collections, their pauses, the live words and roots of the last; `RuntimeDiagnostics collections`, ADR-021 E.1), IdTable, image save/restore | §2, §3.2–3.3, §29 |
 | `mt-values` | value descriptors, nominal and exceptional equality domains, completion, semantic `=`/`hash` | §1.2–1.10 |
 | `mt-ledger` | admission slabs and records, minimal failure representation (24 packed bits, the origin in the handle's `ORIGIN` slot), settlement walkers, fault injection; the lease and scope record types with the inline aggregate (ADR-018 A.5) | §27.6 |
 | `mt-authority` | ownership domains, regions, subdivisions and footprints held by id (retired tags, the tag budget; ADR-018 A.7), leases, grant table, transfer/escrow, shared storage, access barrier, boundary validation (`Recipient::Owner`, `validate_result`, `validate_structured`); consumes `Quiescer` | §4, §7 |
 | `mt-process` | `Process`, segmented stacks, frames with epochs, contexts, unwinding, cancellation state, dynamic bindings, checkpoints; the attempt record (ADR-019 B.3) with its layers and member link, and the closed-child families (`mt_process::family`, ADR-020 A.2) | §5–6, §8, §17.1 |
 | `mt-sched` | the scheduler: process slots and bands, park/wake, the seeded decisions of reference mode, checkpoints and schedule scripts (`mt_sched::schedule`), services and timers, deadlock detection; per-worker deques with batch stealing, spawning into spinning idle workers and the per-pool injection queues of parallel mode, the band-change protocol of `Task priority:`, a secondary pool with workers of its own; implements `Quiescer` (M2 slices 1–2, M2 exit) | §27 |
 | `mt-bytecode` | opcode definitions and verifier | ADR-005 |
-| `mt-interp` | interpreter loop, send/method cache with code-modification epoch, closures and capture manifests, primitive registry with effect classification, the wait protocol (`Step::Parked`, `Resend`), the executor of both modes (`mt_interp::executor`: the reference loop and the parallel workers' loop with the attention-word safepoint), the session-wide `World`, the concurrency primitives of M2 | §5–6, §28, §30 |
+| `mt-interp` | interpreter loop, send/method cache with code-modification epoch, closures and capture manifests, primitive registry with effect classification, the wait protocol (`Step::Parked`, `Resend`), the executor of both modes (`mt_interp::executor`: the reference loop and the parallel workers' loop with the attention-word safepoint), the session-wide `World`, the concurrency primitives of M2; since M7 the compiled-code primitives of the in-image compiler (`compiledMethodAssemble` and the immutable reads `methodBytecodes`, `methodLiterals`, `methodHeader`, `methodTemps`, `methodDisassemble`), the class-definition primitives (`classDefine`, `classSeal`, `classBind`, `classUpdate`, `globalBinding`, `globalRemove`; ADR-021 C.3), `behaviorInstanceShape`, and `objectId`, `ownerOf`, `collectionStats` and `tagBudget` for the inspector and the baseline (`corpus/PRIMITIVES.md`) | §5–6, §28, §30 |
 | `mt-facilities` | the facility primitives joined to the registry after the kernel table: shared storage as versioned cells, transfer units, boundary assessment, the trusted failure encoder (M2 slice 1) with its export projections (ADR-016 §3); endpoints, cancellation capabilities, actors, task scopes, parallel collections, reductions follow | §4.14, §4.17, §7, §9–15, §19.11 |
 | `mt-tx` | transaction attempts, undo/redo/read-set, acceptor loop, witnesses, failure export | §16–20 |
-| `mt-syntax` | lexer, parser, AST (temporaries with their ADR-012 form), Tonel reader (incl. the package policies `#temporaries` and `#classVariables`, class-side declarations with their `var` markers), chunk-format reader | ADR-004, ADR-012, ADR-014 |
-| `mt-compiler` | scope analysis, the assign-once rule (`bindings`), capture manifests, non-local-return analysis, declarative-form validation, codegen, the converter (`convert`, and `class_side` for class-side declarations) and the capture-plan checks of `manytalk lint` (`plans`: redundant and unknown snapshot names, keyword-per-facet selectors and their rewrite) | §6.8–6.9, ADR-004, ADR-012, ADR-014 |
-| `mt-net` | sockets, files, clock, entropy on a bounded blocking-service pool | §27.1, §30 |
-| `mt-boot` | corpus → image builder, verify, pack | ADR-005 |
-| `mt-conformance` | Rust-side suites: GC stress, randomised scheduling, ledger invariants, injection, SC litmus, model checks | §34.3 |
-| `manytalk` | the CLI binary | — |
+| `mt-syntax` | lexer, parser, AST (temporaries with their ADR-012 form), Tonel reader (incl. the package policies `#temporaries` and `#classVariables`, class-side declarations with their form — `var`, `local`, `dynamic`, `once` — and rule, ADR-021 F.1), chunk-format reader | ADR-004, ADR-012, ADR-014, ADR-021 F.1 |
+| `mt-compiler` | scope analysis, the assign-once rule (`bindings`), capture manifests, non-local-return analysis, declarative-form validation, codegen with the desugaring of the class-side forms `local`, `dynamic` and `once` to their facilities' `value` and `value:` (ADR-021 F.1), the boundary-capture warnings (`boundaries`), the converter (`convert`, and `class_side` for class-side declarations) and the capture-plan checks of `manytalk lint` (`plans`: redundant and unknown snapshot names, keyword-per-facet selectors and their rewrite) | §6.8–6.9, ADR-004, ADR-012, ADR-014 |
+| `mt-net` | sockets, files, clock, entropy on a bounded blocking-service pool; `fileRead` under `--assets-dir` and, since M7, `fileWrite` under `--sources-dir`, whose paths `mt_net::sources` confines to the Tonel files of one directory's packages (ADR-021 D.6) | §27.1, §30 |
+| `mt-boot` | corpus → image builder (`plan`: the boot planner, its refusal of a third root of `Object`, the generated `initializeDeclaredBindings`; `lower`: the declarations record's pairs and the package records), verify, inspect; the live lowering into a running image (`live`): `compile_doit_into_image`, `compile_method_into_image` (`compilerCompile`), `assemble_method_into_image` (`compiledMethodAssemble`: a `MethodModel` re-verified by `mt_bytecode::verify_method`, ADR-021 B.2) and `define_class` with `declared` (`classDefine`: a class of any kind, its forms' facilities built into region 0, C.3, C.8) | ADR-005, ADR-009, ADR-021 B, C |
+| `mt-conformance` | Rust-side suites: GC stress, randomised scheduling, ledger invariants, injection, SC litmus, model checks; the benches (`tx_costs`, `tm_costs`, `commit_clock`, `family_costs`) with their numbers in `benches/RESULTS.md` | §34.3, §34.4 |
+| `manytalk` | the CLI binary: `build`, `inspect`, `verify` (with `--fixpoint`), `run`, `test`, `serve` (with `--open` and `--sources-dir`), `convert`, `lint`, `version`, `help`; the image lookup (`session::ensure_image`, ADR-021 G.1) | — |
 
 ## Work streams
 
@@ -154,9 +166,17 @@ shared files are listed in K's "Shared files and the order of integration".
 - Class-side state is constants (ADR-014): bind it in the class-side `initialize`, which runs in
   the boot phase (`Smalltalk bootstrapClasses`) and is sealed afterwards (`bootstrapSeal`); an
   assignment or a reflective store (`classVarNamed:put:`) into it after that fails with
-  `ImmutableError`. Declare a class-side variable `var` (`#classVars : [ 'var Armed' ]`,
+  `ImmutableError`. A declaration may name another form of §4.9.1 before the name (ADR-021 F.1,
+  slice WS-B7.1; `[ form ] name [ := rule ]`): `var` (`#classVars : [ 'var Armed' ]`,
   `#classInstVars : [ 'var cache' ]`) only for a cell with a named writer — it stays a shared
-  cell, boundary validated (ADR-011 E.3); no lazy initialisation; every global binding is
+  cell, boundary validated (ADR-011 E.3) —; `local` for one value per process (`'local Cache :=
+  [ Dictionary new ]'`, a `ProcessLocal`), `dynamic` for a binding of an extent (`'dynamic Current
+  := nil'`, a `DynamicBinding`, bound by `Current value: x during: [ … ]` and never stored into)
+  and `once` for a value its first reader computes (`'once Default := [ … ]'`, a `WriteOnce`).
+  Those three are constants holding their facility: the standard form is the constant used
+  through the facility's `value` and `value:`, the plain name its shortcut, compiled to the same
+  bytecode (D6), and the boot generates the class-side `initializeDeclaredBindings` that binds
+  them before `initialize` runs. No lazy initialisation otherwise; every global binding is
   sealed, and `Smalltalk at:put:` rebinds one as code modification (it advances the
   code-modification epoch and is refused inside a transaction); mutable system state belongs to
   a service, an actor from M3, reached through a sealed reference. Unconverted classic code
@@ -172,8 +192,14 @@ shared files are listed in K's "Shared files and the order of integration".
   WS-A11.1); the boot planner refuses a third root from WS-B7.1 on, and the D27 boundary-capture
   warning of `manytalk lint` applies to every identity class, which is what the rule buys.
 - The compiler enforces the temporaries rule (ADR-012), the corpus passes plans with `under:`
-  only (ADR-013; `manytalk lint` reports a keyword-per-facet selector), and the boot phase seals
-  class-side state and global bindings (ADR-014).
+  only (ADR-013; `manytalk lint` reports a keyword-per-facet selector), the boot phase seals
+  class-side state and global bindings (ADR-014), and `manytalk lint` requires a comment on every
+  class and package and the code-modification primitives declared only by `Behavior`, `Class`,
+  `ValueClass` and `SystemDictionary` (ADR-021 F.6, C.2).
+- Code modification by tools goes through `PackageManager apply:`, the one writer (ADR-021 C.1):
+  one request per change, refused before effect or applied whole, published to
+  `SystemChangeNotifier`; the primitives stay individually atomic, so a test's fixture may still
+  call `Behavior >> addSelector:withMethod:` directly.
 
 ## Debugging and fault injection
 

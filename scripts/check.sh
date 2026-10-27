@@ -26,7 +26,7 @@ step "manytalk lint corpus (capture plans and boundary captures)"
 step "conformance matrix check (with the staged-conformance statement's rows, ADR-021 A.2)"
 python3 tools/spec_matrix.py --check
 
-step "documentation links (every relative link in *.md resolves, ADR-021 H)"
+step "documentation (every relative link in *.md resolves, no line begins with >>; ADR-021 H)"
 python3 tools/docs_check.py
 
 step "embedded web assets up to date (web/embed.py --check, ADR-021 J.2)"
