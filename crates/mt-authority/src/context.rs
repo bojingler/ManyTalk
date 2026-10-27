@@ -153,11 +153,17 @@ pub struct AuthorityContext {
     /// attempts. Declared by slice M6.0; set since WS-A10.1. A change needs no cache flush: the
     /// family classifies refusals only, and the caches hold admissions (ADR-020 D.3).
     pub family: Option<AttemptId>,
+    /// What the `barrier-stats` measuring build remembers to classify a miss (ADR-021 E.4 a,
+    /// slice WS-P1.2): the tags each way of the read and write sets admitted since the last
+    /// flush, and whether the context was ever flushed ([`crate::barrier_stats::CacheHistory`]).
+    /// Never compiled into a shipped build; it takes no part in the context's equality.
+    #[cfg(feature = "barrier-stats")]
+    pub stats: crate::barrier_stats::CacheHistory,
 }
 
 /// The value of an empty cache entry: no subdivision ever carries it (the table would need
 /// 2^32 entries), and the two reserved tags 0 and 1 are dispatched before any probe.
-const EMPTY: u32 = u32::MAX;
+pub(crate) const EMPTY: u32 = u32::MAX;
 
 impl AuthorityContext {
     /// A context for process `pid` whose home region is `region` with root subdivision
@@ -175,6 +181,8 @@ impl AuthorityContext {
             cache_sh: [EMPTY; CACHE_WAYS],
             sh_epoch: 0,
             family: None,
+            #[cfg(feature = "barrier-stats")]
+            stats: crate::barrier_stats::CacheHistory::default(),
         }
     }
 
@@ -302,6 +310,8 @@ impl AuthorityContext {
         if op == Access::Write {
             self.cache_wr[way] = tag.0;
         }
+        #[cfg(feature = "barrier-stats")]
+        self.stats.admitted(tag, op);
     }
 
     /// The fast-path probe: two loads and one compare.
@@ -347,6 +357,8 @@ impl AuthorityContext {
         self.cache_rd = [EMPTY; CACHE_WAYS];
         self.cache_wr = [EMPTY; CACHE_WAYS];
         self.cache_sh = [EMPTY; CACHE_WAYS];
+        #[cfg(feature = "barrier-stats")]
+        self.stats.flushed();
     }
 }
 

@@ -16,6 +16,11 @@ workspace = true
 # under the alternative. Off by default: `tm::Tick` is D.8's default, which WS-T2.3's measurement
 # kept (`crates/mt-conformance/benches/RESULTS.md`).
 commit-no-tick = []
+# ADR-021 E.4 (a) (slice WS-P1.2): a measuring build, never shipped — the barrier counts its
+# protected accesses and its slow-path entries by cause (`barrier::stats`, `barrier_stats`), so the
+# caches' placement is decided by a measured collision rate; `manytalk --features barrier-stats`
+# reports them at exit under `MANYTALK_BARRIER_STATS`. `scripts/check.sh` lints it once.
+barrier-stats = []
 
 [dependencies]
 mt-core = { path = "../mt-core" }

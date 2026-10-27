@@ -51,12 +51,17 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match cli::parse(&args) {
+    let code = match cli::parse(&args) {
         Ok(command) => cli::run(command),
         Err(message) => {
             eprintln!("manytalk: {message}\n");
             eprint!("{}", cli::USAGE);
             ExitCode::from(2)
         }
-    }
+    };
+    // The measuring build's barrier counters (ADR-021 E.4 a; the feature `barrier-stats`, never
+    // shipped), reported as the command returns when `MANYTALK_BARRIER_STATS` is set.
+    #[cfg(feature = "barrier-stats")]
+    mt_authority::barrier_stats::report_from_env(&args.join(" "));
+    code
 }

@@ -236,6 +236,11 @@ mod shared_tables;
 pub mod tables;
 pub mod tm;
 
+/// The `barrier-stats` measuring build's counters (ADR-021 E.4 a, slice WS-P1.2): the barrier's
+/// protected accesses and its slow-path entries by cause, reported at exit by `manytalk` when
+/// `MANYTALK_BARRIER_STATS` is set. Never shipped.
+#[cfg(feature = "barrier-stats")]
+pub use barrier::stats as barrier_stats;
 pub use barrier::{
     AccessFault, Denied, Resolution, Trusted, bytes_in_trusted, bytes_trusted,
     publish_slot_once_trusted, read_binding, read_binding_trusted, read_byte, read_byte_trusted,
