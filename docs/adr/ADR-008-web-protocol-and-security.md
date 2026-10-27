@@ -678,6 +678,13 @@ session's table of inspected objects, `inspect.object`, `inspect.fields`, `inspe
 `inspect.release` and `diag.owner`, `<mt-inspector>` as the sixth menu item and the workspace's
 Inspect it —; `inspect.elements` stays `unavailable`, cut from 0.1. The notes "M7, the inspector"
 below.
+*Built in slice WS-E8.2 (2026-10-27):* the editing half's class and package editing — `code.classify`,
+`code.defineClass`, `code.removeClass`, `code.definePackage` and `code.removePackage`, each one
+`PackageManager apply:`, the class pane with Save classifying first and Create new version, New
+class…, New package…, Remove…, retired classes listed and shown read-only, the generated method
+derived, the editor's Inspect it, `code.save`'s warnings, every class and package change written
+under `--sources-dir` —; the editing half complete, `inspect.elements` the one name left
+`unavailable`. The notes "M7, the editing half's classes and packages" below.
 
 ## Implementation notes (M7, the editing half's method half and `--open`, WS-E8.1, 2026-10-24)
 
@@ -904,3 +911,65 @@ and the Transcript report add no privilege: the cancel uses a capability the ser
 for `server.stop` and reads nothing of the cancelled process, the stack is the asking session's
 own, the counters are counts, and the reports were printed on the terminal before. `SECURITY.md`'s
 paragraph is WS-H1.2's (ADR-021 "Implementation notes of slice E8.4", "For E8.2, D7.2 and H1.2").
+
+## Implementation notes (M7, the editing half's classes and packages, WS-E8.2, 2026-10-27)
+
+ADR-021 D.1, D.2, D.6 and D.9 assigned the rest of the editing browser to slice E8.2, over WS-C8.2's
+class definition, classifier and new-version workflow in `PackageManager` (`corpus/Web-Tools`,
+`web/`, `tools/browser_check.py`, `tools/tests/test_browser_check.py`,
+`crates/manytalk/tests/serve.rs` and the docs; the shapes in `docs/web-tools.md`, the departures in
+ADR-021's "Implementation notes of slice E8.2"). It adds no primitive and changes no runtime file
+and no file of `PackageManager`. What landed:
+
+- **The operations**, each one `PackageManager apply:` (the one writer, ADR-021 C.1), every refusal
+  before effect on D.1's tags through `reply:refusal:`: `code.classify { definition, package?,
+  class? }` → `{ kind, properties, newVersionPossible, subclasses, text }` (the manager's
+  classifier as a dry run; `class` the class the header edits, so a header naming another is the
+  rename it is); `code.defineClass { package, definition, comment?, newVersion?, methods? }` → `{
+  name, kind, version, epoch, change, package }` — a `ClassSave` for a name bound to no class (a new
+  class with its methods) or with `newVersion` (a new version), a `ClassUpdate` for a header of a
+  bound name without it (the header change in place, refused with its `classification` when it is
+  not ordinary) —; `code.removeClass { name }` → `{ epoch }`; `code.definePackage { name, requires?,
+  comment? }` and `code.removePackage { name }` → `{ name, epoch }`. The five names leave
+  `unavailableOperations`, which keeps `inspect.elements` alone.
+- **The read side for versions.** `code.classes` answers `retired` (ADR-021 C.5's rule, the one the
+  inspector applies) and `version` (`PackageManager versionOf:`, asked only for a name the image
+  links more than once: a predecessor stays linked) for every class, and `identityHash` for a
+  retired one, by which `code.class`, `code.protocols` and `code.source` reach it; `code.class`
+  answers `retired` and `version`; `code.packages` lists the registry's packages, a run-time one
+  without a class included, and no longer a package removed with its classes; `code.source` answers
+  `generated` for the class side's `initializeDeclaredBindings` the header generates (ADR-021 F.1),
+  which `code.save` and `code.removeMethod` refuse to change; a package's `code.export` leaves out
+  retired versions, which have no file of their own.
+- **`code.save`'s warnings** are the saved method's boundary-capture warnings (`MethodCompiler
+  warningsFor:in:`'s analysis, worded as `eval.evaluate` words its own), computed only for a source
+  with a block literal, and over the boundary declarations of the selectors the method sends alone —
+  `BoundaryRules tableFromImage` reads every method of the image, a tenth of a second in a release
+  build and minutes under a debug build's collector stress; the analysis asks its table for those
+  selectors only, so the warnings are the same.
+- **The page.** `<mt-browser>`'s class pane — the header and the comment, editable, Save
+  classifying first (an ordinary change applied in place, a descriptor-changing one shown with its
+  properties and Create new version or the reason there is none, the subclasses named, a refused
+  one with its reason; `classificationView`, pure and mirrored by the check) —; New class… (the
+  package's header template), New package… (a pane: name, requirements, comment), Remove… for a
+  package and for a class, after a confirmation; retired classes listed with their version and the
+  mark, shown read-only; the generated method shown derived; Ctrl/Cmd-I in the method editor as the
+  workspace's Inspect it. Another tab's class or package change refreshes the lists and reloads the
+  shown class unless its pane holds unsaved text, which is marked and kept (`refreshPlan`'s `tree`,
+  `class`, `classMark`, `classRemoved`). Light DOM, no inline script or style, no new asset path,
+  the CSP unchanged; `web/embed.py` re-embedded the changed files.
+- **`--sources-dir`.** The session asks the `SourcesWriter` after every class and package change —
+  `syncClass:categories:` after a definition, a header change and a new version, `syncPackage:`
+  after a package definition, `classRemoved:package:` and `packageRemoved:` after the removals —,
+  merging its answer into the reply as a method's save does (`askSourcesWriter:with:into:`); a class
+  moved to another package warns that its old file stays.
+- **The browser check.** `--edit` is D.9's leg whole (`edit.complete` true): a package and a value
+  class defined from the page, the method half on that class with a second tab seeing every change,
+  the derived method, the header classified and refused in place, the new version created, the old
+  class listed retired and read-only, two descriptor versions in `inspect.object`, the export, the
+  class and the package removed; the pure parts in `tools/tests/test_browser_check.py`.
+
+**Security (D.8).** Unchanged: class and package editing is what evaluation already grants to the
+token holder (RCE by design), every change goes through the one writer and refuses before effect,
+and under `--sources-dir` the writes stay the Tonel files of one directory (a removal deletes
+nothing). No new surface, no new asset, the CSP and the token flow as they were.

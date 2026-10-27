@@ -57,7 +57,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1 and WS-A11.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4 and WS-C8.2 (2026-10-27) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1 running: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1 and WS-A11.1 (2026-10-24) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2 and WS-E8.2 (2026-10-27) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1561,6 +1561,25 @@ the whole-corpus fixpoint with 0 differences; both classes over parallel seeds 1
 reference seeds 1..20 and under `MANYTALK_GC_STRESS=17` under each executor (ADR-021's
 "Implementation notes of slice C8.2"). Next: WS-E8.2 builds the browser's class and package
 editing on these changes.
+
+Round 2, WS-E8.2 (2026-10-27): the browser's class and package editing — the editing half complete
+(ADR-021 D.1, D.2, D.6, D.9, C.3–C.7). `ToolSession` answers `code.classify` (the dry run Save
+makes first: no change, ordinary, descriptor-changing or refused, the deciding properties, whether a
+new version is possible, the subclasses that prevent one), `code.defineClass` (a class of any kind
+defined with its methods, a header change in place or refused with its classification, a new
+version with the old class retired), `code.removeClass`, `code.definePackage` and
+`code.removePackage`, each one `PackageManager apply:`, every refusal before effect on D.1's tags;
+retired classes are listed with their version and reached read-only by their identity hash, the
+run-time packages listed without a class, the generated `initializeDeclaredBindings` derived and
+refused, `code.save`'s boundary-capture warnings filled. `<mt-browser>` edits a class's header and
+comment in its class pane — Save classifies first, an ordinary change applies in place, a
+descriptor-changing one offers Create new version or says why there is none, naming the subclasses —,
+with New class…, New package… and Remove… in the lists' tool bars, retired classes marked and
+read-only, Ctrl/Cmd-I in the editor. Under `--sources-dir` every class and package change rewrites
+its Tonel files. `--edit` is D.9's whole leg (`edit.complete` true), which the release gate's step 4
+needed. 1597 SUnit tests (1553 passing, 44 skipped) under each executor — main's 1585 plus the 12
+new `ToolSessionTest` tests —, all 1597 passing in the fault-injection build (ADR-021's
+"Implementation notes of slice E8.2").
 
 ### After the first outcome
 

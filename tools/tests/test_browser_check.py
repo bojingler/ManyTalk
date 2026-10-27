@@ -212,11 +212,18 @@ class FamilyAheadAssessmentTest(unittest.TestCase):
 
 
 SELECTION = {"package": "Web-Tools", "klass": "ToolSessionEditFixture", "side": "instance", "protocol": "fixture",
-             "selector": "original"}
+             "selector": "original", "classHash": None}
 
 
 def event(kind, klass="ToolSessionEditFixture", side="instance", selector="original", epoch=41):
     return {"kind": kind, "class": klass, "side": side, "selector": selector, "epoch": epoch}
+
+
+def class_event(kind, klass="ToolSessionEditFixture", epoch=42):
+    return {"kind": kind, "class": klass, "side": None, "selector": None, "epoch": epoch}
+
+
+BROWSER_JS = (Path(__file__).resolve().parents[2] / "web" / "mt-browser.js").read_text(encoding="utf-8")
 
 
 class EditRefreshPlanTest(unittest.TestCase):
@@ -256,15 +263,148 @@ class EditRefreshPlanTest(unittest.TestCase):
         self.assertEqual(bc.edit_refresh_plan(selection, event("methodAdded", selector="fresh")),
                          {"lists": "protocols", "source": None})
 
-    def test_class_and_package_changes_refresh_the_tree(self):
+    def test_class_and_package_changes_elsewhere_refresh_the_tree_keeping_the_pane(self):
+        # Slice WS-E8.2: another class's or a package's change refreshes the lists only — the
+        # packages, the selected package's classes, the shown class's protocols —, never the pane.
         for kind in bc.CLASS_KINDS:
             with self.subTest(kind=kind):
-                self.assertEqual(bc.edit_refresh_plan(SELECTION, event(kind, selector=None, side=None)),
-                                 {"lists": "packages", "source": None})
-        self.assertEqual(bc.edit_refresh_plan(SELECTION, event("classChanged", selector=None, side=None)),
-                         {"lists": None, "source": "class"})
-        self.assertEqual(bc.edit_refresh_plan(SELECTION, event("classChanged", klass="Integer", selector=None, side=None)),
-                         {"lists": None, "source": None})
+                self.assertEqual(bc.edit_refresh_plan(SELECTION, class_event(kind, klass="Integer")),
+                                 {"lists": "tree", "source": None})
+        for kind in bc.PACKAGE_KINDS:
+            with self.subTest(kind=kind):
+                self.assertEqual(bc.edit_refresh_plan(SELECTION, class_event(kind, klass="ToolSessionEditFixture")),
+                                 {"lists": "tree", "source": None}, "a package's name is never the shown class")
+
+    def test_the_shown_class_changed_elsewhere_reloads_or_marks_the_pane(self):
+        for kind in ("classChanged", "classVersioned", "classDefined"):
+            with self.subTest(kind=kind):
+                self.assertEqual(bc.edit_refresh_plan(SELECTION, class_event(kind)), {"lists": "tree", "source": "class"})
+                self.assertEqual(bc.edit_refresh_plan(SELECTION, class_event(kind), dirty=True),
+                                 {"lists": "tree", "source": "classMark"})
+        self.assertEqual(bc.edit_refresh_plan(SELECTION, class_event("classRemoved"), dirty=True),
+                         {"lists": "tree", "source": "classRemoved"})
+
+    def test_an_own_class_or_package_change_refreshes_nothing(self):
+        # The operation that made it refreshes what it changed itself (mt-browser.js's #defineClass,
+        # removeSelectedClass, definePackage, removeSelectedPackage).
+        for kind in bc.CLASS_KINDS:
+            with self.subTest(kind=kind):
+                self.assertEqual(bc.edit_refresh_plan(SELECTION, class_event(kind), own=True), {"lists": None, "source": None})
+
+    def test_a_retired_version_shown_takes_no_event(self):
+        # An event names a class by its name, which finds the class bound to it, not the retired
+        # version the selection's classHash shows.
+        retired = dict(SELECTION, classHash=12345)
+        self.assertEqual(bc.edit_refresh_plan(retired, event("methodChanged")), {"lists": None, "source": None})
+        self.assertEqual(bc.edit_refresh_plan(retired, class_event("classVersioned")), {"lists": "tree", "source": None})
+
+    def test_the_mirror_names_the_pages_kinds(self):
+        for kind in bc.METHOD_KINDS + bc.CLASS_KINDS:
+            self.assertIn(f"'{kind}'", BROWSER_JS)
+        for source in ("'tree'", "'classMark'", "'classRemoved'", "'class'", "'reload'", "'mark'", "'removed'"):
+            self.assertIn(source, BROWSER_JS)
+
+
+def classification(kind, properties=(), possible=True, subclasses=(), text="the classifier's sentence"):
+    return {"kind": kind, "properties": list(properties), "newVersionPossible": possible,
+            "subclasses": list(subclasses), "text": text}
+
+
+class ClassificationViewTest(unittest.TestCase):
+    """What the class pane shows for each classification kind and what Save does with it
+    (mt-browser.js's classificationView, mirrored by browser_check.classification_view; ADR-021
+    C.4, C.5, D.1; D37 question 12)."""
+
+    def test_no_change_applies_nothing_unless_the_comment_changed(self):
+        view = bc.classification_view(classification("noChange"))
+        self.assertEqual((view["kind"], view["apply"], view["offer"]), ("noChange", False, False))
+        self.assertEqual(view["label"], "No change: the header reads as the class is.")
+        view = bc.classification_view(classification("noChange"), comment_changed=True)
+        self.assertEqual((view["kind"], view["apply"], view["properties"]), ("ordinary", True, ["comment"]))
+        self.assertEqual(view["label"], "An ordinary change (comment): applied in place.")
+
+    def test_an_ordinary_change_applies_in_place(self):
+        view = bc.classification_view(classification("ordinary", ["category"]))
+        self.assertEqual((view["apply"], view["offer"]), (True, False))
+        self.assertEqual(view["label"], "An ordinary change (category): applied in place.")
+        self.assertEqual(bc.classification_view(classification("ordinary", ["category"]), True)["properties"],
+                         ["category", "comment"])
+        self.assertEqual(bc.classification_view(classification("ordinary", ["comment"]), True)["properties"], ["comment"])
+
+    def test_a_descriptor_changing_change_offers_a_new_version_when_one_is_possible(self):
+        view = bc.classification_view(classification("descriptorChanging", ["fields"]))
+        self.assertEqual((view["apply"], view["offer"]), (False, True))
+        self.assertTrue(view["label"].startswith("A descriptor-changing change (fields): never applied to the existing class (§28.6.1). "
+                                                 "Create new version"))
+
+    def test_without_a_new_version_the_subclasses_are_named(self):
+        view = bc.classification_view(classification("descriptorChanging", ["instanceVariables"], False, ["Child", "Other"]))
+        self.assertEqual((view["apply"], view["offer"]), (False, False))
+        self.assertTrue(view["label"].endswith("and no new version: a new version of a class with subclasses is refused in 0.1 — "
+                                               "Child, Other would stay under the retired class."))
+        view = bc.classification_view(classification(
+            "descriptorChanging", ["instanceVariables"], False,
+            text="a descriptor-changing change of Foo (instanceVariables): never applied to the existing class (§28.6.1); "
+                 "a new version recompiles the methods from their sources, which this image does not keep (manytalk build --no-sources)"))
+        self.assertTrue(view["label"].endswith("and no new version: a new version recompiles the methods from their sources, "
+                                               "which this image does not keep (manytalk build --no-sources)."))
+
+    def test_a_refused_change_says_why(self):
+        view = bc.classification_view(classification("refused", ["name"], False, text="a rename is refused: define the class anew"))
+        self.assertEqual((view["apply"], view["offer"]), (False, False))
+        self.assertEqual(view["label"], "Refused (name): a rename is refused: define the class anew")
+
+    def test_an_unknown_kind_applies_nothing(self):
+        view = bc.classification_view({"kind": "later", "text": "?"})
+        self.assertEqual((view["apply"], view["offer"], view["label"]), (False, False, "Not classified (later): ?"))
+        self.assertEqual(bc.classification_view(None)["label"], "Not classified (no kind): ")
+
+    def test_the_synthetic_classifications_cover_every_kind(self):
+        kinds = {bc.classification_view(answer, comment)["kind"] for _, answer, comment in bc.SYNTHETIC_CLASSIFICATIONS}
+        self.assertEqual(kinds, {"noChange", "ordinary", "descriptorChanging", "refused"})
+        offers = [bc.classification_view(answer, comment)["offer"] for _, answer, comment in bc.SYNTHETIC_CLASSIFICATIONS]
+        self.assertEqual(offers.count(True), 1)
+
+    def test_the_mirror_words_the_labels_as_the_page_does(self):
+        for fragment in ("No change: the header reads as the class is.", "): applied in place.",
+                         "never applied to the existing class (§28.6.1)",
+                         "Create new version defines a new class under the name with this header (§28.6.2); the old class is retired, and its instances keep it.",
+                         "a new version of a class with subclasses is refused in 0.1 — ", " would stay under the retired class",
+                         ", and no new version: ", "Refused (", "Not classified (", "'no kind'"):
+            self.assertIn(fragment, BROWSER_JS)
+
+
+class NewClassAndListTest(unittest.TestCase):
+    """New class…'s template and the classes list's marks (mt-browser.js's newClassTemplate,
+    classDetail and classKey; ADR-021 D.1, C.5)."""
+
+    def test_the_template_is_an_identity_class_of_the_package(self):
+        self.assertEqual(bc.new_class_template("My-Package"),
+                         "Class {\n\t#name : #MyClass,\n\t#superclass : #IdentityObject,\n\t#instVars : [ ],\n\t#category : 'My-Package'\n}")
+        self.assertIn("#category : 'O''Brien'", bc.new_class_template("O'Brien"))
+        for line in ("'Class {'", "'\\t#superclass : #IdentityObject,'", "'\\t#instVars : [ ],'"):
+            self.assertIn(line, BROWSER_JS)
+        self.assertIn(f"const NEW_CLASS_COMMENT = '{bc.NEW_CLASS_COMMENT}';", BROWSER_JS)
+        self.assertIn(f"const NEW_CLASS_NAME = '{bc.NEW_CLASS_NAME}';", BROWSER_JS)
+
+    def test_a_retired_class_is_marked_with_its_version(self):
+        self.assertEqual(bc.class_detail({"kind": "identity", "version": 1, "retired": False}), "")
+        self.assertEqual(bc.class_detail({"kind": "value", "version": 1, "retired": False}), "value")
+        self.assertEqual(bc.class_detail({"kind": "value", "version": 2, "retired": False}), "value · v2")
+        self.assertEqual(bc.class_detail({"kind": "value", "version": 1, "retired": True}), "value · v1 retired")
+        self.assertEqual(bc.class_detail({"kind": "identity", "retired": True}), "v1 retired")
+
+    def test_a_retired_class_has_a_key_of_its_own(self):
+        self.assertEqual(bc.class_key("Point"), "Point")
+        self.assertEqual(bc.class_key("Point", 7), "Point@7")
+        self.assertIn("`${name}@${classHash}`", BROWSER_JS)
+
+    def test_the_leg_writes_a_value_class_header(self):
+        header = bc.value_class_header("BrowserPoint7", "BrowserCheck7", ["x", "y"])
+        self.assertIn("\t#superclass : #ValueObject,\n\t#kind : #value,\n\t#fields : [ #x, #y ],", header)
+        self.assertTrue(header.endswith("\t#category : 'BrowserCheck7'\n}"))
+        self.assertEqual(bc.edit_package_name("7"), "BrowserCheck7")
+        self.assertEqual(bc.edit_class_name("7"), "BrowserPoint7")
 
 
 class CompileErrorMarkerTest(unittest.TestCase):

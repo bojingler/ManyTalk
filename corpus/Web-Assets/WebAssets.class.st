@@ -863,29 +863,51 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 46567 bytes."
+	"web/mt-browser.js, 85660 bytes."
 	^ '// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
-// editing half for methods (ADR-021 D.1, D.4; §28.3): four lists (packages, classes, protocols
-// with an instance/class side switch, selectors) and a source pane that shows the class
-// definition and comment while no selector is selected and the method source once one is — in a
-// <textarea> (monospace, Tab inserts a tab, Ctrl/Cmd-S saves, Ctrl/Cmd-D and Ctrl/Cmd-P evaluate
-// as the workspace does) with Save, Revert and a Protocol field, the compile error marked at its
-// line under the textarea, the warnings listed as the workspace lists them. The selectors'' tool
-// bar has New method… and Remove method…, the packages'' and the classes'' Export as Tonel (the
-// text in a read-only pane with a Copy button). The lists refresh on code.changed events, also
-// for another tab''s save (refreshPlan decides what). Class-header editing, the classifier and the
-// class and package operations are slice E8.2''s. Operations (docs/web-tools.md):
+// editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
+// with an instance/class side switch, selectors) and a source pane.
+//
+// Methods (slice WS-E8.1): once a selector is selected the pane is a <textarea> (monospace, Tab
+// inserts a tab, Ctrl/Cmd-S saves, Ctrl/Cmd-D, -P and -I evaluate the selection as the workspace
+// does, -I opening the result in the Inspector) with Save, Revert and a Protocol field, the compile
+// error marked at its line under it, the warnings listed as the workspace lists them. The
+// selectors'' tool bar has New method… and Remove method…. A method the class header generates —
+// the class side''s initializeDeclaredBindings (ADR-021 F.1) — is shown derived, read-only, without
+// Save.
+//
+// Classes and packages (slice WS-E8.2): while a class is selected without a selector the pane shows
+// its header and its comment, both editable; Save classifies the header first (code.classify, a dry
+// run): an ordinary change — the comment, the category, the package under equal policies, a class
+// variable added — applies in place, a descriptor-changing one is never applied to the class
+// (§28.6.1) and shows the property that decides it with Create new version (code.defineClass
+// newVersion: a new class under the name, the old one retired, §28.6.2) or says why there is none,
+// naming the subclasses (D37 question 12), and a refused one says why. The packages'' tool bar has
+// New package…, Remove… and Export as Tonel, the classes'' New class… (the header template of the
+// selected package), Remove… and Export as Tonel. A retired version — a class whose name a new
+// version took, or a removed class (ADR-021 C.5) — is listed with its version and the mark retired,
+// and shown read-only.
+//
+// The lists refresh on code.changed events — another tab''s change; this tab''s own class and package
+// changes refresh what they changed themselves —, refreshPlan deciding what; an editor with unsaved
+// text is never overwritten, only marked "changed elsewhere". Operations (docs/web-tools.md):
 //   code.packages     {}                                      → [{ name, classes }]
-//   code.classes      { package }                             → [{ name, superclass, kind, category }]
-//   code.class        { name }                                → { definition, comment, ... }
-//   code.protocols    { class, side }                         → [{ name, selectors }]
-//   code.source       { class, side, selector }               → { source, category, primitive, pragmas, epoch }
+//   code.classes      { package }                             → [{ name, superclass, kind, category, retired, version, identityHash? }]
+//   code.class        { name, identityHash? }                 → { definition, comment, retired, version, ... }
+//   code.protocols    { class, side, identityHash? }          → [{ name, selectors }]
+//   code.source       { class, side, selector, identityHash? } → { source, category, primitive, pragmas, epoch, generated }
 //   code.save         { class, side, source, category, epoch? } → { selector, category, epoch, warnings }
 //                     errors compileFailed { line, column, text }, stale { epoch }, refused { reason, properties }
 //   code.removeMethod { class, side, selector }               → { epoch }
-//                     under manytalk serve --sources-dir both replies add written, the Tonel files
-//                     rewritten, and a file not written is a warning (ADR-021 D.6; WS-E8.4): the
-//                     status line names the files, the warnings list the failures
+//   code.classify     { definition, package?, class? }        → { kind, properties, newVersionPossible, subclasses, text }
+//   code.defineClass  { package, definition, comment, newVersion?, methods? } → { name, kind, version, epoch, change, package }
+//                     a refused header change carries its classification
+//   code.removeClass  { name }                                → { epoch }
+//   code.definePackage { name, requires, comment }            → { name, epoch }
+//   code.removePackage { name }                               → { name, epoch }
+//                     under manytalk serve --sources-dir every change''s reply adds written, the Tonel
+//                     files rewritten, and a file not written — or to delete by hand — is a warning
+//                     (ADR-021 D.6; WS-E8.4): the status line names the files, the warnings list the rest
 //   code.export       { name } | { package }                  → { tonel, files: [{ path, tonel }] }
 //   code.subscribe, code.unsubscribe → true; the event code.changed { kind, class, side, selector, epoch }
 // Request errors are shown in the pane; the lists reload when the connection (re)connects.
@@ -895,7 +917,7 @@ WebAssets class >> mtBrowserJs [
 // name (append, remove, focus, click, ...): a method named append would shadow Element.append,
 // which #build relies on, and the element would render nothing (see mt-transcript.js).
 
-import { client } from ''./app.js'';
+import { client, selectView } from ''./app.js'';
 
 /** " — wrote a, b" for a reply''s written files (manytalk serve --sources-dir), or nothing. */
 function writtenNote(result) {
@@ -906,23 +928,33 @@ function writtenNote(result) {
 const LISTS = [''packages'', ''classes'', ''protocols'', ''selectors''];
 const SIDES = [''instance'', ''class''];
 const UNCLASSIFIED = ''as yet unclassified'';
+const UNPACKAGED = ''(unpackaged)'';
 const METHOD_KINDS = [''methodAdded'', ''methodChanged'', ''methodRemoved''];
-const CLASS_KINDS = [''classDeclared'', ''classDefined'', ''classRemoved'', ''classVersioned'', ''packageDefined'', ''packageRemoved''];
+const CLASS_KINDS = [''classDeclared'', ''classDefined'', ''classChanged'', ''classRemoved'', ''classVersioned'', ''packageDefined'', ''packageRemoved''];
+const PACKAGE_KINDS = [''packageDefined'', ''packageRemoved''];
 const NEW_METHOD_TEMPLATE = ''selector\n\t"comment"\n\t^ self'';
+const NEW_CLASS_NAME = ''MyClass'';
+const NEW_CLASS_COMMENT = ''I am MyClass: say what I am for, what I hold and who uses me.'';
 
 /**
  * What a code.changed event asks the browser to refresh, given its selection (ADR-021 C.7): the
- * lists (''protocols'' of the shown class and side for a method change there, ''packages'' — the whole
- * tree — for a class or package change, null otherwise) and the source pane (''reload'' when the
- * shown method changed under an unmodified editor, ''mark'' when the editor holds unsaved text,
- * ''removed'' when the shown method was removed, ''class'' when the shown class''s header changed,
- * null otherwise). A change this tab made itself (`own`) refreshes the lists only. Pure: the
- * browser check tests it on synthetic events (tools/tests/test_browser_check.py).
+ * lists (''protocols'' of the shown class and side for a method change there; ''tree'' — the packages,
+ * the selected package''s classes and the shown class''s protocols, keeping the pane — for a class or
+ * package change; null otherwise) and the source pane (''reload'' when the shown method changed under
+ * an unmodified editor, ''mark'' when the editor holds unsaved text, ''removed'' when the shown method
+ * was removed; for the shown class, ''class'' when it changed or got a new version under an
+ * unmodified pane, ''classMark'' when the pane holds unsaved text, ''classRemoved'' when it was
+ * removed; null otherwise). A method change this tab made itself (`own`) refreshes the lists only,
+ * a class or package change it made nothing — the operation that made it refreshes. A retired
+ * version shown (selection.classHash) takes no event: an event names a class by its name, which
+ * finds the class bound to it. Pure: the browser check tests it on synthetic events
+ * (tools/tests/test_browser_check.py).
  */
 export function refreshPlan(selection, data, own = false, dirty = false) {
   const kind = String(data.kind ?? '''');
+  const retired = (selection.classHash ?? null) !== null;
   if (METHOD_KINDS.includes(kind)) {
-    if (data.class !== selection.klass || data.side !== selection.side) {
+    if (retired || data.class !== selection.klass || data.side !== selection.side) {
       return { lists: null, source: null };
     }
     const shown = selection.selector !== null && selection.selector === data.selector;
@@ -935,10 +967,17 @@ export function refreshPlan(selection, data, own = false, dirty = false) {
     return { lists: ''protocols'', source: dirty ? ''mark'' : ''reload'' };
   }
   if (CLASS_KINDS.includes(kind)) {
-    return { lists: ''packages'', source: null };
-  }
-  if (kind === ''classChanged'') {
-    return { lists: null, source: data.class === selection.klass ? ''class'' : null };
+    if (own) {
+      return { lists: null, source: null };
+    }
+    const shown = !PACKAGE_KINDS.includes(kind) && !retired && selection.klass !== null && data.class === selection.klass;
+    if (!shown) {
+      return { lists: ''tree'', source: null };
+    }
+    if (kind === ''classRemoved'') {
+      return { lists: ''tree'', source: ''classRemoved'' };
+    }
+    return { lists: ''tree'', source: dirty ? ''classMark'' : ''class'' };
   }
   return { lists: null, source: null };
 }
@@ -960,7 +999,93 @@ export function compileErrorMarker(source, line, column, text) {
   return `line ${line}, column ${where}: ${text}\n${shown}\n${caret}`;
 }
 
-/** The offset of (line, column) in `source`, for selecting the compile error in the textarea. */
+/**
+ * What the class pane shows for a classification (code.classify''s answer; ADR-021 C.4, C.5, D.1)
+ * and what Save does with it: { kind, apply, offer, properties, label } — apply for an ordinary
+ * change (the comment, edited apart from the header, counts as one: C.4''s comment row), which Save
+ * sends as the header change in place; offer for a descriptor-changing change a new version may
+ * apply (Create new version); neither for no change, a descriptor-changing change without a new
+ * version — the subclasses named (D37 question 12) — or a refused one; label the sentence the pane
+ * shows. Pure: mirrored and tested by tools/tests/test_browser_check.py for every kind.
+ */
+export function classificationView(classification, commentChanged = false) {
+  const kind = String(classification?.kind ?? '''');
+  const properties = Array.isArray(classification?.properties) ? classification.properties.map(String) : [];
+  const subclasses = Array.isArray(classification?.subclasses) ? classification.subclasses.map(String) : [];
+  const possible = classification?.newVersionPossible === true;
+  const text = String(classification?.text ?? '''');
+  if (kind === ''noChange'' || kind === ''ordinary'') {
+    const changed = commentChanged && !properties.includes(''comment'') ? [...properties, ''comment''] : properties;
+    if (changed.length === 0) {
+      return { kind: ''noChange'', apply: false, offer: false, properties: changed,
+        label: ''No change: the header reads as the class is.'' };
+    }
+    return { kind: ''ordinary'', apply: true, offer: false, properties: changed,
+      label: `An ordinary change (${changed.join('', '')}): applied in place.` };
+  }
+  if (kind === ''descriptorChanging'') {
+    const head = `A descriptor-changing change (${properties.join('', '')}): never applied to the existing class (§28.6.1)`;
+    if (possible) {
+      return { kind, apply: false, offer: true, properties,
+        label: `${head}. Create new version defines a new class under the name with this header (§28.6.2); the old class is retired, and its instances keep it.` };
+    }
+    const why = subclasses.length > 0
+      ? `a new version of a class with subclasses is refused in 0.1 — ${subclasses.join('', '')} would stay under the retired class`
+      : (text.includes(''; '') ? text.slice(text.lastIndexOf(''; '') + 2) : text);
+    return { kind, apply: false, offer: false, properties, label: `${head}, and no new version: ${why}.` };
+  }
+  if (kind === ''refused'') {
+    return { kind, apply: false, offer: false, properties, label: `Refused (${properties.join('', '')}): ${text}` };
+  }
+  return { kind, apply: false, offer: false, properties, label: `Not classified (${kind || ''no kind''}): ${text}` };
+}
+
+/** A Tonel string literal: the text in single quotes, a quote doubled. */
+function tonelString(text) {
+  return `''${String(text).replace(/''/g, "''''")}''`;
+}
+
+/**
+ * The header New class… opens for the selected package (ADR-021 D.1): an identity class named
+ * MyClass under IdentityObject (the two roots of Object, F.7), no instance variables yet, the
+ * package''s name as its category. Pure: tested without a browser.
+ */
+export function newClassTemplate(packageName) {
+  return [
+    ''Class {'',
+    `\t#name : #${NEW_CLASS_NAME},`,
+    ''\t#superclass : #IdentityObject,'',
+    ''\t#instVars : [ ],'',
+    `\t#category : ${tonelString(packageName)}`,
+    ''}'',
+  ].join(''\n'');
+}
+
+/**
+ * The detail the classes list shows beside a class''s name (code.classes'' entry): its kind when it
+ * is no identity class, its version when it is not the first, and the mark retired with its
+ * version for a retired one (ADR-021 C.5: listed with a retired mark and its version). Pure.
+ */
+export function classDetail(entry) {
+  const parts = [];
+  if (entry.kind && entry.kind !== ''identity'') {
+    parts.push(String(entry.kind));
+  }
+  const version = Number.isInteger(entry.version) ? entry.version : 1;
+  if (entry.retired === true) {
+    parts.push(`v${version} retired`);
+  } else if (version > 1) {
+    parts.push(`v${version}`);
+  }
+  return parts.join('' · '');
+}
+
+/** The value a classes list item carries: the name for the class bound to it, name@hash for a retired version. */
+export function classKey(name, classHash = null) {
+  return classHash === null || classHash === undefined ? String(name) : `${name}@${classHash}`;
+}
+
+/** The offset of (line, column) in `source`, for selecting a compile error in a textarea. */
 function offsetOf(source, line, column) {
   const lines = String(source ?? '''').split(''\n'');
   let offset = 0;
@@ -971,6 +1096,20 @@ function offsetOf(source, line, column) {
   return offset + inLine;
 }
 
+/** The arguments that address a class: its name, and the identity hash of a retired version. */
+function classArgs(name, classHash, extra = {}) {
+  return classHash === null || classHash === undefined ? { ...extra, name } : { ...extra, name, identityHash: classHash };
+}
+
+/** The arguments that address one side of a class (code.protocols, code.source). */
+function sideArgs(klass, side, classHash, extra = {}) {
+  const args = { ...extra, class: klass, side };
+  if (classHash !== null && classHash !== undefined) {
+    args.identityHash = classHash;
+  }
+  return args;
+}
+
 class MtBrowser extends HTMLElement {
   #lists = {};
   #tools = {};
@@ -979,7 +1118,21 @@ class MtBrowser extends HTMLElement {
   #text = null;
   #editor = null;
   #editBar = null;
+  #saveButton = null;
+  #revertButton = null;
+  #editNote = null;
   #protocolInput = null;
+  #classPane = null;
+  #headerEditor = null;
+  #commentEditor = null;
+  #classBar = null;
+  #newVersionButton = null;
+  #classificationBox = null;
+  #classNotes = null;
+  #packagePane = null;
+  #packageName = null;
+  #packageRequires = null;
+  #packageComment = null;
   #marker = null;
   #warnings = null;
   #exportPane = null;
@@ -988,9 +1141,13 @@ class MtBrowser extends HTMLElement {
   #status = null;
   #unsubscribe = [];
   #generation = 0;
-  #selection = { package: null, klass: null, side: ''instance'', protocol: null, selector: null };
+  #treeGeneration = 0;
+  #selection = { package: null, klass: null, side: ''instance'', protocol: null, selector: null, classHash: null };
   #classInfo = null;
   #editing = null;
+  #classEditing = null;
+  #classification = null;
+  #packageEditing = false;
   #exporting = null;
   #ownChanges = new Set();
 
@@ -1022,19 +1179,35 @@ class MtBrowser extends HTMLElement {
     this.#unsubscribe = [];
   }
 
-  /** The current selection: package, klass (class name), side, protocol, selector. */
+  /** The current selection: package, klass (class name), side, protocol, selector, classHash (a retired version''s identity hash, else null). */
   get selection() {
     return { ...this.#selection };
   }
 
-  /** What the editor holds: { klass, side, selector (null for a new method), epoch, source, category }, or null. */
+  /** What the method editor holds: { klass, side, selector (null for a new method), epoch, source, category, readOnly, note }, or null. */
   get editing() {
     return this.#editing === null ? null : { ...this.#editing };
   }
 
-  /** Whether the editor''s text differs from the source it loaded. */
+  /** Whether the method editor''s text differs from the source it loaded. */
   get isDirty() {
-    return this.#editing !== null && this.#editor.value !== this.#editing.source;
+    return this.#editing !== null && !this.#editing.readOnly && this.#editor.value !== this.#editing.source;
+  }
+
+  /** What the class pane edits: { mode (''edit'' or ''new''), klass, package, definition, comment }, or null. */
+  get classEditing() {
+    return this.#classEditing === null ? null : { ...this.#classEditing };
+  }
+
+  /** Whether the class pane''s header or comment differs from what it loaded. */
+  get isClassDirty() {
+    return this.#classEditing !== null
+      && (this.#headerEditor.value !== this.#classEditing.definition || this.#commentEditor.value !== this.#classEditing.comment);
+  }
+
+  /** The class pane''s last classification as classificationView answered it, or null. */
+  get classification() {
+    return this.#classification === null ? null : { ...this.#classification };
   }
 
   /** Reloads the package list and re-applies the current selection as far as it still exists. */
@@ -1048,20 +1221,16 @@ class MtBrowser extends HTMLElement {
         return;
       }
       const names = packages.map((entry) => entry.name);
-      this.#fillList(''packages'', packages.map((entry) => ({
-        value: entry.name,
-        label: entry.name,
-        detail: String(entry.classes),
-      })), previous.package);
+      this.#fillPackages(packages, previous.package);
       this.#setStatus('''', ''idle'');
       if (previous.package !== null && names.includes(previous.package)) {
         await this.selectPackage(previous.package, previous);
       } else {
-        this.#selection = { package: null, klass: null, side: previous.side, protocol: null, selector: null };
+        this.#selection = { package: null, klass: null, side: previous.side, protocol: null, selector: null, classHash: null };
         this.#fillList(''classes'', [], null);
         this.#fillList(''protocols'', [], null);
         this.#fillList(''selectors'', [], null);
-        this.#showText(`${names.length} packages. Select a package to browse its classes.`, ''Browser'');
+        this.#showText(`${names.length} packages. Select a package to browse its classes, or define one with New package….`, ''Browser'');
       }
     } catch (error) {
       this.#showError(error);
@@ -1071,7 +1240,7 @@ class MtBrowser extends HTMLElement {
 
   /** Selects a package and loads its classes; `restore` re-applies a deeper selection. */
   async selectPackage(name, restore = null) {
-    this.#selection = { package: name, klass: null, side: this.#selection.side, protocol: null, selector: null };
+    this.#selection = { package: name, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
     this.#classInfo = null;
     this.#markSelected(''packages'', name);
     this.#fillList(''classes'', [], null);
@@ -1084,38 +1253,37 @@ class MtBrowser extends HTMLElement {
       if (this.#selection.package !== name) {
         return;
       }
-      this.#fillList(''classes'', classes.map((entry) => ({
-        value: entry.name,
-        label: entry.name,
-        detail: entry.kind === ''identity'' ? '''' : entry.kind,
-        title: entry.superclass ? `${entry.name} inherits from ${entry.superclass}` : entry.name,
-      })), null);
+      this.#fillClasses(classes);
       this.#setStatus('''', ''idle'');
-      const wanted = restore && classes.some((entry) => entry.name === restore.klass) ? restore.klass : null;
-      if (wanted !== null) {
-        await this.selectClass(wanted, restore);
+      const key = restore ? classKey(restore.klass, restore.classHash ?? null) : null;
+      const wanted = restore && classes.find((entry) => this.#keyOf(entry) === key);
+      if (wanted) {
+        await this.selectClass(wanted.name, restore, wanted.retired ? wanted.identityHash : null);
+      } else if (classes.length === 0) {
+        this.#showText(`No class in ${name} yet: New class… defines one.`, name);
       } else {
         this.#showText(`${classes.length} classes in ${name}. Select a class to see its definition.`, name);
       }
     } catch (error) {
       this.#showError(error);
     }
+    this.#updateTools();
   }
 
-  /** Selects a class: shows its definition and comment and loads the protocols of the side. */
-  async selectClass(name, restore = null) {
-    this.#selection = { ...this.#selection, klass: name, protocol: null, selector: null };
-    this.#markSelected(''classes'', name);
+  /** Selects a class — the one bound to the name, or the retired version `classHash` names — and shows it with the protocols of the side. */
+  async selectClass(name, restore = null, classHash = null) {
+    this.#selection = { ...this.#selection, klass: name, protocol: null, selector: null, classHash };
+    this.#markSelected(''classes'', classKey(name, classHash));
     this.#fillList(''protocols'', [], null);
     this.#fillList(''selectors'', [], null);
     this.#updateTools();
     this.#setStatus(`Loading ${name}`, ''busy'');
     try {
       const [info, protocols] = await Promise.all([
-        client.request(''code.class'', { name }),
-        client.request(''code.protocols'', { class: name, side: this.#selection.side }),
+        client.request(''code.class'', classArgs(name, classHash)),
+        client.request(''code.protocols'', sideArgs(name, this.#selection.side, classHash)),
       ]);
-      if (this.#selection.klass !== name) {
+      if (this.#selection.klass !== name || this.#selection.classHash !== classHash) {
         return;
       }
       this.#classInfo = info;
@@ -1132,6 +1300,7 @@ class MtBrowser extends HTMLElement {
     } catch (error) {
       this.#showError(error);
     }
+    this.#updateTools();
   }
 
   /** Switches between the instance and the class side of the selected class. */
@@ -1146,20 +1315,18 @@ class MtBrowser extends HTMLElement {
     this.#fillList(''protocols'', [], null);
     this.#fillList(''selectors'', [], null);
     this.#updateTools();
-    const name = this.#selection.klass;
+    const { klass: name, classHash } = this.#selection;
     if (name === null) {
       return;
     }
     this.#setStatus(`Loading ${name} ${side} side`, ''busy'');
     try {
-      const protocols = await client.request(''code.protocols'', { class: name, side });
+      const protocols = await client.request(''code.protocols'', sideArgs(name, side, classHash));
       if (this.#selection.klass !== name || this.#selection.side !== side) {
         return;
       }
       this.#fillProtocols(protocols);
-      if (this.#classInfo) {
-        this.#showClass(this.#classInfo);
-      }
+      this.#returnToClass();
       this.#setStatus('''', ''idle'');
     } catch (error) {
       this.#showError(error);
@@ -1176,15 +1343,13 @@ class MtBrowser extends HTMLElement {
     this.#markSelected(''protocols'', name);
     const selectors = JSON.parse(item.dataset.selectors);
     this.#fillList(''selectors'', selectors.map((selector) => ({ value: selector, label: selector })), null);
-    if (this.#classInfo) {
-      this.#showClass(this.#classInfo);
-    }
+    this.#returnToClass();
     this.#updateTools();
   }
 
-  /** Selects a selector and shows the method source in the editor. */
+  /** Selects a selector and shows the method source in the editor (read-only for a derived method or a retired version''s). */
   async selectSelector(selector) {
-    const { klass, side } = this.#selection;
+    const { klass, side, classHash } = this.#selection;
     if (klass === null) {
       return;
     }
@@ -1193,7 +1358,7 @@ class MtBrowser extends HTMLElement {
     this.#updateTools();
     this.#setStatus(`Loading ${klass}${side === ''class'' ? '' class'' : ''''}>>${selector}`, ''busy'');
     try {
-      const method = await client.request(''code.source'', { class: klass, side, selector });
+      const method = await client.request(''code.source'', sideArgs(klass, side, classHash, { selector }));
       if (this.#selection.klass !== klass || this.#selection.side !== side || this.#selection.selector !== selector) {
         return;
       }
@@ -1202,19 +1367,20 @@ class MtBrowser extends HTMLElement {
     } catch (error) {
       this.#showError(error);
     }
+    this.#updateTools();
   }
 
   /** Opens the editor on a method template for the selected class, side and protocol. */
   newMethod() {
-    const { klass, side, protocol } = this.#selection;
-    if (klass === null) {
+    const { klass, side, protocol, classHash } = this.#selection;
+    if (klass === null || classHash !== null) {
       return;
     }
     this.#selection = { ...this.#selection, selector: null };
     this.#markSelected(''selectors'', null);
     this.#updateTools();
     this.#editing = {
-      klass, side, selector: null, epoch: null, source: NEW_METHOD_TEMPLATE, category: protocol ?? null,
+      klass, side, selector: null, epoch: null, source: NEW_METHOD_TEMPLATE, category: protocol ?? null, readOnly: false, note: null,
     };
     this.#heading.textContent = `${klass}${side === ''class'' ? '' class'' : ''''} >> (new method)`;
     this.#showEditor(NEW_METHOD_TEMPLATE, protocol ?? UNCLASSIFIED);
@@ -1226,7 +1392,7 @@ class MtBrowser extends HTMLElement {
   /** Saves the editor''s text as a method of the class and side it was opened on (code.save). */
   async save() {
     const editing = this.#editing;
-    if (editing === null) {
+    if (editing === null || editing.readOnly) {
       return;
     }
     const source = this.#editor.value;
@@ -1268,8 +1434,8 @@ class MtBrowser extends HTMLElement {
 
   /** Removes the selected method after a confirmation (code.removeMethod). */
   async removeMethod() {
-    const { klass, side, selector, protocol } = this.#selection;
-    if (klass === null || selector === null) {
+    const { klass, side, selector, protocol, classHash } = this.#selection;
+    if (klass === null || selector === null || classHash !== null || this.#editing?.readOnly) {
       return;
     }
     const name = `${klass}${side === ''class'' ? '' class'' : ''''} >> ${selector}`;
@@ -1289,9 +1455,231 @@ class MtBrowser extends HTMLElement {
     }
   }
 
+  /** Opens the class pane on New class…''s header template for the selected package (code.defineClass on Save). */
+  newClass() {
+    const pkg = this.#selection.package;
+    if (pkg === null || pkg === UNPACKAGED) {
+      return;
+    }
+    this.#selection = { ...this.#selection, klass: null, protocol: null, selector: null, classHash: null };
+    this.#markSelected(''classes'', null);
+    this.#fillList(''protocols'', [], null);
+    this.#fillList(''selectors'', [], null);
+    this.#classInfo = null;
+    const template = newClassTemplate(pkg);
+    this.#heading.textContent = `${pkg}  ·  (new class)`;
+    delete this.#heading.dataset.changed;
+    this.#editing = null;
+    this.#classEditing = { mode: ''new'', klass: null, package: pkg, definition: template, comment: NEW_CLASS_COMMENT };
+    this.#showClassEditor(template, NEW_CLASS_COMMENT, '''');
+    const start = template.indexOf(NEW_CLASS_NAME);
+    this.#headerEditor.setSelectionRange(start, start + NEW_CLASS_NAME.length);
+    this.#headerEditor.focus();
+    this.#updateTools();
+    this.#setStatus(`Write the class''s header and comment, then Save (Ctrl/Cmd-S): code.defineClass defines it in ${pkg}.`, ''idle'');
+  }
+
+  /**
+   * Saves the class pane (Ctrl/Cmd-S there): a new class is defined (code.defineClass); an existing
+   * class''s header is classified first (code.classify), an ordinary change applied in place, a
+   * descriptor-changing one offered as a new version or refused with its reason (classificationView).
+   */
+  async saveClass() {
+    const editing = this.#classEditing;
+    if (editing === null) {
+      return;
+    }
+    const definition = this.#headerEditor.value;
+    const comment = this.#commentEditor.value;
+    this.#clearMarker();
+    this.#setWarnings([]);
+    this.#showClassification(null);
+    if (editing.mode === ''new'') {
+      await this.#defineClass(editing, definition, comment, false);
+      return;
+    }
+    const commentChanged = comment !== editing.comment;
+    if (definition === editing.definition && !commentChanged) {
+      this.#setStatus(`Nothing to save: the header and the comment of ${editing.klass} are as loaded.`, ''idle'');
+      return;
+    }
+    this.#setStatus(`Classifying the header of ${editing.klass}`, ''busy'');
+    let classification;
+    try {
+      classification = await client.request(''code.classify'', { definition, package: editing.package, class: editing.klass });
+    } catch (error) {
+      this.#showClassError(error, definition);
+      return;
+    }
+    if (this.#classEditing !== editing) {
+      return;
+    }
+    const view = this.renderClassification(classification, commentChanged);
+    if (view.apply) {
+      await this.#defineClass(editing, definition, comment, false, view);
+    } else {
+      this.#setStatus(classificationStatus(view), view.kind === ''noChange'' ? ''idle'' : view.offer ? ''changed'' : ''error'');
+    }
+  }
+
+  /** Create new version: the class pane''s header defined as a new version of the class (code.defineClass newVersion: true; ADR-021 C.5). */
+  async createNewVersion() {
+    const editing = this.#classEditing;
+    if (editing === null || editing.mode !== ''edit'') {
+      return;
+    }
+    this.#clearMarker();
+    await this.#defineClass(editing, this.#headerEditor.value, this.#commentEditor.value, true);
+  }
+
+  /** Reloads the class pane from the image (or the template of a new class), dropping the edits. */
+  async revertClass() {
+    const editing = this.#classEditing;
+    if (editing === null) {
+      return;
+    }
+    this.#clearMarker();
+    this.#setWarnings([]);
+    this.#showClassification(null);
+    if (editing.mode === ''new'') {
+      this.#headerEditor.value = editing.definition;
+      this.#commentEditor.value = editing.comment;
+      this.#setStatus(''Reverted to the template.'', ''idle'');
+      return;
+    }
+    try {
+      const info = await client.request(''code.class'', classArgs(editing.klass, null));
+      if (this.#classEditing !== editing) {
+        return;
+      }
+      this.#classInfo = info;
+      this.#showClass(info);
+      this.#setStatus(`Reverted ${editing.klass} to the image''s header and comment.`, ''idle'');
+    } catch (error) {
+      this.#showError(error);
+    }
+  }
+
+  /**
+   * Shows `classification` (code.classify''s answer) in the class pane as classificationView renders
+   * it — the sentence, the deciding properties, Create new version when a new version is possible —
+   * and answers the view; without a classification, hides it. No request: the browser check renders
+   * synthetic classifications through it.
+   */
+  renderClassification(classification, commentChanged = false) {
+    if (classification === null) {
+      this.#showClassification(null);
+      return null;
+    }
+    const view = classificationView(classification, commentChanged);
+    this.#showClassification(view);
+    return view;
+  }
+
+  /** Removes the selected class after a confirmation (code.removeClass); it stays listed, retired. */
+  async removeSelectedClass() {
+    const { klass, classHash } = this.#selection;
+    if (klass === null || classHash !== null) {
+      return;
+    }
+    if (!window.confirm(`Remove the class ${klass} from the image? Its name is unbound; its instances and the code that names it keep it, and it stays listed, retired.`)) {
+      return;
+    }
+    this.#setStatus(`Removing ${klass}`, ''busy'');
+    try {
+      const result = await client.request(''code.removeClass'', { name: klass });
+      this.#ownChanges.add(changeKey(klass, null, null));
+      this.#selection = { ...this.#selection, klass: null, protocol: null, selector: null, classHash: null };
+      this.#classEditing = null;
+      await this.refresh();
+      this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
+      this.#setStatus(`Removed ${klass} (epoch ${result.epoch}): it stays listed as retired while anything holds it${writtenNote(result)}`, ''result'');
+    } catch (error) {
+      this.#setStatus(refusalText(''Not removed'', error), ''error'');
+    }
+  }
+
+  /** Opens the package pane: New package…''s name, requirements and comment (code.definePackage on Define). */
+  newPackage() {
+    this.#editing = null;
+    this.#classEditing = null;
+    this.#packageEditing = true;
+    this.#heading.textContent = ''(new package)'';
+    delete this.#heading.dataset.changed;
+    this.#hidePanes();
+    this.#text.dataset.kind = ''package'';
+    this.#packageName.value = '''';
+    this.#packageRequires.value = ''Kernel-Objects'';
+    this.#packageComment.value = '''';
+    this.#packagePane.hidden = false;
+    this.#packageName.focus();
+    this.#setStatus(''Name the package, the packages it requires and its comment, then Define.'', ''idle'');
+  }
+
+  /** Defines the package the package pane describes (code.definePackage) and selects it. */
+  async definePackage() {
+    if (!this.#packageEditing) {
+      return;
+    }
+    const name = this.#packageName.value.trim();
+    const requires = this.#packageRequires.value.split(/[\s,]+/).filter(Boolean);
+    const comment = this.#packageComment.value;
+    if (!name) {
+      this.#setStatus(''A package needs a name.'', ''error'');
+      this.#packageName.focus();
+      return;
+    }
+    this.#setStatus(`Defining ${name}`, ''busy'');
+    try {
+      const result = await client.request(''code.definePackage'', { name, requires, comment: comment.trim() ? comment : null });
+      this.#ownChanges.add(changeKey(result.name, null, null));
+      this.#packageEditing = false;
+      this.#selection = { package: result.name, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
+      await this.refresh();
+      this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
+      this.#setStatus(`Defined package ${result.name} (epoch ${result.epoch})${writtenNote(result)}`, ''result'');
+    } catch (error) {
+      this.#setStatus(refusalText(''Not defined'', error), ''error'');
+    }
+  }
+
+  /** Closes the package pane. */
+  cancelPackage() {
+    this.#packageEditing = false;
+    this.#packagePane.hidden = true;
+    this.#showText(''No package defined.'', this.#selection.package ?? ''Browser'');
+    this.#updateTools();
+  }
+
+  /** Removes the selected package after a confirmation (code.removePackage); one with classes is refused. */
+  async removeSelectedPackage() {
+    const pkg = this.#selection.package;
+    if (pkg === null || pkg === UNPACKAGED) {
+      return;
+    }
+    if (!window.confirm(`Remove the package ${pkg} from the image''s registry? A package with classes is refused: remove them first.`)) {
+      return;
+    }
+    this.#setStatus(`Removing ${pkg}`, ''busy'');
+    try {
+      const result = await client.request(''code.removePackage'', { name: pkg });
+      this.#ownChanges.add(changeKey(pkg, null, null));
+      this.#selection = { package: null, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
+      this.#classEditing = null;
+      await this.refresh();
+      this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
+      this.#setStatus(`Removed package ${pkg} (epoch ${result.epoch})${writtenNote(result)}`, ''result'');
+    } catch (error) {
+      this.#setStatus(refusalText(''Not removed'', error), ''error'');
+    }
+  }
+
   /** Shows the Tonel export of the selected package (''package'') or class (''class'') (code.export). */
   async exportSelected(what) {
-    const { package: pkg, klass } = this.#selection;
+    const { package: pkg, klass, classHash } = this.#selection;
+    if (what === ''class'' && classHash !== null) {
+      return;
+    }
     const args = what === ''package'' ? { package: pkg } : { name: klass };
     const subject = what === ''package'' ? pkg : klass;
     if (!subject) {
@@ -1316,6 +1704,8 @@ class MtBrowser extends HTMLElement {
     if (this.#editing !== null) {
       this.#editor.hidden = false;
       this.#editBar.hidden = false;
+    } else if (this.#classEditing !== null) {
+      this.#classPane.hidden = false;
     } else {
       this.#text.hidden = false;
     }
@@ -1366,6 +1756,31 @@ class MtBrowser extends HTMLElement {
     this.#editor.focus();
   }
 
+  /**
+   * Inspect it (Ctrl/Cmd-I in the editor, ADR-021 D.4): evaluates the selection and opens a result
+   * with state in the Inspector — the `mt-inspect` event with its handle, then the Inspector view,
+   * as the workspace''s Inspect it does; a result without state stays in the status line.
+   */
+  async inspectIt() {
+    const selection = this.#editorSelection();
+    if (!selection.text.trim()) {
+      return;
+    }
+    const result = await this.#evaluate(selection.text);
+    if (!result) {
+      return;
+    }
+    if (!Number.isInteger(result.object)) {
+      this.#setStatus(`${result.printString} — no state to inspect`, ''result'');
+      return;
+    }
+    this.#setStatus(`${result.printString} — opened in the Inspector`, ''result'');
+    document.dispatchEvent(new CustomEvent(''mt-inspect'', {
+      detail: { ref: result.object, printString: result.printString, className: result.className },
+    }));
+    selectView(''inspector'');
+  }
+
   // -------------------------------------------------------------------------------------------
 
   async #subscribe() {
@@ -1382,7 +1797,7 @@ class MtBrowser extends HTMLElement {
     if (this.#ownChanges.size > 100) {
       this.#ownChanges.clear();
     }
-    const plan = refreshPlan(this.#selection, data, own, this.isDirty);
+    const plan = refreshPlan(this.#selection, data, own, this.isDirty || this.isClassDirty);
     const { protocol, selector } = this.#selection;
     if (plan.source === ''mark'') {
       this.#setStatus(`${data.class} >> ${data.selector} changed elsewhere (epoch ${data.epoch}); your edits are kept — Save is refused as stale until you Revert or save twice.`, ''changed'');
@@ -1393,39 +1808,123 @@ class MtBrowser extends HTMLElement {
       if (this.#editing !== null) {
         this.#editing = { ...this.#editing, epoch: null };
       }
+    } else if (plan.source === ''classMark'') {
+      this.#setStatus(`${data.class} changed elsewhere (${data.kind}, epoch ${data.epoch}); your edits are kept — Revert loads the image''s version.`, ''changed'');
+      this.#heading.dataset.changed = ''elsewhere'';
+    } else if (plan.source === ''classRemoved'') {
+      this.#onShownClassRemoved(data);
     }
     if (plan.lists === ''protocols'') {
       // An own change''s lists are reloaded while save() or removeMethod() still runs: the editor
       // is theirs to show or hide.
       const keepSelector = plan.source === ''removed'' ? null : selector;
       await this.#reloadProtocols(protocol, keepSelector, own || plan.source === ''reload'' || plan.source === ''mark'');
-    } else if (plan.lists === ''packages'') {
-      await this.refresh();
+    } else if (plan.lists === ''tree'') {
+      await this.#refreshTree();
     }
     if (plan.source === ''reload'' && this.#selection.selector === data.selector) {
       await this.selectSelector(data.selector);
       this.#setStatus(`${data.class} >> ${data.selector} changed elsewhere (epoch ${data.epoch}): reloaded.`, ''changed'');
       this.#heading.dataset.changed = ''elsewhere'';
-    } else if (plan.source === ''class'' && this.#selection.klass === data.class) {
-      try {
-        this.#classInfo = await client.request(''code.class'', { name: data.class });
-        if (this.#editing === null && this.#exporting === null) {
-          this.#showClass(this.#classInfo);
-        }
-      } catch (error) {
-        this.#showError(error);
+    } else if (plan.source === ''class'' && this.#selection.klass === data.class && this.#selection.classHash === null) {
+      await this.#reloadClassInfo();
+      this.#setStatus(`${data.class} changed elsewhere (${data.kind}, epoch ${data.epoch}): reloaded.`, ''changed'');
+      this.#heading.dataset.changed = ''elsewhere'';
+    }
+  }
+
+  /** The shown class was removed in another tab: a pane with unsaved text keeps it — Save then defines the class anew —, any other pane is cleared. */
+  #onShownClassRemoved(data) {
+    this.#setStatus(`${data.class} was removed elsewhere (epoch ${data.epoch}): it stays listed as retired while anything holds it.`, ''changed'');
+    if (this.isClassDirty) {
+      this.#classEditing = { ...this.#classEditing, mode: ''new'', klass: null };
+      this.#heading.dataset.changed = ''elsewhere'';
+      this.#selection = { ...this.#selection, klass: null, protocol: null, selector: null, classHash: null };
+      return;
+    }
+    if (this.isDirty) {
+      this.#heading.dataset.changed = ''elsewhere'';
+      return;
+    }
+    this.#selection = { ...this.#selection, klass: null, protocol: null, selector: null, classHash: null };
+    this.#classEditing = null;
+    this.#editing = null;
+    this.#fillList(''protocols'', [], null);
+    this.#fillList(''selectors'', [], null);
+    this.#showText(`${data.class} was removed elsewhere (epoch ${data.epoch}).`, this.#selection.package ?? ''Browser'');
+    this.#setStatus(`${data.class} was removed elsewhere (epoch ${data.epoch}): it stays listed as retired while anything holds it.`, ''changed'');
+  }
+
+  /**
+   * Refreshes the lists after another tab''s class or package change, keeping the pane: the
+   * packages, the selected package''s classes and the selected class''s protocols, each keeping the
+   * selection that still exists; a package that went away clears what was below it.
+   */
+  async #refreshTree() {
+    const generation = ++this.#treeGeneration;
+    try {
+      const packages = await client.request(''code.packages'');
+      if (generation !== this.#treeGeneration) {
+        return;
       }
+      this.#fillPackages(packages, this.#selection.package);
+      const pkg = this.#selection.package;
+      if (pkg === null) {
+        return;
+      }
+      if (!packages.some((entry) => entry.name === pkg)) {
+        this.#selection = { package: null, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
+        this.#fillList(''classes'', [], null);
+        this.#fillList(''protocols'', [], null);
+        this.#fillList(''selectors'', [], null);
+        if (!this.isDirty && !this.isClassDirty) {
+          this.#editing = null;
+          this.#classEditing = null;
+          this.#showText(`${pkg} was removed elsewhere.`, ''Browser'');
+        }
+        return;
+      }
+      const classes = await client.request(''code.classes'', { package: pkg });
+      if (generation !== this.#treeGeneration || this.#selection.package !== pkg) {
+        return;
+      }
+      this.#fillClasses(classes);
+      const { klass, classHash } = this.#selection;
+      if (klass !== null && classes.some((entry) => this.#keyOf(entry) === classKey(klass, classHash))) {
+        await this.#reloadProtocols(this.#selection.protocol, this.#selection.selector, true);
+      }
+    } catch (error) {
+      this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`, ''error'');
+    } finally {
+      this.#updateTools();
+    }
+  }
+
+  /** Re-reads the shown class (code.class) after another tab changed it, and shows it unless a method, an export or the package pane is shown. */
+  async #reloadClassInfo() {
+    const { klass, classHash } = this.#selection;
+    try {
+      const info = await client.request(''code.class'', classArgs(klass, classHash));
+      if (this.#selection.klass !== klass || this.#selection.classHash !== classHash) {
+        return;
+      }
+      this.#classInfo = info;
+      if (this.#editing === null && this.#exporting === null && !this.#packageEditing) {
+        this.#showClass(info);
+      }
+    } catch (error) {
+      this.#showError(error);
     }
   }
 
   /** Reloads the protocols of the selected class and side, keeping the protocol and selector that still exist. */
   async #reloadProtocols(protocol, selector, keepEditor = false) {
-    const { klass, side } = this.#selection;
+    const { klass, side, classHash } = this.#selection;
     if (klass === null) {
       return;
     }
     try {
-      const protocols = await client.request(''code.protocols'', { class: klass, side });
+      const protocols = await client.request(''code.protocols'', sideArgs(klass, side, classHash));
       if (this.#selection.klass !== klass || this.#selection.side !== side) {
         return;
       }
@@ -1449,14 +1948,14 @@ class MtBrowser extends HTMLElement {
         if (selector !== null && found.selectors.includes(selector)) {
           this.#selection = { ...this.#selection, selector };
           this.#markSelected(''selectors'', selector);
-        } else if (!keepEditor && this.#classInfo) {
-          this.#showClass(this.#classInfo);
+        } else if (!keepEditor) {
+          this.#returnToClass();
         }
       } else {
         this.#selection = { ...this.#selection, protocol: null, selector: null };
         this.#fillList(''selectors'', [], null);
-        if (!keepEditor && this.#classInfo) {
-          this.#showClass(this.#classInfo);
+        if (!keepEditor) {
+          this.#returnToClass();
         }
       }
       this.#updateTools();
@@ -1484,19 +1983,39 @@ class MtBrowser extends HTMLElement {
     this.#setStatus(status.text, status.kind);
   }
 
+  /** code.defineClass of the class pane''s header: a new class, a header change in place, or with `newVersion` a new version; the tree refreshed and the class selected. */
+  async #defineClass(editing, definition, comment, newVersion, view = null) {
+    const args = { package: editing.package, definition, comment };
+    if (newVersion) {
+      args.newVersion = true;
+    }
+    this.#setStatus(newVersion ? `Creating a new version of ${editing.klass}` : editing.mode === ''new'' ? ''Defining the class'' : `Saving ${editing.klass}`, ''busy'');
+    let result;
+    try {
+      result = await client.request(''code.defineClass'', args);
+    } catch (error) {
+      this.#showClassError(error, definition);
+      return;
+    }
+    if (result.change !== ''noChange'') {
+      this.#ownChanges.add(changeKey(result.name, null, null));
+    }
+    const status = defineStatus(result, view);
+    const warnings = Array.isArray(result.warnings) ? result.warnings : [];
+    this.#selection = { package: result.package ?? editing.package, klass: result.name, side: this.#selection.side, protocol: null, selector: null, classHash: null };
+    await this.refresh();
+    if (view) {
+      this.#showClassification(view);
+    }
+    this.#setWarnings(warnings);
+    this.#setStatus(status, ''result'');
+  }
+
   #showSaveError(error, source) {
     const details = error && error.details ? error.details : {};
     const tag = error && error.tag ? error.tag : ''error'';
     if (tag === ''compileFailed'') {
-      const marker = compileErrorMarker(source, details.line, details.column, error.message);
-      this.#marker.textContent = marker;
-      this.#marker.hidden = false;
-      this.#setStatus(`Not saved: ${error.message} [compileFailed]`, ''error'');
-      if (Number.isInteger(details.line)) {
-        const offset = offsetOf(source, details.line, details.column);
-        this.#editor.focus();
-        this.#editor.setSelectionRange(offset, Math.min(offset + 1, source.length));
-      }
+      this.#markCompileError(this.#editor, source, details, error.message);
       return;
     }
     if (tag === ''stale'') {
@@ -1508,12 +2027,39 @@ class MtBrowser extends HTMLElement {
       return;
     }
     if (tag === ''refused'') {
-      const properties = Array.isArray(details.properties) && details.properties.length ? ` (${details.properties.join('', '')})` : '''';
-      this.#setStatus(`Refused before effect: ${error.message}${properties} [${details.reason ?? ''refused''}]`, ''error'');
+      this.#setStatus(refusalText(''Refused before effect'', error), ''error'');
       return;
     }
     this.#setStatus(`Not saved: ${error.message || error} [${tag}]`, ''error'');
     this.#setWarnings(Array.isArray(error.warnings) ? error.warnings : []);
+  }
+
+  /** A class change''s error: the header''s compile error marked at its line, a refusal with its classification shown, any other in the status line. */
+  #showClassError(error, definition) {
+    const details = error && error.details ? error.details : {};
+    const tag = error && error.tag ? error.tag : ''error'';
+    if (tag === ''compileFailed'') {
+      this.#markCompileError(this.#headerEditor, definition, details, error.message);
+      return;
+    }
+    if (tag === ''refused'' && details.classification) {
+      const view = this.renderClassification(details.classification, false);
+      this.#setStatus(classificationStatus(view), view.offer ? ''changed'' : ''error'');
+      return;
+    }
+    this.#setStatus(refusalText(''Not saved'', error), ''error'');
+  }
+
+  /** The compile error''s marker under the pane and its position selected in `textarea`. */
+  #markCompileError(textarea, source, details, message) {
+    this.#marker.textContent = compileErrorMarker(source, details.line, details.column, message);
+    this.#marker.hidden = false;
+    this.#setStatus(`Not saved: ${message} [compileFailed]`, ''error'');
+    if (Number.isInteger(details.line)) {
+      const offset = offsetOf(source, details.line, details.column);
+      textarea.focus();
+      textarea.setSelectionRange(offset, Math.min(offset + 1, source.length));
+    }
   }
 
   async #evaluate(source) {
@@ -1542,6 +2088,33 @@ class MtBrowser extends HTMLElement {
     return { text: value.slice(start, end), start, end };
   }
 
+  /** The list key of a code.classes entry. */
+  #keyOf(entry) {
+    return classKey(entry.name, entry.retired ? entry.identityHash : null);
+  }
+
+  #fillPackages(packages, selected) {
+    this.#fillList(''packages'', packages.map((entry) => ({
+      value: entry.name,
+      label: entry.name,
+      detail: String(entry.classes),
+    })), selected);
+  }
+
+  #fillClasses(classes) {
+    this.#fillList(''classes'', classes.map((entry) => ({
+      value: this.#keyOf(entry),
+      label: entry.name,
+      detail: classDetail(entry),
+      title: entry.retired
+        ? `${entry.name} version ${entry.version ?? 1}, retired: its name no longer finds it — a new version or a removal unbound it (§28.6.6)`
+        : entry.superclass ? `${entry.name} inherits from ${entry.superclass}` : entry.name,
+      data: entry.retired
+        ? { name: entry.name, retired: ''true'', version: String(entry.version ?? 1), classHash: String(entry.identityHash) }
+        : { name: entry.name, retired: ''false'', version: String(entry.version ?? 1) },
+    })), classKey(this.#selection.klass, this.#selection.classHash));
+  }
+
   #fillProtocols(protocols) {
     this.#fillList(''protocols'', protocols.map((entry) => ({
       value: entry.name,
@@ -1551,29 +2124,43 @@ class MtBrowser extends HTMLElement {
     })), this.#selection.protocol);
   }
 
+  /** The class shown again after a protocol or side change — unless the class pane already shows it, whose unsaved text stays. */
+  #returnToClass() {
+    if (this.#classInfo === null) {
+      return;
+    }
+    if (this.#editing === null && this.#exporting === null && !this.#packageEditing && this.#classEditing !== null
+        && this.#classEditing.mode === ''edit'' && this.#classEditing.klass === this.#classInfo.name && !this.#classPane.hidden) {
+      this.#heading.textContent = classHeading(this.#classInfo, this.#selection.side);
+      return;
+    }
+    this.#showClass(this.#classInfo);
+  }
+
   #showClass(info) {
-    const side = this.#selection.side === ''class'' ? '' class'' : '''';
-    const parts = [info.package, info.kind];
-    if (info.kind === ''value'' && info.domain) {
-      parts.push(`domain ${info.domain}`);
-    }
-    this.#heading.textContent = `${info.name}${side}  ·  ${parts.filter(Boolean).join(''  ·  '')}`;
+    this.#heading.textContent = classHeading(info, this.#selection.side);
     delete this.#heading.dataset.changed;
-    const lines = [info.definition];
-    if (info.comment) {
-      lines.push('''', `"${info.comment.replace(/"/g, ''""'')}"`);
-    }
-    if (info.escapeSchema) {
-      const schema = info.escapeSchema;
-      const fields = Object.entries(schema.fields ?? {}).map(([field, kind]) => `${field}: ${kind}`).join('', '');
-      lines.push('''', `Escape schema #${schema.tag} (${schema.delivery ?? ''unspecified''} delivery, version ${schema.version ?? ''?''})`
-        + (fields ? `: ${fields}` : ''''));
-    }
-    if (Array.isArray(info.fields)) {
-      lines.push('''', `Value fields: ${info.fields.join('', '') || ''(none)''}; equality key: ${(info.equalityKey ?? []).join('', '') || ''(none)''}`);
-    }
     this.#editing = null;
-    this.#showPre(lines.join(''\n''), ''class'');
+    this.#packageEditing = false;
+    const notes = classNotes(info);
+    if (info.retired) {
+      this.#classEditing = null;
+      const lines = [
+        `${info.name} version ${info.version ?? 1} is retired: its name no longer finds it — a new version took the name, or the class was removed (ADR-021 C.5, §28.6.6). Its instances and the code that names it keep it; it is shown read-only.`,
+        '''',
+        info.definition,
+      ];
+      if (info.comment) {
+        lines.push('''', `"${info.comment.replace(/"/g, ''""'')}"`);
+      }
+      if (notes) {
+        lines.push('''', notes);
+      }
+      this.#showPre(lines.join(''\n''), ''class'');
+      return;
+    }
+    this.#classEditing = { mode: ''edit'', klass: info.name, package: info.package, definition: info.definition, comment: info.comment ?? '''' };
+    this.#showClassEditor(info.definition, info.comment ?? '''', notes);
   }
 
   #showMethod(klass, side, selector, method) {
@@ -1585,14 +2172,25 @@ class MtBrowser extends HTMLElement {
     for (const pragma of method.pragmas ?? []) {
       parts.push(formatPragma(pragma));
     }
+    const retired = this.#selection.classHash !== null;
+    if (method.generated === true) {
+      parts.push(''derived'');
+    } else if (retired) {
+      parts.push(''retired version'');
+    }
     this.#heading.textContent = `${head}  ·  ${parts.join(''  ·  '')}`;
     delete this.#heading.dataset.changed;
     const source = typeof method.source === ''string'' ? method.source : '''';
+    const note = method.generated === true
+      ? ''Derived: generated from the class header\''s class-side declarations (ADR-021 F.1) — edit the header instead.''
+      : retired ? ''A method of a retired version: read-only.'' : null;
     this.#editing = {
       klass, side, selector,
       epoch: Number.isInteger(method.epoch) ? method.epoch : null,
       source,
       category: method.category ?? null,
+      readOnly: note !== null,
+      note,
     };
     this.#showEditor(source, method.category ?? UNCLASSIFIED);
     if (typeof method.source !== ''string'') {
@@ -1600,42 +2198,85 @@ class MtBrowser extends HTMLElement {
     }
   }
 
-  /** Shows the read-only pane with `text` (kind: info, class, error); hides the editor and the export. */
-  #showPre(text, kind) {
-    this.#text.textContent = text;
-    this.#text.dataset.kind = kind;
-    this.#text.hidden = false;
+  /** Hides every view of the source pane. */
+  #hidePanes() {
+    this.#text.hidden = true;
     this.#editor.hidden = true;
     this.#editBar.hidden = true;
+    this.#classPane.hidden = true;
+    this.#packagePane.hidden = true;
     this.#exportPane.hidden = true;
     this.#exporting = null;
     this.#clearMarker();
     this.#setWarnings([]);
   }
 
-  /** Shows the editor with `source` and the protocol field with `category`; hides the pane and the export. */
+  /** Shows the read-only pane with `text` (kind: info, class, error); hides the other views. */
+  #showPre(text, kind) {
+    this.#hidePanes();
+    this.#packageEditing = false;
+    this.#text.textContent = text;
+    this.#text.dataset.kind = kind;
+    this.#text.hidden = false;
+  }
+
+  /** Shows the method editor with `source` and the protocol field with `category` (read-only with its note for a derived method or a retired version''s). */
   #showEditor(source, category) {
-    this.#text.hidden = true;
+    this.#hidePanes();
+    this.#packageEditing = false;
+    this.#classEditing = null;
     this.#text.dataset.kind = ''method'';
-    this.#exportPane.hidden = true;
-    this.#exporting = null;
+    const readOnly = this.#editing !== null && this.#editing.readOnly;
     this.#editor.value = source;
+    this.#editor.readOnly = readOnly;
     this.#editor.hidden = false;
     this.#editBar.hidden = false;
+    this.#saveButton.hidden = readOnly;
+    this.#revertButton.hidden = readOnly;
+    this.#protocolInput.disabled = readOnly;
     this.#protocolInput.value = category;
-    this.#clearMarker();
-    this.#setWarnings([]);
+    this.#editNote.textContent = readOnly ? this.#editing.note : '''';
+    this.#editNote.hidden = !readOnly;
+  }
+
+  /** Shows the class pane: the header and the comment, editable, with the class''s notes (its value fields, its schema). */
+  #showClassEditor(definition, comment, notes) {
+    this.#hidePanes();
+    this.#packageEditing = false;
+    this.#text.dataset.kind = ''class'';
+    this.#headerEditor.value = definition;
+    this.#commentEditor.value = comment;
+    this.#headerEditor.scrollTop = 0;
+    this.#commentEditor.scrollTop = 0;
+    this.#classNotes.textContent = notes;
+    this.#classNotes.hidden = !notes;
+    this.#showClassification(null);
+    this.#classPane.hidden = false;
+  }
+
+  /** The class pane''s classification (a classificationView), or none: its sentence, and Create new version when it offers one. */
+  #showClassification(view) {
+    this.#classification = view;
+    if (view === null) {
+      this.#classificationBox.textContent = '''';
+      this.#classificationBox.hidden = true;
+      delete this.#classificationBox.dataset.kind;
+      this.#newVersionButton.hidden = true;
+      return;
+    }
+    this.#classificationBox.textContent = view.label;
+    this.#classificationBox.dataset.kind = view.kind;
+    this.#classificationBox.hidden = false;
+    this.#newVersionButton.hidden = !view.offer;
   }
 
   #showExport() {
     const { subject, files } = this.#exporting;
     this.#heading.textContent = `Tonel of ${subject}  ·  ${files.length} file${files.length === 1 ? '''' : ''s''}`;
     delete this.#heading.dataset.changed;
-    this.#text.hidden = true;
-    this.#editor.hidden = true;
-    this.#editBar.hidden = true;
-    this.#clearMarker();
-    this.#setWarnings([]);
+    const exporting = this.#exporting;
+    this.#hidePanes();
+    this.#exporting = exporting;
     this.#exportFiles.replaceChildren(...files.map((file, index) => {
       const option = document.createElement(''option'');
       option.value = String(index);
@@ -1653,6 +2294,7 @@ class MtBrowser extends HTMLElement {
     this.#heading.textContent = heading;
     delete this.#heading.dataset.changed;
     this.#editing = null;
+    this.#classEditing = null;
     this.#showPre(text, ''info'');
   }
 
@@ -1663,6 +2305,7 @@ class MtBrowser extends HTMLElement {
     this.#heading.textContent = ''Request failed'';
     delete this.#heading.dataset.changed;
     this.#editing = null;
+    this.#classEditing = null;
     this.#showPre(`${message}${tag}`, ''error'');
   }
 
@@ -1687,11 +2330,17 @@ class MtBrowser extends HTMLElement {
 
   /** Enables the tool-bar buttons the selection allows. */
   #updateTools() {
-    const { package: pkg, klass, selector } = this.#selection;
+    const { package: pkg, klass, selector, classHash } = this.#selection;
+    const realPackage = pkg !== null && pkg !== UNPACKAGED;
+    const boundClass = klass !== null && classHash === null;
+    this.#tools.newPackage.disabled = false;
+    this.#tools.removePackage.disabled = !realPackage;
     this.#tools.exportPackage.disabled = pkg === null;
-    this.#tools.exportClass.disabled = klass === null;
-    this.#tools.newMethod.disabled = klass === null;
-    this.#tools.removeMethod.disabled = klass === null || selector === null;
+    this.#tools.newClass.disabled = !realPackage;
+    this.#tools.removeClass.disabled = !boundClass;
+    this.#tools.exportClass.disabled = !boundClass;
+    this.#tools.newMethod.disabled = !boundClass;
+    this.#tools.removeMethod.disabled = !boundClass || selector === null || (this.#editing !== null && this.#editing.readOnly);
   }
 
   /** Replaces the items of a list; each item is { value, label, detail?, title?, data? }. */
@@ -1736,11 +2385,13 @@ class MtBrowser extends HTMLElement {
     }
   }
 
-  #activate(name, value) {
+  #activate(name, item) {
+    const value = item.dataset.value;
     if (name === ''packages'') {
       this.selectPackage(value);
     } else if (name === ''classes'') {
-      this.selectClass(value);
+      const retired = item.dataset.retired === ''true'';
+      this.selectClass(item.dataset.name ?? value, null, retired ? Number(item.dataset.classHash) : null);
     } else if (name === ''protocols'') {
       this.selectProtocol(value);
     } else if (name === ''selectors'') {
@@ -1769,17 +2420,25 @@ class MtBrowser extends HTMLElement {
     }
     event.preventDefault();
     if (next !== current) {
-      this.#activate(name, items[next].dataset.value);
+      this.#activate(name, items[next]);
     }
   }
 
-  /** The editor''s keys (ADR-021 D.4): Tab inserts a tab, Ctrl/Cmd-S saves, Ctrl/Cmd-D and -P as the workspace. */
+  /** Tab inserts a tab into `textarea`; answers whether the key was Tab. */
+  #insertTab(textarea, event) {
+    if (event.key !== ''Tab'' || event.ctrlKey || event.metaKey || event.altKey || textarea.readOnly) {
+      return false;
+    }
+    event.preventDefault();
+    const { value, selectionStart, selectionEnd } = textarea;
+    textarea.value = `${value.slice(0, selectionStart)}\t${value.slice(selectionEnd)}`;
+    textarea.setSelectionRange(selectionStart + 1, selectionStart + 1);
+    return true;
+  }
+
+  /** The editor''s keys (ADR-021 D.4): Tab inserts a tab, Ctrl/Cmd-S saves, Ctrl/Cmd-D, -P and -I as the workspace. */
   #onEditorKeyDown(event) {
-    if (event.key === ''Tab'' && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      event.preventDefault();
-      const { value, selectionStart, selectionEnd } = this.#editor;
-      this.#editor.value = `${value.slice(0, selectionStart)}\t${value.slice(selectionEnd)}`;
-      this.#editor.setSelectionRange(selectionStart + 1, selectionStart + 1);
+    if (this.#insertTab(this.#editor, event)) {
       return;
     }
     if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
@@ -1795,6 +2454,20 @@ class MtBrowser extends HTMLElement {
     } else if (key === ''p'') {
       event.preventDefault();
       this.printIt();
+    } else if (key === ''i'') {
+      event.preventDefault();
+      this.inspectIt();
+    }
+  }
+
+  /** The class pane''s keys: Tab inserts a tab in the header, Ctrl/Cmd-S saves the class. */
+  #onClassKeyDown(textarea, event) {
+    if (textarea === this.#headerEditor && this.#insertTab(textarea, event)) {
+      return;
+    }
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === ''s'') {
+      event.preventDefault();
+      this.saveClass();
     }
   }
 
@@ -1830,7 +2503,7 @@ class MtBrowser extends HTMLElement {
       list.addEventListener(''click'', (event) => {
         const item = event.target.closest(''.mt-list-item'');
         if (item && list.contains(item)) {
-          this.#activate(name, item.dataset.value);
+          this.#activate(name, item);
         }
       });
       list.addEventListener(''keydown'', (event) => this.#onListKeyDown(name, event));
@@ -1849,12 +2522,7 @@ class MtBrowser extends HTMLElement {
     this.#text.setAttribute(''aria-label'', ''Source'');
     this.#text.dataset.kind = ''info'';
 
-    this.#editor = document.createElement(''textarea'');
-    this.#editor.className = ''mt-browser-editor'';
-    this.#editor.spellcheck = false;
-    this.#editor.rows = 14;
-    this.#editor.setAttribute(''aria-label'', ''Method source'');
-    this.#editor.hidden = true;
+    this.#editor = this.#textarea(''mt-browser-editor'', ''Method source'', 14);
     this.#editor.addEventListener(''keydown'', (event) => this.#onEditorKeyDown(event));
 
     this.#editBar = document.createElement(''div'');
@@ -1868,11 +2536,15 @@ class MtBrowser extends HTMLElement {
     this.#protocolInput.spellcheck = false;
     this.#protocolInput.setAttribute(''aria-label'', ''Protocol of the method'');
     protocolLabel.append(this.#protocolInput);
-    this.#editBar.append(
-      this.#button(''Save'', ''Compile and install the method (Ctrl/Cmd-S)'', () => this.save()),
-      this.#button(''Revert'', ''Reload the source from the image, dropping the edits'', () => this.revert()),
-      protocolLabel,
-    );
+    this.#saveButton = this.#button(''Save'', ''Compile and install the method (Ctrl/Cmd-S)'', () => this.save());
+    this.#revertButton = this.#button(''Revert'', ''Reload the source from the image, dropping the edits'', () => this.revert());
+    this.#editNote = document.createElement(''span'');
+    this.#editNote.className = ''mt-browser-editnote'';
+    this.#editNote.hidden = true;
+    this.#editBar.append(this.#saveButton, this.#revertButton, this.#editNote, protocolLabel);
+
+    this.#classPane = this.#buildClassPane();
+    this.#packagePane = this.#buildPackagePane();
 
     this.#marker = document.createElement(''pre'');
     this.#marker.className = ''mt-browser-marker'';
@@ -1902,15 +2574,13 @@ class MtBrowser extends HTMLElement {
       this.#button(''Copy all'', ''Copy every file to the clipboard'', () => this.copyExport(true)),
       this.#button(''Close'', ''Back to the class or method'', () => this.closeExport()),
     );
-    this.#exportText = document.createElement(''textarea'');
-    this.#exportText.className = ''mt-browser-export-text'';
+    this.#exportText = this.#textarea(''mt-browser-export-text'', ''Tonel text'', 14);
     this.#exportText.readOnly = true;
-    this.#exportText.spellcheck = false;
-    this.#exportText.rows = 14;
-    this.#exportText.setAttribute(''aria-label'', ''Tonel text'');
+    this.#exportText.hidden = false;
     this.#exportPane.append(exportBar, this.#exportText);
 
-    source.append(this.#heading, this.#text, this.#editor, this.#editBar, this.#marker, this.#warnings, this.#exportPane);
+    source.append(this.#heading, this.#text, this.#editor, this.#editBar, this.#classPane, this.#packagePane,
+      this.#marker, this.#warnings, this.#exportPane);
 
     this.#status = document.createElement(''div'');
     this.#status.className = ''mt-browser-status'';
@@ -1921,7 +2591,77 @@ class MtBrowser extends HTMLElement {
     this.#updateTools();
   }
 
-  /** The tool bar of a list''s column: Export as Tonel for packages and classes, New and Remove method for selectors. */
+  /** The class pane (slice WS-E8.2): the header and the comment, a tool bar with Save, Revert and Create new version, the classification and the class''s notes. */
+  #buildClassPane() {
+    const pane = document.createElement(''div'');
+    pane.className = ''mt-browser-classpane'';
+    pane.hidden = true;
+    this.#headerEditor = this.#textarea(''mt-browser-header'', ''Class definition (Tonel header)'', 9);
+    this.#headerEditor.hidden = false;
+    this.#commentEditor = this.#textarea(''mt-browser-comment'', ''Class comment'', 4);
+    this.#commentEditor.hidden = false;
+    for (const textarea of [this.#headerEditor, this.#commentEditor]) {
+      textarea.addEventListener(''keydown'', (event) => this.#onClassKeyDown(textarea, event));
+    }
+    const commentLabel = document.createElement(''div'');
+    commentLabel.className = ''mt-browser-pane-label'';
+    commentLabel.textContent = ''Comment'';
+    this.#classBar = document.createElement(''div'');
+    this.#classBar.className = ''mt-toolbar mt-browser-classbar'';
+    this.#newVersionButton = this.#button(''Create new version'', ''Define a new class under the name with this header (§28.6.2): the old one is retired, its instances keep it'', () => this.createNewVersion());
+    this.#newVersionButton.hidden = true;
+    this.#classBar.append(
+      this.#button(''Save'', ''Classify the header and apply an ordinary change in place (Ctrl/Cmd-S)'', () => this.saveClass()),
+      this.#button(''Revert'', ''Reload the header and the comment from the image, dropping the edits'', () => this.revertClass()),
+      this.#newVersionButton,
+    );
+    this.#classificationBox = document.createElement(''div'');
+    this.#classificationBox.className = ''mt-browser-classification'';
+    this.#classificationBox.setAttribute(''role'', ''status'');
+    this.#classificationBox.hidden = true;
+    this.#classNotes = document.createElement(''pre'');
+    this.#classNotes.className = ''mt-browser-notes'';
+    this.#classNotes.hidden = true;
+    pane.append(this.#headerEditor, commentLabel, this.#commentEditor, this.#classBar, this.#classificationBox, this.#classNotes);
+    return pane;
+  }
+
+  /** The package pane of New package… (slice WS-E8.2): name, requirements, comment, Define and Cancel. */
+  #buildPackagePane() {
+    const pane = document.createElement(''div'');
+    pane.className = ''mt-browser-packagepane'';
+    pane.hidden = true;
+    const field = (label, control) => {
+      const wrapper = document.createElement(''label'');
+      wrapper.className = ''mt-browser-field'';
+      const text = document.createElement(''span'');
+      text.textContent = label;
+      wrapper.append(text, control);
+      return wrapper;
+    };
+    this.#packageName = document.createElement(''input'');
+    this.#packageName.className = ''mt-browser-package-name'';
+    this.#packageName.type = ''text'';
+    this.#packageName.spellcheck = false;
+    this.#packageName.placeholder = ''My-Package'';
+    this.#packageRequires = document.createElement(''input'');
+    this.#packageRequires.className = ''mt-browser-package-requires'';
+    this.#packageRequires.type = ''text'';
+    this.#packageRequires.spellcheck = false;
+    this.#packageRequires.placeholder = ''Kernel-Objects Kernel-Collections'';
+    this.#packageComment = this.#textarea(''mt-browser-package-comment'', ''Package comment'', 3);
+    this.#packageComment.hidden = false;
+    const bar = document.createElement(''div'');
+    bar.className = ''mt-toolbar'';
+    bar.append(
+      this.#button(''Define'', ''Define the package in the image (code.definePackage)'', () => this.definePackage()),
+      this.#button(''Cancel'', ''Close without defining a package'', () => this.cancelPackage()),
+    );
+    pane.append(field(''Name'', this.#packageName), field(''Requires'', this.#packageRequires), field(''Comment'', this.#packageComment), bar);
+    return pane;
+  }
+
+  /** The tool bar of a list''s column: New package…, Remove… and Export as Tonel for packages; New class…, Remove… and Export as Tonel for classes; New and Remove method for selectors. */
   #buildColumnTools(name) {
     if (name === ''protocols'') {
       return null;
@@ -1929,11 +2669,15 @@ class MtBrowser extends HTMLElement {
     const tools = document.createElement(''div'');
     tools.className = ''mt-column-tools'';
     if (name === ''packages'') {
+      this.#tools.newPackage = this.#button(''New package…'', ''Define a package in the image: its name, the packages it requires, its comment'', () => this.newPackage(), true);
+      this.#tools.removePackage = this.#button(''Remove…'', ''Remove the selected package from the image, after a confirmation (one with classes is refused)'', () => this.removeSelectedPackage(), true);
       this.#tools.exportPackage = this.#button(''Export as Tonel'', ''The Tonel files of the selected package, to paste into corpus/'', () => this.exportSelected(''package''), true);
-      tools.append(this.#tools.exportPackage);
+      tools.append(this.#tools.newPackage, this.#tools.removePackage, this.#tools.exportPackage);
     } else if (name === ''classes'') {
+      this.#tools.newClass = this.#button(''New class…'', ''Open the class header template for the selected package'', () => this.newClass(), true);
+      this.#tools.removeClass = this.#button(''Remove…'', ''Remove the selected class from the image, after a confirmation: it stays listed, retired'', () => this.removeSelectedClass(), true);
       this.#tools.exportClass = this.#button(''Export as Tonel'', ''The Tonel file of the selected class, to paste into corpus/'', () => this.exportSelected(''class''), true);
-      tools.append(this.#tools.exportClass);
+      tools.append(this.#tools.newClass, this.#tools.removeClass, this.#tools.exportClass);
     } else if (name === ''selectors'') {
       this.#tools.newMethod = this.#button(''New method…'', ''Open the editor on a method template for the selected class, side and protocol'', () => this.newMethod(), true);
       this.#tools.removeMethod = this.#button(''Remove method…'', ''Remove the selected method from the image, after a confirmation'', () => this.removeMethod(), true);
@@ -1962,6 +2706,16 @@ class MtBrowser extends HTMLElement {
     return group;
   }
 
+  #textarea(className, label, rows) {
+    const textarea = document.createElement(''textarea'');
+    textarea.className = className;
+    textarea.spellcheck = false;
+    textarea.rows = rows;
+    textarea.setAttribute(''aria-label'', label);
+    textarea.hidden = true;
+    return textarea;
+  }
+
   #button(label, title, onClick, small = false) {
     const button = document.createElement(''button'');
     button.type = ''button'';
@@ -1976,6 +2730,72 @@ class MtBrowser extends HTMLElement {
 /** The key under which a tab remembers a change it made itself, to tell its own events apart. */
 function changeKey(klass, side, selector) {
   return `${klass ?? ''''} ${side ?? ''''} ${selector ?? ''''}`;
+}
+
+/** The heading of a class: its name (and side), its package, kind, value domain, version and retirement. */
+function classHeading(info, side) {
+  const parts = [info.package, info.kind];
+  if (info.kind === ''value'' && info.domain) {
+    parts.push(`domain ${info.domain}`);
+  }
+  parts.push(`version ${info.version ?? 1}`);
+  if (info.retired) {
+    parts.push(''retired'');
+  }
+  return `${info.name}${side === ''class'' ? '' class'' : ''''}  ·  ${parts.filter(Boolean).join(''  ·  '')}`;
+}
+
+/** What the class pane notes under the header: a value class''s fields and equality key, an exception''s escape schema. */
+function classNotes(info) {
+  const lines = [];
+  if (info.escapeSchema) {
+    const schema = info.escapeSchema;
+    const fields = Object.entries(schema.fields ?? {}).map(([field, kind]) => `${field}: ${kind}`).join('', '');
+    lines.push(`Escape schema #${schema.tag} (${schema.delivery ?? ''unspecified''} delivery, version ${schema.version ?? ''?''})`
+      + (fields ? `: ${fields}` : ''''));
+  }
+  if (Array.isArray(info.fields)) {
+    lines.push(`Value fields: ${info.fields.join('', '') || ''(none)''}; equality key: ${(info.equalityKey ?? []).join('', '') || ''(none)''}`);
+  }
+  return lines.join(''\n'');
+}
+
+/** The status line of a class change: defined, changed in place, versioned or unchanged, with the classification''s sentence and the files written. */
+function defineStatus(result, view) {
+  const kind = `${result.kind ?? ''identity''}, version ${result.version ?? 1}, epoch ${result.epoch}`;
+  const written = writtenNote(result);
+  if (result.change === ''classDefined'') {
+    return `Defined ${result.name} in ${result.package} (${kind})${written}`;
+  }
+  if (result.change === ''classVersioned'') {
+    return `Created version ${result.version} of ${result.name} (${kind}): the old version is retired, its instances keep it${written}`;
+  }
+  if (result.change === ''classChanged'') {
+    return `Saved ${result.name}: ${view ? view.label : ''an ordinary change, applied in place.''} (epoch ${result.epoch})${written}`;
+  }
+  return `Nothing changed in ${result.name}: the image already had this header and comment.`;
+}
+
+/** The status line of a classification Save did not apply; its sentence is the class pane''s. */
+function classificationStatus(view) {
+  const properties = view.properties.join('', '');
+  if (view.kind === ''noChange'') {
+    return view.label;
+  }
+  if (view.kind === ''descriptorChanging'') {
+    return view.offer
+      ? `Not saved: descriptor-changing (${properties}) — Create new version applies it as a new class.`
+      : `Not saved: descriptor-changing (${properties}), and no new version — the reason is below.`;
+  }
+  return `Not saved: ${view.kind === ''refused'' ? ''refused'' : view.kind} (${properties}) — the reason is below.`;
+}
+
+/** A refusal''s status line: the error''s text, the properties it concerns and its reason or tag. */
+function refusalText(prefix, error) {
+  const details = error && error.details ? error.details : {};
+  const properties = Array.isArray(details.properties) && details.properties.length ? ` (${details.properties.join('', '')})` : '''';
+  const tag = error && error.tag ? error.tag : ''error'';
+  return `${prefix}: ${error && error.message ? error.message : String(error)}${properties} [${details.reason ?? tag}]`;
 }
 
 /** `<conforms: ''F-34.3-047''>` from { selector, arguments }; keyword parts interleave the arguments. */
@@ -4629,7 +5449,7 @@ customElements.define(''mt-inspector'', MtInspector);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 20208 bytes."
+	"web/style.css, 23302 bytes."
 	^ '/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
 :root {
@@ -5247,6 +6067,156 @@ body {
   color: var(--mt-fg);
   font: 13px/1.5 var(--mt-mono);
   tab-size: 4;
+}
+
+/* Class and package editing (ADR-021 D.1, C.4, C.5; slice WS-E8.2): the class pane — the header and
+   the comment, Save, Revert and Create new version, the classification, the class''s notes —, the
+   package pane of New package…, a derived or retired method''s note, retired classes in the list. */
+
+.mt-browser-column-head,
+.mt-column-tools {
+  flex-wrap: wrap;
+}
+
+.mt-browser-classpane,
+.mt-browser-packagepane {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.mt-browser-classpane[hidden],
+.mt-browser-packagepane[hidden],
+.mt-browser-classification[hidden],
+.mt-browser-notes[hidden],
+.mt-browser-editnote[hidden] {
+  display: none;
+}
+
+.mt-browser-header,
+.mt-browser-comment {
+  width: 100%;
+  margin: 0;
+  padding: 12px;
+  border: 0;
+  resize: vertical;
+  background: var(--mt-pane);
+  color: var(--mt-fg);
+  font: 13px/1.5 var(--mt-mono);
+  tab-size: 4;
+}
+
+.mt-browser-header {
+  flex: 2;
+  min-height: 11em;
+}
+
+.mt-browser-comment {
+  flex: 1;
+  min-height: 3em;
+  font-family: var(--mt-font);
+}
+
+/* A pane whose parts outgrow the window scrolls inside the source pane instead of running under
+   the status line. */
+.mt-browser-source {
+  overflow: auto;
+}
+
+.mt-browser-header:focus-visible,
+.mt-browser-comment:focus-visible {
+  outline: 2px solid var(--mt-focus);
+  outline-offset: -2px;
+}
+
+.mt-browser-pane-label {
+  padding: 2px 12px;
+  border-top: 1px solid var(--mt-border);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mt-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.mt-browser-classbar {
+  border-top: 1px solid var(--mt-border);
+  border-bottom: 0;
+  align-items: center;
+}
+
+.mt-browser-classification {
+  padding: 6px 12px;
+  border-top: 1px solid var(--mt-border);
+  font-size: 13px;
+}
+
+.mt-browser-classification[data-kind="ordinary"] {
+  color: var(--mt-ok);
+}
+
+.mt-browser-classification[data-kind="descriptorChanging"] {
+  background: color-mix(in srgb, var(--mt-warn) 10%, transparent);
+  color: var(--mt-warn);
+}
+
+.mt-browser-classification[data-kind="refused"] {
+  background: color-mix(in srgb, var(--mt-error) 10%, transparent);
+  color: var(--mt-error);
+}
+
+.mt-browser-notes {
+  margin: 0;
+  padding: 6px 12px;
+  border-top: 1px solid var(--mt-border);
+  color: var(--mt-muted);
+  font: 12px/1.5 var(--mt-mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mt-browser-editnote {
+  font-size: 12px;
+  color: var(--mt-muted);
+}
+
+.mt-browser-editor[readonly] {
+  background: var(--mt-bg);
+}
+
+.mt-browser-packagepane {
+  gap: 10px;
+  padding: 12px;
+}
+
+.mt-browser-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--mt-muted);
+}
+
+.mt-browser-field input,
+.mt-browser-package-comment {
+  padding: 4px 8px;
+  border: 1px solid var(--mt-border);
+  border-radius: 4px;
+  background: var(--mt-bg);
+  color: var(--mt-fg);
+  font: 13px/1.5 var(--mt-mono);
+}
+
+.mt-browser-package-comment {
+  min-height: 4em;
+  resize: vertical;
+  font-family: var(--mt-font);
+}
+
+.mt-list-item[data-retired="true"] .mt-list-label {
+  font-style: italic;
+  opacity: 0.7;
 }
 
 /* Processes */
