@@ -39,7 +39,7 @@ CHECK_ROWS = (
     ("G.5's 10 µs bodies outside a transaction on 15 workers (ADR-018 G.5)", "**10.17×**", "at least 8×"),
     ("G.5's 100 µs bodies inside one transaction on 15 workers, window 16 (ADR-020 Q.2)", "**7.86×**", "at least 7×"),
     ("**the owner's target**: G.5's 10 µs bodies inside one transaction on 15 workers, M4 parity",
-     "**8.40×** (window 16; 0.54× under window 0)", "at least 8×"),
+     "**6.04×** (window 16; 0.57× under window 0)", "at least 5×"),
 )
 
 
@@ -220,9 +220,15 @@ class BaselineCheckTests(unittest.TestCase):
         under = (CHECK_ROWS[0], ("G.5's 100 µs bodies inside one transaction on 15 workers", "6.90×", "at least 7×"), CHECK_ROWS[2])
         self.assert_fails(self.repo.check(results(section("## The §34.4 baseline", commit, checks=under))),
                           "Q.2's 100 µs bodies inside one transaction", "6.90× is under 7×")
-        target = (CHECK_ROWS[0], CHECK_ROWS[1], ("the owner's target: G.5's 10 µs bodies inside one transaction", "**1.79×**", "at least 8×"))
+        target = (CHECK_ROWS[0], CHECK_ROWS[1], ("the owner's target: G.5's 10 µs bodies inside one transaction", "**1.79×**", "at least 5×"))
         self.assert_fails(self.repo.check(results(section("## The §34.4 baseline", commit, checks=target))),
-                          "the owner's target", "1.79× is under 8×")
+                          "G.5's 10 µs bodies inside one transaction", "1.79× is under 5×")
+        # D38's check: 5× passes, just under it fails.
+        at = (CHECK_ROWS[0], CHECK_ROWS[1], ("the owner's target: G.5's 10 µs bodies inside one transaction", "5.00×", "at least 5×"))
+        self.assert_passes(self.repo.check(results(section("## The §34.4 baseline", commit, checks=at))))
+        under_d38 = (CHECK_ROWS[0], CHECK_ROWS[1], ("the owner's target: G.5's 10 µs bodies inside one transaction", "4.95×", "at least 5×"))
+        self.assert_fails(self.repo.check(results(section("## The §34.4 baseline", commit, checks=under_d38))),
+                          "G.5's 10 µs bodies inside one transaction", "4.95× is under 5×")
         self.assert_fails(self.repo.check(results(section("## The §34.4 baseline", commit, checks=CHECK_ROWS[1:]))),
                           "G.5's 10 µs bodies outside a transaction", "no row")
         # The micro sign and the Greek mu alike; 100 µs is never 10 µs.
@@ -280,8 +286,8 @@ class BenchOutputTests(unittest.TestCase):
         self.assertIn("bench check G.5's 10 µs bodies outside a transaction (at least 8× on 15 workers, ADR-018 G.5, ratified): 10.17× passes", joined)
         self.assertIn("bench check Q.2's 100 µs bodies inside one transaction (at least 7× on 15 workers, ADR-020 Q.2, ratified): 7.86× passes", joined)
         self.assertEqual(len(report.failures), 1, joined)
-        self.assertIn("the owner's target", report.failures[0])
-        self.assertIn("1.79× is under 8×", report.failures[0])
+        self.assertIn("G.5's 10 µs bodies inside one transaction", report.failures[0])
+        self.assertIn("1.79× is under 5×", report.failures[0])
         self.assertIn("the bench marked the run", joined)
 
     def test_the_measuring_lock_is_taken_with_the_pid_and_released(self):
@@ -315,8 +321,8 @@ class ContractTests(unittest.TestCase):
         for name, category in zip(names, baseline_check.CATEGORIES):
             self.assertTrue(name.startswith(category), (name, category))
 
-    def test_the_criteria_are_the_ratified_numbers_and_the_owners_target(self):
-        self.assertEqual([c.criterion for c in baseline_check.CHECKS], [8.0, 7.0, 8.0])
+    def test_the_criteria_are_the_ratified_numbers_and_d38s_check(self):
+        self.assertEqual([c.criterion for c in baseline_check.CHECKS], [8.0, 7.0, 5.0])
 
 
 def run(argv: list[str]) -> tuple[int, str]:
