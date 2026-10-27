@@ -345,10 +345,10 @@ The log then holds the URL with the token: keep it out of version control (`buil
 ## 7. Edit in the browser
 
 The browser edits the image it shows (ADR-021 D, milestone M7). Every change is one request to
-`PackageManager`, the image's one writer of code modification: compiled in the image by its own
-compiler, it is applied whole or refused before it changes anything, and every open tab sees it at
-once through change events. The editor is a plain `<textarea>` — monospace, Tab inserts a tab, no
-syntax colouring (the owner's decision D37, question 1).
+`PackageManager`, the image's one writer of code modification, which compiles what the change
+brings with the image's own compiler and applies it whole or refuses it before anything changes;
+every open tab sees the change at once through change events. The editor is a plain `<textarea>` —
+monospace, Tab inserts a tab, no syntax colouring (the owner's decision D37, question 1).
 
 Edits live in the running image and vanish with it — no image is saved at run time — unless the
 server is given the sources directory, which writes every change the browser makes back to the
