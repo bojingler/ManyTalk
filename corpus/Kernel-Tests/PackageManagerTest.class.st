@@ -11,9 +11,15 @@ H.4); the one-writer property — two processes' saves of one selector, scripted
 request is accepted while the first is held inside the manager between its compile and its
 install, never interleave: the second compiles and installs after the first installed —; the
 package registry (the manifests' names, a definition and a removal published as #packageDefined
-and #packageRemoved, the refusals); the class changes unavailable until WS-C8.2; the changes,
-results and refusals as values. Every test that subscribes withdraws its subscription, and the
-fixture's probes are removed after each test."
+and #packageRemoved, the refusals); the class kinds of slice WS-C8.2 (ADR-021 C.3-C.7) — a
+definition, an ordinary header change, a header that changes nothing, a new version and a removal
+published as #classDefined, #classChanged, nothing, #classVersioned and #classRemoved with their
+epochs and D.1's { name, kind, version }, a class created into a package of the registry only,
+two processes' definitions of one name scripted to interleave never interleaving inside the
+manager, the removal's refusals (a kernel class, a class with subclasses) and Smalltalk
+removeKey:'s announcements —; the changes, results and refusals as values. Every test that
+subscribes withdraws its subscription, and the fixture's probes are removed after each test; the
+class tests define their classes into packages of their own under fresh names and remove them."
 Class {
 	#name : #PackageManagerTest,
 	#superclass : #TestCase,
@@ -355,20 +361,132 @@ PackageManagerTest >> testPackagesAreDefinedAndRemovedThroughTheManager [
 	self should: [ PackageManager apply: (PackageRemoval name: #'Kernel-Shared') ] raise: CodeChangeRefused
 ]
 
+{ #category : #support }
+PackageManagerTest >> freshName: aString [
+	"A name no run has used: the prefix with the identity hash of a fresh object."
+	^ (aString , (Array new: 1) identityHash printString , 'x') asSymbol
+]
+
+{ #category : #support }
+PackageManagerTest >> scratchPackageNamed: aString [
+	"A package defined at run time under a fresh name (ADR-021 C.6): every seed of a soak has its own."
+	| name |
+	name := self freshName: aString.
+	PackageManager apply: (PackageDefinition name: name requires: #() comment: 'A scratch package of PackageManagerTest.').
+	^ name
+]
+
 { #category : #tests }
-PackageManagerTest >> testClassChangesAreUnavailableUntilTheirSlice [
-	"ADR-021 C.3-C.6: ClassSave, ClassUpdate and ClassRemoval are declared as values and answered with unavailable until slice WS-C8.2 applies them; nothing changes."
-	| var refusal |
-	refusal := PackageManager apply: (ClassSave package: #'Kernel-Tests' definition: 'Class { #name : #PackageManagerScratch, #superclass : #IdentityObject }' comment: 'scratch') ifRefused: [ :each | each ].
-	self assert: #unavailable equals: refusal tag.
-	self assert: (refusal text includesSubstring: 'WS-C8.2').
-	self deny: (Smalltalk includesKey: #PackageManagerScratch).
-	refusal := PackageManager apply: (ClassUpdate className: #PackageManagerFixture definition: 'Class { #name : #PackageManagerFixture, #superclass : #IdentityObject }' comment: 'changed') ifRefused: [ :each | each ].
-	self assert: #unavailable equals: refusal tag.
-	refusal := PackageManager apply: (ClassRemoval className: #PackageManagerFixture) ifRefused: [ :each | each ].
-	self assert: #unavailable equals: refusal tag.
-	self assert: (Smalltalk includesKey: #PackageManagerFixture).
-	self should: [ PackageManager apply: (ClassRemoval className: #PackageManagerFixture) ] raise: CodeChangeRefused
+PackageManagerTest >> testClassChangesArePublishedWithTheirKindsAndEpochs [
+	"ADR-021 C.3-C.7 (slice WS-C8.2): a definition publishes #classDefined, an ordinary header change #classChanged, a new version #classVersioned and a removal #classRemoved, each record with the epoch read after its change, which the result carries with D.1's { name, kind, version }; a header that changes nothing answers #noChange and publishes nothing; a class goes into a package the registry holds only, never the kernel's."
+	| package name header changes var defined var changed var same var versioned var removed var refusal |
+	package := self scratchPackageNamed: 'PMClasses'.
+	name := self freshName: 'PMClass'.
+	header := 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ''a'' ], #category : ''PM'' }'.
+	changes := self changesDuring: [
+		defined := PackageManager apply: (ClassSave package: package definition: header comment: 'first' newVersion: false methods: { { #instance. 'a ^ a'. #accessing } }).
+		changed := PackageManager apply: (ClassUpdate className: name definition: header comment: 'second').
+		same := PackageManager apply: (ClassUpdate className: name definition: header comment: nil).
+		versioned := PackageManager apply: (ClassSave package: package definition: ('Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ''a'', ''b'' ], #category : ''PM'' }') comment: 'third' newVersion: true methods: #()).
+		removed := PackageManager apply: (ClassRemoval className: name) ].
+	self assert: #(#classDefined #classChanged #classVersioned #classRemoved) equals: (changes collect: [ :each | each kind ]) asArray.
+	self assert: (changes allSatisfy: [ :each | each className == name and: [ each side isNil and: [ each selector isNil ] ] ]).
+	self assert: { defined epoch. changed epoch. versioned epoch. removed epoch } equals: (changes collect: [ :each | each epoch ]) asArray.
+	self assert: defined epoch < changed epoch.
+	self assert: changed epoch < versioned epoch.
+	self assert: versioned epoch < removed epoch.
+	self assert: #(1 1 2 2) equals: { defined version. changed version. versioned version. removed version }.
+	self assert: #(#identity #identity #identity #identity) equals: { defined classKind. changed classKind. versioned classKind. removed classKind }.
+	self assert: { package. package. package. package } equals: { defined package. changed package. versioned package. removed package }.
+	self assert: #noChange equals: same kind.
+	self assert: name equals: same className.
+	self assert: changed epoch <= same epoch.
+	self assert: same epoch < versioned epoch.
+	self deny: (Smalltalk includesKey: name).
+	refusal := PackageManager apply: (ClassSave package: #NoSuchPackageAnywhere definition: header comment: nil) ifRefused: [ :each | each ].
+	self assert: #notFound equals: refusal tag.
+	refusal := PackageManager apply: (ClassSave package: #'Kernel-Tests' definition: header comment: nil) ifRefused: [ :each | each ].
+	self assert: #refused equals: refusal tag.
+	self assert: #(#package) equals: refusal properties.
+	refusal := PackageManager apply: (ClassSave package: package definition: 'Class { #name : ' comment: nil) ifRefused: [ :each | each ].
+	self assert: #compileFailed equals: refusal tag.
+	self deny: (Smalltalk includesKey: name).
+	self assert: #packageRemoved equals: (PackageManager apply: (PackageRemoval name: package)) kind
+]
+
+{ #category : #tests }
+PackageManagerTest >> testTwoProcessesClassDefinitionsNeverInterleaveInTheManager [
+	"ADR-021 C.1 for class definitions: process A's definition of a class is held inside the manager between the compile of its methods and its primDefine: (#packageManagerCompiled, the manager's first arrival) until the test's second definition of the same name has been accepted into the mailbox (#secondDefinitionAccepted). B's request waits for A's turn to end, so B finds the name bound and is refused, and exactly one class bears the name — where two plain processes that checked the name and then defined could both have bound it, the second silently replacing the first."
+	| package name script var changes var a var b var trace |
+	package := self scratchPackageNamed: 'PMInterleave'.
+	name := self freshName: 'PMInterleaved'.
+	script := ScheduleScript named: #oneClassWriter.
+	script checkpoint: #secondDefinitionAccepted.
+	script checkpoint: #packageManagerCompiled for: 'PackageManager' occurrence: 1.
+	script order: #secondDefinitionAccepted before: #packageManagerCompiled.
+	changes := self changesDuring: [
+		self runSchedule: script during: [
+			a := [ PackageManager apply: (ClassSave package: package definition: 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ''fromA'' ] }' comment: 'A') ifRefused: [ :each | each ] ] future.
+			Checkpoint await: #packageManagerCompiled.
+			b := [ PackageManager apply: (ClassSave package: package definition: 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ''fromB'' ] }' comment: 'B') ifRefused: [ :each | each ] ] future.
+			[ self managerQueuedRequests >= 1 ] whileFalse: [ Processor yield ].
+			self deny: (Smalltalk includesKey: name).
+			Checkpoint reach: #secondDefinitionAccepted.
+			self assert: #classDefined equals: a value kind.
+			self assert: #refused equals: b value tag.
+			trace := RuntimeDiagnostics checkpointTrace ] ].
+	self assert: #(#fromA) equals: ((Smalltalk at: name) instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
+	self assert: 'A' equals: (Smalltalk at: name) comment.
+	self assert: 1 equals: (Smalltalk allClasses count: [ :each | each name == name ]).
+	self assert: #(#classDefined) equals: (changes collect: [ :each | each kind ]) asArray.
+	self assert: (b value text includesSubstring: 'exists').
+	self assert: 1 equals: (self indicesOf: #packageManagerCompiled in: trace) size.
+	self
+		assert: (trace indexOf: #secondDefinitionAccepted) < (self indicesOf: #packageManagerCompiled in: trace) first
+		description: 'the first definition passed its checkpoint before the release: ', trace printString.
+	PackageManager apply: (ClassRemoval className: name).
+	PackageManager apply: (PackageRemoval name: package)
+]
+
+{ #category : #tests }
+PackageManagerTest >> testAClassIsRemovedThroughTheManager [
+	"ADR-021 C.6: a class of the kernel's packages and a class with subclasses are refused, the refusal naming them; otherwise Smalltalk removeKey: unbinds the name and publishes #classRemoved, and the class object is left to reachability — retired, still linked, its instances working —, so its package can be removed. Smalltalk removeKey: publishes #classRemoved for a class and #globalBound for another global."
+	| package baseName subName base instance var refusal var changes global |
+	package := self scratchPackageNamed: 'PMRemoval'.
+	baseName := self freshName: 'PMBase'.
+	subName := self freshName: 'PMSub'.
+	PackageManager apply: (ClassSave package: package definition: 'Class { #name : #' , baseName , ', #superclass : #IdentityObject }' comment: nil newVersion: false methods: { { #instance. 'answer ^ 42'. #accessing } }).
+	PackageManager apply: (ClassSave package: package definition: 'Class { #name : #' , subName , ', #superclass : #' , baseName , ' }' comment: nil).
+	base := Smalltalk at: baseName.
+	instance := base new.
+	refusal := PackageManager apply: (ClassRemoval className: #OrderedCollection) ifRefused: [ :each | each ].
+	self assert: #refused equals: refusal tag.
+	self assert: #(#package) equals: refusal properties.
+	self assert: (Smalltalk includesKey: #OrderedCollection).
+	refusal := PackageManager apply: (ClassRemoval className: baseName) ifRefused: [ :each | each ].
+	self assert: #refused equals: refusal tag.
+	self assert: { subName } equals: refusal properties asArray.
+	refusal := PackageManager apply: (PackageRemoval name: package) ifRefused: [ :each | each ].
+	self assert: #refused equals: refusal tag.
+	self assert: { baseName. subName } equals: (PackageManager classNamesInPackage: package) asArray.
+	changes := self changesDuring: [
+		self assert: #classRemoved equals: (PackageManager apply: (ClassRemoval className: subName)) kind.
+		self assert: #classRemoved equals: (PackageManager apply: (ClassRemoval className: baseName)) kind ].
+	self assert: #(#classRemoved #classRemoved) equals: (changes collect: [ :each | each kind ]) asArray.
+	self assert: { subName. baseName } equals: (changes collect: [ :each | each className ]) asArray.
+	self deny: (Smalltalk includesKey: baseName).
+	self assert: (PackageManager isRetired: base).
+	self assert: (IdentityObject subclasses includes: base).
+	self assert: 42 equals: instance answer.
+	self assert: #notFound equals: (PackageManager apply: (ClassRemoval className: baseName) ifRefused: [ :each | each ]) tag.
+	self assert: (PackageManager classNamesInPackage: package) isEmpty.
+	self assert: #packageRemoved equals: (PackageManager apply: (PackageRemoval name: package)) kind.
+	global := self freshName: 'PMGlobal'.
+	Smalltalk at: global put: 7.
+	changes := self changesDuring: [ self assert: 7 equals: (Smalltalk removeKey: global) ].
+	self assert: #(#globalBound) equals: (changes collect: [ :each | each kind ]) asArray.
+	self deny: (Smalltalk includesKey: global).
+	self should: [ Smalltalk removeKey: global ] raise: KeyNotFound
 ]
 
 { #category : #tests }
@@ -415,5 +533,7 @@ PackageManagerTest >> testChangesResultsAndRefusalsAreValues [
 	self should: [ MethodSave className: #X side: #nowhere source: 'x' category: nil epoch: nil ] raise: InvalidArgument.
 	self should: [ MethodRemoval className: #X side: #instance selector: 'notASymbol' ] raise: InvalidArgument.
 	self should: [ PackageDefinition name: 3 ] raise: InvalidArgument.
+	self should: [ ClassSave package: #X definition: 'Class { }' comment: nil newVersion: false methods: { { #nowhere. 'foo ^ 1'. nil } } ] raise: InvalidArgument.
+	self should: [ ClassSave package: #X definition: 'Class { }' comment: nil newVersion: false methods: { { #instance. 42. nil } } ] raise: InvalidArgument.
 	self should: [ PackageManager apply: 'MethodSave' ifRefused: [ :each | each ] ] raise: InvalidArgument
 ]

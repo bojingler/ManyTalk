@@ -55,7 +55,7 @@ fn corpus(dir: &Path, manifest_extra: &str) -> PathBuf {
     std::fs::create_dir_all(&package).unwrap();
     std::fs::write(
         package.join("package.st"),
-        format!("Package {{ #name : #Things{manifest_extra} }}\n"),
+        format!("\"Things to convert and lint.\"\nPackage {{ #name : #Things{manifest_extra} }}\n"),
     )
     .unwrap();
     let file = package.join("Thing.class.st");
@@ -323,7 +323,7 @@ fn lint_rewrites_plan_selectors_and_reports_unknown_names() {
     std::fs::create_dir_all(&package).unwrap();
     std::fs::write(
         package.join("package.st"),
-        "Package { #name : #Planners }\n",
+        "\"Plans to lint.\"\nPackage { #name : #Planners }\n",
     )
     .unwrap();
     let file = package.join("Planner.class.st");
@@ -448,7 +448,11 @@ fn lint_rewrites_the_specifications_m4_plan_selectors() {
     let dir = temp_dir("m4-plans");
     let package = dir.join("Growers");
     std::fs::create_dir_all(&package).unwrap();
-    std::fs::write(package.join("package.st"), "Package { #name : #Growers }\n").unwrap();
+    std::fs::write(
+        package.join("package.st"),
+        "\"M4 plans to lint.\"\nPackage { #name : #Growers }\n",
+    )
+    .unwrap();
     let file = package.join("Grower.class.st");
     std::fs::write(&file, M4_PLANS).unwrap();
     std::fs::write(package.join("BorrowRequest.class.st"), M4_REQUESTS).unwrap();
@@ -569,7 +573,7 @@ fn build_warns_and_lint_reports_boundary_captures() {
     std::fs::create_dir_all(&package).unwrap();
     std::fs::write(
         package.join("package.st"),
-        "Package { #name : #Boundaries }\n",
+        "\"Boundary captures to lint.\"\nPackage { #name : #Boundaries }\n",
     )
     .unwrap();
     std::fs::write(package.join("IdentityObject.class.st"), BOUNDARIES).unwrap();

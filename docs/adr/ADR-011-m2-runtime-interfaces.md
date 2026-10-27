@@ -3439,6 +3439,20 @@ and the soak takes it. The collection baseline's counters of E.1 (`Heap::collect
 pause, the live words and the roots visited by the last collection) serve `RuntimeDiagnostics
 collections`; the peak-following roots stay A11.2's.
 
+*Built in slice WS-C8.2 (2026-10-27; ADR-021 "Implementation notes of slice C8.2"):* the
+structured-op lock groups **a class definition** as the implementation notes foresaw ("a change
+made of several primitives, such as a class definition"): in one `PackageManager` turn the methods
+are compiled, `classDefine` defines the class, the methods are installed, the class-side
+`initialize` runs, `classSeal` seals and `classBind` publishes — or, for a new version, rebinds the
+name, the old class retired —, each primitive still an atomic synchronization boundary of its own;
+a second request, a definition of the same name included, waits for the turn's end, which
+`PackageManagerTest >> testTwoProcessesClassDefinitionsNeverInterleaveInTheManager` scripts (the
+first definition held between its compile and its `classDefine` while the second is accepted: the
+second finds the name bound and is refused). The F-34.3-186 layout-change leg is WS-D7.2's over
+`PackageManager apply: (ClassSave … newVersion: true)`, which this slice builds. E.3 is unchanged:
+a run-time class's class-side `initialize` that stores a fresh identity object is refused with
+`BoundaryViolation`, and the manager's refusal adds C.8's sentence.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

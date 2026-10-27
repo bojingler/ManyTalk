@@ -5210,3 +5210,297 @@ B6.3's `--fixpoint`.
   in the diagnostics, cancelling another tab's connection from the Processes view, a failed
   evaluation's logical stack and callbacks' unhandled errors in the Transcript, and `manytalk serve
   --sources-dir`, under which the browser's method saves rewrite the Tonel files)".
+
+## Implementation notes of slice C8.2 (class definition, the classifier, new versions, `lint`'s comment checks, 2026-10-27)
+
+Slice WS-C8.2 (K "WS-C8", round 2; C.2–C.6, C.8, F.3, F.5, F.6; spec §28.3, §28.6.1–28.6.6, §1.10,
+§19.11.12; ADR-014 §3, §5; the brief `plans/m7/ws-c8.2-brief.md`) on main 1919179 (round 1 merged).
+What landed, and where:
+
+- **`PackageManager`** (`corpus/System/PackageManager.class.st`) applies the three class changes
+  WS-C8.1 declared. *A `ClassSave`* (`applyClassSave:`): the header read by `ClassDefinitionReader`
+  (a `ParseError` is `compileFailed`, `apply:` now mapping `CompileError` as it maps
+  `CompilationError`), the package one the registry holds (`notFound` otherwise) and not a kernel
+  package (`refused`, property `#package`), the header's own `#package` absent or the same. A new
+  class (`applyNewClass:definition:`): the name bound to nothing (a class bound to it is `refused`
+  with property `#name` and the classification of the header against it), the superclass bound
+  (`notFound`); every method compiled first against the definition (`compiled:for:superclass:
+  package:` over the class-side `compiledAll:definition:superclass:policy:` — one plain
+  `parallelCollect:` from `parallelCompileThreshold` (8) methods on, each callback,
+  `compiled:definition:superclass:policy:`, capturing only the class, the definition, the superclass
+  and the policy and answering a `MethodModel` or `{ selector. text }` —, under the package's
+  temporaries policy); any failure is `compileFailed` listing every method (`Foo>>bar: line:column:
+  problem`, joined), a class-side `initializeDeclaredBindings` and a protected selector of a value
+  class (`ProtectedSemanticsError`, reason and property named) are refused, all before effect; then
+  `Behavior primDefine:` with the argument `defineArgumentOf:package:comment:` builds as A11.1's
+  notes ask (`#instVars` or `#fields`, `#equalityKey`, `#constraints`, `#classVars` and
+  `#classInstVars` as `{ name. form }` or `{ name. form. rule }` with the rule's source text,
+  `#type` when not `#normal`, `#escapeSchema` and `#exportProjection` as pairs, `#domain` when
+  given, `#package`, `#category`, `#comment`; the other extra keys dropped), `Checkpoint reach:
+  #packageManagerCompiled` before it; the models assembled (`MethodModel >>
+  privateAssembleIn:source:category:`) and installed, the class-side `initialize` when the class
+  side defines one (`initializeDeclaredBindings` never sent: C.8), `privateSealDefined`, `primBind`,
+  `#classDefined` (`complete:with:sources:kind:version:`). An `initialize` that fails abandons the
+  definition (`abandoned:by:`): `refused` with the error's class as the reason and its text, plus
+  C.8's sentence (`classSideStateText`) for a `BoundaryViolation`; the unbound class stays in the
+  class table, never listed. *A new version* (`applyNewVersion:definition:`): the class bound to the
+  header's name (`notFound` otherwise), classified against the header with the save's package and
+  comment; `newVersionPossible` false is refused before effect (`newVersionRefusalFor:of:`: the
+  classifier's refusal, or the subclasses — named as the properties —, the kernel or the missing
+  sources, the classification attached); every method of the old class and metaclass from its
+  `sourceCode` (`sourcesOf:`, the generated `initializeDeclaredBindings` left out), those the save's
+  own methods replace by side and selector dropped, plus the save's (`methodsOfNewVersionOf:save:`),
+  compiled against the new definition before effect as above; then `primDefine:` under the bound
+  name, the methods, `initialize`, the seal, `primBind` rebinding the name — the old class retired
+  by it, unbound — and the new one's version recorded (`versions`), `#classVersioned` with the epoch
+  after the rebind. *A `ClassUpdate`* (`applyClassUpdate:`): the class bound to the name, the header
+  classified with the update's comment; `#noChange` answers a `CodeChangeResult` of kind `#noChange`
+  and publishes nothing, `#ordinary` builds `primUpdate:`'s argument from what changed
+  (`updateOf:to:comment:` — the comment, the category, the package, the added class variables) and
+  publishes `#classChanged`, any other kind is `refused` with the classification (`CodeChangeRefusal
+  refusedBy:`). *A `ClassRemoval`* (`applyClassRemoval:`): a kernel class refused (property
+  `#package`), a class with subclasses bound to their names refused (the properties name them), else
+  `Smalltalk removeKey:` — which publishes `#classRemoved` —, the class retired by it. New requests:
+  `classify:against:`, `classify:package:against:`, `versionOf:`, `classNamesInPackage:`;
+  `isRetired:` (C.5's rule as written: the class's name is not bound to it — WS-E8.3's `ToolSession
+  >> isRetiredClass:`); the class side's `classifiedProperties`, `parallelCompileThreshold`,
+  `protectedSelectors`, `policyChangeFrom:to:` and the reflective readers the classifier uses
+  (`kindOf:`, `shapeOfType:`, `fieldsOf:`, `schemaOf:`, `projectionOf:`, `declaredRulesOf:`,
+  `liveSubclassNamesOf:`, `hasSourcesOf:`, …). `classesInPackage:` counts the classes bound to their
+  names, so a package whose classes were removed or retired can be removed.
+- **The classifier** (`classificationOf:package:comment:against:`, C.4's table row by row against
+  the class's reflective state — the comparison B.4's headers leg makes): refused — a rename
+  (`#name`), Object or an unbound name as the superclass (`#superclass`), a type no run-time class
+  of the header's kind may have (`#type`: `#weak`, `#immediate`, `#ephemeron`, `#compiledMethod`,
+  and any but `#normal` for a value class), `#domain`, a package the registry does not hold
+  (`#package`), and on a class of `Kernel-*`, `System` or `SUnit` (or moving into one) every
+  property but `#comment` and `#category`; descriptor-changing — the superclass, the kind, the type
+  (the heap format), the instance variables (added, removed, reordered), a value class's fields,
+  equality key and constraints, the escape schema (tag, delivery, fields, omissions, causal limit),
+  the export projection (fields, limits), a class variable removed or its form or rule changed, any
+  change of the class-side instance variables, the package whose policies differ
+  (`policyChangeFrom:to:`); ordinary — the comment, the category, the package under equal policies,
+  class variables added with their forms. The kind is the most consequential present;
+  `properties` are the deciding ones in `classifiedProperties`' order; `newVersionPossible` is not
+  refused, not a kernel class, no subclasses bound to their names, every method's source present;
+  `subclasses` sorted; `text` a sentence. The value `Classification`
+  (`corpus/System/Classification.class.st`).
+- **The values.** `CodeChangeResult` gains `classKind`, `version` and `package`
+  (`kind:className:classKind:version:package:epoch:`, D.1's `{ name, kind, version, epoch }` and
+  the class's package — for a removal the one it was in —; nil for the other changes);
+  `CodeChangeRefusal` gains `classification` (`tag:text:reason:epoch:properties:classification:`,
+  `refusedBy:`); `ClassSave` checks its method triples (`{ #instance or #class. a String. a Symbol
+  or nil }`, `InvalidArgument`).
+- **`Smalltalk removeKey:`** (`SystemDictionary`): `primRemoveKey:`, then `#classRemoved` for a
+  class and `#globalBound` for any other global; answers the value; `KeyNotFound`,
+  `TransactionEffectError` before effect.
+- **The compile context of a class not yet defined**: `ScopeAnalyser class >>
+  forDefinition:superclass:meta:` (`setDefinition:superclass:meta:`), `setBehavior:` for the class
+  `primDefine:` would make — the superclass chain read from the image, the definition's slots and
+  class-side declarations as the class's own, the VM's primitive table, Smalltalk's globals —, and
+  `receiverKindOfChain:` shared with `receiverKind`.
+- **The type row** compares a header's `#type` with WS-E8.4's `Behavior >> instanceShape`
+  (`shapeOfType:`: `#normal` and `#variable` are `#pointers`, `#variableByte` is `#bytes`,
+  `#variableWord` `#words`, `#immediate`, `#weak` and `#compiledMethod` themselves), whose
+  `ToolSession >> definitionOf:` renders the header's `#type` (departure 1).
+- **`manytalk lint`** (`crates/manytalk/src/lint.rs`): `SourceCheck`, `SourceFinding`,
+  `source_findings` — `missing-class-comment` and `missing-package-comment` (`file:line` of the
+  header: no comment, or a blank one, in a class file or a `package.st`) and
+  `code-modification-primitive` (`file:line:column` of the pragma: `<primitive: #X>` with X in
+  `CODE_MODIFICATION_PRIMITIVES` — `behaviorInstallMethod`, `behaviorRemoveSelector`,
+  `bindingsSeal`, `classBind`, `classDefine`, `classSeal`, `classUpdate`, `globalAtPut`,
+  `globalRemove`, `valueClassDeclare` — in a class file of any class but `CODE_MODIFICATION_CLASSES`
+  or in any extension file); the summary line counts them, exit 1 when there is one, `--fix`
+  leaves them; four unit tests. The corpus had no finding: every class and package already carried
+  its comment.
+- **Tests** (`Kernel-Tests`; 34 added, 1 replaced): `ClassDefinitionTest` (31) —
+  `testOwnHeadersOfGroup1` to `testOwnHeadersOfGroup16` (the corpus's classes — bound to their
+  names, in a package the image was built from — by the sum of their name's characters modulo 16,
+  each class's own header classified as `#noChange`: one test over all of them (542 when measured)
+  takes about 15 minutes under `MANYTALK_GC_STRESS=17` in a debug build, beyond the parallel leg's
+  120 s, and a group's overrun left a process that slowed the tests after it),
+  `testTheOwnHeaderGroupsCoverTheCorpus`, `testTheClassifiersOrdinaryRows`,
+  `testTheClassifiersDescriptorChangingRows`, `testTheClassifiersRefusedRows`,
+  `testAnIdentityClassIsDefinedThroughTheManager`,
+  `testManyMethodsCompileInParallelBeforeTheDefinition`,
+  `testAValueClassIsDefinedThroughTheManager`, `testAnAbstractValueClassIsDefinedThroughTheManager`,
+  `testAnExceptionClassIsDefinedThroughTheManager`,
+  `testANewVersionOfAValueClassRetainsTheOldClassDescriptorAndValues`,
+  `testANewVersionOfAnExceptionClassRetainsTheOldSchema`,
+  `testANewVersionOfAClassWithSubclassesIsRefusedNamingThem`,
+  `testANewVersionWhoseMethodNoLongerCompilesIsRefusedBeforeEffect`,
+  `testRefusedHeaderChangesLeaveTheClassAsItWas`,
+  `testAnAbandonedDefinitionAnswersTheRunTimeClassSideText`; `PackageManagerTest` (3, replacing
+  `testClassChangesAreUnavailableUntilTheirSlice`) —
+  `testClassChangesArePublishedWithTheirKindsAndEpochs`,
+  `testTwoProcessesClassDefinitionsNeverInterleaveInTheManager`,
+  `testAClassIsRemovedThroughTheManager`; the values test checks the triples. Each class leg defines
+  its classes into a package of its own under fresh names.
+- **Documentation**: the class comments of `PackageManager`, `Classification`, `Class` (the five
+  forms of §4.9.1 and when to use each; the retired version), `Behavior`, `SystemDictionary` and
+  `removeKey:`, `ScopeAnalyser`, `CodeChange`, `ClassSave`, `ClassUpdate`, `ClassRemoval`,
+  `CodeChangeResult`, `CodeChangeRefusal`, `SystemChange`, `ClassDefinitionTest`,
+  `PackageManagerTest`; the package comments of `System` and `Kernel-Tests`; `corpus/README.md`;
+  `docs/compatibility-plan.md` (row 32 with the forms, rows 34 class redefinition and 35 the
+  browser's ephemeral edits); `docs/programming-model/ 07-value-versions.md` (the manager's
+  new-version workflow as §28.6.2's interactive form; the browser's button with E8.2);
+  `docs/architecture.md` (one paragraph); `docs/development.md` (`lint`'s and `check.sh`'s rows);
+  dated notes in ADR-014 and ADR-011; `README.md`; `CHANGELOG.md`; `docs/roadmap.md`; this section.
+
+**Decided conservatively, where C.3–C.6 and C.8 left room or disagreed with the primitives (the
+departures):**
+
+1. *The type row over WS-E8.4's reflection* (C.4 names none). The table's type row needs the
+   class's instance shape, which no reflection answered when this slice started (B6.3's departure
+   5), and a new version built from a header without `#type` would have silently turned a byte
+   class into a pointers class. The slice built a read of its own, `behaviorFormat`; WS-E8.4,
+   merged first, built the same read as `behaviorInstanceShape` (`Behavior >> instanceShape`) for
+   its file writes and renders `#type` from it in `definitionOf:`, so the slice's primitive and
+   its rendering were dropped at the merge of main 68f889a and the classifier compares with E8.4's
+   shape. The heap does not tell `#normal` from `#variable`: a header that changes the one into
+   the other is no change (the runtime has no difference between them).
+2. *A class-side instance variable added is descriptor-changing* (C.4's table: ordinary):
+   `classUpdate` cannot grow the class object's layout in place (A11.1's departure 2), so any change
+   of `#classInstVars` is a new version.
+3. *A class under definition gets its methods through the install primitive*
+   (`primAddSelector:withMethod:`), not `addSelector:withMethod:` as C.3's sequence writes: the
+   class's own record (`#classDefined`, `#classVersioned`) covers its methods, so an abandoned
+   definition publishes nothing and no subscriber sees a method of a class no list shows. The
+   change records of a definition are therefore one, not one per method.
+4. *No separate `#globalBound`* for `primBind`'s binding (C.3 names it; `PRIMITIVES.md`'s row says
+   "`#globalBound` or `#classDefined`"): the class kinds' records name the bound name.
+5. *Compiled before `classDefine`, against a synthetic context.* C.3 and C.5 compile first; the
+   in-image compiler needed the context of a class that does not exist yet:
+   `ScopeAnalyser forDefinition:superclass:meta:` (an addition to WS-B6's file), whose models are
+   assembled into the class `primDefine:` makes. The context equals `ScopeAnalyser for:` of that
+   class name for name, form for form (the tests install and run the methods; the fixpoint
+   recompiles run-time classes like any).
+6. *The classification is a separate request* (the brief's choice): `classify:against:` and
+   `classify:package:against:`, answered in the manager's turn, so it reads the registry (the
+   package rule) and reflects every change accepted before it; a refused `ClassUpdate` or new
+   version carries the classification in `CodeChangeRefusal >> classification`.
+7. *D.1's `version`* is the class's number among the versions of its name, which the manager
+   records (`versions`; `versionOf:`): a `ValueDescriptor`'s and an `ExceptionEscapeSchema`'s
+   `version` is a layout constant, and an identity class has neither (WS-E8.3's inspector tells two
+   versions apart by their nominal domains). A class the image was built with, and a class first
+   defined, is version 1; a removed name defined again starts at 1.
+8. *A `ClassSave` of a name bound to a class is refused without `newVersion`* (with the
+   classification attached), not applied as an update: `ClassUpdate` is the in-place path.
+9. *No class is defined into a kernel package* (`Kernel-*`, `System`, `SUnit`): C.6 says "an
+   existing package"; such a class could be neither removed nor edited beyond its comment and
+   category (C.4, C.6). The kernel rule also refuses a move into a kernel package.
+10. *Subclasses are the ones bound to their names*: a former version or a removed class stays
+    linked (there is no unlink primitive) and neither keeps a class from a new version or a
+    removal; `PackageRemoval` likewise counts the classes bound to their names.
+11. *The image's services' instances are not checked on removal* (not cheap: no reflection lists
+    an actor's behaviour class); the services' classes are the kernel's and `System`'s, refused by
+    package, and a removed class's instances and the code naming it keep working (§28.6.6).
+12. *`Smalltalk removeKey:` announces `#globalBound` for a global that is no class* (C.7 has no
+    removal kind for globals): the binding changed, a subscriber reads it again.
+13. *A protected selector of a value class is refused before `classDefine`*, not by the install
+    primitive after it, so the refusal is before effect (D.2).
+14. *A new version's save may bring methods*: they replace the old class's methods of the same
+    side and selector, so a method that no longer compiles can be replaced in the same request.
+15. *Class-side declarations*: the class variables' order is no property (bindings are named);
+    `local N` is `local N := nil` and `dynamic N` is `dynamic N := nil` (B6.3's note); a changed
+    rule is descriptor-changing (the facility was built from it). A constant a `ClassUpdate` adds is
+    bound to `nil` and sealed — the class's `initialize` never re-runs (C.3) —, so a constant that
+    needs a value is a new version.
+16. *Absent header properties*: no comment (in the header or the update) keeps the comment; no
+    `#package` keeps the package; no `#category` is no category, since the browser's header always
+    carries the class's. The header's other extra keys are data: `#exportDescriber`, which no class
+    keeps, is not compared, and `classDefine` never sees them.
+17. *An Extension header* is refused (`classify:` signals `InvalidArgument`, the changes are
+    `refused`).
+18. *`compileFailed` for a class* lists every failing method in its text (`N method(s) of Foo do
+    not compile against its definition: Foo>>bar: 3:7: …`), so D.1's `line` and `column` are null.
+19. *C.2's lint rule* covers extension methods of any class (the four classes' own definitions are
+    where the primitives are declared), and names its primitives explicitly — those that install,
+    remove, define, seal, bind or update; `compilerCompile`, `compilerEvaluate` and
+    `compiledMethodAssemble` install nothing and are not among them.
+20. *Files outside the stream's ownership*: `ScopeAnalyser` (WS-B6, departure 5), and
+    `crates/manytalk/tests/convert.rs`'s fixture manifests, which gained package comments (the
+    new check would report them); `ToolSession`, `objects.rs`, `mod.rs`, `mt-tx` and
+    `docs/web-tools.md` carry none of the slice's changes since the merge of main 68f889a
+    (departure 1).
+
+**For E8.2 and D7.2:**
+
+- *The shapes as built.* `PackageManager classify: aClassDefinition package: aPackageNameOrNil
+  against: aClass` answers a `Classification` { `kind` (`#noChange`, `#ordinary`,
+  `#descriptorChanging`, `#refused`), `properties` (Symbols of `PackageManager
+  classifiedProperties`), `newVersionPossible`, `subclasses` (Symbols), `text` }. A class change's
+  `CodeChangeResult` has `kind` (`#classDefined`, `#classChanged`, `#classVersioned`,
+  `#classRemoved`, or `#noChange`), `className`, `classKind` (`#identity`, `#value`, `#abstract`),
+  `version`, `package`, `epoch`. Refusals: `compileFailed` (a header that does not read —
+  `line:column:` of the header — or the list of methods), `notFound` (no package, no class bound to
+  the name, no superclass), `refused` with `reason` nil for the manager's rules (properties
+  `#package`, `#name`, the subclass names, the classification's properties) and with
+  `#ProtectedSemanticsError`, `#BoundaryViolation` (an abandoned definition, C.8's sentence in the
+  text), `#InvalidDeclaration` (`classDefine` or `classUpdate` refused the header) or
+  `#InvalidArgument`; a header edit's refusal carries `classification`.
+- *`code.classify { definition, package? }`*: `ClassDefinitionReader read:` (a `ParseError` is
+  `compileFailed`), the class bound to the name (`Smalltalk at:`; none: a new class, nothing to
+  classify), `PackageManager classify:package:against:`, the four fields (and `text`).
+- *`code.defineClass { package, definition, comment, newVersion?, methods? }`*: a new name, or
+  `newVersion: true`, is `ClassSave package:definition:comment:newVersion:methods:` (each method `{
+  #instance or #class. source. category Symbol or nil }`); the save of an existing class's header
+  without a new version is `ClassUpdate className:definition:comment:` — `#classChanged` or
+  `#noChange`, or `refused` with the classification: offer **Create new version** when
+  `classification isDescriptorChanging and: [ classification newVersionPossible ]`, else say why
+  (`text`, `subclasses`). The answer `{ name, kind, version, epoch }` is the result's `className`,
+  `classKind`, `version`, `epoch`.
+- *`code.removeClass { name }`* is `ClassRemoval className:` → `{ epoch }`.
+- *WS-E8.4's sources writer* (`SourcesWriter`, under `--sources-dir`), which the manager does not
+  know of: after a result of kind `#classDefined`, `#classVersioned` or `#classChanged`,
+  `syncClass: result className categories: …` (the class bound to the name is the new one);
+  after `#classRemoved`, `classRemoved: result className package: result package` (the name no
+  longer finds the class); after `#packageDefined` and `#packageRemoved`, `syncPackage:` and
+  `packageRemoved:` with the result's `className`, the package's name.
+- *`code.classes`* lists retired classes (they stay linked): mark them with `PackageManager
+  isRetired:` — C.5's rule, the one WS-E8.3's `ToolSession >> isRetiredClass:` applies — and show
+  `versionOf:`; `classNamesInPackage:` lists a run-time package's classes, and
+  `packageNames` the packages with none.
+- *`definitionOf:`* renders `#type` now and still no `#package` (a package move is
+  `code.defineClass`'s `package` or a `#package` key); every corpus class's own header classifies as
+  `#noChange`.
+- *The events*: `#classDefined`, `#classChanged`, `#classVersioned`, `#classRemoved`, each with
+  `className` and no side or selector; the methods of a class defined or versioned arrive with
+  the class's record, not one by one.
+- *D7.2 (F-34.3-186's layout-change leg)*: `PackageManager apply: (ClassSave package: P
+  definition: aHeader comment: c newVersion: true methods: #())` over a value class in a package the
+  registry holds and not the kernel's — a fresh package (`PackageDefinition`) and class
+  (`ClassSave`) per run keep the conformance fixtures unchanged for the rest of the session —; the
+  old class: `PackageManager isRetired:`, unbound, its descriptor, values and hash kept.
+  `ClassDefinitionTest >> testANewVersionOfAValueClassRetainsTheOldClassDescriptorAndValues` is the
+  model.
+
+**Verification** (on the branch merged with main 68f889a — slices E8.3, D7.2 and E8.4 merged into it
+while it ran, the last before the final runs —, the slice's own binaries, 2026-10-27; earlier runs
+are named as such). `scripts/check.sh` green (rustfmt, the build, `cargo test --workspace` with
+`lint`'s four unit tests and `convert.rs`'s lint legs, clippy, rustdoc, `manytalk lint corpus` —
+`6257 methods checked: … 0 boundary captures, 0 missing class comments, 0 missing package comments,
+0 code-modification primitive declarations` —, the matrix, `docs_check.py`, `embed.py --check`, the
+tools' tests). **1585 SUnit tests, 1541 passing and 44 skipped, under each executor** (28.5 s and
+28.6 s in release) — main 68f889a's 1552 (1506, 46) plus exactly the 34 tests above less the one
+replaced, every one passing, and WS-D7.2's two F-34.3-186 legs (`ConformanceSchemasTest >>
+testALayoutChangeIsRoutedToANewClassAndDescriptor`, a `#fields` change, and `ValueEvolutionTest >>
+testAnEqualityRevisionThroughThePackageManagerIsANewVersion`, an `#equalityKey` change) passing
+where they skipped, unchanged on either side; on the way, 1541 (1497, 44) over 1919179's 1524 (1480,
+44), 1569 (1525, 44) over 2fbb428's 1536 and 1572 (1528, 44) over 6b0b465's 1539 —; **the
+fault-injection build passes all 1585** under each executor. `manytalk inspect` on the fresh image:
+runtime layout version 8, 546 classes (main's 545 and `Classification`), 6257 methods, 248
+primitives used (main's: the slice adds none since departure 1), 32 of 44 class variables sealed, 4
+idle actors; `manytalk verify` green, and a restored image's idle manager defines a package and a
+class, which classifies as `#noChange`. **The whole-corpus fixpoint** (`verify corpus <image>
+--fixpoint --parallel`, release): 6257 methods, 6968 blocks, **0 differences**, 21.9 s on 15 workers
+— and every method a definition installs equals its recompilation in the defined class
+(`assertReachesTheFixpoint:`). `ClassDefinitionTest` and `PackageManagerTest` (62 tests) **over
+parallel seeds 1..100** (1419.7 s on 15 workers) **and reference seeds 1..20** (96.5 s): every test
+passing under every seed. The throw-away server on port 8797 (stopped by its pid) with
+`tools/browser_check.py` under `MT_DEVTOOLS_PORT=9342`: the default leg — connection, evaluation,
+transcript, the error case, the Actors section, the system browser down to a method source, no
+console problem — and `--edit` — `edit.ok`, the method half, `complete` false for E8.2's
+class-header part — pass. **Collector stress** (`MANYTALK_GC_STRESS=17`, the debug binary): both
+classes, 62 tests, every one passing under the reference executor (2309.7 s) and under the parallel
+one with `--timeout 120` (2367.6 s on 15 workers), the two legs side by side.

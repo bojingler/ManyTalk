@@ -13,11 +13,16 @@ and ValueClass named:... are System's extensions over the kernel's primitive met
 (ADR-021 C.1, C.2, C.6, C.7; slice WS-C8.1) the third service is PackageManager, the one writer of
 compound code modification: the tools' changes reach it as CodeChange values — MethodSave,
 MethodRemoval, PackageDefinition, PackageRemoval, and ClassSave, ClassUpdate and
-ClassRemoval, which WS-C8.2 applies — through PackageManager apply:, answered with a
+ClassRemoval, applied since slice WS-C8.2 — through PackageManager apply:, answered with a
 CodeChangeResult or refused with a CodeChangeRefusal (signalled as CodeChangeRefused); its turn is
 ADR-011's structured-op lock, it owns the package registry, and every change it applies is
 published to SystemChangeNotifier as the direct path publishes it; the notifier remembers each
 method's last change (lastChangeEpochOf:side:selector:), which is the manager's staleness check.
+Since slice WS-C8.2 the manager defines classes of every kind at run time, classifies a proposed
+class header (ADR-021 C.4: PackageManager classify:against: answers a Classification — no change,
+ordinary, descriptor-changing or refused, with the properties that decide it), applies the
+ordinary header changes in place, makes new versions of a class whose descriptor changes (the old
+class retired, §28.6.6) and removes classes through Smalltalk removeKey:.
 The web browser's code.save and code.removeMethod are one apply: each. StagedConformance (WS-D7.1) is
 the image's copy of the staged-conformance statement. Since slice
 WS-B7.1 (ADR-021 C.1) the package records live here too: Package, a value with a manifest's name,

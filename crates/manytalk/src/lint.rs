@@ -21,6 +21,22 @@
 //!   the corpus stays free of them (a test of the rejection declares
 //!   `<expectsBoundaryRejection>`).
 //!
+//! Three checks read the sources rather than the compiled methods ([`SourceCheck`], slice
+//! WS-C8.2):
+//!
+//! - `missing-class-comment` and `missing-package-comment` (ADR-021 F.6; CONTRIBUTING.md: every
+//!   class has a class comment and every package a package comment): a class file, or a
+//!   `package.st`, without a comment — the leading comment in double quotes or `#comment`, blank
+//!   counting as none —, reported as `file:line` of the header.
+//! - `code-modification-primitive` (ADR-021 C.2): a `<primitive:>` declaration of a
+//!   code-modification primitive ([`CODE_MODIFICATION_PRIMITIVES`]) anywhere but in the class
+//!   definitions of `Behavior`, `Class`, `ValueClass` and `SystemDictionary`
+//!   ([`CODE_MODIFICATION_CLASSES`]), the classes that declare them: such a method would change
+//!   the image's code without the change record its public selector publishes. An extension
+//!   method declaring one is reported too, whatever class it extends.
+//!
+//! None of the three has a fix.
+//!
 //! `--fix` applies the combined fix of every finding: redundant names leave the literal array, a
 //! keyword-per-facet selector becomes the `under:` form — the facets of M4 become the request
 //! values of ADR-018 B.1 and C.1 (`borrowingDisjoint: r` → `BorrowRequest exclusiveEach: r`,
@@ -42,7 +58,9 @@ use std::process::ExitCode;
 use mt_boot::{BootError, BootOptions, BootPlan};
 use mt_compiler::convert::{TextEdit, apply_edits};
 use mt_compiler::plans::{PlanCheck, PlanFinding, plan_findings};
-use mt_syntax::tonel::read_corpus;
+use mt_syntax::Span;
+use mt_syntax::ast::Literal;
+use mt_syntax::tonel::{MethodDef, TonelPackage, read_corpus};
 
 use crate::packages::{position, source_files};
 use crate::session::primitive_effects;
@@ -74,6 +92,17 @@ findings of ADR-012 and ADR-013:
                        parallelDo:snapshotting:borrowingDisjoint:, ...) instead of one under:
                        argument
 
+and, as file:line, the checks of the sources (ADR-021 F.6, C.2):
+
+  missing-class-comment        a class file without a class comment (CONTRIBUTING.md)
+  missing-package-comment      a package.st without a package comment
+  code-modification-primitive  a <primitive:> declaration of a code-modification primitive
+                               (behaviorInstallMethod, behaviorRemoveSelector, bindingsSeal,
+                               classBind, classDefine, classSeal, classUpdate, globalAtPut,
+                               globalRemove, valueClassDeclare) outside the class definitions of
+                               Behavior, Class, ValueClass and SystemDictionary: the change would
+                               be made without its change record (file:line:column); no fix
+
 A plan is checked when its block is a literal (the receiver, or the first block argument). Exit
 status 1 when there are findings (after --fix: when findings remain).
 
@@ -95,6 +124,207 @@ Options:
 
 /// The most passes `--fix` makes when fixes nest.
 const MAX_PASSES: usize = 8;
+
+/// The code-modification primitives of ADR-021 C.2: the primitives that install or remove a
+/// method, define, seal, bind or update a class, or bind, seal or remove a global — each the body
+/// of a selector whose public form announces the change to `SystemChangeNotifier`
+/// (`addSelector:withMethod:`, `removeSelector:`, `Smalltalk at:put:`, `Smalltalk removeKey:`,
+/// `ValueClass named:…`) or of the boot phase's and `PackageManager`'s sequences. A method that
+/// declared one itself would change the image's code without that record. The primitives that
+/// compile or assemble a method without installing it (`compilerCompile`, `compilerEvaluate`,
+/// `compiledMethodAssemble`) are not among them.
+pub const CODE_MODIFICATION_PRIMITIVES: [&str; 10] = [
+    "behaviorInstallMethod",
+    "behaviorRemoveSelector",
+    "bindingsSeal",
+    "classBind",
+    "classDefine",
+    "classSeal",
+    "classUpdate",
+    "globalAtPut",
+    "globalRemove",
+    "valueClassDeclare",
+];
+
+/// The classes whose definitions declare the code-modification primitives (ADR-021 C.2):
+/// `Behavior` and `Class` (`Kernel-Objects`), `ValueClass` (`Kernel-Values`) and
+/// `SystemDictionary` (`System`).
+pub const CODE_MODIFICATION_CLASSES: [&str; 4] =
+    ["Behavior", "Class", "SystemDictionary", "ValueClass"];
+
+/// The checks `manytalk lint` makes over the sources themselves (slice WS-C8.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SourceCheck {
+    /// A class file without a class comment (ADR-021 F.6).
+    MissingClassComment,
+    /// A `package.st` without a package comment (ADR-021 F.6).
+    MissingPackageComment,
+    /// A `<primitive:>` declaration of a code-modification primitive outside the classes that
+    /// declare them (ADR-021 C.2).
+    CodeModificationPrimitive,
+}
+
+impl SourceCheck {
+    /// The check's name in a report line.
+    pub fn name(self) -> &'static str {
+        match self {
+            SourceCheck::MissingClassComment => "missing-class-comment",
+            SourceCheck::MissingPackageComment => "missing-package-comment",
+            SourceCheck::CodeModificationPrimitive => "code-modification-primitive",
+        }
+    }
+}
+
+/// One finding of a [`SourceCheck`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceFinding {
+    /// The check.
+    pub check: SourceCheck,
+    /// `file:line` — `file:line:column` for a primitive declaration.
+    pub at: String,
+    /// What is wrong and what to write.
+    pub message: String,
+}
+
+impl SourceFinding {
+    /// The report line: `at: check: message`.
+    pub fn line(&self) -> String {
+        format!("{}: {}: {}", self.at, self.check.name(), self.message)
+    }
+}
+
+/// Whether a comment is absent or blank.
+fn is_blank(comment: Option<&str>) -> bool {
+    comment.is_none_or(|text| text.trim().is_empty())
+}
+
+/// The offset of a Tonel file's header (`Class {`, `Package {`, ...): past the leading
+/// whitespace and comments (double quotes, `""` standing for one).
+fn header_offset(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    loop {
+        while at < bytes.len() && bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        if at >= bytes.len() || bytes[at] != b'"' {
+            return at;
+        }
+        at += 1;
+        while at < bytes.len() {
+            if bytes[at] == b'"' {
+                if bytes.get(at + 1) == Some(&b'"') {
+                    at += 2;
+                    continue;
+                }
+                break;
+            }
+            at += 1;
+        }
+        if at >= bytes.len() {
+            return bytes.len();
+        }
+        at += 1;
+    }
+}
+
+/// `path:line` of a file offset.
+fn line_of(path: &Path, text: &str, offset: usize) -> String {
+    let (line, _) = Span::new(offset, offset).line_column(text);
+    format!("{}:{line}", path.display())
+}
+
+/// The checks of the sources over a corpus's packages: the missing class and package comments
+/// (ADR-021 F.6) and the code-modification primitives declared outside their classes (C.2), in
+/// package, then file, then method order.
+pub fn source_findings(packages: &[TonelPackage]) -> Vec<SourceFinding> {
+    let mut findings = Vec::new();
+    for package in packages {
+        if is_blank(package.comment.as_deref()) {
+            let path = package.dir.join("package.st");
+            findings.push(SourceFinding {
+                check: SourceCheck::MissingPackageComment,
+                at: line_of(
+                    &path,
+                    &package.manifest_source,
+                    header_offset(&package.manifest_source),
+                ),
+                message: format!(
+                    "the package {} has no package comment (CONTRIBUTING.md: every package has one); write what it holds in double quotes before `Package {{`",
+                    package.name
+                ),
+            });
+        }
+        for class in &package.classes {
+            if is_blank(class.comment.as_deref()) {
+                findings.push(SourceFinding {
+                    check: SourceCheck::MissingClassComment,
+                    at: line_of(&class.path, &class.source, header_offset(&class.source)),
+                    message: format!(
+                        "the class {} has no class comment (CONTRIBUTING.md: every class has one); write what it is for in double quotes before `Class {{`",
+                        class.name
+                    ),
+                });
+            }
+            if !CODE_MODIFICATION_CLASSES.contains(&class.name.as_str()) {
+                primitive_declarations(
+                    &class.path,
+                    &class.source,
+                    &class.name,
+                    &class.methods,
+                    "",
+                    &mut findings,
+                );
+            }
+        }
+        for extension in &package.extensions {
+            primitive_declarations(
+                &extension.path,
+                &extension.source,
+                &extension.class_name,
+                &extension.methods,
+                " in an extension",
+                &mut findings,
+            );
+        }
+    }
+    findings
+}
+
+/// Adds a [`SourceCheck::CodeModificationPrimitive`] finding for every method of `methods` that
+/// declares a code-modification primitive.
+fn primitive_declarations(
+    path: &Path,
+    text: &str,
+    class_name: &str,
+    methods: &[MethodDef],
+    where_: &str,
+    findings: &mut Vec<SourceFinding>,
+) {
+    for method in methods {
+        for pragma in &method.node.pragmas {
+            if !pragma.selector.starts_with("primitive:") {
+                continue;
+            }
+            let name = match pragma.arguments.first() {
+                Some(Literal::Symbol(name) | Literal::String(name)) => name,
+                _ => continue,
+            };
+            if !CODE_MODIFICATION_PRIMITIVES.contains(&name.as_str()) {
+                continue;
+            }
+            let side = if method.class_side { " class" } else { "" };
+            findings.push(SourceFinding {
+                check: SourceCheck::CodeModificationPrimitive,
+                at: position(path, text, method.source_offset + pragma.span.start),
+                message: format!(
+                    "{class_name}{side}>>{}{where_} declares <primitive: #{name}>, a code-modification primitive, outside the class definitions of Behavior, Class, ValueClass and SystemDictionary (ADR-021 C.2): the change would reach the image without its change record; send the public selector (addSelector:withMethod:, removeSelector:, Smalltalk at:put:, Smalltalk removeKey:) or PackageManager apply: instead",
+                    method.selector
+                ),
+            });
+        }
+    }
+}
 
 /// Arguments of `manytalk lint`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -140,12 +370,19 @@ struct Analysis {
     files: Vec<FileFindings>,
     /// The plan's boundary-capture warnings (check `boundary-capture`).
     boundary: Vec<BootError>,
+    /// The checks of the sources: comments and code-modification primitives.
+    sources: Vec<SourceFinding>,
 }
 
 impl Analysis {
-    /// Every finding: the plan findings and the boundary captures.
+    /// Every finding: the plan findings, the boundary captures and the checks of the sources.
     fn total(&self) -> usize {
-        self.findings().count() + self.boundary.len()
+        self.findings().count() + self.boundary.len() + self.sources.len()
+    }
+
+    /// How many findings of a check of the sources.
+    fn count_sources(&self, check: SourceCheck) -> usize {
+        self.sources.iter().filter(|f| f.check == check).count()
     }
 
     /// The report lines of the boundary captures.
@@ -237,6 +474,7 @@ fn analyse(corpus: &Path) -> Result<Analysis, ExitCode> {
         methods: plan.methods.len(),
         files,
         boundary: plan.warnings.clone(),
+        sources: source_findings(&packages),
     })
 }
 
@@ -368,18 +606,27 @@ pub fn run(args: &LintArgs) -> ExitCode {
     for line in analysis.boundary_lines() {
         println!("{line}");
     }
+    for finding in &analysis.sources {
+        println!("{}", finding.line());
+    }
     let summary = |analysis: &Analysis| {
         let redundant = analysis.count(PlanCheck::RedundantSnapshot);
         let unknown = analysis.count(PlanCheck::UnknownSnapshot);
         let selectors = analysis.count(PlanCheck::PlanSelector);
         let captures = analysis.boundary.len();
+        let classes = analysis.count_sources(SourceCheck::MissingClassComment);
+        let packages = analysis.count_sources(SourceCheck::MissingPackageComment);
+        let primitives = analysis.count_sources(SourceCheck::CodeModificationPrimitive);
         format!(
-            "{} methods checked: {redundant} redundant snapshot plan{}, {unknown} plan{} with unknown names, {selectors} keyword-per-facet plan selector{}, {captures} boundary capture{}",
+            "{} methods checked: {redundant} redundant snapshot plan{}, {unknown} plan{} with unknown names, {selectors} keyword-per-facet plan selector{}, {captures} boundary capture{}, {classes} missing class comment{}, {packages} missing package comment{}, {primitives} code-modification primitive declaration{}",
             analysis.methods,
             if redundant == 1 { "" } else { "s" },
             if unknown == 1 { "" } else { "s" },
             if selectors == 1 { "" } else { "s" },
             if captures == 1 { "" } else { "s" },
+            if classes == 1 { "" } else { "s" },
+            if packages == 1 { "" } else { "s" },
+            if primitives == 1 { "" } else { "s" },
         )
     };
     println!("{}", summary(&analysis));
@@ -427,7 +674,187 @@ pub fn run(args: &LintArgs) -> ExitCode {
         for line in after.boundary_lines() {
             println!("  {line}");
         }
+        for finding in &after.sources {
+            println!("  {}", finding.line());
+        }
         return ExitCode::from(1);
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mt_syntax::tonel::read_package;
+    use std::path::PathBuf;
+
+    /// A package directory of its own under the temporary directory, holding `files`.
+    fn fixture(name: &str, files: &[(&str, &str)]) -> (PathBuf, TonelPackage) {
+        let dir = std::env::temp_dir().join(format!("manytalk-lint-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text) in files {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+        let package = read_package(&dir).unwrap();
+        (dir, package)
+    }
+
+    fn checks(findings: &[SourceFinding]) -> Vec<SourceCheck> {
+        findings.iter().map(|f| f.check).collect()
+    }
+
+    const COMMENTED_PACKAGE: &str =
+        "\"A package for the lint's tests.\"\nPackage { #name : #Linted }\n";
+
+    #[test]
+    fn a_class_without_a_comment_is_reported_at_its_header() {
+        let (dir, package) = fixture(
+            "class-comment",
+            &[
+                ("package.st", COMMENTED_PACKAGE),
+                (
+                    "Commented.class.st",
+                    "\"I am commented.\"\nClass { #name : #Commented, #superclass : #IdentityObject }\n",
+                ),
+                (
+                    "Keyed.class.st",
+                    "Class { #name : #Keyed, #superclass : #IdentityObject, #comment : 'I am commented by key.' }\n",
+                ),
+                (
+                    "Bare.class.st",
+                    "\n\nClass { #name : #Bare, #superclass : #IdentityObject }\n",
+                ),
+                (
+                    "Blank.class.st",
+                    "\"   \"\nClass { #name : #Blank, #superclass : #IdentityObject }\n",
+                ),
+            ],
+        );
+        let findings = source_findings(std::slice::from_ref(&package));
+        assert_eq!(
+            checks(&findings),
+            [
+                SourceCheck::MissingClassComment,
+                SourceCheck::MissingClassComment
+            ],
+            "{findings:?}"
+        );
+        let bare = findings
+            .iter()
+            .find(|f| f.message.contains("Bare"))
+            .unwrap();
+        assert_eq!(
+            bare.at,
+            format!("{}:3", dir.join("Bare.class.st").display())
+        );
+        assert!(
+            bare.line()
+                .contains(": missing-class-comment: the class Bare")
+        );
+        let blank = findings
+            .iter()
+            .find(|f| f.message.contains("Blank"))
+            .unwrap();
+        assert_eq!(
+            blank.at,
+            format!("{}:2", dir.join("Blank.class.st").display())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_package_without_a_comment_is_reported_at_its_manifest() {
+        let (dir, package) = fixture(
+            "package-comment",
+            &[
+                ("package.st", "Package { #name : #Bare }\n"),
+                (
+                    "Fine.class.st",
+                    "\"I am commented.\"\nClass { #name : #Fine, #superclass : #IdentityObject }\n",
+                ),
+            ],
+        );
+        let findings = source_findings(std::slice::from_ref(&package));
+        assert_eq!(checks(&findings), [SourceCheck::MissingPackageComment]);
+        assert_eq!(
+            findings[0].line(),
+            format!(
+                "{}:1: missing-package-comment: the package Bare has no package comment (CONTRIBUTING.md: every package has one); write what it holds in double quotes before `Package {{`",
+                dir.join("package.st").display()
+            )
+        );
+        let (dir2, commented) = fixture("package-commented", &[("package.st", COMMENTED_PACKAGE)]);
+        assert!(source_findings(std::slice::from_ref(&commented)).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn a_code_modification_primitive_is_declared_by_its_classes_only() {
+        let (dir, package) = fixture(
+            "primitives",
+            &[
+                ("package.st", COMMENTED_PACKAGE),
+                (
+                    "Behavior.class.st",
+                    "\"The class that declares the install primitive.\"\nClass { #name : #Behavior, #superclass : #IdentityObject }\n\n{ #category : #private }\nBehavior >> primAddSelector: aSymbol withMethod: aMethod [\n\t<primitive: #behaviorInstallMethod>\n\t^ nil\n]\n",
+                ),
+                (
+                    "Sneaky.class.st",
+                    "\"A class that installs behind the notifier's back.\"\nClass { #name : #Sneaky, #superclass : #IdentityObject }\n\n{ #category : #private }\nSneaky >> install: aSymbol method: aMethod in: aClass [\n\t<primitive: #behaviorInstallMethod>\n\t^ nil\n]\n\n{ #category : #private }\nSneaky class >> rebind: aSymbol to: anObject [\n\t<primitive: 'globalAtPut'>\n\t^ nil\n]\n\n{ #category : #private }\nSneaky >> compile: aString [\n\t<primitive: #compilerCompile>\n\t^ nil\n]\n",
+                ),
+                (
+                    "Behavior.extension.st",
+                    "Extension { #name : #Behavior }\n\n{ #category : #'*Linted' }\nBehavior >> quietlyRemove: aSymbol [\n\t<primitive: #behaviorRemoveSelector>\n\t^ nil\n]\n",
+                ),
+            ],
+        );
+        let findings = source_findings(std::slice::from_ref(&package));
+        assert_eq!(
+            checks(&findings),
+            [SourceCheck::CodeModificationPrimitive; 3],
+            "{findings:?}"
+        );
+        let sneaky = dir.join("Sneaky.class.st");
+        assert_eq!(findings[0].at, format!("{}:6:2", sneaky.display()));
+        assert!(
+            findings[0]
+                .message
+                .starts_with("Sneaky>>install:method:in: declares <primitive: #behaviorInstallMethod>, a code-modification primitive"),
+            "{}",
+            findings[0].message
+        );
+        assert_eq!(findings[1].at, format!("{}:12:2", sneaky.display()));
+        assert!(
+            findings[1]
+                .message
+                .starts_with("Sneaky class>>rebind:to: declares <primitive: #globalAtPut>"),
+            "{}",
+            findings[1].message
+        );
+        assert!(
+            findings[2]
+                .message
+                .starts_with("Behavior>>quietlyRemove: in an extension declares <primitive: #behaviorRemoveSelector>"),
+            "{}",
+            findings[2].message
+        );
+        // compilerCompile installs nothing; the Behavior class's own declaration is legal.
+        assert!(
+            !findings
+                .iter()
+                .any(|f| f.message.contains("compilerCompile"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_header_offset_skips_comments_and_doubled_quotes() {
+        assert_eq!(header_offset("Class { }"), 0);
+        assert_eq!(header_offset("  \n Class { }"), 4);
+        assert_eq!(header_offset("\"a \"\"quoted\"\" word\"\nClass { }"), 20);
+        assert_eq!(header_offset("\"one\" \"two\" Class { }"), 12);
+        assert_eq!(header_offset("\"unterminated"), 13);
+    }
 }

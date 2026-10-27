@@ -18,7 +18,8 @@ facilities that method would bind (ProcessLocal, DynamicBinding, WriteOnce) are 
 image-shared region by the primitive itself from the declarations' rules (the owner's decision
 D37, question 16), so the method never runs at run time. methodDictionary and subclasses answer copies of one
 published version (ADR-021 L.12): a snapshot taken while another process installs or defines is
-consistent."
+consistent. instanceShape (slice WS-E8.4) answers the shape a header's #type gives the
+instances, which PackageManager's classifier compares a header with (slice WS-C8.2)."
 Class {
 	#name : #Behavior,
 	#superclass : #IdentityObject,
