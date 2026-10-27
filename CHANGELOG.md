@@ -8,6 +8,45 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- Slice WS-P1.1 (2026-10-24 to 2026-10-27): the §34.4 baseline's first pass (ADR-021 E.1–E.5, E.4 h;
+  D37 questions 3 and 10): every category of E.1 measured once on the M7.0 base (main 4ff745d), the
+  rows reading WS-A11.1's counters after its merge; nothing decided (E.4's rules are P1.2's), no
+  runtime code changed.
+  - **Two benches** (`mt-conformance`, `harness = false`, compiled by `scripts/check.sh`, never run
+    by it): `sched_costs` — ADR-011's futures demo, request, task, future and fork round trips,
+    what the creator pays to establish a child's context (and the plans alone), a result's and a
+    failure's publication, and the tags G.5's program, the futures demo and the stage-6 soak's
+    selection issue (`--only horizon`) —; `gc_costs` — pauses over live heaps of 10 MB to 1 GB at
+    1, 4 and 15 workers, the root set at a burst's peak and after its release, collections against
+    the allocation rate, the pauses' share of G.5's run. Every bench now settles before its first
+    section (`support::settle`). Numbers in `benches/RESULTS.md`, "The §34.4 baseline, pass 1".
+  - **The reruns**: `tx_costs`, `tm_costs`, `commit_clock` and `family_costs` against their last
+    records (78b3f1b, cf05b81), the rows that moved measured again over eight environment sizes:
+    the `Plain` loop 9.4 % slower than e4b4bfb's — the image's growth, not the code: the same
+    binary runs it 8.4 % faster over C8.0's corpus —; a transactional read 1.7–3.4 ns dearer since
+    M6's view and witness tests; a `var` class variable's and a class-side slot's read inside an
+    attempt 8–10 ns dearer and an exported failure 2–3 µs, not located (P1.2's). D.8's rule
+    unchanged (the tick stays).
+  - **The checks and the target** (E.3; D37, question 3): G.5's 10 µs bodies on 15 workers
+    10.17× (at least 8×), 100 µs bodies inside one transaction 7.86× (at least 7×); the owner's
+    target, 10 µs bodies inside one transaction at least 8×, stands at 1.79× on this pass's
+    tree — the gap WS-A11.2 narrowed to 6.02× (under Changed; D38).
+  - **New numbers**: a future's scheduling overhead 4.1 µs; `childCreate` 1.7 µs, while an
+    `under:` plan costs 14 µs and 28 µs per further name to build in Smalltalk at every
+    establishment and a read-only borrow's plan 37 µs; a collection's pause 0.35 ms per MB live,
+    nearly flat in the workers; 10 000 live obligations 0.04–2.6 ms of pause; the roots that follow
+    a peak at most 1.7 µs; G.5's run collects once, its pause 4.3 % of the operation on 15
+    workers.
+  - **The tag budget's horizon** (E.4 h; D37, question 10), from WS-A11.1's `RuntimeDiagnostics
+    tagBudget`: a child spends a tag when it allocates and no tag is reissued before M8, so G.5's
+    program with each callback allocating one small object exhausts a lineage in 1.9 hours on 15
+    workers (15.6 on one); compute-only callbacks and futures spend none, the stage-6 soak 8 350 a
+    seed (282 hours of soaking), a browser session about 130 a minute (63 years).
+  - **Pass 2** (WS-A11.1 merged; macOS 27.2 after the owner's restart): the checks 10.52×, 7.93×
+    and 1.95× with WS-A11.1, 10.34×, 7.69× and 1.82× with 4ff745d's binary on the same machine;
+    the `Plain` loop 6.9 % faster over the larger corpus; `parks` with 10 000 members 80–101 µs a
+    park, its cost growing with the family. WS-A11.2's notes carry the later numbers of the 10 µs
+    bodies inside one transaction; P1.3 measures the release candidate.
 - Slice WS-H1.2 (2026-10-27), the release documentation brought up to what is built (ADR-021 H,
   the plan of H1.1's notes; D37): the README points to the staged-conformance statement under its
   status table and, after the Quickstart block, describes `serve --open` and the browser's editing;
