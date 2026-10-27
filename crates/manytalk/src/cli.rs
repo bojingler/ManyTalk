@@ -2,7 +2,9 @@
 //!
 //! Exit codes: 0 success, 1 the command ran and failed (compile errors, a mismatch, an
 //! unreadable image, an unhandled exception), 2 usage error, an image without an entry point,
-//! or a command that is not implemented yet.
+//! or a command that is not implemented yet, 141 the reader of standard output or standard error
+//! went away before the command finished printing (`manytalk inspect <image> | head`; the status a
+//! shell reports for a process `SIGPIPE` stopped, slice WS-K7, [`crate::output`]).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -676,56 +678,56 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
 pub fn run(command: Command) -> ExitCode {
     match command {
         Command::Help(None) => {
-            print!("{USAGE}");
+            out!("{USAGE}");
             ExitCode::SUCCESS
         }
         Command::Help(Some(name)) => match name.as_str() {
             "build" => {
-                print!("{BUILD_USAGE}");
+                out!("{BUILD_USAGE}");
                 ExitCode::SUCCESS
             }
             "inspect" => {
-                print!("{INSPECT_USAGE}");
+                out!("{INSPECT_USAGE}");
                 ExitCode::SUCCESS
             }
             "verify" => {
-                print!("{VERIFY_USAGE}");
+                out!("{VERIFY_USAGE}");
                 ExitCode::SUCCESS
             }
             "run" => {
-                print!("{RUN_USAGE}");
+                out!("{RUN_USAGE}");
                 ExitCode::SUCCESS
             }
             "test" => {
-                print!("{TEST_USAGE}");
+                out!("{TEST_USAGE}");
                 ExitCode::SUCCESS
             }
             "serve" => {
-                print!("{SERVE_USAGE}");
+                out!("{SERVE_USAGE}");
                 ExitCode::SUCCESS
             }
             "convert" => {
-                print!("{}", crate::convert::CONVERT_USAGE);
+                out!("{}", crate::convert::CONVERT_USAGE);
                 ExitCode::SUCCESS
             }
             "lint" => {
-                print!("{}", crate::lint::LINT_USAGE);
+                out!("{}", crate::lint::LINT_USAGE);
                 ExitCode::SUCCESS
             }
             other if COMMANDS.contains(&other) => {
-                println!("manytalk {other}: not implemented yet; see docs/roadmap.md");
+                outln!("manytalk {other}: not implemented yet; see docs/roadmap.md");
                 ExitCode::SUCCESS
             }
             other => {
-                eprintln!("manytalk: unknown command `{other}`\n");
-                print!("{USAGE}");
+                errln!("manytalk: unknown command `{other}`\n");
+                out!("{USAGE}");
                 ExitCode::from(2)
             }
         },
         Command::Version => {
             // ADR-021 G.2 (slice M7.0): the three format versions beside the release version,
             // since a user who reports an image mismatch needs them.
-            println!(
+            outln!(
                 "manytalk {} (image format {}, bytecode {}, runtime layout {})",
                 env!("CARGO_PKG_VERSION"),
                 mt_heap::FORMAT_VERSION,
@@ -748,7 +750,7 @@ pub fn run(command: Command) -> ExitCode {
         Command::Lint(args) => crate::lint::run(&args),
         Command::NotImplemented { name, reference } => {
             let mode = if reference { " (reference mode)" } else { "" };
-            eprintln!("manytalk {name}{mode}: not implemented yet; see docs/roadmap.md");
+            errln!("manytalk {name}{mode}: not implemented yet; see docs/roadmap.md");
             ExitCode::from(2)
         }
     }
@@ -763,21 +765,21 @@ fn build(args: &BuildArgs) -> ExitCode {
     let plan = match plan_corpus(&args.corpus, &options) {
         Ok(plan) => plan,
         Err(error) => {
-            eprintln!("{error}");
-            eprintln!("manytalk build: cannot read the corpus; no image written");
+            errln!("{error}");
+            errln!("manytalk build: cannot read the corpus; no image written");
             return ExitCode::from(1);
         }
     };
-    println!("{}", plan.summary);
+    outln!("{}", plan.summary);
     // Boundary-capture warnings (slice A13): reported, never fatal.
     for warning in &plan.warnings {
-        eprintln!("warning: {warning}");
+        errln!("warning: {warning}");
     }
     if !plan.is_ok() {
         for error in &plan.errors {
-            eprintln!("{error}");
+            errln!("{error}");
         }
-        eprintln!(
+        errln!(
             "manytalk build: {} error{}; no image written",
             plan.errors.len(),
             if plan.errors.len() == 1 { "" } else { "s" }
@@ -787,7 +789,7 @@ fn build(args: &BuildArgs) -> ExitCode {
     match crate::build::build(&plan, &options, !args.no_boot, &args.output) {
         Ok(outcome) => {
             let report = &outcome.report;
-            println!(
+            outln!(
                 "{}: {} bytes ({} heap words, {} objects allocated), {}",
                 args.output.display(),
                 report.image_bytes,
@@ -796,17 +798,17 @@ fn build(args: &BuildArgs) -> ExitCode {
                 report.stats
             );
             if outcome.booted {
-                println!(
+                outln!(
                     "boot: Smalltalk bootstrap done in {:.3} s",
                     outcome.boot_elapsed.as_secs_f64()
                 );
             } else {
-                println!("boot: skipped (--no-boot); the image is pre-boot");
+                outln!("boot: skipped (--no-boot); the image is pre-boot");
             }
             if !outcome.boot_transcript.is_empty() {
-                println!("boot transcript:\n{}", outcome.boot_transcript.trim_end());
+                outln!("boot transcript:\n{}", outcome.boot_transcript.trim_end());
             }
-            println!(
+            outln!(
                 "corpus hash {}; built in {:.3} s",
                 plan.corpus_hash_hex(),
                 started.elapsed().as_secs_f64()
@@ -814,7 +816,7 @@ fn build(args: &BuildArgs) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("manytalk build: {error}");
+            errln!("manytalk build: {error}");
             ExitCode::from(1)
         }
     }
@@ -822,7 +824,7 @@ fn build(args: &BuildArgs) -> ExitCode {
 
 fn read_image(path: &Path) -> Result<Vec<u8>, ExitCode> {
     std::fs::read(path).map_err(|error| {
-        eprintln!("manytalk: cannot read {}: {error}", path.display());
+        errln!("manytalk: cannot read {}: {error}", path.display());
         ExitCode::from(1)
     })
 }
@@ -843,23 +845,23 @@ fn inspect(image: &Path) -> ExitCode {
     };
     match inspect_image(&bytes) {
         Ok(report) => {
-            println!("{}:", image.display());
-            print!("{report}");
+            outln!("{}:", image.display());
+            out!("{report}");
             let (implemented, missing): (Vec<&String>, Vec<&String>) = report
                 .primitive_names
                 .iter()
                 .partition(|name| primitive_is_implemented(name));
-            println!(
+            outln!(
                 "primitives:       {} used by the image, {} implemented by this binary",
                 report.primitive_names.len(),
                 implemented.len()
             );
             if !missing.is_empty() {
                 let names: Vec<&str> = missing.iter().map(|s| s.as_str()).collect();
-                println!("  not implemented: {}", names.join(" "));
+                outln!("  not implemented: {}", names.join(" "));
             }
             if !meta_is_compatible(&report.header.meta) {
-                println!(
+                outln!(
                     "note: this build expects bytecode version {} and layout version {}",
                     mt_bytecode::BYTECODE_VERSION,
                     RUNTIME_LAYOUT_VERSION
@@ -868,7 +870,7 @@ fn inspect(image: &Path) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("manytalk inspect: {}: {error}", image.display());
+            errln!("manytalk inspect: {}: {error}", image.display());
             ExitCode::from(1)
         }
     }
@@ -882,53 +884,53 @@ fn verify(corpus: &Path, image: &Path, fixpoint: Option<&FixpointArgs>) -> ExitC
     let header = match read_header(&bytes) {
         Ok(header) => header,
         Err(error) => {
-            eprintln!("manytalk verify: {}: {error}", image.display());
+            errln!("manytalk verify: {}: {error}", image.display());
             return ExitCode::from(1);
         }
     };
     let plan = match plan_corpus(corpus, &BootOptions::default()) {
         Ok(plan) => plan,
         Err(error) => {
-            eprintln!("{error}");
+            errln!("{error}");
             return ExitCode::from(1);
         }
     };
     let mut ok = true;
     for error in &plan.errors {
-        eprintln!("{error}");
+        errln!("{error}");
         ok = false;
     }
     let corpus_hash = plan.corpus_hash_hex();
     let image_hash = header.corpus_hash_hex();
-    println!("corpus hash: {corpus_hash}");
-    println!("image hash:  {image_hash}");
+    outln!("corpus hash: {corpus_hash}");
+    outln!("image hash:  {image_hash}");
     if corpus_hash != image_hash {
-        println!("mismatch: the corpus sources differ from the ones the image was built from");
+        outln!("mismatch: the corpus sources differ from the ones the image was built from");
         ok = false;
     }
-    println!(
+    outln!(
         "bytecode version: image {}, this build {}",
         header.meta.bytecode_version,
         mt_bytecode::BYTECODE_VERSION
     );
     if header.meta.bytecode_version != mt_bytecode::BYTECODE_VERSION {
-        println!("mismatch: bytecode version");
+        outln!("mismatch: bytecode version");
         ok = false;
     }
-    println!(
+    outln!(
         "layout version:   image {}, this build {}",
         header.layout_version(),
         RUNTIME_LAYOUT_VERSION
     );
     if header.layout_version() != RUNTIME_LAYOUT_VERSION {
-        println!("mismatch: runtime layout version");
+        outln!("mismatch: runtime layout version");
         ok = false;
     }
     if !ok {
-        println!("verify failed");
+        outln!("verify failed");
         return ExitCode::from(1);
     }
-    println!("ok: {} matches {}", image.display(), corpus.display());
+    outln!("ok: {} matches {}", image.display(), corpus.display());
     // The bootstrap fixpoint after the checks (ADR-021 B.4; slice WS-B6.2).
     match fixpoint {
         Some(args) => crate::fixpoint::run(image, args),

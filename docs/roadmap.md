@@ -58,7 +58,7 @@ and the production VM must agree on every row.
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | done (2026-10-21) |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | done (2026-10-23) |
-| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2, WS-A11.4 and WS-P1.2 (2026-10-27) built |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | L (D37) | in progress: design decided (ADR-021, D37, 2026-10-23); slice M7.0 built (2026-10-23); round 1: WS-C8.0, WS-D7.1 (2026-10-23), WS-H1.1, WS-B6.1, WS-E8.1, WS-B7.1, WS-B6.2, WS-C8.1, WS-A11.1 (2026-10-24) and WS-P1.1 (2026-10-27) built; round 2: WS-B6.3 (2026-10-24), WS-E8.3 (2026-10-26), WS-D7.2, WS-E8.4, WS-C8.2, WS-E8.2, WS-A11.2, WS-A11.4 and WS-P1.2 (2026-10-27) built; round 3: WS-K7 (2026-10-27) built |
 | M8 Restricted Level 0 | 7 | — | after first outcome |
 | M9 Broader Level 0 | 8 | — | after first outcome |
 | M10 Extensions | 9 | — | after first outcome |
@@ -1663,7 +1663,20 @@ most 0.000 49 % of the probes, against 0.5 %); the home-tag flag is dropped (0.9
 under 2 %); the ASCII mark (18.3 % at 16 K, over 10 %) and the worker-local subdivision batch
 (⟨73 %⟩ of the compute-only speed-up on 15 workers, under 90 %) go to slice A11.3; no
 peak-following root reaches 5 % of a pause; F.4 adopts nothing; `parks`' growth with the family
-⟨the cause⟩. 1597 SUnit tests (1553 passing, 44 skipped) under each executor, as on main.
+⟨the cause⟩. ⟨1600 SUnit tests (1556 passing, 44 skipped) under each executor, as on main.⟩
+
+Round 3, WS-K7 (2026-10-27): the five small defects rounds 1 and 2 recorded in other slices' files,
+fixed with a test each before the release candidate is cut (ADR-021's notes of slice K7). A reader
+of the CLI's output that closes early ends the command quietly, with exit status 141, instead of a
+panic; `PackageManager`'s method changes refuse a name bound to no class — a removed class, a name
+whose versions were all unbound — as a missing class, and the classes of a package come from the
+global table instead of the class hierarchy (a package removal 7.5 → 3.4 ms in release, 11.6 →
+1.0 s under the collector stress); `MethodCompiler warningsFor:in:` reads the declarations of the
+method's own sends, the browser's table moved into Kernel-Compiler (0.13 s → 9.5 ms in release,
+282 → 5.6 s under the stress); the release archive carries `spec/` and `CONTRIBUTING.md`, and
+`scripts/package.sh` fails on a link of the staged Markdown the archive cannot resolve. 1600 SUnit
+tests (1556 passing, 44 skipped) under each executor, main's 1597 and three new ones; all 1600 in
+the fault-injection build; the whole-corpus fixpoint at 0 differences.
 
 ### After the first outcome
 

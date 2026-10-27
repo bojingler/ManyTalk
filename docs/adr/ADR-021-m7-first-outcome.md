@@ -1167,7 +1167,9 @@ itself; the repository becomes public at the owner's time, question 7), and the 
 `manytalk-0.1.0-macos-arm64.tar.gz` built by `scripts/package.sh` (WS-H1) from a clean release
 build on macOS arm64: `manytalk` (the release binary), `kernel.mtimage` (built from `corpus/` with
 sources), `corpus/` (the sources, so `verify` and the fixpoint can run and `run`/`test`/`serve` can
-rebuild), `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/`. `web/` is embedded in
+rebuild), `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/`; since slice K7, `spec/`
+and `CONTRIBUTING.md` travel, so the README's links resolve (and `scripts/package.sh` checks that
+every relative link of the staged Markdown resolves inside it). `web/` is embedded in
 the image (`corpus/Web-Assets`) and travels in `corpus/`; nothing else. The image is located by
 `manytalk` in this order: `--image`, `$MANYTALK_IMAGE`, `build/kernel.mtimage` in the working
 directory, then `kernel.mtimage` **next to the executable** (the archive's layout); the corpus
@@ -6479,6 +6481,151 @@ s). The throw-away server on port 8798 (stopped by its pid) with `tools/browser_
 `MT_DEVTOOLS_PORT=9343`: the default leg — connection, the Browser first, the workspace's `doIt`
 with its transcript, the Actors section, the system browser down to a method's source, no console
 problem — and `--attempts`, its family legs included, pass.
+
+## Implementation notes of slice K7 (round 3's fixes, 2026-10-27)
+
+Slice WS-K7 (K, round 3; C.1, C.5, C.6, B.1, D.1, G.1, J.1 step 9; §28.3; ADR-007) on main
+1e8a3b9, rounds 1 and 2 merged and slice A11.4 last, beside slice P1.2, which measured under the
+measuring lock. Rounds 1 and 2 recorded five small defects in other slices' files without fixing
+them; each is fixed here with a test before the release candidate is cut. In `crates/manytalk` (a
+module `output.rs`, the commands' prints, `tests/cli.rs`), `corpus/System/PackageManager.class.st`,
+`corpus/Kernel-Compiler` (`BoundaryRules`, `MethodCompiler`),
+`corpus/Web-Tools/ToolSession.class.st` and `scripts/package.sh`, with the tests
+`PackageManagerTest`, `MethodCompilerTest` and `tools/tests/test_package.py`; no primitive, no
+runtime crate, no layout change.
+
+1. **A reader that closes early** (the CLI's broken pipe). The Rust runtime ignores `SIGPIPE`, so a
+   write to a pipe whose reader has gone fails with `EPIPE`, and `println!` panicked on it:
+   `manytalk inspect <image> | head` ended with "failed printing to stdout: Broken pipe", exit
+   status 101 and, under `RUST_BACKTRACE`, a backtrace. `crate::output` (std only, no `unsafe`,
+   ADR-007) gives the crate `out!`, `outln!`, `err!` and `errln!` for std's four macros — the 151
+   prints of the commands rewritten, `clippy::print_stdout` and `print_stderr` denied for the
+   crate so that none comes back — and `ending_on_broken_pipe` around the two writes that are not
+   `print!`-shaped: the Transcript's echo of `manytalk run`, which ignored every write error and so
+   evaluated on after its reader had gone, and `serve`'s URL lines. A broken pipe ends the process
+   at once with exit status **141**, what a shell reports for a process `SIGPIPE` stopped (128 +
+   13), printing nothing; any other write error panics as `println!` did. 141 rather than 0: the
+   status of `test`, `verify`, `lint` and `build` is their verdict, which a run its reader cut
+   short has not earned, and a `set -o pipefail` pipeline treats `manytalk` as it treats a C tool;
+   it also lets the test tell a run that met the closed pipe from one that had finished writing
+   first. `tests/cli.rs`' `a_reader_that_closes_early_ends_the_output_quietly` runs `inspect` of a
+   fresh image and `run` with two Transcript lines 300 ms apart, each with its standard output a
+   pipe whose read end closes after the first line and `RUST_BACKTRACE=1`: the first line, exit
+   status 141, an empty standard error (a run that finished writing before the close, status 0,
+   is run again, up to five times). By hand, `inspect … | head -1`: status 101 and the panic with
+   an earlier slice's binary, 141 and nothing with this slice's.
+2. **Method changes find the bound class** (`PackageManager >> behaviorNamed:side:`; E8.2's
+   departure 15). `Smalltalk classNamed:` answers the class bound to a name and, failing that, the
+   first linked class of that name — a removed class, the versions of a name a removal unbound, a
+   class `ValueClass named:` declared and never bound —, so a `MethodSave` or a `MethodRemoval`
+   naming one installed into, or removed from, a class no name reaches (the browser kept away from
+   it, departure 6). The method changes now take `boundClassNamed:`, as the class changes do, and
+   such a name is answered as a missing class is: `notFound`, "no class named #…", before effect.
+   `PackageManagerTest >> testAMethodChangeNamingNoBoundClassIsRefusedBeforeEffect`: a class of two
+   versions, a save and a removal naming it reaching the bound version and never the retired one;
+   then, the bound version removed and another class removed — all three still linked,
+   `Smalltalk classNamed:` finding them —, a save of either side and a removal naming each name
+   refused `notFound` with that text, `apply:` signalling `CodeChangeRefused`, nothing installed
+   or removed in the three class objects, nothing published, the epoch unchanged.
+3. **The classes of a package without the hierarchy** (`PackageManager >> classesInPackage:`).
+   Of the two paths the brief named, neither is taken: E8.2's `linkedClasses` still walks the
+   hierarchy, one Array a class, and the `Package` records `Smalltalk packages` reads carry no
+   class list — one would be a lowering change in WS-B7's files that knows nothing of the classes
+   defined at run time. The predicate names a third: a class of the package *whose name is bound
+   to it*, so the method reads the global table — `Smalltalk keys`, the `globalKeys` primitive's
+   one Array of the bound names —, keeping a name's value when it is a class of that name in the
+   package, the block that answers nil for a name removed meanwhile made once (made once a name,
+   549 closures kept a removal at 3.9 s under the stress). A class bound to its name is linked
+   (`primBind` links and binds in one publication; the boot's classes are linked), so the answer is
+   the classes `Object withAllSubclasses` selected, in the table's order; neither caller depends on
+   it (`classNamesInPackage:` sorts the names, a package removal counts the classes).
+   `PackageManagerTest >> testTheClassesOfAPackageAreItsBoundClasses`: a package of four linked
+   classes, one retired by a new version and one removed — `classNamesInPackage:` answers the two
+   bound names, sorted, equal to the old walk's selection computed in the test, and the removal is
+   refused with "has 2 class(es)" until they are removed. **Times** of the removal of an empty
+   package (the request, the checks, the record's removal, `#packageRemoved`), the same binary over
+   main's corpus and this slice's: 7.5 ms → 3.4 ms in release (20 removals a run, 150–152 ms →
+   67–69 ms in the runs the other slices' load disturbed least, up to 228 and 122 ms in the
+   others), and 11.6 s → 1.0 s under `MANYTALK_GC_STRESS=17` in the debug build (one removal).
+4. **The restricted boundary table in Kernel-Compiler** (`MethodCompiler >> warningsFor:in:`;
+   E8.2's departure 8). The session's `boundaryTableFor:` — the declarations of the selectors a
+   method sends, read only in the classes that define one and put in `Smalltalk allClasses`'
+   order by its own stable sort — moved into `BoundaryRules` as `tableFromImageFor:`, with its
+   walk `addClassesOf:definingAnyOf:to:` (depth first in `Object withAllSubclasses`' order, as
+   `linkedClasses` gave it), `defines:in:` and `declarationsOf:in:into:`, and the collector
+   `selectorsSentIn:` with them. `warningsFor:in:` answers its warnings over `tableFromImageFor:`
+   of the method's `selectorsSentIn:` and, as the session did, compiles no source without a block
+   literal; `ToolSession >> methodWarningsFor:in:` calls the façade, wording its warnings `line
+   L:C: …` as before, its five helpers removed. `MethodCompilerTest >>
+   testWarningsOverTheMethodsOwnSendsAreTheWholeImagesWarnings`: nine of E8.2's probe shapes from
+   an identity class — `future` as a statement, a brace element, an assignment, in a block, an
+   initialised temporary and a cascade; `futureUnder:` with a literal plan that leaves a `var`
+   cell out; `parallelCollect:` without a plan; a method sending none —, each answering over the
+   restricted table what the analysis over `tableFromImage` answers (one warning each, none for
+   the last), the restricted table holding exactly the whole table's entries for the method's
+   sends; `testWarningsForTheImagesBoundaryOperations` and `ToolSessionTest >>
+   testAnswersTheCompilersWarningsForASave` pass unchanged. **Times** of one `warningsFor:in:` of
+   `probe ^ [ self yourself ] future` in `CodeGeneratorFixture`: 131–133 ms → 9.4–9.6 ms in
+   release (10 calls, three rounds), 282 s → 5.6 s under the stress (one call), the same warning.
+5. **The archive's links** (`scripts/package.sh`; G.1, J.1 step 9). The README links
+   `spec/foundation_specification.md`, `spec/companion.md` and `CONTRIBUTING.md`, which G.1's list
+   did not ship: over the archive's contents `tools/docs_check.py` found exactly those three dead.
+   The archive now carries `spec/` and `CONTRIBUTING.md` (G.1 amended: "since slice K7, `spec/`
+   and `CONTRIBUTING.md` travel, so the README's links resolve"), and a step after the staging
+   runs `tools/docs_check.py --root <the staged directory> --allow tools/docs_check_allow.txt` —
+   the checker took a root already —, so a document the archive lacks fails the packaging before
+   the archive is written. The README's `docs/history.md` stays the allow-list's known failure
+   (the owner's, D37 question 11; neither created nor staged here). `tools/tests/test_package.py`
+   (9 tests, 7 before): the stub repository's README links as the real one does, the listing holds
+   `spec/` and `CONTRIBUTING.md` and nothing of `tools/`, the check's summary is in the output, a
+   link to a tracked file the archive does not carry fails with status 1 and no archive, and a
+   missing checker is named.
+
+**Departures, decided conservatively.**
+
+1. *Standard error too* (the brief names standard output): `2>&1 | head` closes both streams, and
+   an `eprintln!` would have panicked there, so `err!` and `errln!` end the process alike.
+2. *The Transcript's echo ends the command on a broken pipe* where it ignored every write error:
+   `run` evaluated on after its reader had gone. Other write errors are still ignored there.
+3. *Item 3 takes neither of the brief's paths*, but the global table (item 3 above).
+4. *`warningsFor:in:` takes the session's shortcut*: a String without `[` answers `#()` without
+   compiling — the same answer, since only a block literal draws a warning —, so the browser's
+   save keeps its cost and the façade gains it.
+5. *The link check runs over the staged directory*, not over the unpacked archive in the smoke
+   test: the two trees hold the same files, and a failing check then leaves no archive in `--out`.
+
+**Hand-overs.** `manytalk inspect` rebuilds the primitive registry for every primitive name the
+image uses (`cli.rs`' `primitive_is_implemented`), some milliseconds in a debug build — it is
+what lets `inspect`'s last lines meet a reader that closed after the first, and it is the
+integrator's file: recorded, not changed. Under the stress the restricted table still costs one
+`subclasses` Array a class; an index from a selector to its implementors would remove the walk,
+which nothing in 0.1 needs.
+
+**Verification** (on main 1e8a3b9, which did not move while the slice ran, with the slice's own
+binaries, release unless named, 2026-10-27; every run while the measuring lock was absent, the
+timings of items 3 and 4 among them, on a machine the other slices loaded at 30 to 70 % CPU).
+`scripts/check.sh` green (851 s): rustfmt, the build, `cargo test --workspace` with the new
+`tests/cli.rs` test, clippy with `print_stdout` and `print_stderr` denied in the CLI, rustdoc,
+`manytalk lint corpus` (`6313 methods checked`, every count 0), the matrix, `docs_check.py` (104
+links in 77 files, the owner's `docs/history.md` the one allowed failure), `embed.py --check` and
+the tools' 237 tests. A fresh image of 546 classes and 6 313 methods, layout 8; `manytalk verify`
+ok; **the whole-corpus fixpoint** (`--fixpoint --parallel`): 6313 methods, 7082 blocks, **0
+differences**, 27.6 s on 15 workers. **1600 SUnit tests under each executor, 1556 passing and 44
+skipped** (33.8 s and 33.7 s) — main's 1597 (1553 passing, 44 skipped) and exactly the three new
+tests —; **the fault-injection build passes all 1600** under each executor.
+`PackageManagerTest` and `MethodCompilerTest`'s two warning tests (18) over parallel seeds
+1..100: every one passing under every seed (68.5 s). **`MANYTALK_GC_STRESS=17`, the debug
+build**: `PackageManagerTest` and `ToolSessionTest` (95 tests), every one passing under the
+reference executor (1033 s) and under the parallel one with `--timeout 120` (1047 s), the two
+legs side by side. `scripts/package.sh --out <scratch>/release` after `cargo build --release`, on
+the clean tree of commit 3736e1d: `manytalk-0.1.0-macos-arm64.tar.gz`, 8 065 598 bytes, 675 files,
+its top level `CHANGELOG.md`, `CONTRIBUTING.md`, `LICENSE`, `README.md`, `SECURITY.md`, `corpus/`,
+`docs/`, `kernel.mtimage`, `manytalk` and `spec/`; the link check 104 links in 69 Markdown files,
+0 unresolved, `docs/history.md` allowed; the smoke test's `--version`, `run --eval '3 + 4'` (7,
+from the unpacked directory and from an unrelated one) and `verify corpus kernel.mtimage` pass.
+The throw-away server on port 8797 over the fresh image, stopped by its stop line (status 0), with
+`tools/browser_check.py` under `MT_DEVTOOLS_PORT=9342`: the default leg, `--edit` (`ok` and
+`complete` true) and `--two-tabs` pass with no console problem.
 
 ## Implementation notes of slice P1.2 (the baseline's experiments and the release profile, 2026-10-27)
 

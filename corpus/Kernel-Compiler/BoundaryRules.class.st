@@ -14,7 +14,10 @@ lint; compilation never fails for them.
 
 tableFromImage collects the declarations of every method of the image (instance and class side,
 a later declaration of a selector replacing an earlier one), as mt_boot::live::boundary_table does
-for compilerWarnings; declare:position:kind:in: builds a table by hand for tests; shareableTable:
+for compilerWarnings; tableFromImageFor: collects them for some selectors only — those a method
+sends, selectorsSentIn:, all a method's warnings ask for —, reading only those selectors' methods
+(slice WS-K7, the table MethodCompiler warningsFor:in: and the browser's save share);
+declare:position:kind:in: builds a table by hand for tests; shareableTable:
 turns a table into the read-only form the callbacks of the parallel fixpoint capture (B.5), which
 every checking method takes in place of the Dictionary. warningsOf:model:
 … takes the parsed method and the MethodModel the CodeGenerator made from it — the manifests are
@@ -74,6 +77,90 @@ BoundaryRules class >> tableFromImage [
 		class methodDictionary do: [ :method | self tableFromPragmas: method into: table ].
 		class class methodDictionary do: [ :method | self tableFromPragmas: method into: table ] ].
 	^ table
+]
+
+{ #category : #tables }
+BoundaryRules class >> tableFromImageFor: someSelectors [
+	"tableFromImage restricted to someSelectors (a collection of Symbols): the boundary operations
+	among them as every class and then its metaclass in Smalltalk allClasses' order declare them, a
+	later declaration of a selector replacing an earlier one, but reading only the methods of those
+	selectors, in the classes that define one on either side, instead of every method dictionary of
+	the image. Those classes are found in Object withAllSubclasses' order
+	(addClassesOf:definingAnyOf:to:) and put in allClasses' order by allClasses' own stable sort by
+	name, which orders a subsequence as it orders the whole: sorting every class costs more than the
+	rest of the analysis. warningsOf: asks its table for the method's own sends only (specOf:), so
+	the table of selectorsSentIn: gives a method's warnings as tableFromImage gives them, in about
+	12 ms where tableFromImage takes 0.13 s in a release build (ToolSession's boundaryTableFor:,
+	slice WS-E8.2, here since slice WS-K7, which MethodCompiler warningsFor:in: and the browser's
+	save share)."
+	| table selectors declaring |
+	table := Dictionary new.
+	someSelectors isEmpty ifTrue: [ ^ table ].
+	selectors := someSelectors asArray.
+	declaring := OrderedCollection new.
+	self addClassesOf: Object definingAnyOf: selectors to: declaring.
+	(declaring sorted: [ :a :b | a name <= b name ]) do: [ :class |
+		self declarationsOf: selectors in: class into: table.
+		self declarationsOf: selectors in: class class into: table ].
+	^ table
+]
+
+{ #category : #tables }
+BoundaryRules class >> addClassesOf: aClass definingAnyOf: someSelectors to: aCollection [
+	"Add aClass when it or its metaclass defines a method of one of someSelectors (an Array), then,
+	depth first, those of its subclasses: Object withAllSubclasses' order. The loops are inlined, so
+	a class costs its subclasses Array and makes no block."
+	| subclasses |
+	((self defines: someSelectors in: aClass) or: [ self defines: someSelectors in: aClass class ])
+		ifTrue: [ aCollection add: aClass ].
+	subclasses := aClass subclasses.
+	1 to: subclasses size do: [ :index | self addClassesOf: (subclasses at: index) definingAnyOf: someSelectors to: aCollection ]
+]
+
+{ #category : #tables }
+BoundaryRules class >> defines: someSelectors in: aBehavior [
+	"Whether aBehavior itself defines a method of one of someSelectors (an Array)."
+	1 to: someSelectors size do: [ :index | (aBehavior includesSelector: (someSelectors at: index)) ifTrue: [ ^ true ] ].
+	^ false
+]
+
+{ #category : #tables }
+BoundaryRules class >> declarationsOf: someSelectors in: aBehavior into: aTable [
+	"Declare in aTable the boundary operations among someSelectors (an Array) that aBehavior's own
+	methods declare (<boundaryBlock:kind:>)."
+	1 to: someSelectors size do: [ :index |
+		(aBehavior includesSelector: (someSelectors at: index)) ifTrue: [
+			self tableFromPragmas: (aBehavior compiledMethodAt: (someSelectors at: index)) into: aTable ] ]
+]
+
+{ #category : #tables }
+BoundaryRules class >> selectorsSentIn: aMethodNode [
+	"The selectors a method's statements and temporaries' initialisers send, its blocks' included,
+	the messages of cascades among them: a Set of Symbols — every selector warningsOf: asks its
+	table for (site:selector:arguments:), so tableFromImageFor: of it is the table a method needs."
+	| selectors |
+	selectors := Set new.
+	self collectSelectorsOf: aMethodNode into: selectors.
+	^ selectors
+]
+
+{ #category : #tables }
+BoundaryRules class >> collectSelectorsOf: aNode into: aSet [
+	"Add the selectors aNode and the nodes under it send to aSet."
+	aNode isNil ifTrue: [ ^ self ].
+	(aNode isMethodNode or: [ aNode isBlockNode ]) ifTrue: [
+		aNode temporaries do: [ :each | self collectSelectorsOf: each initialiser into: aSet ].
+		^ aNode statements do: [ :each | self collectSelectorsOf: each into: aSet ] ].
+	aNode isSequenceNode ifTrue: [ ^ aNode statements do: [ :each | self collectSelectorsOf: each into: aSet ] ].
+	(aNode isReturnNode or: [ aNode isAssignmentNode ]) ifTrue: [ ^ self collectSelectorsOf: aNode value into: aSet ].
+	aNode isSendNode ifTrue: [
+		aSet add: aNode selector.
+		self collectSelectorsOf: aNode receiver into: aSet.
+		^ aNode arguments do: [ :each | self collectSelectorsOf: each into: aSet ] ].
+	aNode isCascadeNode ifTrue: [
+		self collectSelectorsOf: aNode receiver into: aSet.
+		^ aNode messages do: [ :each | self collectSelectorsOf: each into: aSet ] ].
+	aNode isBraceArrayNode ifTrue: [ ^ aNode elements do: [ :each | self collectSelectorsOf: each into: aSet ] ]
 ]
 
 { #category : #tables }

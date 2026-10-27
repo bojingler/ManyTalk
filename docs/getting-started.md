@@ -18,8 +18,8 @@ scripts/check.sh            # every gate: rustfmt, build, tests, clippy, rustdoc
 ```
 
 The release archive is the other way in: `manytalk-0.1.0-macos-arm64.tar.gz` holds the `manytalk`
-binary, a `kernel.mtimage` built from the `corpus/` it also holds, and these documents — nothing to
-build. Check its digest and unpack it as the README's section
+binary, a `kernel.mtimage` built from the `corpus/` it also holds, these documents and the
+specification — nothing to build. Check its digest and unpack it as the README's section
 [The release archive](../README.md#the-release-archive) shows (with its Gatekeeper note), then read
 `target/release/manytalk` below as `./manytalk` in the unpacked directory, which finds the image
 next to itself (section 3).

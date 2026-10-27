@@ -16,12 +16,17 @@
 #      no web/: the image embeds the assets, corpus/Web-Assets);
 #   4. a fresh image with sources: manytalk build corpus -o kernel.mtimage;
 #   5. the contents staged under one directory of the archive's name — manytalk, kernel.mtimage,
-#      corpus/, README.md, CHANGELOG.md, SECURITY.md, LICENSE, docs/, the sources and documents as
-#      the tracked files of the checkout (git ls-files: nothing untracked travels) — and nothing
-#      else (no web/, no target/), checked against that list;
-#   6. the archive, a tar.gz without macOS metadata, extended attributes or the packer's ownership,
+#      corpus/, README.md, CHANGELOG.md, SECURITY.md, LICENSE, docs/, and since slice WS-K7 spec/
+#      and CONTRIBUTING.md, which the README links; the sources and documents as the tracked files
+#      of the checkout (git ls-files: nothing untracked travels) — and nothing else (no web/, no
+#      target/), checked against that list;
+#   6. the links (slice WS-K7): every relative link of the staged Markdown resolves inside the
+#      staged directory — python3 tools/docs_check.py --root <it> with the repository's allow-list,
+#      tools/docs_check_allow.txt —, so a document the archive lacks fails here, before the archive
+#      is written;
+#   7. the archive, a tar.gz without macOS metadata, extended attributes or the packer's ownership,
 #      and its SHA-256 beside it (<archive>.sha256, shasum -a 256 format);
-#   7. the smoke test of ADR-021 J.1 step 9 in a scratch directory: unpack, ./manytalk --version
+#   8. the smoke test of ADR-021 J.1 step 9 in a scratch directory: unpack, ./manytalk --version
 #      (step 2's line), ./manytalk run --eval '3 + 4' with no --image, no $MANYTALK_IMAGE and no
 #      build/ — the image found next to the executable (G.1), from the unpacked directory and from
 #      an unrelated working directory, nothing built —, and ./manytalk verify corpus kernel.mtimage.
@@ -50,9 +55,10 @@ limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 # the executable, not through the variable (ADR-021 G.1).
 unset MANYTALK_IMAGE
 
-# ADR-021 G.1: what the archive holds, and nothing else.
-contents=( manytalk kernel.mtimage corpus README.md CHANGELOG.md SECURITY.md LICENSE docs )
-sources=( corpus docs README.md CHANGELOG.md SECURITY.md LICENSE )
+# ADR-021 G.1: what the archive holds, and nothing else; spec/ and CONTRIBUTING.md since slice
+# WS-K7, so the README's links resolve in the unpacked archive.
+contents=( manytalk kernel.mtimage corpus README.md CHANGELOG.md SECURITY.md LICENSE docs spec CONTRIBUTING.md )
+sources=( corpus docs README.md CHANGELOG.md SECURITY.md LICENSE spec CONTRIBUTING.md )
 
 git rev-parse --show-toplevel >/dev/null 2>&1 || fail "not a git checkout: the archive takes the tracked files of one"
 commit=$(git rev-parse --short HEAD 2>/dev/null || echo "no commit")
@@ -105,6 +111,11 @@ actual=$(cd "$top" && ls -1A | LC_ALL=C sort | tr '\n' ' ')
 expected=$(printf '%s\n' "${contents[@]}" | LC_ALL=C sort | tr '\n' ' ')
 [[ $actual == "$expected" ]] || fail "the staged contents are [$actual], not [$expected] (ADR-021 G.1)"
 echo "staged: $actual"
+
+step "the links: every relative link of the staged Markdown resolves inside it (tools/docs_check.py)"
+[[ -f tools/docs_check.py ]] || fail "tools/docs_check.py is missing: the archive's links cannot be checked"
+limit 120 python3 tools/docs_check.py --root "$top" --allow tools/docs_check_allow.txt \
+    || fail "a relative link of the staged Markdown does not resolve inside the archive (above): ship its target or change the link"
 
 step "the archive"
 rm -f "$archive" "$archive.sha256"

@@ -416,7 +416,7 @@ impl Analysis {
 /// Plans the corpus and collects the findings; `Err` after reporting why it could not.
 fn analyse(corpus: &Path) -> Result<Analysis, ExitCode> {
     let packages = read_corpus(corpus).map_err(|error| {
-        eprintln!("manytalk lint: {error}");
+        errln!("manytalk lint: {error}");
         ExitCode::from(1)
     })?;
     let options = BootOptions {
@@ -426,9 +426,9 @@ fn analyse(corpus: &Path) -> Result<Analysis, ExitCode> {
     let plan = BootPlan::build(&packages, &options);
     if !plan.is_ok() {
         for error in &plan.errors {
-            eprintln!("{error}");
+            errln!("{error}");
         }
-        eprintln!(
+        errln!(
             "manytalk lint: the corpus does not compile ({} errors); nothing checked",
             plan.errors.len()
         );
@@ -581,7 +581,7 @@ fn apply(analysis: &Analysis) -> Result<(usize, usize, BTreeSet<PathBuf>), ExitC
         accepted.sort_by_key(|edit| (edit.span.start, edit.span.end));
         let text = apply_edits(&file.text, &accepted);
         if let Err(error) = std::fs::write(&file.path, text) {
-            eprintln!(
+            errln!(
                 "manytalk lint: cannot write {}: {error}",
                 file.path.display()
             );
@@ -600,14 +600,14 @@ pub fn run(args: &LintArgs) -> ExitCode {
     };
     for (file, offset, finding) in analysis.findings() {
         for line in report(file, offset, finding) {
-            println!("{line}");
+            outln!("{line}");
         }
     }
     for line in analysis.boundary_lines() {
-        println!("{line}");
+        outln!("{line}");
     }
     for finding in &analysis.sources {
-        println!("{}", finding.line());
+        outln!("{}", finding.line());
     }
     let summary = |analysis: &Analysis| {
         let redundant = analysis.count(PlanCheck::RedundantSnapshot);
@@ -629,7 +629,7 @@ pub fn run(args: &LintArgs) -> ExitCode {
             if primitives == 1 { "" } else { "s" },
         )
     };
-    println!("{}", summary(&analysis));
+    outln!("{}", summary(&analysis));
     let total = analysis.total();
     if !args.fix {
         return if total > 0 {
@@ -655,7 +655,7 @@ pub fn run(args: &LintArgs) -> ExitCode {
             Err(code) => return code,
         };
     }
-    println!("fixed {applied} plan(s) in {} file(s)", files.len());
+    outln!("fixed {applied} plan(s) in {} file(s)", files.len());
     if applied == 0 && total == 0 {
         return ExitCode::SUCCESS;
     }
@@ -665,17 +665,17 @@ pub fn run(args: &LintArgs) -> ExitCode {
     };
     let remaining = after.total();
     if remaining > 0 {
-        println!("{remaining} finding(s) remain for a rewrite by hand:");
+        outln!("{remaining} finding(s) remain for a rewrite by hand:");
         for (file, offset, finding) in after.findings() {
             for line in report(file, offset, finding) {
-                println!("  {line}");
+                outln!("  {line}");
             }
         }
         for line in after.boundary_lines() {
-            println!("  {line}");
+            outln!("  {line}");
         }
         for finding in &after.sources {
-            println!("  {}", finding.line());
+            outln!("  {}", finding.line());
         }
         return ExitCode::from(1);
     }

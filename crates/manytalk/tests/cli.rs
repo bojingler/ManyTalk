@@ -1,8 +1,10 @@
 //! The CLI on the built binary: build → inspect → verify over the repository corpus, verify
-//! failing after an edit of a copy, and the usage errors.
+//! failing after an edit of a copy, the usage errors, and a reader of standard output that closes
+//! early (slice WS-K7).
 
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, ExitStatus, Output, Stdio};
 
 fn manytalk(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_manytalk"))
@@ -244,6 +246,87 @@ fn usage_and_unimplemented_commands() {
     assert!(stderr(&inspected).contains("not a ManyTalk image"));
     let verified = manytalk(&["verify", dir.to_str().unwrap(), garbage.to_str().unwrap()]);
     assert_eq!(verified.status.code(), Some(1));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Runs `manytalk args` with its standard output a pipe whose read end is closed after the first
+/// line, as `| head -1` closes it: the first line, the exit status and standard error.
+fn first_line_then_close(args: &[&str]) -> (String, ExitStatus, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_manytalk"))
+        .args(args)
+        .env("RUST_BACKTRACE", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the manytalk binary runs");
+    let mut reader = BufReader::new(child.stdout.take().expect("standard output is a pipe"));
+    let mut line = String::new();
+    reader.read_line(&mut line).expect("the first line");
+    // The read end closes here: every later write of the command meets a pipe without a reader.
+    drop(reader);
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .expect("standard error is a pipe")
+        .read_to_string(&mut err)
+        .expect("standard error");
+    let status = child.wait().expect("the command ends");
+    (line, status, err)
+}
+
+#[test]
+fn a_reader_that_closes_early_ends_the_output_quietly() {
+    // Slice WS-K7: `manytalk inspect <image> | head` panicked ("failed printing to stdout: Broken
+    // pipe", exit status 101 and, under RUST_BACKTRACE, a backtrace). A command whose standard
+    // output loses its reader now ends at its next write, quietly: exit status 141 — what a shell
+    // reports for a process SIGPIPE stopped — and nothing on standard error. `inspect` writes its
+    // last lines after it has looked up the image's primitives, and `run` echoes its second
+    // Transcript line 300 ms after the first, so both write after the read end closed; a run that
+    // finished writing before the close (status 0, which a pipe's buffer allows) is run again.
+    let corpus = corpus_dir();
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let dir = temp_dir("closed-pipe");
+    let image = dir.join("kernel.mtimage");
+    let built = manytalk(&[
+        "build",
+        corpus.to_str().unwrap(),
+        "-o",
+        image.to_str().unwrap(),
+    ]);
+    assert!(built.status.success(), "{}", stderr(&built));
+    let image = image.to_str().unwrap();
+    let doit = "Transcript show: 'first'; cr; flush. SystemClock sleepMillis: 300. \
+                Transcript show: 'second'; cr; flush. 7";
+    let commands: [(&str, Vec<&str>, String); 2] = [
+        ("inspect", vec!["inspect", image], format!("{image}:\n")),
+        (
+            "run",
+            vec!["run", "--image", image, "--eval", doit],
+            "first\n".to_string(),
+        ),
+    ];
+    for (name, args, first) in commands {
+        let mut stopped = false;
+        for _ in 0..5 {
+            let (line, status, err) = first_line_then_close(&args);
+            assert_eq!(line, first, "{name}: the first line");
+            assert_eq!(err, "", "{name}: standard error is empty");
+            match status.code() {
+                Some(141) => {
+                    stopped = true;
+                    break;
+                }
+                Some(0) => continue,
+                other => panic!("{name}: exit status {other:?}, not 141"),
+            }
+        }
+        assert!(stopped, "{name}: no run wrote after the reader had gone");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -132,7 +132,7 @@ pub fn run(args: &ConvertArgs) -> ExitCode {
     let packages = match read_packages(&args.dir) {
         Ok(packages) => packages,
         Err(error) => {
-            eprintln!("manytalk convert: {error}");
+            errln!("manytalk convert: {error}");
             return ExitCode::from(1);
         }
     };
@@ -165,9 +165,10 @@ pub fn run(args: &ConvertArgs) -> ExitCode {
                 source_text(&packages, &mark.writer_path),
                 mark.writer_span.start,
             );
-            println!(
+            outln!(
                 "{declared}: var {} ({list} assigned outside the class-side initialize, in {} at {assigned})",
-                mark.declaration.name, mark.writer
+                mark.declaration.name,
+                mark.writer
             );
         }
     }
@@ -203,7 +204,7 @@ pub fn run(args: &ConvertArgs) -> ExitCode {
                             file.text,
                             method.source_offset + marked.declaration.start,
                         );
-                        println!("{at}: var {} ({reason})", marked.name);
+                        outln!("{at}: var {} ({reason})", marked.name);
                     }
                     if !marked.read
                         && marked.reason
@@ -224,7 +225,7 @@ pub fn run(args: &ConvertArgs) -> ExitCode {
             edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
             let text = apply_edits(file.text, &edits);
             if let Err(problem) = check(file.path, &text, mode) {
-                eprintln!("manytalk convert: {problem}");
+                errln!("manytalk convert: {problem}");
                 failures += 1;
                 continue;
             }
@@ -236,32 +237,32 @@ pub fn run(args: &ConvertArgs) -> ExitCode {
         && matches!(mode, ConvertMode::ToImmutable { .. })
         && let Err(problem) = check_class_side(&packages, &rewritten)
     {
-        eprintln!("manytalk convert: {problem}");
+        errln!("manytalk convert: {problem}");
         failures += 1;
     }
     report(&totals, mode, &rewritten, args);
     if failures > 0 {
-        eprintln!("manytalk convert: {failures} file(s) failed the check; nothing written");
+        errln!("manytalk convert: {failures} file(s) failed the check; nothing written");
         return ExitCode::from(1);
     }
     if args.in_place {
         for (path, text) in &rewritten {
             if let Err(error) = std::fs::write(path, text) {
-                eprintln!("manytalk convert: cannot write {}: {error}", path.display());
+                errln!("manytalk convert: cannot write {}: {error}", path.display());
                 return ExitCode::from(1);
             }
         }
-        println!("rewrote {} file(s) in place", rewritten.len());
+        outln!("rewrote {} file(s) in place", rewritten.len());
     } else if let Some(out) = &args.out {
         match write_copy(&args.dir, out, &rewritten) {
-            Ok(files) => println!("wrote {files} file(s) to {}", out.display()),
+            Ok(files) => outln!("wrote {files} file(s) to {}", out.display()),
             Err(error) => {
-                eprintln!("manytalk convert: {error}");
+                errln!("manytalk convert: {error}");
                 return ExitCode::from(1);
             }
         }
     } else if !rewritten.is_empty() {
-        println!("dry run: nothing written (use --in-place or --out <dir>)");
+        outln!("dry run: nothing written (use --in-place or --out <dir>)");
     }
     ExitCode::SUCCESS
 }
@@ -345,17 +346,19 @@ fn check(path: &Path, text: &str, mode: ConvertMode) -> Result<(), String> {
 fn report(totals: &Totals, mode: ConvertMode, rewritten: &[(PathBuf, String)], args: &ConvertArgs) {
     if !args.verbose {
         for (path, _) in rewritten {
-            println!("{}: converted", path.display());
+            outln!("{}: converted", path.display());
         }
     }
-    println!(
+    outln!(
         "{} methods read, {} changed in {} files",
-        totals.methods, totals.changed_methods, totals.changed_files
+        totals.methods,
+        totals.changed_methods,
+        totals.changed_files
     );
     match mode {
         ConvertMode::ToImmutable { initialised } => {
             let marked: usize = totals.marked.values().sum();
-            println!(
+            outln!(
                 "temporaries: {marked} marked `var`, {} left as assign-once bindings{}",
                 totals.conforming,
                 if initialised {
@@ -368,37 +371,39 @@ fn report(totals: &Totals, mode: ConvertMode, rewritten: &[(PathBuf, String)], a
                 }
             );
             for (reason, count) in &totals.marked {
-                println!("  var: {reason:<40} {count}");
+                outln!("  var: {reason:<40} {count}");
             }
             if totals.unused > 0 {
-                println!(
+                outln!(
                     "  ({} of the unassigned temporaries are never read)",
                     totals.unused
                 );
             }
             if !totals.classic_packages.is_empty() {
-                println!(
+                outln!(
                     "note: {} declare #temporaries : #classic; the converted sources also compile under #immutable — remove the key to adopt the default",
                     totals.classic_packages.join(", ")
                 );
             }
-            println!(
+            outln!(
                 "class-side variables: {} marked `var` (assigned outside the class-side initialize), {} left constants (sealed after the boot phase)",
-                totals.class_side_marked, totals.class_side_constants
+                totals.class_side_marked,
+                totals.class_side_constants
             );
             if !totals.classic_class_variables.is_empty() {
-                println!(
+                outln!(
                     "note: {} declare #classVariables : #classic; the converted sources also run sealed — remove the key to adopt the default",
                     totals.classic_class_variables.join(", ")
                 );
             }
         }
         ConvertMode::ToClassic => {
-            println!(
+            outln!(
                 "{} `var` markers removed, {} initialisers expanded into statements",
-                totals.unmarked, totals.expanded
+                totals.unmarked,
+                totals.expanded
             );
-            println!(
+            outln!(
                 "class-side variables: {} `var` markers removed",
                 totals.class_side_unmarked
             );
