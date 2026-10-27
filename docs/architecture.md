@@ -716,16 +716,17 @@ not completed the holder leaves the role and looks at the frontier once more, so
 found the role taken is never left waiting. The owner, woken only for what is its own, the last
 settlement or a frontier to pass, sleeps in its join otherwise; under the reference executor and
 under a script it establishes everything, as M6 built it, so schedules and traces are unchanged.
-A member whose hand-in found the role taken waits up to 30 µs for its establishment while it is
-at most 8 establishments away (`await_establishment`) and then settles unwoken; one that parks
+A member whose hand-in found the role taken — its contribution one a member may establish, its pool
+larger than one worker — waits up to 30 µs for its establishment while it is at most 8
+establishments away (`await_establishment`) and then settles unwoken; one that parks
 marks its slot parked under the slot's lock, and an establishment wakes only a parked member. The
 slots are striped over up to 32 cache-line-padded leaf locks (`mt_process::family::Slots`), a
 member's mode is decided from the frontier under its own slot's lock, and the hot shared locks —
 the scope slab's, the chunk table's, the open labels' and the slots' — try a few times before
 they block (`mt_core::sync::lock`): macOS's mutex otherwise convoys under fifteen workers.
 `family_model.rs` checks the role, the owner's sleep and its wakes at full bound. G.5's 10 µs
-bodies inside one transaction reach ‹TARGET› the inline loop on 15 workers (1.77× at M6); the
-bound left is the role's holder, one member establishing at about ‹EST› µs per position, and the
+bodies inside one transaction reach 6.01× the inline loop on 15 workers (1.93× before); the
+bound left is the role's holder, one member establishing at about 1.5 µs per position, and the
 members' own path through the scheduler and the heap (ADR-021's notes of slice A11.2).
 
 ## 5. Transactions (ADR-006)
