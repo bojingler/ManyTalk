@@ -965,7 +965,7 @@ impl<'vm> Executor<'vm> {
             self.return_unspent_credit(&mut process);
             let parked = self
                 .interp
-                .settle_family_member(&mut process, scope, position);
+                .settle_family_member(self.heap, &mut process, scope, position);
             self.interp.settling = false;
             if let Some(reason) = parked {
                 self.interp

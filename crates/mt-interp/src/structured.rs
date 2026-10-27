@@ -3577,11 +3577,12 @@ impl Interpreter {
 
     /// Settles a claimed position that never started cancelled (Companion §4.5): its leases
     /// return, its tag credit stays with the operation, which hands it back when its record is
-    /// freed.
+    /// freed. A transactional operation's owner is woken to pass it at its frontier
+    /// (`unstarted_settled`; ADR-020 J.2, slice WS-A11.2).
     pub(crate) fn settle_unstarted(&self, scope: ScopeIdx, position: u32) {
         self.return_all(Holder::Invocation(scope, position));
         let sched = Arc::clone(&self.sched);
-        self.ledger.settle_member(
+        let settled = self.ledger.settle_member(
             scope,
             position,
             &Settled::Cancelled(Oop::NULL),
@@ -3590,6 +3591,9 @@ impl Interpreter {
             },
             |waiters| sched.wake_all(waiters),
         );
+        if settled.is_some_and(|done| !done.settled) {
+            self.unstarted_settled(scope, position);
+        }
     }
 }
 

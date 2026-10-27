@@ -401,7 +401,7 @@ impl Interpreter {
         position: u32,
         nargs: usize,
     ) -> Result<bool, VmError> {
-        let Some(family) = self.world.family(scope) else {
+        let Some(family) = self.operation_family(heap, scope) else {
             return Ok(false);
         };
         if family.root.is_doomed() {
@@ -535,7 +535,7 @@ impl Interpreter {
                 }
             }
             ChildPhase::Exit { transfer } => self.step_child_exit(heap, process, index, transfer),
-            ChildPhase::Awaiting => self.step_child_awaiting(process, index),
+            ChildPhase::Awaiting => self.step_child_awaiting(heap, process, index),
             ChildPhase::Reexecute => self.step_child_reexecute(heap, process, index),
             ChildPhase::Restart => self.step_child_restart(process, index),
             ChildPhase::Settling => self.step_child_settling(process, index),
@@ -583,7 +583,11 @@ impl Interpreter {
             });
             process.frames[index].marker = Marker::None;
         }
-        if let Some(step) = self.frame_checkpoint(heap, process, "childCompleted") {
+        // Unscripted under the parallel executor the pass needs neither the member's name nor its
+        // frame (slice WS-A11.2, as `Checkpoint reach:`'s primitive passes, ADR-018 G.4).
+        if !self.sched.pass_if_unscripted("childCompleted")
+            && let Some(step) = self.frame_checkpoint(heap, process, "childCompleted")
+        {
             return step;
         }
         self.hand_in(heap, process)
@@ -890,8 +894,8 @@ impl Interpreter {
             report,
         });
         let refused = {
-            let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
-            match slots.get_mut(position as usize) {
+            let mut slot = family.slots.lock(position);
+            match slot.as_deref_mut() {
                 Some(slot) if !family.root.is_doomed() => {
                     *slot = Slot::Complete(contribution);
                     None
@@ -984,8 +988,8 @@ impl Interpreter {
                 // this member's to establish.
                 let mut unstarted = false;
                 let taken = {
-                    let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
-                    match slots.get_mut(frontier as usize) {
+                    let mut slot = family.slots.lock(frontier);
+                    match slot.as_deref_mut() {
                         Some(slot @ Slot::Complete(_)) => match std::mem::replace(
                             slot,
                             Slot::Running {
@@ -1050,12 +1054,7 @@ impl Interpreter {
                 if !established {
                     // The owner's to invalidate, to doom or to end the operation with (E.1, E.3,
                     // F.6): back into its slot, the owner woken.
-                    if let Some(slot) = family
-                        .slots
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .get_mut(frontier as usize)
-                    {
+                    if let Some(mut slot) = family.slots.lock(frontier) {
                         *slot = Slot::Complete(contribution);
                     }
                     wake_owner = true;
@@ -1079,10 +1078,8 @@ impl Interpreter {
             let frontier = family.frontier.load(Ordering::Acquire);
             let arrived = family
                 .slots
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(frontier as usize)
-                .is_some_and(|slot| matches!(slot, Slot::Complete(_)));
+                .lock(frontier)
+                .is_some_and(|slot| matches!(*slot, Slot::Complete(_)));
             if !arrived || family.accepting() {
                 return own;
             }
@@ -1163,12 +1160,7 @@ impl Interpreter {
                 sched.wake(pid);
             },
         );
-        if let Some(slot) = family
-            .slots
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_mut(position as usize)
-        {
+        if let Some(mut slot) = family.slots.lock(position) {
             *slot = Slot::Established(MemberOutcome::Succeeded);
         }
         family.frontier.store(position + 1, Ordering::Release);
@@ -1200,7 +1192,7 @@ impl Interpreter {
     /// A member waiting for its turn, stepped after a wake (ADR-020 D.1, E.1, E.3): established —
     /// it settles —, invalid — its record handed back, it re-executes —, its transaction doomed —
     /// it abandons —, or still waiting, a spurious wake: it parks again.
-    fn step_child_awaiting(&mut self, process: &mut Process, index: usize) -> Step {
+    fn step_child_awaiting(&mut self, heap: &Heap, process: &mut Process, index: usize) -> Step {
         let Some((scope, position)) = process.invocation else {
             return Step::Error(VmError::Layout(
                 "a member without its position (ADR-020 B.3)",
@@ -1210,38 +1202,37 @@ impl Interpreter {
             process.frames[index].kind = FrameKind::Native(NativeKind::ChildBoundary { phase });
             Step::Continue
         };
-        let Some(family) = self.world.family(scope) else {
+        let Some(family) = self.operation_family(heap, scope) else {
             return set(process, ChildPhase::Abandoning { detector: false });
         };
         if family.root.is_doomed() {
             return set(process, ChildPhase::Abandoning { detector: false });
         }
-        let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(slot) = slots.get_mut(position as usize) else {
+        let Some(mut slot) = family.slots.lock(position) else {
             return Step::Error(VmError::Layout("a member outside its family"));
         };
-        match slot {
+        match &mut *slot {
             Slot::Established(_) => {
-                drop(slots);
+                drop(slot);
                 set(process, ChildPhase::Settling)
             }
             Slot::Reexecute(_) => {
                 let old = std::mem::replace(
-                    slot,
+                    &mut *slot,
                     Slot::Running {
                         mode: MemberMode::Head,
                     },
                 );
-                drop(slots);
+                drop(slot);
                 drop(old);
                 set(process, ChildPhase::Reexecute)
             }
             Slot::Complete(_) | Slot::Running { .. } => {
-                drop(slots);
+                drop(slot);
                 Step::Parked(WaitReason::Turn(scope))
             }
             Slot::Unstarted => {
-                drop(slots);
+                drop(slot);
                 set(process, ChildPhase::Abandoning { detector: false })
             }
         }
@@ -1611,21 +1602,21 @@ impl Interpreter {
                 {
                     link.mode = MemberMode::Head;
                 }
-                if let Some(slot) = family
-                    .slots
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .get_mut(position as usize)
-                {
+                if let Some(mut slot) = family.slots.lock(position) {
                     *slot = Slot::Running {
                         mode: MemberMode::Head,
                     };
                 }
-                let name = self.process_name(heap, process);
-                let context = self.frame_context(heap, process);
-                let _ =
-                    self.sched
-                        .pass(Pid(process.pid), "childPromoted", name.as_deref(), &context);
+                if !self.sched.pass_if_unscripted("childPromoted") {
+                    let name = self.process_name(heap, process);
+                    let context = self.frame_context(heap, process);
+                    let _ = self.sched.pass(
+                        Pid(process.pid),
+                        "childPromoted",
+                        name.as_deref(),
+                        &context,
+                    );
+                }
                 None
             }
             Validation::Invalid => Some(self.member_conflict(heap, process, RetryWait::None, None)),
@@ -1726,32 +1717,30 @@ impl Interpreter {
         let Some(family) = self.world.family(scope).filter(|f| !f.root.is_doomed()) else {
             return set(process, ChildPhase::Abandoning { detector: false });
         };
-        let head = is_head(
-            &family.slots.lock().unwrap_or_else(PoisonError::into_inner),
-            position,
-        );
-        if head {
+        if is_head(&family, position) {
             return set(process, ChildPhase::Reexecute);
         }
         Step::Parked(WaitReason::Turn(scope))
     }
 
-    /// J.3 (slice WS-F4.2): the frontier has reached `position` of `family`, the operation
-    /// `scope`: when its member runs there as a candidate — its slot `Running { Candidate }`,
-    /// read under the slot lock that its start publishes its mode under —, its turn flag is set
-    /// and it is woken, should it wait for its turn (at a nested admission, an access, or to
-    /// restart); a running one finds the flag at its next quantum's poll. A wake of a running
-    /// member is at worst a spurious wake of its next park, which every wait tolerates. The
-    /// member's pid is the family's pid block's (`TxFamily::member_pid`, slice WS-A11.2: no
-    /// ledger lookup).
+    /// J.3 (slice WS-F4.2): the frontier has reached `position` of `family`: when its member runs
+    /// there as a candidate — its slot `Running { Candidate }`, read under the slot's lock that
+    /// its start publishes its mode under —, its turn flag is set and it is woken, should it wait
+    /// for its turn (at a nested admission, an access, or to restart); a running one finds the
+    /// flag at its next quantum's poll. A wake of a running member is at worst a spurious wake of
+    /// its next park, which every wait tolerates. The member's pid is the family's pid block's
+    /// (`TxFamily::member_pid`, slice WS-A11.2: no ledger lookup). Called after the frontier's
+    /// store, which a starting member reads under the same slot's lock (`start_running`).
     fn signal_turn(&self, family: &TxFamily, position: u32) {
         let candidate = {
-            let slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(slot) = family.slots.lock(position) else {
+                return;
+            };
             let candidate = matches!(
-                slots.get(position as usize),
-                Some(Slot::Running {
+                *slot,
+                Slot::Running {
                     mode: MemberMode::Candidate
-                })
+                }
             );
             if candidate && let Some(flag) = family.turns.get(position as usize) {
                 flag.store(true, Ordering::Release);
@@ -1784,47 +1773,62 @@ impl Interpreter {
     /// started — always under a window of 0 — nothing is passed, and the operation simply
     /// settles, as in M6a.
     fn pass_unstarted(&mut self, scope: ScopeIdx, family: &Arc<TxFamily>, position: u32) -> bool {
-        // Only the window's positions past the frontier can have started — a position is ready
-        // once it lies within the window, and the frontier only grows —, so a window of 0 never
-        // passes, and the slot lock alone answers the common case, a slot that is not unstarted.
-        let started_later = |slots: &[Slot]| {
-            slots
-                .iter()
-                .skip(position as usize + 1)
-                .take(family.window as usize)
-                .any(|slot| !matches!(slot, Slot::Unstarted))
-        };
-        {
-            let slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
-            if !matches!(slots.get(position as usize), Some(Slot::Unstarted))
-                || !started_later(&slots)
-            {
-                return false;
-            }
-        }
-        let settled = self
-            .ledger
-            .with_scope(scope, |r| {
-                r.position_state(position)
-                    .is_some_and(|state| state.is_settled())
-            })
-            .unwrap_or(false);
-        if !settled {
+        if !self.unstarted_passable(scope, family, position) {
             return false;
         }
         {
-            let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
-            let later = started_later(&slots);
-            match slots.get_mut(position as usize) {
-                Some(slot) if later && matches!(slot, Slot::Unstarted) => {
-                    *slot = Slot::Established(MemberOutcome::Cancelled);
-                }
-                _ => return false,
+            let Some(mut slot) = family.slots.lock(position) else {
+                return false;
+            };
+            if !matches!(*slot, Slot::Unstarted) {
+                return false;
             }
+            *slot = Slot::Established(MemberOutcome::Cancelled);
         }
         family.frontier.store(position + 1, Ordering::Release);
         self.signal_turn(family, position + 1);
         true
+    }
+
+    /// Whether `pass_unstarted` would pass the frontier's `position` of `family`, the operation
+    /// `scope`: its slot unstarted, a later member started and the position settled. Only the
+    /// window's positions past the frontier can have started — a position is ready once it lies
+    /// within the window, and the frontier only grows —, so a window of 0 never passes, and the
+    /// position's slot alone answers the common case, a slot that is not unstarted. The slots are
+    /// read one at a time under their stripes' locks (leaf locks; slice WS-A11.2): a later
+    /// member, once started, stays so until an abandonment empties its slot.
+    fn unstarted_passable(&self, scope: ScopeIdx, family: &TxFamily, position: u32) -> bool {
+        let unstarted = family
+            .slots
+            .lock(position)
+            .is_some_and(|slot| matches!(*slot, Slot::Unstarted));
+        if !unstarted || !started_later(family, position) {
+            return false;
+        }
+        self.ledger
+            .with_scope(scope, |r| {
+                r.position_state(position)
+                    .is_some_and(|state| state.is_settled())
+            })
+            .unwrap_or(false)
+    }
+
+    /// A claimed position of the transactional operation `scope` settled without starting
+    /// (`settle_unstarted`; Companion §4.5): when it is the frontier and a later member started,
+    /// its owner is woken to pass it (`pass_unstarted`) — a settlement that does not settle the
+    /// whole operation wakes nobody else, and the later member waits for its turn (slice
+    /// WS-A11.2; a hand-in that came before the settlement had woken the owner too early). Under
+    /// the reference executor's one driver, which materialises its claimed positions in order, no
+    /// later member has started then.
+    pub(crate) fn unstarted_settled(&self, scope: ScopeIdx, position: u32) {
+        let Some(family) = self.world.family(scope) else {
+            return;
+        };
+        if family.frontier.load(Ordering::Acquire) == position && started_later(&family, position) {
+            let sched = Arc::clone(&self.sched);
+            self.ledger
+                .wake_scope_waiters(scope, |waiters| sched.wake_all(waiters));
+        }
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1888,24 +1892,7 @@ impl Interpreter {
                         family.leave_acceptor();
                         continue;
                     }
-                    let taken = {
-                        let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
-                        match slots.get_mut(frontier as usize) {
-                            Some(slot) if matches!(slot, Slot::Complete(_)) => {
-                                match std::mem::replace(
-                                    slot,
-                                    Slot::Running {
-                                        mode: MemberMode::Head,
-                                    },
-                                ) {
-                                    Slot::Complete(contribution) => Some(contribution),
-                                    _ => None,
-                                }
-                            }
-                            _ => None,
-                        }
-                    };
-                    if let Some(contribution) = taken {
+                    if let Some(contribution) = take_frontier_contribution(&family, frontier) {
                         let held = self.accept_contribution(
                             heap,
                             process,
@@ -1945,16 +1932,18 @@ impl Interpreter {
             }
             // Registered first, then a last look: a contribution at the frontier while nobody
             // holds the role is the owner's to establish now; one a member's role sees is that
-            // member's, which wakes the owner should it leave anything to it (slice WS-A11.2).
+            // member's, which wakes the owner should it leave anything to it (slice WS-A11.2). A
+            // frontier settled without running behind which a later member started is the
+            // owner's to pass: its settlement wakes only a registered owner
+            // (`unstarted_settled`).
             let frontier = family.frontier.load(Ordering::Acquire);
             let ready = family.root.is_doomed()
                 || (!family.accepting()
                     && family
                         .slots
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .get(frontier as usize)
-                        .is_some_and(|slot| matches!(slot, Slot::Complete(_))));
+                        .lock(frontier)
+                        .is_some_and(|slot| matches!(*slot, Slot::Complete(_))))
+                || self.unstarted_passable(scope, &family, frontier);
             if !ready {
                 return Step::Parked(WaitReason::Scope(scope));
             }
@@ -2023,12 +2012,7 @@ impl Interpreter {
             }
             Validation::Doomed => {
                 // The contribution goes back into its slot, where the abandonment discards it.
-                if let Some(slot) = family
-                    .slots
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .get_mut(position as usize)
-                {
+                if let Some(mut slot) = family.slots.lock(position) {
                     *slot = Slot::Complete(contribution);
                 }
                 if family.root.doom(None) {
@@ -2160,12 +2144,7 @@ impl Interpreter {
             .establish_position(scope, position, established, epoch, |pid| {
                 sched.wake(pid);
             });
-        if let Some(slot) = family
-            .slots
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_mut(position as usize)
-        {
+        if let Some(mut slot) = family.slots.lock(position) {
             *slot = Slot::Established(match established {
                 Establishment::Succeeded => MemberOutcome::Succeeded,
                 Establishment::Failed(_) => MemberOutcome::Failed,
@@ -2208,12 +2187,7 @@ impl Interpreter {
         // F.2: an invalid candidate's report label goes with its contribution.
         discard_report(heap, report);
         drain(&mut record);
-        if let Some(slot) = family
-            .slots
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_mut(position as usize)
-        {
+        if let Some(mut slot) = family.slots.lock(position) {
             *slot = Slot::Reexecute(record);
         }
         // ADR-020 N.1 (slice WS-E7.1): the diagnostics' count of invalidations.
@@ -2257,12 +2231,7 @@ impl Interpreter {
             .establish_position(scope, position, Establishment::Cancelled, epoch, |pid| {
                 sched.wake(pid);
             });
-        if let Some(slot) = family
-            .slots
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_mut(position as usize)
-        {
+        if let Some(mut slot) = family.slots.lock(position) {
             *slot = Slot::Established(MemberOutcome::Cancelled);
         }
         family.frontier.store(position + 1, Ordering::Release);
@@ -2536,30 +2505,32 @@ impl Interpreter {
     /// zero and for an abandonment). Allocation-free but for the fatal hand-in's box.
     pub(crate) fn settle_family_member(
         &mut self,
+        heap: &Heap,
         process: &mut Process,
         scope: ScopeIdx,
         position: u32,
     ) -> Option<WaitReason> {
-        if let Some(family) = self.world.family(scope) {
-            let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
-            // Asked under the slot lock, as at a hand-in (`hand_in_outcome`): an abandonment dooms
-            // first and empties the slots after, so it finds the stand-in handed in below.
+        if let Some(family) = self.operation_family(heap, scope) {
+            let mut guard = family.slots.lock(position);
+            // Asked under the slot's lock, as at a hand-in (`hand_in_outcome`): an abandonment
+            // dooms first and empties the slots after, each under its own lock, so it finds the
+            // stand-in handed in below.
             let doomed = family.root.is_doomed();
             if doomed {
                 // E.3: a record handed back for a re-execution that never ran holds the family's
                 // `Arc` through its link; the slot gives it up, or the family would leak.
-                let dropped = slots.get_mut(position as usize).and_then(|slot| {
+                let dropped = guard.as_deref_mut().and_then(|slot| {
                     matches!(slot, Slot::Reexecute(_))
                         .then(|| std::mem::replace(slot, Slot::Unstarted))
                 });
-                drop(slots);
+                drop(guard);
                 drop(dropped);
-            } else if slots
-                .get(position as usize)
+            } else if guard
+                .as_deref()
                 .is_some_and(|slot| matches!(slot, Slot::Complete(_)))
             {
                 return Some(WaitReason::Turn(scope));
-            } else if let Some(slot) = slots.get_mut(position as usize)
+            } else if let Some(slot) = guard.as_deref_mut()
                 && matches!(slot, Slot::Running { .. } | Slot::Reexecute(_))
             {
                 let checkpoint = EntryCheckpoint {
@@ -2592,7 +2563,7 @@ impl Interpreter {
                     ),
                     report: None,
                 }));
-                drop(slots);
+                drop(guard);
                 let sched = Arc::clone(&self.sched);
                 self.ledger
                     .complete_position(scope, position, |waiters| sched.wake_all(waiters));
@@ -2622,34 +2593,71 @@ impl Interpreter {
     }
 }
 
-/// Whether a member at `position` of a family whose slots are `slots` runs as the head (ADR-020
-/// C.3, J.2): every position before it is established — the frontier has reached it, the
-/// establishment being in logical order, so its predecessor's slot alone tells.
-fn is_head(slots: &[Slot], position: u32) -> bool {
-    position == 0 || matches!(slots.get(position as usize - 1), Some(Slot::Established(_)))
+/// Whether a member at `position` of `family` runs as the head (ADR-020 C.3, J.2): every position
+/// before it is established — the frontier has reached it, the establishment being in logical
+/// order. The frontier is stored after the predecessor's slot is set established and before its
+/// turn is signalled (`signal_turn`), so it tells what the predecessor's slot told under the one
+/// slot lock before slice WS-A11.2.
+fn is_head(family: &TxFamily, position: u32) -> bool {
+    family.frontier.load(Ordering::Acquire) >= position
 }
 
 /// A member starting — at its materialisation or a re-execution — at `position` of `family`
 /// (ADR-020 B.3, C.3, J.2–J.3; slice WS-F4.2): its mode, the head when every predecessor is
-/// established and a candidate otherwise, decided under the slot lock and published there as
-/// `Slot::Running { mode }`, where the owner looks for a running candidate after each
-/// establishment (`signal_turn`), so a candidate's turn is never missed; a stale turn flag of
-/// an earlier execution is cleared. The mode is fixed from here to the member's promotion (D.5:
-/// "prior recording", one interpretation for the whole execution).
+/// established and a candidate otherwise, decided under its slot's lock and published there as
+/// `Slot::Running { mode }`, where an establishment looks for a running candidate after it moves
+/// the frontier (`signal_turn`), so a candidate's turn is never missed — the frontier read here
+/// under the slot's lock is either the one before that establishment (and its signal finds the
+/// candidate) or the one after (the head) —; a stale turn flag of an earlier execution is
+/// cleared. The mode is fixed from here to the member's promotion (D.5: "prior recording", one
+/// interpretation for the whole execution).
 fn start_running(family: &TxFamily, position: u32) -> MemberMode {
-    let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
-    let mode = if is_head(&slots, position) {
+    let mut guard = family.slots.lock(position);
+    let mode = if is_head(family, position) {
         MemberMode::Head
     } else {
         MemberMode::Candidate
     };
-    if let Some(slot) = slots.get_mut(position as usize) {
+    if let Some(slot) = guard.as_deref_mut() {
         *slot = Slot::Running { mode };
     }
     if let Some(flag) = family.turns.get(position as usize) {
         flag.store(false, Ordering::Release);
     }
+    drop(guard);
     mode
+}
+
+/// Whether a member of `family` past `position` has started (`unstarted_passable`): the slots of
+/// the window's positions past it, each read under its stripe's lock.
+fn started_later(family: &TxFamily, position: u32) -> bool {
+    let last = position
+        .saturating_add(family.window)
+        .min(family.positions.saturating_sub(1));
+    (position.saturating_add(1)..=last).any(|later| {
+        family
+            .slots
+            .lock(later)
+            .is_some_and(|slot| !matches!(*slot, Slot::Unstarted))
+    })
+}
+
+/// Takes the contribution handed in at the frontier `position` of `family` for the acceptor's
+/// establishment (ADR-020 D.1), its slot `Running { Head }` meanwhile; `None` when none is there.
+fn take_frontier_contribution(family: &TxFamily, position: u32) -> Option<Box<Contribution>> {
+    let mut slot = family.slots.lock(position)?;
+    if !matches!(*slot, Slot::Complete(_)) {
+        return None;
+    }
+    match std::mem::replace(
+        &mut *slot,
+        Slot::Running {
+            mode: MemberMode::Head,
+        },
+    ) {
+        Slot::Complete(contribution) => Some(contribution),
+        _ => None,
+    }
 }
 
 /// Discards a member's report label (ADR-020 F.2; slice WS-X2.1), if it has one: the chunks its
@@ -2671,12 +2679,11 @@ fn discard_report(heap: &mut Heap, report: Option<mt_core::AttemptId>) {
 /// the family. Nothing for any other slot.
 fn take_complete(family: &TxFamily, position: u32) -> Option<Box<Contribution>> {
     let taken = {
-        let mut slots = family.slots.lock().unwrap_or_else(PoisonError::into_inner);
-        let slot = slots.get_mut(position as usize)?;
-        if !matches!(slot, Slot::Complete(_) | Slot::Reexecute(_)) {
+        let mut slot = family.slots.lock(position)?;
+        if !matches!(*slot, Slot::Complete(_) | Slot::Reexecute(_)) {
             return None;
         }
-        std::mem::replace(slot, Slot::Unstarted)
+        std::mem::replace(&mut *slot, Slot::Unstarted)
     };
     match taken {
         Slot::Complete(contribution) => Some(contribution),
@@ -2889,7 +2896,7 @@ mod tests {
             let mut handed = [false; 3];
             for position in order {
                 let handed_in = contribution(&heap, &family, scope, position, cell);
-                family.slots.lock().unwrap()[position as usize] = Slot::Complete(handed_in);
+                *family.slots.lock(position).unwrap() = Slot::Complete(handed_in);
                 interp.ledger.complete_position(scope, position, |_| {});
                 handed[position as usize] = true;
                 let step = interp.run_acceptor(&mut heap, &mut parent, 0, scope, false);
@@ -2900,14 +2907,13 @@ mod tests {
                     prefix,
                     "{order:?} after {position}"
                 );
-                let slots = family.slots.lock().unwrap();
-                for (p, slot) in slots.iter().enumerate() {
+                family.slots.for_each(|p, slot| {
                     assert_eq!(
                         matches!(slot, Slot::Established(MemberOutcome::Succeeded)),
-                        (p as u32) < prefix,
+                        p < prefix,
                         "{order:?}: position {p}"
                     );
-                }
+                });
             }
             let delta = family.delta.lock().unwrap();
             assert_eq!(delta.redo.len(), 1);
@@ -2945,7 +2951,9 @@ mod tests {
         assert!(!flag(0), "a head has no turn to wait for");
         interp.signal_turn(&family, 1);
         assert!(flag(1), "the frontier's running candidate");
-        family.slots.lock().unwrap()[0] = Slot::Established(MemberOutcome::Succeeded);
+        // Position 0 established as an establishment leaves it: its slot, then the frontier.
+        *family.slots.lock(0).unwrap() = Slot::Established(MemberOutcome::Succeeded);
+        family.frontier.store(1, Ordering::Release);
         assert_eq!(
             start_running(&family, 1),
             MemberMode::Head,
@@ -2954,9 +2962,8 @@ mod tests {
         assert!(!flag(1), "the stale flag cleared");
         // Position 1 settles cancelled without running (the word set before it was claimed),
         // while position 2 runs ahead.
-        family.frontier.store(1, Ordering::Release);
-        family.slots.lock().unwrap()[1] = Slot::Unstarted;
-        family.slots.lock().unwrap()[2] = Slot::Unstarted;
+        *family.slots.lock(1).unwrap() = Slot::Unstarted;
+        *family.slots.lock(2).unwrap() = Slot::Unstarted;
         interp
             .ledger
             .cancel_scope(scope, CancelSource::Fatal, |_| {}, |_| {});
@@ -2968,7 +2975,7 @@ mod tests {
         assert!(interp.pass_unstarted(scope, &family, 1));
         assert_eq!(family.frontier.load(Ordering::Acquire), 2);
         assert!(matches!(
-            family.slots.lock().unwrap()[1],
+            *family.slots.lock(1).unwrap(),
             Slot::Established(MemberOutcome::Cancelled)
         ));
         assert!(flag(2), "the next running candidate told of its turn");
@@ -3003,10 +3010,10 @@ mod tests {
             ..
         } = *contribution(&heap, &family, scope, 0, cell);
         drain(&mut handed_back);
-        family.slots.lock().unwrap()[0] = Slot::Reexecute(handed_back);
+        *family.slots.lock(0).unwrap() = Slot::Reexecute(handed_back);
         for position in [1, 2] {
             let handed_in = contribution(&heap, &family, scope, position, cell);
-            family.slots.lock().unwrap()[position as usize] = Slot::Complete(handed_in);
+            *family.slots.lock(position).unwrap() = Slot::Complete(handed_in);
         }
         assert_eq!(Arc::strong_count(&family), holders + 3);
         // The owner waits for position 0's member, parked as its join is when a doom comes (its
@@ -3024,14 +3031,11 @@ mod tests {
             interp.run_acceptor(&mut heap, &mut parent, 0, scope, false)
         };
         assert_eq!(step, Step::Parked(WaitReason::Scope(scope)));
-        assert!(
-            family
-                .slots
-                .lock()
-                .unwrap()
-                .iter()
-                .all(|slot| matches!(slot, Slot::Unstarted))
-        );
+        let mut unstarted = true;
+        family
+            .slots
+            .for_each(|_, slot| unstarted &= matches!(slot, Slot::Unstarted));
+        assert!(unstarted);
         assert_eq!(
             Arc::strong_count(&family),
             holders,

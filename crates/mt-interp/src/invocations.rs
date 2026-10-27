@@ -64,6 +64,10 @@ pub(crate) struct CachedOperation {
     /// read (F.4). Storage allocated before cannot become fresh storage later, so only then does
     /// judging a result ask the tables which lease holds it.
     pub(crate) results_fresh: bool,
+    /// A transactional operation's family (ADR-020 C.2), taken from the world's family map at the
+    /// first need ([`Interpreter::operation_family`]; slice WS-A11.2), so that a member's start,
+    /// wake and settlement do not each take the map's mutex.
+    pub(crate) family: Option<std::sync::Arc<mt_process::family::TxFamily>>,
 }
 
 /// A worker's operation cache, entry selectors and spare native processes (see the module
@@ -148,8 +152,30 @@ impl Interpreter {
             view,
             takes_authority,
             results_fresh,
+            family: None,
         });
         Some(&self.operations.entries[at])
+    }
+
+    /// The family of the transactional operation `scope` (ADR-020 C.2) through this worker's
+    /// operation cache (slice WS-A11.2): the world's family map is asked once per worker and
+    /// operation — its mutex was taken at every member's start, wake and settlement. Call only
+    /// while the operation provably lives (as [`operation`](Self::operation)): the world removes a
+    /// family once every member has settled, and a cached one goes with the cache at the next
+    /// collection. `None` for an operation without a family.
+    pub(crate) fn operation_family(
+        &mut self,
+        heap: &Heap,
+        scope: ScopeIdx,
+    ) -> Option<std::sync::Arc<mt_process::family::TxFamily>> {
+        self.operation(heap, scope)?;
+        let at = self.operations.position(scope)?;
+        if let Some(family) = &self.operations.entries[at].family {
+            return Some(std::sync::Arc::clone(family));
+        }
+        let family = self.world.family(scope)?;
+        self.operations.entries[at].family = Some(std::sync::Arc::clone(&family));
+        Some(family)
     }
 
     /// The pool of the operation `scope` — the owner's, which every invocation inherits (§6.2);

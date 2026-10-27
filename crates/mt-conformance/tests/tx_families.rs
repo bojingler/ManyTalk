@@ -811,7 +811,6 @@ impl Group {
     fn enabled(&self, a: usize) -> bool {
         let family = self.family.as_ref().expect("a family");
         let doomed = self.root.is_doomed();
-        let slots = family.slots.lock().unwrap();
         if a == POSITIONS {
             return if doomed {
                 self.members.iter().all(|m| {
@@ -821,7 +820,11 @@ impl Group {
                     )
                 })
             } else {
-                self.frontier == POSITIONS || matches!(slots[self.frontier], Slot::Complete(_))
+                self.frontier == POSITIONS
+                    || family
+                        .slots
+                        .lock(self.frontier as u32)
+                        .is_some_and(|slot| matches!(*slot, Slot::Complete(_)))
             };
         }
         match self.members[a].stage {
@@ -829,7 +832,10 @@ impl Group {
             Stage::Running(_) => true,
             Stage::Parked(_) => doomed || family.turns[a].load(Ordering::SeqCst),
             Stage::Waiting => {
-                doomed || matches!(slots[a], Slot::Established(_) | Slot::Reexecute(_))
+                doomed
+                    || family.slots.lock(a as u32).is_some_and(|slot| {
+                        matches!(*slot, Slot::Established(_) | Slot::Reexecute(_))
+                    })
             }
             Stage::Done | Stage::Abandoned => false,
         }
@@ -924,12 +930,7 @@ impl Group {
     /// fresh id, the same age —, the family dropped with every contribution in its slots.
     fn restart(&mut self, c: &mut Ctx<'_>) {
         if let Some(family) = self.family.take() {
-            family
-                .slots
-                .lock()
-                .unwrap()
-                .iter_mut()
-                .for_each(|slot| *slot = Slot::Unstarted);
+            family.slots.for_each(|_, slot| *slot = Slot::Unstarted);
         }
         self.parent.operation = None;
         self.parent.root = None;
@@ -985,7 +986,7 @@ impl Group {
         // contribution: D.2's items 1 to 3, item 2 a candidate's datums.
         let i = self.frontier;
         let contribution =
-            match std::mem::replace(&mut family.slots.lock().unwrap()[i], Slot::Unstarted) {
+            match std::mem::replace(&mut *family.slots.lock(i as u32).unwrap(), Slot::Unstarted) {
                 Slot::Complete(contribution) => contribution,
                 other => unreachable!("position {i}: {other:?}"),
             };
@@ -1023,7 +1024,7 @@ impl Group {
                     .unwrap()
                     .establish(c.heap, Some(&record.redo), &record.reads)
                     .expect("R_est's growth");
-                family.slots.lock().unwrap()[i] = Slot::Established(MemberOutcome::Succeeded);
+                *family.slots.lock(i as u32).unwrap() = Slot::Established(MemberOutcome::Succeeded);
                 self.frontier += 1;
                 c.tally.establishments += 1;
                 if candidate {
@@ -1046,7 +1047,7 @@ impl Group {
                 if candidate {
                     c.tally.candidate_invalidations += 1;
                 }
-                family.slots.lock().unwrap()[i] = Slot::Reexecute(contribution.record);
+                *family.slots.lock(i as u32).unwrap() = Slot::Reexecute(contribution.record);
                 c.tally.invalidations += 1;
             }
             Validation::Doomed => self.root.doomed.store(true, Ordering::SeqCst),
@@ -1097,7 +1098,7 @@ impl Group {
                 return;
             }
         }
-        family.slots.lock().unwrap()[i] = Slot::Running {
+        *family.slots.lock(i as u32).unwrap() = Slot::Running {
             mode: MemberMode::Head,
         };
     }
@@ -1128,7 +1129,7 @@ impl Group {
             Stage::Unstarted => {
                 // The model's `Start`: the head when every predecessor is established (C.3).
                 m.start(c.world, &self.parent, &family, mode);
-                family.slots.lock().unwrap()[i] = Slot::Running { mode };
+                *family.slots.lock(i as u32).unwrap() = Slot::Running { mode };
                 match mode {
                     MemberMode::Head => c.tally.heads += 1,
                     MemberMode::Candidate => c.tally.candidates += 1,
@@ -1150,13 +1151,14 @@ impl Group {
                     Ok(Flow::Next) if pc + 1 == ops.len() => {
                         // The model's `Complete` (D.1): the record handed into the slot.
                         let record = m.record.take().expect("a running member's record");
-                        family.slots.lock().unwrap()[i] = Slot::Complete(Box::new(Contribution {
-                            record: Box::new(record),
-                            outcome: MemberOutcome::Succeeded,
-                            payload: Oop::NULL,
-                            minimal: None,
-                            report: None,
-                        }));
+                        *family.slots.lock(i as u32).unwrap() =
+                            Slot::Complete(Box::new(Contribution {
+                                record: Box::new(record),
+                                outcome: MemberOutcome::Succeeded,
+                                payload: Oop::NULL,
+                                minimal: None,
+                                report: None,
+                            }));
                         m.stage = Stage::Waiting;
                     }
                     Ok(Flow::Next) => m.stage = Stage::Running(pc + 1),
@@ -1165,7 +1167,7 @@ impl Group {
                         // member re-executes itself (E.1–E.2).
                         c.tally.reexecutions += 1;
                         m.start(c.world, &self.parent, &family, mode);
-                        family.slots.lock().unwrap()[i] = Slot::Running { mode };
+                        *family.slots.lock(i as u32).unwrap() = Slot::Running { mode };
                     }
                     Err(ModeFault::Conflict(Conflict::Doomed)) => {
                         // The model's `Revalidate` failing on R_P or R_est: the doom (E.3).
@@ -1177,17 +1179,17 @@ impl Group {
                 }
             }
             Stage::Waiting => {
-                let mut slots = family.slots.lock().unwrap();
-                match std::mem::replace(&mut slots[i], Slot::Unstarted) {
+                let mut slot = family.slots.lock(i as u32).unwrap();
+                match std::mem::replace(&mut *slot, Slot::Unstarted) {
                     Slot::Established(outcome) => {
-                        slots[i] = Slot::Established(outcome);
+                        *slot = Slot::Established(outcome);
                         m.stage = Stage::Done;
                     }
                     Slot::Reexecute(record) => {
                         // Invalid at its turn (E.1): a fresh record and label, as the head.
                         drop(record);
                         m.start(c.world, &self.parent, &family, MemberMode::Head);
-                        slots[i] = Slot::Running {
+                        *slot = Slot::Running {
                             mode: MemberMode::Head,
                         };
                     }
