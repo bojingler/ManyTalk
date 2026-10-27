@@ -123,9 +123,10 @@
 //!   the role for each pass of its join step (`run_acceptor`) and sleeps in its join otherwise.
 //!   Under the reference executor and under a script the owner establishes everything, as M6
 //!   built it.
-//! - **A member's wait** (`await_establishment`): one whose hand-in found the role taken watches
-//!   the frontier for at most `AWAIT_SPIN` while it is at most `AWAIT_DISTANCE` establishments
-//!   away and settles unwoken once established; one that parks marks its slot parked
+//! - **A member's wait** (`await_establishment`): one whose hand-in found the role taken — its
+//!   contribution one a member may establish, its pool larger than one worker — watches the
+//!   frontier for at most `AWAIT_SPIN` while it is at most `AWAIT_DISTANCE` establishments away
+//!   and settles unwoken once established; one that parks marks its slot parked
 //!   (`TxFamily::parked`) under the slot's lock, and an establishment by a member wakes only a
 //!   parked member.
 //! - **The slots** are striped (`mt_process::family::Slots`); a member's mode is decided from the
@@ -1305,9 +1306,9 @@ impl Interpreter {
     /// — a few establishments away, [`AWAIT_DISTANCE`] —, for at most [`AWAIT_SPIN`], it watches
     /// the frontier pass its position (established: it settles at once, and nobody wakes it, the
     /// slot holding no parked mark), a doom, and the role left with a contribution at the
-    /// frontier, which it takes up (`accept_as_member`) — then it waits no more: its own
-    /// establishment, if that did not make it, waits for a member still running or for the owner.
-    /// Answers whether its position was established meanwhile. A park costs the member its park,
+    /// frontier, which it takes up (`accept_as_member`), waiting on when that did not establish its
+    /// own position. Answers whether its position was established meanwhile. A park costs the
+    /// member its park,
     /// its wake by the establishment — on the one-at-a-time path of the establishments — and a
     /// step to settle; under a window that keeps the workers busy the wait is short. Only a
     /// contribution a member may establish waits so, and only on a pool of more than one worker
@@ -1336,8 +1337,9 @@ impl Interpreter {
                     .slots
                     .lock(frontier)
                     .is_some_and(|slot| matches!(*slot, Slot::Complete(_)))
+                && self.accept_as_member(heap, scope, family, position)
             {
-                return self.accept_as_member(heap, scope, family, position);
+                return true;
             }
             for _ in 0..64 {
                 std::hint::spin_loop();
