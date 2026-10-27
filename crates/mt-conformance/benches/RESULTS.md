@@ -1,4 +1,4 @@
-# ADR-019 D.8–D.9, ADR-020 Q, ADR-021 E: the commit clock and §34.4's measurements (WS-T2.3, WS-F4.3, WS-P1.1)
+# ADR-019 D.8–D.9, ADR-020 Q, ADR-021 E: the commit clock and §34.4's measurements (WS-T2.3, WS-F4.3, WS-P1.1, WS-P1.2)
 
 The benches beside this file measure what ADR-019 D.8 and D.9, ADR-020 Q and ADR-021 E ask, over
 the real runtime: the `tm` and `shared` modules of `mt-authority` on the real heap, the interpreter
@@ -6,16 +6,18 @@ on the kernel image, the release `manytalk` binary. They are std only, `harness 
 run by `cargo test` or `scripts/check.sh`, which only check that they compile. ADR-020 Q's
 measurements, closed child transactions, are the section "ADR-020 Q" below; the first pass of M7's
 §34.4 baseline over every category of ADR-021 E.1 — the four benches rerun on the M7.0 base and the
-two M7 adds — is the section "The §34.4 baseline, pass 1" after it.
+two M7 adds — is the section "The §34.4 baseline, pass 1" after it, and the experiments of E.4
+(a)–(c), (f), (g) and F.4 with their rules decided, and the release profile, are the section "E.4's
+experiments and the release profile" after that (slice WS-P1.2).
 
 | bench | measures | record |
 |---|---|---|
 | `commit_clock` | 8-read/4-write commits with and without the tick: commits per second, aborts and read-version extensions per commit, the wasted work of aborted attempts, D.8's rule | ADR-019 D.8; D.9 "conflict recovery" (wasted work), "the stripes and the commit clock" |
 | `tm_costs` | ordinary and transactional accesses per kind of location, commits by location, extensions by read-set size, reads at 1, 4 and 16 threads, the false-sharing probe | ADR-019 D.9 "conflict detection", "the stripes", the probe on the real layout |
-| `tx_costs` | an empty transaction, undo-logged writes, shared accesses inside and outside attempts, an exported failure by size and the reserved failure, an internal retry by logged entry and discarded byte, the `Plain` loop against e4b4bfb | ADR-019 D.9 "rollback coverage", "conflict detection", "conflict recovery", "failure publication", C.1 |
+| `tx_costs` | an empty transaction, undo-logged writes, shared accesses inside and outside attempts, an exported failure by size and the reserved failure, an internal retry by logged entry and discarded byte, the `Plain` loop against e4b4bfb; since WS-P1.2 every image-level section on several builds (`--build`) and G.5's program on each (`g5`) | ADR-019 D.9 "rollback coverage", "conflict detection", "conflict recovery", "failure publication", C.1; ADR-021 E.4 (a)'s flag, (c)'s builds |
 | `family_costs` | `atomicNested:` layers and their logged writes and discards, a member's overhead, a member's read path, re-executions and a doom, an establishment by contribution size, R_est's deduplication, the fold, a family extension, the witness, candidates parked at a preceding grant, relabels, discards and a member's first chunk, and G.5's program inside a transaction on 1 to 15 workers under windows 0 and 16 | ADR-020 Q.1, Q.2 |
-| `sched_costs` | ADR-011's futures demo, request, task, future and fork round trips, what the creator pays to establish a child's context, a result's and a failure's publication, and the tags G.5's program, the futures demo and the stage-6 soak's selection issue (the tag budget's horizon) | ADR-021 E.1 "explicit scheduling overhead", "context establishment", "result and failure publication"; E.4 (h) |
-| `gc_costs` | the collector's pause over live heaps of 10 MB to 1 GB at 1, 4 and 15 workers, against the root set at a burst's peak and after its release, collections against the allocation rate, the pauses' share of G.5's run | ADR-021 E.1 "garbage collection" (§29.1, D31) |
+| `sched_costs` | ADR-011's futures demo, request, task, future and fork round trips, what the creator pays to establish a child's context, a result's and a failure's publication, and the tags G.5's program, the futures demo and the stage-6 soak's selection issue (the tag budget's horizon); since WS-P1.2 a long string's `at:` and `size`, G.5's program with allocating callbacks, and class-side data through each form | ADR-021 E.1 "explicit scheduling overhead", "context establishment", "result and failure publication"; E.4 (h), (b), (f); F.4 |
+| `gc_costs` | the collector's pause over live heaps of 10 MB to 1 GB at 1, 4 and 15 workers, against the root set at a burst's peak and after its release, collections against the allocation rate, the pauses' share of G.5's run; since WS-P1.2 the first collection after a burst of G.5's members and the pauses' share of the soak's selection | ADR-021 E.1 "garbage collection" (§29.1, D31); E.4 (g) |
 
 **The outcome.** D.8's rule keeps the tick: without it disjoint commits at 15 workers run 2.1 times
 as fast, which the rule's first condition asks, but aborts plus read-version extensions per commit
