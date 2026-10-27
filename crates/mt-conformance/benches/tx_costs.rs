@@ -38,7 +38,9 @@
 //! run on instead of this build alone — `rollback`, `detection` and `failures` run each twin pair
 //! on every build in turn, round by round, and `plain` alternates the builds run by run (the base
 //! of `--base-manytalk`, when given, among them); every row is reported per build, and `plain`
-//! against the first build.
+//! against the first build. `g5` (with `--build` or alone) runs ADR-018 G.5's program outside a
+//! transaction on 1 and 15 workers on every build, alternating — what the flag's rule calls
+//! G.5's bodies.
 //!
 //! Run: `cargo build --release -p manytalk && cargo bench -p mt-conformance --bench tx_costs`
 //! (`-- --quick` is the smoke run; `--runs N`; the options above).
@@ -126,6 +128,34 @@ impl Cli {
     /// The binary at `manytalk` over the image at `image`, both as given (`--build`).
     fn at(manytalk: PathBuf, image: PathBuf) -> Cli {
         Cli { manytalk, image }
+    }
+
+    /// Runs `doit` with the `run` options `flags` and answers every integer of the last line it
+    /// printed (an Array of milliseconds).
+    fn run_values(&self, flags: &[&str], doit: &str) -> Vec<f64> {
+        let out = Command::new(&self.manytalk)
+            .arg("run")
+            .arg("--image")
+            .arg(&self.image)
+            .args(flags)
+            .arg("--eval")
+            .arg(doit)
+            .output()
+            .expect("manytalk runs");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let values: Vec<f64> = text
+            .lines()
+            .last()
+            .unwrap_or("")
+            .split(|c: char| !c.is_ascii_digit() && c != '-')
+            .filter_map(|w| w.parse::<f64>().ok())
+            .collect();
+        assert!(
+            out.status.success() && values.len() >= 2,
+            "{doit}\nanswered: {text}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        values
     }
 
     /// Runs `doit` and answers the first integer it printed: its own milliseconds.
@@ -655,4 +685,65 @@ fn main() {
     {
         plain(builds, &args);
     }
+    if let Some(builds) = &builds
+        && args.wants("g5")
+    {
+        g5(builds, &args);
+    }
+}
+
+/// ADR-018 G.5's program outside a transaction (10 µs bodies, K = 100 000), its inline loop and
+/// its operation timed; answers `{ inline. elapsed }`.
+const G5: &str = "| k l t0 inline t1 results elapsed var total | k := 100000. l := 50. \
+     t0 := SystemClock monotonicMillis. total := 0. \
+     1 to: k do: [ :j | | var acc | acc := 0. 1 to: l do: [ :i | acc := acc + (i * 2) ]. total := total + acc ]. \
+     inline := SystemClock monotonicMillis - t0. t1 := SystemClock monotonicMillis. \
+     results := (1 to: k) parallelCollect: [ :j | | var acc | acc := 0. 1 to: l do: [ :i | acc := acc + (i * 2) ]. acc ]. \
+     elapsed := SystemClock monotonicMillis - t1. \
+     total = (results inject: 0 into: [ :a :b | a + b ]) ifFalse: [ Error signal: 'G.5 check' ]. \
+     { inline. elapsed }";
+
+/// G.5's bodies on the builds (slice WS-P1.2; ADR-021 E.4 a's third measure of the flag): the
+/// program on 1 and 15 workers, the builds alternating run by run.
+fn g5(builds: &[Build], args: &Args) {
+    let s = Section::start(
+        "G.5's bodies (ADR-018 G.5's program outside a transaction, 10 µs bodies) on every build, through `manytalk run`",
+    );
+    println!(
+        "| workers | build | inline, ms | elapsed, ms | speed-up | µs per invocation, (elapsed − inline) / K on one worker |"
+    );
+    println!("|---:|---|---:|---:|---:|---:|");
+    for workers in ["1", "15"] {
+        for b in builds {
+            let _ = b.cli.run_values(&["--workers", workers], G5);
+        }
+        let mut samples: Vec<(Vec<f64>, Vec<f64>)> = vec![(Vec::new(), Vec::new()); builds.len()];
+        for _ in 0..args.runs {
+            for (b, (inline, elapsed)) in builds.iter().zip(samples.iter_mut()) {
+                let v = b.cli.run_values(&["--workers", workers], G5);
+                inline.push(v[0]);
+                elapsed.push(v[1]);
+            }
+        }
+        for (b, (inline, elapsed)) in builds.iter().zip(samples.iter_mut()) {
+            let (i, e) = (median(inline), median(elapsed));
+            println!(
+                "| {workers} | {} | {} | {} | {}× | {} |",
+                b.name,
+                f1(i),
+                f1(e),
+                f2(i / e),
+                if workers == "1" {
+                    f2((e - i) * 1e3 / 100_000.0)
+                } else {
+                    "-".into()
+                }
+            );
+        }
+    }
+    println!(
+        "\nMedians of {}, the builds alternating run by run; K = 100 000 bodies of L = 50 iterations, compute-only callbacks (ADR-018 G.5 verbatim).",
+        args.runs
+    );
+    s.end();
 }
