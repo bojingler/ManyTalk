@@ -1624,7 +1624,73 @@ cached (writes under a lease, range-checked storage), together under 0.4 % of th
 busiest workload. G.5's callbacks make no protected access of their own (their bodies touch
 temporaries only): its hundred thousand probes are the invoker's.
 
-⟨E.4 (a): the flag⟩
+### E.4 (a): the per-method home-tag flag (a prototype, on side branches)
+
+**The prototype.** The Rust toolchain marks a method or block whose bytecodes access `self`'s
+slots — bit 16 of its `NUM_TEMPS` SmallInteger, set at lowering from the bytecodes
+(`mt_bytecode::layout::home_tag_flag`) and masked by every reader; every protected access a method's
+own bytecodes make is to `self`'s slots (a global is region 0 or immutable, an outer temporary a
+runtime-protected context), so the flag marks the code that has a receiver-variable bytecode. An
+activation of such code checks once whether its receiver is the process's own storage — its tag the
+home's, or a structured child's default lease's — and records it in the frame; its
+receiver-variable bytecodes then read and write without the barrier's dispatch, an attempt's mode
+still told of an owned write first. Two variants: **the upper bound** (branch `p1.2-home-tag-flag`,
+f63ab9d), E.4 (a)'s words as they stand — nothing re-checked during the activation, so a grant
+accepted meanwhile that suspends the owner's own access is not honoured —, and **the sound variant**
+(407ae4f), which also asks the write set at activation and skips only while the context's caches
+have not been flushed since (a flush count in `AuthorityContext`, compared at each access): a
+suspending grant's acceptance flushes the caches, which ends the skipping as it ends the cached
+admission. Both prototypes pass the whole suite (1597 tests, 1553 passing, 44 skipped); no test
+exercises the upper bound's gap. The flagged image the prototype's binary builds from main
+1d12046's corpus is the unflagged one's size, every object in its place (1 710 bytes differ, the
+flag bits); each prototype's binary also ran the unflagged image — **its control**: the
+prototype's code without the skip. Measured twice: on the tree A11.3 would build the flag on — the
+slice's with `#[inline]` (f520bc9; the prototypes rebuilt on it as d2cbc0b and 4fdb0c3, branch
+`p1.2-home-tag-flag-inline`) — and on main 1d12046.
+
+**On the slice's tree** (`tx_costs --runs 5 --only plain` / `g5` / `rollback --build
+inline-base=… --build bound-control=… --build bound=… --build sound-control=… --build sound=…`,
+the five alternating run by run; Hold 4, 19:40–19:51, every section quiet: 2.6 / 3.0, 2.7 / 2.6,
+2.3 / 2.4 %):
+
+| build | C.1's `Plain` loop, ms | against the base | the tight owned loop outside an attempt: read / first write / repeated write, ms | G.5, one worker: elapsed, ms | G.5, 15 workers: elapsed, ms (speed-up) |
+|---|---:|---:|---:|---:|---:|
+| base: the slice's tree (f520bc9) | 2 978 | — | 814 / 944 / 923 | 1 001 | 96 (9.96×) |
+| the upper bound's control | 3 021 | +1.4 % | 808 / 921 / 911 | 1 009 | 95 (10.04×) |
+| **the upper bound** | 2 910 | **−2.3 %** | 810 / 923 / 913 | 998 | 97 (9.79×) |
+| the sound variant's control | 3 013 | +1.2 % | 819 / 942 / 921 | 1 023 | 95 (10.09×) |
+| **the sound variant** | 2 950 | **−0.9 %** | 820 / 941 / 926 | 1 009 | 99 (9.88×) |
+
+**On main 1d12046** (the same command with the base's builds — base, f63ab9d's and 407ae4f's
+binaries over the unflagged and the flagged image; Hold 4, 19:58–20:09; the tight loop's section
+quiet, 2.2 / 3.3 %; `Plain` ⟨…⟩):
+
+| build | `Plain`, ms | against the base | the tight owned loop: read / first write / repeated write, ms | against the base |
+|---|---:|---:|---:|---:|
+| base: main 1d12046 | ⟨3 467⟩ | — | 918 / 1 043 / 1 021 | — |
+| the upper bound's control | ⟨3 478⟩ | ⟨+0.3 %⟩ | 937 / 1 094 / 1 056 | +2.1 / +4.9 / +3.4 % |
+| **the upper bound** | ⟨3 372⟩ | ⟨**−2.7 %**⟩ | 940 / 1 096 / 1 056 | **+2.4 / +5.1 / +3.4 %** |
+| the sound variant's control | ⟨3 476⟩ | ⟨+0.3 %⟩ | 916 / 1 073 / 1 035 | −0.2 / +2.9 / +1.4 % |
+| **the sound variant** | ⟨3 357⟩ | ⟨**−3.2 %**⟩ | 917 / 1 069 / 1 033 | **−0.1 / +2.5 / +1.2 %** |
+
+What the skip saves is the barrier's dispatch on the receiver-variable bytecodes of
+`OrderedCollection`'s `addLast:`, `removeFirst`, `size` and `isEmpty` in the `Plain` loop: against
+its own control 2.1 % (the sound variant) to 3.7 % (the upper bound) on the slice's tree; the
+mechanism, where nothing is flagged, costs 1.2–1.4 % there (the frame's new fields written at every
+activation, the flag tested at every receiver-variable bytecode). The tight owned loop's accesses
+are primitives (`at:`, `at:put:`), whose own barrier the flag leaves: it gains nothing there, and
+G.5's bodies have no receiver-variable bytecode at all. With `#[inline]` the dispatch the flag
+skips has become cheap — its out-of-line calls into the heap are what `#[inline]` removed —, so the
+flag's gain on the slice's tree is a third of what it is on main 1d12046.
+
+**E.4 (a)'s rule for the flag**: adopted when it gains at least 2 % on dispatch-bound code or 10 % on
+the tight loop without a loss elsewhere. On the tree a build would land on, the sound variant — the
+one a build could ship — gains **0.9 %** on `Plain` and nothing on the tight loop (the upper bound's
+2.3 % clears the threshold only by skipping the check soundness needs, and by less than the layout
+alone moves its control); on main 1d12046 the sound variant gains ⟨3.2 %⟩ on `Plain` but its binary
+runs the tight loop's first and repeated writes 2.5 % and 1.2 % slower (its control alike: the
+binary's layout), a loss elsewhere. **The flag is dropped**: recorded, not built; the prototype's
+branches stay (`p1.2-home-tag-flag`, `p1.2-home-tag-flag-inline`), nothing goes to A11.3.
 
 ### E.4 (b): constant-time indexing of long strings
 
@@ -1803,7 +1869,55 @@ needed; nothing else is to fix.
 
 ⟨E.4 (f)⟩
 
-⟨E.4 (g)⟩
+### E.4 (g): collection against live heap and roots
+
+**The roots that follow a peak** (ADR-011's note), each with its share of a typical pause after a
+burst — what its trace costs after the release beyond the base, over the pause after the release —.
+P1.1's `roots` table ("The §34.4 baseline, pass 1", "Garbage collection") decides the rule as it
+stands; this slice reran the section on its own tree (`gc_costs --runs 5 --only roots`, in-process:
+the bench's own runtime, the slice's with `#[inline]`; Hold 4, 19:58, the section 2.9 % before, 2.8
+% after), which agrees within a few tenths of a µs:
+
+| root that follows a peak | the burst (records at the peak) | trace after the release beyond the base, µs: P1.1 / this rerun | pause after the release, ms: P1.1 / rerun | **share** |
+|---|---|---:|---:|---:|
+| the actor table's high-water mark (the ledger's walk) | 4 000 actors, idle, then closed | 1.1 / 0.9 (+0.3 in the authority tables) | 3.06 / 3.05 | **0.036 % / 0.039 %** |
+| `AuthorityTables::trace`'s regions map | 10 000 explicit regions | 0.6 / 0.6 | 2.96 / 3.10 | **0.020 % / 0.019 %** |
+| the grant table's `by_lease` (the authority tables' trace) | 10 000 forks under a read-only borrow | 0.0 / 0.0 | 3.19 / 3.12 | **0 / 0** |
+| the scheduler's slot shards | 10 000 futures parked on a gate | 0.2 / 0.1 | 3.24 / 3.28 | **0.006 % / 0.003 %** |
+| (the ledger's slabs, live bitmaps since A15–A16, after the leases) | 10 000 leases and grants | 0.3 / 0.1 | 3.19 / 3.12 | 0.009 % / 0.003 % |
+
+**The collection after a burst of G.5's members** (slice WS-A11.2's hand-over: every member of G.5's
+operation inside a transaction opens a first chunk of its own, so 100 000 members leave 100 000
+chunks in the chunk table and positions in the parent's label list until the next collection):
+`gc_costs --runs 5 --only burst` — both semispaces warmed by two collections first, then G.5's
+operation (10 µs bodies, K = 100 000), then two collections, each bracketed by `RuntimeDiagnostics
+collections`; ⟨…⟩
+
+| G.5's operation | workers | operation, ms | first collection after it, ms | the next, ms | the residue, ms | its share of the first pause |
+|---|---:|---:|---:|---:|---:|---:|
+⟨…⟩
+
+**E.4 (g)'s rule**: a root that follows a peak is fixed in A11.3 (a live bitmap like the ledger's,
+or shrinking a sparse map at retirement) when its share of a typical pause after a burst exceeds 5
+%. The largest is the actor table's high-water mark, **0.04 %**, a hundred times below; the
+family's first chunks cost ⟨…⟩: **every root recorded, none fixed**. A parallel copying collector
+stays after M7 (D31): the pauses' serial fraction below bounds no row of this baseline.
+
+**The pauses' serial fraction** — P1.1's for G.5's run: a collection's pause 4.3 % of G.5's 10 µs
+operation on 15 workers (9.4 % for 1 µs bodies, 0.3 % on one worker) —, and the stage-6 soak's
+selection's (`gc_costs --runs 1 --only soak`; Hold 4, 20:00–20:04, the section 1.7 % before, 3.9 %
+after): `scripts/stage6-gate.sh`'s 40 soak filters, 111 test classes, one `manytalk run --workers
+15` per class, every selected test once as a `Task` of its own, `RuntimeDiagnostics collections`
+read around each class's tests:
+
+| pass | test classes | tests | not succeeding here (skips, the plain build's injection tests) | the tests' time, s | collections | pauses, ms | per collection, ms | **the pauses' share** |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 111 | 923 | 87 | 6.75 | 186 | 602.9 | 3.24 | **8.9 %** |
+
+The selection collects about once every 36 ms of its tests — thirteen of its classes force
+collections themselves (`RuntimeDiagnostics collectGarbage`), and each class runs in a fresh process
+whose heap starts small — so its pauses are 8.9 % of its tests' time, against 4.3 % for G.5's 10 µs
+operation on 15 workers.
 
 ### F.4: shared allocation for class-side objects
 
